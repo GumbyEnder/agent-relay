@@ -155,6 +155,29 @@ jobs:
       - name: Install Chromium for the built-server probes
         run: npx playwright install --with-deps chromium
 
+      # Bug 5 (buzzygrok's brief 17453, Dec 2026): addCard placed cards as 200x130 even
+      # when they rendered ~260px tall, so a memory card with words on it could land on
+      # top of the card under it — and after 80 blocked scan steps, on top of everything.
+      # scripts/test-board-card-stacking.mjs mounts the real board and proves added cards
+      # never overlap, including the scan-exhausted case and 390 width. It serves its own
+      # page from source, so no built server is needed: it runs here, right after
+      # Chromium. Same rule as #410 and #684 above: a test wired to nothing only fails
+      # when a person runs it.
+      - name: Probe — board cards never stack on each other (Bug 5)
+        run: node scripts/test-board-card-stacking.mjs
+
+      # Bug B (buzzygrok's brief, room 17689/17710, Dec 2026): the header rebuild moves
+      # video-book's own Places nav out of <header> into the .bz-toolbar strip, so the
+      # page's `header nav a` rules stopped matching and the relocated links fell back
+      # to browser default — blue and underlined. nav.js style() now styles
+      # .bz-toolbar nav a exactly the way it styles #bzNav. This probe serves
+      # public/ itself (with the same serve-time chrome injection pages.nitro.ts does)
+      # and asserts computed color/text-decoration on all three links at 1280 and 390,
+      # plus the relocated-nav structure. Same rule as #410 and #684: a probe wired to
+      # nothing only fails when a person runs it.
+      - name: Probe — relocated toolbar nav links stay styled (Bug B)
+        run: node scripts/test-toolbar-nav-links.mjs
+
       # The Sketch tool fixes (#410) shipped 396 pixel-level checks in
       # scripts/probe-sketch-tools.mjs and wired the file to nothing: it passed or
       # failed only when a person ran it, so a Sketch regression could reach live QA
@@ -162,6 +185,18 @@ jobs:
       # ephemeral port and needs no account, so it runs here on the same .output.
       - name: Probe — Sketch tools exit a shape, delete, move, export see-through (#410)
         run: node scripts/probe-sketch-tools.mjs
+
+      # Bug 6 (buzzygrok's repro 17431 / scope 17452, Dec 2026): the fixed bottom-right
+      # floats — the #bzDock gear (z:45) and .bz-totop (z:40) — sat on the recipes shelf,
+      # and the gear takes the TAP, not just the pixels, so the last cards could not be
+      # worked. scripts/test-recipes-float-clearance.mjs serves the real Talk page and the
+      # real shelf with stubbed APIs and proves, at 360x800/390x844/430x932, that at max
+      # scroll the visually last row intersects neither float and the list carries the
+      # 148px bottom reservation that makes that clearance reachable. It serves its own
+      # pages from source, so no built server is needed. Same rule as #410 and #684: a
+      # probe wired to nothing only fails when a person runs it.
+      - name: Probe — recipes shelf clears the floats at every width (Bug 6)
+        run: node scripts/test-recipes-float-clearance.mjs
 
       # #684: Sketch's footer was clipped on a phone, Create cut and the status hint
       # entirely off screen, and no source-level test can see a layout. Same rule as

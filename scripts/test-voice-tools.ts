@@ -85,6 +85,69 @@ for (const m of [
 ]) expect(JSON.stringify(m), needsWebLookup(m), false);
 expect("\"Who won the Super Bowl?\" is", needsWebLookup("Who won the Super Bowl?"), true);
 
+// GAP-30 (room 17219, limits 17222): arithmetic on figures the person gave is BeeZilla's
+// to do — a search only adds a Source line. Both GAP utterances and the brief's repro are
+// false; real price lookups keep their search even with figures in them, and a year is not
+// a figure. The named-product carve-out is pinned too: "the average price of 3 Honda
+// Civics" is a market ask, not arithmetic on given figures.
+console.log("fully-specified arithmetic does not:");
+for (const m of [
+  "how much does it cost to drive 300 miles at 70 cents a mile?",
+  "mileage at 70 cents per mile",
+  "margin vs markup",
+  "what is the difference between margin and markup on a 40 dollar item sold for 60 dollars?",
+  "what's the total cost of 3 rooms at 50 dollars each?",
+  // The 17272 hold's own computing examples: a handed-over price inside an ask that
+  // computes from the person's figures stays arithmetic — "margin" via
+  // FULLY_SPECIFIED_MATH, "total … costs 40 and parking costs 15" via COMPUTES_FROM +
+  // STATED_PRICE.
+  "what margin if it costs 40 and sells for 60",
+  "what's the total if the ticket costs 40 and parking costs 15",
+]) expect(JSON.stringify(m), needsWebLookup(m), false);
+
+console.log("a real price lookup keeps its search, figures or no figures:");
+for (const m of [
+  "how much does a Honda Civic cost",
+  "what's the price of milk today",
+  "how much is gas at 3.50 per gallon in 2026?",
+  "how much does it cost to rent a 2 bedroom apartment at 1500 per month?",
+  "what is the average price in 2024 and 2025?",
+  "the average price of 3 Honda Civics and 5 Accords",
+  // The 17262 review (2:10 PM ET): these six real lookups went true -> false on the
+  // first GAP-30 cut, because "average"/"total"/"cents" are price-lookup words as
+  // often as math words and the figures are sizes, counts or options, not operands.
+  "what is the average price of eggs, 12 or 18 count?",
+  "what's the average cost of a 2 bedroom apartment, 1 or 2 bath?",
+  "what's the average price of gas, did it go up 10 cents or 20 cents this week?",
+  "average cost of 2 plane tickets from 3 airlines?",
+  "what is the average cost of braces for a 12 year old, 2 years of treatment?",
+  "what is the total cost of owning 2 dogs over 10 years?",
+  // The 17272 hold (3:10 PM ET): these six real lookups went true -> false on 324364d8,
+  // because the handed-over-price arms treated any "costs N" / "priced at N" as an
+  // operand. A quoted price is context, not a handed-over figure: those arms count only
+  // when the ask computes (COMPUTES_FROM). Narrowed per 17272; these keep their search.
+  "compare the price of 2 laptops, one costs 800 and one costs 1200",
+  "which is cheaper, a phone that costs 800 or one that costs 600?",
+  "is a car that costs 30000 a good deal if it has 50000 miles?",
+  "how much does a flight cost from 2 cities, one costs 300 the other?",
+  "how much does it cost to insure a house priced at 400000, 2 stories?",
+  "what's the difference between 2 plans, one costs 10 a month and one costs 20?",
+  // The 17280 re-review (3:35 PM ET): these seven real lookups went true -> false on
+  // bc87f49e, because COMPUTES_FROM ("total", "profit", "margin") plus a handed-over
+  // price still read as arithmetic in compares, deal judgements, market-average asks,
+  // explicit search requests and conversion asks. The exclusion now yields to an
+  // explicit search request, a compare/judge/typical-figure ask, or outside data.
+  // The last one is the false pin above with ", in euros today?" on the end: the
+  // conversion keeps the lookup, the bare computing ask does not.
+  "compare total cost of ownership for 2 cars, one costs 25000 and one costs 35000",
+  "what's the total cost of 2 laptops, one costs 800 and one costs 1200, which is the better buy?",
+  "is the total cost of a wedding that costs 30000 reasonable for 100 guests?",
+  "what's the average profit margin for a bakery that sells cupcakes for 4 dollars and costs 2 to make?",
+  "search the web for the total if the ticket costs 40 and parking costs 15",
+  "what's the total cost to drive 300 miles at 70 cents a mile, look it up",
+  "what's the total if the ticket costs 40 and parking costs 15, in euros today?",
+]) expect(JSON.stringify(m), needsWebLookup(m), true);
+
 console.log("a follow-up to a lookup is a lookup:");
 expect(
   "\"no, I mean the cheapest one\" after a plan question",

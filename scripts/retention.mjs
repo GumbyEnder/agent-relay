@@ -87,6 +87,10 @@ export async function sweepFeedback(sql) {
  * looked like an abandoned start. Jobs with a buzzy_papers row are filed
  * documents and are never reaped. Keep in step with reapAbandonedJobs() in
  * src/lib/buzzy/jobLifecycle.ts.
+ *
+ * The message arm is role-scoped to 'user' for the same reason the app's reap
+ * is: every started job now carries a seeded assistant first question
+ * (seedFirstQuestion), and BeeZilla talking is not a turn.
  */
 export async function sweepAbandonedJobs(sql, days = RETENTION.abandonedJobDays) {
   const age = Math.max(1, Math.trunc(Number(days) || RETENTION.abandonedJobDays));
@@ -95,7 +99,7 @@ export async function sweepAbandonedJobs(sql, days = RETENTION.abandonedJobDays)
         SET status = 'Abandoned'
       WHERE j.status IN ('Not started', 'Discovering', 'Empty')
         AND j.created_at < now() - ($1 || ' days')::interval
-        AND NOT EXISTS (SELECT 1 FROM buzzy_chat_messages m WHERE m.job_id = j.id)
+        AND NOT EXISTS (SELECT 1 FROM buzzy_chat_messages m WHERE m.job_id = j.id AND m.role = 'user')
         AND NOT EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = j.id)
         AND NOT EXISTS (SELECT 1 FROM buzzy_papers p WHERE p.job_id = j.id)
       RETURNING j.id`,

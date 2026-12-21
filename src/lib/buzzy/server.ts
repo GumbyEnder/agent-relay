@@ -44,7 +44,7 @@ import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks } from "./overdueRemi
 import { customerProposalChecks, reconcileProposalDraft } from "./customerProposal";
 import { teamHandoverChecks, reconcileHandoverDraft } from "./teamHandover";
 import { quoteComparisonChecks, reconcileQuoteDraft } from "./quoteComparison";
-import { complaintChecks } from "./complaintResolution";
+import { asksForComplaintDeliverable, complaintChecks } from "./complaintResolution";
 import { getRecipe } from "./recipes";
 import { enrichLater, rememberPrompt, searchTagged } from "./tags";
 import { buildJobEstimate } from "./digest";
@@ -132,6 +132,7 @@ import {
 } from "./calendarDates";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
+import { readAloud, type Readout } from "./voiceReadout";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
 import { checkToolArguments, argumentRepairMessage } from "./toolSchemas";
 import { planDates, asksForSchedule, todayLocalIso, type PlanStepInput } from "./planDates";
@@ -153,6 +154,7 @@ import { runToolRound, closeOutMessages } from "./toolLoop";
 import { startCodeProject } from "./codeMonkey.server";
 import { inboundCheck, inboundWriteCards, inboundTapLine, newestPaperId, asksForPaperCards } from "./inboundCheck";
 import { reconcileMeetingDraft, meetingSourceText, meetingPaperState, meetingPromptBlock, meetingEvidenceText, isCommandAnswer } from "./meetingCapture";
+import { captureInterviewAnswer } from "./interviewCapture";
 import { readPaperChanges } from "./paperChanges";
 import { readTimeCheck } from "./timeCheck";
 import { readPaperParties } from "./paperParties";
@@ -235,6 +237,7 @@ import { mentionsInventedAmount } from "./amounts";
 import { startModel, threeDConfigured } from "./models3d";
 import { planModel3d } from "./model3dPlan";
 import { model3dSkillBlock, needsModel3dSkill } from "./model3dSkill";
+import { bookTurnKind, runBookTurn, type BookTurnResult } from "./videoBookTurn";
 import { REAL_VIDEO, VIDEO_RECIPES, chalkBoardForBrand, clipFirstFrame, createClipJob, createVideoJob, recipeById, topicJobInput, videoConfigured, videoDailyLimit, videoJobsToday, videoRecipeHeldBack } from "./video";
 import { clipConfigured } from "./clip";
 import type { VideoTopicInput } from "./video";
@@ -335,42 +338,17 @@ function str(v: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * Say a settled text aloud in BeeZilla's own voice (the audio model as a reader).
- * AUDIO ONLY: the readout must not emit text deltas, or the spoken words leak into
- * the visible transcript before the real reply lands. `spoken` is true when it
- * was said; the client keeps its own fallback, so a failure never fails the turn.
- *
- * T-16: the readout is a real audio-model call and burns real tokens, so the
- * usage rides back with the boolean (15665 §3). Capture-first: voice.ts sends
- * no include_usage yet, so usage is null today and the turn's row correctly
- * stays unpriced — the plumbing exists so the day a captured stream proves
- * usage frames, the read-aloud lands on the row with no further edits here.
- */
-async function readAloud(
-  speech: VoiceHandlers,
-  text: string,
-): Promise<{ spoken: boolean; usage: CompletionUsage | null; model: string }> {
-  try {
-    const spoken = await voiceCompletion(
-      [
-        {
-          role: "system",
-          content:
-            "You are a reader, not an assistant. Say the last assistant message aloud, word for word, " +
-            "in your normal speaking voice. Never answer it, never add or remove words.",
-        },
-        { role: "assistant", content: text },
-        { role: "user", content: "Now say that message aloud, exactly as written." },
-      ],
-      { maxTokens: 320 },
-      { onAudio: speech.onAudio },
-    );
-    return { spoken: true, usage: spoken.usage, model: spoken.model };
-  } catch (err) {
-    console.warn("[buzzy/voice] readout failed:", err instanceof Error ? err.message : err);
-    return { spoken: false, usage: null, model: VOICE_MODEL };
+// Quick turns have only the reader to price. As on the main path, any
+// unreported or unpriced call makes the whole turn's cost unknown, not zero.
+async function priceReadout(read: Readout): Promise<number | null> {
+  if (read.unreportedCalls || !read.usageLedger.length) return null;
+  let total = 0;
+  for (const { model, usage } of read.usageLedger) {
+    const cost = await costOf(model, usage.promptTokens, usage.completionTokens).catch(() => null);
+    if (cost === null) return null;
+    total += cost;
   }
+  return total;
 }
 
 // ── Helper: extract slot updates from LLM reply ────────────────────────
@@ -725,6 +703,8 @@ export interface TurnTimings {
 }
 
 export interface ChatResponse {
+  /** The settled text is intact but its audio readback could not be confirmed complete. */
+  voiceIncomplete?: boolean;
   /** A coding project Code Monkey started this turn; Talk shows a card that opens its workshop. */
   codeProject?: { jobId: string; making: string; stakes: "play" | "product" | "critical"; slices: number; budget?: string };
   ok: boolean;
@@ -776,6 +756,12 @@ export interface ChatResponse {
    * GET /api/buzzy/deal-memo/<id> for the stage line and the four files.
    */
   dealMemo?: { jobId: string };
+  /**
+   * A video book this turn started (or the one this conversation is making, when the turn was
+   * about it). It runs for minutes on its own; Talk shows a card that opens its player and the
+   * Idea Board, where the storyboard is drawn as it is made (videoBookJob.ts).
+   */
+  videoBook?: { id: string; title: string; status: string; started: boolean };
   /**
    * Everything this turn actually produced. The renderer draws these cards and
    * only these cards; a sentence claiming a file that is not in this list is a
@@ -1131,11 +1117,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // row when it ran and reported. Capture-first: the read-aloud reports
     // nothing today, so the columns stay NULL, never 0-from-missing. The text
     // is already on screen (onText above) before the audio call starts.
-    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText) : null;
+    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
     const readUsage = read?.usage ?? null;
-    const readCost = read && readUsage
-      ? await costOf(read.model, readUsage.promptTokens, readUsage.completionTokens).catch(() => null)
-      : null;
+    const readCost = read ? await priceReadout(read) : null;
     const spoke = read?.spoken ?? false;
     await sql`
       INSERT INTO buzzy_chat_messages
@@ -1149,6 +1133,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     return {
       ok: true,
       reply: replyText,
+      ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
       // The sessionless turn reports the session it minted (undefined when this
       // turn arrived with one, so those responses stay byte-identical).
       sessionId: mintedSessionId ?? undefined,
@@ -1220,6 +1205,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // existed) must show its date and figure tokens in the owner's own turns
   // before it may enter a repair's owner text.
   const jobDiscoveryForm = new Set<string>();
+  // 17095 item 3 (skip): the slots the owner explicitly SKIPPED on earlier
+  // turns. A skipped slot holds no value but is CONSUMED, so the asked-slot
+  // picker moves on instead of naming it again and catching the next answer in
+  // the wrong slot (repro: "skip" on what_happened, then the parties answer was
+  // stored in what_happened). Persisted as data.discovery_skipped — an array of
+  // ids, never a value, so it cannot make anything owner evidence (the BRIEF 2
+  // discovery_form stored-date trap does not apply to it).
+  const jobDiscoverySkipped = new Set<string>();
   // Only the job the caller named. This used to fall back to the session id because
   // the job row was keyed by the session; now that a job has its own id, the client
   // must pass it (Talk and chat.js do) — a lookup by session would re-create the
@@ -1270,6 +1263,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         for (const v of formTag) if (typeof v === "string" && v.trim()) jobDiscoveryForm.add(v.trim());
       } else if (formTag && typeof formTag === "object" && !Array.isArray(formTag)) {
         for (const [k, v] of Object.entries(formTag as Record<string, unknown>)) if (v) jobDiscoveryForm.add(k);
+      }
+      // 17095 item 3: read the skipped-slot ids the capture persisted. An array
+      // of ids is the shape persistJourneyData writes; an older row has none.
+      const skippedTag = data.discovery_skipped;
+      if (Array.isArray(skippedTag)) {
+        for (const v of skippedTag) if (typeof v === "string" && v.trim()) jobDiscoverySkipped.add(v.trim());
       }
       // CR-47 B4: a command is not a discovery answer. A job written by the old
       // extractor carries "Put the confirmed actions on the board" as its
@@ -1369,6 +1368,23 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // two clip jobs nobody asked for (assets 8567/8568).
   const videoSourceAsk = Boolean(videoRequest) && videoSourceReference(message);
   if (videoSourceAsk) videoRequest = null;
+  // A video BOOK (videoBookTurn.ts, docs/beezilla/VIDEO-BOOK.md): an idea made into a narrated video
+  // of slowly moving pictures with voices and music, or the person's words for the book this
+  // conversation is making. Settled here, before the clip lane and one mode: "a video on the end of
+  // the Roman Republic" is minutes of narration, not eight seconds of footage, and a book never stops
+  // to interview (owner, 2026-12-16: "continue to be persistent, not waiting on the user to answer").
+  const bookTurn = animateAsk || continuingAsk || wants3d
+    ? null
+    : await bookTurnKind({
+        userId, sessionId: turnSessionId ?? null, message,
+        clipAsked: videoRequest?.recipe === "clip" && /\b(?:video|clip|footage)\s+of\b/i.test(message),
+        otherMaker: isMusicRequest(message) || isImageRequest(message, { history }),
+      }).catch((e) => {
+        console.warn("[video-book] turn check failed:", e instanceof Error ? e.message : e);
+        return null;
+      });
+  if (bookTurn?.kind === "start") videoRequest = null;
+  const bookOwnsTurn = Boolean(bookTurn);
   const wantsVideo = Boolean(videoRequest);
   const lockdown = req.privacy === "lockdown";
   // Code Monkey: a turn that asks for software to be made or changed gets the
@@ -1424,9 +1440,24 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       for (const q of journeyDiscovery) {
         if (discoveryValues[q.id]) discovery[q.id] = discoveryValues[q.id];
       }
+      // QA bug 2 review item 4 (room 17066): the capture's "owner said this"
+      // mark must NOT be persisted. The VALUE it marks lands in `discovery`
+      // above and survives; the tag lives for the turn only. The repair path
+      // treats every persisted discovery_form tag as owner evidence on later
+      // turns (BRIEF 2), so a persisted capture tag made the previous turn's
+      // verbatim value count as owner evidence there — a date the owner stated
+      // on an earlier turn then survived the strip on a later draft turn (the
+      // BRIEF2 probe failed with this write in place). Same-turn repair still
+      // cites the tag in memory (jobDiscoveryForm, capture block below).
+      // 17095 item 3: the skipped slots ride along as ids only — never a value,
+      // so this write cannot make anything owner evidence (BRIEF 2).
+      const discovery_skipped: string[] = [];
+      for (const q of journeyDiscovery) {
+        if (jobDiscoverySkipped.has(q.id)) discovery_skipped.push(q.id);
+      }
       await sql`
         UPDATE buzzy_jobs
-        SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify({ discovery, statements })}::jsonb,
+        SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify({ discovery, statements, discovery_skipped })}::jsonb,
             updated_at = now()
         WHERE id = ${jobId} AND user_id = ${userId}
       `;
@@ -1442,6 +1473,19 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     }
   }
   await persistJourneyData();
+
+  // QA bug 2 review item 1 (room 17066): snapshot discovery BEFORE the
+  // extractor's results can merge. Capture decides the asked slot from this
+  // pre-turn state — over the merged state "first empty" names the NEXT slot,
+  // not the one the interview asked (repro: complaint_text on file,
+  // what_happened filled by the extractor this turn, and the what_happened
+  // answer was stored in parties). The fill itself re-checks the slot is still
+  // empty at capture time (interviewCapture.ts).
+  const preTurnDiscovery: Record<string, string> = { ...jobDiscovery, ...discoveryValues };
+  // 17095 item 3: the skipped-slot snapshot BEFORE this turn can add to it.
+  // Capture decides the asked slot over the slots open at turn start; a skip
+  // made THIS turn consumes the slot afterwards, not retroactively.
+  const preTurnSkipped = new Set(jobDiscoverySkipped);
 
   // A command turn ("Build the minutes", "Put the cards on the board") is not
   // answering a discovery question; for a meeting job the extractor used to fill
@@ -1898,7 +1942,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // and gets the offer like any other thread.
   const conversationKey = jobId || sessionId;
   const savedStep = decodeState(factsText.find((f) => f.key === STATE_KEY)?.value);
-  const makerLane = wants3d || wantsVideo || animateAsk || continuingAsk || isMusicRequest(message) || isImageRequest(message, { history });
+  const makerLane = wants3d || wantsVideo || animateAsk || continuingAsk || bookOwnsTurn || isMusicRequest(message) || isImageRequest(message, { history });
   // Work handed to agents (a coding project, research at scale) costs more than a
   // reply: it needs a budget before it starts (askOrGo.ts). Lockdown sends nothing to
   // outside agents, and a maker lane makes its thing inside the turn.
@@ -2043,11 +2087,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     if (surface === "voice") req.speech?.onText?.(replyText);
     // T-16: same as the cloud-sync quick path — the read-aloud is this row's
     // only usage source; NULL while the voice lane is capture-first (15620 §3).
-    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText) : null;
+    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
     const readUsage = read?.usage ?? null;
-    const readCost = read && readUsage
-      ? await costOf(read.model, readUsage.promptTokens, readUsage.completionTokens).catch(() => null)
-      : null;
+    const readCost = read ? await priceReadout(read) : null;
     const spoke = read?.spoken ?? false;
     await sql`
       INSERT INTO buzzy_chat_messages
@@ -2067,6 +2109,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     const quick: ChatResponse = {
       ok: true,
       reply: replyText,
+      ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
       sessionId: mintedSessionId ?? undefined,
       context: quickCtx,
       // H-04: the door's field question is answered in their own words, so it
@@ -2148,6 +2191,29 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   ) {
     requestedDraft = true;
   }
+  // QA bug 1 (room 16851 item 1; hermetic replay: scripts/test-bug1-review-replay.mjs):
+  // the C-04 block above arms ONLY on a written-message ask (reminder/notice/
+  // letter/email nouns), so a go turn that DELIVERS the complaint journey's own
+  // output — "label the facts, the options and the timeline separately" — left
+  // the gate closed and shipped an unreviewed Case Summary (the replay
+  // reproduced a fabricated "December 16" date with review:null; the date
+  // detection itself probed clean — the gate never ran). A delivery ask IS a
+  // delivery turn: arm on the owner's own words, the way C-04 does. Interview
+  // answers are narration ("the customer wrote", "nobody has replied") and
+  // never match, and goHow === "fresh" keeps this to the FIRST delivery turn —
+  // an existing draft is never re-armed here (defect-1 ruling, room
+  // 16005/16043). Non-fresh go turns already arm above.
+  if (
+    step.kind === "go" &&
+    !requestedDraft &&
+    goHow === "fresh" &&
+    complaintJob &&
+    !wants3d &&
+    !wantsVideo &&
+    asksForComplaintDeliverable(message)
+  ) {
+    requestedDraft = true;
+  }
   // ── Brief 1 (room 16257, condition 1): the memory-only clear ─────────
   // This sits deliberately AFTER every assignment above. "I told you during
   // this session" is an execute command, so the step can be "go" — the goHow
@@ -2196,6 +2262,61 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     !hasExistingDraft &&
     goHow === "fresh" &&
     journeyDiscovery.some((q) => !(q.id in jobDiscovery));
+
+  // QA bug 2 (room 17049, review fixes 17066): deterministic capture. The
+  // interview asks its discovery questions in order — ONE AT A TIME, so the
+  // first empty slot is unambiguous — and tracks what it already has, so the
+  // first question with no value is the one the owner is answering RIGHT NOW.
+  // Until this fix the only path from an answer to a stored value was the model
+  // extractor, and a paraphrase of a dated, sequence-heavy answer fails the
+  // discoveryTokensOwned gate — what_happened lost 4 of 5 in QA, and the
+  // turn-4 repair could not cite the owner's account afterwards. Now the
+  // owner's own words go straight into the first empty slot, verbatim and
+  // owner-stated by construction — the VALUE persists in data.discovery, the
+  // jobDiscoveryForm tag lives for this turn only (persisting the tag would
+  // make it owner evidence on later turns: the BRIEF2 stored-date trap);
+  // the extractor keeps every slot it fills first — capture only fills what it
+  // missed. The asked slot is decided from preTurnDiscovery (the state BEFORE
+  // this turn's extractor merge — over the merged state "first empty" names the
+  // NEXT slot: 17066 item 1 repro stored a what_happened answer in parties),
+  // and non-answers — questions back, skips, corrections, small talk — are
+  // never stored word for word (isNonAnswer, 17066 item 2). NOTE:
+  // interviewPending above deliberately omits complaintJob — flagging, not
+  // fixing, per the 17049 scope call (adjacent to #764).
+  const journeyInterviewOn =
+    (reminderJob || proposalJob || handoverJob || quoteJob || researchJob || complaintJob) &&
+    !hasExistingDraft &&
+    goHow === "fresh";
+  const capture = captureInterviewAnswer(
+    journeyDiscovery,
+    preTurnDiscovery,
+    discoveryValues,
+    message,
+    {
+      interviewActive: journeyInterviewOn,
+      answerTurn:
+        !requestedDraft &&
+        !wantsLibraryFile &&
+        !asksForPaperCards(message) &&
+        !wantsVideo &&
+        !wants3d &&
+        !animateAsk &&
+        !isCommandAnswer(message),
+    },
+    preTurnSkipped,
+  );
+  if (capture.skipped && capture.askedId) {
+    // 17095 item 3: the owner skipped the asked slot — consume it so the NEXT
+    // turn's answer lands in the following slot, not the skipped one. No value
+    // is stored; the id rides in data.discovery_skipped.
+    jobDiscoverySkipped.add(capture.askedId);
+    await persistJourneyData();
+  } else if (capture.askedId && capture.value) {
+    discoveryValues[capture.askedId] = capture.value;
+    jobDiscoveryForm.add(capture.askedId);
+    await persistJourneyData();
+  }
+
   const oneModeNote = orchestrating || browserGo || interviewPending ? "" : turnNote(goHow, {
     spoken: surface === "voice",
     interview: step.kind === "go" ? step.interview : undefined,
@@ -2280,7 +2401,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // the recipe's five questions — never the invoice playbook's tax/due-date/late-fee
   // set. `late_fee` is the invented-penalty trap; the boundary forbids it by name.
   const reminderInterview = reminderJob && !hasExistingDraft
-    ? `\n\nThis work item is the overdue-payment reminder. Ask its five discovery questions in order, one or two at a time: ${OVERDUE_REMINDER_DISCOVERY.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is the overdue-payment reminder. Ask its five discovery questions in order, one at a time: ${OVERDUE_REMINDER_DISCOVERY.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
@@ -2290,7 +2411,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // the requirements themselves — a proposal that never asked for them cannot
   // answer them — and there is deliberately no sixth fence question.
   const proposalInterview = proposalJob && !hasExistingDraft
-    ? `\n\nThis work item is the customer proposal / scope of work. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is the customer proposal / scope of work. Ask its five discovery questions in order, one at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
@@ -2300,14 +2421,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // executable (teamHandover.ts); this block is the interview that fills them.
   // No pricing, no offer, no presentation — a handover is an operating document.
   const handoverInterview = handoverJob && !hasExistingDraft
-    ? `\n\nThis work item is the team handover / operating checklist. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is the team handover / operating checklist. Ask its five discovery questions in order, one at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
       ` Do not invent a decision, an approval, attendance, a safety or regulated procedure, a name, a date, a password, key or token value, a role, an access right or an authority. A credential's location may be named; its value never appears. Do not add an operational response, security instruction, contact, cadence, backup owner or communication channel the owner did not give; an open question is only for a discovery answer they left blank or a decision they said is pending. Anything the owner has not supplied stays an open question.`
     : "";
   const quoteInterview = quoteJob && !hasExistingDraft
-    ? `\n\nThis work item is the supplier / vendor quote comparison. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is the supplier / vendor quote comparison. Ask its five discovery questions in order, one at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
@@ -2328,7 +2449,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // shape as theirs: the questions in order, the already-answered list, and
   // the journey's own fence (an invented URL is this journey's failure mode).
   const researchInterview = researchJob && !hasExistingDraft
-    ? `\n\nThis work item is the research brief. Ask its four discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is the research brief. Ask its four discovery questions in order, one at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
@@ -2339,7 +2460,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // them. The remedy question never becomes a permission: an offer stays a
   // labelled option until the owner approves it.
   const complaintInterview = complaintJob && !hasExistingDraft
-    ? `\n\nThis work item is a customer complaint reply. Ask its five discovery questions in order, one or two at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
+    ? `\n\nThis work item is a customer complaint reply. Ask its five discovery questions in order, one at a time: ${journeyDiscovery.map((q) => q.prompt).join(" ")}` +
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
@@ -2723,7 +2844,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // asked for a file, not a conversation about files. The quota check inside
   // gatedMusic is what decides whether this account may spend, not the UI tab.
   // A command for the page ("add a step called draw the poster") makes nothing itself.
-  if (!lockdown && !appPlan && !wants3d && !wantsVideo && isMusicRequest(message) && musicConfigured()) {
+  if (!lockdown && !appPlan && !wants3d && !wantsVideo && isMusicRequest(message) && !bookOwnsTurn && musicConfigured()) {
     const brief = message.slice(0, 2000);
     // Every way a length is said: "3 minutes", "3-minute" (hyphenated — missed
     // here before and silently fell back to 20s while the reply claimed the full
@@ -2781,6 +2902,24 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       messages[0]!.content +=
         `\n\nMusic generation was attempted and FAILED (${made.code}): ${made.error}. ` +
         "Tell the owner this exact reason. Do not claim any audio exists.";
+    }
+  }
+
+  // ── Video book pre-pass ───────────────────────────────────────────────
+  // Starting a book (a quick sizing call, then the job runs on its own and draws the storyboard on
+  // the Idea Board) or handing their words to the book under way. The model is told what happened
+  // and how to say it (videoBookSkill.ts section 2); it never decides whether the book exists.
+  let bookResult: BookTurnResult | null = null;
+  if (bookTurn) {
+    try {
+      bookResult = await runBookTurn({
+        userId, sessionId: turnSessionId ?? null, message, turn: bookTurn, lockdown,
+        onFlow: (step) => req.onFlow?.(step),
+      });
+      if (bookResult) messages[0]!.content += bookResult.note;
+    } catch (e) {
+      console.error("[video-book] turn failed:", e instanceof Error ? e.message : e);
+      messages[0]!.content += "\n\nThe person asked about a video book, but starting or updating it failed just now. Say so in one sentence and that they can ask again in a moment; claim nothing was made.";
     }
   }
 
@@ -3111,7 +3250,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // ── Art pre-pass ───────────────────────────────────────────────────
   // "draw me a duck" is a request for a file, and the canvas is not the only way in.
   // Same rule as music: the harness renders, the model narrates what exists.
-  if (!lockdown && !appPlan && !renderedImage && !animateAsk && !continuingAsk && !wants3d && !wantsVideo && !boardFound && !(videoSourceAsk && videoArtifactsInPlay.length) && (isImageRequest(message, { history }) || pictureToChange || boardPictureChange) && artConfigured()) {
+  if (!lockdown && !appPlan && !renderedImage && !animateAsk && !continuingAsk && !wants3d && !wantsVideo && !bookOwnsTurn && !boardFound && !(videoSourceAsk && videoArtifactsInPlay.length) && (isImageRequest(message, { history }) || pictureToChange || boardPictureChange) && artConfigured()) {
     const artStarted = Date.now();
     let prompt = message.slice(0, 1000);
     // A change is drawn from the picture it changes, sent along as the reference.
@@ -3757,6 +3896,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // tool/draft turn, which is why the owner used to hear the browser's robot
   // voice instead of BeeZilla's.
   let spokeThisTurn = false;
+  let voiceIncomplete = false;
   let lane: "audio" | "text" = "text";
   // The words the renderer was given. Persisting these (not the chat reply) is what
   // makes the Library, export and share surfaces show the document the owner asked
@@ -6223,17 +6363,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // so the owner heard a different (robotic) voice mid-conversation. Read the
   // settled reply through the audio model instead, so the voice never changes.
   if (surface === "voice" && !spokeThisTurn && req.speech && voiceAvailable() && cleanReply.trim()) {
-    const spokenText = deliversThisTurn
-      ? `Saved it — the document is ready for your approval. ${cleanReply}`.slice(0, 700)
-      : cleanReply.slice(0, 900);
-    // T-16: the read-aloud is a real audio-model call on the turn — its usage
-    // (or, capture-first, its silence) lands on the ledger like any other
-    // call (15665 §3). It only runs when the voice lane did not already speak
-    // (spokeThisTurn), so it is never double-counted.
-    const read = await readAloud(req.speech, spokenText);
-    if (read.spoken) spokeThisTurn = true;
-    if (read.usage) turnMainLedger.push({ model: read.model, usage: read.usage });
-    else turnUnreportedCalls += 1;
+    // Show the full, settled answer immediately. Never read a document,
+    // invent an approval prefix, or stream provider text over the real reply.
+    req.speech.onText?.(cleanReply);
+    const read = await readAloud(req.speech, cleanReply, voiceCompletion, req.voiceName);
+    voiceIncomplete = !read.spoken && !req.speech.signal?.aborted;
+    turnMainLedger.push(...read.usageLedger);
+    turnUnreportedCalls += read.unreportedCalls;
   }
 
   if (leaksJargon(sanitizedReply)) {
@@ -6451,6 +6587,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const response: ChatResponse = {
     ok: true,
     reply: cleanReply,
+    ...(voiceIncomplete ? { voiceIncomplete: true } : {}),
     context: ctx,
     timings: {
       extractMs,
@@ -6982,6 +7119,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // the card can say what is being made and how long it has left.
   if (videoJob) response.video = videoJob;
   if (dealMemoJob) response.dealMemo = dealMemoJob;
+  // A video book this turn started or spoke about: Talk shows its card (watch it, see the board).
+  if (bookResult?.videoBook) response.videoBook = bookResult.videoBook;
+  if (bookResult?.choice && !response.choice) response.choice = bookResult.choice;
+  if (bookResult?.refusal) response.warning = response.warning || bookResult.refusal.error;
   // A refusal is never silent: the widget shows the reason it could not start.
   if (videoRefusal) response.warning = response.warning || videoRefusal.error;
   if (dealMemoRefusal) response.warning = response.warning || dealMemoRefusal.error;

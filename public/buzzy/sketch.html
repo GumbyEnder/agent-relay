@@ -995,9 +995,11 @@
       if (polyDraft && polyDraft.points.length) {
         g.setLineDash([]);
         g.lineWidth = 1;
+        // Square handles, like the selection's: nothing in BeeZilla is rounded (owner, 2026-12-16).
         polyDraft.points.forEach(function (c, i) {
+          var r = i === 0 ? (polyHot ? 9 : 6) : 3.5;
           g.beginPath();
-          g.arc(c.x * z + px, c.y * z + py, i === 0 ? (polyHot ? 9 : 6) : 3.5, 0, Math.PI * 2);
+          g.rect(c.x * z + px - r, c.y * z + py - r, 2 * r, 2 * r);
           g.fillStyle = i === 0 ? (polyHot ? "rgba(255,212,13,1)" : "rgba(255,212,13,0.4)") : "rgba(255,212,13,0.95)";
           g.fill();
           g.strokeStyle = "rgba(0,0,0,0.7)";

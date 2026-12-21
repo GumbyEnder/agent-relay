@@ -106,8 +106,9 @@
       flex: 1 1 320px;
       min-width: 0;
     }
+    /* z-index: the box's hexagon clip (shapes.css) paints it in the positioned layer, after this icon. */
     .ao-field svg {
-      position: absolute; left: 0.85rem; top: 50%; width: 18px; height: 18px; margin-top: -9px;
+      position: absolute; z-index: 1; left: 0.85rem; top: 50%; width: 18px; height: 18px; margin-top: -9px;
       fill: none; stroke: #8a8a8a; stroke-width: 2; stroke-linecap: round; pointer-events: none;
     }
     #aoQ {

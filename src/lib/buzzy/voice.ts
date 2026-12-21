@@ -33,6 +33,8 @@ export const VOICE_NAME = env("BZ_VOICE_NAME") || "alloy";
 export const VOICE_FORMAT = env("BZ_VOICE_FORMAT") || "pcm16";
 
 export interface VoiceHandlers {
+  /** End a settled readback when its response stream disconnects. */
+  signal?: AbortSignal;
   /** Text as it arrives — render it live, never wait for the full reply. */
   onText?: (text: string) => void;
   /** Base64 audio chunk + its container format. */
@@ -131,8 +133,10 @@ export async function voiceCompletion(
   const decoder = new TextDecoder();
   for (;;) {
     const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    // Some streams use CRLF or close immediately after the last finish
+    // frame. Flush it once, including any multibyte text split across reads.
+    buffer += done ? decoder.decode() + "\n\n" : decoder.decode(value, { stream: true });
+    buffer = buffer.replace(/\r\n/g, "\n");
     // SSE frames are separated by a blank line; keep the tail for the next read.
     let idx: number;
     while ((idx = buffer.indexOf("\n\n")) !== -1) {
@@ -170,7 +174,7 @@ export async function voiceCompletion(
         const audio = delta.audio;
         if (audio?.data) {
           if (ttfaMs === null) ttfaMs = Date.now() - started;
-          audioBytes += Math.floor((audio.data.length * 3) / 4);
+          audioBytes += Math.floor((audio.data.replace(/=+$/, "").length * 3) / 4);
           handlers.onAudio?.(audio.data, format);
         }
         if (audio?.transcript) {
@@ -187,6 +191,7 @@ export async function voiceCompletion(
         }
       }
     }
+    if (done) break;
   }
 
   // Some providers return the spoken words only in the transcript stream.
