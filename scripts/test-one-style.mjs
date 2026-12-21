@@ -104,4 +104,54 @@ for (const f of readdirSync(new URL('../public/buzzy/', import.meta.url)).filter
   assert.doesNotMatch(source, /border-radius\s*:[^;{}]*!important/i, `${f}: important radius overrides shared controls`);
   assert.doesNotMatch(source, /clip-path\s*:[^;{}]*!important/i, `${f}: important clip overrides shared controls`);
 }
+// Square corners everywhere (owner, 2026-12-16: "Make sure nothing has rounded edges in the whole UI
+// from end to end"), and the search boxes take the buttons' elongated hexagon ("make it so that the
+// search box is the same shape as one of those buttons with the square edges").
+{
+  const flat = stripped(css);
+  assert.match(flat, /\*,\s*\*::before,\s*\*::after\s*\{\s*border-radius:\s*0\s*!important;\s*\}/, 'one rule squares every box and pseudo-element');
+  for (const pseudo of ['::file-selector-button', '::-webkit-color-swatch', '::-moz-color-swatch', '::-webkit-media-controls-enclosure', '::-webkit-media-controls-panel']) {
+    assert.match(flat, new RegExp(`(^|\\n)${pseudo.replace(/[-:]/g, (c) => `\\${c}`)}\\s*\\{\\s*border-radius:\\s*0\\s*!important;\\s*\\}`), `${pseudo} squared in a rule of its own`);
+  }
+  assert.match(flat, /input:is\(\[type="checkbox"\], \[type="radio"\]\):not\(\[data-bz-native\]\)\s*\{[^}]*appearance:\s*none\s*!important/, 'tick boxes and choice dots are drawn by BeeZilla, not the browser');
+  assert.match(flat, /input\[type="radio"\]:not\(\[data-bz-native\]\)\s*\{[^}]*clip-path:\s*polygon\(50% 0%,93\.3013% 25%/, 'a choice dot is a regular hexagon');
+  assert.match(flat, /input\[type="range"\]:not\(\[data-bz-native\]\)::-webkit-slider-thumb\s*\{[^}]*appearance:\s*none/, 'slider knobs are square');
+  const fieldRule = flat.match(/:where\(([^)]*\.bz-search[^)]*)\)\s*\{([^}]*)\}/);
+  assert.ok(fieldRule, 'search boxes have their own shape rule');
+  assert.match(fieldRule[2], /clip-path:\s*polygon\(var\(--bz-tip\) 0, calc\(100% - var\(--bz-tip\)\) 0, 100% 50%/, 'search boxes take the buttons\' elongated hexagon');
+  const shapeScriptFields = shapeScript.match(/var fieldSelector = '([^']+)'/);
+  assert.ok(shapeScriptFields, 'shapes.js lists the search boxes it outlines');
+  assert.deepEqual(shapeScriptFields[1].split(/,\s*/).sort(), fieldRule[1].split(/,\s*/).sort(), 'shapes.css and shapes.js name the same search boxes');
+  assert.match(shapeScript, /function outlineField\(el\)/, 'search boxes get a whole outline (a clip cuts a CSS border off the slants)');
+  assert.match(shapeScript, /stroke-width="' \+ \(2 \* line\) \+ '"/, 'the outline sits on the clip edge at twice the border width');
+  assert.doesNotMatch(shapeScript, /'stroke-linejoin','round'/, 'the keyboard focus ring has sharp corners');
+  assert.match(read('public/buzzy/options.html'), /\.ao-field svg \{\s*position: absolute; z-index: 1;/, 'the options search icon paints above its clipped box');
+  // High-contrast (forced colours) mode repaints the backgrounds these are drawn with (outside review, 2026-12-16).
+  const forced = [...flat.matchAll(/@media \(forced-colors: active\) \{([\s\S]*?)\n\}/g)].map((m) => m[1]).join('\n');
+  assert.match(forced, /:where\(\.bz-search, #fwSearchInput, #aoQ, #rwSearch, \[data-bz-shaped-field\]\) \{ clip-path: none !important; \}/, 'search boxes are plain bordered boxes in high-contrast mode');
+  assert.match(forced, /outline: 2px solid Highlight !important/, '…with a system-colour focus ring');
+  assert.match(forced, /input:is\(\[type="checkbox"\], \[type="radio"\], \[type="range"\]\):not\(\[data-bz-native\]\) \{ appearance: auto !important;/, 'tick boxes, choice dots and sliders are the browser\'s own in high-contrast mode');
+  assert.match(flat, /:where\(label\):has\(> input\[type="radio"\]:not\(\[data-bz-native\]\):focus-visible\) \{ outline: 2px solid/, 'a focused choice dot also marks its option, for light panels');
+  assert.match(flat, /@supports selector\(::-webkit-scrollbar\) \{\s*@media not all and \(forced-colors: active\)/, 'square scroll bars leave high-contrast mode alone');
+}
+// Rounded corners drawn by script or in SVG, which the CSS rule cannot reach.
+assert.doesNotMatch(read('public/buzzy/voice-stage.js'), /arcTo\(/, 'the voice level bars are square');
+assert.doesNotMatch(read('public/buzzy/sketch.html').match(/polyDraft\.points\.forEach[\s\S]{0,400}/)[0], /\.arc\(/, 'polygon corner handles are square');
+for (const f of ['public/buzzy/brain.js', 'public/buzzy/agents.js', 'public/buzzy/privacy.js', 'public/buzzy/browse.js', 'public/buzzy/code-monkey.js', 'public/buzzy/orchestrate.html']) {
+  assert.doesNotMatch(read(f), /<rect\b[^>]*\brx=/, `${f}: icon rectangles are square`);
+}
+assert.doesNotMatch(read('public/buzzy/talk.html').match(/id="bzCopy"[\s\S]*?<\/button>/)[0], /\brx=|a2 2/, 'the Copy page link icon is square');
+for (const line of read('public/buzzy/icons/bz-icons.svg').split('\n').filter((l) => /<symbol id="/.test(l) && !/id="tool-rrect"/.test(l))) {
+  assert.doesNotMatch(line, /<rect\b[^>]*\brx=/, `sprite ${line.match(/id="([^"]+)"/)[1]}: square frame (only the rounded-rectangle tool shows a rounded one)`);
+}
+// The desktop Settings window and the shared-page view do not load shapes.css; nor does an email.
+assert.doesNotMatch(read('public/buzzy/settings.html'), /border-radius:\s*(?!0\s*;)[^;\s][^;]*;/, 'desktop Settings: square corners');
+assert.match(read('public/buzzy/settings.html'), /input\[type="radio"\] \{[^}]*clip-path: polygon\(50% 0%,93\.3013% 25%/, 'desktop Settings: hexagon choice dots');
+assert.match(read('public/buzzy/settings.html'), /select \{[^}]*appearance: none/, 'desktop Settings: a square drop-down');
+assert.doesNotMatch(read('src/lib/buzzy/pageShare.ts'), /border-radius/, 'a shared page has square corners');
+assert.doesNotMatch(read('src/lib/mailer.ts'), /border-radius/, 'sign-in and verify emails have square buttons');
+for (const f of ['public/buzzy/shared.html', 'public/buzzy/join.html']) {
+  assert.match(read(f), /href="\/buzzy\/shapes\.css"/, `${f}: a standalone page still loads the square-corner rule`);
+}
 console.log('one-style: shared shapes, migrated accents and calm scrollbars passed');
+console.log('one-style: square corners everywhere, hexagon search boxes passed');
