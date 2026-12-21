@@ -115,6 +115,63 @@ function normKey(s: string): string {
 }
 
 /**
+ * QA bug (room 17942, CR-85 card FAIL): when a draft wrote its timeline as ONE
+ * paragraph — "December 2, 2026: Delivery… December 23, 2026: Deadline to send…
+ * December 28, 2026: Deadline to ship…" — extractStatedDates keyed events by
+ * (date, whole line), so every dated sentence in the paragraph lifted as the
+ * SAME whole-paragraph item: the past Dec 2 fact leaked onto the card and the
+ * Dec 28 step was swallowed (both items dated 2026-12-23). Splitting the line
+ * into sentence units BEFORE the past/narration filter keeps each stated step
+ * as its own item with its own date.
+ * Split rule: a period followed by whitespace and a NEW SENTENCE (next char
+ * uppercase). That never fires inside "2026.12" (no space), inside "Dec. 23"
+ * (digit follows), or inside an ellipsis (lowercase/period follows) — those
+ * lines keep the whole-line fallback, exactly today's behaviour.
+ */
+function sentenceUnits(line: string): string[] {
+  const parts = String(line ?? "")
+    .split(/(?<=\.)[ \t\n]+(?=[A-Z])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return parts.length ? parts : [String(line ?? "").trim()].filter(Boolean);
+}
+
+/**
+ * The sentence unit of `line` that states `date`, else null. extractStatedDates
+ * found the date in this line, so some unit states it; if none does (paranoia),
+ * the caller falls back to the whole line — never to nothing.
+ */
+function unitStatingDate(line: string, date: string): string | null {
+  for (const unit of sentenceUnits(line)) {
+    const r = extractStatedDates(unit);
+    if (r.ok && r.events.some((e) => e.date === date)) return unit.trim();
+  }
+  return null;
+}
+
+/**
+ * Rewrite every stated event's title/source to the sentence unit that states
+ * its date (room 17942). The past/narration filter, the date tie, the merge
+ * and the model prompt then each see ONE step, not the paragraph around it.
+ * An event whose date no unit states keeps its whole line — the split never
+ * drops an event. Same (date, unit) pairs from two lines collapse to one.
+ */
+function sentenceSplitEvents(events: StatedEvent[]): StatedEvent[] {
+  const seen = new Set<string>();
+  const out: StatedEvent[] = [];
+  for (const ev of events) {
+    const line = String(ev.source ?? ev.title ?? "").trim();
+    const unit = line ? unitStatingDate(line, ev.date) : null;
+    if (!unit) { out.push(ev); continue; }
+    const key = `${ev.date}|${unit}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ date: ev.date, title: unit.replace(/\s+/g, " ").slice(0, 100), source: unit });
+  }
+  return out;
+}
+
+/**
  * Order the card do → expect → watch (dated-first inside each kind), then
  * apply the ceiling RESERVING ROOM FOR STATED-DATE ITEMS: every dated item
  * keeps a slot and undated steps are dropped first — across kinds — so a date
@@ -187,7 +244,10 @@ function isPastStatedDate(evDate: string, today: Date | null): boolean {
 export function deriveFollowThrough(text: string, today: Date | null = null): DerivedFollowThrough {
   const body = String(text ?? "");
   const stated = extractStatedDates(body);
-  const statedEvents: StatedEvent[] = (stated.ok ? stated.events : [])
+  // Room 17942: split multi-date lines into sentence units BEFORE the
+  // past/narration filter, so a timeline written as ONE paragraph lifts each
+  // dated step separately and the past fact drops out with its own sentence.
+  const statedEvents: StatedEvent[] = sentenceSplitEvents(stated.ok ? stated.events : [])
     .filter((ev) => !isPastStatedDate(ev.date, today));
   const lines = body.split("\n").map((l) => l.trim()).filter(Boolean);
   const items: FollowThroughItem[] = [];
@@ -429,7 +489,7 @@ export function composeFollowThrough(
   if (!derived.actionable) return null;
 
   const stated = extractStatedDates(body);
-  const statedEvents = stated.ok ? stated.events : [];
+  const statedEvents = sentenceSplitEvents(stated.ok ? stated.events : []);
   let gated = gateProposedItems(proposed, statedEvents, body);
   // The gate keeps a date the document STATES and TIES — but a past date is
   // a timeline fact however well-tied it is: the hostile QA proposal (the
@@ -560,8 +620,10 @@ export function parseFollowThroughProposals(raw: string): Array<{ text: string; 
 export async function proposeFollowThroughSteps(opts: ProposeOptions): Promise<Array<{ text: string; kind: string; date?: string }> | null> {
   try {
     const stated = extractStatedDates(opts.approvedText);
+    // Room 17942: one dated sentence per stated line, so the model sees the
+    // step that states each date instead of a whole timeline paragraph.
     const statedLines = stated.ok && stated.events.length
-      ? stated.events.map((e) => `${e.date} — "${String(e.source).slice(0, 100)}"`)
+      ? sentenceSplitEvents(stated.events).map((e) => `${e.date} — "${String(e.source).slice(0, 100)}"`)
       : ["(none — omit every date)"];
     const user = [
       opts.title ? `Work item title: ${opts.title}` : "",

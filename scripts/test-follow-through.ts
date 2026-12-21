@@ -173,6 +173,65 @@ console.log("future steps and their stated dates survive the derivation (room 17
   check("no line was dropped", d.items.length === 5, shown);
 }
 
+// Live QA on a68595ff (room 17942, CR-85 card FAIL): the revised draft wrote
+// its Timeline as ONE paragraph — "December 2, 2026: Delivery of the initial
+// unit. December 23, 2026: Deadline to send… December 28, 2026: Deadline to
+// ship…" — and extractStatedDates keys events by (date, whole line), so the
+// card listed the WHOLE paragraph twice, both dated 2026-12-23, starting with
+// the past Dec 2 fact. The split must happen before the past/narration filter.
+console.log("a multi-sentence dated timeline lifts one item per dated sentence:");
+{
+  const PARA_DOC = [
+    "Next steps:",
+    "[Your business name] will send this response to Dana Ruiz by December 23, 2026. A replacement printer will be shipped by December 28, 2026. Dana Ruiz is asked to return the defective unit.",
+    "",
+    "Timeline:",
+    "December 2, 2026: Delivery of the initial unit. December 23, 2026: Deadline to send this response to Dana Ruiz. December 28, 2026: Deadline to ship the replacement printer.",
+  ].join("\n");
+  const TODAY = new Date("2026-12-21T12:00:00Z");
+  const d = deriveFollowThrough(PARA_DOC, TODAY);
+  const shown = d.items.map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("the paragraph document is actionable", d.actionable);
+  check("the past Dec 2 delivery fact is not on the card", !d.items.some((i) => i.date === "2026-12-02" || /initial unit/i.test(i.text)), shown);
+  check("the Dec 23 deadline survives with its own date", d.items.some((i) => i.date === "2026-12-23"), shown);
+  check("the Dec 28 deadline survives with its own date", d.items.some((i) => i.date === "2026-12-28"), shown);
+  check("no item is the whole timeline paragraph", !d.items.some((i) => /initial unit/.test(i.text) && /Deadline to ship/.test(i.text)), shown);
+  check("no item carries two stated dates", d.items.every((i) => (i.text.match(/December \d{1,2}, 2026/g) ?? []).length <= 1), shown);
+
+  // The compose path (model proposes the three real steps) must keep them
+  // separate and dated, and must never re-attach the paragraph.
+  const card = composeFollowThrough(PARA_DOC, [
+    { text: "Send this response to Dana Ruiz", kind: "do", date: "2026-12-23" },
+    { text: "Ship the replacement printer", kind: "do", date: "2026-12-28" },
+    { text: "Ask Dana Ruiz to return the defective unit", kind: "do" },
+  ], { jobId: "job_para", generatedAt: TODAY });
+  const cardShown = (card?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("the card renders", card !== null);
+  check("card: no past fact from the timeline paragraph", !(card?.items ?? []).some((i) => /initial unit/i.test(i.text)), cardShown);
+  check("card: the send step keeps December 23", (card?.items ?? []).some((i) => /send this response/i.test(i.text) && i.date === "2026-12-23"), cardShown);
+  check("card: the ship step keeps December 28", (card?.items ?? []).some((i) => /replacement printer/i.test(i.text) && i.date === "2026-12-28"), cardShown);
+  check("card: the undated return step stays undated", (card?.items ?? []).some((i) => /return the defective unit/i.test(i.text) && i.date === null), cardShown);
+  check("card: no whole-paragraph item", !(card?.items ?? []).some((i) => /initial unit/.test(i.text) && /Deadline/.test(i.text)), cardShown);
+
+  // The derivation-only fallback (model null) keeps the same promise.
+  const fb = composeFollowThrough(PARA_DOC, null, { jobId: "job_para2", generatedAt: TODAY });
+  const fbShown = (fb?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("fallback: no past fact", !(fb?.items ?? []).some((i) => i.date === "2026-12-02" || /initial unit/i.test(i.text)), fbShown);
+  check("fallback: both future deadlines are dated separately", (fb?.items ?? []).some((i) => i.date === "2026-12-23") && (fb?.items ?? []).some((i) => i.date === "2026-12-28"), fbShown);
+
+  // Split-rule guards: no ". " + uppercase inside the sentence means ONE unit.
+  // (Abbreviated "Dec 23, 2026" states no event at all today — calendarDates
+  // maps "dec" to month 13, a pre-existing bug reported separately in room;
+  // this PR does not widen into that module.)
+  const guardDoc = "Send the summary by December 23, 2026 and confirm the schedule.";
+  const guardStated = extractStatedDates(guardDoc);
+  check("the guard sentence states one date", guardStated.ok && guardStated.events.length === 1 && guardStated.events[0]!.date === "2026-12-23", JSON.stringify(guardStated));
+  const guardItem = deriveFollowThrough(guardDoc, new Date("2026-12-21T12:00:00Z"));
+  check("a sentence with no '. ' boundary lifts as one item", guardItem.items.length === 1 && guardItem.items[0]!.text === guardDoc, JSON.stringify(guardItem.items));
+  const single = deriveFollowThrough("The launch is on January 5, 2027.", new Date("2026-12-21T12:00:00Z"));
+  check("a single-sentence line lifts unchanged", single.items.length === 1 && single.items[0]!.text === "The launch is on January 5, 2027." && single.items[0]!.date === "2027-01-05", JSON.stringify(single.items));
+}
+
 console.log("the gate: a stated date is a fact only for the line that states it:");
 {
   const QA_DOC = [
