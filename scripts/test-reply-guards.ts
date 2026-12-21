@@ -1691,6 +1691,9 @@ expect(
   // string renderer had exactly one caller (the body); the pins below hold the rule.
   expect("the node renderer defines the chip rule", mdSrc.includes("doc-chip") && mdSrc.includes("[^[\\]\\n]{1,90}"), true);
   expect("the bubble paints reply bodies through the node renderer", talkSrc.includes("data-bz-reply") && talkSrc.includes("BeeZillaReplyMarkdown.renderInto"), true);
+  // CR-61 (room 17907/17911): the reply body is bulletized before it reaches the
+  // renderer — the pin that replaced the string-pipeline one when the bubble went node.
+  expect("the reply body is bulletized before painting", /bulletize\(shown\)/.test(talkSrc), true);
   expect("a same-origin document route is chipped", mdSrc.includes("/api\\/buzzy\\/documents"), true);
   expect("an .ics chip downloads", mdSrc.includes("format=ics") && mdSrc.includes("download"), true);
 
