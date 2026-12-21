@@ -168,7 +168,8 @@ for (const [name, text, expected] of [
   // 2. The duplicate player's <source> tag stayed visible next to fallback text.
   ["the review's own example", '<audio controls><source src=x>fallback</audio>', 'fallback'],
   ["source and fallback after a caption", 'Here it is. <audio controls><source src="x.mp3" type="audio/mpeg">Your browser cannot play this.</audio>', 'Here it is. Your browser cannot play this.'],
-  ["two sources and fallback on their own lines", '<audio controls>\n  <source src="a.ogg">\n  <source src="a.mp3">\n  Not supported.\n</audio>', 'Not supported.'],
+  // The fallback line keeps its own indentation, as it would after kept text.
+  ["two sources and fallback on their own lines", '<audio controls>\n  <source src="a.ogg">\n  <source src="a.mp3">\n  Not supported.\n</audio>', '  Not supported.'],
 ]) test(`f0e10070 review: ${name}`, () => assert.equal(run(text, true), expected));
 
 // Two scans were quadratic: pairing many backtick runs on one line, and a "<"
@@ -414,3 +415,132 @@ test("speed: many tags that all end at one far > are checked quickly", () => {
   assert.equal(result, tags);
   assert.ok(ms < 1500, `took ${ms.toFixed(1)} ms of CPU`);
 });
+
+// Seventh review (DeepSeek, round 6): inside an HTML block an unclosed
+// comment or raw text keeps the rest of the block, and before any kept text
+// the next line keeps its indentation. Also CommonMark's other raw HTML: in
+// Markdown a processing instruction, a declaration or a CDATA section is kept
+// whole like a comment; in an HTML block the browser reads any other "<?",
+// "<!" or "</" that starts no tag as a comment up to its first ">".
+for (const [name, text, expected] of [
+  ["an unclosed script on a later line of an HTML block", '<div>\n<script>\n<audio src="/x"></audio>\n</div>', '<div>\n<script>\n<audio src="/x"></audio>\n</div>'],
+  ["an unclosed comment on a later line of an HTML block", '<div>\n<!-- <audio src="/x"></audio>\n</div>', '<div>\n<!-- <audio src="/x"></audio>\n</div>'],
+  ["an unclosed style on a later line of an HTML block", '<div>\n<style>\n<audio src="/x"></audio>\n</div>', '<div>\n<style>\n<audio src="/x"></audio>\n</div>'],
+  ["an unclosed textarea on a later line of an HTML block", '<div>\n<textarea>\n<audio src="/x"></audio>\n</div>', '<div>\n<textarea>\n<audio src="/x"></audio>\n</div>'],
+  ["after the HTML block Markdown reads on", '<div>\n<!-- x\n</div>\n\n<audio src="/x"></audio>', '<div>\n<!-- x\n</div>'],
+  ["the first kept line keeps its indentation", '<audio></audio>\n  Hello', '  Hello'],
+  ["the first kept line keeps its indentation after a CRLF", '<audio></audio>\r\n  Hello', '  Hello'],
+  ["but not so much that it would become code", '<audio></audio>\n    Hello', 'Hello'],
+  ["a declaration keeps a tag-like text", 'Here <!x <audio src="/x">> now', 'Here <!x <audio src="/x">> now'],
+  ["a processing instruction keeps it", 'Here <?x <audio src="/x"> ?> now', 'Here <?x <audio src="/x"> ?> now'],
+  ["a CDATA section keeps it", 'Here <![CDATA[ <audio src="/x"> ]]> now', 'Here <![CDATA[ <audio src="/x"> ]]> now'],
+  ["a processing instruction is raw HTML to its end", 'Here <?x > <audio controls></audio> ?> now', 'Here <?x > <audio controls></audio> ?> now'],
+  ["an unclosed processing instruction is text", 'Here <?x <audio src="/x"> now', 'Here <?x now'],
+  ["a declaration starts with a letter", 'Here <!1 <audio src="/x">> now', 'Here <!1 > now'],
+  ["a processing instruction ends with its paragraph", 'Here <?x <audio src="/x">\n\n?> now', 'Here <?x\n\n?> now'],
+  ["a bogus comment in an HTML block: <!", '<div>\n<!x <audio controls src="/x">\n</div>', '<div>\n<!x <audio controls src="/x">\n</div>'],
+  ["a bogus comment in an HTML block: </", '<div>\n</ <audio controls src="/x">\n</div>', '<div>\n</ <audio controls src="/x">\n</div>'],
+  ["a bogus comment in an HTML block: <?", '<div>\n<? <audio controls src="/x">\n</div>', '<div>\n<? <audio controls src="/x">\n</div>'],
+  ["a player after a bogus comment is real", '<div>\n<!x> <audio controls src="/x"></audio>\n</div>', '<div>\n<!x>\n</div>'],
+  ["a bogus comment ends at its first >", '<div>\n<!x\n<audio controls src="/x"></audio>\n</div>', '<div>\n<!x\n<audio controls src="/x">\n</div>'],
+  ["</> starts no comment", '<div>\n</> <audio controls src="/x"></audio>\n</div>', '<div>\n</>\n</div>'],
+  ["a declaration ends at a > that is no quote marker", '> Here <!x\n> <audio src="/x">> now', '> Here <!x\n> <audio src="/x">> now'],
+]) test(`seventh review: ${name}`, () => assert.equal(run(text, true), expected));
+
+// The two tag readers against references spelled out here, on random tags
+// (a fixed seed, so the same cases every run): CommonMark's tag grammar as
+// the regular expression the cleanup used to run per tag, and the browser's
+// tokenizer states read one tag at a time.
+{
+  let seed = 20261221;
+  const random = count => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return Math.floor(seed / 2147483648 * count);
+  };
+  const space = "(?:[ \\t]+(?:\\r?\\n[ \\t]*)?|\\r?\\n[ \\t]*)";
+  const optionalSpace = "[ \\t]*(?:\\r?\\n[ \\t]*)?";
+  const value = "(?:[^\"'=<>`\\x00-\\x20]+|'[^']*'|\"[^\"]*\")";
+  const grammar = new RegExp("^<[a-z][a-z0-9-]*(?:" + space + "[a-z_:][a-z0-9_.:-]*(?:" + optionalSpace + "=" + optionalSpace +
+    value + ")?)*" + optionalSpace + "\\/?>$", "i");
+  // Mostly well-formed attributes, now and then broken by a stray piece.
+  const separators = [" ", "\t", "\n", "\r\n", "  ", " \n ", "\f", "\r"];
+  const names = ["a", "B", "_c", ":d", "e.f", "g-h", "x1"];
+  const values = ["v", "v/", "'q'", '"q"', "'a b'", '"a\'b"', "''", '""', "'>'", '">"'];
+  const strays = [" ", "\n", "\r", "\f", "=", "/", '"', "'", "\u0001", "\u00a0", ">"];
+  const pick = list => list[random(list.length)];
+  const randomAttributes = () => {
+    let attributes = "";
+    for (let count = random(4); count > 0; count--) {
+      attributes += pick(separators) + pick(names);
+      if (random(2)) attributes += (random(3) ? "" : pick(separators)) + "=" + (random(3) ? "" : pick(separators)) + pick(values);
+    }
+    if (random(4) === 0) attributes += pick(separators);
+    for (let count = random(3) === 0 ? 1 + random(2) : 0; count > 0; count--) {
+      const at = random(attributes.length + 1);
+      attributes = attributes.slice(0, at) + pick(strays) + attributes.slice(at);
+    }
+    return attributes;
+  };
+  // Lines inside a tag must go on with the paragraph (no blank line, no
+  // block start) for the regular expression alone to be the reference.
+  const staysInParagraph = tag => tag.split("\n").slice(1).every(line => {
+    const first = line.replace(/^[ \t\r\f]*/, "")[0] ?? "";
+    return (/[a-zA-Z"'/:._\u00a0]/.test(first) || first === "\u0001") && !/^ {4}/.test(line.replace(/\t/g, "    "));
+  });
+  // Where the browser ends a tag: 0 name, 1 before a name, 2 a name or after
+  // one, 3 before a value, 4 and 5 quoted values, 6 an unquoted value.
+  const browserEnd = (text, from) => {
+    let state = 0;
+    for (let p = from; p < text.length; p++) {
+      const char = text[p];
+      const blank = " \t\n\r\f".includes(char);
+      if (state === 4 || state === 5) {
+        if (char === (state === 4 ? '"' : "'")) state = 1;
+        continue;
+      }
+      if (char === ">") return p;
+      if (char === "<") return -1;
+      if (state === 0) state = blank || char === "/" ? 1 : 0;
+      else if (state === 1) state = blank || char === "/" ? 1 : 2;
+      else if (state === 2) state = char === "=" ? 3 : char === "/" ? 1 : 2;
+      else if (state === 3) state = blank ? 3 : char === '"' ? 4 : char === "'" ? 5 : 6;
+      else state = blank ? 1 : 6;
+    }
+    return -1;
+  };
+  test("random tags: a tag by CommonMark's grammar is kept whole, text that is no tag is read through", () => {
+    let checked = 0;
+    for (let k = 0; k < 4000; k++) {
+      const before = randomAttributes();
+      const after = randomAttributes();
+      const tag = "<x" + before + ' t="<audio src=y>"' + after + ">";
+      if (!staysInParagraph(tag)) continue;
+      checked++;
+      const output = run("Here " + tag + " now", true);
+      // The tag is what the browser reads up to its ">"; the player inside
+      // its quoted value stays only when that is a tag by the grammar.
+      const end = browserEnd(tag, 2);
+      const read = end < 0 ? "" : tag.slice(0, end + 1);
+      assert.equal(output.includes("<audio src=y>"), grammar.test(read) && read.includes("<audio src=y>"), JSON.stringify(tag));
+    }
+    assert.ok(checked > 1000, `only ${checked} cases`);
+  });
+  test("random tags: a player look-alike goes up to where the browser ends it", () => {
+    let checked = 0;
+    for (let k = 0; k < 4000; k++) {
+      const attributes = randomAttributes();
+      if (!staysInParagraph("<audio" + attributes)) continue;
+      checked++;
+      const text = "Here <audio" + attributes + ">Z>Y>X now";
+      const end = browserEnd(text, 6);
+      // The name is "audio" only when the browser ends it right there.
+      const player = /[\t\n\f\r />]/.test(text[11]);
+      const expected = end < 0 || !player ? text : "Here " + text.slice(end + 1);
+      // Where the tag ends is the point here, not how the spaces around a
+      // removal are tidied: runs of ASCII whitespace compare as one space.
+      const spaces = string => string.replace(/[ \t\r\n\f]+/g, " ");
+      assert.equal(spaces(run(text, true)), spaces(expected), JSON.stringify(text));
+    }
+    assert.ok(checked > 1000, `only ${checked} cases`);
+  });
+}

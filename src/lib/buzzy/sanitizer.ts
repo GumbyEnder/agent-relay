@@ -541,6 +541,13 @@ export function stripAttachedAudioMarkup(text: string): string {
   }
   const runFinders = new Map<number, (from: number) => number>();
   const nextCommentEnd = firstAtOrAfter([...text.matchAll(/-->/g)].map(m => m.index));
+  // CommonMark's other raw HTML: a processing instruction ends at "?>", a
+  // declaration at its first ">" (not a blockquote marker), CDATA at "]]>".
+  const nextInstructionEnd = firstAtOrAfter([...text.matchAll(/\?>/g)].map(m => m.index));
+  const nextCdataEnd = firstAtOrAfter([...text.matchAll(/]]>/g)].map(m => m.index));
+  const closers: number[] = [];
+  for (let p = text.indexOf(">"); p >= 0; p = text.indexOf(">", p + 1)) if (!quoteMarkers[p]) closers.push(p);
+  const nextCloser = firstAtOrAfter(closers);
   const rawEnds = new Map<string, number[]>();
   const rawEndAfter = new Map<number, number>();
   for (const m of text.matchAll(/<\/(script|style|textarea)[\t\n\f\r ]*>/gi)) {
@@ -581,7 +588,34 @@ export function stripAttachedAudioMarkup(text: string): string {
         const close = nextCommentEnd(i + 2);
         if (blockEnd !== undefined) { i = keep(i, close >= 0 && close < blockEnd ? close + 3 : blockEnd); continue; }
         if (close >= 0 && close < stop) { i = keep(i, close + 3); continue; }
+        // In an HTML block an unclosed comment runs on to the block's end.
+        if (rawHtml[i] === 1) { i = keep(i, stop); continue; }
       }
+      // CommonMark's other raw HTML in Markdown (a processing instruction, a
+      // declaration, a CDATA section) is kept whole like a comment: nothing
+      // in it is a tag. In an HTML block the browser reads any other "<?",
+      // "<!" or "</" that starts no tag as a comment up to its first ">" (to
+      // the block's end when there is none).
+      const second = text[i + 1];
+      let otherEnd = -1;
+      if (rawHtml[i] === 1) {
+        if (second === "?" || (second === "!" && !text.startsWith("<!--", i)) ||
+            (second === "/" && i + 2 < n && !/[a-z>]/i.test(text[i + 2]))) {
+          const closer = nextCloser(i + 2);
+          const limit = blockEnd ?? stop;
+          otherEnd = closer >= 0 && closer < limit ? closer + 1 : limit;
+        }
+      } else if (second === "?") {
+        const close = nextInstructionEnd(i + 2);
+        if (close >= 0 && close + 1 < stop) otherEnd = close + 2;
+      } else if (second === "!" && /[a-z]/i.test(text[i + 2] ?? "")) {
+        const closer = nextCloser(i + 2);
+        if (closer >= 0 && closer < stop) otherEnd = closer + 1;
+      } else if (text.startsWith("<![CDATA[", i)) {
+        const close = nextCdataEnd(i + 9);
+        if (close >= 0 && close + 2 < stop) otherEnd = close + 3;
+      }
+      if (otherEnd >= 0) { i = keep(i, otherEnd); continue; }
       rawStart.lastIndex = i;
       const raw = rawStart.exec(text);
       // Raw text opens with a whole tag: by CommonMark's grammar in Markdown,
@@ -592,6 +626,8 @@ export function stripAttachedAudioMarkup(text: string): string {
         const closeEnd = close >= 0 ? rawEndAfter.get(close) ?? n : n;
         if (blockEnd !== undefined) { i = keep(i, close >= 0 && close < blockEnd ? closeEnd : blockEnd); continue; }
         if (close >= 0 && close < stop) { i = keep(i, closeEnd); continue; }
+        // In an HTML block unclosed raw text runs on to the block's end.
+        if (rawHtml[i] === 1) { i = keep(i, stop); continue; }
       }
       // A tag by the grammar ends where the browser's reading ends it, so
       // the browser's reading delimits a tag; the grammar then decides.
@@ -715,6 +751,13 @@ export function stripAttachedAudioMarkup(text: string): string {
       } else {
         result += before || after;
       }
+    } else if (end < text.length && after.includes("\n")) {
+      // Before any kept text the next line still keeps its indentation,
+      // unless that much would turn it into indented code (four columns).
+      const indent = after.slice(after.lastIndexOf("\n") + 1);
+      let width = 0;
+      for (const char of indent) width += char === "\t" ? 4 - width % 4 : 1;
+      if (width < 4) result += indent;
     }
     cursor = end;
   }
