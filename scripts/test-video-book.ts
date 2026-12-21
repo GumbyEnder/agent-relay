@@ -301,6 +301,41 @@ console.log("the picture prompt carries no spoken words:");
   ok("the scene writer never opens narration with a greeting", /Never open narration with a greeting/.test(vbJob.prompts.SCENE_SYSTEM));
 }
 
+// ── 8d. An unstarted sheet waits when the book is not running (QA bug E, room 17135 item 5) ────
+// Two character-sheet cards spun WORKING for 25 min while the book sat at the $3 starter budget
+// hold: the board card was told the player's display text, not the book's status, and every sheet
+// without a picture read as "running". The board now gets the raw status and a held/stopped/failed
+// book marks its unstarted sheets WAITING with what they wait for.
+{
+  console.log("unstarted sheet cards wait when the book is not running:");
+  const cast = [{ id: "ezekiel", name: "Ezekiel", kind: "person", look: "an old prophet", head: "a weathered face", speaks: true, gender: "male", age: "old" }];
+  const data = {
+    v: 1,
+    brief: { title: "Ezekiel", audience: "everyone" },
+    pillars: { brand: "", palette: [], look: "warm", feel: "wonder", emotion: "awe", writing: "plain", music: "quiet", era: "", rules: [] },
+    cast,
+    scenes: [],
+    questions: [],
+  } as unknown as import("../src/lib/buzzy/videoBook").BookData;
+  const sheet = (bookState?: string, heldFor?: string | null) =>
+    VB.layoutBoard("vb_test_e", data, { x: 0, y: 0 }, bookState === undefined && heldFor === undefined ? {} : { bookState, heldFor })
+      .cards.find((c) => c.id.includes("-cast-"))!;
+  const running = sheet("running");
+  ok("a running book still shows the sheet being made", running.state === "running" && running.body!.startsWith("Making the sheet…"), `${running.state} ${running.body}`);
+  const heldBudget = sheet("held", "budget");
+  ok("a budget hold waits, honestly", heldBudget.state === "waiting" && heldBudget.body!.startsWith("Waiting for the budget — made next when the book goes again"), `${heldBudget.state} ${heldBudget.body}`);
+  ok("a quota hold says what it waits for", sheet("held", "quota").body!.includes("today's picture or music limit"));
+  ok("a provider hold says what it waits for", sheet("held", "provider").body!.includes("Waiting for the picture maker"));
+  ok("an unknown hold waits for the person's answer", sheet("held", null).body!.includes("Waiting for your answer"));
+  ok("a stopped book's sheets wait", sheet("stopped").state === "waiting" && sheet("stopped").body!.includes("the book is stopped"));
+  ok("a failed book's sheets wait", sheet("failed").state === "waiting" && sheet("failed").body!.includes("stopped by a problem"));
+  ok("a finished book's sheets do not claim to be made", sheet("done").state === "waiting" && sheet("done").body!.includes("The book is finished"));
+  const made = VB.layoutBoard("vb_test_e", { ...data, cast: [{ ...cast[0], sheet: { url: "/api/buzzy/assets/9" } }] } as unknown as import("../src/lib/buzzy/videoBook").BookData, { x: 0, y: 0 }, { bookState: "held", heldFor: "budget" })
+    .cards.find((c) => c.id.includes("-cast-"))!;
+  ok("a sheet that exists never waits", made.state === undefined, String(made.state));
+  const omitted = VB.layoutBoard("vb_test_e", data, { x: 0, y: 0 }).cards.find((c) => c.id.includes("-cast-"))!;
+  ok("no status given keeps the old running behaviour", omitted.state === "running", String(omitted.state));}
+
 // ── 9. The whole job ──────────────────────────────────────────────────────────────────────────
 console.log("the whole job, with a stand-in for every model:");
 const job = await import("../src/lib/buzzy/videoBookJob");
