@@ -106,6 +106,144 @@ const URL_LINE = /^\s*(?:[-*]\s+)?<?(https?:\/\/[^\s<>"']+)>?\s*$/i;
 /** Punctuation and glue that carry no meaning of their own between links. */
 const LIST_GLUE = /[\s,;]|\band\b|\bor\b/gi;
 const URL_IN_LINE = /https?:\/\/[^\s<>"')\]]+/gi;
+/** A markdown link `[…](…)`, with any sentence punctuation the model put directly
+ *  after it. A bare URL's trailing "." is consumed by URL_IN_LINE's char class;
+ *  the linked form's "." sits OUTSIDE the closing paren, and leaving it made
+ *  proseOf() non-empty so an unearned "Source: [x](url)." line survived on the
+ *  period alone (room 17302, hold item 2 on #824). */
+const MARKDOWN_LINK = /\[[^\]]*\]\([^)]*\)[.,;:!?]*/g;
+/** Bold markers. A Source label is often bolded (`**Source:**`); once the link is
+ *  gone the leftover `**` must not read as prose, or the line survives (room 17260). */
+const MARKDOWN_EMPHASIS = /\*\*|__/g;
+
+/** File extensions a "(Source: …)" note may name that are NOT web pages — the
+ *  person's own file, never an invented citation (room 17302 hold item 1:
+ *  "qa-table-2026.csv" and "sales.csv" are must-stay). */
+const NOTE_FILE_EXTENSION = new Set([
+  "csv", "tsv", "txt", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "rtf", "epub",
+  "md", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "log", "env",
+  "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "heic",
+  "mp3", "wav", "m4a", "aac", "ogg", "flac", "mp4", "mov", "webm", "mkv", "avi",
+  "zip", "gz", "tgz", "tar", "rar", "7z", "sqlite", "db",
+  "html", "htm", "css", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rb", "go", "rs", "java", "c", "h", "cpp", "sh", "ps1",
+  "eml", "msg", "vcf", "ics",
+]);
+
+/** Strip ** / __ emphasis markers (and the whitespace beside them) from the
+ *  edges of a captured note. Markdown bold can close on either side of the
+ *  colon — "(**Source:** x.com)", "(**Source: x.com**)", "(__Source:__ x.com)"
+ *  — so the captured text can still carry markers the hostname test below
+ *  would choke on (room 17350: "**" is not a valid hostname label, so the
+ *  invented citation survived). Both the label AND the note text can carry
+ *  markers ("**Source:** **x.com**"), so one pass leaves the second run at an
+ *  edge; repeat until the string stops changing (room 17364). Every changing
+ *  pass removes a marker, so the loop ends. */
+function stripNoteEmphasis(raw: string): string {
+  let out = raw;
+  for (;;) {
+    const next = out
+      .replace(/^\s*(?:\*\*|__)+\s*/, "")
+      .replace(/\s*(?:\*\*|__)+\s*$/, "")
+      .trim();
+    if (next === out) return out;
+    out = next;
+  }
+}
+
+/**
+ * Does an inline "(Source: …)" note name a web page? Only then is it an invented
+ * citation on a turn that read none: an http(s) URL, or a hostname whose last
+ * label is not a file extension. "Table 2", "my previous answer" and "your file"
+ * have no hostname at all; "qa-table-2026.csv" has one that ends in an extension.
+ * Emphasis markers around a bold label are stripped first — they are label
+ * syntax, not note content (room 17350).
+ */
+function isWebPageNote(raw: string): boolean {
+  const inner = stripNoteEmphasis(raw);
+  if (!inner) return false;
+  if (/^https?:\/\//i.test(inner)) return true;
+  const host = inner.split(/[/?#\s]/)[0]!;
+  if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(host)) return false;
+  const tld = host.slice(host.lastIndexOf(".") + 1).toLowerCase();
+  return /^[a-z]{2,}$/.test(tld) && !NOTE_FILE_EXTENSION.has(tld);
+}
+
+/** Ranges of `text` that are code: fenced blocks (a ``` / ~~~ line opens, a
+ *  closing fence of the same character ends it; an unclosed fence protects the
+ *  rest — the conservative direction) and inline `backtick` spans. */
+function codeRanges(text: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  let pos = 0;
+  let fenceChar: string | null = null;
+  let fenceLen = 0;
+  let fenceStart = 0;
+  for (const line of text.split("\n")) {
+    const trimmed = line.replace(/^[ \t]+/, "");
+    const fence = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fence) {
+      if (fenceChar === null) {
+        fenceChar = fence[1]![0]!;
+        fenceLen = fence[1]!.length;
+        fenceStart = pos;
+      } else if (fence[1]![0] === fenceChar && fence[1]!.length >= fenceLen && trimmed === fence[1]) {
+        ranges.push([fenceStart, pos + line.length]);
+        fenceChar = null;
+      }
+    }
+    pos += line.length + 1;
+  }
+  if (fenceChar !== null) ranges.push([fenceStart, text.length]);
+  const spanRe = /(`+)[\s\S]*?\1/g;
+  let m: RegExpExecArray | null;
+  while ((m = spanRe.exec(text))) ranges.push([m.index, m.index + m[0].length]);
+  return ranges;
+}
+
+/**
+ * GAP-30 follow-up, narrowed after the 17302 review of #824: on a turn that read
+ * no page, an inline "(Source: …)" note is narration the line scanner can never
+ * see — mid-sentence it is not a line, and behind a leading "(" it fails
+ * SOURCE_LINE, so the shape never reaches the prose check. But the first version
+ * dropped EVERY parenthetical source note; a note only goes when it names a web
+ * page (isWebPageNote), and code is never edited (codeRanges).
+ *
+ * Whitespace: the note's preceding whitespace goes with it (the standing rule),
+ * and a note that OPENED its line takes the line's leading whitespace too —
+ * otherwise "(Source: example.com) The margin…" leaves " The margin…" with a
+ * stray leading space (17302). A line that still carries words keeps its line
+ * break, so the words never fuse to the previous line.
+ */
+function dropWebPageNotes(text: string): string {
+  const code = codeRanges(text);
+  const inCode = (s: number, e: number) => code.some(([a, b]) => s >= a && e <= b);
+  const noteRe = /\(\s*(?:\*\*|__)?sources?(?:\*\*|__)?\s*:\s*([^()]*?)\s*\)/gi;
+  let out = "";
+  let last = 0;
+  for (const m of text.matchAll(noteRe)) {
+    const start = m.index!;
+    const end = start + m[0].length;
+    if (!isWebPageNote(m[1]!)) continue;
+    if (inCode(start, end)) continue; // code is code, narration or not
+    let from = start;
+    while (from > 0 && /[ \t\r\n]/.test(text[from - 1]!)) from--;
+    const lineBreak = text.lastIndexOf("\n", start - 1);
+    const openedLine = /^\s*$/.test(text.slice(lineBreak + 1, start));
+    let to = end;
+    if (openedLine) {
+      while (to < text.length && /[ \t]/.test(text[to]!)) to++;
+      const restOfLine = to < text.length && text[to] !== "\n";
+      if (restOfLine) {
+        const nl = text.slice(from, start).lastIndexOf("\n");
+        if (nl !== -1) from = from + nl + 1; // keep the line break
+      } else if (from === 0 && to < text.length && text[to] === "\n") {
+        to++; // a note-only first line takes its break with it
+      }
+    }
+    out += text.slice(last, from);
+    last = to;
+  }
+  return out + text.slice(last);
+}
 
 /**
  * Drop a citation LINE that names a page this turn never had (CR-41, room 13696: a
@@ -131,14 +269,27 @@ const URL_IN_LINE = /https?:\/\/[^\s<>"')\]]+/gi;
  *     have invented it then, and repeating it is the same claim made twice.
  */
 export function stripUnreadCitations(text: string, allowed: Array<string | null | undefined>): string {
-  const body = String(text || "");
-  if (!body.trim()) return body;
+  const bodyIn = String(text || "");
+  if (!bodyIn.trim()) return bodyIn;
   // One normaliser for every path that compares links (devboardsgrok, room 14368 §1).
   const allow = new Set<string>();
   for (const a of allowed) for (const u of urlsIn(a)) allow.add(pageKey(u));
   const earned = (u: string) => allow.has(pageKey(u));
-  /** The line's own words, once its links and the glue between them are removed. */
-  const proseOf = (s: string) => s.replace(URL_IN_LINE, "").replace(LIST_GLUE, "").trim();
+  // GAP-30 follow-up (room 17260), narrowed after the 17302 review of #824: on a
+  // turn that read no page, an inline "(Source: …)" note naming a WEB PAGE is
+  // narration the line scanner can never see; a note naming the person's own
+  // file, table or previous answer, and anything inside code, is not. Only
+  // dropWebPageNotes goes, and only when no link could be earned at all; a turn
+  // with evidence keeps its notes for the line logic. Stripping must not empty
+  // the reply — the same rule as the citation-only guard at the end.
+  const withoutNotes = allow.size === 0 ? dropWebPageNotes(bodyIn) : bodyIn;
+  const body = withoutNotes.trim() ? withoutNotes : bodyIn;
+  /** The line's own words, once its links and the glue between them are removed.
+   *  A markdown link `[…](…)` is link content, label and target both: URL_IN_LINE
+   *  stops at the closing paren and left `[label]()` behind, which read as prose
+   *  and kept GAP-30's model-written `Source: [marketingmargin.com](https://…)`
+   *  verbatim on a turn that read no page (room 17260). */
+  const proseOf = (s: string) => s.replace(MARKDOWN_LINK, "").replace(MARKDOWN_EMPHASIS, "").replace(URL_IN_LINE, "").replace(LIST_GLUE, "").trim();
 
   // Work on the last paragraph only: a Source line is an ending, never a middle.
   const split = body.lastIndexOf("\n\n");

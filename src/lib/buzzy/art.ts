@@ -36,8 +36,14 @@ export interface ArtResult {
   model?: string;
 }
 
-/** Turn a board or a prompt into one image. */
-export async function generateImage(prompt: string, opts?: { referenceImages?: string[] }): Promise<ArtResult> {
+/**
+ * Turn a board or a prompt into one image.
+ *
+ * `aspect` ("16:9") and `size` ("1K" | "2K" | "4K") are asked for the way Gemini image models take them
+ * on OpenAI-style gateways (`image_config`); a gateway that refuses the field (400/422) is asked again
+ * without it, so a picture still comes back (a video book crops it to shape).
+ */
+export async function generateImage(prompt: string, opts?: { referenceImages?: string[]; aspect?: string; size?: string }): Promise<ArtResult> {
   const started = Date.now();
   if (!API_KEY) return { ok: false, code: "not_configured", error: "BZ_CHAT_KEY is not set" };
 
@@ -50,18 +56,28 @@ export async function generateImage(prompt: string, opts?: { referenceImages?: s
     }
   }
 
-  let res: Response;
-  try {
-    res = await fetch(`${BASE_URL}/chat/completions`, {
+  const imageConfig: Record<string, string> = {};
+  if (opts?.aspect && /^\d{1,2}:\d{1,2}$/.test(opts.aspect)) imageConfig.aspect_ratio = opts.aspect;
+  if (opts?.size && /^[124]K$/.test(opts.size)) imageConfig.image_size = opts.size;
+  const ask = (withConfig: boolean) =>
+    fetch(`${BASE_URL}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${API_KEY}` },
       body: JSON.stringify({
         model: IMAGE_MODEL,
         messages: [{ role: "user", content }],
         modalities: ["image", "text"],
+        ...(withConfig && Object.keys(imageConfig).length ? { image_config: imageConfig } : {}),
       }),
       signal: AbortSignal.timeout(180_000),
     });
+  let res: Response;
+  try {
+    res = await ask(true);
+    if ((res.status === 400 || res.status === 422) && Object.keys(imageConfig).length) {
+      await res.text().catch(() => "");
+      res = await ask(false);
+    }
   } catch (err) {
     return {
       ok: false,

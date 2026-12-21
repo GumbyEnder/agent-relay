@@ -62,7 +62,7 @@ import { withLlmOverride } from "./llm";
 import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
 import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags";
 import { searchWork, validateSearchQuery } from "./searchWork";
-import { displayJobStatus } from "./jobLifecycle";
+import { displayJobStatus, seedFirstQuestion } from "./jobLifecycle";
 import { listBoardRecipes, saveBoardRecipe, deleteBoardRecipe } from "./boardRecipes";
 import { boardBuildResponse, readBuildRequest } from "./boardOrchestrator";
 import { whiteboardRoute, WHITEBOARD_MAX_BYTES, WHITEBOARD_MAX_REQUEST_BYTES, placeCard, getWhiteboard, ownsBoard, saveWhiteboard } from "./whiteboards";
@@ -2433,26 +2433,31 @@ export default defineEventHandler(async (event) => {
     // so the client runs one post-processing path for both.
     if (voice) {
       const encoder = new TextEncoder();
+      const readout = new AbortController();
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           let closed = false;
+          let audioSent = false;
           const send = (event: string, data: unknown) => {
             if (closed) return;
             try {
               controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+              if (event === "audio") audioSent = true;
             } catch {
               closed = true;
+              readout.abort();
             }
           };
           // A turn that waits on a long tool (BeeZilla's browser doing a job) still says something
           // every 15 s: a proxy on the way closes a connection that goes quiet.
           const beat = setInterval(() => {
             if (closed) return;
-            try { controller.enqueue(encoder.encode(": ping\n\n")); } catch { closed = true; }
+            try { controller.enqueue(encoder.encode(": ping\n\n")); } catch { closed = true; readout.abort(); }
           }, 15_000);
           try {
             const result = await runTurn({
               speech: {
+                signal: readout.signal,
                 onText: (t) => send("text", { t }),
                 onAudio: (b64, format) => send("audio", { b64, format }),
               },
@@ -2483,7 +2488,7 @@ export default defineEventHandler(async (event) => {
                 llmMs: result.timings.llmMs,
                 honchoMs: result.timings.honchoMs,
                 replyChars: result.reply?.length ?? 0,
-                spoken: true,
+                spoken: audioSent && !readout.signal.aborted && !result.voiceIncomplete,
               });
             }
           } catch (err) {
@@ -2499,6 +2504,7 @@ export default defineEventHandler(async (event) => {
             }
           }
         },
+        cancel() { readout.abort(); },
       });
       return new Response(stream, {
         status: 200,
@@ -3991,7 +3997,7 @@ export default defineEventHandler(async (event) => {
       ? await sql`
           SELECT id, template, title, status, company_id, data, created_at, updated_at,
             (EXISTS (SELECT 1 FROM buzzy_chat_messages m
-                      WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id)
+                      WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id AND m.role = 'user')
              OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = buzzy_jobs.id)) AS has_started
           FROM buzzy_jobs
           WHERE user_id = ${user.id} AND company_id = ${companyFilter}
@@ -4002,7 +4008,7 @@ export default defineEventHandler(async (event) => {
       : await sql`
           SELECT id, template, title, status, company_id, data, created_at, updated_at,
             (EXISTS (SELECT 1 FROM buzzy_chat_messages m
-                      WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id)
+                      WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id AND m.role = 'user')
              OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = buzzy_jobs.id)) AS has_started
           FROM buzzy_jobs
           WHERE user_id = ${user.id}
@@ -4044,7 +4050,7 @@ export default defineEventHandler(async (event) => {
       const rows = await sql`
         SELECT id, template, title, status, company_id, data, created_at, updated_at,
           (EXISTS (SELECT 1 FROM buzzy_chat_messages m
-                    WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id)
+                    WHERE m.job_id = buzzy_jobs.id AND m.user_id = buzzy_jobs.user_id AND m.role = 'user')
            OR EXISTS (SELECT 1 FROM buzzy_job_events e WHERE e.job_id = buzzy_jobs.id)) AS has_started
         FROM buzzy_jobs
         WHERE id = ${id} AND user_id = ${user.id}
@@ -5661,6 +5667,15 @@ export default defineEventHandler(async (event) => {
                 statements,
               })}::jsonb, now())
     `;
+    // QA bug 3: the first question must survive a reload. Seed it as the
+    // job's opening assistant row (session_id stays NULL — see the helper).
+    // Best-effort: the job row above is the contract; a failed seed degrades
+    // to the pre-fix opener, it must not 500 a start whose job already exists.
+    try {
+      await seedFirstQuestion(sql, { userId: user.id, jobId, content: starter.firstQuestion });
+    } catch (err) {
+      console.error("[buzzy] first-question seed failed", { jobId, err });
+    }
     await recordTelemetry(sql, { userId: user.id, jobId, event: "project_started",
       props: { starter: starter.id, playbook: starter.playbook } });
     setResponseStatus(event, 201);
@@ -5716,11 +5731,20 @@ export default defineEventHandler(async (event) => {
                 approved: false,
               })}::jsonb, now())
     `;
+    // QA bug 3: same seeding as the start route — a reload after Repeat must
+    // show the same opener the person saw at creation. The string below is
+    // the single source for both the seed and the response body.
+    const firstQuestion = "Same kind of job as before — what time period is this for, who is it for, and what's changed?";
+    try {
+      await seedFirstQuestion(sql, { userId: user.id, jobId: newId, content: firstQuestion });
+    } catch (err) {
+      console.error("[buzzy] first-question seed failed", { jobId: newId, err });
+    }
     setResponseStatus(event, 201);
     return {
       ok: true,
       job: { id: newId, title, status: "Not started", repeatedFrom: src.id },
-      firstQuestion: "Same kind of job as before — what time period is this for, who is it for, and what's changed?",
+      firstQuestion,
       note: "The structure came across. The old approval, draft and files did not — this run needs your fresh answers and a new approval.",
     };
   }
@@ -6146,6 +6170,15 @@ export default defineEventHandler(async (event) => {
                 statements,
               })}::jsonb, now())
     `;
+    // QA bug 3: the first question must survive a reload. Seed it as the
+    // job's opening assistant row (session_id stays NULL — see the helper).
+    // Best-effort: the job row above is the contract; a failed seed degrades
+    // to the pre-fix opener, it must not 500 a start whose job already exists.
+    try {
+      await seedFirstQuestion(sql, { userId: user.id, jobId, content: recipe.firstQuestion });
+    } catch (err) {
+      console.error("[buzzy] first-question seed failed", { jobId, err });
+    }
     await recordTelemetry(sql, { userId: user.id, jobId, event: "project_started",
       props: { starter: recipe.id, playbook: recipe.playbook } });
     setResponseStatus(event, 201);

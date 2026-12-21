@@ -596,6 +596,16 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/usage.nitro.ts",
               },
               {
+                // Video books (videoBookJob.ts): status the board polls, the timeline the player
+                // plays, captions, stop / keep going / add to the budget. Before the wildcard.
+                route: "/api/buzzy/video-books",
+                handler: "./src/lib/buzzy/videoBook.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/video-books/**",
+                handler: "./src/lib/buzzy/videoBook.nitro.ts",
+              },
+              {
                 route: "/api/buzzy/**",
                 handler: "./src/lib/buzzy/chat.nitro.ts",
               },
