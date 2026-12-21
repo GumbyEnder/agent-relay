@@ -3655,6 +3655,28 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       document.getElementById("chatAnnouncement").textContent = reply || "";
     }
 
+    // CR-61 (room 16871, live QA on 1b72ca93): replies arrived with literal
+    // "* " bullets. The bubble is plain text with <br> for lines, so a model
+    // that writes markdown bullets renders its markers as words. A line that
+    // STARTS with "* " or "- " (after at most a little space) is a bullet: the
+    // marker becomes the glyph. Mid-line asterisks stay untouched, and the
+    // stored text keeps its original wording for voice and the other surfaces.
+    // Defect 5 (room 16905): inside a ``` or ~~~ fence the text is code and is
+    // left exactly as written, and a rule of markers ("* * *") is not a bullet.
+    function bulletize(text) {
+      var fence = "";
+      return String(text == null ? "" : text).split("\n").map(function (line) {
+        var f = line.match(/^\s{0,3}(```|~~~)/);
+        if (f) {
+          if (!fence) fence = f[1];
+          else if (fence === f[1]) fence = "";
+          return line;
+        }
+        if (fence) return line;
+        var m = line.match(/^(\s{0,3})(?:\*|-)\s+(?![*\-\s]*$)(.*)$/);
+        return m ? m[1] + "\u2022 " + m[2] : line;
+      }).join("\n");
+    }
     function renderChatMessages() {
       const container = document.getElementById("chatMessages");
       // Newest first, but each exchange still reads question-then-answer:
@@ -3763,6 +3785,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // A question's suggested answer is its button (renderChoice); the "Suggested:"
           // line stays in the stored text for voice and the other chat surfaces.
           var shown = msg.choice && msg.choice.kind === "question" ? String(msg.content).replace(/\nSuggested: [\s\S]*$/, "") : String(msg.content);
+          // CR-61: the marker becomes a glyph before painting. The node renderer
+          // keeps everything else it does not know as literal text, so the string
+          // that feeds it is the one place the marker can be honoured.
+          shown = bulletize(shown);
           var host = hosts[i];
           if (window.BeeZillaReplyMarkdown) window.BeeZillaReplyMarkdown.renderInto(host, shown);
           else host.textContent = shown;
