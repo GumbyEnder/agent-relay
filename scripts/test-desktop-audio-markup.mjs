@@ -103,8 +103,8 @@ test("round 3: unclosed tags are processed quickly", () => {
 test("round 3: nested wrappers are processed quickly", () => {
   const text = 'Before' + '<p>'.repeat(8000) + '<audio></audio>' + '</p>'.repeat(8000) + 'After';
   const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(text));
-  assert.ok(!result.includes('<audio>'));
-  assert.ok(result.startsWith('Before') && result.endsWith('After'));
+  // Every level held only the player, so every level goes.
+  assert.equal(result, 'BeforeAfter');
   assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
 });
 
@@ -189,3 +189,53 @@ for (const [name, gap] of [["spaces", " "], ["line breaks", "\n"]]) {
     assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
   });
 }
+
+// The second outside review (of the scanner, 2026-12-21) found these.
+for (const [name, text, expected] of [
+  // A player tag longer than 2,000 characters was left whole, or half removed.
+  ["a long self-closed player", '<audio src="' + 'x'.repeat(1990) + '" />', 'Your track is attached below.'],
+  ["a long player with a data address", 'Song: <audio controls src="data:audio/mpeg;base64,' + 'A'.repeat(5000) + '"></audio>', 'Song:'],
+  // A fence-like line inside an HTML comment or raw text is not a fence, so it
+  // must not hide the player that follows.
+  ["a fence line inside a comment", '<!--\n```\n-->\n<audio src="/x"></audio>', '<!--\n```\n-->'],
+  ["a fence line inside a script", '<script>\n```\n</script>\n<audio src="/x"></audio>', '<script>\n```\n</script>'],
+  ["a fence line inside a style", '<style>\n~~~\n</style>\n<audio src="/x"></audio>', '<style>\n~~~\n</style>'],
+  ["a fence line inside a textarea", '<textarea>\n```\n</textarea>\n<audio src="/x"></audio>', '<textarea>\n```\n</textarea>'],
+  ["a fence line inside a quoted comment", '> <!--\n> ```\n> -->\n> Track ready. <audio src="/x"></audio>', '> <!--\n> ```\n> -->\n> Track ready.'],
+  // A list item ends the paragraph: a backtick before it cannot pair with one after it.
+  ["a bullet item ends an unclosed code span", '`unclosed\n- item <audio src="/x"></audio>\n`', '`unclosed\n- item\n`'],
+  ["a numbered item ends an unclosed code span", '`unclosed\n1. item <audio src="/x"></audio>\n`', '`unclosed\n1. item\n`'],
+  ["code across a list item's own lines is kept", '- Use `<audio\n  controls>` in HTML.' + PLAYER, '- Use `<audio\n  controls>` in HTML.'],
+  // Wrapper cleanup stopped after eight levels.
+  ["nine nested wrappers", '<p>'.repeat(9) + '<audio></audio>' + '</p>'.repeat(9), 'Your track is attached below.'],
+]) test(`second review: ${name}`, () => assert.equal(run(text, true), expected));
+
+// Found while fixing those: quoted lines, headings and inline comments.
+for (const [name, text, expected] of [
+  ["code across two quoted lines is kept", '> Use `<audio\n> controls>` in HTML.' + PLAYER, '> Use `<audio\n> controls>` in HTML.'],
+  ["a player across two quoted lines is removed", '> Here it is: <audio\n> controls src="x"></audio>\n> Enjoy!', '> Here it is:\n> Enjoy!'],
+  ["a heading ends a tag", 'See <audio\n# Title\ncontrols> here.' + PLAYER, 'See <audio\n# Title\ncontrols> here.'],
+  ["a heading ends a code span", '# Use `x\nmore <audio src="/x"></audio> `', '# Use `x\nmore `'],
+  ["an unclosed inline comment ends with its paragraph", 'Note <!-- unclosed\n\n<audio src="/x"></audio>', 'Note <!-- unclosed'],
+  ["a closed inline comment still keeps its example", 'Note <!-- <audio src="/x"></audio> --> done.' + PLAYER, 'Note <!-- <audio src="/x"></audio> --> done.'],
+  // A player that filled a quoted line leaves no empty ">" line behind.
+  ["a player alone on a quoted line takes its marker along", '> 🎵 Your song:\n> <audio controls src="/a.mp3"></audio>\n> Enjoy!', '> 🎵 Your song:\n> Enjoy!'],
+  ["a loose source tag alone on a quoted line takes its marker along", '> <source src="a.mp3">\n> text', '> text'],
+  ["a player alone on a nested quoted line takes its markers along", '> > a\n> > <audio src="/x"></audio>\n> > b', '> > a\n> > b'],
+  ["a player at the start of a quoted line keeps the line", '> <audio src="/x"></audio> text', '> text'],
+]) test(`containers: ${name}`, () => assert.equal(run(text, true), expected));
+
+test("speed: backtick runs of every length, none closed, are processed quickly", () => {
+  // Each run looked for its partner to the end of the paragraph: about n^1.5.
+  const runs = Array.from({ length: 1500 }, (_, i) => '`'.repeat(i + 1) + 'a').join('');
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(runs + ' <audio src="x"></audio>'));
+  assert.equal(result, runs);
+  assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
+});
+
+test("speed: many unclosed inline comments and scripts are processed quickly", () => {
+  const text = 'x <!-- y <script> '.repeat(20_000) + '<audio src="x"></audio>';
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(text));
+  assert.equal(result, 'x <!-- y <script> '.repeat(20_000).trimEnd());
+  assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
+});
