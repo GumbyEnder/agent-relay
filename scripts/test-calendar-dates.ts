@@ -87,6 +87,49 @@ console.log("only stated dates become events:");
   }
 }
 
+console.log("month abbreviations map to the right month (jan..dec + sept):");
+{
+  // Reviewer side-find (room 17965): MONTH_ABBR was position-indexed and
+  // "sept" sits between "sep" and "oct", so sept/oct/nov shifted by one and
+  // "dec" mapped to 13 — an invalid month isRealDate rejects.
+  const ABBR: Array<[string, string]> = [
+    ["Jan", "2027-01-15"], ["Feb", "2027-02-03"], ["Mar", "2027-03-22"],
+    ["Apr", "2027-04-09"], ["May", "2027-05-01"], ["Jun", "2027-06-30"],
+    ["Jul", "2027-07-04"], ["Aug", "2027-08-17"], ["Sep", "2027-09-08"],
+    ["Sept", "2027-09-08"], ["Oct", "2027-10-05"], ["Nov", "2027-11-11"],
+    ["Dec", "2026-12-23"],
+  ];
+  const lineOf = (m: string, iso: string): string =>
+    `Pay by ${m} ${Number(iso.slice(8, 10))}, ${iso.slice(0, 4)}.`;
+  const r = extractStatedDates(ABBR.map(([m, iso]) => lineOf(m, iso)).join("\n"));
+  check("extraction succeeded", r.ok, r.ok ? "" : r.error);
+  if (r.ok) {
+    const got = new Map(r.events.map((e) => [e.source, e.date]));
+    for (const [m, iso] of ABBR) {
+      const line = lineOf(m, iso);
+      check(`${m} -> ${iso}`, got.get(line) === iso, String(got.get(line)));
+    }
+  }
+}
+
+console.log("day-first abbreviations and the reviewer's exact case:");
+{
+  const r = extractStatedDates([
+    "Pay by Dec 23, 2026.",
+    "Final delivery 23 Dec 2026.",
+    "Sign-off Sept. 8, 2027.",
+    "Roof inspection Oct 5, 2027, not November.",
+  ].join("\n"));
+  check("extraction succeeded", r.ok, r.ok ? "" : r.error);
+  if (r.ok) {
+    const dates = r.events.map((e) => e.date);
+    check("'Pay by Dec 23, 2026.' states an event (was: none — dec mapped to 13)", dates.includes("2026-12-23"), dates.join(","));
+    check("day-first '23 Dec 2026' kept", r.events.some((e) => e.date === "2026-12-23" && /Final delivery/.test(e.source)), JSON.stringify(r.events.map((e) => [e.date, e.source])));
+    check("'Sept. 8, 2027' is September", r.events.some((e) => e.date === "2027-09-08" && /Sign-off/.test(e.source)), JSON.stringify(r.events.map((e) => [e.date, e.source])));
+    check("'Oct 5, 2027' is October, not November (was: silently November)", r.events.some((e) => e.date === "2027-10-05" && /Roof inspection/.test(e.source)) && !r.events.some((e) => e.date === "2027-11-05"), JSON.stringify(r.events.map((e) => [e.date, e.source])));
+  }
+}
+
 console.log("undated lines are labelled, never dated:");
 {
   const r = extractStatedDates([
