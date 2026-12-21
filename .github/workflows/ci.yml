@@ -174,6 +174,18 @@ jobs:
       - name: Probe — Sketch tools exit a shape, delete, move, export see-through (#410)
         run: node scripts/probe-sketch-tools.mjs
 
+      # Bug 6 (buzzygrok's repro 17431 / scope 17452, Dec 2026): the fixed bottom-right
+      # floats — the #bzDock gear (z:45) and .bz-totop (z:40) — sat on the recipes shelf,
+      # and the gear takes the TAP, not just the pixels, so the last cards could not be
+      # worked. scripts/test-recipes-float-clearance.mjs serves the real Talk page and the
+      # real shelf with stubbed APIs and proves, at 360x800/390x844/430x932, that at max
+      # scroll the visually last row intersects neither float and the list carries the
+      # 148px bottom reservation that makes that clearance reachable. It serves its own
+      # pages from source, so no built server is needed. Same rule as #410 and #684: a
+      # probe wired to nothing only fails when a person runs it.
+      - name: Probe — recipes shelf clears the floats at every width (Bug 6)
+        run: node scripts/test-recipes-float-clearance.mjs
+
       # #684: Sketch's footer was clipped on a phone, Create cut and the status hint
       # entirely off screen, and no source-level test can see a layout. Same rule as
       # #410 above, a probe wired to nothing passes only when a person runs it. This
