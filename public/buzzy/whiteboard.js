@@ -72,6 +72,10 @@
   var SVGNS = "http://www.w3.org/2000/svg";
   var MAX_CARDS = 160;
   var ZMIN = 0.2, ZMAX = 3;
+  // The readability floor for "fit everything": a board wider than this fits at ZMIN (20%),
+  // where card text is unreadable (room 17135 minor, bundled with video-book bug E). fit()
+  // lands here instead and anchors the board's top-left, so the opening cards stay legible.
+  var FIT_FLOOR = 0.5;
   var CORNERS = ["nw", "ne", "sw", "se"];
   var COL_GAP = 120;
 
@@ -287,6 +291,7 @@
     if (/^https?:\/\//i.test(url)) { try { bits.push("a link to " + new URL(url).host); } catch (_) { /* not a link after all */ } }
     if (c.state === "running") bits.push("still being made");
     else if (c.state === "failed") bits.push("didn't work" + (c.err ? ": " + String(c.err).slice(0, 80) : ""));
+    else if (c.state === "waiting") bits.push("waiting — made next when the book goes again");
     return bits.join(" · ").slice(0, 160);
   }
 
@@ -3444,20 +3449,36 @@
       var right = r.width - (sideOpen && sideWrap.offsetWidth ? sideWrap.offsetWidth + 24 : 16);
       return { x: left, y: seen.top + 16, w: Math.max(120, right - left), h: Math.max(120, seen.bottom - seen.top - 16 - foot) };
     }
-    function frame(list, maxZ) {
+    function frame(list, maxZ, opening) {
       stopGlide();   // Fit everything and Show them land where they aim, not a glide's rest away
       var b = bounds(list);
       var r = canvas.getBoundingClientRect();
       if (!b || !r.width) { view.x = 80; view.y = 40; view.z = 1; applyView(); persist(); return; }
       var a = openArea();
-      var z = clamp(Math.min((a.w - 40) / Math.max(1, b.x2 - b.x1), (a.h - 40) / Math.max(1, b.y2 - b.y1)), ZMIN, maxZ);
-      view.z = z;
-      view.x = a.x + (a.w - (b.x2 - b.x1) * z) / 2 - b.x1 * z;
-      view.y = a.y + (a.h - (b.y2 - b.y1) * z) / 2 - b.y1 * z;
+      var raw = Math.min((a.w - 40) / Math.max(1, b.x2 - b.x1), (a.h - 40) / Math.max(1, b.y2 - b.y1));
+      var z = clamp(raw, ZMIN, maxZ);
+      if (opening && raw < FIT_FLOOR) {
+        // The readable floor is for the OPENING view of a wide storyboard only: a video-book
+        // storyboard at phone width comes out near 20%, where card text is an unreadable smear
+        // (room 17135 minor, bundled with bug E). Land at the floor anchored at the board's
+        // top-left, so the opening cards are legible and the person pans for the rest.
+        // "Fit everything" and "Show them" never take this branch — they put every card in
+        // sight and centred (probe-board-tool-groups section H) — so the floor stays a flag
+        // on the opening fit and never shrinks a board the person asked to fit.
+        view.z = z = clamp(FIT_FLOOR, ZMIN, maxZ);
+        view.x = a.x + 20 - b.x1 * z;
+        view.y = a.y + 20 - b.y1 * z;
+      } else {
+        view.z = z;
+        view.x = a.x + (a.w - (b.x2 - b.x1) * z) / 2 - b.x1 * z;
+        view.y = a.y + (a.h - (b.y2 - b.y1) * z) / 2 - b.y1 * z;
+      }
       applyView();
       persist();
     }
     function fit() { frame(state.cards, 1); }
+    // The board opening on this screen: the only fit that keeps the readability floor.
+    function openFit() { frame(state.cards, 1, true); }
     function zoomToSelection() {
       var list = state.cards.filter(function (c) { return selected[c.id]; });
       if (!list.length) { fit(); return; }
@@ -3671,6 +3692,7 @@
       if (reg) { var dot = el("span", "wb-regdot"); dot.title = (reg === "red" ? "Red" : "Blue") + " brush"; dot.setAttribute("aria-hidden", "true"); top.appendChild(dot); }
       if (c.state === "running") top.appendChild(el("span", "wb-badge wb-badge-run", "Working"));
       else if (c.state === "failed") top.appendChild(el("span", "wb-badge wb-badge-fail", "Didn't work"));
+      else if (c.state === "waiting") top.appendChild(el("span", "wb-badge wb-badge-wait", "Waiting"));
       n.appendChild(top);
       // An orchestration card shows its own type's icon.
       if (FLOW[k] && top.firstChild) top.replaceChild(icon(k, "wb-cico"), top.firstChild);
@@ -9800,8 +9822,9 @@
       clearTimeout(saveTimer);
       saveTimer = 0;
       save(key, state);
-      // A board that arrives on an empty screen (another computer's, say) is framed to fit.
-      if (wasEmpty && state.cards.length) requestAnimationFrame(function () { fit(); state.viewSet = true; });
+      // A board that arrives on an empty screen (another computer's, say) is framed to
+      // fit, not left in a corner: openFit keeps a wide storyboard legible on arrival.
+      if (wasEmpty && state.cards.length) requestAnimationFrame(function () { openFit(); state.viewSet = true; });
     }
 
     // ── Start ────────────────────────────────────────────────────────────
@@ -9824,7 +9847,12 @@
     applyView();
     requestAnimationFrame(function () {
       drawLinks();
-      if (state.cards.length && (!state.viewSet || back.length || !anyInView())) { fit(); state.viewSet = true; }
+      // The readability floor is for a board this screen has never seen; a board being
+      // brought back into sight is fitted whole, like Fit everything and Show them.
+      if (state.cards.length && (!state.viewSet || back.length || !anyInView())) {
+        if (!state.viewSet) openFit(); else fit();
+        state.viewSet = true;
+      }
     });
     // The room the board has on screen changed (the window, or the page scrolled under it):
     // the rail, what opens beside it, and the bars over the board stay where they can be seen.

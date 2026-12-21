@@ -528,3 +528,100 @@ export async function readTurns(sql: Sql, viewer: TurnsViewer, q: TurnsQuery): P
     },
   };
 }
+
+// ── CR-63 AC5 clause A: the daily summary ─────────────────────────────────────
+// One day of counts, computed on read. No scheduler, no room post, no new column:
+// the aggregation is a single indexed scan over the same rows the list reads.
+
+export interface TurnsSummaryQuery {
+  /** YYYY-MM-DD, UTC day boundaries — the same predicate ?day= uses on the list.
+   *  Omitted: the current UTC day, computed when the request is served. */
+  day?: string | null;
+  /** Only honoured for a platform admin: another account's day. */
+  account?: string | null;
+}
+
+/**
+ * The same door as the list, on purpose: owner/admin of the account get 200 scoped
+ * to that account, a member or reviewer gets 403, and ?account= is for the
+ * deployment's admins (BZ_ADMIN_EMAILS) only. The summary adds no privilege —
+ * it counts rows the caller could already read one by one, and names nothing.
+ */
+export async function readTurnSummary(
+  sql: Sql,
+  viewer: TurnsViewer,
+  q: TurnsSummaryQuery,
+): Promise<TurnsAnswer> {
+  if (!turnsAllowed(viewer)) {
+    return {
+      status: 403,
+      body: { ok: false, error: "Turn traces are for the account owner or an admin.", code: "forbidden" },
+    };
+  }
+  let account = viewer.accountId;
+  if (q.account && q.account !== viewer.accountId) {
+    if (!viewer.platformAdmin) {
+      return {
+        status: 403,
+        body: { ok: false, error: "Only the deployment's admins can read another account's turns.", code: "forbidden" },
+      };
+    }
+    account = clip(q.account, 80);
+  }
+  // Omitted day = today, in UTC, at request time. Same format the list demands.
+  const day = q.day ? clip(q.day, 10) : new Date().toISOString().slice(0, 10);
+  if (!DAY.test(day)) {
+    return { status: 400, body: { ok: false, error: "day must be YYYY-MM-DD", code: "bad_day" } };
+  }
+
+  // The day predicate is the list's, verbatim: started_at >= day AND < day + 1 day,
+  // so 23:59:59.999Z belongs to its own day and 00:00:00.000Z to the next.
+  // Counting rules (docs/trace.md says the same):
+  //   errors           ok = false OR error_code set — one turn counts once however many
+  //                    of the two are true.
+  //   guardFires       guards_fired unnested: one turn with two guards fires twice here
+  //                    and once in turns (turnsWithGuards is the per-turn count).
+  //   costUsd          the sum of KNOWN costs. null only when the day has turns and
+  //                    none of them carries a cost; an empty day is 0, stated in docs.
+  const rows = (await sql`
+    SELECT
+      COUNT(*)::int                                                           AS turns,
+      COUNT(*) FILTER (WHERE ok = false OR error_code IS NOT NULL)::int       AS errors,
+      COUNT(*) FILTER (WHERE tool_limit_hit)::int                             AS tool_limit_hit,
+      COALESCE(SUM(CASE WHEN jsonb_typeof(guards_fired) = 'array'
+                        THEN jsonb_array_length(guards_fired) ELSE 0 END), 0)::int AS guard_fires,
+      COUNT(*) FILTER (WHERE jsonb_typeof(guards_fired) = 'array'
+                       AND jsonb_array_length(guards_fired) > 0)::int          AS turns_with_guards,
+      SUM(cost_usd)                                                            AS cost_sum,
+      COUNT(*) FILTER (WHERE cost_usd IS NULL)::int                            AS cost_unknown
+    FROM buzzy_turns
+    WHERE user_id = ${account}
+      AND started_at >= ${day}::date
+      AND started_at < (${day}::date + INTERVAL '1 day')
+  `) as Array<Record<string, unknown>>;
+
+  const row = rows[0] ?? {};
+  const turns = num(row.turns) ?? 0;
+  const costSum = row.cost_sum === null || row.cost_sum === undefined ? null : num(row.cost_sum);
+  // Empty day: nothing ran, so nothing cost anything — 0, not null. A day WITH turns
+  // whose costs are all unknown stays unknown: null, never 0 (the rule 0094 set).
+  const costUsd = turns === 0 ? 0 : costSum !== null && Number.isFinite(costSum) ? costSum : null;
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      account,
+      day,
+      summary: {
+        turns,
+        errors: num(row.errors) ?? 0,
+        toolLimitHit: num(row.tool_limit_hit) ?? 0,
+        guardFires: num(row.guard_fires) ?? 0,
+        turnsWithGuards: num(row.turns_with_guards) ?? 0,
+        costUsd,
+        costUnknownTurns: num(row.cost_unknown) ?? 0,
+      },
+    },
+  };
+}
