@@ -297,6 +297,73 @@ console.log("restatements of the same step collapse to one item (HOLD 17965):");
     (two?.items ?? []).length === 2 && (two?.items ?? []).every((i) => i.date === "2026-12-30"), twoShown);
 }
 
+// Reviewer Re 17992 on eba24557: the ≥2-shared-words + Jaccard ≥ 0.4 match
+// collapsed DIFFERENT steps that shared a date and a few content words —
+// shared names and objects (Dana, Ruiz, replacement) are not the step, and
+// the match ignored the verb. The tightened match collapses only equal
+// content-word sets, and collapses an undated restatement of a dated step
+// too. The 17965 cases above and the Dec 30 guard must keep holding.
+console.log("different steps sharing a date survive; same-step restatements collapse (Re 17992):");
+{
+  const TODAY = new Date("2026-12-21T12:00:00Z");
+
+  // The reviewer's pairs 1–3: same date, shared names/objects, different
+  // verbs or objects — every line stays on the card. One step per line:
+  // extractStatedDates keys events by (date, whole line), so two same-date
+  // sentences on ONE line are a single stated unit — the pairs only reach
+  // the collapse as separate lines.
+  const PAIRS_DOC = [
+    "Timeline:",
+    "December 23, 2026: Send the invoice to Dana Ruiz.",
+    "December 23, 2026: Send the receipt to Dana Ruiz.",
+    "December 23, 2026: Review the response to Dana Ruiz.",
+    "December 23, 2026: Send the response to Dana Ruiz.",
+    "December 28, 2026: Ship the replacement printer.",
+    "December 28, 2026: Ship the replacement cable.",
+  ].join("\n");
+  const pairs = composeFollowThrough(PAIRS_DOC, null, { jobId: "job_17992a", generatedAt: TODAY });
+  const pairsShown = (pairs?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("pair 1: invoice and receipt both survive",
+    (pairs?.items ?? []).some((i) => /invoice/i.test(i.text)) && (pairs?.items ?? []).some((i) => /receipt/i.test(i.text)), pairsShown);
+  check("pair 2: review and send both survive",
+    (pairs?.items ?? []).some((i) => /review the response/i.test(i.text)) && (pairs?.items ?? []).some((i) => /send the response/i.test(i.text)), pairsShown);
+  check("pair 3: printer and cable both survive",
+    (pairs?.items ?? []).some((i) => /printer/i.test(i.text)) && (pairs?.items ?? []).some((i) => /cable/i.test(i.text)), pairsShown);
+  check("pairs 1–3: nothing collapsed, six items", (pairs?.items ?? []).length === 6, pairsShown);
+
+  // Pair 4: the model's dated call and the document's dated ship share Dana,
+  // Ruiz and the replacement printer — call ≠ ship, both stay.
+  const CALL_DOC = [
+    "Next steps:",
+    "Call Dana Ruiz about the replacement printer by December 28, 2026.",
+    "Timeline:",
+    "December 28, 2026: Ship the replacement printer to Dana Ruiz.",
+  ].join("\n");
+  const pair4 = composeFollowThrough(CALL_DOC, [
+    { text: "Call Dana Ruiz about the replacement printer", kind: "do", date: "2026-12-28" },
+  ], { jobId: "job_17992b", generatedAt: TODAY });
+  const pair4Shown = (pair4?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("pair 4: the call and the ship both survive",
+    (pair4?.items ?? []).some((i) => /call dana ruiz/i.test(i.text)) && (pair4?.items ?? []).some((i) => /ship the replacement printer/i.test(i.text)), pair4Shown);
+  check("pair 4: the call keeps its stated date",
+    (pair4?.items ?? []).some((i) => /call dana ruiz/i.test(i.text) && i.date === "2026-12-28"), pair4Shown);
+
+  // The undated ship: the model writes the step with its date inline, the
+  // gate demotes the date (the document states it on a differently-worded
+  // line), and the dated derivation restatement must not join as a second
+  // item — the undated line collapses into the dated one.
+  const SHIP_DOC = "Timeline:\nA replacement printer will be shipped by December 28, 2026.";
+  const ship = composeFollowThrough(SHIP_DOC, [
+    { text: "Ship the replacement printer by December 28, 2026.", kind: "do", date: "2026-12-28" },
+  ], { jobId: "job_17992c", generatedAt: TODAY });
+  const shipShown = (ship?.items ?? []).map((i) => `${i.text} [${i.date ?? "-"}]`).join(" | ");
+  check("undated ship: the step is listed once", (ship?.items ?? []).length === 1, shipShown);
+  check("undated ship: the surviving line carries December 28",
+    (ship?.items ?? []).some((i) => i.date === "2026-12-28"), shipShown);
+  check("undated ship: the demoted model line is gone",
+    !(ship?.items ?? []).some((i) => i.inferred_date), shipShown);
+}
+
 console.log("the gate: a stated date is a fact only for the line that states it:");
 {
   const QA_DOC = [

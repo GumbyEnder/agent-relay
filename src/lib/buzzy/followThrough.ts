@@ -462,52 +462,97 @@ function mergeStatedDateItems(
 }
 
 /**
- * Reviewer HOLD 17965 — collapse restatements of the SAME step. Next steps
- * and Timeline restate one deadline in different words ("…will be shipped by
- * December 28, 2026." vs "December 28, 2026: Deadline to ship the
- * replacement printer."), and the sentence split makes each restatement its
- * own item — the live card listed both. Same stated date AND the same
- * content words after the date is stripped = one step: keep the first
- * occurrence (merge order puts the model's curation ahead of the derivation's
- * restatements). Two different steps that share a date never collapse: the
- * signature needs ≥2 shared content words and ≥40% Jaccard overlap, so
- * "Replacement delivery expected" and "Refund expected" (one shared word)
- * both survive, exactly as the keep-list test pins.
+ * Reviewer HOLD 17965, tightened by Re 17992 — collapse restatements of the
+ * SAME step. Next steps and Timeline restate one deadline in different words
+ * ("…will be shipped by December 28, 2026." vs "December 28, 2026: Deadline
+ * to ship the replacement printer."), and the sentence split makes each
+ * restatement its own item — the live card listed both.
+ *
+ * One step = the SAME content words, as a set, after the date is stripped,
+ * template placeholders are dropped, and the verb is stemmed. Anything less
+ * does not collapse. The old ≥2-shared-words + Jaccard ≥ 0.4 match collapsed
+ * pairs that share a date and a few names/objects but are different steps —
+ * "Send the invoice to Dana Ruiz" vs "Send the receipt to Dana Ruiz",
+ * "Review the response" vs "Send the response", "Ship the replacement
+ * printer" vs "Ship the replacement cable", "Call Dana Ruiz about the
+ * replacement printer" vs "Ship the replacement printer to Dana Ruiz"
+ * (Re 17992): the shared names (Dana, Ruiz) and objects (replacement) are
+ * not the step — the verb and the object are. Equal word sets never miss a
+ * true restatement the old match caught (equality implies the old
+ * thresholds), and never collapse a pair it should not.
+ *
+ * An undated restatement of a dated step collapses too (Re 17992): the
+ * model's "Ship the replacement printer by December 28, 2026." loses its
+ * date at the gate (the document states the same step as "A replacement
+ * printer will be shipped by December 28, 2026."), and the two lines are
+ * one step — the dated line wins, the undated restatement drops. Items with
+ * DIFFERENT stated dates never collapse: a moved deadline is not a
+ * duplicate.
  */
+/** Irregular past forms that the -ed/-ing rules cannot reach. */
+const IRREGULAR_STEMS: Record<string, string> = {
+  sent: "send", told: "tell", sold: "sell", kept: "keep", held: "hold",
+  left: "leave", meant: "mean", felt: "feel", lost: "lose", built: "build",
+  spent: "spend", found: "find", made: "make", wrote: "write", spoke: "speak",
+  chose: "choose", drove: "drive", gave: "give", took: "take", came: "come",
+  led: "lead", caught: "catch", taught: "teach", thought: "think",
+  brought: "bring", froze: "freeze", stole: "steal", wore: "wear",
+  drew: "draw", grew: "grow", knew: "know", threw: "throw",
+};
+
 /** Naive inflectional stem so "shipped" and "ship" compare equal (the two
  *  restatements use different forms of the same verb). Doubling first, then
- *  -ing/-ed; anything it cannot stem compares as-is. */
+ *  -ing/-ed, then the irregular map; anything it cannot stem compares as-is. */
 function stemWord(w: string): string {
   if (w.endsWith("pped")) return w.slice(0, -4) + "p";
   if (w.endsWith("tted")) return w.slice(0, -4) + "t";
   if (w.endsWith("ing") && w.length > 5) return w.slice(0, -3);
   if (w.endsWith("ed") && w.length > 4) return w.slice(0, -2);
-  return w;
+  return IRREGULAR_STEMS[w] ?? w;
 }
 
-/** The step's identity for collapse purposes: stemmed content words with the
- *  date tokens gone, so "by December 23, 2026" never votes. */
-function stepSignature(text: string): string[] {
-  return contentWords(stripDateText(text)).map(stemWord);
+/** Framing words that never make a step distinct: the global stopword list
+ *  plus "deadline" ("Deadline to send X" and "Send X" are the same step). */
+const COLLAPSE_STOP = new Set([...STOPWORDS, "deadline"]);
+
+/** The step's identity for collapse purposes: stemmed content words with
+ *  the date tokens gone and template placeholders ("[Your business name]")
+ *  dropped, so neither the date nor the draft chrome ever votes. Stemming
+ *  runs BEFORE the length filter so "asked" and "ask" compare as the same
+ *  (filtered-out) word, not as a set mismatch. */
+function stepSignature(text: string): Set<string> {
+  const bare = String(text ?? "").replace(/\[[^\]]*\]/g, " ");
+  const out = new Set<string>();
+  for (const raw of stripDateText(bare).toLowerCase().match(/[a-z0-9']+/g) ?? []) {
+    const w = stemWord(raw);
+    if (w.length >= 4 && !COLLAPSE_STOP.has(w)) out.add(w);
+  }
+  return out;
 }
 
-function isSameStep(a: string[], b: string[]): boolean {
-  if (a.length < 2 || b.length < 2) return false; // too thin to compare — never collapse
-  const setB = new Set(b);
-  const shared = a.filter((w) => setB.has(w)).length;
-  if (shared < 2) return false;
-  const union = new Set([...a, ...b]).size;
-  return shared / union >= 0.4;
+function sameSignature(a: Set<string>, b: Set<string>): boolean {
+  if (a.size < 2 || b.size < 2) return false; // too thin to compare — never collapse
+  if (a.size !== b.size) return false;
+  for (const w of a) if (!b.has(w)) return false;
+  return true;
 }
 
 function collapseRestatedSteps(items: FollowThroughItem[]): FollowThroughItem[] {
   const out: FollowThroughItem[] = [];
+  const outSigs: Set<string>[] = [];
   for (const it of items) {
-    if (!it.date) { out.push(it); continue; } // no stated date — the rule does not apply
     const sig = stepSignature(it.text);
-    const dup = out.find((o) => o.date === it.date && isSameStep(sig, stepSignature(o.text)));
-    if (dup) continue;
-    out.push(it);
+    let dup = -1;
+    for (let i = 0; i < out.length; i++) {
+      if (sameSignature(sig, outSigs[i]!)) { dup = i; break; }
+    }
+    if (dup === -1) { out.push(it); outSigs.push(sig); continue; }
+    const kept = out[dup]!;
+    if (!it.date && !kept.date) { out.push(it); outSigs.push(sig); continue; } // two undated look-alikes (a numbered list) are not duplicates
+    if (!it.date) continue; // undated restatement of a dated step — it drops
+    if (!kept.date) { out[dup] = it; outSigs[dup] = sig; continue; } // the dated line wins
+    if (kept.date === it.date) continue; // same stated date — keep the first occurrence
+    out.push(it); outSigs.push(sig); // a different stated date is not a duplicate
   }
   return out;
 }
