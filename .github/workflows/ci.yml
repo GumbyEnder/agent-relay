@@ -178,6 +178,26 @@ jobs:
       - name: Probe — relocated toolbar nav links stay styled (Bug B)
         run: node scripts/test-toolbar-nav-links.mjs
 
+      # CR-85 (owner brief 17486, reviewer pins 17488): the follow-through
+      # ("Your next steps") gate is deterministic by contract — a date survives
+      # only as stated, ungrounded wording is labelled, a model failure falls
+      # back to the derivation, and a document with neither stated dates nor
+      # actionable text yields no card. scripts/test-follow-through.ts pins
+      # every one of those promises with no network and no server. Same rule as
+      # Bug 5 and #410 above: a test wired to nothing only fails when a person
+      # runs it.
+      - name: Test — follow-through gate (CR-85)
+        run: npx tsx scripts/test-follow-through.ts
+
+      # CR-85 reviewer HOLD 17504 §2: a later approve that derives nothing
+      # must clear the previous card, not leave it on screen, on reload and in
+      # the prompt block. scripts/test-follow-through-approve.mjs slices the
+      # real onApproveDraft() out of talk.html and runs it in a vm against
+      # stubs — hermetic, no network, no server. Same wiring rule: a test
+      # wired to nothing only fails when a person runs it.
+      - name: Test — follow-through approve clear (CR-85)
+        run: node scripts/test-follow-through-approve.mjs
+
       # The Sketch tool fixes (#410) shipped 396 pixel-level checks in
       # scripts/probe-sketch-tools.mjs and wired the file to nothing: it passed or
       # failed only when a person ran it, so a Sketch regression could reach live QA

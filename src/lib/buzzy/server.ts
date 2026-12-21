@@ -130,6 +130,8 @@ import {
   type StatedEvent,
   type NeedsDateLine,
 } from "./calendarDates";
+// CR-85: the approved next steps, read into the job-context prompt block.
+import { followThroughPromptLines } from "./followThrough";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
 import { readAloud, type Readout } from "./voiceReadout";
@@ -1281,8 +1283,17 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // do not have access to information about a specific project" — technically true,
   // uselessly so. The server owns this data; it should hand it over.
   let musicLines = "";
+  let followThroughLines = "";
   if (jobId) {
     try { musicLines = await musicContextForAgent(userId, jobId); } catch (_) { /* optional */ }
+    // CR-85: the approved next steps live on the job row (written at the
+    // approve tap). The client's jobContext omits data, so read them from the
+    // row here — "what do I do next?" is answered from the person's own
+    // approved steps. Read-only, never a gate.
+    try {
+      const ftRows = await sql`SELECT data->'follow_through' AS ft FROM buzzy_jobs WHERE id = ${jobId} AND user_id = ${userId} LIMIT 1`;
+      followThroughLines = followThroughPromptLines((ftRows[0] as { ft?: unknown } | undefined)?.ft ?? null);
+    } catch (_) { /* optional */ }
   }
   let effectiveContext = jobContext;
   if (!effectiveContext && jobId) {
@@ -2485,6 +2496,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           ? ". Problem on file: " + String(effectiveContext.problem).slice(0, 300)
           : "") +
         (musicLines ? "\n\n" + musicLines : "") +
+        followThroughLines +
         (Array.isArray((effectiveContext as any).deliverables) && (effectiveContext as any).deliverables.length
           ? ". Deliverables on file: " + (effectiveContext as any).deliverables
               .map((d: any) => `${d.label} (${d.kb} KB)`).join(", ")
