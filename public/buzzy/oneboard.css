@@ -69,7 +69,8 @@ html.bz-on-talk .bz-brandrow .bz-brand strong { font-size: 1.1rem; font-weight: 
 /* ── Talk to BeeZilla, on top while the board is folded ──────────────── */
 .ob-start { order: 1; margin-top: 2px; }
 .ob-start:empty { display: none; }
-.ob-start .talk-bar { --tb-min: 3.4rem; padding: 0.6rem; }
+.ob-start .talk-bar { --tb-min: 3.4rem; padding: 0.6rem 0.95rem; }
+@media (max-width: 640px) { .ob-start .talk-bar { padding-inline: 0.6rem; } }   /* smaller points there (shapes.css), and every pixel is the box's */
 .ob-start .talk-btn { min-height: 3.4rem; font-size: 1.15rem; }
 
 /* ── The board's place on the page (its own look is in whiteboard.css) ── */

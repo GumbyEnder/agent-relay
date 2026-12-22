@@ -247,7 +247,7 @@
       display: flex;
       align-items: flex-start;
       gap: 0.6rem;
-      padding: 0.55rem;
+      padding: 0.55rem 0.9rem;   /* the button and the last control stay clear of the bar's points (shapes.css) */
       border-radius: 999px;
       background: linear-gradient(180deg, #171717, #121212);
       border: 1px solid #2A2A2A;
@@ -294,10 +294,10 @@
       display: flex;
       align-items: center;
       gap: 0.4rem;
-      padding: 0 0.45rem 0 1.15rem;
+      padding: 0 1rem 0 1.15rem;   /* clear of the box's points (shapes.css), however tall it grows */
       border-radius: 999px;
       background: #0D0D0D;
-      border: 1px solid #1F1F1F;
+      border: 1px solid #2E2E2E;   /* as light as the search box's line, so its shape can be seen */
     }
     .composer-card .talk-field #chatInput {
       flex: 1 1 auto;
@@ -359,7 +359,7 @@
       .talk-btn { padding: 0 0.95rem; font-size: 0; gap: 0; min-height: 2.9rem;
                   clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 10px 100%, 0 50%); }
       .talk-btn .tb-label { display: none; }
-      .talk-field { padding-left: 0.85rem; border-radius: 18px; }
+      .talk-field { padding-inline: 0.85rem 0.7rem; border-radius: 18px; }
       .composer-card .talk-field #chatInput { font-size: 16px; }
     }
     /* 360px phones: the placeholder clipped mid-word at the bar's right edge
