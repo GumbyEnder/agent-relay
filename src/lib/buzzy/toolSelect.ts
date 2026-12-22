@@ -285,9 +285,12 @@ const FORCED_RULES: ForcedRule[] = [
   {
     tool: "plan_dates",
     why: "asked only WHEN this happens",
+    // A paper ask only competes when there is a paper on the job: its tool is never
+    // forced without one. "Work out when I can do this: ... then pay the deposit ..."
+    // reads as a money ask and a dates ask, and used to lose its dates to the calculator.
     when: (a, f) =>
       a.schedule && !f.draftGateOpen && !a.explicitDocument && !f.browserTurn && !a.diagram &&
-      !a.paperWrite && !a.paperChanges && !a.paperDates && !a.paperMoney && !a.paperParties && !f.codeRequest,
+      !(f.paperOnJob && (a.paperWrite || a.paperChanges || a.paperDates || a.paperMoney || a.paperParties)) && !f.codeRequest,
   },
   {
     tool: "render_document",
