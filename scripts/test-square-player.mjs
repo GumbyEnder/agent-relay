@@ -138,6 +138,25 @@ test('a click on the video picture plays and pauses it, as the browser player di
  await x.media.emit('dblclick');a.equal(x.doc.fullscreenElement,x.frame);
 });
 
+test('a pause pressed while the file is still loading is not reported as a failure',async()=>{
+ const x=scene(),status=x.panel.children.at(-1),refuse=name=>()=>Promise.reject(Object.assign(new Error(name),{name}));
+ const press=async()=>{await x.play.emit('click');await new Promise(r=>setImmediate(r));return status.textContent;};
+ x.media.play=refuse('AbortError');a.equal(await press(),'');
+ x.media.play=refuse('NotSupportedError');a.equal(await press(),'Playback could not start.');
+});
+test('one press brings the sound back when the volume is at nothing, muted or not',async()=>{
+ for(const muted of [true,false]){const x=scene();Object.assign(x.media,{muted,volume:0});await x.mute.emit('click');a.equal(x.media.muted,false);a.equal(x.media.volume,1);}
+});
+test('Space and the side arrows still work on a clicked video, and stay the board’s on an Idea Board card',async()=>{
+ const x=scene('video');
+ const press=async(key,extra={})=>{let taken=false;await x.media.emit('keydown',{key,...extra,preventDefault(){taken=true;}});return taken;};
+ a.equal(await press(' '),true);a.equal(x.media.paused,false);await press(' ',{repeat:true});a.equal(x.media.paused,false);await press(' ');a.equal(x.media.paused,true);
+ await press('ArrowRight');a.equal(x.media.currentTime,5);await press('ArrowLeft');a.equal(x.media.currentTime,0);
+ a.equal(await press('ArrowRight',{ctrlKey:true}),false);
+ x.frame.closest=s=>s==='.wb-card'?{}:null;
+ a.equal(await press(' '),false);a.equal(x.media.paused,true);
+});
+
 // Same rule as scripts/test-one-style.mjs, repeated here because this file runs in test:ci.
 test('no page brings the browser controls back',()=>{
  for(const f of fs.readdirSync(pages,{recursive:true})){

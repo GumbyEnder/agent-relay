@@ -82,18 +82,22 @@
     const toggle = () => {
       status.textContent = "";
       if (!media.paused) { media.pause(); return; }
-      media.play().catch(() => { status.textContent = "Playback could not start."; });
+      // A pause pressed while the file is still loading ends the wait; that is not a failure.
+      media.play().catch(e => { if (e?.name !== "AbortError") status.textContent = "Playback could not start."; });
     };
     const play = button(toggle);
     const mute = button(() => {
-      if (!media.muted && media.volume === 0) media.volume = 1;
+      // Silent because the volume is at nothing: one press brings the sound back, muted or not.
+      if (!media.volume) { media.volume = 1; media.muted = false; }
       else media.muted = !media.muted;
     });
+    const skip = by => { media.currentTime = Math.min(media.duration, Math.max(0, media.currentTime + by)); };
     const isVideo = media.localName === "video";
     const framed = !!(frame.requestFullscreen && document.fullscreenEnabled);
     // An iPhone can only put the video itself in full screen.
     const phoneFull = isVideo && !framed && typeof media.webkitEnterFullscreen === "function";
     const toggleFull = async () => {
+      status.textContent = "";
       try {
         if (phoneFull) media.webkitEnterFullscreen();
         else if (document.fullscreenElement === frame) await document.exitFullscreen();
@@ -123,7 +127,7 @@
       const jump = e.key === "ArrowRight" || e.key === "ArrowUp" ? 5 : e.key === "ArrowLeft" || e.key === "ArrowDown" ? -5 : 0;
       if (!jump || seek.b.disabled || e.altKey || e.ctrlKey || e.metaKey) return;
       e.preventDefault();
-      media.currentTime = Math.min(media.duration, Math.max(0, media.currentTime + jump));
+      skip(jump);
     });
     // The picture itself still works as it did: a click plays or pauses, two clicks fill the screen.
     if (isVideo) {
@@ -131,6 +135,16 @@
       if (!media.hasAttribute("tabindex")) media.tabIndex = -1;
       media.addEventListener("click", e => { if (!e.defaultPrevented) toggle(); });
       media.addEventListener("dblclick", e => { if (!e.defaultPrevented && fullscreen) toggleFull(); });
+      // After a click the picture has the keys: Space and the side arrows still work there.
+      // On the Idea Board they stay the board's (Space moves it).
+      media.addEventListener("keydown", e => {
+        if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || frame.closest?.(".wb-card")) return;
+        const jump = e.key === "ArrowRight" ? 5 : e.key === "ArrowLeft" ? -5 : 0;
+        if (e.key !== " " && !(jump && Number.isFinite(media.duration))) return;
+        e.preventDefault();
+        if (jump) skip(jump);
+        else if (!e.repeat) toggle();
+      });
     }
     volume.b.addEventListener("input", () => {
       media.volume = Number(volume.b.value) / 100;
