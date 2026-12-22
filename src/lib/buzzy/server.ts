@@ -98,13 +98,13 @@ import { generateImage, storeImage, artConfigured, imageModel } from "./art";
 import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, claimsImage, withoutImageClaims } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
-import { followUpTools, keepSheetTools, echoRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
+import { followUpTools, keepSheetTools, echoRetryMessages, artifactClaimRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
 import { claimsAudio } from "./audioClaim";
 import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./deliveryClaims";
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, stripFabricatedArtifactClaims } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
@@ -5465,6 +5465,29 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         };
       }
     }
+    // ── Guard: #851 — a file promise with no render behind it gets one corrective round ──
+    // The strip guard below (#847) removes the promise after the fact; this gives the
+    // model the chance to take it back or fulfil it in words first — the same shape as
+    // the two guards above: ask once, the second answer stands either way. No tools are
+    // offered: a render cannot be run from this position, so the honest exits are "I
+    // could not create it" or the content itself in the reply. A corrected reply that
+    // still promises a file falls through to the strip, and to the fallback line when
+    // that empties the reply — buzzy_chat_messages never persists "".
+    if (
+      reply.toolCalls.length === 0 &&
+      hasFabricatedArtifactClaim(reply.content, {
+        artifactProduced: !!(renderedDocument || renderedInfographic || renderedAudio || renderedImage),
+      })
+    ) {
+      console.warn("[buzzy/artifact-claims] file promise with no render this turn — one corrective re-ask");
+      noteGuard(trace, "artifact_claim_retry");
+      reply = await chatCompletionFull(
+        artifactClaimRetryMessages(lastFollowUpMessages, reply.content),
+        { model: routedModel, maxTokens: 1200, signal, retry: !sideEffectRan },
+      );
+      // T-16: the corrected reply's usage is real spend — note it before it replaces the promise.
+      noteMainCall(reply);
+    }
     // ── Guard: "go" is not a questionnaire (oneMode.ts) ──────────────────
     // The rule (or the person) said go. A reply that asks for their name, prices
     // and services instead is the old plan mode creeping back through the model
@@ -6368,10 +6391,16 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // skips render tools) is the #847 follow-up brief — the gate gap.
   {
     const artifactProduced = !!(renderedDocument || renderedInfographic || renderedAudio || renderedImage);
-    const claimsCleaned = stripFabricatedArtifactClaims(cleanReply, { artifactProduced });
-    if (claimsCleaned !== cleanReply) {
-      console.warn("[buzzy/artifact-claims] removed a fabricated file link or completion claim (no artifact this turn)");
-      cleanReply = claimsCleaned;
+    // #851: settle, don't just strip — when every sentence was a fabricated promise
+    // the result is the honest fallback line, never an empty "" in buzzy_chat_messages.
+    const settled = settleFabricatedArtifactClaims(cleanReply, { artifactProduced });
+    if (settled.changed) {
+      console.warn(
+        settled.fallbackUsed
+          ? "[buzzy/artifact-claims] every sentence was a fabricated promise — the honest fallback line stands in its place"
+          : "[buzzy/artifact-claims] removed a fabricated file link or completion claim (no artifact this turn)",
+      );
+      cleanReply = settled.text;
     }
   }
   // ── A refused save_request is answered with the refusal only (16142) ──

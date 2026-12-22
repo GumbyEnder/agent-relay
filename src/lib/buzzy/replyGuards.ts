@@ -1996,3 +1996,42 @@ export function stripFabricatedArtifactClaims(text: string, opts: FabricatedArti
   if (!changed) return body;
   return out.join("").replace(/\n{3,}/g, "\n\n").replace(/[ \t]+$/gm, "").trim();
 }
+
+/**
+ * #851: the honest line for a turn that promised an artifact and produced none.
+ *
+ * stripFabricatedArtifactClaims can remove every sentence of a reply that was
+ * nothing but a fabricated promise ("I've created your spreadsheet" + a
+ * sandbox:/ link). An empty "" must never reach buzzy_chat_messages — a silent
+ * truncated answer is exactly what #847 exists to stop. The person gets the
+ * truth instead: the file could not be produced.
+ */
+export const ARTIFACT_CLAIM_FALLBACK = "I couldn't create that file — nothing was saved.";
+
+/**
+ * True when some sentence of the text is a fabricated artifact claim and no
+ * artifact was produced this turn — the same predicate the strip uses, so the
+ * corrective re-ask (server.ts, #851) fires on exactly the replies the strip
+ * would touch, and never on a turn that really rendered.
+ */
+export function hasFabricatedArtifactClaim(text: string, opts: FabricatedArtifactClaimOptions): boolean {
+  if (opts.artifactProduced) return false;
+  const body = String(text || "");
+  if (!body.trim()) return false;
+  return sentencesOf(body).some((piece, i) => i % 2 === 0 && isFabricatedArtifactClaim(piece));
+}
+
+/**
+ * #851: strip and settle in one call. When the strip removed every sentence the
+ * result is ARTIFACT_CLAIM_FALLBACK, never "" — `fallbackUsed` tells the caller
+ * (and the trace) that the honest line replaced a reply of pure promise.
+ */
+export function settleFabricatedArtifactClaims(
+  text: string,
+  opts: FabricatedArtifactClaimOptions,
+): { text: string; changed: boolean; fallbackUsed: boolean } {
+  const cleaned = stripFabricatedArtifactClaims(text, opts);
+  if (cleaned === text) return { text, changed: false, fallbackUsed: false };
+  if (cleaned.trim()) return { text: cleaned, changed: true, fallbackUsed: false };
+  return { text: ARTIFACT_CLAIM_FALLBACK, changed: true, fallbackUsed: true };
+}
