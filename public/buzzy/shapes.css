@@ -155,12 +155,15 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
    as the points, inside the fill (a transparent border, which the scroll bar sits within). */
 @media not all and (forced-colors: active) {
   textarea[data-bz-shaped-field] { border-inline: var(--bz-tip) solid transparent !important; padding-inline: 4px !important; }
+  /* The browser draws a drop-down's arrow just inside its border, which is right on the point: a border as
+     wide as the point brings it clear. It comes out of the padding, so the box stays the size it was. */
+  select[data-bz-arrow] { border-inline-end: var(--bz-tip) solid transparent !important; --bz-tip-end: 1px; }
 }
 /* High-contrast mode drops the drawn outline, and the boxes hide the browser's focus ring: there they
-   stay plain boxes with their border and a system-colour focus ring. */
+   (and drop-downs) stay plain boxes with their border and a system-colour focus ring. */
 @media (forced-colors: active) {
-  :where(.bz-search, .talk-field, [data-bz-shaped-field]) { clip-path: none !important; }
-  :where(.bz-search:focus-within, .talk-field:focus-within, [data-bz-shaped-field]:focus-within) { outline: 2px solid Highlight !important; outline-offset: 1px; }
+  :where(.bz-search, .talk-field, [data-bz-shaped-field], select) { clip-path: none !important; }
+  :where(.bz-search:focus-within, .talk-field:focus-within, [data-bz-shaped-field]:focus-within, select:focus) { outline: 2px solid Highlight !important; outline-offset: 1px; }
 }
 /* A regular hexagon is as wide as the box is tall times sqrt(3)/2 (owner, 2026-12-08: "some of your
    hexagons are wider than they are tall"). The old 100%/25% points were regular only in a box 1.155x
@@ -196,7 +199,7 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   [aria-label*="Zoom"], [aria-label*="zoom"], .talk-icon, .bzcm-x, .bzap-x, .bzh-x, #bzGear,
   .wb-tool, .wb-zoom button, #toolbar .tool, .bz-hex-icon, .bz-totop, .bzb-row, .bzag-add, .bzb-ex-name, .bzb-ex-chev,
   [role="tab"], .bz-tabs > button, .bz-places > button) {
-  padding-inline: calc(var(--bz-tip) + var(--bz-control-padding)) !important;
+  padding-inline: calc(var(--bz-tip) + var(--bz-control-padding)) calc(var(--bz-tip-end, var(--bz-tip)) + var(--bz-control-padding)) !important;
 }
 
 /* The agents strip's plus is a face-sized ring in the faces' column, not a labelled button: no

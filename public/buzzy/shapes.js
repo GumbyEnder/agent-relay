@@ -85,40 +85,6 @@
     if (oldTransition) el.style.setProperty('transition', oldTransition, oldPriority);
     else el.style.removeProperty('transition');
   }
-  // Replaced select elements cannot paint ::before. Draw their inset polygon as
-  // a background image, retaining the native control and its existing fill.
-  var selects = new WeakMap();
-  var selectResize = window.ResizeObserver && new ResizeObserver(function (entries) {
-    entries.forEach(function (entry) { outlineSelect(entry.target); });
-  });
-  function outlineSelect(el) {
-    if (!el.isConnected) return;
-    var original = selects.get(el);
-    if (!original) {
-      original = {image:el.style.getPropertyValue('background-image'), priority:el.style.getPropertyPriority('background-image')};
-      selects.set(el, original);
-      if (selectResize) selectResize.observe(el);
-    }
-    var oldTransition = el.style.getPropertyValue('transition'), oldPriority = el.style.getPropertyPriority('transition');
-    el.style.setProperty('transition', 'none', 'important');
-    if (original.image) el.style.setProperty('background-image', original.image, original.priority);
-    else el.style.removeProperty('background-image');
-    var s = getComputedStyle(el), r = el.getBoundingClientRect();
-    if (s.clipPath === 'none' || !r.width || !r.height || parseFloat(s.borderTopWidth) <= 0 || s.borderTopStyle === 'none') {
-      if (oldTransition) el.style.setProperty('transition', oldTransition, oldPriority); else el.style.removeProperty('transition');
-      return;
-    }
-    var tip = parseFloat(s.getPropertyValue('--bz-tip')) || 10;
-    if (s.getPropertyValue('--bz-tip').trim().endsWith('em')) tip *= parseFloat(s.fontSize);
-    var w = r.width, h = r.height, p = 1.5, t = Math.min(w / 2, tip + 1);
-    var points = [[t,p],[w-t,p],[w-p,h/2],[w-t,h-p],[t,h-p],[p,h/2]].map(function (point) { return point.join(','); }).join(' ');
-    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><polygon points="' + points + '" fill="none" stroke="' + s.borderTopColor + '" stroke-width="1.5"/></svg>';
-    var image = 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")';
-    if (s.backgroundImage !== 'none') image += ', ' + s.backgroundImage;
-    el.style.setProperty('background-image', image, 'important');
-    void getComputedStyle(el).backgroundImage;
-    if (oldTransition) el.style.setProperty('transition', oldTransition, oldPriority); else el.style.removeProperty('transition');
-  }
   // Search boxes and text boxes are hexagons like the buttons (owner, 2026-12-16: "make it so that the
   // search box is the same shape as one of those buttons"; 2026-12-21: "This should be the same for text
   // boxes"). The clip is in shapes.css. .bz-search and .talk-field are boxes round a bare field, so the
@@ -127,11 +93,12 @@
   // A text field paints no ::before, so its outline is an SVG background: the polygon sits ON the clip
   // edge at twice the border's width and the clip trims the outer half, which leaves the border's own
   // width all the way round. A focused box gets a 2px accent line in place of the ring the clip cuts off.
+  // A drop-down is drawn the same way (it paints no ::before either) and keeps the page's focus colour.
   // The Talk bar round the button and the box is painted whole, not clipped: its privacy window opens
   // out of it, and a clip would cut that off.
   var wrapSelector = '.bz-search, .talk-field';
   var paintSelector = '.talk-bar';
-  var fieldSelector = wrapSelector + ', ' + paintSelector + ', [data-bz-shaped-field]';
+  var fieldSelector = wrapSelector + ', ' + paintSelector + ', [data-bz-shaped-field], select';
   var textSelector = 'textarea, input:not([type]), ' + ['text', 'search', 'email', 'password', 'url', 'tel', 'number',
     'date', 'time', 'datetime-local', 'month', 'week'].map(function (t) { return 'input[type="' + t + '"]'; }).join(', ');
   var highContrast = window.matchMedia ? window.matchMedia('(forced-colors: active)') : {matches:false};
@@ -173,6 +140,30 @@
     }
     return [side('width', 'Left', 'Right') || 0, side('height', 'Top', 'Bottom') || 0];
   }
+  // A background list, one entry a layer: split at its own commas, not at those inside a gradient or a url.
+  function layersOf(text) {
+    var out = [''], depth = 0, quote = '';
+    for (var i = 0; i < text.length; i++) {
+      var c = text[i];
+      if (quote) { if (c === '\\') c += text[++i]; else if (c === quote) quote = ''; }
+      else if (c === '"' || c === "'") quote = c;
+      else if (c === '(') depth++;
+      else if (c === ')') depth--;
+      else if (c === ',' && !depth) { out.push(''); continue; }
+      out[out.length - 1] += c;
+    }
+    return out.map(function (part) { return part.trim(); });
+  }
+  // The outline goes over the page's own background layers, laid from the border edge like the clip. Each
+  // of theirs keeps its own place and size: a shorter list repeats, so it has to be written out first, or
+  // everything moves up by one (that swapped the two halves of the company drop-down's arrow).
+  function withOutline(image, s) {
+    var own = s && s.backgroundImage !== 'none' ? layersOf(s.backgroundImage) : [];
+    return [['image', image], ['origin', 'border-box'], ['repeat', 'no-repeat'], ['position', '0px 0px'], ['size', 'auto']].map(function (p) {
+      var name = 'background-' + p[0], list = own.length ? layersOf(s.getPropertyValue(name)) : [];
+      return [name, [p[1]].concat(own.map(function (_, i) { return list[i % list.length]; })).join(', ')];
+    });
+  }
   // A box of its own: a line above and below, or a fill unlike what it sits on. An underline is not a box.
   function drawsBox(el, s) {
     return (edge(s, 'Top') && edge(s, 'Bottom')) || (seen(s.backgroundColor) && s.backgroundColor !== opaqueBackground(el));
@@ -180,7 +171,7 @@
   // Every write, then every read, then every write, so a page of boxes costs a few style passes, not a few each.
   function shapeFields(list) {
     var jobs = Array.from(new Set(list)).filter(function (el) { return el.isConnected; }).map(function (el) {
-      var job = {el:el, text:el.matches(textSelector), paint:el.matches(paintSelector), transition:[el.style.getPropertyValue('transition'), el.style.getPropertyPriority('transition')]};
+      var job = {el:el, text:el.matches(textSelector), paint:el.matches(paintSelector), select:el.tagName === 'SELECT', transition:[el.style.getPropertyValue('transition'), el.style.getPropertyPriority('transition')]};
       // Read the page's own styles, never ours, and never a hover or focus colour in mid-change.
       el.style.setProperty('transition', 'none', 'important');
       el.removeAttribute('data-bz-lined');
@@ -192,15 +183,16 @@
       job.shaped = job.text
         ? !el.hasAttribute('data-bz-native') && !(el.parentElement && el.parentElement.closest(wrapSelector)) && drawsBox(el, s)
         : job.paint || s.clipPath !== 'none';
+      job.arrow = job.select && job.shaped && s.appearance !== 'none';
       if (!job.shaped || !w || !h || highContrast.matches) return;
       // As deep as the buttons' points for its height, up to the Talk button's 14px on a tall box.
-      var tip = job.tip = Math.min(w / 6, job.text ? Math.max(6, Math.min(14, Math.round(h * .24))) : tipPx(s));
+      var tip = job.tip = job.text ? Math.min(w / 6, Math.max(6, Math.min(14, Math.round(h * .24)))) : Math.min(w / 2, tipPx(s));
       if (el.tagName === 'INPUT') {
         // One line of words sits level with the points, so it only needs to clear the slant at its own height.
         var tall = parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.2, clear = tip * Math.min(1, tall / h) + 3;
         job.pad = ['Left', 'Right'].map(function (side) { return parseFloat(s['padding' + side]) + parseFloat(s['border' + side + 'Width']) < clear ? r2(clear) : 0; });
       }
-      var bw = edge(s, 'Top') ? parseFloat(s.borderTopWidth) : 0, focused = !job.paint && el.matches(':focus-within');
+      var bw = edge(s, 'Top') ? parseFloat(s.borderTopWidth) : 0, focused = !job.paint && !job.select && el.matches(':focus-within');
       if (!focused && !bw) return;
       var accent = s.getPropertyValue('--bz-accent').trim();
       var color = focused && accent && el.getAttribute('aria-invalid') !== 'true' ? accent : s.borderTopColor;
@@ -209,10 +201,7 @@
       var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><polygon points="' + points + '" fill="' + (job.paint ? s.getPropertyValue('--bz-fill').trim() || opaqueBackground(el) : 'none') +
         '" stroke="' + color + '" stroke-width="' + (job.paint ? line : 2 * line) + '" stroke-linejoin="miter"/></svg>';
       job.color = color;
-      if (job.paint) { job.layer = ['url("data:image/svg+xml,' + encodeURIComponent(svg) + '")', 'border-box', 'no-repeat']; return; }
-      var image = 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")', own = s.backgroundImage !== 'none';
-      // The outline layer is laid from the border edge, like the clip; the page's own layers keep theirs.
-      job.layer = [own ? image + ', ' + s.backgroundImage : image, own ? 'border-box, ' + s.backgroundOrigin : 'border-box', own ? 'no-repeat, ' + s.backgroundRepeat : 'no-repeat'];
+      job.layer = withOutline('url("data:image/svg+xml,' + encodeURIComponent(svg) + '")', job.paint ? null : s);
     });
     jobs.forEach(function (job) {
       var el = job.el;
@@ -221,13 +210,16 @@
         if (job.shaped && job.tip) el.style.setProperty('--bz-tip', r2(job.tip) + 'px'); else if (!job.shaped) el.style.removeProperty('--bz-tip');
       }
       if (job.layer) {
-        ['background-image', 'background-origin', 'background-repeat'].forEach(function (k, i) { put(el, k, job.layer[i]); });
+        job.layer.forEach(function (l) { put(el, l[0], l[1]); });
         // The drawn line replaces the border (shapes.css), which would lie over its outer pixel.
         el.style.setProperty('--bz-line', job.color);
         el.setAttribute('data-bz-lined', '');
         if (job.paint) { put(el, 'background-color', 'transparent'); put(el, 'box-shadow', 'none'); }
       }
       if (job.pad) ['padding-left', 'padding-right'].forEach(function (k, i) { if (job.pad[i]) put(el, k, job.pad[i] + 'px'); });
+      // The browser's own drop-down arrow moves clear of the point (shapes.css). If that changes the box's
+      // size, the observer below draws it again at the new one before anything is painted.
+      if (job.select) el.toggleAttribute('data-bz-arrow', job.arrow);
       if (job.shaped && fieldResize) fieldResize.observe(el, {box:'border-box'});
     });
     if (jobs.length) void getComputedStyle(jobs[jobs.length - 1].el).backgroundImage;
@@ -239,10 +231,8 @@
   function scan(root) {
     if (root.nodeType !== 1) return;
     if (root.matches(selector)) outline(root);
-    if (root.matches('select')) outlineSelect(root);
     watchHexes(root);
     root.querySelectorAll(selector).forEach(outline);
-    root.querySelectorAll('select').forEach(outlineSelect);
     var boxes = Array.from(root.querySelectorAll(fieldSelector + ', ' + textSelector));
     if (root.matches(fieldSelector + ', ' + textSelector)) boxes.push(root);
     if (boxes.length) shapeFields(boxes);
@@ -271,12 +261,11 @@
     new MutationObserver(scheduleRefresh).observe(document.documentElement, {attributes:true, attributeFilter:['data-bz-agent']});
     new MutationObserver(function (records) {
       var changed = new Set(), boxes = [];
-      records.forEach(function (record) { if (record.target.matches(selector + ', select, ' + fieldSelector + ', ' + textSelector)) changed.add(record.target); });
+      records.forEach(function (record) { if (record.target.matches(selector + ', ' + fieldSelector + ', ' + textSelector)) changed.add(record.target); });
       records.forEach(function (r) { try { if (r.target.matches(iconSelector)) watchHex(r.target); } catch { /* no :has() */ } });
       queueHexes(Array.from(new Set(records.map(function (r) { return r.target; }))).filter(function (el) { try { return el.matches(iconSelector); } catch { return false; } }));
       changed.forEach(function (el) {
-        if (el.matches('select')) outlineSelect(el);
-        else if (el.matches(fieldSelector + ', ' + textSelector)) boxes.push(el);
+        if (el.matches(fieldSelector + ', ' + textSelector)) boxes.push(el);
         else { el.removeAttribute('data-bz-outline'); outline(el); }
       });
       if (boxes.length) shapeFields(boxes);
@@ -302,9 +291,8 @@
         if (type.indexOf('focus') === 0 || !box.contains(event.relatedTarget)) boxes.push(box);
       }
       if (boxes.length) requestAnimationFrame(function () { shapeFields(boxes); });
-      var el = event.target.closest('[data-bz-outline], select');
+      var el = event.target.closest('[data-bz-outline]');
       if (!el) return;
-      if (el.matches('select')) { requestAnimationFrame(function () { outlineSelect(el); }); return; }
       el.removeAttribute('data-bz-outline');
       requestAnimationFrame(function () { outline(el); });
     }, true);

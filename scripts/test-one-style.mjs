@@ -26,7 +26,7 @@ assert.doesNotMatch(css, /polygon\(50% 0%,100% 25%/, 'the squat 100%/25% hexagon
   for (const [x, y] of pts) assert.ok(Math.abs(Math.hypot(x - 50, y - 50) - 50) < 0.01, `vertex ${x},${y} on the circumscribed circle`);
 }
 assert.match(css, /border-radius:\s*0\s*!important/);
-assert.match(css, /padding-inline:\s*calc\(var\(--bz-tip\)\s*\+\s*var\(--bz-control-padding\)\)\s*!important/, 'elongated controls leave clearance past the tip');
+assert.match(css, /padding-inline:\s*calc\(var\(--bz-tip\)\s*\+\s*var\(--bz-control-padding\)\)\s*calc\(var\(--bz-tip-end, var\(--bz-tip\)\)\s*\+\s*var\(--bz-control-padding\)\)\s*!important/, 'elongated controls leave clearance past the tip');
 assert.match(css, /\.talk-btn\s*\{\s*--bz-tip:\s*14px/);
 assert.match(css, /@media\s*\(max-width:\s*640px\)\s*\{\s*\.talk-btn\s*\{\s*--bz-tip:\s*10px/, 'zero-font-size phone Talk control keeps visible tips');
 assert.match(nav, /\/buzzy\/shapes\.css/);
@@ -89,7 +89,10 @@ assert.equal((read('public/buzzy/waveform.js').match(/getComputedStyle\(/g) || [
 assert.doesNotMatch(shapeScript, /function iconShape/, 'icon geometry is explicit, not inferred from load order');
 assert.match(shapeScript, /transition', 'none', 'important'/, 'colours are captured without transitions');
 assert.match(shapeScript, /aria-pressed.*aria-selected.*aria-checked.*aria-expanded.*disabled/, 'state changes refresh controls');
-assert.match(shapeScript, /function outlineSelect/, 'native selects receive an inset outline');
+assert.match(shapeScript, /fieldSelector = [^;]*, select';/, 'drop-downs get their outline drawn like the text boxes (no second line, no older copy of the code)');
+assert.match(shapeScript, /toggleAttribute\('data-bz-arrow', job\.arrow\)/, 'a drop-down with the browser\'s own arrow is marked');
+assert.match(css, /select\[data-bz-arrow\] \{ border-inline-end: var\(--bz-tip\) solid transparent !important; --bz-tip-end: 1px; \}/, 'and its arrow sits clear of the point, in the padding it had');
+assert.match(shapeScript, /\['position', '0px 0px'\], \['size', 'auto'\]\][\s\S]{0,220}list\[i % list\.length\]/, 'the outline never shifts the page\'s own background layers (it swapped the halves of the company drop-down\'s arrow)');
 assert.match(shapeScript, /selector \+ ', select, \[role=/, 'selects receive the focus ring');
 assert.match(css, /\.bzb-row,/, 'tree rows retain their indent');
 assert.match(agentScript, /BeeZillaPanels\.open\("drawer"\)/, 'drawer closes open sheets');
@@ -144,7 +147,7 @@ for (const f of readdirSync(new URL('../public/buzzy/', import.meta.url)).filter
   assert.match(read('public/buzzy/options.html'), /\.ao-field svg \{\s*position: absolute; z-index: 1;/, 'the options search icon paints above its clipped box');
   // High-contrast (forced colours) mode repaints the backgrounds these are drawn with (outside review, 2026-12-16).
   const forced = [...flat.matchAll(/@media \(forced-colors: active\) \{([\s\S]*?)\n\}/g)].map((m) => m[1]).join('\n');
-  assert.match(forced, /:where\(\.bz-search, \.talk-field, \[data-bz-shaped-field\]\) \{ clip-path: none !important; \}/, 'search boxes and text boxes are plain bordered boxes in high-contrast mode');
+  assert.match(forced, /:where\(\.bz-search, \.talk-field, \[data-bz-shaped-field\], select\) \{ clip-path: none !important; \}/, 'search boxes, text boxes and drop-downs are plain bordered boxes in high-contrast mode');
   assert.match(shapeScript, /highContrast\.matches\) return;/, '…and nothing is drawn over them there');
   assert.match(forced, /outline: 2px solid Highlight !important/, '…with a system-colour focus ring');
   assert.match(forced, /input:is\(\[type="checkbox"\], \[type="radio"\], \[type="range"\]\):not\(\[data-bz-native\]\) \{ appearance: auto !important;/, 'tick boxes, choice dots and sliders are the browser\'s own in high-contrast mode');

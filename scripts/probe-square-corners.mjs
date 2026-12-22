@@ -129,7 +129,18 @@ async function inspect(page) {
       marked.forEach((el) => el.removeAttribute("data-bz-native")); window.BeeZillaShapesRefresh();
       marked.forEach((el, i) => { if (Math.abs(plain[i][0] - withShape[i][0]) > 1 || Math.abs(plain[i][1] - withShape[i][1]) > 1) moved.push([label(el), plain[i], withShape[i]]); });
     }
-    return { round, searches, natives, texts, moved, path: location.pathname };
+    // A drop-down: one whole outline at its true size, the page's own drawn arrow left where the page put
+    // it, and the browser's own arrow clear of the point.
+    const drops = [...document.querySelectorAll("select")].filter(shown).map((el) => {
+      const s = getComputedStyle(el), now = { image: s.backgroundImage, at: s.backgroundPosition, size: s.backgroundSize }, style = el.getAttribute("style");
+      ["image", "position", "size", "repeat", "origin"].forEach((k) => el.style.removeProperty("background-" + k));
+      const own = { image: s.backgroundImage, at: s.backgroundPosition, size: s.backgroundSize };
+      if (style === null) el.removeAttribute("style"); else el.setAttribute("style", style);
+      const drawn = (decodeURIComponent((now.image.match(/^url\("data:image\/svg\+xml,([^"]+)/) || [])[1] || "").match(/width="([\d.]+)" height="([\d.]+)"/) || []).slice(1).map(Number);
+      const rest = (list) => list.split(", ").slice(1).join(", "), tip = parseFloat(s.getPropertyValue("--bz-tip")) * (/em$/.test(s.getPropertyValue("--bz-tip").trim()) ? parseFloat(s.fontSize) : 1);
+      return { el: label(el), whole: !parseFloat(s.borderTopWidth) || (Math.abs(drawn[0] - parseFloat(s.width)) < 0.6 && Math.abs(drawn[1] - parseFloat(s.height)) < 0.6), kept: own.image === "none" || (rest(now.at) === own.at && rest(now.size) === own.size), clear: s.appearance === "none" || parseFloat(s.borderInlineEndWidth) > tip - 1.1, now: now.at, own: own.at };
+    });
+    return { round, searches, natives, texts, moved, drops, path: location.pathname };
   }, SEARCH);
 }
 
@@ -158,6 +169,10 @@ async function visit(context, names, tag) {
       check(`${where}: all ${d.texts.length} text boxes are hexagons with a whole outline`, off.length === 0, off);
       check(`${where}: their words clear the slants, and nothing over them went behind`, !tight.length && !under.length, [...tight, ...under]);
       check(`${where}: taking the shape changed no box's size`, d.moved.length === 0, d.moved);
+    }
+    if (d.drops.length) {
+      const wrong = d.drops.filter((t) => !t.whole || !t.kept || !t.clear);
+      check(`${where}: ${d.drops.length === 1 ? "the drop-down has" : `all ${d.drops.length} drop-downs have`} a whole outline and a whole arrow, clear of the point`, wrong.length === 0, wrong);
     }
     check(`${where}: no script errors`, errors.length === 0, errors);
     if (SHOTS) await page.screenshot({ path: join(SHOTS, `${tag}-${name.replace(/\W+/g, "-")}-${width}.png`) });
