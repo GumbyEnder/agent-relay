@@ -23,6 +23,8 @@
   function button(action) {
     const b = make("button", "bz-player-button");
     b.type = "button";
+    // Said out loud so Safari focuses the button on a click, not (and so selects) the card around it.
+    b.setAttribute("tabindex", "0");
     b.addEventListener("click", action);
     return b;
   }
@@ -32,6 +34,7 @@
     b.type = "range"; b.min = 0; b.max = 100; b.step = step;
     b.setAttribute("aria-label", name);
     b.setAttribute("data-bz-native", "");   // player.css draws it, not the general slider rule in shapes.css
+    b.setAttribute("tabindex", "0");
     shell.append(b);
     return { shell, b };
   }

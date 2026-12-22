@@ -123,6 +123,9 @@ test('Escape inside a full-screen player is reserved for the browser and only cl
  a.deepEqual(dialog.calls,{closed:1,focused:1});
 });
 
+test('buttons and bar take focus on a click in Safari too, so the card around them is not selected',()=>{
+ const x=scene('video');for(const c of [x.play,x.mute,x.full,x.seek])a.equal(c.getAttribute('tabindex'),'0');
+});
 test('the arrow keys on the progress bar move five seconds and stay inside the track',async()=>{
  const x=scene();
  const press=async key=>{await x.seek.emit('keydown',{key,preventDefault(){},stopPropagation(){}});return x.media.currentTime;};
