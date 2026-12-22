@@ -558,8 +558,10 @@ const tenthReview = [
   ["markers alone go", '- - - <audio></audio>', 'Your track is attached below.'],
   ["an item between items goes", '- A\n- <audio></audio>\n- C', '- A\n- C'],
   ["an emptied item with more in a quote", '> a\n> - <audio></audio>\n> more', '> a\n> - \u200b\n> more'],
-  ["a quote line that broke off a paragraph leaves a blank line", 'Text\n> <audio></audio>\nfoo', 'Text\n\nfoo'],
-  ["so a lazy === stays text", 'Text\n> <audio></audio>\n===', 'Text\n\n==='],
+  // (Since round 12 the quote line stays, with a zero-width space, and the
+  // lazy line stays in the blockquote, as it was.)
+  ["a quote line that broke off a paragraph keeps its lazy line apart from it", 'Text\n> <audio></audio>\nfoo', 'Text\n> \u200b\nfoo'],
+  ["so a lazy === stays text", 'Text\n> <audio></audio>\n===', 'Text\n> \u200b\n==='],
   ["so code spans keep their pairs", 'a `\n> <audio></audio>\n> b ` <audio src=y> `', 'a `\n\n> b ` <audio src=y> `'],
   ["an entity cannot form", '&am<audio></audio>p;', '&am\u200bp;'],
   ["a comment cannot close", 'Note <!-- a -<audio></audio>-> `x` <audio src=y>', 'Note <\u200b!-- a --> `x`'],
@@ -657,7 +659,7 @@ const leftContainers = [
   ["a line that left a list item: indented code after it stays code", '- a\n<div><audio></audio></div>\n\n    code <audio></audio>', '- a\n\n\u200b\n\n    code <audio></audio>'],
   ["a line that left a list item: a fence after it stays out of the item", '- a\n<div><audio></audio></div>\n\n  ```\n<audio src=c3>\n```\n', '- a\n\n\u200b\n\n  ```\n<audio src=c3>\n```\n'],
   ["a quote line that left a list item: indented code after it stays code", '1. <span>\n><div><audio></audio></div>\n    <audio src=c2></audio><</span>\n', '1. <span>\n\u200b\n\n    <audio src=c2></audio><</span>\n'],
-  ["a quote line that left a list item's HTML block: a lazy code span stays code", '- <span>\n> <audio></audio>\n  `<audio src=c></audio>`', '- <span>\n\u200b\n\n  `<audio src=c></audio>`'],
+  ["a quote line that left a list item's HTML block: a lazy code span stays code", '- <span>\n> <audio></audio>\n  `<audio src=c></audio>`', '- <span>\n> \u200b\n  `<audio src=c></audio>`'],
   ["a line that left a list item inside a quote: code after it stays code", '> - a\n> <div><audio></audio></div>\n>\n>     code <audio></audio>', '> - a\n>\n> \u200b\n>\n>\n>     code <audio></audio>'],
   ["a player paragraph that left a list item: the text after it stays out of the item", '1. Verse\n\n<audio controls src="a.mp3"></audio>\n\n   More', '1. Verse\n\n\u200b\n\n   More'],
   ["with Windows line ends", '> a\r\n- <audio></audio>\r\n> b', '> a\r\n\r\n> b'],
@@ -683,8 +685,51 @@ test("speed: many lines that left deep blockquotes are processed quickly", () =>
 test("speed: many lines that left deep list items are processed quickly", () => {
   const text = ('- '.repeat(300) + 'a\n' + ' '.repeat(598) + '> <audio></audio>\n' + ' '.repeat(600) + 'b\n').repeat(400);
   const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(text));
-  assert.equal(result, ('- '.repeat(300) + 'a\n\n' + ' '.repeat(598) + '\u200b\n\n' + ' '.repeat(600) + 'b\n').repeat(400));
+  assert.equal(result, ('- '.repeat(300) + 'a\n' + ' '.repeat(598) + '> \u200b\n' + ' '.repeat(600) + 'b\n').repeat(400));
   assert.ok(ms < 2500, `took ${ms.toFixed(1)} ms of CPU`);
+});
+
+// More from our own random checks of replies that mix blockquotes and list
+// items with player lines. A removed line that an HTML block read as a
+// paragraph ended at keeps the next line apart from that paragraph, as one
+// that broke off a paragraph does; no blank line is added before a line that
+// is blank anyway; a blank line left in a list item the removed line left
+// must not go into a fence or a raw HTML block open there; after code a line
+// keeps its own indentation before a removal (it keeps the line in its list
+// item: our last change lost it); and a blockquote's player line keeps its
+// markers, with a zero-width space, when the paragraph goes on lazily after
+// it (else that text would leave the blockquote).
+const ownChecks = [
+  ["a removed line after a former HTML block in quotes: indented code after it stays code", '>><p><audio></audio></p>x\n><audio controls>\n\t<audio src=c></audio>', '>>x\n\n\t<audio src=c></audio>'],
+  ["a removed quote line after a former HTML block in a list item: the backticks do not pair", '- <audio controls>\n  `\n><div><audio></audio></div>\n`', '- \u200b\n  `\n\n`'],
+  ["a removed line after a former HTML block in a quote in a list item", '- ><p><audio></audio></p>`\n  <audio controls>\n`', '- >`\n\n`'],
+  ["a quote with a blank line after a removed list item stays one quote", '> a\n> - <audio></audio>\n>\n> b', '> a\n>\n> b'],
+  ["nor is a blank line added there after a former HTML block", '>><p><audio></audio></p>x\n> <audio controls>\n>\n> b', '>>x\n>\n> b'],
+  ["a comment block in a list item takes in no blank line", '- <!--\n<audio></audio>\n\nx', '- <!--\n\u200b\n\nx'],
+  ["a fence in a list item takes in no blank line", '- ```\n  code\n<div><audio></audio></div>\n\nx', '- ```\n  code\n\u200b\n\nx'],
+  ["nor does a raw HTML block, nor the line after the blank line", '1. <pre>\n<audio controls>\n\n   y', '1. <pre>\n\u200b\n\n   y'],
+  ["nothing added after a paragraph in the item", '- a\n<div><audio></audio></div>\n\nb', '- a\n\nb'],
+  ["nor in a quote, where the blank line closes the quote", '> - ```\n> <audio></audio>\n\nx', '> - ```\n\nx'],
+  ["a line after a fence in a list item keeps its indentation", '- ```\n  x\n  ```\n  <audio></audio>y', '- ```\n  x\n  ```\n  y'],
+  ["an install step with a player line after its code stays one step", '1. Install:\n   ```\n   npm i\n   ```\n   <audio controls src="x.mp3"></audio> Listen to the sample.\n2. Next', '1. Install:\n   ```\n   npm i\n   ```\n   Listen to the sample.\n2. Next'],
+  ["a line after a comment block in a quote in a list item keeps its indentation", '- ><!--\n  <audio></audio>y', '- ><!--\n  y'],
+  ["after code the whitespace after a removal still goes", '```\nx\n```\n<audio></audio>    more', '```\nx\n```\nmore'],
+  ["a quote's player line before a lazy line keeps the quote open", '> <audio></audio>\nlazy text', '> \u200b\nlazy text'],
+  ["a code span from a lazy line into a later quoted line stays code", '> <audio></audio>\n`code\n> more <audio src=c></audio>`', '> \u200b\n`code\n> more <audio src=c></audio>`'],
+  ["the same in a list item and in nested quotes", '- > <audio></audio>\nlazy\n\n> > <audio controls></audio>\n`x\n> > <audio src=c></audio>`', '- > \u200b\nlazy\n\n> > \u200b\n`x\n> > <audio src=c></audio>`'],
+  ["no quote line kept when the next text is quoted", '> <audio></audio>\n> b', '> b'],
+  ["nor when a blank line follows", '> <audio></audio>\n\nb', 'b'],
+  ["a code line holding only \">\" is not blank: code after a removed quote line stays code", 'y\n><audio controls>\n    >\n    <audio src=c></audio>', 'y\n\n    >\n    <audio src=c></audio>'],
+  ["an emptied list item keeps all the spacing after its marker (it sets where the item's text starts)", '* \t<audio></audio>\n    <!--\n  <audio></audio>x', '* \t\u200b\n    <!--\n  x'],
+];
+for (const [name, text, expected] of ownChecks) {
+  test(`own checks: ${name}`, () => assert.equal(run(text, true), expected));
+}
+test("own checks: a second pass finds nothing more in any of those", () => {
+  for (const [, text] of ownChecks) {
+    const once = sanitizer.stripAttachedAudioMarkup(text);
+    assert.equal(sanitizer.stripAttachedAudioMarkup(once), once, JSON.stringify(text));
+  }
 });
 
 // Random replies of tag, comment, code and line pieces with players among

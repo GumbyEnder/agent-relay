@@ -145,17 +145,22 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
   // marker (see the cleanup below).
   const items: { markerStart: number; markerEnd: number; lineEnd: number; container: Container }[] = [];
   // By where a line starts: whether it broke off a paragraph (a block opened
-  // on it while a paragraph was open), whether its text is a run of "-" or
-  // "=" (a setext underline under a paragraph just above it), and whether it
-  // opens an HTML block read as a paragraph (in a later pass).
+  // on it while a paragraph was open), whether it is the first line with
+  // text after an HTML block read as a paragraph (which the block ended),
+  // whether its text is a run of "-" or "=" (a setext underline under a
+  // paragraph just above it), and whether it opens an HTML block read as a
+  // paragraph (in a later pass).
   const interrupts = new Uint8Array(n + 1);
+  const ended = new Uint8Array(n + 1);
   const underlineLike = new Uint8Array(n + 1);
   const asText = new Uint8Array(n + 1);
   // Lines that leave containers (not lazily): how many of the open ones they
   // stay in, and the outermost one they leave. And by where a line starts,
-  // whether a paragraph was open at the end of the line before it.
+  // whether a paragraph was open at the end of the line before it, and
+  // whether a fence or an HTML block that takes in blank lines was.
   const closings = new Map<number, { depth: number; container: Container }>();
   const openParagraph = new Uint8Array(n + 1);
+  const openRaw = new Uint8Array(n + 1);
   let paragraphStart = 0;
   // The containers open at the current line, outermost first.
   const containers: Container[] = [];
@@ -360,7 +365,10 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
     // either (the block ended because the line was blank or left a container).
     let joinFrom = -1;
     if (paragraphUntil >= 0 && (offset >= paragraphUntil || !allMatched || runEnd >= body.length)) {
-      if (runEnd < body.length) joinFrom = paragraphStart;
+      if (runEnd < body.length) {
+        joinFrom = paragraphStart;
+        ended[offset] = 1;
+      }
       if (leaf?.kind === "paragraph") leaf = undefined;
       paragraphUntil = -1;
     }
@@ -568,6 +576,7 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
     if (codeLine) protectedChars.fill(1, offset, offset + line.length);
     if (htmlLine) rawHtml.fill(1, offset, offset + line.length);
     if (leaf?.kind === "paragraph") openParagraph[offset + line.length] = 1;
+    if (leaf?.kind === "fence" || (leaf?.kind === "html" && leaf.end)) openRaw[offset + line.length] = 1;
     offset += line.length;
   }
   if (leaf?.kind === "html") htmlBlockEnds.set(leaf.start, n);
@@ -965,6 +974,9 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
   // - between two backticks that a removal brings together in Markdown (the
   //   runs would merge and pair as other code), and between an unfinished
   //   entity and the rest of it;
+  // - after the blockquote markers of a paragraph's first line that held only
+  //   removed markup, when the paragraph's first line that keeps text goes
+  //   on with it lazily (see `openers`);
   // - before a line's first character, when that line would now open a block
   //   (a heading, a list item, a blockquote, a fence, a thematic break, a
   //   setext underline or an HTML block) where it went on with a paragraph or
@@ -972,13 +984,15 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
   //   when the list markers it opens and its text would now make a thematic
   //   break;
   // - a line that held only removed markup and broke off a paragraph (a list
-  //   item, a blockquote line, an HTML block) leaves a blank line when the
-  //   next line would otherwise go on with that paragraph or underline it;
+  //   item, a blockquote line, an HTML block), or that an HTML block read as
+  //   a paragraph ended at, leaves a blank line when the next line is not
+  //   blank and would otherwise go on with that paragraph or underline it;
   // - such a line that left containers of the text before it (a blockquote,
-  //   a list item), when the next line would otherwise go on in them, leaves
-  //   what keeps them closed: a blank line in the containers it stayed in,
-  //   for a blockquote; for a list item a line of their own outside it, with
-  //   a zero-width space (see `leftOpen`);
+  //   a list item), when the next line would otherwise go on in them (or a
+  //   blank line left there would, in a fence or a raw HTML block in list
+  //   items), leaves what keeps them closed: a blank line in the containers
+  //   it stayed in, for a blockquote; for a list item a line of their own
+  //   outside it, with a zero-width space (see `leftOpen`);
   // - an HTML block read as a paragraph keeps a blank line between it and the
   //   text before or after it that would otherwise run into it (that line
   //   holds the blockquote markers of the text before it, so no blockquote
@@ -1059,6 +1073,34 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
     if (more && parent) parent.more = true;
   }
   for (const item of items) if (item.container.more) stays.fill(1, item.markerStart, item.markerEnd);
+  // A paragraph's first line in a blockquote that held removed markup and
+  // keeps nothing, when the first of the paragraph's lines that keeps text
+  // goes on with it lazily (no blockquote marker), keeps its markers, with a
+  // zero-width space as its text (`openers`, the last character before the
+  // text): else that line would leave the blockquote, and a code span or a
+  // tag going on from it into a later quoted line would no longer.
+  const openers: number[] = [];
+  let openerParagraph = -1;
+  let openerLine: (typeof lines)[number] | undefined;
+  let settled = true;
+  for (const line of lines) {
+    if (line.block >= 0) continue;
+    if (line.paragraph !== openerParagraph) {
+      openerParagraph = line.paragraph;
+      openerLine = line;
+      // Settled when the first line keeps text or held no removed markup.
+      settled = ownBefore[line.lineEnd] > ownBefore[line.textStart] || nextRemovedFrom(line.textStart) >= line.lineEnd;
+      continue;
+    }
+    if (settled || !openerLine || ownBefore[line.lineEnd] === ownBefore[line.textStart]) continue;
+    settled = true;
+    if (line.allMatched) continue;
+    let q = openerLine.textStart - 1;
+    while (q > openerLine.lineStart && (text[q] === " " || text[q] === "\t") && !quoteMarkers[q]) q--;
+    if (q < openerLine.lineStart || !quoteMarkers[q]) continue;
+    for (let p = openerLine.lineStart; p < openerLine.textStart; p++) if (quoteMarkers[p]) stays[p] = 1;
+    openers.push(openerLine.textStart - 1);
+  }
   // A line that held removed markup and keeps nothing else goes whole: its
   // blockquote markers go, and the markers of the items that go.
   let gone = false;
@@ -1143,8 +1185,16 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
     const gap = item.markerEnd;
     if (!item.container.more || gap >= item.lineEnd || (text[gap] !== " " && text[gap] !== "\t")) continue;
     if (firstKept(gap, item.lineEnd) >= 0 || nextRemovedFrom(gap) >= item.lineEnd) continue;
-    pinned[gap] = 1;
-    marks[gap] |= AFTER;
+    // All the whitespace up to the removal stays: it sets where the item's
+    // text starts, and so which later lines go on in it.
+    let space = gap;
+    while (space + 1 < item.lineEnd && !removed[space + 1] && (text[space + 1] === " " || text[space + 1] === "\t")) space++;
+    pinned.fill(1, gap, space + 1);
+    marks[space] |= AFTER;
+  }
+  for (const at of openers) {
+    pinned[at] = 1;
+    marks[at] |= AFTER;
   }
   // An HTML block read as a paragraph stays apart from text before and after
   // it, when both keep text (on a blank line in their blockquotes, above).
@@ -1261,15 +1311,29 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
   const view = text.split("").map((char, i) => removed[i] ? "\x01" : protectedChars[i] ? "\0" :
     dropped[i] || pinned[i] || char === "\0" || char === "\x01" ? "\x02" : char).join("");
 
+  // Whether the line from `end` is blank as the output has it: it keeps
+  // nothing but spaces, tabs and blockquote markers (a ">" of code or text is
+  // none).
+  const blankFrom = (end: number) => {
+    for (let p = end; p < n && text[p] !== "\n" && !(text[p] === "\r" && text[p + 1] === "\n"); p++) {
+      if (removed[p] || dropped[p]) continue;
+      if (marks[p] & BEFORE || (text[p] !== " " && text[p] !== "\t" && !(text[p] === ">" && quoteMarkers[p]))) return false;
+      if (marks[p] & AFTER) return false;
+    }
+    return true;
+  };
   // A gap from `start` to `end` that takes whole the lines from the first one
   // after the text before it up to `lineStart`: when one of them held removed
   // markup and left containers open at the text before the gap (`closings`),
   // and the line after the gap (its indentation `indent`, then the text from
   // `end` as the output has it) would go on in the outermost of them, by the
-  // line loop's checks, that container has to stay closed. Then: the prefix
-  // of the containers it is in (as a line's start, and as a blank line), and
-  // whether a paragraph was open before the gap.
-  const leftOpen = (start: number, lineStart: number, indent: string, end: number) => {
+  // line loop's checks, that container has to stay closed. So does a list
+  // item in no blockquote where the gap leaves a blank line (`blank`) after
+  // a fence or an HTML block that takes in blank lines: the blank line would
+  // go on in the item, and in that block. Then: the prefix of the containers
+  // it is in (as a line's start, and as a blank line), and whether a
+  // paragraph was open before the gap.
+  const leftOpen = (start: number, lineStart: number, indent: string, end: number, blank: boolean) => {
     let from = start === 0 || text[start - 1] === "\n" ? start : -1;
     let afterText = from;
     let vanished = -1;
@@ -1285,6 +1349,16 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
       if (afterText < 0) afterText = from;
     }
     if (!closing) return undefined;
+    const chain: Container[] = [];
+    for (let container: Container | undefined = closing.container; container; container = container.parent) {
+      chain.push(container);
+    }
+    const parts: string[] = [];
+    for (let k = chain.length - 1; k >= 1; k--) parts.push(chain[k].quote ? "> " : " ".repeat(chain[k].indent));
+    const prefix = parts.join("");
+    const found = { quote: closing.container.quote, prefix, blank: prefix.replace(/[ \t]+$/, ""),
+      paragraph: afterText >= 0 && openParagraph[afterText] === 1 };
+    if (blank && afterText >= 0 && openRaw[afterText] && chain.every(container => !container.quote)) return found;
     // The line after the gap, as far as its containers' prefix goes.
     let line = "";
     let textAfter = false;
@@ -1301,10 +1375,6 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
       }
     }
     line = indent + line;
-    const chain: Container[] = [];
-    for (let container: Container | undefined = closing.container; container; container = container.parent) {
-      chain.push(container);
-    }
     let at = 0;
     let column = 0;
     for (let k = chain.length - 1; k >= 0; k--) {
@@ -1339,11 +1409,7 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
         }
       }
     }
-    const parts: string[] = [];
-    for (let k = chain.length - 1; k >= 1; k--) parts.push(chain[k].quote ? "> " : " ".repeat(chain[k].indent));
-    const prefix = parts.join("");
-    return { quote: closing.container.quote, prefix, blank: prefix.replace(/[ \t]+$/, ""),
-      paragraph: afterText >= 0 && openParagraph[afterText] === 1 };
+    return found;
   };
 
   // Collapse only whitespace adjacent to a removal; protected code is opaque.
@@ -1404,18 +1470,20 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
     const after = view.slice(last + 1, end);
     let start = first;
     while (start > cursor && whitespace(view[start - 1])) start--;
-    // A line the gap takes whole that broke off a paragraph, when the line
-    // after the gap broke off none (it would go on with that paragraph) or
-    // would be its setext underline.
+    // A line the gap takes whole that broke off a paragraph (or that an HTML
+    // block read as a paragraph ended at), when the line after the gap broke
+    // off none (it would go on with that paragraph) or would be its setext
+    // underline, and is not blank.
     // Or a line end in the gap where text is kept apart (see above).
     let apartAt = -1;
     for (let q = start; q < end && apartAt < 0; q++) if (marks[q] & APART) apartAt = q;
     let breakOff = apartAt >= 0;
-    if (!breakOff && end < n && lineStart >= 0 && (!interrupts[lineStart] || underlineLike[lineStart] || asText[lineStart])) {
+    if (!breakOff && end < n && lineStart >= 0 && (!interrupts[lineStart] || underlineLike[lineStart] || asText[lineStart]) &&
+        !blankFrom(end)) {
       let from = start === 0 || text[start - 1] === "\n" ? start : -1;
       for (let q = start; q < end && !breakOff; q++) {
         if (text[q] !== "\n") continue;
-        if (from >= 0 && interrupts[from]) breakOff = true;
+        if (from >= 0 && (interrupts[from] || ended[from])) breakOff = true;
         from = q + 1;
       }
     }
@@ -1427,11 +1495,12 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
       before.slice(before.lastIndexOf("\n") + 1);
     // Line ends go back only between kept text, never ahead of the first.
     if (emitted > 0 && end < text.length) {
-      const left = lineStart >= 0 ? leftOpen(start, lineStart, indent, end) : undefined;
+      // A code block's own line end just before the gap is already emitted; count it.
+      const kept = endBreaks;
+      const want = Math.min(2, Math.max(kept + beforeBreaks, most, stretch, 1, breakOff ? 2 : 0));
+      const left = lineStart >= 0 ? leftOpen(start, lineStart, indent, end, lineBreak && want === 2) : undefined;
       if (lineBreak) {
         const newline = (before + after).includes("\r\n") ? "\r\n" : "\n";
-        // A code block's own line end just before the gap is already emitted; count it.
-        const kept = endBreaks;
         if (left) {
           // A container the gap's lines left stays closed: a blockquote at a
           // blank line in the containers it is in; a list item at a line of
@@ -1447,7 +1516,6 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
           }
           emit(piece + indent);
         } else {
-          const want = Math.min(2, Math.max(kept + beforeBreaks, most, stretch, 1, breakOff ? 2 : 0));
           const lead = Math.max(0, want - kept);
           // A blank line that keeps text apart holds its blockquote markers.
           emit(apartAt >= 0 && lead > 0 ? newline.repeat(lead - 1) + separators.get(apartAt) + newline + indent :
@@ -1455,7 +1523,10 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
         }
       } else if (start === 0 || text[start - 1] === "\n" || dropped[start - 1]) {
         // Where a line's text starts (after code, or indentation dropped
-        // above), the whitespace after a removal would indent it, into code.
+        // above), the whitespace after a removal would indent it, into code;
+        // the line's own indentation before the removal stays (it keeps the
+        // line in its list items).
+        emit(before);
       } else if (quoteMarkers[start - 1]) {
         // Right after a blockquote marker a line keeps only its own space.
         emit(before);
