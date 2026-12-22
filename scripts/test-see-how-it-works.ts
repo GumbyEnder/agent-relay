@@ -302,6 +302,15 @@ async function main() {
   console.log("Pictures: models and shapes (art.ts)");
   const png = (w: number, h: number) => { const p = new PNG({ width: w, height: h }); p.data.fill(200); return PNG.sync.write(p); };
   ok("a picture's size from its bytes", () => eq(imageSize(png(30, 20)), { w: 30, h: 20 }));
+  ok("a phone's upright photo counts as upright (EXIF turned a quarter)", () => {
+    // SOI, APP1 Exif (little-endian, one entry: Orientation = n), then SOF0 4032 x 3024.
+    const jpeg = (n: number) => Buffer.concat([
+      Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x22]), Buffer.from("Exif\0\0II*\0", "latin1"),
+      Buffer.from([8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, n, 0, 0, 0, 0, 0, 0, 0]),
+      Buffer.from([0xff, 0xc0, 0x00, 0x11, 8, 0x0b, 0xd0, 0x0f, 0xc0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+    ]);
+    eq(imageSize(jpeg(6)), { w: 3024, h: 4032 }); eq(imageSize(jpeg(1)), { w: 4032, h: 3024 });
+  });
   await (async () => {
     const out = await fitAspect(png(200, 200), "image/png", ratioOf("16:9"));
     ok("a square picture asked for 16:9 is trimmed from its centre to 16:9", () => {
@@ -357,7 +366,7 @@ async function main() {
     truthy(/^# Weather/.test(t) && /\*\*You\*\* · 2026-12-08 10:00/.test(t) && /\*\*BeeZilla\*\*/.test(t) && !/hidden/.test(t), t);
   });
   ok("what the page may name", () => {
-    eq(thingId("/api/buzzy/assets/42"), "file:42"); eq(thingId("sess_abcdef12"), "chat:sess_abcdef12"); eq(thingId("root"), "root");
+    eq(thingId("/api/buzzy/assets/42"), "file:42"); eq(thingId("https://beezilla.net/api/buzzy/assets/42"), "file:42"); eq(thingId("sess_abcdef12"), "chat:sess_abcdef12"); eq(thingId("root"), "root");
     eq(thingId("../../etc/passwd"), null); eq(thingId("file:../1"), null);
   });
   ok("the file window per computer: Finder picks it, Explorer selects it, Linux opens its folder", () => {

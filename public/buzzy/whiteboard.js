@@ -660,7 +660,7 @@
     list.forEach(function (c) { byId[c.id] = c; });
     var into = {};
     (links || []).forEach(function (l) {
-      if (!l || l.from === l.to || !byId[l.from] || !byId[l.to]) return;
+      if (!l || l.from === l.to || !byId[l.from] || !byId[l.to] || isOutputLine(l)) return;
       (into[l.to] = into[l.to] || []).push(l.from);
     });
     var seen = {};
@@ -723,6 +723,11 @@
   var CHAT_ID = "chat";
   // The "How it works" box: one per board, beside the Chat card (owner, 2026-12-08).
   var TRACE_ID = "howitworks";
+  var TRACE_LINE = "This is the output";
+  // The box's own line says where a command's answer went. It is not something the person joined,
+  // so it feeds nothing: the box would ride along with every later message, and a chat it pointed at
+  // would take its name. A line the person draws from the box still brings it.
+  function isOutputLine(l) { return !!l && l.from === TRACE_ID && l.label === TRACE_LINE; }
   function roleOf(kind) { return ROLE[kind] || "output"; }
   Object.keys(FLOW).forEach(function (k) { ROLE[k] = "flow"; });
   var GLYPH = { document: "W", sheet: "E", slides: "P", pdf: "PDF" };
@@ -1547,12 +1552,13 @@
   // account. A step with no known end is left as it is: it may still be working.
   function settle(id, steps) {
     var e = engine(id || SCRATCH);
-    var last = {}, ends = {}, any = false;
-    (steps || []).forEach(function (st) { if (st && st.id) last[String(st.id)] = st; });
+    var last = {}, ends = {}, traces = [], any = false;
+    // `trace` entries are the "How it works" steps that happened while the board was not on screen.
+    (steps || []).forEach(function (st) { if (st && st.trace) traces.push(st.trace); else if (st && st.id) last[String(st.id)] = st; });
     Object.keys(last).forEach(function (k) {
       if (last[k].state === "done" || last[k].state === "failed") { ends[k] = last[k]; any = true; }
     });
-    if (!any) return Promise.resolve();
+    if (!any && !traces.length) return Promise.resolve();
     return pull(e).then(function () {
       return enqueue(e, function () {
         var doc = docOf(e);
@@ -1561,6 +1567,11 @@
         // board's own settleCard, so the person's undo stays as it was.
         (doc.cards || []).forEach(function (c) {
           if (c && c.flow && c.state === "running" && ends[c.flow]) patchCard(e.id, c.id, endFields(c, ends[c.flow]));
+          if (c && c.id === TRACE_ID && traces.length && window.BeeZillaTrace) {
+            var data = window.BeeZillaTrace.parse(c.trace);
+            traces.forEach(function (ev) { window.BeeZillaTrace.add(data, ev); });
+            patchCard(e.id, c.id, { trace: window.BeeZillaTrace.text(data) });
+          }
         });
       });
     });
@@ -2097,7 +2108,7 @@
     list.forEach(function (c) { byId[c.id] = c; });
     var into = {};
     (links || []).forEach(function (l) {
-      if (!l || l.from === l.to || !byId[l.from] || !byId[l.to]) return;
+      if (!l || l.from === l.to || !byId[l.from] || !byId[l.to] || isOutputLine(l)) return;
       (into[l.to] = into[l.to] || []).push(l.from);
     });
     var out = [];
@@ -2131,7 +2142,7 @@
     var byId = {};
     list.forEach(function (c) { byId[c.id] = c; });
     var into = {};
-    (links || []).forEach(function (l) { if (l && byId[l.from] && byId[l.to]) (into[l.to] = into[l.to] || []).push(l); });
+    (links || []).forEach(function (l) { if (l && byId[l.from] && byId[l.to] && !isOutputLine(l)) (into[l.to] = into[l.to] || []).push(l); });
     var cardsLit = {}, linksLit = {};
     var queue = [cardId];
     var seen = {};
@@ -4924,6 +4935,7 @@
             var drawn = link(c.id, toId, corner, th ? th.getAttribute("data-corner") : nearestCorner(to, toWorld(ev.clientX, ev.clientY)));
             if (drawn) drawn.user = true;
             persist();
+            if (drawn) videoJoined(c, to);      // as joining by the dot does
           };
           follow(n, e.pointerId, move, up, function () { if (preview) { preview.remove(); preview = null; } }).held = { id: c.id, how: "joining it to another card" };
           return;
@@ -6001,6 +6013,7 @@
       var out = [];
       for (var i = state.links.length - 1; i >= 0; i--) {    // the newest line first
         var l = state.links[i];
+        if (isOutputLine(l)) continue;
         var other = l.from === id ? l.to : l.to === id ? l.from : null;
         var oc = other && other !== id ? cardById(other) : null;
         if (oc && out.indexOf(oc) < 0) out.push(oc);
@@ -8699,7 +8712,7 @@
       if (!step || !step.id || !root.isConnected) return null;
       // A video card the person took away while it was being made stays away (its job still lands
       // in the Library); a later step for it makes no new pair of cards.
-      if (videoGone[String(step.id)]) return null;
+      if (videoGone[String(step.id)] && !cardByFlow(String(step.id))) return null;
       if (step.card) {
         var nc = cardById(String(step.card));
         if (nc && NODE_KINDS[nc.kind]) { workNode(nc, step); return nc; }
@@ -8852,7 +8865,6 @@
     }
     // The line to the card the shown command answered in (the Chat card, or a chat on the board),
     // once both are on the board, and back if it was taken away. Only the box's own line moves.
-    var TRACE_LINE = "This is the output";
     function traceLine() {
       var box = cardById(TRACE_ID);
       if (!box) return;

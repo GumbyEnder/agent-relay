@@ -104,6 +104,12 @@ ok("a chat reads what is joined to it, and nothing else on the board", () => {
   truthy(/what “this”, “it” and “these” mean here/.test(r.text), "says what 'this' is");
 });
 
+ok("the How it works box's own line brings nothing; a line the person draws from it does", () => {
+  const box = { id: "howitworks", kind: "trace", title: "How it works", x: 0, y: 0, trace: "" };
+  eq(api.chat.context("q", [box, ask("q")], [{ ...L("howitworks", "q"), label: "This is the output" } as Link]).items, []);
+  eq(api.chat.context("q", [box, ask("q")], [L("howitworks", "q")]).items, ["howitworks"]);
+});
+
 ok("lines chain into it (a note → a picture → the chat brings both), each once", () => {
   const r = api.chat.context("q", [photo, note, ask("q")], [L("n", "p"), L("p", "q"), L("n", "q")]);
   eq(r.items.slice().sort(), ["n", "p"]);

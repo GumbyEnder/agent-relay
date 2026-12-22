@@ -115,6 +115,21 @@ export function ratioOf(aspect: string): number | null {
 }
 
 /** A picture's size, read from its first bytes (PNG, JPEG, GIF, WebP). Null when it can't be read. */
+/** A JPEG's EXIF orientation from its APP1 block at `at` (1 = as stored). 5 to 8 mean it is shown
+ *  turned a quarter, as a phone held upright writes it. */
+function exifOrientation(buf: Buffer, at: number, len: number): number {
+  try {
+    if (buf.toString("latin1", at + 4, at + 10) !== "Exif\0\0") return 1;
+    const tiff = at + 10, end = Math.min(buf.length, at + 2 + len);
+    const little = buf.toString("latin1", tiff, tiff + 2) === "II";
+    const u16 = (o: number) => (little ? buf.readUInt16LE(o) : buf.readUInt16BE(o));
+    const ifd = tiff + (little ? buf.readUInt32LE(tiff + 4) : buf.readUInt32BE(tiff + 4));
+    for (let e = ifd + 2, k = u16(ifd); k > 0 && e + 12 <= end; k--, e += 12) if (u16(e) === 0x0112) return u16(e + 8);
+  } catch { /* unreadable: as stored */ }
+  return 1;
+}
+
+/** The size a picture is shown at (a JPEG that says it is turned counts turned). */
 export function imageSize(buf: Buffer): { w: number; h: number } | null {
   try {
     if (buf.length > 24 && buf.readUInt32BE(0) === 0x89504e47) return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
@@ -126,14 +141,16 @@ export function imageSize(buf: Buffer): { w: number; h: number } | null {
       if (kind === "VP8L") { const b = buf.readUInt32LE(21); return { w: (b & 0x3fff) + 1, h: ((b >> 14) & 0x3fff) + 1 }; }
     }
     if (buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8) {
-      let i = 2;
+      let i = 2, turned = false;
       while (i + 9 < buf.length) {
         if (buf[i] !== 0xff) { i++; continue; }
         const marker = buf[i + 1]!;
         const len = buf.readUInt16BE(i + 2);
         if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-          return { w: buf.readUInt16BE(i + 7), h: buf.readUInt16BE(i + 5) };
+          const w = buf.readUInt16BE(i + 7), h = buf.readUInt16BE(i + 5);
+          return turned ? { w: h, h: w } : { w, h };
         }
+        if (marker === 0xe1 && exifOrientation(buf, i, len) >= 5) turned = true;
         i += 2 + len;
       }
     }

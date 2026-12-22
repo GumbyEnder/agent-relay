@@ -982,7 +982,9 @@
   // Show in folder (the BeeZilla app on a computer, localFolder.ts): that computer's own file
   // window opens with the chat's file picked.
   function showChatInFolder(btn) {
-    var was = btn.textContent;
+    // Kept on the button: a second click while "Shown in your folder" is up must not keep that.
+    var was = btn.getAttribute("data-was") || btn.textContent;
+    btn.setAttribute("data-was", was);
     btn.disabled = true;
     btn.textContent = "Opening…";
     fetch("/api/buzzy/folder", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thing: "chat:" + btn.getAttribute("data-folder") }) })

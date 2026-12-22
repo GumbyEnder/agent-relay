@@ -6983,7 +6983,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             }
           } else if (ev === "trace") {
             // The "How it works" box: each step of this turn and each model it calls, as it happens.
-            if (current() && window.__bzTrace) window.__bzTrace(payload);
+            // Once they have moved on, kept for the end of the turn: its own board gets them then.
+            if (!current()) { if (late) late.push({ trace: payload }); }
+            else if (window.__bzTrace) window.__bzTrace(payload);
           } else if (ev === "flow") {
             // The live whiteboard: agent.md, each skill, each output, as it happens —
             // on this turn's own board only.
@@ -7110,7 +7112,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             }
             liveBubble.textContent = liveText;
           } else if (ev === "trace") {
-            if (current() && window.__bzTrace) window.__bzTrace(payload);
+            if (!current()) { if (late) late.push({ trace: payload }); } else if (window.__bzTrace) window.__bzTrace(payload);
           } else if (ev === "flow") {
             if (!current()) { if (late) late.push(payload); }
             else if (window.__bzFlow) window.__bzFlow(payload);

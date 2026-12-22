@@ -299,7 +299,8 @@ export function thingId(raw: unknown): string | null {
   const s = String(raw ?? "").trim().slice(0, 300);
   if (!s) return null;
   if (s === "root") return "root";
-  const asset = /^\/api\/buzzy\/assets\/(\d{1,12})(?:[/?#]|$)/.exec(s);
+  // A card may hold the file's full address; the lookup below still checks whose file it is.
+  const asset = /^(?:https?:\/\/[^/?#]+)?\/api\/buzzy\/assets\/(\d{1,12})(?:[/?#]|$)/.exec(s);
   if (asset) return `file:${asset[1]}`;
   if (/^sess_[A-Za-z0-9]{6,40}$/.test(s)) return `chat:${s}`;
   if (/^(file:\d{1,12}|chat:sess_[A-Za-z0-9]{6,40}|recipe:[A-Za-z0-9_-]{1,80}|fact:[^\n]{1,200}|bot:[A-Za-z0-9_-]{1,80}:agent\.md|skill:[^\n]{1,160})$/.test(s)) return s;
@@ -389,6 +390,10 @@ function writeLoose(sql: Sql, userId: string, id: string, root: string): Promise
       content = chatText(title, rows as Array<{ role: string; content: string; created_at?: unknown }>);
     }
     await mkdir(root, { recursive: true });
+    // These sit outside the planned tree: where the name already holds something else (two chats
+    // both called "New chat"), this one takes its own mark instead of the other's place.
+    const there = await readFile(join(root, ...rel.split("/"))).catch(() => null);
+    if (there && sha(there) !== sha(content)) rel = rel.replace(/(\.[A-Za-z0-9]{1,8})?$/, ` (${createHash("sha1").update(id).digest("hex").slice(0, 6)})$1`);
     const manifest = await readManifest(root);
     const r = await writeOne(root, await realpath(root), rel, content, manifest);
     if (r === "outside") return null;

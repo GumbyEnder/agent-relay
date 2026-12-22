@@ -853,7 +853,9 @@
         }
         if (act === "new-folder") { newFolderDialog(actBtn); return; }
         if (act === "show-folder") {
-          var was = actBtn.textContent;
+          // Kept on the button: a second click while "Shown in your folder" is up must not keep that.
+          var was = actBtn.getAttribute("data-was") || actBtn.textContent;
+          actBtn.setAttribute("data-was", was);
           actBtn.disabled = true;
           actBtn.textContent = "Opening…";
           api("POST", "/api/buzzy/folder", { thing: actBtn.getAttribute("data-item") }).then(function (r) {
