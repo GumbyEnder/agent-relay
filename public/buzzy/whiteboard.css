@@ -427,6 +427,10 @@
 .wb-paint3d:hover, .wb-paint3d:focus-visible, .wb-grabframe:hover, .wb-grabframe:focus-visible { background: var(--ob-yellow); color: var(--bz-accent-ink); }
 /* On a video card it stands level with "Make it again". */
 .wb-k-video .wb-grabframe { height: 34px; margin-top: 10px; margin-right: 6px; vertical-align: top; }
+/* A video book card's buttons sit beside "Open the player": Talk's plain button style made them
+   yellow words on yellow. */
+.wb-vb-acts button.wb-open { padding: 0.2rem 0.6rem; background: transparent; border: 1px solid var(--ob-yellow); }
+.wb-vb-acts button.wb-open:hover, .wb-vb-acts button.wb-open:focus-visible { background: var(--ob-yellow); color: var(--bz-accent-ink); }
 /* A note that came from a painted area carries that brush's colour: an edge and a dot, beside its words. */
 .wb-card.wb-reg-red { border-left: 5px solid #ff4d4d; }
 .wb-card.wb-reg-blue { border-left: 5px solid #4d8dff; }
