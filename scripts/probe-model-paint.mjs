@@ -83,12 +83,27 @@ const server = http.createServer((req, res) => {
   res.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream" });
   fs.createReadStream(file).pipe(res);
 });
-await new Promise((r) => server.listen(0, "127.0.0.1", r));
+await new Promise((r) => server.listen(Number(process.env.PAINT_PORT || 0), "127.0.0.1", r));
 const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 
 const browser = process.env.CDP_URL ? await chromium.connectOverCDP(process.env.CDP_URL) : await chromium.launch();
 const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+// This is a silent 3D probe: disable playback in this isolated context, including
+// autoplay and Web Audio, without changing the owner's browser or system audio.
+await context.addInitScript(() => {
+  HTMLMediaElement.prototype.play = () => Promise.reject(new Error("Audio disabled in the 3D probe"));
+  window.AudioContext = window.webkitAudioContext = class { constructor() { throw new Error("Audio disabled in the 3D probe"); } };
+  new MutationObserver(() => document.querySelectorAll("audio,video").forEach((m) => { m.muted = true; m.autoplay = false; })).observe(document, { childList: true, subtree: true });
+});
 const page = await context.newPage();
+await page.goto("about:blank");
+const silent = await page.evaluate(async () => {
+  let blocked = false;
+  try { new AudioContext(); } catch { blocked = true; }
+  return blocked && await new Audio().play().then(() => false, () => true);
+});
+if (!silent) throw new Error("Silent test context could not be verified");
+console.log("Isolated context media and Web Audio blocking verified");
 let failures = 0;
 const errors = [];
 const dialogs = [];
@@ -154,6 +169,40 @@ await page.evaluate(async () => {
   const scene = (...objs) => { const s = new THREE.Scene(); objs.forEach((o) => s.add(o)); return s; };
 
   await keep("panel", scene(mesh(plane(2, 2, 32, 32), std({ map: tex("#c00000", "#00a000"), roughness: 0.8 }), "panel")));
+  // BZ054: optional Meshopt with a real fallback, as opened by the painter. These quad
+  // streams were generated with meshoptimizer 1.3 (MIT, https://github.com/zeux/meshoptimizer).
+  // Separate fallback/compressed buffers and a five-byte prefix expose missed rebasing.
+  {
+    await keep("meshoptBase", scene(mesh(plane(2, 2, 1, 1), std({ color: 0x8899aa }), "meshopt")));
+    const g = readGlb(window.__bytes.meshoptBase);
+    const compressed = new Uint8Array(81);
+    compressed.set(Uint8Array.from(atob("oAAAAAE/AAAA////AAAAAQwAAAD/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAvwAAgD8AAAAA"), (c) => c.charCodeAt(0)));
+    compressed.set(Uint8Array.from(atob("4f4e8AQAdodWZ3iphmWJaJgBaQAA"), (c) => c.charCodeAt(0)), 60);
+    const j = JSON.parse(JSON.stringify(g.json));
+    j.extensionsUsed = [...(j.extensionsUsed || []), "EXT_meshopt_compression"];
+    j.bufferViews.forEach((v) => { v.buffer = 1; });
+    const prim = j.meshes[0].primitives[0];
+    j.bufferViews[j.accessors[prim.attributes.POSITION].bufferView].extensions = {
+      EXT_meshopt_compression: { buffer: 2, byteLength: 57, byteStride: 12, count: 4, mode: "ATTRIBUTES" },
+    };
+    j.bufferViews[j.accessors[prim.indices].bufferView].extensions = {
+      EXT_meshopt_compression: { buffer: 2, byteOffset: 60, byteLength: 21, byteStride: 2, count: 6, mode: "TRIANGLES" },
+    };
+    j.buffers = [new Uint8Array([9, 8, 7, 6, 5]), g.bin, compressed].map((b) => ({ byteLength: b.length, uri: "data:application/octet-stream;base64," + b64(b) }));
+    window.__bytes.meshoptGltf = new TextEncoder().encode(JSON.stringify(j));
+    delete j.buffers[0].uri;
+    window.__bytes.meshoptGlb = writeGlb(j, new Uint8Array([9, 8, 7, 6, 5]));
+    for (const key of ["meshoptGltf", "meshoptGlb"]) window.__glbs[key] = URL.createObjectURL(new Blob([window.__bytes[key]], { type: "model/gltf-binary" }));
+    window.__meshoptStreams = [Array.from(compressed.slice(0, 57)), Array.from(compressed.slice(60))];
+  }
+  // BZ052: independent base and finish pictures on four parts (eight edit groups).
+  {
+    const panels = [-1.8, -0.6, 0.6, 1.8].map((x, i) => {
+      const finish = tex("rgb(0,200,50)", "rgb(0,200,100)");
+      return mesh(plane(1, 2, 8, 16), std({ map: tex("#c00000", "#00a000"), roughnessMap: finish, metalnessMap: finish, roughness: 1, metalness: 1 }), `memory${i}`, x);
+    });
+    await keep("manyTextures", scene(...panels));
+  }
   // Two panels, one behind the other, nothing in common but where they stand.
   await keep("twoPanels", scene(mesh(plane(2, 2, 8, 8), std({ color: 0x8899aa }), "front"), mesh(plane(2, 2, 8, 8), std({ color: 0xaa9988 }), "back", 0, 0, -0.05)));
   // A panel whose picture is solid black (it used to stay black whatever colour it was asked for).
@@ -205,6 +254,20 @@ await page.evaluate(async () => {
     const text = new TextEncoder().encode(JSON.stringify(out));
     window.__bytes.gltf = text;
     window.__glbs.gltf = URL.createObjectURL(new Blob([text], { type: "model/gltf+json" }));
+    // BZ060: both geometry and real PNG bytes use URL escapes, including binary
+    // octets that are not UTF-8. Exercise the same embedded data in both file types.
+    for (const encoding of ["percent", "escapedBase64"]) for (const kind of ["gltf", "glb"]) {
+      const j = JSON.parse(JSON.stringify(out));
+      for (const item of [...j.buffers, ...j.images]) {
+        const [header, data] = item.uri.split(",");
+        item.uri = encoding === "percent"
+          ? header.replace(/;base64$/i, "") + "," + Array.from(atob(data), (c) => "%" + c.charCodeAt(0).toString(16).padStart(2, "0")).join("")
+          : header + "," + encodeURIComponent(data);
+      }
+      const key = `bz060-${encoding}-${kind}`;
+      window.__bytes[key] = kind === "glb" ? writeGlb(j, new Uint8Array(0)) : new TextEncoder().encode(JSON.stringify(j));
+      window.__glbs[key] = URL.createObjectURL(new Blob([window.__bytes[key]], { type: "model/gltf-binary" }));
+    }
     await fetch("/put/external", { method: "POST", body: new TextEncoder().encode(JSON.stringify({ asset: { version: "2.0" }, buffers: [{ uri: "model.bin", byteLength: 8 }] })) });
   }
   await keep("unlit", scene(mesh(plane(2, 2, 8, 8), new THREE.MeshBasicMaterial({ color: 0x336699 }), "unlit")));
@@ -229,6 +292,15 @@ await page.evaluate(async () => {
     const v = emb.bufferViews[emb.images[0].bufferView];
     emb.images[0] = { uri: "data:image/png;base64," + b64(g.bin.slice(v.byteOffset, v.byteOffset + v.byteLength)), mimeType: "image/png" };
     window.__bytes.datauri = writeGlb(emb, g.bin);
+    // Unknown application chunks must survive the painter's installed source, not just
+    // a direct GlbPatch round trip. Also exercise a GLB that readModel must repack.
+    const extra = [
+      { type: 0x31585859, bytes: new Uint8Array([0, 255, 1, 128, 4, 3, 2, 0]) },
+      { type: 0x32585859, bytes: new Uint8Array(0) },
+      { type: 0x31585859, bytes: new Uint8Array([9, 8, 7, 6]) },
+    ];
+    window.__bytes.chunkpanel = writeGlb(g.json, g.bin, extra);
+    window.__bytes.chunkdatauri = writeGlb(emb, g.bin, extra);
     // …a .glb with TWO descriptions: the first is clean, the second (the one a loader takes) points a picture at the spy address.
     const padTo4 = (u8, fill) => { const o = new Uint8Array(Math.ceil(u8.length / 4) * 4).fill(fill); o.set(u8); return o; };
     const chunk = (type, bytes) => ({ type, bytes });
@@ -244,7 +316,7 @@ await page.evaluate(async () => {
     // …and a .glb with bytes after its declared end (a loader ignores them; the painter's copy must not carry them).
     const tail = new Uint8Array(window.__bytes.panel.length + 64); tail.set(window.__bytes.panel); tail.fill(7, window.__bytes.panel.length);
     window.__bytes.trailing = tail;
-    for (const k of ["spyimage", "spybuffer", "datauri", "twodesc", "trailing"]) window.__glbs[k] = URL.createObjectURL(new Blob([window.__bytes[k]], { type: "model/gltf-binary" }));
+    for (const k of ["spyimage", "spybuffer", "datauri", "chunkpanel", "chunkdatauri", "twodesc", "trailing"]) window.__glbs[k] = URL.createObjectURL(new Blob([window.__bytes[k]], { type: "model/gltf-binary" }));
   }
   // A grille with holes (alphaMode MASK: left half solid red, right half cut away) in front of a wall.
   {
@@ -275,7 +347,7 @@ await page.evaluate(async () => {
   }
   // A windshield that lets light through by transmission (alphaMode OPAQUE, yet see-through).
   {
-    const m = new THREE.MeshPhysicalMaterial({ color: 0x99ccff, transmission: 1, roughness: 0.1 });
+    const m = new THREE.MeshPhysicalMaterial({ color: 0x99ccff, transmission: 1, thickness: 0.7, dispersion: 0.8, clearcoat: 0.6, roughness: 0.1 });
     await keep("transmission", scene(mesh(plane(2, 2, 8, 8), m, "windshield")));
   }
   // Vertex colours that carry opacity (RGBA) on a blended surface.
@@ -286,6 +358,17 @@ await page.evaluate(async () => {
     for (let i = 0; i < n; i++) { rgba[i * 4] = 0; rgba[i * 4 + 1] = 1; rgba[i * 4 + 2] = 0; rgba[i * 4 + 3] = i % 4 === 0 ? 0.25 : 0.75; }
     g.setAttribute("color", new THREE.Float32BufferAttribute(rgba, 4));
     await keep("valpha", scene(mesh(g, std({ vertexColors: true, transparent: true }), "valpha")));
+    // BZ055: identical vertex data, including alpha ignored by OPAQUE materials.
+    for (const mode of ["default", "OPAQUE", "MASK"]) {
+      const original = readGlb(window.__bytes.valpha);
+      const material = original.json.materials[0];
+      if (mode === "default") delete material.alphaMode;
+      else material.alphaMode = mode;
+      if (mode === "MASK") material.alphaCutoff = 0.1;
+      const key = `valpha-${mode}`;
+      window.__bytes[key] = writeGlb(original.json, original.bin);
+      window.__glbs[key] = URL.createObjectURL(new Blob([window.__bytes[key]], { type: "model/gltf-binary" }));
+    }
   }
   // A picture drawn clamped, and the face lies wholly past its right edge (u 1.2 … 1.4).
   {
@@ -293,6 +376,13 @@ await page.evaluate(async () => {
     const uv = g.getAttribute("uv");
     for (let i = 0; i < uv.count; i++) uv.setX(i, 1.2 + uv.getX(i) * 0.2);
     await keep("clamp", scene(mesh(g, std({ map: tex("#c00000", "#00a000") }), "clamp")));
+  }
+  // BZ057: U is clamped beyond the image while V repeats into its middle rows.
+  for (const [key, wrapT, offset] of [["clampRepeat", THREE.RepeatWrapping, 1.25], ["clampMirror", THREE.MirroredRepeatWrapping, 1.25], ["clampNegative", THREE.RepeatWrapping, -0.75], ["clampSeam", THREE.RepeatWrapping, 0.875]]) {
+    const g = plane(2, 2, 8, 8), uv = g.getAttribute("uv");
+    for (let i = 0; i < uv.count; i++) { uv.setX(i, 1.25 + uv.getX(i) * 0.25); uv.setY(i, offset + uv.getY(i) * 0.25); }
+    const map = tex("#c00000", "#c00000"); map.wrapT = wrapT;
+    await keep(key, scene(mesh(g, std({ map }), key)));
   }
   // A finish map that is a JPEG: roughness (green) 200, metalness (blue) a gradient the compressor would move.
   {
@@ -310,6 +400,50 @@ await page.evaluate(async () => {
     window.__bytes.bigbin = pad(limit - 10000);
     window.__bytes.toobig = pad(limit + 4000);
     for (const k of ["bigbin", "toobig"]) window.__glbs[k] = URL.createObjectURL(new Blob([window.__bytes[k]], { type: "model/gltf-binary" }));
+  }
+  // BZ051: a paid repaint can share Apply with a much larger, locally edited finish map.
+  // Material metadata is also copied into the patch, and a detailed repaint compresses
+  // very differently from the original two-colour picture.
+  {
+    const limit = 25 * 1024 * 1024;
+    const padded = (key, g, room) => {
+      g.json.buffers[0].byteLength = limit - room;
+      // Reserve room relative to the entire file, including its description and alignment.
+      const overhead = writeGlb(g.json, new Uint8Array(0)).length + 8;
+      const bin = new Uint8Array(limit - room - overhead); bin.set(g.bin);
+      g.json.buffers[0].byteLength = bin.length;
+      window.__bytes[key] = writeGlb(g.json, bin);
+      window.__glbs[key] = URL.createObjectURL(new Blob([window.__bytes[key]], { type: "model/gltf-binary" }));
+    };
+    const noise = (w, h) => {
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const k = c.getContext("2d"), px = k.createImageData(w, h);
+      let seed = 0x12345678;
+      for (let i = 0; i < px.data.length; i++) { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; px.data[i] = i % 4 === 3 ? 255 : seed & 255; }
+      k.putImageData(px, 0, 0);
+      return c;
+    };
+    window.__noise = noise;
+    const png = new Uint8Array(await (await new Promise((r) => noise(512, 512).toBlob(r))).arrayBuffer());
+    // Make only the model currently under test, so several near-limit fixtures do
+    // not remain pinned in a shared browser's memory throughout the whole suite.
+    window.__makeSizeModel = (key) => {
+      const g = readGlb(window.__bytes[key === "mixedlimit" ? "mr" : "panel"]);
+      if (key === "mixedlimit") {
+        const at = g.bin.length, bin = new Uint8Array(at + png.length); bin.set(g.bin); bin.set(png, at); g.bin = bin;
+        const im = g.json.textures[g.json.materials[0].pbrMetallicRoughness.metallicRoughnessTexture.index].source;
+        g.json.images[im] = { bufferView: g.json.bufferViews.push({ buffer: 0, byteOffset: at, byteLength: png.length }) - 1, mimeType: "image/png" };
+      }
+      if (key === "metadatalimit") g.json.materials[0].extras = { description: "x".repeat(500000) };
+      padded(key, g, { mixedlimit: 600000, metadatalimit: 400000, noiselimit: 100000, noisefits: 500000 }[key]);
+    };
+    const jpeg = readGlb(window.__bytes.panel);
+    const jpg = new Uint8Array(await (await new Promise((r) => noise(256, 256).toBlob(r, "image/jpeg", 0.92))).arrayBuffer());
+    const jpgBin = new Uint8Array(jpeg.bin.length + jpg.length); jpgBin.set(jpeg.bin); jpgBin.set(jpg, jpeg.bin.length);
+    jpeg.json.images[0] = { bufferView: jpeg.json.bufferViews.push({ buffer: 0, byteOffset: jpeg.bin.length, byteLength: jpg.length }) - 1, mimeType: "image/jpeg" };
+    jpeg.json.buffers[0].byteLength = jpgBin.length;
+    window.__bytes.jpegpanel = writeGlb(jpeg.json, jpgBin);
+    window.__glbs.jpegpanel = URL.createObjectURL(new Blob([window.__bytes.jpegpanel], { type: "model/gltf-binary" }));
   }
   // A small panel that faces +z at x = 1, and a big cover at x = -4: seen from the side (the way the model is "seen from
   // outside" from its middle) the small one is edge-on and shows nothing; from the front, where it was painted, it shows.
@@ -390,9 +524,12 @@ await page.evaluate(async () => {
       },
       repaint: async ({ crop, instruction }) => {
         window.__repaints.push(instruction);
+        if (o.failRepaint) throw new Error("BZ052 repaint failure");
+        if (o.cancelRepaint) window.__h.close(true);
         const i = new Image(); i.src = crop; await i.decode();
         const c = document.createElement("canvas"); c.width = i.width; c.height = i.height;
         const k = c.getContext("2d"); k.fillStyle = o.repaintColour || "#ff00ff"; k.fillRect(0, 0, c.width, c.height);
+        if (o.repaintNoise) k.drawImage(window.__noise(c.width, c.height), 0, 0);
         return c.toDataURL("image/png");
       },
       onClose: () => { window.__closed++; },
@@ -422,6 +559,13 @@ const sum = (l) => l.reduce((a, b) => a + b, 0);
 const dark = (c) => c[0] < 60 && c[1] < 60 && c[2] < 60;
 const red = (c) => c[0] > 160 && c[1] < 40 && c[2] < 40;
 const green = (c) => c[1] > 130 && c[0] < 40 && c[2] < 40;
+// Snapshot checks need an actual screen stroke, including its recorded camera view.
+const paintPanel = (x, y, which) => page.evaluate(([x, y, which]) => {
+  window.__h.setView(0, 0, 4, 0, 0, 0);
+  document.querySelector(".mp-tools input[type=range]").value = "70";
+  const at = window.__h.screenOf(x, y, 0);
+  return window.__h.paintAt(at.x, at.y, which);
+}, [x, y, which]);
 
 // A. Opens, and takes the keyboard.
 const s0 = await open("panel");
@@ -439,7 +583,7 @@ check("A. closing gives the keyboard back to the button that opened it, and the 
 
 // B. A colour: only the painted faces, on a primitive and a texture copy of their own.
 await open("panel");
-const painted = await page.evaluate(() => window.__h.paintWorld(-0.5, 0, 0, "red", 0.3));
+const painted = await paintPanel(-0.5, 0, "red");
 check("B. the red brush paints the faces under it", painted > 20 && painted < 400, String(painted));
 await page.evaluate(() => window.__h.ask("red", "make it black"));
 check("B. the words are read back before anything is done", /Recolours it black/.test(await page.textContent(".mp-note")), await page.textContent(".mp-note"));
@@ -471,6 +615,33 @@ check("C. the painted faces became a primitive of their own", dC.meshes[0].lengt
 check("C. that part is see-through (alphaMode BLEND), the rest is not", dC.meshes[0].filter((p) => p.alpha === "BLEND").length === 1 && dC.meshes[0].filter((p) => p.alpha === "OPAQUE").length === 1, J(dC.meshes));
 await close();
 
+// BZ059. A fractional request stays exact in the preview and in the saved GLB material.
+await section("BZ059.", async () => {
+  for (const [words, opacity, preview] of [
+    ["12.5% transparent", 0.875, "12.5"],
+    ["37.25 percent opaque", 0.3725, "62.75"],
+  ]) {
+    await open("panel");
+    const painted = await page.evaluate(() => window.__h.paintWorld(-0.5, 0, 0, "red", 0.3));
+    await page.locator('.mp-area textarea').first().fill(words);
+    const note = await page.locator('.mp-area .mp-note').first().textContent();
+    check(`BZ059. ${words}: preview preserves the fractional percentage`, note.includes(`${preview}% see-through`), note);
+    if (SHOTS) {
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.screenshot({ path: path.join(SHOTS, `bz059-${opacity}-preview.png`) });
+    }
+    const placed = await apply();
+    const d = await desc();
+    const changed = d.meshes[0].find((p) => p.alpha === "BLEND");
+    check(`BZ059. ${words}: saved material preserves the fractional opacity`,
+      !!placed && painted > 0 && changed?.faces === painted && Math.abs(changed.base[3] - opacity) < 1e-14, J(d.meshes));
+    check(`BZ059. ${words}: untouched faces and texture stay intact without a repaint`,
+      d.meshes[0].length === 2 && sum(d.meshes[0].map((p) => p.faces)) === 2048 && d.meshes[0][0].alpha === "OPAQUE" &&
+      await page.evaluate(() => window.__repaints.length === 0 && JSON.stringify(window.__imageBytes(window.__model(), 0)) === JSON.stringify(window.__imageBytes(window.__bytes.panel, 0))));
+    await close();
+  }
+});
+
 // D. Remove: exactly the painted faces go.
 await open("panel");
 const nRemove = await page.evaluate(() => window.__h.paintWorld(0, -0.6, 0, "red", 0.2));
@@ -497,8 +668,8 @@ await close();
 
 // F. Two colours, two changes, one go. Every painted area needs its words first.
 await open("panel");
-const nr = await page.evaluate(() => window.__h.paintWorld(-0.5, 0.5, 0, "red", 0.25));
-const nb = await page.evaluate(() => window.__h.paintWorld(0.5, 0.5, 0, "blue", 0.25));
+const nr = await paintPanel(-0.5, 0.5, "red");
+const nb = await paintPanel(0.5, 0.5, "blue");
 await page.evaluate(() => window.__h.ask("red", "make it see-through glass"));
 check("F. Apply waits until every painted area has been told how to change", (await page.$eval(".mp-apply", (b) => b.disabled)) && /blue area/.test(await statusText()), await statusText());
 await page.evaluate(() => window.__h.ask("blue", "remove it"));
@@ -1085,6 +1256,24 @@ await section("Q5.", async () => {
   const d = await desc();
   check("Q. (the windshield transmits light and is alphaMode OPAQUE)", d0.meshes[0][0].transmission === true && d0.meshes[0][0].alpha === "OPAQUE");
   check("Q. “make it opaque” turns the painted part's transmission off, and the part that was not painted keeps its own", d.meshes[0].length === 2 && d.meshes[0][0].transmission === true && d.meshes[0][1].transmission === false && d.meshes[0][1].alpha === "OPAQUE", J(d.meshes));
+  const solid = await page.evaluate(async () => {
+    const { readGlb } = await import("/buzzy/glb-patch.js");
+    const before = readGlb(window.__bytes.transmission).json;
+    const { json } = readGlb(window.__model());
+    const prims = json.meshes[json.nodes[0].mesh].primitives;
+    const original = before.materials[before.meshes[before.nodes[0].mesh].primitives[0].material];
+    const kept = json.materials[prims[0].material], changed = json.materials[prims[1].material];
+    return { original, kept, changed, reloads: (await window.__loads(window.__model())).meshes.length > 0 };
+  });
+  check("BZ056. source windshield has volume and dispersion", !!solid.original.extensions.KHR_materials_volume && !!solid.original.extensions.KHR_materials_dispersion, J(solid));
+  check("BZ056. solid painted faces lose volume and dispersion", !solid.changed.extensions?.KHR_materials_volume && !solid.changed.extensions?.KHR_materials_dispersion, J(solid.changed));
+  check("BZ056. clearcoat and unpainted faces keep their original properties", J(solid.changed.extensions?.KHR_materials_clearcoat) === J(solid.original.extensions.KHR_materials_clearcoat) && J(solid.kept) === J(solid.original), J(solid));
+  check("BZ056. saved solid model reloads", solid.reloads);
+  if (SHOTS) {
+    await page.screenshot({ path: path.join(SHOTS, "bz056-solid-windshield.png") });
+    fs.writeFileSync(path.join(SHOTS, "bz056-solid-windshield.glb"), Buffer.from(await page.evaluate(() => Array.from(window.__model()))));
+    fs.writeFileSync(path.join(SHOTS, "bz056-materials.json"), JSON.stringify(solid, null, 2));
+  }
   await close();
   await open("valpha");
   const before = await page.evaluate(() => window.__colours(window.__bytes.valpha, "valpha")[0]);
@@ -1095,6 +1284,35 @@ await section("Q5.", async () => {
   check("Q. a colour on faces whose vertices carry opacity: the colour is what was asked (vertex RGB neutral) and each vertex keeps its opacity", cols.length === 2 && !!cols[1] && cols[1].type === "VEC4" && cols[1].rgbMin === 1 && cols[1].rgbMax === 1 && J(cols[1].alpha) === J(before.alpha), J(cols[1] && { t: cols[1].type, min: cols[1].rgbMin, max: cols[1].rgbMax }));
   check("Q. …and the faces that were not painted keep their vertex colours as they were", !!cols[0] && cols[0].rgb0[1] === 1 && cols[0].rgb0[0] === 0 && J(cols[0].alpha) === J(before.alpha));
   await close();
+});
+// BZ055. Whether vertex alpha mattered comes from the SOURCE material, before changing see-through.
+await section("BZ055.", async () => {
+  for (const [key, words, expectedMode, keepAlpha] of [
+    ["valpha-default", "make it half transparent red", "BLEND", false],
+    ["valpha-OPAQUE", "make it half transparent red", "BLEND", false],
+    ["valpha", "make it solid red", "OPAQUE", true],
+    ["valpha-MASK", "make it solid red", "OPAQUE", true],
+    ["valpha", "make it half transparent red", "BLEND", true],
+    ["valpha-MASK", "make it half transparent red", "BLEND", true],
+    ["valpha-OPAQUE", "make it red", "OPAQUE", false],
+  ]) {
+    await open(key);
+    const before = await page.evaluate((key) => window.__colours(window.__bytes[key], "valpha")[0], key);
+    await page.evaluate((words) => {
+      window.__h.paintWorld(-0.5, 0, 0, "red", 0.4);
+      window.__h.ask("red", words);
+    }, words);
+    await apply();
+    const cols = await page.evaluate(() => window.__colours(window.__model(), "valpha"));
+    const d = await desc();
+    const edited = d.meshes[d.nodes.find((n) => n.name === "valpha").mesh][1];
+    check(`BZ055. ${key}, ${words}: recolour keeps only alpha used by the source material`,
+      cols.length === 2 && (keepAlpha ? cols[1]?.rgbMin === 1 && cols[1]?.rgbMax === 1 && J(cols[1]?.alpha) === J(before.alpha) : cols[1] === null), J(cols[1]));
+    check(`BZ055. ${key}, ${words}: unpainted vertex colours and requested opacity survive`,
+      J(cols[0]) === J(before) && edited.alpha === expectedMode && edited.base[3] === (expectedMode === "BLEND" ? 0.5 : 1), J(edited));
+    if (SHOTS && key === "valpha-OPAQUE" && expectedMode === "BLEND") await page.screenshot({ path: path.join(SHOTS, "bz055-opaque-to-half-transparent-red.png") });
+    await close();
+  }
 });
 // Q6. Clamped pictures, and a finish map that is a JPEG.
 await section("Q6.", async () => {
@@ -1120,6 +1338,27 @@ await section("Q6.", async () => {
   check("Q. a finish map edited for roughness is saved lossless (PNG), and the channel nobody asked about (metalness, blue) is exactly what it was", !!made && made.mrMime === "image/png" && J(blueOrig) === J(blueCopy), `${made && made.mrMime} ${J(blueOrig)} ${J(blueCopy)}`);
   await close();
 });
+// BZ057. Mixed clamp/repeat wrapping paints only the displayed edge rows.
+await section("BZ057.", async () => {
+  for (const [key, changedRows, keptRows] of [["clampRepeat", [0.375], [0.05, 0.625, 0.95]], ["clampMirror", [0.625], [0.05, 0.375, 0.95]], ["clampNegative", [0.375], [0.05, 0.625, 0.95]], ["clampSeam", [0.05, 0.95], [0.375, 0.625]]]) {
+    await open(key);
+    const painted = await page.evaluate(() => window.__h.paintWorld(0, 0, 0, "red", 4));
+    await page.evaluate(() => window.__h.ask("red", "make it black"));
+    const applied = await apply(), d = await desc();
+    const copy = d.meshes[0].find((p) => p.image !== 0);
+    const changed = copy ? await sample(copy.image, changedRows.map((v) => [0.999, v])) : [];
+    const kept = copy ? await sample(copy.image, [...keptRows.map((v) => [0.999, v]), [0.5, 0.375]]) : [];
+    check(`BZ057. ${key}: Apply changes the wrapped edge rows and preserves unrelated pixels`, painted === 128 && !!applied && changed.length === changedRows.length && changed.every(dark) && kept.length === keptRows.length + 1 && kept.every(red), J({ painted, changed, kept }));
+    check(`BZ057. ${key}: the original texture survives byte for byte and the result reloads`,
+      J(await page.evaluate(() => window.__imageBytes(window.__model(), 0))) === J(await page.evaluate((k) => window.__imageBytes(window.__bytes[k], 0), key)) && (await page.evaluate(() => window.__loads(window.__model()))).meshes.length === 1);
+    if (SHOTS) {
+      await page.screenshot({ path: path.join(SHOTS, `bz057-${key}-after-apply.png`) });
+      fs.writeFileSync(path.join(SHOTS, `bz057-${key}.glb`), Buffer.from(await page.evaluate(() => Array.from(window.__model()))));
+    }
+    await close();
+  }
+});
+
 // Q7. Words: which way, and how much.
 await section("Q7.", async () => {
   await open("panel");
@@ -1136,6 +1375,104 @@ await section("Q7.", async () => {
   check("Q. …it keeps the part's own look (the same picture) at half opacity, and the picture maker is never asked", !!made && made.image === 0 && made.base && made.base[3] === 0.5 && d.images === 1 && (await page.evaluate(() => window.__repaints.length)) === 0 && (await asked()).length === 0, J(d.meshes));
   await close();
 });
+// BZ050. An erased area's remembered instruction must not veto another painted area.
+await section("BZ050.", async () => {
+  for (const stale of ["red", "blue"]) {
+    const active = stale === "red" ? "blue" : "red";
+    await open("panel");
+    await page.evaluate(([stale, active]) => {
+      window.__h.paintWorld(-0.5, 0, 0, stale, 0.3);
+      window.__h.ask(stale, "make it less shiny");
+      window.__h.paintWorld(0.5, 0, 0, active, 0.3);
+      window.__h.ask(active, "make it black");
+      window.__h.paintWorld(-0.5, 0, 0, "erase", 0.15);
+    }, [stale, active]);
+    const id = stale === "red" ? 1 : 2;
+    check(`BZ050. ${stale}: partially erased paint still needs a target`,
+      (await state()).counts[id] > 0 && await page.$eval(".mp-apply", (b) => b.disabled));
+    await apply();
+    check(`BZ050. ${stale}: an unclear instruction on remaining paint refuses Apply without saving`,
+      /less shiny/.test(await statusText()) && (await page.evaluate(() => window.__saveCalls)) === 0);
+    await page.evaluate(() => window.__h.paintWorld(-0.5, 0, 0, "erase", 0.3));
+    check(`BZ050. ${stale}: fully erased paint has no instruction box and Apply is enabled`,
+      (await state()).counts[id] === 0 && await page.locator(`textarea[data-region="${stale}"]`).count() === 0 &&
+      !await page.$eval(".mp-apply", (b) => b.disabled));
+    // Repainting restores the remembered words and their validation, rather than losing them.
+    await page.evaluate((stale) => window.__h.paintWorld(-0.5, 0, 0, stale, 0.3), stale);
+    check(`BZ050. ${stale}: painting the colour again restores its words and target requirement`,
+      await page.locator(`textarea[data-region="${stale}"]`).inputValue() === "make it less shiny" &&
+      await page.$eval(".mp-apply", (b) => b.disabled));
+    await page.evaluate(() => window.__h.paintWorld(-0.5, 0, 0, "erase", 0.3));
+    // Use the real button: it used to look enabled but still refuse this change.
+    await page.click(".mp-apply");
+    await page.waitForFunction(() => !window.__h.state().busy);
+    const result = await page.evaluate(() => ({ placed: window.__placed, repaints: window.__repaints.length }));
+    check(`BZ050. ${stale}: the other colour saves through the enabled Apply button without repainting`,
+      result.placed?.done.length === 1 && result.placed.done[0].region === active &&
+      result.repaints === 0 && (await asked()).length === 0, `${J(result)} | ${await statusText()}`);
+    if (result.placed) {
+      const d = await desc();
+      check(`BZ050. ${stale}: only the remaining painted colour gets a changed primitive`,
+        d.meshes[0].length === 2 && d.images === 2, J(d));
+    }
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `bz050-erased-${stale}-apply.png`) });
+    await close();
+  }
+});
+// BZ058. Two nodes can paint the same texels of a shared image with the same words.
+// The cache buys that piece once: preflight must count it once too, including retries.
+await section("BZ058.", async () => {
+  const paintShared = (words = "add rust stains", differentMask = false) => page.evaluate(([words, differentMask]) => {
+    const red = window.__h.paintWorld(-1, 0, 0, "red", 0.8);
+    const blue = window.__h.paintWorld(1, 0, 0, "blue", differentMask ? 0.25 : 0.8);
+    window.__h.ask("red", "add rust stains"); window.__h.ask("blue", words);
+    return { red, blue };
+  }, [words, differentMask]);
+  const asked = () => page.evaluate(() => window.__allowanceAsked);
+  for (const retry of [false, true]) {
+    await open("shared", { allowanceLeft: 1, failSave: retry ? 1 : 0 });
+    const painted = await paintShared();
+    await apply();
+    if (retry) {
+      check("BZ058. a failed save retains the paint after buying the identical piece once",
+        (await state()).dirty && /Library said no/.test(await statusText()) && J(await asked()) === "[1]" &&
+        (await page.evaluate(() => window.__repaints.length)) === 1, `${J(await asked())} | ${await statusText()}`);
+      await apply();
+    }
+    check(`BZ058. identical pieces ${retry ? "on retry" : "with one generation left"} need one allowance unit and one repaint`,
+      painted.red > 0 && painted.red === painted.blue && J(await asked()) === "[1]" &&
+      (await page.evaluate(() => window.__repaints.length)) === 1 && !!(await page.evaluate(() => window.__placed)),
+      `${J(painted)} | ${J(await asked())} | ${await statusText()}`);
+    if (await page.evaluate(() => !!window.__model())) {
+      const saved = await page.evaluate(async () => {
+        const bytes = window.__model(), d = window.__desc(bytes);
+        const images = d.nodes.map((n) => d.meshes[n.mesh][0].image);
+        return { images, pixels: await Promise.all(images.map(async (i) => (await window.__sample(bytes, i, [[0.5, 0.5]]))[0])),
+          original: JSON.stringify(window.__imageBytes(bytes, 0)) === JSON.stringify(window.__imageBytes(window.__bytes.shared, 0)),
+          loaded: (await window.__loads(bytes)).meshes.length };
+      });
+      check(`BZ058. ${retry ? "retry" : "first Apply"} saves both painted nodes and preserves the source image`,
+        saved.images.every((i) => i > 0) && saved.pixels.every((p) => J(p) === "[255,0,255]") && saved.original && saved.loaded === 2, J(saved));
+      if (SHOTS && !retry) await page.screenshot({ path: path.join(SHOTS, "bz058-identical-repaint-saved.png") });
+    }
+    await close();
+  }
+  for (const [label, left, words, differentMask, units] of [
+    ["identical pieces with no allowance", 0, "add rust stains", false, 1],
+    ["different instructions", 1, "add scratches", false, 2],
+    ["different masks", 1, "add rust stains", true, 2],
+  ]) {
+    await open("shared", { allowanceLeft: left });
+    await paintShared(words, differentMask);
+    await apply();
+    check(`BZ058. ${label} checks ${units} distinct piece(s) and refuses before repaint or save`,
+      J(await asked()) === J([units]) && (await page.evaluate(() => window.__repaints.length)) === 0 &&
+      (await page.evaluate(() => window.__saveCalls)) === 0 && (await state()).dirty && /Nothing has been spent/.test(await statusText()),
+      `${J(await asked())} | ${await statusText()}`);
+    await close();
+  }
+});
+
 // Q8. The picture maker's allowance is checked for ALL its calls before the first is paid for; and the Library's limit too.
 await section("Q8.", async () => {
   await open("panel", { allowanceLeft: 1 });
@@ -1170,6 +1507,131 @@ await section("Q8.", async () => {
   await page.keyboard.press("Escape");
   await sleep(100);
   check("Q. …(Esc closes it)", (await gone()));
+});
+// BZ051. The preflight must cover the entire packed patch before allowance or paid calls.
+await section("BZ051.", async () => {
+  for (const key of ["mixedlimit", "metadatalimit", "noiselimit"]) {
+    await page.evaluate((key) => window.__makeSizeModel(key), key);
+    await open(key, { repaintNoise: true });
+    await page.evaluate((key) => {
+      window.__h.paintWorld(-0.5, 0, 0, "red", key === "noiselimit" ? 3 : 0.3);
+      window.__h.ask("red", "add rust stains");
+      if (key === "mixedlimit") { window.__h.paintWorld(0.5, 0, 0, "blue", 0.3); window.__h.ask("blue", "make it matte"); }
+    }, key);
+    const before = await state();
+    await apply();
+    const after = await state();
+    check(`BZ051. ${key}: oversized result is refused before allowance, repaint or save; paint stays`,
+      (await page.evaluate(() => window.__repaints.length)) === 0 && (await asked()).length === 0 &&
+      (await page.evaluate(() => window.__saveCalls)) === 0 && /could not be saved/.test(await statusText()) &&
+      after.counts[1] === before.counts[1] && after.counts[2] === before.counts[2] && !after.busy,
+      `${await statusText()} | repaints ${await page.evaluate(() => window.__repaints.length)}`);
+    if (SHOTS && key === "mixedlimit") await page.screenshot({ path: path.join(SHOTS, "bz051-refused-before-repaint.png") });
+    await close();
+    await page.evaluate((key) => { URL.revokeObjectURL(window.__glbs[key]); delete window.__glbs[key]; delete window.__bytes[key]; }, key);
+  }
+  await page.evaluate(() => window.__makeSizeModel("noisefits"));
+  await open("noisefits", { repaintNoise: true });
+  await page.evaluate(() => { window.__h.paintWorld(0, 0, 0, "red", 3); window.__h.ask("red", "add rust stains"); });
+  await apply();
+  check("BZ051. a detailed repaint within the bound is made once and saves below 25 MiB",
+    (await page.evaluate(() => window.__repaints.length)) === 1 && J(await asked()) === "[1]" &&
+    await page.evaluate(() => !!window.__placed && window.__model().length <= 25 * 1024 * 1024), await statusText());
+  await close();
+  await page.evaluate(() => { URL.revokeObjectURL(window.__glbs.noisefits); delete window.__glbs.noisefits; delete window.__bytes.noisefits; });
+  // Even an encoder with excessive overhead cannot exceed the reservation after payment.
+  // Force that rare branch for both source types; the fallback must be a real, readable PNG.
+  for (const key of ["panel", "jpegpanel"]) {
+    await open(key);
+    await page.evaluate(async () => {
+      const { textureByteLimit } = await import("/buzzy/png-bound.js");
+      window.__nativeToBlob = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (callback, mime) {
+        callback(new Blob([new Uint8Array(textureByteLimit(this.width, this.height) + 1)], { type: mime }));
+      };
+      window.__h.paintWorld(0, 0, 0, "red", 3); window.__h.ask("red", "add rust stains");
+    });
+    try {
+      await apply();
+      const result = await page.evaluate(async () => {
+        const { readGlb } = await import("/buzzy/glb-patch.js");
+        const { textureByteLimit } = await import("/buzzy/png-bound.js");
+        const bytes = window.__model();
+        if (!bytes) return { error: document.querySelector(".mp-status").textContent };
+        const g = readGlb(bytes), image = g.json.images.length - 1, im = g.json.images[image];
+        return { mime: im.mimeType, size: g.json.bufferViews[im.bufferView].byteLength, limit: textureByteLimit(256, 256), pixel: (await window.__sample(bytes, image, [[0.5, 0.5]]))[0] };
+      });
+      check(`BZ051. ${key}: native encoder over the ceiling uses a bounded lossless PNG`,
+        result.mime === "image/png" && result.size <= result.limit && result.pixel[0] === 255 && result.pixel[1] === 0 && result.pixel[2] === 255 &&
+        (await page.evaluate(() => window.__repaints.length)) === 1 && !!(await page.evaluate(() => window.__placed)), J(result));
+    } finally {
+      await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = window.__nativeToBlob; delete window.__nativeToBlob; });
+      await close();
+    }
+  }
+});
+// BZ052. Decoded edit buffers must belong to only one texture group at a time.
+await section("BZ052.", async () => {
+  for (const mode of ["local", "mixed", "quota", "prepare", "encode", "repaint", "retry", "cancel"]) {
+    await open("manyTextures", { allowanceLeft: mode === "quota" ? 0 : 10, failSave: mode === "retry" ? 1 : 0, failRepaint: mode === "repaint", cancelRepaint: mode === "cancel" });
+    await page.evaluate((mode) => {
+      for (const x of [-1.8, -0.6, 0.6, 1.8]) {
+        window.__h.paintWorld(x, 0.5, 0, "red", 0.4);
+        window.__h.paintWorld(x, -0.5, 0, "blue", 0.4);
+      }
+      window.__h.ask("red", mode === "local" || mode === "encode" ? "make it black" : "add rust stains");
+      window.__h.ask("blue", "make it matte");
+      const copies = [];
+      let peak = 0;
+      const nativeDraw = CanvasRenderingContext2D.prototype.drawImage;
+      const nativeBlob = HTMLCanvasElement.prototype.toBlob;
+      const live = () => copies.filter((c) => c.width && c.height).length;
+      CanvasRenderingContext2D.prototype.drawImage = function (image, ...args) {
+        const result = nativeDraw.call(this, image, ...args);
+        // GLTFLoader decodes the source textures as ImageBitmaps. Observe the actual
+        // working canvases, keeping references so this check never relies on GC timing.
+        if (image instanceof ImageBitmap && !copies.includes(this.canvas)) {
+          copies.push(this.canvas); peak = Math.max(peak, live());
+          if (mode === "prepare") throw new Error("BZ052 preparation failure");
+        }
+        return result;
+      };
+      if (mode === "encode") HTMLCanvasElement.prototype.toBlob = function () { throw new Error("BZ052 encoder failure"); };
+      window.__memoryStats = () => ({ copies: copies.length, peak, live: live() });
+      window.__stopMemoryWatch = () => {
+        CanvasRenderingContext2D.prototype.drawImage = nativeDraw;
+        HTMLCanvasElement.prototype.toBlob = nativeBlob;
+        // Also free the old implementation's retained canvases after a failing check.
+        copies.forEach((c) => { c.width = c.height = 0; });
+      };
+    }, mode);
+    try {
+      await apply();
+      const stats = await page.evaluate(() => window.__memoryStats());
+      console.log(`BZ052 ${mode} buffers: ${J(stats)}`);
+      check(`BZ052. ${mode}: at most one decoded texture copy is live, with none retained after Apply`,
+        stats.copies > 0 && stats.peak <= 1 && stats.live === 0, J(stats));
+      if (mode === "local" || mode === "mixed") {
+        const d = await desc();
+        check(`BZ052. ${mode}: all eight texture edits are saved and original pictures are unchanged`, d.images === 16 &&
+          await page.evaluate(() => Array.from({ length: 8 }, (_, i) => JSON.stringify(window.__imageBytes(window.__bytes.manyTextures, i)) === JSON.stringify(window.__imageBytes(window.__model(), i))).every(Boolean)), J(d));
+        if (SHOTS && mode === "mixed") await page.screenshot({ path: path.join(SHOTS, "bz052-many-textures-saved.png") });
+      } else if (mode === "quota") {
+        check("BZ052. quota refusal makes no repaint or save and keeps the paint", (await page.evaluate(() => window.__repaints.length)) === 0 && (await page.evaluate(() => window.__saveCalls)) === 0 && (await state()).dirty);
+      } else if (mode === "prepare" || mode === "encode" || mode === "repaint") {
+        check(`BZ052. ${mode} failure keeps the paint and reports the error`, (await state()).dirty && /BZ052 .* failure/.test(await statusText()));
+      } else if (mode === "cancel") {
+        check("BZ052. closing during repaint cancels without saving", (await state()).closed && (await page.evaluate(() => window.__saveCalls)) === 0);
+      } else if (mode === "retry") {
+        await apply();
+        const retried = await page.evaluate(() => ({ ...window.__memoryStats(), repaints: window.__repaints.length, placed: !!window.__placed }));
+        check("BZ052. a retry releases its buffers and reuses all four paid repaints", retried.peak === 1 && retried.live === 0 && retried.repaints === 4 && retried.placed, J(retried));
+      }
+    } finally {
+      await page.evaluate(() => { window.__stopMemoryWatch(); delete window.__memoryStats; delete window.__stopMemoryWatch; });
+      await close();
+    }
+  }
 });
 // Q9. A size remembered from a taller window opens inside this one, and follows the window.
 await section("Q9.", async () => {
@@ -1207,6 +1669,129 @@ await section("Q10.", async () => {
   });
   check("Q. the picture saved for a painted area shows its paint, even where the view from outside the model would not (it is the view it was painted from)", n > 0 && pic.red > 40, J(pic));
   await close();
+});
+
+// BZ062. Erasing the last visible stroke can leave that colour's earlier paint out of sight.
+await section("BZ062.", async () => {
+  await open("hidden");
+  const stroke = async (x, which) => page.evaluate(([x, which]) => {
+    window.__h.setView(x, 0, 5, x, 0, 0);
+    const at = window.__h.screenOf(x, 0, 0);
+    return window.__h.paintAt(at.x, at.y, which);
+  }, [x, which]);
+  const target = await stroke(1, "red");
+  const cover = await stroke(-4, "red");
+  const erased = await stroke(-4, "erase");
+  const remaining = await page.evaluate(() => window.__h.parts());
+  check("BZ062. erasing the last stroke leaves only the earlier target painted", target > 0 && cover > 0 && erased === cover && remaining.find((p) => p.name === "target").painted === target && remaining.find((p) => p.name === "cover").painted === 0, J(remaining));
+  await page.evaluate(() => window.__h.ask("red", "make it black"));
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "bz062-stale-view.png") });
+  const result = await page.evaluate(async () => {
+    const result = await window.__h.apply();
+    return result && { pictures: result.pictures.length, pictureUrl: result.pictureUrl, done: result.done.map((d) => ({ pictureUrl: d.pictureUrl })), placed: window.__placeCalls };
+  });
+  const saved = await page.evaluate(() => window.__saved.map((f) => f.type));
+  check("BZ062. the changed model saves and is placed without an empty picture attachment", !!result && result.placed === 1 && saved.length === 1 && saved[0] === "model/gltf-binary" && result.pictures === 0 && result.pictureUrl === null && result.done.length === 1 && result.done[0].pictureUrl === null, J({ saved, result }));
+  check("BZ062. omitting a picture still applies the requested material change", (await desc()).meshes.some((m) => m.some((p) => /red area/.test(p.matName) && p.base && p.base.slice(0, 3).every((v) => v < 0.02))));
+  if (SHOTS) {
+    await page.evaluate(() => { window.__h.setView(1, 0, 5, 1, 0, 0); return new Promise(requestAnimationFrame); });
+    await page.screenshot({ path: path.join(SHOTS, "bz062-model-saved.png") });
+  }
+  await close();
+});
+
+// BZ053. A real Apply must retain custom chunks on initial load AND when the
+// saved model becomes the next source. Use both local and picture-maker changes.
+await section("BZ053.", async () => {
+  for (const key of ["chunkpanel", "chunkdatauri"]) {
+    const opened = await open(key);
+    check(`BZ053. ${key}: a model with custom chunks opens`, opened.loaded && !opened.failed, J(opened));
+    for (const [i, words] of ["make it black", "add rust stains"].entries()) {
+      const painted = await page.evaluate(([i, words]) => {
+        const n = window.__h.paintWorld(i ? 0.5 : -0.5, 0, 0, "red", 0.3);
+        window.__h.ask("red", words);
+        return n;
+      }, [i, words]);
+      const applied = await page.evaluate(async () => !!(await window.__h.apply()));
+      const got = await page.evaluate(async ([key, i]) => {
+        const { readGlb, readModel, writeGlb } = await import("/buzzy/glb-patch.js");
+        const files = window.__saved.filter((s) => /\.glb$/.test(s.name));
+        const saved = files[i];
+        if (!saved) return { saves: files.length };
+        const before = readModel(window.__bytes[key]), after = readGlb(saved.bytes);
+        const chunks = (g) => g.extra.map((c) => ({ type: c.type, bytes: Array.from(c.bytes) }));
+        return {
+          saves: files.length, extra: chunks(after), expected: chunks(before),
+          originalImage: JSON.stringify(window.__imageBytes(saved.bytes, 0)) === JSON.stringify(window.__imageBytes(writeGlb(before.json, before.bin, before.extra), 0)),
+          loads: (await window.__loads(saved.bytes)).meshes.length > 0,
+          repaints: window.__repaints.length,
+        };
+      }, [key, i]);
+      check(`BZ053. ${key}: Apply ${i + 1} (${words}) saves a changed, readable model`,
+        painted > 0 && applied && got.saves === i + 1 && got.loads && got.repaints === i, J(got));
+      check(`BZ053. ${key}: Apply ${i + 1} preserves every custom chunk byte, type and order, including an empty chunk and repeated types`,
+        got.extra?.length === 3 && J(got.extra) === J(got.expected), J(got));
+      check(`BZ053. ${key}: Apply ${i + 1} keeps the original image unchanged`, got.originalImage, J(got));
+    }
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `bz053-${key}-after-two-applies.png`) });
+    await close();
+  }
+});
+
+// BZ054. Repacking must preserve compressed references through a real Apply and
+// through painting the saved file again. The painter uses the optional fallback;
+// inspect both compressed streams so fallback rendering cannot hide a corrupt file.
+await section("BZ054.", async () => {
+  for (const key of ["meshoptGltf", "meshoptGlb"]) {
+    const opened = await open(key);
+    check(`BZ054. ${key}: a multi-buffer Meshopt model opens using its fallback`, opened.loaded && opened.faces === 2 && !opened.failed, J(opened));
+    for (const i of [0, 1]) {
+      const changed = await page.evaluate(async (i) => {
+        const s = i ? 1 : -1;
+        const painted = window.__h.paintWorld(s / 3, -s / 3, 0, "red", 0.2);
+        window.__h.ask("red", i ? "make it shiny" : "make it matte");
+        const applied = !!(await window.__h.apply());
+        const { readGlb } = await import("/buzzy/glb-patch.js");
+        const saved = window.__saved.filter((f) => /\.glb$/.test(f.name))[i];
+        if (!saved) return { painted, applied };
+        const { json, bin } = readGlb(saved.bytes);
+        const refs = json.bufferViews.map((v) => v.extensions?.EXT_meshopt_compression).filter(Boolean);
+        return {
+          painted, applied, faces: window.__h.state().faces,
+          streams: refs.length === 2 && refs.every((r, k) => r.buffer === 0 && JSON.stringify(Array.from(bin.slice(r.byteOffset, r.byteOffset + r.byteLength))) === JSON.stringify(window.__meshoptStreams[k])),
+          loads: (await window.__loads(saved.bytes)).meshes.length > 0,
+          bytes: Array.from(saved.bytes),
+        };
+      }, i);
+      check(`BZ054. ${key}: Apply ${i + 1} saves and reloads the painted model`, changed.painted === 1 && changed.applied && changed.faces === 2 && changed.loads, J({ ...changed, bytes: undefined }));
+      check(`BZ054. ${key}: Apply ${i + 1} preserves both Meshopt streams at their rebased references`, changed.streams, J({ ...changed, bytes: undefined }));
+      if (SHOTS && changed.bytes) fs.writeFileSync(path.join(SHOTS, `bz054-${key}-apply-${i + 1}.glb`), Buffer.from(changed.bytes));
+    }
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `bz054-${key}-after-two-applies.png`) });
+    await close();
+  }
+});
+
+await section("BZ060.", async () => {
+  for (const encoding of ["percent", "escapedBase64"]) for (const kind of ["gltf", "glb"]) {
+    const key = `bz060-${encoding}-${kind}`;
+    const opened = await open(key);
+    check(`BZ060. ${key}: percent-escaped geometry and texture open`, opened.loaded && opened.faces === 128 && !opened.failed, J(opened));
+    const result = await page.evaluate(async (key) => {
+      const painted = window.__h.paintWorld(-0.5, 0, 0, "red", 0.3);
+      window.__h.ask("red", "make it black");
+      const applied = !!(await window.__h.apply());
+      const { readModel } = await import("/buzzy/glb-patch.js");
+      const saved = window.__model();
+      if (!saved) return { painted, applied };
+      const before = readModel(window.__bytes[key]), after = readModel(saved);
+      const imageBytes = (g) => { const v = g.json.bufferViews[g.json.images[0].bufferView]; return Array.from(g.bin.slice(v.byteOffset, v.byteOffset + v.byteLength)); };
+      return { painted, applied, imageUnchanged: JSON.stringify(imageBytes(before)) === JSON.stringify(imageBytes(after)), geometryUnchanged: Array.from(before.bin).every((v, i) => after.bin[i] === v), loads: (await window.__loads(saved)).meshes.length > 0, parts: window.__h.state().parts };
+    }, key);
+    check(`BZ060. ${key}: painted copy saves and reloads, preserving original geometry and image bytes`, result.painted > 0 && result.applied && result.loads && result.parts === 2 && result.imageUnchanged && result.geometryUnchanged, J(result));
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${key}-painted.png`) });
+    await close();
+  }
 });
 
 check("no page errors", errors.length === 0, errors.slice(0, 3).join(" | "));

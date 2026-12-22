@@ -739,6 +739,50 @@ await ok("see-through clears the plain background that reaches the edge, never t
   truthy(/couldn't be made see-through/.test(T.animationReply(run, { stageWanted: false })), "the reply passes it on");
 });
 
+await ok("BZ071: an edge-touching shirt keeps its matching white pixels on every edge", async () => {
+  for (let turn = 0; turn < 4; turn++) {
+    const p = canvas(96, 96, [255, 255, 255, 255]);
+    // An open-bottom blue outline: the white shirt is connected to the white backdrop.
+    rect(p, 28, 32, 68, 38, [40, 80, 200, 255]);
+    rect(p, 28, 32, 34, 96, [40, 80, 200, 255]);
+    rect(p, 62, 32, 68, 96, [40, 80, 200, 255]);
+    const rotated = canvas(96, 96);
+    for (let y = 0; y < 96; y++) for (let x = 0; x < 96; x++) {
+      let xx = x, yy = y;
+      for (let t = 0; t < turn; t++) [xx, yy] = [95 - yy, xx];
+      rotated.d.set(p.d.subarray((y * 96 + x) * 4, (y * 96 + x) * 4 + 4), (yy * 96 + xx) * 4);
+    }
+    const src = A.toRaster({ width: 96, height: 96, data: rotated.d }, 96);
+    const prep = A.prepare(src, { clear: true });
+    const frame = A.renderFrame(prep, A.parsePlan("frames 8", prep.analysis.parts.length), 0);
+    truthy(frame.d.every((v, i) => Math.abs(v - src.d[i]!) < 1e-6), `edge ${turn}: preserve the whole original rather than guess`);
+    const out = await A.animatePicture(png(rotated), { message: "animate on a transparent background", planner: null });
+    if (!out.ok) throw new Error(out.error);
+    truthy(/couldn't be made see-through/.test(out.result.note ?? ""), "explain the preserved background");
+  }
+});
+
+await ok("BZ071: a plain border around textured content stays, including in the frames sheet", async () => {
+  for (const noise of [true, false]) {
+    const p = canvas(96, 96, [255, 255, 255, 255]);
+    for (let y = 12; y < 84; y++) for (let x = 12; x < 84; x++) {
+      const i = y * 96 + x;
+      p.d.set(noise ? [(i * 37) % 240, (i * 91) % 240, (i * 13) % 240, 255]
+        : (x + y) % 2 ? [20, 40, 80, 255] : [180, 160, 120, 255], i * 4);
+    }
+    const src = A.toRaster({ width: 96, height: 96, data: p.d }, 96);
+    const prep = A.prepare(src, { clear: true });
+    const plan = A.parsePlan("frames 8", prep.analysis.parts.length);
+    truthy(A.renderFrame(prep, plan, 0).d.every((v, i) => Math.abs(v - src.d[i]!) < 1e-6), "plain border retained");
+    const out = await A.animatePicture(png(p), { message: "animate on a transparent background", planner: null, reuse: plan });
+    if (!out.ok) throw new Error(out.error);
+    truthy(/couldn't be made see-through/.test(out.result.note ?? ""), "explain the preserved border");
+    const sheet = A.decodePicture(out.result.sheet);
+    if ("error" in sheet) throw new Error(sheet.error);
+    eq(Array.from(sheet.data.subarray(0, 4)), [255, 255, 255, 255], "sheet border remains opaque white");
+  }
+});
+
 await ok("a remake made in a head uses that same head from the Library, wherever the board is now; gone, it says so (review fix, PGlite)", async () => {
   const pg = new PGlite();
   await pg.exec(readFileSync(join(process.cwd(), "migrations", "0048_buzzy_assets.sql"), "utf8"));

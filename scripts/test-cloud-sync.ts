@@ -23,6 +23,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { Sql } from "../src/lib/db";
 import {
   ALREADY_THE_CLOUD, COMES_DOWN, PUSH_ONE_THING, PUSH_QUESTION, PUSH_YES, STAYS_HERE, SYNC_KINDS, asksToPush, asksToPushEverything, rowHash, stampSql,
@@ -68,12 +69,17 @@ async function db(): Promise<{ sql: Sql; pg: PGlite }> {
   const pg = new PGlite({ parsers: { 20: Number, 1082: (v: string) => v, 1186: (v: string) => v } });
   const dir = join(process.cwd(), "migrations");
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".sql")).sort()) await pg.exec(readFileSync(join(dir, f), "utf8"));
-  const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
-    let text = "";
-    strings.forEach((s, i) => { text += s + (i < values.length ? "$" + (i + 1) : ""); });
-    return pg.query(text, values).then((r) => r.rows);
-  }) as unknown as Sql;
-  (sql as unknown as { query: unknown }).query = (text: string, params?: unknown[]) => pg.query(text, params ?? []).then((r) => r.rows);
+  const sqlFor = (client: Pick<PGlite, "query">): Sql => {
+    const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+      let text = "";
+      strings.forEach((s, i) => { text += s + (i < values.length ? "$" + (i + 1) : ""); });
+      return client.query(text, values).then((r) => r.rows);
+    }) as unknown as Sql;
+    sql.query = async <T>(text: string, params: unknown[] = []) => (await client.query<T>(text, params)).rows;
+    return sql;
+  };
+  const sql = sqlFor(pg);
+  sql.transaction = (fn) => pg.transaction((tx) => fn(sqlFor(tx)));
   return { sql, pg };
 }
 
@@ -283,6 +289,8 @@ const L = "local_owner";     // the same person, on their computer
   eq((await saveWhiteboard(c, U, "sess_c1", board([box("b1", "Flights"), box("b2", "Beach", { url: `/api/buzzy/assets/${cloudFile}`, contentType: "image/png" })]), null)).ok, true);
   await c`INSERT INTO buzzy_documents (id, user_id, title) VALUES ('doc_1', ${U}, 'Packing list')`;
   await c`INSERT INTO buzzy_document_versions (doc_id, version, content) VALUES ('doc_1', 1, 'Sunscreen, hat')`;
+  const officeArtifact = { filename: "packing.xlsx", contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytesB64: "UEsDBA==" };
+  await c`UPDATE buzzy_document_versions SET artifact = ${JSON.stringify(officeArtifact)}::jsonb WHERE doc_id = 'doc_1' AND version = 1`;
   await c`INSERT INTO buzzy_agent_colonies (id, user_id, name, purpose) VALUES ('col_1', ${U}, 'Travel', 'Trips')`;
   await c`INSERT INTO buzzy_agents (id, user_id, creature, name, color, role, colony_id) VALUES ('agt_1', ${U}, 'bunny', 'Hops', '#ffd40d', 'Books trips', 'col_1')`;
   const golden = JSON.parse(readFileSync(join(process.cwd(), "scripts/fixtures/orchestration-golden.json"), "utf8"));
@@ -330,6 +338,7 @@ const L = "local_owner";     // the same person, on their computer
   await ok("documents, agents, colonies, orchestrations, memory, the business and the brain come down too", async () => {
     eq(await count(h, "SELECT count(*)::int AS n FROM buzzy_documents WHERE id = 'doc_1' AND user_id = $1", [L]), 1);
     eq(await count(h, "SELECT count(*)::int AS n FROM buzzy_document_versions WHERE doc_id = 'doc_1'"), 1);
+    truthy(isDeepStrictEqual((await h`SELECT artifact FROM buzzy_document_versions WHERE doc_id = 'doc_1' AND version = 1`)[0]?.artifact, officeArtifact), "original Office bytes come down with their version");
     eq(await count(h, "SELECT count(*)::int AS n FROM buzzy_agents WHERE id = 'agt_1' AND user_id = $1 AND colony_id = 'col_1'", [L]), 1);
     eq(await count(h, "SELECT count(*)::int AS n FROM buzzy_agent_colonies WHERE id = 'col_1' AND user_id = $1", [L]), 1);
     eq(await count(h, "SELECT count(*)::int AS n FROM buzzy_graphs WHERE id = $1 AND user_id = $2", [orch.id, L]), 1);
@@ -486,6 +495,19 @@ const L = "local_owner";     // the same person, on their computer
     const before = rowHash({ ...conv, laterEdits: undefined }, row);
     eq(rowHash(conv, row), before, "no pin: the same hash as before pins");
     truthy(rowHash(conv, { ...row, pinned_at: new Date().toISOString() }) !== before, "a pin made here is a change here");
+  });
+  await ok("a version that came down before files were kept is not taken as changed here, and an accept still comes down", async () => {
+    const kind = SYNC_KINDS.find((x) => x.kind === "document_version")!;
+    const row = { content: "Sunscreen", created_at: new Date().toISOString(), parent_version: null, creator: null, brief_revision: null, expert: null, policy_version: null, review: null, accepted_at: null, accepted_by: null };
+    eq(rowHash(kind, { ...row, artifact: null }), rowHash({ ...kind, laterEdits: undefined }, row), "no file: the same hash as before files were kept");
+    truthy(rowHash(kind, { ...row, artifact: { bytesB64: "UEsDBA==" } }) !== rowHash(kind, { ...row, artifact: null }), "a kept file is part of the version");
+    await c`INSERT INTO buzzy_documents (id, user_id, title) VALUES ('doc_plain', ${U}, 'Plain list')`;
+    await c`INSERT INTO buzzy_document_versions (doc_id, version, content) VALUES ('doc_plain', 1, 'Towel')`;
+    await pullNow(h, L, deps);
+    await c`UPDATE buzzy_document_versions SET accepted_at = now(), accepted_by = ${U} WHERE doc_id = 'doc_plain' AND version = 1`;
+    await pullNow(h, L, deps);
+    eq((await h`SELECT accepted_at IS NOT NULL AS accepted FROM buzzy_document_versions WHERE doc_id = 'doc_plain'`)[0], { accepted: true }, "the accept came down");
+    truthy(!(await bothChanged(h, L)).some((w) => w.kind === "document_version"), "nothing waits for a pick");
   });
   await ok("a pin and an unpin made on the website come down, though a pin is not activity", async () => {
     await c`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('sess_c5', ${U}, 'Reading list')`;
