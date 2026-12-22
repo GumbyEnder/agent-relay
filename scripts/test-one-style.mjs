@@ -136,6 +136,7 @@ for (const f of readdirSync(new URL('../public/buzzy/', import.meta.url)).filter
   assert.match(flat, /@media not all and \(forced-colors: active\) \{\s*textarea\[data-bz-shaped-field\] \{ border-inline: var\(--bz-tip\) solid transparent !important;/, 'a tall box keeps its words and scroll bar clear of its points');
   assert.match(flat, /\[data-bz-lined\]:autofill \{ border-block-color: var\(--bz-line\) !important; \}/, 'a saved email or password keeps a line: the browser drops the drawn one');
   assert.match(shapeScript, /closest\(fieldSelector\) \|\| event\.target\.closest\(textSelector\)/, 'a title that draws its box only while you type takes the shape too');
+  assert.match(shapeScript, /getPropertyValue\(prop\) !== rec\[prop\]\.ours\) return;/, 'a style the page puts on a box later is the page\'s own, and stays (outside review, 2026-12-21)');
   // The Talk bar is painted, never clipped: its privacy window opens out of it.
   assert.match(shapeScript, /var paintSelector = '\.talk-bar'/, 'the Talk bar takes the shape by paint');
   assert.doesNotMatch(flat, /(^|[,}\s])(\.wb-dock )?\.talk-bar(\.is-grown)?\s*(,[^{}]*)?\{[^}]*clip-path/, 'a clip on the Talk bar would cut its privacy window off');

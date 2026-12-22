@@ -120,7 +120,16 @@ async function inspect(page) {
       }).map(label);
       return { el: label(el), draws, hexagon: /100% 50%/.test(b.clipPath), outlined: /^url\("data:image\/svg\+xml/.test(b.backgroundImage) || !parseFloat(b.borderTopWidth), clear: Math.round((inset - tip * Math.max(0, 1 - top / (h / 2))) * 10) / 10, under };
     }).filter((t) => t.draws);
-    return { round, searches, natives, texts, path: location.pathname };
+    // Taking the shape must not change a box's size: compare each with itself opted out for a moment.
+    const marked = [...document.querySelectorAll("[data-bz-shaped-field]")].filter(shown), moved = [];
+    if (marked.length && window.BeeZillaShapesRefresh) {
+      const sizes = () => marked.map((el) => [el.offsetWidth, el.offsetHeight]), withShape = sizes();
+      marked.forEach((el) => el.setAttribute("data-bz-native", "")); window.BeeZillaShapesRefresh();
+      const plain = sizes();
+      marked.forEach((el) => el.removeAttribute("data-bz-native")); window.BeeZillaShapesRefresh();
+      marked.forEach((el, i) => { if (Math.abs(plain[i][0] - withShape[i][0]) > 1 || Math.abs(plain[i][1] - withShape[i][1]) > 1) moved.push([label(el), plain[i], withShape[i]]); });
+    }
+    return { round, searches, natives, texts, moved, path: location.pathname };
   }, SEARCH);
 }
 
@@ -148,6 +157,7 @@ async function visit(context, names, tag) {
       const off = d.texts.filter((t) => !t.hexagon || !t.outlined), tight = d.texts.filter((t) => t.clear < 1.5), under = d.texts.filter((t) => t.under.length);
       check(`${where}: all ${d.texts.length} text boxes are hexagons with a whole outline`, off.length === 0, off);
       check(`${where}: their words clear the slants, and nothing over them went behind`, !tight.length && !under.length, [...tight, ...under]);
+      check(`${where}: taking the shape changed no box's size`, d.moved.length === 0, d.moved);
     }
     check(`${where}: no script errors`, errors.length === 0, errors);
     if (SHOTS) await page.screenshot({ path: join(SHOTS, `${tag}-${name.replace(/\W+/g, "-")}-${width}.png`) });

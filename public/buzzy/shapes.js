@@ -135,14 +135,32 @@
   var textSelector = 'textarea, input:not([type]), ' + ['text', 'search', 'email', 'password', 'url', 'tel', 'number',
     'date', 'time', 'datetime-local', 'month', 'week'].map(function (t) { return 'input[type="' + t + '"]'; }).join(', ');
   var highContrast = window.matchMedia ? window.matchMedia('(forced-colors: active)') : {matches:false};
-  var fields = new WeakMap(), fieldProps = ['background-image', 'background-origin', 'background-repeat', 'padding-left', 'padding-right',
-    'background-color', 'box-shadow'];
+  // What this script wrote on a box, and what the page had there. Taken back before each look, unless
+  // the page has written over it since: then that is the page's own, and stays.
+  var wrote = new WeakMap();
+  function put(el, prop, value) {
+    var rec = wrote.get(el) || {}, was = [el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)];
+    el.style.setProperty(prop, value, 'important');
+    rec[prop] = {was:was, ours:el.style.getPropertyValue(prop)};
+    wrote.set(el, rec);
+  }
+  function takeBack(el) {
+    var rec = wrote.get(el);
+    if (!rec) return;
+    Object.keys(rec).forEach(function (prop) {
+      if (el.style.getPropertyValue(prop) !== rec[prop].ours) return;
+      if (rec[prop].was[0]) el.style.setProperty(prop, rec[prop].was[0], rec[prop].was[1]);
+      else el.style.removeProperty(prop);
+    });
+    wrote.delete(el);
+  }
   var fieldResize = window.ResizeObserver && new ResizeObserver(function (entries) {
     shapeFields(entries.map(function (entry) { return entry.target; }));
   });
   function tipPx(s) {
     var raw = s.getPropertyValue('--bz-tip').trim(), tip = parseFloat(raw) || 10;
-    return raw.endsWith('em') ? tip * parseFloat(s.fontSize) : tip;
+    if (/rem$/.test(raw)) return tip * parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return /em$/.test(raw) ? tip * parseFloat(s.fontSize) : tip;
   }
   function seen(color) { return !!color && color !== 'transparent' && !/^rgba\([^)]*,\s*0\s*\)$/.test(color); }
   function edge(s, side) { return parseFloat(s['border' + side + 'Width']) > 0 && !/^(none|hidden)$/.test(s['border' + side + 'Style']) && seen(s['border' + side + 'Color']); }
@@ -162,16 +180,11 @@
   // Every write, then every read, then every write, so a page of boxes costs a few style passes, not a few each.
   function shapeFields(list) {
     var jobs = Array.from(new Set(list)).filter(function (el) { return el.isConnected; }).map(function (el) {
-      var was = fields.get(el);
-      if (!was) {
-        was = fieldProps.map(function (k) { return [k, el.style.getPropertyValue(k), el.style.getPropertyPriority(k)]; });
-        fields.set(el, was);
-      }
       var job = {el:el, text:el.matches(textSelector), paint:el.matches(paintSelector), transition:[el.style.getPropertyValue('transition'), el.style.getPropertyPriority('transition')]};
       // Read the page's own styles, never ours, and never a hover or focus colour in mid-change.
       el.style.setProperty('transition', 'none', 'important');
       el.removeAttribute('data-bz-lined');
-      was.forEach(function (p) { if (p[1]) el.style.setProperty(p[0], p[1], p[2]); else el.style.removeProperty(p[0]); });
+      takeBack(el);
       return job;
     });
     jobs.forEach(function (job) {
@@ -208,13 +221,13 @@
         if (job.shaped && job.tip) el.style.setProperty('--bz-tip', r2(job.tip) + 'px'); else if (!job.shaped) el.style.removeProperty('--bz-tip');
       }
       if (job.layer) {
-        ['background-image', 'background-origin', 'background-repeat'].forEach(function (k, i) { el.style.setProperty(k, job.layer[i], 'important'); });
+        ['background-image', 'background-origin', 'background-repeat'].forEach(function (k, i) { put(el, k, job.layer[i]); });
         // The drawn line replaces the border (shapes.css), which would lie over its outer pixel.
         el.style.setProperty('--bz-line', job.color);
         el.setAttribute('data-bz-lined', '');
-        if (job.paint) { el.style.setProperty('background-color', 'transparent', 'important'); el.style.setProperty('box-shadow', 'none', 'important'); }
+        if (job.paint) { put(el, 'background-color', 'transparent'); put(el, 'box-shadow', 'none'); }
       }
-      if (job.pad) ['padding-left', 'padding-right'].forEach(function (k, i) { if (job.pad[i]) el.style.setProperty(k, job.pad[i] + 'px', 'important'); });
+      if (job.pad) ['padding-left', 'padding-right'].forEach(function (k, i) { if (job.pad[i]) put(el, k, job.pad[i] + 'px'); });
       if (job.shaped && fieldResize) fieldResize.observe(el, {box:'border-box'});
     });
     if (jobs.length) void getComputedStyle(jobs[jobs.length - 1].el).backgroundImage;
