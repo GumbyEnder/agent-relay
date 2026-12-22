@@ -1128,9 +1128,10 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
   // blockquote markers go, and the markers of the items that go. A line that
   // stays for a marker that stays keeps all its markers (taking an inner
   // item's marker away would let the next line go on with the line's text);
-  // when those list markers alone would read as a thematic break
-  // (`'- - - <audio></audio>'`), its last item gets a zero-width space as its
-  // text (`ruled`, see `pinned`).
+  // when the markers left from one of its list markers on would read as a
+  // thematic break (`'- - - <audio></audio>'`, `'* - - - <audio></audio>'`),
+  // its last item gets a zero-width space as its text (`ruled`, see
+  // `pinned`).
   let gone = false;
   const ruled = new Set<number>();
   for (let from = 0; from < n;) {
@@ -1146,10 +1147,24 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
         }
       }
       if (keeps) {
+        // A container opens at each list marker, and what is left of the line
+        // from any of them on must not read as a thematic break: read from
+        // the line's end, `run` is the one character all the non-blank
+        // characters from `p` on are ("" once they differ), `count` how many.
         const end = to > from && text[to - 1] === "\r" ? to - 1 : to;
-        let left = "";
-        for (let p = from; p < end; p++) if (!removed[p] && !quoteMarkers[p]) left += text[p];
-        if (/^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(left)) ruled.add(end);
+        let run: string | undefined;
+        let count = 0;
+        for (let p = end - 1; p >= from; p--) {
+          if (removed[p] || text[p] === " " || text[p] === "\t") continue;
+          if (run === undefined || run === text[p]) {
+            run = text[p];
+            count++;
+          } else run = "";
+          if (run !== "" && count >= 3 && listMarkers[p] && (run === "-" || run === "*")) {
+            ruled.add(end);
+            break;
+          }
+        }
       }
     }
     from = to + 1;

@@ -757,6 +757,18 @@ const ownChecks = [
   ["a fence closed by a quoted line that held only the player stays closed", '> - ```\n>   code\n> <audio></audio>\n>\n> x', '> - ```\n>   code\n> \u200b\n>\n>\n> x'],
   ["indented text after an emptied paragraph line opens no fence", 'x\n\n<audio></audio>\n    <audio></audio>~~~\nnot code', 'x\n\n\u200b~~~\nnot code'],
   ["a line of a block read as a paragraph opens no heading, even where a code span then reaches it", '<div><audio></audio></div> intro\n`code\n  # head`', 'intro\n`code\n  \u200b# head`'],
+  // Round 16 review (DeepSeek, in parts). The markers left from any list
+  // marker on, not just the whole line's, must read as no thematic break.
+  ["sixteenth review: an outer bullet of another kind does not hide a thematic break in the item", '* - - - <audio></audio>\n\n      code', '* - - - \u200b\n\n      code'],
+  ["the same the other way round", '- * * * <audio></audio>\n\n      code', '- * * * \u200b\n\n      code'],
+  ["the same after an ordered marker", '1. - - - <audio></audio>\n\n       code', '1. - - - \u200b\n\n       code'],
+  ["the same after a blockquote marker in an item", '- > * * * <audio></audio>\n\n      code', '- > * * * \u200b\n\n      code'],
+  ["the same in a blockquote", '> * - - - <audio></audio>\n>\n>       code', '> * - - - \u200b\n>\n>       code'],
+  ["markers that read as no thematic break get no zero-width space", '- - > - <audio></audio>\n\n  more', '- - > -\n\n  more'],
+  ["kept dashes after the player that would make a thematic break are kept apart", '- <audio></audio>- -\n\n    more', '- \u200b- -\n\n    more'],
+  ["a setext underline in a block read as a paragraph stays text", '<div><audio></audio></div>x\n===', 'x\n\u200b==='],
+  ["a quoted item that held only the player stays when the paragraph goes on, and a code span in it still protects", '> - <audio></audio>\n`code\n> more <audio src=c></audio>`', '> - \u200b\n`code\n> more <audio src=c></audio>`'],
+  ["the same with a quoted line after it", '> - <audio></audio>\n> b', '> - \u200b\n> b'],
 ];
 for (const [name, text, expected] of ownChecks) {
   test(`own checks: ${name}`, () => assert.equal(run(text, true), expected));
