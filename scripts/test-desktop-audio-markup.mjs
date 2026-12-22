@@ -790,6 +790,8 @@ const ownChecks = [
   ["the same with CRLF line ends", 'a\r\n1. <audio></audio>\r\n2. item', 'a\r\n\r\n2. item'],
   ["the same after an item kept for what follows it", 'a\n- <audio></audio>\n  1. <audio></audio>\n  2. item', 'a\n- \u200b\n\n  2. item'],
   ["a blockquote a removed line opened, the line opens again: nothing to add", 'a\n> 1. <audio></audio>\n> 2. item', 'a\n> 2. item'],
+  ["and so where the paragraph was in a list item the removed lines left", '2. **\n> > - <audio></audio>\n> 3. more', '2. **\n> 3. more'],
+  ["and in a blockquote where the paragraph was in an item there", '> 1. item\n> > - <audio></audio>\n> > 2. item', '> 1. item\n> > 2. item'],
   // A line that leaves the paragraph's blockquote starts a list at any
   // number (in cmark and commonmark.js the list marker is checked against
   // the last container the line matched, not the paragraph): nothing to add.

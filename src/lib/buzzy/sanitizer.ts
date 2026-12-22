@@ -131,7 +131,7 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
   // keeps anything in it. `at` is where the line that opened it starts.
   type Container = {
     quote: boolean; indent: number; filled: boolean; more: boolean; parent: Container | undefined; at: number;
-    fill: number;
+    fill: number; seq: number; closed: number;
   };
   // Every container in the order the lines open them, so each comes after the
   // one it is in.
@@ -159,16 +159,17 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
   // paragraph (in a later pass).
   const interrupts = new Uint8Array(n + 1);
   // For a line that broke off a paragraph, how many containers that
-  // paragraph was in. For a line whose first new container is an item that
-  // cannot interrupt a paragraph (an empty one, or one numbered other than
-  // 1), how many of the open containers it stays in (it opened only because
-  // the paragraph above it was in more), the last blockquote among them, and
-  // its own markers for them, as a blank line holds them. Right after a
-  // paragraph in no more containers than it stays in, and in all its
-  // blockquotes, as removed lines can leave it, the line would go on with
-  // that paragraph instead.
-  const brokeDepth = new Map<number, number>();
-  const weak = new Map<number, { stays: number; quote: number; separator: string }>();
+  // paragraph was in, and the innermost of them. For a line whose first new
+  // container is an item that cannot interrupt a paragraph (an empty one, or
+  // one numbered other than 1), how many of the open containers it stays in
+  // (it opened only because the paragraph above it was in more), the last
+  // blockquote among them, and its own markers for them, as a blank line
+  // holds them. Right after a paragraph in no more containers than it stays
+  // in, where each of its blockquotes holds that paragraph (not one a removed
+  // line opened, which the line opens again), as removed lines can leave it,
+  // the line would go on with that paragraph instead.
+  const broke = new Map<number, { depth: number; container: Container | undefined }>();
+  const weak = new Map<number, { stays: number; quote: Container | undefined; separator: string }>();
   const ended = new Uint8Array(n + 1);
   const underlineLike = new Uint8Array(n + 1);
   const asText = new Uint8Array(n + 1);
@@ -183,7 +184,8 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
   // The containers open at the current line, outermost first.
   const containers: Container[] = [];
   const open = (quote: boolean, indent: number) => {
-    const container = { quote, indent, filled: false, more: false, parent: containers[containers.length - 1], at: offset, fill: -1 };
+    const container = { quote, indent, filled: false, more: false, parent: containers[containers.length - 1], at: offset, fill: -1,
+      seq: opened.length, closed: Infinity };
     containers.push(container);
     opened.push(container);
     return container;
@@ -192,7 +194,11 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
   // every list item up to the next blockquote, found here in log time instead
   // of item by item (that was quadratic under a deep list).
   const quoteIndexes: number[] = [];
+  // A container is in another (or is it) when it opened while that one was
+  // open (`seq`, its place in `opened`; `closed`, the place the next one
+  // opened would take when it closed).
   const closeFrom = (depth: number) => {
+    for (let k = depth; k < containers.length; k++) containers[k].closed = opened.length;
     containers.length = depth;
     while (quoteIndexes.length > 0 && quoteIndexes[quoteIndexes.length - 1] >= depth) quoteIndexes.pop();
   };
@@ -352,6 +358,7 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
     measure();
     // Which of the open containers this line stays in.
     const depth = containers.length;
+    const deepest = containers[depth - 1];
     let matched = 0;
     for (; matched < containers.length; matched++) {
       if (containers[matched].quote) {
@@ -501,8 +508,8 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
             closeFrom(matched);
             if (matched > 0) fill(containers[matched - 1], offset);
             if (!started && (empty || (item[1] !== undefined && Number(item[1]) !== 1))) {
-              let quote = matched - 1;
-              while (quote >= 0 && !containers[quote].quote) quote--;
+              // The containers it left are closed by now: the last blockquote is its own.
+              const quote = quoteIndexes.length > 0 ? containers[quoteIndexes[quoteIndexes.length - 1]] : undefined;
               let markers = at;
               while (markers > 0 && (body[markers - 1] === " " || body[markers - 1] === "\t")) markers--;
               weak.set(offset, { stays: matched, quote, separator: body.slice(0, markers) });
@@ -574,7 +581,7 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
         // Anything else closes the containers the line left, and the paragraph.
         if (paragraphOpen && runEnd < body.length) {
           interrupts[offset] = 1;
-          brokeDepth.set(offset, depth);
+          broke.set(offset, { depth, container: deepest });
         }
         if (left) closings.set(offset, { depth: stayed, container: left });
         // In the output an HTML block read as a paragraph is text: it breaks
@@ -1591,8 +1598,10 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
       let from = start === 0 || text[start - 1] === "\n" ? start : -1;
       for (let q = start; q < end && !breakOff; q++) {
         if (text[q] !== "\n") continue;
-        if (from >= 0 && (any ? interrupts[from] || ended[from] : interrupts[from] && item &&
-            item.quote < brokeDepth.get(from)! && brokeDepth.get(from)! <= item.stays)) {
+        const paragraph = any ? undefined : broke.get(from);
+        if (from >= 0 && (any ? interrupts[from] || ended[from] : paragraph && item && paragraph.depth <= item.stays &&
+            (!item.quote || (paragraph.container !== undefined && item.quote.seq <= paragraph.container.seq &&
+              paragraph.container.seq < item.quote.closed)))) {
           breakOff = true;
           if (!any) separatorLine = item!.separator;
         }
