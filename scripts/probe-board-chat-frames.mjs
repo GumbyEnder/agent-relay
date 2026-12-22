@@ -339,7 +339,8 @@ const cardMenu = await page.locator(".wb-menu-item > span:first-child").allInner
 check("a right-click on a picture: Ask about this, Edit, Animate it, Download, Copy, Cut, Duplicate, front, back, group, Remove",
   ["Ask about this", "Animate it", "Download", "Copy", "Cut", "Duplicate", "Bring to front", "Send to back", "Group in an area", "Remove"].every((x) => cardMenu.includes(x)), cardMenu.join("|"));
 await shot("05-menu-card");
-await page.mouse.click(sm[0], sm[1]);         // the house rule: nothing closes on a press outside it
+const away = await emptySpot();               // found afresh: the menu is open over the board now
+await page.mouse.click(away[0], away[1]);     // the house rule: nothing closes on a press outside it
 await page.waitForTimeout(200);
 check("a press elsewhere leaves it open (only Esc or its X close it)", await page.locator(".wb-menu").isVisible());
 await page.locator(".wb-menu-x").click();
