@@ -149,6 +149,12 @@ html.bz-on-talk .bz-brandrow .bz-brand strong { font-size: 1.1rem; font-weight: 
   isolation: isolate;
 }
 .bz-head:has(.ob-board:not(.hidden)) { position: static; }
+/* A paper just read is the page. On a phone the pinned bar (Talk, search and the places
+   rows) fills about four fifths of the screen, which left a strip for the paper and hid its
+   confirm buttons. So, as with an open board, it scrolls away while a paper is open. */
+@media (max-width: 640px) {
+  html:has(#paperPanel:not(.hidden)) .bz-head { position: static; }
+}
 @media (max-width: 760px) {
   /* Keyboard up on a phone: only the Talk row stays pinned (html.bz-kb, nav.js). */
   html.bz-kb .bz-head { top: 0 !important; }

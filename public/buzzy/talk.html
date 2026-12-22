@@ -3981,8 +3981,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function revealPaperAsk() {
       var panel = document.getElementById("paperPanel");
       if (!panel || panel.classList.contains("hidden")) return false;
-      var head = document.getElementById("bzHead");
-      var below = head && head.getBoundingClientRect ? Math.max(0, head.getBoundingClientRect().bottom) : 0;
+      // Only a pinned bar sits over the page. On a phone the Talk head scrolls away with
+      // it, and only the name row above stays.
+      var below = 0;
+      [document.getElementById("bzHead"), document.querySelector("header.bz-chrome-head")].forEach(function (bar) {
+        if (bar && /sticky|fixed/.test(getComputedStyle(bar).position)) below = Math.max(below, bar.getBoundingClientRect().bottom);
+      });
       var box = panel.getBoundingClientRect();
       var want = Math.max(0, Math.round(window.scrollY + box.top - below - 8));
       if (Math.abs(window.scrollY - want) < 4) return false;
