@@ -136,7 +136,7 @@
     'date', 'time', 'datetime-local', 'month', 'week'].map(function (t) { return 'input[type="' + t + '"]'; }).join(', ');
   var highContrast = window.matchMedia ? window.matchMedia('(forced-colors: active)') : {matches:false};
   var fields = new WeakMap(), fieldProps = ['background-image', 'background-origin', 'background-repeat', 'padding-left', 'padding-right',
-    'background-color', 'border-color', 'box-shadow'];
+    'background-color', 'box-shadow'];
   var fieldResize = window.ResizeObserver && new ResizeObserver(function (entries) {
     shapeFields(entries.map(function (entry) { return entry.target; }));
   });
@@ -170,6 +170,7 @@
       var job = {el:el, text:el.matches(textSelector), paint:el.matches(paintSelector), transition:[el.style.getPropertyValue('transition'), el.style.getPropertyPriority('transition')]};
       // Read the page's own styles, never ours, and never a hover or focus colour in mid-change.
       el.style.setProperty('transition', 'none', 'important');
+      el.removeAttribute('data-bz-lined');
       was.forEach(function (p) { if (p[1]) el.style.setProperty(p[0], p[1], p[2]); else el.style.removeProperty(p[0]); });
       return job;
     });
@@ -194,6 +195,7 @@
       var points = [[tip,i],[w-tip,i],[w-i,h/2],[w-tip,h-i],[tip,h-i],[i,h/2]].map(function (p) { return r2(p[0]) + ',' + r2(p[1]); }).join(' ');
       var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><polygon points="' + points + '" fill="' + (job.paint ? s.getPropertyValue('--bz-fill').trim() || opaqueBackground(el) : 'none') +
         '" stroke="' + color + '" stroke-width="' + (job.paint ? line : 2 * line) + '" stroke-linejoin="miter"/></svg>';
+      job.color = color;
       if (job.paint) { job.layer = ['url("data:image/svg+xml,' + encodeURIComponent(svg) + '")', 'border-box', 'no-repeat']; return; }
       var image = 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")', own = s.backgroundImage !== 'none';
       // The outline layer is laid from the border edge, like the clip; the page's own layers keep theirs.
@@ -207,8 +209,9 @@
       }
       if (job.layer) {
         ['background-image', 'background-origin', 'background-repeat'].forEach(function (k, i) { el.style.setProperty(k, job.layer[i], 'important'); });
-        // The drawn line replaces the border, or the border would lie over its outer pixel above and below.
-        el.style.setProperty('border-color', 'transparent', 'important');
+        // The drawn line replaces the border (shapes.css), which would lie over its outer pixel.
+        el.style.setProperty('--bz-line', job.color);
+        el.setAttribute('data-bz-lined', '');
         if (job.paint) { el.style.setProperty('background-color', 'transparent', 'important'); el.style.setProperty('box-shadow', 'none', 'important'); }
       }
       if (job.pad) ['padding-left', 'padding-right'].forEach(function (k, i) { if (job.pad[i]) el.style.setProperty(k, job.pad[i] + 'px', 'important'); });
@@ -273,16 +276,19 @@
     if (event.target.matches && event.target.matches('link[rel="stylesheet"]')) scheduleRefresh();
   }, true);
   window.addEventListener('load', scheduleRefresh);
+  if (highContrast.addEventListener) highContrast.addEventListener('change', scheduleRefresh);
   // Re-evaluate on interaction so a hover/focus border and fill are preserved.
   ['pointerover','pointerout','focusin','focusout'].forEach(function (type) {
     document.addEventListener(type, function (event) {
       if (!event.target.closest) return;
       // A box redraws when focus comes or goes anywhere inside it (its buttons included), and when
-      // the pointer crosses its own edge, not at every child it passes over.
-      var field = event.target.closest(fieldSelector);
-      if (field && (type.indexOf('focus') === 0 || !field.contains(event.relatedTarget))) {
-        requestAnimationFrame(function () { shapeFields([field]); });
+      // the pointer crosses its own edge, not at every child it passes over. So does a bare field with
+      // no box round it: a title you click to rename may draw its box only while you type.
+      var boxes = [], box = event.target.closest(fieldSelector) || event.target.closest(textSelector);
+      for (; box; box = box.parentElement && box.parentElement.closest(fieldSelector)) {
+        if (type.indexOf('focus') === 0 || !box.contains(event.relatedTarget)) boxes.push(box);
       }
+      if (boxes.length) requestAnimationFrame(function () { shapeFields(boxes); });
       var el = event.target.closest('[data-bz-outline], select');
       if (!el) return;
       if (el.matches('select')) { requestAnimationFrame(function () { outlineSelect(el); }); return; }

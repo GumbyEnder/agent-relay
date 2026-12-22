@@ -147,6 +147,10 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
 .wb-dock .talk-bar { --bz-tip: 14px; --bz-fill: #121418; }
 @media (max-width: 640px) { .talk-bar, .wb-dock .talk-bar { --bz-tip: 10px; } }
 .talk-drop-hint { clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important; }
+/* The drawn line replaces the border. A field the browser fills in by itself (a saved email or password)
+   loses every background image, the line with it: there the border comes back above and below. */
+[data-bz-lined]:not(:autofill) { border-color: transparent !important; }
+[data-bz-lined]:autofill { border-block-color: var(--bz-line) !important; }
 /* A tall box's words, scroll bar and resize corner stay clear of its points: they get a margin as wide
    as the points, inside the fill (a transparent border, which the scroll bar sits within). */
 @media not all and (forced-colors: active) {
