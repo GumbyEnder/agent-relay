@@ -517,10 +517,10 @@
       // A board card in miniature: dark body, a darker head strip, the type's colour
       // on the left edge and on its label (colours: the .o-* rules in the <style>).
       var g = svgEl("g", { "data-node": n.id, "data-type": n.type, "class": "o-node" + (sel ? " o-sel" : "") + (n.type === "note" ? " o-note" : ""), transform: "translate(" + n.x + "," + n.y + ")", style: "cursor:move" });
-      g.appendChild(svgEl("rect", { x: 0, y: 0, width: W, height: H, rx: 10, "class": "o-body" }));
-      g.appendChild(svgEl("rect", { x: 1, y: 1, width: W - 2, height: BODY_H - 1, rx: 9, "class": "o-head" }));
+      g.appendChild(svgEl("rect", { x: 0, y: 0, width: W, height: H, "class": "o-body" }));
+      g.appendChild(svgEl("rect", { x: 1, y: 1, width: W - 2, height: BODY_H - 1, "class": "o-head" }));
       g.appendChild(svgEl("rect", { x: 1, y: BODY_H - 9, width: W - 2, height: 9, "class": "o-head" }));
-      g.appendChild(svgEl("rect", { x: 0, y: 8, width: 3, height: H - 16, rx: 1.5, "class": "o-accent" }));
+      g.appendChild(svgEl("rect", { x: 0, y: 8, width: 3, height: H - 16, "class": "o-accent" }));
       var kind = svgEl("text", { x: 11, y: 15, "class": "o-kind" });
       kind.textContent = (SHORT[n.type] || n.type).toUpperCase();
       g.appendChild(kind);
@@ -543,7 +543,7 @@
         var hit = svgEl("circle", { cx: p.x - n.x, cy: p.y - n.y, r: 11, fill: "transparent", "data-port": port, style: "cursor:crosshair" });
         hit.addEventListener("pointerdown", function (ev) { ev.stopPropagation(); startConnect(ev, n, port); });
         g.appendChild(hit);
-        var c = svgEl("circle", { cx: p.x - n.x, cy: p.y - n.y, r: 5, "class": "o-port", "pointer-events": "none" });
+        var c = svgEl("rect", { x: p.x - n.x - 5, y: p.y - n.y - 5, width: 10, height: 10, "class": "o-port", "pointer-events": "none" });
         g.appendChild(c);
       });
       g.addEventListener("pointerdown", function (ev) { startNodeDrag(ev, n); });
@@ -595,7 +595,7 @@
     var sx = 168 / Math.max(1, box.x1 - box.x0), sy = 116 / Math.max(1, box.y1 - box.y0);
     var s = Math.min(sx, sy);
     spec.nodes.forEach(function (n) {
-      mini.appendChild(svgEl("rect", { x: (n.x - box.x0) * s, y: (n.y - box.y0) * s, width: Math.max(2, W * s), height: Math.max(2, H * s), rx: 1, "class": "o-mini" + (selected.indexOf(n.id) >= 0 ? " o-on" : "") }));
+      mini.appendChild(svgEl("rect", { x: (n.x - box.x0) * s, y: (n.y - box.y0) * s, width: Math.max(2, W * s), height: Math.max(2, H * s), "class": "o-mini" + (selected.indexOf(n.id) >= 0 ? " o-on" : "") }));
     });
     mini.__box = { box: box, s: s };
     var wrap = $("#canvasWrap").getBoundingClientRect();

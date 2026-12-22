@@ -106,7 +106,8 @@ for (const f of readdirSync(new URL('../public/buzzy/', import.meta.url)).filter
 }
 // Square corners everywhere (owner, 2026-12-16: "Make sure nothing has rounded edges in the whole UI
 // from end to end"), and the search boxes take the buttons' elongated hexagon ("make it so that the
-// search box is the same shape as one of those buttons with the square edges").
+// search box is the same shape as one of those buttons with the square edges"). Text boxes too
+// (2026-12-21: "This should be the same for text boxes").
 {
   const flat = stripped(css);
   assert.match(flat, /\*,\s*\*::before,\s*\*::after\s*\{\s*border-radius:\s*0\s*!important;\s*\}/, 'one rule squares every box and pseudo-element');
@@ -117,18 +118,30 @@ for (const f of readdirSync(new URL('../public/buzzy/', import.meta.url)).filter
   assert.match(flat, /input\[type="radio"\]:not\(\[data-bz-native\]\)\s*\{[^}]*clip-path:\s*polygon\(50% 0%,93\.3013% 25%/, 'a choice dot is a regular hexagon');
   assert.match(flat, /input\[type="range"\]:not\(\[data-bz-native\]\)::-webkit-slider-thumb\s*\{[^}]*appearance:\s*none/, 'slider knobs are square');
   const fieldRule = flat.match(/:where\(([^)]*\.bz-search[^)]*)\)\s*\{([^}]*)\}/);
-  assert.ok(fieldRule, 'search boxes have their own shape rule');
-  assert.match(fieldRule[2], /clip-path:\s*polygon\(var\(--bz-tip\) 0, calc\(100% - var\(--bz-tip\)\) 0, 100% 50%/, 'search boxes take the buttons\' elongated hexagon');
-  const shapeScriptFields = shapeScript.match(/var fieldSelector = '([^']+)'/);
-  assert.ok(shapeScriptFields, 'shapes.js lists the search boxes it outlines');
-  assert.deepEqual(shapeScriptFields[1].split(/,\s*/).sort(), fieldRule[1].split(/,\s*/).sort(), 'shapes.css and shapes.js name the same search boxes');
-  assert.match(shapeScript, /function outlineField\(el\)/, 'search boxes get a whole outline (a clip cuts a CSS border off the slants)');
-  assert.match(shapeScript, /stroke-width="' \+ \(2 \* line\) \+ '"/, 'the outline sits on the clip edge at twice the border width');
+  assert.ok(fieldRule, 'search boxes and text boxes have their own shape rule');
+  assert.match(fieldRule[2], /clip-path:\s*polygon\(var\(--bz-tip\) 0, calc\(100% - var\(--bz-tip\)\) 0, 100% 50%/, 'search boxes and text boxes take the buttons\' elongated hexagon');
+  const wraps = shapeScript.match(/var wrapSelector = '([^']+)'/);
+  assert.ok(wraps, 'shapes.js names the boxes that go round a bare field');
+  assert.deepEqual([...wraps[1].split(/,\s*/), '[data-bz-shaped-field]'].sort(), fieldRule[1].split(/,\s*/).sort(), 'shapes.css and shapes.js name the same boxes');
+  assert.match(shapeScript, /function shapeFields\(list\)/, 'the boxes get a whole outline (a clip cuts a CSS border off the slants)');
+  assert.match(shapeScript, /\(job\.paint \? line : 2 \* line\)/, 'the outline sits on the clip edge at twice the border width');
+  // Every kind of text field is looked at, now and when a page adds one, and marked if it draws a box.
+  const kinds = shapeScript.match(/var textSelector = 'textarea, input:not\(\[type\]\), ' \+ \[([^\]]+)\]/);
+  assert.ok(kinds, 'shapes.js finds text fields by kind, not by a list of names');
+  for (const kind of ['text', 'search', 'email', 'password', 'url', 'tel', 'number', 'date']) assert.ok(kinds[1].includes(`'${kind}'`), `${kind} boxes take the shape`);
+  assert.match(shapeScript, /root\.querySelectorAll\(fieldSelector \+ ', ' \+ textSelector\)/, 'a text box added later is shaped too');
+  assert.match(shapeScript, /toggleAttribute\('data-bz-shaped-field', job\.shaped\)/, 'only a field that draws its own box is marked');
+  assert.match(shapeScript, /hasAttribute\('data-bz-native'\)/, 'data-bz-native opts a field out');
+  assert.match(flat, /@media not all and \(forced-colors: active\) \{\s*textarea\[data-bz-shaped-field\] \{ border-inline: var\(--bz-tip\) solid transparent !important;/, 'a tall box keeps its words and scroll bar clear of its points');
+  // The Talk bar is painted, never clipped: its privacy window opens out of it.
+  assert.match(shapeScript, /var paintSelector = '\.talk-bar'/, 'the Talk bar takes the shape by paint');
+  assert.doesNotMatch(flat, /(^|[,}\s])(\.wb-dock )?\.talk-bar(\.is-grown)?\s*(,[^{}]*)?\{[^}]*clip-path/, 'a clip on the Talk bar would cut its privacy window off');
   assert.doesNotMatch(shapeScript, /'stroke-linejoin','round'/, 'the keyboard focus ring has sharp corners');
   assert.match(read('public/buzzy/options.html'), /\.ao-field svg \{\s*position: absolute; z-index: 1;/, 'the options search icon paints above its clipped box');
   // High-contrast (forced colours) mode repaints the backgrounds these are drawn with (outside review, 2026-12-16).
   const forced = [...flat.matchAll(/@media \(forced-colors: active\) \{([\s\S]*?)\n\}/g)].map((m) => m[1]).join('\n');
-  assert.match(forced, /:where\(\.bz-search, #fwSearchInput, #aoQ, #rwSearch, \[data-bz-shaped-field\]\) \{ clip-path: none !important; \}/, 'search boxes are plain bordered boxes in high-contrast mode');
+  assert.match(forced, /:where\(\.bz-search, \.talk-field, \[data-bz-shaped-field\]\) \{ clip-path: none !important; \}/, 'search boxes and text boxes are plain bordered boxes in high-contrast mode');
+  assert.match(shapeScript, /highContrast\.matches\) return;/, '…and nothing is drawn over them there');
   assert.match(forced, /outline: 2px solid Highlight !important/, '…with a system-colour focus ring');
   assert.match(forced, /input:is\(\[type="checkbox"\], \[type="radio"\], \[type="range"\]\):not\(\[data-bz-native\]\) \{ appearance: auto !important;/, 'tick boxes, choice dots and sliders are the browser\'s own in high-contrast mode');
   assert.match(flat, /:where\(label\):has\(> input\[type="radio"\]:not\(\[data-bz-native\]\):focus-visible\) \{ outline: 2px solid/, 'a focused choice dot also marks its option, for light panels');
@@ -140,6 +153,9 @@ assert.doesNotMatch(read('public/buzzy/sketch.html').match(/polyDraft\.points\.f
 for (const f of ['public/buzzy/brain.js', 'public/buzzy/agents.js', 'public/buzzy/privacy.js', 'public/buzzy/browse.js', 'public/buzzy/code-monkey.js', 'public/buzzy/orchestrate.html']) {
   assert.doesNotMatch(read(f), /<rect\b[^>]*\brx=/, `${f}: icon rectangles are square`);
 }
+assert.doesNotMatch(read('public/buzzy/orchestrate.html'), /svgEl\("rect"[^)]*\brx:/, 'Orchestrate\'s step cards are square');
+assert.doesNotMatch(read('public/buzzy/orchestrate.html'), /svgEl\("circle"[^)]*o-port/, 'Orchestrate\'s connection points are square, like the board\'s');
+assert.doesNotMatch(read('public/buzzy/whiteboard.js'), /setAttribute\("rx"/, 'the board\'s line labels are square');
 assert.doesNotMatch(read('public/buzzy/talk.html').match(/id="bzCopy"[\s\S]*?<\/button>/)[0], /\brx=|a2 2/, 'the Copy page link icon is square');
 for (const line of read('public/buzzy/icons/bz-icons.svg').split('\n').filter((l) => /<symbol id="/.test(l) && !/id="tool-rrect"/.test(l))) {
   assert.doesNotMatch(line, /<rect\b[^>]*\brx=/, `sprite ${line.match(/id="([^"]+)"/)[1]}: square frame (only the rounded-rectangle tool shows a rounded one)`);
@@ -154,4 +170,4 @@ for (const f of ['public/buzzy/shared.html', 'public/buzzy/join.html']) {
   assert.match(read(f), /href="\/buzzy\/shapes\.css"/, `${f}: a standalone page still loads the square-corner rule`);
 }
 console.log('one-style: shared shapes, migrated accents and calm scrollbars passed');
-console.log('one-style: square corners everywhere, hexagon search boxes passed');
+console.log('one-style: square corners everywhere, hexagon search boxes and text boxes passed');

@@ -5062,7 +5062,6 @@
         box.setAttribute("y", String(mid.y - 10));
         box.setAttribute("width", String(w));
         box.setAttribute("height", "20");
-        box.setAttribute("rx", "10");
       } catch (_) { /* not laid out yet: drawn on the next pass */ }
     }
     // What lights up: everything feeding the one step that is selected.

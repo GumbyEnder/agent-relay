@@ -39,7 +39,7 @@
 /* In the board's top edge the box grows too (a long paste), a little less far than on the
    page: the board below needs its room. The padding is a variable so the button, the
    paper clip and the box agree on one line's height (talk.html, --tb-h). */
-.wb-dock .talk-bar { --tf-padt: 0.6rem; --tf-padb: 0.6rem; --tb-min: 2.7rem; --tf-max: clamp(7rem, 30vh, 14rem); padding: 0.35rem; box-shadow: none; background: #121418; border-color: #2f343c; }
+.wb-dock .talk-bar { --tf-padt: 0.6rem; --tf-padb: 0.6rem; --tb-min: 2.7rem; --tf-max: clamp(7rem, 30vh, 14rem); padding: 0.35rem 0.7rem; box-shadow: none; background: #121418; border-color: #2f343c; }
 .wb-dock .talk-btn { min-height: 2.7rem; font-size: 1rem; padding: 0 1.2rem 0 1rem; }
 .wb-tools { display: flex; gap: 6px; flex: 0 0 auto; }
 /* While the box above is one line the title and the buttons are centred on it; once it

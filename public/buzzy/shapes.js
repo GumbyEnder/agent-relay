@@ -119,60 +119,104 @@
     void getComputedStyle(el).backgroundImage;
     if (oldTransition) el.style.setProperty('transition', oldTransition, oldPriority); else el.style.removeProperty('transition');
   }
-  // Search boxes are hexagons like the buttons (owner, 2026-12-16; the clip is in shapes.css). A text
-  // field paints no ::before, so its outline is an SVG background: the polygon sits ON the clip edge
-  // at twice the border's width and the clip trims the outer half, which leaves the border's own
-  // width all the way round. A focused box gets a 2px line in place of the glow the clip cuts off.
-  var fieldSelector = '.bz-search, #fwSearchInput, #aoQ, #rwSearch, [data-bz-shaped-field]';
-  var fields = new WeakMap();
+  // Search boxes and text boxes are hexagons like the buttons (owner, 2026-12-16: "make it so that the
+  // search box is the same shape as one of those buttons"; 2026-12-21: "This should be the same for text
+  // boxes"). The clip is in shapes.css. .bz-search and .talk-field are boxes round a bare field, so the
+  // box has the shape. Every other text field that draws a box of its own is marked here
+  // (data-bz-shaped-field), so a new page needs no list kept for it; data-bz-native opts one out.
+  // A text field paints no ::before, so its outline is an SVG background: the polygon sits ON the clip
+  // edge at twice the border's width and the clip trims the outer half, which leaves the border's own
+  // width all the way round. A focused box gets a 2px accent line in place of the ring the clip cuts off.
+  // The Talk bar round the button and the box is painted whole, not clipped: its privacy window opens
+  // out of it, and a clip would cut that off.
+  var wrapSelector = '.bz-search, .talk-field';
+  var paintSelector = '.talk-bar';
+  var fieldSelector = wrapSelector + ', ' + paintSelector + ', [data-bz-shaped-field]';
+  var textSelector = 'textarea, input:not([type]), ' + ['text', 'search', 'email', 'password', 'url', 'tel', 'number',
+    'date', 'time', 'datetime-local', 'month', 'week'].map(function (t) { return 'input[type="' + t + '"]'; }).join(', ');
+  var highContrast = window.matchMedia ? window.matchMedia('(forced-colors: active)') : {matches:false};
+  var fields = new WeakMap(), fieldProps = ['background-image', 'background-origin', 'background-repeat', 'padding-left', 'padding-right',
+    'background-color', 'border-color', 'box-shadow'];
   var fieldResize = window.ResizeObserver && new ResizeObserver(function (entries) {
-    entries.forEach(function (entry) { outlineField(entry.target); });
+    shapeFields(entries.map(function (entry) { return entry.target; }));
   });
   function tipPx(s) {
     var raw = s.getPropertyValue('--bz-tip').trim(), tip = parseFloat(raw) || 10;
     return raw.endsWith('em') ? tip * parseFloat(s.fontSize) : tip;
   }
-  function outlineField(el) {
-    if (!el.isConnected) return;
-    var original = fields.get(el);
-    if (!original) {
-      original = {image:el.style.getPropertyValue('background-image'), imagePriority:el.style.getPropertyPriority('background-image'),
-        origin:el.style.getPropertyValue('background-origin'), originPriority:el.style.getPropertyPriority('background-origin'),
-        repeat:el.style.getPropertyValue('background-repeat'), repeatPriority:el.style.getPropertyPriority('background-repeat')};
-      fields.set(el, original);
-      if (fieldResize) fieldResize.observe(el);
-    }
-    var oldTransition = el.style.getPropertyValue('transition'), oldPriority = el.style.getPropertyPriority('transition');
-    el.style.setProperty('transition', 'none', 'important');
-    ['image', 'origin', 'repeat'].forEach(function (k) {
-      if (original[k]) el.style.setProperty('background-' + k, original[k], original[k + 'Priority']);
-      else el.style.removeProperty('background-' + k);
+  function seen(color) { return !!color && color !== 'transparent' && !/^rgba\([^)]*,\s*0\s*\)$/.test(color); }
+  function edge(s, side) { return parseFloat(s['border' + side + 'Width']) > 0 && !/^(none|hidden)$/.test(s['border' + side + 'Style']) && seen(s['border' + side + 'Color']); }
+  // A box of its own: a line above and below, or a fill unlike what it sits on. An underline is not a box.
+  function drawsBox(el, s) {
+    return (edge(s, 'Top') && edge(s, 'Bottom')) || (seen(s.backgroundColor) && s.backgroundColor !== opaqueBackground(el));
+  }
+  // Every write, then every read, then every write, so a page of boxes costs a few style passes, not a few each.
+  function shapeFields(list) {
+    var jobs = Array.from(new Set(list)).filter(function (el) { return el.isConnected; }).map(function (el) {
+      var was = fields.get(el);
+      if (!was) {
+        was = fieldProps.map(function (k) { return [k, el.style.getPropertyValue(k), el.style.getPropertyPriority(k)]; });
+        fields.set(el, was);
+      }
+      var job = {el:el, text:el.matches(textSelector), paint:el.matches(paintSelector), transition:[el.style.getPropertyValue('transition'), el.style.getPropertyPriority('transition')]};
+      // Read the page's own styles, never ours, and never a hover or focus colour in mid-change.
+      el.style.setProperty('transition', 'none', 'important');
+      was.forEach(function (p) { if (p[1]) el.style.setProperty(p[0], p[1], p[2]); else el.style.removeProperty(p[0]); });
+      return job;
     });
-    var s = getComputedStyle(el), w = el.offsetWidth, h = el.offsetHeight;
-    var bw = parseFloat(s.borderTopWidth) || 0;
-    if (s.clipPath !== 'none' && w && h && bw > 0 && !/^(none|hidden)$/.test(s.borderTopStyle) && s.borderTopColor !== 'rgba(0, 0, 0, 0)') {
-      var line = el.matches(':focus-within') ? Math.max(2, bw) : bw, t = Math.min(w / 2, tipPx(s));
-      var points = [[t,0],[w-t,0],[w,h/2],[w-t,h],[t,h],[0,h/2]].map(function (p) { return r2(p[0]) + ',' + r2(p[1]); }).join(' ');
-      var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><polygon points="' + points + '" fill="none" stroke="' + s.borderTopColor + '" stroke-width="' + (2 * line) + '" stroke-linejoin="miter"/></svg>';
-      var image = 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")';
-      var layers = s.backgroundImage === 'none' ? 0 : s.backgroundImage.split(/,(?![^(]*\))/).length;
-      el.style.setProperty('background-image', layers ? image + ', ' + s.backgroundImage : image, 'important');
+    jobs.forEach(function (job) {
+      var el = job.el, s = getComputedStyle(el), w = el.offsetWidth, h = el.offsetHeight;
+      job.shaped = job.text
+        ? !el.hasAttribute('data-bz-native') && !(el.parentElement && el.parentElement.closest(wrapSelector)) && drawsBox(el, s)
+        : job.paint || s.clipPath !== 'none';
+      if (!job.shaped || !w || !h || highContrast.matches) return;
+      // As deep as the buttons' points for its height, up to the Talk button's 14px on a tall box.
+      var tip = job.tip = Math.min(w / 6, job.text ? Math.max(6, Math.min(14, Math.round(h * .24))) : tipPx(s));
+      if (el.tagName === 'INPUT') {
+        // One line of words sits level with the points, so it only needs to clear the slant at its own height.
+        var line = parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.2, clear = tip * Math.min(1, line / h) + 3;
+        job.pad = ['Left', 'Right'].map(function (side) { return parseFloat(s['padding' + side]) + parseFloat(s['border' + side + 'Width']) < clear ? r2(clear) : 0; });
+      }
+      var bw = edge(s, 'Top') ? parseFloat(s.borderTopWidth) : 0, focused = !job.paint && el.matches(':focus-within');
+      if (!focused && !bw) return;
+      var accent = s.getPropertyValue('--bz-accent').trim();
+      var color = focused && accent && el.getAttribute('aria-invalid') !== 'true' ? accent : s.borderTopColor;
+      var line = focused ? Math.max(2, bw) : bw, i = job.paint ? line / 2 : 0;   // painted: the whole line inside the box
+      var points = [[tip,i],[w-tip,i],[w-i,h/2],[w-tip,h-i],[tip,h-i],[i,h/2]].map(function (p) { return r2(p[0]) + ',' + r2(p[1]); }).join(' ');
+      var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><polygon points="' + points + '" fill="' + (job.paint ? s.getPropertyValue('--bz-fill').trim() || opaqueBackground(el) : 'none') +
+        '" stroke="' + color + '" stroke-width="' + (job.paint ? line : 2 * line) + '" stroke-linejoin="miter"/></svg>';
+      if (job.paint) { job.layer = ['url("data:image/svg+xml,' + encodeURIComponent(svg) + '")', 'border-box', 'no-repeat']; return; }
+      var image = 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")', own = s.backgroundImage !== 'none';
       // The outline layer is laid from the border edge, like the clip; the page's own layers keep theirs.
-      el.style.setProperty('background-origin', layers ? 'border-box, ' + s.backgroundOrigin : 'border-box', 'important');
-      el.style.setProperty('background-repeat', layers ? 'no-repeat, ' + s.backgroundRepeat : 'no-repeat', 'important');
-      void getComputedStyle(el).backgroundImage;
-    }
-    if (oldTransition) el.style.setProperty('transition', oldTransition, oldPriority); else el.style.removeProperty('transition');
+      job.layer = [own ? image + ', ' + s.backgroundImage : image, own ? 'border-box, ' + s.backgroundOrigin : 'border-box', own ? 'no-repeat, ' + s.backgroundRepeat : 'no-repeat'];
+    });
+    jobs.forEach(function (job) {
+      var el = job.el;
+      if (job.text) {
+        el.toggleAttribute('data-bz-shaped-field', job.shaped);
+        if (job.shaped && job.tip) el.style.setProperty('--bz-tip', r2(job.tip) + 'px'); else if (!job.shaped) el.style.removeProperty('--bz-tip');
+      }
+      if (job.layer) ['background-image', 'background-origin', 'background-repeat'].forEach(function (k, i) { el.style.setProperty(k, job.layer[i], 'important'); });
+      if (job.paint && job.layer) { el.style.setProperty('background-color', 'transparent', 'important'); el.style.setProperty('border-color', 'transparent', 'important'); el.style.setProperty('box-shadow', 'none', 'important'); }
+      if (job.pad) ['padding-left', 'padding-right'].forEach(function (k, i) { if (job.pad[i]) el.style.setProperty(k, job.pad[i] + 'px', 'important'); });
+      if (job.shaped && fieldResize) fieldResize.observe(el, {box:'border-box'});
+    });
+    if (jobs.length) void getComputedStyle(jobs[jobs.length - 1].el).backgroundImage;
+    jobs.forEach(function (job) {
+      if (job.transition[0]) job.el.style.setProperty('transition', job.transition[0], job.transition[1]);
+      else job.el.style.removeProperty('transition');
+    });
   }
   function scan(root) {
     if (root.nodeType !== 1) return;
     if (root.matches(selector)) outline(root);
     if (root.matches('select')) outlineSelect(root);
-    if (root.matches(fieldSelector)) outlineField(root);
     watchHexes(root);
     root.querySelectorAll(selector).forEach(outline);
     root.querySelectorAll('select').forEach(outlineSelect);
-    root.querySelectorAll(fieldSelector).forEach(outlineField);
+    var boxes = Array.from(root.querySelectorAll(fieldSelector + ', ' + textSelector));
+    if (root.matches(fieldSelector + ', ' + textSelector)) boxes.push(root);
+    if (boxes.length) shapeFields(boxes);
   }
   // Captured outline colours go stale whenever the styles behind them change: re-read ALL of them
   // (scan alone skips controls already marked). A microtask, not a frame: it runs right after the
@@ -197,16 +241,17 @@
     // The agent's colour (paint() in agents.js) sets data-bz-agent and the accent variables together.
     new MutationObserver(scheduleRefresh).observe(document.documentElement, {attributes:true, attributeFilter:['data-bz-agent']});
     new MutationObserver(function (records) {
-      var changed = new Set();
-      records.forEach(function (record) { if (record.target.matches(selector + ', select, ' + fieldSelector)) changed.add(record.target); });
+      var changed = new Set(), boxes = [];
+      records.forEach(function (record) { if (record.target.matches(selector + ', select, ' + fieldSelector + ', ' + textSelector)) changed.add(record.target); });
       records.forEach(function (r) { try { if (r.target.matches(iconSelector)) watchHex(r.target); } catch { /* no :has() */ } });
       queueHexes(Array.from(new Set(records.map(function (r) { return r.target; }))).filter(function (el) { try { return el.matches(iconSelector); } catch { return false; } }));
       changed.forEach(function (el) {
         if (el.matches('select')) outlineSelect(el);
-        else if (el.matches(fieldSelector)) outlineField(el);
+        else if (el.matches(fieldSelector + ', ' + textSelector)) boxes.push(el);
         else { el.removeAttribute('data-bz-outline'); outline(el); }
       });
-    }).observe(document.documentElement, {attributes:true, subtree:true, attributeFilter:['class','aria-pressed','aria-selected','aria-checked','aria-expanded','disabled']});
+      if (boxes.length) shapeFields(boxes);
+    }).observe(document.documentElement, {attributes:true, subtree:true, attributeFilter:['class','aria-pressed','aria-selected','aria-checked','aria-expanded','disabled','aria-invalid']});
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true}); else start();
   // nav.js adds the sheets asynchronously, so controls marked before a sheet arrived (agents.css,
@@ -219,11 +264,11 @@
   ['pointerover','pointerout','focusin','focusout'].forEach(function (type) {
     document.addEventListener(type, function (event) {
       if (!event.target.closest) return;
-      // A search box redraws when focus comes or goes anywhere inside it (its buttons included), and
-      // when the pointer crosses its own edge, not at every child it passes over.
+      // A box redraws when focus comes or goes anywhere inside it (its buttons included), and when
+      // the pointer crosses its own edge, not at every child it passes over.
       var field = event.target.closest(fieldSelector);
       if (field && (type.indexOf('focus') === 0 || !field.contains(event.relatedTarget))) {
-        requestAnimationFrame(function () { outlineField(field); });
+        requestAnimationFrame(function () { shapeFields([field]); });
       }
       var el = event.target.closest('[data-bz-outline], select');
       if (!el) return;
