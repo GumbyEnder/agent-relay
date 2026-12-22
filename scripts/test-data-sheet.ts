@@ -4,8 +4,8 @@
  * What is pinned here, and why each one matters (the four ruling fixtures first):
  *
  *   FIXTURE A — a known-cell question answered from that cell SURVIVES the guard.
- *   FIXTURE B — an invented figure is REMOVED, and only its sentence goes; the
- *               sourced part of the reply stands and the guard is idempotent.
+ *   FIXTURE B — an invented figure is REMOVED at the token (#848); the sourced
+ *               part of the reply stands and the guard is idempotent.
  *   FIXTURE C — render_sheet built from the SAME parsed rows renders, and every
  *               figure in it traces to the table (buildSheetContent + the real
  *               renderSheet, not a copy of its logic).
@@ -16,6 +16,10 @@
  *               (buildChartContent), a spec around them that validates, and
  *               every figure grounding against the read_table payload the turn
  *               carries; an invented one is demoted, never drawn as sourced.
+ *
+ *   FIXTURE F — #848 regression: ONE sentence mixing the person's own figures
+ *               with invented derived numbers keeps every sourced figure;
+ *               only the unsourced tokens carry the placeholder.
  *
  *   Plus the wiring the research-brief suite established as the baseline:
  *   recipe and starter validate through both doors, discovery ids are stable and
@@ -117,13 +121,14 @@ async function main() {
   );
   check("…dates, years, ordinals and row indices are not judged", cal.text.includes("December 11") && cal.text.includes("2024") && cal.stripped.length === 0, cal.text);
 
-  // ── FIXTURE B: an invented figure is removed, its sentence only ─────────
+  // ── FIXTURE B (#848): an invented figure is removed at the token ─────────
   const b = stripUnverifiedTableFigures(
     "Widget is listed at 1,250.75 in your file. The combined total is $9,999.99.",
     { tables: [TABLE], inJourney: true },
   );
   check("FIXTURE B: the invented figure is gone", !b.text.includes("9,999"), b.text);
-  check("FIXTURE B: the honest sentence stands in its place", b.text.includes(DATA_SHEET_UNVERIFIED_FIGURE), b.text);
+  check("FIXTURE B: the placeholder marks the spot", b.text.includes(DATA_SHEET_UNVERIFIED_CELL), b.text);
+  check("…the whole-sentence apology is gone — #848 made prose token-level", !b.text.includes(DATA_SHEET_UNVERIFIED_FIGURE), b.text);
   check("FIXTURE B: the sourced sentence survives", b.text.includes("1,250.75"), b.text);
   check("FIXTURE B: the catch is named", b.stripped.includes("9,999.99"), b.stripped.join(","));
   const b2 = stripUnverifiedTableFigures(b.text, { tables: [TABLE], inJourney: true });
@@ -140,6 +145,20 @@ async function main() {
     rowLine.text === `| Total | ${DATA_SHEET_UNVERIFIED_CELL} |\n| Widget | 1,250.75 |`,
     rowLine.text,
   );
+
+  // ── FIXTURE F (#848 regression, QA recipe-843 Turn 1): ONE sentence mixes the
+  // person's own figures with invented derived numbers. Sentence-level removal
+  // used to kill their figures with it — read as "you refused the numbers I
+  // pasted". Token-level keeps every sourced number and marks only the invented. ─
+  const f = stripUnverifiedTableFigures(
+    "Widget is 1,250.75 and Gadget is 842, together 2,092.75 — an average of 1,046.375 each.",
+    { tables: [TABLE], inJourney: true },
+  );
+  check("FIXTURE F: the person's own figures survive the catch", f.text.includes("1,250.75") && f.text.includes("842"), f.text);
+  check("FIXTURE F: the invented total and average are gone", !f.text.includes("2,092.75") && !f.text.includes("1,046.375"), f.text);
+  check("FIXTURE F: both invented tokens are caught", f.stripped.includes("2,092.75") && f.stripped.includes("1,046.375"), f.stripped.join(","));
+  const f2 = stripUnverifiedTableFigures(f.text, { tables: [TABLE], inJourney: true });
+  check("…and the guard is idempotent on the mixed sentence", f2.text === f.text && f2.stripped.length === 0, f2.text);
 
   // ── The calculator blesses its own working ──────────────────────────────
   const calcOk = stripUnverifiedTableFigures("Added together, the total comes to 2,092.75.", {
