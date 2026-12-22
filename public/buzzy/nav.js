@@ -3147,8 +3147,13 @@
   // (Talk) gets them back on restore and every other page drops them with its DOM.
   // Left on <body>: the shell's own nodes, the chrome (its header, the settings dock,
   // the Feedback panel), BeeZilla's step-by-step card (pilot.js styles itself and
-  // follows its own "go" steps across pages), and tags that draw nothing.
-  var DOCUMENT_OWNED = ["bzPage", "bzPageCache", "bzDock", "bzFeedback", "bzHead", "bzTip", "bzAgents", "bzAgentsTab", "bzAgentsModal", "bzAgentPanel"];
+  // follows its own "go" steps across pages), and tags that draw nothing. Talk's header
+  // PLACEHOLDER (#bzHeadSoon) is shell-owned chrome too: a page that navigates again
+  // while the header fetch is in flight (Music studio's direct load soft-hops to its
+  // own ?job= address) would otherwise have adoptStrays sweep it into the stashed page,
+  // the arriving header would replace the DETACHED node, and Talk's flushed scripts
+  // would die on the #chatSend that never reached the live document.
+  var DOCUMENT_OWNED = ["bzPage", "bzPageCache", "bzDock", "bzFeedback", "bzHead", "bzHeadSoon", "bzTip", "bzAgents", "bzAgentsTab", "bzAgentsModal", "bzAgentPanel"];
   function adoptStrays(page) {
     if (!page) return;
     Array.prototype.slice.call(document.body.children).forEach(function (n) {
