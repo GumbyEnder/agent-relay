@@ -1194,15 +1194,17 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
     pinned[at] = 1;
     marks[at] |= AFTER;
   }
-  // The lines to look at: each with its first kept character and whether
-  // text of its paragraph is kept before it (a zero-width space kept as the
-  // text of the paragraph's first line, above, counts: `spaced`). A line that
-  // keeps nothing, or that goes on inside a code span from the line above,
-  // cannot change; but a line of an HTML block read as a paragraph could
-  // always open a block of its own (it would get a zero-width space even
-  // inside a code span there).
+  // Zero-width spaces kept as a line's text (above) before each position,
+  // each counted where the text it stands for would start: they are text of
+  // their paragraph, as kept text is.
   const spaced = new Int32Array(n + 1);
-  for (let p = 0; p < n; p++) spaced[p + 1] = spaced[p] + (pinned[p] && marks[p] & AFTER ? 1 : 0);
+  for (let p = 0; p < n; p++) spaced[p + 1] = spaced[p] + (p > 0 && pinned[p - 1] && marks[p - 1] & AFTER ? 1 : 0);
+  const textBefore = (p: number) => keptBefore[p] + spaced[p];
+  // The lines to look at: each with its first kept character and whether
+  // text of its paragraph is kept before it. A line that keeps nothing, or
+  // that goes on inside a code span from the line above, cannot change; but
+  // a line of an HTML block read as a paragraph could always open a block of
+  // its own (it would get a zero-width space even inside a code span there).
   const looks: { line: (typeof lines)[number]; k: number; first: number; afterKept: boolean }[] = [];
   let lookParagraph = -1;
   let lookFrom = 0;
@@ -1229,7 +1231,7 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
   // it, when both keep text (on a blank line in their blockquotes, above).
   const separators = new Map<number, string>();
   for (const { line, from, to, separator } of seams) {
-    if (keptBefore[line] > keptBefore[from] && keptBefore[to] > keptBefore[line]) {
+    if (textBefore(line) > textBefore(from) && textBefore(to) > textBefore(line)) {
       marks[line - 1] |= APART;
       separators.set(line - 1, separator);
     }
