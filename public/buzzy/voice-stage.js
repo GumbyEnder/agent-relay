@@ -672,7 +672,7 @@
   function keyDialog() {
     if (keyDlg) { keyDlg.remove(); keyDlg = null; }
     var d = document.createElement("div");
-    d.className = "ob-dialog";
+    d.className = "ob-dialog bz-talk-own";
     d.setAttribute("role", "dialog");
     d.setAttribute("aria-modal", "true");
     d.setAttribute("aria-labelledby", "obKeyTitle");
@@ -691,7 +691,10 @@
       '<div class="ob-dialog-row"><button type="submit" class="ob-primary">Test and save</button>' +
       '<button type="button" class="ob-forget" hidden>Remove my key</button></div>' +
       "</form>";
-    ($("bzHead") || document.body).appendChild(d);
+    // On <body>, like the drop strip above: inside #bzHead (its own stacking context,
+    // under the site's top bar) a small phone's top bar painted over this dialog's
+    // title and X, and a phone has no Esc to close it with.
+    document.body.appendChild(d);
     keyDlg = d;
     var form = d.querySelector("form");
     var sel = form.querySelector("[name=provider]");

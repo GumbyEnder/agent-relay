@@ -4907,7 +4907,7 @@
     function wireCard(n, c) {
       n.addEventListener("pointerdown", function (e) {
         if (e.button !== 0 || spaceDown || tool === "hand" || AREA_TOOLS[tool] || tool === "zoom") return; // the board's: it pans, marks an area or zooms
-        if (e.target.closest && (e.target.closest(".wb-rm") || e.target.closest(".bzw") || e.target.closest(".wb-nd-btn") || e.target.closest("a,video,audio"))) return;
+        if (e.target.closest && (e.target.closest(".wb-rm") || e.target.closest(".bzw,.bz-player-controls") || e.target.closest(".wb-nd-btn") || e.target.closest("a,video,audio"))) return;
         e.stopPropagation();
         var handle = e.target.closest ? e.target.closest(".wb-handle") : null;
         e.preventDefault();
@@ -5026,7 +5026,7 @@
           popAsk(cur, freeSpot(cur.x + w0 + 90, cur.y, ASK_W, 220));
           return;
         }
-        if (e.target.closest && e.target.closest(".bzw,a,video")) return;
+        if (e.target.closest && e.target.closest(".bzw,.bz-player-controls,a,video")) return;
         var k = kindOf(c);
         if (k === "sketch") {
           if (e.target.closest && e.target.closest(".wb-sk-head")) openEditor(c); else startDrawing(c);
@@ -6302,7 +6302,7 @@
     }
     function videoEl(url, label) {
       var v = el("video", "wb-video");
-      v.controls = true; v.preload = "metadata"; v.playsInline = true;
+      v.setAttribute("data-bz-player", ""); v.preload = "metadata"; v.playsInline = true;
       v.setAttribute("playsinline", "");
       // The first frame shows before it plays.
       v.src = url + (String(url).indexOf("#") < 0 ? "#t=0.1" : "");
@@ -6321,6 +6321,10 @@
       gb.addEventListener("click", function (e) { e.stopPropagation(); grabFrame(c, v); });
       return gb;
     }
+    // Controls on before addCard measures the card, or the next card lands on top of them.
+    function mountPlayers(n) {
+      if (window.BeeZillaPlayer) Array.prototype.forEach.call(n.querySelectorAll("video[data-bz-player]"), function (v) { window.BeeZillaPlayer.mount(v); });
+    }
     // The video card: the video, or where it will play, and (a maker) what it is made from.
     function fillVideo(n, c) {
       var shown = null;    // the player of the finished video, when the card has one
@@ -6329,6 +6333,7 @@
         if (c.url && c.state !== "running") {
           shown = videoEl(c.url, "Video: " + (c.title || "the video"));
           n.appendChild(shown);
+          mountPlayers(n);
           n.appendChild(grabButton(c, shown));
         } else n.appendChild(el("span", "wb-progress", c.body || "Rendering the video…"));
         return;
@@ -6351,6 +6356,7 @@
         screen.appendChild(el("span", "wb-vscreen-t", "Your video plays here"));
       }
       n.appendChild(screen);
+      mountPlayers(n);
       if (shown) n.appendChild(grabButton(c, shown));
       // What it shows, when that is more than its name (the changes asked for since), small.
       if (c.body && (videoTitle(c.body) !== String(c.title || "") || /\.\s+Change:\s/.test(c.body))) n.appendChild(el("p", "wb-vwords", c.body));
