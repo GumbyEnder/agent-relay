@@ -30,6 +30,7 @@ import {
   renderSheet,
   reviewDraft,
   documentToMarkdown,
+  artifactExportFormat,
 } from "./artifact";
 import {
   checkInfographicNumbers,
@@ -7117,14 +7118,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         // calendar-dates: a text/calendar artifact exports as format=ics — the
         // same version-exact route, and &event=N on it is the same-origin
         // single-event .ics (never a Google/Outlook compose link).
-        const isCal = /text\/calendar/i.test(renderedDoc?.contentType ?? "");
-        const fmt = isCal
-          ? "ics"
-          : /pdf/i.test(renderedDoc?.contentType ?? "")
-            ? "pdf"
-            : /word|officedocument/i.test(renderedDoc?.contentType ?? "")
-              ? "docx"
-              : "md";
+        // A card's name and the bytes behind its link must agree (#783). The
+        // format is read from the artifact's OWN content type — an .xlsx is
+        // served as an .xlsx — never from a Word-or-Office family test, which
+        // answered "docx" for the spreadsheet MIME type and made the sheet's
+        // card point at the turn's Word document.
+        const fmt = artifactExportFormat(renderedDoc?.contentType);
+        const isCal = fmt === "ics";
         response.document = {
           filename: isCal
             ? `${(baseTitle || "dates").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "dates"}-dates.ics`
