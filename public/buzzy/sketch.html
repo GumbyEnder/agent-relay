@@ -549,6 +549,10 @@
     // the page out, but cannot take back its listeners. They ask this first, or Sketch goes on
     // swallowing Copy, Backspace, Space and Paste on every page after it.
     function onScreen() { return canvas.isConnected; }
+    // Coming back to Sketch starts another visit on the same window. The visit that last changed
+    // a board owns it: an earlier one, still holding unsent work, must not save over it.
+    var visit = {};
+    var boardOwners = window.__bzSketchOwners || (window.__bzSketchOwners = {});
     var layers = document.getElementById("layers");
     var ctx = canvas.getContext("2d");
     var statusEl = document.getElementById("status");
@@ -1059,7 +1063,7 @@
       // the last good backing store when there is no area to paint into, and re-arm once
       // the layout gives the stage an area again.
       if (r.width < 2 || r.height < 2) {
-        if (!paint._retry) {
+        if (!paint._retry && onScreen()) {      // a page that has been left stops asking
           paint._retry = setTimeout(function () { paint._retry = 0; paint(); }, 120);
         }
         return;
@@ -1401,11 +1405,13 @@
     function autoSave() {
       dirty = true; editVersion++;
       if (!jobId) return;
+      boardOwners[jobId] = visit;
       clearTimeout(saveTimer);
       saveTimer = setTimeout(function () { flushSave(); }, 1200);
     }
     function flushSave() {
       if (!jobId) return;
+      if (!onScreen() && boardOwners[jobId] && boardOwners[jobId] !== visit) { dirty = false; clearTimeout(saveTimer); return; }
       if (rasterPending) { pendingSave = true; return; }
       // A save before the board has been read back is a write of the empty default
       // document over the saved marks — the exact overwrite this gate exists to stop.

@@ -467,13 +467,17 @@
       // next Esc clears it.
       // On window, so it runs after nav.js's handlers: they skip an Esc that is already marked
       // handled, and a panel that takes one marks it, which also stops the box clearing itself.
-      window.addEventListener("keydown", function (e) {
+      function onEsc(e) {
+        if (!main.isConnected) { window.removeEventListener("keydown", onEsc); return; }   // this page was left
         if (e.key !== "Escape" || e.defaultPrevented || !q.value || !main.contains(e.target)) return;
         e.preventDefault();               // a search box clears itself on Esc in some browsers: this page decides
         q.value = "";
         render();
         q.focus();
-      });
+      }
+      if (window.__bzOptionsEsc) window.removeEventListener("keydown", window.__bzOptionsEsc);   // one at a time
+      window.__bzOptionsEsc = onEsc;
+      window.addEventListener("keydown", onEsc);
 
       fitHint();
       render();

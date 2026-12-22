@@ -1,6 +1,7 @@
 // A page you have left must not keep your keys. nav.js takes a page out when you go elsewhere, but
 // cannot take back what the page hung on window and document: Sketch went on swallowing Copy,
 // Backspace, Space and Paste everywhere after it, and Orchestrate Backspace, Delete and Select All.
+// Nor may it save its old drawing over what was drawn on a later visit.
 // Signed in against a running build, for each page: open it from Talk, go back, press everyday keys.
 // usage: node scripts/probe-page-keys.mjs [origin]
 //   BZ_PROBE_CDP=<DevTools URL>  drive that browser; unset, a headless browser with no window starts
@@ -98,6 +99,61 @@ try {
     check(`${path}: Copy still copies`, copied, "no copy event after Ctrl/Cmd+C");
     check(`${path}: no key is swallowed afterwards`, taken.length === 0 && keys.length >= KEYS.length, `swallowed: ${taken.join(" ") || "(a key never arrived)"}`);
     check(`${path}: no script errors`, errors.length === 0, errors.slice(0, 2).join(" | "));
+    await page.close();
+  }
+
+  // Come back to a board and the earlier visit is still in memory. If its save had failed, its
+  // retry must not put the older drawing over what was drawn since.
+  {
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    let down = true;
+    const sent = [];                                   // { board, accepted }
+    await page.route("**/api/buzzy/art", (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      const body = JSON.parse(route.request().postData() || "{}");
+      if (body.action !== "save") return route.continue();
+      sent.push({ board: JSON.stringify(body.board), accepted: !down });
+      return down ? route.fulfill({ status: 500, body: "{}" }) : route.continue();
+    });
+    const go = (to) => page.evaluate((to) => {
+      const a = document.createElement("a");
+      a.href = to;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }, to);
+    const arrive = (p) => page.waitForFunction((p) => location.pathname === p && !window.BeeZillaShell.busy, p);
+    const draw = async (dy) => {
+      await page.locator('[data-tool="pencil"]').click();
+      await page.locator("#board").scrollIntoViewIfNeeded();
+      const b = await page.locator("#board").boundingBox();
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + dy);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width / 2 + 120, b.y + b.height / 2 + dy + 40, { steps: 8 });
+      await page.mouse.up();
+    };
+    await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "load" });
+    await page.waitForFunction(() => window.BeeZillaShell);
+    await go("/buzzy/sketch");
+    await arrive("/buzzy/sketch");
+    await page.waitForTimeout(1500);
+    await draw(-80);
+    await page.waitForFunction(() => new URLSearchParams(location.search).get("job"));
+    const job = await page.evaluate(() => new URLSearchParams(location.search).get("job"));
+    await page.waitForTimeout(2000);                   // the save is tried, and fails
+    await go("/buzzy/talk");
+    await arrive("/buzzy/talk");
+    await go(`/buzzy/sketch?job=${encodeURIComponent(job)}`);
+    await arrive("/buzzy/sketch");
+    await page.waitForTimeout(2000);
+    const older = sent[0]?.board;
+    down = false;
+    await draw(80);
+    await page.waitForTimeout(20000);                  // past the earlier visit's next retries
+    const landed = sent.filter((s) => s.accepted);
+    check("a new drawing on a board you came back to is saved", landed.length > 0, `${sent.length} saves tried, none accepted`);
+    check("…and the earlier visit does not save its older drawing over it", !!older && !landed.some((s) => s.board === older), `the older drawing was sent again (${landed.length} accepted saves)`);
     await page.close();
   }
   exitCode = failed ? 1 : 0;
