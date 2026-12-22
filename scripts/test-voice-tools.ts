@@ -103,6 +103,14 @@ for (const m of [
   // STATED_PRICE.
   "what margin if it costs 40 and sells for 60",
   "what's the total if the ticket costs 40 and parking costs 15",
+  // H-37 (room 18311/18340): pure arithmetic on handed-over figures with a currency
+  // symbol, answered from the person's own numbers — "paid $120" via STATED_PRICE's
+  // currency arm, "how much did i end up paying" via COMPUTES_FROM's end-up arm.
+  // Before the fix this tripped the web pre-pass and the reply carried an unrelated
+  // "Source: mumsnet…" line (nameTheSource on a citation the answer never used).
+  "i paid $120 for 4 chairs, then one of them turned out damaged so they refunded me for that one. how much did i end up paying?",
+  "we paid $200 for 5 tickets and one was damaged, how much did we end up paying?",
+  "i paid $300 for a bike and $250 for another, what was my total?",
 ]) expect(JSON.stringify(m), needsWebLookup(m), false);
 
 console.log("a real price lookup keeps its search, figures or no figures:");
@@ -146,6 +154,11 @@ for (const m of [
   "search the web for the total if the ticket costs 40 and parking costs 15",
   "what's the total cost to drive 300 miles at 70 cents a mile, look it up",
   "what's the total if the ticket costs 40 and parking costs 15, in euros today?",
+  // The H-37 guard pins (same shape as the 17280 pair): the end-up arm of
+  // COMPUTES_FROM yields the search to a market-average ask and to outside data,
+  // exactly as the older cues do.
+  "we paid $300 or $450 for 2 plane tickets, how much did we end up paying on average?",
+  "i paid $120 for 4 chairs, how much did i end up paying in euros today?",
 ]) expect(JSON.stringify(m), needsWebLookup(m), true);
 
 console.log("a follow-up to a lookup is a lookup:");
