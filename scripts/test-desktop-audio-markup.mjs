@@ -766,6 +766,8 @@ const ownChecks = [
   ["the same in a blockquote", '> * - - - <audio></audio>\n>\n>       code', '> * - - - \u200b\n>\n>       code'],
   ["markers that read as no thematic break get no zero-width space", '- - > - <audio></audio>\n\n  more', '- - > -\n\n  more'],
   ["kept dashes after the player that would make a thematic break are kept apart", '- <audio></audio>- -\n\n    more', '- \u200b- -\n\n    more'],
+  ["a dash kept as text right before the player makes no thematic break with the markers before it", '- - -<audio></audio>\n\n    more', '- - \u200b-\n\n    more'],
+  ["the same under an outer bullet of another kind", '* - - -<audio></audio>\n\n      more', '* - - \u200b-\n\n      more'],
   ["a setext underline in a block read as a paragraph stays text", '<div><audio></audio></div>x\n===', 'x\n\u200b==='],
   ["a quoted item that held only the player stays when the paragraph goes on, and a code span in it still protects", '> - <audio></audio>\n`code\n> more <audio src=c></audio>`', '> - \u200b\n`code\n> more <audio src=c></audio>`'],
   ["the same with a quoted line after it", '> - <audio></audio>\n> b', '> - \u200b\n> b'],
