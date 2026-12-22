@@ -182,7 +182,7 @@ await page.waitForTimeout(1500);
 const inCard = await page.evaluate(() => {
   const c = document.querySelector(".insp-card--video");
   const v = c && c.querySelector("video");
-  return { playing: !!c && c.classList.contains("insp-playing"), controls: !!v && v.controls, t: v ? v.currentTime : 0, paused: v ? v.paused : true };
+  return { playing: !!c && c.classList.contains("insp-playing"), controls: !!v && !!v.closest(".bz-player")?.querySelector(".bz-player-controls"), t: v ? v.currentTime : 0, paused: v ? v.paused : true };
 });
 check("3. Play plays it right there, with its controls", inCard.playing && inCard.controls && (inCard.t > 0 || !inCard.paused), JSON.stringify(inCard));
 await shot("3-playing-in-card");
@@ -201,7 +201,7 @@ await page.waitForSelector(".insp-overlay video.insp-viewer-video", { timeout: 8
 await page.waitForTimeout(1500);
 const big = await page.evaluate(() => {
   const v = document.querySelector(".insp-overlay video.insp-viewer-video");
-  return v ? { w: v.getBoundingClientRect().width, t: v.currentTime, paused: v.paused, controls: v.controls } : null;
+  return v ? { w: v.getBoundingClientRect().width, t: v.currentTime, paused: v.paused, controls: !!v.closest(".bz-player")?.querySelector(".bz-player-controls") } : null;
 });
 check("3. double-click opens it big and it plays", Boolean(big && big.w > 400 && big.controls && (big.t > 0 || !big.paused)), JSON.stringify(big));
 await shot("3-open-big");

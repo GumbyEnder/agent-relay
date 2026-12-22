@@ -56,6 +56,8 @@ import { createLinuxReleaseReader } from "./linux-release";
 import { defineEventHandler, getMethod, getHeader, getCookie, setCookie, setResponseHeader, setResponseStatus, type H3Event } from "h3";
 import { chatLoop, type FlowStep } from "./server";
 import { pictureLookStatus, pictureLookDetail } from "./vision";
+import { withBoardTrace, traceOutput, traceTool, traceFlow, type TraceSink } from "./boardTrace";
+import { mirrorSoon } from "./localFolder";
 import { normalizeTimeZone } from "./scheduleJob";
 import { jobAccess } from "./jobAccess";
 import { cleanBoardView } from "./boardView";
@@ -2447,8 +2449,11 @@ export default defineEventHandler(async (event) => {
       onStage?: (s: { phase: string; label: string; etaMs?: number }) => void;
       onFlow?: (f: FlowStep) => void;
       onTalk?: (e: TalkEvent) => void;
+      /** The "How it works" box: each step the turn takes and each model call (boardTrace.ts). */
+      onTrace?: TraceSink;
     }) =>
-      withLlmOverride(ownKey, () => chatLoop({
+      withLlmOverride(ownKey, () => withBoardTrace(opts?.onTrace, { message, surface }, async () => {
+        const done = await chatLoop({
         userId,
         jobId,
         sessionId,
@@ -2473,9 +2478,10 @@ export default defineEventHandler(async (event) => {
         // reaches the client, and the voice lane stays silent mid-tool.
         // The same events are recorded, so a turn leaves a log behind it and not
         // only a stream of events the page throws away.
-        onTool: (e) => { turnTools.push(e); opts?.onTool?.(e); },
+        onTool: (e) => { turnTools.push(e); traceTool(e); opts?.onTool?.(e); },
         onStage: (st) => { turnStages.push({ ...st, atMs: Date.now() - turnStarted }); opts?.onStage?.(st); },
-        onFlow: opts?.onFlow,
+        // The board's live steps are steps in the "How it works" box too (boardTrace.ts traceFlow).
+        onFlow: (f) => { traceFlow(f); opts?.onFlow?.(f); },
         // talk {state,thread,from,to,question,answer?}: one bot asking another, so the page shows
         // both faces in the conversation while it happens (agentTalk.ts).
         onTalk: opts?.onTalk,
@@ -2488,6 +2494,13 @@ export default defineEventHandler(async (event) => {
         expert,
         // CR-65 (#743): the request's own signal — the turn stops if they leave.
         signal,
+        });
+        // The last line in the box: the answer going back to the Chat card.
+        const said = typeof done.reply === "string" ? done.reply.trim().length : 0;
+        traceOutput(done.ok === false && !said
+          ? `Nothing to send: ${String(done.error || "the turn could not answer").slice(0, 160)}`
+          : `${said.toLocaleString("en-US")} chars back to the Chat card${done.artifacts && done.artifacts.length ? ` · ${done.artifacts.length} file${done.artifacts.length === 1 ? "" : "s"}` : ""}`);
+        return done;
       })).then(async (result) => {
         try {
           await sql`
@@ -2501,6 +2514,9 @@ export default defineEventHandler(async (event) => {
         } catch (err) {
           console.warn("[buzzy/turn-log] insert failed:", err instanceof Error ? err.message : err);
         }
+        // In the BeeZilla app on a computer, the folder of files follows (localFolder.ts): this chat
+        // and anything it made are written there a little later, off the turn's path.
+        mirrorSoon(sql, userId);
         return result;
       });
 
@@ -2550,6 +2566,8 @@ export default defineEventHandler(async (event) => {
               onFlow: (f) => send("flow", f),
               // talk {state,thread,from,to,question,answer?} — one bot asking another, with both faces.
               onTalk: (t) => send("talk", t),
+              // trace {turn,id,kind,label,detail,…} — the "How it works" box on the board (boardTrace.ts).
+              onTrace: (e) => send("trace", e),
             });
             send("done", result);
             if (result.timings) {
@@ -2632,6 +2650,7 @@ export default defineEventHandler(async (event) => {
               onStage: (st) => send("stage", st),
               onFlow: (f) => send("flow", f),
               onTalk: (t) => send("talk", t),
+              onTrace: (e) => send("trace", e),
             });
             send("done", result);
           } catch (err) {

@@ -178,3 +178,9 @@ for (const f of ['public/buzzy/shared.html', 'public/buzzy/join.html']) {
 }
 console.log('one-style: shared shapes, migrated accents and calm scrollbars passed');
 console.log('one-style: square corners everywhere, hexagon search boxes and text boxes passed');
+
+// Keep browser-native media chrome out: it bypasses our square shape and keyboard styling.
+for (const f of readdirSync(new URL('../public/buzzy/', import.meta.url), { recursive: true })) {
+  if (!/\.(?:html|js|mjs)$/i.test(f)) continue;
+  assert.doesNotMatch(read('public/buzzy/' + f), /<(?:audio|video)\b[^>]*\scontrols(?:\s|=|\/?>)|\.controls\s*=\s*true\b|\.setAttribute\(\s*["']controls["']/i, f + ': use the shared media player');
+}

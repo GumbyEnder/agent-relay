@@ -22,6 +22,7 @@
 import { getSql } from "@/lib/db";
 import { imageModel } from "./art";
 import { randomUUID } from "node:crypto";
+import { traceModel } from "./boardTrace";
 
 type Sql = Awaited<ReturnType<typeof getSql>>;
 
@@ -231,6 +232,21 @@ export function pictureLookDetail(result: PictureLooks): string {
 
 /** Ask one model that can see about one picture. */
 async function askModel(
+  model: string,
+  dataUrl: string,
+  question: string | null,
+  fetchImpl: FetchLike,
+  timeoutMs: number,
+): Promise<{ ok: true; text: string } | { ok: false; code: string; error: string; status?: number }> {
+  // The "How it works" box (boardTrace.ts): BeeZilla looking at a picture is a model call too.
+  const span = traceModel({ model, url: `${BASE_URL.replace(/\/+$/, "")}/chat/completions`, purpose: "look at a picture" });
+  const out = await askModelOnce(model, dataUrl, question, fetchImpl, timeoutMs);
+  if (out.ok) span.done(`Described the picture in ${out.text.length.toLocaleString("en-US")} chars`);
+  else span.fail(out.error.slice(0, 200));
+  return out;
+}
+
+async function askModelOnce(
   model: string,
   dataUrl: string,
   question: string | null,

@@ -15,6 +15,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { recordModelCall } from "./usageLedger";
 import { turnSignal } from "./turnCancellation";
+import { traceModel, type TraceSpan } from "./boardTrace";
 
 const env = (key: string): string => {
   const v = process.env[key]?.trim();
@@ -1020,7 +1021,32 @@ async function chatCompletionStreamRaw(
   const signal = turnSignal(opts?.signal);
   if (signal?.aborted) throw new TurnAbortedError();
   const ep = endpoint(opts?.model);
+  // The "How it works" box (boardTrace.ts): each attempt is one blue line, with its model and who
+  // serves it. A retry on the next model is its own line (it runs this function again).
+  const span = traceModel({ model: ep.model, url: ep.url, purpose: "reply", stream: true });
+  try {
+    const full = await streamAttempt(messages, opts, onText, span, _ladder, _retry);
+    span.done(`Streamed ${full.content.length.toLocaleString("en-US")} chars of answer, word by word`,
+      { served: full.model, tokensIn: full.usage?.promptTokens, tokensOut: full.usage?.completionTokens });
+    return full;
+  } catch (err) {
+    span.fail(traceWords(err));
+    throw err;
+  }
+}
+
+async function streamAttempt(
+  messages: Array<{ role: string; content: string }>,
+  opts: StreamOpts | undefined,
+  onText: (delta: string) => void,
+  span: TraceSpan,
+  _ladder: string[] | undefined,
+  _retry: RetryState | undefined,
+): Promise<FullCompletion> {
+  const ep = endpoint(opts?.model);
   const model = ep.model;
+  // The turn's signal (cancel / leaving), joined with the caller's own.
+  const signal = turnSignal(opts?.signal);
   const ladder = _ladder ?? modelLadder(model);
   const retry = _retry ?? { attempts: 0, firstAt: 0 };
   const started = Date.now();
@@ -1131,6 +1157,7 @@ async function chatCompletionStreamRaw(
         console.warn(
           `[buzzy/llm] stream from ${model} failed (${transportKind(failure) ?? "error"}) — trying ${next} in ${wait}ms`,
         );
+        span.fail(`It did not answer (${transportKind(failure) ?? "error"}), so the next model tries: ${next}`);
         await sleep(wait);
         // CR-67: the raw lane, so the retried attempt is an ATTEMPT of this one
         // logical call — the outer `chatCompletionStream` writes its single ledger
@@ -1153,6 +1180,7 @@ async function chatCompletionStreamRaw(
     const next = ladder[ladder.indexOf(model) + 1];
     if (next && !emitted) {
       console.warn(`[buzzy/llm] empty stream from ${servedModel} — retrying on ${next}`);
+      span.fail(`Said nothing, so the next model tries: ${next}`);
       // CR-67: the raw lane, so one logical call writes one ledger row — the outer
       // `chatCompletionStream` already counts this retry, merged into its own ledger.
       const retry2 = await chatCompletionStreamRaw(messages, { ...(opts ?? {}), model: next }, onText, ladder);
@@ -1240,7 +1268,37 @@ async function postCompletionJson(
   }
 }
 
+/** A failed call's reason, short and without anything secret (no key ever reaches an error here). */
+function traceWords(err: unknown): string {
+  const m = err instanceof Error ? err.message : String(err ?? "");
+  return m.replace(/Bearer\s+\S+/gi, "Bearer …").replace(/\s+/g, " ").slice(0, 200) || "The call failed";
+}
+
 async function postCompletionFull(
+  body: Record<string, unknown>,
+  opts?: { signal?: AbortSignal; timeoutMs?: number },
+): Promise<FullCompletion> {
+  const ep = endpoint(typeof body.model === "string" ? body.model : undefined);
+  // The "How it works" box (boardTrace.ts): every buffered call is one blue line, retries included.
+  const tools = Array.isArray(body.tools) ? body.tools.length : 0;
+  const span = traceModel({ model: ep.model, url: ep.url, purpose: tools ? "reply with tools" : "answer" });
+  try {
+    const out = await postCompletionOnce(body, opts);
+    const calls = out.toolCalls.map((tc) => tc.name).filter(Boolean);
+    span.done(
+      calls.length
+        ? `Asked to use ${calls.join(", ")}`
+        : `${out.content.length.toLocaleString("en-US")} chars of answer${tools ? ` · ${tools} tools offered` : ""}`,
+      { served: out.model, tokensIn: out.usage?.promptTokens, tokensOut: out.usage?.completionTokens },
+    );
+    return out;
+  } catch (err) {
+    span.fail(traceWords(err));
+    throw err;
+  }
+}
+
+async function postCompletionOnce(
   body: Record<string, unknown>,
   opts?: { signal?: AbortSignal; timeoutMs?: number },
 ): Promise<FullCompletion> {

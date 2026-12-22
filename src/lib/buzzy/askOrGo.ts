@@ -74,6 +74,79 @@ export interface AssessContext {
 /** A sentence that asks for information rather than for something to be made. */
 export const QUESTION = /^\s*(how|what|what's|whats|why|where|when|which|who|whose|is|are|was|were|does|do|did|should|could you explain|can you explain|tell me (about|how|what|why))\b/i;
 
+/**
+ * ── H-37 family: the question is not the first words, the money is already history ──
+ *
+ * "i paid $120 for 4 chairs, then one of them turned out damaged so they
+ * refunded me for that one. how much did i end up paying?" was answered with
+ * the offer 4/4 (E2E 2026-12-22, H-37; H-36 7/7 the same way): QUESTION is
+ * start-anchored, so the trailing question never registered, and the
+ * narration "i paid $120" read as a one-way door — MONEY_AMOUNT carries
+ * `paid` — pushing the equation to 0.064 × 0.5 × 10 × 10 = 3.2 > 3. What was
+ * asked was arithmetic about money that already moved: the answer is $90.
+ *
+ * Two readings change, both pointing the same way — a question to answer is
+ * not a door to offer:
+ *
+ *   - a sentence that ends with "?" and opens with an information word counts
+ *     as a question wherever it sits. Request forms stay out ("can you pay
+ *     the deposit?" and "would you wire it?" are requests, not questions
+ *     about money), and a one-word "what?" is a reaction, not a question, so
+ *     it never masks a door either.
+ *   - past-tense payment narration ("i paid $120", "they refunded me", "i've
+ *     already sent the deposit") describes a completed act: only the
+ *     subject+verb span is blanked, so the amount left behind has no verb to
+ *     ride with and no money regex matches it again. Base-form requests —
+ *     "pay the vendor $500", "wire $2,000", "send it" — are untouched.
+ *
+ * The embedded question never masks a payment instruction sitting outside it
+ * ("wire $2,000 to the vendor. is that the right amount?") nor the leading
+ * channel verb ("send the report? how much does it cost?" still performs).
+ */
+/** The opening words of a sentence that asks for information — never a request form. */
+const INFORMATION_QUESTION_OPENER =
+  /^(?:how|what|why|when|where|which|who|whom|whose|is|are|am|was|were|do|does|did|should|have|has|had)\b/i;
+
+/** True when some sentence of the message asks for information ("… how much did i end up paying?"). */
+export function hasInformationQuestion(message: string): boolean {
+  return String(message || "")
+    .split(/(?<=[.!?])\s+/)
+    .some((sentence) => {
+      const s = sentence.trim();
+      return /\?\s*$/.test(s) && s.split(/\s+/).length >= 2 && INFORMATION_QUESTION_OPENER.test(s);
+    });
+}
+
+/** The words with the question sentences taken out: a payment instruction sitting
+ *  outside them ("… also wire $2,000 to the vendor") must survive the reading. */
+function withoutQuestionSentences(text: string): string {
+  return String(text || "")
+    .split(/(?<=[.!?])\s+/)
+    .filter((s) => !/\?\s*$/.test(s.trim()))
+    .join(" ");
+}
+
+/**
+ * A subject followed by a past-tense payment verb: the span that reads as a door
+ * in the base form ("pay $500") and as narration in the past ("i paid $120").
+ * Contractions and auxiliaries ride along ("i've paid", "they have already
+ * refunded", "it was wired", "i never sent it"). Future and intent never match —
+ * "i'll pay", "i want to pay", "i'm paying" stay doors.
+ */
+const PAST_PAYMENT_NARRATION =
+  /\b(?:i|we|they|he|she|it|you|someone|somebody|nobody|everybody)(?:'ve|'s|'d\s+)?\s*(?:(?:have|has|had|was|were|been|got|just|already|never|still|then|finally|even|only|also)\s+)*(?:paid|sent|wired|transferred|refunded)\b/gi;
+
+/**
+ * The words with past-tense payment narration blanked out — same length, so
+ * sentence boundaries and indices survive — for the door check only. The
+ * stakes tier still reads the full text: the topic is still money, and the
+ * memory tier a person answers for critical work is about the topic, not the
+ * tense.
+ */
+export function withoutNarratedPayment(text: string): string {
+  return String(text || "").replace(PAST_PAYMENT_NARRATION, (match) => " ".repeat(match.length));
+}
+
 /** Verbs that start something bigger than an answer. */
 const BUILD_VERB = "(make|making|build|building|create|creating|develop|design|code|program|launch|start|set ?up|run|plan|planning|organi[sz]e|publish|produce|put together|come up with|grow|scale|migrate|redesign|overhaul|rewrite|write|draft|prepare|compose|fix|debug|refactor|implement|integrate|automate|update)";
 
@@ -647,10 +720,21 @@ export function assessRequest(message: string, ctx: AssessContext = {}): Assessm
   // IRREVERSIBLE's object arms. That miss was #403's residual — `send` accepted "our",
   // `email`/`post`/`tweet` did not, so the same request offered with one verb and went
   // silently with another. The object is not the signal; the verb is.
-  const question = QUESTION.test(m);
-  const doorVerb = question ? null : (m.match(DOOR_VERB)?.[1] ?? null);
-  const irreversible = !question && (IRREVERSIBLE.test(moneyText) || doorVerb !== null);
-  if (irreversible) why.push("cannot be taken back: " + (doorVerb ?? moneyText.match(IRREVERSIBLE)?.[0]));
+  //
+  // H-37 family: the question can sit mid-message ("… how much did i end up
+  // paying?") and the money can be narration of an act already done ("i paid
+  // $120 … they refunded me"). Either one means there is no door to perform —
+  // the message is a question to answer. The embedded question never masks a
+  // payment instruction outside it ("wire $2,000 to the vendor. is that the
+  // right amount?") nor the leading channel verb (a "send" still performs).
+  const startQuestion = QUESTION.test(m);
+  const narrationFree = withoutNarratedPayment(moneyText);
+  const embeddedQuestion =
+    hasInformationQuestion(m) && !IRREVERSIBLE.test(withoutQuestionSentences(narrationFree));
+  const question = startQuestion || embeddedQuestion;
+  const doorVerb = startQuestion ? null : (m.match(DOOR_VERB)?.[1] ?? null);
+  const irreversible = doorVerb !== null || (!question && IRREVERSIBLE.test(narrationFree));
+  if (irreversible) why.push("cannot be taken back: " + (doorVerb ?? narrationFree.match(IRREVERSIBLE)?.[0]));
   // A door described inside work that makes something ("write a tweet announcing
   // our sale", "draft the email") is not performed here: the deliverable is a draft
   // the person reads, and the maker lanes already stop short of sending. Likewise a

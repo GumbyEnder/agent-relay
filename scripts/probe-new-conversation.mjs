@@ -118,7 +118,10 @@ await pressBoardNew();
 const s2 = await state();
 check("2. the conversation is empty", s2.mine === 0, JSON.stringify(s2.bubbles));
 check("2. no conversation id is held", !s2.session || s2.session !== s1.session, `${s1.session} → ${s2.session}`);
-const oldCards = s1.cards.filter((c) => !/Conversation/.test(c));
+// Every board has its own Chat card ("Chat with BeeZilla", "Conversation" before 2026-12-08) and
+// its own "How it works" box: those are each board's own, never left over from another.
+const OWN_CARD = /^(Conversation|Chat with BeeZilla|How it works\b)/;
+const oldCards = s1.cards.filter((c) => !OWN_CARD.test(c));
 const leftOver = s2.cards.filter((c) => oldCards.includes(c));
 check("2. none of the old conversation's cards are on the board in front of the new one", leftOver.length === 0, JSON.stringify(leftOver));
 check("2. …the seed card included", !s2.cards.some((c) => /Seed note for the old conversation/.test(c)), JSON.stringify(s2.cards));
@@ -150,7 +153,7 @@ check("4. after a reload the conversation's board is there, with its seed card",
 await pressBoardNew();
 const s4 = await state();
 check("4. after a reload, New conversation still empties the conversation", s4.mine === 0, JSON.stringify(s4.bubbles));
-const old4 = s4.cards.filter((c) => s4a.cards.includes(c) && !/Conversation/.test(c));
+const old4 = s4.cards.filter((c) => s4a.cards.includes(c) && !OWN_CARD.test(c));
 check("4. …and the board in front of it is clean", old4.length === 0, JSON.stringify(old4));
 await send("A shopping list for the party");
 const s5 = await state();

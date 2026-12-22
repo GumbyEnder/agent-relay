@@ -1548,6 +1548,9 @@
 
   // ── keyboard ────────────────────────────────────────────────────────
   window.addEventListener("keydown", function (ev) {
+    // This listener stays behind when you go to another page: there it must not take Backspace,
+    // Delete, Select All or Undo away.
+    if (!svg.isConnected) return;
     var tag = (ev.target.tagName || "").toLowerCase();
     var typing = tag === "input" || tag === "textarea" || tag === "select";
     if (typing) return;
@@ -1562,7 +1565,7 @@
     else if (ev.key === "Escape") { selected = []; draw(); paintInspector(); }
   });
 
-  window.addEventListener("resize", function () { draw(); });
+  window.addEventListener("resize", function () { if (svg.isConnected) draw(); });
 
   // ── boot ────────────────────────────────────────────────────────────
   var params = new URLSearchParams(location.search);

@@ -23,7 +23,7 @@
   var ASSET_FILE_PREFIX = '/api/buzzy/assets/';
   var LIBRARY_PATH = '/buzzy/library?job=';
   var SVG_NS = 'http://www.w3.org/2000/svg';
-  var FOCUSABLE = 'a[href], button:not([disabled]), audio[controls], video[controls], input:not([disabled]), ' +
+  var FOCUSABLE = 'a[href], button:not([disabled]), audio[controls], .insp-playing video, input:not([disabled]), ' +
     'select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
   var IDEAS = [
@@ -135,7 +135,8 @@
     }
     var audio = document.createElement('audio');
     audio.className = cls;
-    audio.controls = true;
+    audio.setAttribute('data-bz-player', '');
+    audio.setAttribute('data-bz-wave', '');
     audio.preload = 'none';
     audio.src = url;
     return audio;
@@ -605,6 +606,7 @@
   function fillVideo(card, item) {
     var v = document.createElement('video');
     v.className = 'insp-video';
+    v.setAttribute('data-bz-player', '');
     v.preload = 'metadata';
     v.playsInline = true;
     v.setAttribute('playsinline', '');
@@ -630,7 +632,6 @@
     });
     v.addEventListener('ended', function () {
       card.classList.remove('insp-playing');
-      v.controls = false;
     });
     card.appendChild(v);
     var play = makeButton('insp-play', 'Play ' + item.title, null);
@@ -659,10 +660,9 @@
       if (others[i] !== v && !others[i].paused) others[i].pause();
     }
     card.classList.add('insp-playing');
-    v.controls = true;
     var p = v.play();
-    if (p && p.catch) p.catch(function () { /* the browser said no (autoplay rules): its own play button is showing */ });
-    try { v.focus({ preventScroll: true }); } catch (err) { /* gone */ }
+    if (p && p.catch) p.catch(function () { /* Play can be retried using the shared controls. */ });
+    try { global.BeeZillaPlayer?.mount(v)?.play.focus({ preventScroll: true }); } catch (err) { /* gone */ }
   }
 
   function fillAudio(card, item) {
@@ -808,8 +808,8 @@
       playInCard(card);
       return;
     }
-    // Native controls inside a card (the audio player, links) keep their own clicks.
-    if (el.closest('audio, video, a, input, select, textarea, button, label, .bzw')) return;
+    // Shared media controls and other interactive elements keep their own clicks.
+    if (el.closest('audio, video, a, input, select, textarea, button, label, .bzw, .bz-player-controls')) return;
     // A click on the card itself points at the Idea Board (the strip came up on press).
     // Without the board on this page it opens as it always did.
     if (global.bzDirectToBoard) return;
@@ -825,7 +825,7 @@
   // Its controls keep their own double-clicks (full screen).
   function onRootDblClick(state, e) {
     var el = elementOf(e.target);
-    if (!el || !el.closest || el.closest('button, a, input, select, textarea, label, .bzw, video[controls]')) return;
+    if (!el || !el.closest || el.closest('button, a, input, select, textarea, label, .bzw, .bz-player-controls, .insp-playing video')) return;
     var card = cardFromEvent(state, e);
     if (!card) return;
     var item = itemByKey(state, card.getAttribute('data-key'));
@@ -879,7 +879,7 @@
   function onRootPointerDown(state, e) {
     if (e.button !== 0 || !global.bzDirectToBoard) return;
     var el = elementOf(e.target);
-    if (!el || !el.closest || el.closest('audio, video, a, input, select, textarea, button, label, .bzw')) return;
+    if (!el || !el.closest || el.closest('audio, video, a, input, select, textarea, button, label, .bzw, .bz-player-controls')) return;
     var card = cardFromEvent(state, e);
     if (!card) return;
     var item = itemByKey(state, card.getAttribute('data-key'));
@@ -920,8 +920,8 @@
     } else if (item.kind === 'video') {
       var vid = document.createElement('video');
       vid.className = 'insp-viewer-video';
-      vid.controls = true;
-      vid.autoplay = true;
+      vid.setAttribute('data-bz-player', '');
+      vid.autoplay = true;   // the big view starts playing, as it did before the shared player
       vid.playsInline = true;
       vid.setAttribute('playsinline', '');
       vid.preload = 'auto';
