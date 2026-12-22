@@ -34,6 +34,19 @@
     document.head.appendChild(shapeScript);
   }
 
+  if (!document.querySelector('link[href="/buzzy/player.css"]')) {
+    var playerStyle = document.createElement("link");
+    playerStyle.rel = "stylesheet"; playerStyle.href = "/buzzy/player.css";
+    document.head.appendChild(playerStyle);
+  }
+  ["/buzzy/waveform.js", "/buzzy/player.js"].forEach(function (src) {
+    if (document.querySelector('script[src^="' + src + '"]')) return;
+    var script = document.createElement("script");
+    script.async = false;
+    script.src = src;
+    document.head.appendChild(script);
+  });
+
   // A single owner for the side-panel family. Each panel supplies its own close action.
   var panels = {};
   window.BeeZillaPanels = {
@@ -2854,7 +2867,7 @@
   Array.prototype.forEach.call(
     document.querySelectorAll('head style, head link[rel="stylesheet"]'),
     function (el) {
-      if (el.id === "bz-chrome-css" || el.id === "bz-head-css" || el.getAttribute("href") === "/buzzy/shapes.css" || el.hasAttribute("data-bz-style")) return;
+      if (el.id === "bz-chrome-css" || el.id === "bz-head-css" || el.getAttribute("href") === "/buzzy/shapes.css" || el.getAttribute("href") === "/buzzy/player.css" || el.hasAttribute("data-bz-style")) return;
       el.setAttribute("data-bz-style", currentKey);
       firstSheets.push(el);
     }

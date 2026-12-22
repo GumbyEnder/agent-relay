@@ -1808,8 +1808,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       const preview =
         i.kind === "image" ? "<img loading=\"lazy\" src=\"" + src + "\" alt=\"" + escAttr(i.title) + "\" />" :
         // The first frame shows before it plays (preload="none" left a black box).
-        i.kind === "video" ? "<video controls playsinline preload=\"metadata\" src=\"" + src + (src.indexOf("#") < 0 ? "#t=0.1" : "") + "\"></video>" :
-        i.kind === "audio" ? "<div class=\"fw-tile\" aria-hidden=\"true\">" + FW_ICON.audio + "</div><audio controls preload=\"none\" src=\"" + src + "\"></audio>" :
+        i.kind === "video" ? "<video data-bz-player playsinline preload=\"metadata\" src=\"" + src + (src.indexOf("#") < 0 ? "#t=0.1" : "") + "\"></video>" :
+        i.kind === "audio" ? "<div class=\"fw-tile\" aria-hidden=\"true\">" + FW_ICON.audio + "</div><audio data-bz-player data-bz-wave preload=\"none\" src=\"" + src + "\"></audio>" :
         i.kind === "doc" ? "<div class=\"fw-tile fw-doc\">" + escHtml(i.docType === "infographic" ? "Infographic" : (fwSnippet(i.content) || "Empty document")) + "</div>" :
         // A board flow is not a file: the tile says how many steps it has,
         // the card's action opens the orchestration editor (see fwCard).

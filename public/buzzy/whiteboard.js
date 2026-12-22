@@ -3744,9 +3744,11 @@
       } else if (k === "video") {
         if (c.url && c.state !== "running") {
           var v = el("video", "wb-video");
-          v.src = c.url; v.controls = true; v.preload = "metadata";
+          v.src = c.url; v.setAttribute("data-bz-player", ""); v.preload = "metadata";
           v.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
           n.appendChild(v);
+          // Controls on before addCard measures the card, or the next card lands on top of them.
+          if (window.BeeZillaPlayer) window.BeeZillaPlayer.mount(v);
           // CR-75 (room 16665, fix 4): a video is something to use, not a dead
           // end — the moment it is paused on can become a picture (grabFrame),
           // which is the one honest way anything can be made from inside it.
@@ -4834,7 +4836,7 @@
     function wireCard(n, c) {
       n.addEventListener("pointerdown", function (e) {
         if (e.button !== 0 || spaceDown || tool === "hand" || AREA_TOOLS[tool] || tool === "zoom") return; // the board's: it pans, marks an area or zooms
-        if (e.target.closest && (e.target.closest(".wb-rm") || e.target.closest(".bzw") || e.target.closest(".wb-nd-btn") || e.target.closest("a,video,audio"))) return;
+        if (e.target.closest && (e.target.closest(".wb-rm") || e.target.closest(".bzw,.bz-player-controls") || e.target.closest(".wb-nd-btn") || e.target.closest("a,video,audio"))) return;
         e.stopPropagation();
         var handle = e.target.closest ? e.target.closest(".wb-handle") : null;
         e.preventDefault();
@@ -4952,7 +4954,7 @@
           popAsk(cur, freeSpot(cur.x + w0 + 90, cur.y, ASK_W, 220));
           return;
         }
-        if (e.target.closest && e.target.closest(".bzw,a,video")) return;
+        if (e.target.closest && e.target.closest(".bzw,.bz-player-controls,a,video")) return;
         var k = kindOf(c);
         if (k === "sketch") {
           if (e.target.closest && e.target.closest(".wb-sk-head")) openEditor(c); else startDrawing(c);
