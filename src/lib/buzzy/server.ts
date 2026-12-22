@@ -6201,6 +6201,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         today: new Date(),
       }, verifyMode);
       for (const line of verified.log) console.warn(line);
+      // The verdict lands in the turn trace, not only the log: guards_fired is where
+      // #740's false-positive rate is read before enforce is flipped. noteGuard, not
+      // noteGuardIfChanged — report mode, the default, changes no text, and a verdict
+      // recorded only when the text changed would never be recorded at all. A fully
+      // grounded turn records nothing: the rule did not fire.
+      if (verified.unverified.length > 0) noteGuard(trace, "verify_reply");
       if (verifyMode === "enforce" && verified.text !== cleanReply) cleanReply = verified.text;
     }
   }
