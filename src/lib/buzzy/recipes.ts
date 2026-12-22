@@ -500,8 +500,11 @@ export const RECIPES: Recipe[] = [
   // plus a boundary that makes an invented figure a failure rather than a
   // style problem. The deterministic half of that boundary is
   // stripUnverifiedTableFigures in server.ts, armed per turn by the read_table
-  // payloads; charts stay out of this slice (the ticket forbids a heavy chart
-  // library, and no existing path covers one for free).
+  // payloads. The chart leg rides the EXISTING render_infographic path (the
+  // ticket forbids a heavy chart library): buildChartContent reshapes the same
+  // parsed rows the sheet is built from, and the renderer validates the spec,
+  // grounds every figure against what the turn read, and files it in the
+  // Library.
   {
     id: "data-sheet",
     name: "Spreadsheet and data",
@@ -519,17 +522,19 @@ export const RECIPES: Recipe[] = [
       "a table pasted into the chat this turn",
       "results computed by calculate this turn",
     ],
-    tools: ["read_table", "calculate", "render_sheet"],
+    tools: ["read_table", "calculate", "render_sheet", "render_infographic"],
     outputContract: [
       "answers stated from the parsed cells only, naming the file or table they came from",
       "any figure the table does not hold computed by calculate and labelled as computed",
       "an optional sheet built from the same parsed rows — one row per data row, no new figures",
+      "an optional chart of the same rows — one bar per data row, values from the table's own numeric column, nothing typed from memory",
       "what the table does not say named as missing, never filled in",
     ],
     domainChecks: [
       "every figure in the answer appears in the turn's read_table payload or a calculate result",
       "row and column counts come from the parse (rowCount, truncated flags), never estimated",
       "a figure the table cannot support is dropped, not softened into a range",
+      "every chart bar traces to a cell the table holds; one it cannot support is demoted to an example chip, never drawn as sourced",
     ],
     boundary: "Never invents a figure, never reads another person's file, and sends nothing anywhere.",
     // A real boundary crossing: claiming the sheet or the figures went somewhere

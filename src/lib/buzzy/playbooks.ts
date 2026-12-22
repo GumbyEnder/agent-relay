@@ -253,7 +253,7 @@ export const TYPE_PLAYBOOKS: Record<string, Playbook> = {
   data_sheet: {
     name: "a spreadsheet and data job",
     extraQuestions: DATA_SHEET_DISCOVERY.map((q) => ({ id: q.id, prompt: q.prompt })),
-    artifactHint: `${DATA_SHEET_RULE} Name the file or table each answer comes from. A sheet you offer is built from the same rows read_table returned — one row per data row, no new figures — and its totals are the renderer's computed ones, never typed. No charts in this journey.`,
+    artifactHint: `${DATA_SHEET_RULE} Name the file or table each answer comes from. A sheet you offer is built from the same rows read_table returned — one row per data row, no new figures — and its totals are the renderer's computed ones, never typed. A chart you offer is the same rows in chart shape — render_infographic from the table's own numeric column, never a figure typed from memory.`,
     checks: [],
   },
   presentation: {

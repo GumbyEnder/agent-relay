@@ -5420,13 +5420,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       if (round.stopped) { budgetStop = round.stopped; break; }
       const calls = reply.toolCalls;
       // CR-46 (#600): the data-sheet journey read the table — the total is not a cell,
-      // so the calculator stays; the sheet is built from the same rows, so the renderer
-      // does too. Sticky for the REST of this turn: a round that reads, then a round that
-      // only calculates, then a round that wants the sheet must still have the renderer
-      // (review 16728). Every other turn keeps the narrowing above.
+      // so the calculator stays; the sheet AND the chart are built from the same rows,
+      // so those renderers stay too. Sticky for the REST of this turn: a round that
+      // reads, then a round that only calculates, then a round that wants the sheet or
+      // the chart must still have the renderers (review 16728). Every other turn keeps
+      // the narrowing above.
       sheetToolsKept = keepSheetTools(dataSheetJob, sheetToolsKept, calls.map((tc) => tc.name));
       const laterTools = followUpTools(turnTools as Array<{ function?: { name?: string } }>, browserTurn, calls.map((tc) => tc.name), compareLegs && calcCalls < 8,
-        sheetToolsKept ? ["calculate", "render_sheet"] : []);
+        sheetToolsKept ? ["calculate", "render_sheet", "render_infographic"] : []);
       reply = await chatCompletionFull(round.followUpMessages, { model: routedModel, tools: laterTools.length ? laterTools : undefined, maxTokens: turnTools ? 4096 : undefined, signal, retry: !sideEffectRan });
       // T-16: this round replaced the previous one's reply object — its usage
       // would have been discarded with it (15665 §2), so every round's ledger
