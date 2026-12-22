@@ -241,10 +241,13 @@ for (const [name, text, expected] of [
 
 test("speed: backtick runs of every length, none closed, are processed quickly", () => {
   // Each run looked for its partner to the end of the paragraph: about n^1.5.
+  // That took about 3.4 s of CPU on a developer machine; the current code
+  // takes about 0.3 s there, but 1 to 1.3 s of CPU in CI (CPU time counts
+  // every thread, the garbage collector's included), so 1 s was too tight.
   const runs = Array.from({ length: 1500 }, (_, i) => '`'.repeat(i + 1) + 'a').join('');
   const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(runs + ' <audio src="x"></audio>'));
   assert.equal(result, runs);
-  assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
+  assert.ok(ms < 2500, `took ${ms.toFixed(1)} ms of CPU`);
 });
 
 test("speed: many unclosed inline comments and scripts are processed quickly", () => {
