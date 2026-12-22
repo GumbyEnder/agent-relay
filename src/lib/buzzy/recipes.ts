@@ -501,10 +501,14 @@ export const RECIPES: Recipe[] = [
   // style problem. The deterministic half of that boundary is
   // stripUnverifiedTableFigures in server.ts, armed per turn by the read_table
   // payloads. The chart leg rides the EXISTING render_infographic path (the
-  // ticket forbids a heavy chart library): buildChartContent reshapes the same
+  // ticket forbids a heavy chart library): render_infographic is admitted to
+  // this playbook's toolset, the model composes the chart spec from the same
   // parsed rows the sheet is built from, and the renderer validates the spec,
   // grounds every figure against what the turn read, and files it in the
-  // Library.
+  // Library. (buildChartContent in dataSheet.ts is a deterministic reshaper of
+  // those rows, fixture-pinned by test-data-sheet.ts, but is NOT yet wired
+  // into the executor — the model-composed spec is the live path; do not read
+  // this comment as one.)
   {
     id: "data-sheet",
     name: "Spreadsheet and data",
