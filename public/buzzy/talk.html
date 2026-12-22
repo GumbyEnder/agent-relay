@@ -8409,7 +8409,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var out = !!chatState._signedOut;
       input.disabled = out;
       send.disabled = out;
-      if (!out) { try { input.focus(); } catch (_) {} }
+      if (!out) focusComposer(input);
     }
 
     // The composer's "Do it" control. A pressed button is a clearer instruction
@@ -8417,6 +8417,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // the server skips the interview and plan-then-confirm entirely.
     var pendingExecute = false;
     var chatSendInFlight = false;
+    // A reply gives the Talk box the keys again, unless the person has moved to another box while
+    // waiting (a chat on the Idea Board, a card being edited): what they type next belongs there.
+    function focusComposer(input) {
+      var a = document.activeElement;
+      if (a && a !== input && (a.isContentEditable || /^(TEXTAREA|INPUT|SELECT)$/.test(a.tagName))) return;
+      try { input.focus(); } catch (_) {}
+    }
     async function sendChatMessage() {
       const input = document.getElementById("chatInput");
       const text = input.value.trim();
@@ -8886,7 +8893,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           } else {
             input.disabled = false;
             document.getElementById("chatSend").disabled = false;
-            input.focus();
+            focusComposer(input);
           }
         }
       }

@@ -16,6 +16,9 @@
 //   F. "make a video of …" in Talk: the board gets the video card with the words on a chat joined
 //      to it (no "Video maker" step card), and it fills in
 //   G. a line let go out of a video card makes a chat for that video
+//   H. Speak in Brave into the video's chat (its browser speech service is missing)
+//   I. the cases the review of #681 found (run before H)
+//   J. a Talk reply that arrives while you type in a box on the board leaves your keys there
 //
 // usage: node scripts/probe-video-on-the-board.mjs <origin>
 //   BZ_PROBE_CDP=<DevTools address>  BZ_MAIL_LOG=<server>/.data/outbound-mail.jsonl
@@ -611,6 +614,19 @@ await bChat.locator(".wb-rm").click();
 await brave.waitForTimeout(800);
 check("H. taking a listening chat away stops its microphone", listeningNow >= 1 && (await liveMics()) === 0, JSON.stringify({ listeningNow, after: await liveMics() }));
 await brave.close();
+
+// ── J. A reply that arrives while you type in a box on the board leaves your keys there ──
+await page.locator("#chatInput").fill("Thank you");
+await page.locator("#chatInput").press("Enter");
+await page.waitForFunction(() => document.getElementById("chatInput").disabled, null, { timeout: 10000 });
+const jBox = page.locator(".wb-world > .wb-card.wb-k-ask.wb-ask-video .wb-ask-in").first();
+await jBox.focus();
+await page.waitForFunction(() => !document.getElementById("chatInput").disabled, null, { timeout: 90000 });
+await page.waitForTimeout(300);
+await page.keyboard.type("still typing here");
+const jTyped = await jBox.inputValue();
+const jTalk = await page.locator("#chatInput").inputValue();
+check("J. a Talk reply that lands while you type in a video's box leaves your keys there", jTyped.includes("still typing here") && jTalk === "", JSON.stringify({ box: jTyped, talk: jTalk }));
 
 check("no page errors", errors.length === 0, errors.join(" | "));
 console.log(failures ? `\n${failures} check(s) failed` : "\nall video-on-the-board checks passed");
