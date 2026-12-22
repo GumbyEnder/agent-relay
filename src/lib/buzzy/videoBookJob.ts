@@ -1042,7 +1042,7 @@ async function paidPicture(sql: Sql, row: BookRow, prompt: string, refs: string[
     const made = await generateImage(prompt, { referenceImages: refs, aspect: "16:9", size: "2K" });
     // QA bug G (room 17139): the made picture is recorded at the meter's own picture
     // price; a failed attempt costs 0, so the ledger's sum matches spentDollars.
-    await recordUsage({ userId: row.user_id, scope: "image", units: made.ok ? 1 : 0, ms: made.ms ?? Date.now() - started, status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: imageModel(), costUsd: made.ok ? prices.picture : 0 });
+    await recordUsage({ userId: row.user_id, scope: "image", units: made.ok ? 1 : 0, ms: made.ms ?? Date.now() - started, status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: made.model || imageModel(), costUsd: made.ok ? prices.picture : 0 });
     if (made.ok && made.bytes) {
       row.data.spend.pictures++;
       return toJpeg(made.bytes, made.contentType ?? "image/png");
