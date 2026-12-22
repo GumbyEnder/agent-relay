@@ -104,7 +104,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, stripFabricatedArtifactClaims } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
@@ -6357,6 +6357,21 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     if (guarded.text !== cleanReply) {
       console.warn("[buzzy/data-sheet] stripped unsourced figures:", guarded.stripped.join(", "));
       cleanReply = guarded.text;
+    }
+  }
+  // ── #847: a fabricated file link or completion claim with no artifact never ships ──
+  // Live QA (2026-12-21, kimi-k3, issue #847): "make me a spreadsheet" answered with
+  // a sandbox:/… link and "I've created your spreadsheet" after only calculate ran —
+  // no render tool, no file, response.document never set. When this turn produced no
+  // artifact the promise is removed; a turn that DID render is owned by the link
+  // guards above (W3/W4) and this stays inert. The tool-selection half (why the model
+  // skips render tools) is the #847 follow-up brief — the gate gap.
+  {
+    const artifactProduced = !!(renderedDocument || renderedInfographic || renderedAudio || renderedImage);
+    const claimsCleaned = stripFabricatedArtifactClaims(cleanReply, { artifactProduced });
+    if (claimsCleaned !== cleanReply) {
+      console.warn("[buzzy/artifact-claims] removed a fabricated file link or completion claim (no artifact this turn)");
+      cleanReply = claimsCleaned;
     }
   }
   // ── A refused save_request is answered with the refusal only (16142) ──
