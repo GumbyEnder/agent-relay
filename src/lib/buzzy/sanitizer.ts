@@ -158,8 +158,8 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
   // paragraph just above it), and whether it opens an HTML block read as a
   // paragraph (in a later pass).
   const interrupts = new Uint8Array(n + 1);
-  // For a line that broke off a paragraph, how many containers that
-  // paragraph was in, and the innermost of them. For a line whose first new
+  // For a line that broke off a paragraph, where that paragraph starts, how
+  // many containers it was in, and the innermost of them. For a line whose first new
   // container is an item that cannot interrupt a paragraph (an empty one, or
   // one numbered other than 1), how many of the open containers it stays in
   // (it opened only because the paragraph above it was in more), the last
@@ -167,8 +167,8 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
   // holds them. Right after a paragraph in no more containers than it stays
   // in, where each of its blockquotes holds that paragraph (not one a removed
   // line opened, which the line opens again), as removed lines can leave it,
-  // the line would go on with that paragraph instead.
-  const broke = new Map<number, { depth: number; container: Container | undefined }>();
+  // the line would go on with that paragraph instead (when it keeps text).
+  const broke = new Map<number, { start: number; depth: number; container: Container | undefined }>();
   const weak = new Map<number, { stays: number; quote: Container | undefined; separator: string }>();
   const ended = new Uint8Array(n + 1);
   const underlineLike = new Uint8Array(n + 1);
@@ -581,7 +581,7 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
         // Anything else closes the containers the line left, and the paragraph.
         if (paragraphOpen && runEnd < body.length) {
           interrupts[offset] = 1;
-          broke.set(offset, { depth, container: deepest });
+          broke.set(offset, { start: paragraphStart, depth, container: deepest });
         }
         if (left) closings.set(offset, { depth: stayed, container: left });
         // In the output an HTML block read as a paragraph is text: it breaks
@@ -1600,6 +1600,7 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
         if (text[q] !== "\n") continue;
         const paragraph = any ? undefined : broke.get(from);
         if (from >= 0 && (any ? interrupts[from] || ended[from] : paragraph && item && paragraph.depth <= item.stays &&
+            textBefore(from) > textBefore(paragraph.start) &&
             (!item.quote || (paragraph.container !== undefined && item.quote.seq <= paragraph.container.seq &&
               paragraph.container.seq < item.quote.closed)))) {
           breakOff = true;

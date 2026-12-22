@@ -792,6 +792,11 @@ const ownChecks = [
   ["a blockquote a removed line opened, the line opens again: nothing to add", 'a\n> 1. <audio></audio>\n> 2. item', 'a\n> 2. item'],
   ["and so where the paragraph was in a list item the removed lines left", '2. **\n> > - <audio></audio>\n> 3. more', '2. **\n> 3. more'],
   ["and in a blockquote where the paragraph was in an item there", '> 1. item\n> > - <audio></audio>\n> > 2. item', '> 1. item\n> > 2. item'],
+  // Round 20 review (DeepSeek): a paragraph the removed lines held whole is
+  // not above the line in the output; what is (here a heading) lets the list start.
+  ["twentieth review: no blank line after a heading where the paragraph the item broke off went", '- a\n  # h\n  <audio></audio>\n  1. <audio></audio>\n  2. item\n- b', '- a\n  # h\n  2. item\n- b'],
+  ["the same in a reply that heads its players", '## Your tracks\n<audio src="a.mp3"></audio>\n1. <audio src="b.mp3"></audio>\n2. Notes', '## Your tracks\n2. Notes'],
+  ["the same after indented code", '    ```\n<audio src="x.mp3" controls></audio>\n* <audio></audio>\n2. item', '    ```\n2. item'],
   // A line that leaves the paragraph's blockquote starts a list at any
   // number (in cmark and commonmark.js the list marker is checked against
   // the last container the line matched, not the paragraph): nothing to add.
