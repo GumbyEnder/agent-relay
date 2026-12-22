@@ -4,6 +4,7 @@
   if (window.BeeZillaPlayer) return;
   const selector = 'audio[data-bz-player],video[data-bz-player]';
   const mounted = new WeakMap();
+  const owners = new WeakMap();
   const icons = {
     Play:"M6 3v18l15-9z", Pause:"M5 4h5v16H5zM14 4h5v16h-5z",
     Mute:"M3 8h5l5-4v16l-5-4H3zM16 8q4 4 0 8l-1-1q3-3 0-6zM19 5q7 7 0 14l-1-1q6-6 0-12z", Unmute:"M3 8h5l5-4v16l-5-4H3zM16 8l6 7-1 1-6-7zM21 7l1 1-6 8-1-1z",
@@ -36,8 +37,29 @@
     const hh = Math.floor(t / 3600), mm = Math.floor(t % 3600 / 60);
     return (hh ? hh + ":" + String(mm).padStart(2,"0") : mm) + ":" + String(t % 60).padStart(2,"0");
   }
+  // If only the media moves, take its existing panel and waveform along.
+  // Unwrap unrelated replacement nodes before the old frame is moved or parked.
+  function unwrapOthers(media, state) {
+    if (!state.frame.parentElement) return;
+    for (const child of Array.from(state.frame.childNodes)) {
+      if (child !== media && child !== state.panel) state.frame.before(child);
+    }
+  }
+  function place(media, state) {
+    if (!media.parentElement || media.parentElement === state.frame) return;
+    unwrapOthers(media, state);
+    media.before(state.frame);
+    state.frame.prepend(media);
+  }
   function mount(media) {
-    if (mounted.has(media)) return mounted.get(media);
+    const existing = mounted.get(media);
+    if (existing) {
+      place(media, existing);
+      return existing.api;
+    }
+    // Waveform players can mount under a parent before that parent is connected.
+    // Do not steal a bare detached element if it has nowhere to put a wrapper.
+    if (!media.parentElement) return null;
     if (media.localName === "video") media.playsInline = true;
     const frame = make("div", "bz-player");
     const panel = make("div", "bz-player-controls");
@@ -98,31 +120,43 @@
       seek.shell.prepend(window.BeeZillaWave.decorate(media));
       seek.shell.classList.add("bz-player-has-wave");
     };
-    mounted.set(media, { play });
-    media.before(frame);
-    frame.append(media,panel);
+    const api = { play };
+    const state = { frame, panel, api, addWave };
+    mounted.set(media, state);
+    owners.set(frame, media);
+    frame.append(panel);
+    place(media, state);
     panel.append(play,seek.shell,time,mute,volume.shell);
     if (fullscreen) panel.append(fullscreen);
     panel.append(status);
     addWave();
     sync();
-    return mounted.get(media);
+    return api;
   }
   function scan(root) {
     if (root.matches?.(selector)) mount(root);
-    root.querySelectorAll?.(selector).forEach(media => {
-      if (!mounted.has(media)) mount(media);
-    });
+    root.querySelectorAll?.(selector).forEach(mount);
   }
   window.BeeZillaPlayer = { mount };
   window.addEventListener("bz-wave-ready", () => document.querySelectorAll(selector).forEach(media => {
-    if (!mounted.has(media)) return;
-    const seek = media.parentElement?.querySelector(".bz-player-slider");
-    if (!media.hasAttribute("data-bz-wave") || !seek || seek.querySelector("canvas")) return;
-    seek.prepend(window.BeeZillaWave.decorate(media));
-    seek.classList.add("bz-player-has-wave");
+    mounted.get(media)?.addWave();
   }));
   new MutationObserver(changes => {
+    // Reconcile only an affected owned frame, before scanning replacement media.
+    for (const change of changes) {
+      if (change.type !== "childList" || !change.removedNodes.length) continue;
+      const frame = change.target;
+      const media = owners.get(frame);
+      if (!media || media.parentElement === frame) continue;
+      const state = mounted.get(media);
+      if (media.isConnected && media.matches(selector)) place(media, state);
+      else {
+        unwrapOthers(media, state);
+        // Keep the instance in the WeakMap. If this exact media returns there is
+        // no second set of listeners, new waveform, or lost playback state.
+        frame.remove();
+      }
+    }
     for (const change of changes) {
       if (change.type === "attributes") scan(change.target);
       else for (const node of change.addedNodes) if (node.nodeType === 1 && node.isConnected) scan(node);
