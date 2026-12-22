@@ -1080,12 +1080,14 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
     if (more && parent) parent.more = true;
   }
   for (const item of items) if (item.container.more) stays.fill(1, item.markerStart, item.markerEnd);
-  // A paragraph's first line in a blockquote that held removed markup and
-  // keeps nothing, when the first of the paragraph's lines that keeps text
-  // goes on with it lazily (no blockquote marker), keeps its markers, with a
-  // zero-width space as its text (`openers`, the last character before the
-  // text): else that line would leave the blockquote, and a code span or a
-  // tag going on from it into a later quoted line would no longer.
+  // A paragraph's first line in a blockquote, or in a list item past its
+  // marker line, that held removed markup and keeps nothing, when the first
+  // of the paragraph's lines that keeps text goes on with it lazily (left
+  // a container), keeps its markers and indentation, with a zero-width space
+  // as its text (`openers`, the last character before the text): else the
+  // text would leave the blockquote or the item, and a code span or a tag
+  // going on from it into a later quoted line would no longer, or a fence
+  // later in the item would leave it.
   const openers: number[] = [];
   let openerParagraph = -1;
   let openerLine: (typeof lines)[number] | undefined;
@@ -1104,7 +1106,9 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
     if (line.allMatched) continue;
     let q = openerLine.textStart - 1;
     while (q > openerLine.lineStart && (text[q] === " " || text[q] === "\t") && !quoteMarkers[q]) q--;
-    if (q < openerLine.lineStart || !quoteMarkers[q]) continue;
+    // A list item's marker on the line: the item rule keeps it (see `pinned`).
+    const indented = q === openerLine.lineStart && (text[q] === " " || text[q] === "\t");
+    if (q < openerLine.lineStart || !(quoteMarkers[q] || indented)) continue;
     for (let p = openerLine.lineStart; p < openerLine.textStart; p++) if (quoteMarkers[p]) stays[p] = 1;
     openers.push(openerLine.textStart - 1);
   }

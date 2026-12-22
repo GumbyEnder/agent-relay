@@ -702,7 +702,8 @@ test("speed: many lines that left deep list items are processed quickly", () => 
 // markers, with a zero-width space, when the paragraph goes on lazily after
 // it (else that text would leave the blockquote); so does a list item's first
 // line after an empty marker line, when the item keeps more (an empty item
-// ends at a blank line), kept apart from code that its HTML block ended at;
+// ends at a blank line), kept apart from code that its HTML block ended at,
+// and a list item's player line when the paragraph goes on lazily after it;
 // and a line of "=" or "-" after such a zero-width space stays text (it would
 // make that space a heading).
 const ownChecks = [
@@ -733,6 +734,8 @@ const ownChecks = [
   ["no such line when the item keeps nothing more", '*\n  <audio></audio>\n\nout', '*\n\nout'],
   ["such a line holding a blockquote stays apart from code after it that its HTML block ended at", '*\n  ><div><audio></div>\n      <audio>', '*\n  >\u200b\n  >\n      <audio>'],
   ["a line of = after an emptied item's zero-width space stays text", '* <audio>\n  =\n      <audio>x', '* \u200b\n  \u200b=\n      x'],
+  ["a list item's player line before a lazy line keeps the item open, so a fence later in it stays in it", '- a\n\n  <audio></audio>\nb\n  ```\n-<audio>x', '- a\n\n  \u200b\nb\n  ```\n-x'],
+  ["no such line when the next text is in the item", '- a\n\n  <audio></audio>\n  b', '- a\n\n  b'],
 ];
 for (const [name, text, expected] of ownChecks) {
   test(`own checks: ${name}`, () => assert.equal(run(text, true), expected));
