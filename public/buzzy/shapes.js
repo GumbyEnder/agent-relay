@@ -183,7 +183,7 @@
       var tip = job.tip = Math.min(w / 6, job.text ? Math.max(6, Math.min(14, Math.round(h * .24))) : tipPx(s));
       if (el.tagName === 'INPUT') {
         // One line of words sits level with the points, so it only needs to clear the slant at its own height.
-        var line = parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.2, clear = tip * Math.min(1, line / h) + 3;
+        var tall = parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.2, clear = tip * Math.min(1, tall / h) + 3;
         job.pad = ['Left', 'Right'].map(function (side) { return parseFloat(s['padding' + side]) + parseFloat(s['border' + side + 'Width']) < clear ? r2(clear) : 0; });
       }
       var bw = edge(s, 'Top') ? parseFloat(s.borderTopWidth) : 0, focused = !job.paint && el.matches(':focus-within');
