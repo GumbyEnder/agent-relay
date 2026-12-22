@@ -472,7 +472,9 @@ for (const [name, text, expected] of [
   ["in a list item it keeps the item's own indentation", '- a\n\n  <audio></audio>\n      Hello', '- a\n\n  Hello'],
   ["in a blockquote", '> <audio></audio>\n>     Hello', '> Hello'],
   ["after a heading", '# Title\n<audio></audio>\n    Hello', '# Title\nHello'],
-  ["after a bare list marker", '- <audio></audio>\n      Hello', '- \u200b\n  Hello'],
+  // (Since round 12 the line keeps its indentation: after the item's zero-width
+  // space it goes on with that paragraph, as it did in the reply.)
+  ["after a bare list marker", '- <audio></audio>\n      Hello', '- \u200b\n      Hello'],
   ["indented with tabs", '<audio></audio>\n\t\tHello', 'Hello'],
   ["after kept text of its paragraph it goes on with it", 'Intro\n<audio></audio>\n    Hello', 'Intro\n    Hello'],
   ["only the first kept line starts the paragraph", 'Intro\n\n<audio></audio>\n    Hello\n    again', 'Intro\n\nHello\n    again'],
@@ -696,9 +698,12 @@ test("speed: many lines that left deep list items are processed quickly", () => 
 // is blank anyway; a blank line left in a list item the removed line left
 // must not go into a fence or a raw HTML block open there; after code a line
 // keeps its own indentation before a removal (it keeps the line in its list
-// item: our last change lost it); and a blockquote's player line keeps its
+// item: our last change lost it); a blockquote's player line keeps its
 // markers, with a zero-width space, when the paragraph goes on lazily after
-// it (else that text would leave the blockquote).
+// it (else that text would leave the blockquote); so does a list item's first
+// line after an empty marker line, when the item keeps more (an empty item
+// ends at a blank line); and a line of "=" or "-" after such a zero-width
+// space stays text (it would make that space a heading).
 const ownChecks = [
   ["a removed line after a former HTML block in quotes: indented code after it stays code", '>><p><audio></audio></p>x\n><audio controls>\n\t<audio src=c></audio>', '>>x\n\n\t<audio src=c></audio>'],
   ["a removed quote line after a former HTML block in a list item: the backticks do not pair", '- <audio controls>\n  `\n><div><audio></audio></div>\n`', '- \u200b\n  `\n\n`'],
@@ -721,6 +726,11 @@ const ownChecks = [
   ["nor when a blank line follows", '> <audio></audio>\n\nb', 'b'],
   ["a code line holding only \">\" is not blank: code after a removed quote line stays code", 'y\n><audio controls>\n    >\n    <audio src=c></audio>', 'y\n\n    >\n    <audio src=c></audio>'],
   ["an emptied list item keeps all the spacing after its marker (it sets where the item's text starts)", '* \t<audio></audio>\n    <!--\n  <audio></audio>x', '* \t\u200b\n    <!--\n  x'],
+  ["an item's first line after an empty marker line keeps a zero-width space: the item goes on past a blank line", '*\n  <audio>\n\n  ```\n-<audio>`', '*\n  \u200b\n\n  ```\n-`'],
+  ["so text after that blank line stays text in the item", '-\n  <audio></audio>\n\n    <audio></audio>y', '-\n  \u200b\n\n    y'],
+  ["the same when that line opens a blockquote or a list item", '*\n  ><audio>\n\n  ```\n-<audio>`\n\n*\n  - <audio></audio>\n\n  more', '*\n  >\u200b\n\n  ```\n-`\n\n*\n  - \u200b\n\n  more'],
+  ["no such line when the item keeps nothing more", '*\n  <audio></audio>\n\nout', '*\n\nout'],
+  ["a line of = after an emptied item's zero-width space stays text", '* <audio>\n  =\n      <audio>x', '* \u200b\n  \u200b=\n      x'],
 ];
 for (const [name, text, expected] of ownChecks) {
   test(`own checks: ${name}`, () => assert.equal(run(text, true), expected));

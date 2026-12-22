@@ -131,10 +131,17 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
   // keeps anything in it. `at` is where the line that opened it starts.
   type Container = {
     quote: boolean; indent: number; filled: boolean; more: boolean; parent: Container | undefined; at: number;
+    fill: number;
   };
   // Every container in the order the lines open them, so each comes after the
   // one it is in.
   const opened: Container[] = [];
+  // A container holds something from the line at `offset` on; for a list
+  // item whose marker line was empty, that line is its first (`fill`).
+  const fill = (container: Container, offset: number) => {
+    if (!container.filled && !container.quote && container.at < offset) container.fill = offset;
+    container.filled = true;
+  };
   // Lines after a container's first one that hold something in it: the part
   // of the line in it, from `from` to `to`.
   const holds: { container: Container; from: number; to: number }[] = [];
@@ -165,7 +172,7 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
   // The containers open at the current line, outermost first.
   const containers: Container[] = [];
   const open = (quote: boolean, indent: number) => {
-    const container = { quote, indent, filled: false, more: false, parent: containers[containers.length - 1], at: offset };
+    const container = { quote, indent, filled: false, more: false, parent: containers[containers.length - 1], at: offset, fill: -1 };
     containers.push(container);
     opened.push(container);
     return container;
@@ -441,7 +448,7 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
         }
         if (body[at] === ">") {
           closeFrom(matched);
-          if (matched > 0) containers[matched - 1].filled = true;
+          if (matched > 0) fill(containers[matched - 1], offset);
           quoteIndexes.push(matched);
           open(true, 0);
           matched++;
@@ -480,7 +487,7 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
             const gap = gapCol - markerCol;
             const padding = empty || gap > 4 ? 1 : gap;
             closeFrom(matched);
-            if (matched > 0) containers[matched - 1].filled = true;
+            if (matched > 0) fill(containers[matched - 1], offset);
             const container = open(false, markerCol - col + padding);
             items.push({ markerStart: offset + at, markerEnd: offset + markerEnd, lineEnd: offset + body.length, container });
             matched++;
@@ -569,7 +576,7 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
         }
       }
       // Whatever the line holds past its markers fills the innermost container.
-      if (runEnd < body.length && containers.length > 0) containers[containers.length - 1].filled = true;
+      if (runEnd < body.length && containers.length > 0) fill(containers[containers.length - 1], offset);
     }
     // Code spans, tags and inline comments end with their paragraph.
     if (offset > 0 && !continues) paragraphEnds[offset - 1] = 1;
@@ -1101,6 +1108,18 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
     for (let p = openerLine.lineStart; p < openerLine.textStart; p++) if (quoteMarkers[p]) stays[p] = 1;
     openers.push(openerLine.textStart - 1);
   }
+  // So does the first line of text of a list item whose marker line was
+  // empty, when that line held only removed markup and the item keeps more:
+  // an empty item ends at a blank line.
+  const lineAt = new Map<number, (typeof lines)[number]>();
+  for (const line of lines) lineAt.set(line.lineStart, line);
+  for (const { container } of items) {
+    const line = container.fill >= 0 && container.more ? lineAt.get(container.fill) : undefined;
+    if (!line || line.textStart <= line.lineStart || ownBefore[line.lineEnd] !== ownBefore[line.textStart]) continue;
+    if (nextRemovedFrom(line.textStart) >= line.lineEnd) continue;
+    for (let p = line.lineStart; p < line.textStart; p++) if (quoteMarkers[p] || listMarkers[p]) stays[p] = 1;
+    openers.push(line.textStart - 1);
+  }
   // A line that held removed markup and keeps nothing else goes whole: its
   // blockquote markers go, and the markers of the items that go.
   let gone = false;
@@ -1155,27 +1174,6 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
   }
   const dropped = new Uint8Array(n);
   const drops: number[] = [];
-  // The lines to look at: each with its first kept character and whether
-  // text of its paragraph is kept before it. A line that keeps nothing, or
-  // that goes on inside a code span from the line above, cannot change; but
-  // a line of an HTML block read as a paragraph could always open a block of
-  // its own (it would get a zero-width space even inside a code span there).
-  const looks: { line: (typeof lines)[number]; k: number; first: number; afterKept: boolean }[] = [];
-  lines.forEach((line, k) => {
-    if (line.block >= 0) return;
-    const first = firstKept(line.textStart, line.lineEnd);
-    if (first < 0) return;
-    if (!wasHtml[line.textStart] && first > 0 && protectedChars[first] && protectedChars[first - 1] && !removed[first - 1]) {
-      return;
-    }
-    const afterKept = keptBefore[line.lineStart] > keptBefore[line.paragraph];
-    if (line.deep) {
-      if (afterKept) return;
-      dropped.fill(1, line.prefixEnd, line.textStart);
-      drops.push(line.prefixEnd, line.textStart);
-    }
-    looks.push({ line, k, first, afterKept });
-  });
   // A list item that keeps more than its first line keeps its marker when a
   // player filled that line, with a zero-width space as its text there: a
   // bare marker would read as an empty item (one that cannot break off a
@@ -1196,6 +1194,37 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
     pinned[at] = 1;
     marks[at] |= AFTER;
   }
+  // The lines to look at: each with its first kept character and whether
+  // text of its paragraph is kept before it (a zero-width space kept as the
+  // text of the paragraph's first line, above, counts: `spaced`). A line that
+  // keeps nothing, or that goes on inside a code span from the line above,
+  // cannot change; but a line of an HTML block read as a paragraph could
+  // always open a block of its own (it would get a zero-width space even
+  // inside a code span there).
+  const spaced = new Int32Array(n + 1);
+  for (let p = 0; p < n; p++) spaced[p + 1] = spaced[p] + (pinned[p] && marks[p] & AFTER ? 1 : 0);
+  const looks: { line: (typeof lines)[number]; k: number; first: number; afterKept: boolean }[] = [];
+  let lookParagraph = -1;
+  let lookFrom = 0;
+  lines.forEach((line, k) => {
+    if (line.block >= 0) return;
+    if (line.paragraph !== lookParagraph) {
+      lookParagraph = line.paragraph;
+      lookFrom = line.lineStart;
+    }
+    const first = firstKept(line.textStart, line.lineEnd);
+    if (first < 0) return;
+    if (!wasHtml[line.textStart] && first > 0 && protectedChars[first] && protectedChars[first - 1] && !removed[first - 1]) {
+      return;
+    }
+    const afterKept = keptBefore[line.lineStart] > keptBefore[line.paragraph] || spaced[line.lineStart] > spaced[lookFrom];
+    if (line.deep) {
+      if (afterKept) return;
+      dropped.fill(1, line.prefixEnd, line.textStart);
+      drops.push(line.prefixEnd, line.textStart);
+    }
+    looks.push({ line, k, first, afterKept });
+  });
   // An HTML block read as a paragraph stays apart from text before and after
   // it, when both keep text (on a blank line in their blockquotes, above).
   const separators = new Map<number, string>();
