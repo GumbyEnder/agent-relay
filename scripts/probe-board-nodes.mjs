@@ -274,6 +274,11 @@ if (browserOn) {
   const after = await (await fetch(`${ORIGIN}/api/buzzy/nodes/browser`, { headers: authHeaders })).json();
   check("closing the window closes the server browser", after.open === null, JSON.stringify(after));
   check("the seconds it was open are counted against the plan", after.secondsLeft < info.secondsLeft, `${info.secondsLeft} → ${after.secondsLeft}`);
+  // The view has moved since the step was placed, and both cards must be on screen to drag
+  // between them: Fit everything first.
+  await page.locator(".wb-canvas").focus();
+  await page.keyboard.press("Alt+1");
+  await page.waitForTimeout(700);
   await connect(".wb-card.wb-k-browser", '.wb-card[aria-label^="Skill"]');
   const told2 = await instructions();
   check("joined to a step, BeeZilla is told the steps, in words", /Browser node \(the globe\)/.test(told2) && /It follows their recording exactly/.test(told2) && /Type “Ada” into “Your name”/.test(told2) && /Click the button “Say hello”/.test(told2), told2);
