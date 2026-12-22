@@ -750,7 +750,7 @@
     var rasterPending = false, rasterGeneration = 0;
     ["pointerdown", "pointerup", "pointermove", "click", "input", "keydown", "paste", "drop"].forEach(function (type) {
       document.addEventListener(type, function (e) {
-        if (onScreen() && rasterPending && !(type !== "keydown" && e.target && e.target.closest && e.target.closest("a, #save"))) { e.preventDefault(); e.stopImmediatePropagation(); }
+        if (rasterPending && onScreen() && !(type !== "keydown" && e.target && e.target.closest && e.target.closest("a, #save"))) { e.preventDefault(); e.stopImmediatePropagation(); }
       }, true);
     });
     function loadRaster(url) {
