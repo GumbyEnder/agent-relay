@@ -30,6 +30,7 @@ import {
   renderSheet,
   reviewDraft,
   documentToMarkdown,
+  artifactExportFormat,
 } from "./artifact";
 import {
   checkInfographicNumbers,
@@ -5420,13 +5421,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       if (round.stopped) { budgetStop = round.stopped; break; }
       const calls = reply.toolCalls;
       // CR-46 (#600): the data-sheet journey read the table — the total is not a cell,
-      // so the calculator stays; the sheet is built from the same rows, so the renderer
-      // does too. Sticky for the REST of this turn: a round that reads, then a round that
-      // only calculates, then a round that wants the sheet must still have the renderer
-      // (review 16728). Every other turn keeps the narrowing above.
+      // so the calculator stays; the sheet AND the chart are built from the same rows,
+      // so those renderers stay too. Sticky for the REST of this turn: a round that
+      // reads, then a round that only calculates, then a round that wants the sheet or
+      // the chart must still have the renderers (review 16728). Every other turn keeps
+      // the narrowing above.
       sheetToolsKept = keepSheetTools(dataSheetJob, sheetToolsKept, calls.map((tc) => tc.name));
       const laterTools = followUpTools(turnTools as Array<{ function?: { name?: string } }>, browserTurn, calls.map((tc) => tc.name), compareLegs && calcCalls < 8,
-        sheetToolsKept ? ["calculate", "render_sheet"] : []);
+        sheetToolsKept ? ["calculate", "render_sheet", "render_infographic"] : []);
       reply = await chatCompletionFull(round.followUpMessages, { model: routedModel, tools: laterTools.length ? laterTools : undefined, maxTokens: turnTools ? 4096 : undefined, signal, retry: !sideEffectRan });
       // T-16: this round replaced the previous one's reply object — its usage
       // would have been discarded with it (15665 §2), so every round's ledger
@@ -6200,6 +6202,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         today: new Date(),
       }, verifyMode);
       for (const line of verified.log) console.warn(line);
+      // The verdict lands in the turn trace, not only the log: guards_fired is where
+      // #740's false-positive rate is read before enforce is flipped. noteGuard, not
+      // noteGuardIfChanged — report mode, the default, changes no text, and a verdict
+      // recorded only when the text changed would never be recorded at all. A fully
+      // grounded turn records nothing: the rule did not fire.
+      if (verified.unverified.length > 0) noteGuard(trace, "verify_reply");
       if (verifyMode === "enforce" && verified.text !== cleanReply) cleanReply = verified.text;
     }
   }
@@ -7117,14 +7125,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         // calendar-dates: a text/calendar artifact exports as format=ics — the
         // same version-exact route, and &event=N on it is the same-origin
         // single-event .ics (never a Google/Outlook compose link).
-        const isCal = /text\/calendar/i.test(renderedDoc?.contentType ?? "");
-        const fmt = isCal
-          ? "ics"
-          : /pdf/i.test(renderedDoc?.contentType ?? "")
-            ? "pdf"
-            : /word|officedocument/i.test(renderedDoc?.contentType ?? "")
-              ? "docx"
-              : "md";
+        // A card's name and the bytes behind its link must agree (#783). The
+        // format is read from the artifact's OWN content type — an .xlsx is
+        // served as an .xlsx — never from a Word-or-Office family test, which
+        // answered "docx" for the spreadsheet MIME type and made the sheet's
+        // card point at the turn's Word document.
+        const fmt = artifactExportFormat(renderedDoc?.contentType);
+        const isCal = fmt === "ics";
         response.document = {
           filename: isCal
             ? `${(baseTitle || "dates").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "dates"}-dates.ics`

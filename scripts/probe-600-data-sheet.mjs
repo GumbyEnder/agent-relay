@@ -621,17 +621,23 @@ async function checkJourney(browser, cookie, origin, vp, ctx, standInUrl) {
       // ── What the stand-in saw ───────────────────────────────────────────
       const seen = (await standInSeen(standInUrl)).slice(mark);
       const offered = [...new Set(seen.flatMap((s) => s.tools || []))];
-      // Every user turn of every round in the slice: one round can carry a table result,
-      // a calculate result and a render result, and only the newest is `s.user`.
-      const texts = seen.flatMap((s) => (Array.isArray(s.users) && s.users.length ? s.users : [s.user || ""]));
-      const readResult = texts.find((u) => /^read_table result \(/.test(u));
-      const calcResult = texts.find((u) => /^calculate result \(/.test(u));
-      const sheetCall = texts.some((u) => /^render_sheet (?:succeeded|refused|failed)/.test(u));
+      // Every turn of every round in the slice: one round can carry a table result, a
+      // calculate result and a render result, and only the newest is `s.user`. Since CR-64
+      // (#742, c25911ad) a tool result is a role "tool" message wrapped in the untrusted
+      // fence, so it is neither a `users` entry nor a message that starts with the tool's
+      // name — read `results` too, and match the words wherever the fence put them.
+      const texts = seen.flatMap((s) => [
+        ...(Array.isArray(s.users) && s.users.length ? s.users : [s.user || ""]),
+        ...(Array.isArray(s.results) ? s.results : []),
+      ]);
+      const readResult = texts.find((u) => /read_table result \(/.test(u));
+      const calcResult = texts.find((u) => /calculate result \(/.test(u));
+      const sheetCall = texts.some((u) => /render_sheet (?:succeeded|refused|failed)/.test(u));
       // Which tools actually RAN this turn, read off the result messages the model was sent.
       const ranTools = [
         ...new Set(
           texts
-            .map((u) => (String(u).match(/^(read_table|calculate|render_sheet) (?:result|succeeded|failed|refused)/) || [])[1])
+            .map((u) => (String(u).match(/(read_table|calculate|render_sheet) (?:result|succeeded|failed|refused)/) || [])[1])
             .filter(Boolean),
         ),
       ];

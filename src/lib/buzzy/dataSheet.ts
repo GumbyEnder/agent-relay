@@ -606,3 +606,32 @@ export function buildSheetContent(
     .slice(0, 30);
   return { title: stem || "Data sheet", rows: mapped };
 }
+
+// ── The same rows, as a chart ────────────────────────────────────────────────
+
+export interface ChartBuild {
+  kind: "bar";
+  title: string;
+  rows: Array<{ label: string; value: number }>;
+}
+
+/**
+ * The chart counterpart of buildSheetContent: the SAME parsed rows, the SAME
+ * amount column, the SAME refusals — reshaped for the infographic renderer.
+ * If the table does not map to a sheet it does not map to a chart either, and
+ * a table that maps to more rows than the chart path holds (its limit is 8)
+ * offers the sheet instead of a truncated picture. Values stay numbers so the
+ * renderer's grounding sees the same figures the reply guard already vouched
+ * for — a chart is a picture of the table, never a second source of numbers.
+ */
+export function buildChartContent(
+  payload: TablePayload & { sourceFilename?: string },
+): ChartBuild | null {
+  const sheet = buildSheetContent(payload);
+  if (!sheet || sheet.rows.length > 8) return null;
+  return {
+    kind: "bar",
+    title: sheet.title === "Data sheet" ? "Data chart" : sheet.title,
+    rows: sheet.rows.map(({ label, amount }) => ({ label: label.slice(0, 32), value: amount })),
+  };
+}
