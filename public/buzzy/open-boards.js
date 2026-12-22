@@ -213,7 +213,7 @@
     }
     if (/^audio\//.test(t) || k === "audio" || k === "music") {
       var au = make("audio", "obd-media");
-      au.controls = true;
+      au.setAttribute("data-bz-player", ""); au.setAttribute("data-bz-wave", "");
       au.preload = "none";
       au.src = u;
       au.setAttribute("aria-label", "Play " + name);
@@ -221,7 +221,7 @@
     }
     if (/^video\//.test(t) || k === "video") {
       var v = make("video", "obd-media");
-      v.controls = true;
+      v.setAttribute("data-bz-player", "");
       v.preload = "none";
       v.src = u;
       v.setAttribute("aria-label", "Play " + name);

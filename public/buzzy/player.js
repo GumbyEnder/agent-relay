@@ -1,0 +1,132 @@
+/* Shared square player. Mounting preserves the original media element and its listeners. */
+(function () {
+  "use strict";
+  if (window.BeeZillaPlayer) return;
+  const selector = 'audio[data-bz-player],video[data-bz-player]';
+  const mounted = new WeakMap();
+  const icons = {
+    Play:"M6 3v18l15-9z", Pause:"M5 4h5v16H5zM14 4h5v16h-5z",
+    Mute:"M3 8h5l5-4v16l-5-4H3zM16 8q4 4 0 8l-1-1q3-3 0-6zM19 5q7 7 0 14l-1-1q6-6 0-12z", Unmute:"M3 8h5l5-4v16l-5-4H3zM16 8l6 7-1 1-6-7zM21 7l1 1-6 8-1-1z",
+    "Full screen":"M3 3h7v2H5v5H3zm11 0h7v7h-2V5h-5zM3 14h2v5h5v2H3zm16 0h2v7h-7v-2h5z",
+    "Exit full screen":"M3 8h5V3h2v7H3zm11-5h2v5h5v2h-7zM3 14h7v7H8v-5H3zm11 0h7v2h-5v5h-2z"
+  };
+  const make = (tag, cls) => Object.assign(document.createElement(tag), { className: cls });
+  function label(button, name) {
+    if (button.getAttribute("aria-label") === name) return;
+    button.title = name;
+    button.setAttribute("aria-label", name);
+    button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="' + icons[name] + '"/></svg>';
+  }
+  function button(action) {
+    const b = make("button", "bz-player-button");
+    b.type = "button";
+    b.addEventListener("click", action);
+    return b;
+  }
+  function slider(name, step) {
+    const shell = make("label", "bz-player-slider");
+    const b = make("input", "bz-player-range");
+    b.type = "range"; b.min = 0; b.max = 100; b.step = step;
+    b.setAttribute("aria-label", name);
+    shell.append(b);
+    return { shell, b };
+  }
+  function seconds(t) {
+    t = Number.isFinite(t) ? Math.floor(t) : 0;
+    const hh = Math.floor(t / 3600), mm = Math.floor(t % 3600 / 60);
+    return (hh ? hh + ":" + String(mm).padStart(2,"0") : mm) + ":" + String(t % 60).padStart(2,"0");
+  }
+  function mount(media) {
+    if (mounted.has(media)) return mounted.get(media);
+    if (media.localName === "video") media.playsInline = true;
+    const frame = make("div", "bz-player");
+    const panel = make("div", "bz-player-controls");
+    panel.setAttribute("role","group");
+    panel.setAttribute("aria-label", media.getAttribute("aria-label") || (media.localName === "video" ? "Video controls" : "Audio controls"));
+    const status = make("span", "bz-player-status");
+    status.role = "status";
+    const time = make("span", "bz-player-time");
+    const seek = slider("Playback position", 0.1);
+    const volume = slider("Volume", 1);
+    volume.shell.classList.add("bz-player-volume");
+    const play = button(() => {
+      status.textContent = "";
+      if (!media.paused) { media.pause(); return; }
+      media.play().catch(() => { status.textContent = "Playback could not start."; });
+    });
+    const mute = button(() => {
+      if (!media.muted && media.volume === 0) media.volume = 1;
+      else media.muted = !media.muted;
+    });
+    const fullscreen = media.localName === "video" && frame.requestFullscreen && document.fullscreenEnabled ? button(async () => {
+      try {
+        if (document.fullscreenElement === frame) await document.exitFullscreen();
+        else await frame.requestFullscreen();
+      } catch { status.textContent = "Full screen is unavailable."; }
+    }) : null;
+    function sync() {
+      const d = media.duration;
+      const canSeek = Number.isFinite(d) && d > 0;
+      const f = canSeek ? (100 * media.currentTime / d) : 0;
+      const v = media.muted ? 0 : 100 * media.volume;
+      seek.b.disabled = !canSeek; seek.b.value = f; volume.b.value = v;
+      seek.shell.style.setProperty("--fill", f + "%"); volume.shell.style.setProperty("--fill", v + "%");
+      seek.b.setAttribute("aria-valuetext", seconds(media.currentTime) + " of " + (canSeek ? seconds(d) : "unknown duration"));
+      volume.b.setAttribute("aria-valuetext", Math.round(v) + "%");
+      time.textContent = seconds(media.currentTime) + " / " + (canSeek ? seconds(d) : "–");
+      label(play, media.paused || media.ended ? "Play" : "Pause");
+      label(mute, media.muted || !media.volume ? "Unmute" : "Mute");
+      if (fullscreen) label(fullscreen, document.fullscreenElement === frame ? "Exit full screen" : "Full screen");
+    }
+    seek.b.addEventListener("input", () => {
+      if (!seek.b.disabled) media.currentTime = media.duration * Number(seek.b.value) / 100;
+    });
+    volume.b.addEventListener("input", () => {
+      media.volume = Number(volume.b.value) / 100;
+      media.muted = false;
+    });
+    for (const ev of ["pointerdown","pointerup","keydown","keyup","click","dblclick"]) {
+      panel.addEventListener(ev, e => e.stopPropagation());
+    }
+    panel.addEventListener("dragstart", e => { e.preventDefault(); e.stopPropagation(); });
+    for (const ev of ["play","pause","ended","loadedmetadata","durationchange","emptied","timeupdate","seeked","volumechange","fullscreenchange"]) {
+      media.addEventListener(ev, sync);
+    }
+    frame.addEventListener("fullscreenchange", sync);
+    const addWave = () => {
+      if (!media.hasAttribute("data-bz-wave") || !window.BeeZillaWave?.decorate || seek.shell.querySelector("canvas")) return;
+      seek.shell.prepend(window.BeeZillaWave.decorate(media));
+      seek.shell.classList.add("bz-player-has-wave");
+    };
+    mounted.set(media, { play });
+    media.before(frame);
+    frame.append(media,panel);
+    panel.append(play,seek.shell,time,mute,volume.shell);
+    if (fullscreen) panel.append(fullscreen);
+    panel.append(status);
+    addWave();
+    sync();
+    return mounted.get(media);
+  }
+  function scan(root) {
+    if (root.matches?.(selector)) mount(root);
+    root.querySelectorAll?.(selector).forEach(media => {
+      if (!mounted.has(media)) mount(media);
+    });
+  }
+  window.BeeZillaPlayer = { mount };
+  window.addEventListener("bz-wave-ready", () => document.querySelectorAll(selector).forEach(media => {
+    if (!mounted.has(media)) return;
+    const seek = media.parentElement?.querySelector(".bz-player-slider");
+    if (!media.hasAttribute("data-bz-wave") || !seek || seek.querySelector("canvas")) return;
+    seek.prepend(window.BeeZillaWave.decorate(media));
+    seek.classList.add("bz-player-has-wave");
+  }));
+  new MutationObserver(changes => {
+    for (const change of changes) {
+      if (change.type === "attributes") scan(change.target);
+      else for (const node of change.addedNodes) if (node.nodeType === 1 && node.isConnected) scan(node);
+    }
+  }).observe(document.documentElement,{ childList:true, subtree:true,attributes:true,attributeFilter:["data-bz-player"] });
+  scan(document);
+})();
