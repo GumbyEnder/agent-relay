@@ -1121,11 +1121,26 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
     const line = container.fill >= 0 && container.more ? lineAt.get(container.fill) : undefined;
     if (!line || line.textStart <= line.lineStart || ownBefore[line.lineEnd] !== ownBefore[line.textStart]) continue;
     if (nextRemovedFrom(line.textStart) >= line.lineEnd) continue;
-    for (let p = line.lineStart; p < line.textStart; p++) if (quoteMarkers[p] || listMarkers[p]) stays[p] = 1;
-    openers.push(line.textStart - 1);
+    // Only its blockquote markers: the marker of an item that opens on this
+    // line stays or goes by the item rule (an item that held only the player
+    // goes with its marker, and so does what opened in it there). The
+    // zero-width space goes right before the first marker that goes, where
+    // the line's indentation is still that of the containers that stay:
+    // after it, what that marker's item took would be indented code.
+    let at = line.textStart - 1;
+    for (let p = line.lineStart; p < line.textStart; p++) {
+      if (listMarkers[p] && !stays[p]) {
+        at = p - 1;
+        break;
+      }
+      if (quoteMarkers[p]) stays[p] = 1;
+    }
+    openers.push(at);
   }
   // A line that held removed markup and keeps nothing else goes whole: its
-  // blockquote markers go, and the markers of the items that go.
+  // blockquote markers go, and the markers of the items that go. When the
+  // line stays for a marker that stays, the markers of the items that go
+  // still go: those items held only removed markup.
   let gone = false;
   for (let from = 0; from < n;) {
     let to = text.indexOf("\n", from);
@@ -1133,8 +1148,12 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
     if (nextRemovedFrom(from) < to && ownBefore[to] === ownBefore[from]) {
       let keeps = false;
       for (let p = from; p < to && !keeps; p++) keeps = stays[p] === 1;
-      for (let p = from; p < to && !keeps; p++) {
-        if (quoteMarkers[p] || listMarkers[p]) {
+      // After an item's marker that goes, the blockquotes that opened in
+      // that item go too.
+      let inGone = false;
+      for (let p = from; p < to; p++) {
+        if (listMarkers[p] && !stays[p]) inGone = true;
+        if ((listMarkers[p] && !stays[p]) || (quoteMarkers[p] && (!keeps || (inGone && !stays[p])))) {
           removed[p] = 1;
           gone = true;
         }
