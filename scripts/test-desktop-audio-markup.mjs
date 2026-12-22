@@ -733,22 +733,26 @@ const ownChecks = [
   ["an emptied list item keeps all the spacing after its marker (it sets where the item's text starts)", '* \t<audio></audio>\n    <!--\n  <audio></audio>x', '* \t\u200b\n    <!--\n  x'],
   ["an item's first line after an empty marker line keeps a zero-width space: the item goes on past a blank line", '*\n  <audio>\n\n  ```\n-<audio>`', '*\n  \u200b\n\n  ```\n-`'],
   ["so text after that blank line stays text in the item", '-\n  <audio></audio>\n\n    <audio></audio>y', '-\n  \u200b\n\n    y'],
-  ["the same when that line opens a blockquote or a list item (a list item that held only the player goes with its marker)", '*\n  ><audio>\n\n  ```\n-<audio>`\n\n*\n  - <audio></audio>\n\n  more', '*\n  >\u200b\n\n  ```\n-`\n\n*\n  \u200b\n\n  more'],
+  ["the same when that line opens a blockquote or a list item", '*\n  ><audio>\n\n  ```\n-<audio>`\n\n*\n  - <audio></audio>\n\n  more', '*\n  >\u200b\n\n  ```\n-`\n\n*\n  - \u200b\n\n  more'],
   ["no such line when the item keeps nothing more", '*\n  <audio></audio>\n\nout', '*\n\nout'],
   ["such a line holding a blockquote stays apart from code after it that its HTML block ended at", '*\n  ><div><audio></div>\n      <audio>', '*\n  >\u200b\n  >\n      <audio>'],
   ["a line of = after an emptied item's zero-width space stays text", '* <audio>\n  =\n      <audio>x', '* \u200b\n  \u200b=\n      x'],
   ["a list item's player line before a lazy line keeps the item open, so a fence later in it stays in it", '- a\n\n  <audio></audio>\nb\n  ```\n-<audio>x', '- a\n\n  \u200b\nb\n  ```\n-x'],
   ["no such line when the next text is in the item", '- a\n\n  <audio></audio>\n  b', '- a\n\n  b'],
-  // Round 15 review (DeepSeek, in parts): a list item that held only the
-  // player goes with its marker even when its line stays for another
-  // container (an item that keeps more, or a blockquote around it).
-  ["fifteenth review: an emptied item on an empty item's first line goes with its marker", '*\n  - <audio>\n\n  after', '*\n  \u200b\n\n  after'],
-  ["an emptied item inside an item that keeps more goes with its marker", '- - <audio></audio>\n\n  more', '- \u200b\n\n  more'],
-  ["so the markers left make no thematic break, and text stays text", '- - - <audio></audio>\n\n    more', '- - \u200b\n\n    more'],
-  ["the same after an ordered item's marker", '1. - <audio></audio>\n\n   more', '1. \u200b\n\n   more'],
-  ["the same in a blockquote, whose markers stay", '> *\n>   - <audio></audio>\n>\n>   after', '> *\n>   \u200b\n>\n>   after'],
-  ["the zero-width space goes where the marker that goes was, so what the marker's item took makes no indented code", '*\n     - <div><audio></div>\n  t', '*\n     \u200b\n  t'],
-  ["a blockquote that opened in an item that goes goes with it", '*\n  - > <audio></audio>\n\n  after', '*\n  \u200b\n\n  after'],
+  // Round 15 review (DeepSeek, in parts). A line that stays for one of its
+  // markers keeps all of them, the marker of an inner item that held only
+  // the player too: taking it away could let the next line go on with what
+  // is left of the line (indented code would then read as text). When those
+  // list markers alone would read as a thematic break, the last item gets a
+  // zero-width space as its text.
+  ["fifteenth review: an emptied item on an empty item's first line keeps its marker, with a zero-width space", '*\n  - <audio>\n\n  after', '*\n  - \u200b\n\n  after'],
+  ["taking that marker away would let indented code after it go on with that line as text", '*\n     - <div><audio></div>\n      <audio>', '*\n     - \u200b\n\n      <audio>'],
+  ["the same in a blockquote", '> *\n>      - <div><audio></div>\n>       <audio>', '> *\n>      - \u200b\n>\n>       <audio>'],
+  ["an emptied item inside an item that keeps more keeps its marker too", '- - <audio></audio>\n\n  more', '- -\n\n  more'],
+  ["markers left on such a line make no thematic break: the last item gets a zero-width space, and text stays text", '- - - <audio></audio>\n\n    more', '- - - \u200b\n\n    more'],
+  ["the same with * markers", '* * * <audio></audio>\n\n    more', '* * * \u200b\n\n    more'],
+  ["the same with CRLF line ends", '- - - <audio></audio>\r\n\r\n    more', '- - - \u200b\r\n\r\n    more'],
+  ["the same when the next line left that item", '- - - <div><audio></div>\n    x', '- - - \u200b\n\n    x'],
   ["an item that keeps more keeps its marker there", '*\n  - <audio>\n    more\n\n  after', '*\n  - \u200b\n    more\n\n  after'],
   ["a fence closed by a quoted line that held only the player stays closed", '> - ```\n>   code\n> <audio></audio>\n>\n> x', '> - ```\n>   code\n> \u200b\n>\n>\n> x'],
   ["indented text after an emptied paragraph line opens no fence", 'x\n\n<audio></audio>\n    <audio></audio>~~~\nnot code', 'x\n\n\u200b~~~\nnot code'],

@@ -1121,42 +1121,35 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
     const line = container.fill >= 0 && container.more ? lineAt.get(container.fill) : undefined;
     if (!line || line.textStart <= line.lineStart || ownBefore[line.lineEnd] !== ownBefore[line.textStart]) continue;
     if (nextRemovedFrom(line.textStart) >= line.lineEnd) continue;
-    // Only its blockquote markers: the marker of an item that opens on this
-    // line stays or goes by the item rule (an item that held only the player
-    // goes with its marker, and so does what opened in it there). The
-    // zero-width space goes right before the first marker that goes, where
-    // the line's indentation is still that of the containers that stay:
-    // after it, what that marker's item took would be indented code.
-    let at = line.textStart - 1;
-    for (let p = line.lineStart; p < line.textStart; p++) {
-      if (listMarkers[p] && !stays[p]) {
-        at = p - 1;
-        break;
-      }
-      if (quoteMarkers[p]) stays[p] = 1;
-    }
-    openers.push(at);
+    for (let p = line.lineStart; p < line.textStart; p++) if (quoteMarkers[p] || listMarkers[p]) stays[p] = 1;
+    openers.push(line.textStart - 1);
   }
   // A line that held removed markup and keeps nothing else goes whole: its
-  // blockquote markers go, and the markers of the items that go. When the
-  // line stays for a marker that stays, the markers of the items that go
-  // still go: those items held only removed markup.
+  // blockquote markers go, and the markers of the items that go. A line that
+  // stays for a marker that stays keeps all its markers (taking an inner
+  // item's marker away would let the next line go on with the line's text);
+  // when those list markers alone would read as a thematic break
+  // (`'- - - <audio></audio>'`), its last item gets a zero-width space as its
+  // text (`ruled`, see `pinned`).
   let gone = false;
+  const ruled = new Set<number>();
   for (let from = 0; from < n;) {
     let to = text.indexOf("\n", from);
     if (to < 0) to = n;
     if (nextRemovedFrom(from) < to && ownBefore[to] === ownBefore[from]) {
       let keeps = false;
       for (let p = from; p < to && !keeps; p++) keeps = stays[p] === 1;
-      // After an item's marker that goes, the blockquotes that opened in
-      // that item go too.
-      let inGone = false;
-      for (let p = from; p < to; p++) {
-        if (listMarkers[p] && !stays[p]) inGone = true;
-        if ((listMarkers[p] && !stays[p]) || (quoteMarkers[p] && (!keeps || (inGone && !stays[p])))) {
+      for (let p = from; p < to && !keeps; p++) {
+        if (quoteMarkers[p] || listMarkers[p]) {
           removed[p] = 1;
           gone = true;
         }
+      }
+      if (keeps) {
+        const end = to > from && text[to - 1] === "\r" ? to - 1 : to;
+        let left = "";
+        for (let p = from; p < end; p++) if (!removed[p] && !quoteMarkers[p]) left += text[p];
+        if (/^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(left)) ruled.add(end);
       }
     }
     from = to + 1;
@@ -1204,7 +1197,9 @@ function stripAudioPass(text: string, prior: Dissolved | undefined, last: boolea
   const pinned = new Uint8Array(n);
   for (const item of items) {
     const gap = item.markerEnd;
-    if (!item.container.more || gap >= item.lineEnd || (text[gap] !== " " && text[gap] !== "\t")) continue;
+    const after = ruled.has(item.lineEnd) ? listMarkers.indexOf(1, gap) : 0;
+    const last = ruled.has(item.lineEnd) && (after < 0 || after >= item.lineEnd);
+    if (!(item.container.more || last) || gap >= item.lineEnd || (text[gap] !== " " && text[gap] !== "\t")) continue;
     if (firstKept(gap, item.lineEnd) >= 0 || nextRemovedFrom(gap) >= item.lineEnd) continue;
     // All the whitespace up to the removal stays: it sets where the item's
     // text starts, and so which later lines go on in it.
