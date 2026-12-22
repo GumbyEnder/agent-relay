@@ -1735,6 +1735,7 @@
   <link rel="stylesheet" href="/buzzy/voice-stage.css" />
   <link rel="stylesheet" href="/buzzy/whiteboard.css" />
   <link rel="stylesheet" href="/buzzy/board-nodes.css" />
+  <link rel="stylesheet" href="/buzzy/board-trace.css" />
   <link rel="stylesheet" href="/buzzy/calm.css" />
   <link rel="stylesheet" href="/buzzy/oneboard.css" />
   <link rel="stylesheet" href="/buzzy/share.css" />
@@ -6977,6 +6978,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
                 metrics.spoken = true;
               }
             }
+          } else if (ev === "trace") {
+            // The "How it works" box: each step of this turn and each model it calls, as it happens.
+            // Once they have moved on, kept for the end of the turn: its own board gets them then.
+            if (!current()) { if (late) late.push({ trace: payload }); }
+            else if (window.__bzTrace) window.__bzTrace(payload);
           } else if (ev === "flow") {
             // The live whiteboard: agent.md, each skill, each output, as it happens —
             // on this turn's own board only.
@@ -7102,6 +7108,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               mountLiveBubble(liveBubble);
             }
             liveBubble.textContent = liveText;
+          } else if (ev === "trace") {
+            if (!current()) { if (late) late.push({ trace: payload }); } else if (window.__bzTrace) window.__bzTrace(payload);
           } else if (ev === "flow") {
             if (!current()) { if (late) late.push(payload); }
             else if (window.__bzFlow) window.__bzFlow(payload);
@@ -8400,7 +8408,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var out = !!chatState._signedOut;
       input.disabled = out;
       send.disabled = out;
-      if (!out) { try { input.focus(); } catch (_) {} }
+      if (!out) focusComposer(input);
     }
 
     // The composer's "Do it" control. A pressed button is a clearer instruction
@@ -8408,6 +8416,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // the server skips the interview and plan-then-confirm entirely.
     var pendingExecute = false;
     var chatSendInFlight = false;
+    // A reply gives the Talk box the keys again, unless the person has moved to another box while
+    // waiting (a chat on the Idea Board, a card being edited): what they type next belongs there.
+    function focusComposer(input) {
+      var a = document.activeElement;
+      if (a && a !== input && (a.isContentEditable || /^(TEXTAREA|INPUT|SELECT)$/.test(a.tagName))) return;
+      try { input.focus(); } catch (_) {}
+    }
     async function sendChatMessage() {
       const input = document.getElementById("chatInput");
       const text = input.value.trim();
@@ -8877,7 +8892,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           } else {
             input.disabled = false;
             document.getElementById("chatSend").disabled = false;
-            input.focus();
+            focusComposer(input);
           }
         }
       }
@@ -9800,6 +9815,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 <script src="/buzzy/orchestration.js"></script>
 <script src="/buzzy/videobook-motion.js"></script>
 <script src="/buzzy/videobook.js"></script>
+<script src="/buzzy/board-trace.js"></script>
 <script src="/buzzy/whiteboard.js"></script>
 <script src="/buzzy/board-nodes.js"></script>
 <script src="/buzzy/voice-stage.js"></script>

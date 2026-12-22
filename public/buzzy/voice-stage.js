@@ -382,6 +382,12 @@
     else if (step.kind === "output" && step.state !== "running") holdFace("done", 2400);
     else paintFace();
   };
+  // The "How it works" box (board-trace.js): each step the turn takes, and each model it calls.
+  window.__bzTrace = function (ev) {
+    if (!ev || !ev.turn) return;
+    if (!board) openBoard();
+    if (board && board.trace) board.trace(ev);
+  };
   // When the reply lands: anything it produced that the stream did not already put
   // on the board (an older server, a document, a turn without a stream) goes up now.
   function flowIdFor(url) {

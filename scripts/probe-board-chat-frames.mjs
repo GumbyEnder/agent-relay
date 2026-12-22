@@ -165,7 +165,7 @@ async function putPicture(title, colours, at) {
 // ── A. the rail ──────────────────────────────────────────────────────────────
 console.log("\nA. The rail");
 const rail = await page.evaluate(() => [...document.querySelectorAll(".wb-toolbar .wb-tool[data-group]")].map((b) => `${b.getAttribute("data-group")}:${(b.querySelector(".wb-key") || {}).textContent}`));
-check("Select, Move the board, then Chat and writing on C, then the rest", rail.join(",") === "select:V,hand:H,chat:C,agent:A,draw:D,video:F,upload:U", rail.join(","));
+check("Select, Move the board, then Chat and writing on C, then the rest", rail.join(",") === "select:V,hand:H,chat:C,agent:A,draw:D,video:F,upload:U,image:I", rail.join(","));
 await page.locator('.wb-tool[data-group="chat"]').click();
 await page.waitForTimeout(200);
 const chatOpts = await page.locator(".wb-fly-item strong").allInnerTexts();
@@ -329,6 +329,9 @@ await shot("04-menu-empty-board");
 await page.keyboard.press("Escape");
 await page.waitForTimeout(150);
 check("Esc closes the menu", !(await page.locator(".wb-menu").isVisible()));
+// Everything in view first (the "How it works" box beside the Chat card moves where things land).
+await press("Alt+1");
+await page.waitForTimeout(500);
 const pbx = await picNode.boundingBox();
 await page.mouse.click(pbx.x + pbx.width / 2, pbx.y + pbx.height / 2, { button: "right" });
 await page.waitForTimeout(250);
@@ -336,7 +339,8 @@ const cardMenu = await page.locator(".wb-menu-item > span:first-child").allInner
 check("a right-click on a picture: Ask about this, Edit, Animate it, Download, Copy, Cut, Duplicate, front, back, group, Remove",
   ["Ask about this", "Animate it", "Download", "Copy", "Cut", "Duplicate", "Bring to front", "Send to back", "Group in an area", "Remove"].every((x) => cardMenu.includes(x)), cardMenu.join("|"));
 await shot("05-menu-card");
-await page.mouse.click(sm[0], sm[1]);         // the house rule: nothing closes on a press outside it
+const away = await emptySpot();               // found afresh: the menu is open over the board now
+await page.mouse.click(away[0], away[1]);     // the house rule: nothing closes on a press outside it
 await page.waitForTimeout(200);
 check("a press elsewhere leaves it open (only Esc or its X close it)", await page.locator(".wb-menu").isVisible());
 await page.locator(".wb-menu-x").click();

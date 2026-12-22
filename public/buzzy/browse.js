@@ -967,13 +967,34 @@
         '<p class="ob-item-sub">' + esc(c.summary || n) + "</p></div>" +
         '<div class="ob-item-tools"><button type="button" class="bz-pin" data-pin="' + esc(c.id) + '" aria-pressed="' + pinned +
         '" aria-label="' + esc("Pin to the top: " + rowTitle) + '" title="' + pinTip + '">' + PIN_SVG + "</button>" +
-        '<button type="button" class="ob-go" data-open="' + esc(c.id) + '" aria-label="' + esc("Open " + rowTitle) + '">Open</button></div></div>';
+        '<button type="button" class="ob-go" data-open="' + esc(c.id) + '" aria-label="' + esc("Open " + rowTitle) + '">Open</button>' +
+        // In the BeeZilla app on a computer, the chat is also a file (localFolder.ts): show it there.
+        '<button type="button" class="ob-go ob-folder" data-folder="' + esc(c.id) + '" aria-label="' + esc("Show in folder: " + rowTitle) + '"' +
+        (h.folderHere ? "" : " hidden") + ">Show in folder</button></div></div>";
     }).join("") +
       // The list stops at 60 (pinned first, then the most recent); say so, so the rest are not simply gone.
       (shown.length > 60 ? '<p class="ob-empty">' + (shown.some(function (s) { return s.pinned; })
         ? "Showing 60: pinned first, then the most recent. Search finds the rest."
         : "Showing the 60 most recent. Search finds the older ones.") + "</p>" : "");
     if (window.BeeZillaAgents && window.BeeZillaAgents.fillFaces) window.BeeZillaAgents.fillFaces(listEl);
+  }
+
+  // Show in folder (the BeeZilla app on a computer, localFolder.ts): that computer's own file
+  // window opens with the chat's file picked.
+  function showChatInFolder(btn) {
+    // Kept on the button: a second click while "Shown in your folder" is up must not keep that.
+    var was = btn.getAttribute("data-was") || btn.textContent;
+    btn.setAttribute("data-was", was);
+    btn.disabled = true;
+    btn.textContent = "Opening…";
+    fetch("/api/buzzy/folder", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thing: "chat:" + btn.getAttribute("data-folder") }) })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok && j && j.ok, j: j }; }); })
+      .then(function (res) {
+        btn.disabled = false;
+        btn.textContent = res.ok ? "Shown in your folder" : was;
+        if (!res.ok) btn.title = (res.j && res.j.error) || "It couldn't be shown.";
+        setTimeout(function () { if (btn.isConnected) btn.textContent = was; }, 4000);
+      }, function () { btn.disabled = false; btn.textContent = was; });
   }
 
   function histTime(v) { return typeof v === "number" ? v : (Date.parse(v) || 0); }
@@ -1132,12 +1153,20 @@
         loaded: false,
         seq: 0,
         off: null,
+        folderHere: false, // the BeeZilla app on a computer keeps each chat as a file too
       };
       hist = h;
       paintHistBots(h);
+      fetch("/api/buzzy/folder", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (fj) {
+        if (hist !== h || !fj || !fj.local) return;
+        h.folderHere = true;
+        Array.prototype.forEach.call(h.listEl.querySelectorAll("[data-folder]"), function (b) { b.hidden = false; });
+      }, function () { /* the website: no folder to show */ });
       h.listEl.addEventListener("click", function (e) {
         var pin = e.target.closest ? e.target.closest("[data-pin]") : null;
         if (pin) { pinSession(h, pin.getAttribute("data-pin")); return; }
+        var fb = e.target.closest ? e.target.closest("[data-folder]") : null;
+        if (fb) { showChatInFolder(fb); return; }
         var b = e.target.closest ? e.target.closest("[data-open]") : null;
         if (!b) return;
         var c = h.sessions.filter(function (s) { return s.id === b.getAttribute("data-open"); })[0];
