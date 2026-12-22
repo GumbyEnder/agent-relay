@@ -465,15 +465,11 @@
       // while a panel is open over the page: Settings and Feedback stay open while you type here, and
       // their own Esc (nav.js) closes the top one first, leaving the focus in the search, so the
       // next Esc clears it.
-      function panelOpen() {
-        var settings = document.getElementById("bzSettings");
-        var feedback = document.getElementById("bzFeedback");
-        return !!((settings && !settings.hidden) || (feedback && feedback.classList.contains("open") && !feedback.classList.contains("min")));
-      }
-      main.addEventListener("keydown", function (e) {
-        if (e.key !== "Escape" || !q.value) return;
+      // On window, so it runs after nav.js's handlers: they skip an Esc that is already marked
+      // handled, and a panel that takes one marks it, which also stops the box clearing itself.
+      window.addEventListener("keydown", function (e) {
+        if (e.key !== "Escape" || e.defaultPrevented || !q.value || !main.contains(e.target)) return;
         e.preventDefault();               // a search box clears itself on Esc in some browsers: this page decides
-        if (panelOpen()) return;
         q.value = "";
         render();
         q.focus();
