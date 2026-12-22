@@ -125,6 +125,7 @@ for (const f of readdirSync(new URL('../public/buzzy/', import.meta.url)).filter
   assert.deepEqual([...wraps[1].split(/,\s*/), '[data-bz-shaped-field]'].sort(), fieldRule[1].split(/,\s*/).sort(), 'shapes.css and shapes.js name the same boxes');
   assert.match(shapeScript, /function shapeFields\(list\)/, 'the boxes get a whole outline (a clip cuts a CSS border off the slants)');
   assert.match(shapeScript, /\(job\.paint \? line : 2 \* line\)/, 'the outline sits on the clip edge at twice the border width');
+  assert.match(shapeScript, /function boxSize\(s\)[\s\S]*?size = el\.offsetWidth \? boxSize\(s\)/, 'the outline is drawn at the true size: rounded up, a full Talk box lost its bottom line in Firefox and Safari');
   // Every kind of text field is looked at, now and when a page adds one, and marked if it draws a box.
   const kinds = shapeScript.match(/var textSelector = 'textarea, input:not\(\[type\]\), ' \+ \[([^\]]+)\]/);
   assert.ok(kinds, 'shapes.js finds text fields by kind, not by a list of names');

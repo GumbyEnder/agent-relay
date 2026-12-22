@@ -146,6 +146,15 @@
   }
   function seen(color) { return !!color && color !== 'transparent' && !/^rgba\([^)]*,\s*0\s*\)$/.test(color); }
   function edge(s, side) { return parseFloat(s['border' + side + 'Width']) > 0 && !/^(none|hidden)$/.test(s['border' + side + 'Style']) && seen(s['border' + side + 'Color']); }
+  // The box's true size, edge to edge, in fractions of a pixel: offsetHeight rounds, and an outline drawn
+  // half a pixel too tall loses its bottom line under the clip. (Not the rect on screen: the board zooms.)
+  function boxSize(s) {
+    var whole = s.boxSizing === 'border-box';
+    function side(size, a, b) {
+      return parseFloat(s[size]) + (whole ? 0 : [a, b].reduce(function (n, k) { return n + parseFloat(s['padding' + k]) + parseFloat(s['border' + k + 'Width']); }, 0));
+    }
+    return [side('width', 'Left', 'Right') || 0, side('height', 'Top', 'Bottom') || 0];
+  }
   // A box of its own: a line above and below, or a fill unlike what it sits on. An underline is not a box.
   function drawsBox(el, s) {
     return (edge(s, 'Top') && edge(s, 'Bottom')) || (seen(s.backgroundColor) && s.backgroundColor !== opaqueBackground(el));
@@ -165,7 +174,7 @@
       return job;
     });
     jobs.forEach(function (job) {
-      var el = job.el, s = getComputedStyle(el), w = el.offsetWidth, h = el.offsetHeight;
+      var el = job.el, s = getComputedStyle(el), size = el.offsetWidth ? boxSize(s) : [0, 0], w = r2(size[0]), h = r2(size[1]);
       job.shaped = job.text
         ? !el.hasAttribute('data-bz-native') && !(el.parentElement && el.parentElement.closest(wrapSelector)) && drawsBox(el, s)
         : job.paint || s.clipPath !== 'none';
@@ -196,8 +205,12 @@
         el.toggleAttribute('data-bz-shaped-field', job.shaped);
         if (job.shaped && job.tip) el.style.setProperty('--bz-tip', r2(job.tip) + 'px'); else if (!job.shaped) el.style.removeProperty('--bz-tip');
       }
-      if (job.layer) ['background-image', 'background-origin', 'background-repeat'].forEach(function (k, i) { el.style.setProperty(k, job.layer[i], 'important'); });
-      if (job.paint && job.layer) { el.style.setProperty('background-color', 'transparent', 'important'); el.style.setProperty('border-color', 'transparent', 'important'); el.style.setProperty('box-shadow', 'none', 'important'); }
+      if (job.layer) {
+        ['background-image', 'background-origin', 'background-repeat'].forEach(function (k, i) { el.style.setProperty(k, job.layer[i], 'important'); });
+        // The drawn line replaces the border, or the border would lie over its outer pixel above and below.
+        el.style.setProperty('border-color', 'transparent', 'important');
+        if (job.paint) { el.style.setProperty('background-color', 'transparent', 'important'); el.style.setProperty('box-shadow', 'none', 'important'); }
+      }
       if (job.pad) ['padding-left', 'padding-right'].forEach(function (k, i) { if (job.pad[i]) el.style.setProperty(k, job.pad[i] + 'px', 'important'); });
       if (job.shaped && fieldResize) fieldResize.observe(el, {box:'border-box'});
     });
