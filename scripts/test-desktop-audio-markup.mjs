@@ -296,6 +296,15 @@ test("speed: blank lines under a deeply nested list are processed quickly", () =
   assert.ok(ms < 1000, `took ${ms.toFixed(1)} ms of CPU`);
 });
 
+test("speed: a line indented into a very deep list after a removed block is processed quickly", () => {
+  // Each list item the line could go on in read the whole indentation again.
+  const depth = 50_000;
+  const text = '- '.repeat(depth) + 'a\n' + ' '.repeat(2 * (depth - 1)) + '<div><audio></audio></div>\n' + ' '.repeat(2 * depth - 2) + 'x';
+  const [result, ms] = cpuMs(() => sanitizer.stripAttachedAudioMarkup(text));
+  assert.equal(result, '- '.repeat(depth) + 'a\n\n' + ' '.repeat(2 * depth - 2) + 'x');
+  assert.ok(ms < 2500, `took ${ms.toFixed(1)} ms of CPU`);
+});
+
 test("speed: many list markers on one line are processed quickly", () => {
   // A thematic-break check after each marker rescanned the rest of the line.
   const markers = '- '.repeat(100_000) + 'a';
@@ -768,6 +777,33 @@ const ownChecks = [
   ["kept dashes after the player that would make a thematic break are kept apart", '- <audio></audio>- -\n\n    more', '- \u200b- -\n\n    more'],
   ["a dash kept as text right before the player makes no thematic break with the markers before it", '- - -<audio></audio>\n\n    more', '- - \u200b-\n\n    more'],
   ["the same under an outer bullet of another kind", '* - - -<audio></audio>\n\n      more', '* - - \u200b-\n\n      more'],
+  // Round 19 review (DeepSeek, testing the real code). An item numbered
+  // other than 1 (or an empty one) cannot interrupt a paragraph: where a
+  // removal brings it right after a paragraph in the containers it stays in,
+  // a blank line keeps the list a list.
+  ["nineteenth review: an item numbered 2 after a removed first item does not go on with the paragraph before it", 'a\n1. <audio></audio>\n2. item', 'a\n\n2. item'],
+  ["the same in a reply that lists its players", 'Listen to these:\n1. <audio src="a.mp3"></audio>\n2. The second one is text', 'Listen to these:\n\n2. The second one is text'],
+  ["the same in a list item", '- a\n  1. <audio></audio>\n  2. item', '- a\n\n  2. item'],
+  ["the same in a blockquote", '> a\n> 1. <audio></audio>\n> 2. item', '> a\n>\n> 2. item'],
+  ["the same in a new blockquote", '> a\n1. <audio></audio>\n> 2. item', '> a\n\n> 2. item'],
+  ["the same in a list item in a blockquote", '> - a\n>   1. <audio></audio>\n>   2. item', '> - a\n>\n>   2. item'],
+  ["the same with CRLF line ends", 'a\r\n1. <audio></audio>\r\n2. item', 'a\r\n\r\n2. item'],
+  ["the same after an item kept for what follows it", 'a\n- <audio></audio>\n  1. <audio></audio>\n  2. item', 'a\n- \u200b\n\n  2. item'],
+  ["a blockquote a removed line opened, the line opens again: nothing to add", 'a\n> 1. <audio></audio>\n> 2. item', 'a\n> 2. item'],
+  // A line that leaves the paragraph's blockquote starts a list at any
+  // number (in cmark and commonmark.js the list marker is checked against
+  // the last container the line matched, not the paragraph): nothing to add.
+  ["a line that leaves the blockquote starts its list at 2 as it did", '> a\n1. <audio></audio>\n2. item', '> a\n2. item'],
+  ["and so after a block read as a paragraph in the blockquote", '> <div><audio></audio></div>x\n2. item', '> x\n2. item'],
+  ["and when that item holds the block", '> a\n2. <div><audio></audio></div>x', '> a\n2. x'],
+  ["a sibling item numbered 2 stays in its list, tight", '1. <div><audio></audio></div>x\n2. item', '1. x\n2. item'],
+  ["and so after a removed nested item", '1. a\n   1. <audio></audio>\n2. item', '1. a\n2. item'],
+  ["a bullet there still starts a list of its own", '> a\n- <audio></audio>\n- item', '> a\n- item'],
+  ["and so does an item numbered 1", 'a\n1. <audio></audio>\n1. item', 'a\n1. item'],
+  ["text dashes after a list marker make no thematic break from that marker", '> - --<audio></audio>', '> - \u200b--'],
+  ["the same under an outer bullet", '* - --<audio></audio>', '* - \u200b--'],
+  ["the same with asterisks", '> * **<audio></audio>', '> * \u200b**'],
+  ["the same under an ordered marker", '1. - --<audio></audio>', '1. - \u200b--'],
   ["a setext underline in a block read as a paragraph stays text", '<div><audio></audio></div>x\n===', 'x\n\u200b==='],
   ["a quoted item that held only the player stays when the paragraph goes on, and a code span in it still protects", '> - <audio></audio>\n`code\n> more <audio src=c></audio>`', '> - \u200b\n`code\n> more <audio src=c></audio>`'],
   ["the same with a quoted line after it", '> - <audio></audio>\n> b', '> - \u200b\n> b'],
