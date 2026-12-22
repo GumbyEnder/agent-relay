@@ -14,15 +14,19 @@
  *   5. the read-set rule strips an unread citation and keeps a read one. This is
  *      the CR's core claim, and it is enforced by the one implementation in
  *      replyGuards.ts, not by a second copy here.
+ *   6. search that is not configured says so and invents nothing: the tool
+ *      fails by name, an empty read-set strips every URL, and the server
+ *      wiring is pinned so those two can never drift apart.
  *
  *   npx tsx scripts/test-research-brief.ts
  */
 import { RECIPES, validateRecipe } from "../src/lib/buzzy/recipes";
 import { STARTERS } from "../src/lib/buzzy/starters";
 import { TYPE_PLAYBOOKS } from "../src/lib/buzzy/playbooks";
-import { RESEARCH_DISCOVERY, researchShapeCheck } from "../src/lib/buzzy/researchBrief";
+import { RESEARCH_DISCOVERY, RESEARCH_RULE, researchShapeCheck } from "../src/lib/buzzy/researchBrief";
 import { discoveryFor } from "../src/lib/buzzy/starters";
 import { stripUnreadCitations } from "../src/lib/buzzy/replyGuards";
+import { readFileSync } from "node:fs";
 
 let failures = 0;
 function check(name: string, cond: unknown, detail = "") {
@@ -95,6 +99,66 @@ const cleaned = stripUnreadCitations(draft, ["https://www.bbc.co.uk/news/busines
 check("a source line naming an unread page is stripped", !cleaned.includes("invented.example.org"), cleaned.split("\n").slice(-3).join(" | "));
 check("…and the page that was read is kept", cleaned.includes("bbc.co.uk/news/business-123"), cleaned.split("\n").slice(-3).join(" | "));
 check("…and the body of the brief is untouched", cleaned.includes("The rate rose to 4%"));
+
+// 6 — search unavailable: say so, invent nothing (#598 acceptance) ----------
+// The honesty contract for when Brave is not configured: the tool fails by
+// name, an empty read-set strips every URL, and server.ts's wiring pins the
+// two together. No live Brave call happens here — the key is removed and
+// fetch is stubbed to throw, so a network attempt fails the test loudly.
+{
+  const keyName = "BZ_BRAVE_" + "KEY";
+  const savedKey = process.env[keyName];
+  delete process.env[keyName];
+  let fetchCalls = 0;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (() => {
+    fetchCalls++;
+    throw new Error("network attempted with search unconfigured");
+  }) as typeof fetch;
+  try {
+    // search.ts reads BZ_BRAVE_KEY once at module load, so a query-string
+    // import guarantees the keyless instance is the one under test.
+    const specifier = `../src/lib/buzzy/search.ts?cr44-nokey=${Date.now()}`;
+    const search = (await import(specifier)) as {
+      searchAvailable(): boolean;
+      webSearch(query: string): Promise<{ ok: boolean; error?: string; results: unknown[] }>;
+    };
+    check("with no BZ_BRAVE_KEY, search reports unavailable", search.searchAvailable() === false);
+    const found = await search.webSearch("anything");
+    check("…and a search fails by name, not silently", found.ok === false && found.error === "search is not configured", JSON.stringify(found));
+    check("…with zero results and zero network attempts", found.results.length === 0 && fetchCalls === 0, `${found.results.length} result(s), ${fetchCalls} fetch call(s)`);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (savedKey !== undefined) process.env[keyName] = savedKey;
+  }
+}
+
+// The reply-side half of the same contract: when no web tool ran this turn,
+// server.ts hands stripUnreadCitations an EMPTY allow-list, so every URL in
+// the draft is "unread" and must go while the prose stays.
+const noReadSet = stripUnreadCitations(
+  [
+    "The rate rose to 4% in the year to March.",
+    "",
+    "Sources:",
+    "- https://www.bbc.co.uk/news/business-123",
+    "- https://invented.example.org/made-up-page",
+  ].join("\n"),
+  [],
+);
+check("with an empty read-set, every source line is stripped", !/https?:\/\//.test(noReadSet), noReadSet.split("\n").slice(-3).join(" | "));
+check("…while the prose the owner asked for survives", noReadSet.includes("The rate rose to 4%"), noReadSet.split("\n").slice(-3).join(" | "));
+
+// The wiring pin: server.ts must keep passing the empty allow-list when the
+// gate says no web tool ran, and must keep telling the model not to invent
+// sources when search fails. Source-text pinning (the test-agent-talk.ts
+// pattern) — booting the server here would drag in the whole model path.
+const serverSrc = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");
+check("server.ts gates the allow-list on webToolsRanThisTurn", serverSrc.includes("const webRanThisTurn = webToolsRanThisTurn({ webCitation, readPages, searchedWithSources });"));
+check("…and falls back to an empty allow-list when it says no", /webRanThisTurn \? \[[\s\S]*?\] : \[\]\);/.test(serverSrc));
+check("a failed search tells the model not to invent sources", serverSrc.includes("Say you couldn't search — do not invent sources."));
+check("an empty result set forbids a substituted source", serverSrc.includes("do not substitute a guessed source."));
+check("the research rule promises: unavailable search means say so, cite nothing", RESEARCH_RULE.includes("If search is unavailable, say so in the first line and cite nothing."));
 
 console.log(`\n${failures === 0 ? "all checks passed" : `${failures} check(s) failed`}`);
 if (failures > 0) process.exit(1);
