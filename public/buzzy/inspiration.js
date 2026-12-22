@@ -921,6 +921,7 @@
       var vid = document.createElement('video');
       vid.className = 'insp-viewer-video';
       vid.setAttribute('data-bz-player', '');
+      vid.autoplay = true;   // the big view starts playing, as it did before the shared player
       vid.playsInline = true;
       vid.setAttribute('playsinline', '');
       vid.preload = 'auto';

@@ -113,6 +113,11 @@
     }
     ["loadedmetadata", "emptied"].forEach(function (type) { audio.addEventListener(type, load); });
     ["timeupdate", "seeked", "play", "pause", "durationchange"].forEach(function (type) { audio.addEventListener(type, paint); });
+    // Fills smoothly while it plays, and is redrawn sharp when its box changes size.
+    var raf = 0;
+    function loop() { paint(); raf = audio.paused ? 0 : requestAnimationFrame(loop); }
+    audio.addEventListener("play", function () { if (!raf) raf = requestAnimationFrame(loop); });
+    if (window.ResizeObserver) new ResizeObserver(paint).observe(canvas);
     audio.addEventListener("play", function () {
       if (playing && playing !== audio) playing.pause();
       playing = audio;

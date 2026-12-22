@@ -3747,6 +3747,8 @@
           v.src = c.url; v.setAttribute("data-bz-player", ""); v.preload = "metadata";
           v.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
           n.appendChild(v);
+          // Controls on before addCard measures the card, or the next card lands on top of them.
+          if (window.BeeZillaPlayer) window.BeeZillaPlayer.mount(v);
           // CR-75 (room 16665, fix 4): a video is something to use, not a dead
           // end — the moment it is paused on can become a picture (grabFrame),
           // which is the one honest way anything can be made from inside it.

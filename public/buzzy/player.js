@@ -12,6 +12,8 @@
     "Exit full screen":"M3 8h5V3h2v7H3zm11-5h2v5h5v2h-7zM3 14h7v7H8v-5H3zm11 0h7v2h-5v5h-2z"
   };
   const make = (tag, cls) => Object.assign(document.createElement(tag), { className: cls });
+  // Phones that keep loudness on their own buttons ignore it here, so no dead slider is shown.
+  const canSetVolume = (() => { const a = document.createElement("audio"); a.volume = 0.5; return a.volume === 0.5; })();
   function label(button, name) {
     if (button.getAttribute("aria-label") === name) return;
     button.title = name;
@@ -29,6 +31,7 @@
     const b = make("input", "bz-player-range");
     b.type = "range"; b.min = 0; b.max = 100; b.step = step;
     b.setAttribute("aria-label", name);
+    b.setAttribute("data-bz-native", "");   // player.css draws it, not the general slider rule in shapes.css
     shell.append(b);
     return { shell, b };
   }
@@ -69,23 +72,32 @@
     status.role = "status";
     const time = make("span", "bz-player-time");
     const seek = slider("Playback position", 0.1);
-    const volume = slider("Volume", 1);
+    const volume = slider("Volume", 5);
+    seek.shell.classList.add("bz-player-seek");
     volume.shell.classList.add("bz-player-volume");
-    const play = button(() => {
+    if (!canSetVolume) volume.shell.style.display = "none";
+    const toggle = () => {
       status.textContent = "";
       if (!media.paused) { media.pause(); return; }
       media.play().catch(() => { status.textContent = "Playback could not start."; });
-    });
+    };
+    const play = button(toggle);
     const mute = button(() => {
       if (!media.muted && media.volume === 0) media.volume = 1;
       else media.muted = !media.muted;
     });
-    const fullscreen = media.localName === "video" && frame.requestFullscreen && document.fullscreenEnabled ? button(async () => {
+    const isVideo = media.localName === "video";
+    const framed = !!(frame.requestFullscreen && document.fullscreenEnabled);
+    // An iPhone can only put the video itself in full screen.
+    const phoneFull = isVideo && !framed && typeof media.webkitEnterFullscreen === "function";
+    const toggleFull = async () => {
       try {
-        if (document.fullscreenElement === frame) await document.exitFullscreen();
+        if (phoneFull) media.webkitEnterFullscreen();
+        else if (document.fullscreenElement === frame) await document.exitFullscreen();
         else await frame.requestFullscreen();
       } catch { status.textContent = "Full screen is unavailable."; }
-    }) : null;
+    };
+    const fullscreen = isVideo && (framed || phoneFull) ? button(toggleFull) : null;
     function sync() {
       const d = media.duration;
       const canSeek = Number.isFinite(d) && d > 0;
@@ -103,6 +115,20 @@
     seek.b.addEventListener("input", () => {
       if (!seek.b.disabled) media.currentTime = media.duration * Number(seek.b.value) / 100;
     });
+    // The arrow keys move five seconds; the slider's own step would be a thousandth of the track.
+    seek.b.addEventListener("keydown", e => {
+      const jump = e.key === "ArrowRight" || e.key === "ArrowUp" ? 5 : e.key === "ArrowLeft" || e.key === "ArrowDown" ? -5 : 0;
+      if (!jump || seek.b.disabled || e.altKey || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      media.currentTime = Math.min(media.duration, Math.max(0, media.currentTime + jump));
+    });
+    // The picture itself still works as it did: a click plays or pauses, two clicks fill the screen.
+    if (isVideo) {
+      // Focusable, as it was with the browser's controls: else a tap on it focuses (and selects) the card.
+      if (!media.hasAttribute("tabindex")) media.tabIndex = -1;
+      media.addEventListener("click", e => { if (!e.defaultPrevented) toggle(); });
+      media.addEventListener("dblclick", e => { if (!e.defaultPrevented && fullscreen) toggleFull(); });
+    }
     volume.b.addEventListener("input", () => {
       media.volume = Number(volume.b.value) / 100;
       media.muted = false;
@@ -115,6 +141,19 @@
       });
     }
     panel.addEventListener("dragstart", e => { e.preventDefault(); e.stopPropagation(); });
+    // A card that can be dragged away (Inspiration) would take a drag on the bar for itself.
+    panel.addEventListener("pointerdown", () => {
+      const holder = frame.closest?.('[draggable="true"]');
+      if (!holder) return;
+      holder.draggable = false;
+      const give = () => {
+        holder.draggable = true;
+        window.removeEventListener("pointerup", give, true);
+        window.removeEventListener("pointercancel", give, true);
+      };
+      window.addEventListener("pointerup", give, true);
+      window.addEventListener("pointercancel", give, true);
+    });
     for (const ev of ["play","pause","ended","loadedmetadata","durationchange","emptied","timeupdate","seeked","volumechange","fullscreenchange"]) {
       media.addEventListener(ev, sync);
     }
@@ -130,9 +169,11 @@
     owners.set(frame, media);
     frame.append(panel);
     place(media, state);
-    panel.append(play,seek.shell,time,mute,volume.shell);
-    if (fullscreen) panel.append(fullscreen);
-    panel.append(status);
+    // Mute, volume and full screen stay together when a narrow card wraps the row.
+    const extras = make("span", "bz-player-extras");
+    extras.append(mute, volume.shell);
+    if (fullscreen) extras.append(fullscreen);
+    panel.append(play, seek.shell, time, extras, status);
     addWave();
     sync();
     return api;
