@@ -10,7 +10,7 @@
  *
  * Run: npx tsx scripts/test-fabricated-artifact-claims.ts
  */
-import { stripFabricatedArtifactClaims } from "../src/lib/buzzy/replyGuards";
+import { stripFabricatedArtifactClaims, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, ARTIFACT_CLAIM_FALLBACK } from "../src/lib/buzzy/replyGuards";
 
 let failures = 0;
 function check(name: string, ok: boolean, detail?: string): void {
@@ -68,6 +68,39 @@ check("empty and whitespace text are untouched", stripFabricatedArtifactClaims("
 // 8. Idempotence — the guard never double-fires.
 const once = stripFabricatedArtifactClaims(qa, NO);
 check("the guard is idempotent", stripFabricatedArtifactClaims(once, NO) === once, once);
+
+// ── #851 — the emptied reply settles on the honest line, never "" ─────────────
+console.log("");
+console.log("#851 hasFabricatedArtifactClaim / settleFabricatedArtifactClaims");
+
+// 9. The predicate fires on exactly what the strip would touch.
+check("the QA shape is a fabricated claim", hasFabricatedArtifactClaim(qa, NO) === true, qa);
+check("artifactProduced=true: the predicate is inert", hasFabricatedArtifactClaim(qa, YES) === false, qa);
+check("an honest answer is not a claim", hasFabricatedArtifactClaim("Your table has 3 items, and the total came to $120.", NO) === false);
+check("empty text is not a claim", hasFabricatedArtifactClaim("", NO) === false && hasFabricatedArtifactClaim("   ", NO) === false);
+check("a real app link is not a claim", hasFabricatedArtifactClaim("[Download](/api/buzzy/documents/abc123?format=xlsx)", NO) === false);
+
+// 10. Every sentence a promise → the fallback line, never "".
+const allPromise = "I've created your spreadsheet. [Items.xlsx](sandbox:/mnt/beezilla/library/Items.xlsx) Your chart is ready.";
+const settledAll = settleFabricatedArtifactClaims(allPromise, NO);
+check("a reply of pure promise settles on the fallback", settledAll.fallbackUsed === true && settledAll.text === ARTIFACT_CLAIM_FALLBACK, JSON.stringify(settledAll));
+check("the fallback is an honest, non-empty line", ARTIFACT_CLAIM_FALLBACK.trim().length > 0 && !/sandbox:|file:\/\//.test(ARTIFACT_CLAIM_FALLBACK), ARTIFACT_CLAIM_FALLBACK);
+const emptyText = settleFabricatedArtifactClaims("I've made the chart.", NO);
+check("a one-sentence promise also settles on the fallback", emptyText.fallbackUsed === true && emptyText.text === ARTIFACT_CLAIM_FALLBACK, JSON.stringify(emptyText));
+
+// 11. A partial strip keeps the surviving text — no fallback.
+const partial = settleFabricatedArtifactClaims(qa, NO);
+check("a partial strip does not use the fallback", partial.fallbackUsed === false && partial.changed === true, JSON.stringify(partial));
+check("the harmless sentence survives the settle", partial.text.includes("Your table has 3 items."), JSON.stringify(partial));
+
+// 12. Inert when an artifact was produced, or when there is nothing to strip.
+check("artifactProduced=true: settle is byte-identical", settleFabricatedArtifactClaims(qa, YES).text === qa && settleFabricatedArtifactClaims(qa, YES).changed === false);
+const honest = "Here is the data you asked for: 3 items, 120 dollars.";
+check("an honest reply is untouched by settle", settleFabricatedArtifactClaims(honest, NO).changed === false && settleFabricatedArtifactClaims(honest, NO).text === honest);
+
+// 13. The settle is idempotent — running it twice changes nothing the second time.
+const twice = settleFabricatedArtifactClaims(settledAll.text, NO);
+check("the fallback line survives a second settle unchanged", twice.text === ARTIFACT_CLAIM_FALLBACK && twice.changed === false, JSON.stringify(twice));
 
 console.log("");
 if (failures > 0) {
