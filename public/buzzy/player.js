@@ -108,7 +108,11 @@
       media.muted = false;
     });
     for (const ev of ["pointerdown","pointerup","keydown","keyup","click","dblclick"]) {
-      panel.addEventListener(ev, e => e.stopPropagation());
+      panel.addEventListener(ev, e => {
+        // The surrounding window owns Escape. In full screen, leave it to the browser.
+        if (ev === "keydown" && e.key === "Escape" && !document.fullscreenElement) return;
+        e.stopPropagation();
+      });
     }
     panel.addEventListener("dragstart", e => { e.preventDefault(); e.stopPropagation(); });
     for (const ev of ["play","pause","ended","loadedmetadata","durationchange","emptied","timeupdate","seeked","volumechange","fullscreenchange"]) {

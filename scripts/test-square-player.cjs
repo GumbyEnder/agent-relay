@@ -67,3 +67,52 @@ test('replacing a raw media child removes the stale panel; reinsertion reuses th
   a.equal(x.media.handlers.play.length,1);
  }
 });
+
+function boardWindowWithPlayer(x) {
+ const board=fs.readFileSync(require('node:path').join(__dirname,'../public/buzzy/board-nodes.js'),'utf8');
+ const marker=board.indexOf('// Esc inside the page goes to the page; anywhere else in the window it closes it.');
+ a.ok(marker>=0,'board window Escape handler must be present');
+ const start=board.lastIndexOf('root.addEventListener("keydown"',marker);
+ const end=board.indexOf('\n    });',marker);
+ a.ok(start>=0&&end>start,'read the actual board window keyboard handler');
+ const register=vm.runInNewContext('(function(root,document,canvas,win,ctx,c,focusCard){'+board.slice(start,end)+'\n    });})');
+ const root=x.doc.createElement('section');x.host.append(root);root.append(x.frame);
+ const canvas=x.doc.createElement('canvas'), otherControl=x.doc.createElement('button');root.append(canvas,otherControl);
+ const calls={closed:0,focused:0};
+ register(root,x.doc,canvas,{close(){calls.closed++;}},{},{},()=>calls.focused++);
+ return {root,otherControl,calls};
+}
+async function pressInTree(target,key){
+ let stopped=false,defaultPrevented=false;
+ const event={key,target,get defaultPrevented(){return defaultPrevented;},
+  stopPropagation(){stopped=true;},preventDefault(){defaultPrevented=true;}};
+ for(let node=target;node&&!stopped;node=node.parentElement)await node.emit('keydown',event);
+ return {stopped,defaultPrevented};
+}
+test('Escape in a media button or seek slider closes the actual Idea Board node window and restores focus',async()=>{
+ for(const control of ['play','seek']){
+  const x=scene('audio',true),dialog=boardWindowWithPlayer(x);x.doc.activeElement=x[control];
+  await pressInTree(x[control],'Escape');
+  a.deepEqual(dialog.calls,{closed:1,focused:1});
+ }
+});
+test('seek arrow and playback Space do not leak to the node or cancel the native default',async()=>{
+ const x=scene(),dialog=boardWindowWithPlayer(x);
+ const keys=[];dialog.root.addEventListener('keydown',e=>keys.push(e.key));
+ for(const [control,key] of [[x.seek,'ArrowLeft'],[x.play,' ']]){
+  x.doc.activeElement=control;
+  a.deepEqual(await pressInTree(control,key),{stopped:true,defaultPrevented:false});
+ }
+ a.deepEqual(keys,[]);a.deepEqual(dialog.calls,{closed:0,focused:0});
+ x.doc.activeElement=dialog.otherControl;await pressInTree(dialog.otherControl,'Escape');
+ a.deepEqual(dialog.calls,{closed:1,focused:1});
+});
+test('Escape inside a full-screen player is reserved for the browser and only closes its node after exit',async()=>{
+ const x=scene('video'),dialog=boardWindowWithPlayer(x);x.doc.activeElement=x.seek;
+ await x.panel.children[5].emit('click');
+ a.equal(x.doc.fullscreenElement,x.frame);
+ a.deepEqual(await pressInTree(x.seek,'Escape'),{stopped:true,defaultPrevented:false});
+ a.deepEqual(dialog.calls,{closed:0,focused:0});
+ await x.doc.exitFullscreen();await pressInTree(x.seek,'Escape');
+ a.deepEqual(dialog.calls,{closed:1,focused:1});
+});
