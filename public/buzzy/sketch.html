@@ -545,6 +545,10 @@
     var jobId = new URLSearchParams(location.search).get("job");
     var stage = document.getElementById("stage");
     var canvas = document.getElementById("board");
+    // What this page hangs on window and document stays behind when you go elsewhere: nav.js takes
+    // the page out, but cannot take back its listeners. They ask this first, or Sketch goes on
+    // swallowing Copy, Backspace, Space and Paste on every page after it.
+    function onScreen() { return canvas.isConnected; }
     var layers = document.getElementById("layers");
     var ctx = canvas.getContext("2d");
     var statusEl = document.getElementById("status");
@@ -742,7 +746,7 @@
     var rasterPending = false, rasterGeneration = 0;
     ["pointerdown", "pointerup", "pointermove", "click", "input", "keydown", "paste", "drop"].forEach(function (type) {
       document.addEventListener(type, function (e) {
-        if (rasterPending && !(type !== "keydown" && e.target && e.target.closest && e.target.closest("a, #save"))) { e.preventDefault(); e.stopImmediatePropagation(); }
+        if (onScreen() && rasterPending && !(type !== "keydown" && e.target && e.target.closest && e.target.closest("a, #save"))) { e.preventDefault(); e.stopImmediatePropagation(); }
       }, true);
     });
     function loadRaster(url) {
@@ -1505,8 +1509,9 @@
       if (ok) { el._t = setTimeout(function () { el.textContent = ""; }, 2500); }
     }
     window.addEventListener("beforeunload", function (e) { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
-    window.addEventListener("pagehide", function () { if (jobId) flushSave(); });
-    document.addEventListener("visibilitychange", function () { if (document.hidden) flushSave(); });
+    // Left behind and unchanged, an earlier visit must not save its old drawing over a newer one.
+    window.addEventListener("pagehide", function () { if (jobId && (onScreen() || dirty)) flushSave(); });
+    document.addEventListener("visibilitychange", function () { if (document.hidden && (onScreen() || dirty)) flushSave(); });
     // Said once, and deliberately not "retrying": this page holds no read of the board,
     // so it must not send one. A tab that keeps re-trying a save it never loaded is how
     // a board with marks on it ends up as strokes 0.
@@ -2471,6 +2476,7 @@
     var focusByKeyboard = false;
     window.addEventListener("pointerdown", function () { focusByKeyboard = false; }, true);
     window.addEventListener("keydown", function (e) {
+      if (!onScreen()) return;
       if (e.key === "Tab") { focusByKeyboard = true; return; }
       var tag = (e.target && e.target.tagName) || "";
       if (e.key === " " && !/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) {
@@ -3111,6 +3117,7 @@
       }
     });
     window.addEventListener("paste", function (e) {
+      if (!onScreen()) return;
       var items = (e.clipboardData && e.clipboardData.items) || [];
       var foundImage = false;
       for (const it of items) {
@@ -3283,6 +3290,7 @@
     }
 
     window.addEventListener("keydown", function (e) {
+      if (!onScreen()) return;
       if (e.key === "Escape" && document.getElementById("transformPanel").classList.contains("on")) {
         e.preventDefault();
         document.getElementById("transformPanel").classList.remove("on");
@@ -3779,7 +3787,7 @@
         input.focus();
       });
 
-      window.addEventListener("resize", syncOverlay);
+      window.addEventListener("resize", function () { if (onScreen()) syncOverlay(); });
       img.addEventListener("load", syncOverlay);
 
       function maskDataUrl() {
@@ -3960,7 +3968,7 @@
       },
     };
     if (!jobId) titleEl.textContent = "New board";
-    window.addEventListener("resize", paint);
+    window.addEventListener("resize", function () { if (onScreen()) paint(); });
     // A stage that changes size without a window resize (nav rows wrapping, fonts
     // landing, #bzPage gaining its flex on a soft hop) must re-measure the backing
     // store, or the canvas keeps the size it guessed at parse time.
