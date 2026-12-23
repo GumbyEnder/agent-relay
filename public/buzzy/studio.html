@@ -384,10 +384,17 @@
           body: JSON.stringify({ id: id, title: "Untitled track", status: "In progress", data: {} }),
         }).then(function (r) {
           if (!r.ok) throw new Error("could not create the project");
+          var url = "/buzzy/studio?job=" + encodeURIComponent(id);
           // Soft hop: same URL, loaded into the shell, so a live mic in the
           // stashed Talk document survives. location.replace would be a full
           // document load and would kill it (BZ-16).
-          if (window.BeeZillaShell) window.BeeZillaShell.go("/buzzy/studio?job=" + encodeURIComponent(id));
+          if (window.BeeZillaShell) { window.BeeZillaShell.go(url); return; }
+          // No shell: nav.js is deferred, so a quick answer can get here first (or it
+          // never comes). Take the address in place and read the track here. Loading the
+          // address as a new page would override a link the person had just pressed.
+          jobId = id;
+          history.replaceState(null, "", url);
+          load();
         }).catch(function (e) { setStatus("Could not start a track: " + e.message, "bad"); });
         return;
       }
