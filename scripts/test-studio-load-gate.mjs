@@ -24,6 +24,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = readFileSync(join(ROOT, "public", "buzzy", "studio.html"), "utf8");
@@ -114,6 +115,35 @@ const armed = SRC.lastIndexOf("armWrites(false);");
 const boot = SRC.lastIndexOf("\n    load();");
 check("GATE-11 nothing writes before the first read", armed > 0 && boot > armed,
   "armWrites(false) must run before load()");
+
+// ── the cold open ──────────────────────────────────────────────────────────
+// Opened without ?job=, load() makes a track and goes to its address. nav.js is deferred,
+// so the answer can beat the shell: then the page has to get there by itself, or it stays
+// on "Creating a new track project…". The real body is run here; the real browser orders
+// are scripts/probe-studio-reaches-job.mjs. The mutant: delete `else location.replace(url);`
+// and GATE-12 goes red.
+async function coldOpen(withShell) {
+  const went = { shell: [], full: [] };
+  vm.runInNewContext("(function () " + load + ")()", {
+    jobId: null,
+    setStatus() {},
+    fetch: () => Promise.resolve({ ok: true }),
+    location: { replace: (url) => went.full.push(url) },
+    window: withShell ? { BeeZillaShell: { go: (url) => went.shell.push(url) } } : {},
+  });
+  await new Promise((r) => setImmediate(r));
+  return went;
+}
+const toJob = (urls) => urls.length === 1 && /^\/buzzy\/studio\?job=job_music_\w+$/.test(urls[0]);
+{
+  const bare = await coldOpen(false);
+  check("GATE-12 with no shell yet, a cold studio still reaches its ?job= address",
+    toJob(bare.full), "no shell and no full load: the page stays on \"Creating a new track project…\"");
+  const shelled = await coldOpen(true);
+  check("GATE-13 with the shell up it hops through the shell, never a full load",
+    toJob(shelled.shell) && shelled.full.length === 0,
+    "a full load kills a live mic in the stashed Talk page (BZ-16)");
+}
 
 if (fails.length) {
   console.log("\nSTUDIO LOAD-GATE CHECKS FAILED (" + pass + " passed, " + fails.length + " failed)");
