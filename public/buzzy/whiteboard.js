@@ -244,6 +244,45 @@
     return moves;
   }
 
+  // ── The bounding box ───────────────────────────────────────────────────────
+  // Owner, 2026-12-23: "let's say that the canvas is infinite in all directions, and you start
+  // right in the middle. And that middle is called the bounding box. Let's just use that term from
+  // now on." The bounding box is the part of the canvas on screen when a board opens, with the
+  // Chat card in focus in it. The "How it works" box waits outside it, by default at the top left;
+  // only its yellow line comes in, and plugs into the Chat card.
+  // docs/decisions/the-bounding-box.md; scripts/test-bounding-box.mjs.
+  var HOW_SIDE = "left";       // the side "How it works" waits on: "left" or "right", nothing else to change
+  var HOW_GAP = 160;           // from the bounding box's edge to the "How it works" box
+  var HOW_RISE = 60;           // how far its top sits above the bounding box's top
+  var LINE_ROOM = 22;          // kept free beside the Chat card on that side, so the line always shows
+  var CHAT_LEAD = 0.3;         // the Chat card's share of the spare width: the line on one side, the work on the other
+  /** Where the Chat card sits on screen as a board opens (canvas pixels): `room` is what can be seen. */
+  function chatStart(room, size, side) {
+    var spare = Math.max(0, room.r - room.l - size.w), high = Math.max(0, room.b - room.t - size.h);
+    return {
+      x: Math.round((side || HOW_SIDE) === "right" ? room.r - size.w - spare * CHAT_LEAD : room.l + spare * CHAT_LEAD),
+      y: Math.round(room.t + Math.min(12, high)),
+    };
+  }
+  /** The bounding box, in the board's own coordinates: the whole canvas on screen with the Chat card at its start. */
+  function boundingBoxOf(chat, start, canvasSize) {
+    return { x: chat.x - start.x, y: chat.y - start.y, w: canvasSize.w, h: canvasSize.h };
+  }
+  function outsideBox(box, c, size) {
+    return c.x + size.w <= box.x || c.x >= box.x + box.w || c.y + size.h <= box.y || c.y >= box.y + box.h;
+  }
+  /** Where "How it works" goes: outside the bounding box, at its top, and past any card already there. */
+  function howSpot(box, size, others, side) {
+    var right = (side || HOW_SIDE) === "right";
+    var at = { x: Math.round(right ? box.x + box.w + HOW_GAP : box.x - HOW_GAP - size.w), y: Math.round(box.y - HOW_RISE) };
+    for (var i = 0; i < 40; i++) {
+      var hit = (others || []).filter(function (o) { return !outsideBox({ x: o.x - 24, y: o.y - 24, w: o.w + 48, h: o.h + 48 }, at, size); })[0];
+      if (!hit) break;
+      at.x = Math.round(right ? hit.x + hit.w + 40 : hit.x - size.w - 40);
+    }
+    return at;
+  }
+
   // ── What the owner sees, for BeeZilla ──────────────────────────────────────
   // Owner, 2026-11-21: "it should always have a picture of what's on the whiteboard…
   // including where the user's mouse is at any given moment. Maybe not… a clear
@@ -721,7 +760,7 @@
   // made from frames (Before, steps, After). Neither is a step of BeeZilla's main conversation.
   var ROLE = { agent: "agent", skill: "skill", memory: "skill", note: "note", chat: "chat", area: "area", person: "person", api: "node", browser: "node", ask: "ask", frames: "frames", trace: "trace" };
   var CHAT_ID = "chat";
-  // The "How it works" box: one per board, beside the Chat card (owner, 2026-12-08).
+  // The "How it works" box: one per board (owner, 2026-12-08), outside the bounding box (2026-12-23).
   var TRACE_ID = "howitworks";
   var TRACE_LINE = "This is the output";
   // The box's own line says where a command's answer went. It is not something the person joined,
@@ -2970,6 +3009,24 @@
       setTimeout(function () { world.classList.remove("wb-glide"); }, 420);
     });
     canvas.appendChild(lost);
+    // The yellow line runs off the edge of what is seen: this names what is at its other end and
+    // goes there ("How it works" from the chat, "Back to chat" from the box).
+    var howTag = el("button", "wb-how-tag");
+    howTag.type = "button";
+    howTag.hidden = true;
+    var howTagTo = "";
+    ["pointerdown", "dblclick"].forEach(function (k) { howTag.addEventListener(k, function (e) { e.stopPropagation(); }); });
+    howTag.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var to = cardById(howTagTo);
+      if (!to) return;
+      world.classList.add("wb-glide");
+      if (to.id !== CHAT_ID) frame([to], to.id === TRACE_ID ? 2.5 : 1);
+      else goToBoundingBox();
+      setTimeout(function () { world.classList.remove("wb-glide"); }, 420);
+      if (to.id === TRACE_ID) say("How it works: the steps behind your last command.");
+    });
+    canvas.appendChild(howTag);
 
     var zoom = el("div", "wb-zoom");
     function zbtn(name, label, fn) {
@@ -3368,19 +3425,23 @@
     function anyInView() {
       var r = canvas.getBoundingClientRect();
       if (!r.width || !r.height) return true;
-      var seen = seenCanvas();
-      return state.cards.some(function (c) {
-        var n = nodes[c.id];
-        var w = (n ? n.offsetWidth : 180) * view.z, h = (n ? n.offsetHeight : 120) * view.z;
-        var x = c.x * view.z + view.x, y = c.y * view.z + view.y;
-        return x < r.width && x + w > 0 && y < seen.bottom && y + h > seen.top;
-      });
+      return state.cards.some(function (c) { return cardInSight(c, r, seenCanvas()); });
+    }
+    function cardInSight(c, r, seen) {
+      if (!c) return false;
+      r = r || canvas.getBoundingClientRect();
+      seen = seen || seenCanvas();
+      var n = nodes[c.id];
+      var w = (n ? n.offsetWidth : 180) * view.z, h = (n ? n.offsetHeight : 120) * view.z;
+      var x = c.x * view.z + view.x, y = c.y * view.z + view.y;
+      return x < r.width && x + w > 0 && y < seen.bottom && y + h > seen.top;
     }
     var lostAsk = 0;
     function checkLost() {
       if (lostAsk || typeof requestAnimationFrame !== "function") return;
       lostAsk = requestAnimationFrame(function () {
         lostAsk = 0;
+        placeHowTag();
         var n = state.cards.length;
         var out = n > 0 && !anyInView();
         lost.hidden = !out;
@@ -3390,6 +3451,93 @@
         var seen = seenCanvas();
         lost.style.top = Math.round(seen.top + (seen.bottom - seen.top) * 0.46) + "px";
       });
+    }
+
+    // ── The bounding box and the "How it works" box outside it (see boundingBoxOf) ─────
+    function sizeOfCard(c) { var n = nodes[c.id]; return { w: (n && n.offsetWidth) || 180, h: (n && n.offsetHeight) || 120 }; }
+    // Back to where a board opens: the bounding box, the Chat card in focus. False with no Chat card yet.
+    function goToBoundingBox() {
+      var c = cardById(CHAT_ID), n = c && nodes[c.id];
+      if (!n || !canvas.getBoundingClientRect().width) return false;
+      stopGlide();
+      view.z = 1;
+      sizeChat(c, n);
+      var at = chatStart(chatRoom(), sizeOfCard(c));
+      view.x = at.x - c.x;
+      view.y = at.y - c.y;
+      applyView();
+      persist();
+      return true;
+    }
+    function boundingBox() {
+      var c = cardById(CHAT_ID), r = canvas.getBoundingClientRect();
+      if (!c || !nodes[c.id] || !r.width) return null;
+      return boundingBoxOf(c, chatStart(chatRoom(), sizeOfCard(c)), { w: r.width, h: r.height });
+    }
+    // Where BeeZilla put the box is kept on it (autoX, autoY): somewhere else, the person moved it,
+    // and it stays where they put it.
+    function howIsOurs(c) { return !num(c.autoX) || !num(c.autoY) || (c.x === c.autoX && c.y === c.autoY); }
+    function setHowSpot(c, at) {
+      c.x = c.autoX = Math.round(at.x);
+      c.y = c.autoY = Math.round(at.y);
+      if (nodes[c.id]) place(c);
+    }
+    // As a board opens: a box still where BeeZilla put it goes outside the bounding box of this
+    // screen (a board first opened on a phone, or from when the box sat right of the Chat card).
+    function placeHowItWorks() {
+      var c = cardById(TRACE_ID), chat = cardById(CHAT_ID), box = c && boundingBox();
+      if (!box || !howIsOurs(c)) return false;
+      var size = sizeOfCard(c);
+      var rightSide = (c.x > chat.x) === (HOW_SIDE === "right");
+      if (num(c.autoX) && rightSide && outsideBox(box, c, size)) return false;
+      setHowSpot(c, howSpot(box, size, cardBoxes(TRACE_ID)));
+      drawLinks();
+      persist();
+      return true;
+    }
+    function cardBoxes(skipId) {
+      return state.cards.filter(function (c) { return c.id !== skipId; }).map(function (c) { var s = sizeOfCard(c); return { x: c.x, y: c.y, w: s.w, h: s.h }; });
+    }
+    // The person went to look at "How it works": nothing BeeZilla draws meanwhile pulls the view
+    // back, or the Chat card over to it.
+    function watchingHow() {
+      var c = cardById(TRACE_ID);
+      return !!c && cardInSight(c) && !cardInSight(cardById(CHAT_ID));
+    }
+    // The button where the yellow line leaves what is seen.
+    var howPath = null;          // the line itself, as last drawn
+    function placeHowTag() {
+      var how = cardById(TRACE_ID), l = how && state.links.filter(isOutputLine)[0], to = l && cardById(l.to);
+      var r = canvas.getBoundingClientRect(), seen = seenCanvas();
+      var sees = !!to && !!r.width && cardInSight(how, r, seen), chatSeen = !!to && !!r.width && cardInSight(to, r, seen);
+      if (!howPath || sees === chatSeen) { howTag.hidden = true; howTagTo = ""; return; }
+      var small = phone(), left = small ? 0 : (bar.offsetLeft || 0) + (bar.offsetWidth || 0) + 4;
+      howTagTo = sees ? to.id : TRACE_ID;
+      var says = sees ? "Back to chat" : "How it works";
+      if (howTag.textContent !== says) {
+        howTag.textContent = says;
+        howTag.setAttribute("aria-label", sees ? "Back to chat" : "How it works: go to the steps behind your last command");
+      }
+      howTag.hidden = false;
+      // Along the line from the card that is seen, to the last point still on screen.
+      var end = null, off = null, len = 0;
+      try {
+        len = howPath.getTotalLength();
+        for (var i = 0; i <= 60 && !off; i++) {
+          var p = howPath.getPointAtLength(len * (sees ? i : 60 - i) / 60);
+          var q = { x: p.x * view.z + view.x, y: p.y * view.z + view.y };
+          if (q.x >= left && q.x <= r.width && q.y >= seen.top && q.y <= seen.bottom) end = q;
+          else if (end) off = q;
+        }
+      } catch (_) { /* not laid out yet: placed on the next look */ }
+      if (!end) { howTag.hidden = true; return; }
+      off = off || end;
+      var side = off.x < left || off.x > r.width;
+      howTag.classList.toggle("wb-up", small && side);       // a phone has only the line's own strip beside the card
+      var w = howTag.offsetWidth, h = howTag.offsetHeight, edge = small ? 3 : 8;
+      var x = off.x < left ? left + edge : off.x > r.width ? r.width - w - edge : end.x + 12;
+      howTag.style.left = Math.round(clamp(x, left + edge, Math.max(left + edge, r.width - w - edge))) + "px";
+      howTag.style.top = Math.round(clamp(end.y + 12, seen.top + 8, Math.max(seen.top + 8, seen.bottom - h - 8))) + "px";
     }
 
     // ── What the owner sees right now, for BeeZilla (see viewOf) ─────────────────
@@ -3494,6 +3642,7 @@
     }
     function frame(list, maxZ, opening) {
       stopGlide();   // Fit everything and Show them land where they aim, not a glide's rest away
+      if (opening && goToBoundingBox()) return;   // a board with a Chat card opens on the bounding box
       var b = bounds(list);
       var r = canvas.getBoundingClientRect();
       if (!b || !r.width) { view.x = 80; view.y = 40; view.z = 1; applyView(); persist(); return; }
@@ -3534,6 +3683,7 @@
       var r = canvas.getBoundingClientRect();
       if (!n || !r.width) return;
       if (auto && Date.now() - steeredAt < 4000) return;
+      if (auto && watchingHow()) return;
       var w = n.offsetWidth * view.z, h = n.offsetHeight * view.z;
       var sx = c.x * view.z + view.x, sy = c.y * view.z + view.y;
       var m = 30, dx = 0, dy = 0;
@@ -3596,6 +3746,8 @@
       var left = rail ? Math.min(tr.right, b.right) - b.left + pad : pad;
       var vw = Math.min(b.width, Math.max(0, window.innerWidth - b.left));
       var vh = Math.min(b.height, Math.max(0, window.innerHeight - b.top));
+      // The strip beside the card where the yellow line from "How it works" comes in.
+      if (HOW_SIDE === "right") vw -= LINE_ROOM; else left += LINE_ROOM;
       // The settings dock (#bzDock: the gear and the live-mic pill, built by nav.js at the
       // document root, outside this board's subtree) floats over the bottom-right corner.
       // The canvas rect knows nothing about it, so on a phone — where the board runs to the
@@ -3636,6 +3788,7 @@
       var w = n.offsetWidth * room.z, h = n.offsetHeight * room.z;
       if (w > room.r - room.l || h > room.b - room.t) return;   // cannot fit at this zoom
       if (steeredAt && Date.now() - steeredAt < 1500) return;   // their fingers, their view
+      if (watchingHow()) return;                               // they are reading "How it works": the chat waits
       var sx = c.x * room.z + view.x, sy = c.y * room.z + view.y;
       var nx = Math.min(Math.max(sx, room.l), Math.max(room.l, room.r - w));
       var ny = Math.min(Math.max(sy, room.t), Math.max(room.t, room.b - h));
@@ -3649,9 +3802,12 @@
         checkLost();
         return;
       }
+      var how = cardById(TRACE_ID), wasX = c.x, wasY = c.y;
       c.x = Math.round((nx - view.x) / room.z);
       c.y = Math.round((ny - view.y) / room.z);
       place(c);
+      // "How it works" keeps its place outside the bounding box, which goes with the Chat card.
+      if (how && howIsOurs(how) && !cardInSight(how)) { setHowSpot(how, { x: how.x + c.x - wasX, y: how.y + c.y - wasY }); drawLinks(); }
       if (clearFlowCardsFromConversation(c)) drawLinks();
       persist();
       // The card is where it can be read again, so "Your card is out of sight" has to go.
@@ -5228,9 +5384,10 @@
         " L" + (q.x + 10) + "," + low + " C" + (q.x - 70) + "," + low + " " + (q.x - 70) + "," + q.y + " " + q.x + "," + q.y;
     }
     // What a line says ("yes", "approved", "again"), on a small pill at its middle.
-    function lineLabel(path, l, sel) {
+    // (`from`: that far along instead, so the "How it works" line's words stay beside its box.)
+    function lineLabel(path, l, sel, from) {
       try {
-        var mid = path.getPointAtLength(path.getTotalLength() / 2);
+        var mid = path.getPointAtLength(Math.min(path.getTotalLength() / 2, from || Infinity));
         var g = document.createElementNS(SVGNS, "g");
         g.setAttribute("class", "wb-llabel" + (sel ? " wb-sel" : ""));
         var box = document.createElementNS(SVGNS, "rect");
@@ -5256,7 +5413,9 @@
       return c && isStep(c) ? upstreamOf(c.id, state.cards, state.links) : { cards: {}, links: {} };
     }
     function drawLinks() {
-      Array.prototype.slice.call(svg.querySelectorAll(".wb-link:not(.wb-preview), .wb-hit, .wb-llabel")).forEach(function (p) { p.remove(); });
+      Array.prototype.slice.call(svg.querySelectorAll(".wb-link:not(.wb-preview), .wb-hit, .wb-llabel, .wb-plug")).forEach(function (p) { p.remove(); });
+      howPath = null;
+      checkLost();                 // the button on the yellow line follows it
       var lit = litFor();
       var feeding = {}, live = {};
       state.cards.forEach(function (c) {
@@ -5279,7 +5438,18 @@
         // The "How it works" box's line to the Chat card runs between their facing sides, wherever
         // either one has been moved (it is not a step of the work, so no loop back under them).
         var boxLine = (a.id === TRACE_ID || b.id === TRACE_ID) && !(l.fc && l.tc);
-        if (boxLine) { var pa = sidePoint(a, b), pb = sidePoint(b, a); d = curve(pa, pb, pa.dir, pa.h ? undefined : false); }
+        var plug = null;
+        if (boxLine) {
+          var pa = sidePoint(a, b), pb = sidePoint(b, a), sa = sizeOfCard(a), sb = sizeOfCard(b);
+          // Clear of each other side to side: always side to side, so the line plugs into the chat's side.
+          var dir = a.x + sa.w <= b.x ? 1 : a.x >= b.x + sb.w ? -1 : 0;
+          if (dir) {
+            pa = { x: dir > 0 ? a.x + sa.w : a.x, y: a.y + sa.h / 2, dir: dir, h: true };
+            pb = { x: dir > 0 ? b.x : b.x + sb.w, y: b.y + sb.h / 2 };
+            if (isOutputLine(l)) { plug = { x: pb.x, y: pb.y, dir: dir }; pb.x -= dir * 13; }
+          }
+          d = curve(pa, pb, pa.dir, pa.h ? undefined : false);
+        }
         else if (l.fc && l.tc) d = curve(cornerXY(a, l.fc), cornerXY(b, l.tc));
         else if (goesBack(l, a, b)) d = backCurve(a, b);
         else d = flowCurve(portXY(a), inXY(b));
@@ -5289,9 +5459,18 @@
         p.setAttribute("class", "wb-link" + (feeding[l.id] ? " wb-feed" : " wb-plain") + (lit.links[l.id] ? " wb-lit" : "") +
           (sel ? " wb-sel" : "") + (l.fresh ? " wb-draw" : "") + (running ? " wb-live" : "") + (b.state === "failed" ? " wb-bad" : ""));
         p.setAttribute("d", d);
-        p.setAttribute("marker-end", "url(#" + arrowId + "-" + (sel ? "sel" : feeding[l.id] || lit.links[l.id] ? "feed" : "plain") + ")");
+        if (!plug) p.setAttribute("marker-end", "url(#" + arrowId + "-" + (sel ? "sel" : feeding[l.id] || lit.links[l.id] ? "feed" : "plain") + ")");
         svg.appendChild(p);
-        if (l.label || l.cond) lineLabel(p, l.label ? l : { label: String(l.cond).slice(0, 28) + (String(l.cond).length > 28 ? "…" : "") }, sel);
+        if (isOutputLine(l)) howPath = p;
+        if (plug) {
+          // A plug with two prongs, in the Chat card's side.
+          var pg = document.createElementNS(SVGNS, "path");
+          pg.setAttribute("class", "wb-plug" + (sel ? " wb-sel" : ""));
+          pg.setAttribute("d", "M-13,-7 h8 v3 h5 v2 h-5 v4 h5 v2 h-5 v3 h-8 z");
+          pg.setAttribute("transform", "translate(" + plug.x + "," + plug.y + ") scale(" + plug.dir + ",1)");
+          svg.appendChild(pg);
+        }
+        if (l.label || l.cond) lineLabel(p, l.label ? l : { label: String(l.cond).slice(0, 28) + (String(l.cond).length > 28 ? "…" : "") }, sel, isOutputLine(l) ? HOW_GAP / 2 : 0);
         if (sel) selPath = p;
         if (l.fresh) { delete l.fresh; }
         var hit = document.createElementNS(SVGNS, "path");
@@ -7749,7 +7928,7 @@
       var pan = e.button === 1 || spaceDown || tool === "hand";
       // An area or the zoom tool works over the cards too: it never moves one.
       var overAll = pan || (e.button === 0 && (!!AREA_TOOLS[tool] || tool === "zoom"));
-      if (e.target.closest && e.target.closest(".wb-lost")) return;
+      if (e.target.closest && e.target.closest(".wb-lost, .wb-how-tag")) return;
       if (!overAll && e.target.closest && (e.target.closest(".wb-card") || e.target.closest(".wb-hit"))) return;
       canvas.focus({ preventScroll: true });
       stopDrawing();
@@ -8905,17 +9084,16 @@
 
     // ── How it works: each command's orchestration, live (owner, 2026-12-08) ────────────
     // "whenever you use Bzilla … it shows the orchestration behind that command in real time in a
-    // small box." One box per board (TRACE_ID), beside the Chat card, with a line to it that says
-    // "This is the output". The turn's events (talk.html → voice-stage.js → here) go into it as they
+    // small box." One box per board (TRACE_ID), outside the bounding box, with a line to the Chat card
+    // that says "This is the output". The turn's events (talk.html → voice-stage.js → here) go into it as they
     // come; board-trace.js draws it. ‹ › steps back through the last commands.
     var TRACE_W = 252;
     var traceTips = {};
     var traceRaf = 0;
     function traceData(c) { return window.BeeZillaTrace ? window.BeeZillaTrace.parse(c.trace) : { v: 1, i: -1, t: [] }; }
     function traceSpot() {
-      var chat = cardById(CHAT_ID), cn = chat && nodes[chat.id];
-      // Far enough right of the Chat card for the line between them to say "This is the output".
-      if (chat) return freeSpot(chat.x + (cn ? cn.offsetWidth : 360) + 170, chat.y, TRACE_W, 180);
+      var box = boundingBox();
+      if (box) return howSpot(box, { w: TRACE_W, h: 180 }, cardBoxes(TRACE_ID));
       var r = canvas.getBoundingClientRect();
       var p = r.width ? toWorld(r.left + r.width * 0.55, r.top + 40) : viewCentre();
       return freeSpot(p.x, p.y, TRACE_W, 180);
@@ -8947,6 +9125,8 @@
         var at = traceSpot();
         c = addCard({ kind: "trace", title: "How it works", exact: true }, at, true);
         if (!c) return null;
+        // No Chat card to place it by yet: it goes to its own place once there is one (conversation).
+        if (cardById(CHAT_ID)) setHowSpot(c, c);
       }
       var data = traceData(c);
       var turn = window.BeeZillaTrace.add(data, ev);
@@ -11161,7 +11341,7 @@
       save(key, state);
       // A board that arrives on an empty screen (another computer's, say) is framed to
       // fit, not left in a corner: openFit keeps a wide storyboard legible on arrival.
-      if (wasEmpty && state.cards.length) requestAnimationFrame(function () { openFit(); state.viewSet = true; });
+      if (wasEmpty && state.cards.length) requestAnimationFrame(function () { openFit(); state.viewSet = true; placeHowItWorks(); });
     }
 
     // ── Start ────────────────────────────────────────────────────────────
@@ -11189,7 +11369,8 @@
       if (state.cards.length && (!state.viewSet || back.length || !anyInView())) {
         if (!state.viewSet) openFit(); else fit();
         state.viewSet = true;
-      }
+      } else if (cardById(CHAT_ID) && !cardInSight(cardById(CHAT_ID))) goToBoundingBox();   // left while away from the chat: it opens on it
+      placeHowItWorks();
     });
     // The room the board has on screen changed (the window, or the page scrolled under it):
     // the rail, what opens beside it, and the bars over the board stay where they can be seen.
@@ -11335,17 +11516,22 @@
         }
         var r = canvas.getBoundingClientRect();
         if (!r.width) return false;            // not on screen yet: placed on the next look
-        // Its first place: left of everything already on the board, or the top-left of
-        // the part you can see. BeeZilla's steps are drawn to its right.
-        var b = bounds(state.cards), oa = openArea(), at;
+        // Its first place: left of everything already on the board, or in focus in the
+        // bounding box (chatStart). BeeZilla's steps are drawn to its right.
+        // (Nothing on it but "How it works" is nothing on it: that box waits outside the bounding box.)
+        var b = bounds(state.cards.filter(function (k) { return k.id !== TRACE_ID; })), room = chatRoom(), at;
         if (b) at = { x: b.x1 - 360 - COL_GAP / 2, y: b.y1, exact: true };
-        else at = toWorld(r.left + oa.x + 8, r.top + oa.y + 4);
+        else {
+          var start = chatStart(room, { w: Math.min(360, room.w) * room.z, h: Math.min(480, room.h) * room.z });
+          at = toWorld(r.left + start.x, r.top + start.y);
+          at.exact = true;
+        }
         var made = addCard({ kind: "chat", title: "Chat", exact: !!(at && at.exact) }, { x: at.x, y: at.y }, true);
         // It was put where you are looking: the board's first-look "fit everything"
         // must not move the view out from under it (the steps follow on its right).
         if (made) state.viewSet = true;
         if (made && b) reveal(made);
-        if (made) keepChatInView(made);
+        if (made) { keepChatInView(made); placeHowItWorks(); }
         return !!made;
       },
       /** A drop that landed somewhere else (the drop strip): onto a free spot in view. */
@@ -11511,6 +11697,8 @@
     frames: { plan: framePlan, refs: framesRefs, parse: framesOf, text: framesText, name: frameName },
     /** How much one wheel or pinch step zooms (scripts/test-board-zoom.ts). */
     zoomFactor: zoomFactor,
+    /** The bounding box and where "How it works" waits outside it (scripts/test-bounding-box.mjs). */
+    boundingBox: { side: HOW_SIDE, start: chatStart, of: boundingBoxOf, outside: outsideBox, howSpot: howSpot },
     /** Where cards that went far off the board come back to (scripts/test-board-zoom.ts). */
     strays: strays,
   };

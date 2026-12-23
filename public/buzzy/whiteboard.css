@@ -119,6 +119,9 @@
 @keyframes wbFlow { to { stroke-dashoffset: -30; } }
 @keyframes wbDraw { to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) { .wb-link.wb-live, .wb-link.wb-draw { animation: none; stroke-dashoffset: 0; } }
+/* Where the yellow line from "How it works" plugs into the Chat card (whiteboard.js drawLinks). */
+.wb-plug { fill: var(--ob-yellow); }
+.wb-plug.wb-sel { fill: #fff; }
 .wb-hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; cursor: pointer; }
 
 .wb-hint {
@@ -160,6 +163,38 @@
 }
 .wb-lost:hover { filter: brightness(1.06); }
 .wb-lost:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+/* Beside the yellow line, where it leaves what is seen: "How it works" waits outside the bounding
+   box, and this goes there (and back to the chat). On a phone it stands in the strip the line has
+   beside the Chat card, so it covers none of the chat. */
+.wb-how-tag {
+  position: absolute;
+  z-index: 4;
+  min-height: 32px;
+  padding: 0.3rem 0.8rem;
+  border: 0;
+  background: #0d1016;
+  color: var(--bzag-text, var(--bz-accent));
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wb-how-tag[hidden] { display: none; }
+.wb-how-tag:hover { background: #1a202b; }
+.wb-how-tag:focus-visible { background: var(--bz-accent); color: var(--bz-accent-ink, #141414); outline: 2px solid #fff; outline-offset: -4px; }
+.wb-how-tag.wb-up {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  width: 24px;
+  min-width: 24px;
+  min-height: 0;
+  padding: 10px 0 !important;
+  font-size: 0.78rem;
+  line-height: 24px;
+  clip-path: none !important;
+}
 /* A pinch anywhere on the board is the board's (whiteboard.js), never the page's:
    fingers can still scroll the page from the board's bars, but not zoom it. */
 .wb-panel { touch-action: pan-x pan-y; }

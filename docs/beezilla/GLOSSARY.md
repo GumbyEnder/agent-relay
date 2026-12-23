@@ -30,6 +30,7 @@ list, don't use those words for it. Add a term here in the same pull request tha
 |---|---|---|
 | **Talk** | The header of every `/buzzy` page: the face, Talk to BeeZilla, the search bar, the places row | "chat bar", "chat page" |
 | **Idea Board** | Where BeeZilla's work is drawn as it happens; anything can be dragged onto it | "whiteboard", "canvas" (old names) |
+| **bounding box** | The middle of the Idea Board's endless canvas: the part on screen when a board opens, with the Chat card in focus. The canvas goes on in every direction from it; the How it works box waits outside it, at the top left (`boundingBoxOf` in `whiteboard.js`, `docs/decisions/the-bounding-box.md`) | "viewport", "home area", "start area", "frame" |
 | **places row** | Inspiration, History, Library, Memory, Experts, Recipes, Planner, Sketch, Music studio, What BeeZilla can do, Download, Honey, Publish | "menu", "nav" in UI copy |
 | **Planner** | The page (`/buzzy/planner`) that lists the person's scheduled jobs and lets them turn one off or delete it; one view over `buzzy_scheduled_jobs`, not a second scheduler | "scheduler", "automations" |
 | **scheduled job** | A repeating instruction BeeZilla runs for one person (daily, weekly or monthly); every run lands as a draft for approval, never a sent thing | "reminder" for the stored thing (a reminder is what the person asks for), "cron job" |
@@ -43,7 +44,7 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **the cloud** | The person's BeeZilla account on the website (beezilla.net), as seen from the BeeZilla app on a computer | "server", "remote", "sync server" in UI copy |
 | **this computer** | The BeeZilla app on the person's computer (`BZ_RUNTIME=local`) and what it keeps | "local version", "client", "device" in UI copy |
 | **Chat card** | The card on the Idea Board that holds the chat with BeeZilla (id `chat`) | "conversation card", "Conversation" in UI copy |
-| **How it works box** | The small card beside the Chat card that draws each command's real steps and model calls (`boardTrace.ts`, `board-trace.js`) | "trace", "orchestration view" in UI copy |
+| **How it works box** | The small card outside the bounding box, joined to the Chat card by a yellow line, that draws each command's real steps and model calls (`boardTrace.ts`, `board-trace.js`) | "trace", "orchestration view" in UI copy |
 | **inference** | One call to an AI model: drawn as a blue striped line from the model into the step it answered | "LLM call", "completion" in UI copy |
 | **the BeeZilla folder** | Documents › BeeZilla in the BeeZilla app on a computer: everything BeeZilla keeps, as files laid out like Memory (`localFolder.ts`) | "export", "mirror", "cache" in UI copy |
 | **comes down** | What happens by itself to everything in the cloud: it arrives on every linked computer (`docs/beezilla/CLOUD-SYNC.md`) | "sync" alone, "download" |

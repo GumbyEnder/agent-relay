@@ -24,6 +24,7 @@ and the memo is deleted or marked superseded.
 |---|---|
 | [An idea in, a finished video book out](a-video-book-from-an-idea.md) | 2026-12-16 |
 | [BeeZilla runs on Linux servers, feature for feature with the Windows app](beezilla-runs-on-linux-servers.md) | 2026-12-10 |
+| [The bounding box: where a board opens, and "How it works" outside it](the-bounding-box.md) | 2026-12-23 |
 | [Scheduled is a tab, per bot, with the bots switchable right there](scheduled-tab.md) | 2026-12-08 |
 | [See how it works; pictures you lay down and change; card colours; Show in folder](see-how-it-works.md) | 2026-12-08 |
 | [The cloud comes down; this computer stays here](the-cloud-comes-down-this-computer-stays.md) | 2026-11-30 |
