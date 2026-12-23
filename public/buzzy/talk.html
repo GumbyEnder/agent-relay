@@ -2686,7 +2686,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // one on screen. Kept in this tab on purpose: bz_session_id is shared by every tab,
     // and another tab opening Talk clears it without this tab moving anywhere.
     let chatEpoch = 0;
-    function advanceChatEpoch() {
+    function advanceChatEpoch(nextDraft) {
+      if (dict) switchChatDraft(nextDraft);
       chatEpoch++;
       if (window.__bzStopThinkingClock) window.__bzStopThinkingClock();
       if (window.__bzStageTimer) { clearInterval(window.__bzStageTimer); window.__bzStageTimer = null; }
@@ -4876,9 +4877,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // this turn is about. A recogniser joins or hyphenates the words, so the
     // gap between them is optional — that is what turns "honeycrumb" back into
     // "Honey Crumb". Terms with no letters (a "%" title) are ignored.
-    function jobNameFix(t) {
+    function jobNameFix(t, context) {
       var s = String(t || "");
-      var title = String((chatState.jobContext && chatState.jobContext.title) || "").trim();
+      context = context || chatState;
+      var title = String((context.jobContext && context.jobContext.title) || "").trim();
       if (!/[a-z]/i.test(title)) return s;
       // Escape the title, then let any whitespace run in it also match nothing
       // (the recogniser joins words) — "Honey Crumb" catches "honeycrumb".
@@ -4905,6 +4907,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var rec = new SR();
       // One stretch of listening = one piece of the box's text (see dictation).
       var myUtt = voice.uttId = (voice.uttSeq = (voice.uttSeq || 0) + 1);
+      dictOwners.set(myUtt, dict);
       dictCloseStale(myUtt);
       rec.lang = "en-US";
       rec.continuous = false;
@@ -5910,6 +5913,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     function startRecording() {
       if (recState || voice.sending) return;
+      var recordingEpoch = chatEpoch;
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         stageNote("This browser can't record audio — typed chat works here.");
         voice.mic = false;
@@ -5920,6 +5924,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       ensureMic()
         .then(function (stream) {
           if (!stream) return;
+          if (recordingEpoch !== chatEpoch) return;
           if (!voice.mic) { releaseMic(); return; }
           var AC = window.AudioContext || window.webkitAudioContext;
           // A closed context cannot be reused; a suspended one just needs nudging.
@@ -5980,6 +5985,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           proc.connect(ctx.destination);
           recState = { ctx: ctx, stream: stream, src: src, proc: proc, chunks: chunks, rate: ctx.sampleRate, speechSeen: false,
                        uttId: (voice.uttId = (voice.uttSeq = (voice.uttSeq || 0) + 1)) };
+          dictOwners.set(recState.uttId, dict);
           dictCloseStale(recState.uttId);
           clearVoiceNote();
           setAvatarState("listening");
@@ -6051,10 +6057,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     function startCapture() {
       dropCapture();
+      var captureEpoch = chatEpoch;
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
       ensureMic()
         .then(function (stream) {
-          if (!stream || !voice.rec || capState) return;
+          if (!stream || !voice.rec || capState || captureEpoch !== chatEpoch) return;
           var AC = window.AudioContext || window.webkitAudioContext;
           if (!voice.micCtx || voice.micCtx.state === "closed") voice.micCtx = new AC();
           var ctx = voice.micCtx;
@@ -6163,6 +6170,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // mode that swallows the turn is worse than one that mishears a name.
     function sendHeardTurn(srText, uttId) {
       var id = uttId || voice.uttId;
+      var owner = dictOwner(id);
       var seen = !!(capState && capState.speechSeen);
       var bargeWin = !!(voice.bargeClip || voice.bargeWasClip);
       var wav = finishCapture();
@@ -6187,14 +6195,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       })
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (d) {
-          var text = d && d.ok && d.text ? jobNameFix(brandName(d.text)).trim() : "";
+          var text = d && d.ok && d.text ? jobNameFix(brandName(d.text), owner.state).trim() : "";
           submitHeard(text || fallback, id);
         })
         .catch(function () { submitHeard(fallback, id); });
     }
 
     function submitHeard(text, id) {
-      if (text) clearVoiceNote();
+      if (text && dictOwner(id || voice.uttId) === dict) clearVoiceNote();
       dictFinal(id || voice.uttId, text || "");
       paintVoice();
     }
@@ -6232,6 +6240,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function sendForTranscription(wav, uttId, fallback) {
       var id = uttId || voice.uttId;
       dictHold(id);
+      var owner = dictOwner(id);
       paintVoice();
       // BZ-22: tell the transcriber the names this turn is about. The server
       // also reads the job back by id and the owner's recent names, so this is
@@ -6248,19 +6257,19 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // The server already applied the job/company vocabulary it knows; this
           // adds the job the page is in, for the cold ?job= open the server
           // cannot see the title of.
-          var text = data && data.ok ? jobNameFix(brandName(data.text)).trim() : "";
+          var text = data && data.ok ? jobNameFix(brandName(data.text), owner.state).trim() : "";
           if (!text && fallback) text = fallback;
-          if (!text && (!data || !data.ok)) {
+          if (owner === dict && !text && (!data || !data.ok)) {
             // CR-53: nothing was heard and no guess was kept, so there is
             // nothing to send — the session ends on the error rather than
             // repainting "Listening" over the server's own words.
             listenFailed((data && data.error) || "Couldn't transcribe that — try again.");
-          } else if (text) clearVoiceNote();
+          } else if (owner === dict && text) clearVoiceNote();
           dictFinal(id, text);
           paintVoice();
         })
         .catch(function () {
-          if (!fallback) listenFailed("Couldn't reach the transcriber — check the connection.");
+          if (owner === dict && !fallback) listenFailed("Couldn't reach the transcriber — check the connection.");
           dictFinal(id, fallback || "");
           paintVoice();
         });
@@ -6329,17 +6338,96 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // one recording) is a piece of the box's text: live words while it is heard,
     // the transcriber's words when they arrive, always in the order spoken.
     // Nothing reaches BeeZilla until the person sends the box.
-    var dict = { base: null, segs: [], sendWhenDone: false, closed: {} };
+    var dict = newChatDraft();
+    var dictOwners = new Map();
+    var chatDrafts = [];
+    function newChatDraft() {
+      return { base: null, segs: [], sendWhenDone: false, closed: {}, text: "", state: null, agent: null };
+    }
+    function dictOwner(id) { return dictOwners.get(id) || dict; }
+    // The draft itself is its identity until a server session exists. Keep it in
+    // this document (like the live mic), and give even a no-id draft a way back
+    // through History. A conversation switch revokes a pending Send, never its words.
+    function switchChatDraft(next) {
+      if (dict.sendWhenDone) { pendingExecute = false; pendingChoice = null; }
+      dict.sendWhenDone = false;
+      dictFinishWindow();
+      var box = document.getElementById("chatInput");
+      dict.text = box ? box.value : dict.text;
+      dict.state = Object.assign({}, chatState);
+      dict.agent = bzAgent;
+      if (!chatDrafts.includes(dict)) chatDrafts.push(dict);
+      dict = (next && next.draft) || chatDrafts.find(function (d) {
+        return next && next.sessionId && d.state && d.state.sessionId === next.sessionId;
+      }) || newChatDraft();
+      if (box) { box.value = dict.text; box.readOnly = dict.segs.length > 0; }
+      dictRender();
+      if (voice.mic && voice.sending && !voice.speaking) voice.sending = false;
+      rearmListening();
+      notifyChatDrafts();
+    }
+    function openChatDraft(draft) {
+      if (!draft.state || draft === dict) return;
+      advanceChatEpoch({ draft: draft });
+      chatState = Object.assign({}, draft.state);
+      bzAgent = draft.agent;
+      if (window.BeeZillaAgents) window.BeeZillaAgents.paint(bzAgent);
+      try {
+        if (chatState.sessionId) localStorage.setItem("bz_session_id", chatState.sessionId);
+        else localStorage.removeItem("bz_session_id");
+      } catch (_) {}
+      paperLoad++;
+      renderPaper(chatState.paper || null);
+      bzJobUrl();
+      closeSessionsDrawer();
+      showChatScreen();
+      paintVoice();
+      // Opening from History lands at the top, as opening a sent conversation does.
+      try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (_) { /* best effort */ }
+    }
+    // `botId` (History only) keeps one bot's drafts, "bzilla" meaning BeeZilla itself.
+    function appendChatDrafts(list, companyId, botId) {
+      chatDrafts.forEach(function (draft) {
+        if (draft === dict || !draft.state || (!draft.text.trim() && !draft.segs.length)) return;
+        if ((draft.state.boundCompanyId || null) !== (companyId || null)) return;
+        if (botId && ((draft.agent && draft.agent.id) || "bzilla") !== botId) return;
+        var card = document.createElement("div");
+        card.className = "session-card ob-drag";
+        card.draggable = true;
+        card.setAttribute("data-bz-card", JSON.stringify({ kind: "note", title: "Unsent draft", body: draft.text }));
+        var title = document.createElement("p");
+        title.className = "sc-title";
+        title.textContent = "Unsent draft · this tab";
+        var summary = document.createElement("p");
+        summary.className = "sc-summary";
+        summary.textContent = draft.text || "Words are being transcribed…";
+        var open = document.createElement("button");
+        open.type = "button";
+        open.textContent = "Open draft";
+        open.addEventListener("click", function () { openChatDraft(draft); });
+        card.append(title, summary, open);
+        list.appendChild(card);
+      });
+    }
+    window.bzAppendChatDrafts = function (list, botId) {
+      list.innerHTML = "";
+      appendChatDrafts(list, activeCompanyId(), botId);
+    };
+    function notifyChatDrafts() {
+      setTimeout(function () { window.dispatchEvent(new Event("bz:chat-drafts")); }, 0);
+    }
     function dictSeg(id, make) {
-      for (var i = 0; i < dict.segs.length; i++) if (dict.segs[i].id === id) return dict.segs[i];
+      var owner = dictOwner(id);
+      for (var i = 0; i < owner.segs.length; i++) if (owner.segs[i].id === id) return owner.segs[i];
       // A stretch whose words are already in the box never comes back as a new one.
-      if (!make || !id || dict.closed[id]) return null;
-      if (dict.base === null) {
+      if (!make || !id || owner.closed[id]) return null;
+      dictOwners.set(id, owner);
+      if (owner.base === null) {
         var box = document.getElementById("chatInput");
-        dict.base = box ? box.value : "";
+        owner.base = owner === dict && box ? box.value : owner.text;
       }
       var seg = { id: id, text: "", done: false, posted: false };
-      dict.segs.push(seg);
+      owner.segs.push(seg);
       return seg;
     }
     // Stretches that ended without going to the transcriber (the recogniser stopped
@@ -6354,15 +6442,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (changed) dictSettle();
     }
     function liveOf(id) { var seg = dictSeg(id); return seg ? seg.text : ""; }
-    function dictRender() {
-      if (dict.base === null) return;
+    function dictRender(owner) {
+      owner = owner || dict;
+      if (owner.base === null) return;
+      var parts = [];
+      var b = owner.base.replace(/\s+$/, "");
+      if (b) parts.push(b);
+      for (var i = 0; i < owner.segs.length; i++) if (owner.segs[i].text) parts.push(owner.segs[i].text);
+      owner.text = parts.join(" ");
+      if (owner !== dict) { notifyChatDrafts(); return; }
       var box = document.getElementById("chatInput");
       if (!box) return;
-      var parts = [];
-      var b = dict.base.replace(/\s+$/, "");
-      if (b) parts.push(b);
-      for (var i = 0; i < dict.segs.length; i++) if (dict.segs[i].text) parts.push(dict.segs[i].text);
-      box.value = parts.join(" ");
+      box.value = owner.text;
       // While words are still arriving the box is being written; Pause to edit it.
       box.readOnly = dict.segs.length > 0;
       try { box.scrollTop = box.scrollHeight; } catch (_) {}
@@ -6372,35 +6463,38 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var t = String(text || "").trim();
       var seg = dictSeg(id, !!t);
       if (!seg || seg.done) return;
-      if (t) bzFreezeView();
+      if (t && dictOwner(id) === dict) bzFreezeView();
       seg.text = t;
-      dictRender();
+      dictRender(dictOwner(id));
     }
     // A stretch is on its way to the transcriber: hold its place in the order.
     function dictHold(id) {
       var seg = dictSeg(id, true);
       if (seg) seg.posted = true;
-      dictRender();
+      dictRender(dictOwner(id));
     }
     // The words that count for a stretch ("" when nothing was said).
     function dictFinal(id, text) {
-      if (String(text || "").trim()) bzFreezeView();
+      var owner = dictOwner(id);
+      if (owner === dict && String(text || "").trim()) bzFreezeView();
       var seg = dictSeg(id, !!text);
       if (seg) { seg.text = String(text || "").trim(); seg.done = true; }
-      dictSettle();
+      dictSettle(owner);
     }
-    function dictSettle() {
-      while (dict.segs.length && dict.segs[0].done) {
-        var f = dict.segs.shift();
-        dict.closed[f.id] = true;
+    function dictSettle(owner) {
+      owner = owner || dict;
+      while (owner.segs.length && owner.segs[0].done) {
+        var f = owner.segs.shift();
+        owner.closed[f.id] = true;
         if (f.text) {
-          var b = (dict.base || "").replace(/\s+$/, "");
-          dict.base = b ? b + " " + f.text : f.text;
+          var b = (owner.base || "").replace(/\s+$/, "");
+          owner.base = b ? b + " " + f.text : f.text;
         }
       }
-      dictRender();
-      if (dict.segs.length) return;
-      dict.base = null;
+      dictRender(owner);
+      if (owner.segs.length) return;
+      owner.base = null;
+      if (owner !== dict) return;
       var box = document.getElementById("chatInput");
       if (box) box.readOnly = false;
       if (dict.sendWhenDone) { dict.sendWhenDone = false; sendNow(); }
@@ -6749,6 +6843,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           var A = window.BeeZillaAgents;
           var next = agent && agent.id && agent.id !== "bzilla" ? agent : null;
           var same = (!next && !bzAgent) || (next && bzAgent && next.id === bzAgent.id);
+          // Save the outgoing draft before changing its agent or conversation ids.
+          if (!same || !(chatState.sessionId || chatState.messages.length)) advanceChatEpoch();
           bzAgent = next;
           if (A && A.paint) A.paint(bzAgent);
           paintVoice();
@@ -9444,6 +9540,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
       const list = document.getElementById("sessionsList");
       list.innerHTML = '<p class="sessions-error">' + msg + "</p>";
+      appendChatDrafts(list, activeCompanyId());
     }
     async function loadSessions() {
       const list = document.getElementById("sessionsList");
@@ -9461,9 +9558,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (sessionsCo) sessions = sessions.filter(function (s) { return s.companyId === sessionsCo; });
         if (!sessions.length) {
           list.innerHTML = '<p class="sessions-empty">No sessions yet</p>';
+          appendChatDrafts(list, sessionsCo);
           return;
         }
         list.innerHTML = "";
+        appendChatDrafts(list, sessionsCo);
         sessions.forEach(function (s) {
           const card = document.createElement("div");
           card.className = "session-card" + (s.id === chatState.sessionId ? " active" : "");
@@ -9526,10 +9625,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     };
 
     let openSeq = 0;
+    let transcriptSeq = 0, appliedTranscriptSeq = 0;
     async function openSession(s, stillWanted) {
       // An open from History is a new request; a quiet refresh (stillWanted) never cancels
       // one: it gives way to any open started after it.
       const mine = stillWanted ? openSeq : ++openSeq, ep = chatEpoch;
+      const transcript = ++transcriptSeq;
       try {
         const r = await fetch("/api/buzzy/transcript?sessionId=" + encodeURIComponent(s.id), {
           credentials: "same-origin",
@@ -9544,7 +9645,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // Moved on while it was loading (another conversation opened, New conversation, a
         // new message): what was asked for is no longer wanted.
         if (mine !== openSeq || chatEpoch !== ep || (stillWanted && !stillWanted())) return;
-        if (s.id !== chatState.sessionId) advanceChatEpoch();
+        // A newer refresh of this same conversation may already have shown its reply.
+        // Keep it; refreshing the current one must still let a pending different one open.
+        if (s.id === chatState.sessionId && transcript < appliedTranscriptSeq) return;
+        appliedTranscriptSeq = transcript;
+        if (s.id !== chatState.sessionId) advanceChatEpoch({ sessionId: s.id });
         chatState.sessionId = s.id;
         syncAgentFor(typeof data.agentId === "string" ? data.agentId : null);
         chatState.pendingPictureIds = [];
@@ -9669,7 +9774,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         const s = data.session;
         // The board follows the conversation (voice-stage.js reads bz_session_id).
         try { if (s && s.id) localStorage.setItem("bz_session_id", s.id); else localStorage.removeItem("bz_session_id"); } catch (_) {}
-        advanceChatEpoch();
+        advanceChatEpoch({ sessionId: s.id });
         chatState = {
           jobId: null,
           sessionId: s ? s.id : null,
@@ -9780,12 +9885,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (briefCo) briefCo.textContent = name ? "For " + name : "";
       var id = co ? co.id : null;
       if (chatState.boundCompanyId && id && chatState.boundCompanyId !== id) {
+        advanceChatEpoch();
         chatState.boundCompanyId = id;
         chatState.pendingPictureIds = [];
         chatState.sessionId = null;
         chatState.jobId = null;
         chatState.jobContext = null;
-        advanceChatEpoch();
         // A different company cannot keep the old company's job in the address.
         bzJobUrl();
         chatState.slots = {};

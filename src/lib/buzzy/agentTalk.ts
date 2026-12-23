@@ -56,6 +56,7 @@
 import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { chatCompletionFull } from "./llm";
+import { costOf } from "./pricing";
 import {
   AGENTS_MAX,
   BZILLA,
@@ -701,20 +702,43 @@ async function chatPersona(): Promise<string> {
  * The person's own key applies when the turn runs on it (llm.ts keeps it per request), and
  * `model` is the one the turn was routed to, so a person who chose a local or a cheaper model
  * is not quietly sent to another. Gives up after `deadlineMs` (a late answer is dropped, not
- * kept anywhere). The text, or null for any failure: the model erred, the request failed,
- * it was too slow, or it said nothing.
+ * kept as an exchange). Completed calls are metered even if their answer arrived late
+ * or the parent turn later fails. The text, or null for any failure: the model erred,
+ * the request failed, it was too slow, or it said nothing.
  */
 async function converse(
+  userId: string,
+  code: "ask_bzilla" | "ask_agent",
   system: string,
   user: string,
   opts: { model?: string; deadlineMs?: number },
 ): Promise<string | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    // Reading agent/brain helpers must not bootstrap the database. Load the
+    // ledger only when a delegation actually runs, still before provider spend.
+    const { recordUsage, reserveInference } = await import("./entitlements");
+    // Nested completions share the parent's daily ledger; reserve before spend.
+    const reservation = await reserveInference({ userId });
+    if (!reservation.ok) return null;
     const answered = chatCompletionFull(
       [{ role: "system", content: system }, { role: "user", content: user }],
       { model: opts.model, maxTokens: TALK_MAX_TOKENS },
-    );
+    ).then(async (done) => {
+      const costUsd = await costOf(done.model, done.usage?.promptTokens, done.usage?.completionTokens).catch(() => null);
+      await recordUsage({
+        userId, scope: "inference", units: 1, ms: done.latencyMs, status: "ok",
+        code, model: done.model, usage: done.usage, costUsd,
+        reservationId: reservation.reservationId,
+      });
+      return done;
+    }, async (err: unknown) => {
+      await recordUsage({
+        userId, scope: "inference", units: 0, ms: 0, status: "failed", code,
+        model: opts.model, reservationId: reservation.reservationId,
+      });
+      throw err;
+    });
     const tooSlow = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error("no answer in time")), opts.deadlineMs ?? TALK_DEADLINE_MS);
     });
@@ -771,6 +795,7 @@ export async function askBzilla(
   const thread = newThread();
   tell(args.onTalk, { state: "asking", thread, from: asker, to: BEEZILLA, question });
   const text = await converse(
+    userId, "ask_bzilla",
     parts.persona + parts.section,
     `${who} asks you: ${sentence(question)} Answer it as the person's executive assistant, in a few sentences, only from what you ` +
       `know about their agents and this conversation; never claim you did something you did not.`,
@@ -918,6 +943,7 @@ export async function askAgent(
   const thread = newThread();
   tell(args.onTalk, { state: "asking", thread, from, to: replier, question });
   const text = await converse(
+    userId, "ask_agent",
     system,
     `${who} asks you: ${sentence(question)} Answer in a few sentences, as the agent you are, ` +
       `only from what you know about your job; never claim you did something you did not.`,

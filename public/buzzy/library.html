@@ -1455,6 +1455,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           "<p class=\"muted\">" + escHtml([FW_STATUS[d.status] || "", d.when ? "updated " + fwDate(d.when) : ""].filter(Boolean).join(" · ")) + "</p>" +
           "<div class=\"fw-doc-actions\">" +
             (d.jobId ? "<button type=\"button\" id=\"docKeep\">Keep working on it</button>" : "") +
+            (["xlsx", "pptx"].includes(d.originalFormat) ? "<a href=\"" + escAttr(base + d.originalFormat) + "\" download>Download " + (d.originalFormat === "xlsx" ? "spreadsheet" : "slides") + "</a>" : "") +
             "<a href=\"" + escAttr(base + "docx") + "\" download=\"" + escAttr(fname + ".docx") + "\">Download Word</a>" +
             "<a href=\"" + escAttr(base + "pdf") + "\" download=\"" + escAttr(fname + ".pdf") + "\">Download PDF</a>" +
             "<a href=\"" + escAttr(base + "md") + "\" download=\"" + escAttr(fname + ".md") + "\">Download .md</a>" +
@@ -1758,6 +1759,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           when: fwWhen(d.updated_at || d.created_at),
           content: String(d.content || ""),
           docType: String(d.type || ""),
+          originalFormat: String(d.original_format || ""),
           version: d.current_version,
         });
       });

@@ -39,8 +39,8 @@ export interface ModelPrefs {
   /** Spend already recorded this calendar month, in cents. */
   spentCents: number;
   /**
-   * Assistant turns this month that carry no price (the gateway published none
-   * for that model). They are NOT free — `spentCents` simply cannot count them,
+   * Assistant turns and nested completions this month that carry no price (the
+   * gateway published none for that model). They are NOT free — `spentCents` simply cannot count them,
    * and a screen that shows £0.00 without this number is making a false claim.
    */
   unpricedTurns: number;
@@ -73,14 +73,26 @@ export async function readModelPrefs(sql: Sql, userId: string): Promise<ModelPre
     }
   }
 
-  // Spend: cost_usd is nullable until the catalog carries a price map, so an
-  // unpriced deployment sums to 0 and the cap simply has nothing to count yet.
+  // Final replies are priced in the transcript; bot-to-bot calls have their own
+  // capability-ledger rows, including when the parent turn never saved a reply.
+  // Only those nested rows belong here: other inference rows already represent
+  // the outer turn and counting them again would double charge it.
   const spendRows = (await sql`
     select coalesce(sum(cost_usd), 0) as usd,
-           count(*) filter (where cost_usd is null and role = 'assistant') as unpriced
-    from buzzy_chat_messages
-    where user_id = ${userId}
-      and created_at >= date_trunc('month', now())
+           count(*) filter (where cost_usd is null and is_completion) as unpriced
+    from (
+      select cost_usd, role = 'assistant' as is_completion
+      from buzzy_chat_messages
+      where user_id = ${userId}
+        and created_at >= date_trunc('month', now())
+      union all
+      select cost_usd, true as is_completion
+      from bz_usage
+      where user_id = ${userId}
+        and scope = 'inference' and status = 'ok'
+        and code in ('ask_bzilla', 'ask_agent')
+        and created_at >= date_trunc('month', now())
+    ) completions
   `) as Array<{ usd: unknown; unpriced: unknown }>;
   const usd = asNumber(spendRows[0]?.usd) ?? 0;
   const unpricedTurns = Math.max(0, Math.trunc(asNumber(spendRows[0]?.unpriced) ?? 0));

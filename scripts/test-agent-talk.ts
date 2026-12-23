@@ -65,6 +65,8 @@ interface Call {
 }
 interface Reply {
   content?: string;
+  model?: string;
+  usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number } | null;
   toolCalls?: Array<{ name: string; args: Record<string, unknown> }>;
   /** An HTTP error instead of an answer. */
   status?: number;
@@ -97,6 +99,15 @@ const resultText = (c: Call, prefix: string) => String(toolResults(c).find(resul
 const offers = (name: string) => (c: Call) => c.tools.includes(name);
 
 const model = http.createServer((req, res) => {
+  if (req.url === "/v1/models") {
+    res.writeHead(200, { "content-type": "application/json" });
+    // The turn's own side call (extraction) has a price too, too small to show in cents:
+    // a turn with any unpriced call is unpriced as a whole.
+    res.end(JSON.stringify({ data: ["stand-in-model", "nested-metered"].map((id) => ({
+      id, pricing: { prompt: "0.001", completion: "0.002" },
+    })).concat({ id: "google/gemini-3.1-flash-lite", pricing: { prompt: "0.0000001", completion: "0.0000001" } }) }));
+    return;
+  }
   let body = "";
   req.on("data", (c) => (body += c));
   req.on("end", async () => {
@@ -136,7 +147,7 @@ const model = http.createServer((req, res) => {
     }
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({
-      model: parsed.model || "stand-in",
+      model: reply.model || parsed.model || "stand-in",
       choices: [{
         index: 0,
         message: {
@@ -148,13 +159,17 @@ const model = http.createServer((req, res) => {
         },
         finish_reason: reply.toolCalls ? "tool_calls" : "stop",
       }],
-      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      ...(reply.usage === null ? {} : { usage: reply.usage ?? { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }),
     }));
   });
 });
 
 (async () => {
-  await new Promise<void>((r) => model.listen(0, "127.0.0.1", () => r()));
+  await new Promise<void>((resolve, reject) => {
+    const listen = () => model.listen(40000 + Math.floor(Math.random() * 20001), "127.0.0.1", resolve);
+    model.on("error", (err: NodeJS.ErrnoException) => err.code === "EADDRINUSE" ? listen() : reject(err));
+    listen();
+  });
   process.env.BZ_CHAT_BASE_URL = `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`;
   process.env.BZ_CHAT_KEY = "stand-in-key";
   process.env.BZ_CHAT_MODEL = "stand-in-model";
@@ -877,6 +892,7 @@ const model = http.createServer((req, res) => {
   });
   await ok("the two-exchange limit is shared across both asking tools", async () => {
     await session("sess_mixed", "hd", dTeam[0]!.id);
+    const usageBefore = await count("bz_usage", "hd");
     rules = [
       {when:nested,reply:say("Answer.")},
       {when:offers("ask_agent"),reply:{toolCalls:[
@@ -888,6 +904,7 @@ const model = http.createServer((req, res) => {
     ];
     const r = await turn("hd","sess_mixed","Ask Bullzilla about the trip");
     truthy(r.ok); eq(calls.filter(nested).length,2); eq(r.talks?.length,2);
+    eq(await count("bz_usage", "hd") - usageBefore, 2, "each executed nested call is metered once; the refused third call is not");
     truthy(calls.some(c=>c.messages.some(m=>String(m.content).includes("one turn may ask at most 2 times"))));
   });
   await ok("the cap is per tool as well: an agent's turn may not ask BeeZilla a third time either", async () => {
@@ -1005,15 +1022,110 @@ const model = http.createServer((req, res) => {
     eq(await count("buzzy_hive_messages", "hnote"), 0);
   });
 
+  console.log("\nBot-to-bot usage and spending (BZ007)\n");
+
+  const { readModelPrefs, writeModelPrefs } = await import("../src/lib/buzzy/modelPrefs");
+  const { unitsInWindow } = await import("../src/lib/buzzy/entitlements");
+  for (const name of ["ask_bzilla", "ask_agent"]) {
+    await ok(`${name} records nested tokens, actual model and cost once, and counts toward the budget`, async () => {
+      const user = `meter_${name}`;
+      const [agent] = await team(user, ["calendars"]);
+      const sid = `sess_${user}`;
+      await session(sid, user, name === "ask_bzilla" ? agent!.id : null);
+      rules = [
+        { when: nested, reply: { content: "Friday is free.", model: "nested-metered", usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 } } },
+        { when: offers(name), reply: tool(name, { agent: agent!.name, question: "Which day is free?" }) },
+        { when: followUp(`${name} answered`), reply: say("Friday is free, according to the answer.") },
+      ];
+      const result = await turn(user, sid, "Please ask Bunnyzilla which day is free");
+      truthy(result.ok, result.error || "the turn succeeds");
+      eq(calls.filter(nested).length, 1);
+      const rows = await sql.query<Record<string, unknown>>("SELECT * FROM bz_usage WHERE user_id = $1", [user]);
+      eq(rows.length, 1, "the nested provider call has its own durable usage record");
+      const row = rows[0]!;
+      eq([row.scope, row.code, row.model, Number(row.units)], ["inference", name, "nested-metered", 1]);
+      eq([row.prompt_tokens, row.completion_tokens, row.total_tokens, Number(row.cost_usd)], [100, 50, 150, 0.2]);
+      eq(await unitsInWindow(user, "inference"), 1, "nested requests count toward quota");
+      const prefs = await readModelPrefs(sql, user);
+      eq([prefs.spentCents, prefs.unpricedTurns], [24, 0], "20 cents nested + 4 cents for this turn's two calls, without double counting");
+      eq((await readModelPrefs(sql, "meter_someone_else")).spentCents, 0, "spend is account scoped");
+      const transcript = await sql.query("SELECT role FROM buzzy_chat_messages WHERE user_id = $1 ORDER BY id", [user]);
+      eq(transcript.map((r) => r.role), ["user", "assistant"], "usage does not add tool traffic to the transcript");
+      await writeModelPrefs(sql, user, { budgetCapCents: 20 });
+      const refusedTurn = await turn(user, sid, "Please ask Bunnyzilla which day is free");
+      eq([refusedTurn.ok, refusedTurn.code], [false, "budget_refused"], "nested spend makes the next turn hit the cap");
+      eq(calls.filter(nested).length, 0, "the refused turn spends nothing on another agent");
+    });
+  }
+
+  for (const missing of ["usage", "price"]) {
+    await ok(`missing nested ${missing} is unpriced while known final-reply spending remains counted`, async () => {
+      const user = `meter_no_${missing}`;
+      const [agent] = await team(user, ["calendars"]);
+      const sid = `sess_${user}`;
+      await session(sid, user);
+      rules = [
+        { when: nested, reply: { content: "Friday.", ...(missing === "usage" ? { usage: null } : { model: "unpriced-model" }) } },
+        { when: offers("ask_agent"), reply: tool("ask_agent", { agent: agent!.name, question: "Which day?" }) },
+        { when: followUp("ask_agent answered"), reply: say("The agent says Friday.") },
+      ];
+      truthy((await turn(user, sid, "Please ask Bunnyzilla which day is free")).ok);
+      const rows = await sql.query<Record<string, unknown>>("SELECT * FROM bz_usage WHERE user_id = $1", [user]);
+      eq(rows.length, 1);
+      eq(rows[0]!.cost_usd, null, "unknown cost is not free");
+      if (missing === "usage") eq(rows[0]!.total_tokens, null, "missing usage is not zero tokens");
+      eq([(await readModelPrefs(sql, user)).spentCents, (await readModelPrefs(sql, user)).unpricedTurns], [4, 1]);
+    });
+  }
+
+  await ok("nested spending survives a failed final reply and excludes old or unrelated ledger rows", async () => {
+    const user = "meter_failed_parent";
+    const [agent] = await team(user, ["calendars"]);
+    await session("sess_meter_failed", user);
+    rules = [
+      { when: nested, reply: { content: "Friday.", model: "nested-metered", usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 } } },
+      { when: offers("ask_agent"), reply: tool("ask_agent", { agent: agent!.name, question: "Which day?" }) },
+      { when: followUp("ask_agent answered"), reply: { status: 400 } },
+    ];
+    const result = await turn(user, "sess_meter_failed", "Please ask Bunnyzilla which day is free");
+    eq(result.ok, false);
+    eq((await sql.query("SELECT 1 FROM buzzy_chat_messages WHERE user_id = $1 AND role = 'assistant'", [user])).length, 0);
+    eq((await readModelPrefs(sql, user)).spentCents, 20, "the completed nested call still costs 20 cents");
+    await sql.query(`INSERT INTO bz_usage (user_id, scope, code, status, cost_usd) VALUES
+      ($1, 'inference', null, 'ok', 99), ($1, 'inference', 'ask_agent', 'refused', null),
+      ($1, 'music', 'ask_agent', 'ok', 99)`, [user]);
+    eq([(await readModelPrefs(sql, user)).spentCents, (await readModelPrefs(sql, user)).unpricedTurns], [20, 0], "outer-turn, refused and other capability rows are excluded");
+    await sql.query("UPDATE bz_usage SET created_at = date_trunc('month', now()) - interval '1 second' WHERE user_id = $1 AND status = 'ok' AND code = 'ask_agent' AND scope = 'inference'", [user]);
+    eq((await readModelPrefs(sql, user)).spentCents, 0, "previous-month calls are excluded");
+  });
+
+  await ok("a late nested completion is metered once without a session or a stored exchange", async () => {
+    const user = "meter_late";
+    const [agent] = await team(user, ["calendars"]);
+    rules = [{ when: nested, reply: say("Friday.", 80) }];
+    const result = await hv.askAgent(sql, user, { agentRef: agent!.name, question: "Which day?", deadlineMs: 1 });
+    eq(result.ok, false, "the answer timed out");
+    const limit = Date.now() + 3000;
+    // A reservation now exists before the provider answers; wait for settlement,
+    // rather than mistaking that pending charge for a completed late response.
+    while (!(await sql.query("SELECT id FROM bz_usage WHERE user_id = $1 AND cost_usd IS NOT NULL", [user])).length && Date.now() < limit) await sleep(20);
+    eq(await count("bz_usage", user), 1, "the late provider result is still billable");
+    eq(await count("buzzy_hive_messages", user), 0, "no late answer or sessionless exchange is kept");
+    eq((await readModelPrefs(sql, user)).spentCents, 2);
+    const refusedAsk = await hv.askAgent(sql, user, { agentRef: "Nobody", question: "Which day?" });
+    eq(refusedAsk.ok, false);
+    eq(await count("bz_usage", user), 1, "a refusal before calling the provider adds no usage");
+  });
+
   console.log("\nExport and deletion\n");
 
   await ok("the export quotes conversation lines and is absent for an empty account", async () => {
     await hv.keepExchange(sql,"hexp",{from:A,to:hv.BEEZILLA,question:"Which day, exactly?",answer:'Friday.\n\nAnd "maybe" Monday.',sessionId:"sess_export"});
-    const zip = await JSZip.loadAsync((await buildExportBundle(sql,"hexp")).bytes);
+    const zip = await JSZip.loadAsync(await new Response((await buildExportBundle(sql,"hexp")).stream).arrayBuffer());
     const csv = await zip.file("zilla_talk.csv")!.async("string");
     eq(csv.split("\n")[0], "time,conversation,from,to,kind,text");
     truthy(csv.includes('"Which day, exactly?"') && csv.includes('And ""maybe"" Monday."'), csv);
-    eq((await JSZip.loadAsync((await buildExportBundle(sql,"nobody-at-all")).bytes)).file("zilla_talk.csv"), null);
+    eq((await JSZip.loadAsync(await new Response((await buildExportBundle(sql,"nobody-at-all")).stream).arrayBuffer())).file("zilla_talk.csv"), null);
   });
   await ok("account deletion removes only that person's exchange rows", async () => {
     truthy(/WHERE user_id = \$1/.test(DELETION_STATEMENTS.buzzy_hive_messages!));
@@ -1173,6 +1285,18 @@ const model = http.createServer((req, res) => {
   });
 
   console.log("\nThe rollback\n");
+
+  await ok("0100 can be applied and rolled back twice without removing existing usage rows", async () => {
+    const db = await getPglite();
+    const migration = readFileSync(join(process.cwd(), "migrations", "0100_buzzy_nested_usage.sql"), "utf8");
+    await db.exec(migration);
+    const before = await count("bz_usage", "meter_late");
+    const down = readFileSync(join(process.cwd(), "migrations", "rollback", "0100_buzzy_nested_usage.down.sql"), "utf8");
+    await db.exec(down);
+    await db.exec(down);
+    eq(await count("bz_usage", "meter_late"), before);
+    await db.exec(migration);
+  });
 
   await ok("rolling 0087 back twice drops only the session index", async () => {
     const down = readFileSync(join(process.cwd(),"migrations","rollback","0087_buzzy_agent_talk.down.sql"),"utf8");

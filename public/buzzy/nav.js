@@ -1062,6 +1062,34 @@
       planner.href = "/buzzy/planner";
       planner.textContent = "Planner — what BeeZilla repeats";
       m.appendChild(planner);
+      if (!window.beezilla) {
+        var team = document.createElement("button");
+        team.type = "button"; team.className = "am-link";
+        team.style.cssText = "white-space:normal;text-align:left;max-width:260px;background:none;border:0;padding:0;cursor:pointer";
+        team.textContent = "Team account…";
+        team.addEventListener("click", function () {
+          function openTeam() {
+            window.BeeZillaShare.open({ title: "Team account", mode: "team", returnFocus: a });
+          }
+          if (window.BeeZillaShare) { openTeam(); return; }
+          // Talk includes Share already; other pages load the same component on
+          // demand so changing accounts never needs a detour through a document.
+          team.disabled = true;
+          var script = document.createElement("script"); script.src = "/buzzy/share.js";
+          script.onload = function () { team.disabled = false; openTeam(); };
+          script.onerror = function () { team.disabled = false; script.remove(); team.textContent = "Couldn't open Team account — try again"; };
+          document.head.appendChild(script);
+        });
+        m.appendChild(team);
+        function showTeamAccount() {
+          fetch("/api/buzzy/team/account", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+            if (!d || !Array.isArray(d.accounts)) return;
+            var chosen = d.accounts.find(function (item) { return item.accountId === d.selectedAccount; });
+            team.textContent = "Team account: " + (chosen ? chosen.role === "owner" ? "My account" : chosen.email || chosen.name : "Unavailable — choose another");
+          }).catch(function () { team.textContent = "Team account — couldn't load"; });
+        }
+        showTeamAccount();
+      }
       var out = document.createElement("button");
       out.type = "button"; out.className = "am-signout"; out.textContent = "Log out";
       out.addEventListener("click", signOut);
@@ -1122,6 +1150,7 @@
       a = fresh;
     }
     adopt(document.querySelector("header .account-menu"));
+    window.addEventListener("bz:team-account-changed", function () { ensureMenu(); });
 
     // One click handler for chrome + menu, installed once per chrome.
     if (!chrome.getAttribute("data-bz-acct")) {

@@ -634,7 +634,7 @@ const model = http.createServer((req, res) => {
     for (const t of ["buzzy_brain_places", "buzzy_brain_folders", "buzzy_brain_touches", "buzzy_brain_tidy", "buzzy_agent_starters"]) truthy(DELETION_STATEMENTS[t], `${t} is not removed`);
     await br.makeFolder(sql, "u1", "knowledge/home", "Keep");
     const bundle = await buildExportBundle(sql, "u1");
-    const zip = await (await import("jszip")).default.loadAsync(bundle.bytes);
+    const zip = await (await import("jszip")).default.loadAsync(await new Response(bundle.stream).arrayBuffer());
     truthy(Object.keys(zip.files).some((f) => /brain_your_folders\.csv$/.test(f)), "the folders they made leave with them");
     const before = await count("buzzy_brain_places", "u5");
     await deleteAccountData(sql, "u1");

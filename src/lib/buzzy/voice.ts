@@ -20,6 +20,7 @@
 
 import { requestFailed, sendLateSystemSafely } from "./llm";
 import type { CompletionUsage } from "./llm";
+import { turnSignal } from "./turnCancellation";
 import { traceModel } from "./boardTrace";
 
 const env = (key: string): string => process.env[key]?.trim() ?? "";
@@ -86,6 +87,8 @@ export async function voiceCompletion(
   },
   handlers: VoiceHandlers = {},
 ): Promise<VoiceResult> {
+  const signal = turnSignal(opts.signal);
+  signal?.throwIfAborted();
   if (!API_KEY) throw new Error("BZ_CHAT_KEY is not set");
   const model = opts.model || VOICE_MODEL;
   const format = opts.format || VOICE_FORMAT;
@@ -117,6 +120,7 @@ async function voiceCompletionOnce(
   format: string,
   url: string,
 ): Promise<VoiceResult> {
+  const signal = turnSignal(opts.signal);
   const started = Date.now();
 
   // A provider that refuses a system message after the person's gets the late notes
@@ -138,14 +142,14 @@ async function voiceCompletionOnce(
         max_tokens: opts.maxTokens ?? 400,
         stream: true,
       }),
-      signal: opts.signal,
+      signal,
     });
     if (!r.ok || !r.body) {
       const text = await r.text().catch(() => "");
       throw requestFailed("Voice", r.status, text, 300);
     }
     return r;
-  });
+  }, signal);
   if (!res.body) throw new Error(`Voice request failed (${res.status}): no body`);
 
   let text = "";
@@ -159,68 +163,76 @@ async function voiceCompletionOnce(
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
-  for (;;) {
-    const { value, done } = await reader.read();
-    // Some streams use CRLF or close immediately after the last finish
-    // frame. Flush it once, including any multibyte text split across reads.
-    buffer += done ? decoder.decode() + "\n\n" : decoder.decode(value, { stream: true });
-    buffer = buffer.replace(/\r\n/g, "\n");
-    // SSE frames are separated by a blank line; keep the tail for the next read.
-    let idx: number;
-    while ((idx = buffer.indexOf("\n\n")) !== -1) {
-      const frame = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 2);
-      for (const line of frame.split("\n")) {
-        if (!line.startsWith("data:")) continue;
-        const payload = line.slice(5).trim();
-        if (!payload || payload === "[DONE]") continue;
-        let parsed: {
-          choices?: Array<{
-            delta?: {
-              content?: string | null;
-              audio?: { data?: string; transcript?: string };
-            };
-            finish_reason?: string | null;
-          }>;
-          model?: string;
-        };
-        try {
-          parsed = JSON.parse(payload);
-        } catch {
-          continue;
-        }
-        const choice = parsed.choices?.[0];
-        if (choice?.finish_reason) finishReason = choice.finish_reason;
-        const delta = choice?.delta;
-        if (!delta) continue;
-        if (typeof delta.content === "string" && delta.content) {
-          if (ttftMs === null) ttftMs = Date.now() - started;
-          sawContent = true;
-          text += delta.content;
-          handlers.onText?.(delta.content);
-        }
-        const audio = delta.audio;
-        if (audio?.data) {
-          if (ttfaMs === null) ttfaMs = Date.now() - started;
-          audioBytes += Math.floor((audio.data.replace(/=+$/, "").length * 3) / 4);
-          handlers.onAudio?.(audio.data, format);
-        }
-        if (audio?.transcript) {
-          transcript += audio.transcript;
-          // gpt-audio models speak the words but send NO content deltas — the
-          // spoken text arrives as `audio.transcript`. Forward it as text so
-          // the transcript bubble fills while the avatar talks, but never
-          // double-count when a model sends both content and transcript.
-          if (!sawContent) {
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      signal?.throwIfAborted();
+      // Some streams use CRLF or close immediately after the last finish
+      // frame. Flush it once, including any multibyte text split across reads.
+      buffer += done ? decoder.decode() + "\n\n" : decoder.decode(value, { stream: true });
+      buffer = buffer.replace(/\r\n/g, "\n");
+      // SSE frames are separated by a blank line; keep the tail for the next read.
+      let idx: number;
+      while ((idx = buffer.indexOf("\n\n")) !== -1) {
+        const frame = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        for (const line of frame.split("\n")) {
+          signal?.throwIfAborted();
+          if (!line.startsWith("data:")) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === "[DONE]") continue;
+          let parsed: {
+            choices?: Array<{
+              delta?: {
+                content?: string | null;
+                audio?: { data?: string; transcript?: string };
+              };
+              finish_reason?: string | null;
+            }>;
+            model?: string;
+          };
+          try {
+            parsed = JSON.parse(payload);
+          } catch {
+            continue;
+          }
+          const choice = parsed.choices?.[0];
+          if (choice?.finish_reason) finishReason = choice.finish_reason;
+          const delta = choice?.delta;
+          if (!delta) continue;
+          if (typeof delta.content === "string" && delta.content) {
             if (ttftMs === null) ttftMs = Date.now() - started;
-            text += audio.transcript;
-            handlers.onText?.(audio.transcript);
+            sawContent = true;
+            text += delta.content;
+            handlers.onText?.(delta.content);
+          }
+          const audio = delta.audio;
+          if (audio?.data) {
+            if (ttfaMs === null) ttfaMs = Date.now() - started;
+            audioBytes += Math.floor((audio.data.replace(/=+$/, "").length * 3) / 4);
+            handlers.onAudio?.(audio.data, format);
+          }
+          if (audio?.transcript) {
+            transcript += audio.transcript;
+            // gpt-audio models speak the words but send NO content deltas — the
+            // spoken text arrives as `audio.transcript`. Forward it as text so
+            // the transcript bubble fills while the avatar talks, but never
+            // double-count when a model sends both content and transcript.
+            if (!sawContent) {
+              if (ttftMs === null) ttftMs = Date.now() - started;
+              text += audio.transcript;
+              handlers.onText?.(audio.transcript);
+            }
           }
         }
       }
+      if (done) break;
     }
-    if (done) break;
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
+  signal?.throwIfAborted();
 
   // Some providers return the spoken words only in the transcript stream.
   if (!text.trim() && transcript.trim()) text = transcript.trim();

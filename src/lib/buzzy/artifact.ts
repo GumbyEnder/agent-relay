@@ -42,6 +42,23 @@ export interface RenderResult {
   contentType?: string;
 }
 
+/** The original rendered file belongs to the immutable document version. */
+export interface DocumentArtifact {
+  filename: string;
+  bytesB64: string;
+  contentType: string;
+}
+
+/**
+ * The format of a file a version must keep its own bytes for — a spreadsheet or a slide
+ * deck, which no text conversion can rebuild — or null. Exact subtypes, as
+ * artifactExportFormat() reads them (#783).
+ */
+export function documentArtifactFormat(contentType: string): "xlsx" | "pptx" | null {
+  const format = artifactExportFormat(contentType);
+  return format === "xlsx" || format === "pptx" ? format : null;
+}
+
 /**
  * Which export a rendered artifact must be served as, decided from its OWN MIME
  * type — the same type the chat card shows.

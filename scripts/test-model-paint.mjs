@@ -7,11 +7,80 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { readInstruction, describeInstruction, recolourPixels, fillChannel, REGIONS, SAVE_LIMIT } from "../public/buzzy/model-paint.js";
 import { GlbError, GlbPatch, copyOf, isGlb, readGlb, readModel, writeGlb } from "../public/buzzy/glb-patch.js";
+import { textureByteLimit, storedRgbaPng } from "../public/buzzy/png-bound.js";
+import { PNG } from "pngjs";
+import * as THREE from "../public/buzzy/vendor/three/three.module.min.js";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { if (cond) { pass++; console.log("  ok   " + name); } else { fail++; console.log("  FAIL " + name + (detail ? " — " + detail : "")); } };
 const kinds = (list) => list.map((t) => readInstruction(t).kind);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+console.log("Paint snapshot visibility (BZ062)");
+{
+  const painter = readFileSync(new URL("../public/buzzy/model-paint.js", import.meta.url), "utf8");
+  const code = painter.slice(painter.indexOf("  function snapshots("), painter.indexOf("  /** The pixels of the texture"));
+  const camera = new THREE.PerspectiveCamera();
+  const model = new THREE.Mesh(new THREE.BoxGeometry());
+  const part = { triCount: 1, region: [1], world: [-1, -1, 0, 1, -1, 0, 0, 1, 0] };
+  for (const savedView of [false, true]) for (const visible of [[], [0], [1]]) {
+    const rendered = [], checked = [];
+    let encoded = 0;
+    const scope = {
+      THREE, model, camera, parts: [part], scene: {}, pickFresh: true,
+      lastView: savedView ? { 1: { position: camera.position, quaternion: camera.quaternion } } : {},
+      showsPaint: (cam, regionId) => { checked.push({ cam, regionId }); return visible.includes(checked.length - 1); },
+      renderer: { render: (_, cam) => rendered.push(cam) }, canvas: { width: 100, height: 80 },
+      document: { createElement: () => ({ getContext: () => ({ drawImage() {} }), toDataURL: () => { encoded++; return "data:image/png;base64,test"; } }) },
+    };
+    const snapshots = vm.runInNewContext(code + "\nsnapshots", scope);
+    const pictures = snapshots([REGIONS[0]]);
+    const expected = visible.some((i) => i < (savedView ? 2 : 1));
+    const label = `${savedView ? "saved and outside views" : "outside view only"}, visible candidates ${JSON.stringify(visible)}`;
+    ok(`${label}: only verified paint is captured`, pictures.length === Number(expected) && encoded === Number(expected));
+    ok(`${label}: all candidates are checked until paint is found`, checked.length === (expected ? visible[0] + 1 : savedView ? 2 : 1) && checked.every((q) => q.regionId === 1));
+    ok(`${label}: restores the current view and invalidates picking`, rendered.length === Number(expected) + 1 && rendered.at(-1) === camera && scope.pickFresh === false);
+    if (expected) ok(`${label}: captures the candidate that passed`, rendered[0] === checked.at(-1).cam && pictures[0].region === REGIONS[0]);
+  }
+}
+
+console.log("Clamped texture edge strips (BZ057)");
+{
+  const painter = readFileSync(new URL("../public/buzzy/model-paint.js", import.meta.url), "utf8");
+  const code = painter.slice(painter.indexOf("  function textureMask("), painter.indexOf("  const repaintCache ="));
+  const rects = [];
+  const context = { fillRect: (...r) => rects.push(r), beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, stroke() {}, getImageData: () => ({ data: new Uint8ClampedArray(100 * 80 * 4) }) };
+  const textureMask = vm.runInNewContext(code + "\ntextureMask", { THREE, uvName: () => "uv", document: { createElement: () => ({ getContext: () => context }) } });
+  const checkStrip = (name, points, wrapS, wrapT, expected, flipY = false) => {
+    rects.length = 0;
+    const map = new THREE.Texture();
+    Object.assign(map, { wrapS, wrapT, flipY });
+    const uv = { getX: (i) => points[i][0] / 100, getY: (i) => flipY ? 1 - points[i][1] / 80 : points[i][1] / 80 };
+    textureMask({ mesh: { geometry: { getAttribute: () => uv } }, v: (_, i) => i }, [0], map, 100, 80);
+    ok(name, same(rects, expected), JSON.stringify(rects));
+  };
+  const C = THREE.ClampToEdgeWrapping, R = THREE.RepeatWrapping, M = THREE.MirroredRepeatWrapping;
+  checkStrip("clamped U uses repeated V's actual rows", [[120, 100], [140, 100], [120, 120]], C, R, [[99, 20, 1, 20]]);
+  checkStrip("clamped U uses negative repeated V's actual rows", [[-40, -60], [-20, -60], [-40, -40]], C, R, [[0, 20, 1, 20]]);
+  checkStrip("clamped U mirrors V on an odd tile", [[120, 100], [140, 100], [120, 120]], C, M, [[99, 40, 1, 20]]);
+  checkStrip("clamped U mirrors V on a negative odd tile", [[-40, -60], [-20, -60], [-40, -40]], C, M, [[0, 40, 1, 20]]);
+  checkStrip("a repeated V seam paints both edge spans", [[120, 72], [140, 72], [120, 88]], C, R, [[99, 72, 1, 8], [99, 0, 1, 8]]);
+  checkStrip("flipped textures use the same wrapped image rows", [[120, 100], [140, 100], [120, 120]], C, R, [[99, 20, 1, 20]], true);
+  checkStrip("clamped V also uses repeated U's actual columns", [[125, 100], [150, 100], [125, 120]], R, C, [[25, 79, 25, 1]]);
+  checkStrip("clamped V also mirrors U on an odd tile", [[125, -40], [150, -40], [125, -20]], M, C, [[50, 0, 25, 1]]);
+  checkStrip("ordinary clamped edge spans stay unchanged", [[120, 20], [140, 20], [120, 40]], C, C, [[99, 20, 1, 20]]);
+  checkStrip("an interior face needs no edge strips", [[20, 20], [40, 20], [20, 40]], C, C, []);
+}
+
+console.log("Bounded repaint textures (BZ051)");
+for (const [w, h] of [[1, 1], [256, 256], [16384, 1], [1, 20000]]) {
+  const rgba = Uint8Array.from({ length: w * h * 4 }, (_, i) => (i * 131 + (i >>> 8)) & 255);
+  const bytes = storedRgbaPng(rgba, w, h);
+  // pngjs checks the independent PNG, CRCs and zlib/Adler checksum, including multiple stored blocks.
+  const decoded = PNG.sync.read(Buffer.from(bytes));
+  ok(`${w}×${h}: fallback fits the preflight reservation and preserves every RGBA byte`,
+    bytes.length <= textureByteLimit(w, h) && decoded.width === w && decoded.height === h && Buffer.from(rgba).equals(decoded.data));
+}
 
 console.log("What an instruction asks for");
 ok("red and blue brushes", REGIONS.map((r) => r.key).join() === "red,blue");
@@ -31,6 +100,25 @@ ok("a direction next to something that is not a material word is just words: “
 // An amount of see-through is the part's own look at that opacity, not glass, and never a paid repaint.
 ok("“half transparent”, “50% transparent”, “semi-transparent” keep the part's look at half opacity", ["make it half transparent", "50% transparent", "make it semi-transparent", "make it 50 percent see-through"].every((t) => { const r = readInstruction(t); return r.kind === "look" && r.opacity === 0.5 && !r.colour; }), kinds(["make it half transparent", "50% transparent"]).join());
 ok("“30% see-through” is 70% opaque, “70% opaque” is 70% opaque", readInstruction("30% see-through").opacity === 0.7 && readInstruction("70% opaque").opacity === 0.7);
+// BZ059: decimal amounts survive punctuation cleanup, opacity calculation and the preview.
+for (const [words, opacity, preview] of [
+  ["12.5% transparent", 0.875, "12.5"],
+  ["37.25 percent opaque", 0.3725, "62.75"],
+  ["12.5 per cent see-through blue", 0.875, "12.5"],
+  ["12.5 transparent", 0.875, "12.5"],
+  ["0.1% transparent", 0.999, "0.1"],
+  ["0.01% transparent", 0.9999, "0.01"],
+  ["0.0000001% transparent", 0.999999999, "1e-7"],
+  [".5% transparent", 0.995, "0.5"],
+  ["12.3456789% opaque", 0.123456789, "87.6543211"],
+]) {
+  const want = readInstruction(words);
+  ok(`BZ059 ${words}: preserves the fractional opacity`, want.kind === "look" && Math.abs(want.opacity - opacity) < 1e-14, JSON.stringify(want));
+  ok(`BZ059 ${words}: preview keeps the fraction without floating-point noise`, describeInstruction(want).includes(`${preview}% see-through`), describeInstruction(want));
+}
+ok("BZ059 fractional glass amounts remain glass", readInstruction("12.5% transparent glass").kind === "glass" && readInstruction("12.5% transparent glass").opacity === 0.875);
+ok("BZ059 decimal amounts keep the existing opacity limits", readInstruction("100.5% opaque").opacity === 1 && readInstruction("99.5% transparent").opacity === 0.05);
+ok("BZ059 decimal amounts keep ambiguity and repaint rules", readInstruction("12.5% transparent and 37.25% opaque").kind === "ask" && readInstruction("12.5% bigger").kind === "repaint");
 ok("an amount can come with a colour: “40 percent transparent blue”", (() => { const r = readInstruction("make it 40 percent transparent blue"); return r.kind === "look" && r.opacity === 0.6 && r.colour === "#1e5bd8"; })());
 ok("an amount of glass is glass at that opacity; “0% transparent” is solid", readInstruction("make it half transparent glass").kind === "glass" && readInstruction("make it half transparent glass").opacity === 0.5 && readInstruction("0% transparent").opacity === 1);
 ok("a number that is not about how much shows through is not understood: “50% bigger” is a repaint", readInstruction("make it 50% bigger").kind === "repaint" && readInstruction("make it 5 apples").kind === "repaint");
@@ -122,9 +210,65 @@ function buildGlb() {
 }
 const base = buildGlb();
 const bytes = writeGlb(base.json, base.bin);
+// BZ056: exercise the painter's actual build closure and inspect its saved GLB.
+// No texture work is needed for an opacity/finish change, so only the file and face records are supplied.
+{
+  const painter = readFileSync(new URL("../public/buzzy/model-paint.js", import.meta.url), "utf8");
+  const buildCode = painter.slice(painter.indexOf("  async function build(planned, preflight = false) {"), painter.indexOf("  async function defaultSave("));
+  const optical = {
+    KHR_materials_transmission: { transmissionFactor: 1 },
+    KHR_materials_diffuse_transmission: { diffuseTransmissionFactor: 0.5 },
+    KHR_materials_volume: { thicknessFactor: 0.7, attenuationDistance: 2 },
+    KHR_materials_dispersion: { dispersion: 0.8 },
+  };
+  for (const [label, extensions] of [["with clearcoat", { ...optical, KHR_materials_clearcoat: { clearcoatFactor: 0.6 } }], ["optical only", optical], ["volume and dispersion only", { KHR_materials_volume: optical.KHR_materials_volume, KHR_materials_dispersion: optical.KHR_materials_dispersion }], ["no extensions", null]]) {
+    for (const words of ["make it solid", "make it opaque", "0% transparent", "make it matte"]) {
+      const json = copyOf(base.json);
+      const original = json.materials[0] = { name: "windshield", alphaMode: "BLEND", alphaCutoff: 0.3, pbrMetallicRoughness: { baseColorFactor: [0.2, 0.4, 0.8, 0.3] }, ...(extensions ? { extensions: copyOf(extensions) } : {}) };
+      const source = readGlb(writeGlb(json, base.bin));
+      const part = { assoc: { node: 0, mesh: 0, prim: 0 }, triCount: 2, v: (t, i) => [[0, 1, 2], [2, 1, 3]][t][i] };
+      const edit = { part, region: REGIONS[0], prim: source.json.meshes[0].primitives[0], matDef: source.json.materials[0], want: readInstruction(words), faces: [0], mrMode: "" };
+      const build = vm.runInNewContext(buildCode + "\nbuild", { GlbPatch, copyOf, source, parts: [part], guard() {} });
+      const saved = readGlb(await build({ groups: [], edits: [edit] })).json;
+      const prims = saved.meshes[saved.nodes[0].mesh].primitives;
+      const changed = saved.materials[prims[1].material];
+      const solid = edit.want.opacity === 1;
+      ok(`BZ056 ${label}, ${words}: optical extensions ${solid ? "removed" : "preserved"}`,
+        Object.keys(optical).every((key) => solid ? changed.extensions?.[key] === undefined : same(changed.extensions?.[key], original.extensions?.[key])));
+      ok(`BZ056 ${label}, ${words}: unrelated extensions and unpainted material stay intact`,
+        same(changed.extensions?.KHR_materials_clearcoat, original.extensions?.KHR_materials_clearcoat) && same(saved.materials[prims[0].material], original) && same(source.json.materials[0], original) && saved.nodes[1].mesh === 0);
+      if (solid) {
+        ok(`BZ056 ${label}, ${words}: opaque alpha and no empty extension object`, !changed.alphaMode && changed.alphaCutoff === undefined && changed.pbrMetallicRoughness.baseColorFactor[3] === 1 && (label === "with clearcoat" || changed.extensions === undefined));
+      }
+    }
+  }
+}
 ok("a .glb is recognised, and read back as it was written", isGlb(bytes) && bytes.length % 4 === 0 && same(readGlb(bytes).json, base.json) && same(Array.from(readGlb(bytes).bin), Array.from(base.bin)));
 ok("bytes that are not a .glb say so in words", (() => { try { readGlb(new Uint8Array([123, 34, 97, 34, 58, 49, 125, 0, 0, 0, 0, 0, 0])); return false; } catch (e) { return e instanceof GlbError && /not a \.glb/.test(e.message); } })());
 ok("a .glb whose data lives outside the file is refused, not half-changed", (() => { try { new GlbPatch({ json: { buffers: [{ uri: "model.bin", byteLength: 4 }] }, bin: new Uint8Array(0) }); return false; } catch (e) { return e instanceof GlbError; } })());
+
+{
+  // The preflight uses the same layout as the real save, including packing, large copied
+  // material metadata, image maps, index/vertex accessors, shared meshes and custom chunks.
+  const input = readGlb(writeGlb(base.json, base.bin, [{ type: 0x31585859, bytes: new Uint8Array(8) }]));
+  const estimate = new GlbPatch(input), actual = new GlbPatch(input);
+  for (const p of [estimate, actual]) {
+    for (const n of [1, 2, 3, 65535, 100001]) {
+      const image = p === estimate ? p.reserveImage(n, "image/png", "new map") : p.addImage(new Uint8Array(n), "image/png", "new map");
+      p.addTexture(image, 0, "new map");
+    }
+    const indices = p.addIndices([0, 1, 70000]);
+    const colour = p.addVertexFloats([1, 1, 1, 0.5], 4);
+    const mat = p.addMaterial({ name: "copied", extras: { description: "large metadata".repeat(10000) } });
+    p.setNodePrimitives(0, [{ ...copyOf(base.json.meshes[0].primitives[0]), indices, material: mat, attributes: { POSITION: 0, COLOR_0: colour } }]);
+  }
+  ok("a complete packed preflight has exactly the actual saved length (no fixed metadata allowance)", estimate.byteLength() === actual.bytes().length);
+  ok("asking for the packed length is repeatable and does not change the saved bytes", actual.byteLength() === actual.bytes().length && estimate.byteLength() === actual.byteLength());
+  ok("an estimated image can never accidentally be written as real bytes", (() => { try { estimate.bytes(); return false; } catch (e) { return e instanceof GlbError; } })());
+  const large = new GlbPatch(input);
+  for (let i = 0; i < 9; i++) large.reserveImage(textureByteLimit(8192, 8192), "image/png", "large map");
+  ok("sizing many large repaint reservations cannot overflow a signed 32-bit offset", large.byteLength() > 2 ** 31 && large.json.bufferViews.at(-1).byteOffset > 2 ** 31);
+}
 
 {
   // The left wheel's second face is painted and made glass; the right wheel (the same mesh) is not.
@@ -206,6 +350,91 @@ console.log("\nA .gltf with its data inside");
   ok("text that is not a model says so too", (() => { try { readModel(new TextEncoder().encode("hello")); return false; } catch (e) { return e instanceof GlbError && /not a \.glb or \.gltf/.test(e.message); } })());
 }
 
+console.log("\nPercent-escaped embedded model data (BZ060)");
+{
+  const octets = Uint8Array.from({ length: 256 }, (_, i) => i);
+  const escaped = (b) => Array.from(b, (v) => "%" + v.toString(16).padStart(2, "0")).join("");
+  const variants = [
+    ["percent-escaped", (b) => escaped(b)],
+    ["escaped base64", (b) => encodeURIComponent(Buffer.from(b).toString("base64")), ";base64"],
+  ];
+  for (const kind of ["gltf", "glb"]) for (const [encoding, encode, marker = ""] of variants) {
+    const j = copyOf(base.json);
+    j.buffers = [{ byteLength: base.bin.length, uri: "data:application/octet-stream" + marker + "," + encode(base.bin) }];
+    j.images = [{ uri: "data:image/png;name=embedded" + marker + "," + encode(octets) }];
+    try {
+      const input = kind === "glb" ? writeGlb(j, new Uint8Array(0)) : new TextEncoder().encode(JSON.stringify(j));
+      const packed = readModel(input), saved = readGlb(new GlbPatch(packed).bytes());
+      const image = saved.json.images[0], view = saved.json.bufferViews[image.bufferView];
+      ok(`${kind}, ${encoding}: every geometry byte survives packing and saving`, Buffer.from(saved.bin.subarray(0, base.bin.length)).equals(Buffer.from(base.bin)));
+      ok(`${kind}, ${encoding}: all 256 image octets survive without UTF-8 conversion`, image.uri === undefined && image.mimeType === "image/png" && view.byteLength === 256 && Buffer.from(saved.bin.subarray(view.byteOffset, view.byteOffset + view.byteLength)).equals(Buffer.from(octets)));
+    } catch (e) { ok(`${kind}, ${encoding}: embedded model opens`, false, e.message); }
+  }
+  const fromUri = (uri, byteLength = 9) => readModel(new TextEncoder().encode(JSON.stringify({ asset: { version: "2.0" }, buffers: [{ byteLength, uri }] })));
+  const packed = fromUri("data:,A+,%00%80%fF%2520");
+  ok("literal plus/comma, binary octets and a percent escape are decoded exactly once", same(Array.from(packed.bin.subarray(0, 9)), [65, 43, 44, 0, 128, 255, 37, 50, 48]));
+  ok("uppercase data scheme, hex and base64 marker are supported", same(Array.from(fromUri("DATA:application/octet-stream;BASE64,%2B%2F8%3D", 2).bin.subarray(0, 2)), [251, 255]));
+  ok("a base64 media parameter is not mistaken for the encoding marker", same(Array.from(fromUri("data:application/octet-stream;base64=no,AQID", 4).bin), [65, 81, 73, 68]));
+  ok("an empty percent-encoded payload is accepted", fromUri("data:application/octet-stream,", 0).bin.length === 0);
+  for (const payload of ["%", "%0", "%GG"]) {
+    let error;
+    try { fromUri("data:," + payload); } catch (e) { error = e; }
+    ok(`malformed escape ${payload} is refused clearly`, error instanceof GlbError && /invalid percent escape/.test(error.message));
+  }
+}
+
+console.log("\nMeshopt references survive packing and painting (BZ054)");
+{
+  // A real quad compressed with meshoptimizer 1.3 (MIT, https://github.com/zeux/meshoptimizer).
+  // The fallback and compressed views intentionally live in different buffers. A five-byte
+  // first buffer also makes packing add padding before either referenced buffer.
+  const positions = new Float32Array([-1, 1, 0, 1, 1, 0, -1, -1, 0, 1, -1, 0]);
+  const indices = new Uint16Array([0, 2, 1, 2, 3, 1]);
+  const vertexBytes = new Uint8Array(Buffer.from("oAAAAAE/AAAA////AAAAAQwAAAD/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAvwAAgD8AAAAA", "base64"));
+  const indexBytes = new Uint8Array(Buffer.from("4f4e8AQAdodWZ3iphmWJaJgBaQAA", "base64"));
+  const fallback = new Uint8Array(60);
+  fallback.set(new Uint8Array(positions.buffer)); fallback.set(new Uint8Array(indices.buffer), 48);
+  const compressed = new Uint8Array(60 + indexBytes.length);
+  compressed.set(vertexBytes); compressed.set(indexBytes, 60);
+  const dataUri = (b) => "data:application/octet-stream;base64," + Buffer.from(b).toString("base64");
+  const definition = {
+    asset: { version: "2.0" }, extensionsUsed: ["EXT_meshopt_compression"],
+    buffers: [new Uint8Array([9, 8, 7, 6, 5]), fallback, compressed].map((b) => ({ uri: dataUri(b), byteLength: b.length })),
+    bufferViews: [
+      { buffer: 1, byteLength: 48, extensions: { EXT_meshopt_compression: { buffer: 2, byteLength: vertexBytes.length, byteStride: 12, count: 4, mode: "ATTRIBUTES" } } },
+      { buffer: 1, byteOffset: 48, byteLength: 12, extensions: { EXT_meshopt_compression: { buffer: 2, byteOffset: 60, byteLength: indexBytes.length, byteStride: 2, count: 6, mode: "TRIANGLES", filter: "NONE" } } },
+    ],
+  };
+  for (const kind of ["gltf", "glb"]) {
+    const j = copyOf(definition);
+    if (kind === "glb") delete j.buffers[0].uri;
+    const input = kind === "glb" ? writeGlb(j, new Uint8Array([9, 8, 7, 6, 5])) : new TextEncoder().encode(JSON.stringify(j));
+    const packed = readModel(input);
+    const refs = packed.json.bufferViews.map((v) => v.extensions.EXT_meshopt_compression);
+    ok(`${kind}: compressed references use their own buffer's aligned base, including an omitted offset`,
+      refs[0].buffer === 0 && refs[0].byteOffset === 68 && refs[1].buffer === 0 && refs[1].byteOffset === 128);
+    ok(`${kind}: fallback references are rebased independently`, packed.json.bufferViews[0].buffer === 0 && packed.json.bufferViews[0].byteOffset === 8 && packed.json.bufferViews[1].byteOffset === 56);
+    const patch = new GlbPatch(packed);
+    patch.addIndices([0, 2, 1]); patch.addMaterial({ pbrMetallicRoughness: { roughnessFactor: 0.95 } });
+    const saved = readGlb(patch.bytes());
+    ok(`${kind}: a paint patch preserves both compressed streams byte for byte`, [vertexBytes, indexBytes].every((b, i) => {
+      const ref = saved.json.bufferViews[i].extensions.EXT_meshopt_compression;
+      return ref.buffer === 0 && Buffer.from(saved.bin.subarray(ref.byteOffset, ref.byteOffset + ref.byteLength)).equals(Buffer.from(b));
+    }));
+    ok(`${kind}: codec parameters stay unchanged`, refs.every((ref, i) => same(ref, { ...definition.bufferViews[i].extensions.EXT_meshopt_compression, buffer: 0, byteOffset: i ? 128 : 68 })));
+    ok(`${kind}: reopening the saved model does not rebase a second time`, same(readModel(patch.bytes()).json.bufferViews, saved.json.bufferViews));
+  }
+  // Repacking for an embedded image must also leave already-internal compressed references alone.
+  const internal = copyOf(definition);
+  internal.buffers = [{ byteLength: 0 }];
+  internal.bufferViews.forEach((v, i) => { v.buffer = 0; v.byteOffset = i ? 48 : 0; v.extensions.EXT_meshopt_compression.buffer = 0; v.extensions.EXT_meshopt_compression.byteOffset = i ? 120 : 60; });
+  const bin = new Uint8Array(60 + compressed.length); bin.set(fallback); bin.set(compressed, 60);
+  internal.buffers[0].byteLength = bin.length;
+  internal.images = [{ uri: "data:image/png;base64,AQIDBA==" }];
+  const repacked = readModel(writeGlb(internal, bin));
+  ok("an internal Meshopt buffer keeps its offsets when an embedded image forces repacking", same(repacked.json.bufferViews.slice(0, 2), internal.bufferViews));
+}
+
 console.log("\nNothing is fetched from outside, and nothing in the file is dropped");
 {
   // A GLB whose first buffer is its own binary part can still point a picture, or another buffer, at an address.
@@ -271,6 +500,34 @@ console.log("\nOne description, one binary part");
   const server = readFileSync(new URL("../src/lib/buzzy/chat.nitro.ts", import.meta.url), "utf8");
   const m = /const ASSET_MAX_BYTES = (\d+) \* 1024 \* 1024;/.exec(server);
   ok("the painter's save limit is the Library's limit (ASSET_MAX_BYTES in chat.nitro.ts)", !!m && Number(m[1]) * 1024 * 1024 === SAVE_LIMIT, m ? m[0] : "not found");
+}
+
+// BZ061: run the board's actual callbacks at both stages of Apply. Only place runs after save.
+console.log("\nPainter Library messages (BZ061)");
+{
+  const board = readFileSync(new URL("../public/buzzy/whiteboard.js", import.meta.url), "utf8");
+  const code = board.slice(board.indexOf("    var painterOpen = false;"), board.indexOf("    /** The changed model, its notes and pictures"));
+  let opts;
+  const sandbox = {
+    gone: false, root: { isConnected: true }, state: { cards: [] }, MAX_CARDS: 200,
+    document: { activeElement: null }, say() {},
+    loadPainter: () => Promise.resolve({ open: (o) => { opts = o; } }),
+    placePainted: () => ({ id: "changed" }),
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(code.replace('import("/buzzy/model-paint.js")', "loadPainter()") + '\nopenPainter({ id: "original", url: "/model.glb" });', sandbox);
+  await Promise.resolve();
+  ok("an open board with room permits Apply", opts.canPlace(3) === "");
+  for (const state of ["gone", "disconnected"]) {
+    sandbox.gone = state === "gone";
+    sandbox.root.isConnected = state !== "disconnected";
+    const beforeSave = opts.canPlace(3);
+    ok(`${state}: before save, a closed board explains recovery without claiming a Library file`,
+      /not open any more/.test(beforeSave) && /Open that conversation again/.test(beforeSave) && !/in your Library/.test(beforeSave), beforeSave);
+    const afterSave = opts.place({ saved: { url: "/api/buzzy/assets/123" }, done: [] });
+    ok(`${state}: after save, a closed board confirms the Library file and keeps the paint`,
+      /in your Library/.test(afterSave) && /your paint is still here/.test(afterSave), afterSave);
+  }
 }
 
 // ── Which model cards are offered Paint changes (whiteboard.js, in a sandbox) ──────────────────────────

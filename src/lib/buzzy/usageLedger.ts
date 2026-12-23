@@ -28,7 +28,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { getSql, type Sql } from "@/lib/db";
+import type { Sql } from "@/lib/db";
 import { costOf } from "./pricing";
 
 /** The four states a call can be in. A capability use reuses `ok`/`error`. */
@@ -201,6 +201,9 @@ export async function recordModelCall(input: RecordModelCallInput): Promise<void
   store.calls += 1;
   try {
     const rows = await planRows(input);
+    // Loaded here, not at the top: llm.ts imports this file, and reading the agent or brain
+    // helpers that call llm.ts must not start a database (BZ007).
+    const { getSql } = await import("@/lib/db");
     const sql = await getSql();
     const values: unknown[] = [];
     // 13 bound values per row; `kind` is the literal 'model_call'.
@@ -355,7 +358,9 @@ export async function myUsageHistory(sql: Sql, userId: string, w: UsageWindow = 
            -- 0099: bz_usage carries the price the meter counted for the piece (the
            -- video book records spentDollars' per-piece amount here). NULL stays
            -- NULL — unknown, never free — and the day totals sum it like any cost.
-           u.cost_usd::float8 AS cost_usd,
+           -- A bot-to-bot completion (BZ007 keeps it here for the quota and the monthly
+           -- cap) already has its price on its model_call row: counted once.
+           CASE WHEN u.code IN ('ask_bzilla', 'ask_agent') THEN NULL ELSE u.cost_usd::float8 END AS cost_usd,
            NULL AS turn_id,
            NULL AS session_id,
            NULL AS job_id,

@@ -440,12 +440,18 @@ const stillA = await sql.query<Record<string, any>>("SELECT count(*)::int AS n F
 check(Number(stillA[0]!.n) === 1, "another account's rows are untouched");
 
 const bundle = await portability.buildExportBundle(sql, A.userId);
-const zip = await JSZip.loadAsync(bundle.bytes);
+const zip = await JSZip.loadAsync(await new Response(bundle.stream).arrayBuffer());
 const usageFile = zip.file("usage.csv");
 check(Boolean(usageFile), "the one-click data export includes usage.csv");
 const usageText = usageFile ? await usageFile.async("string") : "";
 check(usageText.includes("api-turn-a"), "…with the account's own rows in it");
 check(!usageText.includes("api-turn-b"), "…and nobody else's");
+// The export streams in pages: rows written in the same instant must each leave once.
+await sql.query(`INSERT INTO bz_usage_ledger (user_id, turn_id, status, call_index, occurred_at)
+  SELECT 'u_many', 'turn-many', 'ok', n, '2026-01-01T00:00:00Z'::timestamptz FROM generate_series(1, 250) n`, []);
+const many = await JSZip.loadAsync(await new Response((await portability.buildExportBundle(sql, "u_many")).stream).arrayBuffer());
+const manyLines = (await many.file("usage.csv")!.async("string")).trim().split("\n");
+check(manyLines.length === 251, "every row of one instant is exported once (got " + (manyLines.length - 1) + " of 250)");
 
 // ── 13. fault injection: a failed write never fails a turn ─────────────────
 console.log("\nfault injection");
