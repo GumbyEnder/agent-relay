@@ -531,7 +531,7 @@ export const RECIPES: Recipe[] = [
       "answers stated from the parsed cells only, naming the file or table they came from",
       "any figure the table does not hold computed by calculate and labelled as computed",
       "an optional sheet built from the same parsed rows — one row per data row, no new figures",
-      "an optional chart of the same rows — one bar per data row, values from the table's own numeric column, nothing typed from memory",
+      "an optional chart of the same rows — one mark per data row (bar by default, line when the rows run over time, pie when the table's own header says the rows are parts of a whole), values from the table's own numeric column, nothing typed from memory",
       "what the table does not say named as missing, never filled in",
     ],
     domainChecks: [
