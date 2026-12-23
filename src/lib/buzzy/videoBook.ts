@@ -1302,15 +1302,21 @@ export const DEFAULT_BOOK_MUSIC = "warm acoustic instruments that suit the time 
 
 /** Do not interpret the words of a quoted script as the person's music instruction. */
 export function explicitBookMusic(words: string, answer = false): boolean | undefined {
-  const text = String(words ?? "").replace(/“[^”]*”|"[^"]*"|‘[^’]*’/g, " ").replace(/(^|[\s([:])'[^'\n]*'(?=$|[\s).,!?;:])/g, "$1 ").trim();
+  const text = String(words ?? "").replace(/“[^”]*”|"[^"]*"|‘[^’]*’/g, " ").replace(/(^|[\s([:])'[^'\n]*'(?=$|[\s).,!?;:])/g, "$1 ").replace(/’/g, "'").trim();
   const music = "(?:(?:background|instrumental|original)\\s+)?(?:music|soundtrack|score)";
-  const tail = "(?:\\s+(?:at all|please|in it|in the (?:audio ?book|video ?book|book|video)))*(?=$|[.!?;,\\n])";
-  const off = new RegExp(`(?:^|[.!?;,\\n]\\s*)(?:please\\s+)?(?:no\\s+${music}|(?:remove|omit|skip)\\s+(?:the\\s+)?${music}|(?:i\\s+)?(?:do not|don't|dont)\\s+(?:want|add|use|include|play)\\s+(?:any\\s+|the\\s+)?${music}|keep\\s+(?:the\\s+)?${music}\\s+off|(?:turn|switch)\\s+(?:the\\s+)?${music}\\s+off|${music}\\s+off)${tail}`, "i");
+  const start = "(?:^|[.!?;,\\n—]\\s*)(?:(?:actually|but|and|now|oh|wait)[,\\s]+)*(?:please\\s+)?";
+  // What may follow the instruction and still leave it one: a reason, "or sound effects", which book.
+  const tail = "(?:\\s+(?:at all|please|in it|in (?:the|this|my) (?:audio ?book|video ?book|book|video|recording)|(?:or|and|nor)\\s+(?:any\\s+)?(?:sound effects?|effects|sfx)|(?:to\\s+(?:save|keep|leave|spend)|so\\s+(?:that|i|we|it|the)|because)\\b[^.!?;,\\n]*))*(?=$|[.!?;,\\n—])";
+  const off = `${start}(?:no\\s+${music}|(?:remove|omit|skip)\\s+(?:the\\s+)?${music}|(?:i\\s+)?(?:do not|don't|dont)\\s+(?:want|add|use|include|play)\\s+(?:any\\s+|the\\s+)?${music}|keep\\s+(?:the\\s+)?${music}\\s+off|(?:turn|switch)\\s+(?:the\\s+)?${music}\\s+off|${music}\\s+off)${tail}`;
   // "without music" is an instruction after the book, the reading or a comma, not inside a story ("a village without music").
-  const modifier = new RegExp(`(?:^|[.!?;,\\n]|\\b(?:it|this|one|read(?:ing)?|voices?|narrator|narration|audio ?book|video ?book|book|video)\\b|\\d)\\s*(?:(?:but|just|and)\\s+)?(?:with no|without)\\s+(?:any\\s+)?${music}${tail}`, "i");
-  if (off.test(text) || modifier.test(text) || answer && /^(?:no|none|silent|no music|no background music|no,? just voices|voices only|narration only)[.!]?$/i.test(text)) return false;
-  const on = new RegExp(`(?:^|[.!?;,\\n]\\s*)(?:please\\s+)?(?:add|include|restore|bring back|use)\\s+(?:the\\s+|some\\s+)?${music}(?:\\s+again)?(?:\\s+please)?(?=$|[.!?;,\\n])|\\b(?:turn|switch)\\s+(?:the\\s+)?${music}\\s+on\\b`, "i");
-  return on.test(text) || answer && !!text ? true : undefined;
+  const modifier = `(?:^|[.!?;,\\n]|\\b(?:it|this|one|read(?:ing)?|voices?|narrator|narration|audio ?book|video ?book|book|video)\\b|\\d)\\s*(?:(?:but|just|and)\\s+)?(?:with no|without)\\s+(?:any\\s+)?${music}${tail}`;
+  const on = `${start}(?:add|include|restore|bring back|use)\\s+(?:the\\s+|some\\s+)?${music}(?:\\s+again)?(?:\\s+please)?(?=$|[.!?;,\\n—])|\\b(?:turn|switch)\\s+(?:the\\s+)?${music}\\s+on\\b`;
+  // The person's last word on it wins ("No music. Actually, add music.").
+  const last = (source: string) => [...text.matchAll(new RegExp(source, "gi"))].at(-1)?.index ?? -1;
+  const bare = answer && /^(?:no|none|silent|no music|no background music|no,? just voices|voices only|narration only)[.!]?$/i.test(text);
+  const offAt = Math.max(last(off), last(modifier), bare ? 0 : -1), onAt = last(on);
+  if (offAt >= 0 && offAt >= onAt) return false;
+  return onAt >= 0 || answer && !!text ? true : undefined;
 }
 
 /** A model's default can choose instruments, never turn music off for the person. */

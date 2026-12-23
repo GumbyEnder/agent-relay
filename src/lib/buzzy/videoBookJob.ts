@@ -496,7 +496,7 @@ export function bookContextBlock(row: BookRow): string {
 
 const STOP_WORDS = /^\s*(?:please\s+)?(?:stop|pause|hold on|wait|cancel)(?:\s+(?:it|the (?:video ?book|book|video)|making it|for now))?(?:\s+please)?\s*[.!]*\s*$/i;
 const GO_WORDS = /\b(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)\b/i;
-const GO_ONLY = /^\s*(?:(?:please|let['’]s)\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:\s+(?:(?:with|on)\s+)?(?:it|the (?:video ?book|audio ?book|book|video|recording)))?(?:[,\s]+please)?\s*[.!]*\s*$/i;
+const GO_ONLY = /^\s*(?:(?:okay|ok|yes|yeah|sure|alright|great)[,!.\s]+)*(?:(?:please|let['’]s)\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:\s+(?:(?:with|on)\s+)?(?:it|(?:the|my|this|that) (?:video ?book|audio ?book|book|video|recording)))?(?:[,\s]+please)?[\s,.!?]*$/i;
 const AMOUNT_ONLY = /\$\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*k\b)?|\busd\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|bucks|usd)\b|\b(?:(?:a|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)[ -]+){1,4}(?:dollars?|bucks)\b|\b\d[\d,]*(?:\.\d{1,2})?\b/gi;
 function budgetOnly(words: string): boolean {
   const normalized = words.toLowerCase().replace(/’/g, "'").replace(AMOUNT_ONLY, "#").trim()
@@ -511,7 +511,7 @@ function budgetOnly(words: string): boolean {
 export function isBookControl(words: string): boolean {
   if (STOP_WORDS.test(words)) return true;
   const text = words.trim().replace(/[.!?]+$/, "").trim();
-  if (/^(?:please\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:[,\s]+please|\s+(?:with|on) (?:it|the (?:audio ?book|video ?book|book|video|recording)))?$/i.test(text)) return true;
+  if (GO_ONLY.test(words)) return true;
   if (budgetInWords(text) == null) return false;
   if (budgetOnly(text)) return true;
   return /^(?:please\s+)?(?:(?:go ahead|keep going|continue|resume|carry on)\s+(?:with\s+)?|(?:spend|add|set (?:the )?budget(?: to)?|make it|use|budget(?: is|:)?)\s*|(?:up to|at most|maximum|max|another)\s+)*(?:(?:\$\s*|USD\s*)\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|bucks|USD))(?:\s+(?:more|extra|on top|please))?$/i.test(text);
@@ -1441,7 +1441,7 @@ async function speak(row: BookRow, text: string, voice: string, direction: strin
         await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: bytes > 0 ? "ok" : "failed", code: "voice", costUsd: (seconds / 60) * prices.voicePerMinute });
       });
       if (cap.signal.aborted) throw cap.signal.reason;
-      return { pcm: Buffer.concat(got), transcript: r.transcript || r.text };
+      return { pcm: Buffer.concat(got), transcript: r.transcript || r.text, unheard: !r.transcript };
     }).catch((error: unknown) => {
       if (error instanceof VoiceVerificationExhausted) throw new Hold("provider", 0, VOICE_VERIFICATION_PAUSE);
       throw error;

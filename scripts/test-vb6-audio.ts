@@ -72,6 +72,35 @@ test("a stubborn dropped word does not stop the book, but added words always do"
   await assert.rejects(verifiedVoiceTake(line, 3, async () => ({ pcm: tone(12), transcript: line })), VoiceVerificationExhausted);
 });
 
+test("numbers must match: an added number is caught, and a number-only line needs sound that says it", () => {
+  assert.equal(cleanVoiceTake("He took two apples.", "He took two three apples.", tone(1.5)), false);
+  assert.equal(cleanVoiceTake("49.", "", tone(1)), false);
+  assert.equal(cleanVoiceTake("49.", "Forty-nine.", tone(1)), true);
+  assert.equal(cleanVoiceTake("One hundred forty-four thousand were sealed.", "144,000 were sealed.", tone(3)), true);
+  assert.equal(cleanVoiceTake("In 1984 she left.", "In nineteen eighty-four she left.", tone(2.5)), true);
+  assert.equal(cleanVoiceTake("It was the first day.", "It was the 1st day.", tone(1.5)), true);
+  assert.equal(cleanVoiceTake("It was day five.", "It was day zero five.", tone(1.5)), false);
+});
+
+test("another word is not a spelling: it is never accepted outright, and a real substitution is never kept", async () => {
+  assert.equal(cleanVoiceTake("He went home.", "He went hope.", tone(1.2)), false);
+  assert.equal(cleanVoiceTake("Naomi said to Orpah.", "Naomi said to Orpa.", tone(1.5)), true);
+  const away = { pcm: tone(2), transcript: "Then he went away again." };
+  await assert.rejects(verifiedVoiceTake("Then he went home again.", 3, async () => away), VoiceVerificationExhausted);
+  const three = { pcm: tone(3), transcript: "They lived there about three years." };
+  await assert.rejects(verifiedVoiceTake("They lived there about ten years.", 3, async () => three), VoiceVerificationExhausted);
+  const name = { pcm: tone(3), transcript: "So Kilion and Mahlon both died." };
+  assert.equal((await verifiedVoiceTake("So Chilion and Mahlon both died.", 3, async () => name)).transcript, name.transcript);
+});
+
+test("a slow reading of a long line passes; a take with no transcript gets less room", () => {
+  const line = "So the two of them went on until they came.";
+  assert.equal(cleanVoiceTake(line, line, tone(8)), true);
+  assert.equal(cleanVoiceTake("She said,", "She said,", tone(2.2)), true);
+  assert.equal(cleanVoiceTake("She said,", "She said,", tone(2.2), true), false);
+  assert.equal(cleanVoiceTake("She said,", "She said,", tone(1.2), true), true);
+});
+
 test("a short tag joins adjacent narration, but never moves across character dialogue", () => {
   const lines = [
     { id: "n1", who: "narrator", say: "The road was empty." },
