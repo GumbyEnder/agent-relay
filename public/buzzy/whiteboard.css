@@ -192,7 +192,7 @@
   min-height: 0;
   padding-block: 0;
   --bz-tip: 0px;                 /* square ends (shapes.css): the points would cut the words */
-  --bz-control-padding: 10px;
+  --bz-control-padding: 6px;
   font-size: 0.78rem;
   line-height: 24px;
 }

@@ -3469,6 +3469,18 @@
       persist();
       return true;
     }
+    // A new Chat card is placed while the board is still being laid out (the tools down the left can
+    // still measure as a row), so for its first moments it is put at its start again as the room
+    // settles. It ends when they touch the board or go to read "How it works".
+    var openingAt = 0;
+    function settleOpening() {
+      if (!openingAt) return;
+      if (Date.now() - openingAt > 1500 || steeredAt > openingAt || !cardById(CHAT_ID)) { openingAt = 0; return; }
+      if (watchingHow()) return;
+      var x = view.x, y = view.y;
+      if (goToBoundingBox() && (view.x !== x || view.y !== y)) { placeHowItWorks(); drawLinks(); }
+    }
+    canvas.addEventListener("pointerdown", function () { openingAt = 0; }, true);
     function boundingBox() {
       var c = cardById(CHAT_ID), r = canvas.getBoundingClientRect();
       if (!c || !nodes[c.id] || !r.width) return null;
@@ -5445,7 +5457,9 @@
           var dir = a.x + sa.w <= b.x ? 1 : a.x >= b.x + sb.w ? -1 : 0;
           if (dir) {
             pa = { x: dir > 0 ? a.x + sa.w : a.x, y: a.y + sa.h / 2, dir: dir, h: true };
-            pb = { x: dir > 0 ? b.x : b.x + sb.w, y: b.y + sb.h / 2 };
+            // Half way down the card, or near the top of a short one: on the smallest phones the
+            // button on the line needs what is left under it.
+            pb = { x: dir > 0 ? b.x : b.x + sb.w, y: b.y + (isOutputLine(l) && sb.h < 170 ? Math.min(24, sb.h / 2) : sb.h / 2) };
             if (isOutputLine(l)) { plug = { x: pb.x, y: pb.y, dir: dir }; pb.x -= dir * 13; }
           }
           d = curve(pa, pb, pa.dir, pa.h ? undefined : false);
@@ -11395,6 +11409,7 @@
         // resized to 360 — card left 148 right 506; "Fit everything" fixed it, which is the
         // same frame() the resize never re-ran). A page first loaded at 360 always fit.
         var chat = cardById(CHAT_ID);
+        settleOpening();
         if (chat) keepChatInView(chat);
         checkLost();
       });
@@ -11532,6 +11547,11 @@
         if (made) state.viewSet = true;
         if (made && b) reveal(made);
         if (made) { keepChatInView(made); placeHowItWorks(); }
+        if (made && !b) {
+          openingAt = Date.now();
+          if (typeof requestAnimationFrame === "function") requestAnimationFrame(settleOpening);
+          setTimeout(settleOpening, 300);
+        }
         return !!made;
       },
       /** A drop that landed somewhere else (the drop strip): onto a free spot in view. */
