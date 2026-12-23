@@ -15,6 +15,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import vm from "node:vm";
 
 process.env.BZ_CHAT_KEY = "test-key";
 process.env.BZ_CHAT_BASE_URL = "https://provider.test/v1";
@@ -22,6 +23,7 @@ process.env.BZ_VISION_MODEL = "vision-model";
 process.env.BZ_IMAGE_MODEL = "image-model";
 
 const V = await import("../src/lib/buzzy/vision");
+const { fetchBoardPicture } = await import("../src/lib/buzzy/boardPicture");
 
 let pass = 0;
 let fail = 0;
@@ -88,6 +90,82 @@ function fakeFetch(reply: (body: any, url: string) => { status?: number; json?: 
   return { f, calls };
 }
 const says = (text: string) => ({ json: { choices: [{ message: { content: text } }] } });
+
+ok("BZ047: remote pictures are checked, bounded, and become vision-readable bytes", async () => {
+  const deps = { checkHost: async () => "ok" as const, fetchImpl: async () => new Response(PNG, { headers: { "content-type": "application/octet-stream" } }) };
+  const got = await fetchBoardPicture("https://pictures.example/view?id=7", deps);
+  truthy(got.ok);
+  if (!got.ok) return;
+  eq(got.contentType, "image/png");
+  const db = fakeSql([{ id: 301, user: "linked", type: got.contentType, body: got.bytes }]);
+  const net = fakeFetch(() => says("A yellow square."));
+  const look = await V.lookAtPicture(db.sql, "linked", { id: 301, why: "on the board" }, { fetchImpl: net.f });
+  truthy("note" in look && look.note === "A yellow square.");
+  eq(net.calls[0].body.messages[0].content[1].image_url.url, `data:image/png;base64,${PNG.toString("base64")}`);
+});
+
+ok("BZ047: private URLs and private redirect destinations never get fetched", async () => {
+  const calls: string[] = [];
+  const deps = { checkHost: async (host: string) => host === "pictures.example" ? "ok" as const : "blocked" as const,
+    fetchImpl: async (url: string | URL | Request) => { calls.push(String(url)); return new Response(null, { status: 302, headers: { location: "https://127.0.0.1/secret" } }); } };
+  for (const url of ["file:///etc/passwd", "https://localhost/a.png", "https://user:pass@pictures.example/a.png", "https://127.0.0.1/a.png", "http://pictures.example/a.png"]) {
+    const r = await fetchBoardPicture(url, deps);
+    truthy(!r.ok && r.code === "blocked_url");
+  }
+  eq(calls.length, 0);
+  const r = await fetchBoardPicture("https://pictures.example/a.png", deps);
+  truthy(!r.ok && r.code === "blocked_url");
+  eq(calls, ["https://pictures.example/a.png"]);
+});
+
+ok("BZ047: webpages, SVG and fake image bodies are not imported", async () => {
+  for (const type of ["text/html", "image/svg+xml", "image/png"]) {
+    const r = await fetchBoardPicture("https://pictures.example/a", { checkHost: async () => "ok", fetchImpl: async () => new Response("<html>not a picture</html>", { headers: { "content-type": type } }) });
+    truthy(!r.ok && r.code === "not_a_picture", type);
+  }
+});
+
+ok("BZ047: advertised and streamed oversized downloads are cancelled", async () => {
+  for (const advertised of [true, false]) {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array(8 * 1024 * 1024 + 1)); }, cancel() { cancelled = true; } });
+    const r = await fetchBoardPicture("https://pictures.example/big.png", { checkHost: async () => "ok", fetchImpl: async () => new Response(body, { headers: { "content-type": "image/png", ...(advertised ? { "content-length": "9000000" } : {}) } }) });
+    truthy(!r.ok && r.code === "too_big");
+    truthy(cancelled, "download cancelled");
+  }
+});
+
+ok("BZ047: board drops import into the same card; ordinary links and failed imports retain their URL", async () => {
+  const src = readFileSync("public/buzzy/whiteboard.js", "utf8");
+  const start = src.indexOf("    function takeDrop(");
+  const code = src.slice(start, src.indexOf('    canvas.addEventListener("dragover"', start));
+  for (const mode of ["picture", "webpage", "failed", "offline-link", "html", "internal", "custom"]) {
+    const cards: any[] = [], requests: any[] = [];
+    const sandbox = { URL, TYPE: "application/x-beezilla-card", window: {}, kindOf: (c: any) => c.kind,
+      DOMParser: class { parseFromString() { return { querySelector: () => ({ getAttribute: () => "https://pictures.example/no-extension?id=7" }) }; } },
+      addCard: (c: any) => { const card = { ...c, id: "same-card" }; cards.push(card); return card; },
+      settleCard: (id: string, fields: any) => Object.assign(cards.find(c => c.id === id), fields), say: () => {},
+      fetch: async (_url: string, init: RequestInit) => { requests.push(JSON.parse(String(init.body))); if (mode === "offline-link") throw new Error("Offline"); return { json: async () => mode === "webpage" ? { ok: false, code: "not_a_picture" } : mode === "failed" ? { ok: false, code: "download_failed", error: "Offline" } : { ok: true, id: 302, contentType: "image/png" } }; },
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(code, sandbox);
+    const url = mode === "internal" ? "/api/buzzy/assets/12" : mode === "webpage" || mode === "offline-link" ? "https://pictures.example/article" : "https://pictures.example/concept.png";
+    const payload: Record<string, string> = mode === "custom" || mode === "internal" ? { "application/x-beezilla-card": JSON.stringify({ kind: "image", url, title: "Concept" }) } : { "text/uri-list": "# ignored comment\r\n" + url, ...(mode === "html" ? { "text/html": '<a href="https://page.example"><img src="https://pictures.example/no-extension?id=7"></a>' } : {}) };
+    vm.runInContext("this.drop = takeDrop", sandbox);
+    (sandbox as any).drop({ files: [], getData: (t: string) => payload[t] || "" }, null);
+    await new Promise(resolve => setImmediate(resolve));
+    eq(cards.length, 1, mode);
+    eq(cards[0].id, "same-card");
+    if (mode === "internal") { eq(requests.length, 0); eq(cards[0].url, url); continue; }
+    eq(requests[0].url, mode === "html" ? "https://pictures.example/no-extension?id=7" : url);
+    if (mode === "webpage" || mode === "failed" || mode === "offline-link") {
+      eq(cards[0].url, url);
+      eq(cards[0].state, mode === "failed" ? "failed" : "");
+    } else {
+      eq([cards[0].kind, cards[0].url, cards[0].contentType], ["image", "/api/buzzy/assets/302", "image/png"]);
+    }
+  }
+});
 
 console.log("Which pictures");
 
@@ -202,7 +280,7 @@ ok("the picture a question is about is looked at even past the limit of six", as
 ok("a conversation's pictures come back newest first, a recovered one older than a fresh one (final review)", async () => {
   const C = await import("../src/lib/buzzy/chatPictures");
   const pg = new PGlite();
-  for (const f of ["0048_buzzy_assets.sql", "0073_buzzy_chat_pictures.sql"]) await pg.exec(readFileSync(join(process.cwd(), "migrations", f), "utf8"));
+  for (const f of ["0048_buzzy_assets.sql", "0052_buzzy_project_deliverables.sql", "0073_buzzy_chat_pictures.sql"]) await pg.exec(readFileSync(join(process.cwd(), "migrations", f), "utf8"));
   const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
     let text = "";
     strings.forEach((s, i) => { text += s + (i < values.length ? "$" + (i + 1) : ""); });
@@ -223,11 +301,107 @@ ok("a conversation's pictures come back newest first, a recovered one older than
   await pg.query("INSERT INTO buzzy_assets (id, user_id, sha256, filename, rel_path, content_type, bytes, body) VALUES (5, 'u1', 'sha5', 'p.png', 'p.png', 'image/png', 1, $1), (6, 'u1', 'sha6', 'p.png', 'p.png', 'image/png', 1, $1)", [new Uint8Array([1])]);
   await C.keepConversationPictures(sql, "u1", "s2", [5, 6, 5], []);
   eq(await C.conversationPictures(sql, "u1", "s2"), [5, 6], "A again is the newest:");
+  const P = await import("../src/lib/buzzy/model3dPlan");
+  for (const [ordinal, id] of [["first", 6], ["last", 5]] as const) {
+    const base = { message: `make a 3D model from the ${ordinal} photo I uploaded`, pointed: null, connected: [], seen: [], onBoard: [], newestMade: null };
+    const fresh = P.choosePictures({ ...base, attached: [5, 6, 5] });
+    const reopened = P.choosePictures({ ...base, attached: [], inChat: await C.conversationPictures(sql, "u1", "s2") });
+    eq(fresh?.ids, [id], `BZ039 ${ordinal} upload before reopening:`);
+    eq(fresh?.ids, reopened?.ids, `BZ039 ${ordinal} upload after reopening from stored History:`);
+  }
   // A kept a moment ago; a retry then brings back B, newer than A on the page ([B, A], newest
   // first): B goes after A, however close in time.
   await C.keepConversationPictures(sql, "u1", "s3", [1], []);
   await C.keepConversationPictures(sql, "u1", "s3", [], [2, 1]);
   eq(await C.conversationPictures(sql, "u1", "s3"), [2, 1], "B after A:");
+});
+
+ok("BZ041: recovery fits several pictures between millisecond neighbours and preserves them on retry", async () => {
+  const C = await import("../src/lib/buzzy/chatPictures");
+  const pg = new PGlite();
+  try {
+    for (const f of ["0048_buzzy_assets.sql", "0052_buzzy_project_deliverables.sql", "0073_buzzy_chat_pictures.sql"]) {
+      await pg.exec(readFileSync(join(process.cwd(), "migrations", f), "utf8"));
+    }
+    const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+      let text = "";
+      strings.forEach((s, i) => { text += s + (i < values.length ? "$" + (i + 1) : ""); });
+      return pg.query(text, values).then((r) => r.rows);
+    }) as unknown as Parameters<typeof C.keepConversationPictures>[0];
+    for (let id = 1; id <= 9; id++) {
+      await pg.query("INSERT INTO buzzy_assets (id, user_id, sha256, filename, rel_path, content_type, bytes, body) VALUES ($1, 'u1', $2, 'p.png', 'p.png', 'image/png', 1, $3)", [id, "sha" + id, new Uint8Array([1])]);
+    }
+    for (const middle of [[9], [9, 8, 6, 5]]) {
+      await pg.exec("DELETE FROM buzzy_chat_pictures");
+      await pg.exec("INSERT INTO buzzy_chat_pictures (user_id, session_id, asset_id, added_at) VALUES ('u1', 's1', 1, '2026-12-10T00:00:00.000Z'), ('u1', 's1', 2, '2026-12-10T00:00:00.001Z')");
+      const anchors = await pg.query("SELECT asset_id, added_at::text FROM buzzy_chat_pictures ORDER BY asset_id");
+      const order = [2, ...middle.slice().reverse(), 1];
+      await C.keepConversationPictures(sql, "u1", "s1", [], order);
+      eq(await C.conversationPictures(sql, "u1", "s1"), order, "recovered History order:");
+      eq((await pg.query("SELECT asset_id, added_at::text FROM buzzy_chat_pictures WHERE asset_id IN (1, 2) ORDER BY asset_id")).rows, anchors.rows, "kept neighbours retain their timestamps:");
+      await C.keepConversationPictures(sql, "u1", "s1", [], order);
+      eq(await C.conversationPictures(sql, "u1", "s1"), order, "retry does not reorder:");
+      // Recover another picture between the first recovered one and the newer anchor.
+      // Reading the fractional timestamp through Date would lose that space again.
+      const again = [2, 3, ...order.slice(1)];
+      await C.keepConversationPictures(sql, "u1", "s1", [], again);
+      eq(await C.conversationPictures(sql, "u1", "s1"), again.slice(0, 6), "recovery inside a fractional gap:");
+      await C.keepConversationPictures(sql, "u1", "s1", [7], again);
+      eq(await C.conversationPictures(sql, "u1", "s1"), [7, ...again].slice(0, 6), "a fresh picture remains newest:");
+    }
+  } finally {
+    await pg.close();
+  }
+});
+
+ok("BZ040: History restores generated pictures among uploads in creation/addition order", async () => {
+  const C = await import("../src/lib/buzzy/chatPictures");
+  const P = await import("../src/lib/buzzy/model3dPlan");
+  const pg = new PGlite();
+  try {
+    for (const f of ["0048_buzzy_assets.sql", "0052_buzzy_project_deliverables.sql", "0073_buzzy_chat_pictures.sql"]) {
+      await pg.exec(readFileSync(join(process.cwd(), "migrations", f), "utf8"));
+    }
+    const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+      let text = "";
+      strings.forEach((s, i) => { text += s + (i < values.length ? "$" + (i + 1) : ""); });
+      return pg.query(text, values).then((r) => r.rows);
+    }) as unknown as Parameters<typeof C.conversationPictures>[0];
+    // Upload A, generate B, then upload C. B has not been carried on a later send:
+    // History must find it from its session, without assigning it an invented time.
+    for (const [id, user, session, type, day] of [
+      [10, "u1", null, "image/png", 1],
+      [20, "u1", "s1", "image/png", 3],
+      [30, "u1", null, "image/png", 1],
+      [40, "u2", "s1", "image/png", 9],
+      [50, "u1", "other", "image/png", 9],
+      [60, "u1", "s1", "audio/mpeg", 9],
+    ] as const) {
+      await pg.query("INSERT INTO buzzy_assets (id, user_id, session_id, sha256, filename, rel_path, content_type, bytes, body, created_at) VALUES ($1, $2, $3, $4, 'p', 'p', $5, 1, $6, $7)",
+        [id, user, session, "sha" + id, type, new Uint8Array([1]), `2026-12-0${day}T00:00:00Z`]);
+    }
+    await pg.exec("INSERT INTO buzzy_chat_pictures (user_id, session_id, asset_id, added_at) VALUES ('u1', 's1', 10, '2026-12-02'), ('u1', 's1', 30, '2026-12-04')");
+    eq(await C.conversationPictures(sql, "u1", "s1"), [30, 20, 10], "newest upload, generated, oldest upload:");
+    // Most recent generation, reopened immediately; older pictures stay behind it.
+    await pg.exec("UPDATE buzzy_assets SET created_at = '2026-12-05' WHERE id = 20");
+    const restored = await C.conversationPictures(sql, "u1", "s1");
+    eq(restored, [20, 30, 10], "generated is newest on immediate History reopen:");
+    for (const [word, id] of [["first", 10], ["last", 20]] as const) {
+      const choice = P.choosePictures({ message: `make a 3D model from the ${word} picture`, pointed: null, attached: [], connected: [], seen: [], onBoard: [], inChat: restored, newestMade: 20 });
+      eq(choice?.ids, [id], `${word} picture after History:`);
+    }
+    // Reattaching an older generated picture counts from that addition, once only.
+    await pg.exec("UPDATE buzzy_assets SET created_at = '2026-12-01' WHERE id = 20");
+    await pg.exec("INSERT INTO buzzy_chat_pictures (user_id, session_id, asset_id, added_at) VALUES ('u1', 's1', 20, '2026-12-06')");
+    eq(await C.conversationPictures(sql, "u1", "s1"), [20, 30, 10], "reattached generation occurs once:");
+    // More than six: merge, deduplicate and sort before applying the cap.
+    for (let id = 70; id <= 76; id++) {
+      await pg.query("INSERT INTO buzzy_assets (id, user_id, session_id, sha256, filename, rel_path, content_type, bytes, body, created_at) VALUES ($1, 'u1', 's1', $2, 'p', 'p', 'image/png', 1, $3, '2026-12-07')", [id, "sha" + id, new Uint8Array([1])]);
+    }
+    eq(await C.conversationPictures(sql, "u1", "s1"), [76, 75, 74, 73, 72, 71], "six newest, tied times use asset id:");
+  } finally {
+    await pg.close();
+  }
 });
 
 ok("a missing vision model falls back to the picture maker's model", async () => {
@@ -292,6 +466,62 @@ console.log("\nA picture put on the board");
 // What server.ts does for a turn: wait (up to the budget) for the pictures waitsForLook names.
 const turnLooks = (sql: Parameters<typeof V.lookAtPictures>[0], user: string, picks: Parameters<typeof V.lookAtPictures>[2], about: boolean, net: ReturnType<typeof fakeFetch>) =>
   V.lookAtPictures(sql, user, picks, { budgetMs: V.lookBudgetMs({ voice: false }), waitFor: (p) => V.waitsForLook(user, p, { aboutAPicture: about }), fetchImpl: net.f });
+
+ok("BZ045: an overlapping unrelated turn gets only the quick wait for a shared pending look", async () => {
+  const user = "bz045";
+  const pick = { id: 211, why: "on the board" as const };
+  const db = fakeSql([{ id: pick.id, user, type: "image/png", body: PNG }]);
+  let release!: () => void;
+  const pending = new Promise<void>((r) => { release = r; });
+  let began!: () => void;
+  const started = new Promise<void>((r) => { began = r; });
+  let calls = 0;
+  const net = { calls: [], f: async () => {
+    calls++;
+    began();
+    await pending;
+    return new Response(JSON.stringify(says("A purple bicycle.").json), { status: 200 });
+  } };
+  let firstFinished = false;
+  const first = turnLooks(db.sql, user, [pick], false, net).then((r) => { firstFinished = true; return r; });
+  await started; // Start the second turn before the first one's budget expires.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    truthy(!V.lookFailedRecently(user, pick.id), "the first look has not timed out or failed");
+    truthy(V.waitsForLook("another-user", pick, { aboutAPicture: false }), "pending looks are scoped to their owner");
+    truthy(V.waitsForLook(user, { ...pick, id: 212 }, { aboutAPicture: false }), "a different new picture is still waited for");
+    truthy(V.waitsForLook(user, pick, { aboutAPicture: true }), "a turn about the picture still waits");
+    const second = await Promise.race([
+      turnLooks(db.sql, user, [pick], false, net),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("overlapping turn waited beyond the quick look window")), 2500); }),
+    ]);
+    eq([second.looks.length, second.late, second.failed.length], [0, 1, 0], "the shared look is still in progress:");
+    truthy(!firstFinished, "the original turn keeps waiting for its first look");
+    truthy(!V.lookFailedRecently(user, pick.id), "a quick wait does not mark the shared look as failed");
+  } finally {
+    if (timer) clearTimeout(timer);
+    release();
+    await first;
+  }
+  const original = await first;
+  eq([original.looks[0]?.note, original.late, calls], ["A purple bicycle.", 0, 1], "one provider call, original turn sees the result:");
+  const cached = await turnLooks(db.sql, user, [pick], false, net);
+  eq([cached.looks[0]?.note, cached.looks[0]?.cached, calls], ["A purple bicycle.", true, 1], "the next turn reads the saved result:");
+});
+
+ok("BZ045: an overlapping turn about the picture still waits for the shared look", async () => {
+  const user = "bz045-about";
+  const pick = { id: 213, why: "on the board" as const };
+  const db = fakeSql([{ id: pick.id, user, type: "image/png", body: PNG }]);
+  const net = fakeFetch(() => ({ ...says("A yellow canoe."), delayMs: 1500 }));
+  // The first call starts synchronously; the second shares its look, but explicitly needs it.
+  const [first, second] = await Promise.all([
+    turnLooks(db.sql, user, [pick], false, net),
+    turnLooks(db.sql, user, [pick], true, net),
+  ]);
+  eq([first.looks[0]?.note, second.looks[0]?.note, second.late, net.calls.length],
+    ["A yellow canoe.", "A yellow canoe.", 0, 1], "both see the shared result, sent once:");
+});
 
 ok("a turn waits for the pictures on the board, whatever the words; a turn about a picture waits for all of them", () => {
   for (const why of ["on the board", "in view", "connected", "pointed"] as const) {
@@ -621,6 +851,75 @@ ok("the block stays inside its budget", () => {
 
 console.log("\nWired into the turn");
 
+ok("BZ046: a late look has a separate completion result after the reply snapshot, without another model call", async () => {
+  const db = fakeSql([{ id: 301, user: "late-success", type: "image/png", body: PNG }]);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const net = fakeFetch(() => says("A green helicopter."));
+  const result = await V.lookAtPictures(db.sql, "late-success", [{ id: 301, why: "on the board" }], {
+    budgetMs: 10, fetchImpl: async (url, init) => { await gate; return net.f(url, init); },
+  });
+  eq([result.looks.length, result.late], [0, 1], "reply cutoff:");
+  const receipt = V.trackPictureLook("late-success", result.completion);
+  eq(V.pictureLookStatus("late-success", receipt)?.pending, true);
+  eq(V.pictureLookStatus("another-person", receipt), null, "account isolation:");
+  release();
+  const completed = await result.completion;
+  eq([completed.looks[0]?.note, completed.late], ["A green helicopter.", 0]);
+  eq(V.pictureLookStatus("late-success", receipt), { pending: false, result: completed });
+  eq([result.looks.length, result.late], [0, 1], "reply snapshot stays unchanged:");
+  eq(net.calls.length, 1, "polls never repeat analysis:");
+  truthy(V.pictureLookDetail(completed).includes("green helicopter"));
+});
+
+ok("BZ046: late failures stop being pending and expired receipts report unknown", async () => {
+  const db = fakeSql([311, 312].map((id) => ({ id, user: "late-failure", type: "image/png", body: PNG })));
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const result = await V.lookAtPictures(db.sql, "late-failure", [{ id: 311, why: "pointed" }, { id: 312, why: "on the board" }], {
+    budgetMs: 15, fetchImpl: async () => { await gate; throw new Error("reader offline"); },
+  });
+  eq(result.late, 2);
+  const receipt = V.trackPictureLook("late-failure", result.completion);
+  release();
+  const done = await result.completion;
+  eq([done.looks.length, done.failed.length, done.late], [0, 2, 0]);
+  eq(V.pictureLookStatus("late-failure", receipt)?.pending, false);
+  truthy(V.pictureLookDetail(done).includes("reader offline"));
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + 11 * 60_000;
+    eq(V.pictureLookStatus("late-failure", receipt), null, "expired status is unknown, not running:");
+  } finally { Date.now = realNow; }
+});
+
+ok("BZ046: a partial reply snapshot settles with both the early and late descriptions", async () => {
+  const db = fakeSql([321, 322].map((id) => ({ id, user: "partial", type: "image/png", body: PNG })),
+    new Map([["partial:321", { note: "A red house.", model: "m" }]]));
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const result = await V.lookAtPictures(db.sql, "partial", [{ id: 321, why: "pointed" }, { id: 322, why: "on the board" }], {
+    budgetMs: 15, fetchImpl: async () => { await gate; return new Response(JSON.stringify(says("A blue cup.").json)); },
+  });
+  eq([result.looks.length, result.late], [1, 1]);
+  release();
+  const done = await result.completion;
+  eq([done.looks.length, done.late], [2, 0]);
+  truthy(V.pictureLookDetail(done).includes("red house") && V.pictureLookDetail(done).includes("blue cup"));
+});
+
+ok("BZ046: completion tracking survives a board save and is wired after the reply cutoff", async () => {
+  const { cleanWhiteboard } = await import("../src/lib/buzzy/whiteboards");
+  const checked = cleanWhiteboard({ v: 2, cards: [{ id: "look", kind: "skill", title: "Still looking at your pictures", x: 0, y: 0, state: "running", pictureLookId: "receipt" }], links: [] });
+  truthy(checked.ok);
+  if (checked.ok) eq(checked.state.cards[0]?.pictureLookId, "receipt");
+  const server = readFileSync("src/lib/buzzy/server.ts", "utf8");
+  truthy(server.includes("trackPictureLook(userId, looked.completion)"));
+  truthy(server.includes('state: stillLooking ? "running"'));
+  const route = readFileSync("src/lib/buzzy/chat.nitro.ts", "utf8");
+  truthy(route.includes("pictureLookStatus(user.id,"), "route is account scoped");
+});
+
 ok("the turn looks at the pictures early, and writes what they show before the board view", () => {
   const server = readFileSync("src/lib/buzzy/server.ts", "utf8");
   truthy(/const lookPromise = lookPicks\.length\s*\? lookAtPictures\(sql, userId, lookPicks/.test(server), "started early");
@@ -630,6 +929,7 @@ ok("the turn looks at the pictures early, and writes what they show before the b
   truthy(/picturesSeenBlock\(seenPictures, \{ failed: looked\?\.failed, late: looked\?\.late, blocked: lookBlock \}\)/.test(server), "the real reason is said");
   truthy(/estimateTokens\(messages\.map/.test(server), "the context meter counts what is sent, pictures included");
   truthy(/keepConversationPictures\(sql, userId, turnSessionId, attachedPictureIds, chatPictureIds\)/.test(server), "an added picture stays with its conversation");
+  truthy(/const attachedPictureIds = \[\.\.\.pastedPictureIds, \.\.\.lastAddedPictures\(ids\(req\.pictureIds, 4\)\)\]/.test(server), "BZ039: the current turn and History share last-addition deduplication");
   truthy(/content: pasted\.text \+ \(focusNote \? `\\n\\n\$\{focusNote\}` : ""\) \+ \(picturesText \? `\\n\\n\$\{picturesText\}` : ""\)/.test(server), "what the pictures show goes with the message, not the instructions");
   truthy(/budgetMs: lookBudgetMs\(\{ voice: surface === "voice" \}\),\s*waitFor: \(p\) => waitsForLook\(userId, p, \{ aboutAPicture: picturesMatter \}\)/.test(server), "the turn waits for what waitsForLook names: a picture it is about, or one on the board");
   truthy(/title: stillLooking \? "Still looking at your pictures" : "Looked at your pictures"/.test(server), "a slow look is shown as still looking on the board, not as broken");

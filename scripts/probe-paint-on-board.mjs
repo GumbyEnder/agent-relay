@@ -20,12 +20,14 @@
 //   7. A board put away under the painter BEFORE Apply is said so before anything is made or saved.
 // The stand-in provider is started by this script on BZ_PROBE_STANDIN_PORT; the server under test must
 // have been started pointing at it (BZ_CHAT_BASE_URL=http://127.0.0.1:<port>/v1, BZ_CHAT_KEY=<anything
-// that is not a real key>, BZ_DEFAULT_PLAN=starter). Without it sections 5 and 7 are skipped.
+// that is not a real key>, BZ_DEFAULT_PLAN=starter). It is required: missing or misrouted
+// stand-ins fail the probe, rather than silently skipping the provider checks.
 // usage: node scripts/probe-paint-on-board.mjs <origin>  (BZ_PROBE_CDP, BZ_MAIL_LOG as the other probes)
 import http from "node:http";
 import zlib from "node:zlib";
 import { createRequire } from "node:module";
 import { existsSync, readFileSync } from "node:fs";
+import { checkPaintStandin } from "./lib/paint-standin-check.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 
@@ -35,6 +37,9 @@ const SHOTS = process.env.BZ_PROBE_SHOTS || "";
 
 // ── A stand-in for the model provider: counts what reaches it, answers an image request with a magenta picture ──
 const STANDIN = Number(process.env.BZ_PROBE_STANDIN_PORT || 0);
+if (!Number.isInteger(STANDIN) || STANDIN < 1 || STANDIN > 65535) {
+  throw new Error("BZ_PROBE_STANDIN_PORT must name a local stand-in port (1–65535); provider checks cannot be skipped.");
+}
 const standin = { images: 0, chats: 0, delay: 0 };
 function crc32(buf) { let c, crc = 0xffffffff; for (let n = 0; n < buf.length; n++) { c = (crc ^ buf[n]) & 0xff; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crc = (crc >>> 8) ^ c; } return (crc ^ 0xffffffff) >>> 0; }
 function pngOf(r, g, b) {
@@ -88,14 +93,31 @@ async function devSignIn() {
   throw new Error(`no magic-link mail for ${email}`);
 }
 
+let browser, context;
+let failures = 0;
+try {
 const cookie = process.env.BZ_PROBE_COOKIE || (await devSignIn());
+await checkPaintStandin(ORIGIN, cookie, standin, "data:image/png;base64," + pngOf(255, 0, 255).toString("base64"));
+console.log("PASS  preflight: the real repaint route reached this probe's stand-in once and returned its image");
 const eqAt = cookie.indexOf("=");
-const browser = process.env.BZ_PROBE_CDP ? await chromium.connectOverCDP(process.env.BZ_PROBE_CDP) : await chromium.launch();
-const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+browser = process.env.BZ_PROBE_CDP ? await chromium.connectOverCDP(process.env.BZ_PROBE_CDP) : await chromium.launch();
+context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+await context.addInitScript(() => {
+  HTMLMediaElement.prototype.play = () => Promise.reject(new Error("Audio disabled in the paint probe"));
+  window.AudioContext = window.webkitAudioContext = class { constructor() { throw new Error("Audio disabled in the paint probe"); } };
+  new MutationObserver(() => document.querySelectorAll("audio,video").forEach((m) => { m.muted = true; m.autoplay = false; })).observe(document, { childList: true, subtree: true });
+});
 await context.addCookies([{ name: cookie.slice(0, eqAt), value: cookie.slice(eqAt + 1), domain: new URL(ORIGIN).hostname, path: "/", httpOnly: true, secure: false, sameSite: "Lax" }]);
 const page = await context.newPage();
+await page.goto("about:blank");
+const silent = await page.evaluate(async () => {
+  let blocked = false;
+  try { new AudioContext(); } catch { blocked = true; }
+  return blocked && await new Audio().play().then(() => false, () => true);
+});
+if (!silent) throw new Error("Silent test context could not be verified");
+console.log("PASS  isolated context media and Web Audio blocking verified");
 await page.route(/openpanel\.dev/, (r) => r.abort());
-let failures = 0;
 const errors = [];
 const dialogs = [];
 page.on("pageerror", (e) => errors.push(e.message));
@@ -286,8 +308,7 @@ const mountBoard = async () => {
 const storedCards = () => page.evaluate(() => { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith("bz.board.")) { const v = JSON.parse(localStorage.getItem(k) || "null"); if (v && Array.isArray(v.cards) && v.cards.some((c) => /Tank panel/.test(c.title || ""))) return v.cards; } } return []; });
 const changedModels = async () => (await storedCards()).filter((c) => /\(changed\)/.test(c.title || "")).map((c) => c.url);
 const uploads = (list) => { const on = async (r) => { if (r.request().method() === "POST" && /\/api\/buzzy\/assets(\?|$)/.test(r.url())) list.push(await r.json().catch(() => ({}))); }; page.on("response", on); return () => page.off("response", on); };
-if (!STANDIN) console.log("SKIP  5. (no stand-in provider: BZ_PROBE_STANDIN_PORT is not set)");
-if (STANDIN) {
+{
   const ready = () => page.waitForFunction(() => /Pick the red or blue brush|Drag to turn/.test(document.querySelector(".mp-hint")?.textContent || ""), null, { timeout: 20000 });
   const openOn = async (label) => { await page.locator(".wb-card.wb-k-model", { hasText: label }).first().locator(".wb-paint3d").evaluate((b) => b.click()); await ready(); };
   const stroke = async (nth, dx = 0, dy = 0) => {
@@ -361,6 +382,13 @@ if (STANDIN) {
     const st = await page.textContent(".mp-status");
     const cards1 = await page.evaluate(() => window.__putAway.count());
     check("5. a board put away while the picture maker works takes nothing: the window says so in words (the model is in the Library), never says it is done, and keeps the paint", /Library/.test(st) && /Open that conversation again/.test(st) && !/Done —/.test(st) && cards1 === cards0 && (await page.$$(".mp-area")).length === 1 && up.some((u) => u.ok === true && u.duplicate === false), `${st} / ${cards0} → ${cards1} / uploads ${J(up)}`);
+    const model = up.find((u) => u.ok && /\.glb$/.test(u.path || ""));
+    const readable = model && await page.evaluate(async (id) => {
+      const r = await fetch("/api/buzzy/assets/" + id);
+      return r.ok && new TextDecoder().decode(new Uint8Array(await r.arrayBuffer()).subarray(0, 4)) === "glTF";
+    }, model.id);
+    check("BZ061. after a save, the Library claim names a model that can actually be read back", /in your Library/.test(st) && readable, st);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/bz061-board-closed-after-save.png` });
   }
   await page.keyboard.press("Escape");
   await page.waitForSelector(".mp-dialog", { state: "detached", timeout: 15000 });
@@ -478,7 +506,7 @@ if (STANDIN) {
   await page.waitForTimeout(400);
 }
 // 7. A board that was put away under the open painter, BEFORE Apply: said before anything is made, nothing is saved or spent.
-if (STANDIN) {
+{
   // Section 6 filled the board: start over with the model alone, so that room is not what refuses this.
   await page.evaluate((id) => { const b = window.BeeZillaWhiteboard.current(); b.clear(); b.addCard({ kind: "model", title: "Tank panel", url: "/api/buzzy/assets/" + id, contentType: "model/gltf-binary", user: true }); }, asset);
   await page.locator(".wb-card.wb-k-model", { hasText: "Tank panel" }).first().locator(".wb-paint3d").evaluate((b) => b.click());
@@ -500,14 +528,19 @@ if (STANDIN) {
   await page.waitForTimeout(500);
   stop();
   const after = await page.evaluate(() => window.__putAway.count());
-  check("7. a board put away under the painter is said so BEFORE anything is made: nothing is saved to the Library, the board is not written to, and the paint is kept", sent.length === 0 && !/Done —/.test(await page.textContent(".mp-status")) && after === before && (await page.$$(".mp-area")).length === 1 && /Open that conversation again/.test(await page.textContent(".mp-status")), `${await page.textContent(".mp-status")} / ${before} → ${after} / uploads ${J(sent)}`);
+  const status = await page.textContent(".mp-status");
+  check("7. a board put away under the painter is said so BEFORE anything is made: nothing is saved to the Library, the board is not written to, and the paint is kept", sent.length === 0 && !/Done —/.test(status) && after === before && (await page.$$(".mp-area")).length === 1 && /Open that conversation again/.test(status), `${status} / ${before} → ${after} / uploads ${J(sent)}`);
+  check("BZ061. before a save, the closed-board message never claims the model is in your Library", !/in your Library/.test(status), status);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/bz061-board-closed-before-save.png` });
   await page.keyboard.press("Escape");
   await page.waitForSelector(".mp-dialog", { state: "detached", timeout: 15000 });
 }
 check("no page errors", errors.length === 0, errors.join(" | "));
 
-if (standinServer) standinServer.close();
-await context.close();
-if (!process.env.BZ_PROBE_CDP) await browser.close();
+} finally {
+  if (context) await context.close();
+  if (browser && !process.env.BZ_PROBE_CDP) await browser.close();
+  if (standinServer) await new Promise((resolve) => standinServer.close(resolve));
+}
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

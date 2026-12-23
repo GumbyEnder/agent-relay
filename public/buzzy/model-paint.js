@@ -43,6 +43,7 @@ import * as THREE from "./vendor/three/three.module.min.js";
 import { GLTFLoader } from "./vendor/three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "./vendor/three/addons/controls/OrbitControls.js";
 import { GlbPatch, copyOf, readGlb, readModel as readModelFile, writeGlb } from "./glb-patch.js";
+import { textureByteLimit, storedRgbaPng } from "./png-bound.js";
 
 export const REGIONS = [
   { id: 1, key: "red", name: "Red", css: "#ff4d4d", rgb: [255, 60, 60] },
@@ -105,10 +106,12 @@ function plainWords(text) {
  */
 export function readInstruction(text) {
   const raw = String(text || "").trim();
-  // "50% see-through": the number is kept as a word before the punctuation goes (a bare number next to one counts too).
+  // Keep the whole amount as a word before punctuation cleanup, encoding its decimal point.
+  // A bare number next to a transparency word counts too.
+  const amountWord = (_m, n) => " amount" + (Number(n) >= 100 ? "100" : n.replace(/^\./, "0.")).replace(".", "dot") + " ";
   const amountWords = raw.toLowerCase()
-    .replace(/(\d{1,3})(?:\.\d+)?\s*(?:%|per\s?cent)/g, (_m, n) => " amount" + Math.min(100, Number(n)) + " ")
-    .replace(/\b(\d{1,3})\s+(?=(?:see[ -]?through|transparent|translucent|opaque|solid)\b)/g, (_m, n) => " amount" + Math.min(100, Number(n)) + " ");
+    .replace(/(?<![\w.])(\d{1,3}(?:\.\d+)?|\.\d+)\s*(?:%|per\s?cent)/g, amountWord)
+    .replace(/(?<![\w.])(\d{1,3}(?:\.\d+)?|\.\d+)\s+(?=(?:see[ -]?through|transparent|translucent|opaque|solid)\b)/g, amountWord);
   let t = plainWords(amountWords);
   if (!t) return { kind: "none" };
   if (REMOVE.test(t)) return { kind: "remove" };
@@ -127,8 +130,8 @@ export function readInstruction(text) {
   const left = [];
   for (const w of toks) {
     const h = /^hex([0-9a-f]{3}|[0-9a-f]{6})$/.exec(w);
-    const am = /^amount(\d{1,3})$/.exec(w);
-    if (am) { amounts.push(Number(am[1])); content = true; }
+    const am = /^amount(\d{1,3}(?:dot\d+)?)$/.exec(w);
+    if (am) { amounts.push(Number(am[1].replace("dot", "."))); content = true; }
     else if (h) { hex = "#" + (h[1].length === 3 ? h[1].split("").map((c) => c + c).join("") : h[1]); colours.push(hex); content = true; }
     else if (COLOURS[w]) { colours.push(COLOURS[w]); content = true; }
     else if (SHADE[w]) { shade = SHADE[w]; content = true; }
@@ -174,7 +177,8 @@ export function describeInstruction(want) {
   if (want.kind === "ask") return want.why;
   const bits = [];
   if (want.opacity === 1) bits.push("makes it solid (not see-through)");
-  else if (typeof want.opacity === "number") bits.push(`makes it ${Math.round((1 - want.opacity) * 100)}% see-through`);
+  // Suppress floating-point subtraction noise without rounding to a whole percentage.
+  else if (typeof want.opacity === "number") bits.push(`makes it ${Number(((1 - want.opacity) * 100).toFixed(12))}% see-through`);
   if (want.colour) {
     const name = Object.keys(COLOURS).find((k) => COLOURS[k] === want.colour);
     bits.push("recolours it " + (name || want.colour));
@@ -586,7 +590,7 @@ export async function open(opts) {
     clearModel();
     Object.keys(lastView).forEach((k) => delete lastView[k]);
     model = g.scene;
-    source = { json: glb.json, bin: glb.bin, bytes };
+    source = { json: glb.json, bin: glb.bin, extra: glb.extra, bytes };
     scene.add(model);
     model.updateMatrixWorld(true);
     const bad = unsupported(g);
@@ -1089,8 +1093,11 @@ export async function open(opts) {
   function planEdits(strict) {
     const edits = [], errors = [], groups = [];
     if (!source) return { edits, errors, groups };
+    const painted = counts();
     const groupFor = (key, make) => { let g = groups.find((q) => q.key === key); if (!g) { g = make(); g.key = key; g.edits = []; groups.push(g); } return g; };
     for (const r of REGIONS) {
+      // Erasing an area keeps its words for repainting, but they no longer plan a change.
+      if (!painted[r.id]) continue;
       const words = String(asks[r.id] || "").trim();
       if (!words) continue;
       const want = readInstruction(words);
@@ -1190,17 +1197,14 @@ export async function open(opts) {
       const regionsDone = painted.map((r) => ({ region: r, words: String(asks[r.id]).trim(), kind: readInstruction(asks[r.id]).kind }));
       if (opts.canPlace) { const why = opts.canPlace(1 + regionsDone.length * 2); if (why) throw new Refusal(why); }
       const views = snapshots(regionsDone.map((d) => d.region));      // the painted areas as they are now
-      // Everything that needs no picture maker first (the copies of the textures and their masks), so that what
-      // the Library can keep and what the allowance covers are known BEFORE the first paid call.
+      // Check every texture before the first paid call, processing one group's decoded
+      // pixels at a time. Keep only encoded local edits and repaint keys for the preflight.
       say("Getting the changes ready…");
-      for (const g of planned.groups) { guard(); prepareGroup(g); }
       if (repaintGroups.length) {
-        let estimate = source.bytes.length + 4096;
-        const editedParts = new Set(planned.edits.map((e) => e.part));
-        editedParts.forEach((q) => { estimate += q.triCount * 12; });
-        for (const g of repaintGroups) { guard(); estimate += (await encodeCanvas(g.work.c, mimeOf(g))).bytes.length; }
-        if (estimate > SAVE_LIMIT) throw new Refusal(`${tooBig(estimate, "The changed model")} Nothing has been asked of the picture maker. A colour, glass, a finish or “remove it” makes a smaller file.`);
-        const uncached = repaintGroups.filter((g) => !repaintCache.has(g.work.piece.key)).length;
+        const estimate = await build(planned, true);
+        if (estimate > SAVE_LIMIT) throw new Refusal(`The changed model could need up to ${(Math.ceil(estimate / 1048576 * 100) / 100).toFixed(2)} MB, and the Library keeps files up to ${mb(SAVE_LIMIT)} MB, so this repaint could not be saved safely. Nothing has been asked of the picture maker. Change fewer areas, or use a smaller texture or model.`);
+        // Match repaintInto's cache: identical pieces share one paid call even across groups.
+        const uncached = new Set(repaintGroups.map((g) => g.pieceKey).filter((key) => !repaintCache.has(key))).size;
         if (uncached) await allowanceFor(uncached);
       }
       guard();
@@ -1296,7 +1300,8 @@ export async function open(opts) {
       const painted = camera.clone();
       if (lastView[r.id]) { painted.position.copy(lastView[r.id].position); painted.quaternion.copy(lastView[r.id].quaternion); painted.updateMatrixWorld(); }
       const candidates = lastView[r.id] ? [painted, fromOutside] : [fromOutside];
-      const cam = candidates.find((q) => showsPaint(q, r.id)) || candidates[0];
+      const cam = candidates.find((q) => showsPaint(q, r.id));
+      if (!cam) continue;      // An optional picture must actually show the area it describes.
       renderer.render(scene, cam);
       const small = document.createElement("canvas");
       const k = Math.min(1, 900 / canvas.width);
@@ -1335,38 +1340,40 @@ export async function open(opts) {
       const i0 = repeat(map.wrapS) ? Math.floor(minX / w) : 0, i1 = repeat(map.wrapS) ? Math.floor(maxX / w) : 0;
       const j0 = repeat(map.wrapT) ? Math.floor(minY / hgt) : 0, j1 = repeat(map.wrapT) ? Math.floor(maxY / hgt) : 0;
       if ((i1 - i0 + 1) * (j1 - j0 + 1) > 16) { k.fillRect(0, 0, w, hgt); any = true; continue; }     // covers the picture over and over
-      // Where the picture is clamped, a face past its edge shows the edge texels: those are painted too (drawn over the face's own span).
       const clampTo = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-      if (!repeat(map.wrapS) && (minX < 0 || maxX > w)) {
-        const ry0 = clampTo(Math.floor(minY), 0, hgt - 1), ry1 = clampTo(Math.ceil(maxY), ry0 + 1, hgt);
-        if (minX < 0) k.fillRect(0, ry0, 1, ry1 - ry0);
-        if (maxX > w) k.fillRect(w - 1, ry0, 1, ry1 - ry0);
-        any = true;
-      }
-      if (!repeat(map.wrapT) && (minY < 0 || maxY > hgt)) {
-        const rx0 = clampTo(Math.floor(minX), 0, w - 1), rx1 = clampTo(Math.ceil(maxX), rx0 + 1, w);
-        if (minY < 0) k.fillRect(rx0, 0, rx1 - rx0, 1);
-        if (maxY > hgt) k.fillRect(rx0, hgt - 1, rx1 - rx0, 1);
-        any = true;
-      }
       for (let jj = j0; jj <= j1; jj++) {
         for (let ii = i0; ii <= i1; ii++) {
+          let tileMinX = Infinity, tileMaxX = -Infinity, tileMinY = Infinity, tileMaxY = -Infinity;
           k.beginPath();
           for (let q = 0; q < 3; q++) {
             let px = corner[q][0], py = corner[q][1];
             if (repeat(map.wrapS)) px = map.wrapS === THREE.MirroredRepeatWrapping && (ii & 1) ? (ii + 1) * w - px : px - ii * w;
             if (repeat(map.wrapT)) py = map.wrapT === THREE.MirroredRepeatWrapping && (jj & 1) ? (jj + 1) * hgt - py : py - jj * hgt;
+            tileMinX = Math.min(tileMinX, px); tileMaxX = Math.max(tileMaxX, px);
+            tileMinY = Math.min(tileMinY, py); tileMaxY = Math.max(tileMaxY, py);
             if (q === 0) k.moveTo(px, py); else k.lineTo(px, py);
           }
           k.closePath();
           k.fill();
           k.stroke();
+          // A clamped edge shows edge texels over this tile's wrapped/mirrored span.
+          if (!repeat(map.wrapS) && (tileMinX < 0 || tileMaxX > w)) {
+            const ry0 = clampTo(Math.floor(tileMinY), 0, hgt - 1), ry1 = clampTo(Math.ceil(tileMaxY), ry0 + 1, hgt);
+            if (tileMinX < 0) k.fillRect(0, ry0, 1, ry1 - ry0);
+            if (tileMaxX > w) k.fillRect(w - 1, ry0, 1, ry1 - ry0);
+          }
+          if (!repeat(map.wrapT) && (tileMinY < 0 || tileMaxY > hgt)) {
+            const rx0 = clampTo(Math.floor(tileMinX), 0, w - 1), rx1 = clampTo(Math.ceil(tileMaxX), rx0 + 1, w);
+            if (tileMinY < 0) k.fillRect(rx0, 0, rx1 - rx0, 1);
+            if (tileMaxY > hgt) k.fillRect(rx0, hgt - 1, rx1 - rx0, 1);
+          }
           any = true;
         }
       }
     }
-    if (!any) return null;
+    if (!any) { c.width = c.height = 0; return null; }
     const d = k.getImageData(0, 0, w, hgt).data;
+    c.width = c.height = 0;
     const m = new Uint8ClampedArray(w * hgt);
     for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] ? 255 : 0;
     return m;
@@ -1374,10 +1381,12 @@ export async function open(opts) {
   const repaintCache = new Map();
   /** The picture's type for an edited copy. A finish map is always PNG: lossy compression would move the channel nobody asked to change. */
   const mimeOf = (g) => (g.role !== "mr" && g.map.userData && g.map.userData.mimeType === "image/jpeg" ? "image/jpeg" : "image/png");
-  async function encodeCanvas(c, mime) {
+  async function encodeCanvas(c, mime, limit = Infinity) {
     const blob = await new Promise((resolve) => c.toBlob(resolve, mime, 0.92));
     if (!blob) throw new Error("the changed texture could not be saved");
-    return { bytes: new Uint8Array(await blob.arrayBuffer()), mime };
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    if (bytes.length > limit) return { bytes: storedRgbaPng(c.getContext("2d").getImageData(0, 0, c.width, c.height).data, c.width, c.height), mime: "image/png" };
+    return { bytes, mime: blob.type || mime };
   }
   /**
    * One group's copy of its texture, and where on it the painted faces are: everything that needs no picture maker.
@@ -1387,15 +1396,28 @@ export async function open(opts) {
     const img = g.map.image;
     const { w, h: hgt } = sizeOf(img);
     const c = document.createElement("canvas");
-    c.width = w; c.height = hgt;
-    c.getContext("2d").drawImage(img, 0, 0);
-    const mask = new Uint8ClampedArray(w * hgt);
-    for (const e of g.edits) {
-      const m = textureMask(e.part, e.faces, g.role === "mr" ? e.mr.map : e.base.map, w, hgt);
-      if (m) for (let i = 0; i < m.length; i++) if (m[i] > mask[i]) mask[i] = m[i];
+    g.work = { c, mask: null, w, hgt, piece: null };
+    try {
+      c.width = w; c.height = hgt;
+      c.getContext("2d").drawImage(img, 0, 0);
+      const mask = new Uint8ClampedArray(w * hgt);
+      g.work.mask = mask;
+      for (const e of g.edits) {
+        const m = textureMask(e.part, e.faces, g.role === "mr" ? e.mr.map : e.base.map, w, hgt);
+        if (m) for (let i = 0; i < m.length; i++) if (m[i] > mask[i]) mask[i] = m[i];
+      }
+      if (!mask.some((v) => v)) throw new Error("the painted faces do not cover any of the texture");
+      if (g.op === "repaint") g.work.piece = repaintPiece(g, c, mask);
+    } catch (e) {
+      releaseGroup(g);
+      throw e;
     }
-    if (!mask.some((v) => v)) throw new Error("the painted faces do not cover any of the texture");
-    g.work = { c, mask, w, hgt, piece: g.op === "repaint" ? repaintPiece(g, c, mask) : null };
+  }
+  /** Release the canvas backing store now, and drop the mask and crop pictures. */
+  function releaseGroup(g) {
+    if (!g.work) return;
+    g.work.c.width = g.work.c.height = 0;
+    g.work = null;
   }
   /** The piece of the texture around the paint, with its mask, as pictures to send; and the name that identifies it. */
   function repaintPiece(g, c, mask) {
@@ -1416,20 +1438,26 @@ export async function open(opts) {
       mimg.data[o] = mimg.data[o + 1] = mimg.data[o + 2] = v; mimg.data[o + 3] = 255;
     }
     mctx.putImageData(mimg, 0, 0);
-    const cropUrl = crop.toDataURL("image/png"), maskUrl = mk.toDataURL("image/png");
-    const key = [g.words, g.image, x0, y0, cw, ch, cropUrl.length, maskUrl.length, cropUrl.slice(-64), maskUrl.slice(-64)].join("|");
-    return { x0, y0, cw, ch, cropUrl, maskUrl, key };
+    try {
+      const cropUrl = crop.toDataURL("image/png"), maskUrl = mk.toDataURL("image/png");
+      const key = [g.words, g.image, x0, y0, cw, ch, cropUrl.length, maskUrl.length, cropUrl.slice(-64), maskUrl.slice(-64)].join("|");
+      return { x0, y0, cw, ch, cropUrl, maskUrl, key };
+    } finally { crop.width = crop.height = mk.width = mk.height = 0; }
   }
-  /** One group's copy of its texture with the change made in the painted pixels only, as encoded bytes (prepareGroup first). */
+  /** Prepare and encode one texture at a time, releasing decoded pixels even on failure or cancellation. */
   async function finishGroup(g) {
-    const { c, mask, w, hgt } = g.work;
-    const k = c.getContext("2d");
-    if (g.op === "recolour" || g.op === "rough" || g.op === "metal") {
-      const px = k.getImageData(0, 0, w, hgt);
-      if (g.op === "recolour") recolourPixels(px.data, mask, g.hex); else fillChannel(px.data, mask, g.channel, 255);
-      k.putImageData(px, 0, 0);
-    } else await repaintInto(g);
-    return encodeCanvas(c, mimeOf(g));
+    if (g.encoded) return g.encoded;
+    try {
+      prepareGroup(g);
+      const { c, mask, w, hgt } = g.work;
+      const k = c.getContext("2d");
+      if (g.op === "recolour" || g.op === "rough" || g.op === "metal") {
+        const px = k.getImageData(0, 0, w, hgt);
+        if (g.op === "recolour") recolourPixels(px.data, mask, g.hex); else fillChannel(px.data, mask, g.channel, 255);
+        k.putImageData(px, 0, 0);
+      } else await repaintInto(g);
+      return g.encoded = await encodeCanvas(c, mimeOf(g), g.op === "repaint" ? textureByteLimit(w, hgt) : Infinity);
+    } finally { releaseGroup(g); }
   }
   /** Only the painted pixels of the picture maker's repaint go back into the texture. */
   async function repaintInto(g) {
@@ -1447,8 +1475,11 @@ export async function open(opts) {
     guard();
     const back = await loadImage(url);
     const tmp = document.createElement("canvas"); tmp.width = cw; tmp.height = ch;
-    tmp.getContext("2d").drawImage(back, 0, 0, cw, ch);
-    const fresh = tmp.getContext("2d").getImageData(0, 0, cw, ch).data;
+    let fresh;
+    try {
+      tmp.getContext("2d").drawImage(back, 0, 0, cw, ch);
+      fresh = tmp.getContext("2d").getImageData(0, 0, cw, ch).data;
+    } finally { tmp.width = tmp.height = 0; }
     const k = c.getContext("2d");
     const img = k.getImageData(x0, y0, cw, ch);
     for (let yy = 0; yy < ch; yy++) for (let xx = 0; xx < cw; xx++) {
@@ -1460,7 +1491,7 @@ export async function open(opts) {
   }
 
   /** The patched file for the planned edits. Pure of the open model: nothing here changes what is on screen. */
-  async function build(planned) {
+  async function build(planned, preflight = false) {
     const patch = new GlbPatch(source);
     const json = patch.json;
     // The texture copies first (the only part that can take time): one image per group, with a
@@ -1468,9 +1499,20 @@ export async function open(opts) {
     for (const g of planned.groups) {
       guard();
       say(g.op === "repaint" ? `Repainting the ${g.region.name.toLowerCase()} area…` : `Changing the ${g.region.name.toLowerCase()} area's texture…`);
-      const made = await finishGroup(g);
+      // Local maps have their final bytes now. A repaint reserves a content-independent
+      // ceiling: finishGroup's encoder falls back to a stored PNG if native encoding exceeds it.
+      const reserve = preflight && g.op === "repaint";
+      if (reserve) {
+        try {
+          prepareGroup(g);
+          g.pieceKey = g.work.piece.key;
+        } finally { releaseGroup(g); }
+      }
+      const made = reserve ? { mime: mimeOf(g) } : await finishGroup(g);
       guard();
-      g.imageIndex = patch.addImage(made.bytes, made.mime, `${g.role === "mr" ? "finish" : "texture"} (${g.region.key} area)`);
+      const name = `${g.role === "mr" ? "finish" : "texture"} (${g.region.key} area)`;
+      const { w, h } = sizeOf(g.map.image);
+      g.imageIndex = reserve ? patch.reserveImage(textureByteLimit(w, h), made.mime, name) : patch.addImage(made.bytes, made.mime, name);
       g.textures = new Map();
     }
     const retex = (g, info) => {
@@ -1503,6 +1545,7 @@ export async function open(opts) {
             if (pbr.baseColorFactor) pbr.baseColorFactor[3] = 1;
             if (def.extensions) {
               delete def.extensions.KHR_materials_transmission; delete def.extensions.KHR_materials_diffuse_transmission;
+              delete def.extensions.KHR_materials_volume; delete def.extensions.KHR_materials_dispersion;
               if (!Object.keys(def.extensions).length) delete def.extensions;
             }
           } else if (typeof want.opacity === "number") {
@@ -1567,9 +1610,10 @@ export async function open(opts) {
           q.indices = patch.addIndices(per[i]);
           q.material = materialFor(e);
           // A colour that is asked for is the colour, not the colour times what the vertices carried. Their RGB goes; their
-          // OPACITY stays where the material uses it (a cut-out or blended surface may take its holes from it), except in glass,
-          // which is exactly as see-through as asked.
-          const used = json.materials[q.material];
+          // OPACITY stays where the original material used it (a cut-out or blended surface may take its holes from it), except
+          // in glass, which is exactly as see-through as asked. The new alphaMode must not activate previously ignored alpha
+          // or discard alpha just because this edit makes the part solid.
+          const used = e.matDef || {};
           Object.keys(q.attributes).forEach((a) => {
             if (!/^COLOR_\d+$/.test(a)) return;
             if (e.want.kind === "look" && e.want.colour && a === "COLOR_0" && used.alphaMode && used.alphaMode !== "OPAQUE" && alphaOnly(p, q)) { q.attributes[a] = alphaOnly(p, q); return; }
@@ -1580,7 +1624,7 @@ export async function open(opts) {
       });
       patch.setNodePrimitives(node, out);
     }
-    return patch.bytes();
+    return preflight ? patch.byteLength() : patch.bytes();
   }
 
   async function defaultSave(bytes, name, type, o) {

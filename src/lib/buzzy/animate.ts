@@ -1046,12 +1046,24 @@ interface Layer {
 /**
  * The plain background's own pixels: the ones of its colour, not in any part, that reach the
  * picture's edge. A detail of the same colour inside the drawing (white eyes on a character on
- * white) is not reached, so it stays (review, OpenAI gpt-6.1-terra).
+ * white) is not reached, so it stays. Colour alone cannot separate a matching foreground
+ * that opens onto an edge, or identify a photo's plain frame as background. In those cases
+ * keep the original rather than silently erase it (BZ071).
  */
 export function backgroundMask(src: Raster, a: Analysis): Uint8Array | null {
   if (a.bg.kind !== "solid") return null;
   const { w, h } = a;
   const bg = a.bg;
+  const distance = (i: number, j: number) => {
+    const al = src.d[i * 4 + 3]! || 1, bl = src.d[j * 4 + 3]! || 1;
+    return Math.max(Math.abs(src.d[i * 4]! / al - src.d[j * 4]! / bl),
+      Math.abs(src.d[i * 4 + 1]! / al - src.d[j * 4 + 1]! / bl),
+      Math.abs(src.d[i * 4 + 2]! / al - src.d[j * 4 + 2]! / bl));
+  };
+  const matches = (i: number) => {
+    const k = i * 4, al = src.d[k + 3]!;
+    return al < 0.5 || Math.max(Math.abs(src.d[k]! / al - bg.r), Math.abs(src.d[k + 1]! / al - bg.g), Math.abs(src.d[k + 2]! / al - bg.b)) < 0.1;
+  };
   const like = (i: number) => {
     if (a.owner[i]) return false;
     const k = i * 4, al = src.d[k + 3]!;
@@ -1060,8 +1072,12 @@ export function backgroundMask(src: Raster, a: Analysis): Uint8Array | null {
   };
   const mask = new Uint8Array(w * h);
   const stack: number[] = [];
-  for (let x = 0; x < w; x++) stack.push(x, (h - 1) * w + x);
-  for (let y = 0; y < h; y++) stack.push(y * w, y * w + w - 1);
+  const edge: number[] = [];
+  for (let x = 0; x < w; x++) edge.push(x, (h - 1) * w + x);
+  for (let y = 0; y < h; y++) edge.push(y * w, y * w + w - 1);
+  // An outline reaching any edge can enclose matching foreground open to that edge.
+  if (edge.some((i) => !matches(i))) return null;
+  stack.push(...edge);
   while (stack.length) {
     const i = stack.pop()!;
     if (mask[i] || !like(i)) continue;
@@ -1072,10 +1088,26 @@ export function backgroundMask(src: Raster, a: Analysis): Uint8Array | null {
     if (i >= w) stack.push(i - w);
     if (i < w * (h - 1)) stack.push(i + w);
   }
+  // A uniform border is not evidence that a textured picture is a cutout. Count coarse
+  // colours and two-axis texture only in what would remain, so flat drawings and their
+  // antialiased outlines still work. This is deliberately conservative, not segmentation.
+  const colours = new Set<number>();
+  let foreground = 0, textured = 0;
+  for (let i = 0; i < w * h; i++) {
+    const al = src.d[i * 4 + 3]!;
+    if (mask[i] || al < 0.5) continue;
+    foreground++;
+    const channel = (c: number) => Math.min(15, Math.floor(src.d[i * 4 + c]! / al * 15));
+    colours.add((channel(0) << 8) | (channel(1) << 4) | channel(2));
+    if (colours.size > 128) return null;
+    if (i % w < w - 1 && i < w * (h - 1) && !mask[i + 1] && !mask[i + w]
+      && distance(i, i + 1) > 0.12 && distance(i, i + w) > 0.12) textured++;
+  }
+  if (foreground && textured / foreground > 0.2) return null;
   return mask;
 }
 
-function cutLayers(src: Raster, a: Analysis, opts: { clear?: boolean } = {}): Layer[] {
+function cutLayers(src: Raster, a: Analysis, out: Uint8Array | null = null): Layer[] {
   const { w, h } = a;
   const layers: Layer[] = [];
   const box = new Map<number, [number, number, number, number]>();
@@ -1093,7 +1125,6 @@ function cutLayers(src: Raster, a: Analysis, opts: { clear?: boolean } = {}): La
   // and a moving part leaves see-through behind.
   const rest = new Float32Array(w * h * 4);
   const solid = a.bg.kind === "solid" ? a.bg : null;
-  const out = opts.clear ? backgroundMask(src, a) : null;
   for (let i = 0; i < w * h; i++) {
     const k = i * 4;
     if (!a.owner[i]) {
@@ -1184,11 +1215,15 @@ export interface Prepared {
   h: number;
   analysis: Analysis;
   layers: Layer[];
+  /** An opaque source was kept because colour removal could erase foreground or a border. */
+  clearRefused: boolean;
 }
 
 export function prepare(src: Raster, opts: { clear?: boolean } = {}): Prepared {
   const analysis = analyze(src);
-  return { w: src.w, h: src.h, analysis, layers: cutLayers(src, analysis, { clear: Boolean(opts.clear) && analysis.bg.kind === "solid" }) };
+  const mask = opts.clear ? backgroundMask(src, analysis) : null;
+  const clearRefused = Boolean(opts.clear) && analysis.bg.kind !== "clear" && !mask;
+  return { w: src.w, h: src.h, analysis, layers: cutLayers(src, analysis, mask), clearRefused };
 }
 
 /** Frame i of the loop: premultiplied, see-through where nothing is drawn. */
@@ -1681,9 +1716,8 @@ export async function animatePixels(px: Pixels, opts: AnimateOptions): Promise<A
   // The size and background they asked for ("at 128 pixels on a see-through background"): the
   // GIFs only; the frames sheet keeps every frame at full size, to work from.
   const side = askedSide(opts.message);
-  // See-through: a plain background was left out above; a photo's can't be, and the reply says so.
-  const busy = wantsClearBackground(opts.message) && a.bg.kind === "busy";
-  const clear = wantsClearBackground(opts.message) && !busy;
+  // Report the actual removal result, including unsafe plain-border cases (BZ071).
+  const clear = wantsClearBackground(opts.message) && !prepared.clearRefused;
   const seen = frames;
   const sized = (fs: Raster[]) => (side ? fs.map((f) => shrink(f, side)) : fs);
   const bg = clear ? "clear" : gifBackground(plan, a);
@@ -1699,7 +1733,7 @@ export async function animatePixels(px: Pixels, opts: AnimateOptions): Promise<A
     ok: true,
     result: {
       plan, gif, sheet, frames: frames.length, w: prepared.w, h: prepared.h, ...(staged ? { staged } : {}),
-      ...(busy ? { note: "its background is a photo, so it couldn't be made see-through" } : {}),
+      ...(prepared.clearRefused ? { note: "its background couldn't be made see-through without risking parts of the picture, so it was kept" } : {}),
     },
     ...(planError ? { planError } : {}),
   };

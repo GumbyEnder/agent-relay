@@ -300,8 +300,12 @@ async function main() {
     eq("with today's counts (zero for this fresh account)", bare.json?.summary?.turns, 0);
 
     // a member of the account is still refused — the door is the list's door
-    const asMember = await call("/api/buzzy/admin/turns/summary?day=2026-12-15", member.cookie);
+    const asMember = await call(`/api/buzzy/admin/turns/summary?day=2026-12-15&owner=${meUid}`, member.cookie);
     eq("a member gets 403 at the route", asMember.status, 403);
+    // joining a team never changes which account an unchosen request means (BZ016)
+    const unchosen = await call("/api/buzzy/admin/turns/summary?day=2026-12-15", member.cookie);
+    eq("with no account chosen, a member reads their own", unchosen.json?.account, member.userId);
+    eq("and none of the team's turns", unchosen.json?.summary?.turns, 0);
 
     // the :turnId branch still works, and still 404s an unknown turn
     const unknownTurn = await call("/api/buzzy/admin/turns/no_such_turn_123", me.cookie);

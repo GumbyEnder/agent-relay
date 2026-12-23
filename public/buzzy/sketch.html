@@ -1669,11 +1669,12 @@
         for (x = 0; x < w; x++) { fn(x * 4); fn(((h - 1) * w + x) * 4); }
         for (y = 1; y < h - 1; y++) { fn(y * w * 4); fn((y * w + w - 1) * 4); }
       }
-      var used = [];
+      var used = [], edgeAt = new Array(BUCKETS);
       eachEdge(function (i) {
         if (d[i + 3] < 128) return;           // already see-through: not a colour to take out
         var k = bucketOf(i);
-        if (!cnt[k]) used.push(k);
+        if (!cnt[k]) { used.push(k); edgeAt[k] = []; }
+        edgeAt[k].push(i);
         cnt[k]++; sr[k] += d[i]; sg[k] += d[i + 1]; sb[k] += d[i + 2]; sa[k] += d[i + 3];
       });
       if (!used.length) return null;
@@ -1695,9 +1696,15 @@
           if ((!dr && !dg && !db && !da) || R < 0 || R > 15 || G < 0 || G > 15 || B < 0 || B > 15 || A < 0 || A > 3) continue;
           var nb = (R << 10) | (G << 6) | (B << 2) | A, n = cnt[nb];
           if (!n) continue;
-          var er = sr[nb] / n - kr, eg = sg[nb] / n - kg, eb = sb[nb] / n - kb, ea = sa[nb] / n - ka;
-          if (er * er + eg * eg + eb * eb + ea * ea > lim) continue;     // out of the flood's reach
-          score += n;
+          // Count real pixels within the flood's reach. A neighbour's mean can hide
+          // matching pixels behind outliers, or credit pixels the flood cannot clear.
+          var matches = 0, pixels = edgeAt[nb];
+          for (var p = 0; p < pixels.length; p++) {
+            var j = pixels[p], er = d[j] - kr, eg = d[j + 1] - kg, eb = d[j + 2] - kb, ea = d[j + 3] - ka;
+            if (er * er + eg * eg + eb * eb + ea * ea <= lim) matches++;
+          }
+          if (!matches) continue;
+          score += matches;
           if (n > cnt[k]) peak = false;
         }
         // The fullest bucket of all is always a peak, so there is always a winner.
@@ -3193,6 +3200,16 @@
       sheetBtn.addEventListener("click", function () {
         setToolSheet(!toolbarEl.classList.contains("sheet-open"));
       });
+      // Esc closes the open panel first, before fullscreen.js's document listener
+      // leaves full screen. A press on the board keeps the panel open.
+      window.addEventListener("keydown", function (e) {
+        if (e.key !== "Escape" || !sheetBtn.isConnected || !toolbarEl.classList.contains("sheet-open") ||
+            !document.documentElement.classList.contains("bz-focus") || !window.matchMedia("(max-width: 640px)").matches) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setToolSheet(false);
+        sheetBtn.focus({ preventScroll: true });
+      }, true);
       // Entering or leaving full screen must not leave the sheet hanging open across
       // the mode change: the board underneath changes shape, and a stale sheet would
       // cover it. A listener from an earlier soft hop goes inert once its nodes detach.
@@ -3528,8 +3545,11 @@
         : paperNone() ? (paper === "solid" ? "#ffffff" : null)
         : doc.bg;
       if (under) { c.fillStyle = under; c.fillRect(0, 0, doc.w, doc.h); }
-      var layer = rasterWithFloating();          // a lifted area goes out where it floats, as if dropped
-      if (layer) c.drawImage(layer, 0, 0, doc.w, doc.h);
+      // Draw the lifted area straight into the output, avoiding a second doc-sized
+      // pixel-layer canvas (244 MiB at 8000×8000). Keep the same board clipping.
+      c.save(); c.beginPath(); c.rect(0, 0, doc.w, doc.h); c.clip();
+      if (rasterCv) c.drawImage(rasterCv, 0, 0, doc.w, doc.h);
+      if (floating) c.drawImage(floating.buf, floating.x, floating.y, floating.w, floating.h);
       // Images are decoded first and then painted in `doc.order` interleaved with the
       // vector marks, so the PNG is the board and not a re-drawing of it.
       var loaded = {};
@@ -3542,7 +3562,6 @@
         });
       });
       return Promise.all(pending).then(function () {
-        c.save(); c.beginPath(); c.rect(0, 0, doc.w, doc.h); c.clip();
         orderSync();
         doc.order.forEach(function (e) {
           if (e.kind === "image") {

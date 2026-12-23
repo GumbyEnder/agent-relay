@@ -100,9 +100,10 @@ check(
   (src.match(/\$\{sessionId\}/g) || []).length === 0,
   "no SQL anywhere in server.ts still binds the raw destructured sessionId",
 );
+// Four: the "which picture?" answer for a 3D model returns early too (BZ044).
 check(
-  (body.match(/touchSession\(sql, turnSessionId, userId\)/g) || []).length === 3,
-  "all three touchSession sites bind the local",
+  (body.match(/touchSession\(sql, turnSessionId, userId\)/g) || []).length === 4,
+  "all four touchSession sites bind the local",
 );
 check(
   body.includes("maybeSummarizeSession(sql, turnSessionId, userId)"),
@@ -122,10 +123,11 @@ check(
 // aborted turn, a transport failure that outlived the retry budget, and a 4xx the
 // provider refused. All three are the turn that minted, so all three must carry the
 // id and do; nothing in the merged loop drops one. The count is 10 because the turn
-// grew three honest exits, not because the pin was loosened.
+// grew three honest exits, not because the pin was loosened. BZ044 adds one more
+// honest exit, the "which picture?" answer for a 3D model: 11.
 check(
-  (body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length === 10,
-  "all 10 early returns after the mint carry the sessionId",
+  (body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length === 11,
+  "all 11 early returns after the mint carry the sessionId",
   String((body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length),
 );
 check(

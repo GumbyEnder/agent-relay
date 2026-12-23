@@ -845,7 +845,7 @@
   // changed on the other is kept rather than lost. A step BeeZilla drew on both
   // computers (the same step id) stays one card. With nothing in common to start
   // from, this computer's new cards go below the account's, not on top of them.
-  function merge3(base, mine, theirs) {
+  function merge3(base, mine, theirs, keepPositions) {
     function byId(list) { var m = {}; (list || []).forEach(function (x) { if (x && x.id != null) m[x.id] = x; }); return m; }
     function same(a, b) { return canon(a) === canon(b); }
     function both(b, m, t) {
@@ -904,7 +904,7 @@
 
     // Nothing in common to start from (two copies that never met): this computer's
     // own cards go below the account's rather than on top of them.
-    if (!(base.cards || []).length && !(mine.cards || []).some(function (c) { return c && T[c.id]; })) {
+    if (!keepPositions && !(base.cards || []).length && !(mine.cards || []).some(function (c) { return c && T[c.id]; })) {
       var mineOnly = cards.filter(function (c) { return M[c.id] && !T[c.id]; });
       var theirsHere = cards.filter(function (c) { return T[c.id]; });
       if (mineOnly.length && theirsHere.length) {
@@ -1505,7 +1505,7 @@
         if (refused.length) {
           var back = { cards: doc.cards, links: doc.links };
           refused.forEach(function (d) { back = graft(back, contentOf(d)); });
-          if (e.live && e.live.state === doc) e.live.apply(back);
+          if (e.live && e.live.state === doc) e.live.apply(back, true);
           else { doc.cards = back.cards; doc.links = back.links; }
           e.stuck = null;                 // its save is tried again, and says why it can't be kept
         }
@@ -3717,7 +3717,50 @@
       n.setAttribute("aria-label", "Chat with BeeZilla");
       sizeChat(c, n);
     }
+    var looking = {};
+    function watchPictureLook(c) {
+      var receipt = c.pictureLookId;
+      if (!receipt || c.state !== "running" || looking[receipt]) return;
+      looking[receipt] = true;
+      var started = Date.now();
+      function current() {
+        var card = cardById(c.id);
+        return root.isConnected && !gone && card && card.pictureLookId === receipt && card.state === "running" ? card : null;
+      }
+      function finish(step) {
+        var card = current();
+        delete looking[receipt];
+        if (!card) return;
+        var fields = endFields(card, step);
+        // Replace the cutoff snapshot with the actual result, keeping words the person edited.
+        if (!card.user) fields.body = String(step.detail || "").slice(0, 4000);
+        fields.pictureLookId = "";
+        fields.err = step.state === "failed" ? String(step.detail || "") : "";
+        settleCard(card.id, fields);
+      }
+      function poll() {
+        if (!current()) { delete looking[receipt]; return; }
+        if (Date.now() - started >= 10 * 60000) {
+          finish({ title: "Picture analysis status unavailable", state: "failed", detail: "Ask again to check the pictures." });
+          return;
+        }
+        fetch("/api/buzzy/picture-looks/" + encodeURIComponent(receipt), { credentials: "same-origin", signal: AbortSignal.timeout(10000) }).then(function (r) {
+          if (r.status === 404 || r.status === 401) {
+            finish({ title: "Picture analysis status unavailable", state: "failed", detail: "Ask again to check the pictures." });
+            return null;
+          }
+          if (!r.ok) throw new Error("status " + r.status);
+          return r.json();
+        }).then(function (j) {
+          if (j && j.ok && !j.pending && j.step) finish(j.step);
+          else if (current()) setTimeout(poll, 1000);
+          else delete looking[receipt];
+        }).catch(function () { if (current()) setTimeout(poll, 3000); else delete looking[receipt]; });
+      }
+      setTimeout(poll, 0);
+    }
     function fillCard(n, c) {
+      watchPictureLook(c);
       fillCardInner(n, c);
       // Its own colour, whatever kind it is (right-click → Colour).
       paintTint(n, c);
@@ -4076,7 +4119,7 @@
     var painterOpen = false;
     // A board that was put away (the page switched to another conversation) takes no more cards: what the painter
     // makes then would land in a copy nobody sees and nothing would save it.
-    var GONE_SAYS = "The board this model was on is not open any more (the conversation changed). The changed model is in your Library. Open that conversation again and press Paint changes on the model; your paint is still here.";
+    var GONE_SAYS = "The board this model was on is not open any more (the conversation changed). Open that conversation again and press Paint changes on the model; your paint is still here.";
     function openPainter(c) {
       if (painterOpen) return;
       painterOpen = true;
@@ -4094,7 +4137,8 @@
             return room >= cards ? "" : "The board needs room for " + cards + " more cards to put the changes on it and has " + Math.max(0, room) + ". Remove a few cards, then press the button again.";
           },
           place: function (res) {
-            if (gone || !root.isConnected) return GONE_SAYS;      // said in words by the painter, which keeps the paint
+            // place runs only after the changed model has been saved; canPlace runs before it.
+            if (gone || !root.isConnected) return GONE_SAYS + " The changed model is in your Library.";
             var made = placePainted(current, res);
             if (made) current = made;
             return !!made;
@@ -4163,6 +4207,7 @@
       if (c.kind === "note" && (card.style === "text" || card.style === "heading")) c.style = card.style;   // words with no card around them
       if (c.style === "heading" && !card.title) c.title = "";   // a new heading is empty (its words are its title), never "Untitled"
       if (card.taskId) c.taskId = String(card.taskId);
+      if (card.pictureLookId) c.pictureLookId = String(card.pictureLookId);
       if (card.thumb) c.thumb = String(card.thumb);
       if (card.node && NODE_KINDS[c.kind]) c.node = String(card.node).slice(0, 60000);
       if (c.kind === "ask") c.chat = chatText(chatOf(card));          // a chat's exchanges (a new one: none)
@@ -8593,7 +8638,7 @@
     var TYPE = "application/x-beezilla-card";
     function acceptable(e) {
       var t = e.dataTransfer && e.dataTransfer.types ? Array.prototype.slice.call(e.dataTransfer.types) : [];
-      return t.indexOf(TYPE) >= 0 || t.indexOf("text/uri-list") >= 0 || t.indexOf("Files") >= 0 || t.indexOf("text/plain") >= 0;
+      return t.indexOf(TYPE) >= 0 || t.indexOf("text/uri-list") >= 0 || t.indexOf("text/html") >= 0 || t.indexOf("Files") >= 0 || t.indexOf("text/plain") >= 0;
     }
     // What a drop holds, put on the board at `at` (a free spot near it). Also used by
     // the drop strip at the top of the window, which drops onto a folded board.
@@ -8608,16 +8653,30 @@
           // The globe (or an API node) dragged in from the tools: a new node, set up where it landed.
           if (c.kind === "browser" || c.kind === "api") { var nd = addNode(c.kind, at); return nd ? nd.id : null; }
           var made = addCard({ kind: c.kind, title: c.title, url: c.url, contentType: c.contentType, body: c.body, user: c.kind === "note" }, at);
+          if (made && kindOf(made) === "image" && /^https?:\/\//i.test(made.url || "")) importPicture(made, true);
           return made ? made.id : null;
         } catch (_) { return null; }
       }
-      var uri = (dt.getData("text/uri-list") || "").split("\n")[0].trim();
+      var uri = (dt.getData("text/uri-list") || "").split(/\r?\n/).filter(function (s) { return s.trim() && !/^\s*#/.test(s); })[0] || "";
+      uri = uri.trim();
       var text = String(dt.getData("text/plain") || "").trim();
       if (!/^https?:\/\//i.test(uri) && /^https?:\/\/\S+$/i.test(text)) uri = text;
+      // Browsers may supply the enclosing page's link in uri-list. The dragged
+      // image's src is the picture, including CDN URLs with no file extension.
+      var imageDrop = false;
+      try {
+        var html = dt.getData("text/html");
+        var img = html && new DOMParser().parseFromString(html, "text/html").querySelector("img[src]");
+        if (img) {
+          var src = new URL(img.getAttribute("src"), uri || undefined).href;
+          if (/^https?:\/\//i.test(src)) { uri = src; imageDrop = true; }
+        }
+      } catch (_) { /* a plain link, or no usable image source */ }
       if (/^https?:\/\//i.test(uri)) {
         var u;
         try { u = new URL(uri); } catch (_) { return null; }
         var link = addCard({ kind: "file", title: u.host + u.pathname.replace(/\/$/, ""), url: uri }, at);
+        if (link) importPicture(link, imageDrop || /\.(png|jpe?g|gif|webp)(?:$|[?#])/i.test(uri));
         return link ? link.id : null;
       }
       if (text) {
@@ -8625,6 +8684,29 @@
         return note ? note.id : null;
       }
       return null;
+    }
+
+    function importPicture(card, expected) {
+      var url = card.url;
+      var body = card.body || "";
+      settleCard(card.id, { state: "running", body: "Checking picture link…" });
+      fetch("/api/buzzy/assets/import-picture", {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: url, privacy: typeof window.bzPrivacy === "function" ? window.bzPrivacy() : undefined }),
+      }).then(function (r) { return r.json(); }).then(function (j) {
+        if (!j || !j.ok || !j.id) {
+          throw new Error(j && j.error || "The picture could not be imported.");
+        }
+        settleCard(card.id, { kind: "image", url: "/api/buzzy/assets/" + encodeURIComponent(j.id), contentType: j.contentType, state: "", body: body, err: "" });
+      }).catch(function (err) {
+        // A plain link may be a webpage, offline, or private. Unless the drop
+        // identified a picture, leave its ordinary link card alone.
+        if (!expected) { settleCard(card.id, { state: "", body: body }); return; }
+        var why = "Link kept; BeeZilla couldn't read the picture: " + String(err && err.message || "Download failed.");
+        settleCard(card.id, { state: "failed", body: body, err: why.slice(0, 240) });
+        say(why, 9000);
+      });
     }
     canvas.addEventListener("dragover", function (e) {
       if (!acceptable(e)) return;
@@ -8849,7 +8931,7 @@
           body: clipStep ? scene : step.detail || "",
           url: step.url || "", contentType: step.contentType || "", flow: fid,
           state: step.state === "done" ? "" : (step.state || ""),
-          taskId: step.taskId || (job0 || undefined), maker: clipStep,
+          taskId: step.taskId || (job0 || undefined), maker: clipStep, pictureLookId: step.pictureLookId,
         }, at, true);
         if (!c) return null;
         if (step.state === "failed") c.err = step.detail || "";
@@ -8885,11 +8967,12 @@
         var startingTake = !knownJob && !!(videoPrevJob[c.id] || c.prevTaskId || videoAttempt[c.id]);
         if (madeVideo && stepJob && (startingTake || (knownJob && stepJob !== knownJob))) return c;
         if (madeVideo && c.url && c.state !== "running" && step.state === "running") return c;
+        if (fid === "skill:look") c.pictureLookId = step.pictureLookId || "";
         if (step.title && !(c.user && step.kind === "agent") && !madeVideo) c.title = String(step.title).slice(0, 140);
         if (step.url) { c.url = String(step.url); if (madeVideo) c.thumb = ""; }
         if (step.contentType) c.contentType = String(step.contentType);
         if (step.thumb && !madeVideo) c.thumb = String(step.thumb);
-        if (step.detail != null && !c.user && !madeVideo && (step.state === "running" || step.kind === "agent" || !c.body)) c.body = String(step.detail).slice(0, 4000);
+        if (step.detail != null && !c.user && !madeVideo && (step.state === "running" || step.kind === "agent" || !c.body || fid === "skill:look")) c.body = String(step.detail).slice(0, 4000);
         if (step.state) c.state = step.state === "done" ? "" : step.state;
         if (step.state === "failed") c.err = step.detail || c.err || "";
         if (step.kind === "output" && step.url) c.kind = kindOf({ title: c.title, url: c.url, contentType: c.contentType });
@@ -11137,8 +11220,20 @@
     // ── The account's copy, put on the board in place ────────────────────
     // Cards keep their objects where they still exist, so an upload or an edit in
     // flight lands on the card it started on. Never called mid-drag or mid-edit.
-    function applyRemote(content) {
+    function applyRemote(content, preserveHistory) {
       var wasEmpty = !state.cards.length;
+      if (preserveHistory) {
+        // An archive the account refused is being returned beside the person's edits.
+        // Keep that recovery in every history state, with the IDs/positions graft chose
+        // once, so Undo/Redo still changes their edits without losing the drawing again.
+        var before = contentOf(state);
+        function rebase(json) { return JSON.stringify(merge3(before, content, JSON.parse(json), true)); }
+        undo = undo.map(rebase);
+        redo = redo.map(rebase);
+      } else {
+        undo = [];
+        redo = [];
+      }
       var byId = {};
       state.cards.forEach(function (c) { byId[c.id] = c; });
       state.cards = copy(content.cards || []).map(function (nc) {
@@ -11150,9 +11245,8 @@
       });
       state.links = copy(content.links || []);
       var was = selected;
-      undo = [];
-      redo = [];
       rebuild();
+      paintUndo();
       Object.keys(was).forEach(function (id) { if (nodes[id]) selected[id] = true; });
       paintSelection();
       eng.lastSig = sigOf(state);

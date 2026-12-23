@@ -304,8 +304,12 @@ export const SYNC_KINDS: readonly SyncKind[] = [
     kind: "document_version", noun: "document version", table: "buzzy_document_versions", pk: ["doc_id", "version"],
     key: ["doc_id", "version"], owned: false, owner: "t.doc_id IN (SELECT d.id FROM buzzy_documents d WHERE d.user_id = $1)",
     stamp: "GREATEST(t.sync_at, COALESCE(t.accepted_at, t.sync_at))",
-    columns: ["content", "created_at", "parent_version", "creator", "brief_revision", "expert", "policy_version", "review", "accepted_at", "accepted_by"],
-    json: ["brief_revision", "review"], times: ["created_at", "accepted_at"],
+    columns: ["content", "created_at", "parent_version", "creator", "brief_revision", "expert", "policy_version", "review", "accepted_at", "accepted_by", "artifact"],
+    // The kept Office file (migration 0103) is counted only while there is one, so a version that
+    // came down before files were kept is not taken as changed here.
+    edits: ["content", "created_at", "parent_version", "creator", "brief_revision", "expert", "policy_version", "review", "accepted_at", "accepted_by"],
+    laterEdits: ["artifact"],
+    json: ["brief_revision", "review", "artifact"], times: ["created_at", "accepted_at"],
   },
   {
     // Orchestrations: the spec is the record (orchestration.ts); it is saved through

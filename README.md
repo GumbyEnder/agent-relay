@@ -83,6 +83,17 @@ BeeZilla (alias **Buzzy**, permanently) is the consumer front door on the same e
 **Models.** The picker shows roles, not model IDs, and defaults to the cheapest model likely to succeed (Marvin / `z-ai/glm-5.3-flash`), escalating only when a job needs it. The catalog and routing live in [`src/lib/buzzy/llm.ts`](src/lib/buzzy/llm.ts) and `BZ_CHAT_MODELS`.
 
 **Team spaces.** An account can share a space with scoped roles and delegated approvals with spend caps — [`src/lib/buzzy/team.ts`](src/lib/buzzy/team.ts), migrations `0037`/`0038`.
+Your own account is selected initially; joining a team never changes your choice.
+On the website, **Account menu → Team account** or
+**Share → Selected team → Team account** lets you choose your account or any active team.
+The choice persists in an identity-bound, HttpOnly browser session cookie and applies to
+team management, document listing/reading/review, and outbound previews/decisions. Profile,
+billing, company settings and other personal work remain tied to your sign-in. API clients
+select with `POST /api/buzzy/team/account {"owner":"<owner user id>"}` and retain its cookie,
+or override one request with `?owner=<owner user id>` (`?owner=self` for their own account).
+With no saved choice or override, requests use your own account. Active membership and roles
+are checked on every request; a revoked or unknown selection returns 403, and the selector
+still offers My account so you can recover. Accepting another invitation never changes the choice.
 
 ---
 

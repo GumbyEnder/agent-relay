@@ -22,8 +22,49 @@
  * 3D needs, with the board's notes in mind, never sent as the sentence they typed.
  */
 import { modelPurpose, type ModelPlan } from "./models3d";
+import { is3dRequest } from "./intent";
+import type { BoardView } from "./boardView";
 import type { PictureLook } from "./vision";
 import type { BoardArtifactRef } from "./pictureChange";
+import { lastAddedPictures } from "./chatPictures";
+
+/**
+ * The board's picture header covers ALL steps. Only pictures upstream of a 3D step
+ * are implicit 3D inputs. Follow directed chains (and an area's contents), never a
+ * neighbouring branch. An absent or incomplete snapshot is not evidence of a join;
+ * pointing, attaching and naming a picture still work independently of these inputs.
+ */
+export function picturesConnectedTo3d(ids: number[], view: BoardView | null | undefined): number[] {
+  if (!view) return [];
+  const items = [...view.items, ...view.offItems];
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const into = new Map<string, Set<string>>();
+  const link = (from: string, to: string) => {
+    if (from === to || !byId.has(from) || !byId.has(to)) return;
+    if (!into.has(to)) into.set(to, new Set());
+    into.get(to)!.add(from);
+  };
+  for (const item of items) {
+    for (const from of item.from ?? []) link(from, item.id);
+    for (const to of item.to ?? []) link(item.id, to);
+  }
+  // File-backed cards are completed outputs, not steps asking for a model.
+  const stepKinds = new Set(["Skill", "Memory", "Core identity", "Conversation", "3D model", "Document", "Spreadsheet", "Slides", "PDF", "File"]);
+  const queue = items.filter((item) => !item.file && stepKinds.has(item.kind) &&
+    is3dRequest(`${item.title}. ${item.gist ?? ""}`)).map((item) => item.id);
+  const upstream = new Set<string>();
+  while (queue.length) {
+    const id = queue.shift()!;
+    if (upstream.has(id)) continue;
+    upstream.add(id);
+    for (const from of into.get(id) ?? []) queue.push(from);
+    if (byId.get(id)?.kind === "Area") {
+      for (const item of items) if (item.area === id) queue.push(item.id);
+    }
+  }
+  const pictures = new Set(items.filter((item) => item.kind === "Picture" && upstream.has(item.id)).map((item) => item.file));
+  return [...new Set(ids)].filter((id) => pictures.has(id));
+}
 
 export interface PictureChoice {
   ids: number[];
@@ -53,6 +94,19 @@ const LOOK_WORDS = new Set(("red orange yellow green blue purple pink black whit
   "bright dark light pale desert arctic woodland small big large tiny huge giant mini little low poly lowpoly high detail " +
   "detailed realistic photorealistic stylised stylized cartoon cartoony toon anime pixel voxel printable print printing game " +
   "ready rigged rig textured texture clean quad mesh version style look looks like same exactly copy cute").split(" "));
+// A requested output look ("but in gold", "paint it red") does not describe the source.
+// Require an explicit change or a look attached to the output model. Bare descriptions
+// ("the chair in red", "painted red", "made of wood") still identify the source.
+// Stop at a later source phrase, as in "a 3D model in gold from the red chair photo".
+const OUTPUT_LOOK_WORDS = new RegExp(
+  String.raw`\b(?:but\s+(?:(?:in|with|made of|painted|coloured|colored)\s+)?|` +
+  String.raw`(?:make|paint|colour|color)\s+(?:it|this|that)\s+|` +
+  String.raw`3d\s+(?:model|version)\s+(?:in|with|made of|painted|coloured|colored)\s+)` +
+  String.raw`(?:(?:${[...LOOK_WORDS].join("|")})\b[\s-]*)+`, "gi",
+);
+// A requested output pose need not already be visible in the source picture.
+// Keep the subject around it ("this robot in T-pose") for the usual mismatch checks.
+const OUTPUT_POSE_WORDS = /\b(?:in|into|as)\s+(?:an?\s+)?[at][\s-]?pose\b/gi;
 // Words about how many pictures or which of them — never the thing.
 // Little words that join a sentence, never the thing ("but in gold", "with a hat too").
 const FILLER_WORDS = new Set("but with also too very really maybe some any more less way than then yet still even quite".split(" "));
@@ -118,9 +172,35 @@ export function wantsViews(message: string, labels: string[]): boolean {
   return asksForViews(message) || labelsSayViews(labels);
 }
 
-/** "not both", "only the first", "except the beach": a limit, which always wins over views. */
-export function limitsPictures(message: string): boolean {
-  return /\bnot\s+(?:both|all|these|those|the\s+(?:other|others|rest|second|first|last|two|three|four))\b|\b(?:only|just)\s+(?:the\s+)?(?:first|second|third|fourth|last|1st|2nd|3rd|4th|one)\b|\b(?:first|second|third|fourth|last|1st|2nd|3rd|4th)\s+(?:one|photo|picture|image|pic)\s+only\b|\bexcept\b|\bwithout\s+the\b|\bsingle\s+(?:photo|picture|image)\b|\bjust\s+(?:this|that)\s+(?:one|photo|picture|image)\b/i.test(String(message || ""));
+// A limit must refer to pictures, not output parts ("without the antenna", "not both
+// arms"). Allow short descriptions ("the blurry photo"), without crossing a new phrase.
+const PICTURE_REFERENCE = String.raw`(?:(?!(?:from|with|without|except|but|and|in|of|into|for|to|only|just)\b)[a-z0-9'-]+\s+){0,3}(?:photos?|pictures?|images?|pics?|uploads?|attachments?|views?|angles?|sides?|shots?|ones?)\b`;
+const PICTURE_LIMIT = new RegExp(
+  String.raw`\bnot\s+(?:both|all|these|those|the\s+(?:other|others|rest|second|first|last|two|three|four))\b(?=\s+(?:of\s+)?${PICTURE_REFERENCE}|\s*(?:[,.;!?]|$))|` +
+  String.raw`\b(?:only|just)\s+(?:the\s+)?(?:first|second|third|fourth|last|1st|2nd|3rd|4th|one)\b(?=\s+${PICTURE_REFERENCE}|\s*(?:[,.;!?]|$))|` +
+  String.raw`\b(?:first|second|third|fourth|last|1st|2nd|3rd|4th)\s+${PICTURE_REFERENCE}\s+only\b|` +
+  String.raw`\b(?:except(?:\s+for)?|without)\s+${PICTURE_REFERENCE}|` +
+  String.raw`\b(?:except|without)\s+(?:the\s+)?(?:front|back|rear|top|left|right)\s*(?=[,.;!?]|$)|` +
+  String.raw`\bsingle\s+(?:photo|picture|image)\b|\bjust\s+(?:this|that)\s+(?:one|photo|picture|image)\b`, "i",
+);
+
+/** "not both", "only the first", "except the beach": a picture limit always wins over views. */
+export function limitsPictures(message: string, labels: string[] = []): boolean {
+  const text = String(message || "");
+  if (PICTURE_LIMIT.test(text)) return true;
+  // A named picture can be excluded without repeating "photo": "except the beach".
+  return labels.some((label) => {
+    const name = label.trim().replace(/\.(?:png|jpe?g|webp|gif)$/i, "");
+    if (!name) return false;
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(String.raw`\b(?:except(?:\s+for)?|without)\s+(?:(?:the|my)\s+)?${escaped}(?=$|[^a-z0-9])`, "i").test(text);
+  });
+}
+
+/** Count only pictures/views: "the four-legged robot" and "both arms" aren't counts. */
+function requestedViewCount(message: string): number {
+  const count = /\b(both|two|three|four|five|six|[2-6])(?:\s+of)?(?:\s+(?:the|these|those|my|our|attached|uploaded|added|sent|joined|linked|wired|connected|front|side|back|rear|top|left|right|and))*\s+(?:views|angles|sides|pictures|photos|images|shots)\b/i.exec(message)?.[1]?.toLowerCase();
+  return count ? ({ both: 2, two: 2, three: 3, four: 4, five: 5, six: 6 } as Record<string, number>)[count] ?? Number(count) : 0;
 }
 
 /**
@@ -136,6 +216,24 @@ export function pictureOrdinal(message: string): { at: number; not: boolean } | 
   if (at === undefined) return null;
   const before = text.slice(Math.max(0, m.index - 24), m.index).toLowerCase();
   return { at, not: /\b(?:not|except|without|but not|other than|instead of)\s+(?:the\s+|my\s+)?$/.test(before) };
+}
+
+/** A short answer only resumes the immediately pending, harness-written question. */
+export function model3dClarificationReply(message: string, history: Array<{ role: string; content: string; model?: string | null }>): { request: string; question: string; at: number } | null {
+  const bareOrdinal = /^\s*(?:the\s+)?(?:first|second|third|fourth|last|1st|2nd|3rd|4th)\s+(?:one|photo|picture|image|pic|upload|attachment|view)\s*[.!]?\s*$/i;
+  if (!bareOrdinal.test(message)) return null;
+  const at = pictureOrdinal(message)!.at;
+  const last = history[history.length - 1];
+  if (last?.role !== "assistant" || last.model !== "model3d-clarification") return null;
+  // An out-of-range answer can ask again. Keep the original output requirements
+  // through those retries, but never reach past an unrelated conversational turn.
+  for (let i = history.length - 2; i >= 0; i -= 2) {
+    const user = history[i];
+    if (user?.role !== "user") return null;
+    if (is3dRequest(user.content)) return { request: user.content, question: last.content, at };
+    if (!bareOrdinal.test(user.content) || history[i - 1]?.model !== "model3d-clarification" || history[i - 1]?.role !== "assistant") return null;
+  }
+  return null;
 }
 
 /** They chose words over a picture ("from my words", "no photo", "just the description"). */
@@ -178,12 +276,14 @@ export function choosePictures(input: {
   /** Pictures added earlier in this conversation (Talk), newest first. */
   inChat?: number[];
   newestMade: number | null;
+  /** The pending question fixes the ordinal's order, even if board/chat order changed. */
+  clarification?: { question: string; at: number } | null;
 }): PictureChoice | PictureAsk | null {
   const { message } = input;
   const uniq = (ids: Array<number | null | undefined>) =>
     [...new Set(ids.filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0))];
-  // The same file added twice is one picture (a Library file has one id).
-  const attached = uniq(input.attached);
+  // Match History: a repeated Library file counts from its last addition.
+  const attached = uniq(lastAddedPictures(input.attached));
   const connected = uniq(input.connected);
   const inChat = uniq(input.inChat ?? []);
   const conversation = uniq([...inChat, input.newestMade]);
@@ -196,7 +296,8 @@ export function choosePictures(input: {
     const words = (s?.note ?? "").replace(/\s+/g, " ").trim().split(" ").slice(0, 6).join(" ").replace(/[.,;:]+$/, "");
     return words || (inChat.includes(id) ? "the picture added earlier" : id === input.newestMade ? "the picture made here" : "a picture");
   };
-  const { thing, looks } = thingWords(message);
+  // "Painted/coloured" joins a source to its colour; it isn't another object to find.
+  const { thing, looks } = thingWords(message.replace(OUTPUT_LOOK_WORDS, " ").replace(OUTPUT_POSE_WORDS, " ").replace(/\b(?:painted|coloured|colored)\b/gi, " "));
   const says = (id: number, words: string[]) => {
     const text = textOf(id);
     return Boolean(text) && words.every((w) => new RegExp(`\\b${w.replace(/[^a-z0-9]/g, "")}(?:s|es)?\\b`, "i").test(text));
@@ -230,7 +331,7 @@ export function choosePictures(input: {
   };
   const thingName = thing.join(" ");
   const ref = pointsAtAPicture(message) || refersToTheirPicture(message);
-  const limited = limitsPictures(message);
+  const limited = limitsPictures(message, input.seen.map((s) => s.label));
 
   // 0. Words only, when they say so ("make the 3D model from my words", "no photo").
   if (wantsWordsOnly(message)) return null;
@@ -238,6 +339,20 @@ export function choosePictures(input: {
   // "…from Helicopter concept"): that one. Only names that can't be ordinary words (a file
   // name, a number, two words or more); a single word goes by what the pictures show (6).
   const allKnown = uniq([input.pointed, ...attached, ...connected, ...conversation, ...input.onBoard, ...input.seen.map((s) => s.id)]);
+  if (input.clarification) {
+    const { question, at } = input.clarification;
+    const list = /Which picture should the 3D model be made from: ([\s\S]*?)\? Say, for example,/.exec(question)?.[1] ?? "";
+    const names = [...list.matchAll(/“([^“”]+)”/g)].map((m) => m[1]!);
+    const quotedNames = names.map((name) => `“${name}”`);
+    const rebuilt = quotedNames.length <= 1 ? quotedNames.join("") : `${quotedNames.slice(0, -1).join(", ")} or ${quotedNames[quotedNames.length - 1]}`;
+    if (!names.length || list !== rebuilt) return { ask: true, question, candidates: [] };
+    const name = names[at === -1 ? names.length - 1 : at];
+    const matches = name === undefined ? [] : allKnown.filter((id) => nameOf(id) === name);
+    // Missing, renamed, duplicate or out-of-range choices ask again. Never fall
+    // through to a different picture or a model made from these few words.
+    if (name !== undefined && names.filter((n) => n === name).length === 1 && matches.length === 1) return one(matches[0]!, "named");
+    return { ask: true, question, candidates: [] };
+  }
   const lower = message.toLowerCase();
   const byName = allKnown.filter((id) => {
     const l = labelOf(id).toLowerCase().trim();
@@ -274,16 +389,23 @@ export function choosePictures(input: {
   if (asksForViews(message) && !limited) {
     const saysAdded = /\b(?:attached|uploaded|added|sent|dropped|pasted)\b/i.test(message);
     const saysBoard = /\b(?:on (?:the|my) (?:idea )?board|joined|linked|wired|connected)\b/i.test(message);
-    const set = saysAdded ? attached : saysBoard ? connected : attached.length >= 2 ? attached : connected;
-    const count = /\b(?:these|those|the|all|both)\s+(two|three|four|2|3|4)\b/i.exec(message)?.[1]?.toLowerCase();
-    const wanted = /\bboth\b/i.test(message) ? 2 : count ? ({ two: 2, three: 3, four: 4, "2": 2, "3": 3, "4": 4 } as Record<string, number>)[count] ?? 0 : 0;
+    let set = saysAdded ? attached : saysBoard ? connected : attached.length >= 2 ? attached : connected;
+    const pointed = input.pointed;
+    if (!saysAdded && !saysBoard && pointed !== null && pointsAtAPicture(message)) {
+      // "Both views of this" means the set containing THIS picture, never an unrelated
+      // pair added to the message. Missing or different overlapping sets aren't plain.
+      const sets = [attached, connected].filter((ids) => ids.includes(pointed));
+      set = sets[0] ?? [];
+      if (sets.some((ids) => ids.length !== set.length || ids.some((id) => !set.includes(id)))) set = [];
+    }
+    const wanted = requestedViewCount(message);
     if (set.length < 2 || set.length > 4 || (wanted && wanted !== set.length) || !set.every(fits)) {
       return askWhich(uniq([...attached, ...connected, ...conversation]),
         "To make one model from several views, the pictures have to be plain: add them to one message together, or join them into the 3D step on your board.");
     }
     const front = set.find((id) => /\bfront\b/.test(textOf(id)));
     const ordered = front === undefined ? set : [front, ...set.filter((id) => id !== front)];
-    return { ids: ordered, why: saysAdded || (!saysBoard && attached.length >= 2) ? "attached" : "connected", label: labelOf(ordered[0]!) };
+    return { ids: ordered, why: set === attached ? "attached" : "connected", label: labelOf(ordered[0]!) };
   }
   // 3. What they point at or hold.
   if (input.pointed !== null) {
@@ -415,6 +537,7 @@ export async function planModel3d(input: {
   newestMade: number | null;
   artifacts?: BoardArtifactRef[];
   boardText: string;
+  clarification?: { question: string; at: number } | null;
   load: (id: number) => Promise<string | null>;
   write?: (instruction: string, ask: string) => Promise<string | null>;
 }): Promise<{ plan: ModelPlan; from: PictureChoice | null } | { error: string; code: string; candidates?: string[] }> {
@@ -438,9 +561,11 @@ export async function planModel3d(input: {
     // what a repaint is painted from). All of them, or none: a view that can't be sent is
     // never quietly left out of the set they chose.
     const sent: Array<{ id: number; url: string }> = [];
+    const unreadable: number[] = [];
     for (const id of choice.ids) {
       const url = await input.load(id);
       if (url) sent.push({ id, url });
+      else unreadable.push(id);
     }
     if (sent.length === choice.ids.length) {
       const ids = sent.map((x) => x.id);
@@ -461,9 +586,13 @@ export async function planModel3d(input: {
     }
     // The picture they meant can't be sent (too big, not a JPG/PNG/WebP): say so. Never make
     // an unrelated model from their words instead, and spend credits on it.
+    const pictures = unreadable.map((id) => {
+      const label = input.seen.find((s) => s.id === id)?.label;
+      return label ? `the picture “${label}”` : "a selected picture";
+    });
     return {
       code: "picture_unreadable",
-      error: `the picture${choice.label ? ` “${choice.label}”` : ""} can't be sent to the 3D maker (it takes JPG, PNG or WebP pictures up to 20 MB)`,
+      error: `${pictures.join(" and ")} can't be sent to the 3D maker (it takes JPG, PNG or WebP pictures up to 20 MB)`,
     };
   }
   const ask = `What they asked: ${String(input.message).slice(0, 900)}` + (input.boardText ? `\n\nNotes from their board:\n${input.boardText.slice(0, 1800)}` : "");

@@ -391,7 +391,10 @@ async function updateHere(sql: Sql, userId: string, k: SyncKind, key: (string | 
   const conds = [where, ownHere(k, params.length)];
   if (still) {
     for (const c of [...(k.edits ?? k.columns), ...(k.laterEdits ?? [])]) {
-      if (k.json?.includes(c)) { params.push(JSON.stringify(jsonOf(still[c]) ?? null)); conds.push(`t.${c}::jsonb IS NOT DISTINCT FROM $${params.length}::jsonb`); }
+      // An empty JSON column is SQL NULL, which is not the JSON value null: comparing the two
+      // would say the row changed here when it did not.
+      if (k.json?.includes(c) && jsonOf(still[c]) === null) conds.push(`(t.${c} IS NULL OR t.${c}::jsonb = 'null'::jsonb)`);
+      else if (k.json?.includes(c)) { params.push(JSON.stringify(jsonOf(still[c]))); conds.push(`t.${c}::jsonb IS NOT DISTINCT FROM $${params.length}::jsonb`); }
       else if (k.times?.includes(c)) { params.push(isoOf(still[c])); conds.push(`date_trunc('milliseconds', t.${c}) IS NOT DISTINCT FROM date_trunc('milliseconds', $${params.length}::timestamptz)`); }
       else { params.push(still[c] === undefined ? null : still[c]); conds.push(`t.${c} IS NOT DISTINCT FROM $${params.length}`); }
     }

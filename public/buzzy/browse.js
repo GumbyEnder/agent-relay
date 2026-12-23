@@ -821,6 +821,12 @@
     row.appendChild(who);
   }
 
+  // Words not sent yet, kept by Talk for this tab (BZ024): the chosen bot's only, like the list.
+  function paintHistDrafts(h) {
+    var box = pane.querySelector(".bz-chat-drafts");
+    if (box && window.bzAppendChatDrafts) window.bzAppendChatDrafts(box, h.sel);
+  }
+
   function setHistBot(h, id) {
     // The same bot again does nothing once its list is in, but after a failed load it tries again
     // (the failure text says "press the bot again").
@@ -828,6 +834,7 @@
     h.sel = id;
     h.cat = "all"; // switching bot starts from everything
     paintHistBots(h);
+    paintHistDrafts(h);
     loadHist(h);
   }
 
@@ -1132,6 +1139,7 @@
         '<button type="button" class="ob-new" data-new="1">New conversation</button></div>' +
         '<div class="bz-hist-bots" role="group" aria-label="Whose conversations to show"></div>' +
         '<div class="bz-hist-cats" role="group" aria-label="Kinds of conversation" hidden></div>' +
+        '<div class="bz-chat-drafts"></div>' +
         '<div class="ob-list" aria-live="polite"><p class="ob-empty">Loading…</p></div>';
       pane.querySelector("[data-new]").addEventListener("click", function () {
         var b = document.getElementById("newSessionBtn");
@@ -1157,6 +1165,7 @@
       };
       hist = h;
       paintHistBots(h);
+      paintHistDrafts(h);
       fetch("/api/buzzy/folder", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (fj) {
         if (hist !== h || !fj || !fj.local) return;
         h.folderHere = true;
@@ -1524,6 +1533,9 @@
   });
 
   window.bzBrowseSelect = function (name) { choose(name); };
+  window.addEventListener("bz:chat-drafts", function () {
+    if (current === "history" && hist) paintHistDrafts(hist);
+  });
 
   // The bee in the corner (nav.js) brings you to the top page: a search or a web page
   // you were reading is put away, the QR code closes, and Inspiration is under the row
