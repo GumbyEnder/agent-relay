@@ -190,10 +190,11 @@
   width: 24px;
   min-width: 24px;
   min-height: 0;
-  padding: 10px 0 !important;
+  padding-block: 0;
+  --bz-tip: 0px;                 /* square ends (shapes.css): the points would cut the words */
+  --bz-control-padding: 10px;
   font-size: 0.78rem;
   line-height: 24px;
-  clip-path: none !important;
 }
 /* A pinch anywhere on the board is the board's (whiteboard.js), never the page's:
    fingers can still scroll the page from the board's bars, but not zoom it. */
