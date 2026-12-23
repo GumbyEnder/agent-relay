@@ -16,8 +16,11 @@
  *
  * Exit codes: 0 pass, 1 failure (with the reason), 2 could not even start.
  */
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import * as nodeModule from "node:module";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connect } from "node:net";
@@ -38,7 +41,7 @@ if (!APP) {
 }
 
 const PORT = Number(process.env.SMOKE_PORT || 7599);
-const TOKEN = process.env.SMOKE_TOKEN || "smoke-token";
+const TOKEN = process.env.SMOKE_TOKEN || randomUUID();
 
 const reachable = (port, host = "127.0.0.1") =>
   new Promise((done) => {
@@ -50,9 +53,43 @@ const reachable = (port, host = "127.0.0.1") =>
     sock.once("error", () => finish(false));
   });
 
-const fail = (msg) => { console.error(`FAIL  ${msg}`); console.error(`smoke: app dir ${APP}`); process.exit(1); };
+let child;
+let smokeData;
+const stop = (code) => {
+  const finish = () => {
+    if (smokeData) {
+      try { rmSync(smokeData, { recursive: true, force: true, maxRetries: 3 }); }
+      catch { console.error("smoke: could not clean up the temporary fixture"); }
+    }
+    process.exit(code);
+  };
+  if (!child || child.exitCode !== null || child.signalCode !== null) return finish();
+  if (code !== 0) { child.kill("SIGKILL"); return finish(); }
+  child.once("exit", finish);
+  child.kill("SIGTERM");
+  setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }, 1500).unref();
+};
 
-const child = spawn(process.execPath, [".output/server/index.mjs"], {
+const fail = (msg) => { console.error(`FAIL  ${msg}`); console.error(`smoke: app dir ${APP}`); stop(1); };
+
+// When run from a source checkout on modern Node, exercise the embedded
+// database itself, including a forced rollback. Packaged-only smoke runs
+// still check the same behavior through the authenticated loopback API.
+const storageTest = join(ROOT, "scripts/test-desktop-graph-history.mjs");
+if (typeof nodeModule.registerHooks === "function" && existsSync(storageTest) &&
+    existsSync(join(ROOT, "src/lib/buzzy/graphs.ts")) &&
+    existsSync(join(ROOT, "node_modules/@electric-sql/pglite"))) {
+  const store = spawnSync(process.execPath, ["--experimental-strip-types", storageTest], {
+    cwd: ROOT, stdio: "inherit", timeout: 120_000,
+  });
+  if (store.status !== 0) fail("the embedded graph history regression failed");
+} else {
+  console.log("SKIP  source graph regression: requires Node module hooks and a checkout with PGlite");
+}
+
+if (await reachable(PORT)) fail("the smoke-test port is already occupied");
+smokeData = mkdtempSync(join(tmpdir(), "bz-smoke-"));
+child = spawn(process.execPath, [".output/server/index.mjs"], {
   cwd: APP,
   env: {
     ...process.env,
@@ -61,7 +98,9 @@ const child = spawn(process.execPath, [".output/server/index.mjs"], {
     NODE_ENV: "production",
     BZ_RUNTIME: "local",
     BZ_RUNTIME_TOKEN: TOKEN,
-    BZ_DATA_DIR: join(APP, ".smoke-data"),
+    BZ_DATA_DIR: smokeData,
+    BZ_LOCAL_TOKEN: TOKEN,
+    DATABASE_URL: "",
     BZ_LOCAL_OWNER_NAME: "Smoke Test",
     BZ_LOCAL_OWNER_EMAIL: "smoke@example.invalid",
   },
@@ -71,12 +110,6 @@ const child = spawn(process.execPath, [".output/server/index.mjs"], {
 let output = "";
 child.stdout.on("data", (b) => { output += String(b); });
 child.stderr.on("data", (b) => { output += String(b); });
-
-const stop = (code) => {
-  try { child.kill("SIGTERM"); } catch { /* already gone */ }
-  setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }, 1500).unref();
-  process.exit(code);
-};
 
 // 60 s: the first boot also runs every migration.
 const deadline = Date.now() + 60_000;
@@ -96,6 +129,7 @@ if (!up) {
 
 const get = async (path) => {
   const res = await fetch(`http://127.0.0.1:${PORT}${path}`, {
+    redirect: "error",
     headers: { Authorization: `Bearer ${TOKEN}` },
     signal: AbortSignal.timeout(20_000),
   });
@@ -122,6 +156,36 @@ try {
   console.log(`PASS  /api/buzzy/capabilities: ${parsed.tools.length} tools, ${parsed.capabilities.length} capabilities`);
   ok++;
 
+  // Exercise the packaged, authenticated graph API on disposable data only.
+  // This fixture never calls /run, a provider or an approval endpoint.
+  const saveDraft = async (title, id) => {
+    const r = await fetch(`http://127.0.0.1:${PORT}/api/buzzy/graphs`, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000),
+      headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title, id, nodes: [{ key: "a", kind: "gate" }, { key: "b", kind: "review" }],
+        edges: [{ from: "a", to: "b", kind: "gate" }],
+      }),
+    });
+    if (!r.ok) fail(`saving a local workflow returned ${r.status}`);
+    return r.json();
+  };
+  const first = await saveDraft("Smoke draft one");
+  if (!first.ok || !/^graph_[a-z0-9]+$/.test(first.id) || first.version !== 1) fail("first draft was not saved");
+  const second = await saveDraft("Smoke draft two", first.id);
+  if (!second.ok || second.id !== first.id || second.version !== 2) fail("second draft was not saved");
+  const route = "/api/buzzy/graphs/" + first.id;
+  const history = JSON.parse((await get(route + "/revisions")).body);
+  const prior = JSON.parse((await get(route + "/revisions/1")).body);
+  const head = JSON.parse((await get(route)).body).graph;
+  if (!history.ok || history.revisions.map(r => r.revision).join(",") !== "2,1" ||
+      !prior.ok || prior.spec.title !== "Smoke draft one" || prior.spec.nodes[0].kind !== "gate" ||
+      head.title !== "Smoke draft two" || head.edges[0].kind !== "gate") {
+    fail("workflow history did not preserve the old draft and the current gate");
+  }
+  console.log("PASS  desktop graph history: two revisions, gate intact");
+  ok++;
+
   const lib = await get("/buzzy/library");
   if (lib.status !== 200) fail(`/buzzy/library -> ${lib.status}`);
   console.log(`PASS  /buzzy/library 200`);
@@ -143,6 +207,7 @@ try {
     ["studio", "Music studio"],
     ["capabilities", "What BeeZilla can do"],
     ["download", "Download"],
+    ["planner", "Planner"],
     ["wallet", "Honey"],
     ["publish", "Publish"],
   ];
@@ -175,6 +240,7 @@ try {
     const page = await get(href);
     if (page.status !== 200) fail(`#bzNav link ${id} → ${href} answered ${page.status}`);
     if (!page.body.includes('id="bzNav"')) fail(`${href} rendered without the nav`);
+    if (id === "planner" && !page.body.includes('data-bz-active="planner"')) fail("Planner route served the wrong page");
   }
   console.log(`PASS  every #bzNav link answers 200 and carries the nav`);
   ok++;
@@ -182,5 +248,5 @@ try {
   fail(`threw: ${err?.message ?? err}`);
 }
 
-console.log(`\nsmoke: ${ok}/6 checks passed against ${APP}`);
+console.log(`\nsmoke: ${ok}/7 checks passed against ${APP}`);
 stop(0);

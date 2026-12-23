@@ -26,10 +26,11 @@ export function defaultDataDir() {
 
 export class RuntimeSupervisor {
   /**
-   * @param {{ root: string, dataDir?: string, onLog?: (line: string) => void }} opts
+   * @param {{ root: string, dataDir?: string, onLog?: (line: string) => void, runtimeEnv?: () => Record<string, string> }} opts
    */
-  constructor({ root, dataDir = defaultDataDir(), onLog = () => {} }) {
+  constructor({ root, dataDir = defaultDataDir(), onLog = () => {}, runtimeEnv = () => ({}) }) {
     this.root = root;
+    this.runtimeEnv = runtimeEnv;
     this.dataDir = dataDir;
     this.onLog = onLog;
     this.child = null;
@@ -62,6 +63,7 @@ export class RuntimeSupervisor {
       cwd: this.root,
       env: {
         ...process.env,
+        ...this.runtimeEnv(),
         // Electron's binary IS process.execPath inside the app, so the child must
         // be told to behave as plain Node. Set explicitly: leaving it undefined
         // happens to work (Electron sees the string "undefined" and treats it as

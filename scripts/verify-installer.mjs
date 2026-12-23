@@ -61,22 +61,42 @@ if (!existsSync(ASAR)) {
   try {
     const archive = readFileSync(ASAR, "latin1");
     check("the connect flow also asks for a search token", archive.includes("api/search-token"));
-    // s9g: without a baked default the Connect item is dead on every real install.
-    check("the app knows the BeeZilla address without env", /https:\/\/beezilla[a-z0-9.-]*\.(railway\.app|beezilla\.ai)/.test(archive));
+    // s9g/s9j: without a baked default the Connect item is dead on every real install.
+    // Judge the HOST the shipped constant points at, not the shape of a hostname: the
+    // old pattern (beezilla*.railway.app / *.beezilla.ai) outlived the default, which
+    // has been https://app.devboards.ai since s9j, so it failed a good build. The
+    // allowlist keeps teeth — a typo or a dead host still fails — and takes
+    // app.beezilla.net when #689 moves the consumer origin.
+    const KNOWN_CLOUD_HOSTS = ["app.devboards.ai", "app.beezilla.net", "beezilla.net"];
+    const defaultCloud = archive.match(/DEFAULT_CLOUD_URL\s*=\s*["'](https:\/\/[^"']+)["']/);
+    let defaultHost = "";
+    try {
+      defaultHost = defaultCloud ? new URL(defaultCloud[1]).host : "";
+    } catch {
+      defaultHost = "";
+    }
+    check(
+      "the app knows the BeeZilla address without env",
+      defaultHost !== "" && KNOWN_CLOUD_HOSTS.includes(defaultHost),
+      defaultCloud ? defaultCloud[1] : "DEFAULT_CLOUD_URL is not in the shell",
+    );
     // These two live OUTSIDE app.asar (scripts/ and .output/ are staged as real files
     // in resources/app), so searching the archive finds nothing and lies about a good
     // build — the same mistake as the earlier PGLite check.
     const launcherText = existsSync(join(APP, "scripts", "beezilla-local.mjs"))
       ? readFileSync(join(APP, "scripts", "beezilla-local.mjs"), "utf8")
       : "";
-    const serverText = existsSync(join(APP, ".output", "server", "index.mjs"))
-      ? readFileSync(join(APP, ".output", "server", "index.mjs"), "utf8")
-      : "";
     // s9i: the shipped shell must degrade honestly when our cloud is unreachable.
     check("the app says so when BeeZilla is unreachable", archive.includes("could not reach BeeZilla at"));
     // s9f: the shipped launcher must be able to say "expired", not "off".
     check("the launcher can distinguish an expired session", launcherText.includes("BZ_SEARCH_EXPIRED"));
-    check("the runtime API reports needsReconnect", serverText.includes("needsReconnect"));
+    // s9f, second half: the Settings screen must be able to say "expired" too. The
+    // signal is computed by the shipped settings bridge (desktop/settings.mjs sets
+    // searchNeedsReconnect from the managed-search store) and read from there over
+    // IPC. This check used to probe /api/buzzy/search-status, a route retired on
+    // 2026-11-04 — it asserted a string that exists nowhere in the build and failed
+    // a good installer. Assert the surface that actually carries the signal.
+    check("the settings bridge distinguishes an expired search session", archive.includes("searchNeedsReconnect"));
   } catch (err) {
     check("the connect flow also asks for a search token", false, `could not read the asar: ${err instanceof Error ? err.message : err}`);
   }

@@ -54,24 +54,43 @@
         font: inherit;
         background: #fff;
       }
-      input:focus { outline: 2px solid #bcd8c9; outline-offset: 1px; }
+      input:focus { outline: 3px solid var(--accent); outline-offset: 1px; }
       .field { margin-top: 10px; }
       .field label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
       details { margin-top: 12px; }
       summary { cursor: pointer; color: var(--muted); font-size: 13px; }
-      .row { display: flex; gap: 10px; align-items: center; margin-top: 16px; }
-      button {
+      .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 16px; }
+      .row .status { min-width: 0; overflow-wrap: anywhere; }
+
+      /* Match the labelled controls in shapes.css and nav.js. This standalone
+         desktop window must also work offline, without the website's scripts. */
+      main button {
+        --bz-tip: .7em;
+        --bz-control-padding: .6em;
         font: inherit;
-        padding: 9px 16px;
-        border-radius: 8px;
-        border: 1px solid transparent;
-        background: var(--accent);
-        color: #fff;
+        font-weight: 600;
+        max-width: 100%;
+        min-height: 44px;
+        overflow-wrap: anywhere;
+        padding: 9px calc(var(--bz-tip) + var(--bz-control-padding));
+        border-radius: 0;
+        border: 0;
+        clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%);
+        background: var(--bz-accent, #ffc107);
+        color: var(--bz-accent-ink, #141414);
         cursor: pointer;
       }
-      button.secondary { background: #fff; border-color: var(--line); color: var(--ink); }
-      button:disabled { opacity: 0.55; cursor: default; }
+      main button.secondary { background: #1b1b1b; color: #e8e8e8; }
+      main button:enabled:hover { text-decoration: underline; }
+      /* An outside focus ring is cut off by the pointed ends. */
+      main button:focus-visible { outline: 3px solid currentColor; outline-offset: -6px; text-decoration: underline; }
+      main button:disabled { opacity: .65; cursor: default; }
+      @media (forced-colors: active) {
+        main button { clip-path: none; border: 1px solid ButtonText; }
+        main button:disabled { opacity: 1; }
+      }
       .status { margin-top: 14px; font-size: 13px; min-height: 18px; }
+      #logs-path { overflow-wrap: anywhere; }
       .status.ok { color: var(--accent); }
       .status.warn { color: var(--warn); }
       .status.err { color: var(--err); }
@@ -91,14 +110,15 @@
   <body>
     <style>
       /* Disabled, not hidden: see the comment on #byok-fields. */
-      .locked { opacity: .45; }
-      .locked input, .locked button, .locked summary { pointer-events: none; }
+      /* Dim disabled controls without fading the explanation or field names. */
+      .locked input, .locked button, .locked summary { opacity: .45; pointer-events: none; }
       .mic-meter { height: 8px; background: #1c2128; border-radius: 4px; margin: 10px 0; overflow: hidden; }
       .mic-meter span { display: block; height: 100%; width: 0%; background: #3fb950; }
     </style>
     <main>
       <h1>Settings</h1>
-      <p class="sub">Choose how BeeZilla thinks and searches. Everything stays on this machine.</p>
+      <p class="sub">Save each section once. Connecting your account saves it automatically. There is no final Save button.</p>
+      <p id="save-summary" role="status" aria-live="polite" aria-atomic="true"></p>
 
       <div class="nobridge" id="nobridge">
         This page manages app credentials, so it only works inside the BeeZilla window.
@@ -119,7 +139,7 @@
         </label>
         <div id="managed-fields">
           <button id="connect-account" class="secondary">Connect BeeZilla account…</button>
-          <p class="hint" id="connect-hint">A short-lived token is issued to this computer; your password never reaches the app.</p>
+          <p class="hint" id="connect-hint" role="status" aria-live="polite">Connecting saves this choice. Your password never reaches the app.</p>
         </div>
         <label class="opt">
           <input type="radio" name="provider" value="byok" id="provider-byok" />
@@ -152,9 +172,9 @@
         </div>
 
         <div class="row">
-          <button id="save-inference">Save intelligence</button>
+          <button id="save-inference" hidden>Save intelligence</button>
           <button id="clear-inference" class="secondary">Remove key</button>
-          <span class="status" id="inference-status"></span>
+          <span class="status" id="inference-status" role="status" aria-live="polite" aria-atomic="true"></span>
         </div>
         <p class="current" id="inference-current"></p>
       </section>
@@ -170,7 +190,7 @@
         <div class="row">
           <button id="save-search">Save search</button>
           <button id="clear-search" class="secondary">Remove key</button>
-          <span class="status" id="search-status"></span>
+          <span class="status" id="search-status" role="status" aria-live="polite" aria-atomic="true"></span>
         </div>
         <p class="current" id="search-current"></p>
       </section>
@@ -193,7 +213,7 @@
         <div class="row">
           <button id="save-music">Save music key</button>
           <button id="clear-music" class="secondary">Remove key</button>
-          <span class="status" id="music-status"></span>
+          <span class="status" id="music-status" role="status" aria-live="polite" aria-atomic="true"></span>
         </div>
         <p class="current" id="music-current"></p>
       </section>
@@ -223,8 +243,10 @@
         <p class="current" id="mic-result">Not tested yet.</p>
         <div class="row">
           <button id="mic-copy" class="secondary">Copy diagnostics</button>
-          <span class="status" id="mic-copy-status"></span>
+          <span class="status" id="mic-copy-status" role="status" aria-live="polite"></span>
         </div>
+        <p class="hint">The microphone report includes test results, not the words you spoke.</p>
+        <pre id="mic-diagnostics" hidden tabindex="0" aria-label="Microphone diagnostics" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
       </section>
 
       <!-- ── troubleshooting ───────────────────────────────────────── -->
@@ -252,12 +274,12 @@
           <button id="update-check" class="secondary">Check for updates</button>
           <button id="update-download" class="secondary" hidden>Download</button>
           <button id="update-install" hidden>Restart and install</button>
-          <span class="status" id="update-status"></span>
+          <span class="status" id="update-status" role="status" aria-live="polite"></span>
         </div>
       </section>
 
       <p class="sub" style="margin-top: 26px">
-        Changes restart BeeZilla's local engine automatically — the button tells you when it is ready.
+        After you save, check the message in that section to see whether BeeZilla is ready.
       </p>
     </main>
 
@@ -270,7 +292,9 @@
         el.className = `status ${kind || ""}`.trim();
       };
 
+      const connectPrompt = $("connect-hint").textContent;
       let lastState = null;
+      let providerUnverified = false;
 
       // The status line has to agree with the radio the user just picked.
       // "BeeZilla inference — nothing to configure" next to "no key, answers will
@@ -284,24 +308,23 @@
         return "Nothing configured yet. Paste your key above and choose Save intelligence.";
       }
 
-      function renderStatus(state) {
+      function renderStatus(state, syncFields) {
         lastState = state ?? lastState;
+        providerUnverified = false;
         const inf = state?.inference;
         $("inference-current").innerHTML = inf
           ? `Now: <strong>${inf.provider === "beezilla" ? "BeeZilla inference" : "your own key"}</strong> · ${inf.key}` +
             (inf.expired ? ' · <span style="color:#a4262c">session expired — press “Connect BeeZilla account…” to renew</span>' : "") +
             (inf.encrypted === false ? " · stored unencrypted" : "")
           : selectionNote(state);
-        // Nothing to remove when nothing is configured.
-        $("clear-inference").disabled = !inf;
-        if (inf) {
-          const radio = document.querySelector(`input[name="provider"][value="${inf.provider}"]`);
-          if (radio) {
-            radio.checked = true;
-            paintProvider();
-          }
-          if (inf.provider === "byok" && inf.baseUrl) $("baseUrl").value = inf.baseUrl;
-          if (inf.provider === "byok" && inf.model) $("model").value = inf.model;
+        // A response for Search or Music must not roll back an Intelligence draft.
+        if (syncFields) {
+          const radio = inf && $(inf.provider === "beezilla" ? "provider-beezilla" : "provider-byok");
+          if (radio) radio.checked = true;
+          if (inf?.provider === "byok") saved.add("inference");
+          $("baseUrl").value = inf?.provider === "byok" ? inf.baseUrl || "" : "";
+          $("model").value = inf?.provider === "byok" ? inf.model || "" : "";
+          paintProvider();
         }
         const search = state?.search;
         // Three different situations, three different sentences. "Off" would send a
@@ -323,12 +346,6 @@
         $("music-current").innerHTML = music
           ? `Now: <strong>${music.provider}</strong> · your own key · from ${music.source}`
           : "Now: off — press <strong>&#9835; Music</strong> and BeeZilla will ask for an ElevenLabs key.";
-      }
-
-      async function refresh() {
-        const res = await bridge.get();
-        if (res.ok) renderStatus(res.data);
-        return res;
       }
 
       // Grey out, don't hide. A key field that vanishes when you pick "BeeZilla
@@ -353,17 +370,81 @@
       // re-tick the radio from the saved state one line later — picking "My own key"
       // would flip straight back to "BeeZilla inference" and look like a broken click.
       function renderSelectionNote() {
-        if (lastState?.inference) return;
+        if (providerUnverified || lastState?.inference) return;
         $("inference-current").innerHTML = selectionNote(lastState);
       }
 
+      // These bridge calls each store a single credential and restart one engine.
+      // Keep drafts in their original inputs only, never in local/session storage.
+      const sections = {
+        inference: { name: "Intelligence", key: "key", method: "saveInference" },
+        search: { name: "Web search", key: "search-key", method: "saveSearch" },
+        music: { name: "Music", key: "music-key", method: "saveMusic" },
+      };
+      const revisions = { inference: 0, search: 0, music: 0 };
+      const saved = new Set();
+      let busy = false;
+      let readVersion = 0;
+
+      function hasDraft(kind) {
+        if ($(sections[kind].key).value.trim()) return true;
+        if (kind !== "inference") return false;
+        const own = lastState?.inference?.provider === "byok" ? lastState.inference : null;
+        return $("model").value.trim() !== (own?.model || "") ||
+          $("baseUrl").value.trim() !== (own?.baseUrl || "");
+      }
+
+      function syncActions() {
+        if (!bridge) return;
+        const managed = $("provider-beezilla").checked;
+        $("save-inference").hidden = managed; // Connecting already saves the account.
+        $("connect-account").disabled = busy;
+        const pending = [];
+        for (const [kind, section] of Object.entries(sections)) {
+          const draft = hasDraft(kind);
+          if (draft) pending.push(kind === "inference" && managed ? "My own key" : section.name);
+          // A new own-key form can also explain an empty submission. Once saved,
+          // the same button cannot submit again until there is another edit.
+          $("save-" + kind).disabled = busy || (!draft && (kind !== "inference" || saved.has(kind)));
+          $("clear-" + kind).disabled = busy || (!lastState?.[kind] && !(kind === "search" && lastState?.searchNeedsReconnect));
+        }
+        const summary = pending.length
+          ? "Unsaved changes: " + pending.join(", ") + "."
+          : "No unsaved changes.";
+        const output = $("save-summary");
+        if (output.textContent !== summary) output.textContent = summary;
+      }
+
+      function showDraft(kind) {
+        const pending = hasDraft(kind);
+        const status = $(kind + "-status");
+        const note = !pending ? "" : kind === "inference" && $("provider-beezilla").checked
+          ? "Your own key has not been saved. Choose My own key to continue editing."
+          : "Not saved yet.";
+        if (status.textContent !== note) say(status, note, pending ? "warn" : "");
+      }
+
+      function edited(kind) {
+        revisions[kind]++;
+        showDraft(kind);
+        syncActions();
+      }
+
+      for (const [kind, section] of Object.entries(sections)) {
+        $(section.key).addEventListener("input", () => edited(kind));
+      }
+      for (const field of ["model", "baseUrl"]) {
+        $(field).addEventListener("input", () => edited("inference"));
+      }
       document.querySelectorAll('input[name="provider"]').forEach((radio) => {
         radio.addEventListener("change", () => {
           paintProvider();
           renderSelectionNote();
+          edited("inference");
         });
       });
       paintProvider();
+      syncActions();
 
       async function withBusy(button, label, fn) {
         const original = button.textContent;
@@ -377,95 +458,129 @@
         }
       }
 
-      // "Connect BeeZilla account": the token is minted inside our own sign-in
-      // window and stored here — the app never sees the password or the cookie.
-      $("connect-account").addEventListener("click", async () => {
-        await withBusy($("connect-account"), "Waiting for sign-in…", async () => {
-          const res = await window.beezilla.settings.connect();
-          if (!res?.ok || res.data?.ok === false) {
-            $("connect-hint").textContent = res?.error || res?.data?.error || "Could not connect.";
+      // Serialize saves, removals and Connect. An engine restart in one section
+      // must never race another, overwrite another section, or eat a newer edit.
+      async function commitSection(kind, action, button, invoke) {
+        if (!bridge || busy || button.disabled) return;
+        const restoreFocus = document.activeElement === button;
+        let focusMoved = false;
+        const noteFocus = (event) => {
+          if (event.target !== button && event.target !== document.body && event.target !== document.documentElement) focusMoved = true;
+        };
+        if (restoreFocus) document.addEventListener("focusin", noteFocus);
+        busy = true;
+        readVersion++;
+        const { key } = sections[kind];
+        const version = revisions[kind];
+        const keepDraft = action !== "save" && hasDraft(kind);
+        const status = action === "connect" ? $("connect-hint") : $(kind + "-status");
+        const label = action === "connect" ? "Waiting for sign-in…" : action === "clear" ? "Removing…" : "Saving…";
+        // One provider, two live regions. Retire the previous action's result,
+        // even if it is hidden, without losing a separate own-key draft.
+        if (action === "connect") showDraft(kind);
+        else if (kind === "inference" && $("connect-hint").textContent !== connectPrompt) {
+          $("connect-hint").className = "hint";
+          $("connect-hint").textContent = connectPrompt;
+        }
+        syncActions();
+        say(status, label, "");
+        try {
+          const result = await withBusy(button, label, invoke);
+          const data = result?.data;
+          const confirmed = action === "connect" ? data?.ok :
+            action === "clear" ? data?.cleared === kind && data.status : data?.saved && data.status;
+          if (!result?.ok || !confirmed) {
+            const failure = action === "connect" ? "Could not connect." :
+              action === "clear" ? "Could not remove the key." : "Not saved. Check your entry and try again.";
+            say(status, action === "connect" ? result?.error || data?.error || failure : failure, "err");
             return;
           }
-          $("connect-hint").textContent = "Connected. BeeZilla started.";
-          await refresh();
-        });
-      });
 
-      $("save-inference").addEventListener("click", async () => {
-        const provider = document.querySelector('input[name="provider"]:checked')?.value ?? "byok";
-        const status = $("inference-status");
-        if (provider === "beezilla") {
-          say(status, "Managed inference needs a BeeZilla account session, which this build cannot mint yet. Add your own key for now.", "warn");
-          return;
+          const changed = revisions[kind] !== version;
+          if (action === "save" && !changed) {
+            $(key).value = "";
+            saved.add(kind);
+          }
+          if (action === "clear") saved.delete(kind);
+          if (action === "connect") {
+            // Connect already stored the credential. Do not ask for Save again.
+            providerUnverified = true;
+            $("inference-current").innerHTML = "";
+            const current = await bridge.get().catch(() => null);
+            if (!current?.ok || !current.data) {
+              say(status, "Connected. Reopen Settings to check the saved account.", "warn");
+              return;
+            }
+            renderStatus(current.data, !keepDraft && revisions[kind] === version);
+            showDraft(kind);
+          } else {
+            renderStatus(data.status, kind === "inference" ? !changed && !keepDraft : !lastState && revisions.inference === 0);
+          }
+
+          const done = action === "connect" ? "Connected and saved." :
+            action === "clear" ? "Key removed." : "Saved.";
+          const ready = data.started || data.restarted;
+          const next = ready ? " BeeZilla is ready." : " Restart BeeZilla to apply this change.";
+          // Connect's separate hint cannot track subsequent edits. The live
+          // draft notice above and the page summary already track those.
+          const pending = action !== "connect" && hasDraft(kind);
+          const more = action === "connect" ? "" : pending ? " You still have unsaved edits." : " No further save is needed here.";
+          say(status, done + next + more, ready && !pending ? "ok" : "warn");
+        } catch {
+          say(status, "Could not confirm the change. Check Settings before trying again.", "err");
+        } finally {
+          busy = false;
+          if (restoreFocus) document.removeEventListener("focusin", noteFocus);
+          syncActions();
+          // Disabling the active button can send keyboard focus back to the page.
+          // Restore it after the result, but do not take it from a control the person chose meanwhile.
+          const active = document.activeElement;
+          if (restoreFocus && !focusMoved && (!active || active === document.body || active === document.documentElement)) {
+            const available = (element) => element && !element.disabled && !element.hidden && element.getClientRects().length > 0;
+            const provider = $("provider-beezilla").checked ? $("provider-beezilla") : $("provider-byok");
+            const fallback = action !== "connect" && available($(key)) ? $(key) : provider;
+            const target = available(button) ? button : available(fallback) ? fallback : null;
+            target?.focus({ preventScroll: true });
+          }
         }
-        const key = $("key").value.trim();
-        if (!key) return say(status, "Paste your key first.", "err");
-        await withBusy($("save-inference"), "Saving…", async () => {
-          const res = await bridge.saveInference({
-            provider: "byok",
-            key,
-            baseUrl: $("baseUrl").value.trim(),
-            model: $("model").value.trim(),
-          });
-          if (!res.ok) return say(status, res.error || "Could not save.", "err");
-          $("key").value = "";
-          say(status, res.data.started ? "Saved. BeeZilla started." : "Saved. BeeZilla restarted.", "ok");
-          renderStatus(res.data.status);
+      }
+
+      $("connect-account").addEventListener("click", () =>
+        commitSection("inference", "connect", $("connect-account"), () => bridge.connect()));
+
+      for (const [kind, section] of Object.entries(sections)) {
+        const button = $("save-" + kind);
+        button.addEventListener("click", () => {
+          if (!bridge || busy || button.disabled || button.hidden) return;
+          const key = $(section.key).value.trim();
+          if (!key) {
+            say($(kind + "-status"), "Paste your key to save these changes.", "err");
+            $(section.key).focus();
+            return;
+          }
+          const payload = kind === "inference"
+            ? { provider: "byok", key, baseUrl: $("baseUrl").value.trim(), model: $("model").value.trim() }
+            : { key };
+          return commitSection(kind, "save", button, () => bridge[section.method](payload));
         });
-      });
-
-      $("save-search").addEventListener("click", async () => {
-        const status = $("search-status");
-        const key = $("search-key").value.trim();
-        if (!key) return say(status, "Paste a Brave key first.", "err");
-        await withBusy($("save-search"), "Saving…", async () => {
-          const res = await bridge.saveSearch({ key });
-          if (!res.ok) return say(status, res.error || "Could not save.", "err");
-          $("search-key").value = "";
-          say(status, res.data.started ? "Saved. BeeZilla started." : "Saved. BeeZilla restarted.", "ok");
-          renderStatus(res.data.status);
-        });
-      });
-
-      $("clear-inference").addEventListener("click", async () => {
-        const res = await bridge.clear("inference");
-        if (!res.ok) return say($("inference-status"), res.error || "Could not remove.", "err");
-        say($("inference-status"), "Key removed.", "ok");
-        renderStatus(res.data.status);
-      });
-
-      $("clear-search").addEventListener("click", async () => {
-        const res = await bridge.clear("search");
-        if (!res.ok) return say($("search-status"), res.error || "Could not remove.", "err");
-        say($("search-status"), "Key removed.", "ok");
-        renderStatus(res.data.status);
-      });
-
-      $("save-music").addEventListener("click", async () => {
-        const status = $("music-status");
-        const key = $("music-key").value.trim();
-        if (!key) return say(status, "Paste your ElevenLabs key first (it starts with sk_).", "err");
-        await withBusy($("save-music"), "Saving…", async () => {
-          const res = await bridge.saveMusic({ key });
-          if (!res.ok) return say(status, res.error || "Could not save.", "err");
-          $("music-key").value = "";
-          say(status, res.data.started ? "Saved. BeeZilla started." : "Saved. BeeZilla restarted.", "ok");
-          renderStatus(res.data.status);
-        });
-      });
-
-      $("clear-music").addEventListener("click", async () => {
-        const res = await bridge.clear("music");
-        if (!res.ok) return say($("music-status"), res.error || "Could not remove.", "err");
-        say($("music-status"), "Key removed.", "ok");
-        renderStatus(res.data.status);
-      });
+        const remove = $("clear-" + kind);
+        remove.addEventListener("click", () => commitSection(kind, "clear", remove, () => bridge.clear(kind)));
+      }
 
       if (!bridge) {
         $("nobridge").style.display = "block";
         document.querySelectorAll("button").forEach((b) => (b.disabled = true));
       } else {
-        refresh().catch(() => say($("inference-status"), "Could not read current settings.", "err"));
+        // A slow initial read cannot undo a selection, draft, or completed save.
+        const version = readVersion;
+        bridge.get().then((res) => {
+          if (version !== readVersion) return;
+          if (!res?.ok || !res.data) throw new Error();
+          renderStatus(res.data, revisions.inference === 0);
+          syncActions();
+        }).catch(() => {
+          if (version === readVersion) say($("inference-status"), "Could not read current settings.", "err");
+        });
       }
 
       // Diagnostics — desktop only. `window.beezilla.app` exists only under the
@@ -491,41 +606,56 @@
             if (ver) ver.textContent = "Updates are available in the desktop app only.";
             return;
           }
+          let current = {};
+          let pending = false;
+          let requestStarted = false;
           const paint = (state) => {
-            const installed = state.version ? `Installed ${state.version}` : "BeeZilla";
-            if (state.downloaded) {
-              ver.textContent = `${installed} · ${state.downloaded} ready to install`;
-              btnDownload.hidden = true;
-              btnInstall.hidden = false;
-            } else if (state.available) {
-              ver.textContent = `${installed} · ${state.available} available`;
-              btnDownload.hidden = false;
-              btnInstall.hidden = true;
-            } else {
-              ver.textContent = state.checkedAt ? `${installed} · up to date` : installed;
-              btnDownload.hidden = true;
-              btnInstall.hidden = true;
-            }
-            if (state.downloading) say(status, `Downloading ${state.downloading}%…`, "");
-            else if (state.error) say(status, `Update check failed: ${state.error}`, "bad");
+            current = { ...current, ...state };
+            state = current;
+            const installed = state.version ? `BeeZilla ${state.version}` : "BeeZilla";
+            const ready = !!state.downloaded;
+            const canDownload = !!state.available && !ready;
+            let updateLine;
+            if (ready) updateLine = `${state.downloaded} ready to install`;
+            else if (state.checking) updateLine = "checking for updates…";
+            else if (canDownload) updateLine = `update available: ${state.available}`;
+            else if (state.error) updateLine = "update status unavailable";
+            else if (state.checkedAt) updateLine = "up to date";
+            else updateLine = "update not checked";
+            ver.textContent = `${installed} - ${updateLine}`;
+            btnDownload.hidden = !canDownload;
+            btnInstall.hidden = !ready;
+            if (state.checking) say(status, "Checking for updates…", "");
+            else if (state.downloading != null) say(status, `Downloading ${state.downloading}%…`, "");
+            else if (state.error) say(status, state.error, "bad");
             else if (state.downloaded) say(status, "Downloaded. It installs when you press the button.", "ok");
             else say(status, state.available ? "A newer version is available." : "", state.available ? "ok" : "");
           };
-          updates.status().then((r) => paint(r?.data ?? {})).catch(() => {});
-          btnCheck?.addEventListener("click", async () => {
-            say(status, "Checking…", "");
-            const r = await updates.check();
-            paint(r?.data ?? r ?? {});
-          });
-          btnDownload?.addEventListener("click", async () => {
-            say(status, "Downloading…", "");
-            const r = await updates.download();
-            paint(r?.data ?? r ?? {});
-          });
-          btnInstall?.addEventListener("click", async () => {
-            say(status, "Restarting to install…", "");
-            await updates.install();
-          });
+          updates.status().then((r) => {
+            if (!requestStarted && r?.ok && r.data) paint({ ...r.data, checking: false });
+          }).catch(() => {});
+          async function runAction(action, progress, failure) {
+            if (pending) return;
+            pending = true;
+            requestStarted = true;
+            const buttons = [btnCheck, btnDownload, btnInstall];
+            for (const button of buttons) button.disabled = true;
+            if (action === "check") paint({ available: null, checkedAt: null, checking: true, error: null });
+            else say(status, progress, "");
+            try {
+              const r = await updates[action]();
+              if (!r?.ok || r.data?.ok === false || !r.data) throw new Error("Update action did not complete");
+              if (action !== "install") paint({ ...r.data, checking: false });
+            } catch {
+              paint({ checking: false, downloading: null, error: failure });
+            } finally {
+              pending = false;
+              for (const button of buttons) button.disabled = false;
+            }
+          }
+          btnCheck?.addEventListener("click", () => runAction("check", "Checking…", "Could not check for updates. Try again."));
+          btnDownload?.addEventListener("click", () => runAction("download", "Downloading…", "Could not download the update. Try again."));
+          btnInstall?.addEventListener("click", () => runAction("install", "Restarting to install…", "Could not restart to install the update. Try again."));
         })();
 
         $("open-logs").addEventListener("click", async () => {
@@ -537,11 +667,10 @@
 
       // ── microphone diagnostics ──────────────────────────────────────
       // Four layers produce the same symptom — silence: permission, device, input
-      // level, transcriber. Each is inspected and named here, and every step goes
-      // into main.log, so "it didn't hear me" is answerable from disk instead of
-      // from memory.
+      // level, transcriber. Keep the transcript and raw errors in the live result
+      // only. The log and copied report use fixed outcomes, never provider text.
       const micLog = (msg) => { try { void appBridge?.log?.(`mic: ${msg}`); } catch (_) {} };
-      let micStream = null, micPeak = -100, micInfo = {}, lastMicResult = "not run";
+      let micStream = null, micPeak = -100, micInfo = {}, lastMicOutcome = "not run";
       let micFrames = 0, micCtxState = "(none)";
 
       const pct = (db) => Math.max(0, Math.min(100, Math.round(((db + 60) / 60) * 100)));
@@ -563,8 +692,8 @@
             inputs.map((d, i) => `<option value="${d.deviceId}">${d.label || `Microphone ${i + 1}`}</option>`).join("");
           if (chosen) sel.value = chosen;
           micLog(`devices=${inputs.length} [${inputs.map((d) => d.label || "(unlabelled)").join(" | ")}]`);
-        } catch (err) {
-          micLog(`enumerateDevices failed ${err?.name}: ${err?.message}`);
+        } catch {
+          micLog("enumerateDevices failed");
         }
       }
 
@@ -591,8 +720,8 @@
             requestAnimationFrame(tick);
           };
           tick();
-        } catch (err) {
-          micLog(`meter failed ${err?.message}`);
+        } catch {
+          micLog("meter failed");
         }
       }
 
@@ -624,7 +753,7 @@
             : name === "NotFoundError" ? " — no input device is present"
             : name === "NotReadableError" ? " — another app is holding the device"
             : "";
-          micLog(`getUserMedia failed ${name}: ${err?.message}`);
+          micLog("getUserMedia failed");
           say($("mic-status"), `${name}${hint}`, "err");
           return null;
         }
@@ -670,14 +799,14 @@
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok || !data?.ok) {
-              lastMicResult = `${res.status} ${data?.error || "transcription failed"}`;
-              micLog(`transcribe ${res.status} ${JSON.stringify(data).slice(0, 200)}`);
-              $("mic-result").textContent = `Failed: ${lastMicResult}`;
+              lastMicOutcome = "transcription failed" + (Number.isInteger(res.status) ? " (HTTP " + res.status + ")" : "");
+              micLog(lastMicOutcome);
+              $("mic-result").textContent = `Failed: ${res.status} ${data?.error || "transcription failed"}`;
               say(status, "The transcriber refused that clip.", "err");
               return;
             }
-            lastMicResult = data.text || "(empty transcript)";
-            micLog(`transcribe ok ms=${data.ms} model=${data.model} text="${(data.text || "").slice(0, 120)}"`);
+            lastMicOutcome = data.text ? "speech detected" : "no words detected";
+            micLog("transcribe ok: " + lastMicOutcome);
             const facts = `peak ${micPeak.toFixed(0)} dBFS · frames ${micFrames} · ctx ${micCtxState} · track ${micInfo.readyState || "?"}`;
             $("mic-result").textContent = data.text
               ? `Heard: “${data.text}”  ·  ${data.ms} ms  ·  ${data.model}  ·  ${facts}`
@@ -690,9 +819,9 @@
                 }`;
             say(status, data.text ? "Transcribed." : "No words in that clip.", data.text ? "ok" : "err");
           } catch (err) {
-            lastMicResult = `${err?.name || "error"}: ${err?.message || ""}`;
-            micLog(`test threw ${lastMicResult}`);
-            say(status, lastMicResult, "err");
+            lastMicOutcome = "test failed";
+            micLog(lastMicOutcome);
+            say(status, `${err?.name || "error"}: ${err?.message || ""}`, "err");
           }
         });
       });
@@ -705,17 +834,21 @@
           `device: ${micInfo.label || "(none)"} rate=${micInfo.settings.sampleRate || "?"} ch=${micInfo.settings.channelCount || "?"}`,
           `peak: ${micPeak.toFixed(0)} dBFS · frames ${micFrames} · ctx ${micCtxState}`,
           `track: readyState=${micInfo.readyState || "?"} muted=${micInfo.muted ?? "?"}`,
-          `last result: ${lastMicResult}`,
+          `last result: ${lastMicOutcome}`,
           `log: ${$("logs-path").textContent || "(unknown)"}`,
         ].join("\n");
+        const fallback = $("mic-diagnostics");
         try {
           await navigator.clipboard.writeText(block);
-          say($("mic-copy-status"), "Copied.", "ok");
+          fallback.hidden = true;
+          fallback.textContent = "";
+          say($("mic-copy-status"), "Copied diagnostics without the transcript.", "ok");
+          micLog(`diagnostics copied peak=${micPeak.toFixed(0)}`);
         } catch (_) {
-          $("mic-result").textContent = block;
-          say($("mic-copy-status"), "Copy blocked — the block is shown above.", "err");
+          fallback.textContent = block;
+          fallback.hidden = false;
+          say($("mic-copy-status"), "Copy blocked. The diagnostics are shown below.", "err");
         }
-        micLog(`diagnostics copied peak=${micPeak.toFixed(0)}`);
       });
 
       if (appBridge) {

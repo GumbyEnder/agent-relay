@@ -53,12 +53,27 @@ function readFileSyncSafe(path) {
 const { createRequire } = await import("node:module");
 const require = createRequire(import.meta.url);
 
-const status = async (rt) => {
-  const res = await fetch(`http://${rt.host}:${rt.port}/api/buzzy/search-status`, {
-    headers: { authorization: `Bearer ${rt.token}` },
+// ── the surfaces that carry the signal today ────────────────────────────────
+// /api/buzzy/search-status was retired on 2026-11-04 (1506262b); the distinction
+// itself survived in the two places a user meets it — the settings bridge
+// (desktop/settings.mjs -> searchNeedsReconnect) and the CLI doctor. Read those,
+// not an endpoint that no longer exists.
+const bridgeStatus = async (dataDir) => {
+  const { createSettingsHandlers } = await import("../desktop/settings.mjs");
+  const handlers = createSettingsHandlers({
+    dataDir: () => dataDir,
+    cipher: {},
+    restart: async () => ({ restarted: false, started: false }),
   });
-  return res.json();
+  return handlers.status();
 };
+
+const doctorOf = (dir) =>
+  execFileSync(process.execPath, [join(ROOT, "bin", "beezilla.mjs"), "doctor"], {
+    cwd: ROOT,
+    env: { ...process.env, BZ_DATA_DIR: dir, BZ_RUNTIME: "local" },
+    encoding: "utf8",
+  });
 
 // ── 1. a live managed credential ────────────────────────────────────────────
 {
@@ -70,11 +85,11 @@ const status = async (rt) => {
   });
   const { child, rt } = await boot(dir);
   check("runtime boots with a live managed credential", Boolean(rt));
-  if (rt) {
-    const s = await status(rt);
-    check("search is available through our gateway", s.available === true && s.provider === "beezilla", JSON.stringify(s));
-    check("a live credential is not flagged for reconnect", !s.needsReconnect, JSON.stringify(s));
-  }
+  const s = await bridgeStatus(dir);
+  check("search is available through our gateway", s.search?.provider === "beezilla", JSON.stringify(s.search));
+  check("a live credential is not flagged for reconnect", !s.searchNeedsReconnect, JSON.stringify(s.searchNeedsReconnect));
+  const doctor = doctorOf(dir);
+  check("doctor does not call a live session expired", !/session expired/i.test(doctor), firstLine(doctor, /web search/i));
   child.kill("SIGTERM");
   await sleep(2500);
   rmSync(dir, { recursive: true, force: true });
@@ -88,46 +103,26 @@ const status = async (rt) => {
     gateway: "https://search.beezilla.ai/v1/search",
     expiresAt: new Date(Date.now() - 60_000).toISOString(),
   });
-  const { child, rt } = await boot(dir);
-  if (rt) {
-    const s = await status(rt);
-    check("an expired session is NOT available", s.available === false, JSON.stringify(s));
-    check("...and is reported as needing a reconnect", s.needsReconnect === true, JSON.stringify(s));
+  const s = await bridgeStatus(dir);
+  check("an expired session is NOT available", s.search === null, JSON.stringify(s.search));
+  check("...and is reported as needing a reconnect", s.searchNeedsReconnect === true, JSON.stringify(s.searchNeedsReconnect));
 
-    const doctor = execFileSync(process.execPath, [join(ROOT, "bin", "beezilla.mjs"), "doctor"], {
-      cwd: ROOT,
-      env: { ...process.env, BZ_DATA_DIR: dir, BZ_RUNTIME: "local" },
-      encoding: "utf8",
-    });
-    check("doctor says 'session expired', not 'not configured'", /session expired/i.test(doctor), firstLine(doctor, /web search/i));
-    check("doctor tells the user to reconnect", /reconnect/i.test(doctor), "named the fix");
-    check("doctor still offers the BYOK escape hatch", /your own Brave key/i.test(doctor), "byok mentioned");
-  } else {
-    check("runtime boots with an expired credential", false, "no runtime.json");
-  }
-  child.kill("SIGTERM");
-  await sleep(2500);
+  const doctor = doctorOf(dir);
+  check("doctor says 'session expired', not 'not configured'", /session expired/i.test(doctor), firstLine(doctor, /web search/i));
+  check("doctor tells the user to reconnect", /reconnect/i.test(doctor), "named the fix");
+  check("doctor still offers the BYOK escape hatch", /your own Brave key/i.test(doctor), "byok mentioned");
   rmSync(dir, { recursive: true, force: true });
 }
 
 // ── 3. never configured at all ──────────────────────────────────────────────
 {
   const dir = mkdtempSync(join(tmpdir(), "bz-rc-none-"));
-  const { child, rt } = await boot(dir);
-  if (rt) {
-    const s = await status(rt);
-    check("a fresh install is unavailable", s.available === false, JSON.stringify(s));
-    check("a fresh install is not 'expired'", !s.needsReconnect, JSON.stringify(s));
+  const s = await bridgeStatus(dir);
+  check("a fresh install is unavailable", s.search === null && s.music === null, JSON.stringify(s.search));
+  check("a fresh install is not 'expired'", !s.searchNeedsReconnect, JSON.stringify(s.searchNeedsReconnect));
 
-    const doctor = execFileSync(process.execPath, [join(ROOT, "bin", "beezilla.mjs"), "doctor"], {
-      cwd: ROOT,
-      env: { ...process.env, BZ_DATA_DIR: dir, BZ_RUNTIME: "local" },
-      encoding: "utf8",
-    });
-    check("doctor says 'not configured' for a fresh install", /not configured/i.test(doctor), firstLine(doctor, /web search/i));
-  }
-  child.kill("SIGTERM");
-  await sleep(2500);
+  const doctor = doctorOf(dir);
+  check("doctor says 'not configured' for a fresh install", /not configured/i.test(doctor), firstLine(doctor, /web search/i));
   rmSync(dir, { recursive: true, force: true });
 }
 

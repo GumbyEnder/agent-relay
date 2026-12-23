@@ -15,9 +15,9 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RuntimeSupervisor } from "./supervisor.mjs";
-import { ROOT, runtimeLib } from "./paths.mjs";
+import { ROOT } from "./paths.mjs";
 import { installLogging, logLine, logPaths } from "./logger.mjs";
-import { connectAccount } from "./connect.mjs";
+import { browserSignIn, cloudBaseUrl, connectAccount, DEFAULT_CLOUD_URL } from "./connect.mjs";
 
 // FIRST, before anything that can throw. 0.2.0 died at module-link time and left
 // no trace anywhere; every launch now writes a session block to
@@ -43,6 +43,8 @@ installLogging({
 
 const supervisor = new RuntimeSupervisor({
   root: ROOT,
+  // Read the current stores on each start, never from a previous engine's mirror.
+  runtimeEnv: () => settingsHandlers.runtimeEnv(),
   onLog: (line) => console.log(line),
 });
 
@@ -101,80 +103,6 @@ function saveIdentity(account) {
 }
 
 /**
- * Decrypt the stored inference key into the environment the runtime inherits.
- * safeStorage only works after `app.whenReady()`, so this cannot run at module
- * load — and it must run again after the user saves a key, before the restart.
- *
- * Async only because the inference library is loaded from the runtime tree at
- * call time (see paths.mjs); a missing file becomes a sentence, not a crash.
- */
-async function applyStoredInferenceToEnv() {
-  try {
-    const { loadInference, isExpired } = await runtimeLib("scripts/lib/inference.mjs");
-    const inf = loadInference(supervisor.dataDir, {
-      decrypt: (buf) => safeStorage.decryptString(Buffer.from(buf)),
-    });
-    if (inf && inf.provider === "beezilla" && isExpired(inf)) {
-      // Expiry is a session problem: refuse by name instead of spending a request
-      // that comes back 401 and reads as "your key is wrong".
-      delete process.env.BZ_CHAT_KEY;
-      delete process.env.BZ_CHAT_BASE_URL;
-      delete process.env.BZ_CHAT_MODEL;
-      delete process.env.BZ_MUSIC_VIA_GATEWAY;
-      process.env.BZ_MANAGED_EXPIRED = "1";
-      console.warn("[desktop] BeeZilla token expired — Settings will ask you to reconnect");
-      return;
-    }
-    delete process.env.BZ_MANAGED_EXPIRED;
-    if (inf?.key) {
-      process.env.BZ_CHAT_KEY = inf.key;
-      if (inf.baseUrl) process.env.BZ_CHAT_BASE_URL = inf.baseUrl;
-      if (inf.model) process.env.BZ_CHAT_MODEL = inf.model;
-      // Managed music rides the same short-lived gateway token as chat: the app holds
-      // no music key at all, and quota/plan are enforced on our side. BYOK installs
-      // (provider "byok") keep using their own ElevenLabs key from Settings.
-      if (inf.provider === "beezilla" && inf.baseUrl) process.env.BZ_MUSIC_VIA_GATEWAY = inf.baseUrl;
-      else delete process.env.BZ_MUSIC_VIA_GATEWAY;
-      console.log(`[desktop] inference: ${inf.provider} (stored${inf.encrypted ? ", encrypted" : ""})`);
-      return;
-    }
-  } catch (err) {
-    // A store we cannot decrypt must not take the app down — chat refuses by name.
-    console.warn("[desktop] could not read the stored inference key:", err instanceof Error ? err.message : err);
-  }
-  delete process.env.BZ_CHAT_KEY;
-  delete process.env.BZ_CHAT_BASE_URL;
-  delete process.env.BZ_CHAT_MODEL;
-  delete process.env.BZ_MUSIC_VIA_GATEWAY;
-}
-
-/**
- * ElevenLabs key → BZ_ELEVEN_KEY before the runtime is spawned.
- *
- * The local runtime reads credentials from the environment at module load, and a
- * desktop install has no environment of its own — so this is the only path by
- * which the Music button can ever be configured (it answered `not_configured` on
- * every install until this existed). Same rule as inference: a store we cannot
- * read must not take the app down, it must refuse by name.
- */
-async function applyStoredMusicToEnv() {
-  try {
-    const { resolveMusicKey } = await runtimeLib("scripts/lib/music-keys.mjs");
-    const found = resolveMusicKey(supervisor.dataDir, {
-      decrypt: (buf) => safeStorage.decryptString(Buffer.from(buf)),
-    });
-    if (found?.key) {
-      process.env.BZ_ELEVEN_KEY = found.key;
-      console.log(`[desktop] music: ${found.provider} (${found.source}${found.encrypted ? ", encrypted" : ""})`);
-      return;
-    }
-  } catch (err) {
-    console.warn("[desktop] could not read the stored music key:", err instanceof Error ? err.message : err);
-  }
-  delete process.env.BZ_ELEVEN_KEY;
-}
-
-/**
  * Settings IPC. `safeStorage` is only usable after `app.whenReady()`, so the
  * handlers are built there — but they are plain functions, so the contract can be
  * tested without a display (see scripts/test-desktop-settings.mjs).
@@ -193,12 +121,7 @@ function registerSettingsIpc() {
         encrypt: (s) => safeStorage.encryptString(s),
         decrypt: (b) => safeStorage.decryptString(Buffer.from(b)),
       },
-      beforeRestart: async () => {
-        // Identity first: the runtime reads BZ_LOCAL_OWNER_* at spawn.
-        applyIdentityToEnv();
-        await applyStoredInferenceToEnv();
-        await applyStoredMusicToEnv();
-      },
+      beforeRestart: applyIdentityToEnv,
     });
 
     const wrap = (fn) => async (_event, payload) => {
@@ -221,8 +144,7 @@ function registerSettingsIpc() {
     // so the UI can say "updates are off on this build" instead of showing nothing).
     ipcMain.handle("beezilla:update:status", wrap(() => ({ version: app.getVersion(), ...updateState })));
     ipcMain.handle("beezilla:update:check", wrap(async () => {
-      if (!updaterRef) updaterRef = await installUpdater();
-      else await updaterRef.checkForUpdates().catch((err) => logLine(`[update] check failed: ${err?.message ?? err}`));
+      await checkDesktopUpdates();
       return { version: app.getVersion(), ...updateState };
     }));
     ipcMain.handle("beezilla:update:download", wrap(async () => {
@@ -231,7 +153,7 @@ function registerSettingsIpc() {
       return { version: app.getVersion(), ...updateState };
     }));
     ipcMain.handle("beezilla:update:install", wrap(async () => {
-      if (!updaterRef) return { ok: false, error: "updates are not available on this build" };
+      if (!updaterRef || !updateState.downloaded) return { ok: false, error: "No downloaded update is ready to install." };
       // Never restart mid-conversation without being asked: this handler only runs
       // when the owner presses the button.
       setImmediate(() => updaterRef.quitAndInstall(false, true));
@@ -273,6 +195,7 @@ function registerSettingsIpc() {
 // touch threw ReferenceError inside a promise — silently, because nothing logged.
 let updateState = { available: null, downloaded: null, downloading: null, error: null, checkedAt: null };
 let updaterRef = null;
+let updateCheckPromise = null;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -320,6 +243,7 @@ function installMenu() {
         ],
       },
       { label: "Edit", submenu: [{ role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
+      { label: "View", submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }] },
     ]),
   );
 }
@@ -368,7 +292,55 @@ function settingsWindowFor(url) {
  */
 let accountBusy = null;
 
+const browserSession = browserSignIn();
+
+function signedInViaBrowser() {
+  try { return JSON.parse(readFileSync(identityFile(), "utf8")).signIn === "browser"; }
+  catch { return false; }
+}
+
+async function connectInBrowser() {
+  let notice;
+  return browserSession.connect({
+    version: app.getVersion(),
+    show: async code => {
+      notice = new BrowserWindow({
+        width: 480, height: 500, title: "Connect BeeZilla", autoHideMenuBar: true,
+        webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+      });
+      // This local window only displays the validated public comparison code.
+      const html = `<!doctype html><html lang="en"><meta charset="utf-8">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+        <title>Connect BeeZilla</title><body style="background:#151515;color:white;font:20px/1.4 system-ui;padding:14px">
+        <h1 style="font-size:26px">Check your browser</h1>
+        <p>Choose “Email me a sign-in link”. Open the email, then check that BeeZilla desktop shows this code:</p>
+        <p style="font-size:32px;margin:0;color:#ffdb64"><strong>${code}</strong></p>
+        <p>Approve only if the codes match. Leave this window open, or close it to cancel.</p><p>The browser connection lasts until you quit BeeZilla or sign out.</p></body></html>`;
+      await notice.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
+    },
+    open: url => shell.openExternal(url),
+    isOpen: () => Boolean(notice && !notice.isDestroyed()),
+    close: () => { if (notice && !notice.isDestroyed()) notice.destroy(); },
+  });
+}
+
 async function mintManagedCredential({ interactive }) {
+  // Email links open in the system browser. Only a signed-in person there
+  // can approve the code displayed on this computer. The existing embedded
+  // password path and explicitly configured development hosts stay separate.
+  if (cloudBaseUrl() === DEFAULT_CLOUD_URL && !process.env.BZ_CONNECT_TEST) {
+    if (!interactive) {
+      if (browserSession.active || signedInViaBrowser()) return browserSession.refresh();
+    } else {
+      const { response } = await dialog.showMessageBox({
+        title: "Connect BeeZilla", message: "How would you like to sign in?",
+        detail: "Use an email link in your browser or enter your password in the app. If you use a link, you may need to reconnect after quitting BeeZilla.",
+        buttons: ["Email link in browser", "Use password", "Cancel"], defaultId: 0, cancelId: 2,
+      });
+      if (response === 0) return connectInBrowser();
+      if (response !== 1) return { ok: false, cancelled: true, error: "Sign-in cancelled." };
+    }
+  }
   const win = new BrowserWindow({
     width: 520,
     height: 760,
@@ -381,7 +353,7 @@ async function mintManagedCredential({ interactive }) {
 
   // A hidden window still needs a load to finish before executeJavaScript runs; the
   // outcome is the same either way, so the flow does not branch on visibility.
-  return connectAccount({
+  const result = await connectAccount({
     // undefined lets connectAccount resolve the baked default; an env value overrides.
     baseUrl: process.env.BZ_CLOUD_URL || undefined,
     open: (url) => win.loadURL(url),
@@ -394,6 +366,8 @@ async function mintManagedCredential({ interactive }) {
     signInDeadlineMs: interactive ? Number(process.env.BZ_CONNECT_DEADLINE_MS ?? 180_000) : 0,
     pollMs: interactive ? 2_000 : 0,
   });
+  if (result.ok && browserSession.active) await browserSession.disconnect();
+  return result;
 }
 
 /**
@@ -414,6 +388,7 @@ async function refreshManagedAccount({ interactive = false } = {}) {
   try {
     const outcome = await mintManagedCredential({ interactive });
 
+    if (outcome.cancelled) return { ok: false, cancelled: true, error: outcome.error };
     if (!outcome.ok) {
       console.warn(
         `[desktop] ${interactive ? "connect" : "refresh"}: ${outcome.error}${outcome.needsSignIn ? " (needs sign-in)" : ""}`,
@@ -440,7 +415,7 @@ async function refreshManagedAccount({ interactive = false } = {}) {
 
     // Who signed in — saved before the credential so the restart that follows picks
     // the name up in the same pass.
-    if (outcome.account) saveIdentity(outcome.account);
+    if (outcome.account) saveIdentity(browserSession.active ? { ...outcome.account, signIn: "browser" } : outcome.account);
 
     const saved = await settingsHandlers.saveInference({
       provider: "beezilla",
@@ -450,11 +425,14 @@ async function refreshManagedAccount({ interactive = false } = {}) {
       expiresAt: outcome.expiresAt,
     });
     logLine(
-      `[desktop] ${interactive ? "connect" : "refresh"}: BeeZilla inference minted (expires ${outcome.expiresAt ?? "unknown"}), runtime ${saved.started ? "started" : "restarted"}`,
+      `[desktop] ${interactive ? "connect" : "refresh"}: BeeZilla inference minted (expires ${outcome.expiresAt ?? "unknown"})`,
     );
 
     // Search is a second capability and is allowed to be missing: a 503 must never
     // undo a working inference credential.
+    // Each successful store attempts its own restart. Only the last attempt
+    // tells Settings whether BeeZilla is ready, even if the first one failed.
+    let runtime = saved;
     let searchSaved = null;
     if (outcome.search?.ok) {
       try {
@@ -463,6 +441,7 @@ async function refreshManagedAccount({ interactive = false } = {}) {
           gateway: outcome.search.endpoint,
           expiresAt: outcome.search.expiresAt,
         });
+        runtime = res;
         searchSaved = res.saved;
         logLine(`[desktop] ${interactive ? "connect" : "refresh"}: BeeZilla search minted (expires ${outcome.search.expiresAt ?? "unknown"})`);
       } catch (err) {
@@ -474,11 +453,13 @@ async function refreshManagedAccount({ interactive = false } = {}) {
       console.warn(`[desktop] connect: search token unavailable — ${outcome.search.error}`);
     }
 
+    const state = runtime.started ? "started" : runtime.restarted ? "restarted" : "not ready";
+    logLine(`[desktop] ${interactive ? "connect" : "refresh"}: runtime ${state}`);
     return {
       ok: true,
       expiresAt: outcome.expiresAt ?? null,
-      restarted: saved.restarted ?? false,
-      started: saved.started ?? false,
+      restarted: runtime.restarted ?? false,
+      started: runtime.started ?? false,
       savedTo: saved.saved?.key,
       searchSaved,
       // Kept in the shape the connect E2E test parses: a connect that silently
@@ -510,6 +491,8 @@ async function refreshManagedAccount({ interactive = false } = {}) {
  * the adopted name/email. The app stays usable: nothing configured, BYOK available.
  */
 async function signOutManagedAccount() {
+  const disconnected = await browserSession.disconnect();
+  if (!disconnected) console.warn("[desktop] Offline: revoke BeeZilla desktop on the connected devices page.");
   const identityDeleted = (() => {
     try {
       rmSync(identityFile(), { force: true });
@@ -583,7 +566,7 @@ async function createWindow() {
   const rt = await supervisor.start();
   console.log(`[desktop] runtime ready on ${rt.host}:${rt.port}`);
   // One check per launch, after the window is usable, never blocking start-up.
-  setTimeout(() => { installUpdater().then((u) => { if (u) updaterRef = u; }); }, 4000);
+  setTimeout(() => { void checkDesktopUpdates(); }, 4000);
   const base = `http://${rt.host}:${rt.port}`;
   runtimeBase = base;
 
@@ -756,7 +739,8 @@ async function createWindow() {
 
   // First run with nothing configured: chat can only refuse, so open the thing
   // that makes it usable instead of handing a new user a dead window.
-  if (!quiet && !process.env.BZ_CHAT_KEY) {
+  const inference = settingsHandlers.status().inference;
+  if (!quiet && (!inference || (inference.provider === "beezilla" && inference.expired))) {
     console.log("[desktop] onboarding: no inference configured — opening Settings");
     void openSettings();
   }
@@ -839,8 +823,7 @@ function installMediaPermissions() {
  * can be days behind the server it talks to and the owner has no way to know.
  *
  * Deliberately not silent: check on launch, download nothing until the owner says
- * so, and never restart under them mid-sentence. Prereleases are opt-in through
- * BZ_UPDATE_PRERELEASE (every build today is one).
+ * so, and never install on ordinary quit. The configured feed serves the desktop channel.
  */
 async function installUpdater() {
   // Every exit from here says why. Silent returns are how the updater would ship
@@ -887,7 +870,7 @@ async function installUpdater() {
     debug: () => {},
   };
   updater.autoDownload = false;
-  updater.autoInstallOnAppQuit = true;
+  updater.autoInstallOnAppQuit = false;
   // BZ-D1: the GitHub provider resolved the release through `releases/latest`,
   // which is the newest NON-prerelease in this repo — the web release v0.3.0 —
   // so it asked for releases/download/v0.3.0/latest.yml and 404'd, forever.
@@ -913,37 +896,56 @@ async function installUpdater() {
   } catch (err) {
     logLine(`[update] feed config unreadable: ${err?.message ?? err}`);
   }
-  updater.on("update-available", (info) => {
-    updateState = { ...updateState, available: info?.version ?? null, error: null };
-    logLine(`[update] ${info?.version} available (installed ${app.getVersion()})`);
-  });
-  updater.on("update-not-available", () => {
-    updateState = { ...updateState, available: null, checkedAt: Date.now() };
-    logLine(`[update] up to date (${app.getVersion()})`);
-  });
   updater.on("download-progress", (p) => {
     updateState = { ...updateState, downloading: Math.round(p?.percent ?? 0) };
   });
   updater.on("update-downloaded", (info) => {
-    updateState = { ...updateState, downloaded: info?.version ?? null, downloading: null };
+    updateState = { ...updateState, downloaded: info?.version ?? null, downloading: null, error: null };
     logLine(`[update] ${info?.version} downloaded — waiting for the owner`);
   });
   updater.on("error", (err) => {
-    updateState = { ...updateState, error: String(err?.message ?? err) };
+    updateState = { ...updateState, downloading: null };
     logLine(`[update] error: ${err?.message ?? err}`);
   });
-  try {
-    // Bound the whole check: a check that never answers must read as "no answer",
-    // not as "fine".
-    await Promise.race([
-      updater.checkForUpdates(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("no answer within 25 s")), 25_000)),
-    ]);
-    logLine(`[update] check finished (state ${JSON.stringify(updateState)})`);
-  } catch (err) {
-    logLine(`[update] check failed: ${err?.message ?? err}`);
-  }
   return updater;
+}
+
+function checkDesktopUpdates() {
+  if (updateCheckPromise) return updateCheckPromise;
+  updateState = { ...updateState, available: null, checkedAt: null, checking: true, error: null };
+  updateCheckPromise = runDesktopUpdateCheck().finally(() => {
+    updateState = { ...updateState, checking: false };
+    updateCheckPromise = null;
+  });
+  return updateCheckPromise;
+}
+
+async function runDesktopUpdateCheck() {
+  let timer;
+  try {
+    updaterRef ??= await installUpdater();
+    if (!updaterRef) {
+      updateState = { ...updateState, error: "Updates are unavailable in this build." };
+      return;
+    }
+    // Use the result from this check. Late events from a timed-out check
+    // must not replace the failure with an unrelated "up to date" state.
+    const result = await Promise.race([
+      updaterRef.checkForUpdates(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("no answer within 25 s")), 25_000);
+      }),
+    ]);
+    const available = result?.isUpdateAvailable === true ? result?.updateInfo?.version : null;
+    if (result?.isUpdateAvailable !== false && !available) throw new Error("no usable update result");
+    updateState = { ...updateState, available, checkedAt: Date.now(), error: null };
+    logLine(available ? `[update] ${available} available` : "[update] up to date");
+  } catch (err) {
+    updateState = { ...updateState, available: null, checkedAt: null, error: "Could not check for updates. Try again." };
+    logLine(`[update] check failed: ${err?.message ?? err}`);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 app.whenReady().then(async () => {
@@ -952,15 +954,14 @@ app.whenReady().then(async () => {
 
   try {
     applyIdentityToEnv();
-    await applyStoredInferenceToEnv();
-    await applyStoredMusicToEnv();
     settingsHandlers = await registerSettingsIpc();
     // A stored managed token lapses 15 minutes after it was minted, so a launch the
     // next morning always starts expired. Try to mint a fresh one with the cloud
     // session Electron still holds BEFORE the window opens: the ordinary case then
     // never shows the owner an expiry at all. A silent attempt (hidden window, one
     // try, no polling) — if the session is gone, the page offers sign-in instead.
-    if (process.env.BZ_MANAGED_EXPIRED === "1") {
+    const initial = settingsHandlers.status().inference;
+    if (initial?.provider === "beezilla" && initial.expired) {
       logLine("[desktop] managed token expired — attempting a silent re-mint before the window opens");
       const refreshed = await refreshManagedAccount({ interactive: false });
       if (refreshed.ok) logLine(`[desktop] silent re-mint ok (expires ${refreshed.expiresAt ?? "unknown"})`);
@@ -1000,7 +1001,7 @@ app.on("before-quit", async (event) => {
   quitting = true;
   event.preventDefault();
   try {
-    await supervisor.stop();
+    await Promise.all([supervisor.stop(), browserSession.disconnect()]);
   } finally {
     app.exit(0);
   }
