@@ -85,6 +85,11 @@ function world(address) {
     // What talkAs touches besides the address.
     bzAgent: null,
     paintVoice() {}, resetContextMeter() {}, resetDraftGate() {}, renderChatMessages() {}, updateChrome() {},
+    // #862 added "save the outgoing draft before switching agents" as an
+    // advanceChatEpoch() call inside talkAs (green at a27073ab the call lived
+    // outside it, so this stub didn't exist); a pure side-effect hook — a no-op
+    // keeps the address assertions the judges.
+    advanceChatEpoch() {},
     scrollTo() {}, dispatchEvent() {}, StorageEvent: class {},
     document: { getElementById: () => null, documentElement: { classList: { contains: () => false } } },
   };
