@@ -5,6 +5,8 @@ import { toGraphRows, validateOrchestration, type OrchSpec } from "./orchestrati
  * Graphs are authored once and run many times. Saving replaces the node and
  * edge rows for that graph inside one transaction, because a half-written graph
  * (nodes without their edges) is not a valid graph and must never be visible.
+ * The parent write's row lock is held through the revision, child replacement
+ * and retention, so concurrent saves cannot mix different versions' rows.
  *
  * The authored `spec` on buzzy_graphs is the exact JSON the whiteboard sent; it
  * is what a run freezes into buzzy_graph_runs.spec, so it is the reproducibility
@@ -95,47 +97,50 @@ export function validateGraph(input: unknown): { ok: true; graph: GraphInput } |
 
 export async function saveGraph(userId: string, input: GraphInput, sqlIn?: Sql): Promise<{ id: string; version: number }> {
   const sql = sqlIn ?? await getSql();
-  const id = input.id || rid("graph");
-  const spec = JSON.stringify({ title: input.title, description: input.description ?? null, nodes: input.nodes, edges: input.edges });
+  if (!sql.transaction) throw new Error("This SQL client does not support graph transactions");
+  return sql.transaction(async (sql) => {
+    const id = input.id || rid("graph");
+    const spec = JSON.stringify({ title: input.title, description: input.description ?? null, nodes: input.nodes, edges: input.edges });
 
-  // One statement bumps the version and writes the revision snapshot together:
-  //   CTE bumped -> UPDATE ... RETURNING version
-  //   INSERT revisions SELECT ... FROM bumped
-  // If the UPDATE matches nothing, the INSERT inserts nothing, so a caller can
-  // tell "not mine" from "saved". The previous shape (SELECT, UPDATE, INSERT in
-  // three calls) could bump a version and lose its snapshot on a crash.
-  const bumped = await sql<{ revision: number }>`
-    WITH bumped AS (
-      UPDATE buzzy_graphs
-         SET title = ${input.title}, description = ${input.description ?? null},
-             spec = ${spec}::jsonb, version = version + 1, updated_at = now()
-       WHERE id = ${id} AND user_id = ${userId}
-      RETURNING version
-    ), rev AS (
-      INSERT INTO buzzy_graph_revisions (graph_id, user_id, revision, spec)
-      SELECT ${id}, ${userId}, version, ${spec}::jsonb FROM bumped
-      RETURNING revision
-    )
-    SELECT revision FROM rev
-  `;
-  if (!bumped.length) {
-    const made = await sql<{ revision: number }>`
-      WITH g AS (
-        INSERT INTO buzzy_graphs (id, user_id, title, description, spec)
-        VALUES (${id}, ${userId}, ${input.title}, ${input.description ?? null}, ${spec}::jsonb)
+    // One statement bumps the version and writes the revision snapshot together:
+    //   CTE bumped -> UPDATE ... RETURNING version
+    //   INSERT revisions SELECT ... FROM bumped
+    // If the UPDATE matches nothing, the INSERT inserts nothing, so a caller can
+    // tell "not mine" from "saved". The previous shape (SELECT, UPDATE, INSERT in
+    // three calls) could bump a version and lose its snapshot on a crash.
+    const bumped = await sql<{ revision: number }>`
+      WITH bumped AS (
+        UPDATE buzzy_graphs
+           SET title = ${input.title}, description = ${input.description ?? null},
+               spec = ${spec}::jsonb, version = version + 1, updated_at = now()
+         WHERE id = ${id} AND user_id = ${userId}
         RETURNING version
       ), rev AS (
         INSERT INTO buzzy_graph_revisions (graph_id, user_id, revision, spec)
-        SELECT ${id}, ${userId}, version, ${spec}::jsonb FROM g
+        SELECT ${id}, ${userId}, version, ${spec}::jsonb FROM bumped
         RETURNING revision
       )
       SELECT revision FROM rev
     `;
-    if (!made.length) throw new Error("could not save the graph");
-  }
-  await replaceChildren(sql, id, input.nodes, input.edges);
-  await trimRevisions(sql, id);
-  return { id, version: Number(bumped[0]?.revision ?? 1) };
+    if (!bumped.length) {
+      const made = await sql<{ revision: number }>`
+        WITH g AS (
+          INSERT INTO buzzy_graphs (id, user_id, title, description, spec)
+          VALUES (${id}, ${userId}, ${input.title}, ${input.description ?? null}, ${spec}::jsonb)
+          RETURNING version
+        ), rev AS (
+          INSERT INTO buzzy_graph_revisions (graph_id, user_id, revision, spec)
+          SELECT ${id}, ${userId}, version, ${spec}::jsonb FROM g
+          RETURNING revision
+        )
+        SELECT revision FROM rev
+      `;
+      if (!made.length) throw new Error("could not save the graph");
+    }
+    await replaceChildren(sql, id, input.nodes, input.edges);
+    await trimRevisions(sql, id);
+    return { id, version: Number(bumped[0]?.revision ?? 1) };
+  });
 }
 
 /** 50 retained snapshots per graph. Old ones are dropped, never the newest. */
@@ -198,47 +203,50 @@ export async function saveOrchestrationGraph(
   const sql = sqlIn ?? await getSql();
   const rows = toGraphRows(spec);
 
-  const bumped = opts?.createOnly ? [] : await sql<{ revision: number }>`
-    WITH bumped AS (
-      UPDATE buzzy_graphs
-         SET title = ${spec.name}, description = ${spec.description ?? null},
-             spec = ${JSON.stringify(spec)}::jsonb, version = version + 1, updated_at = now()
-       WHERE id = ${id} AND user_id = ${userId}
-         AND (${opts?.expectVersion ?? null}::int IS NULL OR version = ${opts?.expectVersion ?? null}::int)
-      RETURNING version
-    ), rev AS (
-      INSERT INTO buzzy_graph_revisions (graph_id, user_id, revision, spec)
-      SELECT ${id}, ${userId}, version, ${JSON.stringify(spec)}::jsonb FROM bumped
-      RETURNING revision
-    )
-    SELECT revision FROM rev
-  `;
-  let version = Number(bumped[0]?.revision ?? 0);
-  if (!version && opts?.expectVersion !== undefined) {
-    // Asked to replace one version and it is not there any more: someone saved since.
-    throw Object.assign(new Error("The orchestration changed since it was read."), { code: "changed" });
-  }
-  if (!version) {
-    const made = await sql<{ revision: number }>`
-      WITH g AS (
-        INSERT INTO buzzy_graphs (id, user_id, title, description, spec)
-        VALUES (${id}, ${userId}, ${spec.name}, ${spec.description ?? null}, ${JSON.stringify(spec)}::jsonb)
-        ON CONFLICT (id) DO NOTHING
+  if (!sql.transaction) throw new Error("This SQL client does not support graph transactions");
+  return sql.transaction(async (sql) => {
+    const bumped = opts?.createOnly ? [] : await sql<{ revision: number }>`
+      WITH bumped AS (
+        UPDATE buzzy_graphs
+           SET title = ${spec.name}, description = ${spec.description ?? null},
+               spec = ${JSON.stringify(spec)}::jsonb, version = version + 1, updated_at = now()
+         WHERE id = ${id} AND user_id = ${userId}
+           AND (${opts?.expectVersion ?? null}::int IS NULL OR version = ${opts?.expectVersion ?? null}::int)
         RETURNING version
       ), rev AS (
         INSERT INTO buzzy_graph_revisions (graph_id, user_id, revision, spec)
-        SELECT ${id}, ${userId}, version, ${JSON.stringify(spec)}::jsonb FROM g
+        SELECT ${id}, ${userId}, version, ${JSON.stringify(spec)}::jsonb FROM bumped
         RETURNING revision
       )
       SELECT revision FROM rev
     `;
-    version = Number(made[0]?.revision ?? 0);
-    if (!version && opts?.createOnly) throw Object.assign(new Error("The orchestration was made meanwhile."), { code: "changed" });
-    if (!version) throw new Error("could not save the orchestration");
-  }
-  await replaceChildren(sql, id, rows.nodes, rows.edges);
-  await trimRevisions(sql, id);
-  return { id, version, spec: { ...spec, id } };
+    let version = Number(bumped[0]?.revision ?? 0);
+    if (!version && opts?.expectVersion !== undefined) {
+      // Asked to replace one version and it is not there any more: someone saved since.
+      throw Object.assign(new Error("The orchestration changed since it was read."), { code: "changed" });
+    }
+    if (!version) {
+      const made = await sql<{ revision: number }>`
+        WITH g AS (
+          INSERT INTO buzzy_graphs (id, user_id, title, description, spec)
+          VALUES (${id}, ${userId}, ${spec.name}, ${spec.description ?? null}, ${JSON.stringify(spec)}::jsonb)
+          ON CONFLICT (id) DO NOTHING
+          RETURNING version
+        ), rev AS (
+          INSERT INTO buzzy_graph_revisions (graph_id, user_id, revision, spec)
+          SELECT ${id}, ${userId}, version, ${JSON.stringify(spec)}::jsonb FROM g
+          RETURNING revision
+        )
+        SELECT revision FROM rev
+      `;
+      version = Number(made[0]?.revision ?? 0);
+      if (!version && opts?.createOnly) throw Object.assign(new Error("The orchestration was made meanwhile."), { code: "changed" });
+      if (!version) throw new Error("could not save the orchestration");
+    }
+    await replaceChildren(sql, id, rows.nodes, rows.edges);
+    await trimRevisions(sql, id);
+    return { id, version, spec: { ...spec, id } };
+  });
 }
 
 async function replaceChildren(
@@ -290,30 +298,35 @@ export async function deleteGraph(
 ): Promise<{ ok: true; runs: number } | { ok: false; code: "not_found" | "active_run"; status?: string }> {
   const sql = sqlIn ?? await getSql();
 
-  const owned = await sql<{ id: string }>`
-    SELECT id FROM buzzy_graphs WHERE id = ${graphId} AND user_id = ${userId} LIMIT 1
-  `;
-  if (!owned.length) return { ok: false, code: "not_found" };
+  if (!sql.transaction) throw new Error("This SQL client does not support graph transactions");
+  return sql.transaction(async (sql) => {
+    // A run INSERT takes a KEY SHARE lock on its graph through the foreign key.
+    // FOR UPDATE conflicts with that lock: wait for earlier inserts, then read
+    // their live runs in a fresh statement, and block later inserts until commit.
+    // A weaker FOR NO KEY UPDATE lock would still let new runs slip through.
+    const owned = await sql<{ id: string }>`
+      SELECT id FROM buzzy_graphs WHERE id = ${graphId} AND user_id = ${userId} LIMIT 1 FOR UPDATE
+    `;
+    if (!owned.length) return { ok: false, code: "not_found" };
 
-  const live = await sql<{ status: string }>`
-    SELECT status FROM buzzy_graph_runs
-     WHERE graph_id = ${graphId} AND user_id = ${userId}
-       AND status IN ('pending', 'running', 'awaiting_approval')
-     ORDER BY started_at DESC
-     LIMIT 1
-  `;
-  if (live.length) return { ok: false, code: "active_run", status: live[0]!.status };
+    const live = await sql<{ status: string }>`
+      SELECT status FROM buzzy_graph_runs
+       WHERE graph_id = ${graphId} AND user_id = ${userId}
+         AND status IN ('pending', 'running', 'awaiting_approval')
+       ORDER BY started_at DESC
+       LIMIT 1
+    `;
+    if (live.length) return { ok: false, code: "active_run", status: live[0]!.status };
 
-  const counted = await sql<{ n: number }>`
-    SELECT COUNT(*)::int AS n FROM buzzy_graph_runs WHERE graph_id = ${graphId} AND user_id = ${userId}
-  `;
-  const gone = await sql<{ id: string }>`
-    DELETE FROM buzzy_graphs WHERE id = ${graphId} AND user_id = ${userId} RETURNING id
-  `;
-  // Lost the race to a second delete in another tab: the row is gone either way,
-  // so the caller gets the same answer the second tab got.
-  if (!gone.length) return { ok: false, code: "not_found" };
-  return { ok: true, runs: Number(counted[0]?.n ?? 0) };
+    const counted = await sql<{ n: number }>`
+      SELECT COUNT(*)::int AS n FROM buzzy_graph_runs WHERE graph_id = ${graphId} AND user_id = ${userId}
+    `;
+    const gone = await sql<{ id: string }>`
+      DELETE FROM buzzy_graphs WHERE id = ${graphId} AND user_id = ${userId} RETURNING id
+    `;
+    if (!gone.length) return { ok: false, code: "not_found" };
+    return { ok: true, runs: Number(counted[0]?.n ?? 0) };
+  });
 }
 
 export async function listGraphs(userId: string, limit = 50): Promise<Array<{

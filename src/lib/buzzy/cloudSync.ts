@@ -7,7 +7,7 @@
  * that and make that clear to the user. That they have to deliberately want that change to be
  * pushed to the cloud for that to be done for them."
  *
- * Two sides, one codebase (docs/parity/PARITY.md): the website (the cloud, beezilla.net) and
+ * Two sides, one codebase (docs/parity/PARITY.md): the website (the cloud, app.beezilla.net) and
  * the BeeZilla app on a person's computer (BZ_RUNTIME=local, PGlite). This file is what both
  * sides share: which side a process is, the words that say the rule (the page, the agents and
  * the answers about BeeZilla all say these same sentences), and the list of what comes down
@@ -28,6 +28,7 @@
  *     anything else calls it.
  */
 import { createHash } from "node:crypto";
+import { CONSUMER_ORIGIN } from "@/lib/product-hosts";
 
 // ── Which side this process is ─────────────────────────────────────────────
 
@@ -36,8 +37,15 @@ export function isLocalRuntime(env: Record<string, string | undefined> = process
   return (env.BZ_RUNTIME ?? "").trim().toLowerCase() === "local";
 }
 
-/** The product's address since the split (docs/BUZZY-SERVICE-SPLIT.md). */
-export const DEFAULT_CLOUD_URL = "https://beezilla.net";
+/**
+ * The product's address since the host split (docs/BUZZY-SERVICE-SPLIT.md).
+ *
+ * It follows `CONSUMER_ORIGIN` rather than repeating the string: the desktop
+ * ships this default inside the app, so a second copy here is the kind of thing
+ * that keeps pointing at the old host for months after a move. `beezilla.net`
+ * is a marketing page now; the app is `app.beezilla.net`.
+ */
+export const DEFAULT_CLOUD_URL = CONSUMER_ORIGIN;
 
 /**
  * Where this computer's cloud is. BZ_SYNC_CLOUD_URL wins, then the desktop's own BZ_CLOUD_URL
@@ -296,8 +304,12 @@ export const SYNC_KINDS: readonly SyncKind[] = [
     kind: "document_version", noun: "document version", table: "buzzy_document_versions", pk: ["doc_id", "version"],
     key: ["doc_id", "version"], owned: false, owner: "t.doc_id IN (SELECT d.id FROM buzzy_documents d WHERE d.user_id = $1)",
     stamp: "GREATEST(t.sync_at, COALESCE(t.accepted_at, t.sync_at))",
-    columns: ["content", "created_at", "parent_version", "creator", "brief_revision", "expert", "policy_version", "review", "accepted_at", "accepted_by"],
-    json: ["brief_revision", "review"], times: ["created_at", "accepted_at"],
+    columns: ["content", "created_at", "parent_version", "creator", "brief_revision", "expert", "policy_version", "review", "accepted_at", "accepted_by", "artifact"],
+    // The kept Office file (migration 0103) is counted only while there is one, so a version that
+    // came down before files were kept is not taken as changed here.
+    edits: ["content", "created_at", "parent_version", "creator", "brief_revision", "expert", "policy_version", "review", "accepted_at", "accepted_by"],
+    laterEdits: ["artifact"],
+    json: ["brief_revision", "review", "artifact"], times: ["created_at", "accepted_at"],
   },
   {
     // Orchestrations: the spec is the record (orchestration.ts); it is saved through

@@ -7,6 +7,7 @@
  */
 
 import type { Sql } from "@/lib/db";
+import type { DocumentArtifact } from "./artifact";
 
 export interface MaterializedDoc {
   id: string;
@@ -21,6 +22,8 @@ export function documentIdForJob(jobId: string): string {
 
 /** Provenance recorded with every substantive version (BZ-F017). */
 export interface VersionProvenance {
+  /** Original output, never borrowed from the job's mutable latest artifact. */
+  artifact?: DocumentArtifact;
   /** The brief (slots) snapshot this version was generated from. */
   slots?: Record<string, string>;
   expert?: string | null;
@@ -63,6 +66,7 @@ export async function materializeDraft(
   `;
   const briefJson = provenance.slots ? JSON.stringify(provenance.slots) : null;
   const reviewJson = provenance.review ? JSON.stringify(provenance.review) : null;
+  const artifactJson = provenance.artifact ? JSON.stringify(provenance.artifact) : null;
   if (!existing.length) {
     await sql`
       INSERT INTO buzzy_documents (id, user_id, job_id, title, type, status, current_version, expert)
@@ -70,28 +74,33 @@ export async function materializeDraft(
     `;
     await sql`
       INSERT INTO buzzy_document_versions
-        (doc_id, version, content, parent_version, creator, brief_revision, expert, review)
+        (doc_id, version, content, parent_version, creator, brief_revision, expert, review, artifact)
       VALUES
         (${id}, 1, ${content}, NULL, ${provenance.creator ?? null}, ${briefJson}::jsonb,
-         ${provenance.expert ?? null}, ${reviewJson}::jsonb)
+         ${provenance.expert ?? null}, ${reviewJson}::jsonb, ${artifactJson}::jsonb)
     `;
     return { id, version: 1, changed: true };
   }
   const current = existing[0];
-  const latest = await sql<{ content: string }>`
-    SELECT content FROM buzzy_document_versions
+  const latest = await sql<{ content: string; artifact: DocumentArtifact | null }>`
+    SELECT content, artifact FROM buzzy_document_versions
     WHERE doc_id = ${id} AND version = ${current.current_version} LIMIT 1
   `;
-  if (latest.length && latest[0].content === content) {
+  const sameArtifact = !provenance.artifact || (
+    latest[0]?.artifact?.bytesB64 === provenance.artifact.bytesB64 &&
+    latest[0]?.artifact?.contentType === provenance.artifact.contentType &&
+    latest[0]?.artifact?.filename === provenance.artifact.filename
+  );
+  if (latest.length && latest[0].content === content && sameArtifact) {
     return { id, version: current.current_version, changed: false };
   }
   const nextVersion = current.current_version + 1;
   await sql`
     INSERT INTO buzzy_document_versions
-      (doc_id, version, content, parent_version, creator, brief_revision, expert, review)
+      (doc_id, version, content, parent_version, creator, brief_revision, expert, review, artifact)
     VALUES
       (${id}, ${nextVersion}, ${content}, ${current.current_version}, ${provenance.creator ?? null},
-       ${briefJson}::jsonb, ${provenance.expert ?? null}, ${reviewJson}::jsonb)
+       ${briefJson}::jsonb, ${provenance.expert ?? null}, ${reviewJson}::jsonb, ${artifactJson}::jsonb)
   `;
   // A revision re-opens review: an accepted document goes back to ready until
   // the new version is accepted (QA-20 material-scope invalidates approval),

@@ -148,6 +148,7 @@
     // "KEEP THIS BRIEF" / "KEEP THESE WORDS"). CR-17's rule, on the studio: a page
     // that did not read must not write.
     var loaded = false;
+    var renderPending = false;
     var selection = null; // {fromMs,toMs}
     var audioCtx = null;
 
@@ -263,7 +264,7 @@
       $("selLabel").textContent = selection
         ? "Selected " + fmt(selection.fromMs) + " – " + fmt(selection.toMs) + " (" + ((selection.toMs - selection.fromMs) / 1000).toFixed(1) + "s)"
         : "Selection too short — drag a longer passage.";
-      $("editBtn").disabled = !selection;
+      armRenders();
       $("playSel").disabled = !selection;
       drawWave(peaksCache);
     });
@@ -290,16 +291,9 @@
     window.addEventListener("resize", function () { drawWave(peaksCache); });
 
     // ── render ──────────────────────────────────────────────────────────
-    function renderRows() {
-      if (!state) return;
-      $("title").textContent = state.title || "Studio";
-      $("prompt").value = state.plan.prompt || "";
-      $("lyrics").value = state.plan.lyrics || "";
-      $("tempo").value = state.plan.tempo || "";
-      $("key").value = state.plan.key || "";
-      $("seconds").value = state.plan.seconds || 30;
-      $("planLine").textContent = state.musicConfigured === false ? "music provider not configured" : "";
-
+    // Instrument changes only redraw the chips. Repainting the whole form from
+    // state would replace the person's unsaved brief, lyrics and music details.
+    function renderInstruments() {
       var inst = state.plan.instruments || [];
       var list = $("instList");
       list.innerHTML = "";
@@ -312,11 +306,23 @@
         x.title = "Remove";
         x.addEventListener("click", function () {
           state.plan.instruments = inst.filter(function (n) { return n !== name; });
-          renderRows();
+          renderInstruments();
         });
         chip.appendChild(x);
         list.appendChild(chip);
       });
+    }
+
+    function renderRows() {
+      if (!state) return;
+      $("title").textContent = state.title || "Studio";
+      $("prompt").value = state.plan.prompt || "";
+      $("lyrics").value = state.plan.lyrics || "";
+      $("tempo").value = state.plan.tempo || "";
+      $("key").value = state.plan.key || "";
+      $("seconds").value = state.plan.seconds || 30;
+      $("planLine").textContent = state.musicConfigured === false ? "music provider not configured" : "";
+      renderInstruments();
 
       var versions = $("versions");
       versions.innerHTML = "";
@@ -428,10 +434,17 @@
     // The three buttons that write the form back. An unread track keeps them off, and
     // the handlers check again so a hidden path cannot slip a save through.
     function armWrites(on) {
-      ["savePlan", "saveLyrics", "renderBtn"].forEach(function (id) {
+      ["savePlan", "saveLyrics"].forEach(function (id) {
         var b = $(id);
         if (b) b.disabled = !on;
       });
+      armRenders();
+    }
+    // Selecting another passage must not unlock a paid request already in flight.
+    // Create track and Change this passage both re-render the same track.
+    function armRenders() {
+      $("renderBtn").disabled = !loaded || renderPending;
+      $("editBtn").disabled = !loaded || renderPending || !selection;
     }
     function canWrite() {
       if (loaded) return true;
@@ -458,50 +471,61 @@
       if (!state) state = { plan: { instruments: [] } };
       state.plan.instruments = (state.plan.instruments || []).concat([v]);
       e.target.value = "";
-      renderRows();
+      renderInstruments();
     });
 
     function busy(btn, label) {
+      var renders = btn.id === "renderBtn" || btn.id === "editBtn";
+      if (renders) { renderPending = true; armRenders(); }
       btn.disabled = true;
       var old = btn.textContent;
       btn.textContent = label;
-      return function () { btn.disabled = false; btn.textContent = old; };
+      return function () {
+        if (renders) { renderPending = false; armRenders(); }
+        else btn.disabled = !loaded;
+        btn.textContent = old;
+      };
     }
 
     $("savePlan").addEventListener("click", function () {
       if (!canWrite()) return;
       var done = busy(this, "Saving…");
       api("POST", { action: "save", jobId: jobId, plan: planFromForm() }).then(function (r) {
-        done();
         setStatus(r.ok ? "Brief saved." : (r.body.error || "Could not save."), r.ok ? "good" : "bad");
-      });
+      }).catch(function () {
+        setStatus("Could not confirm the brief was saved — check the connection and try again.", "bad");
+      }).finally(done);
     });
 
     $("saveLyrics").addEventListener("click", function () {
       if (!canWrite()) return;
       var done = busy(this, "Saving…");
       api("POST", { action: "save", jobId: jobId, plan: { lyrics: $("lyrics").value } }).then(function (r) {
-        done();
         setStatus(r.ok ? "Lyrics saved." : (r.body.error || "Could not save lyrics."), r.ok ? "good" : "bad");
-      });
+      }).catch(function () {
+        setStatus("Could not confirm the lyrics were saved — check the connection and try again.", "bad");
+      }).finally(done);
     });
 
     $("renderBtn").addEventListener("click", function () {
       if (!canWrite()) return;
+      if (renderPending) return;
       var btn = this;
       var done = busy(btn, "Composing…");
       setStatus("Composing the track — this takes as long as the track is long…");
       api("POST", { action: "render", jobId: jobId, plan: planFromForm(), actor: "user" }).then(function (r) {
-        done();
         if (!r.ok) { setStatus(r.body.error || "Could not create the track.", "bad"); return; }
         state = r.body.state;
         renderRows();
         setStatus("Track created — " + Math.round((r.body.bytes || 0) / 1024) + " KB.", "good");
-      });
+      }).catch(function () {
+        setStatus("Could not confirm the track was created — check the connection and try again.", "bad");
+      }).finally(done);
     });
 
     $("editBtn").addEventListener("click", function () {
       if (!canWrite()) return;
+      if (renderPending) return;
       var instruction = $("instruction").value.trim();
       if (!instruction) { setStatus("Say what should change in the selection.", "bad"); return; }
       if (!selection) { setStatus("Select a passage on the waveform first.", "bad"); return; }
@@ -512,7 +536,6 @@
         action: "edit", jobId: jobId, plan: planFromForm(), actor: "user",
         instruction: instruction, fromMs: selection.fromMs, toMs: selection.toMs,
       }).then(function (r) {
-        done();
         if (!r.ok) { setStatus(r.body.error || "Could not change that passage.", "bad"); return; }
         state = r.body.state;
         renderRows();
@@ -521,7 +544,9 @@
         $("playSel").disabled = true;
         $("selLabel").textContent = "Drag on the waveform to select a passage.";
         setStatus("Changed " + fmt(r.body.state && r.body.state.edits && r.body.state.edits[0] ? r.body.state.edits[0].fromMs : null) + " — new version created.", "good");
-      });
+      }).catch(function () {
+        setStatus("Could not confirm the passage was changed — check the connection and try again.", "bad");
+      }).finally(done);
     });
 
     var aiMounted = false;

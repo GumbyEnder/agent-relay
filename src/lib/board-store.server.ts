@@ -2,7 +2,8 @@
  * Durable board store (Postgres via DATABASE_URL, else PGLite).
  * All agent API + UI paths share this single source of truth.
  */
-import { getSql, type Sql } from "./db";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { getSql as getBaseSql, type Sql } from "./db";
 import {
   DEFAULT_PROJECT_ID,
   SEED_AGENTS,
@@ -65,6 +66,15 @@ const globalRef = globalThis as typeof globalThis & {
    */
   __arBoardChains__?: Map<string, Promise<unknown>>;
 };
+
+// A compound board operation must use the caller's transaction for EVERY board
+// read/write, including helpers reached through the facade. Other requests keep
+// using the base connection and wait on the normal board lock.
+const boardTransaction = new AsyncLocalStorage<Sql>();
+function getSql(): Promise<Sql> {
+  const tx = boardTransaction.getStore();
+  return tx ? Promise.resolve(tx) : getBaseSql();
+}
 
 function ts(n: number | null | undefined): Date | null {
   if (n == null) return null;
@@ -744,6 +754,9 @@ export async function ensureBoardReady(): Promise<void> {
 const GLOBAL_LOCK = "all";
 
 async function withLock<T>(fn: () => Promise<T>): Promise<T> {
+  // The transaction already owns the process lock; queuing a nested board call
+  // behind it would deadlock. Its SQL is scoped to that same transaction below.
+  if (boardTransaction.getStore()) return fn();
   const chains = (globalRef.__arBoardChains__ ??= new Map());
   const key = GLOBAL_LOCK;
   const prev = chains.get(key) ?? Promise.resolve();
@@ -1052,6 +1065,32 @@ async function coerceDoneLane(
 }
 
 export const durableBoard = {
+  /** Atomically persist board changes together with the caller's related rows. */
+  transaction: <T>(sql: Sql, fn: (tx: Sql) => Promise<T>): Promise<T> =>
+    withLock(async () => {
+      const current = boardTransaction.getStore();
+      if (current) return fn(current);
+      if (!sql.transaction) throw new Error("This SQL client does not support board transactions");
+      // Acquire the process lock BEFORE opening the transaction: PGlite queues
+      // outside queries until commit, so the opposite order can deadlock.
+      return sql.transaction((tx) => boardTransaction.run(tx, () => fn(tx)));
+    }),
+
+  /** Keep delivery/cost rows stable until the enclosing board transaction commits. */
+  lockMissions: async (missionIds: string[]): Promise<void> => {
+    const tx = boardTransaction.getStore();
+    if (!tx) throw new Error("Mission locks require a board transaction");
+    const ids = [...new Set(missionIds.filter(Boolean))];
+    if (!ids.length) return;
+    // The process queue cannot stop another server's delivery. Row locks also
+    // block its mission UPDATE, and a delivery that won the lock is visible to
+    // the caller's subsequent reads. Sort so overlapping sets lock consistently.
+    await tx.query(
+      "SELECT id FROM ar_missions WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE",
+      [ids],
+    );
+  },
+
   snapshot: (projectId?: string | null) =>
     withLock(async () => {
       const sql = await getSql();

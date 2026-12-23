@@ -130,7 +130,7 @@ for (const [m, want] of [
     /You cannot watch a video, so no picture can be drawn from it this turn/.test(server), true);
   expect("and the pasted own-asset link resolves before the lanes",
     /const pastedIds = pastedAssetIds\(message\);/.test(server) &&
-    /const attachedPictureIds = \[\.\.\.pastedPictureIds, \.\.\.ids\(req\.pictureIds, 4\)\]/.test(server), true);
+    /const attachedPictureIds = \[\.\.\.pastedPictureIds, \.\.\.lastAddedPictures\(ids\(req\.pictureIds, 4\)\)\]/.test(server), true);
 }
 
 console.log("");

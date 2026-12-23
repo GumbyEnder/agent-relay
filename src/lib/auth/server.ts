@@ -266,10 +266,10 @@ export const auth = betterAuth({
     },
   },
 
-  // Cache the session in the short-lived signed `session_data` cookie so reads
-  // (incl. the client's `/get-session`) skip the DB — this shrinks the "loading"
-  // window and reduces auth flicker. See the `auth` skill for the full
-  // flicker-prevention guidance (gate on `isPending`; SSR the session).
+  // Check the DB on every session read, including the client's `/get-session`.
+  // A signed session_data cache outlives a revoked DB session, letting another
+  // device keep access after a password change. Disabled cache also clears old
+  // cache cookies on their next request. See the BZ027 session decision.
   //
   // Stay signed in for good: every visit (at most once a day) pushes the
   // session and its cookie another 400 days out — the longest a browser keeps
@@ -278,7 +278,7 @@ export const auth = betterAuth({
   session: {
     expiresIn: 60 * 60 * 24 * 400,
     updateAge: 60 * 60 * 24,
-    cookieCache: { enabled: true, maxAge: 300 },
+    cookieCache: { enabled: false },
   },
 
   // Traditional human auth: register → verify email → sign in.

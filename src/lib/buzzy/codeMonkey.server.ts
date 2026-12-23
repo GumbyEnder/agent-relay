@@ -368,13 +368,21 @@ export async function startCodeProject(sql: Sql, userId: string, input: StartInp
   return { ok: true, jobId, project: view! };
 }
 
-async function loadLink(sql: Sql, userId: string, jobId: string): Promise<CodeMonkeyLink | null> {
-  const rows = await sql<{ data: unknown }>`
-    SELECT data FROM buzzy_jobs WHERE id = ${jobId} AND user_id = ${userId} AND template = 'code' LIMIT 1
-  `;
+async function loadLink(sql: Sql, userId: string, jobId: string, forUpdate = false): Promise<CodeMonkeyLink | null> {
+  const rows = await sql.query<{ data: unknown }>(
+    `SELECT data FROM buzzy_jobs WHERE id = $1 AND user_id = $2 AND template = 'code' LIMIT 1${forUpdate ? " FOR UPDATE" : ""}`,
+    [jobId, userId],
+  );
   if (!rows.length) return null;
   const link = parseData(rows[0].data).codeMonkey as CodeMonkeyLink | undefined;
-  return link?.projectId ? link : null;
+  if (!link?.projectId) return null;
+  if (forUpdate) {
+    // The job lock serializes ticks/owner actions, but agents deliver through the
+    // board. Freeze every spend source too, before reading any mission: another
+    // server must not change a cost between the budget check and paid release.
+    await boardOps.lockMissions(link.slices.flatMap((s) => [s.missionId, s.reviewMissionId ?? ""]));
+  }
+  return link;
 }
 
 async function saveLink(sql: Sql, userId: string, jobId: string, link: CodeMonkeyLink, status?: string): Promise<void> {
@@ -472,7 +480,14 @@ export async function readCodeProject(sql: Sql, userId: string, jobId: string): 
  * door is POST /api/buzzy/code { action: "tick" }. Never call it from a GET.
  */
 export async function advanceCodeProject(sql: Sql, userId: string, jobId: string): Promise<CodeProjectView | null> {
-  const link = await loadLink(sql, userId, jobId);
+  return boardOps.transaction(sql, (tx) => advanceLocked(tx, userId, jobId));
+}
+
+async function advanceLocked(sql: Sql, userId: string, jobId: string): Promise<CodeProjectView | null> {
+  // Lock before reading the link, and hold it until missions, spend and link all
+  // commit. A second server's tick/top-up then reads the committed state, while
+  // a failed tick leaves no paid review behind for a retry to duplicate.
+  const link = await loadLink(sql, userId, jobId, true);
   if (!link) return null;
   let changed = false;
 
@@ -687,7 +702,12 @@ export type OwnerAction =
 
 /** The things a person can do in the workshop. Everything else moves on its own. */
 export async function ownerActs(sql: Sql, userId: string, jobId: string, action: OwnerAction, ownerName = "owner"): Promise<{ ok: boolean; error?: string }> {
-  let link = await loadLink(sql, userId, jobId);
+  return boardOps.transaction(sql, (tx) => ownerActsLocked(tx, userId, jobId, action, ownerName));
+}
+
+async function ownerActsLocked(sql: Sql, userId: string, jobId: string, action: OwnerAction, ownerName: string): Promise<{ ok: boolean; error?: string }> {
+  // Share the tick's row lock, so neither side can overwrite the other's link.
+  let link = await loadLink(sql, userId, jobId, true);
   if (!link) return { ok: false, error: "not_found" };
   if (action.kind === "add-budget") {
     // Only the owner raises the ceiling, one tap at a time; nothing else can.

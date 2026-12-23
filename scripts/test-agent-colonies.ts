@@ -715,7 +715,7 @@ interface Moved { layout: ag.LayoutItem[]; colonies: ag.Colony[]; agents: ag.Sea
     const ids = await crew("k22", 4);
     for (const [id, text] of [[ids[0]!, "calendars"], [ids[1]!, "trips"]] as Array<[string, string]>) await route("k22", "POST", `${id}/identity`, { text });
     await make("k22", "Travel", [ids[1]!, ids[0]!], "Trips, \"quoted\" and, commas");
-    const zip = await JSZip.loadAsync((await buildExportBundle(sql, "k22")).bytes);
+    const zip = await JSZip.loadAsync(await new Response((await buildExportBundle(sql, "k22")).stream).arrayBuffer());
     const agents = (await zip.file("zilla_agents.csv")!.async("string")).split("\n");
     eq(agents[0], "name,zilla,helps_with,in_your_words,face,colony", "the old columns, then colony");
     const rows = Object.fromEntries(agents.slice(1).map((l) => [l.split(",")[0], l]));
@@ -724,7 +724,7 @@ interface Moved { layout: ag.LayoutItem[]; colonies: ag.Colony[]; agents: ag.Sea
     eq(rows["Frogzilla"], "Frogzilla,frog,,,,", "on its own: the colony column is empty");
     const colonies = (await zip.file("zilla_colonies.csv")!.async("string")).split("\n");
     eq(colonies, ["name,purpose,agents", "Travel,\"Trips, \"\"quoted\"\" and, commas\",Bullzilla | Bunnyzilla"], "the purpose leaves with them, in the colony's order");
-    const alone = await JSZip.loadAsync((await buildExportBundle(sql, "k1")).bytes);
+    const alone = await JSZip.loadAsync(await new Response((await buildExportBundle(sql, "k1")).stream).arrayBuffer());
     eq((await alone.file("zilla_agents.csv")!.async("string")).split("\n")[0], "name,zilla,helps_with,in_your_words,face,colony");
     eq(alone.file("zilla_colonies.csv"), null, "no colonies, no colonies file");
   });

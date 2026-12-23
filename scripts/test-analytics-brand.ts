@@ -21,6 +21,7 @@ import {
   DEVBOARDS_CLIENT_ID,
   openpanelClientId,
 } from "../src/lib/analytics-id";
+import { consumerHosts } from "../src/lib/product-hosts";
 
 let failed = 0;
 const eq = (label: string, got: string | null, want: string | null) => {
@@ -32,10 +33,18 @@ const eq = (label: string, got: string | null, want: string | null) => {
   console.error(`FAIL ${label}: got ${String(got)}, want ${String(want)}`);
 };
 
+// Derived, not restated: this list used to spell out `beezilla.net`, so it stayed
+// green through a host move that sent every BeeZilla page view to the wrong
+// OpenPanel project. `www.` is not added here on purpose — since the split it is
+// a marketing-host alias that 301s, not a consumer origin of its own.
+const consumer = consumerHosts();
+
 // Consumer hosts classify as the consumer project, port and case ignored.
-for (const host of ["beezilla.net", "beezilla.net:443", "WWW.BeeZilla.net", "www.beezilla.net"]) {
-  eq(`consumer class ${host}`, analyticsProjectForHost(host), "beezilla");
-  eq(`consumer id ${host}`, openpanelClientId(host), BEEZILLA_CLIENT_ID);
+for (const host of consumer) {
+  for (const form of [host, `${host}:443`, host.toUpperCase()]) {
+    eq(`consumer class ${form}`, analyticsProjectForHost(form), "beezilla");
+    eq(`consumer id ${form}`, openpanelClientId(form), BEEZILLA_CLIENT_ID);
+  }
 }
 
 // The console's own hosts classify as the console project.
