@@ -23,6 +23,8 @@ export interface MusicResult {
   contentType?: string;
   code?: string;
   error?: string;
+  /** No successful provider response; callers may release a reserved budget. */
+  uncharged?: boolean;
 }
 
 export function musicConfigured(): boolean {
@@ -111,20 +113,22 @@ export async function generateMusic(prompt: string, lengthMs = 20000, opts: { in
     return {
       ok: false,
       code: "not_configured",
+      uncharged: true,
       error:
         "No music provider is configured — either connect a BeeZilla account (managed music) or add your own ElevenLabs key in Settings.",
     };
   }
   const text = prompt.trim().slice(0, 2000);
-  if (!text) return { ok: false, code: "no_prompt", error: "Describe the music you want." };
+  if (!text) return { ok: false, code: "no_prompt", error: "Describe the music you want.", uncharged: true };
   const ms = Math.min(Math.max(lengthMs, 3000), 300000);
 
+  let acceptedResponse = false;
   // Managed first: a connected account is the normal case, and it needs no key on
   // this machine at all. Quota, plan and revocation are enforced by the gateway.
   if (via) {
     const token = GATEWAY_TOKEN();
     if (!token) {
-      return { ok: false, code: "not_configured", error: "BeeZilla music needs a signed-in account — reconnect from Settings." };
+      return { ok: false, code: "not_configured", error: "BeeZilla music needs a signed-in account — reconnect from Settings.", uncharged: true };
     }
     try {
       const res = await fetch(`${via}/music`, {
@@ -143,6 +147,7 @@ export async function generateMusic(prompt: string, lengthMs = 20000, opts: { in
         return {
           ok: false,
           code: parsed.code || `gateway_${res.status}`,
+          uncharged: true,
           error:
             parsed.error ||
             (res.status === 402
@@ -152,11 +157,12 @@ export async function generateMusic(prompt: string, lengthMs = 20000, opts: { in
                 : `BeeZilla music answered ${res.status}.`),
         };
       }
+      acceptedResponse = true;
       const buf = Buffer.from(await res.arrayBuffer());
       if (!buf.length) return { ok: false, code: "empty_audio", error: "BeeZilla music returned no audio." };
       return { ok: true, bytes: buf, contentType: res.headers.get("content-type") || "audio/mpeg" };
     } catch (e) {
-      return { ok: false, code: "unreachable", error: `Could not reach BeeZilla music: ${(e as Error).message.slice(0, 120)}` };
+      return { ok: false, code: "unreachable", uncharged: !acceptedResponse, error: `Could not reach BeeZilla music: ${(e as Error).message.slice(0, 120)}` };
     }
   }
 
@@ -173,13 +179,14 @@ export async function generateMusic(prompt: string, lengthMs = 20000, opts: { in
     if (!res.ok) {
       const body = await res.text();
       const e = explain(res.status, body);
-      return { ok: false, ...e };
+      return { ok: false, uncharged: true, ...e };
     }
+    acceptedResponse = true;
     const buf = Buffer.from(await res.arrayBuffer());
     if (!buf.length) return { ok: false, code: "empty_audio", error: "ElevenLabs returned no audio." };
     return { ok: true, bytes: buf, contentType: res.headers.get("content-type") || "audio/mpeg" };
   } catch (e) {
-    return { ok: false, code: "unreachable", error: `Could not reach ElevenLabs: ${(e as Error).message.slice(0, 120)}` };
+    return { ok: false, code: "unreachable", uncharged: !acceptedResponse, error: `Could not reach ElevenLabs: ${(e as Error).message.slice(0, 120)}` };
   }
 }
 
@@ -206,7 +213,7 @@ export async function gatedMusic(userId: string, prompt: string, lengthMs = 2000
       code: verdict.code ?? "quota",
       model: "music_v2_5",
     });
-    return { ok: false, code: verdict.code ?? "quota_exhausted", error: verdict.error ?? "music quota reached" };
+    return { ok: false, code: verdict.code ?? "quota_exhausted", error: verdict.error ?? "music quota reached", uncharged: true };
   }
   const started = Date.now();
   const made = await generateMusic(prompt, lengthMs, opts);

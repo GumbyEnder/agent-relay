@@ -306,63 +306,71 @@ async function generateImageOnce(prompt: string, opts: ImageOptions & { model: s
     };
   }
 
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    return {
-      ok: false,
-      code: res.status === 402 ? "provider_plan_required" : "provider_error",
-      error: `provider ${res.status}: ${text.slice(0, 300)}`,
-      ms: Date.now() - started,
-    };
-  }
+  try {
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      return {
+        ok: false,
+        code: res.status === 402 ? "provider_plan_required" : "provider_error",
+        error: `provider ${res.status}: ${text.slice(0, 300)}`,
+        ms: Date.now() - started,
+      };
+    }
 
-  const body = (await res.json().catch(() => null)) as unknown;
-  const picked = pickImageUrl(body);
-  if (!picked.url) {
-    // The shape is logged, never the payload: an image response is megabytes of
-    // base64 and printing it is both useless and a leak. Key names and part types
-    // are what tell the next reader whether the provider changed its envelope.
-    console.warn(
-      "[buzzy/art] no image in the provider payload:",
-      JSON.stringify(describePayload(body)).slice(0, 800),
-      picked.reason ? `(reason: ${picked.reason})` : "",
-    );
+    const body = (await res.json().catch(() => null)) as unknown;
+    const picked = pickImageUrl(body);
+    if (!picked.url) {
+      // The shape is logged, never the payload: an image response is megabytes of
+      // base64 and printing it is both useless and a leak. Key names and part types
+      // are what tell the next reader whether the provider changed its envelope.
+      console.warn(
+        "[buzzy/art] no image in the provider payload:",
+        JSON.stringify(describePayload(body)).slice(0, 800),
+        picked.reason ? `(reason: ${picked.reason})` : "",
+      );
+      return {
+        ok: false,
+        code: "no_image",
+        error: picked.reason || "the provider answered without an image",
+        ms: Date.now() - started,
+      };
+    }
+
+    // Only the data URL header needs a pattern; the payload can be many megabytes.
+    const inline = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(picked.url.slice(0, 96));
+    if (inline) {
+      const bytes = Buffer.from(picked.url.slice(inline[0].length), "base64");
+      if (!bytes.byteLength) {
+        return { ok: false, code: "no_image", error: "decoded image was empty", ms: Date.now() - started };
+      }
+      const fitted = await fitAspect(bytes, inline[1]!, ratio);
+      return { ok: true, bytes: fitted.bytes, contentType: fitted.contentType, ms: Date.now() - started, model };
+    }
+
+    // Not every deployment inlines the bytes. A signed or plain https URL is just
+    // as much an image; fetch it now, because the provider's links expire and the
+    // Library must hold the bytes, not a link that dies tomorrow.
+    if (/^https?:\/\//i.test(picked.url)) {
+      const got = await fetchImageUrl(picked.url, started);
+      if (got.ok && got.bytes && ratio) {
+        const fitted = await fitAspect(got.bytes, got.contentType || "image/png", ratio);
+        return { ...got, bytes: fitted.bytes, contentType: fitted.contentType, model };
+      }
+      return got.ok ? { ...got, model } : got;
+    }
+
     return {
       ok: false,
       code: "no_image",
-      error: picked.reason || "the provider answered without an image",
+      error: `image arrived in an unsupported form: ${picked.url.slice(0, 24)}…`,
       ms: Date.now() - started,
     };
+  } catch (cause) {
+    const error = cause instanceof Error ? cause : new Error("Could not process the image response");
+    const redact = (value: string) => value.replace(/data:image\/[^\s)]+/gi, "[image data]");
+    console.error("[buzzy/art] could not process the image response", redact(error.stack ?? error.message));
+    return { ok: false, code: "response_error", error: redact(error.message).slice(0, 200), ms: Date.now() - started };
   }
-
-  const inline = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(picked.url);
-  if (inline) {
-    const bytes = Buffer.from(inline[2]!, "base64");
-    if (!bytes.byteLength) {
-      return { ok: false, code: "no_image", error: "decoded image was empty", ms: Date.now() - started };
-    }
-    const fitted = await fitAspect(bytes, inline[1]!, ratio);
-    return { ok: true, bytes: fitted.bytes, contentType: fitted.contentType, ms: Date.now() - started, model };
-  }
-
-  // Not every deployment inlines the bytes. A signed or plain https URL is just
-  // as much an image; fetch it now, because the provider's links expire and the
-  // Library must hold the bytes, not a link that dies tomorrow.
-  if (/^https?:\/\//i.test(picked.url)) {
-    const got = await fetchImageUrl(picked.url, started);
-    if (got.ok && got.bytes && ratio) {
-      const fitted = await fitAspect(got.bytes, got.contentType || "image/png", ratio);
-      return { ...got, bytes: fitted.bytes, contentType: fitted.contentType, model };
-    }
-    return got.ok ? { ...got, model } : got;
-  }
-
-  return {
-    ok: false,
-    code: "no_image",
-    error: `image arrived in an unsupported form: ${picked.url.slice(0, 24)}…`,
-    ms: Date.now() - started,
-  };
 }
 
 /** The image URL inside a chat-completions payload, whatever envelope it used. */
@@ -397,7 +405,7 @@ export function pickImageUrl(body: unknown): { url?: string; reason?: string } {
       if (dataUrl) return { url: dataUrl[0] };
       continue;
     }
-    const type = String(p?.type ?? "");
+    const type = typeof p?.type === "string" ? p.type : "";
     if (!/image/i.test(type) && !p?.image_url && !p?.inline_data && !p?.inlineData) continue;
     const cand =
       (typeof p?.image_url === "string" ? p.image_url : undefined) ??
@@ -406,7 +414,8 @@ export function pickImageUrl(body: unknown): { url?: string; reason?: string } {
       p?.inline_data?.data ??
       p?.inlineData?.data;
     if (typeof cand === "string" && cand) {
-      const mime = p?.inline_data?.mime_type ?? p?.inlineData?.mimeType ?? "image/png";
+      const mimeHint = p?.inline_data?.mime_type ?? p?.inlineData?.mimeType;
+      const mime = typeof mimeHint === "string" && /^image\/[a-z0-9.+-]{1,40}$/i.test(mimeHint) ? mimeHint : "image/png";
       const isBare = /^[A-Za-z0-9+/=]+$/.test(cand) && cand.length > 64;
       return { url: isBare ? `data:${mime};base64,${cand}` : cand };
     }
@@ -433,22 +442,26 @@ export function describePayload(body: unknown): Record<string, unknown> {
   const choice = (Array.isArray(b.choices) ? b.choices[0] : null) as Record<string, any> | null;
   const msg = (choice?.message ?? {}) as Record<string, any>;
   const content = msg.content;
+  const keys = (v: object) => Object.keys(v).slice(0, 16);
+  const shape = (v: unknown): string => typeof v === "string" ? "string(" + v.length + ")" : v === null ? "null" : typeof v;
+  const tag = (v: unknown): string => typeof v === "string" ? v.slice(0, 40) : shape(v);
   const scheme = (v: unknown) =>
-    typeof v === "string" ? (v.startsWith("data:") ? `data:${v.slice(5, 20)}` : /^https?:/i.test(v) ? "https:" : `string(${v.length})`) : typeof v;
+    typeof v === "string" ? (v.startsWith("data:") ? `data:${v.slice(5, 20)}` : /^https?:/i.test(v) ? "https:" : shape(v)) : shape(v);
   return {
-    top: Object.keys(b),
-    choice: choice ? Object.keys(choice) : null,
-    finish_reason: choice?.finish_reason ?? null,
-    message: Object.keys(msg),
+    top: keys(b),
+    choice: choice ? keys(choice) : null,
+    finish_reason: tag(choice?.finish_reason),
+    message: keys(msg),
     content: Array.isArray(content)
-      ? content.map((p: any) => ({ type: p?.type, keys: p && typeof p === "object" ? Object.keys(p) : typeof p }))
-      : typeof content === "string"
-        ? `string(${content.length})`
-        : content,
+      ? content.slice(0, 12).map((p: any) => ({ type: tag(p?.type), keys: p && typeof p === "object" ? keys(p) : shape(p) }))
+      : shape(content),
     images: Array.isArray(msg.images)
-      ? msg.images.map((im: any) => (typeof im === "string" ? scheme(im) : { keys: Object.keys(im ?? {}), url: scheme(im?.image_url?.url ?? im?.url) }))
-      : msg.images ?? null,
-    refusal: typeof msg.refusal === "string" ? `string(${msg.refusal.length})` : msg.refusal ?? null,
+      ? msg.images.slice(0, 12).map((im: any) => (typeof im === "string" ? scheme(im) : {
+        keys: im && typeof im === "object" ? keys(im) : [],
+        url: scheme(im?.image_url?.url ?? im?.url),
+      }))
+      : shape(msg.images),
+    refusal: shape(msg.refusal),
   };
 }
 

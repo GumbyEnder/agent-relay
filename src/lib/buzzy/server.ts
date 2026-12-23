@@ -98,7 +98,7 @@ import {
 import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
 import { generateImage, storeImage, artConfigured, imageModel } from "./art";
 import { recordProjectImage } from "./projectImages";
-import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, claimsImage, withoutImageClaims } from "./artReply";
+import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, guardImageDelivery } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
 import { followUpTools, keepSheetTools, echoRetryMessages, artifactClaimRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
@@ -242,7 +242,8 @@ import { mentionsInventedAmount } from "./amounts";
 import { startModel, threeDConfigured } from "./models3d";
 import { planModel3d, picturesConnectedTo3d, model3dClarificationReply } from "./model3dPlan";
 import { model3dSkillBlock, needsModel3dSkill } from "./model3dSkill";
-import { bookTurnKind, runBookTurn, type BookTurnResult } from "./videoBookTurn";
+import { bookTurnKind, runBookTurn, plainBookReply, type BookTurnResult } from "./videoBookTurn";
+import { separateBookProgress } from "./videoBookGuard";
 import { REAL_VIDEO, VIDEO_RECIPES, chalkBoardForBrand, clipFirstFrame, createClipJob, createVideoJob, recipeById, topicJobInput, videoConfigured, videoDailyLimit, videoJobsToday, videoRecipeHeldBack } from "./video";
 import { clipConfigured } from "./clip";
 import type { VideoTopicInput } from "./video";
@@ -1381,14 +1382,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // animations, shown in the holder (never a new picture from the picture maker).
   const stageOnlyAsk = !wantsAnimation(message) && afterAnimations && wantsStage(message) &&
     /\b(?:show|put|place|display|see|view|drop|fit)\b/i.test(message);
-  const animateAsk = wantsAnimation(message) || stageOnlyAsk;
+  let animateAsk = wantsAnimation(message) || stageOnlyAsk;
   /** The words that asked for the animations a "keep going" would carry on with. */
   const lastAnimationAsk = !animateAsk && asksForTheRest(message)
     ? String([...history].reverse().find((h) => h.role === "user" && wantsAnimation(String(h.content ?? "")))?.content ?? "")
     : "";
   // "Keep going" right after animations: whether it carries a request on is settled below from
   // the conversation's last request (only one for every picture leaves pictures to do).
-  const continuingAsk = Boolean(lastAnimationAsk) && afterAnimations;
+  let continuingAsk = Boolean(lastAnimationAsk) && afterAnimations;
   let videoRequest = animateAsk || continuingAsk ? null : videoAsk(message);
   // CR-75, room 16665 #6: a video named as the SOURCE of an image ("make an image
   // first of the helicopter as seen in the video on second three") is not an order
@@ -1401,17 +1402,21 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // conversation is making. Settled here, before the clip lane and one mode: "a video on the end of
   // the Roman Republic" is minutes of narration, not eight seconds of footage, and a book never stops
   // to interview (owner, 2026-12-16: "continue to be persistent, not waiting on the user to answer").
-  const bookTurn = animateAsk || continuingAsk || wants3d
-    ? null
-    : await bookTurnKind({
+  const bookTurn = await bookTurnKind({
+        continuationOnly: animateAsk || continuingAsk || wants3d,
+        lockdown: req.privacy === "lockdown",
         userId, sessionId: turnSessionId ?? null, message,
-        clipAsked: videoRequest?.recipe === "clip" && /\b(?:video|clip|footage)\s+of\b/i.test(message),
+        clipAsked: Boolean(videoRequest),
         otherMaker: isMusicRequest(message) || isImageRequest(message, { history }),
       }).catch((e) => {
         console.warn("[video-book] turn check failed:", e instanceof Error ? e.message : e);
         return null;
       });
-  if (bookTurn?.kind === "start") videoRequest = null;
+  if (bookTurn) {
+    videoRequest = null;
+    animateAsk = false;
+    continuingAsk = false;
+  }
   const bookOwnsTurn = Boolean(bookTurn);
   const wantsVideo = Boolean(videoRequest);
   const lockdown = req.privacy === "lockdown";
@@ -3664,7 +3669,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // results the prompt tells the model to cite), and each tool result as it lands.
   // The reply guard treats a link as earned only if it appeared here or in the
   // owner's own words; the results themselves are gone by the time it settles.
-  const turnEvidenceText: string[] = [];
+  const turnEvidenceText: string[] = bookResult?.quoteEvidence ? [bookResult.quoteEvidence] : [];
   // H-10 (room 15720): the calculator's results for this turn. The consistency
   // guard (replyGuards.ts) pins the reply's stated figures to these — a reply
   // that misquotes a total the calculator computed ($43,000 for $43,200) is
@@ -4065,7 +4070,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     const toolTurnNeeded = explicitDocumentRequest || browserTurn || diagramIntent || arithmeticTool;
     const useVoiceLane =
       surface === "voice" && !!req.speech && voiceAvailable() && !toolTurnNeeded;
-    if (useVoiceLane) { spokeThisTurn = true; lane = "audio"; }
+    if (useVoiceLane && !bookResult?.replyText) { spokeThisTurn = true; lane = "audio"; }
     if (surface === "voice" && !useVoiceLane) {
       // Say WHY the audio lane was skipped — otherwise a slow text turn looks
       // like a slow voice model.
@@ -4084,7 +4089,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         (toolNames.length ? ` · ${toolNames.length} tools offered: ${toolNames.slice(0, 8).join(", ")}${toolNames.length > 8 ? "…" : ""}` : ""),
     );
     const llmStarted = Date.now();
-    if (useVoiceLane) {
+    if (bookResult?.replyText) {
+      // The worker's receipt, not a second model, states what the book actually started.
+      reply = { content: bookResult.replyText, toolCalls: [], usage: null, usageLedger: [], unreportedCalls: 0, latencyMs: 0, model: "", finishReason: "stop" };
+    } else if (useVoiceLane) {
       const spoken = await voiceCompletion(
         messages,
         { model: VOICE_MODEL, voice: req.voiceName, maxTokens: 400, signal },
@@ -4110,7 +4118,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         model: spoken.model,
         finishReason: spoken.finishReason,
       };
-    } else if (typeof req.onText === "function" && !(turnTools && turnTools.length)) {
+    } else if (typeof req.onText === "function" && !bookOwnsTurn && !(turnTools && turnTools.length)) {
       // Typed turns stream too. Buffered, a 489-char answer arrived 12.6s after
       // the question with nothing on screen; the same answer streams its first
       // words at ~1s. Tool turns stay buffered — a tool call needs the whole
@@ -5969,25 +5977,20 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         : `I tried to make that audio and the provider refused: ${musicRefusal.error}. That is the real reason — not a missing capability.`
       : "I can make music here. Ask for a track and I will generate the audio and attach it to my reply.";
   }
-  // The same lie, one medium over: "I have created an image and attached it below"
-  // with no image in the envelope (claimsImage, artReply.ts). When the turn delivered
-  // a document, the sentence is about the document's content ("a banner with your
-  // logo"): only the claiming sentences go, and the rest of the reply stays.
-  if (!renderedImage && claimsImage(finalReply)) {
-    const kept = renderedDocText && !artRefusal ? withoutImageClaims(finalReply) : "";
-    finalReply = kept
-      ? kept
-      : artRefusal
-      ? `I tried to draw that and it failed: ${artRefusal.error}.`
-      : "I did not produce an image on that turn — nothing was rendered and nothing was saved. " +
-        "Ask me to draw it and I will.";
-  }
+  const bookProgress = separateBookProgress(finalReply, bookOwnsTurn ? bookResult?.mediaProgress : undefined);
+  finalReply = bookProgress.check;
+  // A book with real picture work reports its own progress, not attachments
+  // on this reply. Its facts must survive the standalone image disclaimer.
+  const bookPictures = bookOwnsTurn && bookResult?.mediaProgress?.pictures === true;
+  finalReply = guardImageDelivery(finalReply, {
+    renderedImage: Boolean(renderedImage), renderedDocText: Boolean(renderedDocText), artRefusal, bookPictures,
+  });
   // The mirror of the refusals: claimsImage deliberately skips a sentence that says
   // "can't", because "I can't see the file" is not a claim. But when the harness
   // DID try to draw and the provider said why, "I can't create images" is the wrong
   // sentence in the other direction — it hides a real error behind a missing
   // capability. Say the provider's reason instead.
-  if (!renderedImage && artRefusal && (deniesImageCapability(finalReply) || fakesImageAction(finalReply))) {
+  if (!bookPictures && !renderedImage && artRefusal && (deniesImageCapability(finalReply) || fakesImageAction(finalReply))) {
     console.warn("[buzzy] reply denied a capability that was attempted and failed — naming the real error");
     finalReply =
       `I tried to draw that and it failed: ${artRefusal.error}. ` +
@@ -6067,6 +6070,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       finalReply = kept || deliveryDisclaimer(reason);
     }
   }
+  finalReply = bookProgress.restore(finalReply);
+  if (bookOwnsTurn) finalReply = plainBookReply(bookResult?.replyText ?? finalReply);
   // A 3D turn's reply went through checks written for audio and pictures: "a 3D
   // model of a race track" is not a song, and "a 3D logo" is not a drawing. When one
   // of them rewrote it, say the one sentence that is true instead.

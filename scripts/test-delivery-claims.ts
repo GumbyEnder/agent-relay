@@ -68,6 +68,19 @@ console.log("a fact packed into the claiming sentence still survives:");
   expect("the result reads as a sentence", out, "The budget is £12,000.");
 }
 
+console.log("a stripped Library clause restores its own sentence boundary:");
+{
+  const phrase = "The storyboard lands on your Idea Board and in your Library. Scene 1 is already watchable there now.";
+  expect("the first sentence ends before Scene 1", guard(phrase),
+    "The storyboard lands on your Idea Board. Scene 1 is already watchable there now.");
+  expect("a comma before a stripped clause does not become comma-period",
+    guard("The scene is on the board, and I've saved it to your Library. It opens there."),
+    "The scene is on the board. It opens there.");
+  expect("an unpunctuated surviving line is not given the claim's terminal punctuation",
+    guard("The scene is on the board. I've saved it to your Library!"),
+    "The scene is on the board.");
+}
+
 console.log("a list keeps its items and loses only the claim line:");
 {
   const reply = [
