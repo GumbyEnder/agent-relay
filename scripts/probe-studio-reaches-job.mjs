@@ -1,7 +1,8 @@
 // Music studio opened on its own always reaches its ?job= address. It makes a track and
-// moves to that address through the shell (nav.js). nav.js is deferred, so a quick answer
-// can get to the page before the shell exists, and the page then stayed on
-// "Creating a new track project…" for good (21 Dec 2026).
+// moves to that address: through the shell (nav.js) when the shell is there, in place when
+// it is not. It used to move only through the shell. nav.js is deferred, so a quick answer
+// could get to the page first, which then stayed on "Creating a new track project…" for
+// good (21 Dec 2026).
 // The probe holds things back itself, so the order of events is the probe's, not the
 // connection's:
 //   1. The shell script arrives after the new track's answer.
