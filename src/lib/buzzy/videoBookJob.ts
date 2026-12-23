@@ -496,7 +496,11 @@ export function bookContextBlock(row: BookRow): string {
 
 const STOP_WORDS = /^\s*(?:please\s+)?(?:stop|pause|hold on|wait|cancel)(?:\s+(?:it|the (?:video ?book|book|video)|making it|for now))?(?:\s+please)?\s*[.!]*\s*$/i;
 const GO_WORDS = /\b(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)\b/i;
-const GO_ONLY = /^\s*(?:(?:okay|ok|yes|yeah|sure|alright|great)[,!.\s]+)*(?:(?:please|let['’]s)\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:\s+(?:(?:with|on)\s+)?(?:it|(?:the|my|this|that) (?:video ?book|audio ?book|book|video|recording)))?(?:[,\s]+please)?[\s,.!?]*$/i;
+// "Okay, keep going," / "Can you continue with my audiobook?": the go-ahead in the person's own words.
+const GO_PHRASE = String.raw`^\s*(?:(?:okay|ok|yes|yeah|sure|alright|great)[,!.\s]+)*(?:(?:can|could|will|would)\s+you\s+)?(?:(?:please|let['’]s)\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:\s+(?:(?:with|on)\s+)?(?:it|(?:the|my|this|that) (?:video ?book|audio ?book|book|video|recording)))?(?:[,\s]+please)?`;
+const GO_ONLY = new RegExp(GO_PHRASE + String.raw`[\s,.!?]*$`, "i");
+/** "Keep going, but read it slower": the go-ahead is clear, and the rest is a note. */
+const GO_THEN = new RegExp(GO_PHRASE + String.raw`\s*[,.;:!?—-]*\s+(?:but|and|then)\b`, "i");
 const AMOUNT_ONLY = /\$\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*k\b)?|\busd\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|bucks|usd)\b|\b(?:(?:a|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)[ -]+){1,4}(?:dollars?|bucks)\b|\b\d[\d,]*(?:\.\d{1,2})?\b/gi;
 function budgetOnly(words: string): boolean {
   const normalized = words.toLowerCase().replace(/’/g, "'").replace(AMOUNT_ONLY, "#").trim()
@@ -541,8 +545,9 @@ export async function noteFromPerson(sql: Sql, row: BookRow, words: string): Pro
     }
   } else {
     const trimmed = words.trim();
-    const explicitResume = GO_ONLY.test(trimmed);
-    if (trimmed && !isBookControl(trimmed) && !explicitResume && !(said != null && budgetOnly(trimmed))) {
+    const goOnly = GO_ONLY.test(trimmed);
+    const explicitResume = goOnly || GO_THEN.test(trimmed);
+    if (trimmed && !isBookControl(trimmed) && !goOnly && !(said != null && budgetOnly(trimmed))) {
       row.data.inbox.push({ at: new Date().toISOString(), words: trimmed.slice(0, 2000) });
       out.queued = true;
     }
@@ -1059,7 +1064,7 @@ const BOOKS = ["genesis", "exodus", "leviticus", "numbers", "deuteronomy", "josh
 export function bibleRef(name: string, explicit = false): string | null {
   const t = String(name ?? "").toLowerCase().replace(/\s+/g, " ");
   for (const b of BOOKS) {
-    const syntax = new RegExp(String.raw`(?<![123] )\b(${b})\b\s*(?:chapter\s*)?(\d{1,3})?(?::(\d{1,3})(?:\s*-\s*(\d{1,3}))?|,?\s*(?:verses?|vv\.)\s*(\d{1,3})(?:\s*(?:-|–|to|through)\s*(\d{1,3}))?)?`, "g");
+    const syntax = new RegExp(String.raw`(?<![123] )\b(${b})\b\s*(?:chapter\s*)?(\d{1,3})?(?::(\d{1,3})(?:\s*-\s*(\d{1,3}))?|,?\s*(?:from\s+)?(?:verses?|vv\.)\s*(\d{1,3})(?:\s*(?:-|–|to|through|thru)\s*(?:verses?\s*)?(\d{1,3}))?)?`, "g");
     for (const m of t.matchAll(syntax)) {
       // A story about Ezekiel's vision does not request verbatim Ezekiel 1.
       // Keep explicit chapters, and unqualified "the book of Ezekiel".

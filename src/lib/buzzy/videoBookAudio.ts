@@ -1,8 +1,9 @@
 /** Pure audio acceptance and mixing for the video-book worker. */
-const SHORT_FORMS = new Map(Object.entries({ mr: "mister", mrs: "missus", dr: "doctor", st: "saint", mt: "mount", vs: "versus", ok: "okay" }));
+const SHORT_FORMS = new Map(Object.entries({ mr: "mister", mrs: "missus", dr: "doctor", st: "saint", mt: "mount", vs: "versus", ok: "okay", dollar: "dollars" }));
 function spokenWords(s: string): string[] {
   return (String(s ?? "").normalize("NFKC").toLowerCase().replace(/[’‘]/gu, "'")
-    .replace(/(\d),(?=\d{3}\b)/g, "$1").replace(/&/g, " and ")
+    .replace(/(\d),(?=\d{3}\b)/g, "$1").replace(/\$\s?(\d+(?:\.\d+)?)/g, "$1 dollars").replace(/(\d)\.(?=\d)/g, "$1 point ")
+    .replace(/(^|[\s(“"'])[-−](?=\d)/g, "$1minus ").replace(/%/g, " percent").replace(/\bper cent\b/g, "percent").replace(/&/g, " and ")
     .match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) ?? []).map((word) => SHORT_FORMS.get(word) ?? word);
 }
 
@@ -55,7 +56,7 @@ function written(words: string[]): string[] {
   // A year read in two halves ("nineteen eighty-four") is the same as "1984".
   return out.reduce<string[]>((joined, word) => {
     const prior = joined.at(-1);
-    if (prior && /^#\d+$/.test(prior) && /^#\d+$/.test(word)) joined[joined.length - 1] = prior + word.slice(1);
+    if (prior && /^#\d\d$/.test(prior) && /^#\d\d$/.test(word)) joined[joined.length - 1] = prior + word.slice(1);
     else joined.push(word);
     return joined;
   }, []);
@@ -63,8 +64,8 @@ function written(words: string[]): string[] {
 
 const compared = (meant: string, transcript: string): [string[], string[]] => [written(spokenWords(meant)), written(spokenWords(transcript))];
 
-/** Spellings that sound the same: "Orpah" and "Orpa", "honour" and "honor", "Matthan" and "Mathan". */
-const sound = (word: string) => word.replace(/([aeiou])h$/, "$1").replace(/(\p{L}{2,})our/u, "$1or").replace(/([b-df-hj-np-tv-z])\1/g, "$1");
+/** Spellings that sound the same: "Orpah" and "Orpa", "honour" and "honor". */
+const sound = (word: string) => word.replace(/([aeiou])h$/, "$1").replace(/(\p{L}{2,})our/u, "$1or");
 const sameWord = (a: string, b: string) => a === b || sound(a) === sound(b);
 
 /** How many letters differ between two words. */
@@ -105,10 +106,11 @@ function slips(meant: string, transcript: string): number | null {
   if (wanted.length === heard.length && wanted.length >= 5) {
     const wrong = wanted.flatMap((word, i) => sameWord(word, heard[i]!) ? [] : [[word, heard[i]!] as const]);
     if (wrong.length === 1) {
-      // A letter off in a word of four or more, or two in a longer name. Never a different number.
+      // Only a name the transcript spells its own way: a letter off, or two in a longer one. Any
+      // other word, and any number, is a different word.
       const [word, said] = wrong[0]!;
-      const name = spokenWords((meant.match(/\p{Lu}[\p{L}'’]*/gu) ?? []).join(" ")).includes(word);
-      return word.length >= 4 && !word.startsWith("#") && distance(word, said) <= (name && word.length >= 5 ? 2 : 1) ? 1 : null;
+      const name = [...meant.matchAll(/\p{Lu}[\p{L}'’]*/gu)].some((m) => spokenWords(m[0])[0] === word && (m.index > 0 || word.length >= 5));
+      return name && word.length >= 4 && distance(word, said) <= (word.length >= 5 ? 2 : 1) ? 1 : null;
     }
   }
   let at = 0;

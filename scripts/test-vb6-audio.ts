@@ -58,7 +58,7 @@ test("a spelling variant or a number written another way does not count as a wro
 
 test("one differently written word in a longer line does not stop the book; a short line stays strict", async () => {
   const line = "Then Mr. Boaz came from Bethlehem to the field.";
-  const other = { pcm: tone(3.5), transcript: "Then Mister Boaz came from Bethlehem to the feeld." };
+  const other = { pcm: tone(3.5), transcript: "Then Mister Boaz came from Bethlehum to the field." };
   assert.equal((await verifiedVoiceTake(line, 3, async () => other)).transcript, other.transcript);
   await assert.rejects(verifiedVoiceTake("Naomi wept.", 3, async () => ({ pcm: tone(1.2), transcript: "Naomi slept." })), VoiceVerificationExhausted);
 });
@@ -91,6 +91,16 @@ test("another word is not a spelling: it is never accepted outright, and a real 
   await assert.rejects(verifiedVoiceTake("They lived there about ten years.", 3, async () => three), VoiceVerificationExhausted);
   const name = { pcm: tone(3), transcript: "So Kilion and Mahlon both died." };
   assert.equal((await verifiedVoiceTake("So Chilion and Mahlon both died.", 3, async () => name)).transcript, name.transcript);
+});
+
+test("decimals, signs, money and look-alike spellings stay exact", async () => {
+  assert.equal(cleanVoiceTake("They paid 2.5 shekels.", "They paid 25 shekels.", tone(2)), false);
+  assert.equal(cleanVoiceTake("They paid 2.5 shekels.", "They paid two point five shekels.", tone(2)), true);
+  assert.equal(cleanVoiceTake("It was -5 degrees.", "It was 5 degrees.", tone(1.5)), false);
+  assert.equal(cleanVoiceTake("It cost $5 then.", "It cost five dollars then.", tone(1.5)), true);
+  assert.equal(cleanVoiceTake("He kept hoping.", "He kept hopping.", tone(1.2)), false);
+  const hope = { pcm: tone(2), transcript: "Then he went hope again." };
+  await assert.rejects(verifiedVoiceTake("Then he went home again.", 3, async () => hope), VoiceVerificationExhausted);
 });
 
 test("a slow reading of a long line passes; a take with no transcript gets less room", () => {
