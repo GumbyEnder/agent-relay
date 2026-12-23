@@ -6626,6 +6626,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         paintVoice();
         Promise.resolve().then(function () { return sendChatMessage({ text: text, heard: heard }); });
       },
+      // "Make this bigger": "this" is what they pointed at as they began to speak.
+      began: function () { bzFreezeView(); },
+      dropped: function () { var W = bzBoard(); if (W && W.dropView) W.dropView(); },
       volume: function (v) {
         if (voice.gain && voice.ctx) voice.gain.gain.setTargetAtTime(v, voice.ctx.currentTime, 0.03);
       },

@@ -24,6 +24,7 @@ Live runs stays there too.
   stops without answering; anything else, and the reply ends and yours is the next turn.
 - **It knows where you cut it off.** The next turn carries the part of the reply you heard, and
   the conversation keeps only what was said.
+- **"Make this bigger":** "this" is what you were pointing at as you began to speak, as in dictation.
 - **You carry on before it answers:** that answer is dropped. Work already started (a document,
   a picture) goes on, and your words are the next message.
 - **It hears itself** (no echo cancelling): three or more words that match what it is saying are

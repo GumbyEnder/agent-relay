@@ -74,6 +74,7 @@
    * host:
    *   transcribe(samples, rate) → Promise<string>   "" when nothing was said; rejects on failure
    *   send(text, heard)         → a turn starts; `heard` is where the last reply was cut off, or ""
+   *   began(), dropped()        they started to speak; it came to nothing (a cough, a mm-hm)
    *   volume(0..1), hold(), resume()                the reply's sound
    *   cut() → string            stop the reply and its turn; answers what was heard of it
    *   said() → string           the words of the reply now playing
@@ -111,13 +112,14 @@
       if (held) { held = false; host.resume(); }
       if (ducked) { ducked = false; host.volume(1); }
     }
-    function drop() { u = null; run = 0; letGo(); paint(); }
+    function drop() { u = null; run = 0; if (!waiting) host.dropped(); letGo(); paint(); }
 
     // The words of an utterance come in pieces only when it is very long: `parts` are the
     // pieces already cut off, `now` is the clip still growing.
     function open() {
       u = { id: ++seq, chunks: ring, ms: ringMs, rate: 0, speech: run, quiet: 0, loudest: 0, over: playing,
             parts: [], now: "", text: "", version: 0, asked: -1, answered: -1, nowAt: -1 };
+      host.began();
       ring = []; ringMs = 0;
       idle = 0; nudged = false;
     }
@@ -293,7 +295,7 @@
       },
       muted: function () { return muted; },
       /** Another conversation is on screen now: nothing said for the old one goes into it. */
-      reset: function () { waiting = heard = ""; u = null; run = 0; playing = false; held = false; ducked = false; paint(); },
+      reset: function () { waiting = heard = ""; u = null; run = 0; host.dropped(); playing = false; held = false; ducked = false; paint(); },
       end: end,
       state: function () {
         return { on: on, muted: muted, playing: playing, busy: busy, held: held, ducked: ducked, waiting: waiting,

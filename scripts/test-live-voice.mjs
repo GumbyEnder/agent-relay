@@ -12,11 +12,12 @@ const RATE = 16000, FRAME = 640;   // 40 ms
 
 /** One conversation: `hears` answers each clip, in order; the log is what the page was told to do. */
 function talk(hears, said = "") {
-  const log = [], clips = [], painted = [];
+  const log = [], clips = [], painted = [], looks = [];
   let ending = false;
   const host = {
     transcribe: (clip) => { clips.push(clip.length / RATE * 1000); const h = hears.shift(); return h instanceof Error ? Promise.reject(h) : Promise.resolve(h ?? ""); },
     send: (text, heard) => log.push(heard ? `send:${text}|heard:${heard}` : `send:${text}`),
+    began: () => { looks.push("began"); }, dropped: () => { looks.push("dropped"); },
     volume: (v) => log.push(`volume:${v}`), hold: () => log.push("hold"), resume: () => log.push("resume"),
     cut: () => { log.push("cut"); return said.slice(0, 20); },
     said: () => said, asking: () => ending,
@@ -30,7 +31,7 @@ function talk(hears, said = "") {
       await null; await null; await null; await null;
     }
   };
-  return { live, log, clips, painted, speak: (ms, level = 0.15) => sound(ms, level), quiet: (ms) => sound(ms, 0.002), sound, asking: (v) => { ending = v; } };
+  return { live, log, clips, painted, looks, speak: (ms, level = 0.15) => sound(ms, level), quiet: (ms) => sound(ms, 0.002), sound, asking: (v) => { ending = v; } };
 }
 let n = 0;
 const test = async (name, fn) => { await fn(); n++; console.log("PASS", name); };
@@ -163,6 +164,17 @@ await test("mute hears nothing and sends what was already in; a new conversation
   const d = talk(["For the old one.", "x"]);
   await d.speak(800); await d.quiet(400); d.live.reset(); await d.quiet(2000);
   assert.deepEqual(d.log, []);
+});
+
+await test("what they point at is taken as they begin to speak, and let go when it came to nothing", async () => {
+  const c = talk(["Make this bigger.", ""]);
+  await c.speak(200);
+  assert.deepEqual(c.looks, ["began"]);
+  await c.speak(800); await c.quiet(700);
+  assert.deepEqual([c.looks, c.log], [["began"], ["send:Make this bigger."]]);
+  c.live.busy(false);
+  await c.speak(600); await c.quiet(700);
+  assert.deepEqual(c.looks, ["began", "began", "dropped"]);
 });
 
 await test("an open microphone nobody uses ends by itself", async () => {
