@@ -16,8 +16,11 @@
  *
  * Exit codes: 0 pass, 1 failure (with the reason), 2 could not even start.
  */
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import * as nodeModule from "node:module";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { request as httpRequest } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,7 +44,7 @@ if (!APP) {
 }
 
 const PORT = Number(process.env.SMOKE_PORT || 7599);
-const TOKEN = process.env.SMOKE_TOKEN || "smoke-token";
+const TOKEN = process.env.SMOKE_TOKEN || randomUUID();
 
 // Server output buffer, declared up here so fail() can dump its tail — a bare
 // "FAIL /api/agent/health -> 500" with no server output cost a full debug
@@ -59,57 +62,16 @@ const reachable = (port, host = "127.0.0.1") =>
     sock.once("error", () => finish(false));
   });
 
-const fail = (msg) => {
-  console.error(`FAIL  ${msg}`);
-  console.error(`smoke: app dir ${APP}`);
-  const tail = output.trim().split("\n").slice(-20).join("\n");
-  if (tail) console.error(`--- server output (tail) ---\n${tail}`);
-  // Kill the runtime before exiting. The old fail() called process.exit(1)
-  // and left the server child running — orphaned on the runner, still holding
-  // SMOKE_PORT, so the next check (or the next job on the same machine) hit
-  // EADDRINUSE and the failure this probe was meant to surface was the first
-  // thing lost. SIGKILL, not SIGTERM: the data dir is scratch, there is
-  // nothing to flush, and the point is that it is definitely dead.
-  try { child.kill("SIGKILL"); } catch { /* never spawned / already gone */ }
-  process.exit(1);
-};
-
-// Refuse to probe a stranger: if the port is already served, the child below
-// cannot bind, and every probe would answer from whatever stale server holds
-// the port. That is not hypothetical — an orphaned day-old dev server on 7599
-// once answered a packaged-smoke run with a 500 from a tree that was not the
-// build under test. Fail loudly instead of testing the wrong server.
-if (await reachable(PORT)) {
-  console.error(`FAIL  port ${PORT} is already in use — refusing to probe a stranger's server`);
-  console.error(`smoke: app dir ${APP}`);
-  process.exit(1);
-}
-
-const child = spawn(process.execPath, [".output/server/index.mjs"], {
-  cwd: APP,
-  env: {
-    ...process.env,
-    PORT: String(PORT),
-    HOST: "127.0.0.1",
-    NODE_ENV: "production",
-    BZ_RUNTIME: "local",
-    BZ_RUNTIME_TOKEN: TOKEN,
-    BZ_DATA_DIR: join(APP, ".smoke-data"),
-    BZ_LOCAL_OWNER_NAME: "Smoke Test",
-    BZ_LOCAL_OWNER_EMAIL: "smoke@example.invalid",
-  },
-  stdio: ["ignore", "pipe", "pipe"],
-});
-
-child.stdout.on("data", (b) => { output += String(b); });
-child.stderr.on("data", (b) => { output += String(b); });
-
-// Stop the server and exit. SIGTERM, wait briefly for the exit, SIGKILL if the
-// child ignores it, then exit — the old version armed an unref'd SIGKILL timer
-// and called process.exit() immediately, so the timer never ran and a child
-// that ignored SIGTERM was orphaned exactly like the fail() path used to be.
+let child;
+let smokeData;
+// Stop the runtime and exit. SIGTERM, wait briefly for the exit, SIGKILL if the
+// child ignores it — the old version armed an unref'd SIGKILL timer and called
+// process.exit() immediately, so the timer never ran and a child that ignored
+// SIGTERM was orphaned, still holding SMOKE_PORT, so the next check (or the next
+// job on the same machine) hit EADDRINUSE and the failure this probe was meant
+// to surface was the first thing lost. Then remove the disposable fixture.
 const stop = async (code) => {
-  if (child.exitCode === null && child.signalCode === null) {
+  if (child && child.exitCode === null && child.signalCode === null) {
     const gone = new Promise((done) => child.once("exit", done));
     try { child.kill("SIGTERM"); } catch { /* already gone */ }
     await Promise.race([gone, new Promise((r) => setTimeout(r, 1500))]);
@@ -118,8 +80,62 @@ const stop = async (code) => {
       await Promise.race([gone, new Promise((r) => setTimeout(r, 1000))]);
     }
   }
+  if (smokeData) {
+    try { rmSync(smokeData, { recursive: true, force: true, maxRetries: 3 }); }
+    catch { console.error("smoke: could not clean up the temporary fixture"); }
+  }
   process.exit(code);
 };
+
+// A bare "FAIL /api/agent/health -> 500" with no server output cost a full
+// debug cycle once (the 500 came from an orphaned day-old server on the port,
+// not from the build under test) — so dump the tail, then stop(1) kills the
+// runtime and removes the fixture before exiting.
+const fail = (msg) => {
+  console.error(`FAIL  ${msg}`);
+  console.error(`smoke: app dir ${APP}`);
+  const tail = output.trim().split("\n").slice(-20).join("\n");
+  if (tail) console.error(`--- server output (tail) ---\n${tail}`);
+  stop(1);
+};
+
+// When run from a source checkout on modern Node, exercise the embedded
+// database itself, including a forced rollback. Packaged-only smoke runs
+// still check the same behavior through the authenticated loopback API.
+const storageTest = join(ROOT, "scripts/test-desktop-graph-history.mjs");
+if (typeof nodeModule.registerHooks === "function" && existsSync(storageTest) &&
+    existsSync(join(ROOT, "src/lib/buzzy/graphs.ts")) &&
+    existsSync(join(ROOT, "node_modules/@electric-sql/pglite"))) {
+  const store = spawnSync(process.execPath, ["--experimental-strip-types", storageTest], {
+    cwd: ROOT, stdio: "inherit", timeout: 120_000,
+  });
+  if (store.status !== 0) fail("the embedded graph history regression failed");
+} else {
+  console.log("SKIP  source graph regression: requires Node module hooks and a checkout with PGlite");
+}
+
+if (await reachable(PORT)) fail("the smoke-test port is already occupied");
+smokeData = mkdtempSync(join(tmpdir(), "bz-smoke-"));
+child = spawn(process.execPath, [".output/server/index.mjs"], {
+  cwd: APP,
+  env: {
+    ...process.env,
+    PORT: String(PORT),
+    HOST: "127.0.0.1",
+    NODE_ENV: "production",
+    BZ_RUNTIME: "local",
+    BZ_RUNTIME_TOKEN: TOKEN,
+    BZ_DATA_DIR: smokeData,
+    BZ_LOCAL_TOKEN: TOKEN,
+    DATABASE_URL: "",
+    BZ_LOCAL_OWNER_NAME: "Smoke Test",
+    BZ_LOCAL_OWNER_EMAIL: "smoke@example.invalid",
+  },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+
+child.stdout.on("data", (b) => { output += String(b); });
+child.stderr.on("data", (b) => { output += String(b); });
 
 // 60 s: the first boot also runs every migration.
 const deadline = Date.now() + 60_000;
@@ -139,6 +155,7 @@ if (!up) {
 
 const get = async (path) => {
   const res = await fetch(`http://127.0.0.1:${PORT}${path}`, {
+    redirect: "error",
     headers: { Authorization: `Bearer ${TOKEN}` },
     signal: AbortSignal.timeout(20_000),
   });
@@ -178,6 +195,36 @@ try {
   console.log(`PASS  /api/buzzy/capabilities: ${parsed.tools.length} tools, ${parsed.capabilities.length} capabilities`);
   ok++;
 
+  // Exercise the packaged, authenticated graph API on disposable data only.
+  // This fixture never calls /run, a provider or an approval endpoint.
+  const saveDraft = async (title, id) => {
+    const r = await fetch(`http://127.0.0.1:${PORT}/api/buzzy/graphs`, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000),
+      headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title, id, nodes: [{ key: "a", kind: "gate" }, { key: "b", kind: "review" }],
+        edges: [{ from: "a", to: "b", kind: "gate" }],
+      }),
+    });
+    if (!r.ok) fail(`saving a local workflow returned ${r.status}`);
+    return r.json();
+  };
+  const first = await saveDraft("Smoke draft one");
+  if (!first.ok || !/^graph_[a-z0-9]+$/.test(first.id) || first.version !== 1) fail("first draft was not saved");
+  const second = await saveDraft("Smoke draft two", first.id);
+  if (!second.ok || second.id !== first.id || second.version !== 2) fail("second draft was not saved");
+  const route = "/api/buzzy/graphs/" + first.id;
+  const history = JSON.parse((await get(route + "/revisions")).body);
+  const prior = JSON.parse((await get(route + "/revisions/1")).body);
+  const head = JSON.parse((await get(route)).body).graph;
+  if (!history.ok || history.revisions.map(r => r.revision).join(",") !== "2,1" ||
+      !prior.ok || prior.spec.title !== "Smoke draft one" || prior.spec.nodes[0].kind !== "gate" ||
+      head.title !== "Smoke draft two" || head.edges[0].kind !== "gate") {
+    fail("workflow history did not preserve the old draft and the current gate");
+  }
+  console.log("PASS  desktop graph history: two revisions, gate intact");
+  ok++;
+
   const lib = await get("/buzzy/library");
   if (lib.status !== 200) fail(`/buzzy/library -> ${lib.status}`);
   console.log(`PASS  /buzzy/library 200`);
@@ -199,6 +246,7 @@ try {
     ["studio", "Music studio"],
     ["capabilities", "What BeeZilla can do"],
     ["download", "Download"],
+    ["planner", "Planner"],
     ["wallet", "Honey"],
     ["publish", "Publish"],
   ];
@@ -231,6 +279,7 @@ try {
     const page = await get(href);
     if (page.status !== 200) fail(`#bzNav link ${id} → ${href} answered ${page.status}`);
     if (!page.body.includes('id="bzNav"')) fail(`${href} rendered without the nav`);
+    if (id === "planner" && !page.body.includes('data-bz-active="planner"')) fail("Planner route served the wrong page");
   }
   console.log(`PASS  every #bzNav link answers 200 and carries the nav`);
   ok++;
@@ -253,5 +302,5 @@ try {
   fail(`threw: ${err?.message ?? err}`);
 }
 
-console.log(`\nsmoke: ${ok}/7 checks passed against ${APP}`);
+console.log(`\nsmoke: ${ok}/8 checks passed against ${APP}`);
 await stop(0);

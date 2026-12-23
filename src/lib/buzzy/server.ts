@@ -38,13 +38,14 @@ import {
 } from "./info";
 import { calculate } from "./calc";
 import { compactHistory, normalizeToolResult, estimateTokens, contextWindowFor, contextState, CONTEXT_COMPACT_AT, type ContextState } from "./context";
-import { sanitizeMemoryText, leaksJargon } from "./sanitizer";
+import { sanitizeMemoryText, leaksJargon, stripAttachedAudioMarkup } from "./sanitizer";
 import { BUZZY_QUESTIONS, BUZZY_STATEMENTS, SLOT_IDS, STATEMENT_IDS, REQUIRED_SLOTS, DEEPENING_IDS, classifyJobType, TYPE_DRAFT_HINTS, EXPERT_SUGGESTIONS } from "./questions";
 import { getSql } from "@/lib/db";
 import { DbMemory } from "./memory";
 import { materializeDraft, documentIdForJob } from "./documents";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
-import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
+import { voiceCompletion, voiceAvailable, type VoiceHandlers } from "./voice";
+import { readAloud } from "./voiceReadout";
 import { offeredTools, refusalFor, policyFor, withToolBudget, clampResult } from "./toolRegistry";
 import { generateMusic, musicConfigured, storeAudio } from "./music";
 import { webSearch } from "./search";
@@ -54,7 +55,7 @@ import { buildVoiceWebContext, needsWebLookup } from "./voiceTools";
 import { touchSession, maybeSummarizeSession } from "./sessions";
 import { artConfigured, generateImage, imageModel, storeImage } from "./art";
 import { checkQuota, recordUsage } from "./entitlements";
-import { isDraftRequest, isExecuteCommand, isExplicitDocumentRequest, isFileRequest, isImageRequest, isMusicRequest, producesDeliverable } from "./intent";
+import { excludesLibraryWork, isDecisionRecallOnly, isDraftRequest, isExecuteCommand, isExplicitDocumentRequest, isFileRequest, isImageRequest, isMusicRequest, producesDeliverable } from "./intent";
 
 // ── Persona prompt ─────────────────────────────────────────────────────
 
@@ -238,7 +239,7 @@ export interface ChatRequest {
   /** UI mode. "work" steers the conversation toward a work effort (scope
    *  interview + decisions). "chat" (default) is ordinary conversation. */
   mode?: "chat" | "work";
-  /** "voice" turns stream text + audio so speech starts on the first chunk. */
+  /** "voice" turns stream the settled answer followed by its audio. */
   surface?: "text" | "voice";
   /** Streaming sinks. Present only on the voice lane. */
   speech?: VoiceHandlers;
@@ -259,11 +260,13 @@ export interface TurnTimings {
   ttfaMs: number | null;
   model: string;
   surface: "text" | "voice";
-  /** Which lane actually produced the reply: "audio" streams speech, "text" does not. */
+  /** Which lane generated the answer, independent of its subsequent readout. */
   lane: "audio" | "text";
 }
 
 export interface ChatResponse {
+  /** The visible reply is intact but its audio readback could not be confirmed complete. */
+  voiceIncomplete?: boolean;
   ok: boolean;
   reply: string;
   slots?: Record<string, string>;
@@ -453,8 +456,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // the word "library" or an explicit format, so the single most common request
   // ("research X and save it in the file") fell through the gate and the product
   // answered without producing anything.
-  const wantsLibraryFile = isFileRequest(message);
-  const requestedDraft = isDraftRequest(message);
+  const noLibraryWork = excludesLibraryWork(message, hasExistingDraft);
+  const wantsLibraryFile = !noLibraryWork && isFileRequest(message);
+  const requestedDraft = !noLibraryWork && isDraftRequest(message);
 
   // ── Extract this turn's newly-revealed decisions (fills the box) ────
   // Structural, separate from the reply turn: a dedicated JSON extraction
@@ -462,11 +466,16 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // markers. New extracts are persisted so later turns see them as answered.
   //
   // VOICE turns start it and do NOT wait: the owner is listening, so the
-  // reply model runs first and the extract is merged once the audio is out.
+  // reply model runs first and the extract is merged once the answer is ready.
   // TEXT turns await it (the brief must be right in the same render), but on
   // a fast model rather than the reply model.
   const extractStarted = Date.now();
-  const extractPromise = extractDecisions(message, resolvedModel, slotValues);
+  // Do not let either model turn a recall-only question into a decision.
+  // Leave the normal reply, history and reads of existing facts intact.
+  const recallOnly = isDecisionRecallOnly(message);
+  const extractPromise: Promise<Record<string, string>> = recallOnly
+    ? Promise.resolve({})
+    : extractDecisions(message, resolvedModel, slotValues);
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
     for (const [slotId, val] of Object.entries(found)) {
@@ -524,7 +533,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     ? `\n\nThey asked for the deliverable now. Produce it — fold in everything captured so far and mark anything still unknown rather than inventing it.${knownCompany}${typeHint}`
     : `\n\nCONVERSATION MODE — this is ordinary chat, not a scope interview. Answer their message directly. Do not ask about the challenge, difficulties, who is involved, or the end goal. If they want something actually done, help as far as chat allows and mention that the Work tab can set it up as a work effort.${knownCompany}`;
 
-  const guidance = mode === "work" ? (hasExistingDraft
+  const guidance = noLibraryWork
+    ? "\n\nAnswer in chat only. Do not create, revise or claim to have saved a Library file. Do not promise that chat or memory storage is disabled."
+    : mode === "work" ? (hasExistingDraft
     ? `\n\nThe owner is revising the existing draft. Revise it per their request — keep the captured decisions, note anything still unknown rather than inventing it, and do not re-ask the earlier questions.${knownCompany}${typeHint}`
     : requestedDraft
     ? `\n\nThe owner has asked for the deliverable now. Generate the full draft — fold in everything captured so far and note anything still unknown rather than inventing it.${knownCompany}${typeHint}`
@@ -585,7 +596,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // Chat mode offers no tools at all, so a typed "make me a lullaby" had nothing to
   // call and the model denied the capability instead. The harness performs the work,
   // then the model narrates a result that exists.
-  if (isMusicRequest(message) && musicConfigured()) {
+  if (!noLibraryWork && isMusicRequest(message) && musicConfigured()) {
     const brief = message.slice(0, 2000);
     const said = brief.match(/\b(\d+(?:\.\d+)?)\s*(minute|min|second|sec)s?\b/i);
     const implied = said ? (said[2].toLowerCase().startsWith("m") ? Number(said[1]) * 60 : Number(said[1])) : 20;
@@ -612,7 +623,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // ── Art pre-pass ──────────────────────────────────────────────────
   // "draw me a duck" is a request for a file. Chat mode offers no tools, so
   // without this the model answers with an apology about not being able to draw.
-  if (!renderedImage && isImageRequest(message) && artConfigured()) {
+  if (!noLibraryWork && !renderedImage && isImageRequest(message) && artConfigured()) {
     const prompt = message.slice(0, 1000);
     const verdict = await checkQuota({ userId, scope: "image", units: 1 });
     if (!verdict.ok) {
@@ -646,8 +657,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   }
 
   // Research pre-pass. Two reasons, one mechanism:
-  //   * the spoken lane runs an audio model with NO tools, so a spoken lookup
-  //     had nothing to call and the avatar claimed it couldn't browse;
+  //   * ordinary spoken turns have no tools, so a lookup needs this pre-pass;
   //   * the text lane HAS tools but will answer from memory when it can — it
   //     wrote "78 cents" into a saved document the day USPS's page said 82.
   // So when the request is a lookup, the harness does it and hands the model
@@ -691,7 +701,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // the render_document tool and may run a bounded loop (max 3 iterations).
   // Read-only tool execution only — render-to-memory is autonomous per the
   // side-effect classification; the artifact itself stays approval-gated.
-  const draftGateOpen = wereAllFilled || requestedDraft || hasExistingDraft;
+  const draftGateOpen = !noLibraryWork && (wereAllFilled || requestedDraft || hasExistingDraft);
   // The registry is the single source of truth for what may be called. No
   // hand-assembled arrays here: adding a tool must not require editing this
   // function, and a gated tool must never leak into the offered set.
@@ -700,24 +710,27 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // always-on tool list forced every chat turn onto the buffered path (a
   // non-empty tool list is what disables streaming), which is the 12s answer.
   // Web lookups are already handled by the deterministic research pre-pass.
-  const loopTools = (draftGateOpen || isExplicitDocumentRequest(message))
+  const explicitDocumentRequest = !noLibraryWork && isExplicitDocumentRequest(message);
+  const toolTurnNeeded = explicitDocumentRequest || (mode === "work" && draftGateOpen);
+  // Ordinary voice never had tools. A previous draft in Chat must not grant
+  // them just because we now write the answer before speaking it.
+  const textFirstVoice = surface === "voice" && !!req.speech && voiceAvailable() && !toolTurnNeeded;
+  const loopTools = !textFirstVoice && (draftGateOpen || explicitDocumentRequest)
     ? (offeredTools(toolCtx) as unknown[])
     : [];
   // glm-class models treat an optional tool as optional and answer in prose.
   // When the owner EXPLICITLY asks for the file, force the tool call (plan doc
   // 23, open decision #3: native tool_calls with a fallback path).
-  const explicitDocumentRequest = isExplicitDocumentRequest(message);
   const toolChoice = draftGateOpen && explicitDocumentRequest
     ? { type: "function", function: { name: "render_document" } }
     : undefined;
   const toolMax = 3;
   let reply: Awaited<ReturnType<typeof chatCompletionFull>>;
   let renderedDocument: { filename: string; bytesB64: string; contentType: string } | null = null;
-  // True when this turn's reply was spoken by the audio model. False on a
-  // tool/draft turn, which is why the owner used to hear the browser's robot
-  // voice instead of BeeZilla's.
-  let spokeThisTurn = false;
-  let lane: "audio" | "text" = "text";
+  const incompleteAnswer: ChatResponse = {
+    ok: false, reply: "", code: "incomplete_reply", context: ctx,
+    error: "I couldn't finish that answer. Try asking for it in smaller parts.",
+  };
   // The words the renderer was given. Persisting these (not the chat reply) is what
   // makes the Library, export and share surfaces show the document the owner asked
   // for; the reply is a confirmation, not a deliverable.
@@ -773,46 +786,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     }
     const routedModel = decision.model || undefined;
     turnModel = routedModel || "";
-    // The voice lane speaks: text AND audio stream from one call, so the
-    // avatar talks on the first audio chunk instead of after the whole reply.
-    // Deliverable turns stay on the text lane — a draft is announced, not
-    // read aloud, and only the text lane can carry the render tools.
-    // When does a spoken turn actually NEED the tool-bearing text lane? Only
-    // when it must produce a file, or when a Work-mode brief is driving the
-    // turn. A stale brief in a chat-mode conversation must not push every reply
-    // onto the slow lane — that is what made a two-second answer take 21 seconds.
-    const toolTurnNeeded = explicitDocumentRequest || (mode === "work" && draftGateOpen);
-    const useVoiceLane =
-      surface === "voice" && !!req.speech && voiceAvailable() && !toolTurnNeeded;
-    if (useVoiceLane) { spokeThisTurn = true; lane = "audio"; }
-    if (surface === "voice" && !useVoiceLane) {
-      // Say WHY the audio lane was skipped — otherwise a slow text turn looks
-      // like a slow voice model.
-      console.log(
-        `[buzzy/voice] audio lane skipped: mode=${mode} gate=${draftGateOpen} requestedDraft=${requestedDraft} ` +
-          `allFilled=${wereAllFilled} existing=${hasExistingDraft} docRequest=${explicitDocumentRequest} ` +
-          `speechSink=${!!req.speech} available=${voiceAvailable()}`,
-      );
-    }
     const llmStarted = Date.now();
-    if (useVoiceLane) {
-      const spoken = await voiceCompletion(
-        messages,
-        { model: VOICE_MODEL, voice: req.voiceName, maxTokens: 400 },
-        req.speech,
-      );
+    if (textFirstVoice) {
+      // One answer with the selected text model. The audio model's 400-token
+      // ceiling used to cut off the chat itself. Keep raw deltas private:
+      // only the final, guarded reply goes to the UI and the reader below.
+      reply = await chatCompletionStream(messages, { model: routedModel, maxTokens: 4096 }, () => {});
       llmMs = Date.now() - llmStarted;
-      ttftMs = spoken.ttftMs;
-      ttfaMs = spoken.ttfaMs;
-      turnModel = spoken.model;
-      reply = {
-        content: spoken.text,
-        toolCalls: [],
-        usage: null,
-        latencyMs: spoken.totalMs,
-        model: spoken.model,
-        finishReason: spoken.finishReason,
-      };
+      if (reply.finishReason !== "stop" || !reply.content.trim() || reply.toolCalls.length) return incompleteAnswer;
     } else if (typeof req.onText === "function" && !(loopTools && loopTools.length)) {
       // Typed turns stream too. Buffered, a 489-char answer arrived 12.6s after
       // the question with nothing on screen; the same answer streams its first
@@ -833,6 +814,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       llmMs = Date.now() - llmStarted;
     }
 
+    // A provider may still return an unoffered tool. Never run it on a
+    // chat-only or recall turn, even for a previously opened work item.
+    if (noLibraryWork && reply.toolCalls.length) return incompleteAnswer;
     // Bounded model-paced loop: execute render_document calls and feed the
     // result back until the model returns a final answer or we hit the cap.
     for (let iteration = 0; iteration < toolMax && reply.toolCalls.length > 0; iteration++) {
@@ -1028,6 +1012,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     const TOOL_ECHO = /^\s*(read_web_page|web_search|fetch_website|lookup_market_rate|search_knowledge|calculate|render_document|render_sheet|render_presentation)\s*[:(]/i;
     const URL_ONLY = /^\s*https?:\/\/\S+\s*$/i;
     if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
+      if (textFirstVoice) return incompleteAnswer; // Never rerun a spoken request to repair a tool echo.
       console.warn("[buzzy/chat] tool echo in reply — asking for prose once");
       reply = await chatCompletionFull(
         [
@@ -1067,12 +1052,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     };
   }
 
-  // Deferred merge: the owner already heard (or read) the answer — fold in the
-  // slot extraction that ran alongside it instead of gating the turn on it.
+  // Merge the parallel extraction without blocking on a slow extractor.
   if (surface === "voice" || !Object.keys(newlyExtracted).length) {
-    // Never hold the response for this. The words are already on screen / in the
-    // owner's ears; waiting here only delays the `done` event (measured: a 2.3s
-    // streamed turn reported 9.2s because extraction was still awaited).
+    // Keep the existing short wait before the final answer is settled.
     const late = await Promise.race([
       extractPromise.catch(() => null),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 400)),
@@ -1096,6 +1078,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const CAPABILITY_LIE =
     /\b(i can'?t (save|write|store|create) files?|no file[- ]?storage tool|cannot save (files|documents)|i don'?t have (access to )?(a )?file(system)?|no way to save)\b/i;
   let guardedReply = stripSlotMarkers(sanitizedReply);
+  if (renderedAudio) guardedReply = stripAttachedAudioMarkup(guardedReply) || "Your track is attached below.";
   let capabilityLieStripped = false;
   if (CAPABILITY_LIE.test(guardedReply)) {
     capabilityLieStripped = true;
@@ -1105,7 +1088,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       .join(" ")
       .trim();
     if (!guardedReply) {
-      guardedReply = "That's saved in your Library as a versioned document — you can open it as Markdown, PDF or Word.";
+      guardedReply = noLibraryWork
+        ? "No Library file was created or updated for this message."
+        : "That's saved in your Library as a versioned document — you can open it as Markdown, PDF or Word.";
     }
   }
   if (capabilityLieStripped) {
@@ -1114,39 +1099,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     console.warn("[buzzy] stripped false file-storage refusal from reply");
   }
   const cleanReply = guardedReply;
-
-  // ── Same voice, always ──────────────────────────────────────────────
-  // Turns that need tools or produce a deliverable run on the text lane, which
-  // has no audio. The client used to fall back to the browser's speech engine,
-  // so the owner heard a different (robotic) voice mid-conversation. Read the
-  // settled reply through the audio model instead, so the voice never changes.
-  if (surface === "voice" && !spokeThisTurn && req.speech && voiceAvailable() && cleanReply.trim()) {
-    try {
-      const spokenText = draftGateOpen
-        ? `Saved it — the document is ready for your approval. ${cleanReply}`.slice(0, 700)
-        : cleanReply.slice(0, 900);
-      await voiceCompletion(
-        [
-          {
-            role: "system",
-            content:
-              "You are a reader, not an assistant. Say the last assistant message aloud, word for word, " +
-              "in your normal speaking voice. Never answer it, never add or remove words.",
-          },
-          { role: "assistant", content: spokenText },
-          { role: "user", content: "Now say that message aloud, exactly as written." },
-        ],
-        { maxTokens: 320 },
-        // AUDIO ONLY: this readout must not emit text deltas, or the spoken
-        // words leak into the visible transcript before the real reply lands.
-        { onAudio: req.speech.onAudio },
-      );
-      spokeThisTurn = true;
-    } catch (err) {
-      // The client still has its own fallback; never fail the turn over audio.
-      console.warn("[buzzy/voice] readout failed:", err instanceof Error ? err.message : err);
-    }
-  }
+  if (textFirstVoice && !cleanReply.trim()) return incompleteAnswer;
 
   if (leaksJargon(sanitizedReply)) {
     // Simple jargon replacement as a fallback
@@ -1176,7 +1129,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
 
   // ── Persist any inline markers the reply emitted (empty-current returns
   //    only markers this turn, not the whole slot set) ──────────────────
-  const markersFromReply = extractSlotsFromReply(sanitizedReply, {});
+  const markersFromReply: Record<string, string> = recallOnly ? {} : extractSlotsFromReply(sanitizedReply, {});
   for (const [slotId, val] of Object.entries(markersFromReply)) {
     // The extraction of the owner's words wins. A marker that adds an amount
     // they did not state is not a brief line.
@@ -1246,7 +1199,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       ttfaMs,
       model: turnModel || reply.model,
       surface,
-      lane,
+      lane: "text",
     },
   };
   // ── Audio claims are checked against audio that exists ─────────────
@@ -1340,7 +1293,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // "did this turn produce one" instead, or every reply in a draft-bearing
   // conversation becomes a new version of one document (and a chat answer to
   // "what is a fence quote?" grows a Download card). See producesDeliverable.
-  const deliversThisTurn = producesDeliverable({
+  const deliversThisTurn = !noLibraryWork && producesDeliverable({
     renderedDocText,
     requestedDraft,
     mode,
@@ -1481,6 +1434,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         libraryUrl: `/buzzy/library?job=${encodeURIComponent(recordId)}`,
       };
     }
+  }
+
+  // Read only the final answer: picture and audio guards above can replace
+  // cleanReply. Never add a save claim, document, prior draft or slot values.
+  if (surface === "voice" && req.speech && voiceAvailable() && response.reply.trim()) {
+    req.speech.onText?.(response.reply);
+    const complete = await readAloud(req.speech, response.reply, voiceCompletion, req.voiceName);
+    if (!complete && !req.speech.signal?.aborted) response.voiceIncomplete = true;
+    if (response.timings) response.timings.totalMs = Date.now() - turnStart;
   }
 
   return response;

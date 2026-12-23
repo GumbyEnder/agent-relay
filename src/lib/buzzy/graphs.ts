@@ -1,4 +1,5 @@
-import { getSql } from "@/lib/db";
+import { dbSource, getSql, withPgliteTransaction } from "@/lib/db";
+import { isLocalRuntime } from "@/lib/runtime";
 
 /**
  * Graphs are authored once and run many times. Saving replaces the node and
@@ -93,10 +94,39 @@ export function validateGraph(input: unknown): { ok: true; graph: GraphInput } |
 }
 
 export async function saveGraph(userId: string, input: GraphInput): Promise<{ id: string; version: number }> {
-  const sql = await getSql();
   const id = input.id || rid("graph");
   const spec = JSON.stringify({ title: input.title, description: input.description ?? null, nodes: input.nodes, edges: input.edges });
 
+  if (supportsGraphRevisions()) {
+    // Only an owner may update the row. Let the database allocate the version:
+    // two simultaneous saves must not reserve the same revision.
+    return withPgliteTransaction(async (tx) => {
+      const rows = await tx<{ version: number }>`
+        INSERT INTO buzzy_graphs (id, user_id, title, description, spec)
+        VALUES (${id}, ${userId}, ${input.title}, ${input.description ?? null}, ${spec}::jsonb)
+        ON CONFLICT (id) DO UPDATE
+          SET title = excluded.title, description = excluded.description,
+              spec = excluded.spec, version = buzzy_graphs.version + 1, updated_at = now()
+          WHERE buzzy_graphs.user_id = excluded.user_id
+        RETURNING version
+      `;
+      if (!rows.length) throw new GraphNotFoundError();
+      const version = Number(rows[0]!.version);
+      await tx`
+        INSERT INTO buzzy_graph_revisions (graph_id, user_id, revision, spec, created_at)
+        SELECT id, user_id, version, spec, updated_at FROM buzzy_graphs
+         WHERE id = ${id} AND user_id = ${userId}
+      `;
+      await replaceChildren(tx, id, input);
+      await tx`
+        DELETE FROM buzzy_graph_revisions
+        WHERE graph_id = ${id} AND user_id = ${userId} AND revision <= ${version - 50}
+      `;
+      return { id, version };
+    });
+  }
+
+  const sql = await getSql();
   const existing = await sql<{ version: number }>`SELECT version FROM buzzy_graphs WHERE id = ${id} AND user_id = ${userId} LIMIT 1`;
   if (existing.length) {
     const version = Number(existing[0]!.version) + 1;
@@ -136,6 +166,45 @@ async function replaceChildren(sql: Awaited<ReturnType<typeof getSql>>, graphId:
       ON CONFLICT (graph_id, from_key, to_key, kind) DO NOTHING
     `;
   }
+}
+
+/** Never redirect a hosted or explicitly configured Neon store to the embedded DB. */
+export function supportsGraphRevisions(): boolean {
+  return isLocalRuntime() && dbSource === "pglite";
+}
+
+export class GraphNotFoundError extends Error {
+  constructor() {
+    super("No such graph on this account.");
+  }
+}
+
+/** Desktop history reads only. Do not initiate a run or change the current draft. */
+export async function listGraphRevisions(userId: string, graphId: string): Promise<Array<{
+  revision: number; created_at: string; thumb_asset_id: string | null;
+}>> {
+  const sql = await getSql();
+  return sql`
+    SELECT r.revision, r.created_at, r.thumb_asset_id
+    FROM buzzy_graph_revisions r
+    JOIN buzzy_graphs g ON g.id = r.graph_id AND g.user_id = r.user_id
+    WHERE r.graph_id = ${graphId} AND r.user_id = ${userId}
+    ORDER BY r.revision DESC LIMIT 50
+  `;
+}
+
+export async function loadGraphRevision(userId: string, graphId: string, revision: number): Promise<{
+  revision: number; spec: unknown;
+} | null> {
+  const sql = await getSql();
+  const rows = await sql<{ revision: number; spec: unknown }>`
+    SELECT r.revision, r.spec
+    FROM buzzy_graph_revisions r
+    JOIN buzzy_graphs g ON g.id = r.graph_id AND g.user_id = r.user_id
+    WHERE r.graph_id = ${graphId} AND r.user_id = ${userId} AND r.revision = ${revision}
+    LIMIT 1
+  `;
+  return rows[0] ?? null;
 }
 
 export async function listGraphs(userId: string, limit = 50): Promise<Array<{

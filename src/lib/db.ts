@@ -174,6 +174,12 @@ async function loadMigrationFiles(): Promise<Record<string, string>> {
   return {};
 }
 
+// Older Windows disk loads recorded the entire install path. Compare the
+// complete filename (not just its numeric prefix) without rewriting history.
+function migrationFilename(path: string): string {
+  return path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+}
+
 async function createPgliteSql(): Promise<Sql> {
   // Embedded Postgres, imported on demand so it never loads on the Neon path.
   // One in-memory instance per process, shared across HMR module instances, so
@@ -209,11 +215,17 @@ async function createPgliteSql(): Promise<Sql> {
     const doneRows = await pg.query<{ name: string }>(
       "select name from _migrations",
     );
-    const done = new Set(doneRows.rows.map((r) => r.name));
+    const done = new Set(doneRows.rows.map((r) => migrationFilename(r.name)));
+    const byName = new Map<string, string>();
     for (const [path, text] of Object.entries(migrations).sort(([a], [b]) =>
       a.localeCompare(b),
     )) {
-      const name = path.split("/").pop() as string;
+      const name = migrationFilename(path);
+      // Validate the entire input before executing even the first new file.
+      if (byName.has(name)) throw new Error(`Duplicate migration filename: ${name}`);
+      byName.set(name, text);
+    }
+    for (const [name, text] of byName) {
       if (done.has(name)) continue;
       // Apply + record atomically (parity with scripts/migrate.mjs) so a failed
       // statement can't leave a file half-applied but untracked.
@@ -275,6 +287,18 @@ export async function getPglite(): Promise<import("@electric-sql/pglite").PGlite
   const pg = await globalRef.__pgliteInstance__;
   if (!pg) throw new Error("PGLite instance failed to initialize");
   return pg;
+}
+
+/**
+ * Opt-in atomic writes for the embedded store only. Every statement in work
+ * uses the transaction's connection, never a second call to getSql().
+ */
+export async function withPgliteTransaction<T>(work: (sql: Sql) => Promise<T>): Promise<T> {
+  const pg = await getPglite();
+  return pg.transaction((tx) => work(toSql(async <Row>(text: string, params: unknown[]) => {
+    const result = await tx.query<Row>(text, params);
+    return result.rows;
+  })));
 }
 
 /**

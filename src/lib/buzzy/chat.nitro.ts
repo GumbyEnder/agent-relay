@@ -35,7 +35,10 @@ import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getModels, chatCompletion } from "./llm";
 import { getSql, type Sql } from "@/lib/db";
 import { honchoAvailable } from "./honcho";
-import { validateGraph, saveGraph, listGraphs, loadGraph } from "./graphs";
+import {
+  validateGraph, saveGraph, listGraphs, loadGraph, supportsGraphRevisions,
+  listGraphRevisions, loadGraphRevision, GraphNotFoundError,
+} from "./graphs";
 import { generateMusic, storeAudio, musicConfigured } from "./music";
 import { createModelTask, readModelTask, storeModel, threeDConfigured } from "./models3d";
 import { resolvePinLive, resolveReviewLive, frontierAsOfLive, frontierAsOf, getSnapshot, saveSnapshot, validateSnapshot, providerOf, type ModelPin } from "./frontier";
@@ -58,7 +61,7 @@ import { buildWeeklyDigest } from "./digest";
 import { rebuildCustomerMemory, memoryContextBlock, extractTemplateStructure, type CustomerMemoryEntry } from "./customer";
 import { buildExportBundle, deleteAccountData } from "./portability";
 import { recordJobEvent } from "./jobEvents";
-import { dueScheduledJobs, markScheduledRun, saveScheduledDraft } from "./scheduled";
+import { dueScheduledJobs, markScheduledRun, saveScheduledDraft, setLocalScheduledEnabled } from "./scheduled";
 import { setDocumentAcceptance, materializeDraft, summarizeChanges } from "./documents";
 import { ensureExecutionBoard } from "./execution";
 import { renderTextPdf } from "./pdf";
@@ -923,6 +926,36 @@ export default defineEventHandler(async (event) => {
     }
   }
 
+  // Desktop snapshots are data only: no restore, run or approval side effect.
+  const revisionRoute = supportsGraphRevisions() && path.match(/^\/api\/buzzy\/graphs\/([A-Za-z0-9_-]+)\/revisions(?:\/([^/]+))?$/);
+  if (revisionRoute) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    if (method !== "GET") {
+      setResponseStatus(event, 405);
+      return { ok: false, error: "Use GET.", code: "method_not_allowed" };
+    }
+    const graphId = revisionRoute[1]!;
+    const raw = revisionRoute[2];
+    if (raw === undefined) {
+      return { ok: true, revisions: await listGraphRevisions(user.id, graphId) };
+    }
+    const revision = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isInteger(revision) || revision < 1 || revision > 2147483647) {
+      setResponseStatus(event, 400);
+      return { ok: false, error: "Bad revision.", code: "bad_revision" };
+    }
+    const found = await loadGraphRevision(user.id, graphId, revision);
+    if (!found) {
+      setResponseStatus(event, 404);
+      return { ok: false, error: "No such revision on this account.", code: "not_found" };
+    }
+    return { ok: true, ...found };
+  }
+
   // ── /api/buzzy/graphs — author, list and read orchestration graphs ────
   // 6d's whiteboard writes through here; a run (6e) freezes what it reads.
   if (path === "/api/buzzy/graphs" || /^\/api\/buzzy\/graphs\/[A-Za-z0-9_-]+$/.test(path)) {
@@ -961,8 +994,14 @@ export default defineEventHandler(async (event) => {
         setResponseStatus(event, 400);
         return { ok: false, error: checked.error, code: checked.code };
       }
-      const saved = await saveGraph(user.id, checked.graph);
-      return { ok: true, id: saved.id, version: saved.version };
+      try {
+        const saved = await saveGraph(user.id, checked.graph);
+        return { ok: true, id: saved.id, version: saved.version };
+      } catch (err) {
+        if (!(err instanceof GraphNotFoundError)) throw err;
+        setResponseStatus(event, 404);
+        return { ok: false, error: err.message, code: "not_found" };
+      }
     }
 
     setResponseStatus(event, 405);
@@ -1118,20 +1157,25 @@ export default defineEventHandler(async (event) => {
     // so the client runs one post-processing path for both.
     if (voice) {
       const encoder = new TextEncoder();
+      const readout = new AbortController();
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           let closed = false;
+          let audioSent = false;
           const send = (event: string, data: unknown) => {
             if (closed) return;
             try {
               controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+              if (event === "audio") audioSent = true;
             } catch {
               closed = true;
+              readout.abort();
             }
           };
           try {
             const result = await runTurn({
               speech: {
+                signal: readout.signal,
                 onText: (t) => send("text", { t }),
                 onAudio: (b64, format) => send("audio", { b64, format }),
               },
@@ -1152,7 +1196,7 @@ export default defineEventHandler(async (event) => {
                 llmMs: result.timings.llmMs,
                 honchoMs: result.timings.honchoMs,
                 replyChars: result.reply?.length ?? 0,
-                spoken: true,
+                spoken: audioSent && !readout.signal.aborted && !result.voiceIncomplete,
               });
             }
           } catch (err) {
@@ -1167,6 +1211,7 @@ export default defineEventHandler(async (event) => {
             }
           }
         },
+        cancel() { readout.abort(); },
       });
       return new Response(stream, {
         status: 200,
@@ -1578,6 +1623,29 @@ export default defineEventHandler(async (event) => {
     `;
     return { ok: true, scheduled: rows };
   }
+  if (method === "PATCH" && path.startsWith("/api/buzzy/scheduled/")) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const body = await event.req.json().catch(() => null);
+    const rawId = path.slice("/api/buzzy/scheduled/".length);
+    let id = "";
+    try { id = decodeURIComponent(rawId); } catch { /* malformed ID */ }
+    if (!body || typeof body !== "object" || !("enabled" in body) ||
+        typeof body.enabled !== "boolean" || !/^sch_[a-zA-Z0-9_-]{1,196}$/.test(id)) {
+      setResponseStatus(event, 400);
+      return { ok: false, code: "bad_request", error: "Choose a scheduled job and whether it should be on." };
+    }
+    const sql = await getSql();
+    const job = await setLocalScheduledEnabled(sql, user.id, id, body.enabled);
+    if (!job) {
+      setResponseStatus(event, 404);
+      return { ok: false, code: "not_found", error: "That scheduled job wasn't found." };
+    }
+    return { ok: true, job };
+  }
   if (method === "DELETE" && path.startsWith("/api/buzzy/scheduled/")) {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
     if (!user) {
@@ -1585,8 +1653,16 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    await sql`DELETE FROM buzzy_scheduled_jobs WHERE id = ${path.slice("/api/buzzy/scheduled/".length)} AND user_id = ${user.id}`;
-    return { ok: true };
+    let id = "";
+    try { id = decodeURIComponent(path.slice("/api/buzzy/scheduled/".length)); } catch { /* malformed ID */ }
+    if (!/^sch_[a-zA-Z0-9_-]{1,196}$/.test(id)) {
+      setResponseStatus(event, 400);
+      return { ok: false, code: "bad_request", error: "Choose a scheduled job to delete." };
+    }
+    const rows = await sql`
+      DELETE FROM buzzy_scheduled_jobs WHERE id = ${id} AND user_id = ${user.id} RETURNING id
+    `;
+    return { ok: true, removed: rows.length };
   }
   // Cron runner: each due run lands a DRAFT in the approve queue. Never sends.
   if (method === "GET" && path === "/api/buzzy/scheduled/run") {

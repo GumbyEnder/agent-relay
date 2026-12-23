@@ -11,9 +11,8 @@
  *
  * No new provider and no new key: it rides BZ_CHAT_BASE_URL / BZ_CHAT_KEY.
  *
- * The prompt carries a tiny glossary because the product name is the one word
- * the model gets wrong ("Bezilla"). Keep corrections additive and short; a long
- * prompt slows transcription down.
+ * Correct the product name after transcription, never in the prompt: see
+ * ASR_SYSTEM and brandFix below.
  */
 
 const env = (key: string): string => {
@@ -66,8 +65,13 @@ const ASR_SYSTEM =
 
 const ASR_USER_TEXT = "Transcribe the audio verbatim.";
 
-/** "Beezilla" / "bee zilla" / "Bee-Zilla" → the product's spelling. */
-const brandFix = (text: string) => text.replace(/\bbee[\s-]?zilla\b/gi, "BeeZilla");
+// Match the cloud transcription correction. Require a Be/Bee prefix and
+// explicit .net or “dot net”; never retarget other hosts or unrelated words.
+const brandFix = (text: string) =>
+  text.replace(
+    /(^|[^\p{L}\p{M}\p{N}_@./-])(?:bee?[ \t-]?(?:zilla?|zila)|bee?zella)([ \t]+dot[ \t]+net|[ \t]*\.net)?(?![\p{L}\p{M}\p{N}_@-]|[ \t]*\.[\p{L}\p{N}]|[ \t]+dot[ \t]+\p{L})/giu,
+    (_, before: string, domain?: string) => before + (domain ? "beezilla.net" : "BeeZilla"),
+  );
 
 /**
  * Transcribe one recorded clip. Throws on transport failure; an empty string is a

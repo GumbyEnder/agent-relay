@@ -24,7 +24,14 @@
     .panel h2 { font-size:0.7rem; letter-spacing:.12em; text-transform:uppercase; color:#8A8A8A; margin:0 0 0.6rem; }
     #canvas { position:relative; min-height:520px; background:
         radial-gradient(circle at 1px 1px, #1C1C1C 1px, transparent 0) 0 0/22px 22px, #101010;
-      border:1px solid #242424; border-radius:7px; overflow:hidden; }
+      border:1px solid #242424; border-radius:7px; overflow:auto; }
+    #canvas .node { text-align:left; overflow-wrap:anywhere; }
+    #canvas .node span { display:block; }
+    #canvas svg { overflow:visible; }
+    .node:focus-visible, #linkBtn:focus-visible, #inspector :focus-visible {
+      outline:3px solid var(--bz-yellow); outline-offset:3px; z-index:1;
+    }
+    #nodeHelp, #linkHint, #status:not(.bad,.ok) { color:var(--bz-silver); font-size:0.95rem; }
     .node { position:absolute; width:172px; background:#191919; border:1px solid #3A3A3A; border-radius:6px; padding:0.5rem 0.6rem; cursor:grab; user-select:none; }
     .node.sel { border-color: var(--bz-yellow); box-shadow:0 0 0 1px var(--bz-yellow-dim); }
     .node .k { font-size:0.62rem; letter-spacing:.1em; text-transform:uppercase; color:#8A8A8A; }
@@ -45,6 +52,14 @@
     .hint { font-size:0.75rem; color:#7A7A7A; }
     .ok { color:#67D99B; } .bad { color:#FF8A80; }
     .row { display:flex; gap:0.4rem; }
+    .history-trigger, #workflowHistory :is(button,select) { font-size:1rem; border:1px solid var(--bz-silver); border-radius:0; }
+    .history-trigger { width:100%; margin:0.25rem 0 1rem; padding-inline:0.3rem; }
+    .history-trigger:focus-visible, #workflowHistory :focus-visible { outline:3px solid var(--bz-yellow); outline-offset:3px; }
+    #workflowHistory { width:min(36rem,92vw); max-height:90vh; overflow:auto; overflow-wrap:anywhere; background:var(--bz-panel); color:#fff; border:1px solid var(--bz-silver); padding:1.25rem; }
+    #workflowHistory::backdrop { background:rgba(0,0,0,0.75); }
+    #workflowHistory h2 { margin-top:0; font-size:1.25rem; }
+    #workflowHistory label { font:inherit; color:inherit; text-transform:none; letter-spacing:normal; }
+    #historyStatus { color:var(--bz-yellow); }
   </style>
   <link rel="stylesheet" href="/buzzy/nav.css" />
 </head>
@@ -94,11 +109,11 @@
     </p>
 
     <div class="bar">
-      <input type="text" id="title" placeholder="Workflow title" style="max-width:320px" />
+      <input type="text" id="title" aria-label="Workflow title" placeholder="Workflow title" style="max-width:320px" />
       <button class="primary" id="save">Save</button>
       <button id="run">Run</button>
       <button id="new">New</button>
-      <span id="status" class="hint"></span>
+      <span id="status" class="hint" role="status" aria-live="polite" aria-atomic="true"></span>
     </div>
 
     <div class="layout">
@@ -114,11 +129,12 @@
           <button data-add="model">+ Model</button>
           <button data-add="review">+ Review</button>
           <button data-add="gate">+ Gate</button>
-          <button id="linkBtn">Link →</button>
-          <span class="hint" id="linkHint"></span>
+          <button type="button" id="linkBtn" aria-pressed="false" aria-controls="canvas">Link →</button>
+          <span class="hint" id="linkHint" role="status" aria-atomic="true"></span>
         </div>
-        <div id="canvas">
-          <svg id="edges"></svg>
+        <p id="nodeHelp">Tab to a step. Press Enter or Space to edit it. To connect steps, choose Link first. Escape cancels linking.</p>
+        <div id="canvas" role="group" aria-label="Workflow steps" aria-describedby="nodeHelp">
+          <svg id="edges" aria-hidden="true"></svg>
         </div>
       </div>
 
@@ -127,6 +143,18 @@
         <div id="inspectorBody"><span class="hint">Select a node.</span></div>
       </div>
     </div>
+
+    <dialog id="workflowHistory" aria-labelledby="historyTitle" aria-describedby="historyHelp">
+      <h2 id="historyTitle">Saved versions</h2>
+      <p id="historyHelp">Read only. Your open draft stays unchanged.</p>
+      <button id="historyClose" type="button">Close</button>
+      <p id="historyStatus" role="status" aria-live="polite" aria-atomic="true"></p>
+      <div id="historyChoices" hidden>
+        <label for="historySelect">Saved version</label>
+        <select id="historySelect"></select>
+      </div>
+      <section id="historyPreview" aria-label="Version preview" tabindex="0" hidden></section>
+    </dialog>
   </main>
 
   <script>
@@ -137,7 +165,13 @@
     var statusEl = document.getElementById("status");
 
     function say(msg, cls) { statusEl.textContent = msg; statusEl.className = "hint " + (cls || ""); }
-    function rid() { return "n" + (++state.seq); }
+    function rid() {
+      // Reopened drafts can have gaps (n1, n3 after n2 was removed).
+      // Pick an unused key for the new step; saved routes keep their IDs.
+      var key;
+      do { key = "n" + (++state.seq); } while (byId(key));
+      return key;
+    }
     function byId(id) { for (var i = 0; i < state.nodes.length; i++) if (state.nodes[i].key === id) return state.nodes[i]; return null; }
 
     // ── config that differs per kind ─────────────────────────────────────
@@ -162,12 +196,13 @@
       var html = "";
       for (var i = 0; i < state.nodes.length; i++) {
         var n = state.nodes[i];
-        html += '<div class="node ' + n.kind + (state.sel === n.key ? " sel" : "") + '" data-key="' + n.key +
+        html += '<button type="button" class="node ' + esc(n.kind) + (state.sel === n.key ? " sel" : "") +
+          '" data-key="' + esc(n.key) + '" aria-controls="inspectorBody" aria-pressed="' + (state.sel === n.key) +
           '" style="left:' + n.x + "px;top:" + n.y + 'px">' +
-          '<div class="k">' + n.kind + "</div>" +
-          '<div class="t">' + esc(n.title || n.key) + "</div>" +
-          '<div class="m" id="m-' + n.key + '"></div>' +
-          '<div class="s" id="s-' + n.key + '"></div></div>';
+          '<span class="k">' + esc(n.kind) + "</span>" +
+          '<span class="t">' + esc(n.title || n.key) + "</span>" +
+          '<span class="m" id="m-' + esc(n.key) + '"></span>' +
+          '<span class="s" id="s-' + esc(n.key) + '"></span></button>';
       }
       var keep = canvas.querySelectorAll(".node");
       for (var j = 0; j < keep.length; j++) keep[j].remove();
@@ -211,13 +246,20 @@
     }
 
     function addNode(kind) {
+      // The count-based starting cell may also be occupied after a deletion.
+      var slot = state.nodes.length, x, y;
+      do {
+        x = 30 + (slot % 4) * 200;
+        y = 30 + Math.floor(slot / 4) * 120;
+        slot++;
+      } while (state.nodes.some(function (step) { return step.x === x && step.y === y; }));
       var n = {
         key: rid(),
         kind: kind,
         title: kind.charAt(0).toUpperCase() + kind.slice(1) + " " + (state.nodes.length + 1),
         config: defaultConfig(kind),
-        x: 30 + (state.nodes.length % 4) * 200,
-        y: 30 + Math.floor(state.nodes.length / 4) * 120
+        x: x,
+        y: y
       };
       state.nodes.push(n); state.sel = n.key;
       draw(); inspect();
@@ -227,57 +269,87 @@
       b.addEventListener("click", function () { addNode(b.getAttribute("data-add")); });
     });
 
-    // ── drag ─────────────────────────────────────────────────────────────
+    // Keep the activated button in place. Replacing it would break both
+    // pointer capture and keyboard focus while the user chooses a target.
+    function selectNode(n) {
+      state.sel = n.key;
+      var all = canvas.querySelectorAll(".node");
+      for (var i = 0; i < all.length; i++) {
+        var selected = all[i].getAttribute("data-key") === n.key;
+        all[i].classList.toggle("sel", selected);
+        all[i].setAttribute("aria-pressed", String(selected));
+      }
+      inspect();
+    }
+
     var drag = null;
     canvas.addEventListener("pointerdown", function (ev) {
       var node = ev.target.closest ? ev.target.closest(".node") : null;
-      if (!node) return;
-      var n = byId(node.getAttribute("data-key"));
+      var n = node && byId(node.getAttribute("data-key"));
       if (!n) return;
-      state.sel = n.key;
-      drag = { n: n, dx: ev.clientX - n.x, dy: ev.clientY - n.y };
+      drag = { n: n, node: node, dx: ev.clientX - n.x, dy: ev.clientY - n.y };
       node.setPointerCapture(ev.pointerId);
-      // Do NOT redraw here: replacing the node elements on pointerdown detaches
-      // the element the browser is about to deliver `click` to, so linking a
-      // node silently did nothing. Move the highlight in place instead.
-      var all = canvas.querySelectorAll(".node");
-      for (var i = 0; i < all.length; i++) {
-        all[i].classList.toggle("sel", all[i].getAttribute("data-key") === n.key);
-      }
-      inspect();
+      selectNode(n);
     });
     canvas.addEventListener("pointermove", function (ev) {
       if (!drag) return;
       drag.n.x = Math.max(0, ev.clientX - drag.dx);
       drag.n.y = Math.max(0, ev.clientY - drag.dy);
-      var el = canvas.querySelector('.node[data-key="' + drag.n.key + '"]');
+      var el = drag.node;
       if (el) { el.style.left = drag.n.x + "px"; el.style.top = drag.n.y + "px"; }
       drawEdges();
     });
     canvas.addEventListener("pointerup", function () { drag = null; });
 
-    // ── link two nodes: click Link, then source, then target ─────────────
     var linkMode = false;
-    document.getElementById("linkBtn").addEventListener("click", function () {
-      linkMode = !linkMode; state.linkFrom = null;
-      this.classList.toggle("on", linkMode);
-      document.getElementById("linkHint").textContent = linkMode ? "click the source, then the target" : "";
+    var linkButton = document.getElementById("linkBtn");
+    var linkHint = document.getElementById("linkHint");
+    function setLinkMode(on) {
+      linkMode = on;
+      state.linkFrom = null;
+      linkButton.classList.toggle("on", on);
+      linkButton.setAttribute("aria-pressed", String(on));
+      linkHint.textContent = on ? "Choose the source step, then the target." : "";
+    }
+    linkButton.addEventListener("click", function () { setLinkMode(!linkMode); });
+    function cancelLink(ev) {
+      if (!linkMode || ev.key !== "Escape" || ev.isComposing || ev.defaultPrevented) return;
+      ev.preventDefault();
+      setLinkMode(false);
+      linkButton.focus();
+      say("Link cancelled.");
+    }
+    linkButton.addEventListener("keydown", cancelLink);
+    canvas.addEventListener("keydown", cancelLink);
+    // Tab can move from the last step into its editor with Link still on.
+    // Keep native picker and Saved versions dialog Escape handling separate.
+    document.getElementById("inspectorBody").addEventListener("keydown", function (ev) {
+      if (ev.target.tagName !== "SELECT") cancelLink(ev);
     });
     canvas.addEventListener("click", function (ev) {
-      if (!linkMode) return;
       var node = ev.target.closest ? ev.target.closest(".node") : null;
-      if (!node) return;
-      var key = node.getAttribute("data-key");
-      if (!state.linkFrom) { state.linkFrom = key; say("from " + key + " — now pick the target"); return; }
+      var target = node && byId(node.getAttribute("data-key"));
+      if (!target) return;
+      // Native buttons generate one click for Enter, Space and assistive
+      // activation. Do not also bind those keys or a link can fire twice.
+      var key = target.key;
+      if (ev.detail === 0 || state.sel !== key) selectNode(target);
+      if (!linkMode) {
+        if (ev.detail === 0) document.getElementById("f-title").focus();
+        return;
+      }
+      if (!state.linkFrom) {
+        state.linkFrom = key;
+        linkHint.textContent = "From " + (target.title || key) + ". Choose the target step.";
+        return;
+      }
       var from = state.linkFrom;
-      if (from === key) { state.linkFrom = null; return; }
-      var target = byId(key);
+      if (from === key || !byId(from)) { setLinkMode(true); return; }
       var kind = target && (target.kind === "review" || target.kind === "gate") ? target.kind : "data";
       state.edges.push({ from: from, to: key, kind: kind });
-      state.linkFrom = null; linkMode = false;
-      document.getElementById("linkBtn").classList.remove("on");
-      document.getElementById("linkHint").textContent = "";
-      draw(); say("linked " + from + " → " + key + " (" + kind + ")", "ok");
+      setLinkMode(false);
+      drawEdges();
+      say("Linked " + (byId(from).title || from) + " to " + (target.title || key) + " (" + kind + ").", "ok");
     });
 
     // ── inspector ────────────────────────────────────────────────────────
@@ -285,26 +357,26 @@
       var body = document.getElementById("inspectorBody");
       var n = state.sel ? byId(state.sel) : null;
       if (!n) { body.innerHTML = '<span class="hint">Select a node.</span>'; return; }
-      var h = '<label>Title</label><input type="text" id="f-title" value="' + esc(n.title) + '" />';
+      var h = '<label for="f-title">Title</label><input type="text" id="f-title" value="' + esc(n.title) + '" />';
       if (n.kind === "agent") {
-        h += '<label>AGENT.md</label><input type="text" id="f-agent" value="' + esc(n.config.agent || "") + '" />';
-        h += '<label>Brief</label><textarea id="f-prompt" rows="4">' + esc(n.config.prompt || "") + "</textarea>";
+        h += '<label for="f-agent">AGENT.md</label><input type="text" id="f-agent" value="' + esc(n.config.agent || "") + '" />';
+        h += '<label for="f-prompt">Brief</label><textarea id="f-prompt" rows="4">' + esc(n.config.prompt || "") + "</textarea>";
       } else if (n.kind === "skill") {
-        h += '<label>Skill</label><input type="text" id="f-skill" value="' + esc(n.config.skill || "") + '" />';
+        h += '<label for="f-skill">Skill</label><input type="text" id="f-skill" value="' + esc(n.config.skill || "") + '" />';
       } else if (n.kind === "gate") {
         h += '<p class="hint">The run stops here until you approve.</p>';
       } else {
-        h += '<label>Pick by</label><select id="f-mode">' +
+        h += '<label for="f-mode">Pick by</label><select id="f-mode">' +
           '<option value="frontier"' + (n.config.category ? " selected" : "") + ">frontier position</option>" +
           '<option value="family"' + (!n.config.category ? " selected" : "") + ">latest of family</option></select>";
         h += '<div id="frontierFields"' + (n.config.category ? "" : ' style="display:none"') + '>' +
-          '<label>Category</label><input type="text" id="f-cat" value="' + esc(n.config.category || "writing") + '" />' +
-          '<label>Position</label><input type="number" id="f-pos" min="1" value="' + (n.config.position || 1) + '" /></div>';
+          '<label for="f-cat">Category</label><input type="text" id="f-cat" value="' + esc(n.config.category || "writing") + '" />' +
+          '<label for="f-pos">Position</label><input type="number" id="f-pos" min="1" value="' + (n.config.position || 1) + '" /></div>';
         h += '<div id="familyFields"' + (n.config.category ? ' style="display:none"' : "") + '>' +
-          '<label>Family</label><input type="text" id="f-family" value="' + esc(n.config.family || "gemini") + '" /></div>';
+          '<label for="f-family">Family</label><input type="text" id="f-family" value="' + esc(n.config.family || "gemini") + '" /></div>';
         if (n.kind === "review") h += '<p class="hint">A review always resolves to a provider different from the node it checks.</p>';
       }
-      h += '<div class="row" style="margin-top:0.8rem"><button id="del">Delete node</button></div>';
+      h += '<div class="row" style="margin-top:0.8rem"><button type="button" id="nodeBack">Back to step</button><button id="del">Delete node</button></div>';
       h += '<p class="hint" id="insp-resolve"></p>';
       body.innerHTML = h;
 
@@ -330,10 +402,19 @@
         document.getElementById("familyFields").style.display = frontier ? "none" : "";
         commit();
       });
+      document.getElementById("nodeBack").addEventListener("click", function () {
+        // Editing a field redraws the canvas. Find the current button.
+        var buttons = canvas.querySelectorAll(".node");
+        for (var i = 0; i < buttons.length; i++) {
+          if (buttons[i].getAttribute("data-key") === n.key) { buttons[i].focus(); break; }
+        }
+      });
       document.getElementById("del").addEventListener("click", function () {
+        setLinkMode(false);
         state.nodes = state.nodes.filter(function (x) { return x.key !== n.key; });
         state.edges = state.edges.filter(function (e) { return e.from !== n.key && e.to !== n.key; });
         state.sel = null; draw(); inspect();
+        linkButton.focus();
       });
     }
 
@@ -359,6 +440,7 @@
     });
 
     document.getElementById("new").addEventListener("click", function () {
+      setLinkMode(false);
       state = { graphId: null, nodes: [], edges: [], sel: null, linkFrom: null, seq: 0 };
       document.getElementById("title").value = "";
       draw(); inspect(); say("");
@@ -440,6 +522,7 @@
         .then(function (j) {
           if (!j.ok) { say(j.error || "Could not open.", "bad"); return; }
           var g = j.graph;
+          setLinkMode(false);
           state.graphId = g.id;
           state.nodes = g.nodes.map(function (n) {
             return { key: n.key, kind: n.kind, title: n.title || n.key, config: n.config || {}, x: n.x || 30, y: n.y || 30 };
@@ -467,5 +550,6 @@
     draw();
   })();
   </script>
+  <script src="/buzzy/graph-history.js"></script>
 </body>
 </html>
