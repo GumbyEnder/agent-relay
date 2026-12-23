@@ -58,6 +58,7 @@
 import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { cleanWhiteboard, getWhiteboard, VERSIONS_KEPT, VERSIONS_MAX_DAYS, type CleanBoard, type WhiteboardCard, type WhiteboardState } from "./whiteboards";
+import { CONSUMER_ORIGIN } from "@/lib/product-hosts";
 
 export type PrivacyMode = "advocate" | "lockdown" | "open";
 export const MODES: readonly PrivacyMode[] = ["advocate", "lockdown", "open"];
@@ -113,11 +114,15 @@ export const MODE_WORDS: Record<PrivacyMode, string> = {
 export const CONFIRM_OPEN =
   "Everyone signed in to BeeZilla will be able to see your boards and the pictures, music and 3D models on them, " +
   "build on them, and send you changes. Nothing of yours changes unless you accept it. Leave Open any time and sharing stops at once.";
-export const OPEN_NOT_HERE = "Open shares boards on beezilla.net. The desktop app has no one to share with, so it stays private here.";
+/** The product's host, printed in the copy. Review (room 14771): a hardcoded
+ *  app.beezilla.net would keep saying the new host after a rollback, so the words
+ *  follow the same knob the links do. */
+export const CONSUMER_HOST_LABEL = new URL(CONSUMER_ORIGIN).host;
+export const OPEN_NOT_HERE = `Open shares boards on ${CONSUMER_HOST_LABEL}. The desktop app has no one to share with, so it stays private here.`;
 const BUSY_COPY = "Your copy of this board is being made right now. It will be in your conversations in a moment.";
 const SAYS = {
   lockdown: "Lockdown is on, so this is off. The privacy button on the Talk bar switches it back.",
-  local: "Sharing boards works on beezilla.net. The desktop app has no one to share with.",
+  local: `Sharing boards works on ${CONSUMER_HOST_LABEL}. The desktop app has no one to share with.`,
   notShared: "That board isn't shared. Its owner may have left Open.",
   confirm: "Open shares your boards with everyone. Nothing is shared until you say yes.",
 };

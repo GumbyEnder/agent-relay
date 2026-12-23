@@ -118,12 +118,18 @@ for (const path of ["/buzzy/device.html", "/buzzy/%64evice.html"]) {
   assert.equal(alias.headers.get("content-security-policy"), "frame-ancestors 'none'");
 }
 console.log("  ok   approval page denies framing on GET, HEAD, and static aliases, with Download headers unchanged");
+// The uri follows the request when it has one and falls back to the canonical
+// consumer origin (product-hosts' DEFAULT_CONSUMER_ORIGIN) when it does not.
+// #689 moved that fallback from beezilla.net to app.beezilla.net, so the
+// desktop/file case now says the new origin; the https case on beezilla.net
+// keeps the honest request host — beezilla.net remains a consumer host that
+// can mint, and this pin keeps proving it.
 assert.equal((await issue("198.51.100.7", {
   "x-forwarded-proto": "https", "x-forwarded-host": "beezilla.net",
 })).data.verification_uri, "https://beezilla.net/buzzy/device");
 assert.equal((await issue("198.51.100.7", {
   "x-forwarded-proto": "file", "x-forwarded-host": "beezilla.net",
-})).data.verification_uri, "https://beezilla.net/buzzy/device");
+})).data.verification_uri, "https://app.beezilla.net/buzzy/device");
 assert.equal((await call("code", { ...metadata, client_host: "a\u0000b" })).status, 400);
 assert.equal((await call("code", { ...metadata, client_name: "x".repeat(81) })).status, 400);
 assert.equal((await call("grants")).status, 401);
