@@ -431,7 +431,12 @@ function sentenceAround(text: string, index: number): { start: number; end: numb
 
 // ── the pass ──────────────────────────────────────────────────────────────
 
-/** What the reply should say instead, for each action. */
+/**
+ * One log line per flagged item: claim, source, status, decision (CR-62's
+ * acceptance criterion). A pinned figure names the source it is pinned against
+ * ("the calculator"); everything else honestly says the turn had no source for
+ * it — the reason text alone never made that explicit enough to grep for.
+ */
 function logLine(item: VerifyItem, mode: VerifyMode): string {
   const verb =
     item.action === "ask"
@@ -441,7 +446,8 @@ function logLine(item: VerifyItem, mode: VerifyMode): string {
         : item.action === "strip"
           ? mode === "enforce" ? "removed it" : "would remove it"
           : "left for the calculator pin";
-  return `[buzzy/verify] ${mode}: ${item.kind} "${item.text}" ${item.reason}; ${verb}`;
+  const source = item.source ?? "none in the turn";
+  return `[buzzy/verify] ${mode}: ${item.kind} "${item.text}" source=${source}; ${item.reason}; ${verb}`;
 }
 
 /**
