@@ -30,6 +30,7 @@ import {
   renderSheet,
   reviewDraft,
   documentToMarkdown,
+  artifactExportFormat,
 } from "./artifact";
 import {
   checkInfographicNumbers,
@@ -97,13 +98,13 @@ import { generateImage, storeImage, artConfigured, imageModel } from "./art";
 import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, guardImageDelivery } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
-import { followUpTools, keepSheetTools, echoRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
+import { followUpTools, keepSheetTools, echoRetryMessages, artifactClaimRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
 import { claimsAudio } from "./audioClaim";
 import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./deliveryClaims";
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
@@ -247,6 +248,7 @@ import { browserCommand, cleanToolNodes, useBrowserTool, wantsBrowser } from "./
 import { ALREADY_THE_CLOUD, PUSH_DECLINE, PUSH_ONE_THING, asksToPush, asksToPushEverything, asksToPushSomethingElse, isLocalRuntime, offerIdOfChoice, whereThingsLiveNote } from "./cloudSync";
 import { acceptOffer, offerPush } from "./cloudSyncLocal";
 import { browserConfigured } from "./remoteBrowser";
+import { n as traceN, traceMark, traceStep, traceToolAfter } from "./boardTrace";
 
 // ── Persona prompt ─────────────────────────────────────────────────────
 // One persona, ONE_PERSONA in oneMode.ts. There used to be two (Chat, and a Work
@@ -637,6 +639,12 @@ export interface FlowStep {
   run?: unknown;
   /** A browser job BeeZilla started from words alone: the globe it becomes on the board (its details). */
   node?: string;
+  /** A real video: the person's own words that asked for it, for the chat the board joins to its card. */
+  ask?: string;
+  /** A real video: what it shows (the board card's name and words; "" when it is from a picture alone). */
+  scene?: string;
+  /** A real video started from a picture: that Library picture (the board joins it to the card). */
+  pictureId?: number;
 }
 
 /** The tools one bot asks another with: their card on the board says who asked whom (agentTalk.ts talkTitle). */
@@ -1075,6 +1083,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const ctxLimit = conversationWindowFor();
   const historyBudget = Math.max(8000, Math.floor(ctxLimit * CONTEXT_COMPACT_AT));
   const { messages: history, compacted, droppedCount } = compactHistory(rawHistory, historyBudget, 6);
+  // The "How it works" box (boardTrace.ts): each real step of this turn, as it is taken.
+  traceMark(
+    "Read the chat so far",
+    `${traceN(rawHistory.length)} earlier message${rawHistory.length === 1 ? "" : "s"} in this chat (newest 40 read)` +
+      (compacted ? ` · ${traceN(droppedCount)} older folded into a summary to fit` : "") +
+      ` · room for ${traceN(ctxLimit)} tokens`,
+  );
 
   // ── This computer and the cloud (cloudSync.ts): BeeZilla asks, only the person's Yes pushes ──
   // Owner, 2026-11-30: local work goes to the cloud only when they "deliberately want that change
@@ -1501,6 +1516,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // answering a discovery question; for a meeting job the extractor used to fill
   // meeting_actions with the command itself (CR-47 B4). No questions, no answers.
   const commandTurn = meetingJob && (requestedDraft || asksForPaperCards(message) || isFileRequest(message));
+  const extractSpan = traceStep(
+    "Pull out what's decided",
+    `A quick model call reads your last ${ownerTurns ? ownerTurns.split("\n").length : 1} message(s) and fills in the facts of the work as JSON` +
+      (surface === "voice" ? " (runs alongside the spoken answer)" : ""),
+  );
   const extractPromise = extractDecisions(
     message,
     resolvedModel,
@@ -1508,6 +1528,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     ownerTurns,
     journeyDiscovery.length && !commandTurn ? journeyDiscovery : undefined,
     noteSideLedger,
+  );
+  extractPromise.then(
+    (found) => {
+      const keys = Object.keys(found ?? {});
+      extractSpan.done(keys.length ? `Found ${keys.length}: ${keys.slice(0, 6).join(", ")}` : "Nothing new decided in this message");
+    },
+    () => extractSpan.fail("The extraction did not answer; the turn goes on without it"),
   );
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
@@ -1604,9 +1631,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     }
   }
   // Account-wide recall in every conversation: one indexed SELECT per turn.
-  const rememberedSection = rememberedPromptSection(
-    await loadRememberedFacts(sql, userId, REMEMBERED_PROMPT_ROWS),
-  );
+  const rememberedRows = await loadRememberedFacts(sql, userId, REMEMBERED_PROMPT_ROWS);
+  const rememberedSection = rememberedPromptSection(rememberedRows);
   // ── Brief 1 (room 16257, condition 2): the independent-deliverable arms ──
   // A turn that asks to remember a fact can ALSO ask for a deliverable
   // ("remember that I'm vegetarian, and also draft me a payment reminder for
@@ -1708,6 +1734,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // Conversation bookkeeping (keys starting "_", like where the one-mode questions
   // are up to) is not a fact about the work: never shown to the model, never counted.
   const knownFacts = factsText.filter((f) => !f.key.startsWith("_") && String(f.value ?? "").trim());
+  traceMark(
+    "Load memory",
+    `${traceN(knownFacts.length)} fact${knownFacts.length === 1 ? "" : "s"} gathered for this work · ` +
+      `${traceN(Array.isArray(rememberedRows) ? rememberedRows.length : 0)} remembered about you` +
+      // Kinds of context, never their values: the box is kept with the board, and a board can be shared.
+      (companyName ? " · your company's facts" : "") +
+      (req.timeZone ? " · your time zone (from your browser)" : ""),
+  );
   const factsSection =
     knownFacts.length > 0
       ? "\n\nYou have gathered these details so far:\n" +
@@ -1974,6 +2008,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     makerLane,
   });
   const verdict = askOrGo(assessment);
+  traceMark(verdict.ask ? "Decide: ask first" : "Decide: just go", `${assessment.size} job · ${assessment.stakes} stakes · ${verdict.why}`);
   // A browser job that presses a door does not step aside like a build: what it would
   // press (post, send, publish, submit; or critical and can't-undo) is the question the
   // ladder asks. Laying a flow out runs nothing; the browser presses for real (oneMode.ts).
@@ -2999,13 +3034,23 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         ? (pointedPictureId ?? boardPictureIds[0] ?? newestPicture ?? null)
         : null;
     const scene = videoRequest.topic.trim();
+    // The person's own words, for the chat the board joins to the video card (never words made up).
+    const saidForVideo = String(message || "").replace(/\s+/g, " ").trim().slice(0, 1200);
+    // A video that could not be started still gets its card on the board, saying why, with the words
+    // on its chat (Try again is on the card for when it can be made).
+    const videoNotMade = (why: string) => req.onFlow?.({
+      kind: "output", id: "out:video:not-made-" + Date.now().toString(36), title: "Video",
+      state: "failed", detail: why, contentType: "video/mp4", ask: saidForVideo, scene,
+    });
     if (!clipConfigured()) {
+      videoNotMade("Real video isn't switched on here yet, so no video was made.");
       videoRefusal = { code: "not_configured", error: "Real video isn't switched on here yet, so no video was made." };
       messages[0]!.content +=
         "\n\nThe owner asked for a video of something, but the real-video maker is not switched on in this " +
         "deployment, so none can be made. Say exactly that in one sentence. Do not describe a video, do not " +
         "make or offer an explainer, an infographic or a slideshow instead, and do not offer to make one later.";
     } else if ((await videoJobsToday(userId)) >= videoLimit) {
+      videoNotMade(`Today's ${videoLimit}-video limit is used up — it resets tomorrow.`);
       videoRefusal = { code: "daily_limit", error: `Today's ${videoLimit}-video limit is used up — it resets tomorrow.` };
       messages[0]!.content +=
         `\n\nA video was requested and REFUSED by the daily limit (${videoLimit} per day, the same flat number on every plan). ` +
@@ -3019,13 +3064,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     } else {
       const firstFrame = pictureId ? await clipFirstFrame(userId, pictureId) : null;
       if (pictureId && !firstFrame) {
+        videoNotMade("That picture can't start a video — it has to be a PNG, JPEG, WebP or GIF under 8 MB.");
         videoRefusal = { code: "bad_picture", error: "That picture can't start a video — it has to be a PNG, JPEG, WebP or GIF under 8 MB." };
         messages[0]!.content +=
           "\n\nThe owner asked for a video from their picture, but that picture cannot start one: it has to be a PNG, " +
           "JPEG, WebP or GIF under 8 MB. Say exactly that in one sentence. Nothing was started and nothing was charged.";
       } else {
         req.onStage?.({ phase: "video", label: "Making your video", etaMs: 8000 });
-        req.onFlow?.({ kind: "skill", id: "skill:video", title: "Video maker", parent: "agent", state: "running", detail: scene || "from your picture" });
         const started = await createClipJob(userId, {
           scene,
           aspect: videoRequest.aspect,
@@ -3034,10 +3079,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         });
         if (started.ok) {
           videoJob = { jobId: started.jobId, recipe: REAL_VIDEO, etaMinutes: started.etaMinutes, state: started.state };
-          req.onFlow?.({ kind: "skill", id: "skill:video", title: "Video maker", parent: "agent", state: "done" });
+          // On the board: the video card, with the words that asked for it on a chat joined to it
+          // (whiteboard.js flow), where typing makes it again (owner, 2026-12-08: "it should have a
+          // separate card with instructions … it should have a chat"). No "Video maker" step card.
           req.onFlow?.({
-            kind: "output", id: "out:video:" + started.jobId, title: `Video (about ${started.etaMinutes} min)`,
-            parent: "skill:video", state: "running", contentType: "video/mp4", videoJobId: started.jobId,
+            kind: "output", id: "out:video:" + started.jobId, title: "Video",
+            state: "running", contentType: "video/mp4", videoJobId: started.jobId,
+            ask: saidForVideo, scene, pictureId: firstFrame && pictureId ? pictureId : undefined,
           });
           // E2E (room 16624): "a 1-minute video" came back as an 8-second clip with
           // no notice. The model only knows what it is told: when the ask was longer
@@ -3055,7 +3103,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
               : "");
         } else {
           videoRefusal = { code: started.code, error: started.error };
-          req.onFlow?.({ kind: "skill", id: "skill:video", title: "Video maker", parent: "agent", state: "failed", detail: started.error });
+          videoNotMade(started.error);
           messages[0]!.content +=
             `\n\nThe video was attempted and FAILED (${started.code}): ${started.error} ` +
             "Tell the owner that exact reason in one sentence. Do not claim any video exists, and do not offer an explainer instead.";
@@ -3301,7 +3349,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       const made = await generateImage(prompt, referenceImages ? { referenceImages } : undefined);
       await recordUsage({
         userId, scope: "image", units: made.ok ? 1 : 0, ms: made.ms ?? 0,
-        status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: imageModel(),
+        status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: made.model || imageModel(),
       }).catch(() => {});
       if (made.ok && made.bytes) {
         const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
@@ -3640,6 +3688,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // this turn actually had, exactly like the pre-pass block (QA of 61ff0e30, room 14074).
   const WEB_EVIDENCE_TOOLS = new Set(["web_search", "read_web_page", "fetch_website", "use_browser"]);
   if (runWebPrepass) {
+    const webSpan = traceStep("Look it up on the web", "The question needs live facts, so BeeZilla searches before it answers");
     const webCtx = await buildVoiceWebContext(message, earlierAsks, {
       // The pre-pass asked two questions and the second one won (room 14141): case G
       // reached here because the world test said "look it up", then needsWebLookup
@@ -3655,6 +3704,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     }
     searchedWithSources = urlsIn(String(webCtx.block || "")).length > 0;
     for (const call of webCtx.calls) {
+      traceToolAfter(call.tool, `${call.tool}${call.path ? ` · ${String(call.path).slice(0, 120)}` : ""}${call.bytes ? ` · ${traceN(call.bytes)} bytes` : ""}${call.ok ? "" : ` · ${call.errorCode ?? "failed"}`}`, call.ok, call.ms);
       await recordToolCall(sql, {
         userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
         // CR-61: the row says which selection let this web call happen, so a
@@ -3665,6 +3715,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // The pre-pass runs before the loop, so it is round 0 of this turn.
       noteToolCall(trace, { tool: call.tool, round: 0, ok: call.ok, code: call.errorCode ?? null, ms: call.ms ?? null, gate: "always" });
     }
+    webSpan.done(webCtx.citedUrl ? `Read ${String(webCtx.citedUrl).slice(0, 140)}` : webCtx.block ? "Search results added to what the model reads" : "Nothing useful came back");
     if (webCtx.block) messages[0] = { role: "system", content: String(messages[0].content) + webCtx.block };
   }
 
@@ -3901,6 +3952,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
    *  line-item checks must read the sheet, not only the prose document. */
   let renderedSheetText: string | null = null;
   let renderedDocTitle: string | null = null;
+  // The "How it works" box: the model writing (or speaking) the answer, with every tool round under it.
+  let replySpan = traceStep("Pick the model", "Model policy: your settings, the kind of work and the budget");
   try {
     // BZ-F012 / BZ-F041 / BZ-F043: versioned, reasoned model-selection policy.
     // The operator's saved controls are read here (ownership-scoped to this
@@ -3942,6 +3995,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     }
     // A refusal routes nowhere: say why instead of quietly using the default.
     if (decision.refused) {
+      replySpan.fail(String(decision.reason ?? "No model may answer under your settings").slice(0, 200));
       return {
         ok: false,
         reply: "",
@@ -3952,6 +4006,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     }
     const routedModel = decision.model || undefined;
     turnModel = routedModel || "";
+    replySpan.done(`${routedModel || "the default model"}${decision.label ? ` (“${decision.label}”)` : ""} · ${String(decision.reason ?? "").slice(0, 160)}`);
     // The voice lane speaks: text AND audio stream from one call, so the
     // avatar talks on the first audio chunk instead of after the whole reply.
     // Deliverable turns stay on the text lane — a draft is announced, not
@@ -3978,6 +4033,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           `speechSink=${!!req.speech} available=${voiceAvailable()}`,
       );
     }
+    const streamsWords = typeof req.onText === "function" && !(loopTools && loopTools.length);
+    const toolNames = (loopTools as Array<{ function?: { name?: string } }>).map((t) => String(t?.function?.name ?? "")).filter(Boolean);
+    replySpan = traceStep(
+      useVoiceLane ? "Speak the reply" : toolNames.length ? "Write the reply (tools ready)" : "Write the reply",
+      `${traceN(messages.length)} messages in (${traceN(String(messages[0]?.content ?? "").length)} chars of instructions)` +
+        (useVoiceLane ? " · words and sound stream together" : streamsWords ? " · streams word by word" : " · waits for the whole answer") +
+        (toolNames.length ? ` · ${toolNames.length} tools offered: ${toolNames.slice(0, 8).join(", ")}${toolNames.length > 8 ? "…" : ""}` : ""),
+    );
     const llmStarted = Date.now();
     if (bookResult?.replyText) {
       // The worker's receipt, not a second model, states what the book actually started.
@@ -5428,13 +5491,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       if (round.stopped) { budgetStop = round.stopped; break; }
       const calls = reply.toolCalls;
       // CR-46 (#600): the data-sheet journey read the table — the total is not a cell,
-      // so the calculator stays; the sheet is built from the same rows, so the renderer
-      // does too. Sticky for the REST of this turn: a round that reads, then a round that
-      // only calculates, then a round that wants the sheet must still have the renderer
-      // (review 16728). Every other turn keeps the narrowing above.
+      // so the calculator stays; the sheet AND the chart are built from the same rows,
+      // so those renderers stay too. Sticky for the REST of this turn: a round that
+      // reads, then a round that only calculates, then a round that wants the sheet or
+      // the chart must still have the renderers (review 16728). Every other turn keeps
+      // the narrowing above.
       sheetToolsKept = keepSheetTools(dataSheetJob, sheetToolsKept, calls.map((tc) => tc.name));
       const laterTools = followUpTools(turnTools as Array<{ function?: { name?: string } }>, browserTurn, calls.map((tc) => tc.name), compareLegs && calcCalls < 8,
-        sheetToolsKept ? ["calculate", "render_sheet"] : []);
+        sheetToolsKept ? ["calculate", "render_sheet", "render_infographic"] : []);
       reply = await chatCompletionFull(round.followUpMessages, { model: routedModel, tools: laterTools.length ? laterTools : undefined, maxTokens: turnTools ? 4096 : undefined, signal, retry: !sideEffectRan });
       // T-16: this round replaced the previous one's reply object — its usage
       // would have been discarded with it (15665 §2), so every round's ledger
@@ -5461,6 +5525,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       noteMainCall(reply);
       if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
         console.error("[buzzy/chat] reply stayed a tool echo after retry");
+        replySpan.fail("It only echoed a tool call, so there is no answer");
         return {
           ok: false,
           reply: "",
@@ -5470,6 +5535,29 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           context: ctx,
         };
       }
+    }
+    // ── Guard: #851 — a file promise with no render behind it gets one corrective round ──
+    // The strip guard below (#847) removes the promise after the fact; this gives the
+    // model the chance to take it back or fulfil it in words first — the same shape as
+    // the two guards above: ask once, the second answer stands either way. No tools are
+    // offered: a render cannot be run from this position, so the honest exits are "I
+    // could not create it" or the content itself in the reply. A corrected reply that
+    // still promises a file falls through to the strip, and to the fallback line when
+    // that empties the reply — buzzy_chat_messages never persists "".
+    if (
+      reply.toolCalls.length === 0 &&
+      hasFabricatedArtifactClaim(reply.content, {
+        artifactProduced: !!(renderedDocument || renderedInfographic || renderedAudio || renderedImage),
+      })
+    ) {
+      console.warn("[buzzy/artifact-claims] file promise with no render this turn — one corrective re-ask");
+      noteGuard(trace, "artifact_claim_retry");
+      reply = await chatCompletionFull(
+        artifactClaimRetryMessages(lastFollowUpMessages, reply.content),
+        { model: routedModel, maxTokens: 1200, signal, retry: !sideEffectRan },
+      );
+      // T-16: the corrected reply's usage is real spend — note it before it replaces the promise.
+      noteMainCall(reply);
     }
     // ── Guard: "go" is not a questionnaire (oneMode.ts) ──────────────────
     // The rule (or the person) said go. A reply that asks for their name, prices
@@ -5544,18 +5632,22 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // the last-resort sentence and the session it ran in, and nothing is stored.
       if (closing.toolCalls.length > 0 || !closing.content.trim()) {
         console.warn("[buzzy/tool-budget] the close-out came back without an answer");
+        const why = pendingToolError(closing.toolCalls, closing.content) ?? budgetPartialAnswer();
+        replySpan.fail(why.slice(0, 200));
         return {
           ok: false,
           reply: "",
           sessionId: mintedSessionId ?? undefined,
-          error: pendingToolError(closing.toolCalls, closing.content) ?? budgetPartialAnswer(),
+          error: why,
           code: "budget_partial",
           context: ctx,
         };
       }
       reply = closing;
     }
+    replySpan.done(`${traceN(String(reply.content ?? "").length)} chars written${toolLog.length ? ` · ${toolLog.length} tool call${toolLog.length === 1 ? "" : "s"}` : ""}`);
   } catch (err) {
+    replySpan.fail(err instanceof Error ? err.message.replace(/Bearer\s+\S+/gi, "Bearer …").slice(0, 200) : "The model call failed");
     // CR-65 (#743): the person left (or the request was cancelled). Stop here and
     // say so: the document, board card and cost row are all written BELOW this
     // catch, so an aborted turn leaves no half-finished file and is not a paid turn.
@@ -5712,6 +5804,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   });
 
   // ── Sanitize reply ─────────────────────────────────────────────────
+  const checkSpan = traceStep("Check the reply", "Guards read it before you do: no tool names as answers, no claims of files that were not made, sources named, the same voice");
   // CR-64 (#742): machinery never reaches the bubble. scrubInternalIds turns a
   // session/job/doc id into a word a person can read and drops a raw JSON payload
   // the model copied out, while leaving titles, dates and figures (and ids inside
@@ -6205,6 +6298,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         today: new Date(),
       }, verifyMode);
       for (const line of verified.log) console.warn(line);
+      // The verdict lands in the turn trace, not only the log: guards_fired is where
+      // #740's false-positive rate is read before enforce is flipped. noteGuard, not
+      // noteGuardIfChanged — report mode, the default, changes no text, and a verdict
+      // recorded only when the text changed would never be recorded at all. A fully
+      // grounded turn records nothing: the rule did not fire.
+      if (verified.unverified.length > 0) noteGuard(trace, "verify_reply");
       if (verifyMode === "enforce" && verified.text !== cleanReply) cleanReply = verified.text;
     }
   }
@@ -6356,6 +6455,27 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       cleanReply = guarded.text;
     }
   }
+  // ── #847: a fabricated file link or completion claim with no artifact never ships ──
+  // Live QA (2026-12-21, kimi-k3, issue #847): "make me a spreadsheet" answered with
+  // a sandbox:/… link and "I've created your spreadsheet" after only calculate ran —
+  // no render tool, no file, response.document never set. When this turn produced no
+  // artifact the promise is removed; a turn that DID render is owned by the link
+  // guards above (W3/W4) and this stays inert. The tool-selection half (why the model
+  // skips render tools) is the #847 follow-up brief — the gate gap.
+  {
+    const artifactProduced = !!(renderedDocument || renderedInfographic || renderedAudio || renderedImage);
+    // #851: settle, don't just strip — when every sentence was a fabricated promise
+    // the result is the honest fallback line, never an empty "" in buzzy_chat_messages.
+    const settled = settleFabricatedArtifactClaims(cleanReply, { artifactProduced });
+    if (settled.changed) {
+      console.warn(
+        settled.fallbackUsed
+          ? "[buzzy/artifact-claims] every sentence was a fabricated promise — the honest fallback line stands in its place"
+          : "[buzzy/artifact-claims] removed a fabricated file link or completion claim (no artifact this turn)",
+      );
+      cleanReply = settled.text;
+    }
+  }
   // ── A refused save_request is answered with the refusal only (16142) ──
   // Same shape as the Library delivery check above. A save that did not happen
   // must not be narrated as one; and when the person asked us to keep a fact,
@@ -6429,6 +6549,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     void fixed;
   }
 
+  checkSpan.done();
+  traceMark("Save the chat", "Your message and this reply are written to the chat's history, so the next turn remembers them");
   // ── Persist assistant reply (with per-turn usage — Phase 0 accounting) ──
   // The cost comes from the gateway's own published prices (pricing.ts), so a
   // turn is priced the moment it lands. Before this, cost_usd was written as
@@ -7122,14 +7244,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         // calendar-dates: a text/calendar artifact exports as format=ics — the
         // same version-exact route, and &event=N on it is the same-origin
         // single-event .ics (never a Google/Outlook compose link).
-        const isCal = /text\/calendar/i.test(renderedDoc?.contentType ?? "");
-        const fmt = isCal
-          ? "ics"
-          : /pdf/i.test(renderedDoc?.contentType ?? "")
-            ? "pdf"
-            : /word|officedocument/i.test(renderedDoc?.contentType ?? "")
-              ? "docx"
-              : "md";
+        // A card's name and the bytes behind its link must agree (#783). The
+        // format is read from the artifact's OWN content type — an .xlsx is
+        // served as an .xlsx — never from a Word-or-Office family test, which
+        // answered "docx" for the spreadsheet MIME type and made the sheet's
+        // card point at the turn's Word document.
+        const fmt = artifactExportFormat(renderedDoc?.contentType);
+        const isCal = fmt === "ics";
         response.document = {
           filename: isCal
             ? `${(baseTitle || "dates").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "dates"}-dates.ics`

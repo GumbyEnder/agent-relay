@@ -1909,3 +1909,129 @@ export function narratedFilenameMatchesArtifact(text: string, artifactFilename: 
     });
   });
 }
+
+/**
+ * #847 — a file link or completion claim with no artifact behind it never ships.
+ *
+ * A live turn (2026-12-21, kimi-k3) answered "make me a spreadsheet" by writing
+ * a sandbox:/… link and "I've created your spreadsheet" — but no render tool ran,
+ * so there was no file. The link is dead and the claim is false. The server can
+ * not make the artifact here, so it removes the promise instead of shipping it.
+ *
+ * Gated on artifactProduced: when this turn DID produce a document/infographic/
+ * audio/image, the existing link guards (labelledDocumentLinks, W4) own the reply
+ * and nothing here fires. Only a turn with no artifact is cleaned.
+ *
+ * Two things come out (#847's acceptance is negative — the reply must NOT contain
+ * these):
+ *   1. a file link that is not backed by a real document: a sandbox:/ or file://
+ *      URL, or a link to an internal absolute filesystem path (/mnt/, /home/,
+ *      /workspace/, …). App routes (/api/, /buzzy/) are real links and untouched.
+ *   2. a completion claim for an artifact that does not exist ("I've created your
+ *      spreadsheet", "your chart is ready", "here is the file"). Only phrasings
+ *      that name an artifact noun fire, so "here is the data" / "I've put
+ *      together the numbers" are left alone.
+ *
+ * Whole sentences containing a fabricated link or claim are dropped — a partial
+ * strip would leave fragments (" with the totals:") that read as broken prose.
+ */
+export interface FabricatedArtifactClaimOptions {
+  /** True when this turn actually produced a document/infographic/audio/image. */
+  artifactProduced: boolean;
+}
+
+/** A markdown link [label](target) whose target is a fabricated file location. */
+const FABRICATED_MD_LINK = /\[[^\]]*\]\(\s*(?:sandbox:|file:\/\/|\/(?:mnt|home|workspace|tmp|root|var|opt|Users)\/|[A-Za-z]:[\\/])/;
+/** A bare sandbox:/file:// URL (no markdown wrapper). */
+const FABRICATED_BARE_URL = /\b(?:sandbox:|file:\/\/)\S*/;
+
+/** Artifact nouns — a completion claim must name one of these to fire. */
+const ARTIFACT_NOUN = String.raw`(?:spreadsheet|sheets?|charts?|graphs?|files?|documents?|infographics?|presentations?|decks?|slides?|csv|excel|xlsx|pdf|attachments?)`;
+
+/** "I've created/made/saved/generated/attached/built <artifact>" */
+const CLAIM_MADE = new RegExp(String.raw`\b(?:i(?:'ve| have)|i)\s+(?:created|made|built|saved|generated|produced|attached|rendered|put together)\s+(?:a|an|the|your|my)?\s*` + ARTIFACT_NOUN + String.raw`\b`, "i");
+/** "<artifact> is/has been ready/done/created/saved/attached/available" */
+const CLAIM_READY = new RegExp(String.raw`\b(?:a|an|the|your|my)?\s*` + ARTIFACT_NOUN + String.raw`\s+(?:is|has been|'?s)\s+(?:ready|done|complete[d]?|created|saved|attached|available|finished)\b`, "i");
+/** "here is/here's/here are <artifact>" */
+const CLAIM_HERE = new RegExp(String.raw`\bhere(?:'?s|\s+is|\s+are)\s+(?:a|an|the|your|my)?\s*` + ARTIFACT_NOUN, "i");
+
+function isFabricatedArtifactClaim(sentence: string): boolean {
+  const s = String(sentence || "");
+  if (!s.trim()) return false;
+  return (
+    FABRICATED_MD_LINK.test(s) ||
+    FABRICATED_BARE_URL.test(s) ||
+    CLAIM_MADE.test(s) ||
+    CLAIM_READY.test(s) ||
+    CLAIM_HERE.test(s)
+  );
+}
+
+export function stripFabricatedArtifactClaims(text: string, opts: FabricatedArtifactClaimOptions): string {
+  const body = String(text || "");
+  if (!body.trim()) return body;
+  if (opts.artifactProduced) return body; // a real artifact: the link guards own this
+
+  const pieces = sentencesOf(body);
+  let changed = false;
+  const out: string[] = [];
+
+  for (let i = 0; i < pieces.length; i++) {
+    const piece = pieces[i]!;
+    if (i % 2 === 1) {
+      out.push(piece);
+      continue;
+    } // whitespace separator between sentences
+
+    if (isFabricatedArtifactClaim(piece)) {
+      changed = true;
+      // Drop this sentence and the separator that follows it, so no gap is left.
+      if (i + 1 < pieces.length && pieces[i + 1] && /^\s+$/.test(pieces[i + 1]!)) i++;
+      continue;
+    }
+
+    out.push(piece);
+  }
+
+  if (!changed) return body;
+  return out.join("").replace(/\n{3,}/g, "\n\n").replace(/[ \t]+$/gm, "").trim();
+}
+
+/**
+ * #851: the honest line for a turn that promised an artifact and produced none.
+ *
+ * stripFabricatedArtifactClaims can remove every sentence of a reply that was
+ * nothing but a fabricated promise ("I've created your spreadsheet" + a
+ * sandbox:/ link). An empty "" must never reach buzzy_chat_messages — a silent
+ * truncated answer is exactly what #847 exists to stop. The person gets the
+ * truth instead: the file could not be produced.
+ */
+export const ARTIFACT_CLAIM_FALLBACK = "I couldn't create that file — nothing was saved.";
+
+/**
+ * True when some sentence of the text is a fabricated artifact claim and no
+ * artifact was produced this turn — the same predicate the strip uses, so the
+ * corrective re-ask (server.ts, #851) fires on exactly the replies the strip
+ * would touch, and never on a turn that really rendered.
+ */
+export function hasFabricatedArtifactClaim(text: string, opts: FabricatedArtifactClaimOptions): boolean {
+  if (opts.artifactProduced) return false;
+  const body = String(text || "");
+  if (!body.trim()) return false;
+  return sentencesOf(body).some((piece, i) => i % 2 === 0 && isFabricatedArtifactClaim(piece));
+}
+
+/**
+ * #851: strip and settle in one call. When the strip removed every sentence the
+ * result is ARTIFACT_CLAIM_FALLBACK, never "" — `fallbackUsed` tells the caller
+ * (and the trace) that the honest line replaced a reply of pure promise.
+ */
+export function settleFabricatedArtifactClaims(
+  text: string,
+  opts: FabricatedArtifactClaimOptions,
+): { text: string; changed: boolean; fallbackUsed: boolean } {
+  const cleaned = stripFabricatedArtifactClaims(text, opts);
+  if (cleaned === text) return { text, changed: false, fallbackUsed: false };
+  if (cleaned.trim()) return { text: cleaned, changed: true, fallbackUsed: false };
+  return { text: ARTIFACT_CLAIM_FALLBACK, changed: true, fallbackUsed: true };
+}

@@ -39,7 +39,7 @@
 /* In the board's top edge the box grows too (a long paste), a little less far than on the
    page: the board below needs its room. The padding is a variable so the button, the
    paper clip and the box agree on one line's height (talk.html, --tb-h). */
-.wb-dock .talk-bar { --tf-padt: 0.6rem; --tf-padb: 0.6rem; --tb-min: 2.7rem; --tf-max: clamp(7rem, 30vh, 14rem); padding: 0.35rem; box-shadow: none; background: #121418; border-color: #2f343c; }
+.wb-dock .talk-bar { --tf-padt: 0.6rem; --tf-padb: 0.6rem; --tb-min: 2.7rem; --tf-max: clamp(7rem, 30vh, 14rem); padding: 0.35rem 0.7rem; box-shadow: none; background: #121418; border-color: #2f343c; }
 .wb-dock .talk-btn { min-height: 2.7rem; font-size: 1rem; padding: 0 1.2rem 0 1rem; }
 .wb-tools { display: flex; gap: 6px; flex: 0 0 auto; }
 /* While the box above is one line the title and the buttons are centred on it; once it
@@ -102,7 +102,11 @@
 .wb-panel.wb-wheel .wb-canvas:not(:focus-visible) { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bz-accent) 35.0%, transparent), inset 0 0 90px rgba(0, 0, 0, 0.28); }
 .wb-panel.wb-target .wb-canvas { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bz-accent) 55.0%, transparent); }
 .wb-panel.wb-over .wb-canvas { box-shadow: inset 0 0 0 3px var(--ob-yellow), inset 0 0 60px color-mix(in srgb, var(--bz-accent) 18.0%, transparent); }
-.wb-world { position: absolute; left: 0; top: 0; width: 1px; height: 1px; transform-origin: 0 0; will-change: transform; }
+/* A layer of its own only while the view is moving (whiteboard.js applyView): once it settles the
+   browser draws the board again at the new zoom, so words stay sharp zoomed in (the "How it works"
+   box is read at up to 800%). A layer kept for good is drawn once at its first zoom and blurs. */
+.wb-world { position: absolute; left: 0; top: 0; width: 1px; height: 1px; transform-origin: 0 0; }
+.wb-world.wb-viewing { will-change: transform; }
 .wb-world.wb-glide { transition: transform 0.38s ease; }
 @media (prefers-reduced-motion: reduce) { .wb-world.wb-glide { transition: none; } }
 .wb-links { position: absolute; left: 0; top: 0; pointer-events: none; }
@@ -417,9 +421,16 @@
 @media (prefers-reduced-motion: reduce) { .wb-cube.wb-spin { animation: none; } }
 .wb-progress { font-size: 0.82rem; color: #d8c36a; }
 .wb-open { color: var(--bzag-text, var(--bz-accent)); font-size: 0.85rem; font-weight: 600; }
-/* "Paint changes" on a 3D model card: a button that reads as one (model-paint.js). */
-.wb-paint3d { display: inline-block; margin-top: 0.35rem; padding: 0.2rem 0.6rem; background: transparent; border: 1px solid var(--ob-yellow); border-radius: 8px; color: var(--bzag-text, var(--bz-accent)); font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
-.wb-paint3d:hover, .wb-paint3d:focus-visible { background: var(--ob-yellow); color: var(--bz-accent-ink); }
+/* "Paint changes" on a 3D model card (model-paint.js) and "Grab a frame" on a video card: buttons
+   that read as ones. Talk's plain buttons are yellow, so yellow words alone left one blank. */
+.wb-paint3d, .wb-grabframe { display: inline-block; margin-top: 0.35rem; padding: 0.2rem 0.6rem; background: transparent; border: 1px solid var(--ob-yellow); border-radius: 8px; color: var(--bzag-text, var(--bz-accent)); font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+.wb-paint3d:hover, .wb-paint3d:focus-visible, .wb-grabframe:hover, .wb-grabframe:focus-visible { background: var(--ob-yellow); color: var(--bz-accent-ink); }
+/* On a video card it stands level with "Make it again". */
+.wb-k-video .wb-grabframe { height: 34px; margin-top: 10px; margin-right: 6px; vertical-align: top; }
+/* A video book card's buttons sit beside "Open the player": Talk's plain button style made them
+   yellow words on yellow. */
+.wb-vb-acts button.wb-open { padding: 0.2rem 0.6rem; background: transparent; border: 1px solid var(--ob-yellow); }
+.wb-vb-acts button.wb-open:hover, .wb-vb-acts button.wb-open:focus-visible { background: var(--ob-yellow); color: var(--bz-accent-ink); }
 /* A note that came from a painted area carries that brush's colour: an edge and a dot, beside its words. */
 .wb-card.wb-reg-red { border-left: 5px solid #ff4d4d; }
 .wb-card.wb-reg-blue { border-left: 5px solid #4d8dff; }
@@ -427,6 +438,19 @@
 .wb-reg-red .wb-regdot { background: #ff4d4d; }
 .wb-reg-blue .wb-regdot { background: #4d8dff; }
 .wb-video { width: 100%; margin-top: 8px; border-radius: 10px; background: #000; }
+/* A video card (owner, 2026-12-08): the video, or the screen it will play on; what it shows, small;
+   Make video. A chat joined to it says what it shows; a picture joined to it is its first frame. */
+.wb-vscreen { position: relative; margin-top: 8px; border-radius: 10px; overflow: hidden; background: #000; }
+.wb-vscreen .wb-video { display: block; margin-top: 0; border-radius: 0; max-height: 360px; }
+.wb-vscreen-empty, .wb-vscreen-wait { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; aspect-ratio: 16 / 9; background: #0c0d0f; color: #9aa3ad; border: 1px dashed rgba(255, 255, 255, 0.2); border-radius: 10px; }
+.wb-vscreen-wait { border: 1px solid color-mix(in srgb, var(--bz-accent) 40%, transparent); }
+.wb-vscreen-ico { width: 30px; height: 30px; opacity: 0.75; }
+.wb-vscreen-t { font-size: 0.82rem; }
+.wb-vwords { margin: 8px 0 0; color: #c9ced4; font-size: 0.8rem; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.wb-vhint { margin: 8px 0 0; color: #8d96a0; font-size: 0.76rem; line-height: 1.35; }
+.wb-vgo { margin-top: 10px; }
+/* A take that failed: the one before it still shows, labelled as what it is. */
+.wb-vbefore { position: absolute; top: 8px; left: 8px; z-index: 1; padding: 2px 8px; border-radius: 6px; background: rgba(11, 11, 11, 0.75); color: #e6e9ed; font-size: 0.72rem; font-weight: 600; pointer-events: none; }
 
 /* The bar over a selection, and the editor beside a card. */
 .wb-selbar {

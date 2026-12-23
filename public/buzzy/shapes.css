@@ -121,21 +121,49 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important;
   border-radius: 0 !important;
 }
-/* Search boxes take the same elongated hexagon (owner, 2026-12-16: "make it so that the search box
-   is the same shape as one of those buttons with the square edges"). A clip cuts a CSS border off
-   the slants, so shapes.js draws their outline (outlineField). The header search is as tall as the
-   Talk button above it, so it takes that button's 14px points. */
-:where(.bz-search, #fwSearchInput, #aoQ, #rwSearch, [data-bz-shaped-field]) {
+/* Search boxes and text boxes take the same elongated hexagon (owner, 2026-12-16: "make it so that the
+   search box is the same shape as one of those buttons with the square edges"; 2026-12-21: "This should
+   be the same for text boxes"). shapes.js marks every text field that draws its own box
+   (data-bz-shaped-field), sizes its points and draws its outline, since a clip cuts a CSS border off the
+   slants. The header search and the Talk box are boxes round a bare field, so the box has the shape;
+   both are as tall as the Talk button, so they take its 14px points. */
+:where(.bz-search, .talk-field, [data-bz-shaped-field]) {
   --bz-tip: .7em;
   clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important;
 }
-.bz-search { --bz-tip: 14px; }
-@media (max-width: 640px) { .bz-search { --bz-tip: 12px; } }
+.bz-search, .talk-field { --bz-tip: 14px; }
+@media (max-width: 640px) { .bz-search { --bz-tip: 12px; } .talk-field { --bz-tip: 10px; } }
+/* The smallest phones: shallow points and a thin margin, so the hint keeps its whole sentence; a wider
+   margin once there are several lines, since the first and last sit beside the slants. */
+@media (max-width: 400px) {
+  .talk-field { --bz-tip: 6px; }
+  .talk-bar .talk-field, #obBoard .wb-dock .talk-bar .talk-field { padding-inline: .4rem; }
+  .talk-bar.is-grown .talk-field, #obBoard .wb-dock .talk-bar.is-grown .talk-field { padding-inline: .7rem; }
+}
+/* The Talk bar round the button and the box: shapes.js paints it (its privacy window opens out of it,
+   and a clip would cut that off). The note over it while a file is dragged in has nothing to cut. */
+.talk-bar { --bz-tip: 18px; --bz-fill: #151515; }
+.talk-bar.is-grown { --bz-tip: 14px; }   /* tall, its slants run past the Talk button's point: keep them shallower */
+.wb-dock .talk-bar { --bz-tip: 14px; --bz-fill: #121418; }
+@media (max-width: 640px) { .talk-bar, .wb-dock .talk-bar { --bz-tip: 10px; } }
+.talk-drop-hint { clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important; }
+/* The drawn line replaces the border. A field the browser fills in by itself (a saved email or password)
+   loses every background image, the line with it: there the border comes back above and below. */
+[data-bz-lined]:not(:autofill) { border-color: transparent !important; }
+[data-bz-lined]:autofill { border-block-color: var(--bz-line) !important; }
+/* A tall box's words, scroll bar and resize corner stay clear of its points: they get a margin as wide
+   as the points, inside the fill (a transparent border, which the scroll bar sits within). */
+@media not all and (forced-colors: active) {
+  textarea[data-bz-shaped-field] { border-inline: var(--bz-tip) solid transparent !important; padding-inline: 4px !important; }
+  /* The browser draws a drop-down's arrow just inside its border, which is right on the point: a border as
+     wide as the point brings it clear. It comes out of the padding, so the box stays the size it was. */
+  select[data-bz-arrow] { border-inline-end: var(--bz-tip) solid transparent !important; --bz-tip-end: 1px; }
+}
 /* High-contrast mode drops the drawn outline, and the boxes hide the browser's focus ring: there they
-   stay plain boxes with their border and a system-colour focus ring. */
+   (and drop-downs) stay plain boxes with their border and a system-colour focus ring. */
 @media (forced-colors: active) {
-  :where(.bz-search, #fwSearchInput, #aoQ, #rwSearch, [data-bz-shaped-field]) { clip-path: none !important; }
-  :where(.bz-search:focus-within, #fwSearchInput:focus-visible, #aoQ:focus-visible, #rwSearch:focus-visible, [data-bz-shaped-field]:focus-within) { outline: 2px solid Highlight !important; outline-offset: 1px; }
+  :where(.bz-search, .talk-field, [data-bz-shaped-field], select) { clip-path: none !important; }
+  :where(.bz-search:focus-within, .talk-field:focus-within, [data-bz-shaped-field]:focus-within, select:focus) { outline: 2px solid Highlight !important; outline-offset: 1px; }
 }
 /* A regular hexagon is as wide as the box is tall times sqrt(3)/2 (owner, 2026-12-08: "some of your
    hexagons are wider than they are tall"). The old 100%/25% points were regular only in a box 1.155x
@@ -171,7 +199,7 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   [aria-label*="Zoom"], [aria-label*="zoom"], .talk-icon, .bzcm-x, .bzap-x, .bzh-x, #bzGear,
   .wb-tool, .wb-zoom button, #toolbar .tool, .bz-hex-icon, .bz-totop, .bzb-row, .bzag-add, .bzb-ex-name, .bzb-ex-chev,
   [role="tab"], .bz-tabs > button, .bz-places > button) {
-  padding-inline: calc(var(--bz-tip) + var(--bz-control-padding)) !important;
+  padding-inline: calc(var(--bz-tip) + var(--bz-control-padding)) calc(var(--bz-tip-end, var(--bz-tip)) + var(--bz-control-padding)) !important;
 }
 
 /* The agents strip's plus is a face-sized ring in the faces' column, not a labelled button: no

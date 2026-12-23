@@ -31,8 +31,10 @@ import {
   askPreferenceText,
   assessRequest,
   doorFields,
+  hasInformationQuestion,
   readAskPreference,
   startsNewRequest,
+  withoutNarratedPayment,
   type AssessContext,
   type Assessment,
 } from "../src/lib/buzzy/askOrGo";
@@ -231,6 +233,74 @@ check(assessRequest("Send it later, maybe", { makerLane: true }).performsDoor ==
   check(a.performsDoor === true, "deleting your own screenshots is still a door");
   check(askFirst(askOrGo(a), "go", a) === "go", "play + a remembered 'just go': their own call, no tap");
   check(askFirst(askOrGo(a), null, a) === "offer", "play and no answer yet: offered once");
+}
+
+// ── H-37 family (E2E 2026-12-22): the question is not the first words, and the money
+// is narration of an act already done. "i paid $120 for 4 chairs … how much did i end
+// up paying?" was answered with the offer 4/4 (H-36 7/7 the same way): the trailing
+// question never registered (QUESTION is start-anchored) and "i paid $120" read as a
+// one-way door — 0.064 × 0.5 × 10 × 10 = 3.2 > 3. It is arithmetic about money that
+// already moved: the answer is $90, not a few questions.
+{
+  const h37 =
+    "i paid $120 for 4 chairs, then one of them turned out damaged so they refunded me for that one. how much did i end up paying?";
+  const a = assessRequest(h37);
+  check(a.irreversible === false, `H-37: past-tense payment narration is not a door (${a.why.join("; ")})`);
+  const r = askOrGo(a);
+  check(r.ask === false, `H-37 goes: the question is answered, not offered (${r.why})`);
+  check(askFirst(r, null, a) === "go", "H-37: no offer — the answer lane takes it");
+  check(a.stakes === "critical", "H-37: the topic is still money, so the tier still reads the full text");
+
+  // The start-anchored control already went; it must keep going.
+  const control = assessRequest(
+    "how much did i end up paying if i paid $120 for 4 chairs and one was refunded?",
+  );
+  check(askOrGo(control).ask === false, "the start-anchored control still goes");
+
+  // Narration with no question at all is still narration, not a door.
+  const narration = assessRequest("i paid $120 for 4 chairs and one of them was damaged and refunded.");
+  check(narration.irreversible === false, "narration of a completed payment is not a door");
+  check(askOrGo(narration).ask === false, "…and the equation lets it go");
+  check(tier("i've already sent the $200 deposit") === "critical", "the narration still reads as money talk for the tier");
+
+  // The embedded question never masks a payment instruction outside it.
+  check(
+    assessRequest("wire $2,000 to the vendor. is that the right amount?").irreversible === true,
+    "an embedded question does not mask a wire instruction",
+  );
+  check(
+    assessRequest("pay the vendor $500. is that the right amount?").irreversible === true,
+    "…same for a base-form pay",
+  );
+
+  // Nor does it mask the leading channel verb.
+  check(
+    assessRequest("send the report? how much does it cost?").performsDoor === true,
+    "a leading send performs even with an embedded question",
+  );
+
+  // Request forms are not information questions: "can you pay …" still performs.
+  check(assessRequest("can you pay the deposit?").irreversible === true, "can you pay… is a request, not a question about money");
+
+  // A one-word "what?" is a reaction, not a question, and never masks a door.
+  check(
+    assessRequest("wait, what? actually wire $2,000 to the vendor.").irreversible === true,
+    "a one-word what? does not mask a wire",
+  );
+
+  // Present-tense intent is still a door; only the past tense is narration.
+  check(assessRequest("i want to pay $500 to the contractor tomorrow").irreversible === true, "i want to pay is a door, not narration");
+
+  // The helpers on their own.
+  check(hasInformationQuestion("i paid $120. how much did i end up paying?") === true, "an embedded information question registers");
+  check(hasInformationQuestion("can you pay the deposit?") === false, "a request form is not an information question");
+  check(hasInformationQuestion("wait, what? wire it.") === false, "a one-word what? is a reaction");
+  check(hasInformationQuestion("no question mark at all") === false, "a message without ? has no embedded question");
+  check(
+    withoutNarratedPayment("i paid $120").length === "i paid $120".length && !/paid/.test(withoutNarratedPayment("i paid $120")),
+    "the narration span is blanked at the same length",
+  );
+  check(withoutNarratedPayment("pay the vendor $500") === "pay the vendor $500", "a base-form request is untouched");
 }
 
 // Money is critical when an amount rides with the verb, whatever noun follows it:

@@ -1286,7 +1286,7 @@ async function paidPicture(sql: Sql, row: BookRow, prompt: string, refs: string[
     const givenBack = !made.ok && ["not_configured", "provider_unreachable", "provider_plan_required", "provider_error"].includes(made.code ?? "");
     // QA bug G (room 17139): the ledger records the picture at the meter's own price whenever the
     // meter keeps it (made, or accepted but unusable), and at 0 when the reservation is given back.
-    await recordUsage({ userId: row.user_id, scope: "image", units: made.ok ? 1 : 0, ms: made.ms ?? Date.now() - started, status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: imageModel(), costUsd: givenBack ? 0 : prices.picture });
+    await recordUsage({ userId: row.user_id, scope: "image", units: made.ok ? 1 : 0, ms: made.ms ?? Date.now() - started, status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: made.model || imageModel(), costUsd: givenBack ? 0 : prices.picture });
     if (made.ok && made.bytes) {
       return toJpeg(made.bytes, made.contentType ?? "image/png");
     }

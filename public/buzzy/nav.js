@@ -34,6 +34,19 @@
     document.head.appendChild(shapeScript);
   }
 
+  if (!document.querySelector('link[href="/buzzy/player.css"]')) {
+    var playerStyle = document.createElement("link");
+    playerStyle.rel = "stylesheet"; playerStyle.href = "/buzzy/player.css";
+    document.head.appendChild(playerStyle);
+  }
+  ["/buzzy/waveform.js", "/buzzy/player.js"].forEach(function (src) {
+    if (document.querySelector('script[src^="' + src + '"]')) return;
+    var script = document.createElement("script");
+    script.async = false;
+    script.src = src;
+    document.head.appendChild(script);
+  });
+
   // A single owner for the side-panel family. Each panel supplies its own close action.
   var panels = {};
   window.BeeZillaPanels = {
@@ -2854,7 +2867,7 @@
   Array.prototype.forEach.call(
     document.querySelectorAll('head style, head link[rel="stylesheet"]'),
     function (el) {
-      if (el.id === "bz-chrome-css" || el.id === "bz-head-css" || el.getAttribute("href") === "/buzzy/shapes.css" || el.hasAttribute("data-bz-style")) return;
+      if (el.id === "bz-chrome-css" || el.id === "bz-head-css" || el.getAttribute("href") === "/buzzy/shapes.css" || el.getAttribute("href") === "/buzzy/player.css" || el.hasAttribute("data-bz-style")) return;
       el.setAttribute("data-bz-style", currentKey);
       firstSheets.push(el);
     }
@@ -2885,16 +2898,10 @@
       page.id = "bzPage";
       var kids = Array.prototype.slice.call(document.body.children);
       kids.forEach(function (k) {
-        if (k.id === "bzPageCache") return;
-        // The settings dock belongs to the document, not to the first page: wrapped
-        // in here it would be stashed with Talk or deleted with any other page.
-        if (k.id === "bzDock") return;
-        // So do the chrome's header and the website's header (#bzHead): they stay
-        // above every page, in that order. The Feedback panel and the tooltip too.
-        if (k.id === "bzHead" || k.id === "bzFeedback" || k.id === "bzTip" || k.id === "bzHeadSoon") return;
-        // The Zilla agents (agents.js): the strip down the left, its phone tab, its dialog and
-        // the panel of an agent's sessions.
-        if (k.id === "bzAgents" || k.id === "bzAgentsTab" || k.id === "bzAgentsModal" || k.id === "bzAgentPanel") return;
+        // The shell's own nodes (DOCUMENT_OWNED, further down: the same list adoptStrays
+        // leaves on <body>). Wrapped in here they would be stashed with Talk or deleted
+        // with any other page.
+        if (DOCUMENT_OWNED.indexOf(k.id) >= 0) return;
         // Talk's own nodes that live on <body> (.bz-talk-own: the drop strip, page-share's
         // back button) sit above the page and must stay there. adoptStrays() already skips
         // them; this one did not, so a full Talk load pulled the strip into #bzPage and it
@@ -3147,8 +3154,13 @@
   // (Talk) gets them back on restore and every other page drops them with its DOM.
   // Left on <body>: the shell's own nodes, the chrome (its header, the settings dock,
   // the Feedback panel), BeeZilla's step-by-step card (pilot.js styles itself and
-  // follows its own "go" steps across pages), and tags that draw nothing.
-  var DOCUMENT_OWNED = ["bzPage", "bzPageCache", "bzDock", "bzFeedback", "bzHead", "bzTip", "bzAgents", "bzAgentsTab", "bzAgentsModal", "bzAgentPanel"];
+  // follows its own "go" steps across pages), and tags that draw nothing. Talk's header
+  // PLACEHOLDER (#bzHeadSoon) is shell-owned chrome too: a page that navigates again
+  // while the header fetch is in flight (Music studio's direct load soft-hops to its
+  // own ?job= address) would otherwise have adoptStrays sweep it into the stashed page,
+  // the arriving header would replace the DETACHED node, and Talk's flushed scripts
+  // would die on the #chatSend that never reached the live document.
+  var DOCUMENT_OWNED = ["bzPage", "bzPageCache", "bzDock", "bzFeedback", "bzHead", "bzHeadSoon", "bzTip", "bzAgents", "bzAgentsTab", "bzAgentsModal", "bzAgentPanel"];
   function adoptStrays(page) {
     if (!page) return;
     Array.prototype.slice.call(document.body.children).forEach(function (n) {
@@ -3186,7 +3198,7 @@
     // address of Talk's with a ?job= goes to the kept Talk and hands it the job, never to
     // a second copy of Talk running its scripts over the same header.
     var talkAsk = null;
-    if (isTalk(url.pathname) && key !== TALK && (cache[TALK] || isTalk(currentKey))) {
+    if (isTalk(url.pathname) && key !== TALK && (cache[TALK] || headLoading || isTalk(currentKey))) {
       talkAsk = url.searchParams;
       url = new URL(TALK, location.href);
       key = TALK;
@@ -3207,39 +3219,46 @@
     // Default is to push; only popstate passes push:false (history already moved).
     if (opts.push !== false) history.pushState({ bzShell: key }, "", url.pathname + url.search);
 
-    if (cache[key]) { restore(key); handTalk(talkAsk); return Promise.resolve(); }
-
-    return fetch(url.href, { credentials: "same-origin", headers: { "x-bz-shell": "1" } })
-      .then(function (r) {
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        return r.text();
-      })
-      .then(function (html) {
-        var doc = new DOMParser().parseFromString(html, "text/html");
-        var page = buildFromDoc(doc, key);
-        var head = page.querySelector("#bzHead");
-        if (head) {
-          var have = document.getElementById("bzHead");
-          if (have) head.remove();
-          else document.body.insertBefore(head, document.getElementById("bzPage") || document.getElementById("bzPageCache"));
-        }
-        document.body.insertBefore(page, document.getElementById("bzPageCache"));
-        adoptStyles(doc, key);
-        return runScripts(page).then(function () {
-          finish(key, doc.title, 0);
+    function show() {
+      if (cache[key]) { restore(key); handTalk(talkAsk); return Promise.resolve(); }
+      return fetch(url.href, { credentials: "same-origin", headers: { "x-bz-shell": "1" } })
+        .then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.text();
+        })
+        .then(function (html) {
+          var doc = new DOMParser().parseFromString(html, "text/html");
+          var page = buildFromDoc(doc, key);
+          var head = page.querySelector("#bzHead");
+          if (head) {
+            var have = document.getElementById("bzHead");
+            if (have) head.remove();
+            else document.body.insertBefore(head, document.getElementById("bzPage") || document.getElementById("bzPageCache"));
+          }
+          document.body.insertBefore(page, document.getElementById("bzPageCache"));
+          adoptStyles(doc, key);
+          return runScripts(page).then(function () {
+            finish(key, doc.title, 0);
+            // Set here only if the header never came and Talk had to be loaded after all.
+            handTalk(talkAsk);
+          });
+        })
+        .catch(function () {
+          // A shell that cannot fetch must not trap the user: fall back to a real
+          // navigation, which is the old behaviour and always works.
+          busy = false;
+          if (pendingNavigation) {
+            var next = pendingNavigation;
+            pendingNavigation = null;
+            return go(next.href, next.opts);
+          }
+          location.href = url.href;
         });
-      })
-      .catch(function () {
-        // A shell that cannot fetch must not trap the user: fall back to a real
-        // navigation, which is the old behaviour and always works.
-        busy = false;
-        if (pendingNavigation) {
-          var next = pendingNavigation;
-          pendingNavigation = null;
-          return go(next.href, next.opts);
-        }
-        location.href = url.href;
-      });
+    }
+    // Talk is on its way with the header (ensureHead): wait for that copy. Fetching another
+    // would run Talk's scripts a second time over the same header. With something to hand
+    // it (?job=), wait for those scripts too: until they have run, nothing can take it.
+    return key === TALK && headLoading && (!cache[TALK] || talkAsk) ? headLoading.then(show) : show();
   }
 
   // The bee (the logo, top left) is home: the top page, which is Talk, scrolled to the
@@ -3363,8 +3382,8 @@
         // No header this time (offline, signed out of a private page): the page itself
         // still works, as it always did.
         if (ph.parentNode) ph.remove();
-        headLoading = null;
-      });
+      })
+      .then(function () { headLoading = null; }); // in or not: nothing is on its way now
     return headLoading;
   }
 

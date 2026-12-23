@@ -387,6 +387,19 @@ export default defineConfig(({ command }) => ({
   define: {
     "import.meta.env.VITE_BZ_BRAND": JSON.stringify(process.env.BZ_BRAND ?? ""),
   },
+  build: {
+    // unzipper 0.12.5 (pinned by the override for the Zip Slip alert #206)
+    // lazily requires @aws-sdk/client-s3 in its S3 source branch
+    // (node_modules/unzipper/lib/Open/index.js). exceljs — the only consumer
+    // here — parses in memory (workbook.xlsx.load(buffer), tableRead.ts), so
+    // the branch never runs; but rolldown resolves the require at build time
+    // and fails the whole build when the module is absent (it is a devDep of
+    // unzipper, not of this app). External, like the DB drivers: left as a
+    // runtime require that is never called, never bundled.
+    rolldownOptions: {
+      external: ["@aws-sdk/client-s3"],
+    },
+  },
   plugins: [
     pgliteBootstrapPlugin(),
     // Before tanstackStart so /auth and /api/* never fall through to the SPA.
@@ -543,6 +556,12 @@ export default defineConfig(({ command }) => ({
               {
                 route: "/api/buzzy/nodes/**",
                 handler: "./src/lib/buzzy/boardNodes.nitro.ts",
+              },
+              {
+                // The BeeZilla folder on this computer and Show in folder (localFolder.ts, owner
+                // 2026-12-08). Only the app on a computer has one. Before the wildcard.
+                route: "/api/buzzy/folder",
+                handler: "./src/lib/buzzy/localFolder.nitro.ts",
               },
               {
                 // Before the wildcard: the canvas needs its own handler.

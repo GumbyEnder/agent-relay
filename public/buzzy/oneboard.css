@@ -69,7 +69,8 @@ html.bz-on-talk .bz-brandrow .bz-brand strong { font-size: 1.1rem; font-weight: 
 /* ── Talk to BeeZilla, on top while the board is folded ──────────────── */
 .ob-start { order: 1; margin-top: 2px; }
 .ob-start:empty { display: none; }
-.ob-start .talk-bar { --tb-min: 3.4rem; padding: 0.6rem; }
+.ob-start .talk-bar { --tb-min: 3.4rem; padding: 0.6rem 0.95rem; }
+@media (max-width: 640px) { .ob-start .talk-bar { padding-inline: 0.6rem; } }   /* smaller points there (shapes.css), and every pixel is the box's */
 .ob-start .talk-btn { min-height: 3.4rem; font-size: 1.15rem; }
 
 /* ── The board's place on the page (its own look is in whiteboard.css) ── */
@@ -148,6 +149,14 @@ html.bz-on-talk .bz-brandrow .bz-brand strong { font-size: 1.1rem; font-weight: 
   isolation: isolate;
 }
 .bz-head:has(.ob-board:not(.hidden)) { position: static; }
+/* A paper just read is the page. On a phone the pinned bar (Talk, search and the places
+   rows) fills about four fifths of the screen, which left a strip for the paper and hid its
+   confirm buttons. So, as with an open board, it scrolls away while a paper is open.
+   Talk only: a page left keeps Talk, its open paper included, in a hidden cache, and these
+   rules are copied onto every page's header. */
+@media (max-width: 640px) {
+  html.bz-on-talk:has(#paperPanel:not(.hidden)) .bz-head { position: static; }
+}
 @media (max-width: 760px) {
   /* Keyboard up on a phone: only the Talk row stays pinned (html.bz-kb, nav.js). */
   html.bz-kb .bz-head { top: 0 !important; }
