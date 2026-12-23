@@ -1059,7 +1059,7 @@ const BOOKS = ["genesis", "exodus", "leviticus", "numbers", "deuteronomy", "josh
 export function bibleRef(name: string, explicit = false): string | null {
   const t = String(name ?? "").toLowerCase().replace(/\s+/g, " ");
   for (const b of BOOKS) {
-    const syntax = new RegExp(String.raw`(?<![123] )\b(${b})\b\s*(?:chapter\s*)?(\d{1,3})?(?::(\d{1,3})(?:\s*-\s*(\d{1,3}))?)?`, "g");
+    const syntax = new RegExp(String.raw`(?<![123] )\b(${b})\b\s*(?:chapter\s*)?(\d{1,3})?(?::(\d{1,3})(?:\s*-\s*(\d{1,3}))?|,?\s*(?:verses?|vv\.)\s*(\d{1,3})(?:\s*(?:-|–|to|through)\s*(\d{1,3}))?)?`, "g");
     for (const m of t.matchAll(syntax)) {
       // A story about Ezekiel's vision does not request verbatim Ezekiel 1.
       // Keep explicit chapters, and unqualified "the book of Ezekiel".
@@ -1067,7 +1067,8 @@ export function bibleRef(name: string, explicit = false): string | null {
         || !/\bbook of\s*$/.test(t.slice(0, m.index)))) continue;
       const book = m[1]!.replace(/^psalm$/, "psalms");
       const ch = m[2] ?? "1";
-      return `${book} ${ch}${m[3] ? `:${m[3]}${m[4] ? `-${m[4]}` : ""}` : ""}`;
+      const from = m[3] ?? m[5], to = m[4] ?? m[6]; // "1:14-18", or said in words: "1, verses 14 to 18"
+      return `${book} ${ch}${from ? `:${from}${to ? `-${to}` : ""}` : ""}`;
     }
   }
   return null;

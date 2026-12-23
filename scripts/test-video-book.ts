@@ -322,6 +322,9 @@ console.log("the timeline, the captions, the storyboard on the board:");
   ok("valid WebVTT", vtt.startsWith("WEBVTT\n\n1\n00:00:02.000 --> "), vtt.slice(0, 60));
   const { divineName, bibleRef, passageBeats } = await import("../src/lib/buzzy/videoBookJob");
   ok('"the LORD", never Yahweh', divineName("Yahweh spoke. The word of Yahweh came. O Yahweh, hear! Thus says the Lord Yahweh. Yahweh's hand.") === "The LORD spoke. The word of the LORD came. O LORD, hear! Thus says the Lord GOD. The LORD's hand.", divineName("Yahweh spoke. The word of Yahweh came. O Yahweh, hear! Thus says the Lord Yahweh. Yahweh's hand."));
+  ok("a verse range said in words is not read as the whole chapter",
+    bibleRef("Make an audiobook of Ruth 1, verses 14 to 18, word for word", true) === "ruth 1:14-18"
+    && bibleRef("Read Ruth chapter 1 verses 14-18", true) === "ruth 1:14-18" && bibleRef("Ruth 1 verse 16", true) === "ruth 1:16");
   ok("Scripture references are found", bibleRef("Ezekiel 1 (World English Bible)") === "ezekiel 1" && bibleRef("the book of Jonah") === "jonah 1" && bibleRef("Psalm 23") === "psalms 23" && bibleRef("a book about cats") === null);
   ok("a video book about a person's vision is not an exact chapter request",
     bibleRef("Make me a video book of Ezekiel's vision by the river", true) === null
