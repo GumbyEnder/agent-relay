@@ -19,6 +19,10 @@
  *   5. a second page opens the same link     → same job, same sheet
  *   6. /buzzy/library?job=<id>               → the header-donor run does not
  *                                              rewrite another page's ?job=
+ *   6b. from the Library to Talk in place    → the Talk that ran as its header
+ *                                              keeps ?job=, and so does a reload
+ *   6c. a job opened while the Library shows → the Library's address is left
+ *                                              alone; back on Talk it is named
  *   7. opening the job from recent work      → the address gains ?job=
  *   8. back to recent                        → job, sheet and ?job= all gone
  *   9. New conversation                      → no ?job=, no sheet
@@ -285,6 +289,40 @@ await settle(6000);
 const lib = await page.evaluate(() => location.pathname + location.search);
 report.library = lib;
 check("a header-donor run on the Library leaves its own ?job= alone", lib.includes(`job=${JOB}`), lib);
+
+// ── 6b. the copy of Talk that ran as that header, shown as Talk ─────────
+// Its scripts do not run again, so a guard decided as they ran (on the Library) stayed
+// false for good: the job showed under a bare /buzzy/talk and a reload lost it.
+await page.goto(`${ORIGIN}/buzzy/library`, { waitUntil: "domcontentloaded" });
+await page.waitForFunction(() => window.BeeZillaTalk && document.getElementById("bzHead"), null, { timeout: 30000 });
+await page.evaluate((job) => window.BeeZillaShell.go("/buzzy/talk?job=" + job), JOB);
+await settle(5000);
+s = await state();
+report.donorThenTalk = s;
+check("Talk first borrowed as a header, then shown, names the job it opens", s.hasJob === JOB, s.path);
+await page.reload({ waitUntil: "domcontentloaded" });
+await settle(7000);
+s = await state();
+report.donorReload = s;
+check("...so a reload is still that job and its sheet", s.hasJob === JOB && s.panelHidden === false, JSON.stringify(s));
+
+// ── 6c. a Talk loaded first, while another page shows ───────────────────
+// Loaded without a query: the shell keeps a Talk loaded as ?job=… under that address
+// and builds a second one on the way back, a separate fault this step is not about.
+await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "domcontentloaded" });
+await settle(6000);
+await page.evaluate(() => window.BeeZillaShell.go("/buzzy/library"));
+await settle(4000);
+await page.evaluate((job) => window.BeeZillaTalk.openJob(job), JOB);
+await settle(2000);
+const libAfter = await page.evaluate(() => location.pathname + location.search);
+report.libraryAfterOpen = libAfter;
+check("a job opened from the header leaves the Library's address alone", libAfter === "/buzzy/library", libAfter);
+await page.evaluate(() => window.BeeZillaShell.go("/buzzy/talk"));
+await settle(3000);
+s = await state();
+report.backOnTalk = s;
+check("...and back on Talk the address names it", s.hasJob === JOB, s.path);
 
 // ── 7. opening a job from recent work names it in the address ───────────
 await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "domcontentloaded" });
