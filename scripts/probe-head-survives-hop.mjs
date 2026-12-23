@@ -170,9 +170,9 @@ await scenario("1 Music studio keeps the header while it hops to its ?job= addre
 
 await scenario("2 Music studio with Talk's answer not held", async () => {
   const w = await open({ hold: false });
-  // The studio's new track answers once the shell script has run: before that the studio
-  // has nothing to hop with and stays on "Creating a new track project…" (its own race,
-  // not the header's).
+  // The studio's new track answers once the shell script has run, so this load hops
+  // through the shell. With no shell yet the studio loads its ?job= address in full:
+  // that order is probe-studio-reaches-job.mjs's.
   await w.page.route("**/api/buzzy/jobs", async (r) => {
     if (r.request().method() === "POST") await w.page.waitForFunction(() => window.BeeZillaShell);
     await r.continue();

@@ -2751,12 +2751,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // ?job= / ?expert= filed another page's parameters as this chat's state and then
     // replaced the address with /buzzy/talk — which erased a sketch board's ?job=, so
     // every saved board became unreachable by link and a refresh found nothing.
-    // One test, used by everything below that reads the address.
-    var bzOwnPage = (function () {
-      var shell = window.BeeZillaShell;
-      var key = shell && shell.currentKey ? String(shell.currentKey) : location.pathname;
-      return /^\/buzzy(\/talk)?$/.test(key.replace(/[?#].*$/, "").replace(/\/+$/, "") || "/buzzy");
-    })();
+    // One test, used by everything below that reads or writes the address. Asked each
+    // time, never kept: the copy of Talk that ran as another page's header is the one
+    // shown as Talk later, and a Talk loaded first goes on running while another page
+    // shows. The shell's key and the address must both say Talk: Back moves the address
+    // before the shell has caught up, and a page may rewrite its own.
+    function bzOnTalk() {
+      var talk = function (at) {
+        return /^\/buzzy(\/talk)?$/.test(String(at).replace(/[?#].*$/, "").replace(/\.html$/, "").replace(/\/+$/, "") || "/buzzy");
+      };
+      var key = window.BeeZillaShell && window.BeeZillaShell.currentKey;
+      return talk(location.pathname) && (!key || talk(key));
+    }
 
     // ── The address names the job the page is in ──────────────────────
     // A ?job= link is the only way back to a job's sheet. The boot path used to
@@ -2767,10 +2773,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // the two honest — job in state → ?job= in the address, no job → no ?job=,
     // the same way submitPaper already did it. Only New conversation and
     // back-to-recent clear the job, so only they clear it here.
-    // bzOwnPage guards it: a header-donor run (nav.js fetching this page for its
-    // chrome) must never rewrite the address of the page the reader is on.
+    // bzOnTalk() guards it: this header is on every page, and another page's address
+    // is never rewritten. A job set while another page shows is named on the way back
+    // to Talk (the bz:page listener below).
     function bzJobUrl() {
-      if (!bzOwnPage) return;
+      if (!bzOnTalk()) return;
       var want = chatState.jobId ? String(chatState.jobId) : null;
       var have;
       try { have = new URLSearchParams(window.location.search).get("job"); } catch (_) { return; }
@@ -2785,7 +2792,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // Drop one consumed parameter and keep the rest: ?expert= must not take a
     // ?job= with it (they arrive together from the experts pages).
     function bzDropParam(name) {
-      if (!bzOwnPage) return;
+      if (!bzOnTalk()) return;
       try {
         var u = new URL(window.location.href);
         if (!u.searchParams.has(name)) return;
@@ -2797,7 +2804,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // The board follows bz_session_id (voice-stage.js): a fresh visit has none, so it
     // opens on the empty board in front of a new conversation. Only a real visit — a
     // header-donor run must not clear the id of the conversation the reader is in.
-    if (bzOwnPage) { try { localStorage.removeItem("bz_session_id"); } catch (_) {} }
+    // Once, as this script runs: coming back to the kept Talk keeps the conversation.
+    if (bzOnTalk()) { try { localStorage.removeItem("bz_session_id"); } catch (_) {} }
     // The conversation this tab shows, for the Idea Board (voice-stage.js) and Share: on
     // Talk's own page, Talk's; on a page that only borrows Talk's header (Project, Music
     // studio), the one its own chat uses (chat.js keeps bz_session_id).
@@ -2812,7 +2820,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     };
 
     // ── Expert query param ─────────────────────────────────────────────
-    var expertFromUrl = bzOwnPage ? new URLSearchParams(window.location.search).get("expert") : null;
+    var expertFromUrl = bzOnTalk() ? new URLSearchParams(window.location.search).get("expert") : null;
     if (expertFromUrl) {
       chatState.expert = expertFromUrl;
       bzDropParam("expert");
@@ -2821,7 +2829,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // ── Job context from the Jobs card "Chat" button ───────────────────
     // sessionStorage payload (set by openJobChat) gives the agent the project
     // context; the ?job= param identifies the job for transcript restore.
-    var jobFromUrl = bzOwnPage ? new URLSearchParams(window.location.search).get("job") : null;
+    var jobFromUrl = bzOnTalk() ? new URLSearchParams(window.location.search).get("job") : null;
     if (jobFromUrl) {
       chatState.jobId = jobFromUrl;
       try {
@@ -6756,6 +6764,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           try { localStorage.removeItem("bz_session_id"); } catch (_) {}
           chatState.jobId = null;
           chatState.jobContext = null;
+          // The job is left behind, so it leaves the address too: a reload came back to it.
+          bzJobUrl();
           chatState.slots = {};
           chatState.paper = null;
           resetDraftGate();
@@ -9086,7 +9096,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // it finishes with bz:page, and a restore of Talk is one of those.
     window.addEventListener("bz:page", function (e) {
       var key = e && e.detail && e.detail.key ? String(e.detail.key).split("?")[0] : "";
-      if (key === "/buzzy/talk") { applyOrchHandoff(); applyOrchToBoard(); }
+      if (key === "/buzzy/talk") {
+        applyOrchHandoff(); applyOrchToBoard();
+        // A job opened or started from the header on another page was not written into
+        // that page's address; name it here. A tick later, so a job this address asked
+        // for has been handed over first (nav.js handTalk).
+        setTimeout(bzJobUrl, 0);
+      }
     });
     setTimeout(applyOrchToBoard, 600);
 
