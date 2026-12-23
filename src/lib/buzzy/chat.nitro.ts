@@ -70,7 +70,7 @@ import { listBoardRecipes, saveBoardRecipe, deleteBoardRecipe } from "./boardRec
 import { boardBuildResponse, readBuildRequest } from "./boardOrchestrator";
 import { whiteboardRoute, WHITEBOARD_MAX_BYTES, WHITEBOARD_MAX_REQUEST_BYTES, placeCard, getWhiteboard, ownsBoard, saveWhiteboard } from "./whiteboards";
 import { agentsRoute, agentForSession, ownsAgent, AGENT_BODY_MAX_BYTES, type AgentTurn } from "./agents";
-import { attachTalks, facesFor, listHive, talkersIn, talksIn, BEEZILLA, type TalkEvent } from "./agentTalk";
+import { attachTalks, facesFor, hiveLocked, listHive, talkersIn, talksIn, BEEZILLA, type TalkEvent } from "./agentTalk";
 import { brainRoute, noteTurn } from "./brain";
 import type { VoiceHandlers } from "./voice";
 import { summarizeSessionNow } from "./sessions";
@@ -4283,7 +4283,9 @@ export default defineEventHandler(async (event) => {
       return { ok: false, error: "Use GET.", code: "method_not_allowed" };
     }
     const sql = await getSql();
-    return { ok: true, messages: await listHive(sql, user.id, { after: queryValue(fullPath, "after"), limit: queryValue(fullPath, "limit") }) };
+    // In Lockdown the Hive shows nothing but that it is on; the lines are there again afterwards.
+    if (await hiveLocked(sql, user.id)) return { ok: true, locked: true, messages: [] };
+    return { ok: true, locked: false, messages: await listHive(sql, user.id, { after: queryValue(fullPath, "after"), limit: queryValue(fullPath, "limit") }) };
   }
   if (path === "/api/buzzy/agents" || path.startsWith("/api/buzzy/agents/")) {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));

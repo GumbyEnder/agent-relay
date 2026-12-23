@@ -101,6 +101,11 @@ export interface ToolPolicy {
    * Lockdown privacy mode withholds every such tool.
    */
   egress?: boolean;
+  /**
+   * Withheld in Lockdown though nothing leaves BeeZilla by it, and why, in plain words: the asking
+   * tools (owner, 2026-12-23: in Lockdown nothing goes to the Hive).
+   */
+  lockdownReason?: string;
   /** For a `hive` tool: the flag in ToolContext.hive that offers it. */
   hiveFlag?: keyof HiveFlags;
 }
@@ -114,6 +119,9 @@ export interface HiveFlags {
   /** BeeZilla's turn may make the person a new agent (orchestrate.ts): the message asks for one. */
   makeAgent?: boolean;
 }
+
+const NO_HIVE_IN_LOCKDOWN =
+  "the person's agents and BeeZilla do not ask each other in that mode, and nothing goes to the Hive. The privacy control on the Talk bar switches it back.";
 
 export const TOOL_POLICIES: ToolPolicy[] = [
   // ── Read-only, always offered ────────────────────────────────────────
@@ -536,14 +544,15 @@ export const TOOL_POLICIES: ToolPolicy[] = [
   // so that bots can speak with one another". Each call is ONE model completion with no tools
   // (so depth is one, nothing can chain) and keeps the question and its answer in the
   // conversation it was asked in. It spends model tokens, but it is NOT egress: it is the
-  // turn's own model call, and Lockdown already says messages still reach the AI provider —
-  // so Lockdown leaves it on. They write only the person's own rows.
+  // turn's own model call. Lockdown withholds it all the same (owner, 2026-12-23: in Lockdown
+  // nothing goes to the Hive, where these exchanges show). They write only the person's own rows.
   // (The flags below are the product decision; these comments must keep saying the same thing.)
   {
     name: "ask_bzilla",
     schema: ASK_BZILLA_TOOL,
     gate: "hive",
     hiveFlag: "askBzilla",
+    lockdownReason: NO_HIVE_IN_LOCKDOWN,
     offered: true,
     timeoutMs: 45_000,
     maxResultBytes: 4_000,
@@ -558,6 +567,7 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     schema: ASK_AGENT_TOOL,
     gate: "hive",
     hiveFlag: "askAgent",
+    lockdownReason: NO_HIVE_IN_LOCKDOWN,
     offered: true,
     timeoutMs: 45_000,
     maxResultBytes: 4_000,
@@ -696,7 +706,7 @@ function allowed(p: ToolPolicy, ctx: ToolContext): boolean {
   return (
     p.offered &&
     gateOpen(p, ctx) &&
-    !(ctx.lockdown && p.egress) &&
+    !(ctx.lockdown && (p.egress || p.lockdownReason)) &&
     !(ctx.documentsOnly && p.gate === "draft" && p.egress)
   );
 }
@@ -749,6 +759,7 @@ export function refusalFor(name: string, ctx: ToolContext): string | null {
   if (ctx.lockdown && policy.egress) {
     return `${name} is off in Lockdown — nothing leaves BeeZilla in that mode. The privacy control on the Talk bar switches it back.`;
   }
+  if (ctx.lockdown && policy.lockdownReason) return `${name} is off in Lockdown — ${policy.lockdownReason}`;
   if (policy.gate === "hive" && !allowed(policy, ctx)) {
     return `${name} is not available in this conversation — ${policy.withheldReason ?? "this conversation is not one that may ask."}`;
   }

@@ -20,7 +20,9 @@ the slider and when hovering each choice, and each mode does what its sentence s
   or shown to anyone to do this.
 - **Lockdown** — unchanged: no web lookups, no music, picture or 3D makers, the Inspiration wall
   hidden; messages still reach the AI provider. Changes already sent to the person can still be
-  read and answered (that sends nothing).
+  read and answered (that sends nothing). Since 2026-12-23 the person's agents and BeeZilla do not
+  ask each other in Lockdown either, and nothing goes to the Hive
+  ([decision](the-hive-window-is-back.md)).
 - **Open** — the person's boards, and the work on them (the pictures, music, videos and 3D
   models their cards hold), can be seen by everyone signed in to BeeZilla, live (never a
   drawing, node setting, a file that is not on a shared board, an id or email, or the

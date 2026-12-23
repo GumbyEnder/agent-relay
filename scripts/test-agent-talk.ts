@@ -314,6 +314,63 @@ const model = http.createServer((req, res) => {
     eq((await hv.talkersIn(sql, "store", ["sess_orphan"])).has("sess_orphan"), false);
   });
 
+  // ── Lockdown ──────────────────────────────────────────────────────────────
+  // Owner, 2026-12-23: in Lockdown nothing goes to the Hive (docs/decisions/the-hive-window-is-back.md).
+
+  console.log("\nLockdown\n");
+
+  const mode = (user: string, m: string) => sql.query(
+    "INSERT INTO buzzy_privacy_mode (user_id, mode) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode", [user, m]);
+  await ok("in Lockdown no turn is offered the asking tools, and outside it nothing changed", () => {
+    const ready = [{ id: "ag_1", name: "Bunnyzilla", role: "calendars" }] as unknown as ag.ReadyAgent[];
+    const frog = { id: "ag_2", name: "Frogzilla", role: "recipes" };
+    for (const agent of [null, frog]) {
+      const said = { agent, ready, message: "Ask Bunnyzilla about my calendar" };
+      eq(hv.talkOffer({ ...said, lockdown: true }), { askBzilla: false, askAgent: false });
+      eq(hv.talkOffer({ ...said, lockdown: false }), { askBzilla: Boolean(agent), askAgent: true });
+    }
+  });
+  await ok("in Lockdown no bot asks another, no model is called, and nothing is kept; Advocate and Open ask as before", async () => {
+    const [bunny, bull] = await team("lock", ["calendars", "trips"]);
+    const asks = () => [
+      () => hv.askBzilla(sql, "lock", { agent: bunny!, question: "Free on Friday?", sessionId: "sess_lock" }),
+      () => hv.askAgent(sql, "lock", { agentRef: bunny!.name, question: "Free on Friday?", sessionId: "sess_lock" }),
+      () => hv.askAgent(sql, "lock", { agentRef: bunny!.name, asker: bull!, question: "Free on Friday?", sessionId: "sess_lock" }),
+    ];
+    await mode("lock", "lockdown");
+    calls.length = 0;
+    const heard: string[] = [];
+    for (const ask of asks()) {
+      const r = await ask();
+      truthy(!r.ok && r.code === "lockdown" && /Lockdown is on/.test(r.message) && /Nobody has been asked/.test(r.message), JSON.stringify(r));
+    }
+    await hv.askBzilla(sql, "lock", { agent: bunny!, question: "Free?", sessionId: "sess_lock", onTalk: (e) => heard.push(e.state) });
+    eq([calls.length, heard.length, await count("buzzy_hive_messages", "lock")], [0, 0, 0]);
+    eq(await hv.keepExchange(sql, "lock", { from: A, to: hv.BEEZILLA, question: "q", answer: "a", sessionId: "sess_lock" }), null, "the store itself refuses");
+    eq(await count("buzzy_hive_messages", "lock"), 0);
+    for (const m of ["advocate", "open"]) {
+      await mode("lock", m);
+      const before = await count("buzzy_hive_messages", "lock");
+      for (const ask of asks()) { const r = await ask(); truthy(r.ok && r.talk, `${m}: ${JSON.stringify(r)}`); }
+      eq(await count("buzzy_hive_messages", "lock"), before + 6);
+    }
+  });
+  await ok("Lockdown switched on while a bot is answering: the answer is dropped and nothing is kept", async () => {
+    const [bunny] = await team("lock2", ["calendars"]);
+    const states: string[] = [];
+    let switched: Promise<unknown> = Promise.resolve();
+    const r = await hv.askBzilla(sql, "lock2", { agent: bunny!, question: "Free on Friday?", sessionId: "sess_lock2",
+      onTalk: (e) => { states.push(e.state); if (e.state === "asking") switched = mode("lock2", "lockdown"); } });
+    await switched;
+    truthy(!r.ok && r.code === "lockdown", JSON.stringify(r));
+    eq([states, await count("buzzy_hive_messages", "lock2")], [["asking", "failed"], 0]);
+  });
+  await ok("a mode that cannot be read counts as Lockdown", async () => {
+    const deaf = (async () => { throw new Error("no answer"); }) as unknown as typeof sql;
+    eq(await hv.hiveLocked(deaf, "lock"), true);
+    eq([await hv.hiveLocked(sql, "never-chose"), await hv.hiveLocked(sql, "lock2")], [false, true]);
+  });
+
   // ── Who may be asked ──────────────────────────────────────────────────────
 
   console.log("\nWho may be asked\n");
@@ -1038,6 +1095,23 @@ const model = http.createServer((req, res) => {
     eq((await call(alice,"GET",`${H}?after=${hive[0].id}`)).json.messages.map((m:any)=>m.id),[hive[1].id]);
     eq((await call(alice,"GET",`${H}?after=${hive[1].id}`)).json.messages,[]);
     eq((await call(bob,"GET",H)).json.messages,[],"nobody else's Hive has it");
+    // In Lockdown the Hive only says so, a turn that would ask is not offered it, and the session
+    // keeps what it had. Out of Lockdown the Hive is as it was.
+    const agentAsks = () => calls.some((c) => c.tools.includes("ask_bzilla") || c.tools.includes("ask_agent") || nested(c));
+    eq((await call(alice,"PUT","/api/buzzy/privacy",{mode:"lockdown"})).status,200);
+    try {
+      const shut = await call(alice,"GET",H);
+      eq([shut.status,shut.json.locked,shut.json.messages],[200,true,[]]);
+      calls.length = 0;
+      const quiet = await call(alice,"POST","/api/buzzy/chat",{sessionId:agentSession,message:"Which day this week is free for lunch?",mode:"chat",privacy:"advocate"});
+      eq([quiet.status,quiet.json.talks?.length ?? 0,agentAsks()],[200,0,false],"the account's Lockdown wins over what the page sent");
+      truthy(calls.some((c) => /do not ask each other in Lockdown/.test(c.system)), "and the agent is told, so it never says it asked");
+      eq((await call(alice,"GET",`/api/buzzy/transcript?sessionId=${agentSession}`)).json.messages.filter((m:any)=>m.talks?.length).length,1);
+    } finally {
+      eq((await call(alice,"PUT","/api/buzzy/privacy",{mode:"advocate"})).status,200);
+    }
+    const again = (await call(alice,"GET",H)).json;
+    eq([again.locked,again.messages.map((m:any)=>m.id)],[false,hive.map((m:any)=>m.id)]);
     const theirs = await call(bob,"GET",`/api/buzzy/transcript?sessionId=${agentSession}`);
     truthy(!theirs.json.messages?.some((m:any)=>m.talks?.length), JSON.stringify(theirs));
     truthy(!(await call(bob,"GET","/api/buzzy/sessions")).json.sessions.some((x:any)=>x.id===agentSession));

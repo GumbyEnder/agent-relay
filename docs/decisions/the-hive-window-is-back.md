@@ -23,10 +23,16 @@ BeeZillas: it isn't the Hive, it happens in the Hive.
 5. **The sessions are left as they are.** The Hive reads the same lines; it does not move them.
 6. **The logo is a stand-in:** three honeycomb cells, one line in the code (`ICON_HIVE`).
 7. **Trading between installs isn't the Hive. It happens in the Hive.** Not built: a mock-up only.
+8. **In Lockdown nothing goes to the Hive, and nothing comes from it.** The agents don't ask each other
+   or BeeZilla, and she doesn't ask them: they are never offered it, a question that starts anyway is
+   refused before any AI model is called, and nothing is kept, also when Lockdown is switched on while
+   one is answering. The window says in one line that Lockdown is on and shows nothing else. What was
+   there before shows again when Lockdown is off. BeeZilla can still make a new agent.
 
 **In the code:** `public/buzzy/agents.js` and `agents.css` (row, piece, window), `listHive` in
 `src/lib/buzzy/agentTalk.ts`, `GET /api/buzzy/hive` in `chat.nitro.ts`. No migration: the table
 (`buzzy_hive_messages`, 0083) never went away.
 
-**Checks:** `scripts/test-agent-talk.ts` (what the Hive lists, and to whom) and
+**Checks:** `scripts/test-agent-talk.ts` (what the Hive lists, to whom, and
+Lockdown), `scripts/test-tool-registry.ts` (the asking tools are withheld in Lockdown) and
 `scripts/probe-agent-talk.mjs` (the real strip in a browser, on a desktop and at 390 and 320 wide).

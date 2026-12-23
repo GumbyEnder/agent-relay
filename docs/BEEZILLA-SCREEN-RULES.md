@@ -199,6 +199,7 @@ Owner, 2026-11-21 (agents.js, agents.css; the server side is src/lib/buzzy/agent
    - The Hive is the first row of the strip, above BeeZilla: scroll up to see it. A piece of it
      always shows at the top; pressing either opens the window, which lists every exchange, newest
      at the bottom, and only its X, Esc or another side panel closes it.
+   - In Lockdown nobody asks anybody, nothing goes to the Hive, and its window says only that.
    - Any bot can ask another: an agent asks BeeZilla (ask_bzilla) or another of the person's
      agents (ask_agent), and BeeZilla asks any agent (ask_agent). One question, one answer, no
      tools inside it, at most twice a turn, and only when the person's words are about the other

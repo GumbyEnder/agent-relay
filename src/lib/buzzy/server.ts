@@ -2643,7 +2643,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // new agent, she is offered make_agent and told how to use it. Decided with the asking tools, for
   // the same reason: the prompt only mentions a tool that is really offered.
   const hive = {
-    ...talkOffer({ agent: req.agent, ready: talkAgents, message, spoken: spokenLane }),
+    ...talkOffer({ agent: req.agent, ready: talkAgents, message, spoken: spokenLane, lockdown }),
     makeAgent: makeAgentOffer({ agent: req.agent, message, spoken: spokenLane }),
   };
   // The person's other agents an agent may ask on this turn (none when ask_agent is not offered).
@@ -3401,7 +3401,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     messages[0]!.content +=
       "\n\nPRIVACY — LOCKDOWN: the owner chose Lockdown. Nothing leaves BeeZilla this turn except this reply: " +
       "no web lookups, and no music, picture or 3D makers. If they ask for one of those, say it is off in Lockdown " +
-      "and that the privacy control on the Talk bar switches it back. Never claim you looked something up.";
+      "and that the privacy control on the Talk bar switches it back. Never claim you looked something up. " +
+      "The person's Zilla agents and BeeZilla do not ask each other in Lockdown, and nothing goes to the Hive: if they want " +
+      "one to ask another, say that is off in Lockdown too, and never say another agent was asked.";
   } else if (wants3d) {
     if (!threeDConfigured()) {
       threeDRefusal = { code: "not_configured", error: "3D models are not set up on this deployment" };

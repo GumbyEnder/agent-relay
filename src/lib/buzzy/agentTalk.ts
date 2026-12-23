@@ -41,6 +41,10 @@
  * happens is a model, in a turn the person started, calling a tool the turn offered, at most
  * twice (TALK_MAX_PER_TURN).
  *
+ * In Lockdown none of it happens (owner, 2026-12-23: nothing goes to the Hive). No turn is offered
+ * the tools (talkOffer), a question that starts anyway is refused before any model is called
+ * (hiveLocked), nothing is kept (keepExchange), and the Hive's window shows only that it is on.
+ *
  * Nothing is claimed that did not happen. An exchange is kept only after the answer it records has
  * come back; a model that fails, or is too slow, leaves no question without an answer, and the
  * turn is told in plain words that no one answered (never an exception: an exchange is never what
@@ -165,6 +169,20 @@ export type TalkEvent =
 const SESSION_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const sessionOf = (v: unknown): string | null => (typeof v === "string" && SESSION_ID.test(v) ? v : null);
 
+/**
+ * Is this account in Lockdown? Then no bot asks another and nothing goes to the Hive. It is read
+ * when it matters, not taken from the turn, so Lockdown switched on halfway through a turn, or on
+ * another device, counts at once. A mode that cannot be read counts as Lockdown.
+ */
+export async function hiveLocked(sql: Sql, userId: string): Promise<boolean> {
+  try {
+    const rows = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${userId} LIMIT 1`;
+    return rows[0]?.mode === "lockdown";
+  } catch {
+    return true;
+  }
+}
+
 /** One id for one exchange: th_k3j9x0w2m1qa. */
 function newThread(): string {
   return "th_" + Array.from(randomBytes(12), (b) => (b % 36).toString(36)).join("");
@@ -185,7 +203,8 @@ const iso = (v: Date | string): string => (v instanceof Date ? v.toISOString() :
  * kept without its answer. Both lines take the database's own time, the clock the conversation's
  * messages are dated by, which is how a conversation puts the exchange with its reply (attachTalks).
  * Returns the exchange as the conversation shows it, or null when it could not be kept (no
- * conversation to keep it in, nothing said, a database that has not had 0083): an exchange is
+ * conversation to keep it in, nothing said, a database that has not had 0083) or must not be (the
+ * account is in Lockdown, which the insert itself checks): an exchange is
  * never worth stopping a turn for, so this never throws.
  */
 export async function keepExchange(
@@ -203,10 +222,15 @@ export async function keepExchange(
   try {
     const rows = await sql<{ created_at: Date | string }>`
       INSERT INTO buzzy_hive_messages (user_id, thread, kind, from_id, to_id, from_name, to_name, body, session_id)
-      VALUES (${userId}, ${thread}, 'ask', ${from.id}, ${to.id}, ${from.name}, ${to.name}, ${question}, ${sessionId}),
-             (${userId}, ${thread}, 'answer', ${to.id}, ${from.id}, ${to.name}, ${from.name}, ${answer}, ${sessionId})
+      SELECT ${userId}::text, ${thread}::text, l.kind, l.from_id, l.to_id, l.from_name, l.to_name, l.body, ${sessionId}::text
+        FROM (VALUES (1, 'ask'::text, ${from.id}::text, ${to.id}::text, ${from.name}::text, ${to.name}::text, ${question}::text),
+                     (2, 'answer'::text, ${to.id}::text, ${from.id}::text, ${to.name}::text, ${from.name}::text, ${answer}::text)
+             ) AS l(n, kind, from_id, to_id, from_name, to_name, body)
+       WHERE NOT EXISTS (SELECT 1 FROM buzzy_privacy_mode p WHERE p.user_id = ${userId}::text AND p.mode = 'lockdown')
+       ORDER BY l.n
       RETURNING created_at
     `;
+    if (!rows.length) return null;                       // Lockdown: nothing goes to the Hive
     const at = rows[0]?.created_at;
     return {
       thread,
@@ -545,9 +569,11 @@ export function talkOffer(input: {
   ready: ReadyAgent[];
   message: string;
   spoken?: boolean;
+  /** The turn is in Lockdown: no bot asks another. */
+  lockdown?: boolean;
 }): TalkOffer {
   const none: TalkOffer = { askBzilla: false, askAgent: false };
-  if (input.spoken) return none;
+  if (input.spoken || input.lockdown) return none;
   const speaker = input.agent ?? null;
   if (speaker && !speaker.role) return none;
   const others = (input.ready ?? []).filter((a) => a && a.name && a.role && !(speaker && isSelf(a, speaker)));
@@ -644,6 +670,13 @@ export type Delegation =
 
 const refused = (code: string, message: string): Delegation => ({ ok: false, code, message });
 
+const lockedOut = (): Delegation =>
+  refused(
+    "lockdown",
+    "Lockdown is on, so the person's agents and BeeZilla do not ask each other and nothing goes to the Hive. " +
+      "Nobody has been asked. The privacy control on the Talk bar switches it back.",
+  );
+
 /** `names`, at most `max` of them, and "and 3 more" for the rest. */
 function nameList(names: string[], max: number): string {
   const shown = names.slice(0, max).join(", ");
@@ -726,6 +759,7 @@ export async function askBzilla(
 ): Promise<Delegation> {
   const question = cleanBody(args.question, TALK_QUESTION_MAX);
   if (!question) return refused("no_question", "There was no question to pass on. Say what you need from BeeZilla, in a sentence or two.");
+  if (await hiveLocked(sql, userId)) return lockedOut();
   const asker = partyOf(args.agent);
   const job = oneLine(args.agent.role, ROLE_MAX);
 
@@ -748,6 +782,10 @@ export async function askBzilla(
       "ask_failed",
       "BeeZilla could not be reached just now, so there is no answer to pass on. Tell the person you could not ask her, and do not guess what she would say.",
     );
+  }
+  if (await hiveLocked(sql, userId)) {                   // switched on while she was answering
+    tell(args.onTalk, { state: "failed", thread, from: asker, to: BEEZILLA, question });
+    return lockedOut();
   }
   const talk = await keepExchange(sql, userId, { thread, from: asker, to: BEEZILLA, question, answer: text, sessionId: args.sessionId });
   tell(args.onTalk, { state: "answered", thread, from: asker, to: BEEZILLA, question, answer: text });
@@ -864,6 +902,7 @@ export async function askAgent(
 ): Promise<Delegation> {
   const question = cleanBody(args.question, TALK_QUESTION_MAX);
   if (!question) return refused("no_question", "There was no question to ask. Say what you want to know from the agent, in a sentence or two.");
+  if (await hiveLocked(sql, userId)) return lockedOut();
   const asking = args.asker ?? null;
   const found = await findReadyAgent(sql, userId, args.agentRef, asking?.id ?? null);
   if (!found.ok) return refused(found.code, found.message);
@@ -890,6 +929,10 @@ export async function askAgent(
       "ask_failed",
       `${agent.name} could not be reached just now, so there is no answer to pass on. Tell the person you could not ask it, and do not guess what it would say.`,
     );
+  }
+  if (await hiveLocked(sql, userId)) {                   // switched on while it was answering
+    tell(args.onTalk, { state: "failed", thread, from, to: replier, question });
+    return lockedOut();
   }
   const talk = await keepExchange(sql, userId, { thread, from, to: replier, question, answer: text, sessionId: args.sessionId });
   tell(args.onTalk, { state: "answered", thread, from, to: replier, question, answer: text });

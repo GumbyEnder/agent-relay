@@ -129,7 +129,7 @@
     colonies: [],         // [{ id, name, purpose, open, agentIds: [] }]
     layout: [],           // the top-level order: [{ type: "agent"|"colony", id }]
     colors: [],
-    hive: { messages: [], lastId: 0, timer: 0, seq: 0, busy: false, loaded: false, error: "", atBottom: true },
+    hive: { messages: [], lastId: 0, timer: 0, seq: 0, busy: false, loaded: false, locked: false, error: "", atBottom: true },
     creatures: [],
     open: false,
     width: OPEN_W,
@@ -793,7 +793,15 @@
     card.appendChild(words("p", "bzh-body", m.body));
     return card;
   }
+  // Lockdown: nothing goes to the Hive and nothing comes from it (owner, 2026-12-23), so the window
+  // says so and shows nothing else. The server says it (it knows every device); the page's own
+  // control says it a moment sooner.
+  function hiveLocked() {
+    try { return S.hive.locked || (!!window.bzPrivacy && window.bzPrivacy() === "lockdown"); } catch { return S.hive.locked; }
+  }
+  function forgetHive() { S.hive.messages = []; S.hive.lastId = 0; S.hive.loaded = false; S.hive.error = ""; S.hive.atBottom = true; }
   function hiveSays() {
+    if (hiveLocked()) return "Lockdown is on, so nothing goes to the Hive.";
     if (S.hive.error) return S.hive.error;
     if (!S.hive.loaded) return "Loading the Hive\u2026";
     return "Nothing here yet. When one of your agents asks BeeZilla for help, or she asks one of them, you can watch it here.";
@@ -821,6 +829,8 @@
       if (!res.ok || !res.body || !Array.isArray(res.body.messages)) throw new Error("hive " + res.status);
       var got = res.body.messages, was = S.hive.error;
       S.hive.error = "";
+      S.hive.locked = !!res.body.locked;
+      if (hiveLocked()) { forgetHive(); paintHive(); return; }
       S.hive.loaded = true;
       S.hive.messages = (fresh ? got : S.hive.messages.concat(got)).slice(-HIVE_SHOWN);
       if (S.hive.messages.length) S.hive.lastId = S.hive.messages[S.hive.messages.length - 1].id;
@@ -905,6 +915,7 @@
     });
     x.addEventListener("click", closeHive);
     document.addEventListener("keydown", onHiveKey, true);
+    if (hiveLocked()) forgetHive();
     paintHive();
     loadHive();
     S.hive.timer = setInterval(function () { if (!document.hidden) loadHive(); }, HIVE_EVERY);
@@ -2129,6 +2140,13 @@
     });
     // Bots talked to each other in a turn (voice-stage.js): the open panel lists that session now.
     window.addEventListener("bz:talked", function () { if (S.panel.open) loadPanel(S.panel.agentId); loadHive(); });
+    // The privacy control moved: into Lockdown the Hive empties at once; out of it, it reads again.
+    window.addEventListener("bz:privacy", function () {
+      S.hive.locked = false;
+      if (hiveLocked()) { S.hive.seq++; S.hive.busy = false; forgetHive(); }
+      paintHive();
+      loadHive();
+    });
     load().then(function () {
       if (!rail) return;
       root.classList.add("bz-has-agents");

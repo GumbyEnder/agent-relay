@@ -68,10 +68,9 @@ check("a fast tool returns its value", fast.ok && fast.value === "1+1=2");
 
 console.log("lockdown (the owner's privacy mode):");
 const locked = offeredToolNames({ draftGateOpen: true, lockdown: true });
-// The asking tools are not egress (a delegation is the turn's own model call, and Lockdown
-// already says messages still reach the AI provider), and they are never in the generic offered
-// set — only ToolContext.hive offers them — so this list is the generic ones. Their Lockdown
-// behaviour is asserted on its own further down ("Lockdown leaves them on").
+// The asking tools are not egress (a delegation is the turn's own model call), and they are never
+// in the generic offered set — only ToolContext.hive offers them — so this list is the generic
+// ones. Their Lockdown behaviour is asserted on its own further down ("Lockdown withholds them").
 const outside = TOOL_POLICIES.filter((p) => p.egress).map((p) => p.name);
 check("web, page reading and music are marked as leaving BeeZilla", ["web_search", "read_web_page", "generate_music"].every((n) => outside.includes(n)), outside.join(","));
 check("lockdown offers none of them", outside.every((n) => !locked.includes(n)), locked.join(","));
@@ -121,7 +120,10 @@ const withHiveOpen = offeredToolNames({ draftGateOpen: true, hive: { askAgent: t
 check("with the draft gate open it joins those too", withHiveOpen.join() === [...open, "ask_agent"].join(), withHiveOpen.join(","));
 const hiveSchemas = offeredTools({ draftGateOpen: false, hive: { askBzilla: true, askAgent: true } });
 check("one schema per offered tool, the asking tools included", hiveSchemas.length === offeredToolNames({ draftGateOpen: false, hive: { askBzilla: true, askAgent: true } }).length && names(hiveSchemas).slice(-2).join() === "ask_bzilla,ask_agent", names(hiveSchemas).join(","));
-check("Lockdown leaves them on (nothing leaves BeeZilla that the turn's own model call does not)", names(offeredTools({ draftGateOpen: true, lockdown: true, hive: { askBzilla: true, askAgent: true } })).filter(isHive).join() === "ask_bzilla,ask_agent");
+// Owner, 2026-12-23: in Lockdown nothing goes to the Hive.
+const lockedAsk = { draftGateOpen: true, lockdown: true, hive: { askBzilla: true, askAgent: true, makeAgent: true } };
+check("Lockdown withholds them, whatever the turn says, and leaves make_agent", names(offeredTools(lockedAsk)).filter(isHive).length === 0 && names(offeredHiveTools(lockedAsk)).join() === "make_agent", names(offeredHiveTools(lockedAsk)).join());
+check("and says so in words: Lockdown, the Hive, and where to switch it back", hiveNames.every((n) => /off in Lockdown/.test(refusalFor(n, lockedAsk) ?? "") && /nothing goes to the Hive/.test(refusalFor(n, lockedAsk) ?? "") && /Talk bar/.test(refusalFor(n, lockedAsk) ?? "")), String(refusalFor("ask_agent", lockedAsk)));
 check("they declare 45 seconds, 4000 bytes, nothing outside BeeZilla, read-only", hiveNames.every((n) => {
   const p = policyFor(n)!;
   return p.timeoutMs === 45_000 && p.maxResultBytes === 4_000 && !p.egress && p.sideEffects === "read-only" && p.offered;

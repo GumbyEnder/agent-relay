@@ -316,6 +316,15 @@ h = await hiveNow();
 check("the Hive lists who asked whom from every conversation, newest at the bottom, each line with a face",
   h.lines.length === 6 && h.faces === 6 && h.lines[0] === `${bunnyName} asked BeeZilla` && h.lines[2] === `BeeZilla asked ${bunnyName}` && h.lines[5] === `${otherName} answered ${bunnyName}`, h);
 await shot("hive-3-open");
+// Lockdown: nothing goes to the Hive, and the open window says so in one line. Then it is as it was.
+await api("PUT", "/api/buzzy/privacy", { mode: "lockdown" });
+await page.waitForFunction(() => /Lockdown is on/.test(document.querySelector("#bzHive .bzh-empty")?.textContent || ""), null, { timeout: 12000 }).catch(() => {});
+h = await hiveNow();
+check("in Lockdown the Hive says that Lockdown is on, and shows nothing else", h.empty === "Lockdown is on, so nothing goes to the Hive." && h.lines.length === 0, h);
+await shot("hive-3b-lockdown");
+await api("PUT", "/api/buzzy/privacy", { mode: "advocate" });
+await page.waitForFunction(() => document.querySelectorAll("#bzHive .bzh-msg").length >= 6, null, { timeout: 12000 }).catch(() => {});
+check("out of Lockdown the Hive is as it was", (await hiveNow()).lines.length === 6);
 await page.click("#bzHive .bzh-x");
 h = await hiveNow();
 check("its X closes it and the keyboard is back on the piece", !h.win && /bzag-peek/.test(h.focus), h);
