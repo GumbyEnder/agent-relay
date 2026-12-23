@@ -271,6 +271,8 @@
       ts: toTime(row.created_at) || toTime(row.updated_at),
       order: order,
       jobTitle: jobTitle,
+      jobId: str(row.job_id),
+      talkId: str(row.session_id),
       sub: sub
     };
   }
@@ -322,8 +324,28 @@
       ts: toTime(doc.updated_at) || toTime(doc.created_at),
       order: order,
       jobTitle: '',
+      jobId: jobId,
+      talkId: str(doc.session_id),
       sub: [str(doc.type).trim(), str(doc.status).trim()].filter(Boolean).join(' · ')
     };
+  }
+
+  // Anything without a picture of its own shows one made in the same work: the same project's newest,
+  // else the same conversation's (owner, 2026-12-23: "the inspiration page should try to find an image
+  // wherever possible. So if you made a single image in something, it should use that image").
+  function pairPictures(items) {
+    var byJob = Object.create(null);
+    var byTalk = Object.create(null);
+    items.forEach(function (it) {   // newest first
+      if (it.kind !== 'photo') return;
+      if (it.jobId && !byJob[it.jobId]) byJob[it.jobId] = it.url;
+      if (it.talkId && !byTalk[it.talkId]) byTalk[it.talkId] = it.url;
+    });
+    items.forEach(function (it) {
+      if (it.kind === 'photo' || it.kind === 'video') return;
+      it.picture = byJob[it.jobId] || byTalk[it.talkId] || '';
+    });
+    return items;
   }
 
   function ideaItems() {
@@ -366,7 +388,7 @@
       if (a.ts !== b.ts) return b.ts - a.ts;
       return a.order - b.order;
     });
-    return items;
+    return pairPictures(items);
   }
 
   /* ---------- network ---------- */
@@ -557,7 +579,7 @@
     ];
     var wall = decorative(h('div', 'insp-wall'));
     for (var i = 0; i < sizes.length; i++) {
-      wall.appendChild(h('div', 'insp-skel ' + sizes[i]));
+      wall.appendChild(h('div', 'insp-skel bz-cut ' + sizes[i]));
     }
     return wall;
   }
@@ -566,7 +588,7 @@
     if (item.kind === 'idea') return buildIdeaCard(item);
     if (item.kind === 'document') return buildDocumentCard(item);
 
-    var card = h('article', 'insp-card insp-card--' + item.kind);
+    var card = h('article', 'insp-card bz-cut-box insp-card--' + item.kind);
     card.tabIndex = 0;
     card.draggable = true;
     card.setAttribute('data-kind', item.kind);
@@ -583,8 +605,27 @@
     } else {
       fillFile(card, item);
     }
+    addCover(card, item);
     appendControls(card);
     return card;
+  }
+
+  // The picture from the same work, across the top of a card that has none of its own.
+  function addCover(card, item) {
+    if (!item.picture) return;
+    var img = document.createElement('img');
+    img.className = 'insp-cover';
+    img.alt = '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.draggable = false;
+    img.addEventListener('error', function () {   // gone: the card shows its words, as before
+      if (img.parentNode) img.parentNode.removeChild(img);
+      card.classList.remove('insp-card--pic');
+    });
+    img.src = item.picture;
+    card.classList.add('insp-card--pic');
+    card.insertBefore(img, card.firstChild);
   }
 
   function fillPhoto(card, item) {
@@ -692,7 +733,7 @@
 
   function buildDocumentCard(item) {
     var style = styleFor(item.id);
-    var card = h('article', 'insp-card insp-card--document insp-type ' + style.cls + ' ' + lengthClass(item.title));
+    var card = h('article', 'insp-card bz-cut-box insp-card--document insp-type ' + style.cls + ' ' + lengthClass(item.title));
     card.tabIndex = 0;
     card.draggable = true;
     card.setAttribute('data-kind', 'document');
@@ -701,6 +742,7 @@
     card.appendChild(h('span', 'insp-type-text', item.title));
     if (style.rule) card.appendChild(decorative(h('span', 'insp-rule')));
     if (item.sub) card.appendChild(h('span', 'insp-sub', item.sub));
+    addCover(card, item);
     appendControls(card);
     return card;
   }
@@ -709,7 +751,7 @@
   // can't be dragged in every browser). "Ask BeeZilla" puts it in the Talk box.
   function buildIdeaCard(item) {
     var style = styleFor(item.title);
-    var card = h('article', 'insp-card insp-card--idea insp-type ' + style.cls + ' ' + lengthClass(item.title));
+    var card = h('article', 'insp-card bz-cut-box insp-card--idea insp-type ' + style.cls + ' ' + lengthClass(item.title));
     card.tabIndex = 0;
     card.draggable = true;
     card.setAttribute('data-kind', 'idea');
@@ -897,7 +939,7 @@
 
   function documentTypeCard(item) {
     var style = styleFor(item.id);
-    var card = h('div', 'insp-viewer-type insp-type ' + style.cls);
+    var card = h('div', 'insp-viewer-type bz-cut insp-type ' + style.cls);
     card.appendChild(h('span', 'insp-type-text', item.title));
     if (style.rule) card.appendChild(decorative(h('span', 'insp-rule')));
     if (item.sub) card.appendChild(h('span', 'insp-sub', item.sub));
@@ -909,9 +951,21 @@
     var meta = [item.sub, formatBytes(item.bytes)].filter(Boolean).join(' · ');
     var link;
 
+    // The picture from the same work, big; the sign for this kind of file when there is none.
+    function pictureOr(sign) {
+      if (!item.picture) return sign;
+      var pic = document.createElement('img');
+      pic.className = 'insp-viewer-img insp-viewer-img--cover bz-cut';
+      pic.alt = '';
+      pic.decoding = 'async';
+      pic.addEventListener('error', function () { if (pic.parentNode) pic.parentNode.replaceChild(sign, pic); });
+      pic.src = item.picture;
+      return pic;
+    }
+
     if (item.kind === 'photo') {
       var img = document.createElement('img');
-      img.className = 'insp-viewer-img';
+      img.className = 'insp-viewer-img bz-cut';
       img.alt = item.title;
       img.decoding = 'async';
       img.src = item.url;
@@ -932,17 +986,21 @@
       if (meta) wrap.appendChild(h('p', 'insp-viewer-meta', meta));
       wrap.appendChild(downloadLink(item.url, item.title, 'Download video'));
     } else if (item.kind === 'audio') {
-      wrap.appendChild(decorative(h('div', 'insp-glyph insp-glyph--big', '♪')));
+      wrap.appendChild(pictureOr(decorative(h('div', 'insp-glyph insp-glyph--big', '♪'))));
       wrap.appendChild(h('p', 'insp-viewer-name', item.title));
       wrap.appendChild(makeAudio(item.url, 'insp-audio insp-audio--big'));
       if (meta) wrap.appendChild(h('p', 'insp-viewer-meta', meta));
     } else if (item.kind === '3d') {
-      wrap.appendChild(decorative(cubeSvg('insp-cube insp-cube--big')));
+      wrap.appendChild(pictureOr(decorative(cubeSvg('insp-cube insp-cube--big'))));
       wrap.appendChild(h('p', 'insp-viewer-name', item.title));
       wrap.appendChild(h('p', 'insp-viewer-meta', meta || '3D model'));
       wrap.appendChild(downloadLink(item.url, item.title, 'Download model'));
     } else if (item.kind === 'document') {
-      wrap.appendChild(documentTypeCard(item));
+      wrap.appendChild(pictureOr(documentTypeCard(item)));
+      if (item.picture) {
+        wrap.appendChild(h('p', 'insp-viewer-name', item.title));
+        if (meta) wrap.appendChild(h('p', 'insp-viewer-meta', meta));
+      }
       link = document.createElement('a');
       link.className = 'insp-btn-link';
       link.href = item.libraryUrl;
@@ -950,7 +1008,7 @@
       wrap.appendChild(link);
     } else {
       var badge = fileBadge(item.ext);
-      wrap.appendChild(decorative(h('span', 'insp-badge insp-badge--big ' + badge.cls, badge.text)));
+      wrap.appendChild(pictureOr(decorative(h('span', 'insp-badge insp-badge--big ' + badge.cls, badge.text))));
       wrap.appendChild(h('p', 'insp-viewer-name', item.title));
       if (meta) wrap.appendChild(h('p', 'insp-viewer-meta', meta));
       wrap.appendChild(downloadLink(item.url, item.title, 'Download file'));

@@ -1804,10 +1804,10 @@ export default defineEventHandler(async (event) => {
     // the desktop issue where the column itself was missing).
     const rows = await sql<{
       id: number; filename: string; rel_path: string; content_type: string | null;
-      bytes: number; created_at: string; job_id: string | null; job_title: string | null;
+      bytes: number; created_at: string; job_id: string | null; session_id: string | null; job_title: string | null;
     }>`
       SELECT a.id, a.filename, a.rel_path, a.content_type, a.bytes, a.created_at,
-             a.job_id, j.title AS job_title
+             a.job_id, a.session_id, j.title AS job_title
       FROM buzzy_assets a
       LEFT JOIN buzzy_jobs j ON j.id = a.job_id
       WHERE a.user_id = ${user.id}
@@ -4937,6 +4937,10 @@ export default defineEventHandler(async (event) => {
     const rows = await sql`
       SELECT d.id, d.job_id, d.title, d.type, d.status, d.current_version,
              d.expert, d.created_at, d.updated_at,
+             -- The conversation it was written in, so Inspiration can show a picture made there.
+             (SELECT m.session_id FROM buzzy_chat_messages m
+               WHERE m.user_id = d.user_id AND m.job_id = d.job_id AND m.session_id <> ''
+               ORDER BY m.created_at DESC LIMIT 1) AS session_id,
              (SELECT content FROM buzzy_document_versions v
                WHERE v.doc_id = d.id AND v.version = d.current_version) AS content,
              (SELECT artifact->>'contentType' FROM buzzy_document_versions v

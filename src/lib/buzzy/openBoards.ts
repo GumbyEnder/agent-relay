@@ -274,10 +274,35 @@ export function shownName(name: unknown): string {
   return s.split(/\s+/)[0]!.slice(0, 24);
 }
 
-/** A shared name comes only from shared cards: conversation titles stay private. */
-function titleFor(cards: OpenCard[]): string {
-  return cards.find((c) => c.title.trim())?.title.trim().slice(0, 80) || "Idea Board";
+/** What a board calls its own cards until someone names them (whiteboard.js KIND_LABEL): nothing about the work. */
+const PLAIN_NAME = /^(?:chat|conversation|how it works|core identity|agent\.?md|who it serves|note|text|memory|(?:new |api |browser )?skill|tool|file|document|(?:your )?picture|image|drawing|sketch|animation|video|music|3d model|(?:my )?area|end result|api call|browser job|untitled|idea board)$/i;
+/** Cards that say how the work was made, not what it is. */
+const STEP_KINDS = new Set(["chat", "trace", "agent", "person", "memory", "skill", "api", "browser"]);
+const FILE_NAME = /\.(?:png|jpe?g|gif|webp|avif|mp3|m4a|aac|wav|ogg|flac|mp4|webm|mov|glb|gltf|pdf|docx?|xlsx?|pptx?|csv|txt|md)$/i;
+const plain = (c: OpenCard) => !c.title.trim() || PLAIN_NAME.test(c.title.trim());
+
+/** "kyber-1-drone.png" says "Kyber 1 drone"; a camera's or a maker's number ("IMG_2034.png") says nothing. */
+function fileInWords(name: string): string {
+  const words = name.replace(FILE_NAME, "").replace(/[-_.\s]+/g, " ").replace(/(?<!\S)(?=\S*\d)\S{8,}/g, "").replace(/\s+/g, " ").trim();
+  const left = words.replace(/(?<!\S)(?:img|image|dsc|pxl|photo|picture|screen ?shot|pasted|untitled|download|file|frame|video|audio|beezilla)(?!\S)/gi, "");
+  return /\p{L}{3,}/u.test(left) ? words.charAt(0).toUpperCase() + words.slice(1) : "";
 }
+
+/**
+ * A shared name comes only from shared cards: conversation titles stay private. Every board starts
+ * with a card called "Chat", so the name is the first card that says what the work is, then a
+ * file's name in words, then a step's.
+ */
+function titleFor(cards: OpenCard[]): string {
+  const named = cards.filter((c) => !plain(c));
+  const work = named.filter((c) => !STEP_KINDS.has(c.kind.toLowerCase()));
+  const said = (list: OpenCard[]) => list.find((c) => !FILE_NAME.test(c.title.trim()))?.title;
+  return clip((said(work) || work.map((c) => fileInWords(c.title.trim())).find(Boolean) || said(named) || "Idea Board").trim(), 80);
+}
+/** The names on a board that say something, for its card in a list. */
+const namesOn = (cards: OpenCard[]) => cards.filter((c) => !plain(c)).map((c) => c.title.trim()).slice(0, 4);
+/** Is there anything to see? The chat card and "How it works" hold only what stays private. */
+const hasWork = (cards: OpenCard[]) => cards.some((c) => !/^(?:chat|trace)$/i.test(c.kind));
 
 // ── files: the work on a board ───────────────────────────────────────────
 
@@ -407,8 +432,27 @@ async function sharedOne(sql: Sql, handle: string, boardId: string): Promise<Sha
   return rows[0] ?? null;
 }
 
-function summaryOf(r: SharedRow, viewerId: string) {
-  const open = openStateOf(stateOf(r.state));
+/** Where one shared board's files are read from (readFile checks, every time, that it is still shared). */
+const filesBase = (r: SharedRow) => `/api/buzzy/open-boards/${r.open_handle}/${r.session_id}`;
+const shows = (c: OpenCard, what: "image" | "video") => c.file !== undefined &&
+  (c.type ? c.type.startsWith(what + "/") : (what === "image" ? /^(photo|image|picture)$/i : /^video$/i).test(c.kind));
+
+/**
+ * What a shared board shows itself with: the newest picture made on it, else the first picture on
+ * it, else its first video (the page shows a still of it). Owner, 2026-12-23: "the inspiration page
+ * should try to find an image wherever possible. So if you made a single image in something, it
+ * should use that image."
+ */
+function coverOf(cards: OpenCard[], base: string): { picture?: string; video?: string } {
+  const pictures = cards.filter((c) => shows(c, "image"));
+  const made = pictures.filter((c) => /^(output|end)$/i.test(c.kind));
+  const lead = made[made.length - 1] ?? pictures[0];
+  if (lead) return { picture: `${base}/files/${lead.file}` };
+  const film = cards.find((c) => shows(c, "video"));
+  return film ? { video: `${base}/files/${film.file}` } : {};
+}
+
+function summaryOf(r: SharedRow, viewerId: string, open: OpenState = openStateOf(stateOf(r.state))) {
   return {
     handle: r.open_handle,
     board: r.session_id,
@@ -416,7 +460,8 @@ function summaryOf(r: SharedRow, viewerId: string) {
     owner: shownName(r.name),
     cards: open.cards.length,
     files: open.cards.filter((c) => c.file !== undefined).length,
-    titles: open.cards.map((c) => c.title.trim()).filter(Boolean).slice(0, 4),
+    titles: namesOn(open.cards),
+    ...coverOf(open.cards, filesBase(r)),
     updatedAt: iso(r.updated_at),
     mine: r.user_id === viewerId,
   };
@@ -933,7 +978,11 @@ const STOP = new Set((
   "those though through thus till too toward under until upon use used using very want wants was way well were what whatever when " +
   "where whether which while who whom whose why will with within without would yes yet you your yours yourself yourselves " +
   "beezilla buzzy board boards card cards idea ideas note notes session sessions conversation untitled new built help maybe today " +
-  "tomorrow week weeks year years time times first second third start started"
+  "tomorrow week weeks year years time times first second third start started " +
+  // How people ask BeeZilla for things, not what a board is about: "Tell me what you see based on this
+  // image" was offered as an opportunity because both people had asked about a picture (2026-12-23).
+  "tell telling told show showing shown look looks looking looked describe described based asked asking image images picture " +
+  "pictures photo photos file files skill skills output outputs result results answer answers read reading find found"
 ).split(/\s+/));
 
 /** The words of a text that say what it is about: 4+ letters, not common, plural folded. */
@@ -989,7 +1038,7 @@ async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise
     const open = openStateOf(stateOf(r.state));
     const title = titleFor(open.cards);
     return { r, open, title, words: new Set(wordsOf(boardText(open, title))) };
-  });
+  }).filter((d) => hasWork(d.open.cards));
   const df = new Map<string, number>();
   for (const d of docs) for (const w of d.words) df.set(w, (df.get(w) ?? 0) + 1);
   const n = docs.length;
@@ -1015,7 +1064,8 @@ async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise
       owner: shownName(d.r.name),
       cards: d.open.cards.length,
       files: d.open.cards.filter((c) => c.file !== undefined).length,
-      titles: d.open.cards.map((c) => c.title.trim()).filter(Boolean).slice(0, 4),
+      titles: namesOn(d.open.cards),
+      ...coverOf(d.open.cards, filesBase(d.r)),
       words: shared.slice(0, 5),
       why: `You both work on ${list(shared.slice(0, 3))}.`,
       score: Math.round(score * 1000) / 1000,
@@ -1075,7 +1125,10 @@ export async function openBoardsRoute(
     const myShared = mode.sharing
       ? Number((await sql<{ n: string | number }>`SELECT count(*) AS n FROM buzzy_whiteboards WHERE user_id = ${userId} AND card_count > 0`)[0]?.n ?? 0)
       : 0;
-    return reply(200, { ok: true, mode: mode.mode, sharing: mode.sharing, myShared, boards: rows.map((r) => summaryOf(r, userId)) });
+    return reply(200, { ok: true, mode: mode.mode, sharing: mode.sharing, myShared, boards: rows.flatMap((r) => {
+      const open = openStateOf(stateOf(r.state));
+      return hasWork(open.cards) ? [summaryOf(r, userId, open)] : [];
+    }) });
   }
 
   if (parts[0] === "opportunities" && parts.length === 1) {

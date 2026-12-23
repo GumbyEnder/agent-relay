@@ -202,7 +202,7 @@
       border-radius: 4px;
       transition: background 0.15s, transform 0.1s;
     }
-    button:hover { background: var(--bz-yellow-dim); border-color: var(--bz-yellow-dim); }
+    button:hover { border-color: var(--bz-hover-line, #fff); }   /* the same yellow, a white line: never another yellow (owner, 2026-12-23) */
     button:active { transform: scale(0.98); }
     button.secondary {
       background: transparent;
@@ -265,7 +265,7 @@
       transition: border-color 0.15s, background 0.15s;
     }
     .jobcard:hover {
-      border-color: var(--bz-yellow-dim, #6a5a10);
+      border-color: var(--bz-accent);
       background: color-mix(in srgb, var(--bz-accent) 4%, transparent);
     }
     .jobcard-top {
@@ -378,7 +378,7 @@
       background: #0F0F0F; border: 1px solid #2A2A2A; border-radius: 999px;
       padding: 0.3rem 0.65rem; cursor: pointer;
     }
-    .fw-chip:hover { border-color: var(--bz-yellow-dim, #6a5a10); }
+    .fw-chip:hover { border-color: var(--bz-accent); }
     .fw-chip .fw-chip-n { color: var(--bz-muted, #8d8d8d); font-variant-numeric: tabular-nums; margin-left: 0.3rem; }
     .fw-chip.on { color: #0F0F0F; background: var(--bz-yellow, var(--bz-accent)); border-color: transparent; }
     .fw-chip.on .fw-chip-n { color: #0F0F0F; }
@@ -395,7 +395,7 @@
       cursor: pointer;
       transition: border-color 0.15s, background 0.15s;
     }
-    .docfolder:hover { border-color: var(--bz-yellow-dim, #6a5a10); background: color-mix(in srgb, var(--bz-accent) 4%, transparent); }
+    .docfolder:hover { border-color: var(--bz-accent); background: color-mix(in srgb, var(--bz-accent) 4%, transparent); }
     .docfolder .df-name { font-weight: 600; color: #fff; font-size: 0.92rem; }
     .docfolder .df-meta { font-size: 0.72rem; color: #777; margin-top: 0.3rem; }
     .doclist { margin-top: 1rem; }
@@ -1808,7 +1808,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function fwCard(i) {
       const src = escAttr(i.url || "");
       const preview =
-        i.kind === "image" ? "<img loading=\"lazy\" src=\"" + src + "\" alt=\"" + escAttr(i.title) + "\" />" :
+        i.kind === "image" ? "<img class=\"bz-cut\" loading=\"lazy\" src=\"" + src + "\" alt=\"" + escAttr(i.title) + "\" />" :
         // The first frame shows before it plays (preload="none" left a black box).
         i.kind === "video" ? "<video data-bz-player playsinline preload=\"metadata\" src=\"" + src + (src.indexOf("#") < 0 ? "#t=0.1" : "") + "\"></video>" :
         i.kind === "audio" ? "<div class=\"fw-tile\" aria-hidden=\"true\">" + FW_ICON.audio + "</div><audio data-bz-player data-bz-wave preload=\"none\" src=\"" + src + "\"></audio>" :

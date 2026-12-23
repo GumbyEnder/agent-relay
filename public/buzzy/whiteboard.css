@@ -147,7 +147,7 @@
   max-width: min(440px, 80%);
   min-height: 2.6rem;
   padding: 0.5rem 1.2rem;
-  border: 0;
+  border: 1px solid var(--ob-yellow);
   border-radius: 999px;
   background: var(--ob-yellow);
   color: #141414;
@@ -158,7 +158,7 @@
   cursor: pointer;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
 }
-.wb-lost:hover { filter: brightness(1.06); }
+.wb-lost:hover { border-color: var(--bz-hover-line, #fff); }
 .wb-lost:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 /* A pinch anywhere on the board is the board's (whiteboard.js), never the page's:
    fingers can still scroll the page from the board's bars, but not zoom it. */
@@ -869,15 +869,6 @@
 @media (max-width: 760px) {
   .wb-sketchbar { left: 8px !important; right: 8px; max-width: none; }
 }
-
-/* "See board" by the Talk bar while the board is folded (voice-stage.js paintSeeBoard). */
-.ob-see-board {
-  display: inline-flex; align-items: center; justify-content: center; margin: 8px 0 0; min-height: 2.4rem; padding: 0 1.1rem;
-  border-radius: 999px; border: 1px solid var(--bz-accent); background: transparent; color: var(--bzag-text, var(--bz-accent));
-  font: inherit; font-size: 0.9rem; font-weight: 700; cursor: pointer;
-}
-.ob-see-board:hover, .ob-see-board:focus-visible { background: color-mix(in srgb, var(--bz-accent) 12%, transparent); outline: none; }
-.ob-see-board[hidden] { display: none; }
 
 /* ── Orchestrations on the board (owner, 2026-11-24: "use it on the normal whiteboard
    and tell the AI what we want to orchestrate, and it can put the pieces together live

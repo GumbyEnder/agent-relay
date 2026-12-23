@@ -97,6 +97,8 @@ function measure() {
   const places = document.querySelector("#bzPlaces");
   return {
     tab: tr ? { l: +tr.left.toFixed(1), t: +tr.top.toFixed(1), w: +tr.width.toFixed(1), h: +tr.height.toFixed(1), display: getComputedStyle(tab).display } : null,
+    onRail: tab ? [...tab.querySelectorAll("img, .bz-co-mark")].map((el) => { const b = el.getBoundingClientRect(); return { what: el.tagName === "IMG" ? "face" : "company", l: +b.left.toFixed(1), r: +b.right.toFixed(1), w: +b.width.toFixed(1), h: +b.height.toFixed(1) }; }) : [],
+    railWidth: parseFloat(html.getPropertyValue("--bz-phone-rail")) || 0,
     hits,
     htmlPaddingLeft: html.paddingLeft,
     placesLines: places ? new Set([...places.querySelectorAll("a")].map((a) => Math.round(a.getBoundingClientRect().top))).size : null,
@@ -169,6 +171,12 @@ try {
     const net = rest.clientW === rest.innerW && rest.scrollW === rest.innerW;
     console.log(`${vp.w}x${vp.h} talk  handle ${rest.tab.l},${rest.tab.t} ${rest.tab.w}x${rest.tab.h} · html padding-left ${rest.htmlPaddingLeft} · places ${rest.placesLines} lines · ${rest.clientW}/${rest.scrollW}/${rest.innerW}`);
     if (!net) fail(`${vp.w}x${vp.h} talk: page is not the viewport width`);
+    // The face and the company both have to show, inside the rail: a second child once switched on the
+    // buttons' label padding, which squeezed the face to nothing and widened the rail (2026-12-23).
+    const face = rest.onRail.find((x) => x.what === "face");
+    if (rest.tab.w !== rest.railWidth) fail(`${vp.w}x${vp.h} talk: the rail is ${rest.tab.w}px wide, not ${rest.railWidth}`);
+    if (!face || face.w < 20 || rest.onRail.some((x) => x.w < 20 || x.h < 20 || x.l < -1 || x.r > rest.tab.w + 1)) fail(`${vp.w}x${vp.h} talk: something on the rail is squeezed or cut: ${JSON.stringify(rest.onRail)}`);
+    else console.log(`  ok   on the rail: ${rest.onRail.map((x) => `${x.what} ${x.w}x${x.h}`).join(", ")}`);
     if (rest.hits.length) fail(`${vp.w}x${vp.h} talk at rest: ${rest.hits.map((h) => `"${h.text}" left=${h.left} overlap=${h.overlapX}`).join(", ")}`);
     else console.log(`  ok   0 text boxes under the handle at rest`);
     // The handle is fixed over long content: three scroll positions, same rule.

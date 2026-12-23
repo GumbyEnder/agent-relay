@@ -194,17 +194,35 @@ await openInspiration(cat.page);
 const catWall = await cat.page.locator(".obd-root").innerText();
 note("3: Advocate shows Opportunities for you", /Opportunities for you/.test(catWall), catWall.slice(0, 400));
 note("3: the opportunity says why", /You both work on .*(bakery|logo)/i.test(catWall), catWall.slice(0, 600));
-note("3: Ann's board is shared by people in Open", /Shared by people in Open/.test(catWall) && /By Ann/.test(catWall), catWall.slice(0, 600));
-note("3: Cat is told her own boards are private", /Your boards are private/.test(catWall));
+// Owner, 2026-12-23: "I neither joined a team on beezilla, nor did I throw anything to a team, but it
+// started to send me stuff from a team, it looks like."
+note("3: the wall says whose they are, that it is no team, and that Cat's own stay private",
+  /Shared by Ann/.test(catWall) && /Other people share these with everyone\. This is not a team, and yours stay private\./.test(catWall), catWall.slice(0, 600));
+const annCard = cat.page.locator(".obd-card").filter({ hasText: "Shared by Ann" });
+note("3: Ann's board is there once, not in two lists", (await annCard.count()) === 1, await annCard.count());
+const cover = await annCard.first().evaluate(async (c) => {
+  const img = c.querySelector("img");
+  if (!img) return { found: false };
+  if (!img.complete) await new Promise((r) => { img.onload = img.onerror = r; setTimeout(r, 4000); });
+  return { found: true, w: img.naturalWidth, cut: getComputedStyle(c).clipPath.startsWith("polygon"), rounded: getComputedStyle(c).borderTopLeftRadius };
+}).catch((e) => String(e).slice(0, 200));
+note("3: its card shows the picture that is on it, with cut corners", cover.found && cover.w > 0 && cover.cut && cover.rounded === "0px", cover);
 await shot(cat.page, "3-advocate-wall");
 
 // 4. Look: read only; outside click does nothing; Esc closes
-await cat.page.locator(".obd-sec").filter({ hasText: "Shared by people in Open" }).getByRole("button", { name: "Look" }).first().click();
+await annCard.getByRole("button", { name: "Look" }).first().click();
 await cat.page.waitForSelector(".obd-dlg", { timeout: 8000 });
 await cat.page.waitForFunction(() => { const d = document.querySelector(".obd-dlg"); return d && !/Loading/.test(d.innerText); }, null, { timeout: 10000 }).catch(() => {});
 await cat.page.waitForTimeout(500);
 const look = await cat.page.locator(".obd-dlg").innerText();
-note("4: Look shows Ann's cards, read only", /Bakery logo/.test(look) && /Opening day/.test(look) && /Leads to: Opening day/.test(look), look.slice(0, 400));
+note("4: Look shows Ann's cards, read only", /Bakery logo/.test(look) && /Opening day/.test(look), look.slice(0, 400));
+const head = await cat.page.evaluate(() => {
+  const d = document.querySelector(".obd-dlg"), r = d.getBoundingClientRect();
+  const b = [...d.querySelectorAll("button")].filter((x) => x.offsetWidth);
+  const at = (x) => { const q = x.getBoundingClientRect(); return { words: x.textContent.trim() || x.getAttribute("aria-label"), left: Math.round(q.left - r.left), right: Math.round(r.right - q.right), top: Math.round(q.top - r.top) }; };
+  return { n: b.length, first: at(b[0]), last: at(b[b.length - 1]) };
+});
+note("4: Build on it is in the top left corner, the X in the top right, and there is no other button", head.n === 2 && /Build on it/.test(head.first.words) && head.first.left < 40 && head.first.top < 40 && head.last.right < 40 && head.last.top < 40, head);
 const shown = await cat.page.evaluate(async () => {
   const img = document.querySelector(".obd-dlg img.obd-media");
   if (!img) return { found: false };
@@ -221,7 +239,7 @@ await cat.page.waitForTimeout(300);
 note("4: Esc closes it",!(await cat.page.locator(".obd-dlg").count()));
 
 // 5. Build on it, change it, send it back
-await cat.page.locator(".obd-sec").filter({ hasText: "Shared by people in Open" }).getByRole("button", { name: "Build on it" }).first().click();
+await annCard.getByRole("button", { name: "Build on it" }).first().click();
 let builds = null;
 for (let i = 0; i < 30; i++) {
   builds = (await cat.api("GET", "/api/buzzy/open-boards/builds")).json;
@@ -267,7 +285,7 @@ await openTalk(ann.page);
 await openInspiration(ann.page);
 const annWall = await ann.page.locator(".obd-root").innerText();
 note("6: Ann sees Changes sent to you, from Cat", /Changes sent to you/.test(annWall) && /Cat/.test(annWall) && /Loyalty card/.test(annWall), annWall.slice(0, 500));
-note("6: in Open Ann is told her boards are shared", /You're in Open: your \d+ boards? (is|are) shared with everyone/.test(annWall), annWall.slice(0, 800));
+note("6: in Open Ann is told her boards are shared", /Yours are shared too/.test(annWall), annWall.slice(0, 800));
 await shot(ann.page, "6-changes-sent-to-you");
 const changesSec = ann.page.locator(".obd-sec").filter({ hasText: "Changes sent to you" });
 await changesSec.getByRole("button", { name: "See what changes" }).first().click();

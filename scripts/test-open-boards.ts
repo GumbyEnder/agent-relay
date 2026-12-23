@@ -26,6 +26,8 @@
  *   - the desktop app says sharing works on beezilla.net;
  *   - the work on a board (its pictures, music, 3D) is shown while shared and copied by a build;
  *     a file not on a shared board, or not a picture/song/video/3D model, is never served;
+ *   - a shared board shows itself with a picture that is on it (owner, 2026-12-23), at an address that
+ *     stops answering the moment its owner stops sharing;
  *   - one copy per person and board; each send is its own offer (no swapping what was seen);
  *     two Accepts can't both add it; an answered offer is never offered again; Accept never
  *     writes over a card the owner changed since; an instruction card never changes by an offer;
@@ -208,6 +210,25 @@ await ok("BZ002: untitled cards use Idea Board; a shared title keeps its existin
   await saveBoard("title-owner", "s_title_owner", [card("long-title", { title: "x".repeat(100) })]);
   const long = await route("title-viewer", "GET", `${titleHandle}/s_title_owner`);
   assert.equal((long.body.board as { title: string }).title, "x".repeat(80));
+});
+await ok("a board is named by the work on it, never by a name every board has (\"Chat\"), and never by a camera's number", async () => {
+  // As the app makes them: the first card on every board is the conversation, called "Chat".
+  const chat = { id: "chat", kind: "chat", title: "Chat", body: "", url: "", x: 0, y: 0 };
+  const look = card("look", { kind: "skill", title: "Looked at your pictures", body: "A drone from above" });
+  const file = (id: string, title: string) => card(id, { kind: "image", title, url: "/api/buzzy/assets/77", contentType: "image/png" });
+  const named = async (cards: unknown[]) => {
+    await saveBoard("title-owner", "s_title_owner", cards as never);
+    const seen = await route("title-viewer", "GET", "");
+    return (seen.body.boards as Array<{ board: string; title: string; titles: string[] }>).find((b) => b.board === "s_title_owner");
+  };
+  const picture = (await named([chat, look, file("p", "kyber-1-drone.png")]))!;
+  assert.equal(picture.title, "Kyber 1 drone", "a file's name, in words");
+  assert.deepEqual(picture.titles, ["Looked at your pictures", "kyber-1-drone.png"], "the list leaves the board's own names out");
+  assert.equal((await named([chat, look, file("p", "kyber-1-drone.png"), card("n", { title: "Technical design of a drone" })]))!.title, "Technical design of a drone", "words someone wrote come first");
+  assert.equal((await named([chat, look, file("p", "IMG_2034.png")]))!.title, "Looked at your pictures");
+  assert.equal((await named([chat, file("p", "IMG_2034.png")]))!.title, "Idea Board");
+  assert.equal((await named([chat, file("p", "3f9a1c77d2e84b10.png")]))!.title, "Idea Board");
+  assert.equal(await named([chat]), undefined, "a board with only its conversation shows nothing to anyone, so it isn't listed");
 });
 await setMode(sql, "title-owner", { mode: "advocate" });
 
@@ -658,6 +679,56 @@ await ok("the work on a shared board is shown, and only that work", async () => 
   await setMode(sql, "hal", { mode: "lockdown" });
   assert.equal((await readFile(sql, "hal", `${gusHandle}/s_gus/files/${gusPic}`, {})).status, 403, "not in Lockdown");
   await setMode(sql, "hal", { mode: "advocate" });
+});
+
+await ok("a shared board shows itself with a picture that is on it, and only while it is shared", async () => {
+  await person("joy", "Joy");
+  const sketch = await asset("joy", "sketch.png", "image/png", "PNGDATA-joy-sketch");
+  const poster = await asset("joy", "poster.png", "image/png", "PNGDATA-joy-poster");
+  const walk = await asset("joy", "walk.mp4", "video/mp4", "MP4DATA-joy-walk");
+  const at = (id: number) => `/api/buzzy/assets/${id}`;
+  await session("s_joy", "joy", "Jazz festival poster");
+  await saveBoard("joy", "s_joy", [
+    card("j1", { title: "Jazz festival", body: "Saxophone and stage lights" }),
+    card("j2", { kind: "photo", title: "sketch.png", url: at(sketch), contentType: "image/png" }),
+    card("j3", { kind: "output", title: "Poster", url: at(poster), contentType: "image/png" }),
+    card("j4", { kind: "video", title: "walk.mp4", url: at(walk), contentType: "video/mp4" }),
+  ]);
+  await session("s_joy_photo", "joy", "One photo");
+  await saveBoard("joy", "s_joy_photo", [card("p1", { title: "Notes" }), card("p2", { kind: "photo", title: "sketch.png", url: at(sketch), contentType: "image/png" })]);
+  await session("s_joy_video", "joy", "Only a video");
+  await saveBoard("joy", "s_joy_video", [card("v1", { kind: "video", title: "walk.mp4", url: at(walk), contentType: "video/mp4" })]);
+  await session("s_joy_words", "joy", "Only words");
+  await saveBoard("joy", "s_joy_words", [card("w1", { title: "Shopping", body: "Milk" })]);
+  type Shown = { board: string; picture?: string; video?: string };
+  const seen = async () => ((await route("hal", "GET", "")).body.boards as Shown[]);
+  assert.ok(!(await seen()).some((b) => b.board.startsWith("s_joy")), "nothing of Joy's before she says yes");
+  await goOpen("joy");
+  const h = await handleOf("joy");
+  const of = async (id: string) => (await seen()).find((b) => b.board === id)!;
+  const file = (board: string, id: number) => `/api/buzzy/open-boards/${h}/${board}/files/${id}`;
+  assert.equal((await of("s_joy")).picture, file("s_joy", poster), "the picture made on it comes before one brought to it");
+  assert.equal((await of("s_joy_photo")).picture, file("s_joy_photo", sketch), "one picture on a board is its picture");
+  assert.equal((await of("s_joy_video")).picture, undefined);
+  assert.equal((await of("s_joy_video")).video, file("s_joy_video", walk), "no picture: its video");
+  assert.ok(!("picture" in (await of("s_joy_words"))) && !("video" in (await of("s_joy_words"))), "words only: neither");
+  const rel = (url: string) => url.replace("/api/buzzy/open-boards/", "");
+  assert.equal(Buffer.from((await readFile(sql, "hal", rel(file("s_joy", poster)), {})).body!).toString(), "PNGDATA-joy-poster");
+
+  await person("kim", "Kim");
+  await session("s_kim", "kim", "Jazz festival");
+  await saveBoard("kim", "s_kim", [card("k1", { title: "Jazz festival", body: "Saxophone solo, stage lights, tickets" })]);
+  const opp = ((await route("kim", "GET", "opportunities")).body.opportunities as Shown[]).find((o) => o.board === "s_joy")!;
+  assert.equal(opp.picture, file("s_joy", poster), "an opportunity shows it too");
+
+  await setMode(sql, "joy", { mode: "advocate" });
+  assert.ok(!(await seen()).some((b) => b.board.startsWith("s_joy")), "her boards are gone the moment she stops sharing");
+  assert.equal((await readFile(sql, "hal", rel(file("s_joy", poster)), {})).status, 404, "and so is the picture");
+});
+
+await ok("asking about a picture is not a subject two people share", () => {
+  assert.deepEqual(wordsOf("Tell me what you see based on this image"), []);
+  assert.deepEqual(wordsOf("Skill: looked at a picture"), []);
 });
 
 let halBuild = "";

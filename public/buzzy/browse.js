@@ -440,7 +440,7 @@
       html += '<div class="bz-media-row">' + pics.map(function (it) {
         var i = list.indexOf(it);
         // A picture carries its type icon too, in the tile's top-left corner.
-        return '<a class="bz-hit-img" draggable="true" data-i="' + i + '" href="' + esc(it.href) + '" target="_blank" rel="noopener noreferrer" title="' + esc(it.title) + '">' +
+        return '<a class="bz-hit-img bz-cut-box" draggable="true" data-i="' + i + '" href="' + esc(it.href) + '" target="_blank" rel="noopener noreferrer" title="' + esc(it.title) + '">' +
           '<img src="' + esc(it.url) + '" alt="' + esc(it.title) + '" loading="lazy" draggable="false" />' + iconSvg("image") +
           '<span class="bz-hit-cap">' + esc(it.title) + "</span>" +
           '<span class="bz-hit-tools"><button type="button" data-board="' + i + '">Add to board</button></span></a>';
