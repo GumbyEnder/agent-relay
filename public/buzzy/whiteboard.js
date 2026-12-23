@@ -3644,10 +3644,15 @@
       // side of the board the card came from. A card that misses the bar does not move.
       var zb = room.zoomBar;
       if (zb && nx < zb.r && nx + w > zb.l && ny < zb.b && ny + h > zb.t) nx = Math.max(room.l, zb.l - w);
-      if (Math.abs(nx - sx) < 1 && Math.abs(ny - sy) < 1) { checkLost(); return; }
+      if (Math.abs(nx - sx) < 1 && Math.abs(ny - sy) < 1) {
+        if (clearFlowCardsFromConversation(c)) { drawLinks(); persist(); }
+        checkLost();
+        return;
+      }
       c.x = Math.round((nx - view.x) / room.z);
       c.y = Math.round((ny - view.y) / room.z);
       place(c);
+      if (clearFlowCardsFromConversation(c)) drawLinks();
       persist();
       // The card is where it can be read again, so "Your card is out of sight" has to go.
       // It used to stay up until the next pan or zoom, because place() never redraws the
@@ -3977,19 +3982,44 @@
       paintSelection();
     }
     // A free spot near (x, y): step down until nothing overlaps.
-    function freeSpot(x, y, w, h) {
+    function freeSpot(x, y, w, h, skipId) {
       w = w || 200; h = h || 130;
       for (var i = 0; i < 80; i++) {
         var yy = y + i * 28;
         var hit = state.cards.some(function (c) {
-          var n = nodes[c.id];
-          var cw = n ? n.offsetWidth : 200, ch = n ? n.offsetHeight : 130;
+          if (c.id === skipId) return false;
+          var n = nodes[c.id], isChat = c.id === CHAT_ID;
+          // Detached/hidden cards can report zero until the board is shown.
+          var cw = (n && n.offsetWidth) || c.w || (isChat ? 360 : 210);
+          var ch = (n && n.offsetHeight) || c.h || (isChat ? 480 : 130);
           return x < c.x + cw + 16 && x + w + 16 > c.x && yy < c.y + ch + 16 && yy + h + 16 > c.y;
         });
         if (!hit) return { x: Math.round(x), y: Math.round(yy) };
       }
       return { x: Math.round(x), y: Math.round(y) };
     }
+    // A streamed skill can arrive while the board is folded; a reply can also
+    // bring Conversation back on screen after that card was drawn. Use the
+    // actual rectangles (or saved dimensions while hidden) both times.
+    function clearFlowCardFromConversation(c, chat) {
+      if (!chat || !c.flow || c.id === chat.id) return false;
+      var a = nodes[chat.id], b = nodes[c.id];
+      var aw = (a && a.offsetWidth) || chat.w || 360, ah = (a && a.offsetHeight) || chat.h || 480;
+      var bw = (b && b.offsetWidth) || c.w || 210, bh = (b && b.offsetHeight) || c.h || 160;
+      if (c.x >= chat.x + aw + 16 || c.x + bw + 16 <= chat.x ||
+          c.y >= chat.y + ah + 16 || c.y + bh + 16 <= chat.y) return false;
+      var next = freeSpot(chat.x + aw + COL_GAP, c.y, bw, bh, c.id);
+      c.x = next.x;
+      c.y = next.y;
+      place(c);
+      return true;
+    }
+    function clearFlowCardsFromConversation(chat) {
+      var changed = false;
+      state.cards.forEach(function (card) { if (clearFlowCardFromConversation(card, chat)) changed = true; });
+      return changed;
+    }
+
     // Bug 5 (2026-12-18): addCard's placement, with the card's measured size. freeSpot above
     // scans down only and knows the incoming card as whatever the caller passes — addCard
     // passed nothing, so a memory card that renders 260px tall was placed as if it were
@@ -6569,7 +6599,25 @@
     // and never within a few seconds of them touching the board (a press on Play must not be chased
     // away by the view gliding to a new picture).
     var vbTouchedAt = 0;
-    root.addEventListener("pointerdown", function () { vbTouchedAt = Date.now(); }, true);
+    function vbTouch() { vbTouchedAt = Date.now(); }
+    root.addEventListener("pointerdown", vbTouch, true);
+    root.addEventListener("wheel", vbTouch, { capture: true, passive: true });
+    root.addEventListener("keydown", vbTouch, true);
+    async function syncVideoBook(session, book, firstLook) {
+      if (gone || eng.id !== session || !book || book.sessionId !== session) return null;
+      var desired = book.boardRev;
+      function current() { return desired == null || (state.sync.rev != null && state.sync.rev >= desired); }
+      if (!current()) await pull(eng); // same serialized, edit-preserving pull as regular cloud sync
+      if (gone) return null;
+      var prefix = "vb" + String(book.id).replace(/[^A-Za-z0-9]/g, "").slice(-8);
+      var plan = [prefix + "-play", prefix + "-pillars", prefix + "-scene-1"].map(cardById).filter(Boolean);
+      // Only frame the first actual plan, not the skill card or a partial skeleton.
+      var seen = plan.length === 3 && canvas.getBoundingClientRect().width > 0;
+      if (seen && firstLook && !pointerBusy && !editor && Date.now() - Math.max(vbTouchedAt, steeredAt) > 8000) {
+        frame(plan, 1);
+      }
+      return { seen: seen, current: current() };
+    }
     function vbFollow() {
       var now = {};
       state.cards.forEach(function (c) { if (/^vb[A-Za-z0-9]{1,8}-/.test(String(c.id))) now[c.id] = c; });
@@ -8738,6 +8786,7 @@
         c = addCard({ kind: "browser", title: step.title || "Browser job", node: String(step.node).slice(0, 60000), flow: fid, user: true }, gat, true);
         if (!c) return null;
         c.body = nodeBody(c);
+        clearFlowCardFromConversation(c, cardById(CHAT_ID));
         if (gparent) { link(gparent.id, c.id, null, null, true); drawLinks(); }
         reveal(c);
         workNode(c, step);
@@ -8817,6 +8866,7 @@
           if (l) drawLinks();
         }
         fillCard(nodes[c.id], c);
+        clearFlowCardFromConversation(c, cardById(CHAT_ID));
         drawLinks();
         reveal(c, true);
       } else {
@@ -8844,6 +8894,7 @@
         if (step.state === "failed") c.err = step.detail || c.err || "";
         if (step.kind === "output" && step.url) c.kind = kindOf({ title: c.title, url: c.url, contentType: c.contentType });
         fillCard(nodes[c.id], c);
+        clearFlowCardFromConversation(c, cardById(CHAT_ID));
         if (madeVideo && (step.state === "done" || step.state === "failed")) tellChats(c, step.state === "done" ? VIDEO_DONE : (step.detail || "The video didn't finish."), stepJob || c.taskId);
         drawLinks();
       }
@@ -11270,6 +11321,7 @@
       addOrchestration: addOrchestration,
       /** Resolves once this board has finished its saves and reads (e.g. a visit's reset). */
       settled: function () { return eng.chain; },
+      syncVideoBook: syncVideoBook,
       /** The conversation, as a card on the board: put it there once there is one to show. */
       conversation: function () {
         var c = cardById(CHAT_ID);

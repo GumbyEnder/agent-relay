@@ -705,7 +705,7 @@ await ok("the page gives an animating turn time, and puts the GIFs on the board 
   // animating turn, and the source-named one goes to the image lane, not the video maker.
   truthy(/let videoRequest = animateAsk \|\| continuingAsk \? null : videoAsk\(message\)/.test(server) && /if \(videoSourceAsk\) videoRequest = null;/.test(server), "nor the video maker");
   truthy(/const carriesOn = Boolean\(previous\?\.everyPicture\)/.test(server) && /if \(continuingAsk && !carriesOn\) \{ pick\.ids = \[\]/.test(server), "keep going carries on only an every-picture request");
-  truthy(/const animateAsk = wantsAnimation\(message\) \|\| stageOnlyAsk;/.test(server), "\"show them inside the head\" after animations is the animator's, not the picture maker's");
+  truthy(/(?:const|let) animateAsk = wantsAnimation\(message\) \|\| stageOnlyAsk;/.test(server), "\"show them inside the head\" after animations is the animator's, not the picture maker's");
   truthy(/if \(animateAsk \|\| continuingAsk \|\| ownOutputs\.has\(lookPicks\[i\]!\.id\)\) lookPicks\.splice\(i, 1\);/.test(server), "no general looks on an animating turn, nor at BeeZilla's own GIFs");
   truthy(/buzzy_animations: "DELETE FROM buzzy_animations WHERE user_id = \$1 RETURNING 1"/.test(readFileSync("src/lib/buzzy/portability.ts", "utf8")), "gone with the account");
 });
