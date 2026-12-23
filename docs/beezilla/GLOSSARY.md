@@ -29,6 +29,8 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | Term | Means | Avoid |
 |---|---|---|
 | **Talk** | The header of every `/buzzy` page: the face, Talk to BeeZilla, the search bar, the places row | "chat bar", "chat page" |
+| **dictation** | Talk to BeeZilla: your words collect in the box and you send them (`docs/beezilla/LIVE-VOICE.md`) | "voice mode" |
+| **Live voice** | The spoken conversation the wave button starts: the microphone stays open while BeeZilla talks, a pause sends, and you can talk over it. **Live** on the button | "full duplex" in UI copy, "voice mode" |
 | **Idea Board** | Where BeeZilla's work is drawn as it happens; anything can be dragged onto it | "whiteboard", "canvas" (old names) |
 | **places row** | Inspiration, History, Library, Memory, Experts, Recipes, Planner, Sketch, Music studio, What BeeZilla can do, Download, Honey, Publish | "menu", "nav" in UI copy |
 | **Planner** | The page (`/buzzy/planner`) that lists the person's scheduled jobs and lets them turn one off or delete it; one view over `buzzy_scheduled_jobs`, not a second scheduler | "scheduler", "automations" |

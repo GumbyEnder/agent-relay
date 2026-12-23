@@ -38,6 +38,8 @@ export interface VoiceHandlers {
   signal?: AbortSignal;
   /** Text as it arrives — render it live, never wait for the full reply. */
   onText?: (text: string) => void;
+  /** The person talked over this reply (Live voice): stop, and keep what was said. */
+  keepPartial?: boolean;
   /** Base64 audio chunk + its container format. */
   onAudio?: (b64: string, format: string) => void;
 }
@@ -92,11 +94,17 @@ export async function voiceCompletion(
   const url = BASE_URL.replace(/\/+$/, "") + "/chat/completions";
   // The "How it works" box (boardTrace.ts): the spoken answer is a model call that talks back.
   const span = traceModel({ model, url, purpose: "spoken reply", stream: true });
+  const asked = Date.now();
   try {
     const out = await voiceCompletionOnce(messages, opts, handlers, model, format, url);
     span.done(`Spoke ${out.text.length.toLocaleString("en-US")} chars of answer`);
     return out;
   } catch (err) {
+    if (handlers.keepPartial && opts.signal?.aborted) {
+      // Talked over before its first word: nothing was said, and nothing failed.
+      span.done("Stopped before it spoke");
+      return { text: "", transcript: "", model, ttftMs: null, ttfaMs: null, totalMs: Date.now() - asked, audioBytes: 0, finishReason: null, usage: null };
+    }
     span.fail(err instanceof Error ? err.message.slice(0, 200) : "The spoken reply failed");
     throw err;
   }
@@ -160,7 +168,14 @@ async function voiceCompletionOnce(
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   for (;;) {
-    const { value, done } = await reader.read();
+    let value: Uint8Array | undefined;
+    let done: boolean;
+    try {
+      ({ value, done } = await reader.read());
+    } catch (err) {
+      if (!handlers.keepPartial || !opts.signal?.aborted) throw err;
+      break;
+    }
     // Some streams use CRLF or close immediately after the last finish
     // frame. Flush it once, including any multibyte text split across reads.
     buffer += done ? decoder.decode() + "\n\n" : decoder.decode(value, { stream: true });

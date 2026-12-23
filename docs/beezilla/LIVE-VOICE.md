@@ -1,0 +1,87 @@
+# Two ways to talk: dictation and Live voice
+
+> "You know how there's a dictation version and there's a full duplex version of voice? See if
+> you can get both those versions running with Bzilla based on everything we have and the APIs
+> we have." (owner, 2026-12-23)
+
+| | Dictation (**Talk to BeeZilla**) | Live voice (**Live**, the wave button) |
+|---|---|---|
+| Your words | collect in the box | become a message when you pause |
+| Sending | you press Send | nothing to press |
+| While BeeZilla talks | the microphone waits | the microphone stays open: talk over it |
+| Buttons | Pause / Continue | Mute / Unmute on the Talk button; the wave button ends it |
+| Since | 2026-11-19 | 2026-12-23 |
+
+Only one runs at a time. Starting Live leaves dictated words in the box; what you type while
+Live runs stays there too.
+
+## What Live does
+
+- **You pause:** 0.6 s after a finished sentence, 0.9 s normally, 1.7 s after "and", "um" or a
+  comma. The words are transcribed from 0.3 s, so most of the wait overlaps.
+- **You talk over it:** after 0.16 s of voice the reply is turned down, after 0.5 s it is held.
+  Then your words decide: "mm-hm" or a cough, and it carries on where it was; "stop", and it
+  stops without answering; anything else, and the reply ends and yours is the next turn.
+- **It knows where you cut it off.** The next turn carries the part of the reply you heard, and
+  the conversation keeps only what was said.
+- **You carry on before it answers:** that answer is dropped. Work already started (a document,
+  a picture) goes on, and your words are the next message.
+- **It hears itself** (no echo cancelling): three or more words that match what it is saying are
+  not an interruption, and the bar goes up for the rest of the session.
+- Two quiet minutes: it says it is still listening. Five: it ends. Quiet costs nothing; only
+  speech is transcribed.
+
+## Is it full duplex?
+
+Both can talk at the same time and it hears you while it speaks. Underneath it is three steps
+(our transcriber, BeeZilla's own turn, the spoken reply), not one model that listens and speaks
+at once, like OpenAI's GPT-Live or Google's Gemini Live Duplex. Those two are what the research
+calls full duplex; an open microphone over steps like ours it calls "pseudo-full-duplex"
+([survey, 2025](https://arxiv.org/html/2509.14515v1)). So the button says **Live**.
+
+We chose the steps because they run on the key we have, and because BeeZilla's memory, Idea
+Board, checks and approvals stay in every turn.
+
+**To put a native model in,** checked 2026-12-23 from their docs, not with a key:
+
+- OpenRouter offers `openai/gpt-live-1.2` and `google/gemini-live-duplex-1` over
+  `wss://openrouter.ai/api/alpha/realtime`. It is an alpha, needs a key with realtime access,
+  and takes no browser keys, so our server has to relay the sound. `GET
+  /api/alpha/realtime/models` with a key lists what that key can use, free
+  ([docs](https://openrouter.ai/docs/guides/overview/multimodal/realtime.md)).
+- The Nous address, `BZ_CHAT_BASE_URL`'s default, documents no realtime route.
+- ElevenLabs (`BZ_ELEVEN_KEY`, music today) sells a realtime model and a "Speech Engine" that
+  would call our server for the words, if that key's plan and scopes allow it.
+- A native model does its own turn-taking, so it takes the place of `live-voice.js` `create`; the
+  button, the microphone and the `hush` route stay.
+
+## What either voice cannot do yet
+
+A spoken turn (both ways, whenever replies are read aloud) is answered by the audio model, which
+has **no tools** (`toolTurnNeeded` in `server.ts`). Pictures, music, videos, 3D and web lookups
+work, because the server does those before the reply; documents, diagrams, sums and browser jobs
+work, because they move to the text model and are read out. What is left out: asking another
+Zilla agent or making one, scheduling a repeating job, and searching earlier work. Typed
+with voice off, the tools for all of these are offered.
+
+## Dates to know
+
+`openai/gpt-audio-mini`, the voice of both modes (`BZ_VOICE_MODEL`), **stops on 2027-01-20**.
+OpenAI names `gpt-audio-1.5` as the replacement
+([deprecations](https://developers.openai.com/api/docs/deprecations.md)). The voices, prices and
+the stream need checking on it first.
+
+## Where it lives
+
+| | |
+|---|---|
+| Turn-taking, no page or network in it | `public/buzzy/live-voice.js` `create` |
+| Microphone | `openMic` there, `live-voice-worklet.js` |
+| The page's side: sound, sending, buttons | `talk.html`, "Live voice: both can talk at once" |
+| How to speak, and stopping a reply mid-sentence | `src/lib/buzzy/liveVoice.ts`, `POST /api/buzzy/chat/hush` |
+
+Tests: `node scripts/test-live-voice.mjs` (the rules, on made-up sound) and `node
+scripts/probe-live-voice.mjs` (both modes against the built server; the page half needs Chrome).
+They use stand-ins, so they do not show how well a real room's echo is cancelled or how long a
+real reply takes. Before it goes live: one conversation on laptop speakers, one on a phone, and
+one with a Bluetooth headset.

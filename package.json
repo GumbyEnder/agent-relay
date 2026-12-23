@@ -107,6 +107,7 @@
     "probe:digest-switch": "node scripts/probe-digest-switch.mjs",
     "test:talk-box": "node scripts/test-talk-box.mjs",
     "test:talk-opener": "node scripts/test-talk-opener-first.mjs",
+    "posttest:talk-opener": "node scripts/test-live-voice.mjs && node scripts/probe-live-voice.mjs",
     "test:first-question-seed": "node scripts/test-first-question-seed.mjs",
     "tui": "npm --prefix apps/tui run dev",
     "tui:status": "npm --prefix apps/tui run status",

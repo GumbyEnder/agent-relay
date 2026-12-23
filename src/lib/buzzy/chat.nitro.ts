@@ -72,6 +72,7 @@ import { agentsRoute, agentForSession, ownsAgent, AGENT_BODY_MAX_BYTES, type Age
 import { attachTalks, facesFor, talkersIn, talksIn, BEEZILLA, type TalkEvent } from "./agentTalk";
 import { brainRoute, noteTurn } from "./brain";
 import type { VoiceHandlers } from "./voice";
+import { hush, speakingNow } from "./liveVoice";
 import { summarizeSessionNow } from "./sessions";
 import { AGENT_PARAM, listSessions, patchSession, pinFields } from "./sessionList";
 import { publicCategories } from "./sessionCategories";
@@ -2124,6 +2125,18 @@ export default defineEventHandler(async (event) => {
     return { ok: false, error: "Use GET, POST or DELETE.", code: "method_not_allowed" };
   }
 
+  // ── POST /api/buzzy/chat/hush — they talked over this reply (liveVoice.ts) ──
+  if (method === "POST" && path === "/api/buzzy/chat/hush") {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    const body = (await event.req.json().catch(() => null)) as { attemptId?: unknown } | null;
+    const attempt = typeof body?.attemptId === "string" ? body.attemptId.trim().slice(0, 80) : "";
+    return { ok: true, stopped: !!attempt && hush(user.id, attempt) };
+  }
+
   // ── POST /api/buzzy/chat — session-gated ─────────────────────────────
   if (method === "POST" && path === "/api/buzzy/chat") {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
@@ -2221,6 +2234,8 @@ export default defineEventHandler(async (event) => {
     const voice = body.voice === true;
     const voiceName = typeof body.voiceName === "string" ? body.voiceName.trim().slice(0, 24) : undefined;
     const surface: "text" | "voice" = voice ? "voice" : "text";
+    const liveBody = voice && typeof body.live === "object" && body.live !== null ? (body.live as { heard?: unknown }) : null;
+    const live = liveBody ? { heard: typeof liveBody.heard === "string" ? liveBody.heard.slice(0, 4000) : undefined } : null;
 
     const sql = await getSql();
 
@@ -2397,6 +2412,7 @@ export default defineEventHandler(async (event) => {
         agent,
         surface,
         speech: opts?.speech,
+        live,
         voiceName,
         onText: opts?.onText,
         // Drop this and the SSE sink above is dead code: the loop fires, nothing
@@ -2452,6 +2468,7 @@ export default defineEventHandler(async (event) => {
     if (voice) {
       const encoder = new TextEncoder();
       const readout = new AbortController();
+      const spoken = speakingNow(userId, attemptId, readout);
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           let closed = false;
@@ -2515,6 +2532,7 @@ export default defineEventHandler(async (event) => {
             console.error("[buzzy/voice] turn failed:", err instanceof Error ? err.message : err);
             send("error", { error: "The voice turn failed. Try again — the text chat still works." });
           } finally {
+            spoken();
             clearInterval(beat);
             closed = true;
             try {
