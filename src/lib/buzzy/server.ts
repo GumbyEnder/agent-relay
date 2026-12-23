@@ -196,7 +196,7 @@ import {
   type TalkEvent,
 } from "./agentTalk";
 import { makeAgent, makeAgentOffer, madeMessage, MAKE_AGENT_MAX_PER_TURN, MAKE_AGENT_SENTENCE } from "./orchestrate";
-import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, videoAsk, videoSourceReference, producesDeliverable, conversationAsksForWrittenMessage, spokenLengthSeconds } from "./intent";
+import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, isChartRequest, videoAsk, videoSourceReference, producesDeliverable, conversationAsksForWrittenMessage, spokenLengthSeconds } from "./intent";
 import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoard";
 import { selfKnowledgeNote, wantsOpener, OPENER_NOTE } from "./self-knowledge";
 import { isPictureChange, isNewPictureAsk, changePrompt, pictureDataUrl, madeThingsSection, takeBoardPictures, takeBoardSeen, takeBoardArtifacts, boardArtifactsSection, artifactKindOf, pastedAssetIds, boardReferencePrompt, type MadeThing, type BoardArtifactRef } from "./pictureChange";
@@ -3558,7 +3558,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // one, even when the agent's job sounds like a drawing ("make me an agent for my sales
   // pipeline"): make_agent answers it, and nothing is drawn on a board nobody asked to change.
   const diagramIntent = !wants3d && !wantsVideo && !hive.makeAgent && isDiagramRequest(message);
-  const draftGateOpen = wereAllFilled || requestedDraft || hasExistingDraft || goMakesSomething || diagramIntent;
+  // CR-46 slice 3 (issue #600): a DATA-CHART ask opens the same gate the renderers
+  // sit behind, exactly like the diagram ask above — "make me a pie chart of my
+  // sales" is an order to make a deliverable. isChartRequest defers to the diagram,
+  // video, 3D and document detectors, so the other makers keep their nouns. The
+  // chart tool itself stays narrower: selectTools pins it only when a pasted table
+  // is in hand, because a chart needs rows.
+  const chartIntent = !wants3d && !wantsVideo && !hive.makeAgent && isChartRequest(message);
+  const draftGateOpen = wereAllFilled || requestedDraft || hasExistingDraft || goMakesSomething || diagramIntent || chartIntent;
   // BeeZilla's own browser (the globe): a turn where the owner asks for something to be done on a
   // website, or tells it to get going while the board has a browser node (browserRun.ts).
   // Not when the message set a browser job up on the board ("when you get to that step, go to…"):
@@ -3578,6 +3585,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const turnFiles = dataSheetJob ? ["the journey's uploaded table"] : [];
   const toolSchemaName = (t: unknown) =>
     String((t as { function?: { name?: string } })?.function?.name ?? "");
+  // CR-46 slice 3 (issue #600): the pasted-table parse is hoisted HERE, above the
+  // tool-selection facts, because selectTools needs to know whether the owner's
+  // message carries rows (a chart ask with no data must ask for data, not force a
+  // chart). `message` is never reassigned below this point, so the same parse the
+  // grounding guard uses at the end of the turn is the one read here — hoisted,
+  // not duplicated, so the two can never disagree about what the rows were.
+  const pastedTables = parsePastedTables(message);
   const toolSelectTurn = {
     message,
     attachments: turnFiles,
@@ -3590,6 +3604,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       browserTurn,
       codeRequest,
       diagram: diagramIntent,
+      chartData: chartIntent,
+      hasTable: pastedTables.length > 0,
       executeRequested: req.execute === true || browserCommand(message, browserNodes),
       wantsLibraryFile,
     },
@@ -6435,7 +6451,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // BOTH surfaces on purpose: the live-figure guards above are text-only because
   // naming a citation aloud is meaningless, but a wrong number spoken is still a
   // wrong number, and the voice lane reads this settled text anyway.
-  const pastedTables = parsePastedTables(message);
+  // CR-46 slice 3: `pastedTables` was hoisted above tool selection (selectTools
+  // reads hasTable from the same parse), so the grounding guard here consumes the
+  // hoisted value instead of re-parsing — one parse per turn, no chance of the
+  // selection and the grounding disagreeing about the rows.
   if (pastedTables.length || (dataSheetJob && tablePayloads.length)) {
     // Earlier owner messages are evidence, neverarming: a figure they stated
     // before (in words or in a pasted table) is theirs to quote, and a table
