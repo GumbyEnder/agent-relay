@@ -5969,8 +5969,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     console.warn("[buzzy] reply claimed an audio deliverable the chat cannot produce");
     // Strip the unverified claim in either case. A persisted audiobook change is
     // real work, not a separate music attachment; do not deny that it was accepted.
-    finalReply = bookOwnsTurn && bookResult?.audioChangeQueued === true
-      ? "Your change has been passed to the audiobook. " +
+    finalReply = bookOwnsTurn && (bookResult?.audioChangeQueued === true || bookResult?.bookAccepted === true)
+      ? `Your change has been passed to the ${bookResult.videoBook?.format && bookResult.videoBook.format !== "audiobook" ? "video book" : "audiobook"}. ` +
         (bookResult.videoBook?.status === "held" ? "The book was on hold when I checked. " : "") +
         "No audio file is attached to this reply."
       : "I didn't produce audio on that turn — nothing was generated and nothing was saved. " +

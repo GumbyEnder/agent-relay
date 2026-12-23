@@ -195,11 +195,11 @@ test("Talk uses Listen for an audiobook and Watch for a video book", () => {
   }
 });
 
-test("the book page owns its links inside the aligned main content", () => {
+test("the book page's own links are lined up with its content", () => {
   const html = readFileSync(new URL("../public/buzzy/video-book.html", import.meta.url), "utf8");
-  const main = html.match(/<main>([^]*?)<\/main>/)?.[1] || "";
-  assert.match(main, /<nav class="book-places"[^]*?href="\/buzzy\/talk"[^]*?href="\/buzzy\/library"[^]*?href="\/buzzy\/video-book"/);
-  assert.match(html, /\.book-places\s*\{[^}]*flex-wrap:\s*wrap/);
+  const header = html.match(/<header>([^]*?)<\/header>/)?.[1] || "";
+  assert.match(header, /<nav aria-label="Video book places">[^]*?href="\/buzzy\/talk"[^]*?href="\/buzzy\/library"[^]*?href="\/buzzy\/video-book"/);
+  assert.match(html, /\.bz-toolbar nav\s*\{[^}]*max-width:\s*1280px/);
   assert.match(html, /var kindLabel = b\.format === "audiobook" \? "Audiobook" : "Video book";/);
 });
 

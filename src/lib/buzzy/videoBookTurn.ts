@@ -149,6 +149,7 @@ export interface BookTurnResult {
   mediaProgress?: BookMediaProgress;
   /** A change note was durably accepted by this conversation's audiobook. */
   audioChangeQueued?: boolean;
+  bookAccepted?: boolean;
   /** Budget answers to tap under the reply. */
   choice?: { kind: "question"; options: ChoiceOption[]; note?: string };
 }
@@ -256,5 +257,7 @@ export async function runBookTurn(opts: {
     videoBook: { id: row.id, title: row.data.brief.title, status: row.status, started: false, format: row.data.brief.format },
     mediaProgress: bookMediaProgress(row),
     audioChangeQueued: applied.queued && row.data.brief.format === "audiobook",
+    // The book took their words, so a reply about its sound must not be turned into "nothing happened".
+    bookAccepted: applied.queued || applied.resumed || applied.stopped || applied.budget != null,
   };
 }

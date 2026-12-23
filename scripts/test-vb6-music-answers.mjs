@@ -9,7 +9,7 @@ const vb = readFileSync(new URL("videoBook.ts", root), "utf8");
 const fns=vb.slice(vb.indexOf('export const DEFAULT_BOOK_MUSIC'),vb.indexOf('export function questionsText')).replaceAll('export ','')+job.slice(job.indexOf('function musicQuestion'),job.indexOf('export async function startVideoBook'));
 const red=job.slice(job.indexOf('  const explicitMusic = notes.reduce'),job.indexOf('  const resumeMusic'));
 const loop=job.slice(job.indexOf('  for (const a of Array.isArray(j.answers)'),job.indexOf('  const br = (j.brief'));
-const run=new Function(stripTypeScriptTypes(fns+'\nfunction apply(d,notes,j){'+red+'\nif(explicitMusic!==undefined)d.musicOff=!explicitMusic;\nconst changes=[];'+loop+'\napplyQuestionDefaults(d);return d;}', {mode:'transform'})+'\nreturn apply;')();
+const run=new Function(stripTypeScriptTypes(fns+'\nfunction apply(d,notes,j){'+red+'\nif(explicitMusic!==undefined)d.musicOff=!explicitMusic;\nconst changes=[];'+loop+'\napplyQuestionDefaults(d);return d;}', {mode:'strip'})+'\nreturn apply;')();
 const fixture=()=>({brief:{},pillars:{music:'piano'},questions:[{id:'music',ask:'Music?',why:'',options:['No','Piano'],answer:undefined}]});
 const note=words=>[{words}];
 const answer=answer=>({answers:[{q:'music',answer}]});

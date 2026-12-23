@@ -95,7 +95,7 @@ const MAX_SEARCHES = Math.max(0, Math.min(1000, Number(env("BZ_VB_MAX_SEARCHES")
 /** While only the starter amount is there, research stays small: the first minute comes first. */
 const STARTER_SEARCHES = 8;
 const PICTURE_TRIES = 2;
-const VOICE_TRIES = 2;
+const VOICE_TRIES = 3;
 const VOICE_VERIFICATION_PAUSE = "The voice could not read this line exactly. Say keep going to try again.";
 function isVoiceVerificationHold(row: BookRow): boolean {
   return row.status === "held" && row.held_for === "provider" && row.resume_at == null && row.stage.endsWith(":voices");
@@ -496,7 +496,7 @@ export function bookContextBlock(row: BookRow): string {
 
 const STOP_WORDS = /^\s*(?:please\s+)?(?:stop|pause|hold on|wait|cancel)(?:\s+(?:it|the (?:video ?book|book|video)|making it|for now))?(?:\s+please)?\s*[.!]*\s*$/i;
 const GO_WORDS = /\b(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)\b/i;
-const GO_ONLY = /^\s*(?:(?:please|let['’]s)\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:\s+(?:with\s+)?(?:it|the (?:video ?book|book|video)))?(?:\s+please)?\s*[.!]*\s*$/i;
+const GO_ONLY = /^\s*(?:(?:please|let['’]s)\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:\s+(?:(?:with|on)\s+)?(?:it|the (?:video ?book|audio ?book|book|video|recording)))?(?:[,\s]+please)?\s*[.!]*\s*$/i;
 const AMOUNT_ONLY = /\$\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*k\b)?|\busd\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|bucks|usd)\b|\b(?:(?:a|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)[ -]+){1,4}(?:dollars?|bucks)\b|\b\d[\d,]*(?:\.\d{1,2})?\b/gi;
 function budgetOnly(words: string): boolean {
   const normalized = words.toLowerCase().replace(/’/g, "'").replace(AMOUNT_ONLY, "#").trim()
@@ -511,7 +511,7 @@ function budgetOnly(words: string): boolean {
 export function isBookControl(words: string): boolean {
   if (STOP_WORDS.test(words)) return true;
   const text = words.trim().replace(/[.!?]+$/, "").trim();
-  if (/^(?:please\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:\s+(?:please|with (?:it|the book|the video book)))?$/i.test(text)) return true;
+  if (/^(?:please\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:[,\s]+please|\s+(?:with|on) (?:it|the (?:audio ?book|video ?book|book|video|recording)))?$/i.test(text)) return true;
   if (budgetInWords(text) == null) return false;
   if (budgetOnly(text)) return true;
   return /^(?:please\s+)?(?:(?:go ahead|keep going|continue|resume|carry on)\s+(?:with\s+)?|(?:spend|add|set (?:the )?budget(?: to)?|make it|use|budget(?: is|:)?)\s*|(?:up to|at most|maximum|max|another)\s+)*(?:(?:\$\s*|USD\s*)\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|bucks|USD))(?:\s+(?:more|extra|on top|please))?$/i.test(text);
@@ -1402,6 +1402,8 @@ async function speak(row: BookRow, text: string, voice: string, direction: strin
   const chunks: Buffer[] = [];
   let transcript = "";
   for (const part of speechParts(text)) {
+    // A line that is only punctuation has nothing to say: a short pause, no recording.
+    if (!/[\p{L}\p{N}]/u.test(part)) { chunks.push(Buffer.alloc(Math.round(24_000 * 0.3) * 2)); continue; }
     const accepted = await verifiedVoiceTake(part, VOICE_TRIES, async (attempt) => {
       const prices = priceTable();
       const projectedSeconds = Math.max(1.2, part.trim().split(/\s+/).length * 0.4);
@@ -1438,7 +1440,7 @@ async function speak(row: BookRow, text: string, voice: string, direction: strin
         await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: bytes > 0 ? "ok" : "failed", code: "voice", costUsd: (seconds / 60) * prices.voicePerMinute });
       });
       if (cap.signal.aborted) throw cap.signal.reason;
-      return { pcm: Buffer.concat(got), transcript: r.transcript };
+      return { pcm: Buffer.concat(got), transcript: r.transcript || r.text };
     }).catch((error: unknown) => {
       if (error instanceof VoiceVerificationExhausted) throw new Hold("provider", 0, VOICE_VERIFICATION_PAUSE);
       throw error;

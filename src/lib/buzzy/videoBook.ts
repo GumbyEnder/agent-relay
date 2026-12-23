@@ -1304,8 +1304,10 @@ export const DEFAULT_BOOK_MUSIC = "warm acoustic instruments that suit the time 
 export function explicitBookMusic(words: string, answer = false): boolean | undefined {
   const text = String(words ?? "").replace(/“[^”]*”|"[^"]*"|‘[^’]*’/g, " ").replace(/(^|[\s([:])'[^'\n]*'(?=$|[\s).,!?;:])/g, "$1 ").trim();
   const music = "(?:(?:background|instrumental|original)\\s+)?(?:music|soundtrack|score)";
-  const off = new RegExp(`(?:^|[.!?;,\\n]\\s*)(?:please\\s+)?(?:no\\s+${music}|(?:remove|omit|skip)\\s+(?:the\\s+)?${music}|(?:do not|don't|dont)\\s+(?:add|use|include|play)\\s+(?:any\\s+)?${music}|(?:turn|switch)\\s+(?:the\\s+)?${music}\\s+off|${music}\\s+off)(?:\\s+please)?(?=$|[.!?;,\\n])`, "i");
-  const modifier = new RegExp(`\\b(?:with no|without)\\s+(?:any\\s+)?${music}(?:\\s+please)?(?=$|[.!?;,\\n])`, "i");
+  const tail = "(?:\\s+(?:at all|please|in it|in the (?:audio ?book|video ?book|book|video)))*(?=$|[.!?;,\\n])";
+  const off = new RegExp(`(?:^|[.!?;,\\n]\\s*)(?:please\\s+)?(?:no\\s+${music}|(?:remove|omit|skip)\\s+(?:the\\s+)?${music}|(?:i\\s+)?(?:do not|don't|dont)\\s+(?:want|add|use|include|play)\\s+(?:any\\s+|the\\s+)?${music}|keep\\s+(?:the\\s+)?${music}\\s+off|(?:turn|switch)\\s+(?:the\\s+)?${music}\\s+off|${music}\\s+off)${tail}`, "i");
+  // "without music" is an instruction after the book, the reading or a comma, not inside a story ("a village without music").
+  const modifier = new RegExp(`(?:^|[.!?;,\\n]|\\b(?:it|this|one|read(?:ing)?|voices?|narrator|narration|audio ?book|video ?book|book|video)\\b|\\d)\\s*(?:(?:but|just|and)\\s+)?(?:with no|without)\\s+(?:any\\s+)?${music}${tail}`, "i");
   if (off.test(text) || modifier.test(text) || answer && /^(?:no|none|silent|no music|no background music|no,? just voices|voices only|narration only)[.!]?$/i.test(text)) return false;
   const on = new RegExp(`(?:^|[.!?;,\\n]\\s*)(?:please\\s+)?(?:add|include|restore|bring back|use)\\s+(?:the\\s+|some\\s+)?${music}(?:\\s+again)?(?:\\s+please)?(?=$|[.!?;,\\n])|\\b(?:turn|switch)\\s+(?:the\\s+)?${music}\\s+on\\b`, "i");
   return on.test(text) || answer && !!text ? true : undefined;

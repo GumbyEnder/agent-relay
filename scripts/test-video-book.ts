@@ -1193,8 +1193,9 @@ row = (await job.getBook(sql, started.id))!;
     const takes = calls().filter(c => c.kind === "audio").slice(before);
     const voice = sc.beats[0]!.voice;
     const resultsAfter = Number((await sql<{ n: number }>`SELECT COUNT(*) AS n FROM buzzy_assets WHERE user_id = ${fixture.user_id}`)[0]?.n ?? 0);
-    ok("stand-in extra words " + mode + " uses exactly two takes with the intended mutation",
-      takes.length === 2 && takes[0]?.extraWords === true && takes[1]?.extraWords === (mode === "always"), takes);
+    ok("stand-in extra words " + mode + " takes " + (mode === "once" ? "two" : "all three") + " tries and keeps no added words",
+      takes.length === (mode === "once" ? 2 : 3) && takes[0]?.extraWords === true &&
+      takes.slice(1).every(take => take.extraWords === (mode === "always")), takes);
     if (mode === "once") {
       ok("one bad take is discarded and the exact corrected transcript and duration are saved",
         !!voice && voice.transcript === words && voice.seconds === 2 && fixture.status === "running", voice);

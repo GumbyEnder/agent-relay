@@ -32,9 +32,8 @@
     header nav a { color: #999; text-decoration: none; font-size: 0.85rem; }
     header nav a:hover { color: var(--bz-yellow); }
     main { max-width: 1280px; margin: 0 auto; padding: 1.6rem 1.1rem 4rem; }
-    .book-places { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; margin: 0 0 1rem; }
-    .book-places a { color: #999; text-decoration: none; font-size: .85rem; }
-    .book-places a:hover, .book-places a:focus-visible { color: var(--bz-yellow); }
+    /* nav.js moves this page's own links into the strip under the header: line them up with the page. */
+    .bz-toolbar nav { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; max-width: 1280px; margin: 0 auto; padding: .7rem 1.1rem 0; box-sizing: border-box; }
     h1 { font-size: 1.6rem; margin: 0 0 0.2rem; color: #fff; letter-spacing: -0.01em; }
     .sub { margin: 0 0 1rem; color: var(--bz-muted); font-size: 0.92rem; }
     .muted { color: var(--bz-muted); font-size: 0.86rem; }
@@ -84,15 +83,15 @@
         <a href="/buzzy/recipes" data-nav="recipes">Recipes</a>
         <a href="/buzzy/landing" class="account-link" id="accountLink" aria-label="Account"></a>
       </nav>
+      <!-- This page's own places: nav.js moves them into the strip under the header. -->
+      <nav aria-label="Video book places">
+        <a href="/buzzy/talk">Talk</a>
+        <a href="/buzzy/library">Library</a>
+        <a href="/buzzy/video-book">Video books</a>
+      </nav>
     </div>
   </header>
   <main>
-    <!-- Page links belong with the book, not the shared header's viewport-wide toolbar. -->
-    <nav class="book-places" aria-label="Video book places">
-      <a href="/buzzy/talk">Talk</a>
-      <a href="/buzzy/library">Library</a>
-      <a href="/buzzy/video-book">Video books</a>
-    </nav>
     <section id="one" class="hidden">
       <h1 id="title">Book</h1>
       <p class="sub" id="sub"></p>

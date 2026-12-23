@@ -48,6 +48,30 @@ test("unrelated recorder error passes through without retry or verification recl
   assert.equal(calls, 1);
 });
 
+test("a spelling variant or a number written another way does not count as a wrong word", () => {
+  assert.equal(cleanVoiceTake("Call me Mara.", "Call me Marah.", tone(1.2)), true);
+  assert.equal(cleanVoiceTake("In 49 BC he crossed.", "In forty-nine BC he crossed.", tone(2.4)), true);
+  assert.equal(cleanVoiceTake("Call me Mara.", "Call me Mary then.", tone(1.2)), false);
+  assert.equal(cleanVoiceTake("He went home.", "He went hope now.", tone(1.2)), false);
+  assert.equal(cleanVoiceTake("She said,", "She said two", tone(1)), false);
+});
+
+test("one differently written word in a longer line does not stop the book; a short line stays strict", async () => {
+  const line = "Then Mr. Boaz came from Bethlehem to the field.";
+  const other = { pcm: tone(3.5), transcript: "Then Mister Boaz came from Bethlehem to the feeld." };
+  assert.equal((await verifiedVoiceTake(line, 3, async () => other)).transcript, other.transcript);
+  await assert.rejects(verifiedVoiceTake("Naomi wept.", 3, async () => ({ pcm: tone(1.2), transcript: "Naomi slept." })), VoiceVerificationExhausted);
+});
+
+test("a stubborn dropped word does not stop the book, but added words always do", async () => {
+  const line = "So the two of them went on until they came to Bethlehem.";
+  const dropped = { pcm: tone(4), transcript: "So the two of them went on until they came Bethlehem." };
+  assert.equal((await verifiedVoiceTake(line, 3, async () => dropped)).transcript, dropped.transcript);
+  const added = { pcm: tone(4), transcript: line + " And Ruth wept." };
+  await assert.rejects(verifiedVoiceTake(line, 3, async () => added), VoiceVerificationExhausted);
+  await assert.rejects(verifiedVoiceTake(line, 3, async () => ({ pcm: tone(12), transcript: line })), VoiceVerificationExhausted);
+});
+
 test("a short tag joins adjacent narration, but never moves across character dialogue", () => {
   const lines = [
     { id: "n1", who: "narrator", say: "The road was empty." },
