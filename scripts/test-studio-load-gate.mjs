@@ -120,29 +120,34 @@ check("GATE-11 nothing writes before the first read", armed > 0 && boot > armed,
 // Opened without ?job=, load() makes a track and goes to its address. nav.js is deferred,
 // so the answer can beat the shell: then the page has to get there by itself, or it stays
 // on "Creating a new track project…". The real body is run here; the real browser orders
-// are scripts/probe-studio-reaches-job.mjs. The mutant: delete `else location.replace(url);`
-// and GATE-12 goes red.
+// are scripts/probe-studio-reaches-job.mjs. The mutant: delete the lines after the shell
+// branch (from `jobId = id;` to `load();`) and GATE-12 goes red.
 async function coldOpen(withShell) {
-  const went = { shell: [], full: [] };
-  vm.runInNewContext("(function () " + load + ")()", {
+  const went = { made: "", shell: [], inPlace: [], full: [], reads: [] };
+  const sandbox = {
     jobId: null,
     setStatus() {},
-    fetch: () => Promise.resolve({ ok: true }),
+    fetch: (_url, opts) => { went.made = JSON.parse(opts.body).id; return Promise.resolve({ ok: true }); },
+    history: { replaceState: (_state, _title, url) => went.inPlace.push(url) },
     location: { replace: (url) => went.full.push(url) },
     window: withShell ? { BeeZillaShell: { go: (url) => went.shell.push(url) } } : {},
-  });
+    load: () => went.reads.push(sandbox.jobId), // the page's own call to read the track
+  };
+  vm.runInNewContext("(function () " + load + ")()", sandbox);
   await new Promise((r) => setImmediate(r));
   return went;
 }
-const toJob = (urls) => urls.length === 1 && /^\/buzzy\/studio\?job=job_music_\w+$/.test(urls[0]);
+const only = (list, value) => list.length === 1 && list[0] === value;
 {
   const bare = await coldOpen(false);
-  check("GATE-12 with no shell yet, a cold studio still reaches its ?job= address",
-    toJob(bare.full), "no shell and no full load: the page stays on \"Creating a new track project…\"");
+  check("GATE-12 with no shell yet, a cold studio still reaches its ?job= address and reads that track",
+    only(bare.inPlace, "/buzzy/studio?job=" + bare.made) && only(bare.reads, bare.made) && bare.full.length === 0,
+    "no shell and no other way on: the page stays on \"Creating a new track project…\"");
   const shelled = await coldOpen(true);
   check("GATE-13 with the shell up it hops through the shell, never a full load",
-    toJob(shelled.shell) && shelled.full.length === 0,
-    "a full load kills a live mic in the stashed Talk page (BZ-16)");
+    only(shelled.shell, "/buzzy/studio?job=" + shelled.made) && shelled.full.length === 0 &&
+      shelled.inPlace.length === 0 && shelled.reads.length === 0,
+    "the soft hop keeps a live mic in the stashed Talk page (BZ-16)");
 }
 
 if (fails.length) {

@@ -1,13 +1,14 @@
 // Music studio opened on its own always reaches its ?job= address. It makes a track and
-// then goes to that address through the shell (nav.js). nav.js is deferred, so a quick
-// answer can get to the page before the shell exists, and the page then stayed on
+// moves to that address through the shell (nav.js). nav.js is deferred, so a quick answer
+// can get to the page before the shell exists, and the page then stayed on
 // "Creating a new track project…" for good (21 Dec 2026).
-// The probe holds nav.js until the answer has arrived, so the order of events is the
-// probe's, not the connection's:
+// The probe holds things back itself, so the order of events is the probe's, not the
+// connection's:
 //   1. The shell script arrives after the new track's answer.
 //   2. The shell script never arrives.
 //   3. The shell is up first: the hop stays inside this document (a live mic lives in it).
-// Each must end on the ?job= address, with that track read and one project made.
+//   4. A link pressed while the track is being made is not overridden.
+// 1–3 must end on the ?job= address, with that track read and one project made.
 // usage: node scripts/probe-studio-reaches-job.mjs [origin]
 //   BZ_PROBE_CDP, BZ_PROBE_COOKIE and BZ_MAIL_LOG as in probe-soft-nav.mjs.
 //   BZ_PROBE_ENGINE=webkit|firefox runs another engine (the hang was first seen in WebKit),
@@ -97,6 +98,8 @@ async function state({ page, made }) {
     status: document.getElementById("status")?.textContent || "",
     canSave: document.getElementById("savePlan")?.disabled === false,
     shell: Boolean(window.BeeZillaShell),
+    shellAt: window.BeeZillaShell?.currentKey || "",
+    header: Boolean(document.getElementById("bzHead")),
     sameDocument: window.__probeSameDocument === true,
   }));
   return { ...s, projectsMade: made.posts };
@@ -126,9 +129,11 @@ await scenario("1 the shell script arrives after the new track's answer", async 
   await w.page.waitForFunction(() => window.__probeAnswered || location.search.includes("job="),
     null, { timeout: WAIT, polling: 200 });
   release();
+  await w.page.waitForSelector("#bzHead", { state: "attached", timeout: WAIT }).catch(() => {});
   const s = await state(w);
   await w.context.close();
-  return { ok: reached(s), ...s };
+  // The shell that arrives late must know this page by the address it took.
+  return { ok: reached(s) && s.shell && s.shellAt === s.at && s.header, ...s };
 });
 
 await scenario("2 the shell script never arrives", async () => {
@@ -155,7 +160,45 @@ await scenario("3 the shell is up first: the hop stays inside this document", as
   return { ok: reached(s) && s.shell && s.sameDocument, ...s };
 });
 
+await scenario("4 a link pressed while the new track is being made still wins", async () => {
+  const w = await open();
+  await w.page.route(isShellScript, (route) => route.abort()); // no shell: links are ordinary links
+  let answer, arrive;
+  const postHeld = new Promise((r) => (answer = r));
+  const libraryHeld = new Promise((r) => (arrive = r));
+  await w.page.route((url) => url.pathname === "/api/buzzy/jobs", async (route) => {
+    if (route.request().method() === "POST") await postHeld;
+    await route.continue().catch(() => {});
+  });
+  await w.page.route((url) => url.pathname === "/buzzy/library", async (route) => {
+    await libraryHeld; // the pressed link has not arrived when the track's answer does
+    await route.continue().catch(() => {});
+  });
+  // Watched from outside: Chromium answers no question put to a page while its link is on the way.
+  const newTrack = (r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/buzzy/jobs";
+  const settled = new Promise((r) => {
+    w.page.on("requestfinished", (req) => { if (newTrack(req)) r("answered"); });
+    w.page.on("requestfailed", (req) => { if (newTrack(req)) r("cancelled by the press"); }); // Safari, Firefox
+  });
+  await w.page.goto(`${ORIGIN}/buzzy/studio`, { waitUntil: "commit", timeout: WAIT });
+  await w.page.waitForSelector('#bzNav a[href="/buzzy/library"]', { state: "attached", timeout: WAIT });
+  const asked = w.page.waitForRequest((r) => new URL(r.url()).pathname === "/buzzy/library", { timeout: WAIT });
+  await w.page.locator('#bzNav a[href="/buzzy/library"]').evaluate((a) => a.click());
+  await asked;
+  answer();
+  // A request whose page is left may report neither, so the wait has an end.
+  const newTrackEnded = await Promise.race([settled, sleep(10000).then(() => "not reported")]);
+  await sleep(3000); // anything the studio does about the answer has begun
+  arrive();
+  await w.page.waitForURL(/\/buzzy\/library$/, { timeout: 15000 }).catch(() => {});
+  await sleep(1000);
+  const end = new URL(w.page.url());
+  const at = end.pathname + end.search;
+  await w.context.close();
+  return { ok: at === "/buzzy/library", at, newTrackEnded };
+});
+
 if (!process.env.BZ_PROBE_CDP) await browser.close();
-const pass = results.length === 3 && results.every(Boolean);
+const pass = results.length === 4 && results.every(Boolean);
 console.log(`VERDICT: ${pass ? "PASS" : "FAIL"} (${results.filter(Boolean).length}/${results.length}, ${ENGINE}, ${ORIGIN})`);
 process.exit(pass ? 0 : 1);
