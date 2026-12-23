@@ -499,8 +499,14 @@ const GO_WORDS = /\b(?:keep going|carry on|continue|go ahead|resume|finish it|ma
 // "Okay, keep going," / "Can you continue with my audiobook?": the go-ahead in the person's own words.
 const GO_PHRASE = String.raw`^\s*(?:(?:okay|ok|yes|yeah|sure|alright|great)[,!.\s]+)*(?:(?:can|could|will|would)\s+you\s+)?(?:(?:please|let['’]s)\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:\s+(?:(?:with|on)\s+)?(?:it|(?:the|my|this|that) (?:video ?book|audio ?book|book|video|recording)))?(?:[,\s]+please)?`;
 const GO_ONLY = new RegExp(GO_PHRASE + String.raw`[\s,.!?]*$`, "i");
-/** "Keep going, but read it slower": the go-ahead is clear, and the rest is a note. */
-const GO_THEN = new RegExp(GO_PHRASE + String.raw`\s*[,.;:!?—-]*\s+(?:but|and|then)\b`, "i");
+// "Keep going, but read it slower" / "Keep going, no music": a clear go-ahead with a note after it,
+// unless the rest holds it back ("but only after I approve").
+const GO_THEN = new RegExp(GO_PHRASE + String.raw`(?:\s*[,.;:!?—-]+|\s+(?=(?:but|and|then)\b))\s*(?=\S)`, "i");
+const HOLD_BACK = /\b(?:only (?:after|once|when|if)|not (?:yet|until)|after i|once i|when i|until|unless|if|wait|hold on)\b/i;
+export function asksToGo(words: string): boolean {
+  const said = words.trim();
+  return GO_ONLY.test(said) || GO_THEN.test(said) && !HOLD_BACK.test(said);
+}
 const AMOUNT_ONLY = /\$\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*k\b)?|\busd\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|bucks|usd)\b|\b(?:(?:a|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)[ -]+){1,4}(?:dollars?|bucks)\b|\b\d[\d,]*(?:\.\d{1,2})?\b/gi;
 function budgetOnly(words: string): boolean {
   const normalized = words.toLowerCase().replace(/’/g, "'").replace(AMOUNT_ONLY, "#").trim()
@@ -546,7 +552,7 @@ export async function noteFromPerson(sql: Sql, row: BookRow, words: string): Pro
   } else {
     const trimmed = words.trim();
     const goOnly = GO_ONLY.test(trimmed);
-    const explicitResume = goOnly || GO_THEN.test(trimmed);
+    const explicitResume = asksToGo(trimmed);
     if (trimmed && !isBookControl(trimmed) && !goOnly && !(said != null && budgetOnly(trimmed))) {
       row.data.inbox.push({ at: new Date().toISOString(), words: trimmed.slice(0, 2000) });
       out.queued = true;

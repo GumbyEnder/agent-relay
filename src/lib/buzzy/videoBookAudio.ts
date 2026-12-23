@@ -1,8 +1,11 @@
 /** Pure audio acceptance and mixing for the video-book worker. */
-const SHORT_FORMS = new Map(Object.entries({ mr: "mister", mrs: "missus", dr: "doctor", st: "saint", mt: "mount", vs: "versus", ok: "okay", dollar: "dollars" }));
+const SHORT_FORMS = new Map(Object.entries({ mr: "mister", mrs: "missus", dr: "doctor", st: "saint", mt: "mount", vs: "versus", ok: "okay", dollar: "dollars", cent: "cents",
+  grey: "gray", defence: "defense", offence: "offense", licence: "license", practise: "practice", plough: "plow" }));
 function spokenWords(s: string): string[] {
   return (String(s ?? "").normalize("NFKC").toLowerCase().replace(/[’‘]/gu, "'")
-    .replace(/(\d),(?=\d{3}\b)/g, "$1").replace(/\$\s?(\d+(?:\.\d+)?)/g, "$1 dollars").replace(/(\d)\.(?=\d)/g, "$1 point ")
+    .replace(/(\d),(?=\d{3}\b)/g, "$1")
+    .replace(/\$\s?(\d+)\.(\d\d)\b/g, (_m, dollars, cents) => `${dollars} dollars${cents === "00" ? "" : ` and ${Number(cents)} cents`}`)
+    .replace(/\$\s?(\d+(?:\.\d+)?)/g, "$1 dollars").replace(/(\d)\.(\d+)/g, (_m, whole, rest: string) => `${whole} point ${rest.split("").join(" ")}`)
     .replace(/(^|[\s(“"'])[-−](?=\d)/g, "$1minus ").replace(/%/g, " percent").replace(/\bper cent\b/g, "percent").replace(/&/g, " and ")
     .match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) ?? []).map((word) => SHORT_FORMS.get(word) ?? word);
 }
@@ -64,9 +67,14 @@ function written(words: string[]): string[] {
 
 const compared = (meant: string, transcript: string): [string[], string[]] => [written(spokenWords(meant)), written(spokenWords(transcript))];
 
-/** Spellings that sound the same: "Orpah" and "Orpa", "honour" and "honor". */
-const sound = (word: string) => word.replace(/([aeiou])h$/, "$1").replace(/(\p{L}{2,})our/u, "$1or");
+/** Spellings that sound the same: "Orpah"/"Orpa", "honour"/"honor", "travelling"/"traveling", "metre"/"meter". */
+const sound = (word: string) => word.replace(/([aeiou])h$/, "$1").replace(/(\p{L}{2,})our/u, "$1or")
+  .replace(/^(travel|cancel|marvel|label|level|model|counsel|jewel|quarrel|signal|equal|fuel|dial|total|shovel|tunnel|channel|towel|unravel)l(?=ed$|ing$|er$|ers$)/, "$1")
+  .replace(/^(worship|kidnap)p(?=ed$|ing$|er$|ers$)/, "$1").replace(/(\p{L}{2,})tre(s?)$/u, "$1ter$2").replace(/(\p{L}{3,})is(e|es|ed|ing)$/u, "$1iz$2");
 const sameWord = (a: string, b: string) => a === b || sound(a) === sound(b);
+
+/** Words that often start a sentence: a capital does not make them names. */
+const COMMON = new Set(("a about after again all also although an and another any are around as at be because been before behold both but by can come could did do down each even every for from go had has have he her here him his how i if in into is it its just let many may me more most my no nor not now of off on once one only or other our out over own same see she should so some still such than that the their them then there these they thing things this those though through thus to too under until up upon us very was we well were what when where whether which while who whom why will with without would yes yet you your").split(" "));
 
 /** How many letters differ between two words. */
 function distance(a: string, b: string): number {
@@ -109,7 +117,8 @@ function slips(meant: string, transcript: string): number | null {
       // Only a name the transcript spells its own way: a letter off, or two in a longer one. Any
       // other word, and any number, is a different word.
       const [word, said] = wrong[0]!;
-      const name = [...meant.matchAll(/\p{Lu}[\p{L}'’]*/gu)].some((m) => spokenWords(m[0])[0] === word && (m.index > 0 || word.length >= 5));
+      const name = !COMMON.has(word) && !COMMON.has(said) &&
+        [...meant.matchAll(/\p{Lu}[\p{L}'’]*/gu)].some((m) => spokenWords(m[0])[0] === word && (m.index > 0 || word.length >= 5));
       return name && word.length >= 4 && distance(word, said) <= (word.length >= 5 ? 2 : 1) ? 1 : null;
     }
   }

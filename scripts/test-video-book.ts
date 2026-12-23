@@ -320,11 +320,13 @@ console.log("the timeline, the captions, the storyboard on the board:");
   ok("captions in short pieces, inside the beat's time", cues.length >= 2 && cues[0]!.start === 2 && Math.abs(cues[cues.length - 1]!.end - 10) < 0.05 && cues.every((c) => c.text.length <= 90), cues);
   const vtt = VB.toVtt(cues);
   ok("valid WebVTT", vtt.startsWith("WEBVTT\n\n1\n00:00:02.000 --> "), vtt.slice(0, 60));
-  const { divineName, bibleRef, passageBeats, isBookControl } = await import("../src/lib/buzzy/videoBookJob");
+  const { divineName, bibleRef, passageBeats, isBookControl, asksToGo } = await import("../src/lib/buzzy/videoBookJob");
   ok('"the LORD", never Yahweh', divineName("Yahweh spoke. The word of Yahweh came. O Yahweh, hear! Thus says the Lord Yahweh. Yahweh's hand.") === "The LORD spoke. The word of the LORD came. O LORD, hear! Thus says the Lord GOD. The LORD's hand.", divineName("Yahweh spoke. The word of Yahweh came. O Yahweh, hear! Thus says the Lord Yahweh. Yahweh's hand."));
   ok("keep going in the person's own words is a go-ahead, and a change with it is still a note",
     ["Okay, keep going,", "Can you keep going with the audiobook?", "Continue with my audiobook."].every((w) => isBookControl(w))
-    && !isBookControl("Keep going but make the narrator softer"));
+    && !isBookControl("Keep going but make the narrator softer")
+    && ["Keep going, no music", "Keep going, but read the line more slowly"].every((w) => asksToGo(w))
+    && !["Keep going, but only after I approve", "Yes, continue the story with a dragon"].some((w) => asksToGo(w)));
   ok("a verse range said in words is not read as the whole chapter",
     bibleRef("Make an audiobook of Ruth 1, verses 14 to 18, word for word", true) === "ruth 1:14-18"
     && bibleRef("Read Ruth chapter 1 verses 14-18", true) === "ruth 1:14-18" && bibleRef("Ruth 1 verse 16", true) === "ruth 1:16"

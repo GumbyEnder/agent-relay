@@ -103,6 +103,16 @@ test("decimals, signs, money and look-alike spellings stay exact", async () => {
   await assert.rejects(verifiedVoiceTake("Then he went home again.", 3, async () => hope), VoiceVerificationExhausted);
 });
 
+test("British spellings, cents and long decimals are the same words; common words are never names", async () => {
+  assert.equal(cleanVoiceTake("The women were travelling together.", "The women were traveling together.", tone(2)), true);
+  assert.equal(cleanVoiceTake("It was cancelled at the centre.", "It was canceled at the center.", tone(2)), true);
+  assert.equal(cleanVoiceTake("It is 2.05 metres.", "It is two point zero five meters.", tone(2.5)), true);
+  assert.equal(cleanVoiceTake("It cost $2.50 then.", "It cost two dollars and fifty cents then.", tone(2.5)), true);
+  assert.equal(cleanVoiceTake("He filled it.", "He filed it.", tone(1.2)), false);
+  const those = { pcm: tone(2.4), transcript: "Those are the words of the Lord." };
+  await assert.rejects(verifiedVoiceTake("These are the words of the Lord.", 3, async () => those), VoiceVerificationExhausted);
+});
+
 test("a slow reading of a long line passes; a take with no transcript gets less room", () => {
   const line = "So the two of them went on until they came.";
   assert.equal(cleanVoiceTake(line, line, tone(8)), true);
