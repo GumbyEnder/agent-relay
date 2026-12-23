@@ -16,7 +16,7 @@ const source = readFileSync("src/lib/buzzy/server.ts", "utf8");
 const turn = readFileSync("src/lib/buzzy/videoBookTurn.ts", "utf8");
 // Exercise the actual narrow correction branch with ordinary mocked results. No
 // model, provider, audio generation, database, or server is started.
-const body = source.match(/if \(!renderedAudio && claimsAudio\(finalReply\)\) \{([\s\S]*?)\n  \} else if \(/)?.[1];
+const body = source.match(/if \(!renderedAudio && claimsAudio\(finalReply\)\) \{([\s\S]*?)\n {2}\} else if \(/)?.[1];
 assert.ok(body);
 const correct = new Function("finalReply", "bookOwnsTurn", "bookResult", "musicConfigured", "console",
   body + "\nreturn finalReply;");
