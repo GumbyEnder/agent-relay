@@ -28,6 +28,14 @@ const PORT = Number(arg("--port", "STANDIN_PORT", 8250));
 const LOG = arg("--log", "STANDIN_LOG", "");
 const DELAY = Number(arg("--delay", "STANDIN_DELAY_MS", 0));
 const LARGE_PICTURE_PROBE = arg("--large-picture-probe", "STANDIN_LARGE_PICTURE_PROBE", "0") === "1";
+// These are synthetic failure modes for the worker tests; the normal stand-in is unchanged.
+const VOICE_EXTRA = arg("--voice-extra", "STANDIN_VOICE_EXTRA", "off");
+let extraOnceCalls = 0;
+function extraVoiceWords(requested) {
+  const once = VOICE_EXTRA === "once" || (VOICE_EXTRA === "fixture" && requested === "A voice verification once fixture.");
+  const always = VOICE_EXTRA === "always" || (VOICE_EXTRA === "fixture" && requested === "A voice verification always fixture.");
+  return always || (once && extraOnceCalls++ === 0);
+}
 const W = LARGE_PICTURE_PROBE ? 2752 : 960, H = LARGE_PICTURE_PROBE ? 1536 : 540;
 
 function note(entry) {
@@ -239,9 +247,11 @@ const server = createServer((req, res) => {
         }, finish_reason: "stop" }] });
       }
       if (modalities.includes("audio")) {
-        const spoken = textOf(msgs.filter((m) => m.role === "assistant").pop() || {});
+        const requested = textOf(msgs.filter((m) => m.role === "assistant").pop() || {});
+        const extraWords = extraVoiceWords(requested);
+        const spoken = extraWords ? requested + " These are extra words." : requested;
         const system = textOf(msgs.find((m) => m.role === "system") || {});
-        note({ kind: "audio", voice: body.audio?.voice || "", words: spoken.split(/\s+/).filter(Boolean).length, direction: (/Performance: ([^.]*)/.exec(system) || [])[1] || "" });
+        note({ kind: "audio", voice: body.audio?.voice || "", words: spoken.split(/\s+/).filter(Boolean).length, direction: (/Performance: ([^.]*)/.exec(system) || [])[1] || "", ...(VOICE_EXTRA !== "off" ? { extraWords } : {}) });
         const pcm = tone(Math.max(0.8, spoken.split(/\s+/).filter(Boolean).length * 0.4), 24000, body.audio?.voice === "marin" ? 275 : 196);
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
         const step = 9600;

@@ -3757,9 +3757,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // A video book: it is made on its own, drawn on the Idea Board as it goes, and played here.
         if (m.videoBook && m.videoBook.id) {
           var vbId = encodeURIComponent(String(m.videoBook.id));
+          var audioBook = m.videoBook.format === "audiobook";
           bubble += '<div class="bz-what bz-live bz-videobook">' +
-            '<a href="/buzzy/video-book?id=' + vbId + '" target="_blank" rel="noopener">Watch “' +
-            String(m.videoBook.title || "your video book").replace(/&/g, "&amp;").replace(/</g, "&lt;") + '”</a>' +
+            '<a href="/buzzy/video-book?id=' + vbId + '" target="_blank" rel="noopener">' + (audioBook ? 'Listen to “' : 'Watch “') +
+            String(m.videoBook.title || (audioBook ? "your audiobook" : "your video book")).replace(/&/g, "&amp;").replace(/</g, "&lt;") + '”</a>' +
             ' · the storyboard is on your Idea Board' + (m.videoBook.started ? ' · the first scene is on its way' : '') + '</div>';
         }
         if (m.timings) bubble += renderWhatHappened(m);
@@ -6272,7 +6273,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (!videoBook || !videoBook.id || !sessionId) return;
       var id = String(videoBook.id), key = sessionId + ":" + id;
       if (talkBookWatches.has(key)) return;
-      var watch = { framed: !!restored };
+      var watch = { framed: !!restored, terminalWaits: 0 };
       talkBookWatches.set(key, watch);
       function poll() {
         if (chatState.sessionId !== sessionId) { talkBookWatches.delete(key); return; }
@@ -6286,11 +6287,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             var book = reply.book, W = bzBoard(), b = W && W.current();
             var applied = b && b.syncVideoBook ? await b.syncVideoBook(sessionId, book, !watch.framed) : null;
             if (applied && applied.seen) watch.framed = true;
-            if (book && /^(done|failed|stopped)$/.test(book.status) && (!applied || applied.current)) {
+            var terminal = book && /^(done|failed|stopped)$/.test(book.status);
+            // A book may finish before its board has mounted. Give that board time to
+            // catch up; an intentionally folded board will fetch its own state on open.
+            if (terminal && (applied && applied.current || !applied && ++watch.terminalWaits >= 4)) {
               talkBookWatches.delete(key);
               return;
             }
-            setTimeout(poll, book && book.status === "running" ? 3500 : 30000);
+            setTimeout(poll, terminal || book && book.status === "running" ? 3500 : 30000);
           }).catch(function () { setTimeout(poll, 3500); });
       }
       poll();

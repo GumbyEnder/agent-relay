@@ -1,0 +1,76 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { cleanVoiceTake, verifiedVoiceTake, VoiceVerificationExhausted, mergeShortNarrationTags, mixGroupPcm16 } from "../src/lib/buzzy/videoBookAudio";
+
+function tone(seconds: number, value = 4000) {
+  const pcm = Buffer.alloc(Math.round(seconds * 24_000) * 2);
+  for (let i = 0; i < pcm.length; i += 2) pcm.writeInt16LE(value, i);
+  return pcm;
+}
+
+test("a clean short tag is accepted; extra words always fail even if no intended words are missing", () => {
+  assert.equal(cleanVoiceTake("He said.", "he said", tone(.9)), true);
+  assert.equal(cleanVoiceTake("He said.", "He said.", tone(1.3)), true);
+  for (const said of ["He said, hello.", "He said he said", "He", "Said he"]) {
+    assert.equal(cleanVoiceTake("He said.", said, tone(.9)), false, said);
+  }
+  assert.equal(cleanVoiceTake("Don’t leave.", "Don't leave.", tone(1)), true);
+});
+
+test("duration rejects suspect tags despite a matching reported transcript", () => {
+  for (const seconds of [2.85, 6.3, 7.2, .01]) assert.equal(cleanVoiceTake("He said", "He said", tone(seconds)), false);
+  assert.equal(cleanVoiceTake("He said", "He said", Buffer.alloc(48_000)), false);
+});
+
+test("the accepted take is the correction, never the first rejected audio", async () => {
+  let calls = 0;
+  const good = { pcm: tone(1.3), transcript: "He said." };
+  const rejected = { pcm: tone(2.85), transcript: "He said. And then." };
+  const actual = await verifiedVoiceTake("He said.", 2, async () => ++calls === 1 ? rejected : good);
+  assert.equal(calls, 2);
+  assert.equal(actual, good);
+  assert.equal(actual.pcm.length, 62_400);
+});
+
+test("bad takes always are bounded and leave no accepted result", async () => {
+  let calls = 0;
+  await assert.rejects(verifiedVoiceTake("He said.", 2, async () => {
+    calls++;
+    return { pcm: tone(6.3), transcript: "He said." };
+  }), error => error instanceof VoiceVerificationExhausted && /could not read/.test(error.message));
+  assert.equal(calls, 2);
+});
+
+test("unrelated recorder error passes through without retry or verification reclassification", async () => {
+  const failure = new Error("ordinary transport failure");
+  let calls = 0;
+  await assert.rejects(verifiedVoiceTake("He said.", 2, async () => { calls++; throw failure; }), error => error === failure);
+  assert.equal(calls, 1);
+});
+
+test("a short tag joins adjacent narration, but never moves across character dialogue", () => {
+  const lines = [
+    { id: "n1", who: "narrator", say: "The road was empty." },
+    { id: "n2", who: "narrator", say: "He said," },
+    { id: "c1", who: "jonah", say: "Wait." },
+    { id: "n3", who: "narrator", say: "She replied." },
+  ];
+  const actual = mergeShortNarrationTags(lines, "narrator");
+  assert.deepEqual(actual.map(line => line.id), ["n1", "c1", "n3"]);
+  assert.equal(actual.map(line => line.say).join(" "), lines.map(line => line.say).join(" "));
+  assert.equal(lines[0]!.say, "The road was empty.");
+});
+
+test("quiet group is raised by 6dB, a loud group stays bounded and staggering remains", () => {
+  const quiet = tone(.2, 3000);
+  const group = mixGroupPcm16([quiet, quiet, quiet]);
+  assert.equal(group.length, (4800 + 1920) * 2);
+  assert.equal(group.readInt16LE(0), 2000);
+  assert.equal(group.readInt16LE(960 * 2), 4000);
+  assert.equal(group.readInt16LE(1920 * 2), 6000);
+  const loud = tone(.2, 32767);
+  const full = mixGroupPcm16([loud, loud, loud]);
+  assert.equal(full.readInt16LE(0), 10922);
+  assert.equal(full.readInt16LE(1920 * 2), 32767);
+  assert.equal(mixGroupPcm16([quiet]), quiet);
+});

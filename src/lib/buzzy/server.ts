@@ -766,7 +766,7 @@ export interface ChatResponse {
    * about it). It runs for minutes on its own; Talk shows a card that opens its player and the
    * Idea Board, where the storyboard is drawn as it is made (videoBookJob.ts).
    */
-  videoBook?: { id: string; title: string; status: string; started: boolean };
+  videoBook?: BookTurnResult["videoBook"];
   /**
    * Everything this turn actually produced. The renderer draws these cards and
    * only these cards; a sentence claiming a file that is not in this list is a
@@ -5967,14 +5967,16 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
 
   if (!renderedAudio && claimsAudio(finalReply)) {
     console.warn("[buzzy] reply claimed an audio deliverable the chat cannot produce");
-    // This copy has to stay true to the CURRENT build. It once said "chat has no
-    // music tool wired yet" long after music was wired, which is the same class of
-    // lie as the claim it replaces. Say only what is certain: nothing was made.
-    finalReply =
-      "I didn't produce audio on that turn — nothing was generated and nothing was saved. " +
-      (musicConfigured()
-        ? "Ask me to make the track and I'll generate it now."
-        : "Music isn't configured on this deployment, so no track can be produced here.");
+    // Strip the unverified claim in either case. A persisted audiobook change is
+    // real work, not a separate music attachment; do not deny that it was accepted.
+    finalReply = bookOwnsTurn && bookResult?.audioChangeQueued === true
+      ? "Your change has been passed to the audiobook. " +
+        (bookResult.videoBook?.status === "held" ? "The book was on hold when I checked. " : "") +
+        "No audio file is attached to this reply."
+      : "I didn't produce audio on that turn — nothing was generated and nothing was saved. " +
+        (musicConfigured()
+          ? "Ask me to make the track and I'll generate it now."
+          : "Music isn't configured on this deployment, so no track can be produced here.");
   } else if (
     claimsDelivery(finalReply) &&
     deliveryClaimIsFalse({ document: deliversThisTurn, audio: Boolean(renderedAudio), image: Boolean(renderedImage) })
