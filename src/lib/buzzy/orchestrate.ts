@@ -97,8 +97,8 @@ export type MadeAgent = { ok: true; agent: Agent } | { ok: false; code: string; 
 /**
  * make_agent: make the agent, and say what was made. `words` is the person's message that asked
  * for it, kept as the agent's instructions (their own words about the job). The conversation it
- * was asked in already says so in BeeZilla's own reply (the Hive's note line went with the Hive,
- * 2026-11-30).
+ * was asked in already says so in BeeZilla's own reply (the old Hive's note line ended
+ * 2026-11-30, and nothing has written one since).
  */
 export async function makeAgent(
   sql: Sql,

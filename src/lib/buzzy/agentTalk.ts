@@ -12,14 +12,17 @@
  * not the bots, but you will see in the session. The two faces of a box that spoke to each other
  * in session onboard."
  *
- * So there is no Hive any more: no row above BeeZilla, no window, no route that lists every line.
- * What one bot asked another, and what came back, belongs to the conversation (session) it was
- * asked in:
+ * Owner, 2026-12-23: the Hive window comes back above BeeZilla, and the sessions keep their
+ * exchanges (docs/decisions/the-hive-window-is-back.md). Both read the same lines. What one bot
+ * asked another, and what came back, belongs to the conversation (session) it was asked in:
  *   - inside that conversation, the exchange sits just before the reply it was asked for, with
  *     the faces of the two bots that spoke (talk.html; the faces come from agents.js);
  *   - the session lists show that conversation with both faces (the bot panel's sessions, Talk's
  *     sessions drawer, the History tab), and it is listed under each bot that spoke in it;
  *   - on the conversation's Idea Board, the exchange is a card that says who asked whom.
+ * The Hive (public/buzzy/agents.js) shows every conversation's lines in one place, read-only:
+ * listHive and GET /api/buzzy/hive. It lists whoever asked whom, so it does not depend on which
+ * bots may ask which (talkOffer decides that).
  *
  * What lives here:
  *   - the store: buzzy_hive_messages (migration 0083; the table keeps its first name, and 0087
@@ -73,6 +76,9 @@ export const TALK_QUESTION_MAX = 1500;
 export const TALK_READ_MAX = 200;
 /** The most conversations one request for "who spoke where" may ask about. */
 export const TALKERS_SESSIONS_MAX = 200;
+/** How many lines the Hive window reads at once: what it opens with, and the most one read may ask for. */
+export const HIVE_LIST_DEFAULT = 100;
+export const HIVE_LIST_MAX = 200;
 
 /** How many times one turn may ask someone else (per tool as well as in all). */
 export const TALK_MAX_PER_TURN = 2;
@@ -131,6 +137,22 @@ export interface AgentTalk {
   question: string;
   answer: string;
   /** ISO time it was kept, on the database's clock (the same clock as the conversation's messages). */
+  at: string;
+}
+
+/** One line of the Hive: a question, its answer, or a note the old Hive kept. */
+export interface HiveLine {
+  id: number;
+  /** Shared by a question and its answer. */
+  thread: string;
+  kind: "ask" | "answer" | "note";
+  fromId: string;
+  toId: string;
+  /** Names as they were when it was said. */
+  fromName: string;
+  toName: string;
+  body: string;
+  /** ISO time. */
   at: string;
 }
 
@@ -263,6 +285,54 @@ export async function talksIn(sql: Sql, userId: string, sessionId: string): Prom
     console.warn("[buzzy/agent-talk] a conversation's exchanges could not be read:", err instanceof Error ? err.message : err);
     return [];
   }
+}
+
+const wholeNumber = (v: unknown): number | null => {
+  const n = typeof v === "string" && /^\d{1,15}$/.test(v) ? Number(v) : typeof v === "number" ? v : NaN;
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+};
+
+/**
+ * The Hive's lines from every conversation of one person, oldest first: the newest ones, or the
+ * ones after `after` (what an open window asks for every few seconds). Reading only: a line is
+ * written by keepExchange and by nothing else, and no request can add one.
+ */
+export async function listHive(
+  sql: Sql,
+  userId: string,
+  opts: { after?: unknown; limit?: unknown } = {},
+): Promise<HiveLine[]> {
+  const limit = Math.min(wholeNumber(opts.limit) || HIVE_LIST_DEFAULT, HIVE_LIST_MAX);
+  const after = wholeNumber(opts.after);
+  const rows = after !== null
+    ? await sql<LineRow>`
+        SELECT id, thread, kind, from_id, to_id, from_name, to_name, body, created_at
+        FROM buzzy_hive_messages
+        WHERE user_id = ${userId} AND id > ${after}
+        ORDER BY id ASC
+        LIMIT ${limit}
+      `
+    : await sql<LineRow>`
+        SELECT id, thread, kind, from_id, to_id, from_name, to_name, body, created_at FROM (
+          SELECT id, thread, kind, from_id, to_id, from_name, to_name, body, created_at
+          FROM buzzy_hive_messages
+          WHERE user_id = ${userId}
+          ORDER BY id DESC
+          LIMIT ${limit}
+        ) latest
+        ORDER BY id ASC
+      `;
+  return rows.map((r) => ({
+    id: Number(r.id),
+    thread: r.thread,
+    kind: r.kind as HiveLine["kind"],
+    fromId: r.from_id,
+    toId: r.to_id,
+    fromName: r.from_name,
+    toName: r.to_name,
+    body: r.body,
+    at: iso(r.created_at),
+  }));
 }
 
 const timeOf = (v: unknown): number => {

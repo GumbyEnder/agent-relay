@@ -15,8 +15,8 @@
  *     why, so the reply can say "not yet, because …" instead of "can't".
  *   - Adding a tool means adding ONE entry here plus its executor branch.
  *   - The two tools one bot asks another with (ask_bzilla, ask_agent, agentTalk.ts) are never
- *     in the always-on list. They have their own gate, "hive" (named for the Hive window that
- *     once showed these exchanges; they are kept in their conversation now), and are offered
+ *     in the always-on list. They have their own gate, "hive" (named for the Hive window
+ *     that lists these exchanges; each is kept in its conversation too), and are offered
  *     only when the turn says so (ToolContext.hive): an agent's turn is offered the first, and
  *     the second on any turn, BeeZilla's or an agent's, that is about another of the person's
  *     agents.

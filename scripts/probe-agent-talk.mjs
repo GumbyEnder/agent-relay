@@ -7,7 +7,10 @@
 // other's face. Like not the bots, but you will see in the session. The two faces of a box that
 // spoke to each other in session onboard."
 //
-//   - there is no Hive: no row above BeeZilla, no "Hive" label, no window, no /api/buzzy/hive
+// Owner, 2026-12-23: the Hive window comes back above BeeZilla, and the sessions stay as they are.
+//
+//   - the Hive waits above BeeZilla: a piece of it always shows, scrolling up shows the rest, both
+//     open its window, and it lists every exchange below while the sessions keep theirs
 //   - an agent asks BeeZilla (the stand-in model calls ask_bzilla when told "ask BeeZilla …"): while
 //     it runs, the conversation shows the two faces and the question; then the exchange sits just
 //     before the reply, the asker's face beside the question and BeeZilla's beside her answer; it
@@ -132,18 +135,57 @@ await page.reload({ waitUntil: "load" });
 await page.waitForSelector("#bzAgents .bzag-item");
 await page.waitForTimeout(600);
 
-// ── There is no Hive ──────────────────────────────────────────────────────────
-const strip = await page.evaluate(() => ({
-  hiveRow: document.querySelectorAll(".bzag-hive, .bzag-peek, #bzHive").length,
-  hiveWord: /\bHive\b/.test(document.getElementById("bzAgents")?.innerText || ""),
-  first: document.querySelector("#bzAgents .bzag-item")?.getAttribute("data-agent"),
-  api: typeof (window.BeeZillaAgents || {}).hive,
-  faces: typeof (window.BeeZillaAgents || {}).fillFaces,
-}));
-check("there is no Hive in the strip: no row, no label, no window; BeeZilla is the first face", strip.hiveRow === 0 && !strip.hiveWord && strip.first === "bzilla" && strip.api === "undefined", strip);
-check("the strip lends Talk its faces (BeeZillaAgents.fillFaces)", strip.faces === "function", strip);
-const hiveRoute = await api("GET", "/api/buzzy/hive");
-check("GET /api/buzzy/hive no longer lists anything", !(hiveRoute.status === 200 && hiveRoute.json && Array.isArray(hiveRoute.json.messages)), { status: hiveRoute.status });
+// ── The Hive waits above BeeZilla ─────────────────────────────────────────────
+// Owner, 2026-12-23 (docs/decisions/the-hive-window-is-back.md): scrolling up shows it, and a
+// small piece of it always shows, to press.
+const hiveNow = () => page.evaluate(() => {
+  const box = (n) => { if (!n) return null; const r = n.getBoundingClientRect(); return { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom) }; };
+  const sc = document.getElementById("bzagScroll"), peek = document.querySelector("#bzAgents .bzag-peek"), win = document.getElementById("bzHive");
+  const p = peek && !peek.hidden ? box(peek) : null;
+  const over = p ? document.elementFromPoint((p.l + p.r) / 2, (p.t + p.b) / 2) : null;
+  return {
+    order: [...document.querySelectorAll("#bzAgents .bzag-item")].slice(0, 2).map((n) => n.getAttribute("data-hive") ? "hive" : n.getAttribute("data-agent")),
+    top: Math.round(sc.scrollTop), strip: box(sc), row: box(document.querySelector("#bzAgents .bzag-hive")), bee: box(document.querySelector('#bzAgents .bzag-item[data-agent="bzilla"]')),
+    peek: p, pressable: !!(over && peek.contains(over)), logo: !!(peek && peek.querySelector("svg path")),
+    win: box(win), lines: win ? [...win.querySelectorAll(".bzh-line")].map((n) => n.textContent) : [], faces: win ? win.querySelectorAll(".bzh-head .bz-faces .bzag-av").length : 0,
+    empty: win ? (win.querySelector(".bzh-empty").hidden ? "" : win.querySelector(".bzh-empty").textContent) : "",
+    focus: document.activeElement ? document.activeElement.id || document.activeElement.className : "", vw: innerWidth, vh: innerHeight, sideways: document.documentElement.scrollWidth > innerWidth,
+    talkFaces: typeof (window.BeeZillaAgents || {}).fillFaces,
+  };
+});
+let h = await hiveNow();
+check("the Hive is the first row, above BeeZilla, and starts out of sight with BeeZilla whole under its piece",
+  h.order.join() === "hive,bzilla" && h.top > 6 && h.row.t < h.strip.t && h.row.b <= h.bee.t + 1 && h.bee.t >= h.peek?.b - 1, h);
+check("a small piece of the Hive shows at the top of the strip, with its logo, and can be pressed", !!h.peek && h.peek.b - h.peek.t >= 24 && h.pressable && h.logo, h);
+check("the strip lends Talk its faces (BeeZillaAgents.fillFaces)", h.talkFaces === "function", h.talkFaces);
+await shot("hive-1-piece");
+await page.mouse.move(36, 300);
+await page.mouse.wheel(0, -400);
+await page.waitForFunction(() => document.getElementById("bzagScroll").scrollTop < 1, null, { timeout: 4000 }).catch(() => {});
+await page.waitForTimeout(200);
+h = await hiveNow();
+check("scrolling up shows the Hive above BeeZilla, and the piece gives way to it", h.top === 0 && !h.peek && h.row.t >= h.strip.t && h.row.b <= h.bee.t + 1, h);
+await shot("hive-2-scrolled-up");
+await page.click("#bzAgents .bzag-hive");
+await page.waitForFunction(() => /Nothing here yet/.test(document.querySelector("#bzHive .bzh-empty")?.textContent || ""), null, { timeout: 8000 }).catch(() => {});
+h = await hiveNow();
+check("pressing the Hive opens its window beside the strip; with nothing asked yet it says so", !!h.win && h.win.l >= h.strip.r - 1 && /Nothing here yet/.test(h.empty) && h.focus === "bzHive", h);
+await page.keyboard.press("Escape");
+h = await hiveNow();
+check("Esc closes it and the keyboard is back on the Hive's row", !h.win && /bzag-hive/.test(h.focus), h);
+await page.mouse.move(36, 300);
+await page.mouse.wheel(0, 400);
+await page.waitForFunction(() => { const p = document.querySelector("#bzAgents .bzag-peek"); return p && !p.hidden; }, null, { timeout: 4000 }).catch(() => {});
+await page.click("#bzAgents .bzag-peek");
+await page.mouse.click(700, 60);
+await page.waitForTimeout(200);
+check("the piece opens the same window, and a press outside does not close it", !!(await hiveNow()).win);
+await page.click('#bzAgents .bzag-item[data-agent="bzilla"]');
+await page.waitForSelector("#bzAgentPanel:not([hidden])");
+check("BeeZilla's panel takes the Hive's place", !(await hiveNow()).win);
+await page.evaluate(() => window.BeeZillaAgents.closePanel());
+const hiveRoute = await api("POST", "/api/buzzy/hive", { kind: "ask", body: "x" });
+check("nothing can be written to the Hive from a page", hiveRoute.status >= 400, { status: hiveRoute.status });
 
 // ── Two agents with a job ─────────────────────────────────────────────────────
 const bunny = (await api("GET", "/api/buzzy/agents")).json.agents[0];
@@ -267,6 +309,17 @@ check("one agent asks another directly: both agents' faces, no BeeZilla in betwe
   new RegExp(`${bunnyName} asked ${otherName}`).test(t.rows[0].text) && new RegExp(`${otherName} answered`).test(t.rows[1].text), t);
 await shot("talk-5-agent-asked-agent");
 
+// ── All of it is in the Hive too ──────────────────────────────────────────────
+await page.click("#bzAgents .bzag-peek");
+await page.waitForFunction(() => document.querySelectorAll("#bzHive .bzh-msg").length >= 6, null, { timeout: 8000 }).catch(() => {});
+h = await hiveNow();
+check("the Hive lists who asked whom from every conversation, newest at the bottom, each line with a face",
+  h.lines.length === 6 && h.faces === 6 && h.lines[0] === `${bunnyName} asked BeeZilla` && h.lines[2] === `BeeZilla asked ${bunnyName}` && h.lines[5] === `${otherName} answered ${bunnyName}`, h);
+await shot("hive-3-open");
+await page.click("#bzHive .bzh-x");
+h = await hiveNow();
+check("its X closes it and the keyboard is back on the piece", !h.win && /bzag-peek/.test(h.focus), h);
+
 // ── On a phone ────────────────────────────────────────────────────────────────
 // Loaded at phone size, the conversation open and the panel closed: the exchange fits inside the
 // conversation (the conversation itself is a card on the Idea Board, which pans).
@@ -288,6 +341,28 @@ check("on a phone the exchange fits its conversation, faces and all, and the pag
   !!fit && fit.card[0] >= fit.box[0] - 1 && fit.card[1] <= fit.box[1] + 1 && fit.inner && fit.pageScroll && fit.faces === 2, fit);
 await page.evaluate(() => document.querySelector("#chatMessages .bz-talk")?.scrollIntoView({ block: "center" }));
 await shot("talk-6-phone");
+
+for (const [w, tall] of [[390, 844], [320, 640]]) {
+  await page.setViewportSize({ width: w, height: tall });
+  await page.reload({ waitUntil: "load" });
+  await page.waitForSelector("#bzAgents .bzag-hive", { state: "attached" });
+  await page.waitForTimeout(500);
+  await page.click("#bzAgentsTab");
+  await page.waitForTimeout(400);
+  h = await hiveNow();
+  const x = await page.evaluate(() => { const n = document.querySelector("#bzAgents .bzag-close"), r = n.getBoundingClientRect(); return n.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)); });
+  check(`at ${w} the drawer shows the piece, a thumb tall, and the drawer's X still works`, !!h.peek && h.pressable && h.peek.b - h.peek.t >= 44 && x && h.bee.t >= h.peek.b - 1, h);
+  await shot(`hive-4-drawer-${w}`);
+  await page.click("#bzAgents .bzag-peek");
+  await page.waitForFunction(() => document.querySelectorAll("#bzHive .bzh-msg").length >= 6, null, { timeout: 8000 }).catch(() => {});
+  h = await hiveNow();
+  const wide = await page.evaluate(() => { const f = document.querySelector("#bzHive .bzh-feed"); return f.scrollWidth > f.clientWidth + 1; });
+  check(`at ${w} the Hive fills the phone and nothing in it runs off the side`, !!h.win && h.win.l === 0 && h.win.r === w && h.win.b === tall && h.lines.length === 6 && !wide && !h.sideways, { ...h, wide });
+  await shot(`hive-5-phone-${w}`);
+  await page.click("#bzHive .bzh-x");
+  h = await hiveNow();
+  check(`at ${w} its X closes it, back to the tab that opens the drawer`, !h.win && h.focus === "bzAgentsTab", h.focus);
+}
 
 check("no page errors", problems.length === 0, problems.slice(0, 3));
 console.log(fails ? `${fails} FAILED` : "ALL PASSED");

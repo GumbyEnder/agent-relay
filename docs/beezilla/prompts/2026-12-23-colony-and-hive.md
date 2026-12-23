@@ -15,20 +15,21 @@ owner said on 2026-12-23 that it may be public.
 
 - **Hive means one thing:** the window inside one BeeZilla where agents ask her for help and she asks
   them (owner, 2026-12-23). What the page calls "The Hive across installs" is **trading between
-  installs**, and is not the Hive.
-- **The Hive window is not in the code today**, though the page says "Built and live". The owner had it
-  replaced on 2026-11-30: exchanges show in the session they happened in (`src/lib/buzzy/agentTalk.ts`).
+  installs**: it isn't the Hive, it happens in the Hive.
+- **The Hive window** was out of the code from 2026-11-30, when exchanges moved into the session they
+  happened in, until 2026-12-23, when the owner had it put back. The sessions keep theirs
+  ([decision](../../decisions/the-hive-window-is-back.md)).
 - **An agent can ask another agent**, though the page says every exchange goes through BeeZilla: since
   2026-11-30 an agent that has a job may ask another one directly (`ask_agent`, `talkOffer`).
 
-| The page's limit | In the code at a27073a |
+| The page's limit | In the code |
 |---|---|
 | One hop | Same: the bot that answers is given no tools (`agentTalk.ts`) |
 | Two asks a turn | Same: `TALK_MAX_PER_TURN` |
 | 40 seconds to answer | Same: `TALK_DEADLINE_MS` |
 | 100 colonies | Same: `COLONIES_MAX` (`agents.ts`) |
 | 500 agents | Same: `AGENTS_MAX` (`agents.ts`) |
-| 2,000 Hive lines kept | Gone: it belonged to the old window (migration 0083); a conversation reads back at most 200 exchanges (`TALK_READ_MAX`) |
+| 2,000 Hive lines kept | Gone: every line stays with its session. The Hive window opens with the newest 100 (`HIVE_LIST_DEFAULT`) and holds up to 200 |
 
 ~~~
 ← Back to the test menu

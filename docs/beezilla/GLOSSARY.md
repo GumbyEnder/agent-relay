@@ -53,9 +53,9 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **opportunities** | In Advocate: boards people share in Open that match your own work, with why | "recommendations", "matches" |
 | **Zilla agents** | The helpers down the left: BeeZilla, the Zillas the person adds, Code Monkey | "bots" in UI copy |
 | **colony** | Zillas dragged together into a named, purposeful group | "team", "folder" |
-| **bots talking** | One Zilla agent (or BeeZilla) asking another; kept in the session it happened in, shown with both faces | "Hive" for an exchange shown in a session |
-| **Hive** | Inside one BeeZilla: the window above BeeZilla where one of your agents asks her for help, and where she asks one of them something that is its job. One hop, never a chain. The window was taken out on 2026-11-30; since then exchanges show in the session they happened in (**bots talking**) | "Hive" for anything between different people's BeeZillas |
-| **trading between installs** | Different people's BeeZillas trading skills with each other. Not built: a mock-up only | "the Hive", "the Hive across installs" |
+| **bots talking** | One Zilla agent (or BeeZilla) asking another; kept in the session it happened in, shown with both faces, and listed in the **Hive** | "Hive" for one exchange |
+| **Hive** | Inside one BeeZilla: the window above BeeZilla where one of your agents asks her for help, and where she asks one of them something that is its job. One hop, never a chain. It lists every exchange from every session; the sessions keep theirs too (`docs/decisions/the-hive-window-is-back.md`) | "Hive" for something that happens in it |
+| **trading between installs** | Different people's BeeZillas trading skills with each other. It isn't the Hive; it happens in the Hive. Not built: a mock-up only | "the Hive", "the Hive across installs" |
 | **brain** | The one tree everything lives in: `brain/knowledge`, `brain/systems`, `brain/assets` | "drive", "files" |
 | **budget** | The most a piece of work may cost, set by the person's own words or their answer to "How much should I spend on this, at most?"; it sizes the effort and is a hard ceiling | "quota", "limit" (those are the plan's) |
 | **brand kit** | Your logo (a picture already in the Library), one to four colours, and heading and body font names, saved once per account and used whenever BeeZilla writes a document (`src/lib/buzzy/profile.ts`) | "theme", "style guide", "brand profile" |

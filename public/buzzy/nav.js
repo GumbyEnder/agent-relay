@@ -734,7 +734,7 @@
         "html.bz-focus body > #bzPage{height:auto;min-height:100svh;max-height:none;overflow:visible;overflow-x:clip}}",
       "html.bz-focus #bzChromeHead,html.bz-focus header.bz-chrome-head,html.bz-focus #bzHead," +
         "html.bz-focus #bzDock,html.bz-focus #bzFeedback,html.bz-focus #bzTip,html.bz-focus #bzHeadSoon," +
-        "html.bz-focus #bzAgents,html.bz-focus #bzAgentsTab,html.bz-focus #bzAgentsModal,html.bz-focus #bzAgentPanel," +
+        "html.bz-focus #bzAgents,html.bz-focus #bzAgentsTab,html.bz-focus #bzAgentsModal,html.bz-focus #bzAgentPanel,html.bz-focus #bzHive," +
         "html.bz-focus .bz-dropstrip,html.bz-focus .bz-totop{display:none !important}",
       "html.bz-focus #bzPage > footer:not(:has(button,input,select,textarea))," +
         "html.bz-focus body > footer{display:none !important}",
@@ -3160,7 +3160,7 @@
   // own ?job= address) would otherwise have adoptStrays sweep it into the stashed page,
   // the arriving header would replace the DETACHED node, and Talk's flushed scripts
   // would die on the #chatSend that never reached the live document.
-  var DOCUMENT_OWNED = ["bzPage", "bzPageCache", "bzDock", "bzFeedback", "bzHead", "bzHeadSoon", "bzTip", "bzAgents", "bzAgentsTab", "bzAgentsModal", "bzAgentPanel"];
+  var DOCUMENT_OWNED = ["bzPage", "bzPageCache", "bzDock", "bzFeedback", "bzHead", "bzHeadSoon", "bzTip", "bzAgents", "bzAgentsTab", "bzAgentsModal", "bzAgentPanel", "bzHive"];
   function adoptStrays(page) {
     if (!page) return;
     Array.prototype.slice.call(document.body.children).forEach(function (n) {

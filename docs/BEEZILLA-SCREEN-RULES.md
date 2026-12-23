@@ -193,8 +193,12 @@ Owner, 2026-11-21 (agents.js, agents.css; the server side is src/lib/buzzy/agent
    something called hive above the bots -- instead we will keep these in sessions -- Make it so
    that bots can speak with one another, and that when they do, they see each other's face. Like
    not the bots, but you will see in the session. The two faces of a box that spoke to each other
-   in session onboard."). This replaced the Hive (2026-11-21: a row above BeeZilla that opened a
-   window of every chat the agents had). Now:
+   in session onboard."). The Hive (2026-11-21: a row above BeeZilla that opens a
+   window of every chat the agents had) went with it, and came back on 2026-12-23 beside the
+   sessions, which keep theirs ([decision](decisions/the-hive-window-is-back.md)):
+   - The Hive is the first row of the strip, above BeeZilla: scroll up to see it. A piece of it
+     always shows at the top; pressing either opens the window, which lists every exchange, newest
+     at the bottom, and only its X, Esc or another side panel closes it.
    - Any bot can ask another: an agent asks BeeZilla (ask_bzilla) or another of the person's
      agents (ask_agent), and BeeZilla asks any agent (ask_agent). One question, one answer, no
      tools inside it, at most twice a turn, and only when the person's words are about the other

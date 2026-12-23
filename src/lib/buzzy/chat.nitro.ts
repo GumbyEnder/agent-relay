@@ -44,6 +44,7 @@
  *   PATCH /api/buzzy/agents/colonies/:id — change its name, purpose or whether it is open
  *   DELETE /api/buzzy/agents/colonies/:id — ungroup it (its agents stay, in its place)
  *   PUT  /api/buzzy/agents/layout   — the whole order and who is in which colony ({ items })
+ *   GET  /api/buzzy/hive            — what the agents asked each other, and what came back (?after=<id>, ?limit=)
  *   GET  /api/buzzy/brain           — the brain: every folder and thing in it, A to Z (tidies when due)
  *   GET  /api/buzzy/brain/folder    — one folder (?path=): the bots that work there, its recent conversations
  *   GET  /api/buzzy/brain/agent/:id — an agent's folders (lit on top, grey below) and its History
@@ -69,7 +70,7 @@ import { listBoardRecipes, saveBoardRecipe, deleteBoardRecipe } from "./boardRec
 import { boardBuildResponse, readBuildRequest } from "./boardOrchestrator";
 import { whiteboardRoute, WHITEBOARD_MAX_BYTES, WHITEBOARD_MAX_REQUEST_BYTES, placeCard, getWhiteboard, ownsBoard, saveWhiteboard } from "./whiteboards";
 import { agentsRoute, agentForSession, ownsAgent, AGENT_BODY_MAX_BYTES, type AgentTurn } from "./agents";
-import { attachTalks, facesFor, talkersIn, talksIn, BEEZILLA, type TalkEvent } from "./agentTalk";
+import { attachTalks, facesFor, listHive, talkersIn, talksIn, BEEZILLA, type TalkEvent } from "./agentTalk";
 import { brainRoute, noteTurn } from "./brain";
 import type { VoiceHandlers } from "./voice";
 import { summarizeSessionNow } from "./sessions";
@@ -4269,6 +4270,21 @@ export default defineEventHandler(async (event) => {
   // more. The person's own agents only; agents.ts has the rules (list, add, change,
   // remove, POST :id/identity, where they tell an agent its job, and the colonies that
   // agents are grouped into: POST/PATCH/DELETE colonies, PUT layout).
+  // (The Hive first: the window above BeeZilla in that strip. It reads the person's own lines and
+  // has no way to write one: agentTalk.ts keepExchange does that, inside a turn.)
+  if (path === "/api/buzzy/hive") {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    if (method !== "GET") {
+      setResponseStatus(event, 405);
+      return { ok: false, error: "Use GET.", code: "method_not_allowed" };
+    }
+    const sql = await getSql();
+    return { ok: true, messages: await listHive(sql, user.id, { after: queryValue(fullPath, "after"), limit: queryValue(fullPath, "limit") }) };
+  }
   if (path === "/api/buzzy/agents" || path.startsWith("/api/buzzy/agents/")) {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
     if (!user) {

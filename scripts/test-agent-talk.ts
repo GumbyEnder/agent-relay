@@ -223,6 +223,19 @@ const model = http.createServer((req, res) => {
     eq([hv.TALK_BODY_MAX, hv.TALK_QUESTION_MAX, hv.TALK_MAX_PER_TURN, hv.TALK_MAX_TOKENS, hv.TALK_DEADLINE_MS], [4000, 1500, 2, 800, 40000]);
   });
 
+  await ok("the Hive reads the newest lines of every conversation, oldest first, and only the person's own", async () => {
+    const X = { id: "ag_x", name: "Xzilla" };
+    for (let i = 0; i < 105; i++) await hv.keepExchange(sql, "hive_a", { from: X, to: hv.BEEZILLA, question: `q${i}`, answer: `a${i}`, sessionId: `sess_${i % 3}` });
+    await hv.keepExchange(sql, "hive_b", { from: X, to: hv.BEEZILLA, question: "theirs", answer: "theirs", sessionId: "sess_0" });
+    const open = await hv.listHive(sql, "hive_a");
+    eq([open.length, open[0]!.body, open.at(-1)!.body], [hv.HIVE_LIST_DEFAULT, "q55", "a104"]);
+    eq((await hv.listHive(sql, "hive_a", { limit: "9999" })).length, hv.HIVE_LIST_MAX);
+    eq((await hv.listHive(sql, "hive_a", { limit: "-1", after: "nonsense" })).length, hv.HIVE_LIST_DEFAULT, "bad numbers are ignored");
+    const next = await hv.listHive(sql, "hive_a", { after: String(open.at(-3)!.id) });
+    eq(next.map((m) => [m.kind, m.body, m.thread === next[0]!.thread]), [["ask", "q104", true], ["answer", "a104", true]]);
+    eq((await hv.listHive(sql, "hive_b")).map((m) => m.body), ["theirs", "theirs"]);
+  });
+
   const A = { id: "ag_bunny", name: "Bunnyzilla", mark: "🐰" };
   await ok("an exchange is kept as two atomic rows with one time and thread", async () => {
     const ex = await hv.keepExchange(sql, "store", { from: A, to: hv.BEEZILLA, question: "When?", answer: "Friday.", sessionId: "sess_store" });
@@ -991,9 +1004,15 @@ const model = http.createServer((req, res) => {
   let aliceBunny = "";
   let agentSession = "";
 
-  await ok("the removed Hive route no longer lists messages", async () => {
-    const result = await call(alice,"GET",H);
-    truthy(result.status !== 200 || !Array.isArray(result.json.messages), JSON.stringify(result));
+  await ok("the Hive is the signed-in person's to read, starts empty, and takes no writes", async () => {
+    eq((await call(null,"GET",H)).status,401);
+    const mine = await call(alice,"GET",H);
+    eq([mine.status,mine.json.ok,mine.json.messages],[200,true,[]]);
+    for (const method of ["POST","PUT","PATCH","DELETE"]) {
+      const r = await call(alice,method,H,method === "DELETE" ? undefined : {kind:"ask",body:"x"});
+      truthy(r.status >= 400, `${method} ${r.status}`);
+    }
+    eq((await call(alice,"GET",H)).json.messages,[]);
   });
   await ok("a real conversation exposes its exchange in transcript, sessions and both agent histories", async () => {
     aliceBunny = (await call(alice,"GET","/api/buzzy/agents")).json.agents[0].id;
@@ -1013,6 +1032,12 @@ const model = http.createServer((req, res) => {
       const history = panel.json.history.find((x:any)=>x.id === agentSession);
       eq(history.faces.map((x:any)=>x.id),[aliceBunny,"bzilla"]);
     }
+    // The Hive shows the same exchange, and the session kept its own (owner, 2026-12-23).
+    const hive = (await call(alice,"GET",H)).json.messages;
+    eq(hive.map((m:any)=>[m.kind,m.fromId,m.toId,m.body]),[["ask",aliceBunny,"bzilla","Which day this week is free?"],["answer","bzilla",aliceBunny,BZ_ANSWER]]);
+    eq((await call(alice,"GET",`${H}?after=${hive[0].id}`)).json.messages.map((m:any)=>m.id),[hive[1].id]);
+    eq((await call(alice,"GET",`${H}?after=${hive[1].id}`)).json.messages,[]);
+    eq((await call(bob,"GET",H)).json.messages,[],"nobody else's Hive has it");
     const theirs = await call(bob,"GET",`/api/buzzy/transcript?sessionId=${agentSession}`);
     truthy(!theirs.json.messages?.some((m:any)=>m.talks?.length), JSON.stringify(theirs));
     truthy(!(await call(bob,"GET","/api/buzzy/sessions")).json.sessions.some((x:any)=>x.id===agentSession));
