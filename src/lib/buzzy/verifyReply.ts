@@ -375,7 +375,15 @@ const overlaps = (a: Span | ReplyDate, b: Span | ReplyDate) =>
   a.index < b.index + b.length && b.index < a.index + a.length;
 
 function moneySpansIn(text: string): Span[] {
-  return [...text.matchAll(MONEY_SPAN)].map((m) => ({ text: m[0], index: m.index ?? 0, length: m[0].length }));
+  // CR-62 slice 2 (#740): MONEY_SPAN's `[\d,]*` swallows a comma that sits
+  // right after the amount ("total is $2,400, and ..."). That comma is not
+  // part of the figure. Trim it so the claim text, span length, log quote and
+  // mark position describe the amount alone — figureKey already tolerated
+  // this (room 14380); this fixes the span itself for every consumer.
+  return [...text.matchAll(MONEY_SPAN)].map((m) => {
+    const raw = m[0].replace(/,+$/, "");
+    return { text: raw, index: m.index ?? 0, length: raw.length };
+  });
 }
 
 function numberSpansIn(text: string, taken: Array<Span | ReplyDate>): Span[] {

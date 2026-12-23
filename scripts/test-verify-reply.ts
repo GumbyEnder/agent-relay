@@ -146,6 +146,18 @@ const inventedTotal = verifyReply("The quote total is $2,400.", {
 expect("an invented total is unverified", inventedTotal.unverified.length, 1);
 expect("…and it is marked, not deleted (money policy)", inventedTotal.text, "The quote total is $2,400 (unconfirmed).");
 
+console.log("a comma right after the amount is not part of the figure (CR-62 slice 2):");
+const commaAfterAmount = verifyReply("The quote total is $2,400, and we will invoice it.", {
+  toolResults: ["quote.csv total column: 2105.25"],
+  ownerText: ["Compare these two quotes."],
+  today: TODAY,
+}, "enforce");
+expect("the swallowed comma does not create a second money item", commaAfterAmount.items.filter((i) => i.kind === "money").length, 1);
+expect("…and the claim text is the amount alone", commaAfterAmount.items.find((i) => i.kind === "money")?.text, "$2,400");
+expect("…the mark lands right after the amount, not after the comma", commaAfterAmount.text, "The quote total is $2,400 (unconfirmed), and we will invoice it.");
+expect("…and the log quote carries the amount, not the comma", commaAfterAmount.log.some((l) => l.includes('"$2,400"')), true);
+expect("…and the log quote never carries the swallowed comma", commaAfterAmount.log.some((l) => l.includes('"$2,400,"')), false);
+
 console.log("a misquoted computed total is left to the calculator pin:");
 const misquoted = verifyReply("The total came to $2,100.", {
   toolResults: ["calculate: 1875 + 230.25 = 2105.25"],

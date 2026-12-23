@@ -182,9 +182,10 @@ const turns: Turn[] = [
   {
     id: 16,
     label: "mixed: exact calculator figure, misquote, invented figure",
-    // No comma directly after an amount: the money span's character class
-    // ([\d,]*) would swallow it into the claim text.
-    reply: "The total is $5,250 and the deposit is $9,999 and the estimate is $5,300.",
+    // CR-62 slice 2 (#740): commas directly after amounts were once swallowed
+    // into the claim text by MONEY_SPAN's `[\d,]*`; the span now trims them,
+    // so this fixture states amounts the way real replies do.
+    reply: "The total is $5,250, and the deposit is $9,999, and the estimate is $5,300.",
     evidence: { ownerText: ["price the job"], calculator: [{ expression: "4200*1.25", value: 5250 }], today: TODAY },
     mustFlag: [
       { kind: "money", text: "$9,999" },
