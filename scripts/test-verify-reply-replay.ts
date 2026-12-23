@@ -2,9 +2,12 @@
  * CR-62 (#740) slice 1 — the replay harness.
  *
  * scripts/test-verify-reply.ts covers the pass unit by unit. This file is the
- * issue's acceptance criterion turned into a gate: replay 20 recorded turns and
- * require 0 fabricated claims that slip through, 0 verified facts that get
- * flagged, and a false-positive rate under 2%.
+ * issue's acceptance criterion turned into a gate: replay the recorded audit turns
+ * and require 0 fabricated claims that slip through, 0 verified facts that get
+ * flagged, and a false-positive rate under 2%. Turns 21–24 are the CR-62 slice 3
+ * format gaps (#740): bare weekdays and numeric month/day pairs in the person's
+ * own words back the reply, and two shapes must stay flagged so the fix is not
+ * read as amnesty.
  *
  * Run: npx tsx scripts/test-verify-reply-replay.ts  (also wired into test:ci)
  *
@@ -229,6 +232,56 @@ const turns: Turn[] = [
     ],
     mustPass: [],
   },
+
+  // ── 21–24: the audit's format gaps (CR-62 slice 3, recorded 2026-12-23) ───
+  // Messages 6559→6560 and the "3/9" pair were flagged as invented because no
+  // scanner reads a bare weekday or a numeric month/day pair in the person's own
+  // words. Plus the two shapes that must STAY flagged, so the fix cannot be read
+  // as amnesty: a weekday the person never said, and the audit's model-stated
+  // "this Friday" (session sess_d5c243492, nowhere in the turn).
+  {
+    id: 21,
+    label: "the recorded pair: bare weekdays in the message back the reply's resolved dates",
+    reply: "Smith fence: Due tomorrow, December 24th. Patio job: Due Friday, December 25th. Lee deck: Overdue since Monday, December 21st.",
+    evidence: { ownerText: ["the patio job is due friday, the smith fence is due tomorrow, and the lee deck was due monday and isn't done."], today: TODAY },
+    mustFlag: [],
+    mustPass: [
+      { kind: "date", text: "tomorrow" },
+      { kind: "date", text: "December 24th" },
+      { kind: "date", text: "December 25th" },
+      { kind: "date", text: "December 21st" },
+    ],
+  },
+  {
+    id: 22,
+    label: "a bare weekday in the message backs the reply's 'this <day>' resolution",
+    reply: "The roofer is coming this Tuesday, December 22nd.",
+    evidence: { ownerText: ["the roofer said tuesday works for the tiles"], today: TODAY },
+    mustFlag: [],
+    mustPass: [
+      { kind: "date", text: "this Tuesday" },
+      { kind: "date", text: "December 22nd" },
+    ],
+  },
+  {
+    id: 23,
+    label: "a numeric month/day pair the scanner refuses backs the reply's completed date",
+    reply: "The compliance audit is March 9, 2026.",
+    evidence: { ownerText: ["the compliance audit is due 3/9"], today: TODAY },
+    mustFlag: [],
+    mustPass: [{ kind: "date", text: "March 9, 2026" }],
+  },
+  {
+    id: 24,
+    label: "a weekday the person never said stays flagged (evidence, not amnesty)",
+    reply: "The van is packed for this Friday, December 25th.",
+    evidence: { ownerText: ["pack the van for the site visit"], today: TODAY },
+    mustFlag: [
+      { kind: "date", text: "this Friday" },
+      { kind: "date", text: "December 25th" },
+    ],
+    mustPass: [],
+  },
 ];
 
 let failures = 0;
@@ -249,7 +302,7 @@ const dumpItems = (turn: Turn, result: Result) => {
 
 const findFact = (facts: Fact[], kind: Fact["kind"], text: string) => facts.find((f) => f.kind === kind && f.text === text);
 
-console.log("CR-62 replay: 20 recorded turns, report mode:");
+console.log(`CR-62 replay: ${turns.length} recorded turns, report mode:`);
 
 let fabricatedMissed = 0; // fabricated facts that came back unflagged
 let verifiedFlagged = 0; // verified facts that came back flagged

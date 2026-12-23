@@ -16,6 +16,7 @@
  * 9. Return structured response.
  */
 
+import { createHash } from "node:crypto";
 import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER, isEmptyCompletion, assistantToolCallsMessage, toolResultMessage, isTurnAborted, TurnAbortedError, personFacingLlmError, transportKind, turnTraceLine } from "./llm";
 import type { CallLedger, CallUsage, CompletionUsage, ChatTurnMessage, ToolCall } from "./llm";
 // CR-67 (#745): the turn's usage ledger context. Wrapping the whole turn is what makes
@@ -6281,6 +6282,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // mark a figure unconfirmed, strip an unearned link) and is flipped by config, not by
   // code, so a week of real turns can measure the false-positive rate first (#740's own
   // risk note: over-flagging makes replies feel evasive). `off` skips the pass.
+  // The verify pass's draft binding (CR-62 slice 3): the hash of the text it judged,
+  // carried down to the save site so an audit flag binds to the exact text that was
+  // verified and not only to the draft that was later saved.
+  let verifiedTextHash: string | null = null;
   {
     const verifyMode = verifyReplyMode();
     if (verifyMode !== "off") {
@@ -6298,6 +6303,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         today: new Date(),
       }, verifyMode);
       for (const line of verified.log) console.warn(line);
+      verifiedTextHash = verified.textHash;
       // The verdict lands in the turn trace, not only the log: guards_fired is where
       // #740's false-positive rate is read before enforce is flipped. noteGuard, not
       // noteGuardIfChanged — report mode, the default, changes no text, and a verdict
@@ -7182,12 +7188,24 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         // A calendar turn (calendar-dates) stores the .ics TEXT itself as the
         // version content: the export route serves it verbatim for format=ics and
         // rebuilds single events from it — the stored version IS the file.
+        const draftBody = renderedInfo ? JSON.stringify(renderedInfo.spec) : (renderedDocText ?? cleanReply);
+        // CR-62 slice 3 (#740): both hashes on one line — the text the verify pass
+        // judged and the body being saved now. A guard between the two may rewrite
+        // the reply; when it does, an audit flag binds to the verified text and the
+        // divergence is visible in the log instead of silent.
+        if (verifiedTextHash) {
+          const savedHash = createHash("sha256").update(draftBody).digest("hex").slice(0, 12);
+          console.warn(
+            `[buzzy/verify] draft binding: verified sha=${verifiedTextHash} saved sha=${savedHash}` +
+              (verifiedTextHash === savedHash ? "" : " (rewritten after verify — flags bind to the verified text)"),
+          );
+        }
         const mat = await materializeDraft(
           sql,
           userId,
           recordId,
           baseTitle,
-          renderedInfo ? JSON.stringify(renderedInfo.spec) : (renderedDocText ?? cleanReply),
+          draftBody,
           {
             slots: slotValues,
             review: response.review,

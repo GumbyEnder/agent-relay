@@ -31,7 +31,15 @@
  * person said it and today is known evidence), it never invents a substitute fact,
  * and it does not judge a bare weekday ("mention Tuesday") — a weekday with no date
  * beside it is not a claim about a day, and flagging it would be noise, not evidence.
+ *
+ * The asymmetry the audit found (CR-62 slice 3, #740): the REPLY is not judged on a
+ * bare weekday, but the person's OWN bare weekday ("due friday") IS evidence — a
+ * weekday they said is a commitment to a day, and a reply that resolved it to
+ * "Friday, December 25th" was being flagged as invented because no scanner reads a
+ * bare weekday. Evidence reads wider than claims; the two readers below close the
+ * audit's format gaps without widening what a reply may claim.
  */
+import { createHash } from "node:crypto";
 import { scanDates } from "./calendarDates";
 import { figureKey, urlsIn, type CalculatorFigure, type ReadPage } from "./replyGuards";
 
@@ -136,6 +144,12 @@ export interface VerifyResult {
   unverified: VerifyItem[];
   /** One line per unverified item plus a tally — what CR-63 logs. */
   log: string[];
+  /**
+   * sha256 of the judged text, first 12 hex — the draft binding (CR-62 slice 3).
+   * Every line this pass logs carries it, so an audit flag binds to the exact text
+   * that was verified and not only to the draft that was later saved.
+   */
+  textHash: string;
 }
 
 // ── dates: normalising what the reply says against what the turn knows ─────
@@ -220,6 +234,63 @@ function relativeDatesIn(text: string, today: string): RelativeDate[] {
       const fromMonday = (target + 6) % 7;
       push(m[0], m.index ?? 0, [addDays(monday, fromMonday)]);
     }
+  }
+  return out;
+}
+
+/**
+ * A bare weekday word — "friday" with no "this"/"next" in front of it.
+ *
+ * The reply side deliberately does not judge one (the header: a weekday with no
+ * date beside it is not a claim about a day). The person's OWN bare weekday is
+ * different: it is a commitment to a day, and the audit's format gap (CR-62 slice
+ * 3, messages 6559→6560) was a reply that resolved "due friday" to "Friday,
+ * December 25th" while the evidence held no date at all, because neither scanDates
+ * nor relativeDatesIn reads a bare weekday. Resolve it the way the qualified forms
+ * are resolved — the current week's occurrence, the next occurrence, and the most
+ * recent past one — and let ANY reading vouch for the reply. A bare weekday is
+ * honest about any of them, so a verifier that picked one would flag the other two
+ * as invented. "last friday" falls through to this reader too, and its past reading
+ * covers the plain-English sense.
+ *
+ * Evidence-side only: used on the person's words, never on a reply or a tool result.
+ */
+const BARE_WEEKDAY_RE = /(?<!this\s)(?<!next\s)\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/gi;
+
+function bareWeekdayDatesIn(text: string, today: string): string[] {
+  const out = new Set<string>();
+  const todayWeekday = weekdayOf(today);
+  for (const m of String(text ?? "").matchAll(BARE_WEEKDAY_RE)) {
+    const target = WEEKDAY_NAMES.indexOf(m[1]!.toLowerCase());
+    if (target < 0) continue;
+    const mondayOffset = (todayWeekday + 6) % 7;
+    const monday = addDays(today, -mondayOffset);
+    out.add(addDays(monday, (target + 6) % 7)); // this week's occurrence
+    out.add(addDays(today, (target - todayWeekday + 7) % 7 || 7)); // the next one
+    out.add(addDays(today, -(((todayWeekday - target + 7) % 7) || 7))); // the last one
+  }
+  return [...out];
+}
+
+/**
+ * A numeric month/day pair with no year — "3/9". scanDates deliberately refuses
+ * ambiguous numeric forms (guessing between March and May is how a verifier starts
+ * inventing evidence); on the EVIDENCE side that refusal left the audit's second
+ * format gap: the person said "3/9", the reply said "March 9, 2026", and the
+ * evidence held no month/day at all. Read both ways — M/D and D/M — and vouch for
+ * month and day only: the pair never completes a year, and a reply that states one
+ * is held to it alone (pairBacked). Slash-separated only: dashes and dots collide
+ * with ISO dates, ranges and decimals, and the recorded gap was a slash.
+ */
+const NUM_MONTH_DAY_RE = /(?<!\d)(\d{1,2})\/(\d{1,2})(?!\d)/g;
+
+function numericMonthDaysIn(text: string): Array<{ month: number; day: number }> {
+  const out: Array<{ month: number; day: number }> = [];
+  for (const m of String(text ?? "").matchAll(NUM_MONTH_DAY_RE)) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (a >= 1 && a <= 12 && b >= 1 && b <= 31) out.push({ month: a, day: b }); // M/D
+    if (b >= 1 && b <= 12 && a >= 1 && a <= 31) out.push({ month: b, day: a }); // D/M
   }
   return out;
 }
@@ -331,7 +402,19 @@ function buildEvidence(evidence: ReplyEvidence, today: string): EvidenceIndex {
     for (const u of urlsIn(text)) idx.links.add(linkKey(u));
   };
 
-  (evidence.ownerText ?? []).forEach((t) => readBlob(String(t ?? ""), "your message"));
+  // The person's own words get two readings the shared scanner deliberately refuses
+  // — the audit's two format gaps (CR-62 slice 3). A reply or a tool result gets
+  // neither: a weekday or a "3/9" inside a page or a tool payload is not the person
+  // committing to a day.
+  (evidence.ownerText ?? []).forEach((t) => {
+    const text = String(t ?? "");
+    readBlob(text, "your message");
+    for (const iso of bareWeekdayDatesIn(text, today)) addDate(iso, "your message");
+    for (const { month, day } of numericMonthDaysIn(text)) {
+      // Month and day only, at today's year — the pair never completes a year.
+      addDate(`${today.slice(0, 4)}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`, "your message", false);
+    }
+  });
   (evidence.toolResults ?? []).forEach((t, i) => readBlob(String(t ?? ""), i === 0 ? "the tool result" : "a tool result"));
   for (const page of evidence.readPages ?? []) {
     if (page?.url) idx.links.add(linkKey(page.url));
@@ -445,7 +528,7 @@ function sentenceAround(text: string, index: number): { start: number; end: numb
  * ("the calculator"); everything else honestly says the turn had no source for
  * it — the reason text alone never made that explicit enough to grep for.
  */
-function logLine(item: VerifyItem, mode: VerifyMode): string {
+function logLine(item: VerifyItem, mode: VerifyMode, textHash: string): string {
   const verb =
     item.action === "ask"
       ? mode === "enforce" ? "asked for the fact instead" : "would ask for the fact"
@@ -455,7 +538,10 @@ function logLine(item: VerifyItem, mode: VerifyMode): string {
           ? mode === "enforce" ? "removed it" : "would remove it"
           : "left for the calculator pin";
   const source = item.source ?? "none in the turn";
-  return `[buzzy/verify] ${mode}: ${item.kind} "${item.text}" source=${source}; ${item.reason}; ${verb}`;
+  // The sha binds the flag to the exact text this pass judged (CR-62 slice 3):
+  // guards between here and the save may rewrite the reply, and an audit reading
+  // a flag must be able to tell which draft the flag is about.
+  return `[buzzy/verify] ${mode}: ${item.kind} "${item.text}" source=${source}; ${item.reason}; ${verb} sha=${textHash}`;
 }
 
 /**
@@ -471,7 +557,10 @@ export function verifyReply(
   mode: VerifyMode = verifyReplyMode(),
 ): VerifyResult {
   const original = String(reply ?? "");
-  if (mode === "off" || !original.trim()) return { mode, text: original, items: [], unverified: [], log: [] };
+  // The draft binding (CR-62 slice 3): every line this pass logs carries the hash of
+  // the exact text it judged, so a flag can be bound to the saved draft's ancestor.
+  const textHash = createHash("sha256").update(original).digest("hex").slice(0, 12);
+  if (mode === "off" || !original.trim()) return { mode, text: original, items: [], unverified: [], log: [], textHash };
 
   const today = ymdOf(evidence.today);
   const idx = buildEvidence(evidence, today);
@@ -489,7 +578,10 @@ export function verifyReply(
       }
       continue;
     }
-    const hit = d.yearless ? yearlessDateHit(idx, d.key, today) : idx.dates.has(d.key);
+    let hit = d.yearless ? yearlessDateHit(idx, d.key, today) : idx.dates.has(d.key);
+    // The pair gap (CR-62 slice 3): a yearful reply ("2026-03-09") whose month/day
+    // the person's own "3/9" knows but whose year only the reply states.
+    if (!hit && !d.yearless) hit = pairBacked(idx, d.key, today);
     if (hit) {
       const source = d.yearless ? idx.dateSource.get([...idx.dates].find((iso) => monthDayOf(iso) === d.key) ?? "") : idx.dateSource.get(d.key);
       items.push({ kind: "date", text: d.raw, key: d.key, index: d.index, length: d.length, action: "pass", reason: "stated in the turn's evidence", source });
@@ -539,7 +631,7 @@ export function verifyReply(
 
   items.sort((a, b) => a.index - b.index);
   const unverified = items.filter((i) => i.action !== "pass");
-  const log = unverified.map((i) => logLine(i, mode));
+  const log = unverified.map((i) => logLine(i, mode, textHash));
   if (items.length) {
     const tally = items.reduce<Record<string, string>>((acc, i) => {
       const k = i.kind;
@@ -548,14 +640,14 @@ export function verifyReply(
       return acc;
     }, {});
     log.push(
-      `[buzzy/verify] ${mode}: ${unverified.length} of ${items.length} items unverified (${Object.entries(tally).map(([k, v]) => `${k} ${v}`).join(", ")})`,
+      `[buzzy/verify] ${mode}: ${unverified.length} of ${items.length} items unverified (${Object.entries(tally).map(([k, v]) => `${k} ${v}`).join(", ")}) sha=${textHash}`,
     );
   }
 
   if (mode === "report" || unverified.length === 0) {
-    return { mode, text: original, items, unverified, log };
+    return { mode, text: original, items, unverified, log, textHash };
   }
-  return { mode, text: enforce(original, items), items, unverified, log };
+  return { mode, text: enforce(original, items), items, unverified, log, textHash };
 }
 
 /** Does a yearless reply date match an evidence date of the same month/day, near today? */
@@ -564,6 +656,21 @@ function yearlessDateHit(idx: EvidenceIndex, monthDay: string, today: string): b
   if (!years) return false;
   const todayYear = Number(today.slice(0, 4));
   return [...years].some((y) => Math.abs(y - todayYear) <= 1);
+}
+
+/**
+ * Does a YEARFUL reply date ("2026-03-09") rest on a month/day the evidence knows
+ * without a year — the person wrote "3/9", the reply completed the year? The pair
+ * vouches for month and day only, so the exact-date set has nothing; the completion
+ * is honest when it is the year the evidence's own month/day sits in — a yearless
+ * month/day is always resolved against today's year. Any other year is still a claim
+ * the evidence does not back, and the yearless path's ±1 tolerance is deliberately
+ * NOT lent to a yearful claim: stating a year is stating a year.
+ */
+function pairBacked(idx: EvidenceIndex, key: string, today: string): boolean {
+  const years = idx.monthDays.get(monthDayOf(key));
+  if (!years) return false;
+  return years.has(Number(key.slice(0, 4))) && years.has(Number(today.slice(0, 4)));
 }
 
 /** The calculator's value when the reply's figure is within 1% of it (the pin tolerance). */
