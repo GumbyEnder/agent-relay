@@ -282,6 +282,7 @@ async function page(_chrome, cookie) {
     assert.equal(await p.inputValue("#chatInput"), "a note I was typing", "what was being typed is untouched");
     await until("the voice", async () => (await live(p)).playing);
     if (!script) await shot(p, "live-speaking-1280");
+    assert.match(await p.title(), /Listening/, "the tab says the microphone is on");
     // Mm-hm: it goes on talking.
     await sleep(1500);
     const calls = seen.voice.length;

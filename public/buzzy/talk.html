@@ -6815,7 +6815,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         startLive: startLive,
         state: function () {
           var p = voice.preRoll;
-          return { mic: !!voice.mic, armed: !!voice.armed, speaking: !!voice.speaking, sending: !!voice.sending, asr: voice.asr,
+          return { mic: !!(voice.mic || voice.live), live: voice.live ? voice.liveState : "", armed: !!voice.armed, speaking: !!voice.speaking, sending: !!voice.sending, asr: voice.asr,
                    preRollMs: voice.lastPreRollMs || 0,
                    preRollSamples: voice.lastPreRollSamples || 0,
                    // Why the take produced what it produced: "edge" (speech found),
