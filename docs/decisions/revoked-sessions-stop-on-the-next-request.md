@@ -4,11 +4,11 @@
 
 **Owner's task:** "Night shift: fix one bug in BeeZilla: BZ027 Changing a password leaves other devices signed in briefly" and "Make design decisions yourself from the game's docs and the owner's evident intent; never stop to ask."
 
-**Source:** BZ027 night-shift brief, 10 December 2026. The earlier sweep at
-`/Users/saveon/Desktop/Claude Pages/BeeZilla bug sweep.html`, under "Held back:
-need a design decision" / "Sign-in details", says: "A changed password keeps other
-devices signed in for up to 5 minutes; the email-first sign-in shows whether an
-email has an account. Both are deliberate trade-offs today."
+**Source:** BZ027 night-shift brief, 10 December 2026. The earlier bug sweep
+listed this under "Held back: need a design decision" / "Sign-in details": "A
+changed password keeps other devices signed in for up to 5 minutes; the
+email-first sign-in shows whether an email has an account. Both are deliberate
+trade-offs today."
 
 **Decision:** Disable Better Auth's signed session-data cookie cache. A session
 must still exist in the shared database to authenticate a new request. This
