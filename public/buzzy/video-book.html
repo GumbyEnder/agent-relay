@@ -18,7 +18,7 @@
     in with textContent.
   -->
   <style>
-    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-line:#2A2A2A; --bz-yellow:#FFC107; --bz-text:#E8E8E8; --bz-muted:#9A9A9A; --bz-bad:#FF8A80; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
+    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-line:#2A2A2A; --bz-yellow:var(--bz-accent); --bz-text:#E8E8E8; --bz-muted:#9A9A9A; --bz-bad:#FF8A80; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
     * { box-sizing: border-box; }
     html { scrollbar-color: #333 #0A0A0A; }
     body { font-family: var(--bz-font); color: var(--bz-text); background: var(--bz-black); margin: 0; line-height: 1.55; -webkit-font-smoothing: antialiased; }
@@ -26,6 +26,8 @@
     .header-inner { max-width: 1280px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
     .brand { display: flex; align-items: center; gap: 0.6rem; text-decoration: none; color: inherit; }
     .brand strong { letter-spacing: .06em; font-size: 1.05rem; color: var(--bz-yellow); text-transform: uppercase; font-weight: 800; }
+    .brand-link { text-decoration: none; }
+    .brand .mascot-mark { width: 32px; height: 32px; object-fit: contain; }
     header nav { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; }
     header nav a { color: #999; text-decoration: none; font-size: 0.85rem; }
     header nav a:hover { color: var(--bz-yellow); }
@@ -36,6 +38,17 @@
     .hidden { display: none !important; }
     #player { border: 1px solid var(--bz-line); background: #000; }
     .acts { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 1rem 0 0.4rem; }
+    /* The save row reserves the gear column, the convention the browse History rows (browse.css
+       #714) and the library search row (CR-73) use: #bzGear is 44px (nav.js:355) and the dock
+       sits 16px inside the bottom-right corner at <=640px (nav.js:410), so the row must not
+       reach into the rightmost 60px. QA of #810 (buzzygrok, 2026-12-17): at 390 the gear at
+       (330,784)-(374,828) covered the right end of "Save the audiobook" (195,777)-(371,817),
+       so tapping the button's right end opened Settings. Measured: the widest button then ends
+       17.6px left of the gear's column at 360/390/430. Above 640px the buttons sit from the
+       left, and the reservation changes nothing. */
+    @media (max-width: 640px) {
+      .acts { padding-right: 60px; }
+    }
     button.btn, a.btn { font: inherit; font-weight: 600; font-size: 0.9rem; padding: 0.5rem 1rem; border: 1px solid var(--bz-yellow); background: var(--bz-yellow); color: #0A0A0A; cursor: pointer; text-decoration: none; display: inline-block; }
     button.btn.alt, a.btn.alt { background: transparent; color: var(--bz-text); border-color: #3a3a3a; }
     button.btn:disabled { opacity: .55; cursor: default; }
@@ -49,14 +62,27 @@
     ul.books a { color: #fff; font-weight: 650; text-decoration: none; }
     ul.books a:hover { color: var(--bz-yellow); }
   </style>
+<link rel="stylesheet" href="/buzzy/nav.css" />
 <link rel="stylesheet" href="/buzzy/shapes.css" />
 <script src="/buzzy/shapes.js" defer></script>
 </head>
 <body>
   <header>
     <div class="header-inner">
-      <a class="brand" href="/buzzy/talk"><strong>BeeZilla</strong></a>
-      <nav aria-label="Places">
+      <a class="brand-link" href="/buzzy/talk"><div class="brand">
+        <img class="mascot-mark" src="/buzzy/brand/revision6_expressions_16-smiling.png" alt="BeeZilla" />
+        <strong>BeeZilla</strong>
+      </div></a>
+      <nav id="bzNav" aria-label="Places">
+        <a href="/buzzy/talk" data-nav="talk">Talk</a>
+        <a href="/buzzy/library" data-nav="library">Library</a>
+        <a href="/buzzy/memory" data-nav="memory">Memory</a>
+        <a href="/buzzy/experts" data-nav="experts">Experts</a>
+        <a href="/buzzy/recipes" data-nav="recipes">Recipes</a>
+        <a href="/buzzy/landing" class="account-link" id="accountLink" aria-label="Account"></a>
+      </nav>
+      <!-- This page's own places: nav.js moves them into the strip under the header. -->
+      <nav aria-label="Video book places">
         <a href="/buzzy/talk">Talk</a>
         <a href="/buzzy/library">Library</a>
         <a href="/buzzy/video-book">Video books</a>
@@ -99,7 +125,17 @@
     function get(url) {
       return fetch(url, { credentials: "same-origin" }).then(function (r) {
         if (r.status === 401) { signIn(); throw new Error("signed out"); }
-        return r.json().then(function (j) { if (!r.ok || !j.ok) throw new Error((j && j.error) || ("status " + r.status)); return j; });
+        return r.json().then(function (j) {
+          if (!r.ok || !j.ok) {
+            // Carry the status: poll() ends on a 404 — a book that is not here never appears —
+            // and retries the hiccups. The API answers a bad or unknown id with 404 "No such
+            // video book" (videoBook.nitro.ts:58/60).
+            var e = new Error((j && j.error) || ("status " + r.status));
+            e.status = r.status;
+            throw e;
+          }
+          return j;
+        });
       });
     }
     function money(n) { n = Number(n) || 0; return "$" + (n >= 100 ? Math.round(n).toLocaleString("en-US") : n.toFixed(2).replace(/\.00$/, "")); }
@@ -129,25 +165,34 @@
     $("one").classList.remove("hidden");
     $("saveVtt").href = "/api/buzzy/video-books/" + encodeURIComponent(id) + "/captions.vtt";
     var player = null, timeline = null, saving = null;
+    // A book that is not here never appears: once the API has said 404, the page stops following.
+    var dead = false;
     function setStatus(text, bad) { var s = $("status"); s.textContent = text || ""; s.classList.toggle("bad", !!bad); }
     function label() {
       var part = timeline && !timeline.complete ? " (what's made so far)" : "";
       $("saveMp4").textContent = "Save as MP4" + part;
       $("saveAudio").textContent = "Save the audiobook" + part;
     }
-    function showSummary(b) {
+    function showSummary(b, t) {
       $("title").textContent = b.title || "Video book";
       document.title = "BeeZilla — " + (b.title || "Video book");
-      $("sub").textContent = (b.format === "audiobook" ? "Audiobook" : "Video book") + " · about " + b.minutes + " min · " + (b.scenesDone || 0) + " of " + (b.scenes || 0) + " scenes made";
+      var length = t && t.complete && Number.isFinite(t.duration) ? minutes(t.duration)
+        : b.status === "done" ? "" : "about " + b.minutes + " min";
+      $("sub").textContent = [
+        b.format === "audiobook" ? "Audiobook" : "Video book", length,
+        (b.scenesDone || 0) + " of " + (b.scenes || 0) + " scenes made"
+      ].filter(Boolean).join(" · ");
       $("line").textContent = b.line || "";
       $("money").textContent = money(b.spent) + " of " + money(b.ceiling) + (b.budgetIsTheirs ? "" : " (the starter amount, until you say a budget)");
     }
     function poll() {
+      if (dead) return;
       get("/api/buzzy/video-books/" + encodeURIComponent(id)).then(function (j) {
-        showSummary(j.book);
+        showSummary(j.book, timeline);
         return BeeZillaVideoBook.load("/api/buzzy/video-books/" + encodeURIComponent(id) + "/timeline").then(function (t) {
           var grew = !timeline || t.madeUntil !== timeline.madeUntil || t.complete !== timeline.complete;
           timeline = t;
+          showSummary(j.book, t);
           if (!player) player = BeeZillaVideoBook.mount($("player"), { timeline: t, compact: false });
           else if (grew) player.refresh(t);
           label();
@@ -156,6 +201,18 @@
         });
       }).catch(function (e) {
         if (e.message === "signed out") return;
+        if (e.status === 404) {
+          // QA of #810 (buzzygrok, 2026-12-17): /buzzy/video-book?id=vb_doesnotexist1 showed the
+          // 404 message, kept polling every 20s forever, and left all three saves enabled. Say it
+          // once, stop the loop, and take the saves away — there is nothing to save from a book
+          // that is not here. Everything else is a hiccup and still retries below.
+          dead = true;
+          $("saveMp4").disabled = true;
+          $("saveAudio").disabled = true;
+          $("saveVtt").classList.add("hidden");
+          setStatus(e.message + " — nothing to save from a book that is not here.", true);
+          return;
+        }
         setStatus(e.message + " Trying again shortly…", true);
         setTimeout(poll, 20000);   // a hiccup never stops the page following the book
       });

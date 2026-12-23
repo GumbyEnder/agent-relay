@@ -773,10 +773,14 @@ async function checksDeleteMore(ctx) {
   // (third review) while it floats there, what is saved and what is exported have it, as if it
   // were dropped: they used to read the pixel layer alone, which has the hole (a reload lost it)
   const job30 = st.jobId;
-  await cameTrue(() => saves.slice(savesAt29).some((x) => x.jobId === job30), 8000);
+  const expected30 = JSON.stringify(await board(page));
+  // Only this Undo's accepted snapshot counts. A prior save may still arrive after
+  // savesAt29, so the boundary alone is not enough: its board must match as well.
+  const accepted30 = () => saves.slice(savesAt29).filter((x) => x.jobId === job30 && x.status === 200);
+  const saved30 = await cameTrue(() => accepted30().some((x) => JSON.stringify(x.board) === expected30), 8000);
   await sleep(1600);                                               // ...and any save queued behind it
-  const lastSave = saves.filter((x) => x.jobId === job30 && x.status === 200).pop();
-  const savedPx = lastSave && lastSave.board && lastSave.board.raster ? (await samples(page, lastSave.board.raster, [[150, 140]])).px[0] : null;
+  const lastSave = accepted30().pop();
+  const savedPx = saved30 && lastSave && JSON.stringify(lastSave.board) === expected30 && lastSave.board.raster ? (await samples(page, lastSave.board.raster, [[150, 140]])).px[0] : null;
   check("B30b ...and the board saved after that Undo has the area's pixels, so a reload would too (it had the hole)",
     !!savedPx && savedPx[3] === 255 && savedPx[0] > 200 && savedPx[2] < 80, { savedPx, saves: saves.slice(savesAt29).length });
   await page.click("#shot");

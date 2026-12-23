@@ -117,15 +117,23 @@ const STATED_RATE =
  *  review: the bare price arms swallowed market asks that quote a price as context
  *  ("compare the price of 2 laptops, one costs 800 and one costs 1200", "is a car that
  *  costs 30000 a good deal"), and those keep their search. It counts as an operand only
- *  when the ask computes from the person's own figures (COMPUTES_FROM below). */
+ *  when the ask computes from the person's own figures (COMPUTES_FROM below).
+ *  A currency symbol between the verb and the figure is part of the same handed-over
+ *  price (H-37: "i paid $120 for 4 chairs ... how much did i end up paying?") — the
+ *  symbol changes nothing about who handed it over, so [$£€₹]? is accepted here. */
 const STATED_PRICE =
-  /\b(?:sold|sells?|bought|paid)\s+(?:at|for)\s+\d[\d,.]*|\b(?:paid|costs?|costing)\s+\d[\d,.]*|\b(?:buy|sell)\s+(?:at|for)\s+\d[\d,.]*|\bpriced\s+at\s+\d[\d,.]*/i;
+  /\b(?:sold|sells?|bought|paid)\s+(?:at|for)\s+[$£€₹]?\s*\d[\d,.]*|\b(?:paid|costs?|costing)\s+[$£€₹]?\s*\d[\d,.]*|\b(?:buy|sell)\s+(?:at|for)\s+[$£€₹]?\s*\d[\d,.]*|\bpriced\s+at\s+[$£€₹]?\s*\d[\d,.]*/i;
 
 /** The ask computes from the person's own figures: margin, markup, a total, a profit,
- *  a loss. Comparison ("which is cheaper", "the difference between 2 plans"), deal
- *  judgement ("is a car that costs 30000 a good deal") and market asks ("how much does
- *  a flight cost") are not computation asks and are not in this list (17272). */
-const COMPUTES_FROM = /\b(?:margin|markup|total|profit|loss)\b/i;
+ *  a loss, or what the person THEMSELVES ended up paying/costing/spending (H-37:
+ *  "how much did i end up paying?" on their own stated figures is arithmetic on those
+ *  figures — the market has no answer to it). Comparison ("which is cheaper", "the
+ *  difference between 2 plans"), deal judgement ("is a car that costs 30000 a good
+ *  deal") and market asks ("how much does a flight cost") are not computation asks
+ *  and are not in this list (17272). The end-up arm is first-person only: "what did
+ *  the average buyer end up paying" is a market ask and stays out (the COMPARES_OR_
+ *  JUDGES guard below also yields it the search). */
+const COMPUTES_FROM = /\b(?:margin|markup|total|profit|loss)\b|\b(?:i|we)\s+end\s+up\s+(?:paying|costing|spending)\b/i;
 
 /** The 17280 re-review (rule 2): an explicit search request beats the exclusion. "search
  *  the web for the total if the ticket costs 40 and parking costs 15" and "...at 70 cents

@@ -53,7 +53,7 @@ import { asksToManageSchedule } from "./scheduleJob";
 import { asksToSearchWork } from "./searchWork";
 import { asksToReadTable } from "./tableRead";
 import { asksForPaperDates } from "./timeCheck";
-import { askOverPastedContent, asksForTheWeb, needsWebPrepass, personWordsOutsidePaste } from "./webPrepass";
+import { askOverPastedContent, asksForThePastedLink, asksForTheWeb, needsWebPrepass, personWordsOutsidePaste } from "./webPrepass";
 
 /**
  * The tools that reach the live web from a chat turn. Kept in step with
@@ -285,9 +285,12 @@ const FORCED_RULES: ForcedRule[] = [
   {
     tool: "plan_dates",
     why: "asked only WHEN this happens",
+    // A paper ask only competes when there is a paper on the job: its tool is never
+    // forced without one. "Work out when I can do this: ... then pay the deposit ..."
+    // reads as a money ask and a dates ask, and used to lose its dates to the calculator.
     when: (a, f) =>
       a.schedule && !f.draftGateOpen && !a.explicitDocument && !f.browserTurn && !a.diagram &&
-      !a.paperWrite && !a.paperChanges && !a.paperDates && !a.paperMoney && !a.paperParties && !f.codeRequest,
+      !(f.paperOnJob && (a.paperWrite || a.paperChanges || a.paperDates || a.paperMoney || a.paperParties)) && !f.codeRequest,
   },
   {
     tool: "render_document",
@@ -398,7 +401,24 @@ export function selectTools(turn: ToolSelectTurn): ToolSelection {
   // not only the make-verb ones — the eval h01b's trailing "Also, check online
   // whether…" is the person's own words and keeps the web. H-01's lesson stands:
   // the note-shaped paste itself is never read for a web ask.
-  const webAsk = asksForTheWeb(personWordsOutsidePaste(str(turn.message)) ?? str(turn.message));
+  const judgedAsk = personWordsOutsidePaste(str(turn.message)) ?? str(turn.message);
+  // This is the read the pre-pass itself makes (step 5). Defect 2 (room 16905):
+  // "the same question alone gets the web" has to hold AFTER material too, so a
+  // live-world question that the pre-pass would search for ("What's the weather
+  // in Miami tomorrow?") is part of the web ask even though the URL/lookup/verb
+  // tests in `asksForTheWeb` miss it. Only a turn whose ask is ABOUT the material
+  // — summarize this, what did we decide — loses the web.
+  const prepassWanted = needsWebPrepass({
+    surface: str(turn.surface) === "voice" ? "voice" : "text",
+    lockdown: facts.lockdown === true,
+    orchestrating: facts.orchestrating === true,
+    message: str(turn.message),
+    earlierAsks: turn.earlierTurns ?? [],
+    wantsLibraryFile: facts.wantsLibraryFile === true,
+  });
+  // Defect 1 (room 16905): an ask that points back at the pasted link ("read the
+  // link", "the link above", "that URL") is a web ask with no URL of its own.
+  const webAsk = asksForTheWeb(judgedAsk) || asksForThePastedLink(judgedAsk) || prepassWanted;
   const webBarred = material && !webAsk;
   if (material) {
     reasons.push(
@@ -437,17 +457,10 @@ export function selectTools(turn: ToolSelectTurn): ToolSelection {
   }
 
   // ── 5. The web pre-pass ────────────────────────────────────────────
-  // The same read the prepass always used, then the hard rule on top of it:
-  // on pasted material the harness does not search, so no "Source:" line can be
-  // earned from a page the turn was never given.
-  const prepassWanted = needsWebPrepass({
-    surface: str(turn.surface) === "voice" ? "voice" : "text",
-    lockdown: facts.lockdown === true,
-    orchestrating: facts.orchestrating === true,
-    message: str(turn.message),
-    earlierAsks: turn.earlierTurns ?? [],
-    wantsLibraryFile: facts.wantsLibraryFile === true,
-  });
+  // The same read the prepass always used (made in step 2, where the hard rule
+  // needs it too), then the hard rule on top of it: on pasted material the
+  // harness does not search, so no "Source:" line can be earned from a page the
+  // turn was never given.
   const webPrepass = prepassWanted && !webBarred;
   reasons.push(
     webPrepass

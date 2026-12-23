@@ -178,6 +178,35 @@ jobs:
       - name: Probe — relocated toolbar nav links stay styled (Bug B)
         run: node scripts/test-toolbar-nav-links.mjs
 
+      # CR-85 (owner brief 17486, reviewer pins 17488): the follow-through
+      # ("Your next steps") gate is deterministic by contract — a date survives
+      # only as stated, ungrounded wording is labelled, a model failure falls
+      # back to the derivation, and a document with neither stated dates nor
+      # actionable text yields no card. scripts/test-follow-through.ts pins
+      # every one of those promises with no network and no server. Same rule as
+      # Bug 5 and #410 above: a test wired to nothing only fails when a person
+      # runs it.
+      - name: Test — follow-through gate (CR-85)
+        run: npx tsx scripts/test-follow-through.ts
+
+      # CR-85 reviewer HOLD 17504 §2: a later approve that derives nothing
+      # must clear the previous card, not leave it on screen, on reload and in
+      # the prompt block. scripts/test-follow-through-approve.mjs slices the
+      # real onApproveDraft() out of talk.html and runs it in a vm against
+      # stubs — hermetic, no network, no server. Same wiring rule: a test
+      # wired to nothing only fails when a person runs it.
+      - name: Test — follow-through approve clear (CR-85)
+        run: node scripts/test-follow-through-approve.mjs
+
+      # CR-85 follow-up (QA live run, room 17850/17873): the complaint draft
+      # never carries an invented current-date line, and the next-steps card
+      # never lists past events or narration. Pin both: the narrow strip
+      # (year-aware, Eastern-day, note-shaped) + the Dates traced backstop,
+      # and the derivation/gate content rules (a date attaches to a step only
+      # when the document ties it; future steps and their dates survive).
+      - name: Test — complaint current-date strip (CR-85 follow-up)
+        run: npx tsx scripts/test-complaint-current-date.ts
+
       # The Sketch tool fixes (#410) shipped 396 pixel-level checks in
       # scripts/probe-sketch-tools.mjs and wired the file to nothing: it passed or
       # failed only when a person ran it, so a Sketch regression could reach live QA
@@ -493,6 +522,38 @@ jobs:
           probe_rc=$?
           set -e
           if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/soft-nav-server.log; fi
+          exit "$probe_rc"
+
+      # Music studio opened on its own lost the website's header (no Talk box, search or
+      # row of places): it hops to its ?job= address while the header is on its way, and
+      # the hop took the header's placeholder with the page it left. The probe holds Talk's
+      # answer until the hop has happened, so it fails the same way on every machine.
+      - name: Probe — the header survives a page that hops while it is on its way
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          cp node_modules/@electric-sql/pglite/dist/pglite.data \
+             node_modules/@electric-sql/pglite/dist/pglite.wasm \
+             node_modules/@electric-sql/pglite/dist/initdb.wasm \
+             .output/server/_libs/
+          PORT=8266 AGENT_RELAY_DEV_MAIL=1 \
+            BETTER_AUTH_URL=http://127.0.0.1:8266 \
+            BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8266 \
+            BETTER_AUTH_SECRET=ci-head-hop-secret \
+            BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" \
+            node .output/server/index.mjs > /tmp/head-hop-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8266/buzzy/talk; then break; fi
+            sleep 2
+          done
+          set +e
+          BZ_MAIL_LOG="$PWD/.data/outbound-mail.jsonl" node scripts/probe-head-survives-hop.mjs http://127.0.0.1:8266
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -ne 0 ]; then tail -60 /tmp/head-hop-server.log; fi
           exit "$probe_rc"
 
       # The settings gear must never land on a Places label (owner QA, 24 Nov 2026).

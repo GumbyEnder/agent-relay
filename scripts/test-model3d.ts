@@ -17,6 +17,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import { cleanBoardView, type BoardViewItem } from "../src/lib/buzzy/boardView";
 
 process.env.BZ_MESHY_KEY = "msy_test";
 
@@ -55,11 +56,143 @@ const asks = (c: unknown, names?: string[]) => {
 
 console.log("What a model is made from");
 
+const boardView = (items: Array<Pick<BoardViewItem, "id" | "kind" | "title"> & Partial<BoardViewItem>>, offItems: typeof items = []) => cleanBoardView({
+  v: 1,
+  items: items.map((item) => ({ x: 0, y: 0, w: 200, h: 120, d: 0, ...item })),
+  offItems: offItems.map((item) => ({ x: 0, y: 0, w: 200, h: 120, d: 0, ...item })),
+})!;
+
+ok("BZ044: a bare ordinal resumes the pending 3D question in the order it offered", async () => {
+  const seen = [look(201, "Robot front", "A robot, front."), look(202, "Robot side", "A robot, side.")];
+  const request = "make this a low-poly 3D model in T-pose";
+  const base = { message: request, pointed: null, attached: [201, 202], connected: [], seen, onBoard: [], newestMade: null, boardText: "", load: async () => PIC };
+  const asked = await P.planModel3d(base);
+  if (!("error" in asked) || asked.code !== "which_picture") throw new Error("expected clarification");
+  const history = [{ role: "user", content: request }, { role: "assistant", content: asked.error, model: "model3d-clarification" }];
+  for (const [answer, id] of [["the second one", 202], ["the first picture.", 201], ["The last one!", 202], ["2nd photo", 202]] as const) {
+    const clarification = P.model3dClarificationReply(answer, history);
+    truthy(clarification, answer);
+    const loaded: number[] = [];
+    const result = await P.planModel3d({ ...base, message: clarification!.request, clarification, attached: [], inChat: [202, 201], seen: [...seen].reverse(), onBoard: [202, 201], load: async (id) => { loaded.push(id); return PIC; } });
+    if ("error" in result) throw new Error(result.error);
+    eq([result.plan.kind, result.from?.ids, loaded, result.plan.purpose, result.plan.pose], ["image", [id], [id], "lowpoly", "t-pose"], answer);
+  }
+  // Invalid choices stay pending and do not load a picture or write a text model.
+  for (const altered of [seen, [seen[0]!], [seen[0]!, { ...seen[1]!, label: "Renamed picture" }], [...seen, look(203, "Robot side", "Another robot.")]]) {
+    const clarification = P.model3dClarificationReply(altered === seen ? "the fourth one" : "the second one", history)!;
+    let calls = 0;
+    const result = await P.planModel3d({ ...base, message: clarification.request, clarification, attached: [], seen: altered, onBoard: altered.map((s) => s.id), load: async () => { calls++; return PIC; }, write: async () => { calls++; return "A robot"; } });
+    truthy("error" in result && result.code === "which_picture", JSON.stringify(result));
+    eq(calls, 0, "invalid choice starts nothing:");
+  }
+  for (const unrelated of [[], history.slice(0, 1), [...history, { role: "user", content: "hello" }], [...history, { role: "user", content: "hello" }, { role: "assistant", content: "Hi" }], [{ role: "user", content: request }, { role: "assistant", content: asked.error }]]) {
+    eq(P.model3dClarificationReply("the second one", unrelated), null, "no pending harness question:");
+  }
+  for (const answer of ["don't use the second one", "the second one is wrong", "what is the second one?", "cancel", "make a picture of the second one"]) eq(P.model3dClarificationReply(answer, history), null, answer);
+  const retry = [...history, { role: "user", content: "the fourth one" }, history[1]!];
+  eq(P.model3dClarificationReply("the second one", retry)?.request, request, "a correction retains the original requirements:");
+  const quoted = P.choosePictures({ ...base, message: "make this a 3D model", seen: [look(201, "Robot “front”", ""), seen[1]!, look(203, "front", "")], clarification: { question: 'Which picture should the 3D model be made from: “Robot “front”” or “Robot side”? Say, for example, “make the 3D model from Robot “front””', at: 0 } });
+  asks(quoted); // A quote inside a label must never shift the ordinal to another picture.
+});
+
+ok("BZ043: a generic 3D request never loads a picture joined only to an unrelated step", async () => {
+  const view = boardView([
+    { id: "photo", kind: "Picture", title: "Helicopter concept", file: 121, to: ["poem"] },
+    { id: "poem", kind: "Skill", title: "Write a poem", from: ["photo"] },
+    { id: "model", kind: "Skill", title: "Make a 3D model" },
+  ]);
+  const loaded: number[] = [];
+  const connected = P.picturesConnectedTo3d([121], view);
+  eq(connected, [], "the poem's picture is not a 3D input:");
+  const result = await P.planModel3d({
+    message: "make a 3D model", pointed: null, attached: [], connected,
+    seen: [look(121, "Helicopter concept", "A green helicopter.")], onBoard: [121], newestMade: null,
+    boardText: "Into the step “Write a poem”:\n- Picture — Helicopter concept",
+    load: async (id) => { loaded.push(id); return PIC; }, write: async () => "An object described in words.",
+  });
+  if ("error" in result) throw new Error(result.error);
+  eq([result.plan.kind, result.plan.images, result.from, loaded], ["text", [], null, []], "no unrelated picture sent:");
+});
+
+ok("BZ043: only the 3D branch's pictures feed a model, including multiple views", () => {
+  const view = boardView([
+    { id: "unrelated", kind: "Picture", title: "Beach", file: 120, to: ["poem"] },
+    { id: "poem", kind: "Skill", title: "Write a poem" },
+    { id: "front", kind: "Picture", title: "Robot front", file: 121, to: ["model"] },
+    { id: "side", kind: "Picture", title: "Robot side", file: 122 },
+    { id: "model", kind: "Skill", title: "Make a 3D model", from: ["side"] },
+  ]);
+  const connected = P.picturesConnectedTo3d([120, 121, 122, 121], view);
+  eq(connected, [121, 122], "only the model's inputs, once:");
+  const choice = P.choosePictures({
+    message: "make a 3D model from both views", pointed: null, attached: [], connected,
+    seen: [look(121, "Robot front", "A robot from the front."), look(122, "Robot side", "A robot from the side.")],
+    onBoard: [120, 121, 122], newestMade: null,
+  });
+  eq(choice && "ids" in choice ? choice.ids : choice, [121, 122], "the two robot views:");
+});
+
+ok("BZ043: directed chains, off-screen steps and areas retain their 3D inputs without sibling branches", () => {
+  const view = boardView([
+    { id: "photo", kind: "Picture", title: "Concept", file: 121, to: ["look"] },
+    { id: "look", kind: "Skill", title: "Look closely", to: ["model", "poem"], from: ["model"] },
+    { id: "other", kind: "Picture", title: "Unrelated", file: 122, to: ["poem"] },
+    { id: "poem", kind: "Skill", title: "Write a poem" },
+    { id: "group", kind: "Area", title: "Views", to: ["model"] },
+    { id: "grouped", kind: "Picture", title: "Side", file: 123, area: "group" },
+  ], [
+    { id: "model", kind: "Skill", title: "Meshzilla", gist: "Make a 3D model", from: ["look"] },
+  ]);
+  eq(P.picturesConnectedTo3d([121, 122, 123], view), [121, 123], "upstream only, even with a cycle:");
+});
+
+ok("BZ043: missing graph evidence and completed outputs do not turn all connected pictures into 3D sources", () => {
+  eq(P.picturesConnectedTo3d([121], null), [], "no snapshot:");
+  const photo = { id: "photo", kind: "Picture", title: "Concept", file: 121, to: ["missing"] };
+  eq(P.picturesConnectedTo3d([121], boardView([photo])), [], "missing target:");
+  eq(P.picturesConnectedTo3d([121], boardView([
+    { ...photo, to: ["finished", "note"] },
+    { id: "finished", kind: "3D model", title: "3D model of a robot", file: 130 },
+    { id: "note", kind: "Note", title: "Make a 3D model" },
+  ])), [], "outputs and notes are not model-making steps:");
+});
+
+ok("BZ043: explicit picture choices still work when their board connection belongs to another step", () => {
+  const connected = P.picturesConnectedTo3d([121], boardView([
+    { id: "photo", kind: "Picture", title: "Helicopter concept", file: 121, to: ["poem"] },
+    { id: "poem", kind: "Skill", title: "Write a poem" },
+  ]));
+  const base = { message: "make a 3D model", pointed: null, attached: [], connected, seen: [look(121, "Helicopter concept", "A green helicopter.")], onBoard: [121], newestMade: null };
+  for (const input of [{ ...base, pointed: 121 }, { ...base, attached: [121] }, { ...base, message: "make a 3D model from Helicopter concept" }]) {
+    const choice = P.choosePictures(input);
+    eq(choice && "ids" in choice ? choice.ids : choice, [121], "explicitly chosen picture:");
+  }
+});
+
 ok("the picture they point at, add or join wins — in that order", () => {
   const base = { message: "make it a 3D model", seen: [], onBoard: [], newestMade: null };
   eq(P.choosePictures({ ...base, pointed: 7, attached: [8], connected: [9] })?.ids, [7], "pointed:");
   eq(P.choosePictures({ ...base, pointed: null, attached: [8], connected: [9] })?.ids, [8], "added:");
   eq(P.choosePictures({ ...base, pointed: null, attached: [], connected: [9] })?.why, "connected", "joined:");
+});
+
+ok("BZ039: repeated uploads count from their last addition, as they do in History", () => {
+  const base = { pointed: null, connected: [], seen: [], onBoard: [], newestMade: null };
+  const cases: Array<[number[], number[]]> = [
+    [[7, 8, 7], [8, 7]],
+    [[7, 8, 7, 8], [7, 8]],
+    [[7, 7, 7], [7]],
+    [[7, 8], [7, 8]],
+  ];
+  for (const [attached, ordered] of cases) {
+    for (const [ordinal, id] of [["first", ordered[0]], ["last", ordered.at(-1)]] as const) {
+      const message = `make a 3D model from the ${ordinal} photo I uploaded`;
+      const added = P.choosePictures({ ...base, message, attached });
+      const history = P.choosePictures({ ...base, message, attached: [], inChat: [...ordered].reverse() });
+      eq(added?.ids, [id], `${attached}, ${ordinal} before reopening:`);
+      eq(added?.ids, history?.ids, `${attached}, ${ordinal} after reopening:`);
+    }
+  }
 });
 
 ok("\"take a look at the helicopter … make it a 3D model\" finds the picture of a helicopter by what is in it", () => {
@@ -124,6 +257,88 @@ ok("never a photo the words didn't point at: the reviewer's cases (final review,
   eq(P.choosePictures({ message: "make a low poly version of this in gold", pointed: null, attached: [80], connected: [], seen: [look(80, "IMG_9.jpg", "A helicopter.")], onBoard: [], newestMade: null })?.ids, [80], "a look:");
 });
 
+ok("BZ038: an output pose keeps the pointed source and reaches the 3D maker", async () => {
+  const seen = [look(7, "IMG_0007.png", "A cartoon robot standing with its arms down.")];
+  const base = { pointed: 7, attached: [], connected: [], seen, onBoard: [7], newestMade: null, boardText: "" };
+  for (const [instruction, pose] of [
+    ["in T-pose", "t-pose"], ["in a T pose", "t-pose"], ["into a tpose", "t-pose"],
+    ["as a T-pose", "t-pose"], ["in A-pose", "a-pose"], ["in an A pose", "a-pose"],
+  ]) {
+    const loaded: number[] = [];
+    const result = await P.planModel3d({
+      ...base, message: `make this a 3D model ${instruction}`,
+      load: async (id) => { loaded.push(id); return PIC; },
+      write: async () => { throw new Error("a pointed picture must not fall back to words"); },
+    });
+    if ("error" in result) throw new Error(`${instruction}: ${result.error}`);
+    eq([result.from?.ids, result.from?.why, result.plan.kind, result.plan.images, loaded], [[7], "pointed", "image", [PIC], [7]], instruction);
+    eq(result.plan.pose, pose, "the requested output pose:");
+    eq(M.meshyRequest(result.plan).body.pose_mode, pose, "the pose reaches the maker:");
+  }
+  eq(P.choosePictures({ ...base, message: "make this robot a 3D model in T-pose" })?.ids, [7], "a matching subject survives:");
+  asks(P.choosePictures({ ...base, message: "make this helicopter a 3D model in T-pose" }), ["IMG_0007.png"]);
+});
+
+ok("BZ038: output poses do not select a different source or resolve ambiguity", () => {
+  const seen = [look(7, "IMG_0007.png", "A cartoon robot with its arms down."), look(8, "IMG_0008.png", "A cartoon robot in T-pose.")];
+  const base = { pointed: null, attached: [], connected: [], seen, onBoard: [7, 8], newestMade: null };
+  eq(P.choosePictures({ ...base, pointed: 7, message: "make this robot a 3D model in T-pose" })?.ids, [7], "the pointed robot stays:");
+  asks(P.choosePictures({ ...base, message: "make a 3D model from the robot photo, in T-pose" }), ["IMG_0007.png", "IMG_0008.png"]);
+  eq(P.choosePictures({ ...base, message: "make a 3D model from IMG_0007.png in T-pose" })?.ids, [7], "a named source stays:");
+});
+
+ok("output colours never choose between source pictures (BZ037)", () => {
+  const seen = [look(131, "IMG_0131.jpg", "A red wooden chair."), look(132, "IMG_0132.jpg", "A gold metal chair.")];
+  const base = { pointed: null, attached: [], connected: [], seen, onBoard: [131, 132], newestMade: null };
+  for (const location of [{}, { attached: [131, 132] }, { connected: [131, 132] }, { inChat: [132, 131] }]) {
+    const names = "inChat" in location ? ["IMG_0132.jpg", "IMG_0131.jpg"] : ["IMG_0131.jpg", "IMG_0132.jpg"];
+    for (const change of ["but in gold", "but with gold", "but painted gold", "but made of gold", "but gold", "but make it gold", "paint it gold", "colour it gold", "color it gold"]) {
+      asks(P.choosePictures({ ...base, ...location, message: `make a 3D model from the chair photo, ${change}` }), names);
+    }
+    asks(P.choosePictures({ ...base, ...location, message: "the chair photo, but in gold" }), names);
+    eq(P.choosePictures({ ...base, ...location, message: "make a 3D model from the red chair photo, but in gold" })?.ids, [131], "red names the source; gold changes the output:");
+    eq(P.choosePictures({ ...base, ...location, message: "make a 3D model in gold from the red chair photo" })?.ids, [131], "output colour before the source:");
+    eq(P.choosePictures({ ...base, ...location, message: "make a 3D model from the gold chair photo" })?.ids, [132], "a source colour still identifies a picture:");
+    eq(P.choosePictures({ ...base, ...location, message: "make a 3D model from the gold chair photo, but in gold" })?.ids, [132], "the same colour can name the source and change the output:");
+    eq(P.choosePictures({ ...base, ...location, message: "make a 3D model from only red chair photos" })?.ids, [131], "a source limit is not an output change:");
+  }
+});
+
+ok("source colours after in, with, made of or painted still identify the picture (BZ037 review)", () => {
+  const seen = [look(131, "IMG_0131.jpg", "A red chair made of wood, with red fabric."), look(132, "IMG_0132.jpg", "A gold chair made of metal.")];
+  const base = { pointed: null, attached: [], connected: [], seen, onBoard: [131, 132], newestMade: null };
+  for (const location of [{}, { attached: [131, 132] }, { connected: [131, 132] }, { inChat: [132, 131] }]) {
+    for (const source of ["the chair in red", "the chair with red fabric", "the chair painted red", "the chair coloured red", "the chair colored red", "the chair made of wood"]) {
+      for (const output of ["", ", but in gold"]) {
+        eq(P.choosePictures({ ...base, ...location, message: `make a 3D model from ${source}${output}` })?.ids, [131], `source description survives: ${source}${output}`);
+      }
+    }
+    for (const source of ["the chair in gold", "the chair painted gold", "the chair made of metal", "the chair photo, in gold", "the chair photo, painted gold", "the chair photo, made of metal"]) {
+      eq(P.choosePictures({ ...base, ...location, message: `make a 3D model from ${source}` })?.ids, [132], `a bare description is not an output change: ${source}`);
+    }
+  }
+});
+
+ok("output colour stays on the 3D plan, and an ambiguous source is never loaded (BZ037)", async () => {
+  const seen = [look(131, "IMG_0131.jpg", "A red wooden chair."), look(132, "IMG_0132.jpg", "A gold metal chair.")];
+  const loaded: number[] = [];
+  const base = {
+    pointed: null, attached: [], connected: [], seen, onBoard: [131, 132], newestMade: null, boardText: "",
+    load: async (id: number) => { loaded.push(id); return PIC + id; },
+    write: async () => { throw new Error("a picture request must not fall back to words"); },
+  };
+  const ambiguous = await P.planModel3d({ ...base, message: "make a 3D model from the chair photo, but in gold" });
+  truthy("error" in ambiguous && ambiguous.code === "which_picture", JSON.stringify(ambiguous));
+  eq(loaded, [], "no source is loaded on a guess:");
+  for (const source of ["the red chair photo", "IMG_0131.jpg", "the chair in red", "the chair painted red"]) {
+    const result = await P.planModel3d({ ...base, message: `make a 3D model from ${source}, but in gold` });
+    if ("error" in result) throw new Error(result.error);
+    eq([result.from?.ids, result.plan.images, result.plan.texturePrompt], [[131], [PIC + 131], "in gold"], "the original picture and requested output colour:");
+    eq(M.meshyRequest(result.plan).body.texture_prompt, "in gold", "the output colour reaches the maker:");
+  }
+  eq(loaded, [131, 131, 131, 131], "only the named source was loaded:");
+});
+
 ok("the latest review's cases: the right picture, or a question — never another picture (review of 461c6ce)", () => {
   const A = look(91, "IMG_0091.jpg", "A wooden chair."), B = look(92, "IMG_0092.jpg", "A wooden chair from behind.");
   // "from the first photo, not both photos": the first, alone.
@@ -177,6 +392,35 @@ ok("the focused review's wrong-photo cases (review of dc18c1b): never an exclude
   truthy(said && is3dRequest(said) && is3dRequest("make the 3D model from my words"), q.question);
   eq(ids(P.choosePictures({ message: said, pointed: null, attached: [], connected: [], seen: two, onBoard: [116, 117], newestMade: null })), [116], "the name they were given:");
   eq(P.choosePictures({ message: "make the 3D model from my words", pointed: null, attached: [], connected: [], seen: two, onBoard: [116, 117], newestMade: null }), null, "their words:");
+});
+
+ok("BZ034: ambiguity returns the planner's question without loading or describing a picture", async () => {
+  let loads = 0, writes = 0;
+  for (const seen of [[], [look(131, "Robot front", "A robot."), look(132, "Robot side", "A robot.")]]) {
+    const input = {
+      message: "make this a 3D model", pointed: null, attached: seen.map((p) => p.id), connected: [],
+      seen, onBoard: [], newestMade: null, boardText: "",
+      load: async () => { loads++; return PIC; },
+      write: async () => { writes++; return "Your 3D model is ready."; },
+    };
+    const choice = P.choosePictures(input);
+    truthy(choice && "ask" in choice, JSON.stringify(choice));
+    const planned = await P.planModel3d(input);
+    truthy("error" in planned && planned.code === "which_picture", JSON.stringify(planned));
+    if (choice && "ask" in choice && "error" in planned) eq(planned.error, choice.question, "exact question:");
+  }
+  eq([loads, writes], [0, 0], "no image load or model description:");
+});
+
+ok("BZ034: the chat returns and saves the clarification before calling the reply model", () => {
+  const server = readFileSync("src/lib/buzzy/server.ts", "utf8");
+  const beforeLlm = server.split("// ── Call LLM ──")[0]!;
+  const direct = beforeLlm.match(/if \(threeDRefusal\?\.code === "which_picture"[^{]*\{([\s\S]*?)return clarification;\s*\}/)?.[1];
+  truthy(direct, "the question must return before the reply model (including streamed and voice turns)");
+  truthy(/reply: replyText/.test(direct!) && /replyText = threeDRefusal.error/.test(direct!), "the planner's exact question is returned");
+  truthy(/INSERT INTO buzzy_chat_messages/.test(direct!) && /'assistant', \$\{replyText\}/.test(direct!), "history keeps the question");
+  truthy(/req.onText\?\.\(replyText\)/.test(direct!), "streamed text uses the question");
+  truthy(/readAloud\(req\.speech, replyText[,)]/.test(direct!), "voice reads the settled question");
 });
 
 ok("what is recorded is the picture actually sent (independent review, 2026-11-25)", async () => {
@@ -235,9 +479,121 @@ ok("views go together, the front one first", () => {
   eq(P.choosePictures({ message: "make a 3D model from these views", pointed: 1, attached: [], connected: [1, 2, 3], seen, onBoard: [], newestMade: null })?.ids, [2, 1, 3], "the set, front first, even with one pointed at:");
 });
 
+ok("both views of this uses the set containing the pointed picture (BZ035)", async () => {
+  const seen = [
+    look(121, "Robot side", "A robot seen from the side."), look(122, "Robot front", "A robot seen from the front."),
+    look(123, "Chair side", "A chair seen from the side."), look(124, "Chair front", "A chair seen from the front."),
+  ];
+  const base = { message: "make a 3D model from both views of this", seen, onBoard: [121, 122], newestMade: null, boardText: "" };
+  const loaded: number[] = [];
+  const plan = await P.planModel3d({
+    ...base, pointed: 121, attached: [123, 124], connected: [121, 122],
+    load: async (id) => { loaded.push(id); return `${PIC}${id}`; },
+  });
+  if ("error" in plan) throw new Error(plan.error);
+  eq([plan.from?.ids, plan.from?.why, plan.plan.kind], [[122, 121], "connected", "multi"], "the pointed set, front first:");
+  eq(loaded, [122, 121], "only the pointed picture's set is loaded:");
+  eq(plan.plan.images, [`${PIC}122`, `${PIC}121`], "only those pictures go to the maker:");
+  eq(P.choosePictures({ ...base, message: "both views of this", pointed: 121, attached: [123, 124], connected: [121, 122] })?.ids, [122, 121], "the reported wording:");
+  // The pointed set may instead be the uploads, even when another set is connected.
+  eq(P.choosePictures({ ...base, pointed: 123, attached: [123, 124], connected: [121, 122] })?.ids, [124, 123], "the pointed uploads:");
+  // A shared set supplied through both sources is still one unambiguous set.
+  eq(P.choosePictures({ ...base, pointed: 121, attached: [121, 122], connected: [122, 121] })?.ids, [122, 121], "the same set twice:");
+  eq(P.choosePictures({ ...base, pointed: null, attached: [123, 124], connected: [121, 122] })?.ids, [124, 123], "without a pointer, the uploads still win:");
+});
+
+ok("both views of this never substitutes a set missing the pointed picture (BZ035)", async () => {
+  const base = { message: "make a 3D model from both views of this", pointed: 125, seen: [], onBoard: [125], newestMade: null, boardText: "" };
+  const loaded: number[] = [];
+  const plan = await P.planModel3d({
+    ...base, attached: [123, 124], connected: [121, 122],
+    load: async (id) => { loaded.push(id); return PIC; },
+  });
+  truthy("error" in plan && plan.code === "which_picture", JSON.stringify(plan));
+  eq(loaded, [], "no unrelated picture is loaded:");
+  // The only set containing the pointer has one picture: don't use a different pair.
+  asks(P.choosePictures({ ...base, attached: [125], connected: [121, 122] }));
+  // Different sets containing the same picture still need a choice; don't guess a set.
+  asks(P.choosePictures({ ...base, attached: [125, 123], connected: [125, 121] }));
+  // Explicitly named sources keep working, independent of a pointer elsewhere.
+  eq(P.choosePictures({ ...base, message: "make a 3D model from both uploaded views", attached: [123, 124], connected: [121, 122] })?.ids, [123, 124], "explicit uploads:");
+  eq(P.choosePictures({ ...base, message: "make a 3D model from both views on my board", attached: [123, 124], connected: [121, 122] })?.ids, [121, 122], "explicit board:");
+});
+
+ok("BZ036: subject counts and output exclusions do not limit the source views", async () => {
+  const base = { pointed: null, attached: [141, 142, 143], connected: [], seen: [], onBoard: [], newestMade: null, boardText: "" };
+  for (const message of [
+    "make a 3D model of a four-legged robot from these views",
+    "make a 3D model of the four-legged robot from these views",
+    "make a 3D model of the 4-legged robot from these views",
+    "make a 3D model of a robot with both arms from these views",
+    "make a 3D model from these views without the antenna",
+    "make a 3D model from these views, except in gold",
+    "make a 3D model from these views, not both arms",
+    "make a 3D model from these views, only the first prototype",
+  ]) {
+    const loaded: number[] = [];
+    const result = await P.planModel3d({ ...base, message, load: async (id) => { loaded.push(id); return PIC; } });
+    if ("error" in result) throw new Error(`${message}: ${result.error}`);
+    eq([result.plan.kind, result.from?.ids, loaded], ["multi", base.attached, base.attached], message);
+  }
+  const seen = [look(141, "Robot side", "A four-legged robot from the side."), look(142, "Robot front", "A four-legged robot from the front."), look(143, "Robot rear", "A four-legged robot from behind.")];
+  const result = await P.planModel3d({ ...base, attached: [], connected: base.attached, seen, message: "make a 3D model of the four-legged robot from these views", load: async () => PIC });
+  if ("error" in result) throw new Error(result.error);
+  eq([result.plan.kind, result.from?.ids], ["multi", [142, 141, 143]], "described board pictures, front first:");
+});
+
+ok("BZ036: explicit picture counts and exclusions still constrain view selection", () => {
+  const base = { pointed: null, attached: [141, 142, 143], connected: [], seen: [], onBoard: [], newestMade: null };
+  for (const phrase of ["both views", "two views", "these two views", "all four of these photos", "these 4 views", "both uploaded views", "both front and side views", "five views", "six views"]) {
+    asks(P.choosePictures({ ...base, message: `make a 3D model from ${phrase}` }));
+  }
+  for (const phrase of ["these three views", "these 3 views", "all three of these photos"]) {
+    eq(P.choosePictures({ ...base, message: `make a 3D model from ${phrase}` })?.ids, base.attached, phrase);
+  }
+  for (const phrase of ["not both photos", "not both", "not both sides", "not all of these views", "except the side view", "except the back", "without the blurry photo", "only the first one"]) {
+    truthy(P.limitsPictures(phrase), phrase);
+  }
+  truthy(P.limitsPictures("except the beach", ["beach.jpg"]), "a named picture without repeating photo");
+  for (const phrase of ["without the antenna", "except in gold", "not both arms", "only the first prototype"]) {
+    truthy(!P.limitsPictures(phrase), phrase);
+  }
+  const result = P.choosePictures({ ...base, message: "make a 3D model from these views, except the first photo" });
+  asks(result);
+});
+
 ok("a picture that can't be sent is said plainly — never swapped for words", async () => {
   const r = await P.planModel3d({ message: "make this a 3D model", pointed: 9, attached: [], connected: [], seen: [look(9, "huge.tif", "")], onBoard: [9], newestMade: null, boardText: "", load: async () => null });
   truthy("error" in r && /can't be sent to the 3D maker/.test(r.error) && /huge\.tif/.test(r.error), JSON.stringify(r));
+});
+
+ok("BZ042: a refused view set names only the views that could not be read", async () => {
+  const seen = [look(31, "front view", "A robot, front."), look(32, "side view", "A robot, side."), look(33, "back view", "A robot, back.")];
+  for (const failed of [[31], [32], [33], [31, 33], [31, 32, 33]]) {
+    const loaded: number[] = [];
+    let writes = 0;
+    const result = await P.planModel3d({
+      message: "make a 3D model from these views", pointed: null, attached: [32, 33, 31], connected: [], seen, onBoard: [], newestMade: null,
+      boardText: "", load: async (id) => { loaded.push(id); return failed.includes(id) ? null : PIC; },
+      write: async () => { writes++; return "An unrelated model."; },
+    });
+    truthy("error" in result && result.code === "picture_unreadable" && !("plan" in result), JSON.stringify(result));
+    if (!("error" in result)) return;
+    for (const view of seen) eq(result.error.includes(`“${view.label}”`), failed.includes(view.id), `${failed}: ${view.label}:`);
+    truthy(/can't be sent to the 3D maker/.test(result.error) && /20 MB/.test(result.error), result.error);
+    eq(loaded, [31, 32, 33], "all selected views checked, front first:");
+    eq(writes, 0, "a refused view set never falls back to words:");
+  }
+});
+
+ok("BZ042: an unnamed unreadable view never borrows the readable view's name", async () => {
+  const result = await P.planModel3d({
+    message: "make a 3D model from these views", pointed: null, attached: [31, 32], connected: [],
+    seen: [look(31, "front view", "A robot, front.")], onBoard: [], newestMade: null, boardText: "",
+    load: async (id) => id === 31 ? PIC : null,
+  });
+  truthy("error" in result && result.code === "picture_unreadable", JSON.stringify(result));
+  if ("error" in result) truthy(!result.error.includes("front view") && /picture/.test(result.error), result.error);
 });
 
 ok("a rough sketch is cleaned up; anything else keeps its exact look; a look they ask for is passed on", () => {

@@ -88,6 +88,7 @@ stand-in model, the windowless browser and every known trap: `docs/beezilla/LOCA
 | Code Monkey's workshop (coding projects) | `docs/beezilla/CODE-MONKEY.md` |
 | BeeZilla animates pictures into GIFs and image sequences | `docs/beezilla/ANIMATE.md` |
 | Video books: an idea in, a narrated video of moving pictures out | `docs/beezilla/VIDEO-BOOK.md` |
+| The "How it works" box, pictures on the board, card colours, Show in folder | `docs/beezilla/SEE-HOW-IT-WORKS.md` |
 | Local signed-in testing, probes, CI hooks | `docs/beezilla/LOCAL-TESTING.md` |
 | Words | `docs/beezilla/GLOSSARY.md` |
 | Decisions | `docs/decisions/README.md` |

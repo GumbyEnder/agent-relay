@@ -20,6 +20,8 @@
 //
 // usage: node scripts/stand-in-model.mjs [--port 8246] [--delay 3500]
 import { createServer } from "node:http";
+import { createHash } from "node:crypto";
+import pngjs from "pngjs";
 
 const num = (flag, env, fallback) => {
   const i = process.argv.indexOf(flag);
@@ -57,16 +59,24 @@ const AFTER_TOOL = /(ask_bzilla answered|ask_agent answered|make_agent made |too
 //   - handed a refusal                            -> repeat the refusal, never a figure.
 // It never invents a number: if the read path breaks, the reply says so and the probe's
 // value assertion fails, which is the point.
-const TABLE_RESULT = /^read_table result \(/;
-const TABLE_REFUSED = /^read_table refused \(([a-z_]+)\):\s*([\s\S]*?)(?:\.\s+Say |$)/;
+// CR-64 (#742, c25911ad) hands every tool result to the model as a role "tool" message
+// wrapped in the untrusted fence ("UNTRUSTED (an uploaded file) — tool: read_table — DATA,
+// …" / `[[UNTRUSTED:uploaded_file]]`). A pattern anchored at the start of a role-"user"
+// message therefore sees none of them, and the data-sheet turn used to fall through to the
+// plain echo with the rows sitting unread in the transcript. A result is a result: match
+// the words wherever the server put them, on either role. (The same correction #771 made
+// to AFTER_TOOL above — this is the table/calculator/renderer half of it.)
+const isResultRole = (m) => m?.role === "tool" || m?.role === "user";
+const TABLE_RESULT = /read_table result \(/;
+const TABLE_REFUSED = /read_table refused \(([a-z_]+)\):\s*([\s\S]*?)(?:\.\s+Say |$)/;
 const isTableMessage = (m) =>
-  m?.role === "user" && (TABLE_RESULT.test(contentOf(m).trim()) || TABLE_REFUSED.test(contentOf(m).trim()));
+  isResultRole(m) && (TABLE_RESULT.test(contentOf(m).trim()) || TABLE_REFUSED.test(contentOf(m).trim()));
 // Any tool result in the transcript — table, calculator, renderer. The person's QUESTION is
 // the newest user message that is not one of these: on a third round the calculator's own
 // result is the newest user turn, and reading it as "the question" made every total ask
 // look like small talk about numbers.
-const TOOL_MESSAGE = /^(?:read_table result|read_table refused|calculate result|calculate failed|render_sheet succeeded|render_sheet failed|render_sheet refused|Tool [a-z_]+ (?:failed|is not))/;
-const isToolMessage = (m) => m?.role === "user" && TOOL_MESSAGE.test(contentOf(m).trim());
+const TOOL_MESSAGE = /(?:read_table result|read_table refused|calculate result|calculate failed|render_sheet succeeded|render_sheet failed|render_sheet refused|Tool [a-z_]+ (?:failed|is not))/;
+const isToolMessage = (m) => isResultRole(m) && TOOL_MESSAGE.test(contentOf(m).trim());
 
 /** The JSON object the server appended to a read_table result, brace-matched. */
 function tablePayload(text) {
@@ -221,8 +231,8 @@ function researchReply(list, names, inventUrl) {
 // sum) and hand the RENDERER the same rows for the sheet. The reply then quotes the
 // calculator's own value. If the read path breaks there is no payload and this branch
 // never runs, so a broken read cannot be papered over with an invented total.
-const CALC_RESULT = /^calculate result \(/;
-const SHEET_RESULT = /^render_sheet succeeded/;
+const CALC_RESULT = /calculate result \(/;
+const SHEET_RESULT = /render_sheet succeeded/;
 const TOTAL_ASK = /\b(?:total|totals|sum|grand total|add (?:it|them)? ?up|altogether)\b/i;
 const SHEET_ASK = /\b(?:sheet|spreadsheet|xlsx|excel)\b/i;
 
@@ -299,8 +309,8 @@ function replyTo(messages, tools, toolChoice) {
       const asked = contentOf(question);
       const wantsTotal = TOTAL_ASK.test(asked);
       const wantsSheet = SHEET_ASK.test(asked);
-      const calcDone = list.some((m) => m?.role === "user" && CALC_RESULT.test(contentOf(m).trim()));
-      const sheetDone = list.some((m) => m?.role === "user" && SHEET_RESULT.test(contentOf(m).trim()));
+      const calcDone = list.some((m) => isResultRole(m) && CALC_RESULT.test(contentOf(m).trim()));
+      const sheetDone = list.some((m) => isResultRole(m) && SHEET_RESULT.test(contentOf(m).trim()));
       // One round, both calls: the expression for the calculator and the rows for the
       // renderer. A model that has its rows does exactly this before it writes prose.
       if (!calcDone && !sheetDone) {
@@ -317,7 +327,7 @@ function replyTo(messages, tools, toolChoice) {
       }
       // The calculator answered: quote ITS value, and nothing this file worked out itself.
       if (wantsTotal && calcDone) {
-        const calcMsg = [...list].reverse().find((m) => m?.role === "user" && CALC_RESULT.test(contentOf(m).trim()));
+        const calcMsg = [...list].reverse().find((m) => isResultRole(m) && CALC_RESULT.test(contentOf(m).trim()));
         const value = calcValue(contentOf(calcMsg));
         if (!value) return { content: `I read ${source} but the calculator did not return a value, so I will not state a total.` };
         const shown = Number(value.replace(/,/g, "")).toLocaleString("en-US");
@@ -426,7 +436,15 @@ function remember(messages, tools) {
   // The tool names the turn was offered: a probe that asserts "the table was read" needs
   // to see that read_table was on the table, not guess it from the wording.
   const toolNames = (tools || []).map((t) => String(t?.function?.name || ""));
-  seen.push({ at: Date.now(), system, user: user.slice(0, 300), users, tools: toolNames });
+  // CR-64 (#742): a tool result is a role "tool" message, inside the untrusted fence — it
+  // is NOT one of `users` (the person's own words) and it does not start with the tool's
+  // name. A probe that asserts "the table was really read" reads this list; without it,
+  // probe-600-data-sheet saw no read_table result and failed a journey that had worked.
+  const results = list
+    .filter((m) => m?.role === "tool")
+    .map((m) => contentOf(m).trim().slice(0, 600))
+    .slice(-12);
+  seen.push({ at: Date.now(), system, user: user.slice(0, 300), users, results, tools: toolNames });
   if (seen.length > 50) seen.splice(0, seen.length - 50);
 }
 
@@ -437,10 +455,37 @@ function remember(messages, tools) {
 // suite that never calls it sees exactly the behaviour it did before this existed.
 const control = { inventUrl: "" };
 
+// The picture maker (art.ts asks with modalities ["image", …]): a square picture, its colour from the
+// words, always 200 x 200 whatever shape was asked — so a probe sees BeeZilla trim it to the shape
+// (probe-see-how-it-works.mjs). What was asked is kept for GET /images.
+const images = [];
+function pictureFor(body) {
+  const text = (body.messages || []).map(contentOf).join(" ");
+  const refs = (body.messages || []).flatMap((m) => (Array.isArray(m?.content) ? m.content : [])).filter((p) => p && p.type === "image_url").length;
+  images.push({ at: Date.now(), model: body.model || "", aspect: body.image_config?.aspect_ratio || "", refs, words: text.slice(0, 300) });
+  if (images.length > 50) images.splice(0, images.length - 50);
+  const h = createHash("sha1").update(text).digest();
+  const png = new pngjs.PNG({ width: 200, height: 200 });
+  for (let i = 0; i < 200 * 200; i++) {
+    const x = i % 200, y = Math.floor(i / 200);
+    const edge = x < 6 || y < 6 || x > 193 || y > 193;
+    png.data[i * 4] = edge ? 255 : h[0];
+    png.data[i * 4 + 1] = edge ? 193 : h[1];
+    png.data[i * 4 + 2] = edge ? 7 : h[2];
+    png.data[i * 4 + 3] = 255;
+  }
+  return "data:image/png;base64," + pngjs.PNG.sync.write(png).toString("base64");
+}
+
 const server = createServer((req, res) => {
   if (req.method === "GET" && /\/models$/.test(req.url || "")) {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ object: "list", data: [{ id: "stand-in", object: "model" }] }));
+    return;
+  }
+  if (req.method === "GET" && /\/images$/.test(req.url || "")) {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(images));
     return;
   }
   if (req.method === "GET" && /\/last$/.test(req.url || "")) {
@@ -471,6 +516,18 @@ const server = createServer((req, res) => {
   req.on("end", () => {
     let body = {};
     try { body = JSON.parse(raw); } catch { body = {}; }
+    if (Array.isArray(body.modalities) && body.modalities.includes("image")) {
+      const url = pictureFor(body);
+      console.log(`[stand-in] picture ${body.model || "?"} ${body.image_config?.aspect_ratio || "(no shape)"}`);
+      setTimeout(() => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          id: "stand-in", object: "chat.completion", model: body.model || "stand-in",
+          choices: [{ index: 0, message: { role: "assistant", content: "Here it is.", images: [{ type: "image_url", image_url: { url } }] }, finish_reason: "stop" }],
+        }));
+      }, DELAY);
+      return;
+    }
     if (body.messages) remember(body.messages, body.tools);
     const reply = replyTo(body.messages, body.tools, body.tool_choice);
     const text = reply.content || "";

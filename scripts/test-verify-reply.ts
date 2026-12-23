@@ -10,6 +10,7 @@
  */
 import { verifyReply, verifyReplyMode, VERIFY_POLICY, NO_DATE_LINE, VERIFY_REPLY_FLAG } from "../src/lib/buzzy/verifyReply";
 import { scanDates } from "../src/lib/buzzy/calendarDates";
+import { pinCalculatorFigures, fixWeekdayDateMismatches, stripUnreadCitations, stripBracketBlanks } from "../src/lib/buzzy/replyGuards";
 
 let failures = 0;
 let checks = 0;
@@ -103,6 +104,16 @@ expect("…and the reply asks rather than asserting a day", nextWedNoSource.text
 const thisFriday = verifyReply("See you this Friday.", { ownerText: ["See you this Friday."], today: TODAY_DATE }, "report");
 expect("'this Friday' is the Friday of the current week", thisFriday.items.find((i) => i.kind === "date")?.key, "2026-12-18");
 
+console.log("today's own date is grounded by the clock:");
+const saidToday = verifyReply("The kickoff is December 14th, 2026.", {
+  ownerText: ["When is the kickoff?"],
+  today: TODAY,
+}, "report");
+const todayItem = saidToday.items.find((i) => i.kind === "date");
+expect("stating today's date verifies", todayItem?.action, "pass");
+expect("…and its source is the clock", todayItem?.source, "today");
+expect("nothing else in the reply is flagged", saidToday.unverified.length, 0);
+
 console.log("a calculator figure matches and is not flagged:");
 const CALC = { expression: "1875 + 230.25", value: 2105.25 };
 const withCalc = verifyReply("Your total comes to $2,105.25.", {
@@ -134,6 +145,18 @@ const inventedTotal = verifyReply("The quote total is $2,400.", {
 }, "enforce");
 expect("an invented total is unverified", inventedTotal.unverified.length, 1);
 expect("…and it is marked, not deleted (money policy)", inventedTotal.text, "The quote total is $2,400 (unconfirmed).");
+
+console.log("a comma right after the amount is not part of the figure (CR-62 slice 2):");
+const commaAfterAmount = verifyReply("The quote total is $2,400, and we will invoice it.", {
+  toolResults: ["quote.csv total column: 2105.25"],
+  ownerText: ["Compare these two quotes."],
+  today: TODAY,
+}, "enforce");
+expect("the swallowed comma does not create a second money item", commaAfterAmount.items.filter((i) => i.kind === "money").length, 1);
+expect("…and the claim text is the amount alone", commaAfterAmount.items.find((i) => i.kind === "money")?.text, "$2,400");
+expect("…the mark lands right after the amount, not after the comma", commaAfterAmount.text, "The quote total is $2,400 (unconfirmed), and we will invoice it.");
+expect("…and the log quote carries the amount, not the comma", commaAfterAmount.log.some((l) => l.includes('"$2,400"')), true);
+expect("…and the log quote never carries the swallowed comma", commaAfterAmount.log.some((l) => l.includes('"$2,400,"')), false);
 
 console.log("a misquoted computed total is left to the calculator pin:");
 const misquoted = verifyReply("The total came to $2,100.", {
@@ -189,6 +212,32 @@ console.log("off is off:");
 const off = verifyReply(INVENTED, { ownerText: [], today: TODAY }, "off");
 expect("no items are read", off.items.length, 0);
 expect("the text is unchanged", off.text, INVENTED);
+
+console.log("the repair guards still run on verified output:");
+// verifyReply runs BEFORE the guards in the reply path. Report mode changes no text,
+// so each guard still sees — and still repairs — exactly what the verifier read.
+const weekday = verifyReply("Let's meet Tuesday, December 24th.", { today: TODAY }, "report");
+expect("the verifier leaves the weekday reply to the repair layer", weekday.text, "Let's meet Tuesday, December 24th.");
+expect("…and fixWeekdayDateMismatches still drops the impossible weekday", fixWeekdayDateMismatches(weekday.text, 2026), "Let's meet December 24th.");
+
+const misquote = verifyReply("The total came to $2,100.", {
+  toolResults: ["calculate: 1875 + 230.25 = 2105.25"],
+  calculator: [CALC],
+  today: TODAY,
+}, "report");
+expect("the verifier flags the misquoted total instead of patching it", misquote.unverified.some((i) => i.kind === "money"), true);
+expect("…and pinCalculatorFigures still pins it to the calculator's result", pinCalculatorFigures(misquote.text, [CALC]), "The total came to $2,105.25.");
+
+const cited = verifyReply("The file has three columns: name, amount, date.\n\nSource: https://docs.python.org/3/library/csv.html", {
+  ownerText: ["Read my quote.csv and summarise it."],
+  today: TODAY,
+}, "report");
+expect("the verifier flags the unread Source line without stripping it", cited.text.includes("docs.python.org"), true);
+expect("…and stripUnreadCitations still drops it", stripUnreadCitations(cited.text, []), "The file has three columns: name, amount, date.");
+
+const blanked = verifyReply("Set the thermostat to [Temperature].", { today: TODAY }, "report");
+expect("a bracket blank is not date, money or number-shaped, so nothing is flagged", blanked.unverified.length, 0);
+expect("…and stripBracketBlanks still fills it", stripBracketBlanks(blanked.text), "Set the thermostat to your temperature.");
 
 console.log("");
 if (failures > 0) {

@@ -486,8 +486,17 @@ html[data-bz-agent] #micBtn .tb-label { max-width: 26ch; overflow: hidden; text-
   html.bz-has-agents .wb-dock { flex: 1 1 600px; min-width: 600px; }
 }
 /* One line, clipped: a hint that is too long for the box must not wrap into a second line
-   (on a phone the box is narrow too). */
-html.bz-has-agents .wb-dock #chatInput::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+   (on a phone the box is narrow too). Not scoped to .wb-dock: with the board closed the
+   rail composer wraps the same way (review 16992 — second line cut off at 360/320). */
+html.bz-has-agents #chatInput::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Tablet with the rail: 72px rail + labelled mic (220px) + extras (162px) on one row
+   squeeze the field to ~198px, and the 16px placeholder (228px) wrapped and clipped
+   there too (closed-board pass, 2026-12-16). The rail owns the width; the mic goes
+   icon-only here exactly as it does at <=640 (talk.html). The button keeps its
+   accessible name via aria-label. */
+@media (max-width: 768px) {
+  html.bz-has-agents .talk-btn .tb-label { display: none; }
+}
 /* The face and name at the top left become the agent's. */
 .bz-brand .bz-agent-face { display: none; }
 html[data-bz-agent] .bz-brand .bz-face { display: none !important; }

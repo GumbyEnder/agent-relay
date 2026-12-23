@@ -281,7 +281,31 @@ check("…and an admission on the owner's behalf warns too", complaintChecks("We
 const invented = CLEAN_DRAFT.replace("placed on 3 November", "placed on 2 September");
 const dates = complaintChecks(invented, OWNER_TEXT).find((c) => c.id === "dates_sourced");
 check("a date the owner never gave warns", dates?.verdict === "warning", j(dates));
-check("…and names the date it caught", /2 september/.test((dates?.detail ?? "").toLowerCase()), dates?.detail);
+// datesIn canonicalises to "<3-letter month> <day>", so the caught date reads "sep 2".
+check("…and names the date it caught", /sep 2/.test((dates?.detail ?? "").toLowerCase()), dates?.detail);
+
+// QA live run (room 17813, job_7abfc4236c7b43cbbe): the draft timeline said
+// "December 2nd – December 21st" while the owner's history said "Dec 2" — the
+// old NAMED_DATE_RE needed a boundary right after the day digits, so neither
+// ordinal matched and an invented "December 21st" passed Dates traced with
+// "No date in the draft to trace."
+const ORDINAL_DRAFT = "Timeline: December 2nd – December 21st: period during which no response has been provided by our team.";
+const ORDINAL_OWNER = "It was delivered broken on Dec 2 and nobody has replied since.";
+const ordinalDates = complaintChecks(ORDINAL_DRAFT, ORDINAL_OWNER).find((c) => c.id === "dates_sourced");
+check("an invented ordinal date warns", ordinalDates?.verdict === "warning", j(ordinalDates));
+check(
+  "…and names the invented 21st, not the owner's Dec 2",
+  /dec 21/.test(ordinalDates?.detail ?? "") && !/dec 2(?!1)/.test(ordinalDates?.detail ?? ""),
+  ordinalDates?.detail,
+);
+check(
+  "…and an ordinal date the owner did give is not flagged",
+  complaintChecks("We got their email on December 2nd.", ORDINAL_OWNER).find((c) => c.id === "dates_sourced")?.verdict === "verified",
+);
+check(
+  "…and a full month name in the draft matches a short one in the history",
+  complaintChecks("The order was placed on November 3.", "They placed it on Nov 3.").find((c) => c.id === "dates_sourced")?.verdict === "verified",
+);
 
 check(
   "a check never returns a blocking verdict",

@@ -34,7 +34,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { PNG } from "pngjs";
 import jpeg from "jpeg-js";
 import { getSql, type Sql } from "@/lib/db";
-import { chatCompletion } from "./llm";
+import { chatCompletion, transportKind } from "./llm";
 import { generateImage, artConfigured, imageModel } from "./art";
 import { pictureDataUrl } from "./pictureChange";
 import { voiceCompletion, voiceAvailable } from "./voice";
@@ -46,14 +46,18 @@ import { getBrandKit } from "./profile";
 import { guardedPublicFetch, normalizeWebsiteUrl } from "./website";
 import { getWhiteboard, saveWhiteboard, cleanWhiteboard, type WhiteboardCard, type WhiteboardLink } from "./whiteboards";
 import { amountsIn } from "./budget";
+import { compactExactScenes, quoteStateAtWordBoundaries } from "./videoBookExactPlan";
+import type { SourceSpeechContext } from "./videoBook";
 import {
-  type BookAsk, type BookData, type BookFormat, type Beat, type CastMember, type Question, type Scene, type Shot,
-  NARRATOR, budgetView, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
-  emptySpend, estimateFormats, firstJson, fitMinutes, layoutBoard, missingShare, musicPrompt, priceTable, round2, sheetPrompt,
+  type BookAsk, type BookData, type BookFormat, type Beat, type CastMember, type Question, type QuoteCarry, type Scene, type Shot,
+  NARRATOR, NEUTRAL_CROWD, SOURCE_DIVINE_SPEAKER, isDivineSpeaker, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, planningCallCost, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
+  emptySpend, estimateFormats, firstJson, fitMinutes, splitSpeechBeats, layoutBoard, missingShare, musicPrompt, priceTable, round2, sheetPrompt,
   shotPrompt, shotsFromBeats, slug, spentDollars, suggestedBudget, timeScenes, voiceList, beatSeconds, cardPrefix,
-  coloursFromHtml, domainIn,
+  coloursFromHtml, domainIn, LINE_GAP, SCENE_GAP, LEAD_IN, isNarratorAlias, resolveRoleVoice, type VoiceEdit,
   type FormatEstimate, type Pillars,
 } from "./videoBook";
+
+import { originalSpeakerIds, quoteRemaining, validOriginalDialogue } from "./videoBookRefit";
 
 // ── The row ───────────────────────────────────────────────────────────────────────────────────
 
@@ -89,6 +93,8 @@ const MAX_SEARCHES = Math.max(0, Math.min(1000, Number(env("BZ_VB_MAX_SEARCHES")
 const STARTER_SEARCHES = 8;
 const PICTURE_TRIES = 2;
 const VOICE_TRIES = 2;
+const PROVIDER_RETRY_MS = 5 * 60_000;
+const PROVIDER_FAILURE_LIMIT = 6;
 
 export function newBookId(): string {
   return `vb_${randomBytes(12).toString("base64url").replace(/[^A-Za-z0-9]/g, "").slice(0, 14)}`;
@@ -177,6 +183,7 @@ export interface QuickBrief {
 
 const QUICK_SYSTEM = `You size up a request for a video book (a narrated video of pictures that slowly pan and zoom, with character voices, music and captions) or an audiobook. Reply with ONLY one JSON object, no other words:
 {"title": "a short title", "minutes": number (how long it should be to do the idea justice, 1-20; an existing text: about 150 spoken words a minute), "characters": number of recurring people or creatures who need a character sheet, "objects": number of recurring objects or places that need their own sheet, "audience": "your best guess", "look": "your best guess: realistic cinematic photographs / storybook watercolour / …", "wants": "videobook" | "audiobook" | "movie" | null (only if their words say), "text": "the existing text to read word for word, with a public-domain edition, e.g. 'Ezekiel 1 (World English Bible)', or '' for an original script", "rules": ["at most 4 rules this subject needs, each under 15 words, e.g. for Scripture: God is never shown with a face or a human body"], "questions": [{"ask": "a question whose answer would most change the result — about who it's for, what it should do for them, length, look or budget, never technology", "guess": "the answer you will go with if they don't reply", "options": ["2-4 short answers"]}] (3 or 4 questions, each under 15 words)}
+Ask only unresolved questions, and include the concrete default you will use for each. The recipe already gives each speaking character a distinct voice; never ask whether the narrator should read every role. Never ask for an explicit format again, and never ask how long a fixed passage should be. For audio-only work do not ask about visuals.
 Keep every value short. Reply with the JSON object only.`;
 
 export async function quickBrief(words: string, opts: { signal?: AbortSignal } = {}): Promise<QuickBrief> {
@@ -245,6 +252,8 @@ export interface Started {
   canMove: boolean;
   pictures: boolean;
   music: boolean;
+  fixedSeconds: number | null;
+  questions: Question[];
 }
 
 /** Can books be made here at all? (pictures need the picture maker; voices need the voice lane). */
@@ -272,6 +281,41 @@ export function budgetInWords(words: string): number | null {
   return dollarsSaid >= 1 && dollarsSaid <= 100_000 ? dollarsSaid : null;
 }
 
+function bookQuestions(questions: Question[], format: BookFormat, fixed: boolean): Question[] {
+  return questions.flatMap((q) => {
+    const prompt = [q.ask, ...q.options].join(" ");
+    const duration = /\b(?:how long|how many minutes|longer or shorter|run\s*time|length|duration)\b/i.test(prompt);
+    const castVoices = /\bnarrator\b/i.test(prompt) && /\b(?:cast|characters?|voices?|everyone)\b/i.test(prompt)
+      && /\b(?:or|instead|versus|vs|only|all)\b/i.test(prompt);
+    const eachOwnVoice = /\b(?:different|distinct|separate|individual|shared)\s+(?:character\s+)?voices?\b/i.test(prompt)
+      && /\b(?:cast|characters?)\b/i.test(prompt);
+    const formatPick = /\bformat\b/i.test(q.ask)
+      || (/\b(?:audio|audiobook)\b/i.test(prompt) && /\b(?:video|movie|film)\b/i.test(prompt));
+    const visuals = /\b(?:illustrat\w*|visual\w*|realistic|drawings?|cartoon|pictures?|images?|photographs?|look)\b/i.test(prompt);
+    if (castVoices || eachOwnVoice || fixed && duration || formatPick || format === "audiobook" && visuals) return [];
+    const guess = questionDefault(q);
+    return guess ? [{ ...q, why: "I'm going with: " + guess }] : [];
+  });
+}
+
+function questionDefault(q: Question): string {
+  return (q.answer || q.why.replace(/^I'm going with:\s*/i, "") || q.options[0] || "").trim();
+}
+
+function applyQuestionDefaults(d: BookData): void {
+  for (const q of d.questions) {
+    const answer = questionDefault(q);
+    if (!answer) continue;
+    const ask = q.ask;
+    if (/\b(?:audience|who is it for|who.{0,20}(?:listen|watch))\b/i.test(ask)) d.brief.audience = answer;
+    else if (/\b(?:purpose|what should it do|what should.{0,30}(?:take away|learn))\b/i.test(ask)) d.brief.purpose = answer;
+    else if (/\b(?:music|soundtrack|score)\b/i.test(ask)) d.pillars.music = answer;
+    else if (/\b(?:feel|tone|mood)\b/i.test(ask)) d.pillars.feel = answer;
+    else if (/\b(?:era|time period|when is it set)\b/i.test(ask)) d.pillars.era = answer;
+    else if (/\b(?:realistic|illustrated|visual|look)\b/i.test(ask)) d.pillars.look = answer;
+  }
+}
+
 export async function startVideoBook(opts: {
   userId: string;
   sessionId: string;
@@ -288,12 +332,21 @@ export async function startVideoBook(opts: {
   const pictures = artConfigured() && (rules ? rules.imagesPerDay > 0 : true);
   const music = musicAvailable() && (rules ? rules.musicSecondsPerDay > 0 : true);
   const canMove = false;   // moving shots in a book are the next step (docs/beezilla/VIDEO-BOOK.md, "Not yet")
-  const sizing = { characters: opts.brief.characters, objects: opts.brief.objects };
-  let format = chooseFormat(estimateFormats({ minutes: opts.brief.minutes, ...sizing }, prices), said, opts.ask.wants ?? opts.brief.wants, canMove);
+  const ref = bibleRef(opts.words, true) ?? (opts.brief.text ? bibleRef(opts.brief.text) : null);
+  const source = ref ? await fetchSourceText(ref, 5_000) : null;
+  const fixedSeconds = source ? fixedTextSeconds(source.text) : null;
+  let minutes = fixedSeconds == null ? opts.brief.minutes : fixedSeconds / 60;
+  const sizing = { characters: opts.brief.characters, objects: opts.brief.objects, fixedLength: fixedSeconds != null };
+  let format = chooseFormat(estimateFormats({ minutes, ...sizing }, prices), said, opts.ask.wants ?? opts.brief.wants, canMove);
   if (!pictures) format = "audiobook";
-  let minutes = opts.brief.minutes;
-  // Their own amount sizes the book: a shorter book that fits, never a bigger bill.
-  if (said != null) minutes = fitMinutes(format, said, { minutes, ...sizing }, prices);
+  const questions = bookQuestions(opts.brief.questions, format, fixedSeconds != null);
+  if (fixedSeconds == null) {
+    const runtime = questions.find((q) => /\b(?:how long|how many minutes|run\s*time|length|duration)\b/i.test(q.ask));
+    const guess = runtime && /\b(\d+(?:\.\d+)?)\s*(?:minutes?|mins?)\b/i.exec(questionDefault(runtime));
+    if (guess) minutes = clampMinutes(guess[1]);
+  }
+  // An original script may be shortened to fit a budget. The fixed words cannot.
+  if (said != null && fixedSeconds == null) minutes = fitMinutes(format, said, { minutes, ...sizing }, prices);
   const estimates = estimateFormats({ minutes, ...sizing }, prices);
   const chosenEstimate = estimates.find((e) => e.format === format)!;
   const suggested = suggestedBudget(await earlierBudgets(sql, opts.userId), chosenEstimate.dollars);
@@ -308,25 +361,28 @@ export async function startVideoBook(opts: {
       minutes,
       format,
       language: "English",
-      source: { kind: opts.brief.text ? "text" : "original", name: opts.brief.text },
+      source: source ? { kind: "text", name: source.name, url: source.url, edition: source.edition }
+        : { kind: opts.brief.text || ref ? "text" : "original", name: opts.brief.text || ref || "" },
     },
     pillars: { brand: "", palette: [], look: opts.brief.look, feel: "", emotion: "", writing: "", music: "", era: "", rules: opts.brief.rules },
     cast: [],
     scenes: [],
-    questions: opts.brief.questions,
+    questions,
+    ...(source ? { sourceText: source.text } : {}),
     research: { notes: [], sources: [], searches: 0 },
     spend: emptySpend(),
     written: {},
     log: [],
     inbox: [],
   };
+  applyQuestionDefaults(data);
   log(data, `Started from: "${opts.words.slice(0, 200)}"`);
   await sql`
     INSERT INTO buzzy_video_books (id, user_id, session_id, title, status, stage, budget_cents, data)
     VALUES (${id}, ${opts.userId}, ${opts.sessionId}, ${opts.brief.title}, 'running', 'plan',
             ${said == null ? null : Math.round(said * 100)}, ${JSON.stringify(data)}::jsonb)`;
   kick(id);
-  return { id, estimates, format, minutes, budget: said, starter: budgetView(null, emptySpend()).ceiling, suggested, canMove, pictures, music };
+  return { id, estimates, format, minutes, budget: said, starter: budgetView(null, emptySpend()).ceiling, suggested, canMove, pictures, music, fixedSeconds, questions };
 }
 
 // ── What the model and the page are told ──────────────────────────────────────────────────────
@@ -348,12 +404,12 @@ export function statusLine(row: BookRow): string {
   const made = p.total ? `${p.done} of ${p.total} scenes made` : "planning";
   if (row.status === "done") return `Finished: ${Math.max(1, Math.round(p.madeSeconds / 60))} min, ${p.total} scenes · spent ${dollars(b.spent)}`;
   if (row.status === "stopped") return `Stopped · ${made} · spent ${money}`;
-  if (row.status === "failed") return `Stopped by a problem: ${row.error ?? "unknown"} · ${made}`;
+  if (row.status === "failed") return `Stopped by a problem: ${row.error ?? "unknown"} · ${made} · spent ${money}`;
   if (row.status === "held") {
     const why = row.held_for === "budget"
       ? `waiting for your budget (the rest costs about ${dollars(restCost(row))})`
       : row.held_for === "quota" ? "today's picture or music limit is used up; I'll carry on when it resets"
-      : row.held_for === "provider" ? "the picture or voice maker isn't answering; I'll try again soon"
+      : row.held_for === "provider" ? (d.pictureFailures ?? 0) >= 2 ? PICTURE_PAUSE : `${makerWords(d.providerFailure?.maker)} isn't answering; I'll try again soon`
       : "waiting for your answer";
     return `${made} · ${why} · spent ${money}`;
   }
@@ -377,17 +433,18 @@ function stageWords(stage: string, d: BookData): string {
 
 /** What the rest of the book would cost from here (pictures, voices and music not yet made). */
 export function restCost(row: BookRow): number {
-  const d = row.data;
-  const prices = priceTable();
-  let pics = d.cast.filter((c) => !c.sheet && d.brief.format !== "audiobook").length;
-  let secs = 0;
-  for (const s of d.scenes) {
-    if (s.state === "done") continue;
-    const est = s.beats.length ? s.beats.reduce((t, b) => t + beatSeconds(b), 0) : (d.brief.minutes * 60) / Math.max(1, d.scenes.length);
-    secs += est;
-    if (d.brief.format !== "audiobook") pics += s.shots.length ? s.shots.filter((x) => !x.picture).length : Math.ceil(est / 7);
+  return quoteRemaining(row.data, Infinity, priceTable()).fullRemaining;
+}
+
+/** Quote the same proposed fit to the chat and to the durable job, without making a provider call. */
+export function continuationBudgetNote(row: BookRow): string {
+  const budget = budgetOf(row);
+  const fit = quoteRemaining(row.data, budget.left, priceTable());
+  if (fit.scenes !== row.data.scenes) {
+    return `${dollars(budget.ceiling)} is estimated to make a ${fit.minutes}-minute book with its ending; the full ${fit.fullMinutes} minutes would cost about ${dollars(budget.spent + fit.fullRemaining)} total. Say if you want the longer version instead. Actual costs can vary; the book does not authorize another paid step beyond the cap.`;
   }
-  return round2(pics * (prices.picture + prices.look) + (secs / 60) * (prices.voicePerMinute + prices.musicPerMinute + prices.planningPerMinute));
+  if (!fit.fits) return `The rest is estimated at ${dollars(fit.fullRemaining)} (${dollars(budget.spent)} already committed). No complete version is estimated to fit this amount without changing material that is already set. Waiting before more paid work.`;
+  return `About ${dollars(fit.remaining)} left to finish, plus ${dollars(budget.spent)} already committed, within the ${dollars(budget.ceiling)} ceiling.`;
 }
 
 /** The book, as the chat model is told about it on a turn in its conversation. */
@@ -395,25 +452,46 @@ export function bookContextBlock(row: BookRow): string {
   const d = row.data;
   const b = budgetOf(row);
   const open = d.questions.filter((q) => !q.answer).map((q) => `- ${q.ask}${q.why ? ` (${q.why})` : ""}`);
-  const cast = d.cast.map((c) => `${c.name}${c.voice ? ` (voice ${c.voice})` : ""}${c.sheet ? "" : " (sheet not made yet)"}`).join(", ");
+  const cast = d.cast.map((c) => `${c.name}${c.voice ? ` (voice ${c.voice})` : ""}${c.sheet || d.brief.format === "audiobook" ? "" : " (sheet not made yet)"}`).join(", ");
+  const starterWork = d.brief.format === "audiobook" ? "the first scene" : "the character sheets and the first scene";
   return [
     "",
     "",
     `THE VIDEO BOOK IN THIS CONVERSATION (id ${row.id}): "${d.brief.title}" — ${d.brief.format}, about ${d.brief.minutes} minutes, for ${d.brief.audience}.`,
     `Where it stands: ${statusLine(row)}.`,
-    `Budget: ${b.theirs ? `theirs, ${dollars(b.ceiling)}` : `not said yet — the starter ${dollars(b.ceiling)} covers the character sheets and the first minute`}; spent ${dollars(b.spent)}; left ${dollars(b.left)}; the rest would cost about ${dollars(restCost(row))}.`,
+    `Budget: ${b.theirs ? `theirs, ${dollars(b.ceiling)}` : `not said yet — the starter ${dollars(b.ceiling)} covers ${starterWork}`}; spent ${dollars(b.spent)}; left ${dollars(b.left)}; the rest would cost about ${dollars(restCost(row))}.`,
     cast ? `Cast: ${cast}.` : "",
     d.scenes.length ? `Scenes: ${d.scenes.map((s) => `${s.n}. ${s.title} (${s.state})`).join("; ")}.` : "",
     open.length ? `Questions still open (each has a guess BeeZilla is going with):\n${open.join("\n")}` : "",
-    `Watch it: /buzzy/video-book?id=${row.id} (and the player card on their Idea Board).`,
+    d.brief.format === "audiobook" ? `Listen at /buzzy/video-book?id=${row.id}.` : `Watch it: /buzzy/video-book?id=${row.id} (and the player card on their Idea Board).`,
     "Anything the person says about this book (an answer, a change, a budget, stop or keep going) has already been passed to it by the system this turn; say in a sentence or two what changes, what it costs, and that the rest keeps going. Never invent progress the status above doesn't show.",
   ].filter(Boolean).join("\n");
 }
 
 // ── Notes from the person ─────────────────────────────────────────────────────────────────────
 
-const STOP_WORDS = /^\s*(?:stop|pause|hold on|wait|cancel)(?:\s+(?:it|the (?:video ?book|book|video)|making it|for now))?\s*[.!]*\s*$/i;
+const STOP_WORDS = /^\s*(?:please\s+)?(?:stop|pause|hold on|wait|cancel)(?:\s+(?:it|the (?:video ?book|book|video)|making it|for now))?(?:\s+please)?\s*[.!]*\s*$/i;
 const GO_WORDS = /\b(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)\b/i;
+const GO_ONLY = /^\s*(?:(?:please|let['’]s)\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:\s+(?:with\s+)?(?:it|the (?:video ?book|book|video)))?(?:\s+please)?\s*[.!]*\s*$/i;
+const AMOUNT_ONLY = /\$\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*k\b)?|\busd\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|bucks|usd)\b|\b(?:(?:a|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)[ -]+){1,4}(?:dollars?|bucks)\b|\b\d[\d,]*(?:\.\d{1,2})?\b/gi;
+function budgetOnly(words: string): boolean {
+  const normalized = words.toLowerCase().replace(/’/g, "'").replace(AMOUNT_ONLY, "#").trim()
+    .replace(/^(?:(?:okay|ok|yes|sure)[,\s]+)+/, "")
+    .replace(/^go ahead(?:,\s*|\s+with\s+)/, "")
+    .replace(/^(?:you can\s+|i'll give (?:it|this)\s+)/, "")
+    .replace(/^#\s+(?:is fine|is good|works)[.!]*$/, "#");
+  return /^(?:please\s+)?(?:(?:let's\s+)?(?:use|spend|add|set|increase|raise|top\s*up)(?:\s+(?:the\s+)?budget)?(?:\s+(?:to|by|up to|at most))?\s+|(?:my\s+|the\s+)?budget(?:\s+(?:is|of))?\s+|(?:up to|at most|max(?:imum)?)\s+|another\s+)?#(?:\s+(?:more|extra|on top|tops|max(?:imum)?|budget|or less|at most))?(?:\s+(?:for|on)\s+(?:it|this|(?:the|this)\s+(?:video ?book|audio ?book|book|video)))?(?:\s+please)?[.!]*$/.test(normalized);
+}
+
+/** Bare control turns stand alone; a budget on a new maker request is not a book instruction. */
+export function isBookControl(words: string): boolean {
+  if (STOP_WORDS.test(words)) return true;
+  const text = words.trim().replace(/[.!?]+$/, "").trim();
+  if (/^(?:please\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:\s+(?:please|with (?:it|the book|the video book)))?$/i.test(text)) return true;
+  if (budgetInWords(text) == null) return false;
+  if (budgetOnly(text)) return true;
+  return /^(?:please\s+)?(?:(?:go ahead|keep going|continue|resume|carry on)\s+(?:with\s+)?|(?:spend|add|set (?:the )?budget(?: to)?|make it|use|budget(?: is|:)?)\s*|(?:up to|at most|maximum|max|another)\s+)*(?:(?:\$\s*|USD\s*)\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|bucks|USD))(?:\s+(?:more|extra|on top|please))?$/i.test(text);
+}
 
 /**
  * Something the person said in a conversation that has a book: a budget in their own words is applied
@@ -439,13 +517,19 @@ export async function noteFromPerson(sql: Sql, row: BookRow, words: string): Pro
     }
   } else {
     const trimmed = words.trim();
-    if (trimmed && !(said != null && trimmed.replace(/[$\d.,\s]|dollars?|bucks|usd|budget|spend|up to|at most|max(?:imum)?/gi, "").length < 3)) {
+    const explicitResume = GO_ONLY.test(trimmed);
+    if (trimmed && !isBookControl(trimmed) && !explicitResume && !(said != null && budgetOnly(trimmed))) {
       row.data.inbox.push({ at: new Date().toISOString(), words: trimmed.slice(0, 2000) });
       out.queued = true;
     }
     const wantsGo = GO_WORDS.test(words) || said != null || out.queued;
     // A change to a finished book makes it again where it changed (only what changed is remade).
-    if (wantsGo && (row.status === "stopped" || row.status === "held" || row.status === "failed" || (row.status === "done" && out.queued))) {
+    const exhausted = (row.data.providerFailure?.count ?? 0) >= PROVIDER_FAILURE_LIMIT || (row.data.pictureFailures ?? 0) >= 2;
+    if (wantsGo && (!exhausted || explicitResume) && (row.status === "stopped" || row.status === "held" || row.status === "failed" || (row.status === "done" && out.queued))) {
+      if (explicitResume) {
+        delete row.data.providerFailure;
+        delete row.data.pictureFailures;
+      }
       row.status = "running";
       row.held_for = null;
       row.resume_at = null;
@@ -529,9 +613,79 @@ export function resumeOnce(): void {
   void getSql().then((sql) => resumeBooks(sql)).catch(() => { firstResume = false; });
 }
 
+type ProviderMaker = NonNullable<BookData["providerFailure"]>["maker"];
+
+function makerWords(maker?: ProviderMaker): string {
+  switch (maker) {
+    case "writing": return "the writing model";
+    case "pictures": return "the picture maker";
+    case "voice": return "the voice maker";
+    case "music": return "the music maker";
+    default: return "a maker";
+  }
+}
+const PICTURE_PAUSE = "Pictures aren't coming through right now, so I've paused before spending more.";
+class FailedPictureAttempt extends Error {}
+
+function pictureFailed(row: BookRow, context: string, cause: unknown): string {
+  const error = cause instanceof Error ? cause : new Error(String(cause));
+  const stack = (error.stack ?? error.message).replace(/data:image\/[^\s)]+/gi, "[image data]");
+  console.error("[video-book] " + context, row.id, stack);
+  if (!(cause instanceof FailedPictureAttempt)) row.data.pictureFailures = (row.data.pictureFailures ?? 0) + 1;
+  const frames = stack.split("\n").slice(1).flatMap(frame => {
+    const hit = /^\s*at\s+(?:(.+?)\s+\()?(.+?):(\d+):(\d+)\)?$/.exec(frame);
+    if (!hit) return [];
+    const path = hit[2]!.replaceAll("\\", "/");
+    const file = path.split("/").at(-1) ?? "";
+    if (!path.includes("/src/lib/") && !/\/(?:\.output\/server|dist\/server)\/(?:chunks|_ssr)\//.test(path)
+        && !/(?:videoBook|pictureChange|entitlements|^art[.-]|^server[.-])/i.test(file)) return [];
+    return [(hit[1] || "<anonymous>") + " (" + file + ":" + hit[3] + ")"];
+  }).slice(0, 2);
+  const message = error.message.replace(/data:image\/[^\s)]+/gi, "[image data]").slice(0, 160);
+  log(row.data, context + " (" + message + ")" + (frames.length ? "; " + frames.join("; ") : "") + ".");
+  if ((row.data.pictureFailures ?? 0) >= 2) throw new Hold("provider", 0, PICTURE_PAUSE);
+  return message;
+}
+
 class Hold extends Error {
-  constructor(public why: HeldFor, public resumeInMs = 0, message = "") {
+  constructor(public why: HeldFor, public resumeInMs = 0, message = "", public maker?: ProviderMaker) {
     super(message || why);
+  }
+}
+
+function providerHold(maker: ProviderMaker): Hold {
+  return new Hold("provider", PROVIDER_RETRY_MS, `${makerWords(maker)} isn't answering`, maker);
+}
+
+function applyHold(row: BookRow, hold: Hold, now = Date.now()): void {
+  if (hold.why === "provider" && hold.maker) {
+    const previous = row.data.providerFailure;
+    const count = previous?.stage === row.stage && previous.maker === hold.maker ? previous.count + 1 : 1;
+    row.data.providerFailure = { stage: row.stage, maker: hold.maker, count };
+    if (count >= PROVIDER_FAILURE_LIMIT) {
+      row.status = "failed";
+      row.held_for = null;
+      row.resume_at = null;
+      row.error = `${makerWords(hold.maker)} didn't work after 6 tries over about half an hour; say keep going to try again`;
+      log(row.data, row.error);
+      return;
+    }
+  }
+  row.status = "held";
+  row.held_for = hold.why;
+  row.resume_at = hold.resumeInMs > 0 ? new Date(now + hold.resumeInMs).toISOString() : null;
+  if (hold.message && hold.message !== hold.why) log(row.data, hold.message);
+}
+
+async function attemptStep(sql: Sql, row: BookRow, step = oneStep): Promise<boolean> {
+  try {
+    const drawn = await step(sql, row);
+    delete row.data.providerFailure;
+    return drawn;
+  } catch (e) {
+    if (!(e instanceof Hold)) throw e;
+    applyHold(row, e);
+    return true;
   }
 }
 
@@ -548,20 +702,13 @@ async function runBook(id: string): Promise<void> {
       row = { ...fresh };
       let drawn = false;
       try {
-        drawn = await oneStep(sql, row);
+        drawn = await attemptStep(sql, row);
       } catch (e) {
-        if (e instanceof Hold) {
-          row.status = "held";
-          row.held_for = e.why;
-          row.resume_at = e.resumeInMs > 0 ? new Date(Date.now() + e.resumeInMs).toISOString() : null;
-          if (e.message && e.message !== e.why) log(row.data, e.message);
-        } else {
-          const msg = e instanceof Error ? e.message : String(e);
-          console.error("[video-book] step failed:", id, row.stage, msg);
-          row.status = "failed";
-          row.error = msg.slice(0, 300);
-          log(row.data, `Stopped by a problem at ${row.stage}: ${msg.slice(0, 200)}`);
-        }
+        const msg = e instanceof Error ? e.message : String(e);
+        console.error("[video-book] step failed:", id, row.stage, msg);
+        row.status = "failed";
+        row.error = msg.slice(0, 300);
+        log(row.data, `Stopped by a problem at ${row.stage}: ${msg.slice(0, 200)}`);
         drawn = true;
       }
       await mergeAndSave(sql, row);
@@ -582,10 +729,14 @@ async function runBook(id: string): Promise<void> {
  * Save the row, keeping anything the person changed meanwhile: a budget they set and words that
  * reached the inbox while this step ran win over the worker's older copy.
  */
-async function mergeAndSave(sql: Sql, row: BookRow): Promise<void> {
+export async function mergeAndSave(sql: Sql, row: BookRow): Promise<void> {
   const now = await getBook(sql, row.id);
   if (now) {
-    if (now.budget_cents !== row.budget_cents && now.updated_at > row.updated_at) row.budget_cents = now.budget_cents;
+    // A budget the person set is theirs. The worker never changes a budget after it loads the book, so any
+    // difference from the database means the person changed it, and it wins. (Timestamps are whole seconds
+    // in the database, so a note saved in the same second as the worker's copy used to lose the comparison
+    // and was overwritten.)
+    if (now.budget_cents !== row.budget_cents) row.budget_cents = now.budget_cents;
     const known = new Set(row.data.inbox.map((n) => n.at + n.words));
     for (const n of now.data.inbox) if (!known.has(n.at + n.words) && !row.data.handled?.includes(n.at)) row.data.inbox.push(n);
     if (now.status === "stopped" && row.status === "running") row.status = "stopped";
@@ -599,6 +750,7 @@ async function mergeAndSave(sql: Sql, row: BookRow): Promise<void> {
 async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
   const d = row.data;
   if (d.inbox.length) {
+    row.stage = "notes";
     await foldInbox(row);
     return true;
   }
@@ -607,11 +759,30 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
     await planBook(sql, row);
     return true;
   }
+  if (d.brief.format === "audiobook" && readsFixedText(d) && !d.deepResearched) {
+    d.researched = d.deepResearched = true;
+    log(d, "Skipped web research because this audiobook reads the source word for word and has no pictures.");
+    return false;
+  }
   if (d.research.searches === 0 && !d.research.notes.length && !d.researched) {
     row.stage = "research";
     await research(sql, row);
     d.researched = true;
     return false;
+  }
+  const firstDone = d.scenes.some((s) => s.state === "done");
+  if (firstDone && row.budget_cents != null && d.scenes.some((s) => s.state !== "done")) {
+    const b = budgetOf(row);
+    const fit = quoteRemaining(d, b.left, priceTable());
+    if (fit.scenes !== d.scenes) {
+      log(d, continuationBudgetNote(row));
+      d.brief.minutes = fit.minutes;
+      d.scenes = fit.scenes;
+      // At a tighter budget the story takes priority over optional further research.
+      d.deepResearched = true;
+      return true;
+    }
+    if (!fit.fits) throw new Hold("budget", 0, continuationBudgetNote(row));
   }
   const scene = d.scenes.find((s) => s.state !== "done");
   if (d.brief.format !== "audiobook") {
@@ -631,16 +802,25 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
   if (scene) {
     // After the first scene, nothing more is made on the starter amount alone: the person's own
     // budget is needed for the rest (the first minute is there to watch meanwhile).
-    const firstDone = d.scenes.some((s) => s.state === "done");
-    if (firstDone && row.budget_cents == null) {
-      throw new Hold("budget", 0, `The first scene is ready to watch. The rest would cost about ${dollars(restCost(row))} — waiting for the person's budget.`);
+    if (firstDone && row.budget_cents == null && !scene.afterVoiceEdit) {
+      const ready = d.brief.format === "audiobook" ? "listen to" : "watch";
+      throw new Hold("budget", 0, `The first scene is ready to ${ready}. The rest would cost about ${dollars(restCost(row))} — waiting for the person's budget.`);
     }
-    // Their own budget is there now: the deep round of research, sized by it, before the rest is written.
+    // Deep research is optional: preserve the full ending estimate plus already committed work.
     if (firstDone && !d.deepResearched && scene.state === "planned") {
-      row.stage = "research";
       d.deepResearched = true;
-      await deepResearch(sql, row);
-      return true;
+      const spare = Math.max(0, budgetOf(row).left - restCost(row));
+      const prices = priceTable();
+      const left = budgetOf(row).left;
+      const enough = readsFixedText(d)
+        ? Math.min(spare, left * 0.1) >= prices.search * 4 + planningCallCost(prices) * 2
+        : spare >= left * 0.2 + prices.planningPerMinute * 20;
+      if (enough) {
+        row.stage = "research";
+        await deepResearch(sql, row);
+        return true;
+      }
+      log(d, "No deeper research: keeping the remaining budget for the ending.");
     }
     return sceneStep(sql, row, scene);
   }
@@ -664,25 +844,33 @@ async function think(row: BookRow, system: string, user: string, maxTokens: numb
 
 async function thinkOnce(row: BookRow, system: string, user: string, maxTokens: number): Promise<Record<string, unknown> | null> {
   // Writing costs money too: never past the ceiling, even by a cent.
-  if (!canSpend(budgetOf(row), priceTable().planningPerMinute / 2)) {
+  if (!canSpend(budgetOf(row), planningCallCost(priceTable()))) {
     throw new Hold("budget", 0, `The budget is used up (${dollars(budgetOf(row).spent)}). The rest would cost about ${dollars(restCost(row))}.`);
   }
   const verdict = await checkQuota({ userId: row.user_id, scope: "inference", units: 1 });
   if (!verdict.ok) throw new Hold("quota", 30 * 60_000, "The day's AI use is used up; carrying on when it resets.");
   const started = Date.now();
   let text = "";
-  try {
-    text = await chatCompletion([{ role: "system", content: system }, { role: "user", content: user }], { maxTokens, temperature: 0.6, timeoutMs: 120_000 });
-  } catch (e) {
-    // QA bug G (room 17139): refused/failed attempts get a row at 0, so the ledger's
-    // sum matches the meter's and nothing is counted twice.
-    await recordUsage({ userId: row.user_id, scope: "inference", units: 0, ms: Date.now() - started, status: "failed", code: "vb_plan", costUsd: 0 });
-    throw new Hold("provider", 5 * 60_000, `The writing model didn't answer (${e instanceof Error ? e.message.slice(0, 120) : "error"}); trying again in a few minutes.`);
-  }
-  // The meter counts each planning call at planningPerMinute / 2 (spentDollars);
-  // record exactly that amount, whatever the price table's source.
-  await recordUsage({ userId: row.user_id, scope: "inference", units: 1, ms: Date.now() - started, status: "ok", costUsd: priceTable().planningPerMinute / 2 });
+  let providerAnswered = false;
   row.data.spend.planningCalls++;
+  try {
+    text = await chatCompletion([{ role: "system", content: system }, { role: "user", content: user }], {
+      maxTokens, temperature: 0.6, timeoutMs: 120_000,
+      onLedger: (ledger) => { providerAnswered ||= ledger.entries.length > 0 || ledger.unreported > 0; },
+    });
+  } catch (e) {
+    const status = (e as { status?: unknown } | null)?.status;
+    const rejected = typeof status === "number" && status >= 400 && status <= 599;
+    const givenBack = !providerAnswered && (rejected || transportKind(e) != null);
+    if (givenBack) row.data.spend.planningCalls--;
+    // QA bug G (room 17139): the ledger records what the meter kept for this attempt: 0 when the
+    // reservation was given back, the call's price when the provider answered and it still counts.
+    await recordUsage({ userId: row.user_id, scope: "inference", units: 0, ms: Date.now() - started, status: "failed", code: "vb_plan", costUsd: givenBack ? 0 : planningCallCost(priceTable()) });
+    throw providerHold("writing");
+  }
+  // The meter counted this planning call at planningPerMinute / 2 (spentDollars) before it ran;
+  // the ledger records exactly that amount, whatever the price table's source.
+  await recordUsage({ userId: row.user_id, scope: "inference", units: 1, ms: Date.now() - started, status: "ok", costUsd: planningCallCost(priceTable()) });
   return firstJson(text);
 }
 
@@ -692,13 +880,13 @@ const PLAN_SYSTEM = `You plan a video book for BeeZilla: a narrated video of pic
 {
  "brief": {"title": "", "subtitle": "one line", "audience": "", "purpose": "what it should do for the people watching", "minutes": number, "language": "English", "source": {"kind": "original" | "text", "name": "", "edition": ""}},
  "pillars": {"brand": "colours and feel taken from their brand or the subject", "palette": ["3-5 colour words or #hex"], "look": "one look for every picture, decided once", "feel": "", "emotion": "the emotions the book moves through", "writing": "how the narration is written", "music": "the musical world: instruments of the time and place when nothing else is known", "era": "exact time and place: clothing, buildings, objects as they were then", "rules": ["rules this book keeps, one line each"]},
- "cast": [{"id": "short-id", "name": "", "kind": "person" | "creature" | "object" | "place", "look": "everything that must stay the same: age, build, skin, hair, clothing and its colours, the one distinguishing detail; for a creature its exact anatomy; for an object its parts and materials", "head": "the face and head in detail (people and creatures)", "speaks": true|false, "gender": "male" | "female" | "any", "age": "", "direction": "how they speak: pace, tone, accent, one line"}],
- "scenes": [{"title": "", "summary": "what happens, one or two sentences", "emotion": "two or three feelings", "cast": ["ids in this scene"], "passage": "for an existing text only: the exact words this scene covers"}],
+ "cast": [{"id": "short-id", "name": "", "kind": "person" | "creature" | "object" | "place", "look": "everything that must stay the same: age, build, skin, hair, clothing and its colours, the one distinguishing detail; for a creature its exact anatomy; for an object its parts and materials", "head": "the face and head in detail (people and creatures)", "speaks": true|false, "group": true|false, "gender": "male" | "female" | "any", "age": "", "direction": "how they speak: pace, tone, accent, one line"}],
+ "scenes": [{"title": "", "summary": "what happens, one or two sentences", "emotion": "two or three feelings", "cast": ["ids present in this scene, including everyone who speaks here whether pictured or not"], "passage": "for an existing text only: the exact words this scene covers"}],
  "questions": [{"ask": "", "why": "I'm going with: <your guess>", "options": ["2-4 short answers"]}],
  "research": ["web searches that would make this book more accurate or better made (facts, the period's clothing and buildings, references); at most 8"]
 }
 Keep it compact: every text field under 30 words (a cast "look" under 50), at most 12 cast entries, at most 16 scenes, at most 6 rules. Reply with the JSON object only, nothing before or after it.
-Rules: scenes of 30–90 seconds of narration each (about 150 spoken words a minute), together about the minutes asked. Recurring characters, creatures, important objects and places each get a cast entry (they get a sheet); a one-off figure does not. The narrator is not in the cast. Never put God in the cast as a person to be pictured; if the divine voice speaks, add a cast entry with kind "person", speaks true, look "never shown — light, cloud and fire only" and the rule. Look first at what the person already has (their earlier books' characters and voices are given): reuse a character instead of inventing a new one. Keep every rule the subject needs (sacred texts, children, history) in pillars.rules.`;
+Rules: scenes of 30–90 seconds of narration each (about 150 spoken words a minute), together about the minutes asked. Recurring characters, creatures, important objects and places each get a cast entry (they get a sheet); a one-off figure does not. The narrator is not in the cast. If several people speak collectively (such as sailors), mark that speaking cast entry group true. Give every speaker a concrete voice direction (for example deep, resonant, majestic). Never put God in the cast as a person to be pictured; if the divine voice speaks, add a cast entry with kind "person", speaks true, look "never shown — light, cloud and fire only" and the rule. Look first at what the person already has (their earlier books' characters and voices are given): reuse a character instead of inventing a new one. Keep every rule the subject needs (sacred texts, children, history) in pillars.rules.`;
 
 async function planBook(sql: Sql, row: BookRow): Promise<void> {
   const d = row.data;
@@ -710,10 +898,15 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
     const ed = parseData(e.data);
     return (ed.cast ?? []).filter((c) => c.sheet || c.voice).map((c) => `${c.name} (${c.kind}${c.voice ? `, voice ${c.voice}` : ""}) from "${e.title}": ${c.look.slice(0, 160)}`);
   }).slice(0, 12);
-  const source = d.brief.source.kind === "text" && d.brief.source.name ? await fetchSourceText(d.brief.source.name) : null;
+  const source = d.brief.source.kind === "text" && d.brief.source.name
+    ? d.sourceText && d.brief.source.url && d.brief.source.edition
+      ? { name: d.brief.source.name, text: d.sourceText, url: d.brief.source.url, edition: d.brief.source.edition }
+      : await fetchSourceText(d.brief.source.name)
+    : null;
   if (source) {
     d.brief.source = { kind: "text", name: source.name, url: source.url, edition: source.edition };
-    d.brief.minutes = clampMinutes(source.text.split(/\s+/).length / 150);
+    d.sourceText = source.text;
+    d.brief.minutes = fixedTextSeconds(source.text) / 60;
     log(d, `Reading ${source.name} word for word (${source.edition}).`);
   }
   const notes = await currentTechniques(sql);
@@ -721,15 +914,20 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
   if (site) log(d, `Took the colours of ${site.host}: ${site.colours.join(", ")}.`);
   const earlierWorlds = earlier.map((e) => parseData(e.data)).filter((e) => e.pillars?.music || e.pillars?.look)
     .map((e) => `"${e.brief.title}": look ${e.pillars.look}; music ${e.pillars.music}`).slice(0, 3);
+  const availableVoices = voiceList();
+  const preferred = preferredVoices(earlier.map((e) => parseData(e.data)));
+  const caps = bookVoiceCapacity(availableVoices, preferred);
   const user = [
     `The person's words: "${d.brief.idea}"`,
+    `Voice capacity after reserving the narrator: ${caps.total} unique character voices, with ${caps.male} male-only, ${caps.female} female-only and ${caps.any} shared neutral. Neutral voices can be used only once across all groups. Multiple voices for a speaking group consume that same inventory. Make only the most important characters speak; keep other people, objects and places visual-only, and have the narrator read their words. Never plan more speaking characters than this inventory.`,
     `Quick read of it: title "${d.brief.title}", for ${d.brief.audience}, look: ${d.pillars.look}, about ${d.brief.minutes} minutes, format ${d.brief.format}.`,
+    d.questions.length ? `Decisions already being used unless the person changes them:\n${d.questions.map((q) => `- ${q.ask} → ${questionDefault(q)}`).join("\n")}` : "",
     d.pillars.rules.length ? `Rules already noted: ${d.pillars.rules.join(" ")}` : "",
     kit && kit.colors.length ? `Their brand kit: colours ${kit.colors.join(", ")}${kit.headingFont ? `, fonts ${kit.headingFont}/${kit.bodyFont ?? ""}` : ""}${kit.voice ? `, voice "${kit.voice}"` : ""}. Let everything absorb it.` : "They have no brand kit; take the colours and feel from the subject and its audience.",
     earlierCast.length ? `Characters from their earlier video books (reuse when the same character appears):\n${earlierCast.join("\n")}` : "",
     earlierWorlds.length ? `Their earlier video books looked and sounded like this (keep a series consistent unless this one is different):\n${earlierWorlds.join("\n")}` : "",
     site ? `Their website ${site.host} is dressed in these colours: ${site.colours.join(", ")}. Let the whole book absorb that feel (palette, light, title colours).` : "",
-    source ? `The existing text to read word for word (${source.edition}). Split ALL of it into scenes in order; each scene's "passage" is its exact words:\n${source.text.slice(0, 24_000)}` : d.brief.source.kind === "text" ? `They named an existing text (${d.brief.source.name}) but it could not be fetched: write an original narration that retells it faithfully, and say so in brief.subtitle.` : "",
+    source ? `The existing text to read word for word (${source.edition}). Group ALL of it into substantial scenes in order (roughly 85 words each, usually at least 60 words); each scene's "passage" is its exact words:\n${source.text.slice(0, 24_000)}` : d.brief.source.kind === "text" ? `They named an existing text (${d.brief.source.name}) but it could not be fetched: write an original narration that retells it faithfully, and say so in brief.subtitle.` : "",
     notes ? `What's current in how people make these (keep to it):\n${notes}` : "",
   ].filter(Boolean).join("\n\n");
   const j = await think(row, PLAN_SYSTEM, user, 12_000);
@@ -740,12 +938,15 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
   // The format and length were settled with the person's money in mind; the plan keeps them.
   plan.brief.format = d.brief.format;
   plan.brief.idea = d.brief.idea;
-  if (source) plan.brief.source = d.brief.source;
+  if (source) {
+    plan.brief.source = d.brief.source;
+    plan.scenes = compactExactScenes(source.text, plan.scenes, source.name);
+  }
   plan.brief.minutes = d.brief.minutes;
-  const voices = castVoices(plan.cast, { gender: "male" }, voiceList(), preferredVoices(earlier.map((e) => parseData(e.data))));
-  for (const c of plan.cast) if (voices.byId[c.id]) c.voice = voices.byId[c.id];
-    if (voices.short.length) log(d, `More speakers than voices: ${voices.short.join(", ")} share the narrator's lane — tell me if you want fewer speaking parts.`);
-  const keepQuestions = d.questions.length ? d.questions : plan.questions;
+  const voices = enforceBookVoiceCapacity(plan.cast, plan.scenes, availableVoices, plan.narratorVoice ? { ...preferred, [NARRATOR]: plan.narratorVoice } : preferred);
+  if (voices.demoted.length) log(d, `No distinct cast voice available for ${voices.demoted.join(", ")}; they stay visible and the narrator reads their lines.`);
+  if (voices.shortGroups.length) log(d, `Not enough exclusive voices to make these groups an ensemble: ${voices.shortGroups.join(", ")}.`);
+  const keepQuestions = d.questions; // Do not add new questions behind the first reply.
   Object.assign(d, {
     brief: plan.brief,
     pillars: { ...plan.pillars, rules: [...new Set([...d.pillars.rules, ...plan.pillars.rules])].slice(0, 10) },
@@ -753,6 +954,7 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
     scenes: plan.scenes,
     questions: keepQuestions,
   });
+  applyQuestionDefaults(d);
   d.narratorVoice = voices.narrator;
   if (d.brief.format !== "audiobook" && !artConfigured()) d.brief.format = "audiobook";
   if (d.research.searches === 0 && Array.isArray(j?.research)) d.queries = (j!.research as unknown[]).map((q) => String(q).slice(0, 200)).filter(Boolean).slice(0, 8);
@@ -790,12 +992,12 @@ function preferredVoices(earlier: BookData[]): Record<string, string> {
  * Scripture from the World English Bible (bible-api.com, public domain), one chapter or a range of
  * verses. Anything else is retold originally, and the book says so.
  */
-export async function fetchSourceText(name: string): Promise<{ name: string; text: string; url: string; edition: string } | null> {
+export async function fetchSourceText(name: string, timeoutMs = 12_000): Promise<{ name: string; text: string; url: string; edition: string } | null> {
   const ref = bibleRef(name);
   if (!ref) return null;
   const url = `https://bible-api.com/${encodeURIComponent(ref)}?translation=web`;
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(12_000), headers: { accept: "application/json" } });
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { accept: "application/json" } });
     if (!res.ok) return null;
     const j = (await res.json()) as { reference?: string; verses?: Array<{ text?: string }>; text?: string };
     const text = (j.verses?.length ? j.verses.map((v) => String(v.text ?? "")).join(" ") : String(j.text ?? ""))
@@ -813,11 +1015,14 @@ export async function fetchSourceText(name: string): Promise<{ name: string; tex
  * so it is changed here; "the Lord Yahweh" becomes "the Lord GOD", the usual English rendering.
  */
 export function divineName(text: string): string {
+  // Opening dialogue marks may belong to the start of this sentence, not the previous one.
+  const start = String.raw`(^|[.!?]["'’”)]?\s+)(["“‘']?)`;
   return text
     .replace(/\b(the\s+)?Lord\s+(?:Yahweh|Jehovah)\b/g, (_m, the) => `${the ?? ""}Lord GOD`)
     .replace(/\bO\s+(?:Yahweh|Jehovah)\b/g, "O LORD")
-    .replace(/(^|[.!?]["'’”]?\s+)(?:Yahweh|Jehovah)(?=['’]s\b)/g, "$1The LORD")
-    .replace(/(^|[.!?]["'’”]?\s+)(?:Yahweh|Jehovah)\b/g, "$1The LORD")
+    .replace(new RegExp(start + String.raw`(?:Yahweh|Jehovah)(?=,)`, "g"), "$1$2LORD")
+    .replace(/(,\s*["“‘']?)(?:Yahweh|Jehovah)(?=[,.!?;:]|$)/g, "$1LORD")
+    .replace(new RegExp(start + String.raw`(?:Yahweh|Jehovah)\b`, "g"), "$1$2The LORD")
     .replace(/\b(?:Yahweh|Jehovah)\b/g, "the LORD")
     .replace(/\b([Tt])he\s+the LORD\b/g, "$1he LORD")
     .replace(/\bthe\s+The LORD\b/g, "the LORD");
@@ -826,17 +1031,30 @@ export function divineName(text: string): string {
 const BOOKS = ["genesis", "exodus", "leviticus", "numbers", "deuteronomy", "joshua", "judges", "ruth", "1 samuel", "2 samuel", "1 kings", "2 kings", "1 chronicles", "2 chronicles", "ezra", "nehemiah", "esther", "job", "psalms?", "proverbs", "ecclesiastes", "song of solomon", "isaiah", "jeremiah", "lamentations", "ezekiel", "daniel", "hosea", "joel", "amos", "obadiah", "jonah", "micah", "nahum", "habakkuk", "zephaniah", "haggai", "zechariah", "malachi", "matthew", "mark", "luke", "john", "acts", "romans", "1 corinthians", "2 corinthians", "galatians", "ephesians", "philippians", "colossians", "1 thessalonians", "2 thessalonians", "1 timothy", "2 timothy", "titus", "philemon", "hebrews", "james", "1 peter", "2 peter", "1 john", "2 john", "3 john", "jude", "revelation"];
 
 /** "Ezekiel 1 (World English Bible)" → "ezekiel 1"; "the book of Jonah" → "jonah 1". */
-export function bibleRef(name: string): string | null {
-  const t = String(name ?? "").toLowerCase();
+export function bibleRef(name: string, explicit = false): string | null {
+  const t = String(name ?? "").toLowerCase().replace(/\s+/g, " ");
   for (const b of BOOKS) {
-    const m = new RegExp(String.raw`\b(${b})\b\s*(?:chapter\s*)?(\d{1,3})?(?::(\d{1,3})(?:\s*-\s*(\d{1,3}))?)?`).exec(t);
-    if (m) {
+    const syntax = new RegExp(String.raw`(?<![123] )\b(${b})\b\s*(?:chapter\s*)?(\d{1,3})?(?::(\d{1,3})(?:\s*-\s*(\d{1,3}))?)?`, "g");
+    for (const m of t.matchAll(syntax)) {
+      // A story about Ezekiel's vision does not request verbatim Ezekiel 1.
+      // Keep explicit chapters, and unqualified "the book of Ezekiel".
+      if (explicit && !m[2] && (/[’']s\b/.test(t.slice(m.index + m[1]!.length, m.index + m[1]!.length + 2))
+        || !/\bbook of\s*$/.test(t.slice(0, m.index)))) continue;
       const book = m[1]!.replace(/^psalm$/, "psalms");
       const ch = m[2] ?? "1";
       return `${book} ${ch}${m[3] ? `:${m[3]}${m[4] ? `-${m[4]}` : ""}` : ""}`;
     }
   }
   return null;
+}
+
+/** Estimate the fixed words at 150 wpm plus the same line/scene gaps used in playback. */
+function fixedTextSeconds(text: string): number {
+  const beats = passageBeats(text, []);
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  const spoken = words * 60 / 150;
+  const scenes = Math.max(1, Math.ceil(spoken / 60));
+  return Math.max(1, Math.round(spoken + LEAD_IN + Math.max(0, beats.length - scenes) * LINE_GAP + (scenes - 1) * SCENE_GAP));
 }
 
 // ── Research ──────────────────────────────────────────────────────────────────────────────────
@@ -879,9 +1097,11 @@ async function research(sql: Sql, row: BookRow): Promise<void> {
   for (const q of queries) {
     if (!canSpend(budgetOf(row), prices.search + prices.planningPerMinute)) break;   // keep enough for the notes call
     const r = await webSearch(q, { count: 5 });
+    const counted = r.ok || !/not configured/.test(r.error ?? "");
+    if (counted) d.spend.searches++;
     if (!r.ok) {
-      // QA bug G (room 17139): a search that didn't come back is recorded at 0.
-      await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "failed", code: "search", costUsd: 0 });
+      // QA bug G (room 17139): the ledger records what the meter counted for this search.
+      await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "failed", code: "search", costUsd: counted ? prices.search : 0 });
       if (/not configured/.test(r.error ?? "")) break;
       continue;
     }
@@ -894,7 +1114,6 @@ async function research(sql: Sql, row: BookRow): Promise<void> {
     for (const h of r.results.slice(0, 2)) sources.push(h.url);
   }
   allowed -= ran;
-  d.spend.searches += ran;
   d.research.searches += ran;
   if (snippets.length) {
     const j = await think(row, `You turn search results into notes for making one video book accurate. Reply with ONLY JSON: {"notes": ["one line each: a fact to get right, a detail of the period's clothing, buildings or objects, a pronunciation; at most 10"]}`,
@@ -916,52 +1135,74 @@ async function research(sql: Sql, row: BookRow): Promise<void> {
   log(d, ran ? `Looked things up: ${ran} searches.` : "No web search here; going on what I know.");
 }
 
+function readsFixedText(d: BookData): boolean {
+  return d.brief.source.kind === "text" && Boolean(d.sourceText?.trim() ||
+    (d.brief.source.url && d.brief.source.edition && d.scenes.some(scene => scene.passage?.trim())));
+}
+
 /**
  * The deep round: many categorically different searches (facts, the period's clothes and buildings,
- * names, how others told this story, references), as many as a fifth of what is left of their budget
- * buys, up to BZ_VB_MAX_SEARCHES (1,000). Four at a time; the two best results of each are read into
+ * names, how others told this story, references). Original books keep the existing one-fifth
+ * search allocation; a fixed-text video book uses at most one-tenth for the whole deep round,
+ * including search and model calls. Four at a time; the two best results of each are read into
  * notes for the scenes still to write. Without a search provider it says so and goes on.
  */
-async function deepResearch(sql: Sql, row: BookRow): Promise<void> {
+async function deepResearch(sql: Sql, row: BookRow, search = webSearch): Promise<void> {
   const d = row.data;
   const prices = priceTable();
   const b = budgetOf(row);
-  const want = Math.max(0, Math.min(MAX_SEARCHES, Math.floor((b.left * 0.2) / Math.max(0.0001, prices.search))));
+  const fixed = readsFixedText(d);
+  if (fixed && d.brief.format === "audiobook") return;
+  const cap = fixed ? Math.min(b.left * 0.1, Math.max(0, b.left - restCost(row))) : Infinity;
+  const leftInRound = () => cap - (b.left - budgetOf(row).left);
+  const canResearch = (cost: number) => canSpend(budgetOf(row), cost) && cost <= leftInRound() + 1e-9;
+  const researchThink = (system: string, prompt: string, maxTokens: number) => {
+    if (!fixed) return think(row, system, prompt, maxTokens);
+    return canResearch(planningCallCost(prices)) ? thinkOnce(row, system, prompt, maxTokens) : Promise.resolve(null);
+  };
+  const searchBudget = fixed ? Math.max(0, cap - planningCallCost(prices) * 2) : b.left * 0.2;
+  const want = Math.max(0, Math.min(MAX_SEARCHES, Math.floor(searchBudget / Math.max(0.0001, prices.search))));
   if (want < 4) { log(d, "No deeper research: the budget left is better spent on pictures and voices."); return; }
-  const probe = await webSearch(`${d.brief.title} history`, { count: 1 });
+  if (!canResearch(prices.search)) return;
+  const probe = await search(`${d.brief.title} history`, { count: 1 });
+  if (probe.ok || !/not configured/.test(probe.error ?? "")) {
+    d.spend.searches++;
+    // QA bug G (room 17139): the probe is a counted search, so the ledger gets its price.
+    await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: probe.ok ? "ok" : "failed", code: "search", costUsd: prices.search });
+  }
   if (!probe.ok && /not configured/.test(probe.error ?? "")) { log(d, "No web search here, so no deeper research; going on what I know."); return; }
   const queries: string[] = [];
-  const asked = Math.min(17, Math.ceil(want / 60));
-  for (let i = 0; i < asked && queries.length < want; i++) {
-    const j = await think(row, `You plan web research for a video book. Reply with ONLY JSON: {"queries": ["one web search each — categorically different angles: facts and dates, the period's clothing, buildings and objects, names and pronunciation, maps and places, how historians or scholars describe it, primary sources, art and references from the time, common mistakes to avoid; never the same search twice"]} — ${Math.min(60, want - queries.length)} searches.`,
+  const maxQueries = fixed ? want - 1 : want; // The successful or rejected probe counts toward the fixed-book cap.
+  const asked = Math.min(17, Math.ceil(maxQueries / 60));
+  for (let i = 0; i < asked && queries.length < maxQueries; i++) {
+    const j = await researchThink(`You plan web research for a video book. Reply with ONLY JSON: {"queries": ["one web search each — categorically different angles: facts and dates, the period's clothing, buildings and objects, names and pronunciation, maps and places, how historians or scholars describe it, primary sources, art and references from the time, common mistakes to avoid; never the same search twice"]} — ${Math.min(60, maxQueries - queries.length)} searches.`,
       `The book: "${d.brief.title}" for ${d.brief.audience}. Scenes: ${d.scenes.map((s) => s.title).join("; ")}.${queries.length ? `\nAlready planned (don't repeat): ${queries.slice(-60).join(" | ").slice(0, 3000)}` : ""}`, 3000);
     for (const q of (Array.isArray(j?.queries) ? j!.queries : []).map((x) => String(x).trim().slice(0, 200)).filter(Boolean)) {
-      if (!queries.includes(q) && queries.length < want) queries.push(q);
+      if (!queries.includes(q) && queries.length < maxQueries) queries.push(q);
     }
   }
   const snippets: string[] = [];
   const sources: string[] = [];
   let ran = probe.ok ? 1 : 0;
   for (let i = 0; i < queries.length; i += 4) {
-    if (!canSpend(budgetOf(row), prices.search * 4 + prices.planningPerMinute)) break;
-    const batch = await Promise.all(queries.slice(i, i + 4).map((q) => webSearch(q, { count: 3 })));
+    const batchSize = fixed ? Math.min(4, queries.length - i,
+      Math.floor((leftInRound() - planningCallCost(prices) + 1e-9) / Math.max(0.0001, prices.search))) : 4;
+    if (batchSize < 1 || !canResearch(prices.search * batchSize + (fixed ? planningCallCost(prices) : prices.planningPerMinute))) break;
+    const batch = await Promise.all(queries.slice(i, i + batchSize).map((q) => search(q, { count: 3 })));
     for (const r of batch) {
-      if (!r.ok) {
-        // QA bug G (room 17139): a search that didn't come back is recorded at 0.
-        await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "failed", code: "search", costUsd: 0 });
-        continue;
-      }
+      const counted = r.ok || !/not configured/.test(r.error ?? "");
+      if (counted) d.spend.searches++;
+      // QA bug G (room 17139): the ledger gets exactly what the meter counted for this search.
+      await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: r.ok ? "ok" : "failed", code: "search", costUsd: counted ? prices.search : 0 });
+      if (!r.ok) continue;
       ran++;
-      d.spend.searches++;
-      // The meter counts each search at the table's search price; the ledger gets it.
-      await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "ok", code: "search", costUsd: prices.search });
       for (const h of r.results.slice(0, 2)) { snippets.push(`${h.title}: ${h.snippet} (${h.url})`); sources.push(h.url); }
     }
   }
   d.research.searches += ran;
   const notes: string[] = [...d.research.notes];
   for (let i = 0; i < snippets.length && notes.length < 40; i += 120) {
-    const j = await think(row, `You turn search results into notes for making one video book accurate and well made. Reply with ONLY JSON: {"notes": ["one line each: a fact to get right, a detail of the period's clothing, buildings or objects, a pronunciation, a mistake to avoid; at most 12"]}`,
+    const j = await researchThink(`You turn search results into notes for making one video book accurate and well made. Reply with ONLY JSON: {"notes": ["one line each: a fact to get right, a detail of the period's clothing, buildings or objects, a pronunciation, a mistake to avoid; at most 12"]}`,
       `The book: "${d.brief.title}" — ${d.scenes.map((s) => s.title).join("; ")}\n\nSearch results:\n${snippets.slice(i, i + 120).join("\n").slice(0, 14_000)}`, 1500);
     for (const n of (Array.isArray(j?.notes) ? j!.notes : []).map((x) => String(x).slice(0, 240)).filter(Boolean)) if (!notes.includes(n)) notes.push(n);
   }
@@ -1036,21 +1277,27 @@ async function paidPicture(sql: Sql, row: BookRow, prompt: string, refs: string[
     if (verdict.code === "plan_required") throw new Hold("quota", 0, "Pictures aren't part of this plan, so the book can only be an audiobook here.");
     throw new Hold("quota", 45 * 60_000, `Today's pictures are used up (${verdict.used ?? "?"} of ${verdict.limit ?? "?"}); I'll carry on when the limit resets.`);
   }
-  let last = "";
   for (let attempt = 0; attempt < PICTURE_TRIES; attempt++) {
+    if (!canSpend(budgetOf(row), prices.picture)) throw new Hold("budget", 0, continuationBudgetNote(row));
+    row.data.spend.pictures++;
     const started = Date.now();
     const made = await generateImage(prompt, { referenceImages: refs, aspect: "16:9", size: "2K" });
-    // QA bug G (room 17139): the made picture is recorded at the meter's own picture
-    // price; a failed attempt costs 0, so the ledger's sum matches spentDollars.
-    await recordUsage({ userId: row.user_id, scope: "image", units: made.ok ? 1 : 0, ms: made.ms ?? Date.now() - started, status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: imageModel(), costUsd: made.ok ? prices.picture : 0 });
+    // A rejected request is not part of the budget; an accepted but unusable result is.
+    const givenBack = !made.ok && ["not_configured", "provider_unreachable", "provider_plan_required", "provider_error"].includes(made.code ?? "");
+    // QA bug G (room 17139): the ledger records the picture at the meter's own price whenever the
+    // meter keeps it (made, or accepted but unusable), and at 0 when the reservation is given back.
+    await recordUsage({ userId: row.user_id, scope: "image", units: made.ok ? 1 : 0, ms: made.ms ?? Date.now() - started, status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: made.model || imageModel(), costUsd: givenBack ? 0 : prices.picture });
     if (made.ok && made.bytes) {
-      row.data.spend.pictures++;
       return toJpeg(made.bytes, made.contentType ?? "image/png");
     }
-    last = made.error ?? made.code ?? "no picture";
-    if (made.code === "not_configured") break;
+    if (givenBack) row.data.spend.pictures--;
+    row.data.pictureFailures = (row.data.pictureFailures ?? 0) + 1;
+    if (made.code === "not_configured" || (row.data.pictureFailures ?? 0) >= 2) {
+      throw new FailedPictureAttempt(made.code === "response_error" ? made.error
+        : made.code ? "Image provider result: " + made.code : "The picture maker didn't return a picture");
+    }
   }
-  throw new Error(`the picture maker didn't make it (${last.slice(0, 160)})`);
+  throw new FailedPictureAttempt("The picture maker didn't return a picture");
 }
 
 async function makeSheet(sql: Sql, row: BookRow, c: CastMember): Promise<void> {
@@ -1060,34 +1307,36 @@ async function makeSheet(sql: Sql, row: BookRow, c: CastMember): Promise<void> {
     const made = await paidPicture(sql, row, sheetPrompt(c, d.pillars), []);
     const kept = await keepFile(sql, row, made.bytes, `Sheet - ${c.name.replace(/[\\/]+/g, " ")}.jpg`, made.contentType);
     c.sheet = { ...kept, w: made.w, h: made.h, prompt: "sheet", version: (c.sheet?.version ?? 0) + 1 };
+    delete d.pictureFailures;
     await mergeAndSave(sql, row);   // kept and counted before anything else can fail
     log(d, `Made the ${c.kind === "object" || c.kind === "place" ? "object" : "character"} sheet for ${c.name}.`);
   } catch (e) {
     if (e instanceof Hold) throw e;
+    pictureFailed(row, `Couldn't make the sheet for ${c.name}`, e);
     c.sheetFailed = true;
-    log(d, `Couldn't make the sheet for ${c.name} (${e instanceof Error ? e.message.slice(0, 120) : "error"}); the scenes will describe them instead.`);
   }
 }
 
 /** Where the face (or the main subject) is, for the camera. */
-async function findFocus(sql: Sql, row: BookRow, assetId: number, what: string): Promise<{ x: number; y: number; w: number; h: number } | null> {
+async function findFocus(sql: Sql, row: BookRow, assetId: number, what: string, lookAt = lookAtPicture): Promise<{ x: number; y: number; w: number; h: number } | null> {
   const prices = priceTable();
   if (!canSpend(budgetOf(row), prices.look)) return null;
+  row.data.spend.looks++;
+  let providerAnswered = false;
   try {
-    const look = await lookAtPicture(sql, row.user_id, { id: assetId, why: "made here" }, {
+    const look = await lookAt(sql, row.user_id, { id: assetId, why: "made here" }, {
+      onProviderAnswer: () => { providerAnswered = true; },
       question: `Where is ${what || "the main subject's face"} in this picture? If there is a person, give the box around their face and head (hair to chin). Answer with ONLY JSON: {"x": centre from left 0-1, "y": centre from top 0-1, "w": width 0-1, "h": height 0-1}.`,
       timeoutMs: 20_000,
     });
-    row.data.spend.looks++;
-    // QA bug G (room 17139): the meter counts every look at the table's price; the
-    // ledger gets the same amount, so the two never drift apart.
-    await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "ok", code: "look", costUsd: prices.look });
     if ("answer" in look && look.answer) return cleanFocus(firstJson(look.answer));
   } catch {
-    // A failed look is recorded at 0: the camera falls back to the upper middle, and
-    // the ledger must show the attempt without claiming it cost anything.
-    await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "failed", code: "look", costUsd: 0 });
-    /* the camera falls back to the upper middle */
+    /* The camera falls back to the upper middle. */
+  } finally {
+    if (!providerAnswered) row.data.spend.looks--;
+    // QA bug G (room 17139): the ledger gets what the meter kept for this look: the table's
+    // price when the provider answered, 0 when the reservation was given back.
+    await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: providerAnswered ? "ok" : "failed", code: "look", costUsd: providerAnswered ? prices.look : 0 });
   }
   return null;
 }
@@ -1112,6 +1361,25 @@ export function wavFromPcm16(pcm: Buffer, rate = 24_000): Buffer {
   return Buffer.concat([header, pcm]);
 }
 
+/** Record a crowd as separate mono 16-bit voices, staggered by 40ms in a single mix.
+ * Averaging in the integer sample domain gives a level ceiling without peak clipping. */
+export function mixGroupPcm16(parts: Buffer[], rate = 24_000): Buffer {
+  if (parts.length === 1) return parts[0]!;
+  const offsets = parts.map((_, i) => Math.round(i * .040 * rate));
+  const samples = Math.max(0, ...parts.map((part, i) => (part.length >> 1) + offsets[i]!));
+  const out = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i++) {
+    let sum = 0;
+    for (let j = 0; j < parts.length; j++) {
+      const take = parts[j]!;
+      const index = (i - offsets[j]!) * 2;
+      if (index >= 0 && index + 1 < take.length) sum += take.readInt16LE(index);
+    }
+    out.writeInt16LE(Math.round(sum / parts.length), i * 2);
+  }
+  return out;
+}
+
 /** Speech parts of at most ~280 characters, split at sentence ends (the voice lane's own limit). */
 function speechParts(text: string): string[] {
   const parts: string[] = [];
@@ -1131,6 +1399,15 @@ async function speak(row: BookRow, text: string, voice: string, direction: strin
     let got: Buffer[] = [];
     let said = "";
     for (let attempt = 0; attempt < VOICE_TRIES; attempt++) {
+      const prices = priceTable();
+      const projectedSeconds = Math.max(1.2, part.trim().split(/\s+/).length * 0.4);
+      if (!canSpend(budgetOf(row), projectedSeconds / 60 * prices.voicePerMinute)) {
+        throw new Hold("budget", 0, continuationBudgetNote(row));
+      }
+      const secondsLeft = prices.voicePerMinute > 0 ? budgetOf(row).left / prices.voicePerMinute * 60 : Infinity;
+      const limit = Math.floor(secondsLeft * 24_000) * 2;
+      const cap = new AbortController();
+      let bytes = 0;
       got = [];
       const r = await voiceCompletion(
         [
@@ -1138,9 +1415,25 @@ async function speak(row: BookRow, text: string, voice: string, direction: strin
           { role: "assistant", content: part },
           { role: "user", content: attempt ? "Say only that message aloud, every word exactly as written, nothing before or after it." : "Say only that message aloud, exactly as written, as directed." },
         ],
-        { voice, maxTokens: 1200, temperature: 0.6, signal: AbortSignal.timeout(90_000) },
-        { onAudio: (b64, format) => { if (format === "pcm16") got.push(Buffer.from(b64, "base64")); } },
-      );
+        { voice, maxTokens: 1200, temperature: 0.6, signal: AbortSignal.any([AbortSignal.timeout(90_000), cap.signal]) },
+        { onAudio: (b64, format) => {
+          if (format !== "pcm16" || cap.signal.aborted) return;
+          const audio = Buffer.from(b64, "base64");
+          if (bytes + audio.length > limit) {
+            bytes = limit;
+            cap.abort(new Hold("budget", 0, "The voice reached the book’s budget limit before the line could be completed."));
+            return;
+          }
+          bytes += audio.length;
+          got.push(audio);
+        } },
+      ).finally(async () => {
+        const seconds = bytes / 48_000;
+        row.data.spend.voiceSeconds += seconds;
+        // QA bug G (room 17139): the ledger records exactly what the meter counted for this take.
+        await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: bytes > 0 ? "ok" : "failed", code: "voice", costUsd: (seconds / 60) * prices.voicePerMinute });
+      });
+      if (cap.signal.aborted) throw cap.signal.reason;
       said = r.transcript || r.text;
       // Every word spoken, nothing left out: a take that drops more than an eighth of the words is made again.
       if (got.length && missingShare(part, said) <= 0.125) break;
@@ -1155,15 +1448,49 @@ async function speak(row: BookRow, text: string, voice: string, direction: strin
 
 // ── A scene ───────────────────────────────────────────────────────────────────────────────────
 
+/** An older saved scene can start mid-quotation. Recover the open state from
+ * the authoritative prefix and carry over the recorded voice, never model marks. */
+export function passageSpeechContext(data: BookData, scene: Scene): SourceSpeechContext {
+  const tidy = (text: string) => text.replace(/\s+/g, " ").trim();
+  const earlier = data.scenes.filter(s => s.n < scene.n);
+  const full = tidy(data.sourceText ?? "");
+  let cursor = 0;
+  for (const prior of earlier) {
+    const passage = tidy(prior.passage ?? "");
+    const start = passage && full.indexOf(passage, cursor);
+    if (typeof start === "number" && start >= 0) cursor = start + passage.length;
+  }
+  const target = tidy(scene.passage ?? "");
+  const offset = target ? full.indexOf(target, cursor) : -1;
+  const prefix = tidy(offset >= 0 ? full.slice(0, offset) : earlier.map(s => s.passage ?? "").join(" "));
+  const spoken = earlier.flatMap(s => s.beats).filter(beat => beat.who !== NARRATOR || beat.speakers?.length);
+  const last = spoken.at(-1);
+  if (!quoteStateAtWordBoundaries(prefix.split(/\s+/)).at(-1)?.double) return { prefix, previousWho: last?.who };
+  let opener = -1;
+  for (const mark of prefix.matchAll(/["“”]/g)) {
+    const at = mark.index!;
+    if (mark[0] === "”" || (mark[0] === '"' && opener >= 0)) opener = -1;
+    else if (opener < 0 && (mark[0] !== '"' || !/\d/.test(prefix[at - 1] ?? ""))) opener = at;
+  }
+  const tag = opener < 0 ? "" : prefix.slice(Math.max(0, opener - 260), opener).split(/["”]/).at(-1)?.trim() ?? "";
+  return { prefix, previousWho: last?.who, continuation: { tag, who: last?.who, speakers: last?.speakers } };
+}
+
 const SCENE_SYSTEM = `You write one scene of a video book for BeeZilla. Reply with ONLY one JSON object:
-{"beats": [{"say": "the exact words spoken (12-25 words, about 6-8 seconds)", "who": "narrator or a cast id who speaks", "picture": "what the picture for these words shows: the subject first, an action from these words, the place and light; era-correct; nothing the words contradict", "cast": ["ids of cast members in the picture, at most 3"], "focus": "where the camera should look: e.g. 'Ezekiel's face'", "move": "push" | "pull" | "pan"}]}
-Each beat is one picture, so the picture must show what its words say at that moment. Vary the pictures (angles, distances, subjects) so no two look alike. Move: "pull" to reveal, "push" toward a face or detail for feeling, "pan" across a wide scene; the first beat pulls back to reveal. Never open narration with a greeting or a meta-phrase ("Hello, world!", "Today I will…", "Once upon a time, let us…") — start the story.`;
+{"beats": [{"say": "the exact words spoken (12-25 words, about 6-8 seconds)", "who": "narrator or the character speaking the quote", "quoteMembers": [["every scene cast id speaking the first NEW quotation"], ["every scene cast id speaking the second NEW quotation"]], "picture": "what the picture for these words shows: the subject first, an action from these words, the place and light; era-correct; nothing the words contradict", "cast": ["ids of cast members in the picture, at most 3"], "focus": "where the camera should look: e.g. 'Ezekiel's face'", "move": "push" | "pull" | "pan"}]}
+Put every character's spoken words in double quotation marks, with narration outside. For text sources the worker preserves the source punctuation. For every new quotation give all of its speakers in quoteMembers, in quotation order. Use the one cast group ID if the actual speakers are a known group; otherwise list everyone who speaks together. Do not include people who have died, left, are listening or are being addressed, objects, or places. A divine voice may speak by itself only if the source reporting tag names it as speaker; never give a prayer or a shared line to the divine voice. Use an empty list if the speakers cannot be identified. A continued quote gets no additional quoteMembers entry. Each beat is one picture, so the picture must show what its words say at that moment. Vary the pictures (angles, distances, subjects) so no two look alike. Move: "pull" to reveal, "push" toward a face or detail for feeling, "pan" across a wide scene; the first beat pulls back to reveal. Never open narration with a greeting or a meta-phrase ("Hello, world!", "Today I will…", "Once upon a time, let us…") — start the story.`;
 
 async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   const d = row.data;
   const castIds = new Set(d.cast.map((c) => c.id));
-  const castList = d.cast.map((c) => `${c.id}: ${c.name} (${c.kind}${c.speaks ? ", speaks" : ""}) — ${c.look.slice(0, 200)}`).join("\n");
+  const speakingIds = new Set(d.cast.filter((c) => c.speaks && c.voice).map((c) => c.id));
+  const castList = d.cast.map((c) => `${c.id}: ${c.name} (${c.kind}${speakingIds.has(c.id) ? ", has a speaking voice" : ", visual only"}) — ${c.look.slice(0, 200)}`).join("\n");
   const prev = d.scenes.filter((s) => s.n < sc.n && s.beats.length).slice(-1)[0];
+  const original = d.brief.source.kind === "original";
+  const speakers = originalSpeakerIds(d, sc);
+  const dialogue = original && speakers.size
+    ? `Write 1–3 short spoken lines attributed with "who" to these present speaking cast IDs only: ${[...speakers].join(", ")}. Use their own words, and use a well-known genuine quotation when apt (Caesar at the Rubicon: "The die is cast"). Label all other beats "narrator".`
+    : original ? 'No speaking cast is present in this scene. All beats are "narrator".' : "";
   const exact = Boolean(sc.passage) && d.brief.source.kind === "text";
   const user = [
     `Book: "${d.brief.title}" for ${d.brief.audience}. Writing: ${d.pillars.writing}. Feel: ${d.pillars.feel}. Look: ${d.pillars.look}. Era: ${d.pillars.era}.`,
@@ -1173,66 +1500,108 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
     prev ? `The scene before ended: "${prev.beats.slice(-2).map((b) => b.say).join(" ")}"` : "This is the opening scene: begin with a hook — a moment of action or a question — in the first beat.",
     `Scene ${sc.n} of ${d.scenes.length}: "${sc.title}" — ${sc.summary} Feeling: ${sc.emotion}. In it: ${sc.cast.join(", ") || "anyone needed"}.`,
     exact
-      ? `Read this passage WORD FOR WORD: split all of it, in order, into beats; every word appears exactly once and none is added, changed or left out. A character's own quoted words are "who": that character (the divine voice included); the rest is "narrator". Passage:\n${sc.passage}`
-      : `About ${Math.round(((d.brief.minutes * 60) / Math.max(1, d.scenes.length)) * 2.5)} words of narration in all. Spoken to one person, natural, concrete.`,
+      ? `Read this passage WORD FOR WORD: split all of it, in order, into beats; every word appears exactly once and none is added, changed or left out. For each new quotation, quoteMembers lists all actual speakers from this scene’s cast. Never infer a speaker from words inside the quote alone. The source tag controls who speaks. Passage:\n${sc.passage}`
+      : `About ${Math.round((sc.plannedSeconds ?? (d.brief.minutes * 60) / Math.max(1, d.scenes.length)) * 2.5)} words of narration in all. Spoken to one person, natural, concrete.`,
+    dialogue,
+    original && sc.n === d.scenes.length ? "This is the final scene. Resolve the story on screen; show the ending from the outline, not a promise of another part." : "",
     d.inboxApplied?.length ? `The person asked: ${d.inboxApplied.slice(-3).join(" / ")}` : "",
   ].filter(Boolean).join("\n\n");
-  let beats = cleanBeats(await think(row, SCENE_SYSTEM, user, 8000), castIds);
+  const write = async (prompt: string) => {
+    const raw = await think(row, SCENE_SYSTEM, prompt, 8000);
+    const beats = cleanBeats(raw, castIds);
+    const allowed = !original || (validOriginalDialogue(beats, speakers) &&
+      (!Array.isArray(raw?.beats) || raw.beats.every((b) => {
+        const id = typeof b?.who === "string" && b.who.trim() ? slug(b.who, 24) : NARRATOR;
+        return id === NARRATOR || speakers.has(id);
+      })));
+    return { beats, allowed };
+  };
+  let result = await write(user);
+  if (!result.allowed) result = await write(`${user}\n\nRewrite: the last scene did not follow the required speaker IDs or the number of character lines. ${dialogue}`);
+  if (!result.allowed) throw new Error(`scene ${sc.n} could not produce the requested cast dialogue`);
+  let beats = result.beats;
+  // A quote can cross a scene boundary: seed this scene's walk from where the last one ended,
+  // and hand the next scene where this one ends (QA of #810, the Ruth 1 run: 4 of 46 lines read
+  // in the wrong voice — the continuation went to the narrator, and the closing mark then opened
+  // a phantom quote that shifted the scene's quoteSpeakers hints).
+  const carryEnd = { open: false, speaker: NARRATOR };
   if (exact) {
     const said = beats.map((b) => b.say).join(" ");
-    if (!beats.length || missingShare(sc.passage!, said) > 0.02 || missingShare(said, sc.passage!) > 0.02) {
-      // The words must be the text's own: when the model's split drifts, split it here instead.
-      beats = passageBeats(sc.passage!, beats);
+    const source = passageSpeechContext(d, sc);
+    const cast = d.cast;
+    // Even if the model preserves words, its quotation marks do not set scene state or voice.
+    beats = passageBeats(sc.passage!, beats, { source, cast, sceneCast: new Set(sc.cast) });
+    // An explicit source quotation can establish this voice even when the
+    // planner omitted it. Do not add an illustrated character or change
+    // already assigned voices; only supply a voice for the newly written line.
+    if (beats.some(beat => beat.who === SOURCE_DIVINE_SPEAKER)) {
+      let speaker = cast.find(c => c.id === SOURCE_DIVINE_SPEAKER);
+      if (!speaker) {
+        speaker = { id: SOURCE_DIVINE_SPEAKER, name: "The LORD", kind: "person",
+          look: "Never shown", head: "", age: "", gender: "male", speaks: true,
+          direction: "a steady, resonant voice" };
+        cast.push(speaker);
+      }
+      speaker.speaks = true;
+      if (!speaker.voice) {
+        const reserved = new Set([d.narratorVoice, ...cast.flatMap(c => [c.voice, ...(c.groupVoices ?? [])])]
+          .filter((voice): voice is string => !!voice));
+        speaker.voice = resolveRoleVoice(speaker, voiceList(), reserved, "character", speaker.gender);
+      }
+    }
+    if (said !== sc.passage!.replace(/\s+/g, " ").trim()) {
       log(d, `Scene ${sc.n}: split the passage by sentence so every word stays exactly as written.`);
     }
-  }
+  } else beats = splitSpeechBeats(beats, { carry: d.quoteCarry, carryOut: carryEnd });
+  for (const beat of beats) if (beat.who !== NEUTRAL_CROWD && !speakingIds.has(beat.who) && !(exact && d.cast.some(c => c.id === beat.who && c.speaks))) beat.who = NARRATOR;
+  // The carried speaker is held to the same rule: a demoted speaker's open quote reads as the narrator's.
+  // A text read word for word takes its quote state from the source itself, so it carries nothing.
+  if (carryEnd.open && carryEnd.speaker !== NARRATOR && !speakingIds.has(carryEnd.speaker)) carryEnd.speaker = NARRATOR;
+  d.quoteCarry = !exact && carryEnd.open ? { speaker: carryEnd.speaker } : null;
   if (!beats.length) throw new Error(`scene ${sc.n} came back without words`);
   sc.beats = beats;
   sc.state = "written";
 }
 
 
-/** A passage split at sentence ends into beats of about 12–25 words, keeping every word. */
-export function passageBeats(passage: string, model: Beat[] = []): Beat[] {
-  const sentences = passage.replace(/\s+/g, " ").trim().match(/[^.!?;:]+[.!?;:]+["'’”)]*\s*|[^.!?;:]+$/g) ?? [passage];
-  // Who said which words, as the model's own split had it: each new beat keeps the speaker most of its
-  // words came from, so a character's quoted words stay in their voice (never the narrator's).
-  const wordsOf = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, " ").split(/\s+/).filter(Boolean);
-  const voiceOf = new Map<string, string>();
-  for (const b of model) for (const w of wordsOf(b.say)) if (b.who !== NARRATOR) voiceOf.set(w, b.who);
-  const speakerFor = (t: string): string => {
-    const tally = new Map<string, number>();
-    const ws = wordsOf(t);
-    for (const w of ws) { const who = voiceOf.get(w); if (who) tally.set(who, (tally.get(who) ?? 0) + 1); }
-    const best = [...tally.entries()].sort((a, b) => b[1] - a[1])[0];
-    // Quoted words with a clear speaker go to them; plain narration stays the narrator's.
-    return best && best[1] >= Math.max(3, ws.length * 0.5) && /["“”‘’']/.test(t) ? best[0] : NARRATOR;
-  };
+/** A passage split at sentence ends into visual beats of about 12–25 words, keeping every word. */
+export function passageBeats(passage: string, model: Beat[] = [], options: {
+  source?: SourceSpeechContext; cast?: CastMember[]; sceneCast?: ReadonlySet<string>;
+} = {}): Beat[] {
+  const source = passage.replace(/\s+/g, " ").trim();
+  // Split only after an end mark and then whitespace (or end of input), so an ellipsis,
+  // initial punctuation or an isolated quotation mark cannot disappear from a regex match.
+  const sentences = source.split(/(?<=[.!?;:]|[.!?;:]["”’')])\s+/);
   const out: Beat[] = [];
   let cur = "";
   const flush = () => {
-    if (!cur.trim()) return;
+    if (!cur) return;
     const i = out.length;
     const hint = model[Math.min(i, Math.max(0, model.length - 1))];
     out.push({
       id: `b${i + 1}`,
-      say: cur.trim(),
-      who: speakerFor(cur),
-      picture: hint?.picture || `Show: ${cur.trim()}`,
+      say: cur,
+      who: NARRATOR,
+      picture: hint?.picture || `Show: ${cur}`,
       cast: hint?.cast ?? [],
       focus: hint?.focus ?? "",
       move: hint?.move,
     });
     cur = "";
   };
-  for (const s of sentences) {
-    const words = (cur + s).trim().split(/\s+/).length;
-    if (words > 25 && cur.trim()) flush();
-    cur += s;
-    if (cur.trim().split(/\s+/).length >= 12) flush();
+  for (const sentence of sentences) {
+    const words = sentence.split(/\s+/);
+    // Do not add timing breaks to normal sentences. Split only unusually long runs.
+    const max = words.length > 40 ? 24 : words.length;
+    for (let i = 0; i < words.length; i += max) {
+      const part = words.slice(i, i + max).join(" ");
+      if (cur && `${cur} ${part}`.split(/\s+/).length > 25) flush();
+      cur = cur ? `${cur} ${part}` : part;
+      if (cur.split(/\s+/).length >= 12) flush();
+    }
   }
   flush();
-  return out;
+  return splitSpeechBeats(out, { exact: true, model, ...options });
 }
 
 async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
@@ -1249,50 +1618,63 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
     if (b) {
       const prices = priceTable();
       const secs = beatSeconds(b);
-      if (!canSpend(budgetOf(row), (secs / 60) * prices.voicePerMinute)) {
+      const sharedIds = new Set(b.speakers ?? []);
+      const members = d.cast.filter(c => sharedIds.has(c.id) && !isDivineSpeaker(c) && !c.group && (c.kind === "person" || c.kind === "creature"));
+      const who = d.cast.find(c => c.id === b.who);
+      if ((who && (!who.voice || who.group && !who.groupVoices?.length)) || members.some(c => c.speaks && !c.voice)) recast(d);
+      const reserved = new Set<string>([narratorVoice, ...d.cast.flatMap(c => [c.voice, ...(c.groupVoices ?? [])])].filter((v): v is string => Boolean(v)));
+      const distinctMembers = [...new Map(members.filter(c => c.voice).map(c => [c.voice!, c])).values()];
+      // A minor role may be marked visual-only by the planner even though the source
+      // puts them in this line. Use a free voice for the joint take, never someone else's.
+      for (const member of members.filter(c => !c.voice)) {
+        const voice = resolveRoleVoice(member, voiceList(), reserved, "character", member.gender);
+        if (voice) { reserved.add(voice); distinctMembers.push({ ...member, voice }); }
+      }
+      const mixed = distinctMembers.length >= 2;
+      // A speaking group costs one take per distinct voice. Never turn a shared line into a solo.
+      const crowd = b.who === NEUTRAL_CROWD || (sharedIds.size > 0 && !mixed);
+      const crowdVoice = voiceList().find(v => v.gender === "any" && !reserved.has(v.name)) ??
+        voiceList().find(v => !reserved.has(v.name));
+      const voices = mixed ? distinctMembers.map(c => c.voice!)
+        : crowd ? [crowdVoice?.name ?? narratorVoice] : who?.groupVoices?.length ? who.groupVoices : [who?.voice ?? narratorVoice];
+      const speakerName = mixed ? distinctMembers.map(c => c.name).join(" and ") : crowd ? "Crowd" : who?.name ?? "Narrator";
+      if (!canSpend(budgetOf(row), (secs / 60) * prices.voicePerMinute * voices.length)) {
         throw new Hold("budget", 0, `The budget is used up. The rest would cost about ${dollars(restCost(row))}.`);
       }
-      const who = d.cast.find((c) => c.id === b.who);
-      if (who && !who.voice) recast(d);
-      // One voice per character, never the narrator's: a character still without a voice (more speakers
-      // than voices) has their words read as narration, and the book says so once.
-      const voice = who?.voice ?? narratorVoice;
       if (who && !who.voice && !d.log.some((l) => l.text.includes(`no voice of their own: ${who.name}`))) {
         log(d, `More speakers than voices — no voice of their own: ${who.name}; their lines are narrated.`);
       }
-      const direction = who?.direction ?? `the narrator: ${d.pillars.feel || "warm, clear"}; ${sc.emotion ? `this moment feels ${sc.emotion}` : ""}`;
-      let counted = false;
+      const direction = crowd ? "neutral crowd spokesperson, clear and natural, no named character imitation" : who?.direction ?? `the narrator: ${d.pillars.feel || "warm, clear"}; ${sc.emotion ? `this moment feels ${sc.emotion}` : ""}`;
       try {
-        const got = await speak(row, b.say, voice, direction);
-        const wav = wavFromPcm16(got.pcm);
-        const kept = await keepFile(sql, row, wav, `Scene ${sc.n} - line ${b.id.replace(/\D/g, "")} - ${who?.name ?? "Narrator"}.wav`, "audio/wav");
-        const seconds = round2(got.pcm.length / 2 / 24_000);
-        b.voice = { ...kept, seconds, transcript: got.transcript.slice(0, 600), incomplete: missingShare(b.say, got.transcript) > 0.125 };
-        d.spend.voiceSeconds += seconds;
-        // QA bug G (room 17139): the meter counts voice at voicePerMinute per minute
-        // of what was made; the ledger records exactly that for these seconds.
-        await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "ok", code: "voice", costUsd: (seconds / 60) * prices.voicePerMinute });
-        counted = true;
+        const takes: Array<Awaited<ReturnType<typeof speak>>> = [];
+        for (const [i, voice] of voices.entries()) takes.push(await speak(row, b.say, voice, mixed ? distinctMembers[i]?.direction ?? direction : direction));
+        const pcm = mixGroupPcm16(takes.map((take) => take.pcm));
+        const wav = wavFromPcm16(pcm);
+        const kept = await keepFile(sql, row, wav, `Scene ${sc.n} - line ${sc.beats.indexOf(b) + 1} - ${speakerName}.wav`, "audio/wav");
+        const seconds = round2(pcm.length / 2 / 24_000);
+        b.voice = { ...kept, seconds, transcript: takes[0]!.transcript.slice(0, 600), incomplete: takes.some((take) => missingShare(b.say, take.transcript) > 0.125),
+          ...(mixed ? { spokenBy: distinctMembers.map(c => c.id) } : {}) };
         await mergeAndSave(sql, row);   // kept and counted before anything else can fail
       } catch (e) {
-        // A line that didn't come out is recorded at 0 — the attempt is visible, the
-        // money is not claimed, and the retry that follows records its own line. A
-        // line that WAS counted never gets the zero row on top of its cost row.
-        if (!counted) await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "failed", code: "voice", costUsd: 0 });
         if (e instanceof Hold) throw e;
-        throw new Hold("provider", 5 * 60_000, `The voice didn't come out for scene ${sc.n} (${e instanceof Error ? e.message.slice(0, 120) : "error"}); trying again in a few minutes.`);
+        throw providerHold("voice");
       }
       return false;
     }
-    sc.state = "voiced";
-    sc.shots = shotsFromBeats(sc, sc.shots);
+    if (sc.afterVoiceEdit) {
+      sc.state = sc.afterVoiceEdit;
+      delete sc.afterVoiceEdit;
+    } else {
+      sc.state = "voiced";
+      sc.shots = shotsFromBeats(sc, sc.shots, d.scenes[d.scenes.indexOf(sc) - 1]?.shots.at(-1));
+    }
     timeScenes(d.scenes);
     return true;
   }
   if (sc.state === "voiced") {
     row.stage = `scene:${sc.n}:pictures`;
     if (d.brief.format === "audiobook") { sc.state = "pictured"; return false; }
-    if (!sc.shots.length) sc.shots = shotsFromBeats(sc, sc.shots);
+    if (!sc.shots.length) sc.shots = shotsFromBeats(sc, sc.shots, d.scenes[d.scenes.indexOf(sc) - 1]?.shots.at(-1));
     const i = sc.shots.findIndex((s) => !s.picture && !s.failed);
     if (i >= 0) {
       const shot = sc.shots[i]!;
@@ -1307,7 +1689,8 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
     timeScenes(d.scenes);
     if (musicAvailable() && !sc.music) await sceneMusic(sql, row, sc);
     sc.state = "done";
-    log(d, `Scene ${sc.n} is made${sc.n === 1 ? " — the first minute is ready to watch" : ""}.`);
+    const ready = d.brief.format === "audiobook" ? "listen to" : "watch";
+    log(d, `Scene ${sc.n} is made${sc.n === 1 ? ` — the first scene is ready to ${ready}` : ""}.`);
     return true;
   }
   sc.state = "done";
@@ -1316,30 +1699,30 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
 
 async function pictureShot(sql: Sql, row: BookRow, sc: Scene, shot: Shot, i: number): Promise<void> {
   const d = row.data;
-  const refs: string[] = [];
-  const roles: Array<{ role: "sheet" | "previous"; name?: string }> = [];
-  for (const id of shot.cast.slice(0, 3)) {
-    const c = d.cast.find((x) => x.id === id);
-    if (!c?.sheet) continue;
-    const url = await assetDataUrl(sql, row.user_id, c.sheet.assetId);
-    if (url) { refs.push(url); roles.push({ role: "sheet", name: c.name }); }
-  }
-  const prevShot = i > 0 ? sc.shots[i - 1] : d.scenes.find((s) => s.n === sc.n - 1)?.shots.slice(-1)[0];
-  if (prevShot?.picture && refs.length < 4) {
-    const url = await assetDataUrl(sql, row.user_id, prevShot.picture.assetId);
-    if (url) { refs.push(url); roles.push({ role: "previous" }); }
-  }
   try {
+    const refs: string[] = [];
+    const roles: Array<{ role: "sheet" | "previous"; name?: string }> = [];
+    for (const id of shot.cast.slice(0, 3)) {
+      const c = d.cast.find((x) => x.id === id);
+      if (!c?.sheet) continue;
+      const url = await assetDataUrl(sql, row.user_id, c.sheet.assetId);
+      if (url) { refs.push(url); roles.push({ role: "sheet", name: c.name }); }
+    }
+    const prevShot = i > 0 ? sc.shots[i - 1] : d.scenes.find((s) => s.n === sc.n - 1)?.shots.slice(-1)[0];
+    if (prevShot?.picture && refs.length < 4) {
+      const url = await assetDataUrl(sql, row.user_id, prevShot.picture.assetId);
+      if (url) { refs.push(url); roles.push({ role: "previous" }); }
+    }
     const made = await paidPicture(sql, row, shotPrompt(shot, sc, d.pillars, roles), refs);
     const kept = await keepFile(sql, row, made.bytes, `Scene ${sc.n} - picture ${i + 1}.jpg`, made.contentType);
     shot.picture = { ...kept, w: made.w, h: made.h };
+    delete d.pictureFailures;
     await mergeAndSave(sql, row);   // kept and counted before anything else can fail
     const focus = await findFocus(sql, row, kept.assetId, shot.focusWords);
     shot.move = { ...shot.move, focus };
   } catch (e) {
     if (e instanceof Hold) throw e;
-    shot.failed = e instanceof Error ? e.message.slice(0, 200) : "error";
-    log(d, `Scene ${sc.n}, picture ${i + 1} didn't work (${shot.failed}); the one before stays on screen.`);
+    shot.failed = pictureFailed(row, `Scene ${sc.n}, picture ${i + 1} didn't work`, e);
   }
 }
 
@@ -1353,35 +1736,92 @@ async function sceneMusic(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
   }
   const earlier = d.scenes.filter((s) => s.n < sc.n && s.music).map((s) => s.music!.prompt.slice(0, 80));
   const prompt = musicPrompt(sc, d.pillars, seconds, earlier);
+  d.spend.musicSeconds += seconds;
   const made = await gatedMusic(row.user_id, prompt, seconds * 1000, { instrumental: true });
   if (!made.ok || !made.bytes) {
-    // QA bug G (room 17139): a music attempt that didn't come out is recorded at 0 —
-    // visible in the ledger, never claimed as money the meter didn't count.
-    await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "failed", code: "music", costUsd: 0 });
+    if (made.uncharged) d.spend.musicSeconds -= seconds;
+    // QA bug G (room 17139): the ledger records what the meter kept for this attempt: 0 when the
+    // reservation was given back, the music's price when the provider charged for an unusable result.
+    await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "failed", code: "music", costUsd: made.uncharged ? 0 : (seconds / 60) * prices.musicPerMinute });
     if (made.code === "quota_exhausted") log(d, `Scene ${sc.n} has no music: today's music is used up.`);
-    else log(d, `Scene ${sc.n} has no music (${String(made.error ?? made.code ?? "error").slice(0, 120)}).`);
+    else if (["not_configured", "paid_plan_required", "missing_permission", "plan_required"].includes(made.code ?? "")) {
+      log(d, `Scene ${sc.n} has no music: the music maker is unavailable on this plan.`);
+    } else throw providerHold("music");
     return;
   }
   const kept = await keepFile(sql, row, made.bytes, `Scene ${sc.n} - music.mp3`, made.contentType ?? "audio/mpeg");
   sc.music = { ...kept, seconds, prompt: `${sc.emotion}; ${d.pillars.music}`.slice(0, 200) };
-  d.spend.musicSeconds += seconds;
-  // The meter counts music at musicPerMinute per minute of what was made; the ledger
-  // records exactly that for these seconds.
+  // The meter counted these seconds at musicPerMinute before the call; the ledger records exactly that.
   await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "ok", code: "music", costUsd: (seconds / 60) * prices.musicPerMinute });
 }
 
 // ── The person's changes ──────────────────────────────────────────────────────────────────────
 
 const FOLD_SYSTEM = `You apply a person's note to their video book. Reply with ONLY one JSON object:
-{"answers": [{"q": "question id", "answer": "their answer"}], "brief": {"audience": "", "minutes": number, "format": "videobook|audiobook"}, "pillars": {"look": "", "feel": "", "music": "", "writing": "", "era": "", "palette": [], "rules": ["a new rule from them"]}, "cast": [{"id": "existing id", "look": "", "head": "", "gender": "male|female|any", "direction": "", "redo": true}], "scenes": [{"n": number, "summary": "", "redo": true}], "redoAll": false, "say": "one line: what you changed"}
-Only include what the note changes; leave everything else out. "redo" means make the already-made pictures or words again (only when their note asks for a change to something already made, or changes a character's look). A change of look for the whole book sets redoAll true only if they ask for the made parts to change too.`;
+{"answers": [{"q": "question id", "answer": "their answer"}], "narrator": {"voice": "requested voice name, or description", "gender": "male|female|any", "direction": ""}, "brief": {"audience": "", "minutes": number, "format": "videobook|audiobook"}, "pillars": {"look": "", "feel": "", "music": "", "writing": "", "era": "", "palette": [], "rules": ["a new rule from them"]}, "cast": [{"id": "existing id", "look": "", "head": "", "gender": "male|female|any", "voice": "requested voice name or description", "direction": "", "redo": true}], "scenes": [{"n": number, "summary": "", "redo": true}], "redoAll": false, "say": "one line: what you changed"}
+Only include what the note changes; leave everything else out. Narrator voice changes belong under narrator, never cast; change only that role’s recorded voice unless asked otherwise. "redo" means make the already-made pictures or words again (only when their note asks for a change to something already made, or changes a character's look). A change of look for the whole book sets redoAll true only if they ask for the made parts to change too.`;
+
+function reserveOtherVoices(d: BookData, except?: CastMember): Set<string> {
+  const used = new Set<string>();
+  for (const c of d.cast) {
+    if (c === except || !c.speaks || isNarratorAlias(c.id) || isNarratorAlias(c.name)) continue;
+    if (c.voice) used.add(c.voice);
+    for (const voice of c.groupVoices ?? []) used.add(voice);
+  }
+  if (except && d.narratorVoice) used.add(d.narratorVoice);
+  return used;
+}
+
+function queueVoiceEdit(sc: Scene, b: Beat): void {
+  if (!b.voice) return;
+  delete b.voice;
+  if (sc.state !== "planned" && sc.state !== "written") {
+    sc.afterVoiceEdit = sc.state;
+    sc.state = "written";
+  }
+}
+
+/** An old cast edit for the narrator is a narration setting, not a character edit. */
+function editNarrator(d: BookData, choice: VoiceEdit): boolean {
+  const voice = resolveRoleVoice(choice, voiceList(), reserveOtherVoices(d), "narrator");
+  if (!voice) {
+    log(d, "No free narrator voice fits the requested direction; the current narration was kept.");
+    return false;
+  }
+  const changed = voice !== d.narratorVoice;
+  d.narratorVoice = voice;
+  const aliases = new Set(d.cast.filter((c) => isNarratorAlias(c.id) || isNarratorAlias(c.name)).map((c) => c.id));
+  d.cast = d.cast.filter((c) => !aliases.has(c.id));
+  for (const sc of d.scenes) {
+    const allNarration = d.brief.source.kind === "text" && sc.passage && !/["“”]/.test(sc.passage);
+    for (const b of sc.beats) {
+      const was = b.who;
+      if (allNarration || aliases.has(was) || isNarratorAlias(was)) b.who = NARRATOR;
+      if (b.who === NARRATOR && (changed || was !== NARRATOR)) queueVoiceEdit(sc, b);
+    }
+  }
+  return changed;
+}
+
+function explicitNarratorVoiceNote(notes: string[]): VoiceEdit | undefined {
+  for (const text of [...notes].reverse()) {
+    const m = /\b(?:make|set|give|change|switch|use)\b[^.!?\n]{0,35}\bnarrator(?:['’]s)?\b([^.!?\n]{0,55})/i.exec(text);
+    if (!m) continue;
+    const tail = m[1]!;
+    if (/\b(?:woman|women|female|feminine)\b/i.test(tail)) return { gender: "female", direction: tail };
+    if (/\b(?:man|men|male|masculine)\b/i.test(tail)) return { gender: "male", direction: tail };
+  }
+  return undefined;
+}
 
 async function foldInbox(row: BookRow): Promise<void> {
   const d = row.data;
   // The notes leave the inbox only once a change list came back: a model that fails (or a hold) keeps
   // them for the next try, so a change the person asked for is never lost.
   const notes = d.inbox.slice();
+  const explicitNarrator = explicitNarratorVoiceNote(notes.map((n) => n.words));
   const plan = {
+    narrator: { voice: d.narratorVoice },
     brief: { audience: d.brief.audience, minutes: d.brief.minutes, format: d.brief.format },
     pillars: d.pillars,
     cast: d.cast.map((c) => ({ id: c.id, name: c.name, kind: c.kind, look: c.look.slice(0, 200), voice: c.voice })),
@@ -1393,6 +1833,7 @@ async function foldInbox(row: BookRow): Promise<void> {
   d.inbox = d.inbox.filter((n) => !taken.has(n.at + n.words));
   d.handled = [...(d.handled ?? []), ...notes.map((n) => n.at)].slice(-200);
   if (!j) {
+    if (explicitNarrator) editNarrator(d, explicitNarrator);
     log(d, "Couldn't read the person's note into changes; it's kept in their words for the scenes still to write.");
     d.inboxApplied = [...(d.inboxApplied ?? []), ...notes.map((n) => n.words.slice(0, 300))].slice(-10);
     return;
@@ -1417,17 +1858,41 @@ async function foldInbox(row: BookRow): Promise<void> {
   }
   if (Array.isArray(pl.palette) && pl.palette.length) d.pillars.palette = pl.palette.map((x) => String(x).slice(0, 40)).slice(0, 6);
   if (Array.isArray(pl.rules)) d.pillars.rules = [...new Set([...d.pillars.rules, ...pl.rules.map((x) => String(x).slice(0, 200))])].slice(0, 12);
-  for (const c of Array.isArray(j.cast) ? j.cast : []) {
-    const o = (c ?? {}) as Record<string, unknown>;
+  const castChanges = Array.isArray(j.cast) ? j.cast.filter((c): c is Record<string, unknown> => !!c && typeof c === "object") : [];
+  const narratorAlias = castChanges.find((x) => isNarratorAlias(x.id) || isNarratorAlias(x.name));
+  const narratorChoice = j.narrator && typeof j.narrator === "object" ? j.narrator as Record<string, unknown> : narratorAlias;
+  const narration = explicitNarrator ? { ...narratorChoice, ...explicitNarrator } : narratorChoice;
+  if (narration && (narration.voice || narration.direction || narration.gender === "female" || narration.gender === "male")) {
+    if (editNarrator(d, narration)) changes.push(`narrator voice: ${d.narratorVoice}`);
+  }
+  for (const o of castChanges) {
+    if (isNarratorAlias(o.id) || isNarratorAlias(o.name)) continue;
     const m = d.cast.find((x) => x.id === String(o.id));
     if (!m) continue;
     if (typeof o.look === "string" && o.look.trim()) m.look = o.look.slice(0, 700);
     if (typeof o.head === "string" && o.head.trim()) m.head = o.head.slice(0, 400);
     if (typeof o.direction === "string" && o.direction.trim()) m.direction = o.direction.slice(0, 300);
-    if (o.gender === "male" || o.gender === "female") {
-      if (m.gender !== o.gender) { m.gender = o.gender; m.voice = undefined; recast(d); }
+    const wantsVoice = typeof o.voice === "string" && !!o.voice.trim() ||
+      (o.gender === "male" || o.gender === "female") && o.gender !== m.gender;
+    if (wantsVoice && m.speaks) {
+      const voice = resolveRoleVoice(o, voiceList(), reserveOtherVoices(d, m), "character", m.gender);
+      if (voice) {
+        const before = m.voice;
+        if (o.gender === "male" || o.gender === "female") m.gender = o.gender;
+        else if (typeof o.voice === "string" && /\b(?:female|male|woman|man|feminine|masculine)\b/i.test(o.voice)) {
+          m.gender = voiceList().find((v) => v.name === voice)?.gender ?? m.gender;
+        }
+        m.voice = voice;
+        if (before !== voice) {
+          if (m.group) {
+            m.groupVoices = [voice, ...(m.groupVoices ?? []).filter((v) => v !== voice && v !== before)];
+            recast(d);
+          }
+          for (const sc of d.scenes) for (const b of sc.beats) if (b.who === m.id) queueVoiceEdit(sc, b);
+        }
+      } else log(d, `No free voice fits the requested direction for ${m.name}; their current voice was kept.`);
     }
-    if (o.redo === true) redoCast(d, m);
+    if (o.redo === true && (!wantsVoice || typeof o.look === "string" && !!o.look.trim() || typeof o.head === "string" && !!o.head.trim())) redoCast(d, m);
     changes.push(m.name);
   }
   for (const s of Array.isArray(j.scenes) ? j.scenes : []) {
@@ -1449,7 +1914,10 @@ async function foldInbox(row: BookRow): Promise<void> {
 
 function recast(d: BookData): void {
   const voices = castVoices(d.cast, { voice: d.narratorVoice }, voiceList());
-  for (const c of d.cast) if (voices.byId[c.id]) c.voice = voices.byId[c.id];
+  for (const c of d.cast) {
+    c.voice = voices.byId[c.id];
+    c.groupVoices = voices.groupById[c.id];
+  }
 }
 
 /** A character changed: a new sheet, and the made pictures with them in are made again. */
@@ -1468,6 +1936,7 @@ function redoCast(d: BookData, c: CastMember): void {
 function resetScene(sc: Scene): void {
   sc.beats = [];
   sc.shots = [];
+  delete sc.afterVoiceEdit;
   delete sc.music;
   sc.state = "planned";
 }
@@ -1514,6 +1983,10 @@ export async function drawBoard(sql: Sql, row: BookRow): Promise<void> {
     const layout = layoutBoard(row.id, d, origin, {
       playerState: row.status === "done" ? "done" : row.status === "failed" ? "failed" : "running",
       status: statusLine(row),
+      // The book's raw status, not the player card's display text: an unstarted sheet waits when
+      // the book is held/stopped/failed/done and only spins while it truly runs (QA bug E).
+      bookState: row.status,
+      heldFor: row.held_for,
     });
     const removed = new Set(d.removed ?? []);
     const cards = state.cards.filter((c) => !String(c.id).startsWith(prefix));
@@ -1635,4 +2108,4 @@ export async function bookSummary(sql: Sql, row: BookRow) {
 }
 
 export type { FormatEstimate };
-export const __test = { foldInbox, oneStep, planBook, writeScene, sceneStep, readEdits, takeLease, prompts: { QUICK_SYSTEM, PLAN_SYSTEM, SCENE_SYSTEM, FOLD_SYSTEM } };
+export const __test = { applyHold, attemptStep, providerHold, paidPicture, findFocus, budgetOnly, fixedTextSeconds, deepResearch, foldInbox, oneStep, planBook, writeScene, sceneStep, readEdits, takeLease, prompts: { QUICK_SYSTEM, PLAN_SYSTEM, SCENE_SYSTEM, FOLD_SYSTEM } };

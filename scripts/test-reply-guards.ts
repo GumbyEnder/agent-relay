@@ -1685,11 +1685,17 @@ expect(
 
   console.log("W3: the chat renders a labelled document link as a download chip:");
   const talkSrc = readFileSync(new URL("../public/buzzy/talk.html", import.meta.url), "utf8");
-  expect("talk.html defines the chip renderer", /function documentLinkChips\(/.test(talkSrc), true);
-  expect("the bubble runs the chip renderer over a reply", /documentLinkChips\(shown\.replace/.test(talkSrc), true);
-  const chipFn = (talkSrc.match(/function documentLinkChips\([\s\S]{0,700}/) ?? [""])[0];
-  expect("a same-origin document route is chipped", /\/api\\\/buzzy\\\/documents/.test(chipFn), true);
-  expect("an .ics chip downloads", /download/.test(chipFn), true);
+  const mdSrc = readFileSync(new URL("../public/buzzy/reply-markdown.js", import.meta.url), "utf8");
+  // Bug 4 shape A (room 17343): the bubble body is nodes, so the chip rule moved
+  // with it — same regex, same same-origin surface, same download behaviour. The
+  // string renderer had exactly one caller (the body); the pins below hold the rule.
+  expect("the node renderer defines the chip rule", mdSrc.includes("doc-chip") && mdSrc.includes("[^[\\]\\n]{1,90}"), true);
+  expect("the bubble paints reply bodies through the node renderer", talkSrc.includes("data-bz-reply") && talkSrc.includes("BeeZillaReplyMarkdown.renderInto"), true);
+  // CR-61 (room 17907/17911): the reply body is bulletized before it reaches the
+  // renderer — the pin that replaced the string-pipeline one when the bubble went node.
+  expect("the reply body is bulletized before painting", /bulletize\(shown\)/.test(talkSrc), true);
+  expect("a same-origin document route is chipped", mdSrc.includes("/api\\/buzzy\\/documents"), true);
+  expect("an .ics chip downloads", mdSrc.includes("format=ics") && mdSrc.includes("download"), true);
 
   // The other half of W3: the tool message itself no longer asks for a bare path,
   // and the date-discipline sentence survives the edit word for word.

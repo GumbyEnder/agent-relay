@@ -8,7 +8,7 @@ import vm from 'node:vm';
 const start=s.indexOf('    window.addEventListener("paste", function (e) {');
 const end=s.indexOf('\n    });', start)+8;
 let handler, added=0, internal=0, prevented=0;
-const ctx=vm.createContext({window:{addEventListener(_name,fn){handler=fn}},doc:{images:[]},lastSelBuf:{},addImage(_a,_p,f){assert.equal(f.name,'image');added++},pasteSel(){internal++}});
+const ctx=vm.createContext({onScreen:()=>true,window:{addEventListener(_name,fn){handler=fn}},doc:{images:[]},lastSelBuf:{},addImage(_a,_p,f){assert.equal(f.name,'image');added++},pasteSel(){internal++}});
 vm.runInContext(s.slice(start,end),ctx);
 handler({clipboardData:{items:[{type:'image/png',getAsFile(){return {name:'image'}}}]},preventDefault(){prevented++}});
 assert.equal(added,1);assert.equal(internal,0);

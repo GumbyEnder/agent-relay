@@ -30,6 +30,13 @@ const ORIGIN = (process.argv[2] || "http://127.0.0.1:8080").replace(/\/+$/, "");
 const MAIL_LOG = process.env.BZ_MAIL_LOG || ".data/outbound-mail.jsonl";
 const SHOTS = process.env.BZ_PROBE_SHOTS || "";
 const KEEP = process.env.BZ_PROBE_KEEP || "";   // a folder to keep the made MP4 and audiobook in
+const BOARD_ONLY = process.env.BZ_PROBE_BOARD_ONLY === "1";
+const STANDIN = new URL(process.env.BZ_PROBE_STANDIN || "http://127.0.0.1:8250");
+if (!["127.0.0.1", "localhost", "[::1]"].includes(STANDIN.hostname)) throw new Error("Use a local video-book stand-in.");
+const config = await fetch(new URL("/probe-config", STANDIN)).then((r) => r.ok ? r.json() : null);
+if (!config?.videoBookStandin || config.delayMs !== 5000) throw new Error("Start scripts/standin-video-book-provider.mjs --delay 5000, using BZ_PROBE_STANDIN if not on port 8250.");
+console.log("Local stand-in delay: 5000 ms per provider response");
+
 
 async function devSignIn() {
   const email = `probe-videobook-${Date.now().toString(36)}@test.local`;
@@ -80,6 +87,10 @@ try {
   // ── 1. Talk ───────────────────────────────────────────────────────────────────────────────
   await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "domcontentloaded" });
   await page.waitForSelector("#chatInput");
+  // Reproduce the original failure: it was open before Send, not remounted afterwards.
+  if ((await page.getAttribute("#boardToggle", "aria-pressed")) !== "true") await page.click("#chatInput");
+  await page.waitForSelector(".wb-canvas");
+  const initialUrl = page.url();
   await page.fill("#chatInput", "Make me a video book of Ezekiel's vision by the river");
   const before = await page.evaluate(() => document.querySelectorAll(".bubble:not(.me)").length);
   await page.click("#chatSend");
@@ -87,7 +98,7 @@ try {
     const bots = document.querySelectorAll(".bubble:not(.me)");
     return bots.length > n && /\w{3}/.test(bots[bots.length - 1].textContent || "");
   }, before, { timeout: 120000 });
-  await page.waitForTimeout(800);
+  await page.locator(".bz-videobook a[href*='video-book?id=']").last().waitFor({ timeout: 120000 });
   const reply = await page.evaluate(() => {
     const bots = document.querySelectorAll(".bubble:not(.me)");
     const last = bots[bots.length - 1];
@@ -103,39 +114,57 @@ try {
   await shot(page, "1-talk-reply");
 
   // ── 2. The Idea Board fills by itself ─────────────────────────────────────────────────────
-  const open = await page.evaluate(() => document.getElementById("boardToggle")?.getAttribute("aria-pressed"));
-  if (open !== "true") await page.click("#boardToggle");
+  if (!bookId) throw new Error("No book id to watch");
   const p = "vb" + bookId.replace(/[^A-Za-z0-9]/g, "").slice(-8);
-  const want = [`${p}-play`, `${p}-pillars`, `${p}-questions`, `${p}-cast-ezekiel`, `${p}-cast-the-wheels`, `${p}-scene-1`, `${p}-scene-2`];
-  let have = [];
-  for (let i = 0; i < 90; i++) {
-    have = await page.evaluate((ids) => ids.filter((id) => document.querySelector(`.wb-card[data-id="${id}"], [data-card-id="${id}"], #wb-${id}`)), want);
-    if (have.length < want.length) {
-      // The board's own state is the source of truth; the DOM attribute name is checked once below.
-      have = await page.evaluate((ids) => {
-        const b = window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.current && window.BeeZillaWhiteboard.current();
-        const cards = (b && b.cards && b.cards()) || [];
-        const ls = Object.keys(localStorage).filter((k) => k.startsWith("bz.board."));
-        let all = [];
-        for (const k of ls) { try { all = all.concat((JSON.parse(localStorage.getItem(k)).cards || []).map((c) => c.id)); } catch (_) { /* skip */ } }
-        return ids.filter((id) => cards.some((c) => c.id === id) || all.includes(id));
-      }, want);
-    }
-    const shotsOn = await page.evaluate(() => document.querySelectorAll(".wb-card img").length);
-    if (have.length === want.length && shotsOn >= 4) break;
-    await page.waitForTimeout(1000);
-  }
-  check(`2. the storyboard arrived on the open board by itself (${have.length}/${want.length})`, have.length === want.length, JSON.stringify(want.filter((w) => !have.includes(w))));
+  const want = [`${p}-play`, `${p}-pillars`, `${p}-scene-1`];
   const boardRow = await api(page, `/api/buzzy/video-books/${bookId}`);
   const sessionId = boardRow.json?.book?.sessionId;
-  const saved = sessionId ? await api(page, `/api/buzzy/whiteboards/${sessionId}`) : null;
+  if (!sessionId) throw new Error("New book has no session id");
+  const serverPath = `/api/buzzy/whiteboards/${sessionId}`;
+  const domPlan = () => page.evaluate((ids) => ids.every((id) => document.querySelector(`.wb-card[data-id="${id}"]`)), want);
+  const domPictures = () => page.evaluate((prefix) => [...document.querySelectorAll(`.wb-card[data-id^="${prefix}-shot-"] img`)].some((img) => img.complete && img.naturalWidth > 0), p);
+  const planInView = () => page.evaluate((ids) => ids.every((id) => {
+    const r = document.querySelector(`.wb-card[data-id="${id}"]`)?.getBoundingClientRect();
+    return r && r.width > 0 && r.height > 0 && r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+  }), want);
+  const stamp = () => new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date()).toLowerCase().replace(/ ([ap])m$/, " $1.m.");
+  let framedAt = null;
+  let serverPlanAt = null, serverPictureAt = null, domPlanAt = null, domPictureAt = null, saved = null;
+  const deadline = Date.now() + 180000;
+  while (Date.now() < deadline) {
+    saved = await api(page, serverPath);
+    const ids = (saved?.json?.board?.state?.cards || []).map((c) => c.id);
+    const now = Date.now();
+    if (!serverPlanAt && want.every((id) => ids.includes(id))) serverPlanAt = now;
+    if (!serverPictureAt && ids.some((id) => id.startsWith(p + "-shot-"))) serverPictureAt = now;
+    if (!domPlanAt && await domPlan()) domPlanAt = Date.now();
+    if (!domPictureAt && await domPictures()) domPictureAt = Date.now();
+    if (!framedAt && domPlanAt && await planInView()) {
+      framedAt = stamp();
+      await shot(page, "2-idea-board-storyboard");
+    }
+    if (serverPlanAt && domPlanAt && serverPictureAt && domPictureAt) break;
+    if (serverPlanAt && !domPlanAt && now - serverPlanAt > 10000) break;
+    if (serverPictureAt && !domPictureAt && now - serverPictureAt > 10000) break;
+    await page.waitForTimeout(350);
+  }
+  const planLag = serverPlanAt && domPlanAt ? Math.max(0, domPlanAt - serverPlanAt) : null;
+  const pictureLag = serverPictureAt && domPictureAt ? Math.max(0, domPictureAt - serverPictureAt) : null;
+  check(`2. player card, pillars and Scene 1 reached the already-open board within 10 s (lag ${planLag} ms)`, planLag != null && planLag <= 10000, { serverPlanAt, domPlanAt });
+  check(`2. scene pictures arrived later, without reload (lag ${pictureLag} ms)`, pictureLag != null && pictureLag <= 10000 && domPictureAt > domPlanAt && (await page.getAttribute("#boardToggle", "aria-pressed")) === "true" && page.url() === initialUrl, { serverPictureAt, domPictureAt });
+  if (!domPlanAt) throw new Error("The open board never rendered its server-side storyboard");
   const links = (saved?.json?.board?.state?.links || []).map((l) => `${l.from}>${l.to}`);
   check("2. lines run from each sheet to the scenes it is in", links.includes(`${p}-cast-ezekiel>${p}-scene-1`) && links.includes(`${p}-cast-the-wheels>${p}-scene-2`), JSON.stringify(links));
   const cardsOnPage = await page.evaluate(() => [...document.querySelectorAll(".wb-card")].map((n) => (n.getAttribute("aria-label") || "")).filter(Boolean));
   check("2. the board shows the player card, the sheets and the scenes", cardsOnPage.some((l) => /^Video book:/.test(l)) && cardsOnPage.some((l) => /Character sheet · Ezekiel/.test(l)) && cardsOnPage.some((l) => /Scene 1 · /.test(l)), JSON.stringify(cardsOnPage.slice(0, 30)));
-  await page.keyboard.press("Alt+1").catch(() => {});
-  await page.waitForTimeout(600);
-  await shot(page, "2-idea-board-storyboard");
+  // Don't fit/pan for the app: the new book should have framed itself on arrival.
+  check("2. first storyboard was framed without a manual fit", framedAt != null);
+  if (framedAt) console.log("Storyboard screenshot time: " + framedAt);
+  if (domPictureAt) {
+    console.log("Scene picture update screenshot time: " + stamp());
+    await shot(page, "2b-idea-board-scene-pictures");
+  }
+  if (!BOARD_ONLY) {
 
   // ── 3. The player card plays ──────────────────────────────────────────────────────────────
   // Wait for the first scene (the book holds there for their budget), then press Play.
@@ -226,6 +255,7 @@ try {
   const vtt = await vp.evaluate(async () => (await fetch(document.getElementById("saveVtt").href, { credentials: "same-origin" })).text());
   check("5. Save captions: WebVTT", vtt.startsWith("WEBVTT") && /-->/.test(vtt), vtt.slice(0, 80));
   await shot(vp, "5b-video-book-page-saved");
+  }
 } catch (e) {
   check("the probe ran to the end", false, e && e.stack ? e.stack : String(e));
 }

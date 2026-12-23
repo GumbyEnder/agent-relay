@@ -215,7 +215,36 @@
     closeBtn.focus();
   }
 
+  // This component is now opened from every page. Page-owned Talk sheets are
+  // disabled by the navigation shell, so keep one independent component sheet
+  // and wait for it before painting a dialog.
+  var stylesReady = null;
+  var opening = 0;
+  function shareStyles() {
+    var css = document.getElementById("bz-share-css");
+    if (!css) {
+      css = document.createElement("link");
+      css.id = "bz-share-css";
+      css.rel = "stylesheet";
+      css.href = "/buzzy/share.css";
+      stylesReady = new Promise(function (resolve, reject) {
+        css.onload = resolve;
+        css.onerror = function () { css.remove(); stylesReady = null; reject(new Error("Couldn't load the team window. Try again.")); };
+      });
+      document.head.appendChild(css);
+    }
+    css.removeAttribute("data-bz-style");
+    css.removeAttribute("data-bz-replaced");
+    css.disabled = false;
+    return stylesReady || Promise.resolve();
+  }
   function open(options) {
+    var request = ++opening;
+    return shareStyles().then(function () {
+      if (request === opening) openWindow(options);
+    });
+  }
+  function openWindow(options) {
     options = options || {};
     if (window.beezilla) { openOnDesktop(options); return; }
     if (session) session.close();
@@ -230,6 +259,7 @@
     var lastFocus = null;
     var link = null;            // { id, absolute, expiresAt } while a public link is on
     var teamLoading = false;
+    var teamAccount = null;
     var inviting = false;
     var creating = false;
     var turningOff = false;
@@ -248,7 +278,7 @@
     dialog.tabIndex = -1;
 
     var head = make("header", "sh-head");
-    var heading = make("h2", "sh-title", "Share “" + title + "”");
+    var heading = make("h2", "sh-title", options.mode === "team" ? "Team account" : "Share “" + title + "”");
     heading.id = uid + "-title";
     var actions = make("div", "sh-head-actions");
     var minimiseBtn = make("button", "sh-icon", "–");
@@ -289,12 +319,20 @@
     teamPanel.hidden = true;
     teamPanel.appendChild(make("p", "sh-note",
       "Teammates you invite sign in with their own email and can open your work; nothing becomes public."));
+    var accountField = make("label", "sh-field");
+    accountField.hidden = true;
+    accountField.appendChild(make("span", "sh-field-label", "Team account"));
+    var accountSelect = make("select", "sh-input");
+    accountSelect.name = "team-account";
+    accountField.appendChild(accountSelect);
+    teamPanel.appendChild(accountField);
+    teamPanel.appendChild(make("p", "sh-note", "This choice stays selected across pages for teammates, document review and outbound approvals. Profile, billing and other personal settings stay yours."));
     var teamStatus = make("p", "sh-status");
     teamStatus.setAttribute("role", "status");
     var memberList = make("ul", "sh-members");
     var noMembers = make("p", "sh-empty", "No teammates yet.");
     noMembers.hidden = true;
-    var ownerNote = make("p", "sh-note", "Only the owner can invite teammates.");
+    var ownerNote = make("p", "sh-note", "Only the owner or an admin of this account can invite teammates.");
     ownerNote.hidden = true;
 
     var inviteForm = make("form", "sh-invite");
@@ -445,32 +483,86 @@
     function loadTeam() {
       if (teamLoading) return;
       teamLoading = true;
+      accountSelect.disabled = true;
+      inviteForm.hidden = true;
+      ownerNote.hidden = true;
+      clear(memberList);
+      noMembers.hidden = true;
       say(teamStatus, "Loading your team…");
-      api("GET", "/api/buzzy/team").then(function (res) {
+      api("GET", "/api/buzzy/team/account").then(function (selection) {
+        if (!current()) return null;
+        if (!selection.ok || !selection.data || !Array.isArray(selection.data.accounts)) return selection;
+        clear(accountSelect);
+        var accounts = selection.data.accounts;
+        for (var i = 0; i < accounts.length; i++) {
+          var account = accounts[i];
+          var option = make("option", null, account.role === "owner"
+            ? "My account (" + (account.email || account.name) + ")"
+            : (account.email || account.name) + " — " + nameOf(ROLE_NAMES, account.role));
+          option.value = account.accountId;
+          accountSelect.appendChild(option);
+        }
+        teamAccount = selection.data.selectedAccount;
+        if (!selection.data.available) {
+          var unavailable = make("option", null, "Unavailable team — choose another account");
+          unavailable.value = teamAccount;
+          accountSelect.appendChild(unavailable);
+        }
+        accountSelect.value = teamAccount;
+        accountField.hidden = accounts.length < 2 && selection.data.available;
+        return api("GET", "/api/buzzy/team?owner=" + encodeURIComponent(teamAccount));
+      }).then(function (res) {
         teamLoading = false;
+        accountSelect.disabled = inviting;
         if (!current()) return;
         if (!res.ok || !res.data || !Array.isArray(res.data.members)) {
           say(teamStatus, failure("Couldn't load your team: ", res));
           return;
         }
-        say(teamStatus, "");
+        say(teamStatus, "Your role: " + nameOf(ROLE_NAMES, res.data.acting.role) + ".");
         renderMembers(res.data.members);
-        var owner = !!(res.data.acting && res.data.acting.isOwner);
-        inviteForm.hidden = !owner;
-        ownerNote.hidden = owner;
+        var canInvite = !!res.data.acting.canManageTeam;
+        inviteForm.hidden = !canInvite;
+        ownerNote.hidden = canInvite;
       });
     }
 
+    accountSelect.addEventListener("change", function () {
+      if (teamLoading || inviting) return;
+      var requested = accountSelect.value;
+      teamLoading = true;
+      accountSelect.disabled = true;
+      inviteForm.hidden = true;
+      ownerNote.hidden = true;
+      inviteResult.hidden = true;
+      say(inviteStatus, "");
+      say(teamStatus, "Selecting the account…");
+      api("POST", "/api/buzzy/team/account", { owner: requested }).then(function (res) {
+        teamLoading = false;
+        accountSelect.disabled = false;
+        if (!current()) return;
+        if (!res.ok || !res.data || !res.data.ok) {
+          accountSelect.value = teamAccount;
+          say(teamStatus, failure("Couldn't select that account: ", res));
+          return;
+        }
+        window.dispatchEvent(new Event("bz:team-account-changed"));
+        loadTeam();
+      });
+    });
+
     inviteForm.addEventListener("submit", function (event) {
       event.preventDefault();
-      if (inviting) return;
+      if (inviting || teamLoading) return;
       var email = emailInput.value.trim();
       inviting = true;
+      accountSelect.disabled = true;
       inviteBtn.disabled = true;
       inviteResult.hidden = true;
       say(inviteStatus, "Creating the invitation…");
-      api("POST", "/api/buzzy/team/invite", { email: email, role: roleSelect.value }).then(function (res) {
+      api("POST", "/api/buzzy/team/invite?owner=" + encodeURIComponent(teamAccount), { email: email, role: roleSelect.value }).then(function (res) {
         inviting = false;
+        accountSelect.disabled = false;
         inviteBtn.disabled = false;
         if (!current()) return;
         if (!res.ok || !res.data || !res.data.ok) {
@@ -695,6 +787,13 @@
       });
     }
     loadPublicLinks();
+    if (options.mode === "team") {
+      choices.hidden = true;
+      body.insertBefore(hint, teamPanel);
+      say(hint, "Choose whose team and documents you manage. Your personal settings stay yours.");
+      teamCard.input.checked = true;
+      chooseMode("team");
+    }
 
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("focusin", onFocusIn, true);
@@ -703,7 +802,7 @@
 
   window.BeeZillaShare = {
     open: open,
-    close: function () { if (session) session.close(); },
+    close: function () { opening++; if (session) session.close(); },
     isOpen: function () { return session !== null; }
   };
 })();

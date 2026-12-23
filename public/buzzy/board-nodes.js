@@ -1063,7 +1063,7 @@
         if (f.bytes) li.appendChild(el("span", "wb-nf-hint", " " + sizeText(f.bytes)));
         if (/^audio\//.test(String(f.type || ""))) {
           var au = el("audio");
-          au.controls = true;
+          au.setAttribute("data-bz-player", ""); au.setAttribute("data-bz-wave", "");
           au.preload = "none";
           au.src = f.url;
           li.appendChild(au);

@@ -403,28 +403,10 @@ function inCalendarContext(sentence: string, start: number, end: number): boolea
   return false;
 }
 
-/** The unvouched figure tokens in one piece of prose, as written. */
-function unvouchedIn(sentence: string, allowed: Set<string>): string[] {
-  const found: string[] = [];
-  // An ordered-list marker heads the sentence ("1. Widget is …"): structure,
-  // never a figure (review 15463 hold 2). Skip past it before judging tokens.
-  const marker = LIST_MARKER_RE.exec(sentence);
-  const from = marker ? marker[0].length : 0;
-  for (const m of sentence.matchAll(numRe())) {
-    const start = m.index ?? 0;
-    if (start < from) continue;
-    const stop = start + m[0].length;
-    if (inCalendarContext(sentence, start, stop)) continue;
-    const key = signedFigureKey(m[0]);
-    if (key && !allowed.has(key)) found.push(m[0]);
-  }
-  return found;
-}
-
 /**
  * Strip the figures a data-sheet answer could not have sourced.
  *
- * Sentence level in prose, token level inside structured lines, both leaving a
+ * Token level in prose AND inside structured lines (#848), both leaving a
  * reply that still answers everything it could source.
  *
  * Arming (review 15463, holds 1 and 3): a table PARSED from the owner's message
@@ -487,22 +469,22 @@ export function stripUnverifiedTableFigures(text: string, ev: TableFigureEvidenc
         });
         return replaced;
       }
-      // Prose: split into sentences, replace the ones that carry an unvouched figure.
-      const sentences = line.split(/(?<=[.!?])\s+/);
-      if (sentences.length === 1) {
-        const bad = unvouchedIn(line, allowed);
-        if (!bad.length) return line;
-        stripped.push(...bad);
-        return DATA_SHEET_UNVERIFIED_FIGURE;
-      }
-      return sentences
-        .map((s) => {
-          const bad = unvouchedIn(s, allowed);
-          if (!bad.length) return s;
-          stripped.push(...bad);
-          return DATA_SHEET_UNVERIFIED_FIGURE;
-        })
-        .join(" ");
+      // Prose: #848 — token-level, the same shape as the structured lines above.
+      // Replacing a whole sentence used to kill the person's OWN figures whenever
+      // one invented number shared the sentence with them (QA recipe-843 Turn 1:
+      // read as "you refused the numbers I pasted"). Only the unsourced token
+      // goes; the placeholder carries no digits, so idempotence holds unchanged.
+      const marker = LIST_MARKER_RE.exec(line);
+      const markerEnd = marker ? marker[0].length : 0;
+      return line.replace(numRe(), (token: string, offset: number, whole: string) => {
+        if (offset < markerEnd) return token;
+        const key = signedFigureKey(token);
+        if (key && !allowed.has(key) && !inCalendarContext(whole, offset, offset + token.length)) {
+          stripped.push(token);
+          return DATA_SHEET_UNVERIFIED_CELL;
+        }
+        return token;
+      });
     })
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
@@ -515,6 +497,9 @@ export function stripUnverifiedTableFigures(text: string, ev: TableFigureEvidenc
 
 export interface SheetBuild {
   title: string;
+  /** The amount column's header, verbatim from the parse. Chart kind selection
+   *  reads it to tell a part-to-whole table ("Share of spend") from the rest. */
+  amountHeader: string;
   rows: Array<{ label: string; amount: number }>;
 }
 
@@ -604,5 +589,57 @@ export function buildSheetContent(
     .replace(/\.(csv|tsv|xlsx|xls)$/i, "")
     .trim()
     .slice(0, 30);
-  return { title: stem || "Data sheet", rows: mapped };
+  return { title: stem || "Data sheet", amountHeader: String(headers[amountCol] ?? "").trim(), rows: mapped };
+}
+
+// ── The same rows, as a chart ────────────────────────────────────────────────
+
+export interface ChartBuild {
+  kind: "bar" | "line" | "pie";
+  title: string;
+  rows: Array<{ label: string; value: number }>;
+}
+
+/** A month, a quarter, a year, a day of the week — the order a line chart needs.
+ *  Every alternative is anchored to the whole label: "True" is not Tuesday. */
+const TIME_LABEL_RE =
+  /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*$|\bq[1-4]\b|^(19|20)\d{2}$|^(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/i;
+
+/** A column whose header says the rows are parts of one whole: shares, splits,
+ *  a mix. This is the only thing that unlocks a pie — a bar never becomes one
+ *  on its own, because a pie claims the rows sum to something meaningful. */
+const PART_TO_WHOLE_HEADER_RE = /share|percent|%|split|breakdown|composition|allocat|portion|proportion|distribution|\bmix\b/i;
+
+/**
+ * The chart counterpart of buildSheetContent: the SAME parsed rows, the SAME
+ * amount column, the SAME refusals — reshaped for the infographic renderer.
+ * If the table does not map to a sheet it does not map to a chart either, and
+ * a table that maps to more rows than the chart path holds (its limit is 8)
+ * offers the sheet instead of a truncated picture. Values stay numbers so the
+ * renderer's grounding sees the same figures the reply guard already vouched
+ * for — a chart is a picture of the table, never a second source of numbers.
+ *
+ * Kind selection (CR-46 slice 2): bar is the default. Line only when the rows
+ * are a time series (three or more time-ordered labels), because a line draws
+ * a trend that only exists if the categories are ordered. Pie only when the
+ * amount column's header says the rows are parts of one whole, every value is
+ * a positive part, and there are at least two rows to split; everything else
+ * stays a bar. The machine path never invents a kind the table does not earn.
+ */
+export function buildChartContent(
+  payload: TablePayload & { sourceFilename?: string },
+): ChartBuild | null {
+  const sheet = buildSheetContent(payload);
+  if (!sheet || sheet.rows.length > 8) return null;
+  const rows = sheet.rows.map(({ label, amount }) => ({ label: label.slice(0, 32), value: amount }));
+  const title = sheet.title === "Data sheet" ? "Data chart" : sheet.title;
+  const timeOrdered = rows.length >= 3 && rows.every((r) => TIME_LABEL_RE.test(r.label.trim()));
+  // A pie claims the rows sum to a meaningful whole, so every value must be a
+  // real part of one: zero earns no slice and falls back to a bar. Negatives
+  // never reach here — parseAmountCell refuses them and buildSheetContent
+  // refuses the whole table when any row's amount is missing or negative.
+  const partToWhole =
+    rows.length >= 2 && rows.every((r) => r.value > 0) && PART_TO_WHOLE_HEADER_RE.test(sheet.amountHeader);
+  const kind: ChartBuild["kind"] = partToWhole ? "pie" : timeOrdered ? "line" : "bar";
+  return { kind, title, rows };
 }

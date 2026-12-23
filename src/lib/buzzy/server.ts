@@ -23,13 +23,16 @@ import type { CallLedger, CallUsage, CompletionUsage, ChatTurnMessage, ToolCall 
 // the person and the turn without threading ids through thirty call sites.
 import { currentUsageTurn, newTurnId, withUsageTurn } from "./usageLedger";
 import { selectModel } from "./modelPolicy";
+import { withTurnSignal } from "./turnCancellation";
 import { readModelPrefs } from "./modelPrefs";
 import {
   renderDocument,
   renderPresentation,
   renderSheet,
+  type DocumentArtifact,
   reviewDraft,
   documentToMarkdown,
+  artifactExportFormat,
 } from "./artifact";
 import {
   checkInfographicNumbers,
@@ -44,7 +47,7 @@ import { OVERDUE_REMINDER_DISCOVERY, overdueReminderChecks } from "./overdueRemi
 import { customerProposalChecks, reconcileProposalDraft } from "./customerProposal";
 import { teamHandoverChecks, reconcileHandoverDraft } from "./teamHandover";
 import { quoteComparisonChecks, reconcileQuoteDraft } from "./quoteComparison";
-import { asksForComplaintDeliverable, complaintChecks } from "./complaintResolution";
+import { asksForComplaintDeliverable, complaintChecks, stripInventedCurrentDate } from "./complaintResolution";
 import { getRecipe } from "./recipes";
 import { enrichLater, rememberPrompt, searchTagged } from "./tags";
 import { buildJobEstimate } from "./digest";
@@ -94,18 +97,20 @@ import {
 } from "./oneMode";
 import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
 import { generateImage, storeImage, artConfigured, imageModel } from "./art";
-import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, claimsImage, withoutImageClaims } from "./artReply";
+import { recordProjectImage } from "./projectImages";
+import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, guardImageDelivery } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
-import { followUpTools, keepSheetTools, echoRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
+import { followUpTools, keepSheetTools, echoRetryMessages, artifactClaimRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
 import { claimsAudio } from "./audioClaim";
 import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./deliveryClaims";
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
+import { resolveJobTitle } from "./jobTitle";
 import { costOf } from "./pricing";
 import { withoutPlaceholderExamples } from "./placeholderText";
 import { turnStageFor } from "./turnStage";
@@ -130,6 +135,8 @@ import {
   type StatedEvent,
   type NeedsDateLine,
 } from "./calendarDates";
+// CR-85: the approved next steps, read into the job-context prompt block.
+import { followThroughPromptLines } from "./followThrough";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
 import { readAloud, type Readout } from "./voiceReadout";
@@ -176,7 +183,7 @@ import {
   type TurnTrace,
 } from "./turnTrace";
 import { buildVoiceWebContext } from "./voiceTools";
-import { asksTheLiveWorldThisTurn } from "./webPrepass";
+import { asksTheLiveWorldThisTurn, personWordsOutsidePaste } from "./webPrepass";
 import { selectTools, opensToolSurface, webToolsRanThisTurn } from "./toolSelect";
 import { touchSession, maybeSummarizeSession } from "./sessions";
 import { asksForDealMemo, parseLoanRequest } from "./cre/loan";
@@ -198,8 +205,8 @@ import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteComm
 import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoard";
 import { selfKnowledgeNote, wantsOpener, OPENER_NOTE } from "./self-knowledge";
 import { isPictureChange, isNewPictureAsk, changePrompt, pictureDataUrl, madeThingsSection, takeBoardPictures, takeBoardSeen, takeBoardArtifacts, boardArtifactsSection, artifactKindOf, pastedAssetIds, boardReferencePrompt, type MadeThing, type BoardArtifactRef } from "./pictureChange";
-import { keepConversationPictures } from "./chatPictures";
-import { lookAtPictures, lookBudgetMs, waitsForLook, picturesSeenBlock, asksAboutPicture, namesAPicture, lookAtPicture, PICTURES_NOTE, type LookBlock, type LookPick, type PictureLook } from "./vision";
+import { keepConversationPictures, lastAddedPictures } from "./chatPictures";
+import { lookAtPictures, lookBudgetMs, waitsForLook, picturesSeenBlock, asksAboutPicture, namesAPicture, lookAtPicture, trackPictureLook, PICTURES_NOTE, type LookBlock, type LookPick, type PictureLook } from "./vision";
 import {
   wantsAnimation, wantsStage, asksForTheRest, pickSources, runAnimations, alreadyAnimated, newBatch, lastBatch, keptPlans, madeHere,
   animationNote, animationReply, boardStep as animationBoardStep, animatorConfigured, type AnimationRun, type BoardPicture,
@@ -235,9 +242,10 @@ import { asksToRunOrchestration, runOrchestration } from "./runOrchestration";
 import { SCRATCH_BOARD } from "./whiteboards";
 import { mentionsInventedAmount } from "./amounts";
 import { startModel, threeDConfigured } from "./models3d";
-import { planModel3d } from "./model3dPlan";
+import { planModel3d, picturesConnectedTo3d, model3dClarificationReply } from "./model3dPlan";
 import { model3dSkillBlock, needsModel3dSkill } from "./model3dSkill";
-import { bookTurnKind, runBookTurn, type BookTurnResult } from "./videoBookTurn";
+import { bookTurnKind, runBookTurn, plainBookReply, type BookTurnResult } from "./videoBookTurn";
+import { separateBookProgress } from "./videoBookGuard";
 import { REAL_VIDEO, VIDEO_RECIPES, chalkBoardForBrand, clipFirstFrame, createClipJob, createVideoJob, recipeById, topicJobInput, videoConfigured, videoDailyLimit, videoJobsToday, videoRecipeHeldBack } from "./video";
 import { clipConfigured } from "./clip";
 import type { VideoTopicInput } from "./video";
@@ -245,6 +253,7 @@ import { browserCommand, cleanToolNodes, useBrowserTool, wantsBrowser } from "./
 import { ALREADY_THE_CLOUD, PUSH_DECLINE, PUSH_ONE_THING, asksToPush, asksToPushEverything, asksToPushSomethingElse, isLocalRuntime, offerIdOfChoice, whereThingsLiveNote } from "./cloudSync";
 import { acceptOffer, offerPush } from "./cloudSyncLocal";
 import { browserConfigured } from "./remoteBrowser";
+import { n as traceN, traceMark, traceStep, traceToolAfter } from "./boardTrace";
 
 // ── Persona prompt ─────────────────────────────────────────────────────
 // One persona, ONE_PERSONA in oneMode.ts. There used to be two (Chat, and a Work
@@ -441,6 +450,8 @@ async function extractDecisions(
    * then stays NULL instead of being priced without it (15665 §5).
    */
   onLedger?: (ledger: CallLedger) => void,
+  /** The turn's signal: the person leaving stops this side call too (BZ015). */
+  signal?: AbortSignal,
 ): Promise<Record<string, string>> {
   const body = transcript
     ? `Conversation so far (owner's words only):\n${transcript.slice(-3500)}\n\nLatest message:\n${userMessage.slice(0, 2000)}`
@@ -454,7 +465,7 @@ async function extractDecisions(
   );
   for (const candidate of candidates) {
     try {
-      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: extra?.length ? 360 : 200, onLedger });
+      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: extra?.length ? 360 : 200, onLedger, signal });
       return parseExtracted(raw, userMessage, extra?.map((q) => q.id));
     } catch {
       // Try the next candidate; a failed extraction degrades to nothing rather
@@ -629,12 +640,20 @@ export interface FlowStep {
   /** A 3D model or video still being made: the page watches it and fills the card. */
   taskId?: string;
   videoJobId?: string;
+  /** Picture analysis continuing after the reply cutoff: read-only completion receipt. */
+  pictureLookId?: string;
   /** A card already on the board this is about (a browser node at work): no new card is made. */
   card?: string;
   /** A browser node's run, for its card. */
   run?: unknown;
   /** A browser job BeeZilla started from words alone: the globe it becomes on the board (its details). */
   node?: string;
+  /** A real video: the person's own words that asked for it, for the chat the board joins to its card. */
+  ask?: string;
+  /** A real video: what it shows (the board card's name and words; "" when it is from a picture alone). */
+  scene?: string;
+  /** A real video started from a picture: that Library picture (the board joins it to the card). */
+  pictureId?: number;
 }
 
 /** The tools one bot asks another with: their card on the board says who asked whom (agentTalk.ts talkTitle). */
@@ -1057,19 +1076,19 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // loose Talk, so matching on job_id alone pulls another conversation in.
   const rows = turnSessionId
     ? await sql`
-        SELECT role, content FROM buzzy_chat_messages
+        SELECT role, content, model FROM buzzy_chat_messages
         WHERE user_id = ${userId} AND session_id = ${turnSessionId}
         ORDER BY created_at DESC LIMIT 40
       `
     : await sql`
-        SELECT role, content FROM buzzy_chat_messages
+        SELECT role, content, model FROM buzzy_chat_messages
         WHERE user_id = ${userId} AND job_id IS NOT DISTINCT FROM ${jobId}
         ORDER BY created_at DESC LIMIT 40
       `;
 
   // Reverse to chronological order, then compact to the context budget
   // (Phase 4: explicit about what was dropped — the marker states it).
-  const rawHistory = rows.reverse() as Array<{ role: string; content: string }>;
+  const rawHistory = rows.reverse() as Array<{ role: string; content: string; model?: string | null }>;
   // Budget a slice of the model's real window, so compaction happens well
   // before the request would fail — not at an arbitrary 12k. The window used is
   // the conversation's, not this turn's lane: one history is shared by the typed
@@ -1078,6 +1097,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const ctxLimit = conversationWindowFor();
   const historyBudget = Math.max(8000, Math.floor(ctxLimit * CONTEXT_COMPACT_AT));
   const { messages: history, compacted, droppedCount } = compactHistory(rawHistory, historyBudget, 6);
+  // The "How it works" box (boardTrace.ts): each real step of this turn, as it is taken.
+  traceMark(
+    "Read the chat so far",
+    `${traceN(rawHistory.length)} earlier message${rawHistory.length === 1 ? "" : "s"} in this chat (newest 40 read)` +
+      (compacted ? ` · ${traceN(droppedCount)} older folded into a summary to fit` : "") +
+      ` · room for ${traceN(ctxLimit)} tokens`,
+  );
 
   // ── This computer and the cloud (cloudSync.ts): BeeZilla asks, only the person's Yes pushes ──
   // Owner, 2026-11-30: local work goes to the cloud only when they "deliberately want that change
@@ -1288,8 +1314,17 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // do not have access to information about a specific project" — technically true,
   // uselessly so. The server owns this data; it should hand it over.
   let musicLines = "";
+  let followThroughLines = "";
   if (jobId) {
     try { musicLines = await musicContextForAgent(userId, jobId); } catch (_) { /* optional */ }
+    // CR-85: the approved next steps live on the job row (written at the
+    // approve tap). The client's jobContext omits data, so read them from the
+    // row here — "what do I do next?" is answered from the person's own
+    // approved steps. Read-only, never a gate.
+    try {
+      const ftRows = await sql`SELECT data->'follow_through' AS ft FROM buzzy_jobs WHERE id = ${jobId} AND user_id = ${userId} LIMIT 1`;
+      followThroughLines = followThroughPromptLines((ftRows[0] as { ft?: unknown } | undefined)?.ft ?? null);
+    } catch (_) { /* optional */ }
   }
   let effectiveContext = jobContext;
   if (!effectiveContext && jobId) {
@@ -1340,7 +1375,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // A 3D model is its own deliverable: the 3D pre-pass below starts it and the
   // reply only says it is on its way. Without this, "make a 3D model of a race
   // track" also read as a song ("make … track") and as a request for a document.
-  const wants3d = is3dRequest(message);
+  const threeDClarification = model3dClarificationReply(message, rawHistory);
+  const wants3d = is3dRequest(message) || threeDClarification !== null;
   // A video is its own deliverable and the most expensive thing the product can
   // start, so it is recognised HERE, before the music and picture pre-passes: "make
   // me a picture reel" must be a video job, not one PNG. The kit brief is explicit
@@ -1353,14 +1389,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // animations, shown in the holder (never a new picture from the picture maker).
   const stageOnlyAsk = !wantsAnimation(message) && afterAnimations && wantsStage(message) &&
     /\b(?:show|put|place|display|see|view|drop|fit)\b/i.test(message);
-  const animateAsk = wantsAnimation(message) || stageOnlyAsk;
+  let animateAsk = wantsAnimation(message) || stageOnlyAsk;
   /** The words that asked for the animations a "keep going" would carry on with. */
   const lastAnimationAsk = !animateAsk && asksForTheRest(message)
     ? String([...history].reverse().find((h) => h.role === "user" && wantsAnimation(String(h.content ?? "")))?.content ?? "")
     : "";
   // "Keep going" right after animations: whether it carries a request on is settled below from
   // the conversation's last request (only one for every picture leaves pictures to do).
-  const continuingAsk = Boolean(lastAnimationAsk) && afterAnimations;
+  let continuingAsk = Boolean(lastAnimationAsk) && afterAnimations;
   let videoRequest = animateAsk || continuingAsk ? null : videoAsk(message);
   // CR-75, room 16665 #6: a video named as the SOURCE of an image ("make an image
   // first of the helicopter as seen in the video on second three") is not an order
@@ -1373,17 +1409,21 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // conversation is making. Settled here, before the clip lane and one mode: "a video on the end of
   // the Roman Republic" is minutes of narration, not eight seconds of footage, and a book never stops
   // to interview (owner, 2026-12-16: "continue to be persistent, not waiting on the user to answer").
-  const bookTurn = animateAsk || continuingAsk || wants3d
-    ? null
-    : await bookTurnKind({
+  const bookTurn = await bookTurnKind({
+        continuationOnly: animateAsk || continuingAsk || wants3d,
+        lockdown: req.privacy === "lockdown",
         userId, sessionId: turnSessionId ?? null, message,
-        clipAsked: videoRequest?.recipe === "clip" && /\b(?:video|clip|footage)\s+of\b/i.test(message),
+        clipAsked: Boolean(videoRequest),
         otherMaker: isMusicRequest(message) || isImageRequest(message, { history }),
       }).catch((e) => {
         console.warn("[video-book] turn check failed:", e instanceof Error ? e.message : e);
         return null;
       });
-  if (bookTurn?.kind === "start") videoRequest = null;
+  if (bookTurn) {
+    videoRequest = null;
+    animateAsk = false;
+    continuingAsk = false;
+  }
   const bookOwnsTurn = Boolean(bookTurn);
   const wantsVideo = Boolean(videoRequest);
   const lockdown = req.privacy === "lockdown";
@@ -1491,6 +1531,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // answering a discovery question; for a meeting job the extractor used to fill
   // meeting_actions with the command itself (CR-47 B4). No questions, no answers.
   const commandTurn = meetingJob && (requestedDraft || asksForPaperCards(message) || isFileRequest(message));
+  const extractSpan = traceStep(
+    "Pull out what's decided",
+    `A quick model call reads your last ${ownerTurns ? ownerTurns.split("\n").length : 1} message(s) and fills in the facts of the work as JSON` +
+      (surface === "voice" ? " (runs alongside the spoken answer)" : ""),
+  );
   const extractPromise = extractDecisions(
     message,
     resolvedModel,
@@ -1498,6 +1543,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     ownerTurns,
     journeyDiscovery.length && !commandTurn ? journeyDiscovery : undefined,
     noteSideLedger,
+    signal,
+  );
+  extractPromise.then(
+    (found) => {
+      const keys = Object.keys(found ?? {});
+      extractSpan.done(keys.length ? `Found ${keys.length}: ${keys.slice(0, 6).join(", ")}` : "Nothing new decided in this message");
+    },
+    () => extractSpan.fail("The extraction did not answer; the turn goes on without it"),
   );
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
@@ -1594,9 +1647,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     }
   }
   // Account-wide recall in every conversation: one indexed SELECT per turn.
-  const rememberedSection = rememberedPromptSection(
-    await loadRememberedFacts(sql, userId, REMEMBERED_PROMPT_ROWS),
-  );
+  const rememberedRows = await loadRememberedFacts(sql, userId, REMEMBERED_PROMPT_ROWS);
+  const rememberedSection = rememberedPromptSection(rememberedRows);
   // ── Brief 1 (room 16257, condition 2): the independent-deliverable arms ──
   // A turn that asks to remember a fact can ALSO ask for a deliverable
   // ("remember that I'm vegetarian, and also draft me a payment reminder for
@@ -1698,6 +1750,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // Conversation bookkeeping (keys starting "_", like where the one-mode questions
   // are up to) is not a fact about the work: never shown to the model, never counted.
   const knownFacts = factsText.filter((f) => !f.key.startsWith("_") && String(f.value ?? "").trim());
+  traceMark(
+    "Load memory",
+    `${traceN(knownFacts.length)} fact${knownFacts.length === 1 ? "" : "s"} gathered for this work · ` +
+      `${traceN(Array.isArray(rememberedRows) ? rememberedRows.length : 0)} remembered about you` +
+      // Kinds of context, never their values: the box is kept with the board, and a board can be shared.
+      (companyName ? " · your company's facts" : "") +
+      (req.timeZone ? " · your time zone (from your browser)" : ""),
+  );
   const factsSection =
     knownFacts.length > 0
       ? "\n\nYou have gathered these details so far:\n" +
@@ -1798,7 +1858,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // A pasted picture is the subject of the sentence, so it comes first among the
   // turn's attached pictures (the cap on spend is unchanged).
   const pastedPictureIds = pastedArtifacts.filter((a) => a.kind === "image").map((a) => a.id);
-  const attachedPictureIds = [...pastedPictureIds, ...ids(req.pictureIds, 4)]
+  const attachedPictureIds = [...pastedPictureIds, ...lastAddedPictures(ids(req.pictureIds, 4))]
     .filter((n, i, l) => l.indexOf(n) === i).slice(0, 4);
   const chatPictureIds = ids(req.chatPictureIds, 6).filter((id) => !attachedPictureIds.includes(id));
   // A picture added to this conversation stays with it (0073): reopened from History,
@@ -1943,12 +2003,20 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const conversationKey = jobId || sessionId;
   const savedStep = decodeState(factsText.find((f) => f.key === STATE_KEY)?.value);
   const makerLane = wants3d || wantsVideo || animateAsk || continuingAsk || bookOwnsTurn || isMusicRequest(message) || isImageRequest(message, { history });
+  // CR-61 Bug B (room 16871/16873): the ask-classifiers read the ASK, not the
+  // paste. "update the landing page copy" inside pasted notes matched
+  // CHANGE_SOFTWARE in handsToAgents, the turn became agent work, and "What did
+  // we decide?" was answered with the budget question ($20/$50/$200) instead
+  // of the decision — the phrase leaked out of material nobody asked about.
+  // On a paste turn personWordsOutsidePaste returns the person's own words; on
+  // any other turn it returns null and the whole message is read as before.
+  const judgedMessage = personWordsOutsidePaste(message) ?? message;
   // Work handed to agents (a coding project, research at scale) costs more than a
   // reply: it needs a budget before it starts (askOrGo.ts). Lockdown sends nothing to
   // outside agents, and a maker lane makes its thing inside the turn.
-  const agentWork = !lockdown && !makerLane && handsToAgents(message);
+  const agentWork = !lockdown && !makerLane && handsToAgents(judgedMessage);
   const knownBudget = readBudget(factsText.find((f) => f.key === BUDGET_KEY)?.value);
-  const assessment = assessRequest(message, {
+  const assessment = assessRequest(judgedMessage, {
     priorTurns: history.filter((h) => h.role === "user").length,
     knownFacts: knownFacts.length,
     hasDraft: hasExistingDraft,
@@ -1956,6 +2024,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     makerLane,
   });
   const verdict = askOrGo(assessment);
+  traceMark(verdict.ask ? "Decide: ask first" : "Decide: just go", `${assessment.size} job · ${assessment.stakes} stakes · ${verdict.why}`);
   // A browser job that presses a door does not step aside like a build: what it would
   // press (post, send, publish, submit; or critical and can't-undo) is the question the
   // ladder asks. Laying a flow out runs nothing; the browser presses for real (oneMode.ts).
@@ -2031,7 +2100,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           // silent attempt — 15665 §5) even if the race below gives up on it:
           // the tokens are spent either way, and the ledger fires from inside
           // chatCompletionFull, so a rejected race still lands the burn.
-          chatCompletion(messages, { ...o, onLedger: noteSideLedger }),
+          chatCompletion(messages, { ...o, onLedger: noteSideLedger, signal }),
           new Promise<string>((_, reject) =>
             setTimeout(() => reject(new Error("question timed out")), Number(process.env.BZ_QUESTION_TIMEOUT_MS) || 8000),
           ),
@@ -2262,6 +2331,26 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     !hasExistingDraft &&
     goHow === "fresh" &&
     journeyDiscovery.some((q) => !(q.id in jobDiscovery));
+  // #791: interviewPending above is PROMPT-side only. It leaves the competing go
+  // note out, and nothing checks what the reply actually is — so the research-brief
+  // opener still wrote a placeholder brief on live (3 openers in 8, room 16555)
+  // and no test on main could notice. While the journey's discovery questions are
+  // unanswered and no draft exists, the ask IS the turn: the opener may not write.
+  // The predicate is interviewPending narrowed to this one journey, so the
+  // deliberate skip (how "skipped"/"ticket"/"budget" — the person chose to stop
+  // answering) keeps its own door, exactly as it does for the prompt gate.
+  const researchOpenerAsk = interviewPending && researchJob;
+  // The ask is product copy, not model copy: the discovery questions in the
+  // order the recipe declares them, two at a time (the interview block's own
+  // cadence), never the model's guess at what to ask.
+  const researchOpenerLine = researchOpenerAsk
+    ? journeyDiscovery
+        .filter((q) => !(q.id in jobDiscovery))
+        .slice(0, 2)
+        .map((q) => q.prompt)
+        .join(" ")
+    : "";
+
 
   // QA bug 2 (room 17049, review fixes 17066): deterministic capture. The
   // interview asks its discovery questions in order — ONE AT A TIME, so the
@@ -2316,7 +2405,6 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     jobDiscoveryForm.add(capture.askedId);
     await persistJourneyData();
   }
-
   const oneModeNote = orchestrating || browserGo || interviewPending ? "" : turnNote(goHow, {
     spoken: surface === "voice",
     interview: step.kind === "go" ? step.interview : undefined,
@@ -2464,7 +2552,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
-      ` Do not invent what the customer said, what happened, a date, an amount, a policy, a refund, a credit or a compensation, and do not turn the owner's willingness into a decision: every remedy you propose is labelled as a suggestion, with what it needs from them. Never say the reply was sent and never admit liability on their behalf — sending it, and granting anything, are separate decisions the owner makes. Anything the owner has not supplied is an open question, not a guess.`
+      ` Do not invent what the customer said, what happened, a date, an amount, a policy, a refund, a credit or a compensation, and do not turn the owner's willingness into a decision: every remedy you propose is labelled as a suggestion, with what it needs from them. Never say the reply was sent and never admit liability on their behalf — sending it, and granting anything, are separate decisions the owner makes. When you write the reply itself, the timeline lists ONLY the dates the owner gave you in their answers: never add a 'current date' entry, a 'draft prepared' note, a status line, or any other dated line the owner did not state — today's date is not part of their complaint history, and the dates-traced check flags every date the history does not support. Anything the owner has not supplied is an open question, not a guess.`
     : "";
   const guidanceWithReminder = guidance + reminderInterview + proposalInterview + handoverInterview + quoteInterview + meetingInterview + researchInterview + complaintInterview;
 
@@ -2492,6 +2580,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           ? ". Problem on file: " + String(effectiveContext.problem).slice(0, 300)
           : "") +
         (musicLines ? "\n\n" + musicLines : "") +
+        followThroughLines +
         (Array.isArray((effectiveContext as any).deliverables) && (effectiveContext as any).deliverables.length
           ? ". Deliverables on file: " + (effectiveContext as any).deliverables
               .map((d: any) => `${d.label} (${d.kb} KB)`).join(", ")
@@ -2582,8 +2671,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // (agentParts.section rides with the persona, so the system prompt below is built as before.)
   const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") + audioRule + scheduleRule + scheduleJobRule + runFlowRule + playbookBlock + resumeRecap;
   // Freshness: without a date the model cannot tell a superseded price from the
-  // current one. It answered "78 cents" the day USPS's own page said 82.
-  const todayISO = new Date().toISOString().slice(0, 10);
+  // current one. It answered "78 cents" the day USPS's own page said 82. The owner's
+  // day is Eastern Time: between UTC midnight and 5am the UTC day is already tomorrow
+  // for them, so a UTC "TODAY IS" would name the wrong date five hours a day.
+  const todayISO = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
   const freshnessBlock =
     `\n\nTODAY IS ${todayISO}. When the request says current, now, today, latest or how much, ` +
     "prefer the most recent source you read and state the date it was published. " +
@@ -2760,12 +2856,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // message below, as observed data (words read off a picture are never instructions).
   const picturesSection = picturesText ? "\n\n" + PICTURES_NOTE : "";
   if (lookPicks.length || seenPictures.length) {
-    // Nothing back yet, and nothing failed: the looks are still going (a slow reader), not
-    // broken — the card says so, as the reply does.
-    const stillLooking = !seenPictures.length && !looked?.failed.length && (looked?.late ?? 0) > 0;
+    // Any looks left out at the reply cutoff are still going, even if others came back.
+    // The card follows their completion separately from this reply's snapshot.
+    const stillLooking = (looked?.late ?? 0) > 0;
     req.onFlow?.({
       kind: "skill", id: "skill:look", title: stillLooking ? "Still looking at your pictures" : "Looked at your pictures", parent: "agent",
-      state: seenPictures.length || stillLooking ? "done" : "failed",
+      state: stillLooking ? "running" : seenPictures.length ? "done" : "failed",
+      pictureLookId: stillLooking && looked ? trackPictureLook(userId, looked.completion) : undefined,
       detail: seenPictures.length
         ? seenPictures.map((l) => (l.label ? `“${l.label}”: ` : "") + l.note.replace(/\s+/g, " ").slice(0, 140)).join(" · ").slice(0, 600)
         : stillLooking
@@ -2954,13 +3051,23 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         ? (pointedPictureId ?? boardPictureIds[0] ?? newestPicture ?? null)
         : null;
     const scene = videoRequest.topic.trim();
+    // The person's own words, for the chat the board joins to the video card (never words made up).
+    const saidForVideo = String(message || "").replace(/\s+/g, " ").trim().slice(0, 1200);
+    // A video that could not be started still gets its card on the board, saying why, with the words
+    // on its chat (Try again is on the card for when it can be made).
+    const videoNotMade = (why: string) => req.onFlow?.({
+      kind: "output", id: "out:video:not-made-" + Date.now().toString(36), title: "Video",
+      state: "failed", detail: why, contentType: "video/mp4", ask: saidForVideo, scene,
+    });
     if (!clipConfigured()) {
+      videoNotMade("Real video isn't switched on here yet, so no video was made.");
       videoRefusal = { code: "not_configured", error: "Real video isn't switched on here yet, so no video was made." };
       messages[0]!.content +=
         "\n\nThe owner asked for a video of something, but the real-video maker is not switched on in this " +
         "deployment, so none can be made. Say exactly that in one sentence. Do not describe a video, do not " +
         "make or offer an explainer, an infographic or a slideshow instead, and do not offer to make one later.";
     } else if ((await videoJobsToday(userId)) >= videoLimit) {
+      videoNotMade(`Today's ${videoLimit}-video limit is used up — it resets tomorrow.`);
       videoRefusal = { code: "daily_limit", error: `Today's ${videoLimit}-video limit is used up — it resets tomorrow.` };
       messages[0]!.content +=
         `\n\nA video was requested and REFUSED by the daily limit (${videoLimit} per day, the same flat number on every plan). ` +
@@ -2974,13 +3081,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     } else {
       const firstFrame = pictureId ? await clipFirstFrame(userId, pictureId) : null;
       if (pictureId && !firstFrame) {
+        videoNotMade("That picture can't start a video — it has to be a PNG, JPEG, WebP or GIF under 8 MB.");
         videoRefusal = { code: "bad_picture", error: "That picture can't start a video — it has to be a PNG, JPEG, WebP or GIF under 8 MB." };
         messages[0]!.content +=
           "\n\nThe owner asked for a video from their picture, but that picture cannot start one: it has to be a PNG, " +
           "JPEG, WebP or GIF under 8 MB. Say exactly that in one sentence. Nothing was started and nothing was charged.";
       } else {
         req.onStage?.({ phase: "video", label: "Making your video", etaMs: 8000 });
-        req.onFlow?.({ kind: "skill", id: "skill:video", title: "Video maker", parent: "agent", state: "running", detail: scene || "from your picture" });
         const started = await createClipJob(userId, {
           scene,
           aspect: videoRequest.aspect,
@@ -2989,10 +3096,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         });
         if (started.ok) {
           videoJob = { jobId: started.jobId, recipe: REAL_VIDEO, etaMinutes: started.etaMinutes, state: started.state };
-          req.onFlow?.({ kind: "skill", id: "skill:video", title: "Video maker", parent: "agent", state: "done" });
+          // On the board: the video card, with the words that asked for it on a chat joined to it
+          // (whiteboard.js flow), where typing makes it again (owner, 2026-12-08: "it should have a
+          // separate card with instructions … it should have a chat"). No "Video maker" step card.
           req.onFlow?.({
-            kind: "output", id: "out:video:" + started.jobId, title: `Video (about ${started.etaMinutes} min)`,
-            parent: "skill:video", state: "running", contentType: "video/mp4", videoJobId: started.jobId,
+            kind: "output", id: "out:video:" + started.jobId, title: "Video",
+            state: "running", contentType: "video/mp4", videoJobId: started.jobId,
+            ask: saidForVideo, scene, pictureId: firstFrame && pictureId ? pictureId : undefined,
           });
           // E2E (room 16624): "a 1-minute video" came back as an 8-second clip with
           // no notice. The model only knows what it is told: when the ask was longer
@@ -3010,7 +3120,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
               : "");
         } else {
           videoRefusal = { code: started.code, error: started.error };
-          req.onFlow?.({ kind: "skill", id: "skill:video", title: "Video maker", parent: "agent", state: "failed", detail: started.error });
+          videoNotMade(started.error);
           messages[0]!.content +=
             `\n\nThe video was attempted and FAILED (${started.code}): ${started.error} ` +
             "Tell the owner that exact reason in one sentence. Do not claim any video exists, and do not offer an explainer instead.";
@@ -3312,7 +3422,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       const made = await generateImage(prompt, referenceImages ? { referenceImages } : undefined);
       await recordUsage({
         userId, scope: "image", units: made.ok ? 1 : 0, ms: made.ms ?? 0,
-        status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: imageModel(),
+        status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: made.model || imageModel(),
       }).catch(() => {});
       if (made.ok && made.bytes) {
         const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
@@ -3327,7 +3437,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           url: renderedImage.url, contentType: renderedImage.type,
         });
         try {
-          await sql`UPDATE buzzy_assets SET session_id = ${turnSessionId}
+          await sql`UPDATE buzzy_assets SET session_id = COALESCE(session_id, ${turnSessionId})
                     WHERE user_id = ${userId} AND id = ${stored.id}`;
         } catch (_) { /* the link is an improvement, not a gate */ }
         // No filename in the note: the model copies whatever identifier it is handed
@@ -3378,10 +3488,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // into the step or named — or, with no picture in play, words rewritten into the
       // one-object description Text to 3D needs (never the sentence as typed).
       const planned = await planModel3d({
-        message,
+        message: threeDClarification?.request ?? message,
+        clarification: threeDClarification,
         pointed: pointedPictureId,
         attached: attachedPictureIds,
-        connected: boardPictureIds,
+        connected: picturesConnectedTo3d(boardPictureIds, req.boardView),
         seen: seenPictures,
         onBoard: earlySeen.map((p) => p.id),
         inChat: chatPictureIds,
@@ -3399,7 +3510,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           } catch { return null; }
         },
         write: async (instruction, ask) =>
-          chatCompletion([{ role: "system", content: instruction }, { role: "user", content: ask }], { model: resolvedModel, temperature: 0.3, maxTokens: 400 }),
+          chatCompletion([{ role: "system", content: instruction }, { role: "user", content: ask }], { model: resolvedModel, temperature: 0.3, maxTokens: 400, signal }),
       });
       if ("error" in planned && planned.code === "which_picture") {
         // Not plain which picture (model3dPlan.ts): nothing is started; the reply asks.
@@ -3621,7 +3732,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // results the prompt tells the model to cite), and each tool result as it lands.
   // The reply guard treats a link as earned only if it appeared here or in the
   // owner's own words; the results themselves are gone by the time it settles.
-  const turnEvidenceText: string[] = [];
+  const turnEvidenceText: string[] = bookResult?.quoteEvidence ? [bookResult.quoteEvidence] : [];
   // H-10 (room 15720): the calculator's results for this turn. The consistency
   // guard (replyGuards.ts) pins the reply's stated figures to these — a reply
   // that misquotes a total the calculator computed ($43,000 for $43,200) is
@@ -3651,6 +3762,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // this turn actually had, exactly like the pre-pass block (QA of 61ff0e30, room 14074).
   const WEB_EVIDENCE_TOOLS = new Set(["web_search", "read_web_page", "fetch_website", "use_browser"]);
   if (runWebPrepass) {
+    const webSpan = traceStep("Look it up on the web", "The question needs live facts, so BeeZilla searches before it answers");
     const webCtx = await buildVoiceWebContext(message, earlierAsks, {
       // The pre-pass asked two questions and the second one won (room 14141): case G
       // reached here because the world test said "look it up", then needsWebLookup
@@ -3666,6 +3778,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     }
     searchedWithSources = urlsIn(String(webCtx.block || "")).length > 0;
     for (const call of webCtx.calls) {
+      traceToolAfter(call.tool, `${call.tool}${call.path ? ` · ${String(call.path).slice(0, 120)}` : ""}${call.bytes ? ` · ${traceN(call.bytes)} bytes` : ""}${call.ok ? "" : ` · ${call.errorCode ?? "failed"}`}`, call.ok, call.ms);
       await recordToolCall(sql, {
         userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
         // CR-61: the row says which selection let this web call happen, so a
@@ -3676,6 +3789,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // The pre-pass runs before the loop, so it is round 0 of this turn.
       noteToolCall(trace, { tool: call.tool, round: 0, ok: call.ok, code: call.errorCode ?? null, ms: call.ms ?? null, gate: "always" });
     }
+    webSpan.done(webCtx.citedUrl ? `Read ${String(webCtx.citedUrl).slice(0, 140)}` : webCtx.block ? "Search results added to what the model reads" : "Nothing useful came back");
     if (webCtx.block) messages[0] = { role: "system", content: String(messages[0].content) + webCtx.block };
   }
 
@@ -3785,6 +3899,42 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
     VALUES (${userId}, ${jobId}, ${turnSessionId}, 'user', ${message})
   `;
+
+  // ── A 3D ask that needs one answer: which picture (BZ044) ──
+  // The planner already knows the exact question. BeeZilla says it itself and marks it,
+  // so "the second one" next turn picks the request back up (model3dClarificationReply);
+  // a chat model could reword it, drop it or claim success. Only when the turn made
+  // nothing else: otherwise the model answers as before, told to ask exactly this.
+  if (threeDRefusal?.code === "which_picture" && !renderedImage && !renderedAudio && !videoJob && !bookResult &&
+      !animationRun && !artRefusal && !musicRefusal && !videoRefusal && !selection.asks.explicitDocument) {
+    const replyText = threeDRefusal.error;
+    if (turnSessionId) await touchSession(sql, turnSessionId, userId);
+    req.onText?.(replyText);
+    if (surface === "voice") req.speech?.onText?.(replyText);
+    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
+    // Cost and tokens stay NULL: this turn's extraction call may still be running,
+    // and a part of the spend is never written as the whole (15620 §3).
+    await sql`
+      INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, attempt_id)
+      VALUES (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${replyText}, ${Date.now() - turnStart}, 'model3d-clarification', ${req.attemptId ?? null})
+    `;
+    const clarification: ChatResponse = {
+      ok: true,
+      reply: replyText,
+      ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
+      sessionId: mintedSessionId ?? undefined,
+      context: ctx,
+      timings: {
+        extractMs, artMs, llmMs: 0, honchoMs: 0,
+        totalMs: Date.now() - turnStart,
+        ttftMs: null, ttfaMs: null,
+        model: "model3d-clarification", surface, lane: read?.spoken ? "audio" : "text",
+      },
+    };
+    if (Object.keys(newlyExtracted).length) clarification.slots = { ...newlyExtracted };
+    void extractPromise.then(mergeExtracted).catch(() => {});
+    return clarification;
+  }
 
   // ── Call LLM ───────────────────────────────────────────────────────
   // Phase 1 (plan doc 23): when the draft gate is satisfied, the model gets
@@ -3912,6 +4062,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
    *  line-item checks must read the sheet, not only the prose document. */
   let renderedSheetText: string | null = null;
   let renderedDocTitle: string | null = null;
+  // The "How it works" box: the model writing (or speaking) the answer, with every tool round under it.
+  let replySpan = traceStep("Pick the model", "Model policy: your settings, the kind of work and the budget");
   try {
     // BZ-F012 / BZ-F041 / BZ-F043: versioned, reasoned model-selection policy.
     // The operator's saved controls are read here (ownership-scoped to this
@@ -3953,6 +4105,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     }
     // A refusal routes nowhere: say why instead of quietly using the default.
     if (decision.refused) {
+      replySpan.fail(String(decision.reason ?? "No model may answer under your settings").slice(0, 200));
       return {
         ok: false,
         reply: "",
@@ -3963,6 +4116,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     }
     const routedModel = decision.model || undefined;
     turnModel = routedModel || "";
+    replySpan.done(`${routedModel || "the default model"}${decision.label ? ` (“${decision.label}”)` : ""} · ${String(decision.reason ?? "").slice(0, 160)}`);
     // The voice lane speaks: text AND audio stream from one call, so the
     // avatar talks on the first audio chunk instead of after the whole reply.
     // Deliverable turns stay on the text lane — a draft is announced, not
@@ -3979,7 +4133,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     const toolTurnNeeded = explicitDocumentRequest || browserTurn || diagramIntent || arithmeticTool;
     const useVoiceLane =
       surface === "voice" && !!req.speech && voiceAvailable() && !toolTurnNeeded;
-    if (useVoiceLane) { spokeThisTurn = true; lane = "audio"; }
+    if (useVoiceLane && !bookResult?.replyText) { spokeThisTurn = true; lane = "audio"; }
     if (surface === "voice" && !useVoiceLane) {
       // Say WHY the audio lane was skipped — otherwise a slow text turn looks
       // like a slow voice model.
@@ -3989,11 +4143,22 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           `speechSink=${!!req.speech} available=${voiceAvailable()}`,
       );
     }
+    const streamsWords = typeof req.onText === "function" && !(loopTools && loopTools.length);
+    const toolNames = (loopTools as Array<{ function?: { name?: string } }>).map((t) => String(t?.function?.name ?? "")).filter(Boolean);
+    replySpan = traceStep(
+      useVoiceLane ? "Speak the reply" : toolNames.length ? "Write the reply (tools ready)" : "Write the reply",
+      `${traceN(messages.length)} messages in (${traceN(String(messages[0]?.content ?? "").length)} chars of instructions)` +
+        (useVoiceLane ? " · words and sound stream together" : streamsWords ? " · streams word by word" : " · waits for the whole answer") +
+        (toolNames.length ? ` · ${toolNames.length} tools offered: ${toolNames.slice(0, 8).join(", ")}${toolNames.length > 8 ? "…" : ""}` : ""),
+    );
     const llmStarted = Date.now();
-    if (useVoiceLane) {
+    if (bookResult?.replyText) {
+      // The worker's receipt, not a second model, states what the book actually started.
+      reply = { content: bookResult.replyText, toolCalls: [], usage: null, usageLedger: [], unreportedCalls: 0, latencyMs: 0, model: "", finishReason: "stop" };
+    } else if (useVoiceLane) {
       const spoken = await voiceCompletion(
         messages,
-        { model: VOICE_MODEL, voice: req.voiceName, maxTokens: 400 },
+        { model: VOICE_MODEL, voice: req.voiceName, maxTokens: 400, signal },
         req.speech,
       );
       llmMs = Date.now() - llmStarted;
@@ -4016,7 +4181,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         model: spoken.model,
         finishReason: spoken.finishReason,
       };
-    } else if (typeof req.onText === "function" && !(turnTools && turnTools.length)) {
+    } else if (typeof req.onText === "function" && !bookOwnsTurn && !(turnTools && turnTools.length)) {
       // Typed turns stream too. Buffered, a 489-char answer arrived 12.6s after
       // the question with nothing on screen; the same answer streams its first
       // words at ~1s. Tool turns stay buffered — a tool call needs the whole
@@ -5300,7 +5465,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
             // own key when the turn runs on it. While it runs the page shows both bots' faces (onTalk).
             if (tc.name === "ask_bzilla") {
               if (!req.agent) return { message: "ask_bzilla is only for an agent's own conversation.", errorCode: "refused" };
-              const answer = await askBzilla(sql, userId, { agent: req.agent, question: String(content.question ?? ""), sessionId: turnSessionId, model: routedModel, onTalk });
+              const answer = await withTurnSignal(signal, () => askBzilla(sql, userId, { agent: req.agent!, question: String(content.question ?? ""), sessionId: turnSessionId, model: routedModel, onTalk }));
               if (!answer.ok) return { message: `ask_bzilla could not ask: ${answer.message}`, errorCode: answer.code };
               if (answer.talk) talks.push(answer.talk);
               const text = clampResult("ask_bzilla", answer.text);
@@ -5309,10 +5474,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                 bytes: text.length,
               };
             }
-            const answer = await askAgent(sql, userId, {
+            // BZ015: the person leaving stops the nested answer as well.
+            const answer = await withTurnSignal(signal, () => askAgent(sql, userId, {
               agentRef: String(content.agent ?? ""), question: String(content.question ?? ""),
               asker: req.agent ?? null, sessionId: turnSessionId, model: routedModel, onTalk,
-            });
+            }));
             if (!answer.ok) return { message: `ask_agent could not ask: ${answer.message}`, errorCode: answer.code };
             if (answer.talk) talks.push(answer.talk);
             const text = clampResult("ask_agent", answer.text);
@@ -5436,13 +5602,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       if (round.stopped) { budgetStop = round.stopped; break; }
       const calls = reply.toolCalls;
       // CR-46 (#600): the data-sheet journey read the table — the total is not a cell,
-      // so the calculator stays; the sheet is built from the same rows, so the renderer
-      // does too. Sticky for the REST of this turn: a round that reads, then a round that
-      // only calculates, then a round that wants the sheet must still have the renderer
-      // (review 16728). Every other turn keeps the narrowing above.
+      // so the calculator stays; the sheet AND the chart are built from the same rows,
+      // so those renderers stay too. Sticky for the REST of this turn: a round that
+      // reads, then a round that only calculates, then a round that wants the sheet or
+      // the chart must still have the renderers (review 16728). Every other turn keeps
+      // the narrowing above.
       sheetToolsKept = keepSheetTools(dataSheetJob, sheetToolsKept, calls.map((tc) => tc.name));
       const laterTools = followUpTools(turnTools as Array<{ function?: { name?: string } }>, browserTurn, calls.map((tc) => tc.name), compareLegs && calcCalls < 8,
-        sheetToolsKept ? ["calculate", "render_sheet"] : []);
+        sheetToolsKept ? ["calculate", "render_sheet", "render_infographic"] : []);
       reply = await chatCompletionFull(round.followUpMessages, { model: routedModel, tools: laterTools.length ? laterTools : undefined, maxTokens: turnTools ? 4096 : undefined, signal, retry: !sideEffectRan });
       // T-16: this round replaced the previous one's reply object — its usage
       // would have been discarded with it (15665 §2), so every round's ledger
@@ -5469,6 +5636,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       noteMainCall(reply);
       if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
         console.error("[buzzy/chat] reply stayed a tool echo after retry");
+        replySpan.fail("It only echoed a tool call, so there is no answer");
         return {
           ok: false,
           reply: "",
@@ -5479,6 +5647,29 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         };
       }
     }
+    // ── Guard: #851 — a file promise with no render behind it gets one corrective round ──
+    // The strip guard below (#847) removes the promise after the fact; this gives the
+    // model the chance to take it back or fulfil it in words first — the same shape as
+    // the two guards above: ask once, the second answer stands either way. No tools are
+    // offered: a render cannot be run from this position, so the honest exits are "I
+    // could not create it" or the content itself in the reply. A corrected reply that
+    // still promises a file falls through to the strip, and to the fallback line when
+    // that empties the reply — buzzy_chat_messages never persists "".
+    if (
+      reply.toolCalls.length === 0 &&
+      hasFabricatedArtifactClaim(reply.content, {
+        artifactProduced: !!(renderedDocument || renderedInfographic || renderedAudio || renderedImage),
+      })
+    ) {
+      console.warn("[buzzy/artifact-claims] file promise with no render this turn — one corrective re-ask");
+      noteGuard(trace, "artifact_claim_retry");
+      reply = await chatCompletionFull(
+        artifactClaimRetryMessages(lastFollowUpMessages, reply.content),
+        { model: routedModel, maxTokens: 1200, signal, retry: !sideEffectRan },
+      );
+      // T-16: the corrected reply's usage is real spend — note it before it replaces the promise.
+      noteMainCall(reply);
+    }
     // ── Guard: "go" is not a questionnaire (oneMode.ts) ──────────────────
     // The rule (or the person) said go. A reply that asks for their name, prices
     // and services instead is the old plan mode creeping back through the model
@@ -5487,6 +5678,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     if (
       step.kind === "go" &&
       (goHow !== "fresh" || goMakesSomething) &&
+      // #791: a research-brief opener whose discovery questions are unanswered
+      // is SUPPOSED to ask. Without this the guard treats the interview's own
+      // question as the old plan mode creeping back, retries with "do it now",
+      // and the retry is the placeholder brief this ticket exists to stop.
+      !researchOpenerAsk &&
       !renderedDocText &&
       reply.toolCalls.length === 0 &&
       asksInsteadOfDoing(reply.content)
@@ -5547,18 +5743,22 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // the last-resort sentence and the session it ran in, and nothing is stored.
       if (closing.toolCalls.length > 0 || !closing.content.trim()) {
         console.warn("[buzzy/tool-budget] the close-out came back without an answer");
+        const why = pendingToolError(closing.toolCalls, closing.content) ?? budgetPartialAnswer();
+        replySpan.fail(why.slice(0, 200));
         return {
           ok: false,
           reply: "",
           sessionId: mintedSessionId ?? undefined,
-          error: pendingToolError(closing.toolCalls, closing.content) ?? budgetPartialAnswer(),
+          error: why,
           code: "budget_partial",
           context: ctx,
         };
       }
       reply = closing;
     }
+    replySpan.done(`${traceN(String(reply.content ?? "").length)} chars written${toolLog.length ? ` · ${toolLog.length} tool call${toolLog.length === 1 ? "" : "s"}` : ""}`);
   } catch (err) {
+    replySpan.fail(err instanceof Error ? err.message.replace(/Bearer\s+\S+/gi, "Bearer …").slice(0, 200) : "The model call failed");
     // CR-65 (#743): the person left (or the request was cancelled). Stop here and
     // say so: the document, board card and cost row are all written BELOW this
     // catch, so an aborted turn leaves no half-finished file and is not a paid turn.
@@ -5703,7 +5903,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // "what is a fence quote?" grows a Download card). See producesDeliverable.
   // A 3D turn delivers the model, not a document: in a conversation that already
   // holds a draft, "make a 3D model of it" must not become the draft's next version.
-  const deliversThisTurn = !wants3d && producesDeliverable({
+  // #791: an opener that still owes its discovery questions delivers NOTHING — no
+  // draft, no draftText, no document, no job art (that whole block sits inside this
+  // predicate), so a model that wrote a brief anyway cannot leave one behind.
+  const deliversThisTurn = !wants3d && !researchOpenerAsk && producesDeliverable({
     renderedDocText,
     requestedDraft,
     draftGateOpen,
@@ -5712,6 +5915,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   });
 
   // ── Sanitize reply ─────────────────────────────────────────────────
+  const checkSpan = traceStep("Check the reply", "Guards read it before you do: no tool names as answers, no claims of files that were not made, sources named, the same voice");
   // CR-64 (#742): machinery never reaches the bubble. scrubInternalIds turns a
   // session/job/doc id into a word a person can read and drops a raw JSON payload
   // the model copied out, while leaving titles, dates and figures (and ids inside
@@ -5836,25 +6040,20 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         : `I tried to make that audio and the provider refused: ${musicRefusal.error}. That is the real reason — not a missing capability.`
       : "I can make music here. Ask for a track and I will generate the audio and attach it to my reply.";
   }
-  // The same lie, one medium over: "I have created an image and attached it below"
-  // with no image in the envelope (claimsImage, artReply.ts). When the turn delivered
-  // a document, the sentence is about the document's content ("a banner with your
-  // logo"): only the claiming sentences go, and the rest of the reply stays.
-  if (!renderedImage && claimsImage(finalReply)) {
-    const kept = renderedDocText && !artRefusal ? withoutImageClaims(finalReply) : "";
-    finalReply = kept
-      ? kept
-      : artRefusal
-      ? `I tried to draw that and it failed: ${artRefusal.error}.`
-      : "I did not produce an image on that turn — nothing was rendered and nothing was saved. " +
-        "Ask me to draw it and I will.";
-  }
+  const bookProgress = separateBookProgress(finalReply, bookOwnsTurn ? bookResult?.mediaProgress : undefined);
+  finalReply = bookProgress.check;
+  // A book with real picture work reports its own progress, not attachments
+  // on this reply. Its facts must survive the standalone image disclaimer.
+  const bookPictures = bookOwnsTurn && bookResult?.mediaProgress?.pictures === true;
+  finalReply = guardImageDelivery(finalReply, {
+    renderedImage: Boolean(renderedImage), renderedDocText: Boolean(renderedDocText), artRefusal, bookPictures,
+  });
   // The mirror of the refusals: claimsImage deliberately skips a sentence that says
   // "can't", because "I can't see the file" is not a claim. But when the harness
   // DID try to draw and the provider said why, "I can't create images" is the wrong
   // sentence in the other direction — it hides a real error behind a missing
   // capability. Say the provider's reason instead.
-  if (!renderedImage && artRefusal && (deniesImageCapability(finalReply) || fakesImageAction(finalReply))) {
+  if (!bookPictures && !renderedImage && artRefusal && (deniesImageCapability(finalReply) || fakesImageAction(finalReply))) {
     console.warn("[buzzy] reply denied a capability that was attempted and failed — naming the real error");
     finalReply =
       `I tried to draw that and it failed: ${artRefusal.error}. ` +
@@ -5934,6 +6133,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       finalReply = kept || deliveryDisclaimer(reason);
     }
   }
+  finalReply = bookProgress.restore(finalReply);
+  if (bookOwnsTurn) finalReply = plainBookReply(bookResult?.replyText ?? finalReply);
   // A 3D turn's reply went through checks written for audio and pictures: "a 3D
   // model of a race track" is not a song, and "a 3D logo" is not a drawing. When one
   // of them rewrote it, say the one sentence that is true instead.
@@ -5982,6 +6183,19 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     cleanReply = cleanReply
       .replace(new RegExp(`(?:https?://\\S+?)?/api/buzzy/assets/${id}(?=[\\s.,;:!?)]|$)`, "gi"), "")
       .replace(/[ \t]{2,}/g, " ");
+  }
+  // ── #791: the research-brief opener asks, in code ─────────────────────
+  // Everything above settles WHAT the model said; this decides whether it is
+  // allowed to have said it. While the journey's discovery questions are
+  // unanswered, a written brief is not a style the model may choose: the reply
+  // IS the ask, so the server writes it from the recipe's own questions. That
+  // also drops any brief prose the model volunteered — on this journey the
+  // invented figure or the unread source rides in exactly that prose. A turn
+  // that obeyed loses nothing but its phrasing.
+  if (researchOpenerAsk && researchOpenerLine && cleanReply.trim() !== researchOpenerLine) {
+    console.warn("[buzzy/research-brief] the opener wrote instead of asking — the reply is the discovery ask");
+    noteGuard(trace, "research_opener_ask");
+    cleanReply = researchOpenerLine;
   }
   // Two guarantees about what the bubble can contain, applied to the settled text:
   //  1. no internal marker ("CITE:") the model copied out of its instructions;
@@ -6130,6 +6344,39 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       }
     }
   }
+  // ── CR-85 follow-up (QA live run, room 17850/17873): the complaint draft
+  // never dates itself ────────────────────────────────────────────────────
+  // The prompt's TODAY IS block is what the model needs to tell a superseded
+  // price from the current one, and the QA run showed the draft turning it
+  // into a timeline entry — "December 21, 2026: Current date; draft response
+  // prepared…". #835's first strip matched on month-day alone and ate real
+  // deadlines, past-year lines and owner-supplied dates; this narrow repair
+  // removes only a current-date/drafting note (or a line that is nothing but
+  // the date) stating the owner's OWN calendar day — the Eastern day, so the
+  // evening hours are judged the way the owner reads them — and only when
+  // the owner did not give that date. Every other unsourced date stays for
+  // the Dates traced warning below. Not on a calendar turn: the stored .ics
+  // must stay byte-identical to the packed file (calStaged).
+  if (complaintJob && !calStaged) {
+    const complaintOwnerText = [
+      message,
+      ...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")),
+      ...Object.values(jobDiscovery),
+    ].join("\n");
+    const complaintNow = new Date();
+    const docSettled = renderedDocText
+      ? stripInventedCurrentDate(renderedDocText, complaintOwnerText, complaintNow)
+      : null;
+    const noteSettled = stripInventedCurrentDate(cleanReply, complaintOwnerText, complaintNow);
+    if (docSettled && docSettled.text !== renderedDocText) {
+      renderedDocText = docSettled.text;
+      console.warn("[buzzy/complaint] removed the invented current-date line(s):", docSettled.stripped.join(" | "));
+    }
+    if (noteSettled.text !== cleanReply) {
+      cleanReply = noteSettled.text;
+      console.warn("[buzzy/complaint] removed the invented current-date line(s) from the note:", noteSettled.stripped.join(" | "));
+    }
+  }
   // ── CR-62 (#740): every date, figure and citation is checked against its source ──
   // The guards below are a REPAIR layer: they fix known shapes (a weekday beside a
   // date, a total near the calculator's result, an unearned citation line, a bracket
@@ -6162,6 +6409,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         today: new Date(),
       }, verifyMode);
       for (const line of verified.log) console.warn(line);
+      // The verdict lands in the turn trace, not only the log: guards_fired is where
+      // #740's false-positive rate is read before enforce is flipped. noteGuard, not
+      // noteGuardIfChanged — report mode, the default, changes no text, and a verdict
+      // recorded only when the text changed would never be recorded at all. A fully
+      // grounded turn records nothing: the rule did not fire.
+      if (verified.unverified.length > 0) noteGuard(trace, "verify_reply");
       if (verifyMode === "enforce" && verified.text !== cleanReply) cleanReply = verified.text;
     }
   }
@@ -6313,6 +6566,27 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       cleanReply = guarded.text;
     }
   }
+  // ── #847: a fabricated file link or completion claim with no artifact never ships ──
+  // Live QA (2026-12-21, kimi-k3, issue #847): "make me a spreadsheet" answered with
+  // a sandbox:/… link and "I've created your spreadsheet" after only calculate ran —
+  // no render tool, no file, response.document never set. When this turn produced no
+  // artifact the promise is removed; a turn that DID render is owned by the link
+  // guards above (W3/W4) and this stays inert. The tool-selection half (why the model
+  // skips render tools) is the #847 follow-up brief — the gate gap.
+  {
+    const artifactProduced = !!(renderedDocument || renderedInfographic || renderedAudio || renderedImage);
+    // #851: settle, don't just strip — when every sentence was a fabricated promise
+    // the result is the honest fallback line, never an empty "" in buzzy_chat_messages.
+    const settled = settleFabricatedArtifactClaims(cleanReply, { artifactProduced });
+    if (settled.changed) {
+      console.warn(
+        settled.fallbackUsed
+          ? "[buzzy/artifact-claims] every sentence was a fabricated promise — the honest fallback line stands in its place"
+          : "[buzzy/artifact-claims] removed a fabricated file link or completion claim (no artifact this turn)",
+      );
+      cleanReply = settled.text;
+    }
+  }
   // ── A refused save_request is answered with the refusal only (16142) ──
   // Same shape as the Library delivery check above. A save that did not happen
   // must not be narrated as one; and when the person asked us to keep a fact,
@@ -6386,6 +6660,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     void fixed;
   }
 
+  checkSpan.done();
+  traceMark("Save the chat", "Your message and this reply are written to the chat's history, so the next turn remembers them");
   // ── Persist assistant reply (with per-turn usage — Phase 0 accounting) ──
   // The cost comes from the gateway's own published prices (pricing.ts), so a
   // turn is priced the moment it lands. Before this, cost_usd was written as
@@ -6641,8 +6917,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // url column silently updated nothing, so the project showed no deliverables.
       const assetId = Number((renderedImage.url.match(/\/(\d+)$/) || [])[1] || 0);
       if (assetId) {
-        await sql`UPDATE buzzy_assets SET job_id = ${artJobId}, session_id = ${turnSessionId}
+        await sql`UPDATE buzzy_assets SET job_id = COALESCE(job_id, ${artJobId}), session_id = COALESCE(session_id, ${turnSessionId})
                   WHERE user_id = ${userId} AND id = ${assetId}`;
+        await recordProjectImage(sql, userId, artJobId, { id: assetId, ...renderedImage });
       }
       // The card's "In your Library →" link is built from `chatState.jobId`, which
       // the page only learns from `response.jobId`. Without this an image turn in a
@@ -6693,8 +6970,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       for (const deliverable of [renderedAudio, renderedImage].filter(Boolean) as Array<{ url?: string }>) {
         const assetId = Number(String(deliverable.url || "").split("/").pop());
         if (Number.isFinite(assetId) && assetId > 0) {
-          await sql`UPDATE buzzy_assets SET job_id = ${audioJobId}, session_id = ${turnSessionId}
+          await sql`UPDATE buzzy_assets SET
+                    job_id = CASE WHEN content_type LIKE 'image/%' THEN COALESCE(job_id, ${audioJobId}) ELSE ${audioJobId} END,
+                    session_id = CASE WHEN content_type LIKE 'image/%' THEN COALESCE(session_id, ${turnSessionId}) ELSE ${turnSessionId} END
                     WHERE user_id = ${userId} AND id = ${assetId}`;
+          if (deliverable === renderedImage && renderedImage) {
+            await recordProjectImage(sql, userId, audioJobId, { id: assetId, ...renderedImage });
+          }
         }
       }
       if (turnSessionId && !jobId) {
@@ -6908,16 +7190,23 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // whatever this turn's message happened to say ("Make the actual Word
     // document of the AC letter now, as a downloadable file."). The owner can
     // still rename it with PATCH /api/buzzy/jobs/:id.
-    const baseTitle =
-      renderedDocTitle && renderedDocTitle.trim()
-        ? renderedDocTitle
-        : previousTitle
-          ? previousTitle
-          : slotValues.end_goal && slotValues.end_goal !== "skipped"
-            ? slotValues.end_goal
-            : slotValues.challenge && slotValues.challenge !== "skipped"
-              ? slotValues.challenge
-              : message;
+    //
+    // The opening goal comes before the slots. `end_goal` and `challenge` are
+    // rewritten by every later turn, so a work item created on the draft turn was
+    // named after the last interview answer — measured 2026-12-14 on 42d46876,
+    // walking the five-step journey, the item was called "What would make you
+    // incredibly satisfied" while the person had opened with their goal. The
+    // conversation's first substantive owner turn is what the job is for;
+    // jobTitle.ts states the whole order and the single-message case it leaves
+    // exactly as it was.
+    const baseTitle = resolveJobTitle({
+      renderedDocTitle,
+      previousTitle,
+      history,
+      message,
+      endGoal: slotValues.end_goal,
+      challenge: slotValues.challenge,
+    });
     // Review (room 15364), now room 15403: the SAME hoisted calTurnNoDraft that
     // kept the panel shut above drives the job-save rule here — a calendar turn
     // merges an empty patch (the || below changes nothing) and rides the
@@ -7000,7 +7289,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // re-open its approval (materializeDraft re-opens review on any new version),
     // silently revoking the approval the calendar turn was asked to build on.
     const calRefusedTurn = calTurnNoDraft && !calStaged;
+    // The file this turn rendered, if any, and its exact format (#783).
+    const renderedDoc = renderedDocument as DocumentArtifact | null;
+    const renderedFormat = artifactExportFormat(renderedDoc?.contentType);
     let materializedId: string | null = null;
+    let materializedVersion: number | null = null;
     if (!calRefusedTurn && !saveTurnNoDelivery) {
       try {
         // The rendered document when there is one; the reply only when the turn
@@ -7020,6 +7313,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
             slots: slotValues,
             review: response.review,
             creator: userId,
+            // BZ026: a sheet or slide deck keeps its original bytes on the version, so
+            // each version downloads as its own file. Word and PDF are rendered from text.
+            ...(!renderedInfo && !renderedCal && renderedDoc && (renderedFormat === "xlsx" || renderedFormat === "pptx")
+              ? { artifact: renderedDoc } : {}),
             ...(renderedInfo
               ? {
                   type: "infographic",
@@ -7040,15 +7337,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           },
         );
         materializedId = mat && mat.id ? String(mat.id) : null;
+        materializedVersion = mat?.version ?? null;
       } catch (derr) {
         console.error("[buzzy/documents] materialize failed:", derr instanceof Error ? derr.message : derr);
       }
     }
     // The chat must hand over the file it just made. A banner at the top of the
     // page is not "delivered": the link belongs in the reply that announced it.
-    // TS narrows the outer variable to null here (it is assigned inside the
-    // tool loop), so take it through an explicitly typed local.
-    const renderedDoc = renderedDocument as { filename: string; bytesB64: string; contentType: string } | null;
     if ((renderedDoc || materializedId) && !saveTurnNoDelivery) {
       const docId = materializedId ?? documentIdForJob(recordId);
       if (renderedInfo) {
@@ -7072,14 +7367,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         // calendar-dates: a text/calendar artifact exports as format=ics — the
         // same version-exact route, and &event=N on it is the same-origin
         // single-event .ics (never a Google/Outlook compose link).
-        const isCal = /text\/calendar/i.test(renderedDoc?.contentType ?? "");
-        const fmt = isCal
-          ? "ics"
-          : /pdf/i.test(renderedDoc?.contentType ?? "")
-            ? "pdf"
-            : /word|officedocument/i.test(renderedDoc?.contentType ?? "")
-              ? "docx"
-              : "md";
+        // A card's name and the bytes behind its link must agree (#783). The
+        // format is read from the artifact's OWN content type — an .xlsx is
+        // served as an .xlsx — never from a Word-or-Office family test, which
+        // answered "docx" for the spreadsheet MIME type and made the sheet's
+        // card point at the turn's Word document.
+        const fmt = artifactExportFormat(renderedDoc?.contentType);
+        const isCal = fmt === "ics";
         response.document = {
           filename: isCal
             ? `${(baseTitle || "dates").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "dates"}-dates.ics`
@@ -7087,7 +7381,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           contentType: renderedDoc?.contentType ?? "text/markdown",
           bytes: renderedDoc?.bytesB64 ? Math.round((renderedDoc.bytesB64.length * 3) / 4) : null,
           documentId: docId,
-          downloadUrl: `/api/buzzy/documents/${encodeURIComponent(docId)}?format=${fmt}`,
+          downloadUrl: `/api/buzzy/documents/${encodeURIComponent(docId)}?format=${fmt}${materializedVersion ? `&version=${materializedVersion}` : ""}`,
           libraryUrl: `/buzzy/library?job=${encodeURIComponent(recordId)}`,
         };
       }

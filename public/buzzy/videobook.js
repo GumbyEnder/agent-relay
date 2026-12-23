@@ -27,7 +27,7 @@
     options = options || {};
     ctx.save(); ctx.globalAlpha = 1; ctx.fillStyle = (timeline.palette || {}).bg || "#0A0A0A"; ctx.fillRect(0, 0, w, h);
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
-    var shots = timeline.shots || [];
+    var shots = timeline.shots || [], painted = false;
     shots.forEach(function (s, i) {
       var fade = Math.max(0, Number(s.fade) || 0), end = s.end + (i === shots.length - 1 ? 0 : fade);
       if (time < s.start || time >= end) return;
@@ -37,15 +37,22 @@
       if (img) {
         var iw = img.naturalWidth || img.videoWidth || img.width, ih = img.naturalHeight || img.videoHeight || img.height;
         if (iw && ih) {
-          var c = window.BeeZillaMotion.cropAt(s.move, clamp((time - s.start) / Math.max(0.001, s.end + fade - s.start), 0, 1), iw, ih, w, h);
+          var motionEnd = s.motionEnd == null ? s.end : s.motionEnd;
+          var c = window.BeeZillaMotion.cropAt(s.move, clamp((time - s.start) / Math.max(0.001, motionEnd + fade - s.start), 0, 1), iw, ih, w, h);
+          if (!painted) ctx.globalAlpha = 1;
           ctx.drawImage(img, c.x, c.y, c.w, c.h, 0, 0, w, h);
+          painted = true;
         }
-      } else {
-        ctx.fillStyle = (timeline.palette || {}).bg || "#0A0A0A"; ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = "#fff"; ctx.font = Math.max(12, h * 0.025) + "px system-ui"; ctx.textAlign = "center"; ctx.fillText(s.title || "", w / 2, h / 2, w * 0.8);
       }
       ctx.restore();
     });
+    if (!painted) {
+      var chapter = (timeline.chapters || []).filter(function (c) { return c.start <= time; }).slice(-1)[0];
+      ctx.fillStyle = (timeline.palette || {}).text || "#fff";
+      ctx.font = Math.max(16, h * 0.046) + "px system-ui";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText((chapter && chapter.title) || timeline.title || "Video book", w / 2, h / 2, w * 0.8);
+    }
     if (options.captions) {
       var cap = (timeline.captions || []).find(function (c) { return time >= c.start && time < c.end; });
       if (cap && cap.text) {

@@ -90,7 +90,7 @@ function listen() {
     section("    function brandName(t)", "    // ── Recorder fallback"),
     section("    function sendHeardTurn(", "    function submitHeard("),
     section("    function submitHeard(", "\n    }\n") + "\n    }",
-    section("    var dict = {", "    // Stop listening for now"),
+    section("    var dict = newChatDraft();", "    // Stop listening for now"),
     "startListening();",
   ].join("\n"), ctx);
   const hear = (text: string, isFinal: boolean) => {

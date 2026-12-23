@@ -13,7 +13,7 @@
  * Run: npx tsx scripts/test-image-turn.ts
  */
 import { readFileSync } from "node:fs";
-import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, IMAGE_TURN_SENTENCE, claimsImage, withoutImageClaims } from "../src/lib/buzzy/artReply";
+import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, IMAGE_TURN_SENTENCE, claimsImage, withoutImageClaims, guardImageDelivery } from "../src/lib/buzzy/artReply";
 import { pickImageUrl, describePayload, normalizeImageUrl, fetchImageUrl } from "../src/lib/buzzy/art";
 import { isImageRequest } from "../src/lib/buzzy/intent";
 
@@ -217,7 +217,10 @@ expect("a plain sentence is not a claim", claimsImage("Your bakery opens at 7.")
   expect("only the claiming sentence goes", !/banner with your logo/.test(kept), true);
   expect("the summary stays", kept.startsWith("Here is your site plan as a document."), true);
   expect("the assumptions list keeps its lines", /What I assumed for you:\n- Four pages\n- Warm colours/.test(kept), true);
-  expect("the server keeps the rest of a document turn", /renderedDocText && !artRefusal \? withoutImageClaims\(finalReply\)/.test(server), true);
+  expect("the server keeps the rest of a document turn",
+    /guardImageDelivery\(finalReply,/.test(server) && guardImageDelivery(doc, {
+      renderedImage: false, renderedDocText: true, bookPictures: false,
+    }) === kept, true);
 }
 
 console.log("");

@@ -21,6 +21,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import ts from "typescript";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BUZZY = join(ROOT, "public", "buzzy");
@@ -48,20 +49,31 @@ const attrsOf = (raw) => {
 };
 const textOf = (html) => html.replace(/<!--[\s\S]*?-->/g, " ").replace(/<[^>]*>/g, " ")
   .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
-// The source with its comments blanked (<!-- -->, /* */, //; line breaks kept), so a control or a
-// line of code left in a comment does not count. Strings and regular expressions are kept whole
+// The source with its comments blanked (line breaks kept), so a control or a line of code left
+// in a comment does not count. In HTML, only script/style contents use code comment rules;
+// punctuation in page text is kept. Strings and regular expressions in code are kept whole
 // (markup in a script's strings is real; "image/*", "https://" or the backtick in /[*_`]/ is not
 // a comment or a string's start); a regular expression is a / after an operator, a bracket, a
-// comma or return. A quote not closed on its line (an apostrophe in a page's text) ends there.
+// comma or return. A quote not closed on its line ends there.
 const COMMENT_OR_STRING = new RegExp([
   /<!--[\s\S]*?(?:-->|$)/, /\/\*[\s\S]*?(?:\*\/|$)/, /\/\/[^\n]*/,
   /(?<=(?:^|[=(,:;!&|?{}[\n]|\breturn|\btypeof)[ \t]*)\/(?![*/])(?:[^/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[a-z]*/,
   /\\[\s\S]/, /"(?:[^"\\\n]|\\[\s\S])*"?/, /'(?:[^'\\\n]|\\[\s\S])*'?/, /`(?:[^`\\]|\\[\s\S])*`?/,
 ].map((r) => r.source).join("|"), "g");
-const bareMemo = new Map();
-const withoutComments = (src) => {
-  if (!bareMemo.has(src)) bareMemo.set(src, src.replace(COMMENT_OR_STRING, (t) => (/^(?:<!--|\/\*|\/\/)/.test(t) ? t.replace(/[^\n]/g, " ") : t)));
-  return bareMemo.get(src);
+const blank = (s) => s.replace(/[^\n]/g, " ");
+const bareCode = (src) => src.replace(COMMENT_OR_STRING, (t) => (/^(?:<!--|\/\*|\/\/)/.test(t) ? blank(t) : t));
+const bareMemo = { html: new Map(), code: new Map() };
+const withoutComments = (src, file) => {
+  const html = /\.html$/i.test(file || "");
+  const memo = html ? bareMemo.html : bareMemo.code;
+  if (!memo.has(src)) {
+    const bare = html ? src.replace(/<!--[\s\S]*?(?:-->|$)|(<(script|style)\b[^>]*>)([\s\S]*?)(<\/\2\s*>|$)/gi,
+      (whole, open, _tag, body, close) => open
+        ? open + bareCode(body) + close
+        : blank(whole)) : bareCode(src);
+    memo.set(src, bare);
+  }
+  return memo.get(src);
 };
 const literals = (code) => [...code.matchAll(/"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'/g)].map((m) => m[1] ?? m[2]);
 // What a code src points at: <button id="del" (a tag), aria-label="Send" (an attribute),
@@ -91,10 +103,15 @@ function innerText(body, name, from) {
 // it: its text, aria-label, title, placeholder or alt (a button-like input's value; a field's own
 // <label>). whiteboard.js builds its controls with el("tag", "classes", text) and may give one
 // words on the lines after, until it is put in place. Comments are not looked in.
-function controlsIn(source, ref) {
+function controlsIn(source, ref, file) {
   const match = refMatcher(ref);
   if (!match) return [];
-  const body = withoutComments(source);
+  const body = withoutComments(source, file);
+  // Parse each label's target once: an explicit for= overrides wrapping, even when it
+  // names a missing field or is empty. data-for is not for=.
+  const labels = [...body.matchAll(/<label\b([^<>]*)>([\s\S]*?)<\/label>/gi)].map((m) => ({
+    target: attrsOf(m[1]).for, words: textOf(m[2]), start: m.index, end: m.index + m[0].length,
+  }));
   const found = [];
   for (const t of body.matchAll(/<([a-zA-Z][\w-]*)(\s[^<>]*?)?\/?>/g)) {
     const tag = { name: t[1].toLowerCase(), raw: t[0], attrs: attrsOf(t[2] || "") };
@@ -106,14 +123,12 @@ function controlsIn(source, ref) {
       // A field's own <label>: the one that names it (for="its id"), the one wrapped around it,
       // or else an unbound one (no for=) right before it.
       const id = tag.attrs.id;
-      const head = body.slice(Math.max(0, t.index - 400), t.index);
-      const named = id && new RegExp(`<label\\b[^<>]*\\bfor=\\\\?["']${escRe(id)}\\\\?["'][^<>]*>([\\s\\S]*?)</label>`).exec(body);
-      const open = head.lastIndexOf("<label");
-      const around = open >= 0 && head.indexOf("</label>", open) < 0
-        ? /^<label\b[^<>]*>([\s\S]*?)<\/label>/.exec(body.slice(t.index - head.length + open)) : null;
-      const before = /<label\b([^<>]*)>((?:(?!<label\b)[\s\S])*?)<\/label>\s*$/.exec(head);
-      const label = named ? named[1] : around ? around[1] : before && !/\bfor\s*=/.test(before[1]) ? before[2] : null;
-      if (label != null) words.push(textOf(label));
+      const nearby = labels.filter((l) => l.target === undefined && l.start >= t.index - 400 && l.start < t.index);
+      const named = id && labels.find((l) => l.target === id);
+      const around = nearby.find((l) => l.end > t.index);
+      const before = nearby.find((l) => l.end <= t.index && /^\s*$/.test(body.slice(l.end, t.index)));
+      const label = named || around || before;
+      if (label) words.push(label.words);
     }
     found.push({ tag: tag.name, words: words.filter(Boolean) });
   }
@@ -136,7 +151,7 @@ function controlsIn(source, ref) {
 // What is wrong with an entry whose src is code, or null: its name is not on the control the code
 // names, the code names no control, or it says label: false on a control that has words.
 function nameProblem(o, ref, body, file) {
-  const controls = controlsIn(body, ref);
+  const controls = controlsIn(body, ref, file);
   if (!controls.length) return `src "${ref}" is code that names no control in ${file} (no element with that id, class, attribute or address): point src at the control, or at the words on it.`;
   const words = controls.flatMap((c) => c.words);
   const says = words.length ? words.map((w) => `“${w.slice(0, 50)}”`).join(", ") : "nothing";
@@ -205,7 +220,7 @@ OPTIONS.forEach((o, i) => {
       if (at < 1) fail(id, `also "${s}" must be "<file>|<words in it>"`);
       else if (!s.slice(at + 1).trim()) fail(id, `also "${s}" names no words to find (an empty source proves nothing)`);
       else if (alsoBody === null) fail(id, `also names ${s.slice(0, at)}, which does not exist`);
-      else if (!withoutComments(alsoBody).includes(s.slice(at + 1))) fail(id, `${s.slice(0, at)} no longer has "${s.slice(at + 1)}" in its code: what this option does may have been removed or changed. Fix this line.`);
+      else if (!withoutComments(alsoBody, s.slice(0, at)).includes(s.slice(at + 1))) fail(id, `${s.slice(0, at)} no longer has "${s.slice(at + 1)}" in its code: what this option does may have been removed or changed. Fix this line.`);
       else alsoFound++;
     }
   }
@@ -256,7 +271,9 @@ if (!failed) ok(`${OPTIONS.length} options in ${blocks.length} groups, each with
 // name, or still holds the old control (markup, a script's string, an el() line); label: false
 // is refused on a control that has words; a function is no control; a <label> counts only for
 // the field it belongs to. And it still finds the names the real files carry: in a script's
-// strings, in a field's <label>, in el(), past an "image/*" or an address in a string.
+// strings, in a field's <label>, in el(), past an "image/*" or an address in a string, and
+// after double slashes in HTML prose. Explicit label targets override wrapping and are read
+// as attributes, including spacing and case. The file type matters, including in the memoized result.
 const SAMPLES = [
   ["a label renamed behind an id that stayed (a comment still says the old name)", { name: "Do it" }, "chatDoIt",
     '<!-- the Do it button -->\n<button id="chatDoIt" type="button" title="Stop asking">Go</button>\n<script>// Do it: stop asking</script>', false],
@@ -274,6 +291,24 @@ const SAMPLES = [
     'var sw = el("span", "wb-sk-swatches");\nsw.title = "Ink colours";\nstrip.appendChild(sw);', false],
   ["a <label> right before the field that belongs to another one (for=)", { name: "Background" }, "cvBg",
     '<div class="row"><label for="cvW">Background</label><input id="cvBg" type="color" /></div>', false],
+  ["a wrapping label explicitly targeting another field", { name: "Background" }, "cvBg",
+    '<label for="cvW">Background <input id="cvBg" /></label><input id="cvW" />', false],
+  ["a wrapping label with a missing explicit target", { name: "Background" }, "cvBg",
+    '<label for="missing">Background <input id="cvBg" /></label>', false],
+  ["a wrapping label with an empty explicit target", { name: "Background" }, "cvBg",
+    '<label for="">Background <input id="cvBg" /></label>', false],
+  ["data-for is not an explicit label target", { name: "Background" }, "cvBg",
+    '<label data-for="cvBg">Background</label><div><input id="cvBg" /></div>', false],
+  ["a preceding unbound label may have data-for", { name: "Background" }, "cvBg",
+    '<label data-for="cvW">Background</label><input id="cvBg" />', true],
+  ["an explicit label target with spaces around equals", { name: "Background" }, "cvBg",
+    '<label for = "cvBg">Background</label><div><input id="cvBg" /></div>', true],
+  ["an explicit label target with mixed case and single quotes", { name: "Background" }, "cvBg",
+    "<LABEL FOR = 'cvBg'>Background</LABEL><div><input id='cvBg' /></div>", true],
+  ["an explicit target in escaped script markup", { name: "Background" }, "cvBg",
+    'h += "<label for = \\"cvBg\\">Background</label><div><input id=\\"cvBg\\" /></div>";', true],
+  ["a wrapping label explicitly targeting its contained field", { name: "Background" }, "cvBg",
+    '<label for="cvBg">Background <input id="cvBg" /></label>', true],
   ["the name on the control, over two lines", { name: "Do it" }, "chatDoIt", '<button id="chatDoIt" class="secondary"\n    title="Stop asking">Do it</button>', true],
   ["markup in a script's strings", { name: "Open" }, "fw-open", 'h += "<button type=\\"button\\" class=\\"secondary fw-open\\" data-key=\\"" + k + "\\">Open</button>";', true],
   ["past an \"image/*\" and an address in strings, and a comment after", { name: "Delete" }, "<button id=\"del\"",
@@ -285,14 +320,127 @@ const SAMPLES = [
   ["el() with its words", { name: "Draw / Done" }, "wb-sk-btn", 'var b = el("button", "wb-sk-btn", on ? "Done" : "Draw");', true],
   ["label: false on an el() control with no words", { name: "Colours", label: false }, "wb-sk-swatches",
     'var sw = el("span", "wb-sk-swatches");\nINK.forEach(function (c) { var b = el("button", "wb-sk-ink"); b.title = c; sw.appendChild(b); });\nstrip.appendChild(sw);', true],
+  ["double slashes in an HTML control's text", { name: "Left // Right" }, "choice",
+    '<button id="choice">Left // Right</button>', true, "sample.html"],
+  ["a URL in prose before a control on the same line", { name: "Open" }, "choice",
+    '<p>Visit https://example.test/help</p><button id="choice">Open</button>', true, "sample.html"],
+  ["apostrophes and backticks in prose before double slashes", { name: "Open" }, "choice",
+    '<p>Don\'t treat `left // right` as code.</p><button id="choice">Open</button>', true, "sample.html"],
+  ["a real HTML comment after double slashes in prose", { name: "Open" }, "choice",
+    '<p>Left // right</p><!-- <button id="choice">Open</button> --><button id="choice">View</button>', false, "sample.html"],
+  ["an inline script comment still cannot supply an old control", { name: "Open" }, "choice",
+    '<script>// old: <button id="choice">Open</button>\n</script><button id="choice">View</button>', false, "sample.html"],
+  ["a script line comment ends at its script block", { name: "Open" }, "choice",
+    '<script>// comment</script><button id="choice">Open</button>', true, "sample.html"],
+  ["a script block comment still cannot supply an old control", { name: "Open" }, "choice",
+    '<script>/* <button id="choice">Open</button> */</script><button id="choice">View</button>', false, "sample.html"],
+  ["a string in an inline script keeps its double slashes", { name: "Left // Right" }, "choice",
+    '<script>h = \'<button id="choice">Left // Right</button>\';</script>', true, "sample.html"],
+  ["a line comment in a JavaScript file", { name: "Open" }, "choice",
+    '// <button id="choice">Open</button>', false, "sample.js"],
+  ["the same double slashes are prose in an HTML file", { name: "Open" }, "choice",
+    '// <button id="choice">Open</button>', true, "sample.html"],
+  ["a CSS comment still cannot supply an old control", { name: "Open" }, "choice",
+    '<style>/* <button id="choice">Open</button> */</style><button id="choice">View</button>', false, "sample.html"],
+  ["block-comment punctuation in page text is prose too", { name: "Open" }, "choice",
+    '<p>Use /* for this example</p><button id="choice">Open</button>', true, "sample.html"],
 ];
 let samplesRight = 0;
-for (const [what, o, ref, body, passes] of SAMPLES) {
-  const problem = nameProblem(o, ref, body, "the sample");
+for (const [what, o, ref, body, passes, file = "sample.js"] of SAMPLES) {
+  const problem = nameProblem(o, ref, body, file);
   if (!problem === passes) samplesRight++;
   else fail(`the name check: ${what}`, passes ? `refused it: ${problem}` : "let it through");
 }
-if (samplesRight === SAMPLES.length) ok(`the name check catches a renamed label, a needless label: false and a function, and passes the right ones (${SAMPLES.length} samples)`);
+if (samplesRight === SAMPLES.length) ok(`the name check catches a renamed label, a needless label: false and a function, respects label targets, and preserves HTML prose (${SAMPLES.length} samples)`);
+
+// ── board shortcuts must actually reach their actions ────────────────────────
+// Independent `also` matches can come from unrelated handlers or toolbar buttons.
+// Run the registered key handler and its undo/redo helpers, with the board focused;
+// only DOM guards and unrelated side effects are stubbed. Parsing keeps braces in
+// strings/comments and nested branches from truncating a handler.
+function shortcutProblem(source) {
+  const tree = ts.createSourceFile("whiteboard.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const names = ["onKeyDown", "doUndo", "doRedo"];
+  const functions = new Map(names.map((name) => [name, []]));
+  let registered = false;
+  function visit(node) {
+    if (ts.isFunctionDeclaration(node) && functions.has(node.name?.text)) functions.get(node.name.text).push(node.getText(tree));
+    if (ts.isCallExpression(node) && node.expression.getText(tree) === "document.addEventListener" &&
+        ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === "keydown" &&
+        node.arguments[1]?.getText(tree) === "onKeyDown") registered = true;
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  if (!registered) return "the board must register onKeyDown for keydown";
+  for (const [name, found] of functions) if (found.length !== 1) return `expected one ${name} handler, found ${found.length}`;
+  const effects = [];
+  const outside = { contains: () => false };
+  const canvas = { closest: () => null };
+  const context = vm.createContext({
+    root: { isConnected: true }, document: { activeElement: canvas }, canvas,
+    body: { contains: () => true }, sideWrap: outside, side: outside, hist: outside, fly: outside,
+    typingInto: () => false, pointerBusy: false, spaceDown: false,
+    state: { cards: [], links: [] },
+    stopBuild() {}, paintUndo() {},
+    restore(value) { effects.push(value); },
+    duplicateSelected() { effects.push("duplicate"); },
+  });
+  try {
+    vm.runInContext([...functions.values()].flat().join("\n"), context, { timeout: 1000 });
+    for (const modifier of ["ctrlKey", "metaKey"]) {
+      for (const [key, shiftKey, expected] of [["d", false, "duplicate"], ["z", false, "undo"], ["z", true, "redo"], ["y", false, "redo"]]) {
+        for (const letter of [key, key.toUpperCase()]) {
+          effects.length = 0;
+          context.undo = ["undo"];
+          context.redo = ["redo"];
+          let prevented = false;
+          context.event = { key: letter, ctrlKey: false, metaKey: false, altKey: false, shiftKey,
+            [modifier]: true, target: canvas, preventDefault() { prevented = true; } };
+          vm.runInContext("onKeyDown(event)", context, { timeout: 1000 });
+          if (!prevented || effects.length !== 1 || effects[0] !== expected) {
+            return `${modifier}${shiftKey ? "+Shift" : ""}+${letter} must prevent the browser default and run ${expected}; got ${JSON.stringify(effects)}`;
+          }
+        }
+      }
+    }
+  } catch (error) { return `could not exercise the board shortcut: ${error.message}`; }
+  return null;
+}
+const shortcutIssue = shortcutProblem(text("whiteboard.js"));
+if (shortcutIssue) fail("Idea Board Duplicate / Undo / Redo shortcuts", shortcutIssue);
+else ok("Duplicate, Undo and Redo keys reach their own actions (Ctrl and Cmd, lower/upper case, Shift+Z and Y)");
+
+// Prove this check refuses actions left in another handler, another key branch,
+// a comment, or an unrelated undo/redo button. These self-checks run in test:ci too.
+const shortcutSample = (handler, undo = "restore(undo.pop());") => `
+  function onKeyDown(e) { var mod = e.ctrlKey || e.metaKey; ${handler} }
+  function doUndo() { ${undo} }
+  function doRedo() { restore(redo.pop()); }
+  document.addEventListener("keydown", onKeyDown);
+`;
+const goodKeys = `
+  if (mod && (e.key === "d" || e.key === "D")) { e.preventDefault(); duplicateSelected(); }
+  if (mod && (e.key === "z" || e.key === "Z")) { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); }
+  if (mod && (e.key === "y" || e.key === "Y")) { e.preventDefault(); doRedo(); }
+`;
+const SHORTCUT_SAMPLES = [
+  ["connected keys and actions", shortcutSample(goodKeys), true],
+  ["Duplicate action in another handler", shortcutSample(goodKeys.replace("duplicateSelected();", "")) +
+    "function unrelated(e) { e.preventDefault(); duplicateSelected(); }", false],
+  ["Undo action in another handler", shortcutSample(goodKeys.replace("else doUndo();", "else {}")) +
+    "function unrelated() { doUndo(); }", false],
+  ["Duplicate action under a different key", shortcutSample(goodKeys.replace('e.key === "d"', 'e.key === "q"')), false],
+  ["Undo and Redo swapped", shortcutSample(goodKeys.replace("if (e.shiftKey) doRedo(); else doUndo();", "if (e.shiftKey) doUndo(); else doRedo();")), false],
+  ["Duplicate action only in a comment", shortcutSample(goodKeys.replace("duplicateSelected();", "/* duplicateSelected(); */")), false],
+  ["Undo restore only in another button", shortcutSample(goodKeys, "") + "function button() { restore(undo.pop()); }", false],
+];
+let shortcutsRight = 0;
+for (const [what, source, passes] of SHORTCUT_SAMPLES) {
+  const problem = shortcutProblem(source);
+  if (!problem === passes) shortcutsRight++;
+  else fail(`the shortcut check: ${what}`, passes ? `refused it: ${problem}` : "let it through");
+}
+if (shortcutsRight === SHORTCUT_SAMPLES.length) ok(`the shortcut check rejects disconnected keys and actions (${SHORTCUT_SAMPLES.length} samples)`);
 
 // ── the page ─────────────────────────────────────────────────────────────────
 const pagePath = join(BUZZY, "options.html");

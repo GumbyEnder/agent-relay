@@ -247,7 +247,7 @@
       display: flex;
       align-items: flex-start;
       gap: 0.6rem;
-      padding: 0.55rem;
+      padding: 0.55rem 0.9rem;   /* the button and the last control stay clear of the bar's points (shapes.css) */
       border-radius: 999px;
       background: linear-gradient(180deg, #171717, #121212);
       border: 1px solid #2A2A2A;
@@ -294,10 +294,10 @@
       display: flex;
       align-items: center;
       gap: 0.4rem;
-      padding: 0 0.45rem 0 1.15rem;
+      padding: 0 1rem 0 1.15rem;   /* clear of the box's points (shapes.css), however tall it grows */
       border-radius: 999px;
       background: #0D0D0D;
-      border: 1px solid #1F1F1F;
+      border: 1px solid #2E2E2E;   /* as light as the search box's line, so its shape can be seen */
     }
     .composer-card .talk-field #chatInput {
       flex: 1 1 auto;
@@ -359,8 +359,27 @@
       .talk-btn { padding: 0 0.95rem; font-size: 0; gap: 0; min-height: 2.9rem;
                   clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 10px 100%, 0 50%); }
       .talk-btn .tb-label { display: none; }
-      .talk-field { padding-left: 0.85rem; border-radius: 18px; }
+      .talk-field { padding-inline: 0.85rem 0.7rem; border-radius: 18px; }
       .composer-card .talk-field #chatInput { font-size: 16px; }
+    }
+    /* 360px phones: the placeholder clipped mid-word at the bar's right edge
+       ("What would you like to mak" — owner QA, 2026-12-16, board-360-after-move.png).
+       Reclaim the bar's padding and gaps, and draw the placeholder a touch smaller
+       so the full sentence fits with room for a wider system font. */
+    @media (max-width: 400px) {
+      .talk-bar { padding: 0.3rem; gap: 0.3rem; }
+      .talk-field { padding-inline: 0.15rem; }
+      .talk-extras { gap: 4px; padding-right: 2px; }
+      .talk-extras .privacy-btn { padding: 0 0.55rem; }
+      #chatInput::placeholder { font-size: 0.8em; }
+    }
+    /* 320-360px with the agents rail (40px of the bar) or on the board-closed
+       Talk page: the full sentence no longer fits at any readable size (review
+       16992 — 191px of placeholder in 182px at 360 closed, 168px at 320 open).
+       Draw it smaller, and wireTalkBar below swaps in a shorter sentence at
+       this width so it fits with real-font margin instead of clipping. */
+    @media (max-width: 360px) {
+      #chatInput::placeholder { font-size: 0.75em; }
     }
     /* Once the box is more than one line, the pill's half-circle ends would cut into the
        words; the bar and the box keep the corners they had as one line and become
@@ -650,6 +669,12 @@
       color: #D8D8D8;
       font-size: 0.9rem;
     }
+    /* Bug 4 shape A: the reply body is nodes (reply-markdown.js). The host is
+       pre-wrap so a line break is the "\n" character, never a <br>; h3 and hr
+       stay at bubble scale instead of browser-default spacing. */
+    .bubble-text { white-space: pre-wrap; word-wrap: break-word; }
+    .bubble-text h3 { font-size: 1.05em; font-weight: 700; margin: 0.5em 0 0.3em; }
+    .bubble-text hr { border: 0; border-top: 1px solid #3A3A3A; margin: 0.55em 0; }
     .bubble.me {
       background: var(--bz-col);
       border-color: var(--bz-yellow-dim);
@@ -707,6 +732,48 @@
     }
     .doc-chip::before { content: "\2193"; }
     .doc-chip:hover { border-color: var(--yellow, #f5c518); }
+
+    /* CR-85 "Your next steps": the follow-through card, a sibling under the
+       draft banner. Anchored to the JOB (persisted in data.follow_through), so
+       a reload or a compacted conversation repaints the SAME card — it is
+       never regenerated from the conversation text. */
+    .follow-through-card {
+      margin: 0.75rem 1rem;
+      padding: 0.7rem 0.9rem;
+      border: 1px solid color-mix(in srgb, var(--bz-accent) 30%, #141414);
+      border-radius: 12px;
+      background: #161616;
+    }
+    .follow-through-card .ft-head {
+      margin: 0 0 0.45rem;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--yellow, #f5c518);
+    }
+    .follow-through-card ul.ft-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .follow-through-card li.ft-item {
+      margin: 0.3rem 0;
+      font-size: 0.9rem;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+    }
+    .follow-through-card .ft-meta {
+      display: inline-block;
+      margin-left: 0.45rem;
+      font-size: 0.8rem;
+      color: #9a9a9a;
+    }
+    /* The calendar chip is an ADD, not a download of a file already held:
+       the shared chip's arrow becomes a plus, the pill itself is unchanged. */
+    .follow-through-card .doc-chip::before { content: "+"; }
+    .follow-through-card .ft-item .doc-chip {
+      margin: 0.15rem 0 0.15rem 0.45rem;
+      font-size: 0.78rem;
+    }
 
     .file-card {
       display: flex;
@@ -1668,6 +1735,7 @@
   <link rel="stylesheet" href="/buzzy/voice-stage.css" />
   <link rel="stylesheet" href="/buzzy/whiteboard.css" />
   <link rel="stylesheet" href="/buzzy/board-nodes.css" />
+  <link rel="stylesheet" href="/buzzy/board-trace.css" />
   <link rel="stylesheet" href="/buzzy/calm.css" />
   <link rel="stylesheet" href="/buzzy/oneboard.css" />
   <link rel="stylesheet" href="/buzzy/share.css" />
@@ -2002,6 +2070,10 @@
               <p id="outwardNote" class="muted"></p>
             </div>
           </div>
+          <!-- CR-85: "Your next steps" — the follow-through card. Painted from
+               the approve response and from the job row on reload; the job row
+               is its anchor, so it survives a reload and a compacted thread. -->
+          <div id="followThroughCard" class="follow-through-card hidden" aria-live="polite"></div>
           <div class="chat-header-row">
             <div class="chat-header-left">
               <div class="chat-mascot">
@@ -2067,6 +2139,7 @@
   <script src="/buzzy/companies.js"></script>
   <script src="/buzzy/money-check.js"></script>
   <script src="/buzzy/promise-check.js"></script>
+  <script src="/buzzy/reply-markdown.js"></script>
   <script src="/buzzy/avatar.js"></script>
   <script src="/buzzy/sow-pdf.js"></script>
   <script>
@@ -2613,7 +2686,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // one on screen. Kept in this tab on purpose: bz_session_id is shared by every tab,
     // and another tab opening Talk clears it without this tab moving anywhere.
     let chatEpoch = 0;
-    function advanceChatEpoch() {
+    function advanceChatEpoch(nextDraft) {
+      if (dict) switchChatDraft(nextDraft);
       chatEpoch++;
       if (window.__bzStopThinkingClock) window.__bzStopThinkingClock();
       if (window.__bzStageTimer) { clearInterval(window.__bzStageTimer); window.__bzStageTimer = null; }
@@ -2678,12 +2752,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // ?job= / ?expert= filed another page's parameters as this chat's state and then
     // replaced the address with /buzzy/talk — which erased a sketch board's ?job=, so
     // every saved board became unreachable by link and a refresh found nothing.
-    // One test, used by everything below that reads the address.
-    var bzOwnPage = (function () {
-      var shell = window.BeeZillaShell;
-      var key = shell && shell.currentKey ? String(shell.currentKey) : location.pathname;
-      return /^\/buzzy(\/talk)?$/.test(key.replace(/[?#].*$/, "").replace(/\/+$/, "") || "/buzzy");
-    })();
+    // One test, used by everything below that reads or writes the address. Asked each
+    // time, never kept: the copy of Talk that ran as another page's header is the one
+    // shown as Talk later, and a Talk loaded first goes on running while another page
+    // shows. The shell's key and the address must both say Talk: Back moves the address
+    // before the shell has caught up, and a page may rewrite its own.
+    function bzOnTalk() {
+      var talk = function (at) {
+        return /^\/buzzy(\/talk)?$/.test(String(at).replace(/[?#].*$/, "").replace(/\.html$/, "").replace(/\/+$/, "") || "/buzzy");
+      };
+      var key = window.BeeZillaShell && window.BeeZillaShell.currentKey;
+      return talk(location.pathname) && (!key || talk(key));
+    }
 
     // ── The address names the job the page is in ──────────────────────
     // A ?job= link is the only way back to a job's sheet. The boot path used to
@@ -2694,10 +2774,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // the two honest — job in state → ?job= in the address, no job → no ?job=,
     // the same way submitPaper already did it. Only New conversation and
     // back-to-recent clear the job, so only they clear it here.
-    // bzOwnPage guards it: a header-donor run (nav.js fetching this page for its
-    // chrome) must never rewrite the address of the page the reader is on.
+    // bzOnTalk() guards it: this header is on every page, and another page's address
+    // is never rewritten. A job set while another page shows is named on the way back
+    // to Talk (the bz:page listener below).
     function bzJobUrl() {
-      if (!bzOwnPage) return;
+      if (!bzOnTalk()) return;
       var want = chatState.jobId ? String(chatState.jobId) : null;
       var have;
       try { have = new URLSearchParams(window.location.search).get("job"); } catch (_) { return; }
@@ -2712,7 +2793,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // Drop one consumed parameter and keep the rest: ?expert= must not take a
     // ?job= with it (they arrive together from the experts pages).
     function bzDropParam(name) {
-      if (!bzOwnPage) return;
+      if (!bzOnTalk()) return;
       try {
         var u = new URL(window.location.href);
         if (!u.searchParams.has(name)) return;
@@ -2724,7 +2805,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // The board follows bz_session_id (voice-stage.js): a fresh visit has none, so it
     // opens on the empty board in front of a new conversation. Only a real visit — a
     // header-donor run must not clear the id of the conversation the reader is in.
-    if (bzOwnPage) { try { localStorage.removeItem("bz_session_id"); } catch (_) {} }
+    // Once, as this script runs: coming back to the kept Talk keeps the conversation.
+    if (bzOnTalk()) { try { localStorage.removeItem("bz_session_id"); } catch (_) {} }
     // The conversation this tab shows, for the Idea Board (voice-stage.js) and Share: on
     // Talk's own page, Talk's; on a page that only borrows Talk's header (Project, Music
     // studio), the one its own chat uses (chat.js keeps bz_session_id).
@@ -2739,7 +2821,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     };
 
     // ── Expert query param ─────────────────────────────────────────────
-    var expertFromUrl = bzOwnPage ? new URLSearchParams(window.location.search).get("expert") : null;
+    var expertFromUrl = bzOnTalk() ? new URLSearchParams(window.location.search).get("expert") : null;
     if (expertFromUrl) {
       chatState.expert = expertFromUrl;
       bzDropParam("expert");
@@ -2748,7 +2830,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // ── Job context from the Jobs card "Chat" button ───────────────────
     // sessionStorage payload (set by openJobChat) gives the agent the project
     // context; the ?job= param identifies the job for transcript restore.
-    var jobFromUrl = bzOwnPage ? new URLSearchParams(window.location.search).get("job") : null;
+    var jobFromUrl = bzOnTalk() ? new URLSearchParams(window.location.search).get("job") : null;
     if (jobFromUrl) {
       chatState.jobId = jobFromUrl;
       try {
@@ -2980,13 +3062,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var isVideo = /^video\//i.test(a.type || "") || /\.(mp4|webm|mov)$/i.test(name);
       var body = "";
       if (isVideo) {
-        body = '<video class="media-video" controls preload="metadata" playsinline' +
+        body = '<video class="media-video" data-bz-player preload="metadata" playsinline' +
           (a.poster ? ' poster="' + esc(a.poster) + '"' : "") +
           ' src="' + url + '"></video>' +
           (a.postText ? '<span class="media-post">' + esc(a.postText) + "</span>" : "") +
           (a.reviewNote ? '<span class="media-review">' + esc(a.reviewNote) + "</span>" : "");
       } else if (isAudio) {
-        body = '<audio class="media-audio" controls preload="metadata" src="' + url + '"></audio>';
+        body = '<audio class="media-audio" data-bz-player data-bz-wave preload="metadata" src="' + url + '"></audio>';
       } else if (isImage) {
         body = '<img class="media-img" src="' + url + '" alt="' + name + '" loading="lazy" />';
       } else if (is3d) {
@@ -3565,31 +3647,19 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var base = String(file || "").replace(/\.[A-Za-z0-9]{2,5}$/, "").replace(/[-_]+/g, " ").trim();
       return base ? base.charAt(0).toUpperCase() + base.slice(1) : "this document";
     }
-    /**
-     * W3 (brief 15988): a reply may carry a labelled markdown link to a document it
-     * made — "[Download the calendar (.ics)](/api/buzzy/documents/…?format=ics)".
-     * The bubble renders that as a download chip: the href stays same-origin, so the
-     * click goes out with the session cookie that makes an .ics actually download,
-     * and a bare route can never stand in the sentence as prose. Only same-origin
-     * document routes are chipped; every other bracket is left exactly as written.
-     */
-    function documentLinkChips(escapedText) {
-      return String(escapedText).replace(
-        /\[([^\[\]\n]{1,90})\]\((\/api\/buzzy\/documents\/[^)\s]+)\)/g,
-        function (_whole, label, href) {
-          var ics = /[?&]format=ics\b/.test(href);
-          var safe = href.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
-          return '<a class="doc-chip" href="' + safe + '"' + (ics ? " download" : "") + ">" + label + "</a>";
-        },
-      );
-    }
+    // The W3 document-chip rule (brief 15988) lives in reply-markdown.js now: Bug 4
+    // shape A paints the bubble body as nodes, and this string renderer's one caller
+    // was that body. The rule moved with it — same regex, same same-origin
+    // /api/buzzy/documents/ surface, same doc-chip class and .ics download
+    // attribute — pinned in scripts/test-reply-markdown.ts and the W3 pins in
+    // scripts/test-reply-guards.ts.
 
     function renderFileCard(doc) {
       var name = String(doc.filename || "document");
       var size = doc.bytes ? " · " + Math.max(1, Math.round(doc.bytes / 1024)) + " KB" : "";
       var icon = /\.pdf$/i.test(name) ? "\uD83D\uDCC4"
         : /\.(docx|doc)$/i.test(name) ? "\uD83D\uDCDD"
-        : /\.csv$/i.test(name) ? "\uD83D\uDCCA"
+        : /\.(csv|xlsx|xls)$/i.test(name) ? "\uD83D\uDCCA"
         : "\uD83D\uDCCE";
       var esc = function (v) { return String(v == null ? "" : v).replace(/</g, "&lt;").replace(/"/g, "&quot;"); };
       var dl = doc.downloadUrl.indexOf("/api/") === 0 ? doc.downloadUrl : esc(doc.downloadUrl);
@@ -3710,6 +3780,28 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       document.getElementById("chatAnnouncement").textContent = reply || "";
     }
 
+    // CR-61 (room 16871, live QA on 1b72ca93): replies arrived with literal
+    // "* " bullets. The bubble is plain text with <br> for lines, so a model
+    // that writes markdown bullets renders its markers as words. A line that
+    // STARTS with "* " or "- " (after at most a little space) is a bullet: the
+    // marker becomes the glyph. Mid-line asterisks stay untouched, and the
+    // stored text keeps its original wording for voice and the other surfaces.
+    // Defect 5 (room 16905): inside a ``` or ~~~ fence the text is code and is
+    // left exactly as written, and a rule of markers ("* * *") is not a bullet.
+    function bulletize(text) {
+      var fence = "";
+      return String(text == null ? "" : text).split("\n").map(function (line) {
+        var f = line.match(/^\s{0,3}(```|~~~)/);
+        if (f) {
+          if (!fence) fence = f[1];
+          else if (fence === f[1]) fence = "";
+          return line;
+        }
+        if (fence) return line;
+        var m = line.match(/^(\s{0,3})(?:\*|-)\s+(?![*\-\s]*$)(.*)$/);
+        return m ? m[1] + "\u2022 " + m[2] : line;
+      }).join("\n");
+    }
     function renderChatMessages() {
       const container = document.getElementById("chatMessages");
       // Newest first, but each exchange still reads question-then-answer:
@@ -3736,11 +3828,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       })(chatState.messages);
       const html = ordered.map((m) => {
         const cls = m.role === "user" ? "bubble me" : "bubble";
-        // A question's suggested answer is its button (renderChoice); the "Suggested:"
-        // line stays in the stored text for voice and the other chat surfaces.
-        const shown = m.choice && m.choice.kind === "question" ? String(m.content).replace(/\nSuggested: [\s\S]*$/, "") : String(m.content);
-        const escaped = documentLinkChips(shown.replace(/</g, "&lt;").replace(/\n/g, "<br>"));
-        var bubble = '<div class="' + cls + '">' + escaped + "</div>";
+        // Bug 4 (QA 16851 item 4), shape A as called in 17343: the reply body is
+        // painted as NODES by the bounded markdown subset (reply-markdown.js) in
+        // the pass below — a line that is only *** or --- becomes hr, a ### line
+        // becomes h3, **...** becomes strong; createElement + textContent, never
+        // innerHTML, so a <script> in a reply stays text. Reply text never travels
+        // through this string pipeline: it carries only our own card markup. The
+        // draft textarea and documentToMarkdown keep their own text untouched.
+        var bubble = '<div class="' + cls + '"><div class="bubble-text" data-bz-reply></div></div>';
         // Keep the warning with this reply through repaints, outside the reply itself.
         if (m.role === "assistant" && m.voiceIncomplete) bubble = '<p role="note"><strong>' + VOICE_INCOMPLETE_NOTICE + "</strong></p>" + bubble;
         if (m.document && m.document.downloadUrl) {
@@ -3822,17 +3917,30 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         return bubble;
       }).join("");
       container.innerHTML = html;
+      // Bug 4 shape A: paint every reply body from state as nodes — the bounded
+      // display subset plus the document-chip rule, never parsed as HTML. Hosts
+      // come back in message order, so ordered[i] is the message each host shows.
+      // If the renderer script did not load, the plain-text behaviour stands.
+      (function paintReplyBodies() {
+        var hosts = container.querySelectorAll("[data-bz-reply]");
+        for (var i = 0; i < hosts.length && i < ordered.length; i++) {
+          var msg = ordered[i];
+          // A question's suggested answer is its button (renderChoice); the "Suggested:"
+          // line stays in the stored text for voice and the other chat surfaces.
+          var shown = msg.choice && msg.choice.kind === "question" ? String(msg.content).replace(/\nSuggested: [\s\S]*$/, "") : String(msg.content);
+          // CR-61: the marker becomes a glyph before painting. The node renderer
+          // keeps everything else it does not know as literal text, so the string
+          // that feeds it is the one place the marker can be honoured.
+          shown = bulletize(shown);
+          var host = hosts[i];
+          if (window.BeeZillaReplyMarkdown) window.BeeZillaReplyMarkdown.renderInto(host, shown);
+          else host.textContent = shown;
+        }
+      })();
       fillTalkFaces(container);
       container.querySelectorAll(".bz-choice button").forEach(function (b) {
         b.addEventListener("click", function () { pressChoice(b); });
       });
-      // Music always shows its sound: each track's player becomes the waveform player.
-      if (window.BeeZillaWave) {
-        container.querySelectorAll("audio.media-audio").forEach(function (a) {
-          var src = a.getAttribute("src");
-          if (src) a.replaceWith(window.BeeZillaWave.player(src, { title: "the track" }));
-        });
-      }
       // BZ-F011: expert handoff suggestion (never an auto-switch). Re-appended
       // after every render because this container is rebuilt from state.
       if (chatState.expertSuggestion && !chatState.expert) {
@@ -4009,8 +4117,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function revealPaperAsk() {
       var panel = document.getElementById("paperPanel");
       if (!panel || panel.classList.contains("hidden")) return false;
-      var head = document.getElementById("bzHead");
-      var below = head && head.getBoundingClientRect ? Math.max(0, head.getBoundingClientRect().bottom) : 0;
+      // Only a pinned bar sits over the page. On a phone the Talk head scrolls away with
+      // it, and only the name row above stays.
+      var below = 0;
+      [document.getElementById("bzHead"), document.querySelector("header.bz-chrome-head")].forEach(function (bar) {
+        if (bar && /sticky|fixed/.test(getComputedStyle(bar).position)) below = Math.max(below, bar.getBoundingClientRect().bottom);
+      });
       var box = panel.getBoundingClientRect();
       var want = Math.max(0, Math.round(window.scrollY + box.top - below - 8));
       if (Math.abs(window.scrollY - want) < 4) return false;
@@ -4898,9 +5010,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // this turn is about. A recogniser joins or hyphenates the words, so the
     // gap between them is optional — that is what turns "honeycrumb" back into
     // "Honey Crumb". Terms with no letters (a "%" title) are ignored.
-    function jobNameFix(t) {
+    function jobNameFix(t, context) {
       var s = String(t || "");
-      var title = String((chatState.jobContext && chatState.jobContext.title) || "").trim();
+      context = context || chatState;
+      var title = String((context.jobContext && context.jobContext.title) || "").trim();
       if (!/[a-z]/i.test(title)) return s;
       // Escape the title, then let any whitespace run in it also match nothing
       // (the recogniser joins words) — "Honey Crumb" catches "honeycrumb".
@@ -4927,6 +5040,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var rec = new SR();
       // One stretch of listening = one piece of the box's text (see dictation).
       var myUtt = voice.uttId = (voice.uttSeq = (voice.uttSeq || 0) + 1);
+      dictOwners.set(myUtt, dict);
       dictCloseStale(myUtt);
       rec.lang = "en-US";
       rec.continuous = false;
@@ -5932,6 +6046,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     function startRecording() {
       if (recState || voice.sending) return;
+      var recordingEpoch = chatEpoch;
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         stageNote("This browser can't record audio — typed chat works here.");
         voice.mic = false;
@@ -5942,6 +6057,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       ensureMic()
         .then(function (stream) {
           if (!stream) return;
+          if (recordingEpoch !== chatEpoch) return;
           if (!voice.mic) { releaseMic(); return; }
           var AC = window.AudioContext || window.webkitAudioContext;
           // A closed context cannot be reused; a suspended one just needs nudging.
@@ -6002,6 +6118,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           proc.connect(ctx.destination);
           recState = { ctx: ctx, stream: stream, src: src, proc: proc, chunks: chunks, rate: ctx.sampleRate, speechSeen: false,
                        uttId: (voice.uttId = (voice.uttSeq = (voice.uttSeq || 0) + 1)) };
+          dictOwners.set(recState.uttId, dict);
           dictCloseStale(recState.uttId);
           clearVoiceNote();
           setAvatarState("listening");
@@ -6073,10 +6190,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     function startCapture() {
       dropCapture();
+      var captureEpoch = chatEpoch;
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
       ensureMic()
         .then(function (stream) {
-          if (!stream || !voice.rec || capState) return;
+          if (!stream || !voice.rec || capState || captureEpoch !== chatEpoch) return;
           var AC = window.AudioContext || window.webkitAudioContext;
           if (!voice.micCtx || voice.micCtx.state === "closed") voice.micCtx = new AC();
           var ctx = voice.micCtx;
@@ -6185,6 +6303,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // mode that swallows the turn is worse than one that mishears a name.
     function sendHeardTurn(srText, uttId) {
       var id = uttId || voice.uttId;
+      var owner = dictOwner(id);
       var seen = !!(capState && capState.speechSeen);
       var bargeWin = !!(voice.bargeClip || voice.bargeWasClip);
       var wav = finishCapture();
@@ -6209,14 +6328,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       })
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (d) {
-          var text = d && d.ok && d.text ? jobNameFix(brandName(d.text)).trim() : "";
+          var text = d && d.ok && d.text ? jobNameFix(brandName(d.text), owner.state).trim() : "";
           submitHeard(text || fallback, id);
         })
         .catch(function () { submitHeard(fallback, id); });
     }
 
     function submitHeard(text, id) {
-      if (text) clearVoiceNote();
+      if (text && dictOwner(id || voice.uttId) === dict) clearVoiceNote();
       dictFinal(id || voice.uttId, text || "");
       paintVoice();
     }
@@ -6254,6 +6373,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function sendForTranscription(wav, uttId, fallback) {
       var id = uttId || voice.uttId;
       dictHold(id);
+      var owner = dictOwner(id);
       paintVoice();
       // BZ-22: tell the transcriber the names this turn is about. The server
       // also reads the job back by id and the owner's recent names, so this is
@@ -6270,19 +6390,19 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // The server already applied the job/company vocabulary it knows; this
           // adds the job the page is in, for the cold ?job= open the server
           // cannot see the title of.
-          var text = data && data.ok ? jobNameFix(brandName(data.text)).trim() : "";
+          var text = data && data.ok ? jobNameFix(brandName(data.text), owner.state).trim() : "";
           if (!text && fallback) text = fallback;
-          if (!text && (!data || !data.ok)) {
+          if (owner === dict && !text && (!data || !data.ok)) {
             // CR-53: nothing was heard and no guess was kept, so there is
             // nothing to send — the session ends on the error rather than
             // repainting "Listening" over the server's own words.
             listenFailed((data && data.error) || "Couldn't transcribe that — try again.");
-          } else if (text) clearVoiceNote();
+          } else if (owner === dict && text) clearVoiceNote();
           dictFinal(id, text);
           paintVoice();
         })
         .catch(function () {
-          if (!fallback) listenFailed("Couldn't reach the transcriber — check the connection.");
+          if (owner === dict && !fallback) listenFailed("Couldn't reach the transcriber — check the connection.");
           dictFinal(id, fallback || "");
           paintVoice();
         });
@@ -6295,6 +6415,37 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // then), kept once that speech's words reach the box (a cough keeps nothing), and
     // sent with the turn; a typed turn sends the view as it is sent (whiteboard.js).
     function bzBoard() { return window.BeeZillaWhiteboard || null; }
+    // The server can draw the board well after the reply. Don't wait for a
+    // player card to exist before asking the book what has been drawn.
+    var talkBookWatches = new Map();
+    function watchTalkVideoBook(videoBook, sessionId, restored) {
+      if (!videoBook || !videoBook.id || !sessionId) return;
+      var id = String(videoBook.id), key = sessionId + ":" + id;
+      if (talkBookWatches.has(key)) return;
+      var watch = { framed: !!restored };
+      talkBookWatches.set(key, watch);
+      function poll() {
+        if (chatState.sessionId !== sessionId) { talkBookWatches.delete(key); return; }
+        fetch("/api/buzzy/video-books/" + encodeURIComponent(id), { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(15000) })
+          .then(function (r) {
+            if (r.status === 401 || r.status === 403 || r.status === 404) return { missing: true };
+            if (!r.ok) throw new Error("video book status " + r.status);
+            return r.json();
+          }).then(async function (reply) {
+            if (chatState.sessionId !== sessionId || reply.missing) { talkBookWatches.delete(key); return; }
+            var book = reply.book, W = bzBoard(), b = W && W.current();
+            var applied = b && b.syncVideoBook ? await b.syncVideoBook(sessionId, book, !watch.framed) : null;
+            if (applied && applied.seen) watch.framed = true;
+            if (book && /^(done|failed|stopped)$/.test(book.status) && (!applied || applied.current)) {
+              talkBookWatches.delete(key);
+              return;
+            }
+            setTimeout(poll, book && book.status === "running" ? 3500 : 30000);
+          }).catch(function () { setTimeout(poll, 3500); });
+      }
+      poll();
+    }
+
     function bzSpeechHeard() {
       // CR-53: words are being heard again, so the last failure's line is
       // stale — the status goes back to the live state.
@@ -6320,17 +6471,96 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // one recording) is a piece of the box's text: live words while it is heard,
     // the transcriber's words when they arrive, always in the order spoken.
     // Nothing reaches BeeZilla until the person sends the box.
-    var dict = { base: null, segs: [], sendWhenDone: false, closed: {} };
+    var dict = newChatDraft();
+    var dictOwners = new Map();
+    var chatDrafts = [];
+    function newChatDraft() {
+      return { base: null, segs: [], sendWhenDone: false, closed: {}, text: "", state: null, agent: null };
+    }
+    function dictOwner(id) { return dictOwners.get(id) || dict; }
+    // The draft itself is its identity until a server session exists. Keep it in
+    // this document (like the live mic), and give even a no-id draft a way back
+    // through History. A conversation switch revokes a pending Send, never its words.
+    function switchChatDraft(next) {
+      if (dict.sendWhenDone) { pendingExecute = false; pendingChoice = null; }
+      dict.sendWhenDone = false;
+      dictFinishWindow();
+      var box = document.getElementById("chatInput");
+      dict.text = box ? box.value : dict.text;
+      dict.state = Object.assign({}, chatState);
+      dict.agent = bzAgent;
+      if (!chatDrafts.includes(dict)) chatDrafts.push(dict);
+      dict = (next && next.draft) || chatDrafts.find(function (d) {
+        return next && next.sessionId && d.state && d.state.sessionId === next.sessionId;
+      }) || newChatDraft();
+      if (box) { box.value = dict.text; box.readOnly = dict.segs.length > 0; }
+      dictRender();
+      if (voice.mic && voice.sending && !voice.speaking) voice.sending = false;
+      rearmListening();
+      notifyChatDrafts();
+    }
+    function openChatDraft(draft) {
+      if (!draft.state || draft === dict) return;
+      advanceChatEpoch({ draft: draft });
+      chatState = Object.assign({}, draft.state);
+      bzAgent = draft.agent;
+      if (window.BeeZillaAgents) window.BeeZillaAgents.paint(bzAgent);
+      try {
+        if (chatState.sessionId) localStorage.setItem("bz_session_id", chatState.sessionId);
+        else localStorage.removeItem("bz_session_id");
+      } catch (_) {}
+      paperLoad++;
+      renderPaper(chatState.paper || null);
+      bzJobUrl();
+      closeSessionsDrawer();
+      showChatScreen();
+      paintVoice();
+      // Opening from History lands at the top, as opening a sent conversation does.
+      try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (_) { /* best effort */ }
+    }
+    // `botId` (History only) keeps one bot's drafts, "bzilla" meaning BeeZilla itself.
+    function appendChatDrafts(list, companyId, botId) {
+      chatDrafts.forEach(function (draft) {
+        if (draft === dict || !draft.state || (!draft.text.trim() && !draft.segs.length)) return;
+        if ((draft.state.boundCompanyId || null) !== (companyId || null)) return;
+        if (botId && ((draft.agent && draft.agent.id) || "bzilla") !== botId) return;
+        var card = document.createElement("div");
+        card.className = "session-card ob-drag";
+        card.draggable = true;
+        card.setAttribute("data-bz-card", JSON.stringify({ kind: "note", title: "Unsent draft", body: draft.text }));
+        var title = document.createElement("p");
+        title.className = "sc-title";
+        title.textContent = "Unsent draft · this tab";
+        var summary = document.createElement("p");
+        summary.className = "sc-summary";
+        summary.textContent = draft.text || "Words are being transcribed…";
+        var open = document.createElement("button");
+        open.type = "button";
+        open.textContent = "Open draft";
+        open.addEventListener("click", function () { openChatDraft(draft); });
+        card.append(title, summary, open);
+        list.appendChild(card);
+      });
+    }
+    window.bzAppendChatDrafts = function (list, botId) {
+      list.innerHTML = "";
+      appendChatDrafts(list, activeCompanyId(), botId);
+    };
+    function notifyChatDrafts() {
+      setTimeout(function () { window.dispatchEvent(new Event("bz:chat-drafts")); }, 0);
+    }
     function dictSeg(id, make) {
-      for (var i = 0; i < dict.segs.length; i++) if (dict.segs[i].id === id) return dict.segs[i];
+      var owner = dictOwner(id);
+      for (var i = 0; i < owner.segs.length; i++) if (owner.segs[i].id === id) return owner.segs[i];
       // A stretch whose words are already in the box never comes back as a new one.
-      if (!make || !id || dict.closed[id]) return null;
-      if (dict.base === null) {
+      if (!make || !id || owner.closed[id]) return null;
+      dictOwners.set(id, owner);
+      if (owner.base === null) {
         var box = document.getElementById("chatInput");
-        dict.base = box ? box.value : "";
+        owner.base = owner === dict && box ? box.value : owner.text;
       }
       var seg = { id: id, text: "", done: false, posted: false };
-      dict.segs.push(seg);
+      owner.segs.push(seg);
       return seg;
     }
     // Stretches that ended without going to the transcriber (the recogniser stopped
@@ -6345,15 +6575,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (changed) dictSettle();
     }
     function liveOf(id) { var seg = dictSeg(id); return seg ? seg.text : ""; }
-    function dictRender() {
-      if (dict.base === null) return;
+    function dictRender(owner) {
+      owner = owner || dict;
+      if (owner.base === null) return;
+      var parts = [];
+      var b = owner.base.replace(/\s+$/, "");
+      if (b) parts.push(b);
+      for (var i = 0; i < owner.segs.length; i++) if (owner.segs[i].text) parts.push(owner.segs[i].text);
+      owner.text = parts.join(" ");
+      if (owner !== dict) { notifyChatDrafts(); return; }
       var box = document.getElementById("chatInput");
       if (!box) return;
-      var parts = [];
-      var b = dict.base.replace(/\s+$/, "");
-      if (b) parts.push(b);
-      for (var i = 0; i < dict.segs.length; i++) if (dict.segs[i].text) parts.push(dict.segs[i].text);
-      box.value = parts.join(" ");
+      box.value = owner.text;
       // While words are still arriving the box is being written; Pause to edit it.
       box.readOnly = dict.segs.length > 0;
       try { box.scrollTop = box.scrollHeight; } catch (_) {}
@@ -6363,35 +6596,38 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var t = String(text || "").trim();
       var seg = dictSeg(id, !!t);
       if (!seg || seg.done) return;
-      if (t) bzFreezeView();
+      if (t && dictOwner(id) === dict) bzFreezeView();
       seg.text = t;
-      dictRender();
+      dictRender(dictOwner(id));
     }
     // A stretch is on its way to the transcriber: hold its place in the order.
     function dictHold(id) {
       var seg = dictSeg(id, true);
       if (seg) seg.posted = true;
-      dictRender();
+      dictRender(dictOwner(id));
     }
     // The words that count for a stretch ("" when nothing was said).
     function dictFinal(id, text) {
-      if (String(text || "").trim()) bzFreezeView();
+      var owner = dictOwner(id);
+      if (owner === dict && String(text || "").trim()) bzFreezeView();
       var seg = dictSeg(id, !!text);
       if (seg) { seg.text = String(text || "").trim(); seg.done = true; }
-      dictSettle();
+      dictSettle(owner);
     }
-    function dictSettle() {
-      while (dict.segs.length && dict.segs[0].done) {
-        var f = dict.segs.shift();
-        dict.closed[f.id] = true;
+    function dictSettle(owner) {
+      owner = owner || dict;
+      while (owner.segs.length && owner.segs[0].done) {
+        var f = owner.segs.shift();
+        owner.closed[f.id] = true;
         if (f.text) {
-          var b = (dict.base || "").replace(/\s+$/, "");
-          dict.base = b ? b + " " + f.text : f.text;
+          var b = (owner.base || "").replace(/\s+$/, "");
+          owner.base = b ? b + " " + f.text : f.text;
         }
       }
-      dictRender();
-      if (dict.segs.length) return;
-      dict.base = null;
+      dictRender(owner);
+      if (owner.segs.length) return;
+      owner.base = null;
+      if (owner !== dict) return;
       var box = document.getElementById("chatInput");
       if (box) box.readOnly = false;
       if (dict.sendWhenDone) { dict.sendWhenDone = false; sendNow(); }
@@ -6740,6 +6976,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           var A = window.BeeZillaAgents;
           var next = agent && agent.id && agent.id !== "bzilla" ? agent : null;
           var same = (!next && !bzAgent) || (next && bzAgent && next.id === bzAgent.id);
+          // Save the outgoing draft before changing its agent or conversation ids.
+          if (!same || !(chatState.sessionId || chatState.messages.length)) advanceChatEpoch();
           bzAgent = next;
           if (A && A.paint) A.paint(bzAgent);
           paintVoice();
@@ -6751,6 +6989,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           try { localStorage.removeItem("bz_session_id"); } catch (_) {}
           chatState.jobId = null;
           chatState.jobContext = null;
+          // The job is left behind, so it leaves the address too: a reload came back to it.
+          bzJobUrl();
           chatState.slots = {};
           chatState.paper = null;
           resetDraftGate();
@@ -7008,6 +7248,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
                 metrics.spoken = true;
               }
             }
+          } else if (ev === "trace") {
+            // The "How it works" box: each step of this turn and each model it calls, as it happens.
+            // Once they have moved on, kept for the end of the turn: its own board gets them then.
+            if (!current()) { if (late) late.push({ trace: payload }); }
+            else if (window.__bzTrace) window.__bzTrace(payload);
           } else if (ev === "flow") {
             // The live whiteboard: agent.md, each skill, each output, as it happens —
             // on this turn's own board only.
@@ -7133,6 +7378,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               mountLiveBubble(liveBubble);
             }
             liveBubble.textContent = liveText;
+          } else if (ev === "trace") {
+            if (!current()) { if (late) late.push({ trace: payload }); } else if (window.__bzTrace) window.__bzTrace(payload);
           } else if (ev === "flow") {
             if (!current()) { if (late) late.push(payload); }
             else if (window.__bzFlow) window.__bzFlow(payload);
@@ -7328,6 +7575,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (onote) onote.textContent = "";
       var banner = document.getElementById("draftBanner");
       if (banner) banner.classList.add("hidden");
+      // CR-85: the follow-through card belongs to the conversation being left;
+      // the job row repaints it when that job is reopened.
+      clearFollowThroughCard();
       chatState.moneyBlocks = false;
       var list = document.getElementById("moneyCheck");
       if (list) { list.classList.add("hidden"); list.innerHTML = ""; }
@@ -7396,6 +7646,57 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       renderMoneyCheck();
     }
 
+    // CR-85: the follow-through card ("Your next steps"). Everything is
+    // escaped; a date renders only when the document STATES it, and the
+    // add-to-calendar chip is a same-origin .ics download (never a compose
+    // link). Undated steps say "no date in your document" and carry no add
+    // affordance; a demoted date says "(inferred date)" with no value.
+    function ftEsc(s) {
+      return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+      });
+    }
+    function clearFollowThroughCard() {
+      var card = document.getElementById("followThroughCard");
+      if (card) { card.classList.add("hidden"); card.innerHTML = ""; }
+    }
+    function renderFollowThroughCard(ft, title) {
+      var card = document.getElementById("followThroughCard");
+      if (!card) return;
+      var items = ft && Array.isArray(ft.items) ? ft.items : [];
+      if (!items.length) { clearFollowThroughCard(); return; }
+      var headTitle = typeof title === "string" ? title.trim() : "";
+      var html = '<p class="ft-head">Your next steps' +
+        (headTitle ? " — from your approved \"" + ftEsc(headTitle) + "\"" : "") +
+        '</p><ul class="ft-list">';
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i] || {};
+        var text = ftEsc(typeof it.text === "string" ? it.text : "");
+        var meta = "";
+        var chip = "";
+        var hasDate = typeof it.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(it.date) && !it.inferred_date;
+        if (hasDate) {
+          meta = '<span class="ft-meta">by ' + ftEsc(it.date) + "</span>";
+          if (it.inferred) meta += ' <span class="ft-meta">(inferred)</span>';
+          var calDoc = ft && typeof ft.calendar_doc === "string" ? ft.calendar_doc : "";
+          var ev = it.ics_event;
+          if (calDoc && Number.isInteger(ev) && ev >= 1) {
+            chip = ' <a class="doc-chip" href="/api/buzzy/documents/' + encodeURIComponent(calDoc) +
+              '?format=ics&amp;event=' + ev + '" download>+ calendar (.ics)</a>';
+          }
+        } else if (it.inferred_date) {
+          meta = '<span class="ft-meta">(inferred date) — no date in your document</span>';
+        } else {
+          meta = '<span class="ft-meta">no date in your document</span>';
+          if (it.inferred) meta += ' <span class="ft-meta">(inferred)</span>';
+        }
+        html += '<li class="ft-item">' + text + meta + chip + "</li>";
+      }
+      html += "</ul>";
+      card.innerHTML = html;
+      card.classList.remove("hidden");
+    }
+
     function onApproveDraft() {
       var check = renderMoneyCheck();
       if (chatState.moneyBlocks || (check && check.blocksApproval)) {
@@ -7423,6 +7724,20 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (!response.ok) {
           var failure = await response.json().catch(function () { return {}; });
           throw new Error(failure.error || "Approval could not be saved.");
+        }
+        var res = await response.json().catch(function () { return null; });
+        // CR-85: paint the follow-through card from the approve response —
+        // the card the server derived from this exact document.
+        if (res && res.job && res.job.follow_through) {
+          renderFollowThroughCard(res.job.follow_through,
+            res.job.title || (chatState.jobContext && chatState.jobContext.title) || "");
+        } else if (res && res.job && res.job.follow_through === null) {
+          // CR-85 (reviewer HOLD 17504 §2): this approve derived nothing —
+          // the server removed the persisted card and says so with an
+          // explicit null. A card from an earlier approve must not survive
+          // it on screen, on reload or in the prompt block. Absence of the
+          // key is NOT the signal (a non-approve PATCH leaves it absent).
+          clearFollowThroughCard();
         }
         if (!draftBodyEl() || draftBodyEl().value !== text) return;
         chatState.approvedText = text;
@@ -7643,6 +7958,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     async function restoreTranscript() {
       const askedSession = chatState.jobId ? null : chatState.sessionId;
+      // CR-85: the card on screen belongs to the previous conversation until
+      // this job's row says otherwise (the job GET below repaints it).
+      clearFollowThroughCard();
       try {
         const q = chatState.jobId
         ? "?jobId=" + encodeURIComponent(chatState.jobId)
@@ -7680,6 +7998,25 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           renderSlotChecklist();
           setChatMascot("12-content");
           showConversation();
+          // CR-85 acceptance 4: a reload with 2+ messages never GETs the job,
+          // so fetch it (non-blocking — the transcript is already on screen)
+          // and repaint the persisted follow-through card from the job row.
+          // The card is the SAME one, never a regenerated one.
+          if (chatState.jobId) {
+            fetch("/api/buzzy/jobs/" + encodeURIComponent(chatState.jobId), {
+              credentials: "same-origin",
+              signal: AbortSignal.timeout(8000),
+            }).then(function (jr) { return jr.ok ? jr.json() : null; })
+              .then(function (jd) {
+                if (!jd || !jd.job) return;
+                var d = jd.job.data && typeof jd.job.data === "object" ? jd.job.data : {};
+                var ft = d.follow_through;
+                if (ft && Array.isArray(ft.items) && ft.items.length) {
+                  renderFollowThroughCard(ft, jd.job.title || (chatState.jobContext && chatState.jobContext.title) || "");
+                }
+              })
+              .catch(function () { /* the card is an addition, never a gate */ });
+          }
           return;
         }
       } catch (_) { /* signed out, empty, or unreachable — fall through */ }
@@ -7698,6 +8035,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           if (jr.ok) {
             var jd = await jr.json();
             if (jd && jd.job) chatState.jobContext = bzJobCtx(jd.job);
+            // CR-85: this path already has the job row (data included) — the
+            // persisted follow-through card renders from it, same as the
+            // transcript path above.
+            if (jd && jd.job && jd.job.data && typeof jd.job.data === "object" &&
+                jd.job.data.follow_through && Array.isArray(jd.job.data.follow_through.items) &&
+                jd.job.data.follow_through.items.length) {
+              renderFollowThroughCard(jd.job.data.follow_through, jd.job.title || "");
+            }
           }
         } catch (_) { /* keep the plain greeting */ }
       }
@@ -8333,7 +8678,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var out = !!chatState._signedOut;
       input.disabled = out;
       send.disabled = out;
-      if (!out) { try { input.focus(); } catch (_) {} }
+      if (!out) focusComposer(input);
     }
 
     // The composer's "Do it" control. A pressed button is a clearer instruction
@@ -8341,6 +8686,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // the server skips the interview and plan-then-confirm entirely.
     var pendingExecute = false;
     var chatSendInFlight = false;
+    // A reply gives the Talk box the keys again, unless the person has moved to another box while
+    // waiting (a chat on the Idea Board, a card being edited): what they type next belongs there.
+    function focusComposer(input) {
+      var a = document.activeElement;
+      if (a && a !== input && (a.isContentEditable || /^(TEXTAREA|INPUT|SELECT)$/.test(a.tagName))) return;
+      try { input.focus(); } catch (_) {}
+    }
     async function sendChatMessage() {
       const input = document.getElementById("chatInput");
       const text = input.value.trim();
@@ -8687,6 +9039,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           planner: data.openPlanner === true,
         };
         chatState.messages.push(replyMsg);
+        // Only a reply that started or spoke about a book watches it (the send flow also runs alone in tests).
+        if (replyMsg.videoBook && typeof watchTalkVideoBook === "function") watchTalkVideoBook(replyMsg.videoBook, turnSession || chatState.sessionId);
         if (voiceIncomplete) announceChatReply(VOICE_INCOMPLETE_NOTICE + "\n" + data.reply);
         else announceChatReply(data.reply);
         if (data.oneMode && data.oneMode.step) metrics.mode = data.oneMode.step;
@@ -8813,7 +9167,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           } else {
             input.disabled = false;
             document.getElementById("chatSend").disabled = false;
-            input.focus();
+            focusComposer(input);
           }
         }
       }
@@ -8970,7 +9324,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // it finishes with bz:page, and a restore of Talk is one of those.
     window.addEventListener("bz:page", function (e) {
       var key = e && e.detail && e.detail.key ? String(e.detail.key).split("?")[0] : "";
-      if (key === "/buzzy/talk") { applyOrchHandoff(); applyOrchToBoard(); }
+      if (key === "/buzzy/talk") {
+        applyOrchHandoff(); applyOrchToBoard();
+        // A job opened or started from the header on another page was not written into
+        // that page's address; name it here. A tick later, so a job this address asked
+        // for has been handed over first (nav.js handTalk).
+        setTimeout(bzJobUrl, 0);
+      }
     });
     setTimeout(applyOrchToBoard, 600);
 
@@ -9061,6 +9421,26 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var bar = document.getElementById("talkBar");
       var input = document.getElementById("chatInput");
       if (!bar || !input) return;
+      // Narrow-screen placeholder: at <=360px the full sentence needs ~190px and
+      // the box has 142-187px (agents rail eats 40px; review 16992). Swap in a
+      // shorter sentence that fits at any real font instead of clipping it.
+      // An active agent owns the placeholder (agents.js data-bzag-ph), so leave
+      // that alone; agents.js calls this again after it restores the default.
+      var PH_DEFAULT = "What would you like to make?";
+      var PH_NARROW = "What shall we make?";
+      var phNarrowQ = window.matchMedia("(max-width: 360px)");
+      function fitNarrowPlaceholder() {
+        if (input.getAttribute("data-bzag-ph") !== null) return;
+        var ph = input.getAttribute("placeholder") || "";
+        if (ph !== PH_DEFAULT && ph !== PH_NARROW) return;
+        var next = phNarrowQ.matches ? PH_NARROW : PH_DEFAULT;
+        if (ph !== next) input.setAttribute("placeholder", next);
+        input.setAttribute("aria-label", next);
+      }
+      if (phNarrowQ.addEventListener) phNarrowQ.addEventListener("change", fitNarrowPlaceholder);
+      else if (phNarrowQ.addListener) phNarrowQ.addListener(fitNarrowPlaceholder);
+      window.bzFitNarrowPlaceholder = fitNarrowPlaceholder;
+      fitNarrowPlaceholder();
       var depth = 0;
       bar.addEventListener("dragenter", function (e) {
         if (!e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") < 0) return;
@@ -9296,6 +9676,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
       const list = document.getElementById("sessionsList");
       list.innerHTML = '<p class="sessions-error">' + msg + "</p>";
+      appendChatDrafts(list, activeCompanyId());
     }
     async function loadSessions() {
       const list = document.getElementById("sessionsList");
@@ -9313,9 +9694,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (sessionsCo) sessions = sessions.filter(function (s) { return s.companyId === sessionsCo; });
         if (!sessions.length) {
           list.innerHTML = '<p class="sessions-empty">No sessions yet</p>';
+          appendChatDrafts(list, sessionsCo);
           return;
         }
         list.innerHTML = "";
+        appendChatDrafts(list, sessionsCo);
         sessions.forEach(function (s) {
           const card = document.createElement("div");
           card.className = "session-card" + (s.id === chatState.sessionId ? " active" : "");
@@ -9378,10 +9761,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     };
 
     let openSeq = 0;
+    let transcriptSeq = 0, appliedTranscriptSeq = 0;
     async function openSession(s, stillWanted) {
       // An open from History is a new request; a quiet refresh (stillWanted) never cancels
       // one: it gives way to any open started after it.
       const mine = stillWanted ? openSeq : ++openSeq, ep = chatEpoch;
+      const transcript = ++transcriptSeq;
       try {
         const r = await fetch("/api/buzzy/transcript?sessionId=" + encodeURIComponent(s.id), {
           credentials: "same-origin",
@@ -9396,7 +9781,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // Moved on while it was loading (another conversation opened, New conversation, a
         // new message): what was asked for is no longer wanted.
         if (mine !== openSeq || chatEpoch !== ep || (stillWanted && !stillWanted())) return;
-        if (s.id !== chatState.sessionId) advanceChatEpoch();
+        // A newer refresh of this same conversation may already have shown its reply.
+        // Keep it; refreshing the current one must still let a pending different one open.
+        if (s.id === chatState.sessionId && transcript < appliedTranscriptSeq) return;
+        appliedTranscriptSeq = transcript;
+        if (s.id !== chatState.sessionId) advanceChatEpoch({ sessionId: s.id });
         chatState.sessionId = s.id;
         syncAgentFor(typeof data.agentId === "string" ? data.agentId : null);
         chatState.pendingPictureIds = [];
@@ -9423,6 +9812,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // job in the address with no sheet under it.
         if (chatState.jobId) loadCompanyPaper(chatState.boundCompanyId || activeCompanyId());
         chatState.messages = msgs;
+        // History can reopen a board while its original book is still running.
+        // The transcript doesn't retain player-card metadata; ask for this session's books only.
+        fetch("/api/buzzy/video-books?session=" + encodeURIComponent(s.id), { credentials: "same-origin", cache: "no-store" })
+          .then(function (res) { return res.ok ? res.json() : null; })
+          .then(function (data) {
+            if (!data || chatState.sessionId !== s.id || !Array.isArray(data.books)) return;
+            data.books.forEach(function (book) {
+              if (book.status === "running" || book.status === "held") watchTalkVideoBook(book, s.id, true);
+            });
+          }).catch(function () {});
         // BZ-F004: restore structured Decisions from the server instead of
         // blanking the box until the next turn.
         chatState.slots = (data.slots && typeof data.slots === "object") ? data.slots : {};
@@ -9511,7 +9910,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         const s = data.session;
         // The board follows the conversation (voice-stage.js reads bz_session_id).
         try { if (s && s.id) localStorage.setItem("bz_session_id", s.id); else localStorage.removeItem("bz_session_id"); } catch (_) {}
-        advanceChatEpoch();
+        advanceChatEpoch({ sessionId: s.id });
         chatState = {
           jobId: null,
           sessionId: s ? s.id : null,
@@ -9622,12 +10021,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (briefCo) briefCo.textContent = name ? "For " + name : "";
       var id = co ? co.id : null;
       if (chatState.boundCompanyId && id && chatState.boundCompanyId !== id) {
+        advanceChatEpoch();
         chatState.boundCompanyId = id;
         chatState.pendingPictureIds = [];
         chatState.sessionId = null;
         chatState.jobId = null;
         chatState.jobContext = null;
-        advanceChatEpoch();
         // A different company cannot keep the old company's job in the address.
         bzJobUrl();
         chatState.slots = {};
@@ -9716,6 +10115,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 <script src="/buzzy/orchestration.js"></script>
 <script src="/buzzy/videobook-motion.js"></script>
 <script src="/buzzy/videobook.js"></script>
+<script src="/buzzy/board-trace.js"></script>
 <script src="/buzzy/whiteboard.js"></script>
 <script src="/buzzy/board-nodes.js"></script>
 <script src="/buzzy/voice-stage.js"></script>

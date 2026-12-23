@@ -41,7 +41,7 @@ export interface InfographicChartRow {
 }
 
 export interface InfographicChart {
-  kind: "bar" | "column";
+  kind: "bar" | "column" | "line" | "pie";
   title: string;
   rows: InfographicChartRow[];
   source?: string;
@@ -200,7 +200,7 @@ export function validateInfographicSpec(
     for (const item of obj.charts) {
       if (!item || typeof item !== "object" || Array.isArray(item)) return { ok: false, error: "chart is not an object" };
       const c = item as Record<string, unknown>;
-      if (c.kind !== "bar" && c.kind !== "column") return { ok: false, error: "chart.kind must be bar or column" };
+      if (c.kind !== "bar" && c.kind !== "column" && c.kind !== "line" && c.kind !== "pie") return { ok: false, error: "chart.kind must be bar, column, line, or pie" };
       const chartTitle = clean(c.title);
       if (!chartTitle) return { ok: false, error: "chart.title must be a non-empty string" };
       if (tooLong(chartTitle, LIMITS.chartTitle)) return { ok: false, error: `chart.title must be at most ${LIMITS.chartTitle} characters` };
@@ -487,6 +487,10 @@ const LINE = "#e2e8f0";
 const ACCENT = "#2563eb";
 const WARN = "#b45309";
 const CARD = "#f8fafc";
+/** Part-to-whole slice colors, ordered so adjacent slices contrast. A pie has
+ *  at most 8 rows (LIMITS.chartRows), so the palette never wraps; the eighth
+ *  is the muted ink a legend needs, not another hue the numbers do not earn. */
+const PIE_COLORS = ["#2563eb", "#0ea5e9", "#10b981", "#f59e0b", "#8b5cf6", "#ef4444", "#14b8a6", "#64748b"];
 
 /** XML-escape, and refuse control characters that would break the document. */
 function esc(value: string): string {
@@ -637,6 +641,93 @@ function chartBlock(chart: InfographicChart, frame: FrameRect): string {
       parts.push(`<rect x="${round2(trackX)}" y="${round2(centerY - 6)}" width="${round2(w)}" height="12" rx="3" fill="${ACCENT}" />`);
       parts.push(
         `<text x="${round2(trackX + trackW + 4)}" y="${round2(centerY + 4)}" font-family="Helvetica,Arial,sans-serif" font-size="10" font-weight="700" fill="${row.example ? WARN : INK}">${esc(formatValue(row.value))}</text>`,
+      );
+    });
+  } else if (chart.kind === "line") {
+    // A line draws a trend, so its categories must be ordered — the machine
+    // path only picks line for time series, but a hand-authored spec gets the
+    // same deterministic drawing: one point per row, evenly spaced, never
+    // smoothed (a curve would claim values between rows that no row holds).
+    const plotL = frame.x + pad + 6;
+    const plotR = frame.x + frame.w - pad - 26;
+    const plotW = plotR - plotL;
+    const colW = plotW / n;
+    const baselineY = bodyY + bodyH - 10;
+    const yOf = (v: number) => bodyY + 8 + (1 - v / max) * (bodyH - 22);
+    const pts = chart.rows.map((row, i) => ({ x: round2(plotL + colW * (i + 0.5)), y: round2(yOf(row.value)), row, i }));
+
+    // Quarter-height gridlines with the scale marked, so the trend has a ruler.
+    for (const p of [0.25, 0.5, 0.75, 1]) {
+      const gy = round2(bodyY + 8 + (1 - p) * (bodyH - 22));
+      parts.push(`<line x1="${plotL}" y1="${gy}" x2="${plotR}" y2="${gy}" stroke="${LINE}" stroke-width="1" stroke-dasharray="3 3" />`);
+      parts.push(
+        `<text x="${plotR}" y="${round2(gy - 3)}" text-anchor="end" font-family="Helvetica,Arial,sans-serif" font-size="8" fill="${MUTED}">${esc(formatValue(round2(max * p)))}</text>`,
+      );
+    }
+    parts.push(`<line x1="${plotL}" y1="${baselineY}" x2="${plotR}" y2="${baselineY}" stroke="${LINE}" stroke-width="1" />`);
+    if (pts.length > 1) {
+      parts.push(`<polyline points="${pts.map((p) => `${p.x},${p.y}`).join(" ")}" fill="none" stroke="${ACCENT}" stroke-width="2" />`);
+    }
+    for (const p of pts) {
+      parts.push(`<circle cx="${p.x}" cy="${p.y}" r="3" fill="${p.row.example ? WARN : ACCENT}" />`);
+      // Value above the dot, except near the top of the plot where it would
+      // ride off the frame — the same end-cases rule the bar path uses.
+      const above = p.y - bodyY > 16;
+      parts.push(
+        `<text x="${p.x}" y="${round2(above ? p.y - 8 : p.y + 14)}" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="9" font-weight="700" fill="${p.row.example ? WARN : INK}">${esc(formatValue(p.row.value))}${p.row.example ? "*" : ""}</text>`,
+      );
+      parts.push(
+        `<text x="${p.x}" y="${round2(baselineY + 11)}" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="9" fill="${MUTED}">${esc(p.row.label.slice(0, 12))}</text>`,
+      );
+    }
+  } else if (chart.kind === "pie") {
+    // Part-to-whole: slices are the rows' shares of their sum, drawn largest
+    // first from 12 o'clock so the picture is deterministic and the eye lands
+    // on the biggest part. The legend names every slice with its share — a pie
+    // without the whole named is a guess with colors.
+    const total = chart.rows.reduce((a, r) => a + r.value, 0);
+    const d = Math.min(bodyH, frame.w * 0.45) - 8;
+    const rad = d / 2;
+    const cx = round2(frame.x + pad + rad);
+    const cy = round2(bodyY + bodyH / 2);
+    const ordered = chart.rows
+      .map((row, i) => ({ row, i }))
+      .sort((a, b) => b.row.value - a.row.value || a.i - b.i);
+
+    let angle = -Math.PI / 2; // 12 o'clock, every time
+    for (const { row, i } of ordered) {
+      const share = total > 0 ? row.value / total : 0;
+      const next = angle + share * Math.PI * 2;
+      const color = PIE_COLORS[i % PIE_COLORS.length];
+      if (share >= 0.999) {
+        parts.push(`<circle cx="${cx}" cy="${cy}" r="${round2(rad)}" fill="${color}" />`);
+      } else if (share > 0) {
+        const x1 = round2(cx + rad * Math.cos(angle));
+        const y1 = round2(cy + rad * Math.sin(angle));
+        const x2 = round2(cx + rad * Math.cos(next));
+        const y2 = round2(cy + rad * Math.sin(next));
+        const large = share > 0.5 ? 1 : 0;
+        parts.push(
+          `<path d="M ${cx} ${cy} L ${x1} ${y1} A ${round2(rad)} ${round2(rad)} 0 ${large} 1 ${x2} ${y2} Z" fill="${color}" />`,
+        );
+      }
+      angle = next;
+    }
+
+    // Legend: swatch, label, value, share — the numbers a bar chart would have
+    // shown as track labels, kept beside the picture.
+    const legendX = frame.x + pad + d + 20;
+    const legendW = frame.w - (legendX - frame.x) - pad;
+    const legendSize = frame.w >= 300 ? 9 : 8;
+    const labelCap = Math.min(18, Math.max(6, Math.floor((legendW - 4) / (legendSize * 0.52)) - 14));
+    const rowH = Math.min(13, bodyH / Math.max(1, ordered.length));
+    const startY = cy - (ordered.length * rowH) / 2 + 8;
+    ordered.forEach(({ row, i }, slot) => {
+      const ly = round2(startY + slot * rowH);
+      const pct = total > 0 ? Math.round((row.value / total) * 100) : 0;
+      parts.push(`<rect x="${legendX}" y="${round2(ly - 6)}" width="7" height="7" fill="${PIE_COLORS[i % PIE_COLORS.length]}" />`);
+      parts.push(
+        `<text x="${legendX + 12}" y="${ly}" font-family="Helvetica,Arial,sans-serif" font-size="${legendSize}" fill="${INK}">${esc(row.label.slice(0, labelCap))} — ${esc(formatValue(row.value))} (${pct}%)</text>`,
       );
     });
   } else {
@@ -864,8 +955,10 @@ export const RENDER_INFOGRAPHIC_TOOL = {
       "result. A figure that is not there is drawn with an example chip and gets no source " +
       "line, so do not invent one. Content: { title: string, subtitle?: string, " +
       "layout: \"poster\"|\"slide\"|\"square\", stats: [{ label, value, unit?, source? }] (3-5), " +
-      "charts?: [{ kind: \"bar\"|\"column\", title, rows: [{ label, value }], source? }] (0-2, " +
-      "1-8 rows each), sections: [{ heading, body }] (3-6).",
+      "charts?: [{ kind: \"bar\"|\"column\"|\"line\"|\"pie\", title, rows: [{ label, value }], source? }] (0-2, " +
+      "1-8 rows each). Kind: bar is the default; column for one ordered/time series; line only " +
+      "when the rows are ordered over time (3+ time labels); pie only when the rows are parts " +
+      "of one whole (2+ rows, every value positive). sections: [{ heading, body }] (3-6).",
     parameters: {
       type: "object",
       properties: {
@@ -896,7 +989,12 @@ export const RENDER_INFOGRAPHIC_TOOL = {
           items: {
             type: "object",
             properties: {
-              kind: { type: "string", enum: ["bar", "column"] },
+              kind: {
+                type: "string",
+                enum: ["bar", "column", "line", "pie"],
+                description:
+                  "bar = default comparison; column = one ordered/time series; line = trend over ordered time labels (3+); pie = part-to-whole (2+ rows, all positive).",
+              },
               title: { type: "string" },
               rows: {
                 type: "array",

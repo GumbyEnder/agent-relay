@@ -69,7 +69,20 @@ const MONTH_RE = new RegExp(`(?:${MONTH_ALTERNATION})\\.?`, "i");
 const MONTH_CAPTURE_RE = new RegExp(`(${MONTH_ALTERNATION})\\.?`, "i");
 const MONTH_INDEX: Record<string, number> = {};
 MONTHS.forEach((m, i) => { MONTH_INDEX[m] = i + 1; });
-MONTH_ABBR.forEach((m, i) => { if (!(m in MONTH_INDEX)) MONTH_INDEX[m] = i + 1; });
+// Abbreviations are NOT position-indexed: "sept" sits between "sep" and
+// "oct" in the alternation list, so a positional map shifted every month
+// after it by one — "sept" read as 10, "oct" as 11, "nov" as 12, and "dec"
+// as 13, which isRealDate rejects: "Pay by Dec 23, 2026." stated NO event,
+// and "Oct 5, 2026" silently became November 5 (reviewer side-find, room
+// 17965). Explicit abbreviation → month mapping instead; the alternation
+// list order is untouched (the regex relies on backtracking, sep|sept).
+const MONTH_ABBR_INDEX: Record<string, number> = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+  jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
+};
+for (const [abbr, mo] of Object.entries(MONTH_ABBR_INDEX)) {
+  if (!(abbr in MONTH_INDEX)) MONTH_INDEX[abbr] = mo;
+}
 
 /** True when y/m/d is a real calendar date (UTC round-trip, no clock read). */
 function isRealDate(year: number, month: number, day: number): boolean {

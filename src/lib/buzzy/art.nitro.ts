@@ -18,7 +18,8 @@ import { defineEventHandler, getMethod, setResponseStatus } from "h3";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
 import { checkQuota, recordUsage } from "./entitlements";
-import { artConfigured, generateImage, storeImage, imageModel } from "./art";
+import { ASPECTS, artConfigured, generateImage, imageModel, imageModels, imageSize, isAspect, pickImageModel, storeImage } from "./art";
+import { projectImageAssetIds } from "./projectImages";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -49,6 +50,11 @@ export default defineEventHandler(async (event) => {
   const params = new URLSearchParams(qs);
   const sql = await getSql();
 
+  if (method === "GET" && params.has("models")) {
+    // The picture card's choices (whiteboard.js): which models, which proportions.
+    return json(200, { ok: true, configured: artConfigured(), models: imageModels(), aspects: ASPECTS });
+  }
+
   if (method === "GET") {
     const jobId = params.get("job");
     if (!jobId) return json(400, { error: "job is required", code: "bad_request" });
@@ -59,7 +65,8 @@ export default defineEventHandler(async (event) => {
     const data = (rows[0] as { data: Record<string, unknown> }).data ?? {};
     const images = await sql`
       SELECT id, filename, content_type, bytes, created_at FROM buzzy_assets
-      WHERE user_id = ${user.id} AND job_id = ${jobId} AND content_type LIKE 'image/%'
+      WHERE user_id = ${user.id} AND content_type LIKE 'image/%'
+        AND (job_id = ${jobId} OR id::text = ANY(${projectImageAssetIds(data)}::text[]))
       ORDER BY created_at ASC`;
     return json(200, {
       ok: true,
@@ -150,7 +157,7 @@ export default defineEventHandler(async (event) => {
       : `sketch-${Date.now()}.${ext}`;
     const stored = await storeImage(user.id, bytes, name, parsed[1] as string);
     try {
-      await sql`UPDATE buzzy_assets SET job_id = ${jobId} WHERE user_id = ${user.id} AND id = ${stored.id}`;
+      await sql`UPDATE buzzy_assets SET job_id = COALESCE(job_id, ${jobId}) WHERE user_id = ${user.id} AND id = ${stored.id}`;
       await sql`
         UPDATE buzzy_jobs SET
           data = jsonb_set(COALESCE(data, '{}'::jsonb), '{artifacts}', COALESCE(data->'artifacts', '[]'::jsonb) || ${JSON.stringify([
@@ -182,6 +189,36 @@ export default defineEventHandler(async (event) => {
     });
   }
 
+  // A picture on the board changed in words (owner, 2026-12-08: "When you click on edit, it'll give
+  // you a text field to edit the image. Along with a model selector … the proportions you want").
+  // The picture itself is the reference; "keep" keeps its own shape.
+  let keepRatio: number | undefined;
+  if (action === "change") {
+    const fromUrl = typeof body.url === "string" ? /\/api\/buzzy\/assets\/(\d{1,12})(?:[/?#]|$)/.exec(body.url) : null;
+    const imageId = Number(body.imageId ?? (fromUrl ? fromUrl[1] : NaN));
+    const instruction = typeof body.instruction === "string" ? body.instruction.trim().slice(0, 1000) : "";
+    if (!Number.isFinite(imageId) || imageId <= 0) return json(400, { error: "Which picture? Send its imageId.", code: "bad_request" });
+    if (!instruction) return json(400, { error: "Say how the picture should change.", code: "bad_request" });
+    const rows = await sql`
+      SELECT body, content_type FROM buzzy_assets
+      WHERE id = ${imageId} AND user_id = ${user.id} LIMIT 1`;
+    if (!rows.length) return json(404, { error: "That picture isn't in your Library.", code: "not_found" });
+    const row = rows[0] as { body: Uint8Array | Buffer; content_type: string | null };
+    const type = String(row.content_type || "");
+    if (!/^image\/(png|jpe?g|webp|gif)$/i.test(type)) return json(400, { error: "That file isn't a picture BeeZilla can change.", code: "not_a_picture" });
+    const raw = Buffer.from(row.body);
+    if (raw.byteLength > 12 * 1024 * 1024) return json(413, { error: "That picture is too big to change (over 12 MB).", code: "too_big" });
+    if (!isAspect(body.aspect) || body.aspect === "keep") {
+      const size = imageSize(raw);
+      if (size && size.w > 0 && size.h > 0) keepRatio = size.w / size.h;
+      body.aspect = "keep";
+    }
+    body.prompt =
+      `${instruction}\n\nThe attached image is the person's own picture. Change it as asked and keep everything else ` +
+      "as it is — the same subject, layout, colours, light and style — unless the words ask for more.";
+    body.refs = [`data:${type};base64,${raw.toString("base64")}`];
+  }
+
   // Region edit. "Make the coat red" on a finished picture used to mean re-rolling
   // the whole image and hoping the rest survived. A mask turns it into a change to
   // one part of the picture the owner actually chose, and the reference is the
@@ -194,9 +231,13 @@ export default defineEventHandler(async (event) => {
     if (!Number.isFinite(imageId) || imageId <= 0) return json(400, { error: "imageId is required", code: "bad_request" });
     if (!mask) return json(400, { error: "Draw the area to change first.", code: "bad_request" });
     if (!instruction) return json(400, { error: "Say what to change in that area.", code: "bad_request" });
+    const jobs = await sql<{ data: Record<string, unknown> }>`
+      SELECT data FROM buzzy_jobs WHERE id = ${jobId} AND user_id = ${user.id} LIMIT 1`;
+    if (!jobs.length) return json(404, { error: "No such project", code: "not_found" });
     const rows = await sql`
       SELECT body, content_type FROM buzzy_assets
-      WHERE id = ${imageId} AND user_id = ${user.id} AND job_id = ${jobId} LIMIT 1`;
+      WHERE id = ${imageId} AND user_id = ${user.id} AND content_type LIKE 'image/%'
+        AND (job_id = ${jobId} OR id::text = ANY(${projectImageAssetIds(jobs[0].data ?? {})}::text[])) LIMIT 1`;
     if (!rows.length) return json(404, { error: "No such picture on this project", code: "not_found" });
     const row = rows[0] as { body: Uint8Array | Buffer; content_type: string | null };
     const base = `data:${row.content_type || "image/png"};base64,${Buffer.from(row.body).toString("base64")}`;
@@ -218,7 +259,10 @@ export default defineEventHandler(async (event) => {
     if (repaint3dCheck) {
       // Before the painter's FIRST paid call: if the allowance cannot cover them all, the first would spend it and the
       // second would be refused, and no changed model would come of it. Asking spends nothing.
-      const units = Math.max(1, Math.min(20, Math.round(Number(body.units)) || 1));
+      const units = body.units;
+      if (typeof units !== "number" || !Number.isSafeInteger(units) || units < 1) {
+        return json(400, { error: "Send a positive whole number of repaints to check.", code: "bad_request" });
+      }
       if (!artConfigured()) return json(503, { error: "Art is not configured on this deployment.", code: "not_configured" });
       const verdict = await checkQuota({ userId: user.id, scope: "image", units });
       if (!verdict.ok) {
@@ -268,7 +312,9 @@ export default defineEventHandler(async (event) => {
         const bytes = Buffer.from(m[2]!, "base64");
         const stampRef = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
         const refStored = await storeImage(user.id, bytes, `reference-${stampRef}.png`, m[1]!);
-        if (jobId) await sql`UPDATE buzzy_assets SET job_id = ${jobId} WHERE user_id = ${user.id} AND id = ${refStored.id}`;
+        // A reference is also filed in this project's sources below. Reusing its
+        // bytes must never move the original project's content-addressed file.
+        if (jobId) await sql`UPDATE buzzy_assets SET job_id = COALESCE(job_id, ${jobId}) WHERE user_id = ${user.id} AND id = ${refStored.id}`;
         referenceSource = {
           kind: "reference",
           label: `Reference image used for "${prompt.slice(0, 60)}${prompt.length > 60 ? "…" : ""}"`,
@@ -278,10 +324,17 @@ export default defineEventHandler(async (event) => {
       }
     } catch { /* a reference that cannot be stored must not block the render */ }
   }
-  const made = await generateImage(prompt, { referenceImages: refs });
+  const chosenModel = pickImageModel(body.model);
+  const made = await generateImage(prompt, {
+    referenceImages: refs,
+    model: chosenModel,
+    aspect: isAspect(body.aspect) ? body.aspect : undefined,
+    ratio: keepRatio,
+    exactShape: true,
+  });
   await recordUsage({
     userId: user.id, scope: "image", units: made.ok ? 1 : 0, ms: made.ms ?? 0,
-    status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: imageModel(),
+    status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: chosenModel,
   }).catch(() => {});
 
   if (!made.ok || !made.bytes) {
@@ -300,7 +353,7 @@ export default defineEventHandler(async (event) => {
   // board was loose — a file that no work item claims is the bug we just fixed.
   if (jobId) {
     try {
-      await sql`UPDATE buzzy_assets SET job_id = ${jobId} WHERE user_id = ${user.id} AND id = ${stored.id}`;
+      await sql`UPDATE buzzy_assets SET job_id = COALESCE(job_id, ${jobId}) WHERE user_id = ${user.id} AND id = ${stored.id}`;
       const inputs = [
         { kind: "prompt", label: `Instruction: ${prompt.slice(0, 120)}`, url: `/buzzy/sketch?job=${jobId}`, updatedAt: new Date().toISOString() },
         ...(referenceSource ? [{ ...referenceSource, updatedAt: new Date().toISOString() }] : []),

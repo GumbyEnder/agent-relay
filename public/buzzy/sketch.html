@@ -545,6 +545,14 @@
     var jobId = new URLSearchParams(location.search).get("job");
     var stage = document.getElementById("stage");
     var canvas = document.getElementById("board");
+    // What this page hangs on window and document stays behind when you go elsewhere: nav.js takes
+    // the page out, but cannot take back its listeners. They ask this first, or Sketch goes on
+    // swallowing Copy, Backspace, Space and Paste on every page after it.
+    function onScreen() { return canvas.isConnected; }
+    // Coming back to Sketch starts another visit on the same window. The visit that last changed
+    // a board owns it: an earlier one, still holding unsent work, must not save over it.
+    var visit = {};
+    var boardOwners = window.__bzSketchOwners || (window.__bzSketchOwners = {});
     var layers = document.getElementById("layers");
     var ctx = canvas.getContext("2d");
     var statusEl = document.getElementById("status");
@@ -742,7 +750,7 @@
     var rasterPending = false, rasterGeneration = 0;
     ["pointerdown", "pointerup", "pointermove", "click", "input", "keydown", "paste", "drop"].forEach(function (type) {
       document.addEventListener(type, function (e) {
-        if (rasterPending && !(type !== "keydown" && e.target && e.target.closest && e.target.closest("a, #save"))) { e.preventDefault(); e.stopImmediatePropagation(); }
+        if (rasterPending && onScreen() && !(type !== "keydown" && e.target && e.target.closest && e.target.closest("a, #save"))) { e.preventDefault(); e.stopImmediatePropagation(); }
       }, true);
     });
     function loadRaster(url) {
@@ -1055,7 +1063,7 @@
       // the last good backing store when there is no area to paint into, and re-arm once
       // the layout gives the stage an area again.
       if (r.width < 2 || r.height < 2) {
-        if (!paint._retry) {
+        if (!paint._retry && onScreen()) {      // a page that has been left stops asking
           paint._retry = setTimeout(function () { paint._retry = 0; paint(); }, 120);
         }
         return;
@@ -1397,11 +1405,13 @@
     function autoSave() {
       dirty = true; editVersion++;
       if (!jobId) return;
+      boardOwners[jobId] = visit;
       clearTimeout(saveTimer);
       saveTimer = setTimeout(function () { flushSave(); }, 1200);
     }
     function flushSave() {
       if (!jobId) return;
+      if (!onScreen() && boardOwners[jobId] && boardOwners[jobId] !== visit) { dirty = false; clearTimeout(saveTimer); return; }
       if (rasterPending) { pendingSave = true; return; }
       // A save before the board has been read back is a write of the empty default
       // document over the saved marks — the exact overwrite this gate exists to stop.
@@ -1505,8 +1515,9 @@
       if (ok) { el._t = setTimeout(function () { el.textContent = ""; }, 2500); }
     }
     window.addEventListener("beforeunload", function (e) { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
-    window.addEventListener("pagehide", function () { if (jobId) flushSave(); });
-    document.addEventListener("visibilitychange", function () { if (document.hidden) flushSave(); });
+    // Left behind and unchanged, an earlier visit must not save its old drawing over a newer one.
+    window.addEventListener("pagehide", function () { if (jobId && (onScreen() || dirty)) flushSave(); });
+    document.addEventListener("visibilitychange", function () { if (document.hidden && (onScreen() || dirty)) flushSave(); });
     // Said once, and deliberately not "retrying": this page holds no read of the board,
     // so it must not send one. A tab that keeps re-trying a save it never loaded is how
     // a board with marks on it ends up as strokes 0.
@@ -1658,11 +1669,12 @@
         for (x = 0; x < w; x++) { fn(x * 4); fn(((h - 1) * w + x) * 4); }
         for (y = 1; y < h - 1; y++) { fn(y * w * 4); fn((y * w + w - 1) * 4); }
       }
-      var used = [];
+      var used = [], edgeAt = new Array(BUCKETS);
       eachEdge(function (i) {
         if (d[i + 3] < 128) return;           // already see-through: not a colour to take out
         var k = bucketOf(i);
-        if (!cnt[k]) used.push(k);
+        if (!cnt[k]) { used.push(k); edgeAt[k] = []; }
+        edgeAt[k].push(i);
         cnt[k]++; sr[k] += d[i]; sg[k] += d[i + 1]; sb[k] += d[i + 2]; sa[k] += d[i + 3];
       });
       if (!used.length) return null;
@@ -1684,9 +1696,15 @@
           if ((!dr && !dg && !db && !da) || R < 0 || R > 15 || G < 0 || G > 15 || B < 0 || B > 15 || A < 0 || A > 3) continue;
           var nb = (R << 10) | (G << 6) | (B << 2) | A, n = cnt[nb];
           if (!n) continue;
-          var er = sr[nb] / n - kr, eg = sg[nb] / n - kg, eb = sb[nb] / n - kb, ea = sa[nb] / n - ka;
-          if (er * er + eg * eg + eb * eb + ea * ea > lim) continue;     // out of the flood's reach
-          score += n;
+          // Count real pixels within the flood's reach. A neighbour's mean can hide
+          // matching pixels behind outliers, or credit pixels the flood cannot clear.
+          var matches = 0, pixels = edgeAt[nb];
+          for (var p = 0; p < pixels.length; p++) {
+            var j = pixels[p], er = d[j] - kr, eg = d[j + 1] - kg, eb = d[j + 2] - kb, ea = d[j + 3] - ka;
+            if (er * er + eg * eg + eb * eb + ea * ea <= lim) matches++;
+          }
+          if (!matches) continue;
+          score += matches;
           if (n > cnt[k]) peak = false;
         }
         // The fullest bucket of all is always a peak, so there is always a winner.
@@ -2471,6 +2489,7 @@
     var focusByKeyboard = false;
     window.addEventListener("pointerdown", function () { focusByKeyboard = false; }, true);
     window.addEventListener("keydown", function (e) {
+      if (!onScreen()) return;
       if (e.key === "Tab") { focusByKeyboard = true; return; }
       var tag = (e.target && e.target.tagName) || "";
       if (e.key === " " && !/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) {
@@ -3111,6 +3130,7 @@
       }
     });
     window.addEventListener("paste", function (e) {
+      if (!onScreen()) return;
       var items = (e.clipboardData && e.clipboardData.items) || [];
       var foundImage = false;
       for (const it of items) {
@@ -3180,6 +3200,16 @@
       sheetBtn.addEventListener("click", function () {
         setToolSheet(!toolbarEl.classList.contains("sheet-open"));
       });
+      // Esc closes the open panel first, before fullscreen.js's document listener
+      // leaves full screen. A press on the board keeps the panel open.
+      window.addEventListener("keydown", function (e) {
+        if (e.key !== "Escape" || !sheetBtn.isConnected || !toolbarEl.classList.contains("sheet-open") ||
+            !document.documentElement.classList.contains("bz-focus") || !window.matchMedia("(max-width: 640px)").matches) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setToolSheet(false);
+        sheetBtn.focus({ preventScroll: true });
+      }, true);
       // Entering or leaving full screen must not leave the sheet hanging open across
       // the mode change: the board underneath changes shape, and a stale sheet would
       // cover it. A listener from an earlier soft hop goes inert once its nodes detach.
@@ -3283,6 +3313,7 @@
     }
 
     window.addEventListener("keydown", function (e) {
+      if (!onScreen()) return;
       if (e.key === "Escape" && document.getElementById("transformPanel").classList.contains("on")) {
         e.preventDefault();
         document.getElementById("transformPanel").classList.remove("on");
@@ -3514,8 +3545,11 @@
         : paperNone() ? (paper === "solid" ? "#ffffff" : null)
         : doc.bg;
       if (under) { c.fillStyle = under; c.fillRect(0, 0, doc.w, doc.h); }
-      var layer = rasterWithFloating();          // a lifted area goes out where it floats, as if dropped
-      if (layer) c.drawImage(layer, 0, 0, doc.w, doc.h);
+      // Draw the lifted area straight into the output, avoiding a second doc-sized
+      // pixel-layer canvas (244 MiB at 8000×8000). Keep the same board clipping.
+      c.save(); c.beginPath(); c.rect(0, 0, doc.w, doc.h); c.clip();
+      if (rasterCv) c.drawImage(rasterCv, 0, 0, doc.w, doc.h);
+      if (floating) c.drawImage(floating.buf, floating.x, floating.y, floating.w, floating.h);
       // Images are decoded first and then painted in `doc.order` interleaved with the
       // vector marks, so the PNG is the board and not a re-drawing of it.
       var loaded = {};
@@ -3528,7 +3562,6 @@
         });
       });
       return Promise.all(pending).then(function () {
-        c.save(); c.beginPath(); c.rect(0, 0, doc.w, doc.h); c.clip();
         orderSync();
         doc.order.forEach(function (e) {
           if (e.kind === "image") {
@@ -3779,7 +3812,7 @@
         input.focus();
       });
 
-      window.addEventListener("resize", syncOverlay);
+      window.addEventListener("resize", function () { if (onScreen()) syncOverlay(); });
       img.addEventListener("load", syncOverlay);
 
       function maskDataUrl() {
@@ -3960,7 +3993,7 @@
       },
     };
     if (!jobId) titleEl.textContent = "New board";
-    window.addEventListener("resize", paint);
+    window.addEventListener("resize", function () { if (onScreen()) paint(); });
     // A stage that changes size without a window resize (nav rows wrapping, fonts
     // landing, #bzPage gaining its flex on a soft hop) must re-measure the backing
     // store, or the canvas keeps the size it guessed at parse time.

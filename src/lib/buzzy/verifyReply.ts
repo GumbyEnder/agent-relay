@@ -375,7 +375,15 @@ const overlaps = (a: Span | ReplyDate, b: Span | ReplyDate) =>
   a.index < b.index + b.length && b.index < a.index + a.length;
 
 function moneySpansIn(text: string): Span[] {
-  return [...text.matchAll(MONEY_SPAN)].map((m) => ({ text: m[0], index: m.index ?? 0, length: m[0].length }));
+  // CR-62 slice 2 (#740): MONEY_SPAN's `[\d,]*` swallows a comma that sits
+  // right after the amount ("total is $2,400, and ..."). That comma is not
+  // part of the figure. Trim it so the claim text, span length, log quote and
+  // mark position describe the amount alone — figureKey already tolerated
+  // this (room 14380); this fixes the span itself for every consumer.
+  return [...text.matchAll(MONEY_SPAN)].map((m) => {
+    const raw = m[0].replace(/,+$/, "");
+    return { text: raw, index: m.index ?? 0, length: raw.length };
+  });
 }
 
 function numberSpansIn(text: string, taken: Array<Span | ReplyDate>): Span[] {
@@ -431,7 +439,12 @@ function sentenceAround(text: string, index: number): { start: number; end: numb
 
 // ── the pass ──────────────────────────────────────────────────────────────
 
-/** What the reply should say instead, for each action. */
+/**
+ * One log line per flagged item: claim, source, status, decision (CR-62's
+ * acceptance criterion). A pinned figure names the source it is pinned against
+ * ("the calculator"); everything else honestly says the turn had no source for
+ * it — the reason text alone never made that explicit enough to grep for.
+ */
 function logLine(item: VerifyItem, mode: VerifyMode): string {
   const verb =
     item.action === "ask"
@@ -441,7 +454,8 @@ function logLine(item: VerifyItem, mode: VerifyMode): string {
         : item.action === "strip"
           ? mode === "enforce" ? "removed it" : "would remove it"
           : "left for the calculator pin";
-  return `[buzzy/verify] ${mode}: ${item.kind} "${item.text}" ${item.reason}; ${verb}`;
+  const source = item.source ?? "none in the turn";
+  return `[buzzy/verify] ${mode}: ${item.kind} "${item.text}" source=${source}; ${item.reason}; ${verb}`;
 }
 
 /**

@@ -1,209 +1,264 @@
 /**
- * Buzzy data export + account deletion (plan doc 23, "the owner owns the data").
- *
- * - Export: everything out, one click — profile(s), confirmed facts, customer
- *   memory, templates, approved documents. Ordinary file formats: documents
- *   as .md, data as .csv, all inside one .zip (jszip, already a dependency).
- * - Deletion: one action, plain confirmation flag, no support ticket. Removes
- *   every buzzy_* row for the user.
+ * Account portability: ordinary CSV, Markdown, JSON Lines and original files in a
+ * streaming ZIP64 archive. Never collect account rows, file bodies or ZIP bytes
+ * in memory. Only a page, a file chunk and the ZIP directory are retained.
  */
+import archiver from "archiver";
+import { once } from "node:events";
+import { PassThrough, Readable } from "node:stream";
+import type { Sql } from "@/lib/db";
 
-import JSZip from "jszip";
+const PAGE_ROWS = 100;
+const FILE_CHUNK_BYTES = 256 * 1024;
+const STREAM_BYTES = 64 * 1024;
+type Row = Record<string, any>;
+type Entry = { name: string; data: string | AsyncIterable<string | Uint8Array> };
 
 function csvEscape(v: unknown): string {
   const s = String(v ?? "");
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-function toCsv(rows: Array<Record<string, unknown>>): string {
-  if (rows.length === 0) return "";
-  const headers = Object.keys(rows[0]);
-  return [headers.join(","), ...rows.map((r) => headers.map((h) => csvEscape(r[h])).join(","))].join("\n");
+// IDs keep filenames unique; untrusted titles and paths cannot escape the ZIP.
+function safeName(value: unknown): string {
+  return String(value ?? "").normalize("NFC").replace(/[^\p{L}\p{N}._-]+/gu, "-")
+    .replace(/^\.+/, "").slice(0, 120) || "file";
+}
+function safeId(value: unknown): string {
+  return encodeURIComponent(String(value)).replace(/\./g, "%2E");
+}
+function assetPath(row: Row): string {
+  const basename = String(row.filename).split(/[\\/]/).pop();
+  return `files/${row.id}/${safeName(basename)}`;
 }
 
 export interface ExportBundle {
   filename: string;
-  bytes: Uint8Array;
+  stream: ReadableStream<Uint8Array>;
 }
 
-/** Build the one-click export bundle. Everything the owner put in, as files. */
-export async function buildExportBundle(sql: any, userId: string): Promise<ExportBundle> {
-  const companies = await sql`
-    SELECT id, name, one_liner, website, customer_memory, created_at
-    FROM buzzy_companies WHERE user_id = ${userId} ORDER BY created_at ASC`;
-  const facts = await sql`
-    SELECT company_id, fact_key, label, value, status, source_label, updated_at
-    FROM buzzy_company_facts WHERE user_id = ${userId} ORDER BY updated_at ASC`;
-  const templates = await sql`
-    SELECT id, name, kind, structure, created_at
-    FROM buzzy_templates WHERE user_id = ${userId} ORDER BY created_at ASC`;
-  const jobs = await sql`
-    SELECT id, company_id, title, status, data, updated_at
-    FROM buzzy_jobs WHERE user_id = ${userId} AND data->>'draft' IS NOT NULL
-    ORDER BY updated_at DESC LIMIT 200`;
-  const memory = await sql`
-    SELECT key, value, updated_at FROM buzzy_user_memory
-    WHERE user_id = ${userId} ORDER BY updated_at DESC`;
-  // The Zilla agents the person made and the job they gave each one (0065). Their own
-  // words, so they leave with them. An older database without the table exports none.
-  let agents: any[] = [];
-  try {
-    agents = await sql`
-      SELECT id, name, creature, look, role, instructions, face, created_at
-      FROM buzzy_agents WHERE user_id = ${userId} ORDER BY pos ASC, created_at ASC`;
-  } catch { agents = []; }
-  // The 3D models they asked for (0072): the words or picture each was made from — a
-  // prompt sent straight to the 3D maker has no conversation of its own to export.
-  let models3d: any[] = [];
-  try {
-    models3d = await sql`
-      SELECT meshy_id, kind, purpose, prompt, texture_prompt, picture_id, parent_id, created_at
-      FROM buzzy_model3d_jobs WHERE user_id = ${userId} ORDER BY created_at ASC`;
-  } catch { /* an older schema: nothing to export */ }
-  // Their video books (0098): the idea in their own words, the plan BeeZilla made from it, where each
-  // stands and what it cost. The pictures, voices and music are Library files, exported with those.
-  let videoBooks: any[] = [];
-  try {
-    videoBooks = await sql`
-      SELECT id, title, status, budget_cents, data, created_at FROM buzzy_video_books WHERE user_id = ${userId} ORDER BY created_at ASC`;
-  } catch { /* an older schema: nothing to export */ }
-  // The colonies those agents are grouped into (0066), each with the person's own words for
-  // its purpose. Read apart from the agents so a database that has not had 0066 yet still
-  // exports every agent, just with no colony named.
-  let seats: any[] = [];
-  try {
-    seats = await sql`
-      SELECT a.id AS agent_id, c.id AS colony_id, c.name, c.purpose
-      FROM buzzy_agents a
-      JOIN buzzy_agent_colonies c ON c.id = a.colony_id AND c.user_id = a.user_id
-      WHERE a.user_id = ${userId}
-      ORDER BY c.pos ASC, c.created_at ASC, a.pos ASC, a.created_at ASC`;
-  } catch { seats = []; }
-  // What their agents said to each other (one asking another, and the answer: agentTalk.ts), kept
-  // in the conversation it was said in (0083, read per conversation since 0087): their own agents'
-  // words, so they leave with them, each with its conversation. Oldest first; an older database
-  // without the table exports none.
-  let talk: any[] = [];
-  try {
-    talk = await sql`
-      SELECT created_at, session_id, from_name, to_name, kind, body
-      FROM buzzy_hive_messages WHERE user_id = ${userId} ORDER BY id ASC LIMIT 20000`;
-  } catch { talk = []; }
-  // The brain (0084): the folders the person made and where they moved things themselves. What the
-  // tidy decided is not theirs to keep (it is worked out again from what they have).
-  let brainPlaces: any[] = [];
-  let brainFolders: any[] = [];
-  try {
-    brainPlaces = await sql`SELECT item, path, placed_at FROM buzzy_brain_places WHERE user_id = ${userId} AND placed_by = 'person' ORDER BY path ASC`;
-    brainFolders = await sql`SELECT path, created_at FROM buzzy_brain_folders WHERE user_id = ${userId} ORDER BY path ASC`;
-  } catch { brainPlaces = []; brainFolders = []; }
-  const colonyOf = new Map<string, string>(seats.map((s: any) => [s.agent_id, s.name]));
-  const colonies = new Map<string, { name: string; purpose: string; agents: string[] }>();
-  for (const s of seats) {
-    const c: { name: string; purpose: string; agents: string[] } = colonies.get(s.colony_id) ?? { name: s.name, purpose: s.purpose, agents: [] };
-    c.agents.push(agents.find((a: any) => a.id === s.agent_id)?.name ?? "");
-    colonies.set(s.colony_id, c);
-  }
-
-  // CR-67 (#745): what their turns spent — the same numbers the Usage screen and its CSV
-  // export show, and numbers only: this table has no column that could hold a message.
-  // An older database without the table exports no file at all, rather than an empty one
-  // that would read as "you spent nothing".
-  let usage: any[] = [];
-  try {
-    usage = await sql`
-      SELECT occurred_at, kind, model, scope, status, attempt,
-             prompt_tokens, completion_tokens, cost_usd, turn_id, session_id, job_id
-      FROM bz_usage_ledger WHERE user_id = ${userId} ORDER BY occurred_at DESC LIMIT 50000`;
-  } catch { usage = []; }
-
-  const zip = new JSZip();
-  const stamp = new Date().toISOString().slice(0, 10);
-
-  // Data as CSV
-  zip.file("companies.csv", toCsv(companies.map((c: any) => ({ id: c.id, name: c.name, one_liner: c.one_liner, website: c.website }))));
-  zip.file("company_facts.csv", toCsv(facts.map((f: any) => ({ company_id: f.company_id, key: f.fact_key, label: f.label, value: f.value, status: f.status, source: f.source_label }))));
-  zip.file("remembered_decisions.csv", toCsv(memory.map((m: any) => ({ key: m.key, value: m.value, updated_at: m.updated_at }))));
-  zip.file("templates.csv", toCsv(templates.map((t: any) => ({ id: t.id, name: t.name, kind: t.kind, headings: (t.structure?.headings ?? []).join(" | ") }))));
-  if (agents.length) {
-    zip.file("zilla_agents.csv", toCsv(agents.map((a: any) => ({
-      name: a.name, zilla: a.look ? `${a.look} ${a.creature}` : a.creature, helps_with: a.role, in_your_words: a.instructions, face: a.face,
-      colony: colonyOf.get(a.id) ?? "",
-    }))));
-  }
-  // A step names its parent the way the parent's own row is named ("txt.…", "ref.…").
-  const jobName = new Map<string, string>(models3d.map((m: any) => [String(m.meshy_id), `${m.kind}.${m.meshy_id}`]));
-  if (videoBooks.length) {
-    zip.file("video_books.csv", toCsv(videoBooks.map((b: any) => {
-      const d = (typeof b.data === "string" ? JSON.parse(b.data) : b.data) ?? {};
-      return {
-        id: b.id, title: b.title, status: b.status, idea: d.brief?.idea ?? "", format: d.brief?.format ?? "",
-        minutes: d.brief?.minutes ?? "", scenes: (d.scenes ?? []).map((s: any) => s.title).join(" | "),
-        budget_dollars: b.budget_cents == null ? "" : Number(b.budget_cents) / 100, created_at: b.created_at,
-      };
-    })));
-  }
-  zip.file("3d_models.csv", toCsv(models3d.map((m: any) => ({
-    job: `${m.kind}.${m.meshy_id}`,
-    step_of: m.parent_id ? (jobName.get(String(m.parent_id)) ?? String(m.parent_id)) : "",
-    made_from: m.picture_id ? `picture ${m.picture_id}` : "words",
-    purpose: m.purpose, prompt: m.prompt, look_asked_for: m.texture_prompt ?? "", created_at: m.created_at,
-  }))));
-  if (colonies.size) {
-    zip.file("zilla_colonies.csv", toCsv([...colonies.values()].map((c) => ({ name: c.name, purpose: c.purpose, agents: c.agents.join(" | ") }))));
-  }
-  if (brainPlaces.length || brainFolders.length) {
-    zip.file("brain_your_folders.csv", toCsv([
-      ...brainFolders.map((f: any) => ({ kind: "folder you made", path: "brain/" + f.path, thing: "" })),
-      ...brainPlaces.map((p: any) => ({ kind: "thing you moved", path: "brain/" + p.path, thing: p.item })),
-    ]));
-  }
-  if (talk.length) {
-    zip.file("zilla_talk.csv", toCsv(talk.map((m: any) => ({
-      time: m.created_at instanceof Date ? m.created_at.toISOString() : m.created_at,
-      conversation: m.session_id ?? "",
-      from: m.from_name, to: m.to_name, kind: m.kind, text: m.body,
-    }))));
-  }
-  if (usage.length) {
-    zip.file("usage.csv", toCsv(usage.map((u: any) => ({
-      time: u.occurred_at instanceof Date ? u.occurred_at.toISOString() : u.occurred_at,
-      kind: u.kind, model: u.model ?? "", scope: u.scope ?? "", status: u.status,
-      attempt: u.attempt,
-      prompt_tokens: u.prompt_tokens ?? "", completion_tokens: u.completion_tokens ?? "",
-      cost_usd: u.cost_usd ?? "",
-      turn: u.turn_id ?? "", conversation: u.session_id ?? "", job: u.job_id ?? "",
-    }))));
-  }
-
-  // Approved documents as markdown files
-  const docs = zip.folder("approved-documents");
+/** Build lazily. Cancelling the HTTP body stops the current source and DB paging. */
+export async function buildExportBundle(sql: Sql, userId: string): Promise<ExportBundle> {
+  const counts: Record<string, number> = {};
   let docCount = 0;
-  for (const j of jobs) {
-    const data = typeof j.data === "string" ? JSON.parse(j.data) : j.data;
-    if (data?.approved !== "true" && data?.approved !== true) continue;
-    const safe = String(j.title || j.id).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "document";
-    docs?.file(`${j.id.slice(-6)}-${safe}.md`, `# ${j.title}\n\n${data.draft ?? ""}\n`);
-    docCount++;
+  let confirmedFacts = 0;
+  // Keyset pagination has no total-row cutoff and never retains earlier pages.
+  // Large JSON/text rows use one row per page; assets are read in byte chunks.
+  async function* rows(statement: string, cursor: unknown[] = [""], keys = ["id"], size = PAGE_ROWS, optional = false, fallback?: string): AsyncGenerator<Row> {
+    let first = true;
+    for (;;) {
+      let page: Row[];
+      try {
+        page = await sql.query<Row>(statement, [userId, ...cursor, size]);
+      } catch (error) {
+        // Preserve support for older desktop schemas, but never disguise a DB
+        // outage or a failed later page as an empty/complete account export.
+        const code = (error as { code?: string }).code;
+        if (optional && first && (code === "42P01" || code === "42703")) {
+          if (fallback) { statement = fallback; fallback = undefined; continue; }
+          return;
+        }
+        throw error;
+      }
+      first = false;
+      if (!page.length) return;
+      for (const row of page) yield row;
+      cursor = keys.map((key) => page[page.length - 1][key]);
+      if (page.length < size) return;
+    }
+  }
+  async function* csv(name: string, source: AsyncGenerator<Row>, project: (r: Row) => Row, optional = false): AsyncGenerator<Entry> {
+    const first = await source.next();
+    if (first.done && optional) return;
+    yield { name, data: (async function* () {
+      counts[name] = 0;
+      if (first.done) return;
+      const row = project(first.value);
+      const headers = Object.keys(row);
+      yield headers.join(",");
+      const line = (r: Row) => "\n" + headers.map((h) => csvEscape(r[h])).join(",");
+      yield line(row);
+      counts[name]++;
+      for await (const r of source) { yield line(project(r)); counts[name]++; }
+    })() };
+  }
+  async function* jsonLines(name: string, source: AsyncGenerator<Row>): AsyncGenerator<Entry> {
+    yield { name, data: (async function* () {
+      counts[name] = 0;
+      for await (const row of source) { yield JSON.stringify(row) + "\n"; counts[name]++; }
+    })() };
+  }
+  async function* fileBytes(row: Row): AsyncGenerator<Uint8Array> {
+    for (let offset = 0; offset < row.body_bytes; offset += FILE_CHUNK_BYTES) {
+      const chunks = await sql.query<{ body: Uint8Array }>(
+        "SELECT substring(body FROM $3::integer FOR $4::integer) AS body FROM buzzy_assets WHERE user_id = $1 AND id = $2::bigint",
+        [userId, row.id, offset + 1, FILE_CHUNK_BYTES]);
+      const body = chunks[0]?.body;
+      if (!body || body.byteLength !== Math.min(FILE_CHUNK_BYTES, row.body_bytes - offset)) {
+        throw new Error("A file changed during export. Please retry the export.");
+      }
+      yield body;
+    }
+  }
+  const assets = () => rows(`SELECT id::text AS id, filename, rel_path, content_type, bytes,
+    octet_length(body) AS body_bytes, job_id, session_id, created_at FROM buzzy_assets
+    WHERE user_id = $1 AND id > $2::bigint ORDER BY id::bigint LIMIT $3`, ["0"]);
+
+  async function* entries(): AsyncGenerator<Entry> {
+    yield* csv("companies.csv", rows(`SELECT id, name, one_liner, website FROM buzzy_companies
+      WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], 1),
+    (c) => ({ id: c.id, name: c.name, one_liner: c.one_liner, website: c.website }));
+    yield* csv("company_facts.csv", rows(`SELECT id, company_id, fact_key, label, value, status, source_label FROM buzzy_company_facts
+      WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`),
+    (f) => {
+      if (f.status === "confirmed") confirmedFacts++;
+      return { company_id: f.company_id, key: f.fact_key, label: f.label, value: f.value, status: f.status, source: f.source_label };
+    });
+    yield* csv("remembered_decisions.csv", rows(`SELECT id::text AS id, key, value, updated_at FROM buzzy_user_memory
+      WHERE user_id = $1 AND id > $2::bigint ORDER BY id::bigint LIMIT $3`, ["0"], ["id"], 1),
+    (m) => ({ key: m.key, value: m.value, updated_at: m.updated_at }));
+    yield* csv("templates.csv", rows(`SELECT id, name, kind, structure FROM buzzy_templates
+      WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], 1),
+    (t) => ({ id: t.id, name: t.name, kind: t.kind, headings: (t.structure?.headings ?? []).join(" | ") }));
+    yield* csv("zilla_agents.csv", rows(`SELECT a.id, a.name, a.creature, a.look, a.role, a.instructions, a.face, c.name AS colony
+      FROM buzzy_agents a LEFT JOIN buzzy_agent_colonies c ON c.id = a.colony_id AND c.user_id = a.user_id
+      WHERE a.user_id = $1 AND a.id > $2 ORDER BY a.id LIMIT $3`, [""], ["id"], PAGE_ROWS, true,
+      `SELECT id, name, creature, look, role, instructions, face FROM buzzy_agents
+       WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`),
+    (a) => ({ name: a.name, zilla: a.look ? `${a.look} ${a.creature}` : a.creature, helps_with: a.role, in_your_words: a.instructions, face: a.face, colony: a.colony ?? "" }), true);
+    yield* csv("zilla_colonies.csv", rows(`SELECT c.id, c.name, c.purpose,
+      (SELECT string_agg(a.name, ' | ' ORDER BY a.pos, a.created_at, a.id) FROM buzzy_agents a WHERE a.colony_id = c.id AND a.user_id = c.user_id) AS agents
+      FROM buzzy_agent_colonies c WHERE c.user_id = $1 AND c.id > $2 ORDER BY c.id LIMIT $3`, [""], ["id"], PAGE_ROWS, true),
+    (c) => ({ name: c.name, purpose: c.purpose, agents: c.agents ?? "" }), true);
+    yield* csv("3d_models.csv", rows(`SELECT m.meshy_id, m.kind, m.parent_id, p.kind AS parent_kind, m.picture_id, m.purpose, m.prompt, m.texture_prompt, m.created_at
+      FROM buzzy_model3d_jobs m LEFT JOIN buzzy_model3d_jobs p ON p.meshy_id = m.parent_id AND p.user_id = m.user_id
+      WHERE m.user_id = $1 AND m.meshy_id > $2 ORDER BY m.meshy_id LIMIT $3`, [""], ["meshy_id"], PAGE_ROWS, true),
+    (m) => ({ job: `${m.kind}.${m.meshy_id}`, step_of: m.parent_id ? (m.parent_kind ? `${m.parent_kind}.${m.parent_id}` : m.parent_id) : "",
+      made_from: m.picture_id ? `picture ${m.picture_id}` : "words", purpose: m.purpose, prompt: m.prompt, look_asked_for: m.texture_prompt ?? "", created_at: m.created_at }));
+    // Their video books (0098): the idea in their own words, the plan BeeZilla made from it, where each
+    // stands and what it cost. The pictures, voices and music are Library files, exported with those.
+    yield* csv("video_books.csv", rows(`SELECT id, title, status, budget_cents, data, created_at, created_at::text AS at_key
+      FROM buzzy_video_books WHERE user_id = $1 AND (created_at, id) > ($2::timestamptz, $3) ORDER BY created_at, id LIMIT $4`,
+      ["-infinity", ""], ["at_key", "id"], 1, true),
+    (b) => {
+      const d = (typeof b.data === "string" ? JSON.parse(b.data) : b.data) ?? {};
+      return { id: b.id, title: b.title, status: b.status, idea: d.brief?.idea ?? "", format: d.brief?.format ?? "",
+        minutes: d.brief?.minutes ?? "", scenes: (d.scenes ?? []).map((scene: any) => scene.title).join(" | "),
+        budget_dollars: b.budget_cents == null ? "" : Number(b.budget_cents) / 100, created_at: b.created_at };
+    }, true);
+    async function* brain(): AsyncGenerator<Row> {
+      for await (const f of rows(`SELECT path FROM buzzy_brain_folders WHERE user_id = $1 AND path > $2 ORDER BY path LIMIT $3`, [""], ["path"], PAGE_ROWS, true))
+        yield { kind: "folder you made", path: "brain/" + f.path, thing: "" };
+      for await (const p of rows(`SELECT item, path FROM buzzy_brain_places WHERE user_id = $1 AND placed_by = 'person' AND item > $2 ORDER BY item LIMIT $3`, [""], ["item"], PAGE_ROWS, true))
+        yield { kind: "thing you moved", path: "brain/" + p.path, thing: p.item };
+    }
+    yield* csv("brain_your_folders.csv", brain(), (r) => r, true);
+    yield* csv("zilla_talk.csv", rows(`SELECT id::text AS id, created_at, session_id, from_name, to_name, kind, body FROM buzzy_hive_messages
+      WHERE user_id = $1 AND id > $2::bigint ORDER BY id::bigint LIMIT $3`, ["0"], ["id"], 1, true),
+    (m) => ({ time: m.created_at instanceof Date ? m.created_at.toISOString() : m.created_at, conversation: m.session_id ?? "", from: m.from_name, to: m.to_name, kind: m.kind, text: m.body }), true);
+
+    // CR-67 (#745): what their turns spent, newest first — numbers only: this table has no column
+    // that could hold a message. An older database without the table exports no file at all,
+    // rather than an empty one that would read as "you spent nothing".
+    yield* csv("usage.csv", rows(`SELECT id::text AS id, occurred_at, occurred_at::text AS at_key, kind, model, scope, status, attempt,
+      prompt_tokens, completion_tokens, cost_usd, turn_id, session_id, job_id FROM bz_usage_ledger
+      WHERE user_id = $1 AND (occurred_at, id) < ($2::timestamptz, $3::bigint) ORDER BY occurred_at DESC, id::bigint DESC LIMIT $4`,
+      ["infinity", "9223372036854775807"], ["at_key", "id"], PAGE_ROWS, true),
+    (u) => ({
+      time: u.occurred_at instanceof Date ? u.occurred_at.toISOString() : u.occurred_at,
+      kind: u.kind, model: u.model ?? "", scope: u.scope ?? "", status: u.status, attempt: u.attempt,
+      prompt_tokens: u.prompt_tokens ?? "", completion_tokens: u.completion_tokens ?? "",
+      cost_usd: u.cost_usd ?? "", turn: u.turn_id ?? "", conversation: u.session_id ?? "", job: u.job_id ?? "",
+    }), true);
+
+    yield* csv("conversations.csv", rows(`SELECT id, job_id, company_id, agent_id, title, summary, created_at, updated_at FROM buzzy_sessions
+      WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`), (r) => r);
+    yield* csv("chat_messages.csv", rows(`SELECT id::text AS id, session_id, job_id, role, content, created_at FROM buzzy_chat_messages
+      WHERE user_id = $1 AND id > $2::bigint ORDER BY id::bigint LIMIT $3`, ["0"], ["id"], 1), (r) => r);
+    yield* jsonLines("idea_boards.jsonl", rows(`SELECT session_id, state, rev, created_at, updated_at FROM buzzy_whiteboards
+      WHERE user_id = $1 AND session_id > $2 ORDER BY session_id LIMIT $3`, [""], ["session_id"], 1));
+    yield* jsonLines("idea_board_versions.jsonl", rows(`SELECT id::text AS id, session_id, rev, state, titles, reason, started_at, saved_at FROM buzzy_whiteboard_versions
+      WHERE user_id = $1 AND id > $2::bigint ORDER BY id::bigint LIMIT $3`, ["0"], ["id"], 1));
+    yield* jsonLines("jobs.jsonl", rows(`SELECT id, company_id, title, status, data, created_at, updated_at FROM buzzy_jobs
+      WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], 1));
+    for await (const j of rows(`SELECT id, title, data FROM buzzy_jobs
+      WHERE user_id = $1 AND id > $2 AND data->>'draft' IS NOT NULL ORDER BY id LIMIT $3`, [""], ["id"], 1)) {
+      const data = typeof j.data === "string" ? JSON.parse(j.data) : j.data;
+      if (data?.approved !== "true" && data?.approved !== true) continue;
+      yield { name: `approved-documents/${safeId(j.id)}-${safeName(j.title)}.md`, data: `# ${j.title}\n\n${data.draft ?? ""}\n` };
+      docCount++;
+    }
+    yield* jsonLines("documents.jsonl", rows(`SELECT id, job_id, title, type, status, current_version, accepted_version, expert, source_refs, created_at, updated_at
+      FROM buzzy_documents WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], 1));
+    yield* jsonLines("document_versions.jsonl", rows(`SELECT v.* FROM buzzy_document_versions v JOIN buzzy_documents d ON d.id = v.doc_id
+      WHERE d.user_id = $1 AND (v.doc_id, v.version) > ($2, $3::integer) ORDER BY v.doc_id, v.version LIMIT $4`, ["", 0], ["doc_id", "version"], 1));
+    for await (const v of rows(`SELECT v.doc_id, v.version, v.content FROM buzzy_document_versions v JOIN buzzy_documents d ON d.id = v.doc_id
+      WHERE d.user_id = $1 AND (v.doc_id, v.version) > ($2, $3::integer) ORDER BY v.doc_id, v.version LIMIT $4`, ["", 0], ["doc_id", "version"], 1)) {
+      yield { name: `documents/${safeId(v.doc_id)}/v${v.version}.md`, data: v.content };
+    }
+    yield* csv("files.csv", assets(), (a) => ({ id: a.id, filename: a.filename, original_path: a.rel_path, archive_path: assetPath(a),
+      content_type: a.content_type, bytes: a.body_bytes, job_id: a.job_id, session_id: a.session_id, created_at: a.created_at }));
+    for await (const asset of assets()) yield { name: assetPath(asset), data: fileBytes(asset) };
+    yield { name: "README.txt", data: [
+      "Your BeeZilla export — your account's work, in ordinary files.",
+      `Exported: ${new Date().toISOString()}`,
+      `Companies: ${counts["companies.csv"] ?? 0}`,
+      `Confirmed facts: ${confirmedFacts}`,
+      `Approved documents: ${docCount}`,
+      `Templates: ${counts["templates.csv"] ?? 0}`,
+      `3D model steps: ${counts["3d_models.csv"] ?? 0}`,
+      `Model calls (usage.csv): ${counts["usage.csv"] ?? 0}`,
+      `Conversations: ${counts["conversations.csv"] ?? 0}`,
+      `Chat messages: ${counts["chat_messages.csv"] ?? 0}`,
+      `Idea Boards: ${counts["idea_boards.jsonl"] ?? 0}`,
+      `Documents: ${counts["documents.jsonl"] ?? 0}`,
+      `Document versions: ${counts["document_versions.jsonl"] ?? 0}`,
+      `Files: ${counts["files.csv"] ?? 0}`,
+      "",
+      "CSV opens in a spreadsheet. Markdown (.md) opens in a text editor.",
+      "JSON Lines (.jsonl) keeps one complete record on each line, including boards and job data.",
+      "documents/ keeps every saved document version as Markdown. approved-documents/ keeps older job approvals.",
+      "files/ contains original file bytes. files.csv maps their original paths to the archive paths.",
+      "IDs preserve links between conversations, jobs, boards, documents and files.",
+      "This ZIP64 archive supports large accounts. Team accounts and other people's work are not included.",
+      "Changes made while this download runs may require another export to capture.",
+    ].join("\n") };
   }
 
-  // Human-readable index
-  zip.file("README.txt", [
-    "Your BeeZilla export — everything you gave us, in ordinary files.",
-    `Exported: ${new Date().toISOString()}`,
-    `Companies: ${companies.length}`,
-    `Confirmed facts: ${facts.filter((f: any) => f.status === "confirmed").length}`,
-    `Approved documents: ${docCount}`,
-    `Templates: ${templates.length}`,
-    `3D model steps: ${models3d.length}`,
-    `Model calls (usage.csv): ${usage.length}`,
-    "",
-    "Data files are CSV (opens in any spreadsheet). Documents are Markdown",
-    "(opens in any text editor or Word). Nothing here is a special format.",
-  ].join("\n"));
-
-  const bytes = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
-  return { filename: `beezilla-export-${stamp}.zip`, bytes };
+  // Archiver (MIT, already used by ExcelJS) supports ZIP64 and backpressure.
+  // Append one entry at a time so it cannot queue all account data behind a slow download.
+  const archive = archiver("zip", { highWaterMark: STREAM_BYTES, forceZip64: true, zlib: { level: 6 } });
+  const output = new PassThrough({ highWaterMark: STREAM_BYTES });
+  const cancelled = new AbortController();
+  let source: Readable | undefined;
+  archive.on("error", (error) => output.destroy(error));
+  archive.on("warning", (error) => output.destroy(error));
+  output.on("close", () => {
+    cancelled.abort();
+    source?.destroy();
+    archive.abort();
+  });
+  archive.pipe(output);
+  void (async () => {
+    try {
+      for await (const entry of entries()) {
+        if (cancelled.signal.aborted) break;
+        source = Readable.from(typeof entry.data === "string" ? [entry.data] : entry.data, { objectMode: false, highWaterMark: STREAM_BYTES });
+        source.on("error", (error) => archive.emit("error", error));
+        const written = once(archive, "entry", { signal: cancelled.signal });
+        archive.append(source, { name: entry.name });
+        await written;
+        source = undefined;
+      }
+      if (!cancelled.signal.aborted) await archive.finalize();
+    } catch (error) {
+      output.destroy(error instanceof Error ? error : new Error(String(error)));
+    }
+  })();
+  return {
+    filename: `beezilla-export-${new Date().toISOString().slice(0, 10)}.zip`,
+    stream: Readable.toWeb(output, { strategy: { highWaterMark: STREAM_BYTES, size: (chunk) => chunk.byteLength } }) as ReadableStream<Uint8Array>,
+  };
 }
 
 /** Tables holding owner data, in deletion order, with FK children before parents.

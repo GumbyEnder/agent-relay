@@ -105,6 +105,23 @@ export function echoRetryMessages(messages: Message[], echo: string): Message[] 
 }
 
 /**
+ * #851: the corrective note for a reply that promised a file no render tool made.
+ *
+ * Same shape as echoRetryMessages: the promise is quoted back, and the instruction
+ * says what actually happened (no file exists) and the two honest exits (say so
+ * plainly, or give the content itself in the reply). The model gets ONE chance to
+ * take the promise back before the strip guard (#847) removes it and the fallback
+ * line (#851) stands in when that empties the reply. No tools are offered here: a
+ * render cannot be run from this position, so the corrected answer is words only.
+ */
+export function artifactClaimRetryMessages(messages: Message[], claim: string): Message[] {
+  return [...messages, { role: 'assistant', content: claim }, {
+    role: 'user',
+    content: 'That answer promises a file, but no render tool ran this turn — the file does not exist, and no link to it may be shown. Do not claim otherwise. Say plainly that you could not create it, or give the content itself in your reply.',
+  }];
+}
+
+/**
  * The last-resort sentence for a turn whose tool call never got an answer.
  *
  * CR-66 (#744) replaced the old "tool limit" failure with a budget close-out

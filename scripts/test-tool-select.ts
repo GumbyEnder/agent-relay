@@ -93,7 +93,7 @@ function legacy(t: Turn) {
   );
   let forced: string | null = null;
   if (a.schedule && !f.draftGateOpen && !a.explicitDocument && !f.browserTurn && !a.diagram &&
-      !a.paperWrite && !a.paperChanges && !a.paperDates && !a.paperMoney && !a.paperParties && !f.codeRequest) forced = "plan_dates";
+      !(f.paperOnJob && (a.paperWrite || a.paperChanges || a.paperDates || a.paperMoney || a.paperParties)) && !f.codeRequest) forced = "plan_dates";
   else if (f.draftGateOpen && a.explicitDocument) forced = "render_document";
   else if (arithmeticTool) forced = "calculate";
   else if (a.diagram && f.draftGateOpen) forced = "draw_board";
@@ -320,6 +320,14 @@ console.log("CR-61: the forced tool is always one of the offered tools:");
     if (s.forcedTool && !s.toolsOffered.includes(s.forcedTool)) bad += 1;
   }
   eq("every forced tool is in toolsOffered", bad, 0);
+}
+
+// A "work out when" ask that mentions paying something (CR-24's own QA sentence): with no paper
+// on the job, the paper wording must not take the date planner's turn.
+{
+  const WHEN = "Work out when I can do this: measure the yard takes 2 working days, then pay the deposit, then fit the panels takes 2 working days.";
+  eq("a schedule ask that mentions a deposit forces plan_dates", selectTools(turn(WHEN)).forcedTool, "plan_dates");
+  eq("with a paper on the job it chooses as before", selectTools(turn(WHEN, { paperOnJob: true })).forcedTool, legacy(turn(WHEN, { paperOnJob: true })).forced);
 }
 
 console.log("");

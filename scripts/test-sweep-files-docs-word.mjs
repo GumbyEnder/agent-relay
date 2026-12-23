@@ -35,6 +35,8 @@ assert.ok(artifact.includes(".filter((s) => s.heading || s.paragraphs.length)"))
 assert.ok(artifact.includes("return renderDocument({ title, sections: shaped }, { whole: true, brand })"));
 // CR-9 (#347): the Talk docx export keeps the branch's table-preserving shaper
 // (documentContentFromMarkdown → renderDocument) and carries the CR-45 brand kit
-// into it, so the pin follows the call that now carries the brand.
+// into it, so the pin follows the call that now carries the brand. The 2026-12
+// merge with main keeps BZ016's acting-account brand lookup — pinned as it is
+// what feeds exportBrand now.
 assert.ok(route.includes("renderDocument(shaped.content, { brand: exportBrand })"));
-assert.ok(route.includes("brandForRender(await getBrandKit(sql, user.id))"));
+assert.ok(route.includes("brandForRender(await getBrandKit(sql, acting.accountId))"));

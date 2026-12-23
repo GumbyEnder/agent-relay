@@ -40,7 +40,7 @@ const ARRAY_BUFFER = 34962;
 export class GlbError extends Error {}
 
 export const copyOf = (v) => JSON.parse(JSON.stringify(v));
-const align4 = (n) => (n + 3) & ~3;
+const align4 = (n) => Math.ceil(n / 4) * 4;
 
 /** True when the bytes begin like a binary glTF. */
 export function isGlb(input) {
@@ -115,18 +115,38 @@ function pack(json, bin0) {
     return at;
   };
   const embedded = (uri) => {
-    const m = /^data:([^;,]*)(?:;[^,]*)?;base64,([\s\S]*)$/i.exec(String(uri || ""));
+    const m = /^data:([^;,]*)(;[^,]*)?,([\s\S]*)$/i.exec(String(uri || ""));
     if (!m) throw new GlbError(OUTSIDE);
-    const raw = atob(m[2]);
-    const out = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
-    return { bytes: out, type: m[1] };
+    if (/;base64$/i.test(m[2] || "")) {
+      const raw = atob(decodeURIComponent(m[3]));
+      const out = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+      return { bytes: out, type: m[1] };
+    }
+    // Percent escapes represent octets, not UTF-8 text: %80 and %ff are valid binary
+    // data. Decode in place, once, preserving literal '+' and ',' in the payload.
+    const out = new TextEncoder().encode(m[3]);
+    let length = 0;
+    for (let i = 0; i < out.length; i++) {
+      if (out[i] === 0x25) {
+        const hex = String.fromCharCode(out[i + 1], out[i + 2]);
+        if (!/^[\da-f]{2}$/i.test(hex)) throw new GlbError("This model contains an invalid percent escape in a data: address.");
+        out[length++] = parseInt(hex, 16);
+        i += 2;
+      } else out[length++] = out[i];
+    }
+    return { bytes: out.subarray(0, length), type: m[1] };
   };
   // Checked in full before anything is read: a refused file is refused whole.
   (json.buffers || []).forEach((b, i) => { if (b.uri === undefined ? !(i === 0 && bin0) : !/^data:/i.test(String(b.uri))) throw new GlbError(OUTSIDE); });
   (json.images || []).forEach((im) => { if (im.uri !== undefined && !/^data:/i.test(String(im.uri))) throw new GlbError(OUTSIDE); });
   const base = (json.buffers || []).map((b) => (b.uri === undefined ? add(bin0) : add(embedded(b.uri).bytes)));
-  (json.bufferViews || []).forEach((v) => { v.byteOffset = (v.byteOffset || 0) + base[v.buffer]; v.buffer = 0; });
+  (json.bufferViews || []).forEach((v) => {
+    v.byteOffset = (v.byteOffset || 0) + base[v.buffer]; v.buffer = 0;
+    // Meshopt's compressed bytes can live in a different buffer from the fallback view.
+    const compressed = v.extensions && v.extensions.EXT_meshopt_compression;
+    if (compressed) { compressed.byteOffset = (compressed.byteOffset || 0) + base[compressed.buffer]; compressed.buffer = 0; }
+  });
   (json.images || []).forEach((im) => {
     if (im.uri === undefined) return;
     const { bytes, type } = embedded(im.uri);
@@ -143,12 +163,17 @@ function pack(json, bin0) {
   return { json, bin };
 }
 
-/** { json, bin } as the bytes of a .glb; chunks that were in the file besides those two follow, as they were. */
-export function writeGlb(json, bin, extra = []) {
+/** One layout calculation shared by preflight sizing and the actual writer. */
+function glbLayout(json, binLength, extra) {
   const jsonBytes = new TextEncoder().encode(JSON.stringify(json));
   const jsonLen = align4(jsonBytes.length);
-  const binLen = align4(bin.length);
-  const total = 12 + 8 + jsonLen + (bin.length ? 8 + binLen : 0) + extra.reduce((n, c) => n + 8 + c.bytes.length, 0);
+  const binLen = align4(binLength);
+  const total = 12 + 8 + jsonLen + (binLength ? 8 + binLen : 0) + extra.reduce((n, c) => n + 8 + c.bytes.length, 0);
+  return { jsonBytes, jsonLen, binLen, total };
+}
+/** { json, bin } as the bytes of a .glb; chunks that were in the file besides those two follow, as they were. */
+export function writeGlb(json, bin, extra = []) {
+  const { jsonBytes, jsonLen, binLen, total } = glbLayout(json, bin.length, extra);
   const out = new Uint8Array(total);
   const dv = new DataView(out.buffer);
   dv.setUint32(0, MAGIC, true);
@@ -228,6 +253,10 @@ export class GlbPatch {
     if (name) def.name = name;
     return this._list("images").push(def) - 1;
   }
+  /** Reserve image space for byteLength() without allocating it. Such a patch must not be written with bytes(). */
+  reserveImage(byteLength, mimeType, name) {
+    return this.addImage({ length: byteLength }, mimeType, name);
+  }
   /** A texture over an image, sampled like another texture (its sampler index). */
   addTexture(source, sampler, name) {
     const def = { source };
@@ -272,14 +301,25 @@ export class GlbPatch {
     }
   }
 
+  _bufferLength() {
+    const length = align4(this.size);
+    if (length) {
+      if (!this.json.buffers || !this.json.buffers.length) this.json.buffers = [{ byteLength: 0 }];
+      this.json.buffers[0].byteLength = length;
+    }
+    return length;
+  }
+  /** The exact packed length, including JSON, padding, chunk headers and any reserved images. */
+  byteLength() {
+    return glbLayout(this.json, this._bufferLength(), this.extra).total;
+  }
   /** The patched file. */
   bytes() {
-    const bin = new Uint8Array(align4(this.size));
+    if (this.chunks.some((c) => !(c instanceof Uint8Array))) throw new GlbError("An estimated image cannot be saved.");
+    const bin = new Uint8Array(this._bufferLength());
     let at = 0;
-    for (const c of this.chunks) { bin.set(c, at); at += c.length; }
-    if (bin.length) {
-      if (!this.json.buffers || !this.json.buffers.length) this.json.buffers = [{ byteLength: 0 }];
-      this.json.buffers[0].byteLength = bin.length;
+    for (const c of this.chunks) {
+      bin.set(c, at); at += c.length;
     }
     return writeGlb(this.json, bin, this.extra);
   }

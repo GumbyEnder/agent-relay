@@ -104,10 +104,44 @@ export function claimsImage(text: string): boolean {
  * the whole reply threw away the work's summary and the list of what BeeZilla assumed
  * (seen 2026-11-23 on a one-mode "just go" turn). Only the claiming sentences go.
  */
-export function withoutImageClaims(text: string): string {
+export function withoutImageClaims(text: string, predicate = claimsImage): string {
   return String(text || "")
-    .replace(SENTENCE, (sentence) => (claimsImage(sentence) ? "" : sentence))
+    .replace(SENTENCE, (sentence) => (predicate(sentence) ? "" : sentence))
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+// The book stores art on its own board, not on this chat message. Changing
+// "made" / "ready" would erase true book progress; reject only a false
+// attachment to the current reply. The standalone-image behavior is unchanged.
+const ATTACHED_IMAGE_NOUN = /\b(?:images?|pictures?|illustrations?|drawings?|posters?|logos?|artworks?|thumbnails?|banners?|mockups?)\b/i;
+const ARTIFACT_LOCATION = /\b(?:idea board|storyboard|your board|player card|character card|scene card)\b/i;
+const HERE_IMAGE = new RegExp(
+  String.raw`\b(?:here is|here are|here['’]s)\s+(?:(?:the|your|our|my|this|these|a|an|some)\s+)?(?:(?:new|final|finished|requested|first|second|character sheet)\s+)?${ATTACHED_IMAGE_NOUN.source}`,
+  "i",
+);
+function claimsImageInThisReply(sentence: string): boolean {
+  if (!ATTACHED_IMAGE_NOUN.test(sentence) || /\b(?:can['’]?t|cannot|unable|failed|didn['’]?t|not attached)\b/i.test(sentence)) return false;
+  if (/\battached\b/i.test(sentence) &&
+      /\b(?:below|above|here|(?:to|in|with) this (?:reply|message))\b/i.test(sentence)) return true;
+  if (ARTIFACT_LOCATION.test(sentence)) return false;
+  return HERE_IMAGE.test(sentence) ||
+    /\b(?:i(?:['’]ve| have)?\s+attached|(?:is|are) attached|attached\s+(?:is|are))\b/i.test(sentence);
+}
+
+export function guardImageDelivery(
+  reply: string,
+  evidence: { renderedImage: boolean; bookPictures: boolean; renderedDocText: boolean; artRefusal?: { error: string } | null },
+): string {
+  if (evidence.renderedImage) return reply;
+  if (evidence.bookPictures) {
+    return (reply.match(SENTENCE) ?? []).some(claimsImageInThisReply)
+      ? withoutImageClaims(reply, claimsImageInThisReply) : reply;
+  }
+  if (!claimsImage(reply)) return reply;
+  const kept = evidence.renderedDocText && !evidence.artRefusal ? withoutImageClaims(reply) : "";
+  return kept || (evidence.artRefusal
+    ? `I tried to draw that and it failed: ${evidence.artRefusal.error}.`
+    : "I did not produce an image on that turn — nothing was rendered and nothing was saved. Ask me to draw it and I will.");
 }

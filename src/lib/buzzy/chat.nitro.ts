@@ -53,8 +53,11 @@
  */
 
 import { createLinuxReleaseReader } from "./linux-release";
-import { defineEventHandler, getMethod, getHeader, setResponseHeader, setResponseStatus } from "h3";
+import { defineEventHandler, getMethod, getHeader, getCookie, setCookie, setResponseHeader, setResponseStatus, type H3Event } from "h3";
 import { chatLoop, type FlowStep } from "./server";
+import { pictureLookStatus, pictureLookDetail } from "./vision";
+import { withBoardTrace, traceOutput, traceTool, traceFlow, type TraceSink } from "./boardTrace";
+import { mirrorSoon } from "./localFolder";
 import { normalizeTimeZone } from "./scheduleJob";
 import { jobAccess } from "./jobAccess";
 import { cleanBoardView } from "./boardView";
@@ -90,6 +93,7 @@ import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music"
 import { conversationPictures } from "./chatPictures";
 import { recordPolledVideoState } from "./videoPoll";
 import { storeImage } from "./art";
+import { fetchBoardPicture } from "./boardPicture";
 import { createModelTask, readModelTask, storeModel, threeDConfigured, parseJobId, jobOwner, nextStep, fetchModel, glbSummary } from "./models3d";
 import {
   VIDEO_RECIPES,
@@ -129,7 +133,7 @@ import { isRememberedKey, updateRememberedFact, deleteRememberedFact } from "./r
 import { readModelPrefs, writeModelPrefs } from "./modelPrefs";
 import { MODEL_POLICY_VERSION } from "./modelPolicy";
 import {
-  checkQuota,
+  reserveInference,
   describeEntitlement,
   getEntitlement,
   recordUsage,
@@ -169,7 +173,9 @@ import {
   scheduleAgentId,
   setScheduledEnabled,
 } from "./scheduled";
-import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges } from "./documents";
+import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges, acceptedDocumentForExecution } from "./documents";
+// CR-85: the follow-through ("Your next steps") derived at the approve tap.
+import { composeFollowThrough, buildFollowThroughIcs, proposeFollowThroughSteps, type FollowThrough } from "./followThrough";
 import { ensureExecutionBoard } from "./execution";
 
 import { renderTextPdfDocument } from "./pdf";
@@ -182,12 +188,17 @@ import {
   validateInfographicSpec,
   type InfographicSpec,
 } from "./infographic";
+// #347's export shaper replaced the renderVersionDocx call, so only the
+// format helper and the type stay from main's import (renderDocument is
+// imported above); dropping the unused name keeps lint clean.
+import { documentArtifactFormat, type DocumentArtifact } from "./artifact";
 import { singleEventIcs, looksLikeCalendarIcs } from "./calendarDates";
+import { projectImageAssetIds, recordProjectImage } from "./projectImages";
 import { TOOL_REGISTRY } from "./tools";
 import { reviewSeparately, type ReviewCheck } from "./review";
 import { STARTERS, getStarter, discoveryFor } from "./starters";
 import { recordTelemetry, successSummary, TELEMETRY_DISCLOSURE } from "./telemetry";
-import { readTurns, type TurnsViewer } from "./turnTrace";
+import { readTurns, readTurnSummary, type TurnsViewer } from "./turnTrace";
 import { RECIPES, UNIVERSAL_STATEMENTS, getRecipe, validateRecipe, boundaryViolations } from "./recipes";
 import { overdueReminderChecks, reminderOwnerText } from "./overdueReminder";
 import { customerProposalChecks } from "./customerProposal";
@@ -457,6 +468,14 @@ function headersFromEvent(event: any): Headers {
   return new Headers(init);
 }
 
+/** The controller behind each request's signal, so a dead reply stream can end it too (BZ015). */
+const requestLeavers = new WeakMap<object, AbortController>();
+
+/** BZ015: the reply stream was cancelled, or a write to it failed: the person has gone. */
+function personLeft(event: object): void {
+  requestLeavers.get(event)?.abort();
+}
+
 /**
  * CR-65 (#743): this request's own signal — it fires when the person leaves (their
  * socket closes before the response is finished) or when they cancel the send.
@@ -477,9 +496,13 @@ function requestSignal(event: any): AbortSignal {
   try {
     res?.on?.("close", gone);
     req?.on?.("aborted", gone);
+    // BZ015: the server adapter's own signal says the same, also where there is no Node socket.
+    if (event?.req?.signal?.aborted) gone();
+    else event?.req?.signal?.addEventListener?.("abort", gone, { once: true });
   } catch {
     /* no socket to watch: the turn simply has no signal */
   }
+  requestLeavers.set(event, controller);
   return controller.signal;
 }
 
@@ -630,6 +653,19 @@ function pngSizeOf(bytes: Buffer): { w: number; h: number } | null {
   const w = bytes.readUInt32BE(16);
   const h = bytes.readUInt32BE(20);
   return w > 0 && h > 0 ? { w, h } : null;
+}
+
+// A browser's explicit choice survives page/panel navigation. The cookie is only
+// a preference, never authority: every scoped request rechecks active membership.
+// Bind it to the signed-in identity so a different login cannot inherit it.
+const TEAM_ACCOUNT_COOKIE = "bz_team_account";
+function requestedTeamAccount(event: H3Event, userId: string): string | null {
+  const explicit = queryValue(event.path ?? "", "owner");
+  if (explicit !== null) return explicit || "self";
+  try {
+    const choice = JSON.parse(getCookie(event, TEAM_ACCOUNT_COOKIE) || "null");
+    return choice?.userId === userId && typeof choice.ownerId === "string" ? choice.ownerId : null;
+  } catch { return null; }
 }
 
 export default defineEventHandler(async (event) => {
@@ -955,6 +991,28 @@ export default defineEventHandler(async (event) => {
   if (method === "GET" && path === "/api/buzzy/models") {
     const models = getModels().map((m) => ({ label: m.label, key: m.label }));
     return { models };
+  }
+
+  // Completion only: never repeats a picture analysis or sends anything outbound.
+  if (method === "GET" && path.startsWith("/api/buzzy/picture-looks/")) {
+    setResponseHeader(event, "Cache-Control", "no-store");
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required" };
+    }
+    const status = pictureLookStatus(user.id, path.slice("/api/buzzy/picture-looks/".length));
+    if (!status) {
+      setResponseStatus(event, 404);
+      return { ok: false, error: "The picture analysis status is no longer available. Ask again to check the pictures." };
+    }
+    return {
+      ok: true, pending: status.pending,
+      ...(status.result ? { step: {
+        kind: "skill", id: "skill:look", title: "Looked at your pictures",
+        state: status.result.looks.length ? "done" : "failed", detail: pictureLookDetail(status.result),
+      } } : {}),
+    };
   }
 
   // ── GET /api/buzzy/context — how full is the window right now ──────
@@ -1765,6 +1823,29 @@ export default defineEventHandler(async (event) => {
     };
   }
 
+  // A dropped external picture becomes a Library asset, just like a file upload,
+  // so the board's existing picture/vision pipeline can read it.
+  if (method === "POST" && path === "/api/buzzy/assets/import-picture") {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const body = await event.req.json().catch(() => null) as { url?: unknown; privacy?: unknown } | null;
+    if (body?.privacy === "lockdown" || await lockdownOn(sql, user.id)) {
+      setResponseStatus(event, 403);
+      return { ok: false, code: "lockdown", error: "Picture links are not fetched in Lockdown. The link is kept on the board." };
+    }
+    const picture = await fetchBoardPicture(typeof body?.url === "string" ? body.url : "");
+    if (!picture.ok) {
+      setResponseStatus(event, 400);
+      return picture;
+    }
+    const stored = await storeImage(user.id, picture.bytes, picture.filename, picture.contentType);
+    return { ok: true, id: stored.id, contentType: picture.contentType };
+  }
+
   // ── POST /api/buzzy/assets — one file of a bulk upload ───────────────
   // The unit a person actually has is a folder: a skills corpus is markdown
   // plus thousands of images. The page walks the folder and posts files one at
@@ -2492,32 +2573,10 @@ export default defineEventHandler(async (event) => {
       }
     }
 
-    // ── Plan + quota, before any provider call ───────────────────────────────
-    // The web app calls the provider from OUR server, not through /api/inference,
-    // so a session turn is metered and refused here. Without this a free account
-    // could spend our quota from the web while the gateway refused the same account.
-    // A display label is not a model id, so the allowlist applies to ids only.
-    const modelId = model && model.includes("/") ? model : undefined;
-    const quota = await checkQuota({ userId, scope: "inference", units: 1, model: modelId });
-    if (!quota.ok) {
-      await recordUsage({
-        userId,
-        scope: "inference",
-        units: 0,
-        ms: 0,
-        status: "refused",
-        code: quota.code ?? "quota",
-        model: modelId ?? null,
-      });
-      setResponseStatus(event, quota.code === "model_not_allowed" ? 403 : quota.code === "plan_required" ? 402 : 429);
-      return { ok: false, error: quota.error, code: quota.code, plan: quota.plan, limit: quota.limit, used: quota.used };
-    }
-    // A turn is charged when it runs: the provider cost is incurred by starting it.
-    await recordUsage({ userId, scope: "inference", units: 1, ms: 0, status: "ok", model: modelId ?? null });
-
     // ── BZ-F024: attempt reconciliation (QA-09/10) ─────────────────────
     // A retried send with the same attemptId returns the STORED reply —
-    // the model is not called twice, so no duplicate charge or artifact.
+    // reconcile before reserving allowance: no new work means no new charge,
+    // and a completed reply remains recoverable even at the daily limit.
     if (attemptId) {
       const prior = await sql<{ content: string }>`
         SELECT content FROM buzzy_chat_messages
@@ -2542,6 +2601,28 @@ export default defineEventHandler(async (event) => {
         return { ok: true, reply: prior[0].content, reconciled: true, slots };
       }
     }
+
+    // ── Plan + quota, before any provider call ───────────────────────────────
+    // The web app calls the provider from OUR server, not through /api/inference,
+    // so a session turn is metered and refused here. Without this a free account
+    // could spend our quota from the web while the gateway refused the same account.
+    // A display label is not a model id, so the allowlist applies to ids only.
+    const modelId = model && model.includes("/") ? model : undefined;
+    const quota = await reserveInference({ userId, model: modelId });
+    if (!quota.ok) {
+      await recordUsage({
+        userId,
+        scope: "inference",
+        units: 0,
+        ms: 0,
+        status: "refused",
+        code: quota.code ?? "quota",
+        model: modelId ?? null,
+      });
+      setResponseStatus(event, quota.code === "model_not_allowed" ? 403 : quota.code === "plan_required" ? 402 : 429);
+      return { ok: false, error: quota.error, code: quota.code, plan: quota.plan, limit: quota.limit, used: quota.used };
+    }
+    // The reservation already charged this turn, before any provider call.
 
     let companyId: string | null = null;
     if (typeof body.companyId === "string" && isCompanyId(body.companyId)) {
@@ -2584,6 +2665,8 @@ export default defineEventHandler(async (event) => {
     // Their own AI key, when they saved one: every completion in this turn goes to
     // their provider instead of the deployment's (owner, 2026-11-18).
     const ownKey = await overrideFor(sql, userId);
+    // BZ015: a reply stream that dies stops the turn, as a closed socket does.
+    const cancelTurn = () => personLeft(event);
     const runTurn = (opts?: {
       speech?: VoiceHandlers;
       onText?: (t: string) => void;
@@ -2591,8 +2674,11 @@ export default defineEventHandler(async (event) => {
       onStage?: (s: { phase: string; label: string; etaMs?: number }) => void;
       onFlow?: (f: FlowStep) => void;
       onTalk?: (e: TalkEvent) => void;
+      /** The "How it works" box: each step the turn takes and each model call (boardTrace.ts). */
+      onTrace?: TraceSink;
     }) =>
-      withLlmOverride(ownKey, () => chatLoop({
+      withLlmOverride(ownKey, () => withBoardTrace(opts?.onTrace, { message, surface }, async () => {
+        const done = await chatLoop({
         userId,
         jobId,
         sessionId,
@@ -2617,9 +2703,10 @@ export default defineEventHandler(async (event) => {
         // reaches the client, and the voice lane stays silent mid-tool.
         // The same events are recorded, so a turn leaves a log behind it and not
         // only a stream of events the page throws away.
-        onTool: (e) => { turnTools.push(e); opts?.onTool?.(e); },
+        onTool: (e) => { turnTools.push(e); traceTool(e); opts?.onTool?.(e); },
         onStage: (st) => { turnStages.push({ ...st, atMs: Date.now() - turnStarted }); opts?.onStage?.(st); },
-        onFlow: opts?.onFlow,
+        // The board's live steps are steps in the "How it works" box too (boardTrace.ts traceFlow).
+        onFlow: (f) => { traceFlow(f); opts?.onFlow?.(f); },
         // talk {state,thread,from,to,question,answer?}: one bot asking another, so the page shows
         // both faces in the conversation while it happens (agentTalk.ts).
         onTalk: opts?.onTalk,
@@ -2632,6 +2719,13 @@ export default defineEventHandler(async (event) => {
         expert,
         // CR-65 (#743): the request's own signal — the turn stops if they leave.
         signal,
+        });
+        // The last line in the box: the answer going back to the Chat card.
+        const said = typeof done.reply === "string" ? done.reply.trim().length : 0;
+        traceOutput(done.ok === false && !said
+          ? `Nothing to send: ${String(done.error || "the turn could not answer").slice(0, 160)}`
+          : `${said.toLocaleString("en-US")} chars back to the Chat card${done.artifacts && done.artifacts.length ? ` · ${done.artifacts.length} file${done.artifacts.length === 1 ? "" : "s"}` : ""}`);
+        return done;
       })).then(async (result) => {
         try {
           await sql`
@@ -2645,6 +2739,9 @@ export default defineEventHandler(async (event) => {
         } catch (err) {
           console.warn("[buzzy/turn-log] insert failed:", err instanceof Error ? err.message : err);
         }
+        // In the BeeZilla app on a computer, the folder of files follows (localFolder.ts): this chat
+        // and anything it made are written there a little later, off the turn's path.
+        mirrorSoon(sql, userId);
         return result;
       });
 
@@ -2667,14 +2764,18 @@ export default defineEventHandler(async (event) => {
             } catch {
               closed = true;
               readout.abort();
+              cancelTurn();
             }
           };
           // A turn that waits on a long tool (BeeZilla's browser doing a job) still says something
           // every 15 s: a proxy on the way closes a connection that goes quiet.
           const beat = setInterval(() => {
             if (closed) return;
-            try { controller.enqueue(encoder.encode(": ping\n\n")); } catch { closed = true; readout.abort(); }
+            try { controller.enqueue(encoder.encode(": ping\n\n")); } catch { closed = true; readout.abort(); cancelTurn(); }
           }, 15_000);
+          const disconnected = () => { closed = true; clearInterval(beat); };
+          signal.addEventListener("abort", disconnected, { once: true });
+          if (signal.aborted) disconnected();
           try {
             const result = await runTurn({
               speech: {
@@ -2690,6 +2791,8 @@ export default defineEventHandler(async (event) => {
               onFlow: (f) => send("flow", f),
               // talk {state,thread,from,to,question,answer?} — one bot asking another, with both faces.
               onTalk: (t) => send("talk", t),
+              // trace {turn,id,kind,label,detail,…} — the "How it works" box on the board (boardTrace.ts).
+              onTrace: (e) => send("trace", e),
             });
             send("done", result);
             if (result.timings) {
@@ -2713,10 +2816,12 @@ export default defineEventHandler(async (event) => {
               });
             }
           } catch (err) {
+            if (signal.aborted) return;
             console.error("[buzzy/voice] turn failed:", err instanceof Error ? err.message : err);
             send("error", { error: "The voice turn failed. Try again — the text chat still works." });
           } finally {
             clearInterval(beat);
+            signal.removeEventListener("abort", disconnected);
             closed = true;
             try {
               controller.close();
@@ -2725,7 +2830,7 @@ export default defineEventHandler(async (event) => {
             }
           }
         },
-        cancel() { readout.abort(); },
+        cancel() { readout.abort(); cancelTurn(); },
       });
       return new Response(stream, {
         status: 200,
@@ -2753,12 +2858,16 @@ export default defineEventHandler(async (event) => {
               controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
             } catch {
               closed = true;
+              cancelTurn();
             }
           };
           const beat = setInterval(() => {
             if (closed) return;
-            try { controller.enqueue(encoder.encode(": ping\n\n")); } catch { closed = true; }
+            try { controller.enqueue(encoder.encode(": ping\n\n")); } catch { cancelTurn(); }
           }, 15_000);
+          const disconnected = () => { closed = true; clearInterval(beat); };
+          signal.addEventListener("abort", disconnected, { once: true });
+          if (signal.aborted) disconnected();
           try {
             const result = await runTurn({
               onText: (t) => send("text", { t }),
@@ -2766,17 +2875,21 @@ export default defineEventHandler(async (event) => {
               onStage: (st) => send("stage", st),
               onFlow: (f) => send("flow", f),
               onTalk: (t) => send("talk", t),
+              onTrace: (e) => send("trace", e),
             });
             send("done", result);
           } catch (err) {
+            if (signal.aborted) return;
             console.error("[buzzy/text] turn failed:", err instanceof Error ? err.message : err);
             send("error", { error: "The turn failed. Try again." });
           } finally {
             clearInterval(beat);
+            signal.removeEventListener("abort", disconnected);
             closed = true;
             try { controller.close(); } catch { /* already closed */ }
           }
         },
+        cancel() { cancelTurn(); },
       });
       return new Response(stream, {
         headers: {
@@ -2788,7 +2901,13 @@ export default defineEventHandler(async (event) => {
       });
     }
 
-    const result = await runTurn();
+    let result;
+    try {
+      result = await runTurn();
+    } catch (err) {
+      if (!signal.aborted) throw err;
+      return new Response(null, { status: 499 });
+    }
     // Typed turns belong in the same log. Until now only the voice lane wrote a
     // server sample, so a slow typed turn left no trace at all — which is
     // exactly the turn the owner asked to have reviewed.
@@ -2899,20 +3018,29 @@ export default defineEventHandler(async (event) => {
   //   GET /api/buzzy/admin/turns                     the account's newest turns
   //   GET /api/buzzy/admin/turns?session=&day=&tool=&guard=&error=   filtered
   //   GET /api/buzzy/admin/turns/:turnId             one turn, with its tool calls
+  //   GET /api/buzzy/admin/turns/summary?day=        one day's counts (CR-63 AC5 clause A)
   //
   // Access: owner or admin OF THE ACCOUNT (team.ts roles). A member or reviewer gets 403 —
   // a trace names the tools and errors of somebody else's run. Reading across accounts needs
   // the deployment's admin list (BZ_ADMIN_EMAILS) plus ?account=<id>, never a role on one
   // account. There is no message text in this table to leak: capturing it is CR-58's scope.
-  const turnOne = path.match(/^\/api\/buzzy\/admin\/turns\/([A-Za-z0-9:_-]{3,80})$/);
-  if (method === "GET" && (path === "/api/buzzy/admin/turns" || turnOne)) {
+  //
+  // "summary" is matched BEFORE the :turnId branch on purpose: it is seven characters of
+  // [A-Za-z0-9:_-], so the one-turn regex would happily swallow it and answer 404 "no such
+  // turn". test-turn-summary.ts pins that /summary returns the summary, not a turn lookup.
+  const turnSummary = path === "/api/buzzy/admin/turns/summary";
+  const turnOne = turnSummary
+    ? null
+    : path.match(/^\/api\/buzzy\/admin\/turns\/([A-Za-z0-9:_-]{3,80})$/);
+  if (method === "GET" && (path === "/api/buzzy/admin/turns" || turnSummary || turnOne)) {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
     if (!user) {
       setResponseStatus(event, 401);
       return { ok: false, error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null);
+    // BZ016: a team's turns only when that team is the chosen account.
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, requestedTeamAccount(event, user.id));
     const viewer: TurnsViewer = {
       accountId: acting.accountId,
       role: acting.role,
@@ -2920,16 +3048,21 @@ export default defineEventHandler(async (event) => {
       email: user.email ?? null,
     };
     const limit = queryValue(fullPath, "limit");
-    const answer = await readTurns(sql, viewer, {
-      sessionId: queryValue(fullPath, "session"),
-      day: queryValue(fullPath, "day"),
-      tool: queryValue(fullPath, "tool"),
-      guard: queryValue(fullPath, "guard"),
-      error: queryValue(fullPath, "error"),
-      account: queryValue(fullPath, "account"),
-      limit: limit && /^\d+$/.test(limit) ? Number(limit) : null,
-      turnId: turnOne ? turnOne[1]! : queryValue(fullPath, "turn"),
-    });
+    const answer = turnSummary
+      ? await readTurnSummary(sql, viewer, {
+          day: queryValue(fullPath, "day"),
+          account: queryValue(fullPath, "account"),
+        })
+      : await readTurns(sql, viewer, {
+          sessionId: queryValue(fullPath, "session"),
+          day: queryValue(fullPath, "day"),
+          tool: queryValue(fullPath, "tool"),
+          guard: queryValue(fullPath, "guard"),
+          error: queryValue(fullPath, "error"),
+          account: queryValue(fullPath, "account"),
+          limit: limit && /^\d+$/.test(limit) ? Number(limit) : null,
+          turnId: turnOne ? turnOne[1]! : queryValue(fullPath, "turn"),
+        });
     setResponseStatus(event, answer.status);
     return answer.body;
   }
@@ -3379,11 +3512,12 @@ export default defineEventHandler(async (event) => {
     }
     const sql = await getSql();
     const bundle = await buildExportBundle(sql, user.id);
-    return new Response(bundle.bytes as unknown as BodyInit, {
+    return new Response(bundle.stream, {
       status: 200,
       headers: {
         "Content-Type": "application/zip",
         "Content-Disposition": `attachment; filename="${bundle.filename}"`,
+        "Cache-Control": "private, no-store",
       },
     });
   }
@@ -4373,13 +4507,12 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 400);
       return { ok: false, error: input.error, code: "bad_request" };
     }
-    const quota = await checkQuota({ userId: user.id, scope: "inference", units: 1 });
+    const quota = await reserveInference({ userId: user.id });
     if (!quota.ok) {
       await recordUsage({ userId: user.id, scope: "inference", units: 0, ms: 0, status: "refused", code: quota.code ?? "quota", model: null });
       setResponseStatus(event, quota.code === "plan_required" ? 402 : 429);
       return { ok: false, error: quota.error, code: quota.code, plan: quota.plan, limit: quota.limit, used: quota.used };
     }
-    await recordUsage({ userId: user.id, scope: "inference", units: 1, ms: 0, status: "ok", model: null });
     const ownKey = await overrideFor(await getSql(), user.id);
     return boardBuildResponse(input, (fn) => withLlmOverride(ownKey, fn));
   }
@@ -4726,6 +4859,13 @@ export default defineEventHandler(async (event) => {
     if (hasDraft) dataPatch.draft = body.draft;
     if (hasDueDate) dataPatch.due_date = body.dueDate;
     let executionInfo: { projectId: string; created: boolean } | null = null;
+    // CR-85: set when the approve tap derived a follow-through card for this job.
+    let followThroughOut: FollowThrough | null = null;
+    // CR-85 (reviewer HOLD 17504 §2): set when this PATCH removed the
+    // persisted card — an approve that derives nothing, or a revocation. The
+    // reply then carries an explicit follow_through: null so the page clears
+    // any card still on screen.
+    let followThroughCleared = false;
     const sql = await getSql();
     // A stale approval (the text approved is no longer the current version) is refused
     // BEFORE anything is written: the job must not take an approval its document refuses.
@@ -4794,6 +4934,102 @@ export default defineEventHandler(async (event) => {
         } catch (exerr) {
           // Execution linkage is additive — the approval itself already landed.
           console.error("[buzzy/execution] board creation failed:", exerr instanceof Error ? exerr.message : exerr);
+        }
+      }
+      // CR-85 "Your next steps": derived at the moment of approval, from the
+      // exact text the person approved — the document is the only content
+      // input. The gate is deterministic (a date survives only as stated;
+      // ungrounded wording is labelled, never hidden); a model failure falls
+      // back to the derivation, and a document with neither stated dates nor
+      // actionable text yields no card at all (silence is honest). This is the
+      // SECOND jsonb merge: the dataPatch UPDATE above runs BEFORE the approve
+      // block, so follow_through cannot join it (reviewer pin 17488).
+      if (body.approved === true) {
+        try {
+          let ftSource = typeof body.draft === "string" ? body.draft : null;
+          if (!ftSource) {
+            // The client did not name the text: derive from the version the
+            // acceptance just accepted (its own stored text).
+            const accDoc = await acceptedDocumentForExecution(sql, user.id, id);
+            ftSource = accDoc ? accDoc.content : null;
+          }
+          if (ftSource && ftSource.trim()) {
+            const proposed = await proposeFollowThroughSteps({
+              approvedText: ftSource,
+              title: typeof rows[0].title === "string" ? String(rows[0].title) : null,
+              callChat: (messages, o) =>
+                chatCompletion(messages, {
+                  // The same light lane as slot extraction (BZ_EXTRACT_MODEL,
+                  // flash-lite default): the card's budget is the approve
+                  // round trip plus one fast call, never a slow one.
+                  model: process.env.BZ_EXTRACT_MODEL?.trim() || "google/gemini-3.1-flash-lite",
+                  temperature: 0.2,
+                  maxTokens: 600,
+                  timeoutMs: 6000,
+                  retry: false,
+                  ...o,
+                }),
+            });
+            const ft = composeFollowThrough(ftSource, proposed, {
+              jobId: id,
+              title: typeof rows[0].title === "string" ? String(rows[0].title) : null,
+            });
+            if (ft) {
+              if (ft.calendar_doc) {
+                // The dated steps materialize as ONE small calendar document
+                // on their own row — the job's canonical document and any
+                // calendar-turn row keep their versions, and existing events
+                // are never renumbered (re-approve replaces THIS row's version).
+                const ics = buildFollowThroughIcs(ft, new Date(), ft.source_title, id);
+                await materializeDraft(
+                  sql, user.id, id,
+                  ft.source_title ? `${ft.source_title} — next steps` : "Next steps",
+                  ics,
+                  { docId: ft.calendar_doc, type: "calendar", expert: "calendar", creator: user.id },
+                );
+              }
+              await sql`
+                UPDATE buzzy_jobs
+                SET data = COALESCE(data, '{}'::jsonb) || ${JSON.stringify({ follow_through: ft })}::jsonb,
+                    updated_at = now()
+                WHERE id = ${id} AND user_id = ${user.id}`;
+              followThroughOut = ft;
+            }
+            // CR-85 (reviewer HOLD 17504 §2): an approve that derives nothing
+            // must not leave the PREVIOUS card on file — it would stay on
+            // screen, come back on reload and stay in the prompt block.
+            // Remove the key (a separate jsonb write AFTER the approve gate,
+            // never in the dataPatch UPDATE above — reviewer pin 17488) and
+            // let the reply tell the page to clear the card. Fail-safe: a
+            // derivation error above leaves the old card alone rather than
+            // destroying it on a transient fault.
+            if (!followThroughOut) {
+              await sql`
+                UPDATE buzzy_jobs
+                SET data = COALESCE(data, '{}'::jsonb) - 'follow_through',
+                    updated_at = now()
+                WHERE id = ${id} AND user_id = ${user.id}`;
+              followThroughCleared = true;
+            }
+          }
+        } catch (fterr) {
+          // Follow-through is additive — the approval itself already landed.
+          console.error("[buzzy/follow-through] derivation failed:", fterr instanceof Error ? fterr.message : fterr);
+        }
+      }
+      // CR-85 (reviewer HOLD 17504 §2): revoking approval takes the card with
+      // it — the steps were derived for an approved document, and there is no
+      // longer an approved one.
+      if (body.approved === false) {
+        try {
+          await sql`
+            UPDATE buzzy_jobs
+            SET data = COALESCE(data, '{}'::jsonb) - 'follow_through',
+                updated_at = now()
+            WHERE id = ${id} AND user_id = ${user.id}`;
+          followThroughCleared = true;
+        } catch (fterr) {
+          console.error("[buzzy/follow-through] revoke clear failed:", fterr instanceof Error ? fterr.message : fterr);
         }
       }
     }
@@ -4884,7 +5120,21 @@ export default defineEventHandler(async (event) => {
       }
     }
     return {
-      job: { id: rows[0].id, title: rows[0].title, status: rows[0].status },
+      job: {
+        id: rows[0].id,
+        title: rows[0].title,
+        status: rows[0].status,
+        // CR-85: the derived card, so the Approve tap paints it without a
+        // second round trip. An explicit null (reviewer HOLD 17504 §2) =
+        // this approve derived nothing or approval was revoked — the
+        // persisted key is gone and the page must clear any card still on
+        // screen. Absent when this PATCH was not an approval at all.
+        ...(followThroughOut
+          ? { follow_through: followThroughOut }
+          : followThroughCleared
+            ? { follow_through: null }
+            : {}),
+      },
       ...(executionInfo ? { execution: executionInfo } : {}),
       ...(reminderChecks ? { reminderChecks } : {}),
       ...(proposalChecks ? { proposalChecks } : {}),
@@ -4904,6 +5154,7 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, requestedTeamAccount(event, user.id));
     const jobFilter = queryValue(fullPath, "jobId");
     const statusFilter = queryValue(fullPath, "status");
     const offsetRaw = Number(queryValue(fullPath, "offset") ?? "0");
@@ -4912,14 +5163,16 @@ export default defineEventHandler(async (event) => {
       SELECT d.id, d.job_id, d.title, d.type, d.status, d.current_version,
              d.expert, d.created_at, d.updated_at,
              (SELECT content FROM buzzy_document_versions v
-               WHERE v.doc_id = d.id AND v.version = d.current_version) AS content
+               WHERE v.doc_id = d.id AND v.version = d.current_version) AS content,
+             (SELECT artifact->>'contentType' FROM buzzy_document_versions v
+               WHERE v.doc_id = d.id AND v.version = d.current_version) AS original_content_type
       FROM buzzy_documents d
-      WHERE d.user_id = ${user.id}
+      WHERE d.user_id = ${acting.accountId}
         AND (${jobFilter}::text IS NULL OR d.job_id = ${jobFilter})
         AND (${statusFilter}::text IS NULL OR d.status = ${statusFilter})
       ORDER BY d.updated_at DESC, d.id DESC LIMIT 200 OFFSET ${offset}
     `;
-    return { documents: rows };
+    return { documents: rows.map((row) => ({ ...row, original_format: documentArtifactFormat(String(row.original_content_type ?? "")) })) };
   }
 
   // ── GET /api/buzzy/documents/:id?version=N — one document, chosen version ─
@@ -4931,9 +5184,10 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, requestedTeamAccount(event, user.id));
     const docs = await sql`
       SELECT id, job_id, title, type, status, current_version, accepted_version, expert, created_at, updated_at
-      FROM buzzy_documents WHERE id = ${docMatch[1]} AND user_id = ${user.id} LIMIT 1
+      FROM buzzy_documents WHERE id = ${docMatch[1]} AND user_id = ${acting.accountId} LIMIT 1
     `;
     if (!docs.length) {
       setResponseStatus(event, 404);
@@ -4945,7 +5199,7 @@ export default defineEventHandler(async (event) => {
     // renders always match it; unknown versions are a clean 404, never a
     // silent fall-through to the latest.
     const vrows = await sql`
-      SELECT version, content, created_at FROM buzzy_document_versions
+      SELECT version, content, artifact, created_at FROM buzzy_document_versions
       WHERE doc_id = ${docMatch[1]} AND version = ${Number.isFinite(version) ? version : -1} LIMIT 1
     `;
     if (!vrows.length) {
@@ -4991,6 +5245,57 @@ export default defineEventHandler(async (event) => {
       const text = infoSpec ? infographicToText(infoSpec) : String(vrows[0].content ?? "");
       const base = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "document";
       const versionTag = `-v${vrows[0].version}`;
+      if (format === "xlsx" || format === "pptx") {
+        // #783 and BZ026: a sheet and a slide deck are BINARY renders, so no conversion of the
+        // stored text can reproduce them. Each version keeps the file that was made for it, and
+        // that file is what its link serves: never another version's bytes.
+        const refuse = (code: "not_that_file" | "original_file_unavailable") => {
+          setResponseStatus(event, 422);
+          return {
+            error:
+              code === "original_file_unavailable"
+                ? "The original file was not saved for that version. Create a new spreadsheet or presentation to download it in its original format."
+                : format === "xlsx"
+                  ? "This document is not a spreadsheet — only a sheet exports as .xlsx. The Word, PDF and Markdown downloads still work."
+                  : "This document is not a slide deck — only a presentation exports as .pptx. The Word, PDF and Markdown downloads still work.",
+            code,
+          };
+        };
+        const file = (bytesB64: string, contentType: string, filename: string) =>
+          new Response(Buffer.from(bytesB64, "base64") as unknown as BodyInit, {
+            status: 200,
+            headers: {
+              "Content-Type": contentType,
+              "Content-Disposition": `attachment; filename="${filename}"`,
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        const own = vrows[0].artifact as DocumentArtifact | null;
+        if (own?.bytesB64) {
+          if (documentArtifactFormat(own.contentType) !== format) return refuse("not_that_file");
+          // The name the card showed, with the version, as every other export names itself.
+          const named = String(own.filename || "").replace(/\.(?:xlsx|pptx)$/i, "").replace(/[^a-zA-Z0-9._ -]+/g, "-") || base;
+          return file(own.bytesB64, own.contentType, `${named}${versionTag}.${format}`);
+        }
+        // A document saved before versions kept their files has only the one on its job. That
+        // may stand in for the current version, and only when no version kept a file of its own.
+        const kept = await sql`
+          SELECT 1 AS one FROM buzzy_document_versions
+          WHERE doc_id = ${docMatch[1]} AND artifact IS NOT NULL LIMIT 1
+        `;
+        if (kept.length || Number(vrows[0].version) !== Number(docs[0].current_version)) return refuse("original_file_unavailable");
+        const artifactRows = await sql`
+          SELECT data->'artifact' AS artifact FROM buzzy_jobs
+          WHERE id = ${String(docs[0].job_id ?? "")} AND user_id = ${acting.accountId} LIMIT 1
+        `;
+        const artifact = (artifactRows[0]?.artifact ?? null) as
+          | { filename?: string; bytesB64?: string; contentType?: string }
+          | null;
+        const wanted =
+          format === "xlsx" ? /spreadsheetml\.sheet/i : /presentationml\.presentation/i;
+        if (!artifact?.bytesB64 || !wanted.test(String(artifact.contentType ?? ""))) return refuse("not_that_file");
+        return file(artifact.bytesB64, String(artifact.contentType), String(artifact.filename || `${base}${versionTag}.${format}`));
+      }
       if (format === "md") {
         return new Response(text, {
           status: 200,
@@ -5037,7 +5342,7 @@ export default defineEventHandler(async (event) => {
         // fallback, exactly like an account with no kit.
         let exportBrand: RenderBrand | undefined;
         try {
-          exportBrand = brandForRender(await getBrandKit(sql, user.id));
+          exportBrand = brandForRender(await getBrandKit(sql, acting.accountId));
         } catch {
           exportBrand = undefined;
         }
@@ -5146,7 +5451,8 @@ export default defineEventHandler(async (event) => {
       };
     }
 
-    return { document: { ...docs[0], content: vrows[0].content, version: vrows[0].version }, versions };
+    return { document: { ...docs[0], content: vrows[0].content, version: vrows[0].version,
+      original_format: documentArtifactFormat(String((vrows[0].artifact as DocumentArtifact | null)?.contentType ?? "")) }, versions };
   }
 
   // ── POST /api/buzzy/documents/:id/edit — owner manual edit (BZ-F016) ──
@@ -5329,7 +5635,14 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 500);
       return { error: "The picture could not be filed. Nothing was written to the board.", code: "store_failed" };
     }
-    await sql`UPDATE buzzy_assets SET job_id = ${jobId}, session_id = ${boardId} WHERE user_id = ${user.id} AND id = ${stored.id}`;
+    await sql`UPDATE buzzy_assets SET job_id = COALESCE(job_id, ${jobId}), session_id = COALESCE(session_id, ${boardId})
+      WHERE user_id = ${user.id} AND id = ${stored.id}`;
+    // A deduplicated PNG can belong to another project already; keep this
+    // document's board filing discoverable without moving that original file.
+    await recordProjectImage(sql, user.id, jobId, {
+      id: stored.id, name: `infographic-${docCard[1].replace(/^doc_/, "").slice(0, 60)}.png`,
+      bytes: stored.bytes, type: parsedShot[1] as string,
+    });
 
     // The card: the same picture the page shows, sized to the board. Width is
     // fixed so a poster and a slide read the same on the board; the height comes
@@ -5391,7 +5704,8 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    const owned = await sql`SELECT id, current_version FROM buzzy_documents WHERE id = ${docDiff[1]} AND user_id = ${user.id} LIMIT 1`;
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, requestedTeamAccount(event, user.id));
+    const owned = await sql`SELECT id, current_version FROM buzzy_documents WHERE id = ${docDiff[1]} AND user_id = ${acting.accountId} LIMIT 1`;
     if (!owned.length) {
       setResponseStatus(event, 404);
       return { error: "Document not found", code: "not_found" };
@@ -5427,9 +5741,10 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, requestedTeamAccount(event, user.id));
     const docs = await sql`
       SELECT id, job_id, title, status, current_version, accepted_version, created_at, updated_at
-      FROM buzzy_documents WHERE id = ${docPack[1]} AND user_id = ${user.id} LIMIT 1
+      FROM buzzy_documents WHERE id = ${docPack[1]} AND user_id = ${acting.accountId} LIMIT 1
     `;
     if (!docs.length) {
       setResponseStatus(event, 404);
@@ -5659,9 +5974,10 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, requestedTeamAccount(event, user.id));
     const docs = await sql`
       SELECT id, job_id, title, status, current_version, accepted_version, expert
-      FROM buzzy_documents WHERE id = ${docSheet[1]} AND user_id = ${user.id} LIMIT 1
+      FROM buzzy_documents WHERE id = ${docSheet[1]} AND user_id = ${acting.accountId} LIMIT 1
     `;
     if (!docs.length) {
       setResponseStatus(event, 404);
@@ -5675,7 +5991,7 @@ export default defineEventHandler(async (event) => {
     `;
     const decisions = await sql`
       SELECT version, action, role, note, created_at FROM buzzy_document_decisions
-      WHERE doc_id = ${doc.id} AND user_id = ${user.id}
+      WHERE doc_id = ${doc.id} AND user_id = ${acting.accountId}
       ORDER BY created_at DESC LIMIT 10
     `;
     const review = (() => {
@@ -5731,7 +6047,8 @@ export default defineEventHandler(async (event) => {
     // BZ-F034: a teammate acts on the OWNER's account through membership, and
     // the action itself is authorized by role or an explicit delegation (with
     // its cap) — scope is never granted by being signed in.
-    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null);
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null,
+      requestedTeamAccount(event, user.id));
     const needAction = action === "accept" ? "accept_document" : action === "request_changes" ? "request_changes" : "read";
     const docs = await sql`
       SELECT id, job_id, title, status, current_version, accepted_version
@@ -5984,6 +6301,47 @@ export default defineEventHandler(async (event) => {
   // Members are real signed-in accounts. The owner's data stays keyed by the
   // owner's id; a member request resolves to it THROUGH membership. Every
   // owner-only action is gated by canPerform(), not by prose.
+  // Selection is an explicit write. Joining a team never changes this cookie.
+  if (path === "/api/buzzy/team/account" && (method === "GET" || method === "POST")) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    let selected = requestedTeamAccount(event, user.id) || user.id;
+    if (method === "POST") {
+      const origin = getHeader(event, "origin");
+      if (origin && origin !== new URL(event.req.url).origin) {
+        setResponseStatus(event, 403);
+        return { error: "Choose an account from BeeZilla.", code: "bad_origin" };
+      }
+      const body = await event.req.json().catch(() => null) as { owner?: unknown } | null;
+      if (!body || typeof body.owner !== "string" || !body.owner) {
+        setResponseStatus(event, 400);
+        return { error: "Choose My account or a team.", code: "account_required" };
+      }
+      const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, body.owner);
+      selected = acting.accountId;
+      setCookie(event, TEAM_ACCOUNT_COOKIE, JSON.stringify({ userId: user.id, ownerId: selected }), {
+        path: "/api/buzzy", httpOnly: true, sameSite: "strict", secure: new URL(event.req.url).protocol === "https:",
+      });
+    }
+    const teams = await sql`
+      SELECT m.owner_user_id, m.role, u.email, u.name
+      FROM buzzy_team_members m JOIN "user" u ON u.id = m.owner_user_id
+      WHERE m.member_user_id = ${user.id} AND m.status = 'active'
+      ORDER BY u.email, m.owner_user_id
+    `;
+    const accounts = [
+      { accountId: user.id, email: user.email ?? null, name: "My account", role: "owner" },
+      ...teams.map((m) => ({ accountId: m.owner_user_id, email: m.email, name: m.name, role: m.role })),
+    ];
+    if (selected === "self") selected = user.id;
+    return { ok: true, selectedAccount: selected, accounts,
+      available: accounts.some((a) => a.accountId === selected) };
+  }
+
   if (path === "/api/buzzy/team" && method !== "POST") {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
     if (!user) {
@@ -5992,19 +6350,26 @@ export default defineEventHandler(async (event) => {
     }
     const sql = await getSql();
     const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null,
-      queryValue(fullPath, "owner"));
+      requestedTeamAccount(event, user.id));
     const own = await sql`
       SELECT id, email, role, status, invited_at, accepted_at
-      FROM buzzy_team_members WHERE owner_user_id = ${user.id}
+      FROM buzzy_team_members WHERE owner_user_id = ${acting.accountId}
       ORDER BY invited_at DESC
     `;
     const belonging = await sql`
-      SELECT m.id, m.owner_user_id, m.role, m.status, m.accepted_at
-      FROM buzzy_team_members m WHERE m.member_user_id = ${user.id} AND m.status = 'active'
+      SELECT m.id, m.owner_user_id, m.role, m.status, m.accepted_at, u.name AS owner_name, u.email AS owner_email
+      FROM buzzy_team_members m JOIN "user" u ON u.id = m.owner_user_id
+      WHERE m.member_user_id = ${user.id} AND m.status = 'active'
+      ORDER BY u.email, m.owner_user_id
     `;
     return {
       ok: true,
-      acting: { accountId: acting.accountId, role: acting.role, isOwner: acting.role === "owner" },
+      acting: { accountId: acting.accountId, role: acting.role, isOwner: acting.role === "owner",
+        canManageTeam: canPerform(acting.role, "manage_team") },
+      accounts: [
+        { accountId: user.id, email: user.email ?? null, name: "My account", role: "owner" },
+        ...belonging.map((m) => ({ accountId: m.owner_user_id, email: m.owner_email, name: m.owner_name, role: m.role })),
+      ],
       members: own,
       memberOf: belonging,
       roles: {
@@ -6024,7 +6389,8 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null);
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null,
+      requestedTeamAccount(event, user.id));
     const deny = guard("manage_team", acting);
     if (deny) {
       setResponseStatus(event, 403);
@@ -6155,7 +6521,8 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null);
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null,
+      requestedTeamAccount(event, user.id));
     const deny = guard("manage_team", acting);
     if (deny) {
       setResponseStatus(event, 403);
@@ -6189,7 +6556,7 @@ export default defineEventHandler(async (event) => {
     }
     const sql = await getSql();
     const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null,
-      queryValue(fullPath, "owner"));
+      requestedTeamAccount(event, user.id));
     const jobs = await sql<{ n: number }>`
       SELECT count(*)::int AS n FROM buzzy_jobs WHERE user_id = ${acting.accountId}
     `;
@@ -6216,7 +6583,8 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null);
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null,
+      requestedTeamAccount(event, user.id));
     const deny = guard("manage_team", acting);
     if (deny) {
       setResponseStatus(event, 403);
@@ -6277,7 +6645,8 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null);
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null,
+      requestedTeamAccount(event, user.id));
     const member = await sql`
       SELECT id FROM buzzy_team_members WHERE id = ${delegationList[1]} AND owner_user_id = ${acting.accountId} LIMIT 1
     `;
@@ -6301,7 +6670,8 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null);
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null,
+      requestedTeamAccount(event, user.id));
     const deny = guard("manage_team", acting);
     if (deny) {
       setResponseStatus(event, 403);
@@ -6547,23 +6917,34 @@ export default defineEventHandler(async (event) => {
       ? body.idempotencyKey.trim().slice(0, 80)
       : `out_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
     const sql = await getSql();
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, requestedTeamAccount(event, user.id));
     // Retry idempotent: the same key returns the same action, never a duplicate.
     const prior = await sql`
       SELECT id, status, doc_id, version, recipient, receipt FROM buzzy_outbound_actions
-      WHERE user_id = ${user.id} AND idempotency_key = ${idempotencyKey} LIMIT 1
+      WHERE user_id = ${acting.accountId} AND idempotency_key = ${idempotencyKey} LIMIT 1
     `;
     if (prior.length) {
       return { ok: true, created: false, action: prior[0] };
     }
     const docs = await sql`
       SELECT id, title, status, current_version, accepted_version FROM buzzy_documents
-      WHERE id = ${m[1]} AND user_id = ${user.id} LIMIT 1
+      WHERE id = ${m[1]} AND user_id = ${acting.accountId} LIMIT 1
     `;
     if (!docs.length) {
       setResponseStatus(event, 404);
       return { error: "Document not found", code: "not_found" };
     }
     const doc = docs[0];
+    const spaces = await sql<{ company_id: string | null }>`
+      SELECT j.company_id FROM buzzy_documents d
+      LEFT JOIN buzzy_jobs j ON j.id = d.job_id AND j.user_id = d.user_id
+      WHERE d.id = ${doc.id} AND d.user_id = ${acting.accountId} LIMIT 1
+    `;
+    const permission = await authorize(sql as never, acting, "send_outbound", { companyId: spaces[0]?.company_id ?? null });
+    if (!permission.allowed) {
+      setResponseStatus(event, 403);
+      return { error: permission.reason, code: "role_denied", role: acting.role, via: permission.via };
+    }
     if (doc.status !== "accepted" || doc.accepted_version == null) {
       setResponseStatus(event, 409);
       return { error: "Only an accepted version can be sent or shared — accept it first.", code: "not_accepted" };
@@ -6571,7 +6952,7 @@ export default defineEventHandler(async (event) => {
     const id = `out_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
     await sql`
       INSERT INTO buzzy_outbound_actions (id, user_id, doc_id, version, kind, recipient, status, idempotency_key)
-      VALUES (${id}, ${user.id}, ${doc.id}, ${doc.accepted_version}, ${kind}, ${recipient}, 'pending', ${idempotencyKey})
+      VALUES (${id}, ${acting.accountId}, ${doc.id}, ${doc.accepted_version}, ${kind}, ${recipient}, 'pending', ${idempotencyKey})
     `;
     setResponseStatus(event, 201);
     return {
@@ -6595,28 +6976,31 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, requestedTeamAccount(event, user.id));
     const rows = await sql<{ id: string; doc_id: string; version: number; kind: string; recipient: string; status: string }>`
       SELECT id, doc_id, version, kind, recipient, status FROM buzzy_outbound_actions
-      WHERE id = ${outboundDecide[1]} AND user_id = ${user.id} LIMIT 1
+      WHERE id = ${outboundDecide[1]} AND user_id = ${acting.accountId} LIMIT 1
     `;
     if (!rows.length) {
       setResponseStatus(event, 404);
       return { error: "That action isn't on your account.", code: "not_found" };
     }
     const action = rows[0];
-    if (outboundDecide[2] === "cancel") {
-      await sql`UPDATE buzzy_outbound_actions SET status = 'cancelled', decided_at = now(),
-                receipt = ${JSON.stringify({ result: "cancelled by owner", at: new Date().toISOString() })}::jsonb
-                WHERE id = ${action.id} AND user_id = ${user.id}`;
-      return { ok: true, action: { ...action, status: "cancelled" } };
-    }
-    // BZ-F034: sending is authorized by role or an explicit delegation, in the
-    // acting account's scope — never merely because the caller is signed in.
-    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null);
-    const sendDecision = await authorize(sql as never, acting, "send_outbound", {});
+    const spaces = await sql<{ company_id: string | null }>`
+      SELECT j.company_id FROM buzzy_documents d
+      LEFT JOIN buzzy_jobs j ON j.id = d.job_id AND j.user_id = d.user_id
+      WHERE d.id = ${action.doc_id} AND d.user_id = ${acting.accountId} LIMIT 1
+    `;
+    const sendDecision = await authorize(sql as never, acting, "send_outbound", { companyId: spaces[0]?.company_id ?? null });
     if (!sendDecision.allowed) {
       setResponseStatus(event, 403);
       return { error: sendDecision.reason, code: "role_denied", role: acting.role, via: sendDecision.via };
+    }
+    if (outboundDecide[2] === "cancel") {
+      await sql`UPDATE buzzy_outbound_actions SET status = 'cancelled', decided_at = now(),
+                receipt = ${JSON.stringify({ result: "cancelled by owner", at: new Date().toISOString() })}::jsonb
+                WHERE id = ${action.id} AND user_id = ${acting.accountId}`;
+      return { ok: true, action: { ...action, status: "cancelled" } };
     }
     // Approve: re-verify the pinned version is still the accepted one — a
     // material change since preview invalidates this approval (QA-16/QA-20).
@@ -6627,7 +7011,7 @@ export default defineEventHandler(async (event) => {
     if (!docs.length || docs[0].status !== "accepted" || docs[0].accepted_version !== action.version) {
       await sql`UPDATE buzzy_outbound_actions SET status = 'cancelled', decided_at = now(),
                 receipt = ${JSON.stringify({ result: "invalidated: the accepted version changed since preview", at: new Date().toISOString() })}::jsonb
-                WHERE id = ${action.id} AND user_id = ${user.id}`;
+                WHERE id = ${action.id} AND user_id = ${acting.accountId}`;
       setResponseStatus(event, 409);
       return {
         error: "What you previewed is no longer the accepted version — review the latest and approve again.",
@@ -6668,7 +7052,7 @@ export default defineEventHandler(async (event) => {
     await sql`
       UPDATE buzzy_outbound_actions SET status = 'blocked', decided_at = now(),
         receipt = ${JSON.stringify(receipt)}::jsonb
-      WHERE id = ${action.id} AND user_id = ${user.id}
+      WHERE id = ${action.id} AND user_id = ${acting.accountId}
     `;
     return {
       ok: true,
@@ -6685,9 +7069,10 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
+    const acting = await resolveActingAccount(sql as never, user.id, user.email ?? null, requestedTeamAccount(event, user.id));
     const rows = await sql`
       SELECT id, doc_id, version, kind, recipient, status, receipt, created_at, decided_at
-      FROM buzzy_outbound_actions WHERE user_id = ${user.id}
+      FROM buzzy_outbound_actions WHERE user_id = ${acting.accountId}
       ORDER BY created_at DESC LIMIT 100
     `;
     return { actions: rows };
@@ -6883,7 +7268,9 @@ export default defineEventHandler(async (event) => {
     const job = rows[0] as { id: string; title: string; status: string | null; data: Record<string, unknown> };
     const assets = await sql`
       SELECT id, filename, content_type, bytes, created_at FROM buzzy_assets
-      WHERE user_id = ${user.id} AND job_id = ${jobId} ORDER BY created_at ASC`;
+      WHERE user_id = ${user.id} AND (job_id = ${jobId}
+        OR (content_type LIKE 'image/%' AND id::text = ANY(${projectImageAssetIds(job.data ?? {})}::text[])))
+      ORDER BY created_at ASC`;
     const artifacts = (job.data?.artifact ?? null) as unknown;
     const session = await sql`
       SELECT id, title FROM buzzy_sessions WHERE user_id = ${user.id} AND job_id = ${jobId}

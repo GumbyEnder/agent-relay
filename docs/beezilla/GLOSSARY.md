@@ -35,6 +35,7 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **scheduled job** | A repeating instruction BeeZilla runs for one person (daily, weekly or monthly); every run lands as a draft for approval, never a sent thing | "reminder" for the stored thing (a reminder is what the person asks for), "cron job" |
 | **job** | A piece of work BeeZilla keeps (`buzzy_jobs`): a conversation's project, a document, a coding project | "task" |
 | **Library** | Where finished work lives, every version kept | "Work tab" |
+| **Team account** | The account chosen in the account menu or Share → Selected team: My account or an active team. The browser remembers it for team management, document review and outbound approvals. Joining a team never changes the choice; profile, billing and other personal settings remain yours | "company", "colony" for an account |
 | **recipe** | A saved, re-runnable chain of steps made on the Idea Board | "workflow", "template" in UI copy |
 | **Honey Drops** | BeeZilla's credits; the place where they live is called **Honey** | "credits", "tokens" in UI copy |
 | **modes** | Open (green), Advocate (yellow), Lockdown (red): what may leave BeeZilla and be shared. Everyone starts on Advocate; Open asks first (`docs/decisions/the-modes-do-what-they-say.md`) | "privacy setting" alone |
@@ -42,6 +43,10 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **send back** | Offer a board's owner what you added or improved on your copy; they accept or decline. Removals are never sent | "pull request", "merge" in UI copy |
 | **the cloud** | The person's BeeZilla account on the website (beezilla.net), as seen from the BeeZilla app on a computer | "server", "remote", "sync server" in UI copy |
 | **this computer** | The BeeZilla app on the person's computer (`BZ_RUNTIME=local`) and what it keeps | "local version", "client", "device" in UI copy |
+| **Chat card** | The card on the Idea Board that holds the chat with BeeZilla (id `chat`) | "conversation card", "Conversation" in UI copy |
+| **How it works box** | The small card beside the Chat card that draws each command's real steps and model calls (`boardTrace.ts`, `board-trace.js`) | "trace", "orchestration view" in UI copy |
+| **inference** | One call to an AI model: drawn as a blue striped line from the model into the step it answered | "LLM call", "completion" in UI copy |
+| **the BeeZilla folder** | Documents › BeeZilla in the BeeZilla app on a computer: everything BeeZilla keeps, as files laid out like Memory (`localFolder.ts`) | "export", "mirror", "cache" in UI copy |
 | **comes down** | What happens by itself to everything in the cloud: it arrives on every linked computer (`docs/beezilla/CLOUD-SYNC.md`) | "sync" alone, "download" |
 | **Push to the cloud** | What the person chooses, item by item and with a yes, to put something made on the computer into their cloud account | "upload", "sync", "backup" in UI copy |
 | **link a computer** | Connect the BeeZilla app on a computer to an account: a code shown on the computer, a yes on the website | "pair", "register a device" |
