@@ -19,7 +19,7 @@
  * nobody is told a splice happened when it did not.
  */
 import { getSql } from "@/lib/db";
-import { gatedMusic, storeAudio } from "./music";
+import { makeSong, storeSong } from "./music";
 
 export interface MusicPlan {
   prompt: string;
@@ -284,13 +284,12 @@ export async function renderTrack(
   `;
   const beforeId = prior[0] ? Number(prior[0].id) : null;
 
-  const made = await gatedMusic(userId, prompt, plan.seconds * 1000);
+  const made = await makeSong(userId, prompt, plan.seconds * 1000, { instrument: plan.instruments[0], sung: !!plan.lyrics.trim() });
   if (!made.ok || !made.bytes) {
     return { ok: false, code: made.code, error: made.error };
   }
 
-  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-  const stored = await storeAudio(userId, made.bytes, `music-${stamp}.mp3`, made.contentType || "audio/mpeg");
+  const stored = await storeSong(userId, made);
   const url = `/api/buzzy/assets/${stored.id}`;
 
   const note = isEdit

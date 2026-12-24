@@ -25,7 +25,7 @@
 
   var MODES = ["lockdown", "advocate", "open"];
   var NAMES = { lockdown: "Lockdown", advocate: "Advocate", open: "Open" };
-  var RULES = [["auto", "Always yes"], ["ask", "Ask me"], ["never", "Never"]];
+  var RULES = [["auto", "Always yes", "check"], ["ask", "Ask me", "bell"], ["never", "Never", "close"]];
   var FEW = 5;               // lines of a list before "Show more"
   var FAILED = "That didn't save. Try again in a moment.";
 
@@ -412,6 +412,7 @@
       b.type = "button";
       b.setAttribute("role", "radio");
       b.setAttribute("data-rule", o[0]);
+      b.setAttribute("data-bz-icon", o[2]);
       if (k.locked && o[0] === "auto") b.setAttribute("aria-disabled", "true");
       row.appendChild(b);
     });

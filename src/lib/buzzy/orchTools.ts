@@ -222,6 +222,15 @@ export const ORCH_TOOLS: readonly OrchToolSpec[] = Object.freeze([
     withheldReason: "it draws on the conversation's board, and a run has no conversation board.",
   },
   {
+    // CR-40 (#594), answer (b): the note a CHAT turn may add to the person's board.
+    // The page performs the add beside them (whiteboard.js act "note"), so — like
+    // draw_board — a flow run has no board to write on and it stays declared here.
+    name: "add_idea_board_note",
+    scope: "internal-write",
+    runnable: false,
+    withheldReason: "it adds a card to the conversation's board, and a run has no conversation board.",
+  },
+  {
     name: "make_agent",
     scope: "internal-write",
     runnable: false,

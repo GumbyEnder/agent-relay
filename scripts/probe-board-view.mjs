@@ -155,6 +155,9 @@ const said = (reply, re) => re.test(String(reply || "").replace(/[’‘]/g, "'"
 
 // 3. Rest on a card, cross another on the way to the Send button, click Send.
 {
+  // The answers put cards of their own on the board, and it moves to show them: bring all of them in sight again.
+  await page.evaluate(() => { window.BeeZillaWhiteboard.current().fit(); });
+  await page.waitForTimeout(500);
   const rest = await centre("Bake the sponge");
   const cross = await centre("Bake sale poster");
   await page.mouse.move(rest.x, rest.y, { steps: 4 });

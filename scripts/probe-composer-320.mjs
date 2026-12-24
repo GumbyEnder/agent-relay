@@ -60,7 +60,8 @@ for (const width of [360, 320]) {
         return route.fulfill({ status: 404, body: "" });
       });
       await page.goto(origin + "/buzzy/orchestrate");
-      for (const name of [...sheetNames, "agents.css", "shapes.css"]) {
+      // buttons.css and icons.css are on every page (nav.js): every button's size, shape and icon come from there.
+      for (const name of [...sheetNames, "agents.css", "shapes.css", "icons.css", "buttons.css"]) {
         await page.addStyleTag({ content: source(name) });
       }
       await page.evaluate(() => {
@@ -70,7 +71,7 @@ for (const width of [360, 320]) {
         document.getElementById("chatSend").disabled = false;
       });
       await page.addScriptTag({ content: fit });
-      for (const name of ["privacy.js", "whiteboard.js", "voice-stage.js", "shapes.js"]) {
+      for (const name of ["privacy.js", "whiteboard.js", "voice-stage.js", "shapes.js", "buttons.js"]) {
         await page.addScriptTag({ content: source(name) });
       }
       await page.setViewportSize({ width, height: 800 });

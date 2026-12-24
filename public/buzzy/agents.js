@@ -172,7 +172,7 @@
   }
   var ICON_PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
   var ICON_CHEV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
-  var ICON_MORE = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>';
+  var ICON_MORE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10h4v4H3zM10 10h4v4h-4zM17 10h4v4h-4z"/></svg>';
   // The Hive's logo: three cells of a honeycomb, drawn from their centres so the corners are exact.
   // A stand-in until there is a designed logo, which replaces this one line and nothing else.
   function hexPath(cx, cy, r) {
@@ -720,6 +720,7 @@
     var box = el("span", "bz-faces" + (who.length > 1 ? " bz-faces-many" : ""), { role: "img" });
     box.style.setProperty("--s", (px || 24) + "px");
     box.setAttribute("aria-label", who.length > 1 ? namesOf(who) + " spoke here" : namesOf(who));
+    box.title = box.getAttribute("aria-label");
     who.slice(0, 3).forEach(function (p) { box.appendChild(faceOf(p, px || 24)); });
     if (who.length > 3) box.appendChild(words("span", "bz-faces-more", "+" + (who.length - 3)));
     return box;
@@ -925,7 +926,7 @@
     x.innerHTML = "&#10005;";
     head.appendChild(x);
     hiveWin.appendChild(head);
-    var trade = el("a", "bzh-trade", { href: HIVE_PAGE });
+    var trade = el("a", "primary bzh-trade", { href: HIVE_PAGE, "data-bz-icon": "comb" });
     trade.appendChild(words("strong", "", "Trade with other people\u2019s BeeZillas"));
     trade.appendChild(words("span", "bzh-waits", ""));
     trade.addEventListener("click", function (e) {

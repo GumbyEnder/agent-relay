@@ -24,7 +24,7 @@
   padding: 1.1rem 1.2rem 1.5rem;
   border-radius: 16px;
   border: 1px solid #262626;
-  background: radial-gradient(130% 160% at 10% 0%, #191919 0%, #121212 55%, #0E0E0E 100%);
+  background: #131313;
 }
 .vs-mic-col { display: flex; flex-direction: row; align-items: center; gap: 0.9rem; flex: 0 0 auto; }
 .vs-mic {
@@ -45,7 +45,6 @@
 }
 .vs-mic svg { width: 1.9rem; height: 1.9rem; fill: #FFF8E1; filter: drop-shadow(0 1px 1px rgba(0,0,0,0.25)); }
 .vs-mic:hover { transform: scale(1.03); }
-.vs-mic:active { transform: scale(0.98); }
 .vs-mic:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
 .voice-stage.vs-hot .vs-mic { box-shadow: 0 0 0 10px color-mix(in srgb, var(--bz-accent) 16%, transparent), 0 0 34px color-mix(in srgb, var(--bz-accent) 75%, transparent); }
 .voice-stage .vs-wave { display: block; width: auto; flex: 1 1 auto; height: 2.2rem; max-width: 9rem; }
@@ -82,17 +81,8 @@
   position: absolute;
   right: 1rem;
   bottom: 0.7rem;
-  min-height: 0;
-  padding: 0.2rem 0.6rem;
-  border: 1px solid #333;
-  border-radius: 999px;
-  background: transparent;
-  color: #A9A9A9;
-  font: inherit;
-  font-size: 0.72rem;
   cursor: pointer;
 }
-.vs-end:hover { color: var(--bzag-text, var(--bz-accent)); border-color: var(--bz-accent); }
 /* 'End voice' only exists while a session is live (paintVoice toggles it). */
 .vs-end.hidden { display: none; }
 .vs-board { min-width: 0; display: flex; }

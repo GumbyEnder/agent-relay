@@ -134,13 +134,19 @@ check("…and at rest on the page it is one", declared(".composer-card .talk-fie
 check("open, the buttons take the whole next line", declared(".talk-bar", "flex-wrap") === "wrap" && /^1 0 100%$/.test(declared(".talk-bar.is-open .talk-extras", "flex") || ""));
 check("wireTalkBar opens it on focus and lets it go only when it is empty, left and nothing is pressed",
   /input\.addEventListener\("focus", settle\)/.test(talkHtml) && /if \(\(!open && pressing\) \|\|/.test(talkHtml));
-// One variable, --bar-ctl, gives every control its height: beside or below the box, and in the open
-// board's top edge. A number of its own on any of them is how they came to be five different heights.
-check("that height is 44px, the least a finger needs, on every screen", all.filter((r) => r.decls["--bar-ctl"]).every((r) => r.decls["--bar-ctl"] === "2.75rem") && !!declared(".talk-bar", "--bar-ctl"));
-const row = { "the clip": ".talk-icon", "See board": ".ob-see-board", "the privacy button": ".talk-extras .privacy-btn", "Fold away and the board's other buttons": "#obBoard .wb-tools .wb-btn" };
+// They are ordinary buttons, and buttons.css gives every one of those the same height, --btn-h: 32px, the
+// Feedback button's (owner, 2026-12-23: "I think the feedback button has the right size and shape … Let's just
+// do that across the board"), and 44px where a finger presses. A height of its own on one of them would do
+// nothing there, so none is written: that is how they came to be five different heights.
+const buttons = read("public/buzzy/buttons.css").replace(/\/\*[\s\S]*?\*\//g, "");
+check("every button has one height, --btn-h, whatever a page says", /\n {2}height: auto !important;\s*min-height: var\(--btn-h\) !important;/.test(buttons) && /:root \{\s*--btn-h: 2rem;/.test(buttons));
+check("44px, the least a finger needs, on a phone and on any touch screen", /@media \(max-width: 640px\), \(pointer: coarse\) \{ :root \{ --btn-h: 2\.75rem;/.test(buttons));
+const row = { "the clip": ".talk-icon", "See board": ".ob-see-board", "the privacy button": ".privacy-btn", "Fold away and the board's other buttons": ".wb-tools .wb-btn" };
+const notButtons = (buttons.match(/\n:where\(button, [\s\S]*?\):not\(:where\(([\s\S]*?)\)\)\s*\{/) || [])[1] || "";
 for (const [what, selector] of Object.entries(row)) {
-  const given = all.filter((r) => r.selector === selector || r.selector.startsWith(selector + ".")).flatMap((r) => [r.decls.height, r.decls["min-height"]]).filter((v) => v && v !== "0" && v !== "auto");
-  check(`${what}: as tall as the others (--bar-ctl)`, given.length > 0 && given.every((h) => /^var\(--bar-ctl(, 2\.75rem)?\)$/.test(h)), given.join(", ") || "no height set");
+  const name = selector.split(" ").pop();
+  const own = all.filter((r) => r.selector.endsWith(name)).flatMap((r) => [r.decls.height, r.decls["min-height"]]).filter((v) => v && v !== "0" && v !== "auto");
+  check(`${what}: an ordinary button, with no height of its own`, notButtons !== "" && !notButtons.includes(name) && own.length === 0, own.join(", "));
 }
 const stage = read("public/buzzy/voice-stage.js");
 check("See board stands right after the clip, so between it and the privacy button",

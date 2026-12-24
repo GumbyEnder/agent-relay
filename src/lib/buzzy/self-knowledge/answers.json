@@ -469,7 +469,7 @@
   {
     "id": "sk-022",
     "q": "Can BeeZilla send emails for me?",
-    "a": "Not yet. No email sending is set up, so BeeZilla never claims it sent anything. Invitations and approvals say plainly that nothing was sent.",
+    "a": "Not yet. The sender is wired but delivery stays off until the owner switches it on, so BeeZilla never claims it sent anything. Invitations and approvals say plainly that nothing was sent.",
     "sources": [
       {
         "file": "src/lib/buzzy/chat.nitro.ts",
@@ -477,14 +477,14 @@
       },
       {
         "file": "docs/BEEZILLA-CAPABILITIES.md",
-        "symbol": "No outbound mail channel is wired."
+        "symbol": "delivery stays off until the owner switches it on"
       }
     ],
     "surfaces": [
       "website",
       "desktop"
     ],
-    "limits": "Sending email is planned, not built."
+    "limits": "The sender is built; delivery stays off until the owner enables it (BZ_MAIL_DELIVERY)."
   },
   {
     "id": "sk-023",
@@ -512,7 +512,7 @@
   {
     "id": "sk-024",
     "q": "What are the privacy modes?",
-    "a": "Advocate (where everyone starts): BeeZilla looks through boards people share openly for work that could help you, and shows it on the Inspiration wall as \"Opportunities for you\". It compares them only with conversations it can tell are work, and leaves private ones out first. Those boards come from people who chose to share with everyone, not from a team, and seeing them does not join you to anything. Your own work stays private, and once you say yes BeeZilla can trade for you on the Hive, where others can't see who you are. Lockdown: no web lookups, no music, picture or 3D makers, no Inspiration wall, nothing to the Hive, nothing can be shared (what you shared stops; afterwards document links work again by themselves, boards and page links need a new yes), and the app pushes none of your work to the cloud; your messages still reach the AI provider that answers you, and any voice goes through BeeZilla's speech AI; with your own AI key, yours, or it is off. Open: your boards, and the pictures, music and 3D models on them, are shared with everyone signed in to BeeZilla, so they can build on your work and send you back positive changes. Switching to Open asks you first.",
+    "a": "Advocate (where everyone starts): BeeZilla looks through boards people share openly for work that could help you, and shows it first on the Inspiration wall, under \"From the greater community\". It compares them only with conversations it can tell are work, and leaves private ones out first. Those boards come from people who chose to share with everyone, not from a team, and seeing them does not join you to anything. Your own work stays private, and once you say yes BeeZilla can trade for you on the Hive, where others can't see who you are. Lockdown: no web lookups, no music, picture or 3D makers, no Inspiration wall, nothing to the Hive, nothing can be shared (what you shared stops; afterwards document links work again by themselves, boards and page links need a new yes), and the app pushes none of your work to the cloud; your messages still reach the AI provider that answers you, and any voice goes through BeeZilla's speech AI; with your own AI key, yours, or it is off. Open: your boards, and the pictures, music and 3D models on them, are shared with everyone signed in to BeeZilla, so they can build on your work and send you back positive changes. Switching to Open asks you first.",
     "sources": [
       {
         "file": "public/buzzy/privacy.js",

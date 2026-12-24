@@ -472,9 +472,10 @@
     ".bz-rs-main{color:inherit}",
     ".bz-rs-main.bz-rs-ne::before,.bz-rs-main.bz-rs-nw::before,.bz-rs-main.bz-rs-se::before,.bz-rs-main.bz-rs-sw::before{content:'';position:absolute;width:10px;height:10px;opacity:.5;pointer-events:none;" +
       "background:linear-gradient(135deg,transparent 0 46%,currentColor 46% 56%,transparent 56% 70%,currentColor 70% 80%,transparent 80%)}",
-    ".bz-rs-main.bz-rs-se::before{right:3px;bottom:3px}",
+    // (8px in at the two corners a panel has cut off, shapes.css: the grip runs along the cut.)
+    ".bz-rs-main.bz-rs-se::before{right:8px;bottom:8px}",
     ".bz-rs-main.bz-rs-sw::before{left:3px;bottom:3px;transform:scaleX(-1)}",
-    ".bz-rs-main.bz-rs-nw::before{left:3px;top:3px;transform:scale(-1,-1)}",
+    ".bz-rs-main.bz-rs-nw::before{left:8px;top:8px;transform:scale(-1,-1)}",
     ".bz-rs-main.bz-rs-ne::before{right:3px;top:3px;transform:scaleY(-1)}",
     ".bz-rs-main:hover::before,.bz-rs-main:focus-visible::before{opacity:1;color:var(--bzag-text, var(--bz-accent))}",
     ".bz-rs-main:focus-visible{outline:2px solid var(--bz-accent);outline-offset:-2px;border-radius:4px}",
@@ -486,7 +487,7 @@
     "html[data-bz-rs=nesw],html[data-bz-rs=nesw] *{cursor:nesw-resize!important}",
     // A finger needs more to hold.
     "@media (pointer:coarse){.bz-rs-n,.bz-rs-s{height:14px}.bz-rs-e,.bz-rs-w{width:14px}.bz-rs-ne,.bz-rs-nw,.bz-rs-se,.bz-rs-sw{width:28px;height:28px}",
-    ".bz-rs-main.bz-rs-se::before{right:6px;bottom:6px}.bz-rs-main.bz-rs-sw::before{left:6px;bottom:6px}.bz-rs-main.bz-rs-nw::before{left:6px;top:6px}.bz-rs-main.bz-rs-ne::before{right:6px;top:6px}}",
+    ".bz-rs-main.bz-rs-se::before{right:9px;bottom:9px}.bz-rs-main.bz-rs-sw::before{left:6px;bottom:6px}.bz-rs-main.bz-rs-nw::before{left:9px;top:9px}.bz-rs-main.bz-rs-ne::before{right:6px;top:6px}}",
   ].join("\n");
   function paint() {
     if (document.getElementById("bz-resize-css")) return;

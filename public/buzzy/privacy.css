@@ -1,42 +1,18 @@
-/* The privacy control on the Talk bar (privacy.js). */
+/* The privacy control on the Talk bar (privacy.js), and the same three choices on Privacy and approvals. */
 .talk-privacy { position: relative; flex: 0 0 auto; align-self: flex-start; }
-.privacy-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.15rem;
-  min-height: 0;
-  height: 2rem;
-  padding: 0 0.55rem;
-  margin-top: 0.15rem;
-  border-radius: 999px;
-  border: 1px solid #2C2C2C;
-  background: #1A1A1A;
-  color: #CFCFCF;
-  cursor: pointer;
-}
-/* The modes keep their own colours in EVERY state (owner, 2026-11-21: "open should be green,
-   advocate should be yellow, lockdown should be red. But right now, the open icon is yellow…").
-   Hover, the open picker and the focus ring used to paint every mode yellow, and Open had no
-   colour of its own. These base states are neutral; the per-mode rules below colour them. */
-.privacy-btn:hover, .privacy-btn[aria-expanded="true"] { color: #F2F2F2; border-color: #4A4A4A; }
-.privacy-btn:focus-visible { outline: 2px solid #F2F2F2; outline-offset: 2px; }
+/* The button, the three choices and the small pill are ordinary buttons (buttons.css). The modes keep their
+   own colours in EVERY state (owner, 2026-11-21: "open should be green, advocate should be yellow, lockdown
+   should be red. But right now, the open icon is yellow…"), whatever colour the bot you talk to has: one
+   colour for each mode here, and its words, its line, its glow under the pointer and its focus ring all come
+   from that. */
+:is(.privacy-btn, .privacy-chip, .pp-slider button, .pa-modes button)[data-mode="open"] { --btn-ink: #5FD38D; --btn-tone: #5FD38D; }
+:is(.privacy-btn, .privacy-chip, .pp-slider button, .pa-modes button)[data-mode="advocate"] { --btn-ink: #FFC107; --btn-tone: #FFC107; }
+:is(.privacy-btn, .privacy-chip, .pp-slider button, .pa-modes button)[data-mode="lockdown"] { --btn-ink: #FF8A80; --btn-tone: #FF8A80; }
+:is(.privacy-btn, .privacy-chip, .pp-slider button, .pa-modes button):focus-visible { outline: 2px solid var(--btn-ink); }
+.pp-slider button[aria-checked="true"], .pa-modes button[aria-checked="true"], .pp-yes { --btn-ink: #121212; }   /* filled with its colour, so its words are dark */
+.pp-yes { --btn-tone: #5FD38D; }
 .pv-icons { display: inline-flex; align-items: center; gap: 0.3rem; }
-.pv-icons svg { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-/* Icons alone were a guessing game (owner, Nov 2026): say the mode out loud.
-   Under 520px the word would squeeze the prompt bar, so the tooltip carries it. */
-.pv-label { font-size: 0.8rem; font-weight: 600; letter-spacing: 0.01em; white-space: nowrap; }
-@media (max-width: 520px) { .pv-label { display: none; } }
-/* Open is green, Advocate is yellow, Lockdown is red: the button, the picker's slider, the pill. */
-.privacy-btn[data-mode="open"] { color: #5FD38D; }
-.privacy-btn[data-mode="advocate"] { color: #FFC107; }
-.privacy-btn[data-mode="lockdown"] { color: #FF8A80; }
-.privacy-btn[data-mode="open"]:hover, .privacy-btn[data-mode="open"][aria-expanded="true"] { color: #5FD38D; border-color: #5FD38D; }
-.privacy-btn[data-mode="advocate"]:hover, .privacy-btn[data-mode="advocate"][aria-expanded="true"] { color: #FFC107; border-color: #FFC107; }
-.privacy-btn[data-mode="lockdown"]:hover, .privacy-btn[data-mode="lockdown"][aria-expanded="true"] { color: #FF8A80; border-color: #FF8A80; }
-.privacy-btn[data-mode="open"]:focus-visible { outline-color: #5FD38D; }
-.privacy-btn[data-mode="advocate"]:focus-visible { outline-color: #FFC107; }
-.privacy-btn[data-mode="lockdown"]:focus-visible { outline-color: #FF8A80; }
+.pv-icons svg { width: var(--btn-icon, 1rem); height: var(--btn-icon, 1rem); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: square; stroke-linejoin: miter; }
 
 .privacy-pop {
   position: absolute;
@@ -52,6 +28,8 @@
   border: 1px solid #2C2C2C;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
 }
+/* For a finger the words are bigger: the window grows with them, or the third choice stands out of it. */
+@media (pointer: coarse) { .privacy-pop { width: min(26rem, calc(100vw - 2rem)); } }
 .privacy-pop.hidden { display: none; }
 /* A phone: anchor to the viewport, not to a control 20px from the right edge.
    Absolutely placed, the panel measured left:-6 at 390px and worse on an iPhone
@@ -73,82 +51,30 @@
 .pp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.7rem; }
 .pp-head strong { color: #F2F2F2; font-size: 0.98rem; }
 .pp-tools { display: inline-flex; gap: 0.2rem; }
-.pp-tools button {
-  min-height: 0; width: 1.9rem; height: 1.9rem; padding: 0;
-  border: none; border-radius: 8px; background: transparent; color: #BDBDBD;
-  font-size: 1rem; line-height: 1; cursor: pointer;
-}
-.pp-tools button:hover { background: #222; color: var(--bzag-text, var(--bz-accent)); }
-.pp-tools button:focus-visible { outline: 2px solid var(--bz-accent); }
 
-/* One switch of three equal parts that interlock (bz-chain, shapes.css): the one that is on
-   wears its mode's colour, the other two are quiet. */
-.pp-slider { --bz-chain-tip: 12px; }
-.pp-slider button {
-  padding-block: 0.4rem;
-  border: none;
-  background: #2A2A2A;
-  color: #E0E0E0;
-  font: inherit;
-  font-size: 0.95rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.18s ease;
-}
+/* One switch of three parts that interlock (bz-chain, shapes.css), in the order of how much they share, Advocate in
+   the middle; the chosen one is filled with its colour. Close in, so that the last one is whole in wide letters too. */
+.pp-slider { --bz-chain-tip: 10px; --btn-room: .2em; --btn-gap: .3rem; }
 /* The two long names get what the short one can spare. */
 .pp-slider button[data-mode="open"] { flex-grow: 0.75; }
-.pp-slider button:hover { background: #3A3A3A; color: #fff; }
-.pp-slider button[data-mode="lockdown"][aria-checked="true"] { background: #E5484D; color: #fff; }
-.pp-slider button[data-mode="advocate"][aria-checked="true"] { background: #FFC107; color: #121212; }
-.pp-slider button[data-mode="open"][aria-checked="true"] { background: #2E9E5B; color: #fff; }
-/* What the chosen mode does, in the owner's words: big enough to read without leaning in. */
+/* The smallest phones have room for the names alone; each mode's sign is on the button that opened this. */
+@media (max-width: 380px) { .pp-slider { --bz-chain-tip: 8px; --btn-icon: 0px; --btn-gap: 0px; } }
+/* What the chosen mode does: big enough to read without leaning in. */
 .pp-desc { margin: 0.75rem 0.15rem 0; color: #E0E0E0; font-size: 1rem; line-height: 1.5; }
-
 .pp-more { display: inline-flex; align-items: center; min-height: 44px; margin: 0.35rem 0.15rem 0; color: #F2F2F2; font-size: 1rem; text-decoration: underline; text-underline-offset: 3px; }
 .pp-more:hover, .pp-more:focus-visible { color: #fff; text-decoration-thickness: 2px; }
 
-/* Minimised: the mode stays in view as a small pill (reference: "Open to the world"). */
-.privacy-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-height: 0;
-  padding: 0.28rem 0.75rem;
-  border-radius: 999px;
-  border: 1px solid #2E9E5B;
-  background: #12301F;
-  color: #E7F6EC;
-  font: inherit;
-  font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
-}
+/* Minimised, the mode stays in view as a small button under the Talk bar. */
 .privacy-chip.hidden { display: none; }
-.privacy-chip[data-mode="open"] { border-color: #2E9E5B; background: #12301F; color: #E7F6EC; }
-.privacy-chip[data-mode="advocate"] { border-color: #8A6D00; background: #2A2204; color: #FFE08A; }
-.privacy-chip[data-mode="lockdown"] { border-color: #8E2A2E; background: #2E1213; color: #FFC7C9; }
-.privacy-chip .pv-icons svg { width: 0.95rem; height: 0.95rem; }
-@media (prefers-reduced-motion: reduce) { .pp-slider button { transition: none; } }
+
 /* In high contrast the system paints all three the same: the one that is on has the thick edge (as on privacy.html). */
-@media (forced-colors: active) { .pp-slider button { border: 1px solid ButtonText; } .pp-slider button[aria-checked="true"] { border: 3px solid Highlight; } }
+@media (forced-colors: active) { .pp-slider button[aria-checked="true"] { outline: 3px solid Highlight; outline-offset: -3px; } }
 
 /* ── The light theme: the same three colours, darker so they read on a light page ───────────
    (the picker itself stays a dark card, so its switch needs no second set). */
-:root[data-theme="light"] .privacy-btn { background: #FFFFFF; border-color: #CFCFCF; color: #444444; }
-:root[data-theme="light"] .privacy-btn:hover, :root[data-theme="light"] .privacy-btn[aria-expanded="true"] { color: #1A1A1A; border-color: #9A9A9A; }
-:root[data-theme="light"] .privacy-btn:focus-visible { outline-color: #1A1A1A; }
-:root[data-theme="light"] .privacy-btn[data-mode="open"] { color: #1E7B45; }
-:root[data-theme="light"] .privacy-btn[data-mode="advocate"] { color: #8A6D00; }
-:root[data-theme="light"] .privacy-btn[data-mode="lockdown"] { color: #C62828; }
-:root[data-theme="light"] .privacy-btn[data-mode="open"]:hover, :root[data-theme="light"] .privacy-btn[data-mode="open"][aria-expanded="true"] { color: #1E7B45; border-color: #1E7B45; }
-:root[data-theme="light"] .privacy-btn[data-mode="advocate"]:hover, :root[data-theme="light"] .privacy-btn[data-mode="advocate"][aria-expanded="true"] { color: #8A6D00; border-color: #8A6D00; }
-:root[data-theme="light"] .privacy-btn[data-mode="lockdown"]:hover, :root[data-theme="light"] .privacy-btn[data-mode="lockdown"][aria-expanded="true"] { color: #C62828; border-color: #C62828; }
-:root[data-theme="light"] .privacy-btn[data-mode="open"]:focus-visible { outline-color: #1E7B45; }
-:root[data-theme="light"] .privacy-btn[data-mode="advocate"]:focus-visible { outline-color: #8A6D00; }
-:root[data-theme="light"] .privacy-btn[data-mode="lockdown"]:focus-visible { outline-color: #C62828; }
-:root[data-theme="light"] .privacy-chip[data-mode="open"] { border-color: #2E9E5B; background: #E7F6EC; color: #14532D; }
-:root[data-theme="light"] .privacy-chip[data-mode="advocate"] { border-color: #C99A00; background: #FFF4CC; color: #5C4600; }
-:root[data-theme="light"] .privacy-chip[data-mode="lockdown"] { border-color: #D14343; background: #FDE8E8; color: #7F1D1D; }
+:root[data-theme="light"] :is(.privacy-btn, .privacy-chip)[data-mode="open"] { --btn-ink: #1E7B45; }
+:root[data-theme="light"] :is(.privacy-btn, .privacy-chip)[data-mode="advocate"] { --btn-ink: #8A6D00; }
+:root[data-theme="light"] :is(.privacy-btn, .privacy-chip)[data-mode="lockdown"] { --btn-ink: #C62828; }
 
 /* ── Choosing Open asks first: a confirm panel inside the pop-up (privacy.js). Open is green. ──
    Big text and 44px buttons: the owner has very low vision. */
@@ -157,16 +83,7 @@
 .pp-confirm strong { display: block; font-size: 1.05rem; line-height: 1.35; }
 .pp-confirm p { margin: 0.5rem 0 0; font-size: 1rem; line-height: 1.5; color: #E6E6E6; }
 .pp-confirm .pp-confirm-err { color: #FF8A80; font-weight: 600; }
-.pp-confirm-btns { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.8rem; }
-.pp-confirm-btns button {
-  flex: 1 1 8rem; min-height: 44px; padding: 0.55rem 0.9rem; border-radius: 10px;
-  font: inherit; font-size: 1rem; font-weight: 700; cursor: pointer;
-}
-.pp-yes { background: #2E9E5B; border: 1px solid #2E9E5B; color: #fff; }
-.pp-yes:hover:not(:disabled) { background: #36B268; }
-.pp-yes:disabled { opacity: 0.6; cursor: progress; }
-.pp-no { background: transparent; border: 1px solid #4A4A4A; color: #E6E6E6; }
-.pp-no:hover { background: #222; }
-.pp-confirm-btns button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-:root[data-theme="light"] .pp-yes:not(:disabled) { background: #1E7B45; border-color: #1E7B45; }
+.pp-confirm-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-top: 0.8rem; }
+.pp-confirm-btns button { flex: 1 1 8rem; }
+.pp-yes:disabled { cursor: progress; }
 /* The picker stays a dark card in the light theme, so the confirm panel inside it keeps its dark colours. */

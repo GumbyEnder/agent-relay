@@ -84,8 +84,10 @@
   var COL_GAP = 120;
 
   // ── Icons: inline SVG (an emoji glyph does not render everywhere) ──────────
+  // Hard edges, like icons/bz-icons.svg (owner, 2026-12-23: "No rounded stuff if we can avoid it").
+  // Round on purpose: the hand's fingers, and the two tools that draw something round.
   var ICONS = {
-    select: "M5 3l13 8-6 1.5 3.5 7-2.5 1.2-3.5-7L5 18z",
+    select: "M4 3.5L20.5 10.5L13 13L10.5 20.5Z",
     // A thumb and four fingers. The first drawing had a thumb and three (owner,
     // 2026-11-20: "There should be a 4th finger… 5 fingers total").
     hand: "M6.5 15V6.2a1.75 1.75 0 013.5 0V11M10 10.5V4.5a1.75 1.75 0 013.5 0v6M13.5 10.5V5.7a1.75 1.75 0 013.5 0v5.3M17 9.2a1.75 1.75 0 013.5 0v5.3a7.3 7.3 0 01-7.3 7.3h-1.6c-2.4 0-3.9-.8-5.3-2.1l-3.4-3.4a1.75 1.75 0 012.5-2.5L6.5 15",
@@ -95,7 +97,7 @@
     output: "M5 21V4M5 4h12l-2.5 4.5L17 13H5",
     upload: "M12 21V9m0 0l-4.5 4.5M12 9l4.5 4.5M4 7V4h16v3",
     // Attach a file: the same paper clip the Talk bar used to carry (owner, 2026-12-02).
-    attach: "M20.5 11.6l-8.3 8.3a5.4 5.4 0 01-7.6-7.6l8.8-8.8a3.6 3.6 0 015.1 5.1l-8.8 8.8a1.8 1.8 0 01-2.5-2.5l8.1-8.1",
+    attach: "M18.5 11.5L11 19H6.5L4.5 17V12.5L13.5 3.5H17.5L20 6V8.5L12 16.5H9V13.5L15.5 7",
     fit: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
     minus: "M5 12h14",
     close: "M6 6l12 12M18 6L6 18",
@@ -107,33 +109,33 @@
     play: "M7 4.5v15l13-7.5z",
     cube: "M12 2l9 5v10l-9 5-9-5V7zM12 12l9-5M12 12L3 7M12 12v10",
     doc: "M6 3h9l4 4v14H6zM15 3v4h4",
-    image: "M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M15 9.5a1.5 1.5 0 100 .1",
+    image: "M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M14.5 8h2v2h-2z",
     video: "M3 6h13v12H3zM16 10l5-3v10l-5-3",
     file: "M6 3h9l4 4v14H6z",
-    memory: "M12 3a7 7 0 00-4 12.7V19h8v-3.3A7 7 0 0012 3zM9 22h6",
-    history: "M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2",
+    memory: "M12 2.5L18 6V12L15 15V18H9V15L6 12V6ZM9 21.5H15",
+    history: "M3 3V8H8M3.6 7.6L7.5 4H16L21 8.5V15.5L16 20.5H8L3 15.5V12.5M12 7.5V12.5L15.5 14.5",
     area: "M4 4h4M11 4h2M16 4h4v4M20 11v2M20 16v4h-4M13 20h-2M8 20H4v-4M4 13v-2M4 8V4",
-    sell: "M3 12V4h8l10 10-8 8zM7.5 7.5h.01",
+    sell: "M3 12V4h8l10 10-8 8zM7.4 7.4h.2v.2h-.2z",
     sketch: "M4 20l4-1 10.5-10.5-3-3L5 16zM14 7l3 3",
-    person: "M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 21c.6-3.6 3.7-6 7.5-6s6.9 2.4 7.5 6",
-    mic: "M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3",
+    person: "M12 3L15.6 5.1V9.3L12 11.4L8.4 9.3V5.1ZM4 21V17.5L8 14.5H16L20 17.5V21",
+    mic: "M9 5L12 2.5L15 5V12L12 14.5L9 12ZM5 11V13L9 17.5H15L19 13V11M12 17.5V21.5M8 21.5H16",
     spark: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z",
     // The API skill: two arrows swapping (a call and its answer).
     api: "M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4",
     // Browser use is a globe (owner, 2026-11-23: "It should look like a globe icon").
-    browser: "M12 3a9 9 0 100 18 9 9 0 000-18zM3.6 9h16.8M3.6 15h16.8M12 3c2.3 2.5 3.5 5.5 3.5 9s-1.2 6.5-3.5 9c-2.3-2.5-3.5-5.5-3.5-9s1.2-6.5 3.5-9z",
+    browser: "M12 2.5L20.2 7.25V16.75L12 21.5L3.8 16.75V7.25ZM4 12H20M12 2.5L8 8V16L12 21.5L16 16V8Z",
     // The tool groups (owner, 2026-12-05): an agent's face for everything about agents, the area
     // tools (a rectangle, an ellipse, a lasso), zoom, text and a heading, the drawing tools, video.
-    bot: "M12 2.5v3M6 6.5h12a2.5 2.5 0 012.5 2.5v7a2.5 2.5 0 01-2.5 2.5H6A2.5 2.5 0 013.5 16V9A2.5 2.5 0 016 6.5zM9 11v2M15 11v2M9.5 15.5h5M1.5 10.5v4M22.5 10.5v4",
+    bot: "M12 2.5V6M6 6.5H18L20.5 9V16L18 18.5H6L3.5 16V9ZM9 11V13M15 11V13M9.5 15.5H14.5M1.5 10.5V14.5M22.5 10.5V14.5",
     marquee: "M3 5h3M9 5h6M18 5h3v3M21 11v2M21 16v3h-3M15 19H9M6 19H3v-3M3 13v-2M3 8V5",
     ellipseArea: "M3 12a9 6.5 0 1018 0a9 6.5 0 10-18 0",
-    lasso: "M8 17.3C5 16.3 3 14.2 3 11.5 3 7.4 7 4.5 12 4.5s9 2.9 9 7-4 7-9 7c-1.4 0-2.7-.2-3.9-.6M8 17.3c-1.4.9-2 2-1.7 3.2",
-    zoomIn: "M10.5 3a7.5 7.5 0 100 15 7.5 7.5 0 000-15zM21 21l-5.2-5.2M10.5 7.5v6M7.5 10.5h6",
+    lasso: "M6 17L2.5 11L6 5.5L12 3L18 5.5L21.5 10L18 15.5L12 17.5H8.5M3.5 16.5H8V20.5H3.5ZM5.5 20.5V22.5",
+    zoomIn: "M10.3 3L16.6 6.65V13.95L10.3 17.6L4 13.95V6.65ZM15.3 15.3L21 21M10.3 7.3V13.3M7.3 10.3H13.3",
     text: "M5 5h14M12 5v14M9 19h6",
     heading: "M4 5v14M13 5v14M4 12h9M17.5 10l2.5-2v11",
     merge: "M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z",
     marker: "M15.5 3.5l5 5L12 17l-5-5zM7 12l-2.5 6.5L11 16M3 21h8",
-    eraser: "M9 20h11M5.7 15.3l8.6-8.6a2 2 0 012.8 0l2.2 2.2a2 2 0 010 2.8L12 19H8.5zM9.7 11.3l5 5",
+    eraser: "M13.5 4L20.5 11L11.5 20H7L3 16V14.5ZM8.5 9L15.5 16M11 20H21.5",
     line: "M5 19L19 5",
     arrow: "M5 19L19 5M10 5h9v9",
     rect: "M4 6h16v12H4z",
@@ -141,11 +143,11 @@
     animate: "M3 6h12v10H3zM3 13.5l3.5-3.5 3 3 2-2 3.5 3.5M18.5 8v8M21.5 10v4",
     // A chat on the board (owner, 2026-12-07: "chat as the default … so you can ask about this
     // particular thing"): a speech bubble with three dots.
-    chat: "M4 5.5A1.5 1.5 0 015.5 4h13A1.5 1.5 0 0120 5.5v9a1.5 1.5 0 01-1.5 1.5H10l-4.5 3.5V16H5.5A1.5 1.5 0 014 14.5zM8.5 10.2h.01M12 10.2h.01M15.5 10.2h.01",
+    chat: "M3 4H21V16H12.5L7.5 21V16H3ZM8 10h.2v.2h-.2zM12 10h.2v.2h-.2zM16 10h.2v.2h-.2z",
     // An animation from frames: a before and an after with an arrow between.
     frames: "M2.5 6.5h7v11h-7zM14.5 6.5h7v11h-7zM10.5 12h3M12.2 10.3L13.9 12l-1.7 1.7",
-    undo: "M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 010 11H11",
-    redo: "M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 000 11H13",
+    undo: "M9 4L4 9L9 14M4 9H16L20 12.5V16.5L16 20H9",
+    redo: "M15 4L20 9L15 14M20 9H8L4 12.5V16.5L8 20H15",
     stop: "M7 7h10v10H7z",
   };
   // Dashed, like a selection's marching edge: the ellipse area.
@@ -181,16 +183,16 @@
   })();
   // Orchestration cards (owner, 2026-11-24: orchestrate "on the normal whiteboard").
   ICONS.start = "M8 5v14l11-7z";
-  ICONS.tool = "M14.7 6.3a4 4 0 00-5.2 5.2L3.8 17.2a1.6 1.6 0 002.3 2.3l5.7-5.7a4 4 0 005.2-5.2l-2.4 2.4-2.2-.5-.5-2.2z";
+  ICONS.tool = "M20.5 7L17 10.5L13.5 7L17 3.5H13L10 6.5V10.5L3 17.5L6.5 21L13.5 14H17.5L20.5 11Z";
   ICONS.decision = "M12 3l9 9-9 9-9-9z";
-  ICONS.parallel = "M3 12h5M8 12c2.5 0 3-5 6-5h6M8 12c2.5 0 3 5 6 5h6M8 12h12";
-  ICONS.loop = "M4 12a8 8 0 0113.7-5.6M20 4v5h-5M20 12a8 8 0 01-13.7 5.6M4 20v-5h5";
-  ICONS.approval = "M12 21a9 9 0 100-18 9 9 0 000 18zM8 12.5l2.7 2.7L16.5 9.3";
-  ICONS.trigger = "M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3.5 2";
+  ICONS.parallel = "M3 12H8M8 12L12 7H21M8 12L12 17H21M8 12H21";
+  ICONS.loop = "M4 11V8.5L7.5 5H18M15 2L18.5 5L15 8M20 13V15.5L16.5 19H6M9 16L5.5 19L9 22";
+  ICONS.approval = "M12 2.5L20.2 7.25V16.75L12 21.5L3.8 16.75V7.25ZM8 12.5L10.8 15.3L16.2 9.3";
+  ICONS.trigger = "M12 2.5L20.2 7.25V16.75L12 21.5L3.8 16.75V7.25ZM12 6.8V12.5L15.6 14.6";
   ICONS.subflow = "M3 3h12v12H3zM9 9h12v12H9z";
   // The "How it works" box, Show in folder, a card's colour and a picture's Edit (owner, 2026-12-08).
-  ICONS.trace = "M3 5h6v5H3zM15 14h6v5h-6zM9 7.5h3a2 2 0 012 2v5a2 2 0 002 2";
-  ICONS.folder = "M3 6.5A1.5 1.5 0 014.5 5H9l2 2.5h8.5A1.5 1.5 0 0121 9v9a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 18z";
+  ICONS.trace = "M3 5H9V10H3ZM15 14H21V19H15ZM9 7.5H12V16.5H15";
+  ICONS.folder = "M2.5 4.5H9.5L12 7.5H21.5V16.5L18.5 19.5H2.5Z";
   ICONS.pencil = "M4 20l1-4L16 5l3 3L8 19zM14 7l3 3";
   function uid() { return "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
@@ -2330,7 +2332,9 @@
     var sellBtn = el("button", "wb-btn wb-sell-btn");
     sellBtn.type = "button";
     sellBtn.appendChild(icon("sell"));
-    sellBtn.appendChild(el("span", "wb-btn-label", "Sell this orchestration"));
+    var sellWords = el("span", "wb-btn-label", "Sell");
+    sellWords.appendChild(el("span", "wb-sell-long", " this orchestration"));   // a phone has room for one word
+    sellBtn.appendChild(sellWords);
     sellBtn.title = "Open-source what you built here in the Orchestration Store";
     sellBtn.setAttribute("aria-label", "Sell this orchestration: list it open source");
     // The top bar's button is always the whole board; an area has its own on its label.
@@ -2437,7 +2441,9 @@
       // The tool a press takes up first (the probes find the rail by it).
       b.setAttribute("data-tool", g.id === "draw" ? "sketch" : g.id === "video" ? "video" : g.tools[0][0]);
       b.appendChild(icon(g.icon));
-      b.appendChild(el("span", "wb-key", g.key));
+      var letter = el("span", "wb-key", g.key);
+      letter.setAttribute("aria-hidden", "true");   // a sign like its picture; the name is in its aria-label
+      b.appendChild(letter);
       if (g.id === "upload") {
         b.setAttribute("aria-haspopup", "dialog");
         b.addEventListener("click", function () { closeFly(); openAttach(); });
@@ -2806,24 +2812,25 @@
     function fitFly() {
       fly.classList.remove("wb-fly-compact");
       fly.classList.remove("wb-fly-dense");
-      fly.classList.remove("wb-fly-one");
       fly.classList.remove("wb-fly-wrap");
+      flyItems().forEach(function (b) { b.classList.remove("wb-fly-wide"); });
       if (flyFor !== "draw") fly.classList.remove("wb-fly-tight");
       var over = function () { return fly.scrollHeight > fly.clientHeight + 1; };
       if (over()) fly.classList.add("wb-fly-compact");
       if (over()) fly.classList.add("wb-fly-tight");
-      // Whether two columns can carry the longest name is measured on the laid-out labels, not
-      // predicted from their widths: a fudge factor for the icon and the gaps held on this machine
-      // and cut "Words on the drawing" in CI's Chromium at 360 (the probe caught it, #657). A name
-      // is never cut — one to a row, and if even that cannot hold it, the name wraps.
-      var cutName = function () {
-        return flyItems().some(function (b) {
+      // Whether half a row can carry a name is measured on the laid-out labels, not predicted from
+      // their widths: a fudge factor for the icon and the gaps held on this machine and cut "Words on
+      // the drawing" in CI's Chromium at 360 (the probe caught it, #657). A name is never cut: a long
+      // one takes a whole row (all eight one to a row did not fit a small phone), and if even that
+      // cannot hold it, it wraps.
+      var cutNames = function () {
+        return flyItems().filter(function (b) {
           var s = b.querySelector(".wb-fly-txt strong");
           return !!s && s.scrollWidth > s.clientWidth + 1;
         });
       };
-      if (fly.classList.contains("wb-fly-tight") && cutName()) fly.classList.add("wb-fly-one");
-      if (cutName()) fly.classList.add("wb-fly-wrap");
+      if (fly.classList.contains("wb-fly-tight")) cutNames().forEach(function (b) { b.classList.add("wb-fly-wide"); });
+      if (cutNames().length) fly.classList.add("wb-fly-wrap");
       if (over()) fly.classList.add("wb-fly-dense");
       var compact = fly.classList.contains("wb-fly-compact");
       flyItems().forEach(function (b) {
@@ -3014,6 +3021,7 @@
     canvas.appendChild(hint);
     // Zoomed or moved so far that no card is in sight: one press brings them all back.
     var lost = el("button", "wb-lost");
+    lost.setAttribute("data-bz-icon", "fit");
     lost.type = "button";
     lost.hidden = true;
     lost.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
@@ -3063,12 +3071,14 @@
     var zlabel = el("button", "wb-zlabel", "100%");
     zlabel.type = "button";
     zlabel.title = "Back to 100%";
+    zlabel.setAttribute("data-bz-icon", "tool-zoom");
     zlabel.addEventListener("click", function () { zoomTo(1); });
     zoom.appendChild(zlabel);
     zbtn("plus", "Zoom in (+)", function () { zoomBy(1.25); });
     zbtn("fit", "Fit everything (Alt/Option+1)", fit);
     var histBtn = zbtn("history", "History: earlier versions of this board", function () { showHistory(hist.hidden); });
     var keysBtn = zbtn("keys", "Keyboard shortcuts (F1)", function () { showKeys(keyList.hidden); });
+    keysBtn.classList.add("wb-zkeys");
     function showKeys(open) {
       keyList.hidden = !open;
       if (open) { hist.hidden = true; closeSell(); }
@@ -3194,10 +3204,11 @@
     // The flow in what is selected, in the Orchestrate editor (validator, Mermaid, save).
     var orchBtn = el("button", "wb-selbtn wb-orch-btn");
     orchBtn.type = "button";
-    orchBtn.appendChild(icon("subflow"));
+    orchBtn.setAttribute("data-bz-icon", "flow");   // the menu's own sign for it: on a phone this button has no words
     orchBtn.appendChild(el("span", null, "Open in Orchestrate"));
     orchBtn.title = "Open this flow in the Orchestrate editor: check it, export it, save it";
     orchBtn.setAttribute("aria-label", "Open in Orchestrate");
+    orchBtn.setAttribute("data-bz-short", "");
     orchBtn.hidden = true;
     orchBtn.addEventListener("click", function () {
       var r = openInOrchestrate(state.cards.filter(function (c) { return selected[c.id]; }));
@@ -4468,8 +4479,16 @@
       orchBtn.hidden = !n || !flowAround(withAreaContents(state.cards.filter(function (c) { return selected[c.id]; }))).some(function (c) { return FLOW[kindOf(c)]; });
       positionSelbar();
     }
+    // On a phone the bar says it in one word (the whole name is still read aloud): two rows, not four,
+    // so the cards it is about stay in sight.
+    var SEL_WORDS = [[recipeBtn, "Create recipe", "Recipe"], [areaBtn, "Make an area", "Area"], [selSellBtn, "Sell this orchestration", "Sell"]];
+    SEL_WORDS.forEach(function (w) { w[0].setAttribute("aria-label", w[1]); });
+    function selWords(brief) {
+      SEL_WORDS.forEach(function (w) { var s = w[0].lastChild, say = w[brief ? 2 : 1]; if (s.textContent !== say) s.textContent = say; });
+    }
     function positionSelbar() {
       if (selbar.hidden) return;
+      selWords(phone());
       var list = state.cards.filter(function (c) { return selected[c.id]; });
       var b = bounds(list);
       if (!b) return;
@@ -6011,9 +6030,9 @@
       (res && res.artifacts || []).forEach(function (a) {
         if (!a) return;
         var k = a.kind === "image" ? "image" : a.kind === "audio" ? "audio" : "file";
-        add(a.url, a.name, k);
+        add(a.url, a.title || a.name, k);
       });
-      if (res && res.audio) add(res.audio.url, res.audio.name, "audio");
+      if (res && res.audio) add(res.audio.url, res.audio.title || res.audio.name, "audio");
       if (res && res.document) add(res.document.downloadUrl, res.document.filename, "file");
       (res && res.animations || []).forEach(function (m) { if (m && m.gif) add(m.gif.url, m.gif.name || (m.title + " (GIF)"), "image"); });
       return out.slice(0, 6);
@@ -7482,21 +7501,22 @@
         inks.appendChild(b);
       });
       tools.appendChild(inks);
+      var sizes = el("span", "wb-sk-sizes");
       ["s", "m", "l"].forEach(function (k) {
-        var b = el("button", "wb-sk-size", k === "s" ? "Thin" : k === "m" ? "Medium" : "Thick");
-        b.type = "button";
+        var b = sizeBtn(k);
         b.setAttribute("data-size", k);
         b.addEventListener("click", function () { st.size = k; paintPad(); });
-        tools.appendChild(b);
+        sizes.appendChild(b);
       });
+      tools.appendChild(sizes);
       var undoB = el("button", "wb-sk-act", "Undo");
       undoB.type = "button";
       undoB.addEventListener("click", function () { padUndo(); });
-      tools.appendChild(undoB);
+      tools.appendChild(byIcon(undoB));
       var clearB = el("button", "wb-sk-act", "Clear");
       clearB.type = "button";
       clearB.addEventListener("click", function () { keepUndo(); g.clearRect(0, 0, cv.width, cv.height); st.dirty = true; });
-      tools.appendChild(clearB);
+      tools.appendChild(byIcon(clearB));
       if (before) {
         onionBtn = el("button", "wb-sk-act wb-fpad-onionbtn", "See the frame before");
         onionBtn.type = "button";
@@ -9889,24 +9909,25 @@
         b.addEventListener("click", function () { st.colour = col; st.erase = false; paint(); });
         tools.appendChild(b);
       });
-      [["Thin", 3], ["Medium", 7], ["Thick", 16]].forEach(function (s) {
-        var b = el("button", "wb-sk-size", s[0]);
-        b.type = "button";
-        b.addEventListener("click", function () { st.size = s[1]; paint(); });
-        tools.appendChild(b);
+      var sizes = el("span", "wb-sk-sizes");
+      ["s", "m", "l"].forEach(function (k) {
+        var b = sizeBtn(k);
+        b.addEventListener("click", function () { st.size = PEN_SIZES[k]; paint(); });
+        sizes.appendChild(b);
       });
+      tools.appendChild(sizes);
       var er = el("button", "wb-sk-act", "Eraser");
       er.type = "button";
       er.addEventListener("click", function () { st.erase = !st.erase; paint(); });
-      tools.appendChild(er);
+      tools.appendChild(byIcon(er));
       var un = el("button", "wb-sk-act", "Undo");
       un.type = "button";
       un.addEventListener("click", function () { var last = st.history.pop(); if (last) { g.putImageData(last, 0, 0); st.marks = Math.max(0, st.marks - 1); } });
-      tools.appendChild(un);
+      tools.appendChild(byIcon(un));
       var cl = el("button", "wb-sk-act", "Clear");
       cl.type = "button";
       cl.addEventListener("click", function () { keep(); g.fillStyle = "#ffffff"; g.fillRect(0, 0, cv.width, cv.height); st.marks = 0; });
-      tools.appendChild(cl);
+      tools.appendChild(byIcon(cl));
       function paint() {
         Array.prototype.forEach.call(tools.querySelectorAll(".wb-sk-ink"), function (b) { b.classList.toggle("wb-on", !st.erase && b.getAttribute("aria-label") === "Colour " + st.colour); });
         Array.prototype.forEach.call(tools.querySelectorAll(".wb-sk-size"), function (b) { b.classList.toggle("wb-on", ({ Thin: 3, Medium: 7, Thick: 16 })[b.textContent] === st.size); });
@@ -10078,13 +10099,22 @@
       swatches.appendChild(b);
     });
     sketchStrip.appendChild(swatches);
-    ["s", "m", "l"].forEach(function (k) {
+    // How thick the pen draws. On a phone these show their icon alone, so the drawing keeps the room.
+    function byIcon(b) { b.setAttribute("data-bz-short", ""); b.setAttribute("aria-label", b.textContent); return b; }
+    function sizeBtn(k) {
       var b = el("button", "wb-sk-size", k === "s" ? "Thin" : k === "m" ? "Medium" : "Thick");
       b.type = "button";
+      b.setAttribute("data-bz-icon", k === "s" ? "line-thin" : k === "m" ? "line-mid" : "line-thick");
+      return byIcon(b);
+    }
+    var skSizes = el("span", "wb-sk-sizes");
+    ["s", "m", "l"].forEach(function (k) {
+      var b = sizeBtn(k);
       b.setAttribute("data-size", k);
       b.addEventListener("click", function () { if (drawing) { drawing.size = k; paintStrip(); } });
-      sketchStrip.appendChild(b);
+      skSizes.appendChild(b);
     });
+    sketchStrip.appendChild(skSizes);
     var skUndo = el("button", "wb-sk-act", "Undo");
     skUndo.type = "button";
     skUndo.addEventListener("click", function () {
@@ -10101,8 +10131,8 @@
     var skDone = el("button", "wb-sk-act wb-primary", "Done");
     skDone.type = "button";
     skDone.addEventListener("click", function () { stopDrawing(); });
-    sketchStrip.appendChild(skUndo);
-    sketchStrip.appendChild(skClear);
+    sketchStrip.appendChild(byIcon(skUndo));
+    sketchStrip.appendChild(byIcon(skClear));
     sketchStrip.appendChild(skDone);
     body.appendChild(sketchStrip);
 

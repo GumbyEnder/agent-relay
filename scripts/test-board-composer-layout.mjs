@@ -41,7 +41,8 @@ async function run(base, closed) {
     return route.fulfill({ status: 404, body: "" });
   });
   await page.goto(origin + "/buzzy/orchestrate");
-  for (const name of [...sheetNames, "agents.css", "shapes.css"]) {
+  // buttons.css and icons.css are on every page (nav.js): every button's size, shape and icon come from there.
+  for (const name of [...sheetNames, "agents.css", "shapes.css", "icons.css", "buttons.css"]) {
     await page.addStyleTag({ content: read(name) });
   }
   await page.evaluate(() => {
@@ -60,7 +61,7 @@ async function run(base, closed) {
     window.originalPrivacy = document.getElementById("privacyBtn");
   });
   await page.addScriptTag({ content: fit });
-  for (const name of ["privacy.js", "board-share.js", "whiteboard.js", "voice-stage.js", "shapes.js"]) {
+  for (const name of ["privacy.js", "board-share.js", "whiteboard.js", "voice-stage.js", "shapes.js", "buttons.js"]) {
     await page.addScriptTag({ content: read(name) });
   }
   const input = page.locator("#chatInput");
@@ -119,7 +120,8 @@ async function run(base, closed) {
         input: Math.round(message.width), header: Math.round(head.width), visible, overlap,
         ...(overlap ? { bounds: buttons.map(r => [r.x, r.y, r.width, r.height].map(Math.round)) } : {}),
         below: buttons.every(r => r.top >= bar.bottom - 1),
-        fold: rect(".wb-fold .wb-btn-label").width > 0 && rect(".wb-fold").height >= 44,
+        // A finger gets 44px; a pointer gets the one button height, --btn-h, 32px (owner, 2026-12-23).
+        fold: rect(".wb-fold .wb-btn-label").width > 0 && rect(".wb-fold").height >= (innerWidth <= 640 ? 44 : 32),
         // "Fold away" stays on one line: a wrapped label grows the button past
         // the 44px touch target (review 17019/17023). A Range's client rects
         // are one per line fragment, so 1 rect == one rendered line.

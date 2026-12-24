@@ -117,18 +117,38 @@ input[type="range"]:not([data-bz-native])::-moz-range-progress { block-size: 4px
 input[type="range"]:not([data-bz-native])::-moz-range-thumb { inline-size: 10px; block-size: 18px; border: 0; background: var(--bz-accent); }
 input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; }
 
-/* Buttons and explicit button-like links; document links and canvas shapes remain untouched. */
-:where(button, [data-bz-shaped-button], input[type="button"], input[type="submit"], input[type="reset"],
-  a[class*="btn"], a[class*="button"], a[class*="chip"], select) {
+/* Buttons are buttons.css: one main, one lesser. What is left here has the same points: drop-downs, and the Talk
+   button (as tall as the box beside it). */
+:where(select, .talk-btn) {
   --bz-tip: .7em;
   --bz-control-padding: .6em;
   clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important;
-  border-radius: 0 !important;
 }
-/* Two press targets have no shape of their own: the straight rail at a phone's edge that opens the
-   agents (a hexagon as tall as the screen cut into the bee and the company on it), and the company
-   drop-down, which lies unseen over its hexagon and name. */
-#bzAgentsTab, #bzAgents select.bz-co-select { clip-path: none !important; }
+/* The company drop-down lies unseen over its hexagon and name: a press target, with no shape of its own. */
+#bzAgents select.bz-co-select { clip-path: none !important; }
+/* The pots of colour you pick from are the small hexagon of a button without words, --pot high, with a line inside
+   their edge: white and thicker round the one that is chosen, with a dark one inside it, so that it shows on white
+   and on yellow too. */
+:root { --pot: 1.75rem; }
+@media (max-width: 640px), (pointer: coarse) { :root { --pot: 2.5rem; } }
+:where(.wb-sk-ink, .wb-menu-colours button, #palette button, .bzag-sw) {
+  --w: 1.5px; --line: color-mix(in srgb, #fff 28%, transparent);
+  position: relative; flex: none; inline-size: var(--pot) !important; block-size: var(--pot) !important; min-inline-size: 0 !important; min-block-size: 0 !important;
+  padding: 0 !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important;
+  clip-path: polygon(50% 0, 93.3013% 25%, 93.3013% 75%, 50% 100%, 6.6987% 75%, 6.6987% 25%) !important;
+  &::before, &::after {
+    --in: var(--w);
+    content: ""; position: absolute; inset: 0; background: var(--line); pointer-events: none;
+    clip-path: polygon(evenodd,
+      50% 0, 93.3013% 25%, 93.3013% 75%, 50% 100%, 6.6987% 75%, 6.6987% 25%, 50% 0,
+      50% calc(1.155 * var(--in)), calc(93.3013% - var(--in)) calc(25% + .577 * var(--in)), calc(93.3013% - var(--in)) calc(75% - .577 * var(--in)),
+      50% calc(100% - 1.155 * var(--in)), calc(6.6987% + var(--in)) calc(75% - .577 * var(--in)), calc(6.6987% + var(--in)) calc(25% + .577 * var(--in)),
+      50% calc(1.155 * var(--in)));
+  }
+  &::before { --in: calc(var(--w) + 1.5px); background: var(--inside, transparent); }
+  &:where(:hover, :focus-visible, .on, .wb-on, [aria-pressed="true"]) { --line: #fff; --inside: #121212; }
+  &:where(.on, .wb-on, [aria-pressed="true"]) { --w: 3px; }
+}
 
 /* Pictures, and the boxes they sit in, have two corners cut off: top left and bottom right, the way
    XGA cuts its boxes (owner, 2026-12-23: "you should be cutting off the edges on these pictures, like
@@ -149,6 +169,90 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
     var(--i) var(--w), calc(100% - var(--w)) var(--w), calc(100% - var(--w)) calc(100% - var(--i)), calc(100% - var(--i)) calc(100% - var(--w)), var(--w) calc(100% - var(--w)), var(--w) var(--i), var(--i) var(--w));
 }
 @media (forced-colors: active) { .bz-cut-box::after { background: CanvasText; } }
+
+/* Panels: every box that holds something has that same cut, by itself: the rows of a list, the cards of a
+   page, the windows that open over it (owner, 2026-12-23: "Those things got to have edge cuts, kind of like we
+   have on nevergamealone.com, in order to fit the greater whole with that sci-fi theme. … the top left corner
+   and the bottom right corner are cut. They're not just cut off, but the actual line, the box around it follows
+   that cut, so it looks like it's bespoke"). A new kind of box goes in this list. The straight sides are the
+   border; the two slants are drawn behind the words, so a box that scrolls keeps its line in place (a box whose
+   picture runs to its edge uses .bz-cut-box, whose line lies on top). --cut-line is the line's colour. */
+:root { --panel-line: #363a41; }
+:root[data-theme="light"] { --panel-line: #c4c7cc; }
+:where(
+  /* rows and cards */
+  .sheet, .ob-item, .rw-item, .bz-result, .bz-expert, .expert-card, .fw-card, .fw-tile, .jobcard, .docfolder, .ao-item, .pal-item, .issue,
+  .card, .stat, .dl-card, .bk-preview, .bzc, .bzb-top, .bzb-tree, .bzb-ex, .fact, .obd-card, .obd-cardview, .obd-banner,
+  .expert-detail, .docitem, .docviewer, .preview, .col, .job, .panel, .report, .ask, .sh-card, .sh-members, .sh-warning, .pshare-block,
+  .bzb-sub-folder, .bzb-item, .bzb-msg, .wb-hist-row, .wb-sell-opt, .wb-nres, .wb-nw-files,
+  /* a conversation, and what comes up in it */
+  .bubble, .talk-ws-thread:not(.wb-side-slot *), .session-card, .bz-job, .bz-talk, .bz-digest, .file-card, .follow-through-card, .brief-bar, #paperPanel,
+  .draft-ready-banner, .draft-warning, .outward-confirm, .pp-confirm, .chat-error, .vs-panel, .vs-text,
+  .bzcm-about, .bzcm-proj, .bzcm-card, .bzcm-slice, .bzcm-words, .bzcm-ask, .bzcm-budget, .bzcm-talk-card,
+  /* windows */
+  .bz-modal, .bz-results, .bz-reader, .hero-more-menu, .wb-nwin, .wb-side, #result, #canvasPanel, #transformPanel,
+  #bzFeedback, #bzSettings, .privacy-pop, .pshare-box, .obd-dlg, .ob-dialog-box, .insp-dialog, .sh-dialog, .mp-box,
+  .bzb-box, .bzag-box, .wb-fly, .wb-menu, .wb-sellpanel, .talk-more-panel, .account-menu, .bz-more-menu, dialog,
+  /* what floats over a board */
+  .wb-toolbar, .wb-zoom, .wb-keylist, .wb-history, .wb-editor, .wb-sketchbar, .wb-buildbar, .wb-attach, .wb-areabar, .wb-area-bar, .wb-fpad,
+  .wb-selbar, .wb-toast,
+  /* the Hive, the share window, More, getting started, a question, a privacy note */
+  .hv-ask, .hv-act, .hv-card, .hv-skill, .hv-came, .hv-box, .bzh-msg, .bsh-box, .bz-more-menu-own, .gs-pick, .gs-ask, .gs-key, .gs-talk, .bzq-card, .bz-pn-stack .bz-pn,
+  #zoomHud, #canvasHint, #minimap
+) {
+  --c: var(--bz-cut, 14px); --l: var(--cut-line, var(--panel-line));
+  border: 1px solid var(--l) !important;
+  background-image:
+    linear-gradient(135deg, transparent 50%, var(--l) 50% calc(50% + 1.3px), transparent calc(50% + 1.3px)),
+    linear-gradient(-45deg, transparent 50%, var(--l) 50% calc(50% + 1.3px), transparent calc(50% + 1.3px)) !important;
+  background-origin: border-box !important;
+  background-repeat: no-repeat !important;
+  background-size: calc(var(--c) + 1px) calc(var(--c) + 1px) !important;
+  background-position: -1px -1px, calc(100% + 1px) calc(100% + 1px) !important;
+  clip-path: polygon(var(--c) 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%, 0 var(--c)) !important;
+  /* One you can press lights its line up. */
+  &:where(a, button, [role="button"], [tabindex="0"], .rw-item, .jobcard, .docfolder, .expert-card, .pal-item, .issue):where(:hover, :focus-visible) { --l: var(--bz-accent); }
+}
+
+/* The bars of buttons and what is one line high are low: a shallower cut. */
+:where(.wb-toolbar, .wb-zoom, .wb-sketchbar, .wb-buildbar, .wb-areabar, .wb-area-bar, .wb-selbar, .wb-toast, #zoomHud, #canvasHint) { --bz-cut: 8px; }
+:where(.bubble, .bz-digest, .draft-warning, .bzb-msg, .wb-hist-row) { --bz-cut: 10px; }
+/* A line that says something keeps its colour. */
+:where(.bubble.me, .session-card.active, .file-card, .follow-through-card, .bz-digest) { --cut-line: color-mix(in srgb, var(--bz-accent) 45%, #242424); }
+:where(.outward-confirm, .ask, .wb-sell-opt.wb-picked) { --cut-line: var(--bz-accent); }
+:where(.sh-warning, .sh-card-on, .sh-card:focus-within) { --cut-line: var(--sh-accent, var(--bz-accent)); }
+:where(.draft-ready-banner, .pp-confirm, .wb-nw-files) { --cut-line: var(--bz-status-green, #2e9e5b); }
+:where(.draft-warning) { --cut-line: #b8860b; }
+:where(.chat-error) { --cut-line: var(--bz-status-red); }
+:where(.bzcm-ask, .bzcm-talk-card, .bzcm-budget.is-held, .bzcm-proj:hover) { --cut-line: var(--cm); }
+/* The Idea Board's frame: its header and canvas run to the edge, so its line lies on top of them. */
+.ob-board .wb-panel {
+  --c: 18px; border-color: transparent;
+  clip-path: polygon(var(--c) 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%, 0 var(--c));
+}
+.ob-board .wb-panel::after {
+  --w: 1px; --i: calc(var(--c) + 0.41 * var(--w));
+  content: ""; position: absolute; inset: 0; z-index: 70; background: var(--cut-line, var(--panel-line)); pointer-events: none;
+  clip-path: polygon(evenodd,
+    var(--c) 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%, 0 var(--c), var(--c) 0,
+    var(--i) var(--w), calc(100% - var(--w)) var(--w), calc(100% - var(--w)) calc(100% - var(--i)), calc(100% - var(--i)) calc(100% - var(--w)), var(--w) calc(100% - var(--w)), var(--w) var(--i), var(--i) var(--w));
+}
+/* Its cards: a card's dot, its X and its glow stand outside it, so only the two corners are cut out of the clip
+   and the rest of it lies far away. The slants are the card's own edges, turned: whatever line or coloured
+   stripe a card has runs on round its corner, as on Orchestrate's steps. Plain words and areas have no box. */
+.wb-card:not(.wb-k-area, .wb-words) {
+  --c: 14px; --far: 200vmax; --stripe: 4px;
+  clip-path: polygon(0 var(--c), var(--c) 0, var(--c) calc(-1 * var(--far)), calc(100% + var(--far)) calc(-1 * var(--far)),
+    calc(100% + var(--far)) calc(100% - var(--c)), 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, calc(100% - var(--c)) calc(100% + var(--far)),
+    calc(-1 * var(--far)) calc(100% + var(--far)), calc(-1 * var(--far)) var(--c));
+}
+.wb-card.wb-k-note, .wb-card.wb-k-chat { --stripe: 1px; }
+.wb-card.wb-reg-red, .wb-card.wb-reg-blue { --stripe: 5px; }
+.wb-card:not(.wb-k-area, .wb-words)::before, .wb-card:not(.wb-k-area, .wb-words)::after {
+  content: ""; position: absolute; z-index: 1; width: 0; height: calc(var(--c) * 1.4142); pointer-events: none; transform: rotate(45deg);
+}
+.wb-card:not(.wb-k-area, .wb-words)::before { left: calc(var(--c) - var(--stripe)); top: -1px; border-left: inherit; transform-origin: 0 0; }
+.wb-card:not(.wb-k-area, .wb-words)::after { right: calc(var(--c) - 1px); bottom: -1px; border-right: inherit; transform-origin: 100% 100%; }
 
 /* Search boxes and text boxes take the same elongated hexagon (owner, 2026-12-16: "make it so that the
    search box is the same shape as one of those buttons with the square edges"; 2026-12-21: "This should
@@ -209,11 +313,7 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
    taller than wide, so every square icon came out squat. The fallback below is regular in a SQUARE
    box with no script; shapes.js sets --bz-hex to an exact pixel polygon when the box is not square.
    .bz-hex-icon opts in an icon button whose face is not a lone svg or img (an emoji, a framed picture). */
-:where(button:has(> svg:only-child), button:has(> img:only-child),
-  button[aria-label*="Close"], button[aria-label*="close"],
-  button[aria-label*="Zoom"], button[aria-label*="zoom"],
-  .talk-icon, .bzcm-x, .bzap-x, .bzh-x, #bzGear, .wb-tool, .wb-zoom button, #toolbar .tool, .bz-hex-icon,
-  .bz-totop) {
+:where(.bz-hex-icon) {
   clip-path: var(--bz-hex, polygon(50% 0%,93.3013% 25%,93.3013% 75%,50% 100%,6.6987% 75%,6.6987% 25%)) !important;
 }
 /* The phone Talk button hides its label with font-size: 0, so em-based points
@@ -224,8 +324,8 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   /* The label is hidden on phones. Keep the remaining icon square and hexagonal,
      including in the header copied onto other pages. */
   #micBtn.talk-btn {
-    width: 2.9rem; min-width: 2.9rem; max-width: 2.9rem;
-    height: 2.9rem !important; min-height: 2.9rem !important; max-height: 2.9rem;
+    width: 3rem; min-width: 3rem; max-width: 3rem;   /* 48px: what a thumb needs */
+    height: 3rem !important; min-height: 3rem !important; max-height: 3rem;
     padding-inline: 0 !important; justify-content: center; gap: 0;
     clip-path: var(--bz-hex, polygon(50% 0%,93.3013% 25%,93.3013% 75%,50% 100%,6.6987% 75%,6.6987% 25%)) !important;
   }
@@ -239,7 +339,9 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
    button, a link, a box round a field). A row with no room left goes on below, and its first part keeps its
    indent, so it still reads as going on. bz-chain-even gives every part the same width; --bz-chain-tip on
    the row is how deep the points are. Parts that stand under each other on a phone
-   (bz-chain-upright-phone) are each a whole button, outward on both sides. The rule for when to use it: docs/BEEZILLA-SCREEN-RULES.md. */
+   (bz-chain-upright-phone) are each a whole button, outward on both sides. The rule for when to use it: docs/BEEZILLA-SCREEN-RULES.md.
+   A part that is a button is THE button (buttons.css): its height, colours, letters, icon and line come from there,
+   and the part that is on wears the main look. This only says how the parts fit, and leads the line along the notch. */
 /* How deep, how far apart and whether it may wrap is the row's own to say: zero specificity, because this
    sheet is loaded after a page's own. */
 :where(.bz-chain) { --bz-chain-tip: 14px; --bz-chain-gap: 4px; flex-wrap: wrap; row-gap: 6px; }
@@ -250,16 +352,28 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
 .bz-chain > * {
   --bz-tip: var(--bz-chain-tip);
   display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
-  min-height: 44px; margin: 0; margin-inline-start: calc(var(--bz-chain-gap) - var(--bz-chain-tip));
-  padding: .4em calc(var(--bz-tip) + .5em);
+  min-height: var(--btn-h, 2rem); margin: 0; margin-inline-start: calc(var(--bz-chain-gap) - var(--bz-chain-tip));
+  padding: .3em calc(var(--bz-tip) + .5em);
   clip-path: polygon(0 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, 0 100%, var(--bz-tip) 50%) !important;
 }
 .bz-chain > :first-child { clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important; }
+/* The button's line, along the notch instead of round a point: --i and --p are buttons.css's. */
+.bz-chain > * + *::after {
+  --n: calc(1.732 * var(--w));
+  clip-path: polygon(evenodd,
+    0 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, 0 100%, var(--bz-tip) 50%, 0 0,
+    var(--n) var(--w), calc(100% - var(--i)) var(--w), calc(100% - var(--p)) 50%, calc(100% - var(--i)) calc(100% - var(--w)), var(--n) calc(100% - var(--w)), calc(var(--bz-tip) + var(--p)) 50%, var(--n) var(--w)) !important;
+}
 .bz-chain-even > * { flex: 1 1 0; min-width: 0; }
 @media (max-width: 760px) {
   .bz-chain-upright-phone { flex-direction: column; flex-wrap: nowrap; }
   .bz-chain-upright-phone > * + * {
     clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important;
+  }
+  .bz-chain-upright-phone > * + *::after {
+    clip-path: polygon(evenodd,
+      var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%, var(--bz-tip) 0,
+      var(--i) var(--w), calc(100% - var(--i)) var(--w), calc(100% - var(--p)) 50%, calc(100% - var(--i)) calc(100% - var(--w)), var(--i) calc(100% - var(--w)), var(--p) 50%, var(--i) var(--w)) !important;
   }
 }
 /* High-contrast mode repaints every fill the same, and an indent drawn by its fill is gone: plain boxes. */
@@ -268,33 +382,7 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   .bz-chain > *, .bz-chain > :first-child, .bz-chain > * + * { clip-path: none !important; margin-inline-start: 0; }
 }
 
-/* Labels start beyond the points; regular icon hexagons and tabs keep their size. */
-:where(button, [data-bz-shaped-button], input[type="button"], input[type="submit"], input[type="reset"],
-  a[class*="btn"], a[class*="button"], a[class*="chip"], select):not(
-  .bz-more-list > button, :has(> svg:only-child), :has(> img:only-child), [aria-label*="Close"], [aria-label*="close"],
-  [aria-label*="Zoom"], [aria-label*="zoom"], .talk-icon, .bzcm-x, .bzap-x, .bzh-x, #bzGear,
-  .wb-tool, .wb-zoom button, #toolbar .tool, .bz-hex-icon, .bz-totop, .bzb-row, .bzag-add, #bzAgentsTab, .bzb-ex-name, .bzb-ex-chev,
-  [role="tab"], .bz-tabs > button, .bz-places > button, .bz-chain > *) {
+/* Words start beyond the points. */
+:where(select, .talk-btn) {
   padding-inline: calc(var(--bz-tip) + var(--bz-control-padding)) calc(var(--bz-tip-end, var(--bz-tip)) + var(--bz-control-padding)) !important;
 }
-
-/* The agents strip's plus is a face-sized ring in the faces' column, not a labelled button: no
-   points and no label padding, or it sits off to the right of the faces and its ring is cut
-   (owner, 2026-12-02: "Plus for add an agent is misaligned with the rest"). */
-#bzAgents .bzag-add { clip-path: none !important; }
-
-/* Text-only navigation stays a tab, with its existing underline and hit area; so do the rows of
-   Memory's folder window, like a computer's folder tree (a name with an icon, not a button box). */
-:where([role="tab"], .bz-tabs > button, .bz-places > button, .bz-more-list > button, .bzb-ex-name, .bzb-ex-chev) {
-  clip-path: none !important;
-}
-
-/* A computed border opts a shaped control into a complete inset outline. */
-[data-bz-outline] { isolation: isolate !important; background: var(--bz-outline-stroke) !important; }
-[data-bz-outline]::before {
-  content: ""; position: absolute; inset: 1.5px; z-index: -1;
-  pointer-events: none; background: var(--bz-outline-image), linear-gradient(var(--bz-outline-fill), var(--bz-outline-fill)), var(--bz-outline-underlay); clip-path: inherit;
-}
-/* Inherited pixel points would sit 1.5px off in the inset fill, so non-square icons get their own. */
-[data-bz-outline][style*="--bz-hex-in"]::before { clip-path: var(--bz-hex-in); }
-@media (forced-colors: active) { [data-bz-outline]::before { background: Canvas; } }
