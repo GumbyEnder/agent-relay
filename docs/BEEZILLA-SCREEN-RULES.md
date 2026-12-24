@@ -217,6 +217,7 @@ talk area." Reference zMWSgG0.
    (owner, 2026-12-23: "The C board button… next left of advocate and the little clip icon for
    attach. Actually, between those two"). Pressing into the box opens it to at least two lines
    and those buttons move below it; it goes back to one line when it is empty and you leave.
+   On the open board it is always two lines, except on a phone 340px wide or less, where the board needs that line.
    Every button beside or below the box is one height, 44px (`--bar-ctl` in `oneboard.css`) ("All the
    other buttons below got to be the same height instead of all sorts of different heights").
    `scripts/test-talk-box.mjs` holds it.

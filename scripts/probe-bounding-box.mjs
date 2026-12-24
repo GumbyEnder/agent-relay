@@ -120,7 +120,8 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `$
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, args: ["--no-sandbox"] });
 try {
-  for (const [w, h] of [[1440, 900], [1280, 800], [390, 844], [320, 640]]) {
+  // 320x628: a little lower than the smallest phone, as 320x640 is with a wider font.
+  for (const [w, h] of [[1440, 900], [1280, 800], [390, 844], [320, 640], [320, 628]]) {
     const page = await open(browser, w, h);
     await command(page, "t1", "What's the weather like?", "Sunny in Regina, 4°C this afternoon. A light jacket is enough.");
     await settle(page);

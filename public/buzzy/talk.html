@@ -323,6 +323,12 @@
        would push the whole board down and up with every click. */
     .talk-bar.is-open .talk-field #chatInput,
     .wb-dock .talk-bar .talk-field #chatInput { min-height: calc(var(--tf-line) * 2); }
+    /* On the narrowest phones the board under it needs that line: there the box starts as one, and
+       grows as you write. */
+    @media (max-width: 340px) {
+      .wb-dock .talk-bar .talk-field #chatInput,
+      .wb-dock .talk-bar.is-open .talk-field #chatInput { min-height: var(--tf-line); }
+    }
     .talk-bar.is-open .talk-extras { flex: 1 0 100%; justify-content: flex-end; }
     @media (prefers-reduced-motion: no-preference) {
       .composer-card .talk-field #chatInput { transition: min-height 0.14s ease; }
