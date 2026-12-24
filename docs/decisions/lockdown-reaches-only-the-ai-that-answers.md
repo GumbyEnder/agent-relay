@@ -28,17 +28,26 @@ app.
 6. **No outside listeners.** The browser's own speech service is not used, because it sends the sound to
    the browser's maker. The page-view tag is left out for a signed-in person in Lockdown, and always in
    the app.
-7. **Lockdown that did not save says so.** The pop-up says it is on in this browser only so far, and
+7. **Voice too.** The speech AI writes down what is said and reads answers aloud; it never writes the
+   answer itself. With no own key both run on BeeZilla's account, which is also the one that answers.
+   With an own key saved nothing spoken goes there: voice runs on their own account when that provider
+   can hear and speak in the same request shapes (OpenRouter for now), and is off otherwise, with the
+   reason shown before the microphone opens (`voiceAccount.ts`). Asked before every request, so it
+   counts in the middle of a spoken conversation.
+8. **Lockdown that did not save says so.** The pop-up says it is on in this browser only so far, and
    `privacy.js` keeps trying, on the next pages too, until the account has it or something else is
    chosen.
 
 ## What Lockdown does not do
 
 - **A model that is down is not replaced.** It is tried again, so more turns end with "try again".
-- **Speech goes through BeeZilla's speech AI.** What a person says is written down on BeeZilla's own AI
-  account, also when they saved their own key. While answers are read out loud, the speech AI gets the
-  answer, and in a quick spoken turn it writes the answer itself, so it gets the conversation too.
-  Typing without the voice avoids this.
+- **Speech is heard and spoken by other models than the one that answers.** The speech AI gets the sound
+  of what a person says, and the answer when it is read aloud, on the same account as the answer. Typing
+  without the voice avoids this.
+- **Voice on most own keys.** Only providers someone has tried with a real key go in the table; until
+  then those people type.
+- **The BeeZilla app on a computer, with no separate own key,** already runs on the person's own account, so voice
+  goes on there.
 - **It doesn't call anything back.** What was already sent, pushed or started stays so; nothing new starts.
 - **An open page on another device may lag.** The server asks for the mode every time, but a page learns it
   when it loads. Until it is loaded again, such a page may still use the browser's speech service or
@@ -50,7 +59,7 @@ app.
 - **The app and the website keep separate modes.** On the website, what a person makes is already in their
   cloud account.
 
-**In the code:** `lockdown.ts`, `theirAi.ts`, `cloudSyncLocal.ts`, `cloudSyncCloud.ts`, `sessions.ts`,
+**In the code:** `lockdown.ts`, `theirAi.ts`, `voiceAccount.ts`, `cloudSyncLocal.ts`, `cloudSyncCloud.ts`, `sessions.ts`,
 `music.ts`, `scheduledRun.ts`, `videoBookJob.ts`, `pageAnalytics.ts` in `src/lib/buzzy`; the words in
 `openBoards.ts` (`MODE_WORDS`) and `public/buzzy/privacy.js`.
 

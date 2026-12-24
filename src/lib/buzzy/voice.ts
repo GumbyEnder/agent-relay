@@ -34,6 +34,9 @@ export const VOICE_NAME = env("BZ_VOICE_NAME") || "alloy";
 /** pcm16 = 24kHz mono 16-bit little-endian — playable straight into Web Audio. */
 export const VOICE_FORMAT = env("BZ_VOICE_FORMAT") || "pcm16";
 
+/** Another account to hear or speak on than BeeZilla's: the person's own (voiceAccount.ts). */
+export interface SpeechAccount { baseUrl: string; apiKey: string }
+
 export interface VoiceHandlers {
   /** Stop speaking: the response stream disconnected, or the person talked over it. */
   signal?: AbortSignal;
@@ -89,14 +92,15 @@ export async function voiceCompletion(
     temperature?: number;
     maxTokens?: number;
     signal?: AbortSignal;
+    account?: SpeechAccount;
   },
   handlers: VoiceHandlers = {},
 ): Promise<VoiceResult> {
   turnSignal(opts.signal)?.throwIfAborted();
-  if (!API_KEY) throw new Error("BZ_CHAT_KEY is not set");
+  if (!opts.account && !API_KEY) throw new Error("BZ_CHAT_KEY is not set");
   const model = opts.model || VOICE_MODEL;
   const format = opts.format || VOICE_FORMAT;
-  const url = BASE_URL.replace(/\/+$/, "") + "/chat/completions";
+  const url = (opts.account?.baseUrl ?? BASE_URL).replace(/\/+$/, "") + "/chat/completions";
   // The "How it works" box (boardTrace.ts): the spoken answer is a model call that talks back.
   const span = traceModel({ model, url, purpose: "spoken reply", stream: true });
   const asked = Date.now();
@@ -129,12 +133,14 @@ async function voiceCompletionOnce(
     temperature?: number;
     maxTokens?: number;
     signal?: AbortSignal;
+    account?: SpeechAccount;
   },
   handlers: VoiceHandlers,
   model: string,
   format: string,
   url: string,
 ): Promise<VoiceResult> {
+  const key = opts.account?.apiKey ?? API_KEY;
   const turn = turnSignal(opts.signal);
   const over = handlers.keepPartial ? handlers.signal : undefined;
   const signal = turn && over ? AbortSignal.any([turn, over]) : turn ?? over;
@@ -143,12 +149,12 @@ async function voiceCompletionOnce(
   // A provider that refuses a system message after the person's gets the late notes
   // inside their message instead (llm.ts sendLateSystemSafely); the refusal arrives
   // before any word or sound, so nothing is said twice.
-  const res = await sendLateSystemSafely({ url, model, key: API_KEY }, messages, async (sent) => {
+  const res = await sendLateSystemSafely({ url, model, key }, messages, async (sent) => {
     const r = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${API_KEY}`,
+        Authorization: `Bearer ${key}`,
       },
       body: JSON.stringify({
         model,

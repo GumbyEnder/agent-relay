@@ -77,6 +77,7 @@ import { attachTalks, facesFor, hiveLocked, listHive, talkersIn, talksIn, BEEZIL
 import { brainRoute, noteTurn } from "./brain";
 import type { VoiceHandlers } from "./voice";
 import { hush, speakingNow } from "./liveVoice";
+import { lockdownVoiceSays, saidLockdown, voiceAccountFor } from "./voiceAccount";
 import { summarizeSessionNow } from "./sessions";
 import { AGENT_PARAM, listSessions, patchSession, pinFields } from "./sessionList";
 import { publicCategories } from "./sessionCategories";
@@ -905,6 +906,14 @@ export default defineEventHandler(async (event) => {
     const headers = headersFromEvent(event);
     const hashed = anonIpHash(clientIp(headers), pepper);
     const sql = await getSql();
+    // Signed in or not makes no other difference here, but Lockdown holds: with an own key saved
+    // the clip goes to their own provider or nowhere (voiceAccount.ts).
+    const speaker = await getSessionUserFromHeaders(headers);
+    const hears = speaker ? await voiceAccountFor(sql, speaker.id, saidLockdown(queryValue(fullPath, "privacy"))) : null;
+    if (hears?.kind === "off") {
+      setResponseStatus(event, 403);
+      return { ok: false, error: hears.says, code: hears.code };
+    }
     // One durable hit row, then count including it. Two services share the
     // table, so the route cap is a route cap, not a per-process cap.
     const hit = (await sql`
@@ -935,7 +944,7 @@ export default defineEventHandler(async (event) => {
     try {
       // Empty vocabulary and no voice-metrics insert: nothing to attribute an
       // anonymous clip to, and no text of it is logged anywhere.
-      const result = await transcribeAudio(audio, "wav", []);
+      const result = await transcribeAudio(audio, "wav", [], hears?.kind === "own" ? hears.account : undefined);
       return { ok: true, text: result.text };
     } catch {
       setResponseStatus(event, 502);
@@ -1223,12 +1232,18 @@ export default defineEventHandler(async (event) => {
     }
     // The product's own coinages, which no owner can be expected to have typed.
     addVocab(["Honey Drops"]);
+    // Whose account may hear this, asked right before it goes (voiceAccount.ts).
+    const hears = await voiceAccountFor(await getSql(), user.id, saidLockdown(queryValue(fullPath, "privacy")));
+    if (hears.kind === "off") {
+      setResponseStatus(event, 403);
+      return { ok: false, error: hears.says, code: hears.code };
+    }
     // partial=1: a live guess at the words while the person is still talking (the
     // recorder lane shows it in the field, talk.html liveWords). Only a turn's final
     // clip is a time-to-transcript number, so guesses are not recorded.
     const partial = queryValue(fullPath, "partial") === "1";
     try {
-      const r = await transcribeAudio(audio, format, vocab);
+      const r = await transcribeAudio(audio, format, vocab, hears.kind === "own" ? hears.account : undefined);
       // Time to transcript is a product number, not a log line. Recorded with
       // lane "asr" so ops can tell the browser recognizer apart from this path.
       if (!partial) {
@@ -3712,7 +3727,8 @@ export default defineEventHandler(async (event) => {
       return out.body;
     }
     const out = await getPrivacyModeReply(sql, user.id);
-    return out.body;
+    // Said before the mode is Lockdown too, so the page knows it the moment Lockdown is chosen.
+    return { ...out.body, lockdownVoice: await lockdownVoiceSays(sql, user.id) };
   }
 
   // ── /api/buzzy/model-prefs — the seven model controls, per account ────

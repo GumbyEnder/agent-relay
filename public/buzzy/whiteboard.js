@@ -10250,9 +10250,14 @@
     function browserMayListen() {
       return !!window.bzPrivacySure && window.bzPrivacySure() && window.bzPrivacy() !== "lockdown";
     }
-    window.addEventListener("bz:privacy", function () {
+    // In Lockdown with an own AI key there may be no voice they chose: the sentence that says so, or "".
+    function voiceOffSays() { return (window.bzVoiceOff && window.bzVoiceOff()) || ""; }
+    function dictationLeaves() {
       if (dictation && dictation.leave && !browserMayListen()) dictation.leave();
-    });
+      if (dictation && voiceOffSays()) stopDictation();
+    }
+    window.addEventListener("bz:privacy", dictationLeaves);
+    window.addEventListener("bz:voice-off", dictationLeaves);
     function stopDictation() {
       var d = dictation;
       dictation = null;
@@ -10263,6 +10268,7 @@
     }
     function dictateInto(field, btn) {
       if (dictation) { stopDictation(); return; }
+      if (voiceOffSays()) { say(voiceOffSays(), 6000); return; }
       var base = field.value;
       // The box may have been drawn again while they spoke (a chat card redraws): the words, the
       // hint and the focus go to the one on screen now, found by its name, not to one that is gone.
@@ -10330,6 +10336,7 @@
       }
       record(btn);
       function record(button) {
+        if (voiceOffSays()) { reset({ btn: button }); say(voiceOffSays(), 6000); return; }
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
           reset({ btn: button });
           say("This browser can't take dictation here. Talk to BeeZilla instead, or type.", 4200);
@@ -10365,7 +10372,7 @@
               return;
             }
             live().placeholder = "Writing out what you said…";
-            fetch("/api/buzzy/transcribe", { method: "POST", credentials: "same-origin", headers: { "Content-Type": (media.mimeType || "audio/webm").split(";")[0] }, body: blob })
+            fetch("/api/buzzy/transcribe" + (window.bzPrivacy && window.bzPrivacy() === "lockdown" ? "?privacy=lockdown" : ""), { method: "POST", credentials: "same-origin", headers: { "Content-Type": (media.mimeType || "audio/webm").split(";")[0] }, body: blob })
               .then(function (r) { return r.json(); })
               .then(function (j) {
                 live().placeholder = keep;

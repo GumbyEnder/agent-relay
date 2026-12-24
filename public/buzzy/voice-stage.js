@@ -695,7 +695,7 @@
       '<label class="ob-field ob-custom" hidden><span>Address (https://…)</span><input name="baseUrl" type="url" placeholder="https://api.example.com/v1" autocomplete="off" /></label>' +
       '<label class="ob-field"><span>API key</span><input name="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key" /></label>' +
       '<label class="ob-field"><span>Model (optional)</span><input name="model" type="text" autocomplete="off" spellcheck="false" placeholder="The model name your provider uses" /></label>' +
-      '<p class="ob-dialog-note">Talking out loud still uses BeeZilla\'s own voice service. Pictures, music and 3D use BeeZilla\'s makers.</p>' +
+      '<p class="ob-dialog-note">Talking out loud still uses BeeZilla\'s own voice service; in Lockdown it uses your OpenRouter key, or is off with any other. Pictures, music and 3D use BeeZilla\'s makers.</p>' +
       '<p class="ob-key-msg" role="status" aria-live="polite"></p>' +
       '<div class="ob-dialog-row"><button type="submit" class="ob-primary">Test and save</button>' +
       '<button type="button" class="ob-forget" hidden>Remove my key</button></div>' +
@@ -720,7 +720,11 @@
     // Only its X or Esc closes it: a click on the page around it does nothing, so a key
     // half-pasted is never lost by accident (owner, 2026-11-21: "no click-outside-to-close").
     sel.addEventListener("change", function () { custom.hidden = sel.value !== "custom"; });
+    var seen = false;
     function paintNow(k) {
+      // After the first look it was saved or removed here: Lockdown's voice may change with it (privacy.js).
+      if (seen) window.dispatchEvent(new CustomEvent("bz:ai-key"));
+      seen = true;
       if (k && k.saved) {
         now.textContent = "In use: your key ending " + k.hint + (k.model ? " · model " + k.model : "") + ".";
         forget.hidden = false;

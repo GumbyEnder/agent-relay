@@ -65,6 +65,16 @@ work, because they move to the text model and are read out. What is left out: as
 Zilla agent or making one, scheduling a repeating job, and searching earlier work. Typed
 with voice off, the tools for all of these are offered.
 
+## In Lockdown
+
+The audio model never writes the answer: the AI that answers typed turns does, and the finished
+answer is read aloud, so the first word comes later than outside Lockdown. With an own AI key saved,
+hearing and reading aloud run on that key's account when the provider takes the same requests as ours
+(`voiceOnOwnKey` in `voiceAccount.ts`; OpenRouter only, on its models named by `BZ_ASR_MODEL` and
+`BZ_VOICE_MODEL`). With any other key voice is off: both buttons say why before the microphone opens,
+and the server refuses a clip with `lockdown_voice` before it goes anywhere. The account is asked for
+its mode before every request, so Lockdown switched on during a conversation counts from the next one.
+
 ## Dates to know
 
 `openai/gpt-audio-mini`, the voice of both modes (`BZ_VOICE_MODEL`), **stops on 2027-01-20**.
@@ -80,6 +90,7 @@ the stream need checking on it first.
 | Microphone | `openMic` there, `live-voice-worklet.js` |
 | The page's side: sound, sending, buttons | `talk.html`, "Live voice: both can talk at once" |
 | How to speak, and stopping a reply mid-sentence | `src/lib/buzzy/liveVoice.ts`, `POST /api/buzzy/chat/hush` |
+| Whose account hears and speaks | `src/lib/buzzy/voiceAccount.ts` |
 
 Tests: `node scripts/test-live-voice.mjs` (the rules, on made-up sound) and `node
 scripts/probe-live-voice.mjs` (both modes against the built server; the page half needs Chrome).

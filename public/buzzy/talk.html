@@ -4880,6 +4880,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
       return "Couldn't open the microphone" + (name ? " (" + name + ")" : "") + " — tap the mic to try again.";
     }
+    // In Lockdown with an own AI key there may be no voice the person chose (privacy.js bzVoiceOff):
+    // the sentence that says so, shown instead of opening the microphone, or "".
+    function voiceOffSays() { return (window.bzVoiceOff && window.bzVoiceOff()) || ""; }
+
     function listenFailed(msg) {
       voice.mic = false;
       voice.paused = false;
@@ -4936,6 +4940,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // One spoken turn: returns the final transcript, or "" if nothing heard.
     function startListening() {
       if (voice.rec || recState) return;
+      var off = window.bzVoiceOff && window.bzVoiceOff();
+      if (off) { listenFailed(off); return; }
       // One window, one clip: the posted flag is per recogniser window, not
       // per session, so a kept turn cannot suppress the next one.
       voice.bargeSent = false;
@@ -5157,6 +5163,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       dictFinishWindow();
       if (voice.mic && !voice.speaking && !voice.sending) startListening();
     });
+    // Lockdown chosen while talking, and it leaves no voice: the microphone closes and says why.
+    // The server refuses what is sent anyway.
+    function leaveVoice() {
+      var off = voiceOffSays();
+      if (!off) return;
+      if (voice.live) endLive(off);
+      else if (voice.liveOpening) { endLive(""); stageNote(off); }
+      if (voice.mic) { dictFinishWindow(); listenFailed(off); }
+    }
+    window.addEventListener("bz:privacy", leaveVoice);
+    window.addEventListener("bz:voice-off", leaveVoice);
 
     function rearmListening() {
       if (voice.mic && !voice.speaking && !voice.sending) {
@@ -6213,6 +6230,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     function asrQueryString() {
       var q = [];
+      // Lockdown chosen here may still be on its way to the account.
+      if (window.bzPrivacy && window.bzPrivacy() === "lockdown") q.push("privacy=lockdown");
       if (chatState.jobId) q.push("jobId=" + encodeURIComponent(chatState.jobId));
       var names = [];
       if (chatState.jobContext && chatState.jobContext.title) names.push(chatState.jobContext.title);
@@ -6635,6 +6654,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       voice.armed = false;
       if (voice.live) { muteLive(!voice.live.muted()); return; }
       if (voice.mic) { pauseVoice(); return; }
+      var off = voiceOffSays();
+      if (off) { stageNote(off); return; }
       // The first press, or Continue after a pause: the person's turn to talk, so
       // BeeZilla stops if it is still reading an answer out.
       if (voice.speaking) { voice.cutTurn = voice.turnSeq; stopSpeaking(); }
@@ -6723,6 +6744,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           body: encodeWav(downsampleTo16k(samples, rate)),
           signal: AbortSignal.timeout(20000),
         }).then(function (r) { return r.json(); }).then(function (d) {
+          // Lockdown on another device since, with a key that can't do voice: this ends Live.
+          if (d && (d.code === "lockdown_voice" || d.code === "own_key_unusable")) endLive(d.error);
           if (!d || !d.ok) throw new Error((d && d.error) || "transcription failed");
           return jobNameFix(brandName(d.text)).trim();
         });
@@ -6787,6 +6810,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function startLive() {
       if (voice.live || voice.liveOpening) return;
       if (!window.BeeZillaLive) return;
+      var off = voiceOffSays();
+      if (off) { stageNote(off); return; }
       // One way to talk at a time. Dictated words stay in the box.
       if (voice.mic) pauseVoice();
       if (voice.speaking) { voice.cutTurn = voice.turnSeq; stopSpeaking(); }
@@ -8988,7 +9013,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // Voice turns take the streaming lane: text + audio arrive together,
         // so the avatar starts talking on the first audio chunk instead of
         // after the whole reply is buffered.
-        const useVoiceLane = (voice.mic || voice.replies || voice.live) && typeof ReadableStream !== "undefined";
+        const useVoiceLane = (voice.mic || voice.replies || voice.live) && !(window.bzVoiceOff && window.bzVoiceOff()) && typeof ReadableStream !== "undefined";
         const sendStarted = performance.now();
         const metrics = {
           at: new Date().toLocaleTimeString(),
@@ -9214,7 +9239,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // fallback speaker, and only if no audio came back at all.
         // One voice only. Audio played -> done. No audio -> say so, never swap
         // the browser's speech engine in mid-conversation.
-        if (!voiceIncomplete && !metrics.spoken && myTurn === voice.turnSeq && voice.cutTurn !== myTurn && (voice.mic || voice.replies || voice.live)) maybeSpeak(data);
+        if (data.voiceOff && data.voiceOff.error) stageNote(data.voiceOff.error);
+        else if (!(window.bzVoiceOff && window.bzVoiceOff()) && !voiceIncomplete && !metrics.spoken && myTurn === voice.turnSeq && voice.cutTurn !== myTurn && (voice.mic || voice.replies || voice.live)) maybeSpeak(data);
 
       } catch (err) {
         if (!turnIsCurrent()) return;
