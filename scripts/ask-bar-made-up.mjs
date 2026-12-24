@@ -111,6 +111,16 @@ export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks =
         if (method === "POST") S.checkedAt = at(0);
         return safety();
       }
+      if (p === "advocate/checkup") {
+        if (method === "POST") S.scoredAt = at(0);
+        if (method === "PUT") S.sharesScores = body.on;
+        return ok({
+          on: S.sharesScores === true, says: S.sharesScores ? "On. BeeZilla checks once a week and shares the nine answers." : "Off. Only you see your scores.",
+          leaves: ["Once a week nine short answers leave. No name.", "Nobody is told who sent them."], questions: [{ asks: "Is the set-up safe?", answers: ["something to fix", "something to look at", "yes"] }],
+          checkedAt: S.scoredAt ?? null, sent: null,
+          parts: S.scoredAt ? [{ id: "security", name: "Security", level: "fine", says: "Nothing to fix.", link: { label: "Safety check", href: "/buzzy/privacy#safety" } }, { id: "trade", name: "Swaps and trades", level: "look", says: "No swap was proposed yet." }] : [],
+        });
+      }
       if (p === "advocate") {
         if (method === "PUT") { Object.assign(S, body); if (body.share !== undefined) Object.assign(S, { chosen: true, paused: false }); }
         return advocate();

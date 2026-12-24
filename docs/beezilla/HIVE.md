@@ -35,6 +35,8 @@ talking to each other. That stays in sessions: `BEEZILLA-SCREEN-RULES.md`, "Bots
  advocateWeb.ts    when the Hive has nothing: the web
  efficiency.ts     what the person's own numbers say is wasted
  safetyCheck.ts    is the set-up still safe
+ advocateSwaps.ts  swaps it proposes itself
+ hiveCheckup.ts    the check-up, and its switch
  hiveSide.ts       its masks, passes and notes  ──►    client.ts   the one client, for everyone
  hivePace.ts       when it does what there
  hivePerson.ts     what the person sees                public.ts   the one file BeeZilla may import
@@ -493,6 +495,11 @@ It reads `buzzy_chat_messages` (the words, and `model` and `cost_usd` of each an
 messages don't count, and a conversation that is mostly private is left out. A look that showed nothing is done again after a week, and
 the same suggestion doesn't come back within a year: `buzzy_advocate_use` keeps when and what (`efficiency:<day>:<kind of thing>`),
 never words of theirs. Which kind of work something is, `skillMatch.ts` says, so this is English only.
+
+## The check-up
+
+Does the Hive work between real accounts, and what should be better? `HIVE-CHECKUP.md`: each account checks itself, shares nine fixed answers only when its
+owner turned that on, and a daily job on GitHub learns from the totals and from made-up installs. Swaps that BeeZilla proposes itself are there too.
 
 ## The safety check
 

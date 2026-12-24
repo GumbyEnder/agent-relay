@@ -10,7 +10,7 @@
     keys for the person's other agents. Decided 2026-12-23: approvals have
     a page of their own, reached from the settings.
 
-    Every part has an address of its own (#mode, #share, #asks, #rules, #safety, #did, #agents). What it shows is the
+    Every part has an address of its own (#mode, #share, #asks, #rules, #safety, #checkup, #did, #agents). What it shows is the
     server's; a change is saved at once and undone here if the server says no. The script is
     privacy-page.js (privacy.js is the same main setting in the Talk bar).
   -->
@@ -116,6 +116,10 @@
     .pa-safe [data-level="look"] b { color: var(--bz-yellow); }
     .pa-safe p { margin: 4px 0; }
     .pa-safe a.pa-link { display: inline-block; padding: 10px 0; }
+
+    .pa .pa-gap { margin-top: 30px; }
+    .pa .pa-leaves { margin: 10px 0 0; padding-left: 22px; list-style: disc; }
+    .pa-leaves > li + li { margin-top: 6px; }
 
     /* ── What it did, and the keys ── */
     .pa-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 40px; margin-top: 12px; }
@@ -277,6 +281,26 @@
         </div>
         <p class="pa-note" id="paSafeNote" role="status"></p>
         <ul class="pa-safe" id="paSafe"></ul>
+      </section>
+
+      <section class="pa-part" id="checkup" aria-labelledby="paCheckupH">
+        <h2 id="paCheckupH">Hive check-up</h2>
+        <p class="pa-lede">BeeZilla looks at how your account is doing: security, efficiency, opportunity, and swaps and trades. Only you see this.</p>
+        <p class="pa-safe-says" id="paScoreSays" role="status" hidden><span></span></p>
+        <div class="pa-acts">
+          <button type="button" class="btn" id="paScore">Check now</button>
+        </div>
+        <ul class="pa-safe" id="paScores"></ul>
+        <h3 class="pa-gap" id="paShareScoresH">Share your test scores</h3>
+        <p>This helps make the Hive better for everyone.</p>
+        <ul class="pa-leaves" id="paLeaves"></ul>
+        <div class="pa-acts">
+          <button type="button" class="btn alt" id="paShareScores" aria-describedby="paLeaves" disabled>Turn on</button>
+          <b id="paSharing" role="status"></b>
+        </div>
+        <p class="pa-note" id="paScoreNote" role="status"></p>
+        <div class="pa-acts"><button type="button" class="btn alt" id="paQuestionsBtn" aria-expanded="false" aria-controls="paQuestions">Show every question and answer</button></div>
+        <ul class="pa-list" id="paQuestions" hidden></ul>
       </section>
 
       <section class="pa-part" id="did" aria-labelledby="paDidH">

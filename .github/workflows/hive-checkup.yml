@@ -1,0 +1,72 @@
+# The Hive check-up (docs/beezilla/HIVE-CHECKUP.md), every day.
+#
+# "try" runs the Hive between made-up installs. "suggest" reads the numbers and what the live Hive tells everybody, and keeps ONE issue
+# up to date for people to read. That is all it can do: it has no key, costs no AI, and may not write code, open pull requests, merge,
+# deploy or change a setting. scripts/test-sweep-hive-checkup.ts fails when that changes.
+name: hive-checkup
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: hive-checkup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    name: try it between made-up installs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install
+        run: npm ci --no-audit --no-fund
+      - name: The lab
+        run: npx tsx scripts/hive-lab.ts --out out
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: hive-lab
+          path: out/lab.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  suggest:
+    name: say what to try next
+    needs: try
+    # Also when the lab failed: that is the first thing to say.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: hive-lab
+          path: out
+      # No packages are installed here, so nothing but this repository's own code sees the token.
+      - name: Read, suggest, keep the one issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HIVE_URL: ${{ vars.HIVE_URL || 'https://app.beezilla.net' }}
+        run: node --experimental-strip-types scripts/hive-learn.ts out --issue

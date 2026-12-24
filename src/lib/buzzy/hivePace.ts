@@ -121,6 +121,8 @@ export class Pace {
     const from = Math.max((await this.at(asked ? "asked" : what)) ?? 0, (goal && (await this.at("up:" + goal))) || 0);
     return from <= Date.now() || this.wait(from);
   }
+  /** Is nothing else of theirs done in this round? For what goes to the Hive under no number (hiveCheckup.ts). Else it comes round again in some minutes. */
+  async alone(): Promise<boolean> { return nothingWaits() || (!this.actor && !this.sent) || this.wait(later(EVERY.aside)); }
   /** Is this a moment to fetch passes? Few are left, and nothing else is done in this round. */
   async mayFetch(): Promise<boolean> {
     if (nothingWaits()) return true;
