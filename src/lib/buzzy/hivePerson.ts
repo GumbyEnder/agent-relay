@@ -264,7 +264,8 @@ export async function cameSince(sql: Sql, userId: string): Promise<Came | null> 
         OR (l.what IN ('not_kept', 'called_off', 'too_late', 'searched_web') AND a.decided_by = 'you' AND (g.side = 'need' OR a.category = 'swap') AND g.outcome <> ${STOPPED_IT}))
     ORDER BY l.id DESC LIMIT 20`;
   if (!rows.length) return null;
-  const id = Number(rows[0]!.id), got = rows.filter((x) => x.what === "got"), one = got[0];
+  // The same thing can have come twice: it is one thing.
+  const id = Number(rows[0]!.id), got = rows.filter((x, i) => x.what === "got" && rows.findIndex((y) => y.what === "got" && y.sid === x.sid) === i), one = got[0];
   // "It wasn't what was promised…" says what was wrong and not with what: that stands before it.
   if (!one) return { id, says: (rows[0]!.what === "not_kept" ? `About “${rows[0]!.goal}”: ` : "") + rows[0]!.says, good: false, link: null };
   const title = shorten(one.title, 120, false);
