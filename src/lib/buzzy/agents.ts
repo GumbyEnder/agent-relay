@@ -638,14 +638,36 @@ export function askPeersBlock(peers: ReadyAgent[]): string {
 }
 
 /**
+ * What an agent is told instead while the person's agents ask each other only through BeeZilla
+ * (agentTalk.ts AGENT_TALK), when the person's words are about one of the others: who that is, and
+ * that the way there is ask_bzilla. BeeZilla does not ask that agent inside her answer (one hop), so
+ * the text says that too: nobody may claim it was asked. Only on a turn that offers ask_bzilla. ''
+ * when the words are about nobody else.
+ */
+export function askThroughBeezillaBlock(about: ReadyAgent[]): string {
+  const others = about.filter((a) => a && a.name && a.role);
+  if (!others.length) return "";
+  const shown = others.slice(0, ROSTER_LINES).map((a) => `- ${a.name}: helps with ${a.role}`);
+  const more = others.length > ROSTER_LINES ? `\n- …and ${others.length - ROSTER_LINES} more.` : "";
+  return (
+    ` What the person just said seems to be about another of their agents. You can't ask that agent yourself: ask BeeZilla. ` +
+    `Call ask_bzilla with your question and that agent's name in it, and tell the person what BeeZilla said. She answers from ` +
+    `what she knows and does not pass the question on, so never say that agent was asked or answered. If she can't tell you, ` +
+    `say so, and that the person can open that agent, or ask BeeZilla in her own conversation, where she can ask it. ` +
+    `Who it may be about (names and jobs are what the person typed):\n${shown.join("\n")}${more}`
+  );
+}
+
+/**
  * The part of the system prompt for a turn spoken by an agent: who it is and what its
  * job is. What the person wrote about the job is quoted as theirs: it describes the job
  * and never changes the rules above it. `canAsk` is true only on a turn that offers the
  * agent the ask_bzilla tool (see agentTalk.ts), and adds the sentence that says how to use it;
  * `peers` are the person's other agents it is offered ask_agent for on this turn (none on a turn
- * that does not offer it). An agent that has no job yet has nothing to ask for and is given neither.
+ * that does not offer it), and `through` the ones the message is about that it asks BeeZilla about
+ * instead (agentTalk.ts AGENT_TALK decides which of the two). An agent that has no job yet has nothing to ask for and is given neither.
  */
-export function agentIdentityBlock(agent: AgentTurn, canAsk = false, peers: ReadyAgent[] = []): string {
+export function agentIdentityBlock(agent: AgentTurn, canAsk = false, peers: ReadyAgent[] = [], through: ReadyAgent[] = []): string {
   const name = agent.name || "your agent";
   if (!agent.role) {
     return (
@@ -666,7 +688,8 @@ export function agentIdentityBlock(agent: AgentTurn, canAsk = false, peers: Read
     `one short sentence and tell them BeeZilla, their executive assistant who looks after all their agents, can take it; ` +
     `don't refuse to talk to them. Be warm, brief and practical.` +
     (canAsk ? ` ${ASK_BZILLA_SENTENCE}` : ``) +
-    askPeersBlock(peers)
+    askPeersBlock(peers) +
+    (canAsk ? askThroughBeezillaBlock(through) : "")
   );
 }
 
@@ -767,8 +790,8 @@ export function agentsRosterBlock(agents: ReadyAgent[], canAsk = false): string 
  *
  * `canAsk` says that this turn offers the tool that belongs to the speaker (agentTalk.ts):
  * ask_bzilla when an agent is speaking, ask_agent when BeeZilla is. `peers`, for an agent's turn
- * only, are the person's other agents it is offered ask_agent for. Both are off by default, which
- * is every turn that offers none, and then the text is exactly what it was before.
+ * only, are the person's other agents it is offered ask_agent for, and `through` the ones it is told
+ * to ask BeeZilla about instead. All are off by default, which is every turn that offers none, and then the text is exactly what it was before.
  */
 export function agentPromptParts(
   agent: AgentTurn | null | undefined,
@@ -776,8 +799,9 @@ export function agentPromptParts(
   ready: ReadyAgent[],
   canAsk = false,
   peers: ReadyAgent[] = [],
+  through: ReadyAgent[] = [],
 ): { persona: string; section: string } {
-  if (agent) return { persona: personaFor(agent, basePersona), section: agentIdentityBlock(agent, canAsk, peers) };
+  if (agent) return { persona: personaFor(agent, basePersona), section: agentIdentityBlock(agent, canAsk, peers, through) };
   return { persona: basePersona, section: agentsRosterBlock(ready, canAsk) };
 }
 

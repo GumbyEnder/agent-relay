@@ -31,10 +31,16 @@
  *     puts each one with the reply it was asked for, talkersIn says who spoke in which
  *     conversations, for the lists;
  *   - the two ways a bot asks another, which are real model calls and not decoration: askBzilla
- *     (one of the person's agents asks BeeZilla) and askAgent (BeeZilla, or one of the person's
- *     agents, asks another agent something that is its job). Each runs ONE completion;
+ *     (one of the person's agents asks BeeZilla) and askAgent (BeeZilla asks one of the person's
+ *     agents something that is its job). Each runs ONE completion;
  *   - the two tools the model calls to start them (ask_bzilla and ask_agent), declared here and
  *     registered in toolRegistry.ts, and the rule for which turns are offered which (talkOffer).
+ *
+ * The agents ask each other only through BeeZilla (implementation choice, 2026-12-24,
+ * docs/decisions/agents-ask-through-beezilla.md): an agent asks her, and she may ask any agent.
+ * AGENT_TALK.onlyThroughBeezilla is the one switch; at false an agent may ask another itself
+ * (ask_agent), as from 2026-11-30 until then. There is no relay: BeeZilla, asked by an agent,
+ * answers from what she knows and does not ask a second agent on the way.
  *
  * Depth is one, on purpose. The completion inside an exchange is given no tools, so a bot that is
  * asked cannot ask anyone back, and nothing here can start a chain: the only way an exchange
@@ -70,6 +76,18 @@ import {
   type AgentTurn,
   type ReadyAgent,
 } from "./agents";
+
+// ── Who may ask whom ────────────────────────────────────────────────────────
+
+/**
+ * The one switch for how the person's agents reach each other.
+ *   true:  only through BeeZilla. An agent is offered ask_bzilla and nothing else, and a direct
+ *          ask that starts anyway is refused before any model is called.
+ *   false: an agent may also ask another agent itself, when the message is about that one.
+ * BeeZilla asks any agent either way. To switch back, change this one word: the offer (talkOffer),
+ * the prompt, the refusals and the probe all follow it. (An object, so that a test can run both.)
+ */
+export const AGENT_TALK = { onlyThroughBeezilla: true };
 
 // ── Limits ──────────────────────────────────────────────────────────────────
 
@@ -555,10 +573,11 @@ function about(text: string, said: Set<string>, a: ReadyAgent): boolean {
  *   - ask_agent, when the person has other agents with a job AND the message is about one of them:
  *     it names one (a whole word, any case; the name without "zilla" counts too) or shares a
  *     significant word with its job (four letters or more, not a stop word, plural and singular
- *     the same). In BeeZilla's own turn the other agents are all of them; in an agent's turn they
- *     are every agent but itself, and only an agent that has a job may ask. So bots speak with one
- *     another, not only through BeeZilla (owner, 2026-11-30: "Make it so that bots can speak with
- *     one another"). A plain turn is offered neither and is exactly what it was before.
+ *     the same). In BeeZilla's own turn the other agents are all of them. An agent's turn is offered
+ *     it only while AGENT_TALK.onlyThroughBeezilla is false; then they are every agent but itself,
+ *     and only an agent that has a job may ask. While it is true the agent is told to ask BeeZilla
+ *     about them instead (aboutAgents, agents.ts askThroughBeezillaBlock). A plain turn is offered
+ *     neither and is exactly what it was before.
  *   - neither, on a spoken turn that will run on the voice lane: that lane has no tools at all,
  *     and forcing it onto the text lane for a possible question would slow every spoken
  *     conversation with an agent to the speed of a tool turn.
@@ -577,11 +596,20 @@ export function talkOffer(input: {
   if (input.spoken || input.lockdown) return none;
   const speaker = input.agent ?? null;
   if (speaker && !speaker.role) return none;
-  const others = (input.ready ?? []).filter((a) => a && a.name && a.role && !(speaker && isSelf(a, speaker)));
+  const mayAskAgents = !speaker || !AGENT_TALK.onlyThroughBeezilla;
+  return { askBzilla: Boolean(speaker), askAgent: mayAskAgents && aboutAgents(input).length > 0 };
+}
+
+/** The person's agents the message is about, never the one speaking: it names them, or shares a word with their job. */
+export function aboutAgents(input: {
+  agent?: Pick<AgentTurn, "id" | "name"> | null;
+  ready: ReadyAgent[];
+  message: string;
+}): ReadyAgent[] {
+  const speaker = input.agent ?? null;
   const text = String(input.message ?? "").replace(/\s+/g, " ");
   const said = jobWords(text);
-  const askAgent = others.length > 0 && others.some((a) => about(text, said, a));
-  return { askBzilla: Boolean(speaker), askAgent };
+  return (input.ready ?? []).filter((a) => a && a.name && a.role && !(speaker && isSelf(a, speaker)) && about(text, said, a));
 }
 
 /** Is this one of the person's agents the speaker itself? By id when both have one, else by name. */
@@ -901,8 +929,8 @@ async function findReadyAgent(
 }
 
 /**
- * BeeZilla, or one of the person's agents (`asker`), asks another of the person's agents something
- * that is its job. `agentRef` is whatever the asker called it (findReadyAgent says how it is
+ * BeeZilla asks one of the person's agents something that is its job. An agent asking (`asker`) is
+ * refused, and pointed to BeeZilla, while AGENT_TALK.onlyThroughBeezilla is true. `agentRef` is whatever the asker called it (findReadyAgent says how it is
  * matched; an agent never finds itself). The agent answers from its own prompt, the same persona
  * and job it speaks with in its own conversations, put the question by the asker, in a few
  * sentences. It has no tools here, and it does not see its own conversations: what it can answer
@@ -929,6 +957,13 @@ export async function askAgent(
   if (!question) return refused("no_question", "There was no question to ask. Say what you want to know from the agent, in a sentence or two.");
   if (await hiveLocked(sql, userId)) return lockedOut();
   const asking = args.asker ?? null;
+  if (asking && AGENT_TALK.onlyThroughBeezilla) {
+    return refused(
+      "through_beezilla",
+      "The person's agents ask each other only through BeeZilla. Nobody has been asked. Ask BeeZilla instead: call ask_bzilla " +
+        "with your question and the name of the agent it is about.",
+    );
+  }
   const found = await findReadyAgent(sql, userId, args.agentRef, asking?.id ?? null);
   if (!found.ok) return refused(found.code, found.message);
   const agent = found.agent;

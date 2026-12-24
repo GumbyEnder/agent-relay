@@ -227,10 +227,12 @@ Owner, 2026-11-21 (agents.js, agents.css; the server side is src/lib/buzzy/agent
      always shows at the top; pressing either opens the window, which lists every exchange, newest
      at the bottom, and only its X, Esc or another side panel closes it.
    - In Lockdown nobody asks anybody, nothing goes to the Hive, and its window says only that.
-   - Any bot can ask another: an agent asks BeeZilla (ask_bzilla) or another of the person's
-     agents (ask_agent), and BeeZilla asks any agent (ask_agent). One question, one answer, no
-     tools inside it, at most twice a turn, and only when the person's words are about the other
-     bot (agentTalk.ts).
+   - Agents ask each other only through BeeZilla (implementation choice, 2026-12-24, one switch:
+     [decision](decisions/agents-ask-through-beezilla.md)): an agent asks BeeZilla (ask_bzilla),
+     and is told to when the person's words are about another agent; BeeZilla asks any agent
+     (ask_agent), when the person's words are about it. One question, one answer, no tools inside
+     it, at most twice a turn (agentTalk.ts). BeeZilla does not pass an agent's question on to a
+     second agent.
    - In the conversation, the exchange sits just before the reply it was asked for: the asker's
      face beside its question, the other bot's face beside its answer. It shows live while the
      other bot thinks, comes back when the conversation is reopened, and drags onto the Idea Board.
@@ -467,3 +469,7 @@ Answer yes to each, or fix it:
     typed when the page around it is pressed?
 13. Can every box and panel be resized by a side or a corner?
 14. Do controls that belong together fold into each other, point into dent, and only those?
+15. Does it load a picture, sound or video from another website by itself? Then it goes through
+    `public/buzzy/outside-media.js`, which loads nothing in Lockdown (or before the mode is
+    known) and says whose picture it is instead. The address stays saved.
+    `scripts/test-sweep-lockdown-outside-media.mjs` checks the board, its viewers and Code Monkey.

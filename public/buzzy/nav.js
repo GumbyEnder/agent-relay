@@ -1741,9 +1741,13 @@
   function loadCodeMonkey() {
     if (window.BeeZillaCodeMonkey) return;
     if (document.querySelector('script[src="/buzzy/code-monkey.js"]')) return;
-    var s = document.createElement("script");
-    s.src = "/buzzy/code-monkey.js";
-    document.head.appendChild(s);
+    // outside-media.js first: it says whether a picture on another website may load (Lockdown).
+    ["/buzzy/outside-media.js", "/buzzy/code-monkey.js"].forEach(function (src) {
+      var s = document.createElement("script");
+      s.async = false;
+      s.src = src;
+      document.head.appendChild(s);
+    });
   }
 
   // Full screen for the workspace pages (CR-51). The two canvas pages load this in
