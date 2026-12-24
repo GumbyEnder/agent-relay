@@ -2404,6 +2404,8 @@
       var holder = document.querySelector(".talk-privacy"), mode = q("#bzsMode");
       if (!holder || holder.parentElement === mode.parentElement) return;
       mode.parentElement.insertBefore(holder, mode.nextSibling);
+      var more = holder.querySelector(".pp-more");
+      if (more) more.remove();   // the panel has its own way to Privacy and approvals, just below
     }
     function open() {
       if (isOpen()) return;

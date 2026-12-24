@@ -189,7 +189,7 @@ for (const [width, height] of [[360, 780], [390, 844], [430, 932], [1024, 768], 
     check(say("folded, Share board is on the Talk bar and the mode is not"), (await page.locator("#talkShare").isVisible()) && !(await page.locator("#privacyBtn").isVisible()));
     await page.locator("#bzGear").click();
     await page.locator("#bzSettings #privacyBtn").click();
-    check(say("in Settings, the mode's switch links to Privacy and approvals"), await page.locator('#privacyPop a[href="/buzzy/privacy"]').isVisible());
+    check(say("in Settings, the mode's switch stands with one way to Privacy and approvals"), (await page.locator("#privacyPop").isVisible()) && (await page.locator('#bzSettings a[href="/buzzy/privacy"]').count()) === 1);
     await shot("mode");
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
