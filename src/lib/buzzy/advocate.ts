@@ -28,7 +28,7 @@ import {
   LIMITS, TOPICS, cautionsIn, checkCard, clean, feeOf, goodsPrint, maskNumber, ordersAnAi, other, sayOffer, shorten,
   type Card, type CardDraft, type DealView, type GoodsKind, type Message, type Offer, type Part, type Talk, type TalkSide, type Topic,
 } from "@/lib/hive/public";
-import { askById, askFirst, takeBack, whenApproved, whenDeclined, type Ask } from "./approvals";
+import { askById, askFirst, cameOf, takeBack, whenApproved, whenDeclined, type Ask } from "./approvals";
 import {
   askAbout, askToWork, goodsNo, ideaOfARecipe, keptAs, lookForWork, makePiece, offerThisRecipe, offerWork, recipeIsGone, recipeMeant, roomForWork, sameGoods, sameKind, stepWork, nextUseOf, whatItIs, whatNow, wordsOf, workOffer,
 } from "./advocateGoods";
@@ -636,7 +636,7 @@ export function methodText(r: Pick<Round, "who">, raw: string, theirs: string[] 
   const runs = new Set(runsOf(runWords(text)));
   const quoted = new Set(theirs.flatMap((t) => runsOf(runWords(t)).filter((x) => runs.has(x))));
   const wrong = text.split("\n").flatMap((l) => {
-    const parts = l.replace(/^\s*(?:#{1,6}\s+|[-*•]\s+|\d{1,3}[.)]\s+)?/, "").split(/(?<=[.!?…]["'”’)]{0,3})\s+/);
+    const parts = l.replace(/^\s*(?:#{1,6}\s+|[-*•]\s+|\d{1,3}[.)]\s+)?/, "").split(/(?<=[.!?…]["'”’)*_]{0,3})\s+/);
     // Which sentence each word is in: a quote can begin in one and end in the next.
     const words = parts.flatMap((p, at) => runWords(p).map((w) => ({ w, at })));
     const copied = new Set(runsOf(words.map((x) => x.w)).flatMap((run, i) => (quoted.has(run) ? words.slice(i, i + QUOTE).map((x) => x.at) : [])));
@@ -1258,6 +1258,7 @@ async function takeIn(r: Round, t: OwnTalk, g: Goal, mask: Mask): Promise<boolea
   t.asked = met ? "" : HELPS_A_LITTLE;
   t.outcome = `${whatNow(goods.kind, goods.title)}${more ? " It helps a little, so BeeZilla goes on looking." : ""}`;
   await r.keepTalk(t);
+  await cameOf(r.sql, r.userId, t.approvalId, t.outcome);
   await r.tell("got", `Got “${named(goods.title)}” from BeeZilla ${t.withNumber}, ${paid ? `for ${paid} Honey Drops` : "nothing" in t.talk!.deal!.offer[t.you] ? "for free" : "in a swap"}. ${why} ${nextUseOf(goods.kind)}${more ? " It isn't all you needed, so I go on looking." : ""}`, { goal: g.id, talk: t.id });
   r.heard(t, await r.hive.keep(mask, t.id, Math.max(1, Math.min(5, Math.round(good / 20))), true));
   return true;

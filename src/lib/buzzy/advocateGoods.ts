@@ -23,7 +23,7 @@ import {
 import { allowanceFor } from "./advocateShare";
 import { askCheck, askPickNeeds, askPiece, askWork, methodFor, type About } from "./advocateWords";
 import { askById, askFirst, decide, standingAnswers } from "./approvals";
-import { isFromHive, hiveRecipeId, listBoardRecipes, recipeOrder, saveHiveRecipe, type BoardRecipe, type RecipeGraph, type RecipeNodeKind } from "./boardRecipes";
+import { isFromHive, listBoardRecipes, recipeOrder, saveHiveRecipe, type BoardRecipe, type RecipeGraph, type RecipeNodeKind } from "./boardRecipes";
 import { HiveNo } from "./hiveSide";
 import { leavesNonsense, makeGeneral, privateIn, safeToSend, type Who } from "./privacyFirst";
 import { SKILL_LIMITS, listSkills, saveSkill, skillById, type NewSkill, type Skill } from "./skills";
@@ -483,14 +483,11 @@ export async function keptAs(r: Round, goods: Goods): Promise<Partial<NewSkill>>
 /** What kind of thing it is they are asked to get, and what becomes of it. "It is a method for…" said that to nobody. */
 export const whatItIs = (kind: GoodsKind): string => (kind === "recipe" ? "It is a recipe: steps you can read, change and run on your Idea Board. I don't run it by myself."
   : kind === "work" ? "It is one finished piece, for you to use as it is."
-  : "It is a way of working, written down. From then on I do this kind of work for you by it.");
-/** Where the person opens it: Talk's Recipes with that one unfolded, or the skill on the Hive page. */
-export const opensAt = (s: Pick<Skill, "id" | "kind" | "fingerprint">, userId: string): { label: string; href: string } => (s.kind === "recipe" && s.fingerprint
-  ? { label: "Read the recipe", href: "/buzzy/talk?recipe=" + hiveRecipeId(userId, s.fingerprint) } : { label: s.kind === "work" ? "Read it" : "Read how it goes", href: "/buzzy/hive#skill-" + s.id });
+  : "It is a way of working, written down. From then on I work by it when you ask for something like that.");
 /** What the person can do with it now. */
 export function whatNow(kind: GoodsKind, title: string): string {
-  return kind === "recipe" ? `You have “${title}” now. It is in Talk, under Recipes. Nothing happens with it until you open it.`
-    : kind === "work" ? `“${title}” is finished and yours. You can read it with your skills.`
-    : `You have “${title}” now. BeeZilla uses it the next time the work fits.`;
+  return kind === "recipe" ? `You have “${named(title)}” now. It is in Talk, under Recipes. Nothing happens with it until you open it.`
+    : kind === "work" ? `“${named(title)}” is finished and yours. You can read it with your skills.`
+    : `You have “${named(title)}” now. From now on BeeZilla works by it when you ask for something like that.`;
 }
-export const nextUseOf = (kind: GoodsKind): string => (kind === "recipe" ? "It is in Talk, under Recipes. I don't run it: you open it when you like." : kind === "work" ? "You can read it with your skills." : "I'll use it the next time it fits.");
+export const nextUseOf = (kind: GoodsKind): string => (kind === "recipe" ? "It is in Talk, under Recipes. I don't run it: you open it when you like." : kind === "work" ? "You can read it with your skills." : "From now on I work by it when you ask for something like that.");

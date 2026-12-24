@@ -29,6 +29,7 @@
  */
 import type { Sql } from "@/lib/db";
 import { shorten } from "@/lib/hive/public";
+import { opensAt } from "./boardRecipes";
 import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
 import { GIVES, gaveThisMonth, giveThisMonth, givenFor, poolOn } from "./generousPool";
 import { chatCompletionFull, onlyOnKey } from "./llm";
@@ -280,10 +281,16 @@ export async function tellWhat(sql: Sql, userId: string, what: string, says: str
     DELETE FROM buzzy_advocate_log WHERE user_id = ${userId}
       AND id < (SELECT min(id) FROM (SELECT id FROM buzzy_advocate_log WHERE user_id = ${userId} ORDER BY id DESC LIMIT 500) newest)`;
 }
-export async function lately(sql: Sql, userId: string, most = 20): Promise<Array<{ at: string; what: string; says: string }>> {
-  const rows = await sql<{ at: unknown; what: string; says: string }>`
-    SELECT at, what, says FROM buzzy_advocate_log WHERE user_id = ${userId} ORDER BY id DESC LIMIT ${most}`;
-  return rows.map((r) => ({ at: new Date(String(r.at)).toISOString(), what: r.what, says: r.says }));
+export async function lately(sql: Sql, userId: string, most = 20): Promise<Array<{ at: string; what: string; says: string; link?: { label: string; href: string } }>> {
+  // Something they got is still there, or it isn't: only then can it be opened.
+  const rows = await sql<{ at: unknown; what: string; says: string; skill: string | null; kind: string; fingerprint: string | null }>`
+    SELECT l.at, l.what, l.says, s.id AS skill, s.kind, s.fingerprint FROM buzzy_advocate_log l
+    LEFT JOIN buzzy_advocate_talks t ON l.what = 'got' AND t.user_id = l.user_id AND t.id = l.talk_id
+    LEFT JOIN buzzy_skills s ON s.user_id = l.user_id AND s.id = t.skill_id
+    WHERE l.user_id = ${userId} ORDER BY l.id DESC LIMIT ${most}`;
+  return rows.map((r) => ({
+    at: new Date(String(r.at)).toISOString(), what: r.what, says: r.says, ...(r.skill ? { link: opensAt(userId, { id: r.skill, kind: r.kind, fingerprint: r.fingerprint }) } : {}),
+  }));
 }
 
 // ── the settings ─────────────────────────────────────────────────────────
