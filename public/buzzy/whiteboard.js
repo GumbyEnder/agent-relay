@@ -3564,7 +3564,7 @@
       var w = howTag.offsetWidth, h = howTag.offsetHeight, edge = small ? 3 : 8;
       var x = off.x < left ? left + edge : off.x > r.width ? r.width - w - edge : end.x + 12;
       howTag.style.left = Math.round(clamp(x, left + edge, Math.max(left + edge, r.width - w - edge))) + "px";
-      howTag.style.top = Math.round(clamp(end.y + 12, seen.top + 8, Math.max(seen.top + 8, seen.bottom - h - 8))) + "px";
+      howTag.style.top = Math.round(clamp(end.y + 12, seen.top + 8, Math.max(seen.top + 8, seen.bottom - h - edge))) + "px";
     }
 
     // ── What the owner sees right now, for BeeZilla (see viewOf) ─────────────────
