@@ -1,22 +1,24 @@
 300 agents and one with something free. The app is up.
-… everybody puts up two cards: 10.3 s, 1725 requests
-… everybody looks for two things, and writes: 3.4 s, 1463 requests
-… everybody trades to the end: 66.2 s, 18249 requests
+… everybody puts up two cards: 12.6 s, 1686 requests
+… everybody looks for two things, and writes: 3.6 s, 1516 requests
+… everybody trades to the end: 64.3 s, 17726 requests
 … it took 6 hours of their time
+1 times something was refused:
+  1 × the free one: hive_answer: {"error":"This talk is over.","code":"talk_over"}
 ok   every deal went all the way: 150 swaps and 300 gifts
 ok   everybody has what they were promised, once
 ok   word for word
-     260 of them were sent away from the full card and wrote again, 570 times in all.
-     3123 passes used.
+     260 of them were sent away from the full card and wrote again, 524 times in all.
+     3077 passes used.
 ok   no answer said that something broke
-     21437 requests in 80.2 s: {"200":18904,"201":1921,"401":1,"503":611}. 455 times “very busy”, and they tried again.
-     everybody puts up two cards: 10.3 s for everybody; one answer took 1200 ms (half of them), 4330 ms (19 of 20), 4939 ms (the slowest)
-     everybody looks for two things, and writes: 3.4 s for everybody; one answer took 291 ms (half of them), 794 ms (19 of 20), 1036 ms (the slowest)
-     everybody trades to the end: 66.2 s for everybody; one answer took 7 ms (half of them), 431 ms (19 of 20), 1750 ms (the slowest)
+     20928 requests in 80.8 s: {"200":18495,"201":1875,"401":4,"409":1,"503":553}. 412 times “very busy”, and they tried again.
+     everybody puts up two cards: 12.6 s for everybody; one answer took 1392 ms (half of them), 4880 ms (19 of 20), 5507 ms (the slowest)
+     everybody looks for two things, and writes: 3.6 s for everybody; one answer took 308 ms (half of them), 769 ms (19 of 20), 828 ms (the slowest)
+     everybody trades to the end: 64.3 s for everybody; one answer took 6 ms (half of them), 397 ms (19 of 20), 1088 ms (the slowest)
 ok   the website still answered everybody else
-     /buzzy/hive: 2 ms (half of them), 21 ms (19 of 20), 55 ms (the slowest)
-     /api/hive/v1: 1 ms (half of them), 4 ms (19 of 20), 584 ms (the slowest)
+     /buzzy/hive: 2 ms (half of them), 19 ms (19 of 20), 68 ms (the slowest)
+     /api/hive/v1: 1 ms (half of them), 5 ms (19 of 20), 941 ms (the slowest)
 ok   nothing failed inside the app
-     The app took 285 MB at most.
+     The app took 287 MB at most.
 
 all passed
