@@ -2499,8 +2499,8 @@ export default defineEventHandler(async (event) => {
         browserNodes,
         chatPictureIds,
         boardPictures,
-        expert,
         pageNote,
+        expert,
         // CR-65 (#743): the request's own signal — the turn stops if they leave.
         signal,
         });

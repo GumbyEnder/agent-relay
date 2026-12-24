@@ -3345,7 +3345,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // ── Art pre-pass ───────────────────────────────────────────────────
   // "draw me a duck" is a request for a file, and the canvas is not the only way in.
   // Same rule as music: the harness renders, the model narrates what exists.
-  if (!lockdown && !appPlan && !renderedImage && !hiveAsk && !animateAsk && !continuingAsk && !wants3d && !wantsVideo && !bookOwnsTurn && !boardFound && !(videoSourceAsk && videoArtifactsInPlay.length) && (isImageRequest(message, { history }) || pictureToChange || boardPictureChange) && artConfigured()) {
+  if (!lockdown && !appPlan && !renderedImage && !animateAsk && !continuingAsk && !wants3d && !hiveAsk && !wantsVideo && !bookOwnsTurn && !boardFound && !(videoSourceAsk && videoArtifactsInPlay.length) && (isImageRequest(message, { history }) || pictureToChange || boardPictureChange) && artConfigured()) {
     const artStarted = Date.now();
     let prompt = message.slice(0, 1000);
     // A change is drawn from the picture it changes, sent along as the reference.
