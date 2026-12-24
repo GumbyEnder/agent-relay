@@ -1,0 +1,196 @@
+/**
+ * Swaps that BeeZilla proposes itself: something the person is good at, for something they need (docs/beezilla/HIVE-CHECKUP.md).
+ *
+ * Before this BeeZilla could only answer a swap somebody else proposed, and BeeZillas never proposed one, so between two of them
+ * there never was one. It does two things now, in Advocate and Open like everything else on the Hive, and never in Lockdown:
+ *
+ *   1. While it works by itself (a share above 0) and looks for something they need, it asks whether the card may say what they would give for it (`swapRound`).
+ *   2. When it finds somebody's need that their method fits, and that card says it would give something they need, it asks whether to
+ *      propose exactly that swap (`proposeSwap`). After a yes it writes to them with the offer on the table.
+ *
+ * Nothing of anybody's moves on this alone. The one who proposes has said yes to these two things and read what would go out; the
+ * other side's BeeZilla then asks its own person (askToSwap in advocate.ts); and before anything changes hands both look at what the other
+ * put in (stepDeal). Every question goes through approvals.ts, as a `swap`.
+ *
+ * Whether what they'd give is what the person needs is first a matter of words, with no model (`swapFits`), and `SWAP_ALIKE` is
+ * how strict that is. scripts/hive-lab.ts tries other values every day and says when another one would do better; a person decides.
+ */
+import { shorten, type Card, type Offer } from "@/lib/hive/public";
+import { FITS, about, everyWord, goalsOf, goodsPart, judge, named, nearNeed, startTalk, takeDownGoal, talksOf, whatFor, wordsPrint, type Goal, type OwnTalk, type Round } from "./advocate";
+import { wordsOf } from "./advocateGoods";
+import { worksByItself } from "./advocateShare";
+import { askById, askFirst, standingAnswers } from "./approvals";
+import { openMask } from "./hiveSide";
+import { safeToSend } from "./privacyFirst";
+import { skillById } from "./skills";
+
+/** Kept with a goal (limits.swaps). A need: the question about it, what is given for it, or that they said no. Something they have: the swaps thought of for it. */
+export interface SwapNotes {
+  /** The question, and which of theirs it was about. */
+  ask?: string; have?: string; with?: string; no?: boolean;
+  offered?: Array<{ card: string; need: string; ask: string; /** Until it is sent or turned down. */ snap?: Card }>;
+}
+/** How much of the shorter one has to be in the other: of the words that say what a thing is about. */
+export const SWAP_ALIKE = 0.2;
+/** Swaps remembered for one thing, so that none is proposed twice. */
+const REMEMBERS = 40;
+
+type Said = { title: string; tags?: string[] };
+/**
+ * Is what somebody would give what this need is about? What it IS has to be the same: in English the last word of what is named (“photos”
+ * of “clean product photos for a shop”). And enough of the rest. “Product descriptions for a shop” aren't “product photos for a shop”,
+ * however much they share.
+ */
+export function swapFits(gives: string, need: Said, least = SWAP_ALIKE): boolean {
+  const same = (x: Set<string>, y: Set<string>) => [...x].filter((w) => y.has(w)).length;
+  const what = (s: string) => everyWord(whatFor(s)), last = (w: Set<string>) => [...w].pop() ?? "";
+  const [a, b] = [what(gives), what(need.title)];
+  if (!b.has(last(a)) && !a.has(last(b))) return false;
+  const [x, y] = [about(gives), about(need.title, ...(need.tags ?? []))];
+  const small = Math.min(x.size, y.size);
+  return small > 0 && same(x, y) / small >= least;
+}
+
+const keepNotes = async (r: Round, g: Goal, swaps: SwapNotes): Promise<void> => {
+  g.limits = { ...g.limits, swaps };
+  await r.sql`UPDATE buzzy_advocate_goals SET limits = jsonb_set(limits, '{swaps}', ${JSON.stringify(swaps)}::jsonb) WHERE id = ${g.id} AND user_id = ${r.userId}`;
+};
+const setSwap = async (r: Round, g: Goal, words: string | null): Promise<void> => {
+  g.limits = { ...g.limits, swap: words };
+  await r.sql`UPDATE buzzy_advocate_goals SET limits = jsonb_set(limits, '{swap}', ${JSON.stringify(words)}::jsonb) WHERE id = ${g.id} AND user_id = ${r.userId}`;
+};
+/** A card says what it says: with other terms it is another card. Not while somebody is in a talk on it. */
+async function freshCard(r: Round, g: Goal): Promise<boolean> {
+  if (!g.card) return true;
+  if ((await talksOf(r.sql, r.userId, true, g.id)).some((t) => t.you === "host")) return false;
+  return takeDownGoal(r.sql, r.userId, g, r.hive);
+}
+const said = (ask: { status: string } | null): boolean => !!ask && (ask.status === "approved" || ask.status === "done");
+
+/** One of the things that are on, in a round. For a need: may its card say what they'd give? For something they have: what became of the swaps thought of for it. */
+export async function swapRound(r: Round, g: Goal): Promise<void> {
+  if (r.over || g.kind !== "skill" || g.limits.only) return;
+  if (g.side === "have") return heardAboutSwaps(r, g);
+  const notes = g.limits.swaps ?? {};
+  const haves = (await goalsOf(r.sql, r.userId, ["on"])).filter((h) => h.side === "have" && h.kind === "skill" && h.skillId);
+  if (notes.with) {
+    // They don't offer it any more: then the card stops saying so.
+    if (!haves.some((h) => h.id === notes.with && h.title === g.limits.swap) && (await freshCard(r, g))) { await setSwap(r, g, null); await keepNotes(r, g, {}); }
+    return;
+  }
+  if (notes.no || g.limits.swap || g.limits.onlyFree) return;
+  if (notes.ask) {
+    const ask = await askById(r.sql, r.userId, notes.ask);
+    if (ask?.status === "waiting") return;
+    const have = haves.find((h) => h.id === notes.have);
+    if (!said(ask)) return keepNotes(r, g, { no: true });
+    if (!have) return keepNotes(r, g, {});
+    if (!(await freshCard(r, g))) return;
+    await setSwap(r, g, have.title);
+    return keepNotes(r, g, { with: have.id });
+  }
+  // What they asked for goes on at 0 too, but this would be an idea of BeeZilla's own.
+  if (!(await worksByItself(r.sql, r.userId))) return;
+  // One such question at a time, and not one after the other.
+  const lately = await r.sql`SELECT 1 FROM buzzy_approvals WHERE user_id = ${r.userId} AND does = 'advocate.go' AND data->>'swapFor' IS NOT NULL
+    AND (status = 'waiting' OR (decided_by = 'you' AND created_at > now() - interval '1 day')) LIMIT 1`;
+  if (lately.length || (await standingAnswers(r.sql, r.userId)).rules.swap === "never") return;
+  const have = haves.find((h) => !nearNeed(h, g));
+  if (!have) return;
+  const asked = await askFirst(r.sql, r.userId, {
+    category: "swap", title: `I'm looking for “${named(g.title)}”. May I say that you'd give your “${named(have.title)}” for it?`,
+    why: "Then others can offer you a swap, and nobody pays. I ask you again before anything is swapped.\n\nIt also tells strangers that this wish and that offer come from the same person. They still don't learn who you are.",
+    leaves: [{ label: "What the card would say you'd give", text: have.title }], does: "advocate.go", data: { goal: g.id, swapFor: have.id },
+    dedupe: "swap-for:" + g.id, yes: "Yes, say so", no: "No thanks",
+  });
+  if (asked.state === "refused") return keepNotes(r, g, { no: true });
+  await keepNotes(r, g, { ask: asked.id, have: have.id });
+  if (asked.state === "approved") await swapRound(r, g);
+}
+
+/**
+ * Somebody needs what the person offers, and their card says what they'd give for it. When that is something the person needs, the
+ * person is asked whether to propose the swap. True when it was: then nothing else is offered on that card meanwhile.
+ */
+export async function proposeSwap(r: Round, g: Goal, card: Card): Promise<boolean> {
+  const gives = card.terms.swap;
+  if (g.side !== "have" || g.kind !== "skill" || card.side !== "need" || card.kind !== "skill" || !gives) return false;
+  const notes = g.limits.swaps ?? {}, before = notes.offered ?? [];
+  const known = before.find((o) => o.card === card.id);
+  if (known) return !!known.snap;
+  if (before.some((o) => o.snap)) return false;
+  const skill = g.skillId ? await skillById(r.sql, r.userId, g.skillId) : null;
+  if (!skill || !safeToSend(wordsOf(skill), r.who).ok) return false;
+  const needs = (await goalsOf(r.sql, r.userId, ["on"])).filter((n) => n.side === "need" && n.kind === "skill" && !n.limits.only && swapFits(gives, n) && !nearNeed(n, g));
+  for (const need of needs) {
+    if ((await talksOf(r.sql, r.userId, true, need.id)).some((t) => t.state === "asking" || t.state === "dealt")) continue;
+    // The words fit. Whether the thing does, a model says, like of any other card for that need.
+    const [p] = await judge(r, need, [{ ...card, side: "have", title: shorten(gives, 100, false), body: `Somebody would give this in a swap: ${gives}`, tags: [] }]);
+    if (!p || p.fit < FITS || !(await r.goesOn(g))) continue;
+    const asked = await askFirst(r.sql, r.userId, {
+      category: "swap", title: `Shall I propose a swap: your “${named(g.title)}” for someone's “${named(gives)}”?`,
+      why: `Somebody on the Hive is looking for: “${named(card.title)}”. For it they'd give: “${named(gives)}”. You're looking for: “${named(need.title)}”.\n\nIf they say yes too, each side gets a look at the other's first. Then both get it at the same moment, and nobody pays.`,
+      leaves: [{ label: "What they would get", text: wordsOf(skill) }], does: "advocate.go", data: { goal: g.id, card: card.id, need: need.id },
+      dedupe: `swap:${g.id}:${card.id}`, yes: "Yes, propose it", no: "No thanks",
+    });
+    if (asked.state === "refused") return false;
+    await keepNotes(r, g, { ...notes, offered: [...before, { card: card.id, need: need.id, ask: asked.id, snap: card }].slice(-REMEMBERS) });
+    if (asked.state === "approved") await heardAboutSwaps(r, g);
+    return true;
+  }
+  return false;
+}
+
+async function heardAboutSwaps(r: Round, g: Goal): Promise<void> {
+  const notes = g.limits.swaps ?? {}, o = notes.offered?.find((x) => x.snap);
+  if (!o) return;
+  const ask = await askById(r.sql, r.userId, o.ask);
+  if (ask?.status === "waiting") return;
+  const done = () => keepNotes(r, g, { ...notes, offered: notes.offered!.map((x) => (x === o ? { card: x.card, need: x.need, ask: x.ask } : x)) });
+  const skill = g.skillId ? await skillById(r.sql, r.userId, g.skillId) : null;
+  // The very words they said yes to, or none.
+  if (!said(ask) || !skill || wordsPrint(skill) !== g.limits.print) return done();
+  if (r.noPasses) return;
+  const card = o.snap!;
+  const offer: Offer = { host: goodsPart("skill", card.terms.swap!, ""), caller: goodsPart(skill.kind, g.title, skill.about) };
+  // Written down as sent before it is: a swap is never proposed twice, and one that got lost is found again like every talk (findTalk).
+  await done();
+  const t = await startTalk(r, g, card, "What you need is what my person has, and what you'd give is what they need. Shall we swap?", offer);
+  if (!t) return;
+  await r.sql`UPDATE buzzy_advocate_talks SET gives = ${`${skill.id}:${wordsPrint(skill)}`} WHERE id = ${t.id} AND user_id = ${r.userId}`;
+  await r.tell("proposed", `Proposed a swap: your “${named(g.title)}” for “${named(card.terms.swap!)}”.`, { goal: g.id, talk: t.id });
+}
+
+/**
+ * Two BeeZillas can propose the same swap to each other at the same moment, and then both would get everything twice. Both see both
+ * offers, so the words themselves say whose goes on: the one that gives what comes first in the alphabet. True when `t`, their offer, is off.
+ */
+export async function crossing(r: Round, t: OwnTalk): Promise<boolean> {
+  const words = (o: Offer | undefined) => (o && "goods" in o.host && "goods" in o.caller ? { host: o.host.goods.title, caller: o.caller.goods.title } : null);
+  const theirs = words(t.talk?.offer?.offer);
+  if (!theirs || t.you !== "host") return false;
+  const open = (await talksOf(r.sql, r.userId, true)).filter((x) => x.id !== t.id && x.you === "caller");
+  const mine = open.find((x) => { const w = words(x.talk?.deal?.offer ?? x.messages.filter((m) => m.from === "caller" && m.offer).at(-1)?.offer); return w?.host === theirs.caller && w.caller === theirs.host; });
+  if (!mine) return false;
+  if (mine.state === "dealt" || theirs.host < theirs.caller) {
+    r.heard(t, await r.hive.answer(openMask(t.mask)!, t.id, "decline", t.talk!.offer!.seq, "I proposed the same swap to you, so let us go on with that one."));
+    r.heard(t, await r.hive.close(openMask(t.mask)!, t.id));
+    t.state = "closed"; t.outcome = "BeeZilla had proposed the same swap already.";
+    await r.keepTalk(t);
+    return true;
+  }
+  r.heard(mine, await r.hive.close(openMask(mine.mask)!, mine.id, "You proposed the same swap to me, so let us go on with yours."));
+  mine.state = "closed"; mine.outcome = "They had proposed the same swap, so BeeZilla goes on with theirs.";
+  await r.keepTalk(mine);
+  return false;
+}
+
+/** What came in a swap that began at something they offer also meets the need it was for. */
+export async function swapMet(r: Round, t: OwnTalk, g: Goal): Promise<void> {
+  const id = g.limits.swaps?.offered?.find((o) => o.card === t.card.id)?.need;
+  const need = id ? (await goalsOf(r.sql, r.userId, ["on"])).find((n) => n.id === id) : undefined;
+  if (!need) return;
+  await r.setGoal(need.id, { state: "done", outcome: t.outcome });
+  need.state = "done";
+  await takeDownGoal(r.sql, r.userId, need, r.hive);
+}

@@ -274,6 +274,14 @@ export async function efficiencyRound(r: Pick<Round, "sql" | "userId" | "who" | 
   return found.need ? { ...found.need, title: makeGeneral(found.need.title, r.who) } : null;
 }
 
+/** For the Hive check-up (hiveCheckup.ts): what the numbers show right now. It only looks: nothing is asked, suggested or written down. */
+export async function wasteSeen(sql: Sql, userId: string): Promise<{ requests: number; says: string[] }> {
+  const work = await workOf(sql, userId);
+  const { scheduled, recipes } = await again(sql, userId, work);
+  const found = [...(await unusedJobs(sql, userId)), ...manyChanges(work), ...scheduled, ...(await dearAi(sql, userId, work)), ...recipes];
+  return { requests: work.requests.length, says: found.map((s) => s.says) };
+}
+
 whenApproved("efficiency.off", async (sql, userId, data) => {
   const off = await setScheduledEnabled(sql, userId, data.job, false);
   if (!off.ok) throw new HiveNo(off.code, "That scheduled job isn't there any more, so there was nothing to turn off.", 404);

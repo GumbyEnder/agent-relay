@@ -37,6 +37,8 @@
  *   POST   /cards                    { pass, card }              signed by a new mask; three passes, as a list
  *   DELETE /cards/<id>                                           signed by the card's mask
  *   POST   /cards/<id>/report        { pass, why }               a report pass, not an ordinary one
+ *   POST   /checkups                 { pass, answers }           a check-up pass; it only adds to the week's totals (checkup.ts)
+ *   GET    /checkups                                             for anyone: weeks that are over, with enough installs in them
  *   GET    /mine                     what is going on for this mask       signed
  *   POST   /talks                    { pass, card, say, offer? } signed by a new mask
  *   GET    /talks/<id>?after=<n>                                 signed by either side
@@ -52,6 +54,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { fingerprint } from "./blind";
+import { LEAST, addToTotals, readAnswers, sweepCheckups, weekOfKey, weeksForAll } from "./checkup";
 import { publicKeys, signAll, worthOf } from "./keys";
 import { maskNumber, signedBy } from "./mask";
 import {
@@ -101,6 +104,11 @@ const NOT_TAKEN: Record<TokenKind, { none: [number, string, string]; bad: [strin
     none: [401, "no_report_pass", "A report needs a report pass."],
     bad: ["not_a_report_pass", "A report needs a report pass, from this week. An ordinary pass doesn't work for it."],
     used: ["pass_used", "That report pass was used already."],
+  },
+  checkup: {
+    none: [401, "no_checkup_pass", "A check-up needs a check-up pass."],
+    bad: ["not_a_checkup_pass", "A check-up needs a check-up pass that hasn't run out. Another kind of pass doesn't work for it."],
+    used: ["pass_used", "That check-up was sent already."],
   },
   honey: { none: [400, "no_honey", "Send the Honey Drops as a list of notes."], bad: ["bad_honey", "One of those notes isn't the Hive's, or is too old."], used: ["honey_used", "One of those notes was used already."] },
 };
@@ -234,6 +242,19 @@ async function reportCard(sql: Sql, id: string, body: Record<string, unknown>): 
     await tx`
       UPDATE hive_cards SET status = 'hidden' WHERE id = ${id} AND ${LIMITS.reportsToHide} <= (
         SELECT count(*) FROM hive_reports WHERE card = ${id} AND day > CURRENT_DATE - ${LIMITS.reportDays}::int)`;
+    return reply(200, { ok: true });
+  });
+}
+
+/** One install's check-up. What it said is added to the totals and forgotten in the same step (checkup.ts). */
+async function takeCheckup(sql: Sql, body: Record<string, unknown>): Promise<HiveReply> {
+  const answers = readAnswers(body.answers);
+  if (!answers) return no(400, "bad_checkup", "A check-up has one of the known answers to each question, and nothing else.");
+  return inOne(sql, async (tx) => {
+    await spend(tx, "checkup", body.pass);
+    const week = weekOfKey(isObject(body.pass) ? body.pass.key : null);
+    if (!week) refuse(401, "not_a_checkup_pass", "A check-up needs a check-up pass.");
+    await addToTotals(tx, week!, answers);
     return reply(200, { ok: true });
   });
 }
@@ -880,7 +901,8 @@ export async function hiveSweep(sql: Sql): Promise<{ settled: number; forgotten:
       AND NOT EXISTS (SELECT 1 FROM hive_talks t WHERE t.card = c.id)`;
   await sql`DELETE FROM hive_visits WHERE until <= now()`;
   await sql`DELETE FROM hive_changed WHERE day < CURRENT_DATE - 2`;
-  await sql`DELETE FROM hive_passes_given WHERE day < CURRENT_DATE - CASE WHEN kind = 'report' THEN 7 ELSE 1 END`;
+  await sql`DELETE FROM hive_passes_given WHERE day < CURRENT_DATE - CASE WHEN kind IN ('report', 'checkup') THEN 7 ELSE 1 END`;
+  await sweepCheckups(sql);
   // A report that hid nothing in its three days doesn't count any more.
   await sql`
     DELETE FROM hive_reports r USING hive_cards c WHERE r.card = c.id AND c.status = 'open' AND r.day <= CURRENT_DATE - ${LIMITS.reportDays}::int`;
@@ -980,6 +1002,10 @@ export async function hiveRoute(sql: Sql, req: HiveRequest): Promise<HiveReply> 
         return reply(200, { ok: true });
       }
       if (parts.length === 3 && parts[2] === "report" && method === "POST") return await reportCard(sql, id, body);
+    }
+    if (parts[0] === "checkups" && parts.length === 1) {
+      if (method === "GET") return reply(200, { ok: true, least: LEAST, weeks: await weeksForAll(sql) });
+      if (method === "POST") return await takeCheckup(sql, body);
     }
     if (parts[0] === "mine" && parts.length === 1 && method === "GET") {
       const mask = signed();
