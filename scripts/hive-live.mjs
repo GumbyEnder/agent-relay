@@ -18,7 +18,8 @@
  *   HIVE_LIVE_MINUTES=25     when to stop waiting
  *   HIVE_LIVE_PEOPLE=3       a third person gives something like it away for free, so there is something to compare
  *   HIVE_LIVE_WORK=1         Mara also asks for one finished newsletter, for up to 20 Honey Drops, and it goes on until she has it.
- *                            Theo presses "Look now" on his Hive page every ten minutes: by itself BeeZilla looks around every six hours
+ *                            Theo presses "Look now" on his Hive page every ten minutes: by itself BeeZilla looks around every six hours.
+ *                            HIVE_LIVE_ASKS="…" to ask for something else
  */
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -109,7 +110,8 @@ say(`${mara.name} writes a newsletter every month and keeps asking for changes. 
 const ida = people[2];
 if (ida) { const r = await ida.api("POST", "/api/buzzy/hive/goals", { side: "have", words: "A checklist for newsletters: every date is in it, no sentence over fifteen words, one thing the reader should do", free: true }); say(`${ida.name} offers something herself, for free: ${r.body?.says ?? r.body?.error}`); }
 if (process.env.HIVE_LIVE_WORK === "1") {
-  const words = "One finished spring newsletter for a small craft studio, under 120 words: evening classes start in March, there is an open day, and the glazes are on sale. It should sound like a friend.";
+  // Something his way of writing is good for. Asked for one with three announcements, a careful model said that his has room for one, and offered nothing.
+  const words = process.env.HIVE_LIVE_ASKS || "One finished spring newsletter for a small craft studio, under 120 words, in simple words, like a friend: the first warm morning with the doors open, our open day on 14 March from ten to four, and a question to the reader at the end.";
   const r = await mara.api("POST", "/api/buzzy/hive/goals", { side: "need", kind: "work", honey: 20, words });
   say(`${mara.name} asks for one finished piece: “${words}” ${r.body?.says ?? r.body?.error}`);
   const h = await theo.api("POST", "/api/buzzy/hive/goals", { side: "have", words: "How I write a newsletter: start with a small moment, then one thing that is coming, then one question. Under 120 words, simple words, no exclamation marks.", honey: 15 });
