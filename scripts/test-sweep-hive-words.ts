@@ -67,7 +67,7 @@ check("a price for somebody who would have liked it free says that nobody offere
 check("something free never says it", !/Nobody/.test(compareOffers([{ ...c, honey: 0 }], 100, "none")[0]!.because));
 
 // ── on the two screens ───────────────────────────────────────────────────
-const parts = ["ask-bar.js", "hive.js"].map((f) => / {2}function firstLines\(text, long\) \{[\s\S]*?\n  \}\n/.exec(readFileSync(new URL(`../public/buzzy/${f}`, import.meta.url), "utf8"))?.[0] ?? "");
+const parts = ["ask-bar.js", "hive.js"].map((f) => / {2}function firstLines\(text, long\) \{[\s\S]*?\n {2}\}\n/.exec(readFileSync(new URL(`../public/buzzy/${f}`, import.meta.url), "utf8"))?.[0] ?? "");
 check("both screens fold long words the same way", !!parts[0] && parts[0] === parts[1]);
 const firstLines = new Function(parts[0] + "return firstLines;")() as (text: string, long: number) => string;
 const folds = [METHOD, METHOD.replace(/\n/g, " "), LONG, huge].flatMap((w) => [200, 320, 500, 700].map((long) => ({ w, long, first: firstLines(w, long) })));
