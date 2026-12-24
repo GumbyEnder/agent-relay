@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 delete process.env.DATABASE_URL;
+process.env.BZ_HIVE_BANK_AT_ONCE = "1"; // Cards show at once here. How they do it for real: test-sweep-hive.ts, "in batches"
 const { getSql } = await import("../src/lib/db");
 const { counterHere, feeOf, giveaways, giveawayWords, hiveRoute, LIMITS, NOTE_VALUES, TOPICS, GOODS_KINDS, GIVEAWAYS, IN_WORK, maskNumber, newMask } = await import("../src/lib/hive/public");
 const helper = fileURLToPath(new URL("../skills/hive/hive.mjs", import.meta.url));

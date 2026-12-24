@@ -56,7 +56,10 @@ export interface CardDraft {
   body: string;
   tags: string[];
   terms: CardTerms;
-  /** For something already written down: its fingerprint, so what people say of it stays with the thing and never with a person. */
+  /**
+   * For something already written down: its fingerprint, so what people say of it stays with the thing and never with a person.
+   * The Hive keeps it to itself. On a card it shows only to that card's own side: anyone else could tell by it that two cards are one person's.
+   */
   goods?: string | null;
   days?: number;
 }
@@ -69,10 +72,15 @@ export interface Card extends Omit<CardDraft, "days"> {
   by: string;
   /** hidden: enough others reported it. Only its own side is told that; for everyone else it isn't there. */
   status: "open" | "closed" | "hidden";
-  /** The day it went up. Never the minute: a time is something to match two cards by. */
+  /** The day it shows from. Never the hour: a time is something to match two cards by. */
   day: string;
   until: string;
-  /** How it went for the people who took it. */
+  /** Its own side is told when others can't find it yet: within a day (BATCHES). */
+  waits?: boolean;
+  /**
+   * How it went for the people who took it. In steps (1, 5, 20, 100 and so on, and whole stars) for everyone but its own side:
+   * "31 took it, 27 said it worked" would be as good as a name on a card that comes back under another number.
+   */
   record: { taken: number; worked: number; returned: number; stars: number | null; rated: number };
 }
 
@@ -138,7 +146,7 @@ export interface DealView {
   /** When it is settled by itself if nobody says otherwise. */
   settles: string | null;
 }
-/** `shape`: what it is made of, in the Hive's own words ("3 headings, 1 table of 12 rows, 640 words"). Not on looks from before 2026-12-24. */
+/** `fingerprint`: of this thing in this deal (dealPrint in server.ts), so two sellers can't be seen to be one. `shape`: what it is made of, in the Hive's own words ("3 headings, 1 table of 12 rows, 640 words"). Not on looks from before 2026-12-24. */
 export interface GoodsLook { kind: GoodsKind; title: string; bytes: number; shape?: string; parts: string[]; start: string; fingerprint: string; cautions: string[] }
 export interface Goods { kind: GoodsKind; title: string; body: string; fingerprint: string }
 
@@ -179,6 +187,19 @@ export const LIMITS = {
   /** Days a report counts. */
   reportDays: 3,
 } as const;
+
+/**
+ * A card shows, and leaves the list, at a full hour drawn by lot among the next ones, so that nobody can say from
+ * when they came or went that two cards are one person's. How many hours depends on how much company there is:
+ * `cards` new ones or more in the last day, and it is within `hours`.
+ */
+export const BATCHES: ReadonlyArray<{ cards: number; hours: number }> = [{ cards: 100, hours: 6 }, { cards: 30, hours: 12 }, { cards: 0, hours: 24 }];
+
+/**
+ * Nothing waits: a switch for tests, which can't sit through hours. Those waits are what keeps two things of one
+ * person apart, so in a production build it does nothing, whatever is set there.
+ */
+export const nothingWaits = (): boolean => process.env.BZ_HIVE_BANK_AT_ONCE === "1" && process.env.NODE_ENV !== "production";
 
 /** The Hive's share of a sale, in hundredths of a percent: the same 20% the recipe market takes. */
 export const FEE_BP = 2000;

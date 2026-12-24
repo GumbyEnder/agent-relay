@@ -7,9 +7,11 @@
 import { readFileSync } from "node:fs";
 delete process.env.DATABASE_URL;
 process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
+process.env.BZ_HIVE_BANK_AT_ONCE = "1"; // Cards show at once here, but for the part "in batches".
 const { getSql, getPglite } = await import("../src/lib/db");
 const {
   HiveClient, HiveNo, counterHere, doorHere, firstHoney, hiveRoute, hiveSweep, honeyIn, newMask, notesFor, sayOffer, feeOf, priceOf, LIMITS,
+  dealPrint, goodsPrint,
 } = await import("../src/lib/hive/public");
 import type { Answer, CardDraft, Mask, Offer, Resumable, Token } from "../src/lib/hive/public";
 
@@ -138,7 +140,9 @@ const ready = await ana.putHoney(anaNeed, id, [twenty]);
 check("the notes refused before were not used up, and now both are in", ready.talk.deal?.state === "ready");
 await no("a note is used once", "honey_used", () => ana.bankHoney("bank-0123456789abcdef", [twenty], "back"));
 const got = await ana.goods(anaNeed, id);
-check("it changes hands whole", got.goods.body === SKILL.trim() && got.goods.fingerprint === look?.fingerprint);
+const print = got.goods.fingerprint;
+check("it changes hands whole", got.goods.body === SKILL.trim() && print === goodsPrint("skill", SKILL.trim()));
+check("and is what was seen in the look, which says so for this one deal only", look?.fingerprint === dealPrint(ready.talk.deal!.id, print) && look?.fingerprint !== print);
 await no("the seller can't collect before it is kept", "nothing_owed", () => ben.collect(benTalk, id, 16));
 await no("the seller can't keep it for the buyer", "nothing_for_you", () => ben.keep(benTalk, id, 5));
 const done = await ana.keep(anaNeed, id, 5);
@@ -152,7 +156,7 @@ await no("but not a second one", "collected", () => ben.collect(benTalk, id, 16)
 check("it lands in the seller's wallet", (await ben.bankHoney("bank-ben-0123456789", earned, "sale")).balance === 16);
 check("once", (await ben.bankHoney("bank-ben-0123456789", earned, "sale")).balance === 16);
 check("the change goes back", (await ana.bankHoney("bank-ana-0123456789", rest, "back")).balance === 80);
-check("what people made of it stays with the thing", (await sql<{ taken: number; stars: number; worked: number }>`SELECT taken, stars, worked FROM hive_worth WHERE goods = ${look!.fingerprint}`)[0]?.stars === 5);
+check("what people made of it stays with the thing", (await sql<{ taken: number; stars: number; worked: number }>`SELECT taken, stars, worked FROM hive_worth WHERE goods = ${print}`)[0]?.stars === 5);
 
 // ── nothing joins the two sides ──────────────────────────────────────────
 const dump = async (t: string) => JSON.stringify(await sql.query(`SELECT * FROM ${t}`));
@@ -160,7 +164,7 @@ const all = new Map<string, string>();
 for (const t of tables) all.set(t, await dump(t));
 check("after a whole trade no account is named on the Hive's side", tables.filter((t) => !ACCOUNT_SIDE.has(t)).every((t) => !all.get(t)!.includes(ANA) && !all.get(t)!.includes(BEN)));
 const accountSide = [...ACCOUNT_SIDE].map((t) => all.get(t)!).join("");
-const hiveSide = [anaNeed.mask, benTalk.mask, id, card.id, twenty.message.slice(0, 40), twenty.signature.slice(0, 40), v1.message.slice(0, 40), look!.fingerprint];
+const hiveSide = [anaNeed.mask, benTalk.mask, id, card.id, twenty.message.slice(0, 40), twenty.signature.slice(0, 40), v1.message.slice(0, 40), look!.fingerprint, print];
 check("and nothing of the trade is on the accounts' side", hiveSide.every((s) => !accountSide.includes(s)));
 const blindOnes = (kept as unknown as Resumable).notes.map((n) => n.w.blinded.slice(0, 40));
 check("what the counter signed is not what was spent", blindOnes.every((b) => !all.get("hive_spent")!.includes(b) && !all.get("hive_goods")!.includes(b)));
@@ -225,9 +229,9 @@ const drawFive = async (who: HiveClientT) => who.drawHoney(5);
   const r = await ben.putGoods(t.host, t.id, { kind: "skill", body: SKILL });
   check("something free changes hands as soon as it is in", r.talk.deal?.state === "kept" && (await ana.goods(t.caller, t.id)).goods.title === "Three logo directions");
   await ana.keep(t.caller, t.id, 4);
-  check("and can still be rated, once", (await sql<{ rated: number }>`SELECT rated FROM hive_worth WHERE goods = ${look!.fingerprint}`)[0]?.rated === 2);
+  check("and can still be rated, once", (await sql<{ rated: number }>`SELECT rated FROM hive_worth WHERE goods = ${print}`)[0]?.rated === 2);
   await ana.keep(t.caller, t.id, 1);
-  check("not twice", (await sql<{ rated: number }>`SELECT rated FROM hive_worth WHERE goods = ${look!.fingerprint}`)[0]?.rated === 2);
+  check("not twice", (await sql<{ rated: number }>`SELECT rated FROM hive_worth WHERE goods = ${print}`)[0]?.rated === 2);
 }
 {
   const t = await talkFor(five, "have", ana, ben, ["ben", "ana"]);
@@ -325,6 +329,68 @@ await hiveSweep(sql);
 const left = await sql<{ m: number; g: number; t: number }>`
   SELECT (SELECT count(*) FROM hive_messages) AS m, (SELECT count(*) FROM hive_goods) AS g, (SELECT count(*) FROM hive_talks) AS t`;
 check("a week after the end the words and the goods are gone", Number(left[0]!.m) === 0 && Number(left[0]!.g) === 0 && Number(left[0]!.t) === 0, JSON.stringify(left[0]));
+
+// ── in batches ───────────────────────────────────────────────────────────
+{
+  delete process.env.BZ_HIVE_BANK_AT_ONCE;
+  await sql`DELETE FROM hive_cards`;
+  await sql`DELETE FROM hive_passes_given`;
+  purse.ana.push(...(await ana.getPasses(30)));
+  purse.ben.push(...(await ben.getPasses(30)));
+  const looking = await ana.visit(pass("ana"));
+  const listed = async () => (await ana.cards(looking, {})).cards.map((c) => c.id);
+  const hour = async () => Number((await sql<{ n: number }>`SELECT floor(extract(epoch FROM now()) / 3600)::int AS n`)[0]!.n);
+  /** So many hours go by. */
+  const goBy = (n: number) => sql`UPDATE hive_cards SET shows = shows - ${n}::int, leaves = leaves - ${n}::int`;
+  const print2 = goodsPrint("skill", "One and the same thing, offered on six cards.");
+  const up = [];
+  for (let i = 0; i < 6; i += 1) { const m = newMask(); up.push({ m, card: await ben.putUp(m, pass("ben"), { ...have, goods: print2, title: `Offer number ${i} of six` }) }); }
+  const rows = await sql<{ shows: number }>`SELECT shows FROM hive_cards`;
+  const now = await hour();
+  check("a new card isn't in the list yet, and its own side is told so", (await listed()).length === 0 && up.every((u) => u.card.status === "open" && u.card.waits === true) && (await ben.mine(up[0]!.m)).card?.waits === true);
+  check("each comes at a full hour of its own within a day", rows.every((r) => Number(r.shows) > now && Number(r.shows) <= now + 24) && new Set(rows.map((r) => Number(r.shows))).size > 1, JSON.stringify(rows));
+  await no("until then nobody can see it by its id", "no_card", () => ana.card(up[0]!.card.id, { visit: looking }));
+  await no("or write to it, and that costs no pass", "no_card", async () => { const p = pass("ana"); try { await ana.startTalk(newMask(), p, up[0]!.card.id, "Hello there."); } finally { purse.ana.push(p); } });
+  await goBy(24);
+  check("a day later all are there", (await listed()).length === 6 && (await ana.card(up[0]!.card.id, { visit: looking })).status === "open");
+  const seen = (await ana.cards(looking, {})).cards;
+  check("others don't get the fingerprint of what is offered, its own side does", seen.every((c) => c.goods === null) && (await ben.mine(up[0]!.m)).card?.goods === print2);
+  await sql`INSERT INTO hive_worth (goods, taken, worked, returned, stars, rated) VALUES (${print2}, 31, 27, 2, 114, 26)`;
+  const [theirs, own] = [(await ana.card(up[0]!.card.id, { visit: looking })).record, (await ben.mine(up[0]!.m)).card!.record];
+  check("how it went is told in steps, and exactly to its own side", JSON.stringify(theirs) === JSON.stringify({ taken: 20, worked: 15, returned: 1, stars: 4, rated: 20 }) && own.taken === 31 && own.worked === 27 && own.stars === 4.4, JSON.stringify([theirs, own]));
+  for (const u of up) await ben.takeDown(u.m, u.card.id);
+  check("all taken down in one go: the list doesn't show it", (await listed()).length === 6 && (await ana.card(up[0]!.card.id, { visit: looking })).status === "open");
+  check("its own side knows", (await ben.mine(up[0]!.m)).card?.status === "closed");
+  const used = pass("ana");
+  await no("whoever writes to it is told that it is gone", "no_card", () => ana.startTalk(newMask(), used, up[0]!.card.id, "Hello there."));
+  await no("and that costs the pass, so nobody goes through the list for nothing", "pass_used", () => ana.visit(used));
+  check("nobody is in a talk with it", (await ben.mine(up[0]!.m)).talks.length === 0);
+  const gone = await sql<{ leaves: number }>`SELECT leaves FROM hive_cards`;
+  check("they go at full hours of their own, too", new Set(gone.map((r) => Number(r.leaves))).size > 1 && gone.every((r) => Number(r.leaves) > now && Number(r.leaves) <= now + 25), JSON.stringify(gone));
+  await hiveSweep(sql);
+  check("a sweep doesn't take them out before", (await listed()).length === 6);
+  await goBy(25);
+  await hiveSweep(sql);
+  check("then they are gone altogether", (await listed()).length === 0 && (await sql`SELECT 1 FROM hive_cards`).length === 0);
+  const never = newMask();
+  const unseen = await ben.putUp(never, pass("ben"), have);
+  await ben.takeDown(never, unseen.id);
+  await goBy(24);
+  check("one that was taken down before it showed never shows", (await listed()).length === 0);
+  for (let i = 0; i < 100; i += 1) await sql.query(`INSERT INTO hive_cards (id, mask, side, kind, topic, title, body, terms, shows, until) VALUES ($1, $1, 'have', 'skill', 'other', 'x', 'x', '{"free": true}', ${now}, CURRENT_DATE + 9)`, [`hc_busy_${i}`]);
+  const soon = [];
+  for (let i = 0; i < 12; i += 1) soon.push((await ben.putUp(newMask(), pass("ben"), { ...have, title: `On a busy day, number ${i}` })).id);
+  const most = Number((await sql<{ n: number }>`SELECT max(shows) AS n FROM hive_cards WHERE id = ANY(${soon})`)[0]!.n);
+  check("with a hundred others in a day it takes six hours at the most", most > now && most <= now + 6 + 1, String(most - now));
+  const said = (await ana.info()).counts;
+  await sql`DELETE FROM hive_cards WHERE id LIKE 'hc_busy_%'`;
+  check("how many there are is counted once an hour, so it doesn't tell the minute of anything", JSON.stringify((await ana.info()).counts) === JSON.stringify(said) && said.haves > 0, JSON.stringify(said));
+  process.env.BZ_HIVE_BANK_AT_ONCE = "1";
+  const mode = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  check("the switch for tests does nothing on a real deployment", (await ben.putUp(newMask(), pass("ben"), have)).waits === true);
+  if (mode === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = mode;
+}
 
 // ── the raw door ─────────────────────────────────────────────────────────
 const raw = (method: string, path: string, body = ""): Promise<Answer> => hiveRoute(sql, { method, path, body, header: () => null });

@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 delete process.env.DATABASE_URL;
 process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
+process.env.BZ_HIVE_BANK_AT_ONCE = "1"; // Cards show at once here. How they do it for real: test-sweep-hive.ts, "in batches"
 for (const k of ["BZ_RUNTIME", "BZ_HIVE_URL", "BZ_HIVE_KEY", "BZ_HIVE_FIRST_HONEY"]) delete process.env[k];
 const SECRET = process.env.BETTER_AUTH_SECRET = "counter-test-counter-test-counter-1234";
 const { durableBoard, ensureBoardReady } = await import("../src/lib/board-store.server");

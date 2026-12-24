@@ -16,7 +16,7 @@ export { FIRST_HONEY, bankHoney, drawHoney, firstHoney, givePasses, honeyIn, pas
 export { fingerprint } from "./blind";
 export { HONEY_OFF, HONEY_OFF_NO, honeyMost, honeyOn } from "./honeySwitch";
 export { maskName, maskNumber, newMask, type Mask } from "./mask";
-export { cautionsIn, goodsPrint, hiveRoute, hiveSweep, lookAt, type HiveReply, type HiveRequest } from "./server";
+export { cautionsIn, dealPrint, goodsPrint, hiveRoute, hiveSweep, lookAt, type HiveReply, type HiveRequest } from "./server";
 export { textUpTo } from "./web";
 export * from "./protocol";
 

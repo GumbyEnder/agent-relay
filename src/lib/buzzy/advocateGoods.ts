@@ -315,6 +315,9 @@ export async function stepWork(r: Round, g: Goal): Promise<void> {
     if (Date.now() - new Date(g.createdAt).getTime() > 3 * 86_400_000) await r.setGoal(g.id, { state: "stopped", outcome: "There was no AI use left for it, so I didn't start." });
     return;
   }
+  // Its first word, at a moment of its own. These have no card up, so their clock is free for that.
+  const at = await r.momentFor("goal:" + g.id, g.nextAt, [0, 6 * 60]);
+  if (at) { if (at !== g.nextAt) await r.setGoal(g.id, { next_at: at }); return; }
   try { await startTalk(r, g, g.limits.card); } catch (e) {
     if (!(e instanceof HiveNo) || e.code !== "no_card") throw e;
     await r.setGoal(g.id, { state: "stopped", outcome: "They don't need it any more. Nothing was made." });

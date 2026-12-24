@@ -7,6 +7,7 @@
 import { readFileSync } from "node:fs";
 delete process.env.DATABASE_URL;
 process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
+process.env.BZ_HIVE_BANK_AT_ONCE = "1"; // Cards show at once here. How they do it for real: test-sweep-hive.ts, "in batches"
 const { getSql } = await import("../src/lib/db");
 const {
   HiveClient, HiveNo, cautionsIn, clean, counterHere, doorHere, firstHoney, giveaways, goodsPrint, hiveRoute, hiveSweep, lookAt, newMask, ordersAnAi, LIMITS,

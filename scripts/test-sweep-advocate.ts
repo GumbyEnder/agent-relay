@@ -526,11 +526,13 @@ check("and doesn't come back to the same one", (await A.talksOf(sql, PIA, true))
 // How they do it is in all they said about it, not only in the first lines.
 const LIV = "liv_1";
 await person(LIV, "Liv Aas", [
-  ["Make a poster for the market", "Start with the date, as big as it goes", "Then one drawing and nothing behind it", "Now read it from the other side of the room", "Take out every word that isn't needed", "My doctor says my blood pressure is too high"],
+  ["Make a poster for the market", "Start with the date, as big as it goes", "Then one drawing and nothing behind it", "Now read it from the other side of the room", "Take out every word that isn't needed"],
+  // One private line, and all of it stays out: what is left would still say whose it is.
+  ["Make a poster for the school fair", "Put the price in the corner of the poster", "My doctor says my blood pressure is too high"],
   ["What is the weather like today", "And what about tomorrow then", "And the day after that one", "And next week, will it rain"],
 ]);
 const how = (await A.workOf(sql, LIV, await (await import("../src/lib/buzzy/privacyFirst")).whoIs(sql, LIV), "Posters for a market")).text;
-check("a method is learned from everything they said about it, still without what is private", how.includes("Take out every word") && !/doctor|blood/.test(how) && !how.includes("will it rain"), how);
+check("a method is learned from everything they said about it, and a conversation with something private in it stays out whole", how.includes("Take out every word") && !/doctor|blood|school|corner/.test(how) && !how.includes("will it rain"), how);
 
 // ── Lockdown, and stopping ───────────────────────────────────────────────
 await setMode(sql, DAN, { mode: "lockdown" });

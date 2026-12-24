@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 delete process.env.DATABASE_URL;
 process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
+process.env.BZ_HIVE_BANK_AT_ONCE = "1"; // Cards show at once here. How they do it for real: test-sweep-hive.ts, "in batches"
 // Months of trades in one minute. The most that may leave a wallet is checked there too.
 Object.assign(process.env, { BZ_HIVE_HONEY_A_DAY: "100000", BZ_HIVE_HONEY_A_MONTH: "100000" });
 const { getSql, getPglite } = await import("../src/lib/db");

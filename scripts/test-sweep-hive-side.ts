@@ -143,11 +143,11 @@ async function freshPass(user: string) {
 
 loss = 0;
 await trade(ANA, BEN, 37, "keep");
-check("a price of 37 is paid with a round 40 taken out", (await H.honeyIn(sql, ANA)) === 60 && (await S.honeyOf(sql, ANA)).held === 3);
+check("a price of 37 is paid with a round 50 taken out", (await H.honeyIn(sql, ANA)) === 50 && (await S.honeyOf(sql, ANA)).held === 13);
 await S.bankWhatIsDue(sql, BEN, side(BEN));
 check("the seller's 80% reaches the wallet", (await H.honeyIn(sql, BEN)) === 100 + 30);
 await trade(ANA, BEN, 3, "keep");
-check("what is in the purse is used first", (await H.honeyIn(sql, ANA)) === 60 && (await S.honeyOf(sql, ANA)).held === 0);
+check("what is in the purse is used first", (await H.honeyIn(sql, ANA)) === 50 && (await S.honeyOf(sql, ANA)).held === 10);
 await trade(ANA, BEN, 60, "return");
 await S.bankWhatIsDue(sql, ANA, side(ANA), true);
 check("given back, all of it comes home", (await H.honeyIn(sql, ANA)) === 60);
