@@ -13,6 +13,7 @@
   text-align: left;
   user-select: text;
   cursor: default;
+  --btn-h: 2.75rem; --btn-words: 1rem;   /* big for low vision: words 16px, buttons 44px */
 }
 .bz-pn p { margin: 0; }
 .bz-pn .bz-pn-kind { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; color: #a9b0ba; font-weight: 600; }
@@ -36,7 +37,7 @@
 /* The line a note folds into is a row you press, not a button (buttons.css): it opens what is under it. */
 .bz-pn-strip button.bz-pn-bar {
   flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: 44px; margin: 0; padding: 8px 12px;
-  color: #f2f2f2; font-weight: 600; line-height: 1.25; text-align: left; cursor: pointer;
+  color: #f2f2f2; font-size: 1rem; font-weight: 600; line-height: 1.25; text-align: left; cursor: pointer;
 }
 .bz-pn-strip button.bz-pn-bar:hover { background: #2a2e36; color: #fff; }
 .bz-pn-ico-down { transition: transform 0.15s; }
