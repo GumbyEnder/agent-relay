@@ -226,7 +226,7 @@ what a recipe and a piece are, and when one may go out or come in, is in `advoca
 |---|---|---|
 | `skill` | a way of doing something, written down | Your skills: used when the work fits |
 | `recipe` | a board's steps ("orchestrations"), from `buzzy_board_recipes` | Your recipes, "(from the Hive)". Off on the skills list. **BeeZilla never runs it**: the person opens it |
-| `work` | one finished piece: words, a table, a plain SVG drawing | The skills list, off. Never in a prompt |
+| `work` | one finished piece: words, a table, a plain SVG drawing | The skills list, off. Never in a prompt. It has *Read it* there, and then *Copy it*; a drawing is shown in an `img`, where nothing in it runs, and has *Save it* |
 
 **A recipe goes out** as a copy (`recipeForOthers`): names, files, links and contacts become general words, and memory
 cards and where the cards stood are left behind. The question shows every word, step by step. The cards are the person's own words, so
@@ -592,6 +592,8 @@ looks, a talk, or changing notes takes one (`pass: {…}`); a card takes three (
 4. A bar at the top or a hovering bubble. Built as the bar the owner settled on while talking ("Maybe
    that's better than this whole hovering over thing").
 5. Putting the user first as a legal agreement: for a lawyer.
+6. Four numbers nobody has named yet, each in one place: 100 Honey Drops to start with (`BZ_HIVE_FIRST_HONEY`), the Hive's fifth of a
+   sale (`feeOf`), and what a standing yes to paying covers, 50 at once and 100 in 30 days (`STANDING_HONEY`).
 
 ## Testing
 

@@ -411,7 +411,15 @@ for (const [kind, [says, more, act, sections]] of Object.entries(SAYS)) {
     ok(press.textContent === "Read it" && !piece.classList.contains("is-off") && press.attrs["aria-pressed"] === undefined, "a finished piece has Read it in place of On and Off", press.textContent);
     await w.press("Read it", piece);
     ok(/our open day is on 14 March/.test(w.text(".hv-box")) && w.asked("PUT", "skills/s_piece").length === 0, "and opens", w.text(".hv-box"));
+    ok(!!w.button("Copy it", w.$(".hv-box")) && !!w.button("Remove it", w.$(".hv-box")), "its words can be copied, because it was got to be used", w.text(".hv-box-foot"));
     w.root.remove();
+    // A drawing is shown as one, in an img, where nothing in it can run, and goes to a file.
+    const d = await page("busy", { change: (x) => { x.skills = [{ ...x.skills[0], id: "s_draw", title: "A boat: drawn, flat", kind: "work", active: false, body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><title>Boat</title><path d="M1 1h8"/></svg>' }]; } });
+    await d.press("Read it", d.$(".hv-skill"));
+    const img = d.$(".hv-read").querySelector("img"), save = d.$(".hv-box-foot").querySelector("a");
+    ok(img && img.src.startsWith("data:image/svg+xml") && img.alt === "A boat: drawn, flat" && !/<svg|<path/.test(d.text(".hv-box")), "a drawing is shown as a picture and not as its code", d.text(".hv-box"));
+    ok(save && save.textContent === "Save it" && save.attrs.download === "A boat drawn flat.svg", "and can be saved under its name", save && save.attrs.download);
+    d.root.remove();
   }
   p.now.world.broken.skills = true; await p.press("Off", p.$(".hv-skill"));
   ok(p.$(".hv-skill .hv-onoff").textContent === "Off" && p.$(".hv-skill .hv-msg").textContent.length > 0, "a switch that didn't take stays as it was and says why");
