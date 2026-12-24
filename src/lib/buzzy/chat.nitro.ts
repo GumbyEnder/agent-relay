@@ -4668,6 +4668,8 @@ export default defineEventHandler(async (event) => {
       const cascade: Record<string, number> = {};
       cascade.messages = (await sql`DELETE FROM buzzy_chat_messages WHERE user_id = ${user.id} AND job_id = ${id} RETURNING 1`).length;
       cascade.memory = (await sql`DELETE FROM buzzy_user_memory WHERE user_id = ${user.id} AND job_id = ${id} RETURNING 1`).length;
+      // What was asked of its music, in their own words (studio.ts).
+      cascade.music_changes = (await sql`DELETE FROM buzzy_music_edits WHERE user_id = ${user.id} AND job_id = ${id} RETURNING 1`).length;
       cascade.document_versions = (await sql`DELETE FROM buzzy_document_versions WHERE doc_id = ${docId} RETURNING 1`).length;
       cascade.documents = (await sql`DELETE FROM buzzy_documents WHERE id = ${docId} AND user_id = ${user.id} RETURNING 1`).length;
       return {
