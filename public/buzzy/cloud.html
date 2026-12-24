@@ -232,6 +232,7 @@
 
   var state = {};
   function showHere(d) {
+    var pushWasOff = state.pushOff || "";
     state = d;
     words = d.words || {};
     $("title").textContent = "This computer and the cloud";
@@ -257,11 +258,17 @@
     units.forEach(function (u) {
       var label = u.kind === "conversation" ? "this conversation" : u.kind === "file" ? "this file" : "this " + u.kind;
       var b = button("Push to the cloud", false, function () { push([{ kind: u.kind, id: u.id }], "“" + u.name + "” (" + label + ")"); });
-      b.disabled = !d.linked;
-      if (!d.linked) b.title = "Link this computer first";
+      b.disabled = !d.linked || !!d.pushOff;
+      if (b.disabled) b.title = d.pushOff || "Link this computer first";
       list.appendChild(thing(u, [b]));
     });
     $("pushAll").classList.toggle("hidden", !d.linked || units.length < 2);
+    $("pushAll").disabled = !!d.pushOff;
+    // Lockdown: the buttons stay, switched off, with the reason under them. What a push just said
+    // is left standing.
+    var said = $("pushNote").textContent;
+    if (d.pushOff && !said) say($("pushNote"), d.pushOff);
+    else if (!d.pushOff && said && said === pushWasOff) say($("pushNote"), "");
 
     var both = d.bothChanged || [];
     $("bothCard").classList.toggle("hidden", both.length === 0);

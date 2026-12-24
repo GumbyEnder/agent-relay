@@ -20,7 +20,8 @@
  * "part of the cost of the inference".
  */
 import type { Sql } from "@/lib/db";
-import { chatCompletionFull } from "./llm";
+import { chatCompletionFull, sameModelNow, sameModelOnly, withSameModelOnly } from "./llm";
+import { lockdownNow } from "./lockdown";
 
 export const MIN_TAGS = 45;
 const MAX_TAGS = 80;
@@ -210,7 +211,7 @@ export async function tagsFor(input: TagInput): Promise<TagResult> {
     const parsed = parseTagJson(first.content);
     if (!parsed) throw new Error("no tag JSON");
     const tags = merge([], parsed.tags);
-    if (tags.length < MIN_TAGS) {
+    if (tags.length < MIN_TAGS && !(await sameModelNow())) {
       const again = await chatCompletionFull(
         [
           { role: "system", content: TAG_SYSTEM },
@@ -268,19 +269,26 @@ const inFlight = new Set<string>();
 /**
  * Tag a file that was just stored, without holding up the reply. Safe to call
  * twice for the same file; a missing table (older local runtime) is ignored.
+ *
+ * In Lockdown the words are written here from the request and the file name, and no model is asked.
+ * The mode is read here too, not only by the caller: it may have come on while the file was made.
  */
 export function enrichLater(
   sql: Sql,
   userId: string,
   assetId: number | string,
   input: TagInput,
-  /** local: the words are written here from the request and the file name, and no model is asked (Lockdown: nothing leaves BeeZilla). */
+  /** local: no model is asked, whatever the mode is now. */
   opts: { local?: boolean } = {},
 ): Promise<void> {
   const key = `${userId}:${assetId}`;
   if (inFlight.has(key)) return Promise.resolve();
   inFlight.add(key);
-  return (opts.local ? Promise.resolve(wordTags(input)) : tagsFor(input))
+  const lockdown = () => lockdownNow(sql, userId);
+  const words = async () => (opts.local || sameModelOnly() || (await lockdown())
+    ? wordTags(input)
+    : withSameModelOnly(lockdown, () => tagsFor(input)));
+  return words()
     .then((r) => saveTags(sql, userId, assetId, r))
     .catch((e) => console.warn("[buzzy/tags] enrich failed:", e instanceof Error ? e.message : e))
     .finally(() => inFlight.delete(key));

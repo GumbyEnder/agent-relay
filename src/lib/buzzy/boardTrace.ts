@@ -447,6 +447,7 @@ export function toolLabel(name: string): string {
     ask_bzilla: "Ask BeeZilla",
     ask_agent: "Ask another agent",
     make_agent: "Make an agent",
+    use_the_hive: "The Hive",
     schedule_job: "Schedule a job",
     remember: "Remember",
     calc: "Calculate",

@@ -18,6 +18,7 @@ import type { H3Event } from "h3";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { openpanelClientId } from "@/lib/analytics-id";
+import { askAnalytics } from "./pageAnalytics";
 
 /**
  * Product analytics for the static pages.
@@ -32,6 +33,10 @@ import { openpanelClientId } from "@/lib/analytics-id";
  * trusted to keep their own copy honest. The shim is OpenPanel's documented
  * script-tag snippet verbatim — the queue-proxy shape matters, since op1.js drains
  * whatever window.op.q already holds before it initialises.
+ *
+ * Who gets it: pageAnalytics.ts. `filter` is OpenPanel's own option, asked before every
+ * event it sends: a page that was already open when Lockdown was switched on (privacy.js
+ * writes "bz.privacy", in this tab or another) stops counting from that moment.
  */
 const opSnippet = (host: string | undefined) =>
   [
@@ -45,7 +50,7 @@ const opSnippet = (host: string | undefined) =>
     // op, and keep the IIFE so a throw cannot take the page's later scripts with it.
     "(function(){",
     "if(typeof window.op!=='function'){window.op=function(){var n=[];return new Proxy(function(){arguments.length&&n.push([].slice.call(arguments))},{get:function(t,r){return\"q\"===r?n:function(){n.push([r].concat([].slice.call(arguments)))}} ,has:function(t,r){return\"q\"===r}}) }();}",
-    `try{window.op('init',{clientId:'${openpanelClientId(host)}',trackScreenViews:true,trackOutgoingLinks:false,trackAttributes:true});}catch(err){if(window.console)console.warn('[analytics] op init skipped:',err&&err.message);}`,
+    `try{window.op('init',{clientId:'${openpanelClientId(host)}',trackScreenViews:true,trackOutgoingLinks:false,trackAttributes:true,filter:function(){try{return localStorage.getItem('bz.privacy')!=='lockdown'}catch(e){return true}}});}catch(err){if(window.console)console.warn('[analytics] op init skipped:',err&&err.message);}`,
     "})();",
     "</script>",
     '<script src="https://openpanel.dev/op1.js" defer async></script>',
@@ -54,7 +59,7 @@ const opSnippet = (host: string | undefined) =>
 // Every name here must have a file in public/buzzy — "form" was listed with no
   // form.html behind it, so /buzzy/form answered 404 from a route that claimed
   // to serve it.
-const PAGES = new Set(["talk", "memory", "remember", "experts", "library", "profile", "landing", "login", "recipes", "wallet", "upload", "graph", "capabilities", "project", "sketch", "studio", "shared", "join", "download", "device", "testers", "orchestrate", "options", "planner", "infographic", "video-book"]);
+const PAGES = new Set(["talk", "memory", "remember", "experts", "library", "profile", "landing", "login", "recipes", "wallet", "upload", "graph", "capabilities", "project", "sketch", "studio", "shared", "join", "download", "device", "testers", "orchestrate", "options", "planner", "infographic", "video-book", "hive", "privacy", "getting-started"]);
 // Opened by people who were sent a share or invitation link, often not BeeZilla
 // users yet: served as written, without the app's nav, account menu or nav.js.
 const STANDALONE = new Set(["shared", "join"]);
@@ -96,6 +101,8 @@ const PAGE_STEPS = new Set(["step", "link", "error"]);
 
 /** Where a signed-in visitor goes instead. */
 const SIGNED_IN_HOME = "/buzzy/talk";
+/** Where somebody new goes instead of Talk, once (gettingStarted.ts isNewHere decides who that is). */
+const FIRST_HOME = "/buzzy/getting-started";
 
 /**
  * `?next=` on the sign-in page, when it is safe to follow: a BeeZilla page on
@@ -136,20 +143,49 @@ export function answerWithin<T>(check: Promise<T>, ms: number): Promise<T | null
 }
 
 /**
- * Is a real session behind this request? Same answer the APIs act on
+ * Whose session is behind this request, if any? Same answer the APIs act on
  * (`getSessionUserFromHeaders`, which also refuses a disabled account). A
  * request with no cookie at all is answered without loading auth; a check that
- * fails or runs out of time answers "no", which serves the sign-in page exactly
+ * fails or runs out of time answers null, which serves the sign-in page exactly
  * as before.
  */
-async function signedIn(event: H3Event): Promise<boolean> {
-  if (!getHeader(event, "cookie")) return false;
+async function signedIn(event: H3Event): Promise<string | null> {
+  if (!getHeader(event, "cookie")) return null;
   try {
     const { getSessionUserFromHeaders } = await import("@/lib/auth/verify.server");
-    return Boolean(await answerWithin(getSessionUserFromHeaders(event.req.headers), SESSION_CHECK_MS));
+    return (await answerWithin(getSessionUserFromHeaders(event.req.headers), SESSION_CHECK_MS))?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Is this somebody to take through getting started? A slow or failed answer is no: nobody waits for it. */
+async function newHere(userId: string): Promise<boolean> {
+  try {
+    const [{ isNewHere }, { getSql }] = await Promise.all([import("./gettingStarted"), import("@/lib/db")]);
+    return (await answerWithin(getSql().then((sql) => isNewHere(sql, userId)), SESSION_CHECK_MS)) === true;
   } catch {
     return false;
   }
+}
+
+const isLocalApp = () => (process.env.BZ_RUNTIME ?? "").trim().toLowerCase() === "local";
+
+/** How long a page waits for "may this view be counted?" Longer than this, and it is not counted. */
+const ANALYTICS_CHECK_MS = 300;
+
+async function wantsAnalytics(event: H3Event): Promise<boolean> {
+  const answer = askAnalytics({ local: isLocalApp(), cookie: getHeader(event, "cookie") }, {
+    userId: async () => {
+      const { getSessionUserFromHeaders } = await import("@/lib/auth/verify.server");
+      return (await getSessionUserFromHeaders(event.req.headers))?.id ?? null;
+    },
+    inLockdown: async (userId) => {
+      const [{ getSql }, { lockdownNow }] = await Promise.all([import("@/lib/db"), import("./lockdown")]);
+      return lockdownNow(await getSql(), userId);
+    },
+  });
+  return (await answerWithin(answer, ANALYTICS_CHECK_MS)) === true;
 }
 
 /**
@@ -161,7 +197,7 @@ let cloudPullerAsked = false;
 function startCloudPuller(): void {
   if (cloudPullerAsked) return;
   cloudPullerAsked = true;
-  if ((process.env.BZ_RUNTIME ?? "").trim().toLowerCase() !== "local") return;
+  if (!isLocalApp()) return;
   void import("./cloudSyncLocal").then((m) => m.ensureCloudPuller()).catch((e) => {
     cloudPullerAsked = false;
     console.warn("[cloud-sync] could not start:", e instanceof Error ? e.message : e);
@@ -281,10 +317,13 @@ export default defineEventHandler(async (event) => {
     signedInDestination(name, query).split(/[?#]/, 1)[0] === "/buzzy/device");
   if (signInPage && !getHeader(event, "x-bz-shell")) {
     const step = [...query.keys()].some((k) => PAGE_STEPS.has(k));
-    if (!step && (await signedIn(event))) {
+    const userId = step ? null : await signedIn(event);
+    if (userId) {
+      let to = signedInDestination(name, query);
+      if (to === SIGNED_IN_HOME && (await newHere(userId))) to = FIRST_HOME;
       return new Response(null, {
         status: 302,
-        headers: { location: signedInDestination(name, query), "cache-control": "no-store" },
+        headers: { location: to, "cache-control": "no-store" },
       });
     }
   }
@@ -338,7 +377,11 @@ export default defineEventHandler(async (event) => {
     // an extra place (the owner's five main places are unchanged), reached from
     // the row and from a Talk reply that lists reminders.
     '<a href="/buzzy/planner" data-nav="planner">Planner</a>',
-    // The extra places, same words as #bzPlaces on Talk: Sketch, Music studio,
+    // Issue #874: what BeeZilla may do, the short start, and the Hive.
+    '<a href="/buzzy/privacy" data-nav="privacy">Privacy and approvals</a>',
+    '<a href="/buzzy/getting-started" data-nav="getting-started">Getting started</a>',
+    '<a href="/buzzy/hive" data-nav="hive">Hive</a>',
+    // The extra places, same words as #bzPlaces on Talk: Hive, Sketch, Music studio,
     // What BeeZilla can do, Download, Honey, Publish.
     '<a href="/buzzy/sketch" data-nav="sketch">Sketch</a>',
     '<a href="/buzzy/orchestrate" data-nav="orchestrate">Orchestrate</a>',
@@ -384,7 +427,7 @@ export default defineEventHandler(async (event) => {
   }
   // Analytics rides the same serve-time seam as nav.js, and is skipped when the
   // page already carries the snippet so a double-include cannot double-count.
-  if (!containsDeviceCode && !page.includes("openpanel.dev/op1.js")) {
+  if (!containsDeviceCode && !page.includes("openpanel.dev/op1.js") && (await wantsAnalytics(event))) {
     const at = page.lastIndexOf("</body>");
     // Host, not the build: this one process answers beezilla.net and
     // app.devboards.ai, and only the request knows which project it is.

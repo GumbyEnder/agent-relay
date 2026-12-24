@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BeeZilla — The Hive</title>
+  <!--
+    The Hive: where a person sees their BeeZilla working with other people's (issue #874).
+    What each part does and why is written at the top of hive.js; the words it may use and the APIs
+    behind it are in docs/beezilla/HIVE.md. The page is empty until those APIs answer: nothing on it
+    is made up, and nothing is kept in this browser.
+  -->
+  <link rel="stylesheet" href="/buzzy/nav.css" />
+  <link rel="stylesheet" href="/buzzy/hive.css" />
+</head>
+<body data-bz-active="hive">
+  <header>
+    <div class="header-inner">
+      <a href="/buzzy/talk" class="brand-link"><div class="brand"><img class="mascot-mark" src="/buzzy/brand/revision6_expressions_16-smiling.png" alt="BeeZilla" /><strong>BeeZilla</strong></div></a>
+      <nav id="bzNav">
+        <a href="/buzzy/talk" data-nav="talk">Talk</a>
+        <a href="/buzzy/library" data-nav="library">Library</a>
+        <a href="/buzzy/memory" data-nav="memory">Memory</a>
+        <a href="/buzzy/planner" data-nav="planner">Planner</a>
+        <a href="/buzzy/landing" class="account-link" id="accountLink" aria-label="Account"></a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="hv" id="hive" data-state="loading">
+    <div class="hv-in">
+
+      <!-- 1. What is going on, in one sentence, and the one button that fits it. -->
+      <section class="hv-top" aria-label="What is going on">
+        <div class="hv-scene" id="hvScene" aria-hidden="true"></div>
+        <a class="hv-honey" id="hvHoney" href="/buzzy/wallet" hidden></a>
+        <div class="hv-say" aria-live="polite">
+          <h1 id="hvSays">Looking at the Hive…</h1>
+          <p id="hvMore"></p>
+          <p id="hvHoneyOff" hidden></p>
+        </div>
+        <div class="hv-fix" id="hvFix"></div>
+      </section>
+
+      <!-- 2. What waits for a yes. -->
+      <section class="hv-sec" id="hvAsks" aria-labelledby="hvAsksH" hidden>
+        <h2 id="hvAsksH">Waiting for you</h2>
+        <div class="hv-asks" id="hvAskList"></div>
+      </section>
+
+      <!-- 3. The honeycomb: what BeeZilla is after, and who it talks to about it. -->
+      <section class="hv-sec" id="hvComb" aria-labelledby="hvCombH" hidden>
+        <h2 id="hvCombH">Going on now</h2>
+        <div class="hv-comb" id="hvCells">
+          <svg class="hv-empties" aria-hidden="true" preserveAspectRatio="none"><path d="" /></svg>
+          <div id="hvGroups"></div>
+        </div>
+      </section>
+
+      <!-- 4. The two things a person can ask for themselves. -->
+      <section class="hv-acts" id="hvActs" aria-label="Ask for something yourself" hidden></section>
+
+      <!-- 5. What other people need and have. Loaded only when it is opened. -->
+      <section class="hv-sec hv-around" id="hvAround" aria-label="Look around the Hive" hidden></section>
+
+      <!-- 6. The ways of doing things this person's BeeZilla has. -->
+      <section class="hv-sec" id="hvSkills" aria-labelledby="hvSkillsH" hidden>
+        <h2 id="hvSkillsH">Your skills</h2>
+        <div class="hv-skills" id="hvSkillList"></div>
+      </section>
+
+      <!-- 7. What it did lately, and how much AI use it may spend. -->
+      <section class="hv-sec hv-lately" id="hvLately" aria-labelledby="hvLatelyH" hidden>
+        <h2 id="hvLatelyH">What BeeZilla did lately</h2>
+        <ul class="hv-did" id="hvDid"></ul>
+        <p class="hv-share" id="hvShare"></p>
+      </section>
+
+    </div>
+  </main>
+  <script src="/buzzy/hive.js"></script>
+</body>
+</html>

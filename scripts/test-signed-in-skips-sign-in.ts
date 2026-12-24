@@ -71,6 +71,30 @@ const someoneElse = await ask("/buzzy/landing", { cookie: "agent-relay.session_t
 assert.equal(someoneElse.status, 200, "a cookie that is not a session still gets the welcome page");
 console.log("✓ signed out: welcome and sign-in pages served, no-store");
 
+// ── signed in, brand new: getting started, once ──────────────────────────
+// Owner, 2026-12-23: "this is a step by step flow. We're moving you through it". Somebody who has made
+// nothing yet is taken there; a page they were on their way to comes first; once it has been shown
+// (the page writes that down) it never comes by itself again.
+// Only where this copy of BeeZilla sets BZ_SETUP_FIRST_VISIT=1; without it everybody goes to Talk.
+{
+  delete process.env.BZ_SETUP_FIRST_VISIT;
+  assert.equal((await ask("/buzzy/landing", { cookie })).location, "/buzzy/talk", "switched off, a new account goes to Talk");
+  process.env.BZ_SETUP_FIRST_VISIT = "1";
+  const first = await ask("/buzzy/landing", { cookie });
+  assert.equal(first.status, 302, `a new account on the welcome page → 302, got ${first.status}`);
+  assert.equal(first.location, "/buzzy/getting-started", `a new account starts with getting started, got ${first.location}`);
+  assert.equal(first.cache, "no-store", "that redirect must not be stored: next time it is Talk");
+  const invited = await ask("/buzzy/login?next=" + encodeURIComponent("/buzzy/join?invite=abc"), { cookie });
+  assert.equal(invited.location, "/buzzy/join?invite=abc", "an invitation comes before getting started");
+  const who = await handleAuthRequest(new Request(`${ORIGIN}/api/auth/get-session`, { headers: { cookie } }));
+  const userId = ((await who.json()) as { user?: { id?: string } } | null)?.user?.id;
+  assert.ok(userId, "the account is signed in");
+  const { gettingStartedRoute } = await import("../src/lib/buzzy/gettingStarted");
+  const { getSql } = await import("../src/lib/db");
+  await gettingStartedRoute(await getSql(), userId!, "PUT", "", { step: "welcome" }, new URLSearchParams());
+}
+console.log("✓ a new account is taken to getting started, once");
+
 // ── signed in: straight to Talk ──────────────────────────────────────────
 const plainVisits = [
   "/buzzy/landing",

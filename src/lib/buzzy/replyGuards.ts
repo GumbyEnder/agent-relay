@@ -1904,7 +1904,7 @@ export function narratedFilenameMatchesArtifact(text: string, artifactFilename: 
     return sentence.replace(SAVED_AS, (whole, verb: string, it: string | undefined, prep: string, space: string, t1: string | undefined, name: string, t2: string | undefined) => {
       if (!NARRATED_FILENAME.test(name) || sameFilename(name, real)) return whole;
       if (ownerText && String(ownerText).toLowerCase().includes(name.toLowerCase())) return whole; // their words, not ours
-      console.warn(`[buzzy/filenames] corrected a narrated save name "${name}" to the artifact's "${real}"`);
+      console.warn("[buzzy/filenames] corrected a narrated save name to the artifact's own");
       return `${verb}${it ?? ""}${prep}${space}${t1 ?? ""}${real}${t2 ?? ""}`;
     });
   });

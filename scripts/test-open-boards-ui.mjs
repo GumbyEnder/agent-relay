@@ -172,8 +172,9 @@ ok(
 ok(
   calls.includes("GET /api/buzzy/open-boards/changes") && calls.includes("GET /api/buzzy/open-boards") &&
     calls.includes("GET /api/buzzy/open-boards/builds") && !calls.some((c) => c.includes("opportunities")),
-  "Open mode asks changes, boards and builds only",
+  "Open mode asks changes, boards, builds and my business, not opportunities",
 );
+ok(!/From your business/.test(shown) && calls.includes("GET /api/buzzy/open-boards/business"), "no business heading when nobody shares there");
 
 // BZ009: the server refuses an oversized copy. Keep its explanation visible,
 // allow a retry, and never announce success or open a nonexistent conversation.
@@ -203,6 +204,15 @@ const inst2 = win.BeeZillaOpenBoards.mount(host2);
 await new Promise((r) => setTimeout(r, 50));
 ok(!walk(host2).some((n) => n.tag === "h2" || n.tag === "p") && textOf(host2).replace(/[ |]/g, "") === "", "nothing to show: no headings and no sentences above the wall");
 inst2.destroy();
+
+// What people in my business share with it comes under a heading of its own, by name (owner, 2026-12-23).
+routes["GET /api/buzzy/open-boards/business"] = { ok: true, boards: [{ handle: "h", board: "z", title: "Price list", owner: "Ana Maker", cards: 2, titles: [], mine: false }] };
+const hostB = fakeEl("div");
+const instB = win.BeeZillaOpenBoards.mount(hostB);
+await new Promise((r) => setTimeout(r, 50));
+ok(/From your business/.test(textOf(hostB)) && /Shared by Ana Maker/.test(textOf(hostB)) && /Price list/.test(textOf(hostB)), "a board shared with my business shows, with whose it is");
+instB.destroy();
+delete routes["GET /api/buzzy/open-boards/business"];
 
 // Advocate with two shared boards that match, one of them also in the list of all shared boards.
 const PIC = "/api/buzzy/open-boards/oh_1/s_1/files/7";

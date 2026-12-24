@@ -17,7 +17,9 @@ function section(start, end) {
 const header = section('<div id="bzHead" class="bz-head">', "<!-- The brief is one line") + "</div>";
 const fit = section("(function wireTalkBar()", "(function wirePaperDrop()");
 const sheetNames = [...html.matchAll(/<link rel="stylesheet" href="\/buzzy\/([\w-]+\.css)"/g)].map(m => m[1]);
-const controls = ["#paperToggle", "#privacyBtn", ".wb-new", ".wb-sell-btn", ".wb-fold"];
+// Share stands where the privacy button was: the mode is one main setting now, not a button on each
+// board (owner, 2026-12-23).
+const controls = ["#liveBtn", "#paperToggle", ".wb-share", ".wb-new", ".wb-sell-btn", ".wb-fold"];
 const cases = [[1280, false], [1024, true], [768, true], [640, false], [390, true], [360, false], [360, true], [320, false], [320, true]];
 const origin = "http://127.0.0.1";
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, headless: true });
@@ -58,7 +60,7 @@ async function run(base, closed) {
     window.originalPrivacy = document.getElementById("privacyBtn");
   });
   await page.addScriptTag({ content: fit });
-  for (const name of ["privacy.js", "whiteboard.js", "voice-stage.js", "shapes.js"]) {
+  for (const name of ["privacy.js", "board-share.js", "whiteboard.js", "voice-stage.js", "shapes.js"]) {
     await page.addScriptTag({ content: read(name) });
   }
   const input = page.locator("#chatInput");
@@ -126,13 +128,13 @@ async function run(base, closed) {
           r.selectNodeContents(document.querySelector(".wb-fold .wb-btn-label"));
           return r.getClientRects().length;
         })(),
-        // sell / privacy / extras must stay inside their grid cells: no
+        // sell / share / the clip and share together must stay inside their grid cells: no
         // horizontal content overflow, and every visible child inside the
         // element box. Hidden children (.wb-soon <=760px, .pv-icons <=640px)
         // report 0x0 and are skipped. Review 17023.
         cellFit: (() => {
           const out = {};
-          for (const [name, sel] of [["sell", ".wb-sell-btn"], ["privacy", ".privacy-btn"], ["extras", ".talk-extras"]]) {
+          for (const [name, sel] of [["sell", ".wb-sell-btn"], ["share", ".wb-share"], ["near", ".wb-near"]]) {
             const el = document.querySelector(sel);
             if (!el) { out[name] = false; continue; }
             const er = el.getBoundingClientRect();
@@ -167,10 +169,10 @@ async function run(base, closed) {
     if (agents) assert.ok(ph.whiteSpace === "nowrap", `rail placeholder stays one line at ${width}: ${ph.whiteSpace}`);
     assert.ok(metrics.visible && metrics.below && metrics.fold && !metrics.overlap && !metrics.spills, "controls at " + width);
     // Review 17023: the fold label stays on one line (a wrap grows the button
-    // past the 44px touch target) and sell/privacy/extras hold their content
+    // past the 44px touch target) and sell/share/near hold their content
     // inside their cells — at every width and both rail states.
     assert.ok(metrics.foldLines === 1, `fold label on one line at ${width}${agents ? " + rail" : ""}: ${metrics.foldLines} line rects`);
-    assert.ok(metrics.cellFit.sell && metrics.cellFit.privacy && metrics.cellFit.extras,
+    assert.ok(metrics.cellFit.sell && metrics.cellFit.share && metrics.cellFit.near,
       `cells hold their content at ${width}${agents ? " + rail" : ""}: ${JSON.stringify(metrics.cellFit)}`);
     await input.fill("Long message\n".repeat(10));
     await settle();
@@ -185,13 +187,12 @@ async function run(base, closed) {
     }
     await page.keyboard.press("Shift+Tab");
     assert.ok(await page.locator(".wb-sell-btn").evaluate(el => document.activeElement === el));
-    await page.locator("#privacyBtn").click();
-    await page.locator('#privacyPop [data-mode="open"]').click();
-    assert.ok(await page.locator("#privacyConfirm").isVisible());
+    assert.equal(await page.locator("#privacyBtn").isVisible(), false, "no privacy mode on the board");
+    await page.locator(".wb-share").click();
+    assert.ok(await page.locator(".bsh-box").isVisible());
     await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
-    assert.equal(await page.evaluate(() => window.bzPrivacy()), "advocate");
-    assert.ok(await page.locator("#privacyBtn").evaluate(el => document.activeElement === el));
+    assert.equal(await page.locator(".bsh-box").count(), 0);
+    assert.ok(await page.locator(".wb-share").evaluate(el => document.activeElement === el));
     assert.equal(await input.inputValue(), "A message");
   }
   if (!base && !closed) {
@@ -203,9 +204,20 @@ async function run(base, closed) {
     await fold.focus();
     await page.keyboard.press("Enter");
     assert.equal(await page.locator("#obStart #privacyBtn").count(), 1);
+    assert.equal(await page.locator("#obStart .talk-extras > #paperToggle").count(), 1, "the clip is back in the bar");
+    assert.equal(await page.locator("#obStart .talk-extras > #liveBtn").count(), 1, "and so is Live");
+    await page.locator("#privacyBtn").click();
+    await page.locator('#privacyPop [data-mode="open"]').click();
+    assert.ok(await page.locator("#privacyConfirm").isVisible());
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => window.bzPrivacy()), "advocate");
+    assert.ok(await page.locator("#privacyBtn").evaluate(el => document.activeElement === el));
     assert.equal(await input.inputValue(), "A message");
     await page.locator(".ob-see-board").click();
-    assert.equal(await page.locator("#obBoard #privacyBtn").count(), 1);
+    assert.equal(await page.locator("#obBoard .wb-near > #paperToggle").count(), 1);
+    assert.equal(await page.locator("#obBoard .wb-near > #liveBtn").count(), 1, "Live can be begun and ended while the board is open");
+    assert.equal(await page.locator("#privacyBtn").isVisible(), false);
     assert.ok(await page.evaluate(() => document.getElementById("privacyBtn") === window.originalPrivacy));
     assert.ok(await page.evaluate(() => !window.calls.includes("POST /api/buzzy/privacy")));
   }

@@ -269,6 +269,8 @@ a.ob-item { text-decoration: none; }
 .talk-icon svg { width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .talk-icon:hover, .talk-icon[aria-expanded="true"] { background: #1a1a1a; color: var(--bzag-text, var(--bz-accent)); border-color: var(--bz-accent); }
 .talk-icon:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; }
+/* Live voice on: filled with the accent, so the open microphone is never a guess. */
+.talk-live[aria-pressed="true"], .talk-live[aria-pressed="true"]:hover { background: var(--bz-accent); border-color: var(--bz-accent); color: #141414; }
 
 /* Only the open shared Idea Board. The original Talk bar goes back to its
    compact layout when folded. Keep the input clear even with the agents rail. */
@@ -292,8 +294,12 @@ a.ob-item { text-decoration: none; }
   min-height: 0;
   min-width: 0;
 }
-#obBoard .wb-tools .talk-extras { align-self: center; min-height: 0; margin: 0; gap: 6px; padding: 0; }
-#obBoard .wb-tools .privacy-btn { --bz-control-padding: .25em; }
+/* The privacy mode is one main setting, not a button on each board (owner, 2026-12-23): it waits in
+   the Talk bar until the board is folded away. On the board: the paper clip and Share. */
+#obBoard .wb-dock .talk-extras { display: none; }
+#obBoard .wb-near { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+#obBoard .wb-near .wb-share svg { flex: 0 0 auto; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: square; }
+#obBoard .wb-tools .talk-icon { width: 2.25rem; height: 2.25rem; }
 #obBoard .wb-tools .wb-btn {
   --bz-control-padding: .25em;
   box-sizing: border-box;
@@ -320,17 +326,6 @@ a.ob-item { text-decoration: none; }
   outline: 2px solid currentColor;
   outline-offset: -4px;
 }
-@media (min-width: 521px) {
-  /* Privacy is now on the left. Anchor its panel to the tools, not off-screen. */
-  #obBoard .wb-tools .talk-privacy { position: static; }
-  #obBoard .wb-tools .privacy-pop {
-    left: 0;
-    right: auto;
-    max-width: 100%;
-    max-height: clamp(15rem, 72vh - 17rem, 30rem);
-    overflow-y: auto;
-  }
-}
 @media (max-width: 900px) {
   #obBoard .wb-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #obBoard .wb-tools { grid-column: 1 / -1; }
@@ -339,11 +334,10 @@ a.ob-item { text-decoration: none; }
   #obBoard .wb-head { padding: 6px; }
   #obBoard .wb-dock .composer-card { padding: 0; }
   #obBoard .wb-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
-  #obBoard .wb-tools .talk-extras { justify-content: center; flex-wrap: wrap; }
+  #obBoard .wb-near .wb-share { flex: 1 1 auto; }
+  #obBoard .wb-near .wb-share svg { display: none; }
   #obBoard .wb-tools .talk-icon { min-width: 2.25rem; }
-  #obBoard .wb-tools .privacy-btn { font-size: .8rem; --bz-tip: .45em; --bz-control-padding: .2em; }
-  #obBoard .wb-tools .pv-icons { display: none; }
-  #obBoard .wb-tools .pv-label, #obBoard .wb-tools .wb-btn-label { display: inline; }
+  #obBoard .wb-tools .wb-btn-label { display: inline; }
   #obBoard .wb-tools .wb-fold { margin-inline-start: 0; }
   #obBoard .wb-tools .wb-btn { min-width: 0; }
 }
@@ -360,6 +354,8 @@ a.ob-item { text-decoration: none; }
      full-width row everywhere this block applies — no coupling to the rail class.
      Review 17019/17023 (buzzygrok); pinned by test-board-composer-layout.mjs. */
   #obBoard .wb-tools .wb-fold { grid-column: 1 / -1; }
+  /* So does Sell this orchestration: in half of 360 its long word was broken in two. */
+  #obBoard .wb-tools .wb-sell-btn { grid-column: 1 / -1; }
 }
 
 /* Search results: pictures look like pictures, music shows its waveform. */
@@ -406,6 +402,10 @@ a.ob-item { text-decoration: none; }
 /* A conversation where bots talked to each other: their faces before its title (agents.js draws them). */
 .ob-item-title .ob-faces { display: inline-flex; margin-right: 0.45rem; vertical-align: -0.3em; }
 .ob-item-sub { margin: 3px 0 0; font-size: 0.85rem; color: #9a9a9a; line-height: 1.45; }
+/* A recipe, unfolded to read (browse.js readRecipe). */
+.ob-read { margin-top: 12px; font-size: 1rem; line-height: 1.55; color: #f2f2f2; overflow-wrap: anywhere; }
+.ob-read h4 { margin: 14px 0 4px; font-size: 1rem; font-weight: 700; color: #fff; }
+.ob-read p { margin: 0; white-space: pre-wrap; }
 .ob-item-tools { display: flex; gap: 6px; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
 .ob-item-tools button {
   min-height: 0;

@@ -101,7 +101,7 @@ function measure() {
     railWidth: parseFloat(html.getPropertyValue("--bz-phone-rail")) || 0,
     hits,
     htmlPaddingLeft: html.paddingLeft,
-    placesLines: places ? new Set([...places.querySelectorAll("a")].map((a) => Math.round(a.getBoundingClientRect().top))).size : null,
+    placesLines: places ? new Set([...places.querySelectorAll("a, button")].filter((a) => a.getClientRects().length).map((a) => Math.round(a.getBoundingClientRect().top))).size : null,
     clientW: document.documentElement.clientWidth,
     scrollW: document.documentElement.scrollWidth,
     innerW: window.innerWidth,
@@ -110,8 +110,7 @@ function measure() {
 
 // Runs in the page, after measure(): the boxes that are position:fixed, so the page's
 // padding-left does not move them. A minimised feedback pill is anchored in viewport
-// coordinates and used to start at x=8..16 — under the rail (so did the Hive window, gone
-// since 2026-11-30). This returns its box and the rail's right edge, so the caller can assert
+// coordinates and used to start at x=8..16 — under the rail (so did the old Hive window). This returns its box and the rail's right edge, so the caller can assert
 // the one rule that matters: nothing fixed begins left of the lane.
 function fixedBoxes() {
   const rail = document.querySelector("#bzAgentsTab");

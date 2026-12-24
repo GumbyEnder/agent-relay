@@ -154,10 +154,11 @@ function jarFor(userId: string): unknown[] | null {
   return j.cookies;
 }
 
-/** Does BeeZilla's browser keep sign-ins for this person (a profile, or cookies in memory)? */
-export async function signInsKept(userId: string): Promise<boolean> {
+/** Does BeeZilla's browser keep sign-ins for this person (a profile, or cookies in memory)? `ask`: the service may be asked. */
+export async function signInsKept(userId: string, ask = true): Promise<boolean> {
   if (!keepSignIns()) return false;
   if (providerKind() === "hyperbrowser") {
+    if (!ask) return profileIds.has(userId);
     try { return !!(await findProfile(userId)); } catch { return false; }
   }
   return !!jarFor(userId)?.length;

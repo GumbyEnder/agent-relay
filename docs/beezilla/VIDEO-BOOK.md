@@ -96,7 +96,7 @@ book says so. Copyrighted books are never read out.
 | Setting | Default | What |
 |---|---|---|
 | `BZ_VB_PRICE_PICTURE` | 0.14 | one picture (Gemini 3 Pro Image at 2K ≈ $0.134) |
-| `BZ_VB_PRICE_VOICE_MINUTE` | 0.03 | one minute of voices |
+| `BZ_VB_PRICE_VOICE_MINUTE` | 0.03, or 0.10 once gpt-audio-1.5 speaks | one minute of voices |
 | `BZ_VB_PRICE_MUSIC_MINUTE` | 0.20 | one minute of music (Eleven Music ≈ $0.15/min) |
 | `BZ_VB_PRICE_CLIP_SECOND` | 0.05 | one second of moving video (Veo 3.1 Lite with sound) |
 | `BZ_VB_PRICE_SEARCH` | 0.005 | one web search |
