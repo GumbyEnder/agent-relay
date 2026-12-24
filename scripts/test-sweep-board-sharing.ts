@@ -183,11 +183,77 @@ check("and the window says so", !r.body.world.on && !r.body.world.can && !r.body
 r = await share("ana", "PUT", "s_cake", { world: true, confirm: true });
 check("the world is refused, with why", r.status === 409 && r.body.code === "cant_share" && /Lockdown is on/.test(r.body.error), r.body);
 check("off always works", (await share("ana", "PUT", "s_cake", { world: false })).status === 200);
+check("and so is the business", !(await (async () => { r = await share("ana", "GET", "s_cake"); return r.body.business.can || r.body.business.on; })()) && /Lockdown is on/.test(r.body.business.says), r.body.business);
+r = await share("ana", "PUT", "s_cake", { business: true, confirm: true });
+check("a yes for the business is refused, with why", r.status === 409 && r.body.code === "cant_share" && r.body.way === "business" && /Lockdown is on/.test(r.body.error), r.body);
+// A switch left on by something else than this route: the rule behind every list, board and file closes it by itself.
+await sql`UPDATE buzzy_board_sharing SET business_at = now(), world_at = now(), handle = ${before.handle} WHERE user_id = 'ana' AND session_id = 's_cake'`;
+check("a switch that is on all the same shows nothing in Lockdown", !(await listed("ben", "business")).length && !(await listed("ben")).length && (await looks("ben", before)) === 404 && (await looks("eve", before)) === 404 && (await file("ben", before.handle, "s_cake", pic)).status === 404);
+await setMode(sql, "ana", { mode: "lockdown" }, {});
 await setMode(sql, "ana", { mode: "advocate" }, {});
 check("nothing comes back by itself", !(await listed("eve")).length && !(await share("ana", "GET", "s_cake")).body.world.on && (await readPublicPage(sql, token)).status === 410);
 await setMode(sql, "finn", { mode: "lockdown" }, {});
 await share("ana", "PUT", "s_cake", { world: true, confirm: true });
 check("somebody in Lockdown is shown nothing", (await boards("finn", "GET", "")).status === 403 && (await boards("finn", "GET", "business")).status === 403);
+
+// ── Lockdown chosen at the very moment something is shared, and a mode that can't be read or isn't known ──
+/** The same database, with something done just before, or instead of, the statements that match. */
+type Do = () => Promise<void>;
+const meddled = (match: RegExp, act: Do, times = Infinity): typeof sql => {
+  let left = times;
+  const first = async (text: string) => { if (match.test(text) && left-- > 0) await act(); };
+  return Object.assign(
+    async (strings: TemplateStringsArray, ...values: unknown[]) => { await first(strings.join("?")); return sql(strings, ...values); },
+    { query: async (text: string, params?: unknown[]) => { await first(text); return sql.query(text, params); }, transaction: sql.transaction },
+  ) as unknown as typeof sql;
+};
+const on = async (u: string, b: string) => (await sql<{ n: number }>`SELECT count(*)::int AS n FROM buzzy_board_sharing WHERE user_id = ${u} AND session_id = ${b} AND (world_at IS NOT NULL OR business_at IS NOT NULL OR handle IS NOT NULL)`)[0]!.n > 0;
+const lock: Do = async () => { await setMode(sql, "ana", { mode: "lockdown" }, {}); };
+const yes = (db: typeof sql, body: Json) => boardSharingRoute(db, "ana", "PUT", "s_cake", { ...body, confirm: true }, new URLSearchParams(), {}) as Promise<{ status: number; body: Json }>;
+for (const way of ["business", "world"]) {
+  await setMode(sql, "ana", { mode: "advocate" }, {});
+  await share("ana", "PUT", "s_cake", { world: false, business: false });
+  r = await yes(meddled(/INSERT INTO buzzy_board_sharing/, lock, 1), { [way]: true });
+  check(`Lockdown just before the ${way} switch is written wins`, r.status === 409 && r.body.way === way && /Lockdown is on/.test(r.body.error) && !(await on("ana", "s_cake")), r.body);
+}
+await setMode(sql, "ana", { mode: "advocate" }, {});
+{
+  const late = await pageShareRoute(meddled(/INSERT INTO buzzy_page_shares/, lock, 1), "ana", "POST", "", new URLSearchParams(), { board: "s_shed", confirm: true }, {});
+  const kept = await sql<{ bytes: number; revoked_at: unknown }>`SELECT bytes, revoked_at FROM buzzy_page_shares WHERE user_id = 'ana' AND board_id = 's_shed'`;
+  check("and just before a link is written too: no link, and no copy kept", late.status === 409 && late.body.code === "privacy_lockdown" && kept.every((k) => k.revoked_at && !Number(k.bytes)), [late, kept]);
+}
+await setMode(sql, "ana", { mode: "advocate" }, {});
+const broken: Do = async () => { throw new Error("connection reset"); };
+r = await yes(meddled(/buzzy_privacy_mode WHERE/, broken), { business: true });
+check("a mode that can't be read shares nothing, and says so", r.status === 409 && /can't be read right now/.test(r.body.error) && !(await on("ana", "s_cake")), r.body);
+{
+  let reads = 0;
+  r = await yes(meddled(/buzzy_privacy_mode WHERE/, async () => { if (++reads > 1) await broken(); }), { business: true });
+  check("nor one that can't be read any more once the switch is written", reads > 1 && r.status === 409 && !(await on("ana", "s_cake")), [reads, r.body]);
+  const page = await pageShareRoute(meddled(/buzzy_privacy_mode WHERE/, broken), "ana", "POST", "", new URLSearchParams(), { board: "s_shed", confirm: true }, {});
+  check("nor a link", page.status === 409 && page.body.code === "mode_unread", page);
+}
+await share("ana", "PUT", "s_cake", { world: true, business: true, confirm: true });
+const both = (await listed("ben", "business"))[0]!;
+await sql.query("ALTER TABLE buzzy_privacy_mode DROP CONSTRAINT IF EXISTS buzzy_privacy_mode_mode_check");
+await sql`UPDATE buzzy_privacy_mode SET mode = 'fortress' WHERE user_id = 'ana'`;
+check("a mode nobody knows counts as Lockdown: nothing shows", (await looks("ben", both)) === 404 && (await looks("eve", both)) === 404 && !(await listed("eve")).length && !(await listed("ben", "business")).length);
+check("and nothing can be shared", (await share("ana", "PUT", "s_shed", { business: true, confirm: true })).body.code === "cant_share" && (await share("ana", "GET", "s_shed")).body.business.can === false && (await link("ana", "s_shed")).status === 409);
+await sql`UPDATE buzzy_privacy_mode SET mode = 'advocate' WHERE user_id = 'ana'`;
+
+// The mode and what it ends are one statement: when the second half can't be done, neither is.
+for (const [from, to] of [["advocate", "lockdown"], ["open", "advocate"]] as const) {
+  await setMode(sql, "ana", { mode: from, confirm: true }, {});
+  await sql`UPDATE buzzy_board_sharing SET world_at = now(), business_at = now(), handle = ${both.handle} WHERE user_id = 'ana' AND session_id = 's_cake'`;
+  await sql.query("ALTER TABLE buzzy_board_sharing ADD CONSTRAINT no_ending CHECK (world_at IS NOT NULL OR user_id <> 'ana' OR session_id <> 's_cake')");
+  const went = await setMode(sql, "ana", { mode: to }, {}).then(() => true, () => false);
+  const mode = (await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = 'ana'`)[0]!.mode;
+  await sql.query("ALTER TABLE buzzy_board_sharing DROP CONSTRAINT no_ending");
+  check(`from ${from} to ${to}: the mode never changes without what it ends`, !went && mode === from, [went, mode]);
+  await setMode(sql, "ana", { mode: to }, {});
+  const left = (await sql<{ world_at: unknown; business_at: unknown }>`SELECT world_at, business_at FROM buzzy_board_sharing WHERE user_id = 'ana' AND session_id = 's_cake'`)[0]!;
+  check("and with it, it does", !left.world_at && !!left.business_at === (to === "advocate"), left);
+}
 
 // ── the end of a conversation, and the desktop app ──
 await sql`DELETE FROM buzzy_sessions WHERE id = 's_cake' AND user_id = 'ana'`;

@@ -43,7 +43,7 @@
 import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { getWhiteboard, ownsBoard, SCRATCH_BOARD } from "./whiteboards";
-import { CONSUMER_HOST_LABEL, DEFAULT_MODE, staysPrivate } from "./openBoards";
+import { CONSUMER_HOST_LABEL, readMode, staysPrivate } from "./openBoards";
 
 /** Live links one person may hold at once: a public host is not free storage. */
 export const MAX_LIVE_SHARES = 20;
@@ -196,8 +196,10 @@ export async function mayShare(sql: Sql, userId: string, env: Record<string, str
   if (local) {
     return { ok: false, code: "not_available_here", error: `Sharing a page works on ${CONSUMER_HOST_LABEL}. The desktop app has no public address to share from.` };
   }
-  const rows = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${userId} LIMIT 1`;
-  const mode = rows[0]?.mode ?? DEFAULT_MODE;
+  let mode;
+  try { ({ mode } = await readMode(sql, userId)); } catch {
+    return { ok: false, code: "mode_unread", error: "Your privacy setting can't be read right now, so nothing new is shared. Try again in a moment." };
+  }
   if (mode === "lockdown") {
     return { ok: false, code: "privacy_lockdown", error: "Privacy is set to Lockdown, so nothing leaves BeeZilla. Switch to Advocate (the privacy button on the Talk bar) if you want to share this page." };
   }
@@ -310,6 +312,12 @@ export async function pageShareRoute(
             snapshot = EXCLUDED.snapshot, bytes = EXCLUDED.bytes, updated_at = now()
       RETURNING id, token, search_blocked, created_at, updated_at, title, board_id, (xmax = 0) AS created`;
     const row = rows[0]!;
+    // Lockdown may have been chosen on another screen at this very moment. It wins (openBoards.ts setMode).
+    const after = await mayShare(sql, userId, env);
+    if (!after.ok) {
+      await sql`UPDATE buzzy_page_shares SET revoked_at = now(), snapshot = '{}'::jsonb, bytes = 0 WHERE id = ${row.id} AND user_id = ${userId}`;
+      return reply(409, { ok: false, error: after.error, code: after.code });
+    }
     return reply(row.created ? 201 : 200, {
       ok: true,
       created: row.created === true,
