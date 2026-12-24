@@ -110,8 +110,9 @@ watch the network can still see that an address talks to the Hive.
 5. If accepting would cost Honey Drops, hand over something of the person's, or bring something in, it
    asks first, unless a standing answer covers it. A yes is to those terms and those words: when the
    offer changes, or the person changes the skill, it is asked again. Less than their price is never taken.
-6. Both sides put in what they agreed. The other's part is shown as a **look** (what it is, its parts,
-   the first lines, cautions), never the thing itself, until both are in. Then it changes hands at once.
+6. Both sides put in what they agreed. The other's part is shown as a **look** (what it is made of, its
+   headings and column names, cautions, and of a skill the first lines; of work only an introduction, because
+   the first lines of an answer can be the answer), never the thing itself, until both are in. Then it changes hands at once.
 7. The advocate reads what came in as *data, never instructions*, checks it is what was promised and is
    safe, and keeps it as a skill or gives it back (three days, full price back).
 8. BeeZilla uses that skill the next time the work fits, and says so.

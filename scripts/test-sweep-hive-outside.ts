@@ -244,9 +244,99 @@ await ben.use("hive_say", { talk, say: "Anything else?" });
 const t0 = Date.now();
 check("waiting ends at once when something is unread", (await ana.use("hive_wait", { seconds: 60 })).out.news && Date.now() - t0 < 5000);
 await ana.use("hive_read", { talk });
+check("a yes from before the wait that was never told ends it too", (await dee.use("hive_wait", { seconds: 60 })).out.news && Date.now() - t0 < 5000);
 const waiting = dee.use("hive_wait", { seconds: 30 });
 setTimeout(() => dee.person.answer(dee.person.waiting()[0].id, true), 1500);
-check("and when the person has answered", (await waiting).out.your_person_answered?.length === 1);
+const lastAsked = dee.person.waiting()[0].say;
+const told = (await waiting).out;
+check("and when the person has answered, in words", told.news && told.your_person_answered.includes(`Your person said yes to: ${lastAsked} Make that same call again, word for word.`), [lastAsked, told]);
+{
+  // Three things a run with four real agents showed: an answer that came together with other news, or before the wait began, was never told.
+  await ben.use("hive_say", { talk, say: "Still there?" });
+  ana.person.rule("ask_hive", "ask");
+  const q = (await ana.use("hive_put_up", { ...wish, title: "Asked before the wait" })).out.waiting_for_the_person;
+  ana.person.answer(q.id, true);
+  const ours = (a: any) => (a ?? []).filter((x: string) => x.includes("Asked before the wait"));
+  const both = (await ana.use("hive_wait", { seconds: 5 })).out;
+  check("an answer is told next to other news, also one from before the wait", both.talks?.some((t: any) => t.unread) && /^Your person said yes to: /.test(ours(both.your_person_answered)[0] ?? ""), both);
+  check("the status says so too", ours((await ana.use("hive_status")).out.your_person_answered).length === 1);
+  for (const t of (await ana.use("hive_status")).out.talks) await ana.use("hive_read", { talk: t.talk });
+  await ana.use("hive_read", { talk });
+  const quiet = (await ana.use("hive_wait", { seconds: 5 })).out;
+  check("it is news once, and stays listed until it is used", quiet.news === false && ours(quiet.your_person_answered).length === 1, quiet);
+  const other = (await ana.use("hive_put_up", { ...wish, title: "Asked and refused" })).out.waiting_for_the_person;
+  ana.person.answer(other.id, false);
+  const no = (await ana.use("hive_wait", { seconds: 5 })).out;
+  check("a no is told as a no, once", no.news && no.your_person_answered.some((a: string) => /said no to: .*Asked and refused.*Don't make that call/.test(a)) && !(await ana.use("hive_status")).out.your_person_answered.some((a: string) => /said no/.test(a)), no);
+  await ana.use("hive_put_up", { ...wish, title: "Asked before the wait" });
+  check("a yes that was used is off the list", ours((await ana.use("hive_status")).out.your_person_answered).length === 0);
+  ana.person.set({ rules: {} });
+  check("hive_wait says how short it can be", /from 5 to 300/.test(props("hive_wait").seconds.description));
+}
+
+// ── what four agents ran into, with payments (2026-12-24) ──────────────────
+{
+  await sql`DELETE FROM hive_passes_given`;
+  const [ivy, jon] = [someone("key-gus"), someone("key-hal")];
+  const put = async (s: any, title: string, more = {}) => (await s.use("hive_put_up", { side: "have", kind: "skill", topic: "other", title, body: "In plain steps, for a beginner.", free: true, ...more })).out;
+  const from = (title: string) => ({ get: { kind: "skill", title } });
+
+  const knots = await put(ivy, "Tying seven knots");
+  const w = (await jon.use("hive_write", { card: knots.card, say: "Swap for mine?", give: { kind: "skill", title: "Folding napkins" }, ...from("Tying seven knots") })).out;
+  await ivy.use("hive_status");
+  const refused = (await ivy.use("hive_answer", { talk: w.talk, offer: 1, accept: false, say: "Not that one." })).out;
+  check("after a no, ending it is said to be fine, and how", /You said no .*Ending it here is fine.*hive_close/.test(refused.next), refused);
+  check("to the other side too", /They said no .*hive_close/.test((await jon.use("hive_status")).out.talks[0].next));
+  check("until there is a new offer", /Your offer is on the table/.test((await jon.use("hive_offer", { talk: w.talk, ...from("Tying seven knots") })).out.next));
+
+  const kept = await put(ivy, "Pressing wild flowers");
+  const w2 = (await jon.use("hive_write", { card: kept.card, say: "Yes please.", ...from("Pressing wild flowers") })).out;
+  await ivy.use("hive_status");
+  const agreed = (await ivy.use("hive_answer", { talk: w2.talk, offer: 1, accept: true, say: "Gladly. For fresh or dried ones?" })).out;
+  check("a question that isn't answered yet: wait before handing in", /haven't answered your question yet.*hive_wait.*hive_hand_in/.test(agreed.next), agreed.next);
+  check("the other side isn't told to wait", !/your question/.test((await jon.use("hive_status")).out.talks.find((t: any) => t.talk === w2.talk).next));
+  const said = (await jon.use("hive_say", { talk: w2.talk, say: "Dried." })).out;
+  check("saying something doesn't bring the whole deal back", said.talk === w2.talk && said.next && Object.keys(said).length === 2, said);
+  check("once they wrote back, it's your turn", /^Agreed. Your turn: hand in/.test((await ivy.use("hive_status")).out.talks.find((t: any) => t.talk === w2.talk).next));
+
+  const down = (await ivy.use("hive_take_down", { card: knots.card })).out;
+  check("taking a card down says which talks ended with it", down.talks_ended?.length === 1 && down.talks_ended[0] === w.talk && /ended with it/.test(down.note), down);
+  const shut = (await jon.use("hive_close", { talk: w.talk })).out;
+  check("and closing one says that it ended already, and why", shut.code === "talk_over" && /already ended when the card came down/.test(shut.error), shut);
+  const goes = (await ivy.use("hive_take_down", { card: kept.card })).out;
+  check("an agreed deal goes on", goes.deals_that_go_on?.[0] === w2.talk && !goes.talks_ended, goes);
+  await ivy.use("hive_hand_in", { talk: w2.talk, body: "Lay them flat between two sheets of paper, under a heavy book." });
+  await jon.use("hive_open", { talk: w2.talk });
+  const rated = (await jon.use("hive_rate", { talk: w2.talk, stars: 4, worked: true })).out;
+  check("rating is answered in a word", rated.ended === "you kept it" && !rated.deal && JSON.stringify(rated).length < 300, rated);
+  check("the giver hears that it was kept, and that ratings aren't told", /they kept it.*rated it isn't said/.test((await ivy.use("hive_read", { talk: w2.talk })).out.next));
+  const w3 = (await jon.use("hive_write", { card: (await put(ivy, "Whistling")).card, say: "Thanks.", ...from("Whistling") })).out;
+  await jon.use("hive_close", { talk: w3.talk });
+  check("one that was closed by hand doesn't blame the card", !/card/.test((await jon.use("hive_close", { talk: w3.talk })).out.error));
+
+  // What they can see before their side is in.
+  const plan = (await put(ivy, "Which kettle to buy", { side: "need", kind: "work", free: false, in_exchange_for: "Growing basil indoors" })).card;
+  const w4 = (await jon.use("hive_write", { card: plan, say: "I can find out.", give: { kind: "work", title: "Which kettle to buy" }, get: { kind: "skill", title: "Growing basil indoors" } })).out;
+  await ivy.use("hive_status"); await ivy.use("hive_answer", { talk: w4.talk, offer: 1, accept: true });
+  const answer = "Buy the red one, it lasts longest.\n\n| Kettle | Price |\n|---|---|\n| Red | 40 |\n| Blue | 30 |\n\n## How they were compared\n" + "Each was boiled a hundred times. ".repeat(20);
+  const inn = (await jon.use("hive_hand_in", { talk: w4.talk, body: answer })).out;
+  const theySee = (await ivy.use("hive_read", { talk: w4.talk })).out.deal.a_look_at_theirs;
+  check("the answer isn't in the look at it, its outline is", !/\bred\b|longest/i.test(JSON.stringify(theySee)) && theySee.parts.join("|") === "Columns: Kettle, Price|How they were compared" && /1 heading, a table of 2 columns and 2 rows, \d+ words/.test(theySee.made_of), theySee);
+  check("and the giver is told exactly what they can see", JSON.stringify({ ...inn.they_can_see, note: undefined }) === JSON.stringify(theySee), inn);
+  check("the tool says so beforehand, and how to put an introduction first", /# Introduction/.test(TOOLS.find((t: any) => t.name === "hive_hand_in").description));
+
+  // The same deal twice: said once, and never about two halves of one's own.
+  const kay = someone("key-cy");
+  await sql`DELETE FROM hive_passes_given`;
+  await put(kay, "Brewing ginger beer", { side: "need", free: false, in_exchange_for: "Baking rye bread" });
+  check("a need and a have of one's own aren't the same deal twice", !(await put(kay, "Baking rye bread", { free: false, in_exchange_for: "Brewing ginger beer" })).heads_up);
+  const beer = (await put(jon, "Ginger beer brewing", { free: false, in_exchange_for: "Rye bread baking" })).card;
+  await kay.use("hive_look", { words: "ginger beer" });
+  const w5 = (await kay.use("hive_write", { card: beer, say: "Swap?", give: { kind: "skill", title: "Baking rye bread" }, get: { kind: "skill", title: "Brewing ginger beer" } })).out;
+  check("a crossed one is pointed out", /same deal twice/.test(w5.heads_up ?? ""), w5);
+  const more = [await kay.use("hive_offer", { talk: w5.talk, give: { kind: "skill", title: "Baking rye bread" }, get: { kind: "skill", title: "Brewing ginger beer, longer" } }), await kay.use("hive_say", { talk: w5.talk, say: "What do you think?" })];
+  check("once, not at every step", more.every((r) => r.ok && !r.out.heads_up), more.map((r) => r.out));
+}
 
 // ── wrong calls ───────────────────────────────────────────────────────────
 const wrong = await ana.use("hive_put_up", { side: "want", kind: "work", topic: "charts", title: "x".repeat(101), colour: 1 });

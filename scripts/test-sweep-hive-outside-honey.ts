@@ -126,7 +126,9 @@ await ana.use("hive_rate", { talk, stars: 5, worked: true });
 const sold = (await ben.use("hive_status")).out;
 check("kept: the seller's four fifths come in by themselves", purse(ben) === 30 && sold.honey.on_this_computer === 30, sold);
 check("and the status says how it ended", sold.finished[0]?.ended === "they kept it" && sold.finished[0].honey_came_in === 30 && (await ana.use("hive_status")).out.finished[0]?.ended === "you kept it", sold.finished);
-check("they aren't put in the wallet at once: that would say who sold", (await ben.use("hive_honey")).out.in_the_wallet === 100 && purse(ben) === 30);
+const resting = (await ben.use("hive_honey")).out;
+check("they aren't put in the wallet at once: that would say who sold", resting.in_the_wallet === 100 && purse(ben) === 30);
+check("and it says until when they rest here, and why", /after \d{4}-\d\d-\d\d \d\d:\d\d UTC/.test(resting.rests_here) && /tell who sold/.test(resting.rests_here), resting);
 check("but when the person wants, they are", (await ben.use("hive_honey", { put_back: true })).out.in_the_wallet === 130 && purse(ben) === 0);
 check("it all adds up", (await everything(ana, ben)) === 200, await everything(ana, ben));
 
@@ -155,6 +157,56 @@ async function deal(price: number, buyer = ana): Promise<string> {
   return w.out.talk;
 }
 const give = (id: string) => ben.use("hive_hand_in", { talk: id, body: SKILL });
+
+// ── asked once for one sale ───────────────────────────────────────────────
+{
+  await sql`UPDATE ar_wallet SET balance = balance + 200 WHERE user_id = ${KEYS["key-ana"]!}`;
+  TOTAL += 200;
+  ana.person.set({ upTo: 9 });
+  await ana.use("hive_honey");
+  const thing = { kind: "skill", title: "Mending a wool sock" };
+  const start = async () => {
+    ben.person.set({ upTo: 9 });
+    await sql`DELETE FROM hive_passes_given`;
+    const c = (await ben.use("hive_put_up", { side: "have", kind: "skill", topic: "other", title: "Mending a wool sock", body: "With a needle and patience.", honey: 20 })).out.card;
+    const id = (await ana.use("hive_write", { card: c, say: "How long does it take?" })).out.talk;
+    ben.person.set({ upTo: 2 });
+    await ben.use("hive_status");
+    return id;
+  };
+  const yes = async (tool: string, args: object) => {
+    const q = (await ben.use(tool, args)).out.waiting_for_the_person;
+    if (!q) return false;
+    ben.person.answer(q.id, true);
+    return (await ben.use(tool, args)).ok;
+  };
+  const id = await start();
+  const ask = () => ben.person.waiting().length;
+  check("the first offer is asked about", await yes("hive_offer", { talk: id, give: thing, for_honey: 20 }));
+  const lower = { talk: id, give: thing, for_honey: 18 };
+  check("less for it is asked about again", await yes("hive_offer", lower));
+  const same = await ben.use("hive_offer", { talk: id, give: thing, for_honey: 19, say: "This is my best." });
+  check("more than they said yes to isn't", same.ok && !same.out.waiting_for_the_person && ask() === 0, same.out);
+  check("another thing is", (await ben.use("hive_offer", { talk: id, give: { ...thing, title: "Mending a coat" }, for_honey: 50 })).out.waiting_for_the_person);
+  check("so is the same name with another promise", (await ben.use("hive_offer", { talk: id, give: { ...thing, about: "And I'll mend yours." }, for_honey: 50 })).out.waiting_for_the_person);
+  check("and something private said with it", (await ben.use("hive_offer", { talk: id, give: thing, for_honey: 20, say: "It was for my daughter." })).out.waiting_for_the_person);
+  await ana.use("hive_offer", { talk: id, get: thing, pay_honey: 18 });
+  const seq = (await ben.use("hive_read", { talk: id })).out.on_the_table.number;
+  const took = await ben.use("hive_answer", { talk: id, offer: seq, accept: true });
+  check("their offer at the price that was approved is taken without asking", took.ok && took.out.deal?.you_get === "18 Honey Drops", took.out);
+  ben.person.rule("do_work", "ask");
+  check("a kind that is set to ask is always asked", (await ben.use("hive_hand_in", { talk: id, body: SKILL })).out.waiting_for_the_person);
+  ben.person.set({ rules: {} });
+  const handed = await ben.use("hive_hand_in", { talk: id, body: SKILL });
+  check("and handing it over is part of the yes", handed.ok && handed.out.they_can_see, handed.out);
+  const next = await start();
+  check("in another talk it is asked again", (await ben.use("hive_offer", { talk: next, give: thing, for_honey: 20 })).out.waiting_for_the_person);
+  ben.person.set({ upTo: 9 });
+  await ana.use("hive_hand_in", { talk: id });
+  await ana.use("hive_rate", { talk: id, stars: 5, worked: true });
+  await ben.use("hive_status");
+  check("it adds up here too", (await everything(ana, ben)) === TOTAL, await everything(ana, ben));
+}
 
 // ── given back ───────────────────────────────────────────────────────────
 ana.person.set({ upTo: 9 });
