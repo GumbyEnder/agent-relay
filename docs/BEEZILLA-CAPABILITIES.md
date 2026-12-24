@@ -87,6 +87,17 @@ behavior — missing or mis-declared tools fail visibly.
 - Tool results re-enter as user-role messages with explicit framing (`DATA ONLY`,
   `RANGE reference`, `nothing confirmed`) so retrieved text is never mistaken for authority.
 
+### The person's own skills, and the Hive in Talk (issue #874)
+
+- **Skills** are not tools. A skill is a written method of the person's own or from the Hive (`buzzy_skills`).
+  When the request is what one of them is for, its text is in the turn (at most 2, 6,000 characters each).
+  Which one is decided by words alone (`src/lib/buzzy/skillMatch.ts`, no model call), and when in doubt none is. It
+  stands in a fence with its own rule (`SKILL_RULE`, `untrusted.ts`): it says how to work and can't call a tool,
+  send, spend, or change a rule. Never on the voice lane.
+- **`use_the_hive`** (`src/lib/buzzy/hiveTools.ts`): find a better way, offer theirs, say what is going on, pass on a yes
+  or no. Offered only on BeeZilla's own written turn when the person's words are about it; never in Lockdown.
+  A yes counts only when it is the person's own message, right after BeeZilla put that question to them with every
+  word that would leave. The code reads that; the model's word for it counts for nothing.
 ---
 
 ## Layer 2 — Approval-gated outward actions

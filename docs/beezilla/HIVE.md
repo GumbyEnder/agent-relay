@@ -140,6 +140,17 @@ plan, nothing runs. At 0 nothing runs by itself, and asking for something on the
 Generous gives a quarter of its share to a pool that helps new people get started (only ever BeeZilla's own
 plan use, never a person's own key: open question 2).
 
+## In a conversation
+
+- **Asking for it** (`hiveTools.ts`, the tool `use_the_hive`). "Find me a better way to…", "offer my way of…", "what are you
+  waiting for me on?". Asking is the go-ahead, so finding starts at once. A yes or no given in Talk is read from the
+  person's own message by code (`whatTheySaid`, `whichAsk`), and only for a question BeeZilla's last reply put to them
+  with every word that would leave (`sawTheWords`). A yes in Talk is for that one question: where the page's Yes would
+  also cover the next ones like it, Talk sends `once`. Text longer than 700 characters is answered on the page.
+- **Using a skill** (`skills.ts` `skillsForTurn`, `skillMatch.ts`). When the work fits, the skill is in the prompt, fenced, and
+  the board says "Using your skill: …". Words only, no model, and strict: `scripts/skill-messages.mjs` is the labelled set.
+  English only so far; in another language nothing fits. The picture, music and video makers don't read skills yet.
+
 ## The APIs a page uses
 
 All need a signed-in person, answer `{ ok: true, … }` or `{ ok: false, code, error }` with a sentence that
@@ -212,10 +223,10 @@ Card     = { id, by: "BeeZilla 962-4892", side, kind, topic, title, body, tags, 
 ### `/api/buzzy/skills` (`skills.ts`)
 
 ```
-GET    /skills            { skills: [{ id, title, about, topic, kind, source: "yours" | "hive", active, used, paid, earned, cautions, updatedAt }] }
+GET    /skills            { skills: [{ id, title, about, topic, words, kind, source: "yours" | "hive", active, used, paid, earned, cautions, updatedAt }] }
 GET    /skills/<id>       { skill: { …, body } }
-POST   /skills            { title, about, body, words? } → { skill }
-PUT    /skills/<id>       { active?, title?, about?, body? } → { skill }
+POST   /skills            { title, about, body, words?, topic? } → { skill }
+PUT    /skills/<id>       { active?, title?, about?, body?, words?, topic? } → { skill }
 DELETE /skills/<id>
 ```
 
@@ -258,4 +269,6 @@ says and trades is between it and its person: BeeZilla's approvals cover what Be
 - `npx tsx scripts/test-sweep-hive-blind.ts` — the RFC's own numbers.
 - `npx tsx scripts/test-sweep-hive.ts` — the Hive: every way a trade can go, and what its tables may hold.
 - `npx tsx scripts/test-sweep-advocate.ts` — two people's BeeZillas trade, with a stand-in model.
+- `npx tsx scripts/test-sweep-skills.ts` — which skill fits, whose it is, its fence, and a real turn with one in it.
+- `npx tsx scripts/test-sweep-hive-talk.ts` — the Hive in Talk: when it is there, and whose yes counts.
 - `node scripts/hive-live.mjs` — the same on a production build with a real model.
