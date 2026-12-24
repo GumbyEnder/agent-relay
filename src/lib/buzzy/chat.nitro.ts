@@ -4937,10 +4937,6 @@ export default defineEventHandler(async (event) => {
     const rows = await sql`
       SELECT d.id, d.job_id, d.title, d.type, d.status, d.current_version,
              d.expert, d.created_at, d.updated_at,
-             -- The conversation it was written in, so Inspiration can show a picture made there.
-             (SELECT m.session_id FROM buzzy_chat_messages m
-               WHERE m.user_id = d.user_id AND m.job_id = d.job_id AND m.session_id <> ''
-               ORDER BY m.created_at DESC LIMIT 1) AS session_id,
              (SELECT content FROM buzzy_document_versions v
                WHERE v.doc_id = d.id AND v.version = d.current_version) AS content,
              (SELECT artifact->>'contentType' FROM buzzy_document_versions v
@@ -4951,7 +4947,22 @@ export default defineEventHandler(async (event) => {
         AND (${statusFilter}::text IS NULL OR d.status = ${statusFilter})
       ORDER BY d.updated_at DESC, d.id DESC LIMIT 200 OFFSET ${offset}
     `;
-    return { documents: rows.map((row) => ({ ...row, original_format: documentArtifactFormat(String(row.original_content_type ?? "")) })) };
+    // The conversation each was written in, so Inspiration can show a picture made there. Only in the
+    // person's own list: someone on a team is not told the account owner's conversations.
+    const jobIds = acting.accountId === user.id ? [...new Set(rows.map((row) => String(row.job_id ?? "")).filter(Boolean))] : [];
+    const writtenIn = jobIds.length ? await sql<{ job_id: string; session_id: string }>`
+      SELECT DISTINCT ON (job_id) job_id, session_id FROM buzzy_chat_messages
+      WHERE user_id = ${user.id} AND job_id = ANY(${jobIds}::text[]) AND session_id <> ''
+      ORDER BY job_id, created_at DESC
+    ` : [];
+    const sessionOf = new Map(writtenIn.map((m) => [m.job_id, m.session_id]));
+    return {
+      documents: rows.map((row) => ({
+        ...row,
+        session_id: sessionOf.get(String(row.job_id ?? "")) ?? null,
+        original_format: documentArtifactFormat(String(row.original_content_type ?? "")),
+      })),
+    };
   }
 
   // ── GET /api/buzzy/documents/:id?version=N — one document, chosen version ─

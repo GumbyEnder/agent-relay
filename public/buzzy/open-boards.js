@@ -225,6 +225,10 @@
       img.src = u;
       img.alt = name;
       img.loading = "lazy";
+      // Its owner can stop sharing while you look: words, not a broken picture.
+      img.addEventListener("error", function () {
+        if (img.parentNode) img.parentNode.replaceChild(make("p", "obd-note", "This picture can't be shown any more."), img);
+      });
       return img;
     }
     if (/^audio\//.test(t) || k === "audio" || k === "music") {
@@ -408,9 +412,11 @@
       }, into);
     }
 
-    // The steps BeeZilla took on the way (a skill it used, a page it opened) are not the work.
-    var STEP = /^(skill|agent|api|browser|memory|tool|start|decision|parallel)$/;
-    var FILE_NAME = /^[^\/\s][^\/]*\.[a-z0-9]{2,5}$/i;
+    // The steps BeeZilla took on the way (a skill it used, a page it opened) are not the work, and a
+    // chat card holds nothing to see: the conversation stays private.
+    var STEP = /^(skill|agent|api|browser|memory|tool|start|decision|parallel|loop|approval|trigger|subflow)$/;
+    var CHAT = /^(chat|ask|trace)$/;
+    var FILE_NAME = /^[^/\s][^/]*\.[a-z0-9]{2,5}$/i;
     // One thing on the board: the picture (or song, video, model) at full width, or the words.
     function workView(c) {
       var media = c.fileUrl ? mediaView(c.fileUrl, c.type, c.kind, c.title) : null;
@@ -438,12 +444,13 @@
         d.body.appendChild(make("p", "obd-by", "Shared by " + str(bd.owner || b.owner)));
         // The pictures first, then everything else in the board's own order. A board that is all
         // steps (an orchestration) shows them: they are the work there.
-        var work = cards.filter(function (c) { return c.fileUrl || !STEP.test(str(c.kind).toLowerCase()); });
-        if (!work.length) work = cards;
+        var seen = cards.filter(function (c) { return !CHAT.test(str(c.kind).toLowerCase()); });
+        var work = seen.filter(function (c) { return c.fileUrl || !STEP.test(str(c.kind).toLowerCase()); });
+        if (!work.length) work = seen;
         function leads(c) { return !!c.fileUrl && isPicture(c.type, c.kind); }
         work.filter(leads).concat(work.filter(function (c) { return !leads(c); }))
           .forEach(function (c) { d.body.appendChild(workView(c)); });
-        if (!cards.length) d.body.appendChild(make("p", "obd-note", "There is nothing on this board yet."));
+        if (!work.length) d.body.appendChild(make("p", "obd-note", "There is nothing on this board yet."));
         build.disabled = false;
         build.addEventListener("click", function () { buildOn(b.handle, b.board, build, d.status, d); });
       });

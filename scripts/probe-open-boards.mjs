@@ -138,7 +138,7 @@ process.on("uncaughtException", (e) => { report(String(e).slice(0, 600)); });
 function report(crash) {
   let failed = 0;
   for (const [name, c] of Object.entries(checks)) {
-    console.log(`${c.ok ? "  ok  " : "  FAIL"} ${name}${c.ok ? "" : " — " + JSON.stringify(c.detail).slice(0, 400)}`);
+    console.log(`${c.ok ? "  ok  " : "  FAIL"} ${name}${c.ok ? "" : " — " + (JSON.stringify(c.detail) || "").slice(0, 400)}`);
     if (!c.ok) failed++;
   }
   if (crash) { console.log("  CRASH " + crash); failed++; }
@@ -285,7 +285,9 @@ await openTalk(ann.page);
 await openInspiration(ann.page);
 const annWall = await ann.page.locator(".obd-root").innerText();
 note("6: Ann sees Changes sent to you, from Cat", /Changes sent to you/.test(annWall) && /Cat/.test(annWall) && /Loyalty card/.test(annWall), annWall.slice(0, 500));
-note("6: in Open Ann is told her boards are shared", /Yours are shared too/.test(annWall), annWall.slice(0, 800));
+// Whether yours are shared is the privacy button's job since 2 December (no walls of text).
+const annBtn = await ann.page.locator("#privacyBtn").innerText();
+note("6: in Open the privacy button says Open, and nothing on the wall says her boards are private", /Open/.test(annBtn) && !/private/i.test(annWall), [annBtn, annWall.slice(0, 800)]);
 await shot(ann.page, "6-changes-sent-to-you");
 const changesSec = ann.page.locator(".obd-sec").filter({ hasText: "Changes sent to you" });
 await changesSec.getByRole("button", { name: "See what changes" }).first().click();

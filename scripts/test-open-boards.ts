@@ -229,6 +229,41 @@ await ok("a board is named by the work on it, never by a name every board has (\
   assert.equal((await named([chat, file("p", "IMG_2034.png")]))!.title, "Idea Board");
   assert.equal((await named([chat, file("p", "3f9a1c77d2e84b10.png")]))!.title, "Idea Board");
   assert.equal(await named([chat]), undefined, "a board with only its conversation shows nothing to anyone, so it isn't listed");
+  // An orchestration's own step names ("Start", "Decision") say nothing either.
+  const step = (id: string, kind: string, title: string) => card(id, { kind, title });
+  assert.equal((await named([chat, step("s", "start", "Start"), step("t", "tool", "Search the web"), step("d", "decision", "Decision")]))!.title, "Search the web");
+  assert.equal((await named([chat, step("s", "start", "Start"), card("area", { kind: "area", title: "Invoices to the bookkeeper" }), step("a", "approval", "Approval")]))!.title, "Invoices to the bookkeeper");
+  assert.equal((await named([chat, step("s", "start", "Start"), step("a", "approval", "Approval")]))!.title, "Idea Board");
+});
+await ok("\"Who it serves\" stays with its owner: not shown, not matched on, not copied, not sent back", async () => {
+  // Owner, 2026-11-20: "that needs to be obfuscated whenever something is shared with somebody else".
+  const secret = "Diabetic grandmother in Moosomin, wheelchair, pension of nineteen hundred";
+  await saveBoard("title-owner", "s_title_owner", [
+    card("who", { kind: "person", title: "Who it serves", body: secret }),
+    card("menu", { title: "Weekly menu", body: "Soup and barley bread" }),
+  ], [{ id: "l1", from: "who", to: "menu" }]);
+  await session("s_who_viewer", "title-viewer", "Pension forms");
+  await saveBoard("title-viewer", "s_who_viewer", [card("w1", { title: "Diabetic grandmother", body: "Moosomin wheelchair pension" })]);
+  const everything = [
+    await route("title-viewer", "GET", ""),
+    await route("title-viewer", "GET", `${titleHandle}/s_title_owner`),
+    await route("title-viewer", "GET", "opportunities"),
+  ].map((r) => JSON.stringify(r.body)).join("\n");
+  assert.ok(/Weekly menu/.test(everything), "the rest of the board is shared");
+  assert.ok(!/grandmother|Moosomin|wheelchair|pension|Who it serves/i.test(everything), "none of it reaches anyone, not even as a word both work on");
+  const one = await route("title-viewer", "GET", `${titleHandle}/s_title_owner`);
+  assert.deepEqual((one.body.board as { links: unknown[] }).links ?? [], [], "nor a line to where it was");
+  // The other way round: someone who built on a board never sends their own back.
+  const base = openStateOf({ cards: [card("menu", { title: "Weekly menu" })] } as never);
+  const mine = openStateOf({ cards: [card("menu", { title: "Weekly menu" }), card("me", { kind: "person", title: "Who it serves", body: secret })] } as never);
+  assert.deepEqual(positiveChanges(base, mine).added, []);
+  await db.query("DELETE FROM buzzy_whiteboards WHERE session_id = 's_who_viewer'");
+  await db.query("DELETE FROM buzzy_sessions WHERE id = 's_who_viewer'");
+});
+await ok("one long run of apostrophes on a shared board can't hold up everyone's Inspiration", () => {
+  const from = Date.now();
+  assert.deepEqual(wordsOf("bakery " + "a" + "'".repeat(200_000) + "b " + "the baker's -- logo--"), ["bakery", "a" + "'".repeat(200_000) + "b", "baker", "logo"]);
+  assert.ok(Date.now() - from < 2000, `took ${Date.now() - from} ms`);
 });
 await setMode(sql, "title-owner", { mode: "advocate" });
 
@@ -505,6 +540,7 @@ await ok("Ann sees exactly what would change; Cat sees what she sent", async () 
   assert.ok(!JSON.stringify(one.body).includes("Opening day\",\"status"), "the removal is not in it");
   const sent = await route("cat", "GET", "changes");
   assert.equal((sent.body.outgoing as Array<Record<string, unknown>>).length, 1);
+  assert.ok(!JSON.stringify(sent.body).includes("Bakery launch plan"), "the name of Ann's conversation stays Ann's");
   assert.equal((await route("dan", "GET", `changes/${changeId}`)).status, 404, "nobody else can read it");
   assert.equal((await route("cat", "POST", `changes/${changeId}/accept`)).status, 404, "only the owner can accept");
 });

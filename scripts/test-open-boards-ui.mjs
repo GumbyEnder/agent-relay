@@ -93,6 +93,7 @@ function fakeEl(tag) {
     querySelector(sel) { return walk(n).slice(1).find((x) => x.tag === sel) || null; },
     appendChild(c) { c.parentNode = n; n.children.push(c); return c; },
     removeChild(c) { n.children = n.children.filter((x) => x !== c); c.parentNode = null; return c; },
+    replaceChild(c, old) { n.children[n.children.indexOf(old)] = c; c.parentNode = n; old.parentNode = null; return old; },
     setAttribute(k, v) { n.attrs[k] = String(v); },
     getAttribute(k) { return n.attrs[k]; },
     addEventListener(t, f) { (n.listeners[t] = n.listeners[t] || []).push(f); },
@@ -215,7 +216,11 @@ routes["GET /api/buzzy/open-boards/oh_1/s_1"] = {
   board: {
     handle: "oh_1", board: "s_1", title: drone.title, owner: "Hilarious", links: [],
     cards: [
+      { id: "chat", kind: "chat", title: "Chat", body: "" },
+      { id: "ask", kind: "ask", title: "Chat", body: "" },
+      { id: "how", kind: "trace", title: "How it works", body: "" },
       { id: "a", kind: "skill", title: "Skill: looked at a picture", body: "BeeZilla read the picture." },
+      { id: "ok", kind: "approval", title: "Approval", body: "" },
       { id: "b", kind: "note", title: "Kyber 1 drone", body: "Four rotors" },
       { id: "c", kind: "photo", title: "kyber-1-drone.png", type: "image/png", file: 7, fileUrl: PIC },
     ],
@@ -245,10 +250,27 @@ ok(!!dlg, "Look opens a window");
 const buttons = dlg ? walk(dlg).filter((n) => n.tag === "button") : [];
 ok(buttons.length === 2 && buttons[0].textContent === "Build on it" && buttons[1].attrs["aria-label"] === "Close", "Build on it comes first (top left), then the X (top right), and there is no other button: " + buttons.map((b) => b.textContent || b.attrs["aria-label"]).join(", "));
 const look = dlg ? textOf(dlg) : "";
-ok(!/Skill|looked at a picture/.test(look), "the steps BeeZilla took are not in it");
+ok(!/Skill|looked at a picture|Approval/.test(look), "the steps BeeZilla took are not in it");
+ok(!/\bChat\b|How it works/.test(look), "nor the empty chat cards every board has");
 ok(!/kyber-1-drone\.png/.test(look), "nor file names");
 const seq = dlg ? walk(dlg) : [];
 ok(seq.findIndex((n) => n.tag === "img" && n.src === PIC) > 0 && seq.findIndex((n) => n.tag === "img") < seq.findIndex((n) => n.textContent === "Kyber 1 drone"), "the picture comes before the words");
+const gone = seq.find((n) => n.tag === "img");
+if (gone) (gone.listeners.error || []).forEach((f) => f());
+ok(!walk(dlg).some((n) => n.tag === "img") && /This picture can't be shown any more\./.test(textOf(dlg)), "a picture its owner stopped sharing leaves words, not a broken picture");
+press(buttons[1]);
+// A board that is all steps (an orchestration) shows them: they are the work there. Its chat card stays out.
+routes["GET /api/buzzy/open-boards/oh_2/s_2"] = {
+  ok: true,
+  board: {
+    handle: "oh_2", board: "s_2", title: words.title, owner: "Bo", links: [],
+    cards: [{ id: "chat", kind: "chat", title: "Chat", body: "" }, { id: "s", kind: "start", title: "Start", body: "" }, { id: "t", kind: "tool", title: "Search the web", body: "For new motors" }],
+  },
+};
+press(walk(cards3[1]).find((n) => n.tag === "button" && n.textContent === "Look"));
+await new Promise((r) => setTimeout(r, 50));
+const flow = walk(body).filter((n) => n.attrs.role === "dialog").map(textOf).join(" ");
+ok(/Search the web/.test(flow) && !/\bChat\b/.test(flow), "a board that is all steps shows its steps");
 inst3.destroy();
 
 console.log(fails ? `${fails} of ${checks} checks failed` : `open-boards-ui: ${checks} checks passed`);

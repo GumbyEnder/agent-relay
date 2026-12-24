@@ -18,8 +18,9 @@
  *     (the pictures, music, videos and 3D models its cards hold), can be seen by everyone
  *     signed in to BeeZilla. Read live from their rows: what they change shows, and leaving
  *     Open stops it at once. Shown: each card's kind, title, notes, web link and file, and the
- *     lines between cards. Never a drawing, a node's settings, a thumbnail, a file that is not
- *     on one of their shared boards, an id or email of the account, or the conversation.
+ *     lines between cards. Never the "Who it serves" card (the person's own, whatever the mode),
+ *     a drawing, a node's settings, a thumbnail, a file that is not on one of their shared
+ *     boards, an id or email of the account, or the conversation.
  *   - "Build on it" copies that board, and the files on it, into a new conversation in the
  *     builder's own account. One copy per person and board: asking again opens the same one.
  *   - "Send back my changes" offers the board's owner what the builder ADDED or IMPROVED
@@ -210,6 +211,13 @@ function outsideLink(v: unknown): string {
 }
 const typeOf = (v: unknown) => clip(v, 120).toLowerCase().split(";")[0]!.trim();
 
+/**
+ * Who it serves is the person's own: never shared, matched on, copied or sent back (owner,
+ * 2026-11-20: "that needs to be obfuscated whenever something is shared with somebody else"; the
+ * board itself says "It stays private when you share."). A shared page (pageShare.ts) asks this too.
+ */
+export const staysPrivate = (c: { kind?: unknown }) => clip(c.kind, 24).trim().toLowerCase() === "person";
+
 /** What anyone may see of a board: no drawings, node settings, thumbnails, private pages or ids of the account. */
 export function openStateOf(state: Partial<WhiteboardState> | null | undefined): OpenState {
   const raw = Array.isArray(state?.cards) ? state!.cards : [];
@@ -217,6 +225,7 @@ export function openStateOf(state: Partial<WhiteboardState> | null | undefined):
   for (const c of raw.slice(0, 400)) {
     const id = clip(c.id, 40);
     if (!id) continue;
+    if (staysPrivate(c)) continue;
     const card: OpenCard = {
       id,
       kind: clip(c.kind, 24) || "note",
@@ -275,9 +284,12 @@ export function shownName(name: unknown): string {
 }
 
 /** What a board calls its own cards until someone names them (whiteboard.js KIND_LABEL): nothing about the work. */
-const PLAIN_NAME = /^(?:chat|conversation|how it works|core identity|agent\.?md|who it serves|note|text|memory|(?:new |api |browser )?skill|tool|file|document|(?:your )?picture|image|drawing|sketch|animation|video|music|3d model|(?:my )?area|end result|api call|browser job|untitled|idea board)$/i;
+const PLAIN_NAME = /^(?:chat|conversation|how it works|core identity|agent\.?md|who it serves|note|text|memory|(?:new |api |browser )?skill|tool|start|decision|at the same time|repeat|approval|when|(?:my )?orchestration|file|document|spreadsheet|slides|pdf|video book|(?:your )?picture|image|drawing|sketch|animation|video|music|3d model|(?:my )?area|end result|api call|browser job|untitled|idea board)$/i;
 /** Cards that say how the work was made, not what it is. */
-const STEP_KINDS = new Set(["chat", "trace", "agent", "person", "memory", "skill", "api", "browser"]);
+const STEP_KINDS = new Set([
+  "chat", "ask", "trace", "agent", "memory", "skill", "api", "browser",
+  "start", "tool", "decision", "parallel", "loop", "approval", "trigger", "subflow",
+]);
 const FILE_NAME = /\.(?:png|jpe?g|gif|webp|avif|mp3|m4a|aac|wav|ogg|flac|mp4|webm|mov|glb|gltf|pdf|docx?|xlsx?|pptx?|csv|txt|md)$/i;
 const plain = (c: OpenCard) => !c.title.trim() || PLAIN_NAME.test(c.title.trim());
 
@@ -301,8 +313,8 @@ function titleFor(cards: OpenCard[]): string {
 }
 /** The names on a board that say something, for its card in a list. */
 const namesOn = (cards: OpenCard[]) => cards.filter((c) => !plain(c)).map((c) => c.title.trim()).slice(0, 4);
-/** Is there anything to see? The chat card and "How it works" hold only what stays private. */
-const hasWork = (cards: OpenCard[]) => cards.some((c) => !/^(?:chat|trace)$/i.test(c.kind));
+/** Is there anything to see? A chat card and "How it works" hold only what stays private. */
+const hasWork = (cards: OpenCard[]) => cards.some((c) => !/^(?:chat|ask|trace)$/i.test(c.kind));
 
 // ── files: the work on a board ───────────────────────────────────────────
 
@@ -804,9 +816,8 @@ function changeOf(r: ChangeRow, viewerId: string, full: boolean) {
     id: r.id,
     from: shownName(r.from_name),
     to: shownName(r.to_name),
-    // Only the owner needs to know which of their boards it is for.
-    ...(forOwner ? { board: r.to_board_id } : {}),
-    boardTitle: clip(r.board_title, 120) || "Idea Board",
+    // Only the owner needs to know which of their boards it is for; its title is their conversation's.
+    ...(forOwner ? { board: r.to_board_id, boardTitle: clip(r.board_title, 120) || "Idea Board" } : {}),
     summary: r.summary,
     note: r.note,
     status: r.status,
@@ -989,7 +1000,11 @@ const STOP = new Set((
 export function wordsOf(text: string): string[] {
   const out: string[] = [];
   for (const m of text.toLowerCase().matchAll(/[a-z][a-z'-]{3,}/g)) {
-    let w = m[0].replace(/['-]+$/g, "").replace(/'s$/, "");
+    // Counted back by hand: /['-]+$/ looks again from every mark, and one long run of them on a shared
+    // board would hold up everyone's Inspiration.
+    let end = m[0].length;
+    while (end && (m[0][end - 1] === "'" || m[0][end - 1] === "-")) end--;
+    let w = m[0].slice(0, end).replace(/'s$/, "");
     if (w.length > 4 && w.endsWith("s") && !w.endsWith("ss")) w = w.slice(0, -1);
     if (w.length < 4 || STOP.has(w)) continue;
     out.push(w);
