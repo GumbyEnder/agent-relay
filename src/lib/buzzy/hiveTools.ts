@@ -198,10 +198,13 @@ export function whatToStop(on: readonly OnNow[], message: string, what = ""): To
   const side = STOP_OFFER.test(m) ? "have" : STOP_ANY.test(m) ? "need" : null;
   const some = side ? on.filter((g) => g.side === side) : [...on];
   if (!some.length) return { none: "nothing_on", on: [...on] };
-  if (/\b(?:everything|all of (?:it|them|that)|all (?:the |my |your )?(?:searches|offers)|for anything)\b/.test(m)) return { stop: some };
+  if (/\b(?:everything(?! else)|all of (?:it|them|that)|all (?:the |my |your )?(?:searches|offers)|for anything)\b/.test(m)) return { stop: some };
   // What they name right behind it. "Stop looking for logos" isn't about the one other thing that is on.
-  const named = kernel(/\b(?:looking|look|searching|search|hunting|hunt|offering|offer|selling|sell)\b(?: for)?([^.?!,;]*)/.exec(m)?.[1] ?? "");
-  for (const words of [kernel(m), kernel(what)]) {
+  const behind = (from: string) => new RegExp(`${from}\\b(?:looking|look|searching|search|hunting|hunt|offering|offer|selling|sell|trading)\\b(?: for)?([^.?!,;]*)`).exec(m)?.[1] ?? "";
+  const named = kernel(behind(""));
+  // "Stop looking for logos, and keep looking for market plans": what comes right behind the stop counts before all the rest.
+  const stopped = kernel(behind("\\b(?:stop|quit|cancel|end|call off|no longer|no need to|don't|do not) (?:\\w+ ){0,2}?").split(/\b(?:and|but|then|just|instead)\b/)[0]!);
+  for (const words of [stopped.size ? stopped : kernel(m), kernel(what)]) {
     const scored = some.map((g) => ({ g, n: [...kernel(g.title)].filter((w) => words.has(w)).length })).sort((a, b) => b.n - a.n);
     if (scored[0]!.n > (scored[1]?.n ?? 0)) return { stop: [scored[0]!.g] };
   }

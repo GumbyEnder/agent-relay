@@ -145,6 +145,8 @@ r = await say("Find it", "", { action: "find", what: "secret" });
 check("a refusal is passed on as it is", r.errorCode === "gives_away" && /did not start/.test(r.message));
 for (const [m, what, want] of [
   ["just stop looking for market plans for me on the Hive", "", "go_plan"], ["you can stop looking for one, I have my market plan now", "", "go_plan"], ["stop looking for it", "logos", "go_logo"], ["stop offering my shop texts", "", "go_texts"],
+  ["on the Hive, stop looking for logos and keep looking for a market plan", "", "go_logo"], ["keep looking for a market plan on the Hive, but stop looking for logos", "", "go_logo"],
+  ["stop looking for logos on the Hive, everything else goes on", "", "go_logo"], ["stop looking for shoes on the Hive, but keep looking for logos", "shoes", ""],
   ["stop looking", "", ""], ["stop looking for shoes for me", "", ""], ["stop looking for everything", "", "go_plan,go_logo"],
 ]) {
   stopped.length = 0;

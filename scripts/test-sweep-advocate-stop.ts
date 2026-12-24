@@ -176,6 +176,29 @@ t = (await A.talkById(sql, FAY, fays))!;
 check("something no model has a readable answer about goes back after a few tries, with the money", (await all(FAY)) === 100 && t.state === "done" && (await listSkills(sql, FAY)).length === 0, [await all(FAY), t.state, t.outcome]);
 check("and doesn't go on asking for days", steps("check") - checks <= 8, steps("check") - checks);
 
+// ── whose turn it is, when there are many ────────────────────────────────
+{
+  await sql`UPDATE buzzy_advocate SET next_at = now() + interval '5 hours', lease = NULL, lease_until = NULL`;
+  const W = await import("../src/lib/buzzy/advocateWorker");
+  const { setMode } = await import("../src/lib/buzzy/openBoards");
+  const many = Array.from({ length: 11 }, (_, i) => `many_${i}`);
+  for (const id of many) { await person(id, "Some One"); await sql`INSERT INTO buzzy_advocate (user_id, next_at) VALUES (${id}, now() - interval '2 hours')`; }
+  const LOU = await person("lou_1", "Lou Marsh");
+  await A.askForGoal(sql, LOU, { side: "need", words: "a calmer way to sort receipts" }); await round(LOU);
+  await sql`UPDATE buzzy_advocate SET next_at = now() + interval '30 minutes' WHERE user_id = ${LOU}`;
+  await setMode(sql, LOU, { mode: "lockdown" });
+  await W.lockdownIsDue(sql);
+  const [who] = await W.claim(sql, 1, "one");
+  check("Lockdown goes before everybody who was waiting", who === LOU, who);
+  if (who) await W.workFor(sql, who, "one");
+  check("so what was up is down", (await count("hive_cards", "title LIKE 'a calmer way%' AND status = 'open'")) === 0);
+  process.env.BZ_ADVOCATE_EVERY_SECONDS = "2";
+  W.startAdvocate();
+  await new Promise((r) => { setTimeout(r, 3500); });
+  W.stopAdvocate();
+  check("in one go everybody has their turn, not only three", (await count("buzzy_advocate", "user_id LIKE 'many_%' AND next_at > now()")) === many.length, await count("buzzy_advocate", "user_id LIKE 'many_%' AND next_at > now()"));
+}
+
 console.log(failed ? `\n${failed} failed` : "\nall good");
 model.close();
 await (await getPglite()).close();
