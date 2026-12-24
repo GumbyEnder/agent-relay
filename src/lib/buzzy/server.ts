@@ -96,7 +96,8 @@ import {
   type ChoiceOption,
   type OneModeStep,
 } from "./oneMode";
-import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
+import { generateMusic, makeSong, musicConfigured, storeSong } from "./music";
+import { MADE_NAME } from "./fileNames";
 import { generateImage, storeImage, artConfigured, imageModel } from "./art";
 import { recordProjectImage } from "./projectImages";
 import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, guardImageDelivery } from "./artReply";
@@ -221,7 +222,7 @@ import {
   animationNote, animationReply, boardStep as animationBoardStep, animatorConfigured, type AnimationRun, type BoardPicture,
 } from "./animateTurn";
 import { appActionsNote, asksToOrchestrate, boardHasFlow, ORCHESTRATE_USER_LINE, planAppActions, setsUpBrowserJob, type AppAction } from "./pilot";
-import { lostNote, soundsLost } from "./boardPilot";
+import { lostNote, modelBoardStep, soundsLost, type BoardStep } from "./boardPilot";
 import { STARTING_BOARDS, findStartingBoards, startingBoardByName } from "./starterBoards";
 import { starterRulesBlock, discoveryFor, journeyIdFromData, type JourneyDiscoveryQuestion } from "./starters";
 import { inspirationNote, inspirationResult, searchInspiration, wantsInspiration } from "./inspirationSearch";
@@ -831,6 +832,8 @@ export interface ChatResponse {
     bytes: number | null;
     contentType: string;
     /** Where to find it later. */
+    /** What to show it as, when that isn't its file's name: a song is "Lo-fi / piano / instrumental". */
+    title?: string;
     libraryUrl?: string;
   }>;
   /**
@@ -2891,8 +2894,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           hit = (await searchTagged(sql, userId, step.query ?? "", 12)).find((f) => f.kind === want) ?? null;
         } catch (_) { hit = null; }
         if (hit) {
-          const made = /^(?:art|music|video|model|model3d|clip|track)-\d{4}-\d\d-\d\d/i.test(hit.filename);
-          kept.push({ ...step, url: hit.url, contentType: hit.contentType, title: made ? String(step.query ?? "").slice(0, 80) : hit.filename });
+          const made = MADE_NAME.test(hit.filename);
+          kept.push({ ...step, url: hit.url, contentType: hit.contentType, title: hit.title || (made ? String(step.query ?? "").slice(0, 80) : hit.filename) });
           boardFound = true;
         } else {
           boardNotes.push(`Nothing like "${String(step.query ?? "").slice(0, 80)}" is in their Library yet.`);
@@ -2989,7 +2992,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // Audio this turn actually produced. The reply may only claim a track when this
   // is set — that is the difference between "here it is" and "the track is in
   // your Library" said over an empty Library.
-  let renderedAudio: { url: string; name: string; bytes: number; type: string } | null = null;
+  let renderedAudio: { url: string; name: string; title?: string; bytes: number; type: string } | null = null;
   // A music turn can be the first thing in a conversation: no jobId, session still
   // being minted. Fix the id once so the registration, the project row and the
   // studio link all point at the same project.
@@ -3058,26 +3061,26 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       etaMs: Math.min(120_000, 4000 + seconds * 150),
     });
     req.onFlow?.({ kind: "skill", id: "skill:music", title: "Music maker", parent: "agent", state: "running", detail: brief.slice(0, 240) });
-    const made = await gatedMusic(userId, brief, seconds * 1000);
+    const made = await makeSong(userId, brief, seconds * 1000);
     if (!(made.ok && made.bytes)) {
       req.onFlow?.({ kind: "skill", id: "skill:music", title: "Music maker", parent: "agent", state: "failed", detail: String(made.error ?? "No audio came back") });
     }
     if (made.ok && made.bytes) {
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-      const name = `music-${stamp}.mp3`;
+      const name = made.file;
       req.onStage?.({ phase: "saving", label: "Saving the track", etaMs: 1500 });
-      const stored = await storeAudio(userId, made.bytes, name, made.contentType || "audio/mpeg");
+      const stored = await storeSong(userId, made);
       // Search words for the track, written from the brief (never blocks the reply).
       void enrichLater(sql, userId, stored.id, { prompt: brief, filename: name, contentType: made.contentType || "audio/mpeg" });
       renderedAudio = {
         url: `/api/buzzy/assets/${stored.id}`,
         name,
+        title: made.title,
         bytes: stored.bytes,
         type: made.contentType || "audio/mpeg",
       };
       req.onFlow?.({ kind: "skill", id: "skill:music", title: "Music maker", parent: "agent", state: "done" });
       req.onFlow?.({
-        kind: "output", id: "out:" + stored.id, title: name, parent: "skill:music", state: "done",
+        kind: "output", id: "out:" + stored.id, title: made.title, parent: "skill:music", state: "done",
         url: renderedAudio.url, contentType: renderedAudio.type,
       });
       // A track born in chat is a studio track: register the plan and the first
@@ -3090,7 +3093,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         console.error("music plan registration failed", (e as Error).message);
       }
       messages[0]!.content +=
-        `\n\nThe track has ALREADY been generated this turn: ${name}, ${seconds}s, ${stored.bytes} bytes, ` +
+        `\n\nThe track has ALREADY been generated this turn: "${made.title}", ${seconds}s, ${stored.bytes} bytes, ` +
         "attached to your reply as a player. Do not call generate_music. Describe what you made in one or two " +
         "sentences and stop. Do not write HTML tags such as <audio> or <video> in the reply — the page attaches the player itself; tags show up as raw text.";
     } else if (!made.ok) {
@@ -3326,6 +3329,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   let animationNothingReply = "";
   /** The same file under two names on the board (an identical upload is one Library file). */
   let animationTwins: string[] = [];
+  // CR-40 (#594), answer (b): the note this turn proposed for the board — set by the
+  // add_idea_board_note tool call below, performed by the page beside the person.
+  let boardNoteStep: BoardStep | null = null;
   if (animateAsk || continuingAsk) {
     // A new request starts its own batch; "keep going" carries on the conversation's last one, and
     // only when that one asked for every picture ("animate the wink one" leaves nothing to carry on).
@@ -5237,7 +5243,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
             // a piece runs. No bare "s" here either: "80s" is a decade.
             const implied = spokenLengthSeconds(brief) ?? 20;
             const seconds = Math.min(300, Math.max(3, Number(content.seconds) || implied));
-            const made = await gatedMusic(userId, brief, seconds * 1000);
+            const made = await makeSong(userId, brief, seconds * 1000, { genre: content.genre, instrument: content.instrument, vocals: content.vocals });
             if (!made.ok || !made.bytes) {
               // Name the real reason. "music failed" teaches nobody anything, and a
               // vague failure is what invites an invented success.
@@ -5248,18 +5254,18 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                 errorCode: made.code ?? "music_failed",
               };
             }
-            const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-            const name = `music-${stamp}.mp3`;
-            const stored = await storeAudio(userId, made.bytes, name, made.contentType || "audio/mpeg");
+            const name = made.file;
+            const stored = await storeSong(userId, made);
             renderedAudio = {
               url: `/api/buzzy/assets/${stored.id}`,
               name,
+              title: made.title,
               bytes: stored.bytes,
               type: made.contentType || "audio/mpeg",
             };
             void enrichLater(sql, userId, stored.id, { prompt: brief, filename: name, contentType: renderedAudio.type });
             req.onFlow?.({
-              kind: "output", id: "out:" + stored.id, title: name, parent: "tool:generate_music", state: "done",
+              kind: "output", id: "out:" + stored.id, title: made.title, parent: "tool:generate_music", state: "done",
               url: renderedAudio.url, contentType: renderedAudio.type,
             });
             try {
@@ -5271,7 +5277,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
             }
             return {
               message:
-                `generate_music succeeded: ${name}, ${stored.bytes} bytes, ${seconds}s. ` +
+                `generate_music succeeded: "${made.title}", ${stored.bytes} bytes, ${seconds}s. ` +
                 "It is saved in the owner's Library. Tell them what you made in one or two sentences — " +
                 "the player is attached to your reply automatically. Do not call the tool again.",
               bytes: stored.bytes,
@@ -5644,6 +5650,24 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
               message: `ask_agent answered (${who}): ${sentence(text)} Tell the person what ${who} said and who said it.`,
               bytes: text.length,
             };
+          }
+          // CR-40 (#594), answer (b): the one board write a chat turn may propose — a
+          // note. The verb whitelist, the scale and the grounding all live in
+          // modelBoardStep (boardPilot.ts); nothing is written here — the step rides
+          // response.actions to the page, which performs the add beside the person on
+          // the same road a spoken "add a note" takes, so the board keeps one writer
+          // and Ctrl/⌘+Z takes the note back.
+          if (tc.name === "add_idea_board_note") {
+            const verdict = modelBoardStep("note", { title: content.title, body: content.body }, message);
+            if (!verdict.ok) {
+              return {
+                message: `${verdict.reason} Say so in one sentence and do not claim a card was added.`,
+                errorCode: "not_on_the_list",
+              };
+            }
+            boardNoteStep = verdict.step;
+            const said = `The note "${verdict.step.title}" is going on the board now.`;
+            return { message: said, bytes: said.length };
           }
           return { message: `Tool ${tc.name} is not available.`, errorCode: "unknown_tool" };
         },
@@ -7086,6 +7110,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // The GIFs go on the board beside the pictures they came from (whiteboard.js act "animations").
   const animationStep = animationRun ? animationBoardStep(animationRun) : null;
   if (animationStep) response.actions = [...(response.actions ?? []), animationStep];
+  // CR-40 (#594), answer (b): the note this turn proposed rides the same road — the
+  // page performs the add beside the person (whiteboard.js act "note"), so the board
+  // keeps one writer and the person's Ctrl/⌘+Z takes it back.
+  if (boardNoteStep) response.actions = [...(response.actions ?? []), boardNoteStep];
   if (rememberedThisTurn) response.remembered = rememberedThisTurn;
   response.oneMode = { step: goHow === "ticket" ? "ticket" : "go", why: oneModeWhy };
   if (carried) response.choice = { kind: carried.kind, options: carried.options, note: WAITING_NOTE };
@@ -7120,7 +7148,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                   WHERE user_id = ${userId} AND id = ${assetId}`;
         await recordProjectImage(sql, userId, artJobId, { id: assetId, ...renderedImage });
       }
-      // The card's "In your Library →" link is built from `chatState.jobId`, which
+      // The card's "In your Library" button is built from `chatState.jobId`, which
       // the page only learns from `response.jobId`. Without this an image turn in a
       // fresh conversation showed the picture but no way to reach its Library copy
       // (measured 2026-11-18: response keys were image/artifacts/reply/timings only).
@@ -7687,6 +7715,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     artifacts.push({
       kind: "audio",
       name: renderedAudio.name,
+      title: renderedAudio.title,
       url: renderedAudio.url,
       bytes: renderedAudio.bytes,
       contentType: renderedAudio.type,

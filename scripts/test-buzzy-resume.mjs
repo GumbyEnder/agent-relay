@@ -1080,9 +1080,13 @@ check(
 );
 r = await api(cookieA, "POST", `/api/buzzy/outbound/${outboundId}/approve`, {});
 check(
-  "BZ-F033 approval yields a TRUTHFUL receipt (nothing sent, no channel)",
+  "BZ-F033 approval yields a TRUTHFUL receipt (nothing sent, named refusal)",
   r.status === 200 && r.json?.action?.status === "blocked" &&
-    r.json?.receipt?.result === "not_sent" && /no delivery channel/i.test(r.json?.receipt?.reason ?? ""),
+    r.json?.receipt?.result === "not_sent" &&
+    ["plan_required", "not_on_allowlist", "quota_exhausted", "usage_unknown",
+      "delivery_off", "transport_not_configured", "send_failed", "no_delivery_channel",
+    ].includes(r.json?.receipt?.code) &&
+    String(r.json?.receipt?.reason ?? "").length > 0,
   JSON.stringify(r.json).slice(0, 300),
 );
 // The old action is invalidated by a material change (QA-16/20)

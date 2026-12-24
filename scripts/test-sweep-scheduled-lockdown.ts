@@ -20,13 +20,13 @@ const job = { id: "job_1", user_id: "u", company_id: null, name: "Weekly note", 
 const goodKey = () => ({ base_url: "http://127.0.0.1:48792/v1", model: "their-model", key_sealed: sealSecret("their-own-key") });
 const lostKey = () => ({ ...goodKey(), key_sealed: "v1.a.b.c" });
 
-async function run(o: { mode?: string | Error; key?: Record<string, unknown>; says?: Record<string, unknown> | Error }) {
+async function run(o: { mode?: string | Error; key?: Record<string, unknown>; says?: Record<string, unknown> | Error; graph?: string; starts?: Error }) {
   const wrote: string[] = [], asked: Array<{ req: Record<string, unknown>; ownKey: boolean; oneModel: boolean }> = [];
   const sql = (async (strings: TemplateStringsArray, ...v: unknown[]) => {
     const q = strings.join("?").replace(/\s+/g, " ").trim();
     if (q.includes("FROM buzzy_privacy_mode")) { if (o.mode instanceof Error) throw o.mode; return o.mode ? [{ mode: o.mode }] : []; }
     if (q.includes("FROM buzzy_user_ai_keys")) return o.key ? [o.key] : [];
-    if (q.startsWith("UPDATE buzzy_scheduled_jobs")) wrote.push("result: " + v.find((x) => typeof x === "string" && /^(draft|run)/.test(x)));
+    if (q.startsWith("UPDATE buzzy_scheduled_jobs")) wrote.push("result: " + v.find((x) => typeof x === "string" && /^(draft|run|orchestration run)/.test(x)));
     else if (q.startsWith("INSERT INTO buzzy_jobs")) { wrote.push("draft"); return [{ id: v[0] }]; }
     return [];
   }) as unknown as Sql;
@@ -35,8 +35,14 @@ async function run(o: { mode?: string | Error; key?: Record<string, unknown>; sa
     if (o.says instanceof Error) throw o.says;
     return o.says ?? { ok: true, reply: "The weekly note." };
   }) as unknown as Turn;
-  const outcome = await runScheduledJob(sql, job, { turn });
-  return { outcome, asked, wrote };
+  const started: Array<{ who: string; graph: string; ownKey: boolean; oneModel: boolean }> = [];
+  const start = async (who: string, graph: string) => {
+    started.push({ who, graph, ownKey: usingOwnKey(), oneModel: sameModelOnly() });
+    if (o.starts instanceof Error) throw o.starts;
+    return { runId: "run_1", status: "awaiting_approval" };
+  };
+  const outcome = await runScheduledJob(sql, o.graph ? { ...job, graph_id: o.graph } : job, { turn, start });
+  return { outcome, asked, wrote, started };
 }
 
 const asBefore = {
@@ -76,4 +82,16 @@ test("a turn that fails or throws is recorded as before, and never stops the nex
   assert.deepEqual([failed.outcome, failed.wrote], [{ id: "job_1", error: "no answer" }, ["result: run failed: no answer"]]);
   const threw = await run({ says: new Error("broken") });
   assert.deepEqual([threw.outcome, threw.wrote], [{ id: "job_1", error: "Error: broken" }, ["result: run threw: Error: broken"]]);
+});
+
+test("a job that is a flow's schedule starts the flow and no turn; in Lockdown on one model and their own key", async () => {
+  const free = await run({ mode: "advocate", key: goodKey(), graph: "g1" });
+  assert.deepEqual([free.asked, free.started], [[], [{ who: "u", graph: "g1", ownKey: false, oneModel: false }]]);
+  assert.deepEqual([free.outcome, free.wrote], [{ id: "job_1", runId: "run_1", status: "awaiting_approval" }, ["result: orchestration run started: run_1 (awaiting_approval)"]]);
+  const locked = await run({ mode: "lockdown", key: goodKey(), graph: "g1" });
+  assert.deepEqual([locked.asked, locked.started], [[], [{ who: "u", graph: "g1", ownKey: true, oneModel: true }]]);
+  // A flow with web steps is refused by startRun; the job keeps that reason, and the next job still runs.
+  const refused = await run({ mode: "lockdown", graph: "g1", starts: new Error("This flow has web steps") });
+  assert.match(refused.outcome.error ?? "", /web steps/);
+  assert.match(refused.wrote[0]!, /^result: run threw: .*web steps/);
 });

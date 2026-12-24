@@ -155,7 +155,9 @@ for (const [width, height] of [[360, 844], [390, 844], [430, 844], [1280, 900], 
   // canvas ends at y=653 and the 480px card ended at 707 (#623).
   check(`[${width}x${height}] the card fits the visible canvas height`, card.bottom <= canvas.bottom + 1, `${card.bottom} > ${canvas.bottom}`);
   if (width === 1280 && height === 900) {
-    check("[1280x900] desktop keeps the 360x480 card", card.width === 360 && card.height === 480, `${card.width}x${card.height}`);
+    // 480, or the canvas less its 8px margins: with the Talk box open on two lines the room is 477 (#873).
+    const full = Math.min(480, canvas.height - 16);
+    check("[1280x900] desktop keeps the full-size card", card.width === 360 && Math.abs(card.height - full) <= 1, `${card.width}x${card.height}, room for ${full}`);
   }
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/board-phone-reply-${width}x${height}.png` });
 

@@ -266,7 +266,7 @@ try {
     const pop = await page.evaluate(() => {
       const p = document.getElementById("privacyPop"), b = p.getBoundingClientRect();
       const on = (x, y) => { const e = document.elementFromPoint(x, y); return !!e && p.contains(e); };
-      return { l: +b.left.toFixed(1), r: +b.right.toFixed(1), whole: [b.top + 6, (b.top + b.bottom) / 2, b.bottom - 6].every((y) => on(b.left + 6, y) && on(b.right - 6, y)) };
+      return { l: +b.left.toFixed(1), r: +b.right.toFixed(1), whole: [b.top + 8, (b.top + b.bottom) / 2, b.bottom - 8].every((y) => on(b.left + 8, y) && on(b.right - 8, y)) };   // 8px in: two corners are cut by 14
     });
     if (!pop.whole) fail(`${vp.w}x${vp.h} talk: something covers an edge of the open Privacy window (${pop.l}..${pop.r})`);
     else console.log(`  ok   the Privacy window (${pop.l}..${pop.r}) lies over the rail, whole`);

@@ -20,9 +20,6 @@
   h1 { font-size:1.05rem; margin:0; }
   h2 { font-size:.82rem; text-transform:uppercase; letter-spacing:.08em; color:var(--bz-muted); margin:0 0 .6rem; }
   .row { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; }
-  button { background:#1b1b1b; color:var(--bz-text); border:1px solid var(--bz-line); border-radius:9px; padding:.4rem .7rem; font:inherit; font-size:.84rem; cursor:pointer; }
-  button:hover { border-color:#3a3a3a; }
-  button.primary { background:var(--bz-yellow); color:var(--bz-accent-ink); border-color:var(--bz-yellow); font-weight:600; }
   button:disabled { opacity:.5; cursor:default; }
   input[type=text], textarea, input[type=number] { background:#101010; border:1px solid var(--bz-line); color:var(--bz-text); border-radius:9px; padding:.45rem .6rem; font:inherit; width:100%; }
   textarea { resize:vertical; }
@@ -30,7 +27,6 @@
   #wave { width:100%; height:120px; display:block; background:#101010; border:1px solid var(--bz-line); border-radius:10px; cursor:crosshair; }
   #selLabel { color:var(--bz-yellow); font-size:.8rem; min-height:1.2rem; }
   .chip { display:inline-flex; gap:.35rem; align-items:center; background:#101010; border:1px solid var(--bz-line); border-radius:999px; padding:.2rem .55rem; font-size:.8rem; margin:.15rem .25rem .15rem 0; }
-  .chip button { border:0; background:none; padding:0 0 0 .2rem; color:var(--bz-muted); cursor:pointer; }
   .muted { color:var(--bz-muted); font-size:.8rem; }
   .log { display:flex; flex-direction:column; gap:.4rem; max-height:320px; overflow:auto; }
   .entry { border-left:2px solid var(--bz-line); padding:.15rem 0 .15rem .6rem; font-size:.82rem; }
@@ -38,8 +34,6 @@
   .entry.agent { border-color:#7aa2ff; }
   .entry .meta { color:var(--bz-muted); font-size:.75rem; }
   .versions { display:flex; flex-direction:column; gap:.25rem; }
-  .versions button { text-align:left; }
-  .versions button.on { border-color:var(--bz-yellow); color:var(--bz-yellow); }
   audio { width:100%; margin-top:.5rem; }
   .status { font-size:.8rem; color:var(--bz-muted); min-height:1.2rem; }
   .status.bad { color:var(--bz-bad); }

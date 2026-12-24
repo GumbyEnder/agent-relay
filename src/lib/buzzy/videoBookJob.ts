@@ -2304,9 +2304,12 @@ export async function bookSummary(sql: Sql, row: BookRow) {
   const b = budgetOf(row);
   const p = bookProgress(row);
   const board = await sql<{ rev: number }>`SELECT rev FROM buzzy_whiteboards WHERE user_id = ${row.user_id} AND session_id = ${row.session_id} LIMIT 1`;
+  const shown = row.data.scenes.flatMap((s) => s.shots).find((s) => s.picture)?.picture ?? row.data.cast.find((c) => c.sheet)?.sheet;
   return {
     id: row.id,
     title: row.data.brief.title,
+    /** Its first picture; a sound-only book has none. */
+    cover: shown?.url ?? null,
     format: row.data.brief.format,
     minutes: row.data.brief.minutes,
     status: row.status,

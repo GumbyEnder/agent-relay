@@ -133,8 +133,8 @@ check("Talk loads it before the board's own script", talk.indexOf("/buzzy/board-
 check("the privacy control is not moved onto the board any more", !/insertBefore\(extras, tools/.test(stage) && /#obBoard \.wb-dock \.talk-extras \{ display: none; \}/.test(one));
 check("it is still in the Talk bar, with a way to Privacy and approvals", /class="talk-extras">[\s\S]*id="privacyBtn"[\s\S]*class="pp-more" href="\/buzzy\/privacy"/.test(talk));
 check("the paper clip goes back into the bar when the board folds", /extras\.insertBefore\(clip, extras\.firstChild\)/.test(stage));
-check("text is 16px or more, buttons 44px", !/font-size: 0?\.\d/.test(css) && /\.bsh-btn \{[^}]*min-height: 44px/.test(css) && /\.bsh-x \{[^}]*width: 44px; height: 44px/.test(css));
-check("nothing from the server goes in as markup", (js.match(/innerHTML = /g) || []).length === 2 && /s\.innerHTML = svg/.test(js) && /b\.innerHTML = SHARE/.test(js));
+check("text is 16px or more, buttons 44px", !/font-size: 0?\.\d/.test(css) && /\.bsh-box \{[^}]*--btn-h: 2\.75rem; --btn-words: 1rem;/.test(css));
+check("nothing from the server goes in as markup", (js.match(/innerHTML = /g) || []).length === 1 && /s\.innerHTML = svg/.test(js));
 
 console.log(failed ? `\n${failed} failed` : "\nAll good");
 process.exit(failed ? 1 : 0);

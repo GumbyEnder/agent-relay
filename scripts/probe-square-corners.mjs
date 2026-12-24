@@ -243,9 +243,9 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   const pop = await page.evaluate(() => {
     const p = document.getElementById("privacyPop"), r = p.getBoundingClientRect();
     const at = (x, y) => { const e = document.elementFromPoint(x, y); return !!e && p.contains(e); };
-    return [at(r.left + 6, r.bottom - 6), at(r.right - 6, r.bottom - 6), at(r.left + 6, r.top + 6), at(r.right - 6, r.top + 6)];
+    return [at(r.left + 8, r.bottom - 8), at(r.right - 8, r.bottom - 8), at(r.left + 8, r.top + 8), at(r.right - 8, r.top + 8)];   // 8px in: two corners are cut by 14
   });
-  check(`Talk bar @${w}: the privacy window opens out of it uncut`, pop.every(Boolean), pop);
+  check(`Talk bar @${w}: the privacy window opens out of it whole`, pop.every(Boolean), pop);
   await signedIn.close();
   const signedOut = await browser.newContext({ viewport: { width: w, height: h } });
   await (await visit(signedOut, SIGNED_OUT, "out")).close();

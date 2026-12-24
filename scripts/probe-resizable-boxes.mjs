@@ -162,6 +162,10 @@ check("the card still moves by its title bar, and keeps its size", near(moved.x,
 start = moved;
 await page.mouse.click(1100, 700);   // empty board: nothing selected
 
+// "How it works" lands beside the conversation, and a card lying over another's corner takes the press there, as it
+// should: the other cards are out of the way while the conversation is pulled about.
+const alone = await page.addStyleTag({ content: ".wb-card:not(.wb-k-chat) { visibility: hidden !important; }" });
+
 // 2. at 100%: the corner, each side, the other corners
 await drag(H("se"), 120, 60);
 let c = await card();
@@ -217,6 +221,8 @@ c = await card();
 check("Esc, while dragging, puts the card back as it was", near(c.w, before.w) && near(c.h, before.h), JSON.stringify([before, c]));
 check("…and nothing else closed or changed (the board is still open, the conversation still there)", await page.evaluate(() => !!document.querySelector(".wb-k-chat .bubble.me") && !document.getElementById("obBoard").classList.contains("hidden")));
 await page.mouse.move(10, 10);
+
+await alone.evaluate((e) => e.remove());
 
 // 5. saved in the card, through undo, and back to the default
 await page.waitForTimeout(500);

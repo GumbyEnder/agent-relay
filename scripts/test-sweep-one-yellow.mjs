@@ -55,13 +55,14 @@ for (const file of files) {
     if (/filter\s*:[^;]*(brightness|saturate|hue-rotate)\(/.test(body)) problems.push(`${where}  shifts the colour with a filter`);
   }
 }
-assert.ok(looked > 200, `read the pointer rules of every page (${looked})`);
+assert.ok(looked > 100, `read the pointer rules of every page (${looked})`);   // 141 since no page says how a button looks (buttons.css)
 assert.deepEqual(problems, [], "under the pointer nothing changes to another yellow:\n  " + problems.join("\n  "));
 
 // The shared boards (Inspiration): the page's accent, never a colour of their own.
 const boards = strip(readFileSync(DIR + "open-boards.css", "utf8"));
-assert.match(boards, /--obd-accent:\s*var\(--bz-accent\)/, "the shared boards use the page's accent");
-assert.match(boards, /--obd-accent-text:\s*var\(--bz-accent-ink/, "and its ink on top");
+assert.doesNotMatch(boards, /--obd-accent/, "their buttons are everyone's (buttons.css), so they need no accent of their own");
+assert.match(boards, /--obd-focus:\s*var\(--bz-accent\)/, "a focus ring is the page's accent");
+assert.match(boards, /--obd-link:\s*var\(--bzag-text, var\(--bz-accent\)\)/, "and so is a link");
 for (const hex of boards.match(/#[0-9a-fA-F]{6}\b/g) || []) {
   const c = hsl(hex);
   assert.ok(!(c.h > 180 && c.h < 260 && c.s > 0.3), `no blue in the shared boards (${hex})`);

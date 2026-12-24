@@ -1,5 +1,6 @@
 import { getSql, type Sql } from "@/lib/db";
 import { toGraphRows, validateOrchestration, type OrchSpec } from "./orchestration";
+import { syncOrchestratedArm, type OrchScheduleArm } from "./orchSchedule";
 
 /**
  * Graphs are authored once and run many times. Saving replaces the node and
@@ -192,7 +193,7 @@ export async function saveOrchestrationGraph(
    * it, never replace one that appeared meanwhile. Either throws { code: "changed" } when not met.
    */
   opts?: { expectVersion?: number; createOnly?: boolean },
-): Promise<{ id: string; version: number; spec: OrchSpec }> {
+): Promise<{ id: string; version: number; spec: OrchSpec; arm?: OrchScheduleArm }> {
   const checked = validateOrchestration(raw);
   if (!checked.ok) {
     const first = checked.issues.find((i) => i.severity === "error");
@@ -245,7 +246,11 @@ export async function saveOrchestrationGraph(
     }
     await replaceChildren(sql, id, rows.nodes, rows.edges);
     await trimRevisions(sql, id);
-    return { id, version, spec: { ...spec, id } };
+    // CR-43 (#597): the cron arm is re-derived from the triggers THIS save wrote, in the
+    // same transaction: a flow that loses its schedule trigger loses its arm, and an
+    // unplaceable schedule never blocks the save — the reason comes back instead.
+    const arm = await syncOrchestratedArm(sql, userId, id, spec);
+    return { id, version, spec: { ...spec, id }, arm };
   });
 }
 

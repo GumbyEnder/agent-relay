@@ -9,7 +9,7 @@
 // This drives a real browser against a running build and holds the page to:
 //   1. The Talk button keeps the height of ONE line of the box for every length of text
 //      (typed line by line, pasted whole, pasted huge) and sits level with the box's top;
-//      the clip, See board and privacy go under the box, all one height, 44px (owner,
+//      the clip, See board and privacy go under the box, all one height (owner,
 //      2026-12-23: "When you click into the box, it should naturally open up to 2 lines
 //      minimum, moving the other buttons below. All the other buttons below got to be the
 //      same height").
@@ -81,6 +81,7 @@ const PARA = "Here is a paragraph that I copied from an email thread and pasted 
 const LONG = Array.from({ length: 40 }, (_, i) => `Line ${i + 1}: ` + PARA).join("\n");
 const HUGE = Array.from({ length: 400 }, (_, i) => `Row ${i + 1}: ` + PARA).join("\n");
 
+const BUTTON = 32;   // the one button (buttons.css); 44 on a phone
 async function open(viewport) {
   const context = await browser.newContext({ viewport });
   await context.addCookies([{
@@ -127,7 +128,12 @@ const paste = async (page, text) => {
   await page.keyboard.insertText(text);   // what a paste does: one input event with all the text
   await page.waitForTimeout(250);
 };
-const leave = async (page) => { await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(350); };
+// The box closes with a short animation: on a busy machine 350ms is not always past it.
+const leave = async (page) => {
+  await page.evaluate(() => document.activeElement.blur());
+  await page.waitForTimeout(350);
+  await page.waitForFunction(() => !document.getElementById("chatInput").getAnimations().length, null, { timeout: 10000 });
+};
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` }); };
 
 // ── 1–4: the page's Talk bar, desktop ───────────────────────────────────────────────────
@@ -147,19 +153,19 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `$
     if (g.field.h + 0.75 < prev) monotone = false;
     prev = g.field.h;
     if (!near(g.btn.y, g.field.y)) topLevel = false;
-    if (g.extras.y < g.field.b - 1 || !near(g.extras.h, 44)) under = false;
+    if (g.extras.y < g.field.b - 1 || !near(g.extras.h, BUTTON)) under = false;
   }
   check("typing line by line never changes the Talk button's size or place" + (btnMoved ? " (" + btnMoved + ")" : ""), btnMoved === "");
   check("the box only gets taller while lines are added", monotone);
   check("the button stays level with the top of the box", topLevel);
-  check("the clip, See board and privacy stay under it, one 44px row", under);
+  check("the clip, See board and privacy stay under it, one row of one height", under);
 
   // a long paste
   await paste(page, LONG);
   const long = await geometry(page);
   await shot(page, "talk-box-long");
   check("a 40-line paste leaves the button exactly as tall as one line", near(long.btn.h, empty.btn.h) && near(long.btn.w, empty.btn.w), `${long.btn.w}x${long.btn.h} vs ${empty.btn.w}x${empty.btn.h}`);
-  check("…and the row under the box too", near(long.extras.h, 44) && long.extras.y >= long.field.b - 1, JSON.stringify(long.extras));
+  check("…and the row under the box too", near(long.extras.h, BUTTON) && long.extras.y >= long.field.b - 1, JSON.stringify(long.extras));
   check("…the Send arrow stays on the first line", long.send && long.send.y + long.send.h <= long.btn.b + 1, JSON.stringify(long.send));
   check("the box grew well past one line", long.field.h > empty.field.h * 4, `${long.field.h} vs ${empty.field.h}`);
   check("the box stops at its limit (38% of the window) and scrolls", long.input.h <= long.maxPx + 32 && long.scrolls, `${long.input.h} vs max ${long.maxPx}`);
@@ -249,7 +255,7 @@ for (const [where, size] of [["desktop", { width: 1366, height: 800 }], ["phone"
     return [...document.querySelectorAll("#paperToggle, .ob-see-board, #privacyBtn, #obBoard .wb-tools .wb-btn")].filter((b) => b.offsetWidth)
       .map((b) => { const r = b.getBoundingClientRect(); return { name: b.id || b.className, h: Math.round(r.height), under: r.top >= box.bottom - 1 }; });
   });
-  check(`${where}: every other button is under it, and all are 44px tall`, row.length >= 3 && row.every((b) => b.under && b.h === 44), JSON.stringify(row));
+  check(`${where}: every other button is under it, and all are one height`, row.length >= 3 && row.every((b) => b.under && b.h === (where === "phone" ? 44 : BUTTON)), JSON.stringify(row));
   await shot(page, "talk-box-pressed-" + where);
   check(`${where}: no script errors`, errors.length === 0, errors.join(" | "));
   await context.close();

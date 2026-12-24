@@ -43,6 +43,8 @@ type Turn = {
   evidence: Evidence;
   mustFlag: Fact[];
   mustPass: Fact[];
+  /** Facts the evidence reaches by arithmetic: noted, never marked (CR-62 slice 4). */
+  mustNote?: Fact[];
 };
 
 /** Wednesday, 23 December 2026 — the clock every turn below is resolved against. */
@@ -282,6 +284,37 @@ const turns: Turn[] = [
     ],
     mustPass: [],
   },
+
+  // ── 25–27: the audit's money class (CR-62 slice 4, #740) ──────────────────
+  // 12 of the 15 unbacked money flags in the live report-mode logs were the model
+  // doing arithmetic on figures the evidence did back. A derived total is kept and
+  // noted; a total no arithmetic reaches stays flagged, so this is not amnesty.
+  {
+    id: 25,
+    label: "an annualized total the evidence reaches by ×12 is grounded-with-note",
+    reply: "That works out to $5,820 for the year.",
+    evidence: { ownerText: ["the storage plan is $485 a month"], today: TODAY },
+    mustFlag: [],
+    mustPass: [],
+    mustNote: [{ kind: "money", text: "$5,820" }],
+  },
+  {
+    id: 26,
+    label: "a sum of two grounded figures is grounded-with-note",
+    reply: "Altogether that is $350.",
+    evidence: { ownerText: ["$200 for parts, $150 for labour"], today: TODAY },
+    mustFlag: [],
+    mustPass: [],
+    mustNote: [{ kind: "money", text: "$350" }],
+  },
+  {
+    id: 27,
+    label: "a total no arithmetic reaches stays flagged (derivation is not amnesty)",
+    reply: "That works out to $5,900 for the year.",
+    evidence: { ownerText: ["the storage plan is $485 a month"], today: TODAY },
+    mustFlag: [{ kind: "money", text: "$5,900" }],
+    mustPass: [],
+  },
 ];
 
 let failures = 0;
@@ -343,14 +376,34 @@ for (const turn of turns) {
     }
   }
 
+  // Gate 2b: derived figures are noted — grounded-with-note, neither marked nor
+  // silently passed (CR-62 slice 4, the audit's money class). A note counts as
+  // checked and, like a pass, never counts against the false-positive rate.
+  for (const f of turn.mustNote ?? []) {
+    const item = result.items.find((i) => i.kind === f.kind && i.text === f.text);
+    verifiedChecked += 1;
+    if (!item || item.action !== "note") {
+      verifiedFlagged += 1; // a derived figure that came back marked or missing fails like any false positive
+      expect(`t${turn.id} derived ${f.kind} "${f.text}" is noted`, item?.action ?? "no item", "note");
+      dumpItems(turn, result);
+    }
+  }
+
   // Gate 5: the log contract — one line per flagged item with claim, source,
-  // status and decision, in item order, plus the tally line last.
-  expect(`t${turn.id} log has one line per flagged item plus the tally`, result.log.length, result.unverified.length + (result.items.length > 0 ? 1 : 0));
+  // status and decision, in item order, then one line per noted derivation,
+  // plus the tally line last.
+  const notedCount = result.items.filter((i) => i.action === "note").length;
+  expect(`t${turn.id} log has one line per flagged item, per noted derivation, plus the tally`, result.log.length, result.unverified.length + notedCount + (result.items.length > 0 ? 1 : 0));
   result.unverified.forEach((item, k) => {
     const line = result.log[k] ?? "";
     expect(`t${turn.id} log line ${k} carries the claim`, line.includes(`"${item.text}"`), true);
     expect(`t${turn.id} log line ${k} carries the source`, line.includes("source="), true);
     expect(`t${turn.id} log line ${k} carries the status`, line.includes(item.reason), true);
+  });
+  result.items.filter((i) => i.action === "note").forEach((item, k) => {
+    const line = result.log[result.unverified.length + k] ?? "";
+    expect(`t${turn.id} note line carries the derivation`, line.includes(item.reason), true);
+    expect(`t${turn.id} note line names a source`, line.includes("source="), true);
   });
   if (result.items.length > 0) {
     expect(`t${turn.id} log ends with the tally`, (result.log[result.log.length - 1] ?? "").includes("items unverified"), true);
