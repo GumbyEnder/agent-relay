@@ -402,11 +402,11 @@ export async function workOf(sql: Sql, userId: string, who: Who, about = ""): Pr
 }
 
 const wordsIn = (s: string) => new Set((s.toLowerCase().match(/\p{L}{4,}/gu) ?? []).map((w) => w.replace(/s$/, "")));
-/** Are these two about the same thing? Used so an idea is not had twice. */
-export function alike(a: string, b: string): boolean {
+/** Are these two about the same thing? Used so an idea is not had twice. `least`: how many words they have to share. */
+export function alike(a: string, b: string, least = 1): boolean {
   const [x, y] = [wordsIn(a), wordsIn(b)];
   const both = [...x].filter((w) => y.has(w)).length;
-  return both > 0 && both / Math.min(x.size || 1, y.size || 1) >= 0.6;
+  return both >= least && both / Math.min(x.size || 1, y.size || 1) >= 0.6;
 }
 const asTopic = (v: unknown): Topic => ((TOPICS as readonly string[]).includes(String(v)) ? (v as Topic) : "other");
 const asTags = (v: unknown): string[] => (Array.isArray(v) ? v : []).map((t) => clean(t, 100, false).toLowerCase()).filter((t) => t.length <= LIMITS.tag).filter((t) => /^[\p{L}\p{N}][\p{L}\p{N} -]*$/u.test(t)).slice(0, 5);
@@ -446,15 +446,18 @@ async function think(r: Round): Promise<void> {
   if (work.conversations < 2) return void (await ideaOfARecipe(r, USUAL));
   const skills = await listSkills(sql, userId);
   const known = [...open.map((g) => g.title), ...skills.map((s) => s.title)];
+  // A small model gives the same thing another name: "Newsletter writing guide", and a few minutes later "Simple newsletter
+  // template". The words others would find it with are the same then.
+  const again = (side: string, tags: string[]) => open.some((g) => g.side === side && alike(g.tags.join(" "), tags.join(" "), 3));
   // The same work showed nothing the last time: then asking again only costs. How long ago something was is no change.
   const same = "ideas:" + createHash("sha256").update(JSON.stringify([work.text.replace(/, (?:today|\d+ days ago)/g, ""), known])).digest("hex").slice(0, 32);
   if ((await sql`SELECT 1 FROM buzzy_advocate_use WHERE user_id = ${userId} AND month = ${same}`).length) return void (await ideaOfARecipe(r, USUAL));
-  const t = await r.think(askIdeas(work.text, known.slice(0, 20)), { maxTokens: 800 });
+  const t = await r.think(askIdeas(work.text, [...open.map((g) => g.title + (g.tags.length ? ` (${g.tags.join(", ")})` : "")), ...skills.map((s) => s.title)].slice(0, 20)), { maxTokens: 800 });
   const ideas = (Array.isArray(t?.json.ideas) ? t.json.ideas : []) as Array<Record<string, unknown>>;
   let kept = 0;
   for (const i of ideas.slice(0, 2)) {
     const side = i.side === "have" ? "have" : i.side === "need" ? "need" : null;
-    if (!side || known.some((k) => alike(k, String(i.title ?? "")))) continue;
+    if (!side || known.some((k) => alike(k, String(i.title ?? ""))) || again(side, asTags(i.tags))) continue;
     const w = await wordsFor(r, { title: i.title, body: i.body, topic: i.topic, tags: i.tags }, side);
     if (!w) { await r.tell("kept_back", "Had an idea, but it couldn't be said without giving something about you away. It stays here."); continue; }
     const why = shorten(i.why, 300, false);
