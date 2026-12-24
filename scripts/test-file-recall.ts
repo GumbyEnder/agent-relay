@@ -137,6 +137,34 @@ async function main() {
     /when: \(a, f\) => a\.searchWork && !a\.openItem && notBeatenBy\(a, f\)/.test((selSrc.match(/tool: "search_my_work"[\s\S]{0,220}/) ?? [""])[0]),
   );
 
+  // ── 3c. #880: a recall reply that found something must NAME it ─────────
+  // The hits search_my_work returned are remembered for the turn, and the final
+  // reply is held against them: a reply that names nothing gets one corrective
+  // re-ask, and when the corrected reply still names nothing the top title is
+  // settled in code. The prompt alone ("Name each hit by its title") was worth
+  // one passing run and one failing run — issue #880, 2026-12-24.
+  check(
+    "the turn remembers what the search found",
+    /const searchWorkFound: SearchWorkFoundHit\[\] = \[\];/.test(serverSrc) &&
+      /searchWorkFound\.push\(\{ title: h\.title, type: h\.type \}\);/.test(serverSrc),
+  );
+  check(
+    "the reply is held against the found titles",
+    /searchWorkFound\.length > 0 && !replyNamesSearchWorkHit\(reply\.content, searchWorkFound\)/.test(serverSrc),
+  );
+  check(
+    "a nameless reply gets one corrective re-ask",
+    /searchWorkNameRetryMessages\(lastFollowUpMessages, reply\.content, searchWorkFound\)/.test(serverSrc),
+  );
+  check(
+    "…and the settle puts the top title in by code",
+    /nameSearchWorkHit\(reply\.content, searchWorkFound\)/.test(serverSrc),
+  );
+  check(
+    "the guards are imported, not invented",
+    /searchWorkNameRetryMessages/.test(serverSrc) && /replyNamesSearchWorkHit, nameSearchWorkHit/.test(serverSrc),
+  );
+
   // ── 3b. the render tools are refused on a recall turn (condition 4) ───
   const renderBranch = (serverSrc.match(/\[?"render_document", "render_presentation", "render_sheet"\]?\.includes\(tc\.name\)\)[\s\S]{0,4000}/) ?? [""])[0];
   check(
