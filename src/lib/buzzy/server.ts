@@ -141,6 +141,7 @@ import { followThroughPromptLines } from "./followThrough";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
 import { readAloud, type Readout } from "./voiceReadout";
+import { heardNote } from "./voiceHush";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
 import { checkToolArguments, argumentRepairMessage } from "./toolSchemas";
 import { planDates, asksForSchedule, todayLocalIso, type PlanStepInput } from "./planDates";
@@ -540,6 +541,8 @@ export interface ChatRequest {
   onStage?: (s: { phase: string; label: string; etaMs?: number }) => void;
   /** Preferred audio voice for the voice lane. */
   voiceName?: string;
+  /** Live talk: the last words they heard before talking over the last reply; "" for none (voiceHush.ts). */
+  heard?: string | null;
   /** The composer's "Do it now" control. An explicit execute flag beats any
    *  phrase-matching: the person pressed a button that means "produce it". */
   execute?: boolean;
@@ -3767,6 +3770,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // The lying checks further down stay the guarantee; this exists so the audio
   // lane is not already speaking the wrong sentence before any text can repair it.
   const afterNotes: string[] = [];
+  const cutIn = heardNote(req.heard ?? null, lastReplyText);
+  if (cutIn) afterNotes.push(cutIn);
   // Building on the board this turn (pilot.ts ORCHESTRATE_USER_LINE says why it goes here).
   // buildsOnBoard and codeRequest are read above, where the tool decision is made.
   if (buildsOnBoard) {

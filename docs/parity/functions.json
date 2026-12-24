@@ -202,6 +202,26 @@
       "note": "Ported by the parity merge (7b94027): recorder in talk.html + server ASR on gpt-audio-mini, same as web."
     },
     {
+      "id": "voice.live",
+      "name": "Live talk — speaking and listening at once",
+      "owner": "buzzy",
+      "state": "web-only",
+      "web": {
+        "evidence": [
+          "public/buzzy/voice-duplex.js",
+          "src/lib/buzzy/voiceHush.ts"
+        ],
+        "routes": [
+          "/api/buzzy/voice"
+        ]
+      },
+      "desktop": {
+        "evidence": [],
+        "routes": []
+      },
+      "note": "Reaches the desktop line when it next takes main."
+    },
+    {
       "id": "listen.mode",
       "name": "Listen is a mode — survives reload and navigation",
       "owner": "buzzy",

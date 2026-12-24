@@ -97,6 +97,7 @@ export async function readAloud(
     let audible = false;
     let invalid = false;
     calls++;
+    speech.onPart?.({ at, len: part.length });
     try {
       const result = await complete(
         [
