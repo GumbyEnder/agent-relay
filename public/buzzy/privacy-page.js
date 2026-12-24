@@ -5,6 +5,7 @@
  *   #share   how much AI use it may spend   GET/PUT /api/buzzy/advocate       (advocateShare.ts)
  *   #asks    what waits for an answer       GET     /api/buzzy/approvals      (approvals.ts; card() is ask-bar.js's)
  *   #rules   what needs no asking           PUT     /api/buzzy/approvals/rules
+ *   #safety  the safety check               GET/POST /api/buzzy/advocate/safety (safetyCheck.ts)
  *   #did     what it did, the last answers  (the two above)
  *   #agents  keys for other agents          GET/POST/DELETE /api/buzzy/hive/keys
  *
@@ -270,6 +271,7 @@
       A = r.ok ? r.body : was;
       paintShare();
       if (!out(r)) note(at, r.ok ? saved : why(r), !r.ok);
+      if (r.ok) loadSafety();   // how often it checks by itself hangs on this
     });
   }
   function paintIfReady() { if (A) paintShare(); }
@@ -319,6 +321,7 @@
         c.remove();
         delete cards[a.id];
         $("paNoAsks").hidden = box.children.length > 0;
+        if (a.category === "security_check") loadSafety();   // a yes did it at once
         note($("paAsksNote"), came.text + (came.rule ? " " + came.rule : ""), came.mood === "trouble");
         if (had && next) next.querySelector(".bzq-title").focus();
       });
@@ -421,6 +424,7 @@
         if (out(r)) return;
         note(at, r.ok ? "Saved" : why(r), !r.ok);
         // "Never" also answers what was waiting of that kind.
+        if (r.ok && (change.category === "security_check" || change.upTo !== undefined)) loadSafety();
         if (r.ok && change.rule === "never") try { window.dispatchEvent(new CustomEvent("bz:asks")); } catch (_) { loadAsks(); }
       });
     });
@@ -450,7 +454,83 @@
     });
   }
 
-  // ── 6. keys for other agents ─────────────────────────────────────────────
+  // ── 6. the safety check ──────────────────────────────────────────────────
+  var LEVELS = { fix: "Fix this", look: "Have a look", fine: "Fine" };
+  function loadSafety() {
+    return api("GET", "advocate/safety").then(function (r) {
+      if (out(r)) return;
+      if (!r.ok) { note($("paSafeNote"), why(r), true); return; }
+      paintSafety(r.body);
+    });
+  }
+  function paintSafety(s) {
+    $("paSafeSays").hidden = !s.checkedAt;
+    $("paSafeSays").querySelector("b").textContent = s.says || "";
+    $("paSafeSays").querySelector("span").textContent = s.checkedAt ? "Last checked " + moment(s.checkedAt) + "." : "";
+    $("paRhythm").textContent = s.rhythm || "";
+    var ul = $("paSafe"), all = s.findings || [];
+    ul.textContent = "";
+    // The worst comes first (the server's order). What is fine waits behind one press: nobody has to read it.
+    var fine = all.filter(function (f) { return f.level === "fine"; });
+    all.forEach(function (f) { if (f.level !== "fine") ul.appendChild(safeLine(f)); });
+    function showFine() { fine.forEach(function (f) { ul.appendChild(safeLine(f)); }); }
+    if (!fine.length) return;
+    if (ul.hasAttribute("data-all")) { showFine(); return; }
+    var li = el("li");
+    li.appendChild(button("alt", "Show what is fine (" + fine.length + ")", function () {
+      li.remove();
+      ul.setAttribute("data-all", "");
+      showFine();
+      var first = ul.children[all.length - fine.length];
+      first.tabIndex = -1;
+      first.focus({ preventScroll: true });
+    }));
+    ul.appendChild(li);
+  }
+  function safeLine(f) {
+    var li = el("li");
+    li.setAttribute("data-level", LEVELS[f.level] ? f.level : "look");
+    li.appendChild(el("b", "", LEVELS[f.level] || LEVELS.look));
+    li.appendChild(el("h3", "", f.title));
+    li.appendChild(el("p", "", f.says));
+    var to = f.link && /^\/buzzy\/[a-z-]+(#[a-z]+)?$/.test(f.link.href) ? f.link : null;
+    if (to) {
+      var a = el("a", "pa-link", to.label);
+      a.href = to.href;
+      // A part of this very page: go there without opening the page again.
+      var part = /^\/buzzy\/privacy#(mode|share|asks|rules|safety|did|agents)$/.exec(to.href);
+      if (part) a.addEventListener("click", function (e) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        var head = $(part[1]).querySelector("h2");
+        $(part[1]).scrollIntoView();
+        head.tabIndex = -1;
+        head.focus({ preventScroll: true });
+      });
+      li.appendChild(a);
+    }
+    draggable(li, f.title, f.says);
+    return li;
+  }
+  $("paCheck").addEventListener("click", function () {
+    var b = this;
+    if (b.disabled) return;
+    b.disabled = true;
+    b.textContent = "Checking…";
+    note($("paSafeNote"), "");
+    api("POST", "advocate/safety").then(function (r) {
+      b.disabled = false;
+      b.textContent = "Check now";
+      if (document.activeElement === document.body) b.focus({ preventScroll: true });   // a disabled button lets go of the keyboard
+      if (out(r)) return;
+      if (!r.ok) { note($("paSafeNote"), why(r), true); return; }
+      paintSafety(r.body);
+      loadShare();         // it is in what BeeZilla did now
+      loadAsks();          // and a question about it is over
+    });
+  });
+
+  // ── 7. keys for other agents ─────────────────────────────────────────────
   function loadKeys() {
     return api("GET", "hive/keys").then(function (r) {
       if (out(r)) return;
@@ -573,9 +653,9 @@
   ["wheel", "touchmove", "pointerdown", "keydown"].forEach(function (type) {
     window.addEventListener(type, function () { reading = true; }, { once: true, passive: true });
   });
-  Promise.all([loadMode(), loadShare(), loadAsks(), loadKeys()]).then(function () {
+  Promise.all([loadMode(), loadShare(), loadAsks(), loadSafety(), loadKeys()]).then(function () {
     // The parts above it have their height now, so an address with a #part can go there.
-    var to = /^#(mode|share|asks|rules|did|agents)$/.test(location.hash) ? $(location.hash.slice(1)) : null;
+    var to = /^#(mode|share|asks|rules|safety|did|agents)$/.test(location.hash) ? $(location.hash.slice(1)) : null;
     if (to && page.isConnected && !reading) to.scrollIntoView();
   });
 })();

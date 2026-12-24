@@ -6,11 +6,11 @@
   <title>BeeZilla — Privacy and approvals</title>
   <!--
     Privacy and approvals (issue #874; docs/beezilla/HIVE.md): the one main setting, how much AI use BeeZilla
-    may spend on its own, what it asked, what it may do without asking, what it did, and keys for the
-    person's other agents. Owner, 2026-12-23: "security and privacy, that would have a series of approvals.
+    may spend on its own, what it asked, what it may do without asking, the safety check, what it did, and
+    keys for the person's other agents. Owner, 2026-12-23: "security and privacy, that would have a series of approvals.
     Actually, you know what? We'll just put under settings. That would have a list of approvals".
 
-    Every part has an address of its own (#mode, #share, #asks, #rules, #did, #agents). What it shows is the
+    Every part has an address of its own (#mode, #share, #asks, #rules, #safety, #did, #agents). What it shows is the
     server's; a change is saved at once and undone here if the server says no. The script is
     privacy-page.js (privacy.js is the same main setting in the Talk bar).
   -->
@@ -98,6 +98,21 @@
     .pa-rules .bzq-risk { margin: 4px 0; }
     .pa-rules .pa-note { grid-column: 1 / -1; min-height: 0; margin: 0; }
     .pa-rules .pa-note:empty { display: none; }
+
+    /* ── The safety check: a word says how it stands, the bar beside it only repeats it ── */
+    .pa-safe-says { margin-top: 14px !important; font-size: 18px; color: #FFFFFF; }
+    .pa-safe-says b { display: block; }
+    .pa-safe-says b:empty { display: none; }
+    .pa-safe { display: grid; gap: 14px; margin-top: 20px !important; }
+    .pa-safe:empty { display: none; }
+    .pa-safe > li[data-level] { padding: 12px 16px; border-left: 6px solid #5A5A5A; background: #141414; }
+    .pa-safe > li[data-level="fix"] { border-color: #FFB4AB; }
+    .pa-safe > li[data-level="look"] { border-color: var(--bz-yellow); }
+    .pa-safe b { color: #CFCFCF; }
+    .pa-safe [data-level="fix"] b { color: #FFB4AB; }
+    .pa-safe [data-level="look"] b { color: var(--bz-yellow); }
+    .pa-safe p { margin: 4px 0; }
+    .pa-safe a.pa-link { display: inline-block; padding: 10px 0; }
 
     /* ── What it did, and the keys ── */
     .pa-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 40px; margin-top: 12px; }
@@ -231,6 +246,18 @@
           </div>
           <ul class="pa-rules" id="paRules"></ul>
         </div>
+      </section>
+
+      <section class="pa-part" id="safety" aria-labelledby="paSafetyH">
+        <h2 id="paSafetyH">Safety check</h2>
+        <p class="pa-lede">BeeZilla looks at what you share, what can get into your account, and what may happen without asking you. It only looks: nothing leaves your account, and nothing is changed.</p>
+        <p class="pa-safe-says" id="paSafeSays" role="status" hidden><b></b><span></span></p>
+        <div class="pa-acts">
+          <button type="button" class="btn" id="paCheck">Check now</button>
+          <span class="pa-quiet" id="paRhythm"></span>
+        </div>
+        <p class="pa-note" id="paSafeNote" role="status"></p>
+        <ul class="pa-safe" id="paSafe"></ul>
       </section>
 
       <section class="pa-part" id="did" aria-labelledby="paDidH">

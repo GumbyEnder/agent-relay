@@ -156,6 +156,35 @@ const shown = (n) => !!n && n.getClientRects().length > 0;
   await w.pass(0);
   check("a refused number goes back", slider.value === "4" && w.text("#paUpToL") === "Fine up to risk 4" && w.text("#paUpToNote") === "Not now.");
 }
+// ── the safety check ─────────────────────────────────────────────────────
+{
+  const w = await open();
+  check("never checked: no day, no list, and a button", !shown(w.$("#paSafeSays")) && w.$$("#paSafe > li").length === 0 && w.text("#paCheck") === "Check now");
+  check("it says how often BeeZilla brings it up", w.text("#paRhythm").includes("once a month"));
+  w.press(w.$("#paCheck"));
+  check("while it checks, the button says so and can't be pressed twice", w.text("#paCheck") === "Checking…" && w.$("#paCheck").disabled);
+  await w.pass(0);
+  const lines = () => w.$$("#paSafe > li[data-level]");
+  check("then it says what came of it, and when", w.puts().join() === "POST advocate/safety" && shown(w.$("#paSafeSays")) && w.text("#paSafeSays").includes("1 thing to fix") && w.text("#paSafeSays").includes("Last checked") && w.text("#paCheck") === "Check now", w.puts());
+  check("the worst first, each with its word and one link", lines().map((l) => l.getAttribute("data-level")).join() === "fix,look" && lines()[0].textContent.startsWith("Fix this") && lines().every((l) => l.querySelectorAll("a").length === 1));
+  check("each can go to the Idea Board", JSON.parse(lines()[0].getAttribute("data-bz-card")).kind === "note");
+  w.press(w.button("Show what is fine (2)", "#paSafe"));
+  check("what is fine is behind one press, and the keyboard goes there", lines().length === 4 && w.doc.activeElement === lines()[2] && !w.button("Show what is fine (2)"));
+  const before = w.win.location.href;
+  w.press(lines()[1].querySelector("a"));
+  check("a link to a part of this page goes there without opening it again", w.doc.scrolledTo === w.$("#rules") && w.doc.activeElement === w.$("#paRulesH") && w.win.location.href === before);
+  w.press(w.rule("Check your set-up for safety").querySelector('[data-rule="never"]'));
+  await w.pass(0);
+  check("Never is said here too", w.text("#paRhythm").includes("you said Never"));
+  w.server.refuse = { status: 500, body: {} };
+  w.press(w.$("#paCheck"));
+  await w.pass(0);
+  check("a check that failed says so and keeps what was there", w.$("#paSafeNote").classList.contains("bad") && !w.$("#paCheck").disabled && lines().length === 2 + 2);
+}
+{
+  const w = await open({ checked: true }, "https://app.example/buzzy/privacy#safety");
+  check("the last one is there when the page opens, and #safety goes to it", w.text("#paSafeSays").includes("Last checked") && w.doc.scrolledTo === w.$("#safety"));
+}
 // ── what it did ──────────────────────────────────────────────────────────
 {
   const w = await open({ lately: 8 });
