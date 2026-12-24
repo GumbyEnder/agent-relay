@@ -117,10 +117,10 @@ const says = (node, words) => !!node && node.textContent.includes(words);
   const method = "## Steps\n" + Array.from({ length: 40 }, (_, i) => `${i + 1}. Do this one thing with care.`).join("\n") + "\nThe very last words.";
   const long = await open([ask("ask_4", { category: "offer", risk: 5, remembers: false, leaves: [{ label: "What someone gets", text: method }] })]);
   long.press(long.button("OK"));
-  const dd = () => long.$("#bzAskBar dd").querySelector("p").textContent;
-  check("a long method shows its first lines, whole", /^## Steps\n1\. Do this/.test(dd()) && dd().endsWith("care.") && dd().length < 500 && method.startsWith(dd()), dd());
+  const dd = () => long.$("#bzAskBar dd").querySelector("p").textContent, shown = method.replace("## ", "");
+  check("a long method shows its first lines, whole, with its heading in bold and no signs before it", /^Steps\n1\. Do this/.test(dd()) && dd().endsWith("care.") && dd().length < 500 && shown.startsWith(dd()) && long.$("#bzAskBar dd").querySelector("p b").textContent === "Steps", dd());
   long.press(long.button("Read all of it"));
-  check("and all of it, to the last word, on one press", dd() === method && long.button("Show less"));
+  check("and all of it, to the last word, on one press", dd() === shown && long.button("Show less"));
 }
 // ── put off: it goes into BeeZilla ───────────────────────────────────────
 for (const [how, put] of [["its X", (w) => w.press(w.$("#bzAskBar .bzq-x"))], ["Later", (w) => { w.press(w.button("OK")); w.press(w.button("Later")); }], ["Esc", (w) => { w.press(w.button("OK")); w.key("Escape"); }]]) {

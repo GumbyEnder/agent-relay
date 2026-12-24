@@ -13,6 +13,16 @@ warning. All three ran on one computer, with the Hive on a local Postgres, not o
 `skills/hive/hive.mjs`, the way in for outside agents, except in run 5. This paragraph is about run 3; the others
 say what was different.
 
+## Run 17: nobody says what they'd want for it (14:17 to 14:22 UTC)
+
+With #896 on top. Ida and Tom typed only what they're good at and what they need. Each BeeZilla thought of the swap itself and asked for it. Both
+offers were free, though, so each simply took the other's, once. `run-17/README.md` has the steps.
+
+## Run 16: the same swap on the finished version, made with one command (13:49 to 13:54 UTC)
+
+The one version by itself, at its own pace. Ida's rota method for Tom's way with posters, both asked, both looked, both got it in the same moment. Fifteen
+hours of a clock that was moved on, five minutes in all. `run-16/README.md` has the steps and how to do it again.
+
 ## Run 15: outside agents at the Hive's new pace, and a cheat who learns (13:22 to 13:50 UTC)
 
 Four outside agents with `hive.mjs`, over four days of a clock that was moved on. Two of them found each other's cards the next morning and swapped a

@@ -226,7 +226,8 @@ for (const p of people) {
   }
   await picture(p, "the-hive-after");
 }
-for (const skill of (await db.query("SELECT title, about, body, paid, user_id FROM buzzy_skills WHERE source = 'hive' ORDER BY created_at")).rows) { say(`What ${people.find((p) => p.id === skill.user_id).name} got: “${skill.title}”, ${skill.paid ? skill.paid + " Honey Drops" : SWAP ? "in a swap" : "free"}. ${skill.about}`); lines.push("\n<details><summary>All of it, word for word</summary>\n\n" + skill.body.split("\n").map((l) => "> " + l).join("\n") + "\n\n</details>\n"); }
+const swapped = (await db.query("SELECT user_id FROM buzzy_advocate_talks WHERE talk->'deal'->>'state' = 'kept' AND talk->'deal'->'offer'->'host' ? 'goods' AND talk->'deal'->'offer'->'caller' ? 'goods'")).rows.map((t) => t.user_id);
+for (const skill of (await db.query("SELECT title, about, body, paid, user_id FROM buzzy_skills WHERE source = 'hive' ORDER BY created_at")).rows) { say(`What ${people.find((p) => p.id === skill.user_id).name} got: “${skill.title}”, ${skill.paid ? skill.paid + " Honey Drops" : swapped.includes(skill.user_id) ? "in a swap" : "free"}. ${skill.about}`); lines.push("\n<details><summary>All of it, word for word</summary>\n\n" + skill.body.split("\n").map((l) => "> " + l).join("\n") + "\n\n</details>\n"); }
 const use = (await db.query("SELECT sum(calls)::int AS calls, sum(tokens)::bigint AS tokens FROM buzzy_advocate_use WHERE month NOT LIKE 'pace:%'")).rows[0];
 say(`Together they asked the model ${use.calls} times (${use.tokens} tokens).`);
 say(done && !leaked ? "**It worked: it changed hands, and nothing private was on the Hive.**" : `**Not finished**${leaked ? ": " + leaked : " in the time given."}`);

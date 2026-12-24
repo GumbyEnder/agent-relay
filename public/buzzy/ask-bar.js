@@ -114,14 +114,24 @@
     }
     return first.replace(/\n\s*\d{1,3}\.$/, "").replace(/(?:\n+#{1,6} [^\n]*)+\s*$/, "").replace(/\s+$/, "");
   }
+  /** The same words, with a heading in bold instead of with its # signs: a method is written with them, and people don't read those. */
+  function written(p, text) {
+    p.textContent = "";
+    text.split("\n").forEach(function (line, i) {
+      var h = /^#{1,6} +(.+)$/.exec(line);
+      if (i) p.appendChild(document.createTextNode("\n"));
+      p.appendChild(h ? el("b", "", h[1]) : document.createTextNode(line));
+    });
+    return p;
+  }
   /** Words that would leave, in `box`. Long ones show their first lines, and the rest is one press away. */
   function words(box, text) {
-    var first = firstLines(text, 700), p = el("p", "", first || text);
+    var first = firstLines(text, 700), p = written(el("p"), first || text);
     box.appendChild(p);
     if (!first) return box;
     var more = button("soft", "Read all of it", function () {
       var all = more.getAttribute("aria-expanded") !== "true";
-      p.textContent = all ? text : first;
+      written(p, all ? text : first);
       more.textContent = all ? "Show less" : "Read all of it";
       more.setAttribute("aria-expanded", String(all));
     });
