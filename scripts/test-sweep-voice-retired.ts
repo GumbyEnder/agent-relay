@@ -39,6 +39,7 @@ const GONE: Record<string, () => Response> = {
   "410": () => Response.json({ error: { message: "This model has been shut down." } }, { status: 410 }),
   "400, not a valid model": () => Response.json({ error: { message: "openai/gpt-audio-mini is not a valid model ID", code: 400 } }, { status: 400 }),
   "503, nobody serves it": () => Response.json({ error: { message: "No endpoints found for openai/gpt-audio-mini.", code: 503 } }, { status: 503 }),
+  "502, through BeeZilla's own gateway": () => Response.json({ ok: false, code: "provider_error", error: "inference provider answered 404" }, { status: 502 }),
   "200, then an error in the stream": () => stream(frame({ error: { code: 404, message: "No endpoints found for openai/gpt-audio-mini." }, choices: [{ delta: {}, finish_reason: "error" }] })),
 };
 

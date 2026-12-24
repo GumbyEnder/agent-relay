@@ -56,13 +56,14 @@ export class VoiceGoneError extends Error {
 /**
  * Does this refusal say that the model is no more? A busy provider, a wrong key or an empty account
  * does not. Once its last day has come, any refusal but those counts: a gateway may put it any way.
+ * BeeZilla's own gateway, which the app on a computer goes through, only passes the number on.
  */
 export function saysModelGone(status: number, words: string, model: string): boolean {
   if (status === 404 || status === 410) return true;
   if (status === 401 || status === 402 || status === 429) return false;
-  if (/not a valid model|model_not_found|no (?:endpoints|allowed providers)\b|\bmodel\b[^.]{0,100}(?:not found|not exist|no longer|deprecated|retired|discontinued|shut ?down)/i.test(words)) return true;
+  if (/not a valid model|model_not_found|no (?:endpoints|allowed providers)\b|\banswered 4(?:04|10)\b|\bmodel\b[^.]{0,100}(?:not found|not exist|no longer|deprecated|retired|discontinued|shut ?down)/i.test(words)) return true;
   const end = voiceRetirement(model);
-  return !!end && status >= 400 && Date.now() >= Date.parse(end.day);
+  return !!end && status >= 400 && status !== 403 && Date.now() >= Date.parse(end.day);
 }
 
 /** When neither model speaks both are asked again after this long, so a voice that comes back is heard. */
