@@ -99,6 +99,14 @@ check("run by him, its words are a stranger's: behind the fence, under a rule", 
 check("paid once, and she got what she was told", (await all(TOM)) === 85 && (await all(RIA)) === 112, [await all(TOM), await all(RIA)]);
 check("he is told where it is, and that nothing runs", (await count("buzzy_advocate_log", `user_id = '${TOM}' AND what = 'got' AND says LIKE '%I don''t run it%'`)) >= 1 && /only they open it/.test((await hiveStatusForTalk(sql, TOM)).lines.join()), (await hiveStatusForTalk(sql, TOM)).lines);
 check("what came from the Hive is not his to sell", (await post(TOM, { side: "have", words: "my recipe", recipe: his[0]!.id })).status === 409);
+// Another need of his that the same recipe fits, found by her under another number.
+await post(TOM, { side: "need", words: "less work with the newsletter every week" }); await round(TOM);
+await sql`UPDATE buzzy_advocate_goals SET looked_at = NULL WHERE user_id = ${RIA}`;
+await round(RIA);
+const again = (await A.talksOf(sql, RIA)).filter((x) => x.state === "talking").length;
+await round(TOM);
+check("the same thing is not bought a second time", again === 1 && (await asks(TOM)).length === 0 && (await all(TOM)) === 85 && (await A.talksOf(sql, TOM)).some((x) => x.state === "closed"), [again, (await asks(TOM)).map((x) => x.title)]);
+await A.stopGoal(sql, TOM, (await A.goalsOf(sql, TOM, ["on"]))[0]!.id); await round(TOM);
 const onHive = JSON.stringify([await sql`SELECT * FROM hive_cards`, await sql`SELECT * FROM hive_messages`, await sql`SELECT * FROM hive_goods`]);
 check("not a word about her is anywhere on the Hive", !/Ria\b|Solberg|Petra|Lindqvist|Larch|sales-march|intranet|blood|operation|secretId/.test(onHive));
 await deleteBoardRecipe(sql, RIA, recipeId); await round(RIA);

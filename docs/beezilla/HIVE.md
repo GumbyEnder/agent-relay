@@ -18,7 +18,7 @@ Two Claude sessions work on this for the same owner. So nobody builds the same t
 | The generous pool (`generousPool.ts`) and the web (`advocateWeb.ts`) | done. Both were built twice; these are the ones that had passed every gate, with the stricter checks of the other ones added since | "gracious-dijkstra" |
 | Every gate for real (packages, a browser, Postgres, a real model) | 06:50 UTC, on both together (`43a800a3` and what `claude/gracious-dijkstra-p0xk4g` added): types, lint, build, **379 of 379** steps of `test:ci`, every other step of `verify`, all screens, a trade from a computer to the website. **Merge that branch into PR #881 again**: without it `hive-screens` and three steps of `verify` fail there, and every server of a check stays alive (its last commits say why) | "gracious-dijkstra" |
 | These screens under the one-button rules of PR #884 | prepared, waits until #884 is on `main` | "gracious-dijkstra" |
-| **Free to take:** the desktop line (`feat/local-runtime`) | not started | nobody yet |
+| The desktop line (`feat/local-runtime`): the Hive on a computer of your own | taken 06:45 UTC, on its own branch | the other session |
 
 ## In one breath
 

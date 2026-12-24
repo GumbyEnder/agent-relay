@@ -876,10 +876,14 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
   if (!fits) return;
   const picks = (Array.isArray(fits.json.picks) ? fits.json.picks : []) as Array<Record<string, unknown>>;
   const purse = await honeyOf(r.sql, r.userId);
+  // Two needs can lead to the same thing, offered under two numbers. What they have from the Hive already isn't got a second time.
+  const had = new Set((await listSkills(r.sql, r.userId)).filter((s) => s.source === "hive" && s.kind !== "work").map((s) => s.kind + ":" + s.title));
   const list: Array<Candidate & { why: string; gives: string | null }> = [];
   for (const p of picks) {
     const t = offered[Math.trunc(Number(p.card)) - 1];
     if (!t || !(Number(p.fit) >= 50) || list.some((c) => c.talk === t.id)) continue;
+    const theirs = t.talk!.offer!.offer[other(t.you)];
+    if ("goods" in theirs && had.has(theirs.goods.kind + ":" + theirs.goods.title)) continue;
     const mine = t.talk!.offer!.offer[t.you];
     const honey = "honey" in mine ? mine.honey : 0;
     if (honey && (g.limits.onlyFree || (g.limits.honey !== null && honey > g.limits.honey))) continue;
