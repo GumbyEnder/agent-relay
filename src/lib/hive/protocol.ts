@@ -242,8 +242,8 @@ export function clean(v: unknown, max: number, lines = true): string {
   s = lines ? s.replace(/(?<![ \t])[ \t]+\n/g, "\n").replace(/\n{4,}/g, "\n\n\n") : s.replace(/\s+/g, " ");
   return s.trim().slice(0, max).replace(LONE_SURROGATE, "").trim();
 }
-/** Where a sentence ends: not after the number of a step ("3."), and not after one letter ("e.g."). */
-const SENTENCE_END = /(?<!(?:^|\s)\d{1,3})(?<![.\s]\p{L})[.!?…]+["'”’»)\]]*(?=\s)|\S(?=\n\s*(?:\n|#|[-*•]\s|\d{1,3}[.)]\s))/gu;
+/** Where a sentence ends: not after the number of a step ("3."), and not after one letter ("e.g."). A row of dots is looked at once, from its start. */
+const SENTENCE_END = /(?<!(?:^|\s)\d{1,3})(?<![.\s]\p{L})(?<![.!?…])[.!?…]+["'”’»)\]]*(?=\s)|\S(?=\n\s*(?:\n|#|[-*•]\s|\d{1,3}[.)]\s))/gu;
 /**
  * clean(), for words somebody is going to read: what is too long ends where a sentence does, or else between two
  * words with "…" behind it. In a run with real agents a method was offered to people as "…checking it at 16 pixels, a".
