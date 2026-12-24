@@ -341,6 +341,62 @@ export function isDiagramRequest(message: string): boolean {
 }
 
 /**
+ * Is this a request for a DATA CHART — a pie, a bar, a line — of data the owner has
+ * in hand? (CR-46 slice 3, issue #600.)
+ *
+ * "Make me a pie chart of my sales" is an ORDER to make a deliverable, exactly like
+ * "sketch the funnel" is for the diagram detector above. Before this existed, a chart
+ * ask only opened the gate (the renderer sat behind the general draft gate), so the
+ * model was free to answer with prose and never cut the chart — the ask dodged the
+ * tool. This makes the chart ask forceable the same way the diagram ask is: the
+ * harness reads the ask, and selectTools' FORCED_RULES pins render_infographic when
+ * the rows are in hand.
+ *
+ * The same discipline as isDiagramRequest, and the same exits:
+ *   - questions are dropped first ("how do I make a pie chart in Excel?");
+ *   - a DIAGRAM ask is never a chart ask — "flow chart", "org chart" belong to
+ *     draw_board, and isDiagramRequest owns those nouns (checked FIRST, before the
+ *     word "chart" gets a vote);
+ *   - a VIDEO ask is never a chart ask — "chart race" is a recipe, not a chart;
+ *   - a 3D ask is never a chart ask (is3dRequest owns it);
+ *   - an explicit DOCUMENT ask ("make me a pie chart as a PDF") is the document
+ *     renderer's turn: render_document outranks the chart in FORCED_RULES, and the
+ *     model can still cut the chart in the second round.
+ * The FORCE is narrower than this predicate: selectTools pins the tool only when a
+ * PASTED table is in hand (facts.hasTable), because a chart needs rows — a chart ask
+ * with no data must ask for data, not invent numbers. An uploaded file is read by
+ * read_table first; its rows ground the chart through the tool output, not a forced
+ * first call.
+ *
+ * Pure (no model, no DB) so the harness gate and any test share one answer.
+ */
+export function isChartRequest(message: string): boolean {
+  const m = String(message || "");
+  if (!m.trim()) return false;
+  // The other makers own their nouns first — order matters, not just precedence.
+  if (isDiagramRequest(m) || isExplicitDocumentRequest(m)) return false;
+  if (videoAsk(m) !== null) return false;
+  if (is3dRequest(m)) return false;
+  // A chart NOUN with a kind names the deliverable outright: "pie chart", "bar graph",
+  // "line chart", "column chart", "donut chart". "histogram" is the kind and the noun.
+  const KIND = /\b(line|bar|columns?|pies?|donuts?|histograms?)\b/i;
+  const CHART = /\b(charts?|graphs?|plots?)\b/i;
+  // A making verb takes the chart as its object: "make a chart", "show me a chart",
+  // "give me a graph of the trend".
+  const MAKE = /\b(make|create|build|produce|render|draw|give me|show me)\b/i;
+  // The chart as a TRANSITIVE VERB is the owner's own imperative: "chart my sales",
+  // "graph the trend", "plot this".
+  const CHART_VERB = /\b(charts?|graphs?|plots?)\s+(?:this|that|the|my|your|us|up|of|by|from|for|with|into|per)\b/i;
+  return orders(m).some(
+    (s) =>
+      (KIND.test(s) && CHART.test(s)) ||
+      /\bhistograms?\b/i.test(s) ||
+      (MAKE.test(s) && CHART.test(s)) ||
+      CHART_VERB.test(s),
+  );
+}
+
+/**
  * Is this a request to MAKE A VIDEO — and which of the five recipes?
  *
  * The kit brief is explicit about why this exists: "Make me an infographic /
