@@ -40,8 +40,9 @@ const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? on
 
 /** Said in the window and held true by test-sweep-board-sharing.ts. */
 export const SAYS = {
-  lockdown: "Lockdown is on, so nothing goes outside. Change the mode first, on the Talk bar.",
+  lockdown: "Lockdown is on, so nothing goes outside. Change your main setting first.",
   empty: "Put something on the board first.",
+  first: "Say something to BeeZilla first. Then this board can be shared.",
   noTeam: "Nobody is in your business here yet. Invite them first: Share on a document, then Selected team.",
   world: "Everyone signed in to BeeZilla can look at it and build on a copy.",
   open: "Open is on, so all your boards are shared with everyone.",
@@ -70,9 +71,10 @@ async function now(sql: Sql, userId: string, board: string): Promise<Now> {
 const whatShows = (n: Now) => count(n.cards, "card") + (n.files ? ` and ${count(n.files, "file")} (pictures, music, videos, 3D models)` : "");
 const stays = "Your conversation stays private.";
 
-function waysOf(n: Now, here: boolean): { world: Way; business: Way; link: Way } {
+function waysOf(n: Now, here: boolean, board: string): { world: Way; business: Way; link: Way } {
   const people = count(n.team, "person", "people");
-  const stop = !here ? SHARING_NOT_HERE : !n.cards ? SAYS.empty : "";
+  // The blank board in front of a new conversation belongs to nothing yet (openBoards.ts ofConversation).
+  const stop = !here ? SHARING_NOT_HERE : board === SCRATCH_BOARD ? SAYS.first : !n.cards ? SAYS.empty : "";
   const outside = !here ? SHARING_NOT_HERE : n.mode === "lockdown" ? SAYS.lockdown : "";
   const worldStop = outside || stop;
   const businessStop = stop || (!n.team ? SAYS.noTeam : "");
@@ -91,7 +93,7 @@ function waysOf(n: Now, here: boolean): { world: Way; business: Way; link: Way }
 
 async function shown(sql: Sql, userId: string, board: string, here: boolean): Promise<Reply> {
   const n = await now(sql, userId, board);
-  return reply(200, { ok: true, board, mode: n.mode, cards: n.cards, team: n.team, ...waysOf(n, here) });
+  return reply(200, { ok: true, board, mode: n.mode, cards: n.cards, team: n.team, ...waysOf(n, here, board) });
 }
 
 /** One switch on or off. The board gets a name of its own the first time, and loses it when nothing is on. */
@@ -131,9 +133,7 @@ export async function boardSharingRoute(
   if (off.length) await set(sql, userId, board, off.includes("world") ? false : null, off.includes("business") ? false : null);
   const on = asked.filter((w) => body[w] === true);
   if (on.length) {
-    // The blank board in front of a new conversation belongs to nothing yet (openBoards.ts ofConversation).
-    if (board === SCRATCH_BOARD) return said(409, "no_conversation", "Say something to BeeZilla first. Then this board can be shared.");
-    const ways = waysOf(await now(sql, userId, board), here);
+    const ways = waysOf(await now(sql, userId, board), here, board);
     const refused = on.find((w) => !ways[w].can && !ways[w].on);
     if (refused) return said(409, "cant_share", ways[refused].says, { way: refused });
     const fresh = on.filter((w) => !ways[w].on);

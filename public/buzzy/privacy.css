@@ -125,6 +125,9 @@
 /* What the chosen mode does, in the owner's words: big enough to read without leaning in. */
 .pp-desc { margin: 0.75rem 0.15rem 0; color: #E0E0E0; font-size: 1rem; line-height: 1.5; }
 
+.pp-more { display: inline-flex; align-items: center; min-height: 44px; margin: 0.35rem 0.15rem 0; color: #F2F2F2; font-size: 1rem; text-decoration: underline; text-underline-offset: 3px; }
+.pp-more:hover, .pp-more:focus-visible { color: #fff; text-decoration-thickness: 2px; }
+
 /* Minimised: the mode stays in view as a small pill (reference: "Open to the world"). */
 .privacy-chip {
   display: inline-flex;

@@ -11,7 +11,8 @@
  *   1. Changes sent to you  (See what changes · Accept · Decline)        every mode
  *   2. Opportunities for you                                             Advocate only
  *   3. Boards you built on  (Open · Send back my changes)
- *   4. Shared by people in Open  (Look · Build on it)
+ *   4. From your business  (Look · Build on it), what the people whose team you are on share with it
+ *   5. Shared by people in Open  (Look · Build on it)
  * Lockdown: only section 1.  The desktop app has nobody to share with: it says so, nothing else.
  * No paragraphs of explanation (owner, 2026-12-02: "You can't just have large text walls in
  * anything like that. It's just not okay."): an empty section is not shown at all, and what a
@@ -536,7 +537,22 @@
       return sec;
     }
 
-    // ── Section 4: shared by people in Open ────────────────────────────
+    // ── Section 4: from your business ───────────────────────────────────
+    // "share with my business" (owner, 2026-12-23): each board under its owner's own name.
+    function businessSection(list) {
+      var sec = make("section", "obd-sec");
+      sec.setAttribute("aria-labelledby", "obdHBiz");
+      var h = make("h2", "obd-h", "From your business");
+      h.id = "obdHBiz";
+      h.title = "Boards people share with the business you are in. Only the people in it can see them.";
+      sec.appendChild(h);
+      var grid = make("div", "obd-grid");
+      list.forEach(function (b) { grid.appendChild(boardCard(b)); });
+      sec.appendChild(grid);
+      return sec;
+    }
+
+    // ── Section 5: shared by people in Open ────────────────────────────
     function sharedSection(data, m) {
       var others = (Array.isArray(data.boards) ? data.boards : []).filter(function (b) { return !b.mine; });
       if (!others.length) return null;
@@ -578,11 +594,13 @@
         jobs.push(api("GET", BASE));
         jobs.push(api("GET", BASE + "/builds"));
         if (m === "advocate") jobs.push(api("GET", BASE + "/opportunities"));
+        jobs.push(api("GET", BASE + "/business"));   // always the last one
       }
       return Promise.all(jobs).then(function (r) {
         if (dead || my !== seq) return;
         clear(root);
-        var changes = r[0], boards = r[1], builds = r[2], opps = r[3];
+        var changes = r[0], boards = r[1], builds = r[2], opps = m === "advocate" ? r[3] : undefined;
+        var business = lock ? null : r[r.length - 1];
         // The desktop app has no one to share with: say that, and nothing else.
         if (boards && boards.status === 409) {
           root.appendChild(make("p", "obd-note", sentence(boards)));
@@ -613,6 +631,9 @@
           } else if (builds.status !== 403) {
             root.appendChild(problem(sentence(builds)));
           }
+        }
+        if (business && business.ok && Array.isArray(business.data.boards) && business.data.boards.length) {
+          root.appendChild(businessSection(business.data.boards));
         }
         if (boards) {
           if (boards.ok) {

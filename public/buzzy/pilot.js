@@ -67,12 +67,17 @@
         // its own Fold away): the switch stays in the page, out of sight.
         return [{ sel: "#boardToggle", name: "the Idea Board", hiddenOk: true, already: function (el) { return pressed(el) === (v === "open"); } }];
       case "privacy":
+        // The mode is one main setting on the Talk bar, not on the board (owner, 2026-12-23): with
+        // the board open its button is out of sight. A safer mode is set from there all the same;
+        // Open asks a question first, so the board folds away to show it.
+        var onBoard = document.documentElement.classList.contains("ob-open");
         var steps = [
-          { sel: "#privacyBtn", name: "the Privacy button", already: function () { var p = document.getElementById("privacyPop"); return !!p && !p.classList.contains("hidden"); } },
-          { sel: '.pp-slider [data-mode="' + v + '"]', name: "“" + cap(v) + "”" },
+          { sel: "#privacyBtn", name: "the Privacy button", hiddenOk: v !== "open", already: function () { var p = document.getElementById("privacyPop"); return !!p && !p.classList.contains("hidden"); } },
+          { sel: '.pp-slider [data-mode="' + v + '"]', name: "“" + cap(v) + "”", hiddenOk: v !== "open" },
         ];
+        if (v === "open" && onBoard) steps.unshift({ sel: "#boardToggle", name: "Fold away", hiddenOk: true, already: function (el) { return !pressed(el); } });
         // Open asks first: leave the question on screen for the person to answer.
-        if (v !== "open") steps.push({ sel: "#privacyClose", name: "Close", optional: true });
+        if (v !== "open") steps.push({ sel: "#privacyClose", name: "Close", hiddenOk: true });
         return steps;
       case "history":
         return [{ sel: '[data-tab="history"]', name: "History, under the search bar" }];

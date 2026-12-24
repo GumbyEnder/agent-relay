@@ -75,7 +75,7 @@ for (const [who, id, what] of [["eve", "s_cake", "somebody else's board"], ["ana
   check(what + " is simply not there", a.status === 404 && b.status === 404 && JSON.stringify(a.body) === JSON.stringify(b.body), [a, b]);
 }
 check("an empty board can't be shared, and says why", (await share("ana", "PUT", "s_empty", { world: true, confirm: true })).body.code === "cant_share");
-check("the board before a conversation can't be shared yet", (await share("ana", "PUT", "talk", { world: true, confirm: true })).status === 409);
+check("the board before a conversation can't be shared yet, and says why", /Say something to BeeZilla first/.test((await share("ana", "PUT", "talk", { world: true, confirm: true })).body.error));
 check("a wrong request is refused", (await share("ana", "PUT", "s_cake", { world: "yes", confirm: true })).status === 400 && (await share("ana", "PUT", "s_cake", { link: true })).status === 400);
 check("no other method", (await share("ana", "DELETE", "s_cake")).status === 405);
 
