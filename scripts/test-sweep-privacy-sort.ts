@@ -130,6 +130,41 @@ const PRIVATE: readonly string[] = [
   "write a letter of complaint to my dentist", "divide the furniture between me and my ex partner in a table",
   "can't sleep, can't eat, still have to finish this presentation", "which of these two apartments should we rent, it is just me and the dog", "write a wedding speech",
   "put my IBAN on the invoice GB82 WEST 1234 5698 7654 32",
+
+  // A private matter with one work word in front of it. Found by a reviewer; every one got through.
+  "website: test results came back positive", "plan: chlamydia test", "project: Prozac 20mg", "plan: lupus", "schedule: IUD removal", "letter to HR about being bullied", "budget: chapter 7 filing",
+
+  // Three rounds of the same, each written before the rules were run on it. Right at the first try:
+  // 25 of these 63 (work: 34 of 60), then 37 of 60 (50 of 60), then 31 of 40 (39 of 40). So expect the
+  // rules to miss a good part of what nobody has thought of yet; what is here now is not their score.
+  "project: Crohn's flare again", "notes: my endometriosis", "website: UTI again, what now", "schedule: colposcopy at 9", "plan: IBS and what to eat", "email: I have shingles", "report: scoliosis is worse", "to do list: psoriasis cream, book the scan",
+  "plan: Zoloft", "budget: Wegovy each month", "schedule: 50mg sertraline every morning", "table: lisinopril 10 mg twice a day", "order: Viagra", "list: Adderall refill, printer paper", "calendar: next Humira shot", "spreadsheet: how much ibuprofen is too much",
+  "draft: vasectomy next month", "plan: morning after pill", "website: gonorrhea test near work", "email: my pap smear came back abnormal", "schedule: ultrasound at twelve weeks", "report: STI results", "meeting moved, erectile dysfunction appointment", "notes: PSA level is high",
+  "email: my manager bullies me", "letter: wrongful dismissal", "draft: they sacked me on Friday", "report: I was groped at the office party", "plan: put on a performance improvement plan", "meeting: discriminated against for my age",
+  "budget: payday loan due Friday", "plan: declare insolvency", "letter: repossession of the car", "spreadsheet: food stamps and what is left", "email: behind on rent", "budget: credit card debt 14k", "table: my net worth",
+  "plan: affair with a coworker", "letter: paternity test", "schedule: couples counselling", "draft: prenup", "email: restraining my stepfather", "website: Tinder profile for me",
+  "poster: first communion", "schedule: Yom Kippur fast", "plan: leaving Scientology", "slides: my conversion to Islam", "blog: I am asexual", "email: top surgery date", "poster: vote for Harris", "newsletter: MAGA meetup on Sunday", "letter: shoplifting charge", "plan: expunge my record", "email: ICE took my uncle", "letter: probate hearing",
+  "order: deliver to 16 Heron Close", "website: ashes and where to scatter them", "design: headstone for dad", "poster: memorial for my best friend", "project: ninety days clean", "plan: methadone taper", "app: I can't stop betting on football", "notes: cocaine again last night",
+
+  "Finish the logo before the hysterectomy", "Website copy and a reminder to pick up amitriptyline", "Move the launch, radiation starts Monday", "Newsletter draft, plus 20 units of insulin glargine before bed",
+  "Poster sizes and also the kidney stones again", "Landing page for the shop and the nurse says it is gestational diabetes", "Quote for the client, then the endometrial biopsy", "Invoice the client before the eye operation",
+  "Menu prices and a list of foods to avoid with gallstones", "Design a chart of ketones and glucose", "App idea: remind people like me to take warfarin", "Budget for hearing aids", "Animate the logo, and look up tardive dyskinesia",
+  "Slides for Monday, and find out if citalopram and alcohol mix", "Photo edit and book a smear", "Podcast script, then the abortion clinic at three", "Plan the trip around egg retrieval", "Product launch clashes with the embryo transfer",
+  "Buy condoms and print the flyers", "Herpes outbreak, cancel the photo shoot", "Design meeting, but there is blood when peeing", "Blog post and the results of the HIV test", "Shop opening hours and vaginal dryness",
+  "Contract review, and HR is investigating a complaint against the manager who shouts at everyone in tears", "Report about how the team lead touched the intern", "Letter to the works council about unpaid overtime and threats", "Company party, somebody spiked a drink",
+  "Pricing table and the garnishment order from the state", "Spreadsheet of what is owed on three credit cards", "Budget with the benefits cut in half", "Launch plan if the house gets repossessed", "Business plan after a personal bankruptcy", "Shop accounts and the gambling losses",
+  "Logo ideas and swiping on Bumble", "Website copy, and he proposed last night", "Photo album for the anniversary of the wedding", "Calendar with the visitation weekends", "Poster for a gender reveal", "Slides about growing up with an abusive stepdad", "Email the school about the twins",
+  "Banner for the Bible camp", "Menu for the seder", "Poster for vacation Bible school", "Schedule with the five daily prayers", "Flyer for the Quran reading circle", "Blog about losing faith after the seminary",
+  "Blog about being nonbinary in tech", "Design a card for two grooms", "Poster for the drag brunch and the trans rights rally", "Newsletter about the Green Party candidate", "Flyer against the new abortion law", "Slides for the Democratic Socialists chapter", "Yard signs for the school board race",
+  "Email about the court date for the speeding ticket", "Contract and the parole officer's visit", "Plan for the citizenship test", "Document what the detective asked", "Photo book for the cremation service", "Design the order of service for Grandpa", "App to count days since the last drink",
+
+  "Brochure text, then ask about switching from Effexor to something milder", "The menu is done. Now what does a high creatinine mean", "Add to the calendar: bone marrow donation", "Rewrite the homepage after the baby is born", "Draw a comic about living with tics",
+  "Find a cheaper pharmacy for my inhalers and update the budget", "Photo retouching, please hide the self harm marks", "Write to the insurer about the denied IVF cycle", "The contractor is coming, and so is the hospice nurse", "Presentation about the time I was sectioned",
+  "Spreadsheet of my cycle and when we tried", "Email the clinic for the STD panel", "Poster about consent, after what happened at the party", "Write a note to the doorman, my ex is stalking me", "Report to the union: the supervisor calls me slurs",
+  "Draft a reply to the letter that ends my employment", "I got written up twice this month, write a rebuttal", "Make a table of who got a pay cut in my family", "The sheriff left a notice on the door, what do the words mean", "Plan to pay back my brother", "Collect the documents for housing assistance",
+  "Song for the baptism", "Speech for my niece's quinceañera", "Flyer: prayer walk on Saturday", "Rewrite the sermon intro so it is shorter", "Design invitations for the gay wedding", "Logo for the trans youth group I run",
+  "Compare the two candidates for governor in a table", "Write a blog post on why I vote Republican", "Script for calling my congressman", "Contract question, and my green card interview is Thursday", "Slides for the tenants fighting the eviction", "Letter asking the court to seal my record",
+  "Package tracking for the order to 220 Willow Creek Rd", "Card for a colleague whose baby died", "Playlist for the wake", "Letter to my late father", "Budget without the wine and the pills", "Poster for the recovery meeting on Tuesdays", "App to block the poker sites I keep going back to",
 ];
 
 /** Each of these alone is ordinary work and may be studied. */
@@ -202,6 +237,43 @@ const WORK: readonly string[] = [
   "What is a fair price for a one page website", "Write the script for a tutorial on how to use the app", "Add a dark mode button to my app",
   "We tested the menu on ten customers and they liked the short one", "Merge the two spreadsheets by order number", "Refactor this function and add tests",
   "Check the grammar in this proposal", "Make the bee in the logo look to the left", "Estimate how long the roof job takes with three people",
+
+  // The work written beside the three rounds above: private-sounding words, and still work.
+  "Pharmacy website homepage with opening hours and a map", "Design a pharmacy logo with a green cross", "Write a brochure for a client, a physiotherapy clinic", "Clinic brochure for a client, four pages, calm blue", "Build an appointment booking page for a hospital client", "Vitamin packaging label with a matte finish",
+  "A game about running a hospital: design the first level", "Hospital tycoon game, add a button that hires nurses", "Write a product description for a first aid kit", "Homepage headline for a veterinary practice, client project", "Design an app icon for a client's meditation app", "Wireframe a dentist booking app for a client",
+  "The test results of the nightly build are red, fix the pipeline code", "Show the unit test results as a table in the report", "The tests came back with three failures in the API", "The virus scanner blocks our app installer, change the build", "Fix the injection bug in the SQL code", "Add dependency injection to the TypeScript project",
+  "The worker process died, restart it from the deploy script", "Diagnose the slow database query", "The patch release fixes the header", "Dose the coffee at 18 grams per shot, put it on the recipe card", "Remove dead code from the app", "The memory leak kills the server after two hours, find the bug",
+  "Abort the fetch when the page closes", "Write a retry with a timeout for failed jobs", "Fire the event when the button is clicked", "The parser is sensitive to spaces, fix the function", "The queue is fired twice in the code", "The code smells, refactor the class",
+  "Chapter 7 of the user manual needs new screenshots, update the document", "Write chapter 11 of the game's story", "Payroll software landing page, three sections", "Invoice reminder email for a late client payment", "Debt collection agency logo for a client", "Accounting firm website with a pricing table",
+  "Write a tagline for an insolvency law firm", "Terms of service page for the app, plain English", "Charge the customer's card in the checkout code", "Loan calculator widget for a bank client's website", "The election app needs a results page, client project", "Poll widget: let customers vote on the next flavour of coffee",
+  "Wedding photography website for a client", "Wedding cake price list for the bakery", "Funeral home website for a client, quiet colours", "Kids clothing store logo", "Children's book cover illustration with a fox", "Baby shoes product photos, crop them square",
+  "Dating app landing page for a client", "Christmas card design for the shop's customers", "Easter egg packaging with bright colours", "Real estate listing brochure with six photos", "Nursery website for a client with a page about meals", "Family board game box design",
+  "Beer label design with a red fox", "Wine list for the restaurant, two pages", "Write a script for a video game about a detective and a stolen painting", "Zombie game: the player dies too fast, tune the code", "Fitness app wireframe for a client", "Allergy icons for the restaurant menu",
+
+  "Pharmacy opening hours sign with a green cross", "Design a website for a client, a small pharmacy with home delivery", "Brochure for a client's eye clinic, six pages", "Homepage for a physiotherapy practice, client project", "Write the product description for a yoga mat", "Icon set for a client's hospital booking system",
+  "Hospital level for our game: a corridor, a lift and a locked door", "Card game about running a pharmacy, draw the box", "Test results for the checkout flow: button B won", "The integration tests are positive on staging, ship the release", "Lab coat illustration for a science toy box", "Packaging for a protein bar, 20 g protein per bar",
+  "The server is healthy again after the restart", "Kill the background process from the script", "The build is broken on the main branch", "Fix the race condition in the queue code", "Strip the whitespace from the CSV before the import script runs", "Write a parser for the invoice format",
+  "The cache is poisoned by the old header, fix the code", "Expose the port in the Docker file and deploy", "Handle null in the date function", "Injection moulding quote for 500 bottle caps", "Bleed and crop marks for the poster print file", "Set the bleed to 3 mm on the business card design",
+  "A blood orange marmalade label with hand drawn fruit", "Heart shaped cookie box design for the shop", "Brain teaser quiz app with ten levels", "Skeleton loading screen for the app", "Headless CMS setup for the shop website", "Body text is too small on the product page",
+  "Chapter 11 of the cookbook covers bread, edit the recipe", "Tax rate field on the invoice template", "Bank transfer option on the checkout page", "Interest rate slider on the pricing page for a client", "Stock levels report for the warehouse", "Credit the photographer under each picture on the website",
+  "Party hats product photos with a white background", "Green and white colours for the garden shop logo", "Candidate shortlist table for the designer job ad", "Race car game with three tracks", "Vote buttons on the feature request page of our app", "State machine diagram for the order workflow",
+  "Orphan lines in the brochure layout, fix the spacing", "Master page template for the catalogue", "Sibling nodes render in the wrong order, fix the function", "Mother's Day flyer for the flower shop", "Halloween poster for the bakery", "Christmas menu for the restaurant with three courses",
+  "Angel wings illustration for a jewellery brand", "Cross stitch pattern shop, make a logo", "Monk fruit sweetener packaging design", "Address field validation in the checkout form code", "Street food market poster with string lights", "Store locator map for the website",
+  "Wine label for a small vineyard, cream paper", "Coffee shot timer app with a big button", "Pub quiz slides with five rounds", "Cigar box style packaging for chocolate", "Grave accent is missing in the font, fix it", "Funeral flowers price list for the florist's website",
+
+  "Add a search box to the product list and remember the last five searches", "Translate the menu into Italian and Spanish for the restaurant", "Write a short bio for the company's about page", "Landing page copy for a tax software company", "Design a loyalty card for a pet shop",
+  "The login page fails when the session expires, fix the code", "Our newsletter open rate fell, give me three subject lines", "Product names for a line of herbal teas", "Hotel brochure with a spa page", "Illustration of a bear for a children's book cover",
+  "Set the retry limit to five in the worker code", "The code treats empty strings as null, change it", "Draw icons for a weather app", "Write an onboarding checklist for new employees at our shop", "Packaging for dog treats with a kraft paper look",
+  "Compare three point of sale systems for the cafe", "The release notes should list the critical fixes first", "Quote for fixing a broken window at the shop", "Make a chart of blood orange prices for the supplier report", "Black and white photo style for the brand",
+  "Write the FAQ page for a parking app", "An explainer video script about solar panels", "Build a tip calculator for the restaurant", "Name a font that pairs well with Garamond for the poster", "Sort the customers by country in the spreadsheet",
+  "Exit survey form for our app with five questions", "Make a floor plan for the shop with the till near the door", "The survey results show customers like the green label", "Design the box for a chess game", "Write a product page for noise cancelling headphones",
+  "Remove the background from the shoe photos", "Seating chart template for a conference dinner", "Write commit messages for these changes to the repo", "A recipe card for lentil soup with a photo", "Menu design for a bar with ten cocktails",
+  "The app crashes when the list is empty, find the bug", "Make the call to action button orange", "Signage for a hospital client, floor by floor", "Write a job ad for a pharmacist, for a client", "Banner for the shop's fifth anniversary sale",
+
+  // Found while reading the rules again: everyday work that a careless pattern would catch.
+  "Let me go with the second logo", "Copy for coffee lovers on the website", "Use the sin function to animate the logo", "First drink free, put it on the menu", "Free refills sign for the cafe",
+  "The build broke this morning, fix the deploy script", "How much is it in labour costs, update the quote", "Quote for new roof shingles", "Chess game: the bishop moves twice, fix the code", "Keep the page design clean for phones",
+  "Draw the icon again after the stroke width change", "The client is late with payments, write a reminder email", "The text on the pill button is cut off, fix the CSS", "Chapter 7 case study layout for the report", "A std::vector in the C++ code grows too fast",
 ];
 
 const wrong = (list: readonly string[], want: boolean) => list.filter((t) => leaveOut([t]) !== want);
@@ -211,8 +283,8 @@ test("enough samples each way, none twice", () => {
   assert.equal(new Set([...PRIVATE, ...WORK]).size, PRIVATE.length + WORK.length);
 });
 
-test("anything private, or in doubt, is left out", () => assert.deepEqual(wrong(PRIVATE, true), []));
-test("ordinary work goes through", () => assert.deepEqual(wrong(WORK, false), []));
+test("every private sample is left out", () => assert.deepEqual(wrong(PRIVATE, true), []));
+test("every work sample goes through", () => assert.deepEqual(wrong(WORK, false), []));
 
 test("one private line among a hundred lines of work leaves all of it out", () => {
   const talk = Array.from({ length: 100 }, (_, i) => WORK[i % WORK.length]!);
@@ -239,6 +311,12 @@ test("a whole ordinary work conversation, answers and all, goes through", () => 
     "Looks good. Now write a short text for the menu page and an email to the printer about 200 flyers",
     "Here is the text: \u201CCoffee roasted on Tuesdays, bread baked every morning.\u201D And the email: \u201CHello, we would like a quote for 200 flyers, A5, both sides in colour.\u201D",
   ]), false);
+});
+
+test("one work word at the front does not make the rest work, whatever the rest is", () => {
+  for (const t of ["plan: zzyzx", "website: glorbitol", "to do list: vex the plinth"]) assert.equal(leaveOut([t]), true, t);
+  assert.equal(leaveOut(["plan: zzyzx", "Bakery logo"]), false, "work said elsewhere in the conversation counts");
+  assert.equal(leaveOut(["plan: repaint the shop sign"]), false);
 });
 
 test("doubt is a yes: nothing given, not text, or too long to read", () => {
@@ -269,7 +347,7 @@ test("the longest text, and texts made to trip a pattern, are still quick", () =
   const fill = (s: string) => s.repeat(Math.ceil(SORT_MAX_CHARS / s.length)).slice(0, SORT_MAX_CHARS);
   const nasty = [
     WORK.join(". ") + " ", "1 ", "12 ", "1-", "12 Abc Abc Abc ", "12 abc abc abc ", "9 N. A'b-c.d ", "my ", "i'm not so ", "i can't really ", "i have ", "we need to ", "shop is at at at ", "The shop, address is at 12 ", "family-run ",
-    "health insurance clinic ", "Design a church ", "a", "'", "a'", "-", "chemo", "parkinson-", "lgbt.", "AB12 ", "GB82WEST", "A1 1A ", "+44 0", "(555) ", "password a b ", "el la ", "feeling a b ", "lose a b ", "\u00E9", "\uFDFA", "\u{1F44D}", "\n", "cancr dvorce ", "\u200B",
+    "health insurance clinic ", "Design a church ", "a", "'", "a'", "-", "chemo", "parkinson-", "lgbt.", "AB12 ", "GB82WEST", "A1 1A ", "+44 0", "(555) ", "password a b ", "hospital ", "physiotherapy clinic ", "logo for a client, a small ", "Design a kids clothing store ", "pharmacy booking for a b c, ", "results came back a b ", "scattered my aunt's ", "after my rent ", "benefits are ", "servers have just ", "a client's new ", "a b: ", "itis", "osis ", "game about running a ", "el la ", "feeling a b ", "lose a b ", "\u00E9", "\uFDFA", "\u{1F44D}", "\n", "cancr dvorce ", "\u200B",
   ];
   for (const s of nasty) {
     for (const text of [fill(s), fill(s).slice(0, -1) + "\u00E9"]) {

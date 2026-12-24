@@ -34,7 +34,7 @@
  * sooner once TIDY_AFTER_NEW new things are waiting, when the brain is next opened (the panel
  * or the Memory tab); "Tidy now" runs it at once. Whatever the person moved, or a folder they
  * made, the tidy never touches. What it filed itself before a subject was retired stays too, and
- * something private gets no folder named after it (brainMap.ts, privacySort.ts).
+ * what the rules find private gets no folder named after it (brainMap.ts, privacySort.ts).
  *
  * Everything here is the person's own, scoped by user_id on every query; another account's
  * agent or folder is answered like one that does not exist.

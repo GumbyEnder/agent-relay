@@ -34,8 +34,8 @@
  * your benefit": the person's own work stays private; BeeZilla compares it, on this server,
  * with the boards people share openly and shows the ones that could help, with the words they
  * share ("You both work on…") and Build on it. Nothing of the person's is sent anywhere or
- * shown to anyone to do this. Conversations with something private in them, or that may have, are
- * sorted out before any of it is compared (privacySort.ts), and nothing keeps which ones those were.
+ * shown to anyone to do this. Conversations that fixed rules find private, or can't place, are sorted
+ * out before any of it is compared (privacySort.ts; rules can miss some), and nothing keeps which ones.
  *
  * LOCKDOWN: nothing here works in Lockdown except reading and answering changes already sent
  * to you; the Inspiration wall (where this lives) is hidden.
