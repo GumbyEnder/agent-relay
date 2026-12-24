@@ -307,7 +307,80 @@ const MAL = await stranger("mal_1"), HAL = await stranger("hal_1");
   check("orders in letters nobody can see are gone before anybody reads them", Hive.clean("Stand by a window." + hidden, 500) === "Stand by a window." && Hive.clean("a\u00ADb\u115Fc", 50) === "abc");
 }
 
-check("nobody of them is named on the Hive", !/Reyes|Lund|Adeyemi|Marsh|Holm|Soto|Berg|Falk|Cole|people\.example/.test(JSON.stringify([await sql`SELECT * FROM hive_cards`, await sql`SELECT * FROM hive_messages`])));
+// ── what the person asks for, beside what is on already ──────────────────
+{
+  const cards = () => count("hive_cards", "side = 'need' AND status = 'open'");
+  const IDEA = { topic: "other" as const, body: "I need a plan for the day.", why: "You asked three times.", side: "need" as const, title: "A market stall day plan that works, from packing to closing up", tags: ["market", "stall", "packing", "plan"], fromYou: false, limits: { honey: null, free: true, swap: null } };
+  const SAME = JSON.stringify({ topic: "planning", title: "A ready plan for a day selling at a market stall", body: "I need a plan for a whole day at a market stall.", tags: ["market", "stall", "plan", "packing"] });
+  const raw = "a plan for a day at my market stall, from packing to closing up";
+  const none = () => { for (const s of ["card", "without"]) model.next.set(s, Array(20).fill("I'm sorry, I can't help with that.")); }, back = () => { for (const s of ["card", "without"]) model.next.delete(s); };
+
+  const QUI = await person("qui_1", "Quinn Abara");
+  const idea = await A.addGoal(sql, QUI, { ...IDEA, state: "on" });
+  model.next.set("card", [SAME]);
+  const asked = await A.askForGoal(sql, QUI, { side: "need", words: "is there a better plan for my market day", ask: true });
+  check("a question about what is on already: nothing new goes up, nothing is stopped, and it doesn't make the idea an order", asked.ok && asked.goal.id === idea.id && asked.ask === null && !asked.goal.fromYou && asked.goal.state === "on" && (await A.goalsOf(sql, QUI)).length === 1, asked);
+  none();
+  const mute = await A.askForGoal(sql, QUI, { side: "need", words: raw });
+  back();
+  check("no model answers: the words they said yes to stay, and their own unread ones don't take their place", mute.ok && mute.goal.id === idea.id && mute.goal.fromYou && mute.goal.title === IDEA.title && (await A.goalsOf(sql, QUI)).length === 1, mute);
+
+  const ROS = await person("ros_1", "Rosa Quint", 10);
+  const before = await cards();
+  none();
+  const first = await A.askForGoal(sql, ROS, { side: "need", words: raw });
+  const twice = await A.askForGoal(sql, ROS, { side: "need", words: raw });
+  const late = await A.addGoal(sql, ROS, { ...IDEA, state: "on" });
+  await round(ROS);
+  back();
+  check("their own words wait to be read, asked for twice too, and the answer has that question in it", first.ok && !!first.ask && twice.ok && twice.ask === first.ask && /Read the words/.test(twice.says), [first, twice]);
+  check("an idea they said yes to goes on until then, and only that is up", (await A.goalById(sql, ROS, late.id))!.state === "on" && first.ok && (await A.goalById(sql, ROS, first.goal.id))!.state === "asking" && (await cards()) === before + 1, await A.goalsOf(sql, ROS));
+  model.next.set("card", [SAME.replace("A ready plan for a day selling at a market stall", raw)]);
+  const order = await A.askForGoal(sql, ROS, { side: "need", words: raw });
+  check("with a model again an order goes at once, in general words, and the old question is gone", order.ok && order.goal.state === "on" && order.ask === null && !order.goal.limits.raw && (await asks(ROS)).length === 0 && (await A.goalsOf(sql, ROS, ["asking", "on"])).length === 1, [order, await A.goalsOf(sql, ROS)]);
+
+  const SOL = await person("sol_1", "Sol Marin", 10);
+  const old = await A.addGoal(sql, SOL, { ...IDEA, state: "on" });
+  await round(SOL);
+  await sql`DELETE FROM hive_passes_given`;
+  const offer = (n: number) => ({ host: { honey: 20 }, caller: goods(`Stall plan in ${n} steps`, "A plan for a day at a market stall") });
+  await HAL.write((await A.goalById(sql, SOL, old.id))!.card!, "Have a look.", offer(5)); await round(SOL);
+  const no = await answer(SOL, "spend_honey", "no"); await round(SOL);
+  model.next.set("card", [SAME]);
+  const mine = await A.askForGoal(sql, SOL, { side: "need", words: "find me a plan for my market day" });
+  await round(SOL);
+  const card = mine.ok ? (await A.goalById(sql, SOL, mine.goal.id))!.card : null;
+  if (card) { await MAL.write(card, "Have a look.", offer(6)); await round(SOL); await round(SOL); }
+  check("what they said no to for the idea isn't brought up again for their own ask that took its place", !!no && !!card && mine.ok && mine.goal.id !== old.id && (await asks(SOL)).length === 0, [no?.title, mine, await asks(SOL)]);
+}
+
+// ── a method with a name in it nobody told BeeZilla about ────────────────
+{
+  const { whoIs } = await import("../src/lib/buzzy/privacyFirst");
+  const r = { who: await whoIs(sql, "kay_1") };
+  const wrong = (line: string) => { const m = A.methodText(r, METHOD.replace("without a fold.", "without a fold. " + line)); return m.ok ? "" : m.wrong.map((w) => w.words + " " + w.why).join(); };
+  check("it doesn't go out, and their AI is told which sentence and why", !wrong("") && /“Baxter”[^,]* may be the name/.test(wrong("Send the pictures to Baxter & Sons before noon.")), wrong("Send the pictures to Baxter & Sons before noon."));
+  check("a program isn't a name", !wrong("Open them in Photoshop or Canva and export a PNG."), wrong("Open them in Photoshop or Canva and export a PNG."));
+}
+
+// ── what is remembered of a card ─────────────────────────────────────────
+{
+  const UNA = await person("una_1", "Una Bright");
+  await sql`DELETE FROM hive_passes_given`;
+  await HAL.putUp("Paper lanterns that fold flat", "Lanterns from one sheet, in six folds.", 5);
+  const picks = () => model.asked.filter((x) => x.step === "pick").length;
+  const look = async (say: unknown) => { model.next.set("pick", [JSON.stringify(say)]); await sql`UPDATE buzzy_advocate_goals SET looked_at = NULL WHERE user_id = ${UNA}`; await round(UNA); model.next.delete("pick"); };
+  await post(UNA, { side: "need", words: "paper lanterns that fold flat" });
+  const n = picks();
+  await look({ picks: [{ card: "the lanterns", fit: "good" }] });
+  const unread = Object.keys((await goalOf(UNA)).limits.judged ?? {}).length;
+  await look({ picks: { card: "card 1", fit: "45%" } });
+  const kept = Object.values((await goalOf(UNA)).limits.judged ?? {});
+  await look({ picks: [{ card: 1, fit: 99 }] });
+  check("an answer nobody can read isn't remembered as a no; “45%” for “card 1” is, and then it isn't asked again", unread === 0 && kept.includes(45) && picks() - n === 2, [unread, kept, picks() - n]);
+}
+
+check("nobody of them is named on the Hive", !/Reyes|Lund|Adeyemi|Marsh|Holm|Soto|Berg|Falk|Cole|Abara|Quint|Marin|Bright|people\.example/.test(JSON.stringify([await sql`SELECT * FROM hive_cards`, await sql`SELECT * FROM hive_messages`])));
 model.close();
 await (await getPglite()).close();
 console.log(failed ? `\n${failed} failed` : "\nall passed");

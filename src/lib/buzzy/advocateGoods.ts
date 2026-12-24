@@ -357,9 +357,9 @@ export async function lookForWork(r: Round): Promise<void> {
   const same = "pieces:" + goodsPrint("pieces", JSON.stringify([skill.title, skill.about, ...cards.map((c) => [c.title, c.body])])).slice(0, 32);
   if ((await r.sql`SELECT 1 FROM buzzy_advocate_use WHERE user_id = ${r.userId} AND month = ${same}`).length) return;
   const t = await r.think(askPickNeeds({ title: skill.title, body: skill.about }, cards), { maxTokens: 400 });
-  const picks = t?.json.picks;
-  if (!picks || typeof picks !== "object") return;
-  const best = listOf(picks).filter((p) => outOf100(p.fit) >= 60).sort((a, b) => outOf100(b.fit) - outOf100(a.fit))[0];
+  // An answer nobody can read says nothing about them: then they are looked at again another day.
+  if (!t?.json.picks || typeof t.json.picks !== "object") return;
+  const best = listOf(t.json.picks).filter((p) => outOf100(p.fit) >= 60 && cards[Math.trunc(num(p.card)) - 1]).sort((a, b) => outOf100(b.fit) - outOf100(a.fit))[0];
   if (!best) {
     await r.sql`DELETE FROM buzzy_advocate_use WHERE user_id = ${r.userId} AND month LIKE 'pieces:%'`;
     await r.sql`INSERT INTO buzzy_advocate_use (user_id, month) VALUES (${r.userId}, ${same}) ON CONFLICT (user_id, month) DO NOTHING`;

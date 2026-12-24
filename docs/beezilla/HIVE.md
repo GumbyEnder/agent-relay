@@ -17,7 +17,8 @@ Two Claude sessions work on this for the same owner. So nobody builds the same t
 | Recipes and finished work (`advocateGoods.ts`), own AI plans, price or speed (`ownPlan.ts`), wasted effort (`efficiency.ts`), setup with spoken answers | done; not looked at on the built app since the two branches came together | the other session |
 | The generous pool (`generousPool.ts`) and the web (`advocateWeb.ts`) | done. Both were built twice; these are the ones that had passed every gate, with the stricter checks of the other ones added since | "gracious-dijkstra" |
 | Every gate for real (packages, a browser, Postgres, a real model) | 07:52 UTC, on `bb163b82` (both together): types, lint, build, **380 of 380** steps of `test:ci`. At 06:50 also every other step of `verify`, all screens, a trade from a computer to the website and a new person's whole first visit; `hive-screens` is green on GitHub since. A card costs three passes now, so a check that puts one up asks for `takePasses(sql, who, hive, 3)` | "gracious-dijkstra" |
-| A second attack, on the person's side (can a stranger, or a misunderstanding, trick somebody's own BeeZilla) | eight real findings and some smaller ones, all closed, each tried again with the attacker's own scripts: "When things go wrong", "In a conversation". Guarded by `test-sweep-advocate-attacked.ts` and `test-sweep-hive-talk.ts`. **Done, 08:50 UTC; the files are free again** | "gracious-dijkstra" |
+| A second attack, on the person's side (can a stranger, or a misunderstanding, trick somebody's own BeeZilla) | eight real findings and some smaller ones, all closed, each tried again with the attacker's own scripts: "When things go wrong", "In a conversation". Guarded by `test-sweep-advocate-attacked.ts` and `test-sweep-hive-talk.ts`. Since 09:05 UTC also: in a swap **both** get a look before anything changes hands (`deal.opens`), and "Look now" looks now. **Done; the files are free again** | "gracious-dijkstra" |
+| One more run with a strong AI on the built app, with a finished piece made to order; then every gate once more on everything together | taken 09:10 UTC. "gracious-dijkstra" has merged 3cb96e92; please merge from it before you change the same files, so we don't solve the same conflict twice | "gracious-dijkstra" |
 | An attack on the Hive's core on the built app and a real Postgres | no way was found to make, lose or spend Honey Drops twice. Seven weak spots are closed (exact times, amounts that said who sold, a fingerprint before the payment, a counter without a line, change for nothing, endless searching, one account filling the shelves), each with a test, and the same attacks tried again on the new build: "Why nothing can be tied together" and "When something is wrong with a card" say how it is now. A card costs three passes since. **Done, 07:40 UTC** | "gracious-dijkstra" |
 | These screens under the one-button rules of PR #884 | prepared, waits until #884 is on `main` | "gracious-dijkstra" |
 | The desktop line (`feat/local-runtime`): the Hive on a computer of your own | taken 06:45 UTC, on its own branch | the other session |
@@ -134,7 +135,7 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
    leaves is always shown to the person first.
    Names nobody told BeeZilla about ("late invoices from Baxter & Sons") are looked for too (`namesIn`): a capital in the
    middle of a sentence that is no month, language or well-known program. That is a guess, so all it does is have the
-   words said once more in general ones. Of 200 cards and lines real models had written it stopped none.
+   words said once more in general ones; what still has one then stays home. Of 200 cards and lines real models had written it stopped none.
 2. **Control**: what the person asks for is done at once. Privacy only decides what BeeZilla does *on
    its own*. It may leave a note at the side of the board; it does not get in the way.
    What gets refused is up to the AI that answers, and the company that made it: BeeZilla has no rule of its
@@ -150,9 +151,11 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
 1. The advocate sees something in the person's *work*: a thing that takes them long (a **need**), or one
    they are good at (a **have**). It writes the card in general words.
 2. It asks. The question shows, word for word, what others would see.
-   The written method goes out **whole or not at all** (`methodText`). A sentence with a name in it, or with eight words in a row the
-   same as in the person's conversations, can't leave: then their own AI is told once which ones, and writes it again (`askAgain`). Still
-   not right: it isn't offered this time. Nothing is ever cut out: once that sold a method without its first step.
+   The written method goes out **whole or not at all** (`methodText`). A sentence with a name in it (also one nobody told BeeZilla
+   about, `namesIn`), one that says nothing without the name, or one with eight words in a row the same as in the person's conversations
+   can't leave: then their own AI is told once which ones, and writes it again (`askAgain`). Still not right: it isn't offered this time.
+   Nothing is ever cut out: once that sold a method without its first step. A recipe with such a name in it is always read first,
+   whatever standing answer there is: its cards are the person's own words.
    When no model answers, there is nobody to make the words general. Then the person's own words are what would go up, so
    they read them first, whatever standing answer there is; with a name or something private in them they stay home.
 3. Yes → it looks around for a match, puts the card up, and talks to whoever fits.
@@ -162,10 +165,12 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
    offer changes, or the person changes the skill, it is asked again. Less than their price is never taken. After a no to
    something, the same thing isn't brought up again for that need, whatever number it comes under or has in its name
    (`sameThing`); after three noes in a day, nothing more is asked about that need until tomorrow.
-   One need, one search (`sameNeed`): what the person asks for takes the place of an idea of BeeZilla's own about the same, unless
-   that one is in the middle of something; then it becomes theirs. Two that began in the same moment become one in the next round (`oneSearchEach`).
    What is offered goes by the name the person said yes to, never by one a stranger wrote for it (`sameGoods`), and never
    by a new one they gave the skill since.
+   One need, one search (`sameNeed`): what the person asks for takes the place of an idea of BeeZilla's own about the same, unless
+   that one is in the middle of something; then it becomes theirs. Words they would have to read first (a question, or no model
+   answered) never take its place: the idea's words, which they said yes to or can read now, stay. Two that began in the same moment
+   become one in the next round (`oneSearchEach`). What they said no to goes along (`limits.instead`).
 6. Both sides put in what they agreed. In a swap nothing can be given back, so there **both get a look before anything changes
    hands**: whoever proposed it goes first, the other one sees a look of it and puts in theirs, and then the first one sees a look
    too and opens it for both (`deal.opens`, `POST /talks/<id>/open`). BeeZilla's look is code first, then a model (`askSwap`): an
@@ -329,6 +334,7 @@ plan, nothing runs.
 These are careful guesses. The amounts in calls are ours, and a plan with a flat price can hold much more than its price says.
 
 A card that didn't fit is judged once: how well it fits is kept with the need (`limits.judged`), for the words of both (`judge`).
+An answer nobody can read is no judgement, and isn't kept.
 
 Once a day it thinks about their work, and only when there is something new in it: work that gave no idea isn't asked about again.
 

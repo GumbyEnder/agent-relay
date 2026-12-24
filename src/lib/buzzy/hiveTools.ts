@@ -117,7 +117,8 @@ export function theHiveOffer(input: { agent?: unknown; message: string; lastRepl
     : FIND.test(m) && (named || !NOT_A_METHOD.test(m)) ? "find"
     : WAITING.test(m) ? "status"
     : named && (DOING_NOW.test(m) || NEWS.test(m) || !ASKS_WHAT_IT_IS.test(m)) ? "status"
-    : (YES.test(m) || NO.test(m) || LATER.test(m)) && m.length <= 200 && QUESTION_MARK.test(String(input.lastReply ?? "")) ? "answer"
+    // "Ok, is it here yet?" begins like a yes and asks for news: theHiveTurn looks at that.
+    : (YES.test(m) || NO.test(m) || LATER.test(m)) && !(m.includes("?") && NEWS.test(m)) && m.length <= 200 && QUESTION_MARK.test(String(input.lastReply ?? "")) ? "answer"
     : null;
   if (!why) return no;
   // "Is there a faster way to fold a shirt?" is a question first: there the model decides. So is what sounds like a yes and isn't one.
@@ -293,10 +294,12 @@ function questionBlock(asks: readonly Ask[]): string {
   ].filter(Boolean).join("\n")).join("\n\n"), { label: "questions waiting for the person" });
 }
 
+/** A stranger's name for something, without what could make a link or a second sentence of it. */
+const named = (title: string): string => shorten(title, 120, false).replace(/["“”„«»]/g, "'").replace(/[[\]()<>`*_]/g, " ").replace(/\s+/g, " ").trim();
 /** What they got, by its own name, and where it opens. The name is a stranger's, so it stands in the fence; the address is ours. */
 function gotBlock(got: readonly GotIt[]): string {
   if (!got.length) return "";
-  return `What they got there lately, by its name:\n${untrustedBlock("agent_reply", got.map((g, i) => `${i + 1}. ${g.title}`).join("\n"), { label: "names of what they got" })}\n` +
+  return `What they got there lately, by its name:\n${untrustedBlock("agent_reply", got.map((g, i) => `${i + 1}. ${named(g.title)}`).join("\n"), { label: "names of what they got" })}\n` +
     `${got.map((g, i) => `Number ${i + 1} was for ${g.about}. It opens here: [${g.link.label}](${g.link.href})`).join("\n")}\n` +
     "When they ask about one of these, say that it is here, call it by its name, and put its link on a line of its own, copied exactly.\n";
 }
