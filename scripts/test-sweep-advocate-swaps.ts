@@ -5,7 +5,7 @@
  *
  * Run: npx tsx scripts/test-sweep-advocate-swaps.ts
  */
-import { A, METHOD, answer, approvalsRoute, asks, check, end, freshPasses, goods, hivePersonRoute, offers, person, post, round, saveSkill, sql, stranger } from "./hive-attack-kit";
+import { A, METHOD, S, answer, approvalsRoute, asks, check, end, freshPasses, goods, hivePersonRoute, offers, person, post, round, saveSkill, sql, stranger } from "./hive-attack-kit";
 import { listSkills } from "../src/lib/buzzy/skills";
 
 const none = new URLSearchParams();
@@ -204,6 +204,29 @@ for (let i = 0; i < 4; i += 1) {
   await round(PAM); await round(PAM);
   check("but not when that never came either", (await REX.hive.talk(fourth.mask, fourth.id)).talk.status === "closed" && !(await asks(PAM)).length, await asks(PAM));
 
+  // Bea would rather keep hers. That is a no to the swap, and not to the same thing for nothing: in the same talk, or on a card later.
+  for (const where of ["in the same talk", "on a card"] as const) {
+    const BEA = await person(where === "on a card" ? "bea_free2" : "bea_free1", "Bea Holm"), HERS = "Cutting out backgrounds", IT = "Clean product photos with a phone";
+    await freshPasses();
+    await saveSkill(sql, BEA, { title: HERS, about: "How I cut things out", body: CUTTING, source: "yours", topic: "pictures", words: "photo cut" });
+    await post(BEA, { side: "need", words: IT }); await round(BEA);
+    const wants = (await A.goalsOf(sql, BEA, ["on"]))[0]!;
+    const t = await REX.write(wants.card!, "I have that. Yours for mine?", { host: goods(HERS), caller: goods(IT, "Light, angle and background in five steps") });
+    await round(BEA);
+    if (where === "in the same talk") {
+      await REX.hive.offer(t.mask, t.id, { host: { nothing: true }, caller: goods(IT, "Light, angle and background in five steps") }, "My person gives it away for nothing now.");
+      await answer(BEA, "swap", "no");
+      for (let i = 0; i < 3; i += 1) await round(BEA);
+    } else {
+      await answer(BEA, "swap", "no"); await round(BEA); await freshPasses();
+      await REX.hive.putUp(S.newMask(), await S.takePasses(sql, REX.id, REX.hive, 3), { side: "have", kind: "skill", topic: "pictures", title: IT, body: "Light, angle and background in five steps", tags: ["photo"], terms: { free: true, honey: null, swap: null, open: false } });
+      for (let i = 0; i < 4; i += 1) { await freshPasses(); await sql`UPDATE buzzy_advocate_goals SET looked_at = NULL WHERE user_id = ${BEA}`; await round(BEA); }
+    }
+    const wrote = (await sql<{ n: number }>`SELECT count(*) AS n FROM buzzy_advocate_talks WHERE user_id = ${BEA} AND you = 'caller'`)[0]!.n;
+    check(`she said no to giving hers for it, and then it is free ${where}: her BeeZilla goes after it`, where === "on a card" ? Number(wrote) === 1 : (await asks(BEA)).some((a) => a.category === "take_free"), [await asks(BEA), wrote]);
+    await A.stopGoal(sql, BEA, wants.id); await sql`UPDATE hive_cards SET status = 'closed' WHERE title = ${IT}`;
+  }
+
   // Whoever offered it has left without a word, and nobody can see that yet (takesAlong in src/lib/hive/server.ts; when nothing waits a talk ends at once, so it is marked here by hand).
   const UMA = await person("uma_gone", "Uma Brandt");
   await freshPasses();
@@ -219,4 +242,4 @@ for (let i = 0; i < 4; i += 1) {
     && !told.some((l) => l.what === "agreed") && on.state === "on", [told.slice(-3), on.state]);
   process.env.BZ_HIVE_HONEY = "on";
 }
-await end(/Wes|Harlan|Tom\b|Avery|Ivy|Marlowe|Nedra|Falk|Nia\b|Sorel|Ida\b|Brun\b|Winther|Aster|Pam\b|Orlow|Uma\b|Brandt|people\.example/);
+await end(/Wes|Harlan|Tom\b|Avery|Ivy|Marlowe|Nedra|Falk|Nia\b|Sorel|Ida\b|Brun\b|Winther|Aster|Pam\b|Orlow|Uma\b|Brandt|Bea\b|Holm|people\.example/);

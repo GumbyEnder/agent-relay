@@ -103,6 +103,66 @@ async function saidYes(who: string, id: string) {
   check("the card is hidden by others: the question about it goes too", before === 1 && !(await asks(MIA)).length, await asks(MIA));
 }
 
+// ── until they say yes, everything goes on as before, and hers doesn't leave for a second one ──
+{
+  const FAY = await person("fay_wish", "Fay Renner"), REX = await stranger("rex_wish_1"); await freshPasses();
+  for (const how of ["while she thinks", "after her no"] as const) {
+    const g = await offers(FAY, `${TITLE}, ${how}`, null, METHOD, WISH), card = (await goal(g.id)).card!;
+    await sql`UPDATE buzzy_skills SET created_at = created_at + interval '1 minute' WHERE id = ${(await comes(FAY)).id}`;
+    await round(FAY);
+    if (how === "after her no") { await answer(FAY, "offer", "no"); await round(FAY); }
+    // He asks for it for nothing, and BeeZilla puts on the table what the card asks for, as ever. He has just that.
+    const t = await REX.write(card, "Could I have it for nothing?", { host: goods(g.title), caller: { nothing: true } });
+    for (let i = 0; i < 2; i += 1) await round(FAY);
+    const on = (await REX.hive.talk(t.mask, t.id)).talk.offer;
+    if (on?.by === "host") await REX.hive.answer(t.mask, t.id, "accept", on.seq, "Then so.");
+    await round(FAY); await REX.hive.putGoods(t.mask, t.id, { kind: "skill", body: CUTTING.replace("as wide as a finger", "as wide as a thumb") }).catch(() => {});
+    for (let i = 0; i < 3; i += 1) await round(FAY);
+    if ((await REX.hive.talk(t.mask, t.id)).talk.deal?.opens === "caller") await REX.hive.openBoth(t.mask, t.id);
+    await round(FAY);
+    const deal = (await REX.hive.talk(t.mask, t.id)).talk.deal, has = (await sql<{ n: number }>`SELECT count(*) AS n FROM buzzy_skills WHERE user_id = ${FAY} AND source = 'hive'`)[0]!.n;
+    check(`${how}: hers isn't handed over for a second one of what she has, and he hears what everybody hears`, on?.by === "host" && "goods" in on.offer.caller && deal?.state === "void" && Number(has) === 1
+      && (await REX.hive.talk(t.mask, t.id)).messages.some((m) => m.from === "host" && m.say === "This isn't what we agreed on, so I'd rather not."), [on, deal?.state, has]);
+    for (const a of await asks(FAY)) await approvalsRoute(sql, FAY, "POST", a.id, { answer: "no" }, none);
+    await A.stopGoal(sql, FAY, g.id);
+  }
+}
+
+// ── what becomes of an answer ──
+{
+  const GUS = await person("gus_wish", "Gus Tanaka"), REX = await stranger("rex_wish_2"); await freshPasses();
+  const g = await offers(GUS, TITLE, null, METHOD, WISH);
+  await REX.write((await goal(g.id)).card!, "Shall we swap?", { host: goods(TITLE), caller: goods(WISH, "Five steps with checks") });
+  await round(GUS);
+  const q = (await asks(GUS)).find((a) => a.category === "swap")!;
+  await answer(GUS, "swap"); await comes(GUS);
+  for (let i = 0; i < 3; i += 1) await round(GUS);
+  const [row] = await sql<{ outcome: string }>`SELECT outcome FROM buzzy_approvals WHERE id = ${q.id}`;
+  check("he said yes to a swap, and the same came from somebody else a moment before: he reads what became of his yes", row!.outcome === "It came from somebody else first, so I let this one go. Yours never left with it.", row);
+
+  const HAL = await person("hal_wish", "Hal Ortega"); await freshPasses();
+  const h = await offers(HAL, TITLE, null, METHOD, WISH);
+  await comes(HAL); await round(HAL);
+  const [never] = await asks(HAL), t = await REX.write((await goal(h.id)).card!, "Shall we swap?", { host: goods(TITLE), caller: goods(WISH, "Five steps with checks") });
+  await sql`UPDATE buzzy_approvals SET expires_at = now() - interval '1 minute' WHERE id = ${never!.id}`;
+  for (let i = 0; i < 4; i += 1) await round(HAL);
+  const [talk] = await sql<{ outcome: string }>`SELECT outcome FROM buzzy_advocate_talks WHERE id = ${t.id}`;
+  check("he never answered: nothing says that he said no", talk!.outcome === "You have what you wanted for it already.", talk);
+
+  // BeeZilla's own idea. While the question waits the share goes to 0, and the card comes down: then there is nothing to answer.
+  const { setShare } = await import("../src/lib/buzzy/advocateShare");
+  const JAN = await person("jan_wish", "Jan Marlow", 10); await freshPasses();
+  const j = await offers(JAN, TITLE, null, METHOD, WISH);
+  await sql`UPDATE buzzy_advocate_goals SET from_you = false WHERE id = ${j.id}`;
+  await comes(JAN); await round(JAN);
+  const before = (await asks(JAN)).filter((a) => a.title.startsWith("May I offer this")).length;
+  await setShare(sql, JAN, { share: 0 }); await round(JAN);
+  check("BeeZilla doesn't work by itself any more: the question about its own idea goes with the card", before === 1 && !(await asks(JAN)).some((a) => a.title.startsWith("May I offer this")) && !(await terms(j.id)), await asks(JAN));
+  await setShare(sql, JAN, { share: 10 }); await sql`DELETE FROM buzzy_advocate_use WHERE user_id = ${JAN} AND month LIKE 'pace:%'`;
+  await round(JAN); await round(JAN);
+  check("and is asked when it does again", (await asks(JAN)).some((a) => a.title.startsWith("May I offer this")), await asks(JAN));
+}
+
 // ── who has what is nobody's business ──
 {
   const REX = await stranger("rex_wish");
@@ -111,13 +171,17 @@ async function saidYes(who: string, id: string) {
   const mine = await offers(UMA, ROTA, null, METHOD.replace("Clean product photos", ROTA), "Something else");
   const need = async (who: string, swap: string | null) => { await post(who, { side: "need", words: "Folding boxes from one sheet", ...(swap ? { swap } : {}) }); await round(who); return (await A.goalsOf(sql, who, ["on"])).find((x) => x.side === "need")!; };
   const [hers, vals] = [await need(UMA, mine.title), await need(VAL, null)];
-  const said: string[][] = [];
+  const said: string[][] = [], wrote: Array<Awaited<ReturnType<typeof REX.write>>> = [];
   for (const [who, g] of [[UMA, hers], [VAL, vals]] as const) {
     const t = await REX.write(g.card!, "Your rota for my boxes?", { host: goods(ROTA), caller: goods("Folding boxes from one sheet", "Five steps with checks") });
+    wrote.push(t);
     for (let i = 0; i < 3; i += 1) await round(who);
     said.push((await REX.hive.talk(t.mask, t.id)).messages.filter((m) => m.from === "host" && m.kind === "say").map((m) => m.say));
   }
   check("a stranger offers a swap for a rota at two needs: the one who has a rota says no word that the other doesn't", (await asks(UMA)).some((a) => a.category === "swap") && JSON.stringify(said[0]) === JSON.stringify(said[1]), said);
+  await answer(UMA, "swap", "no"); await round(UMA); await round(UMA);
+  const ends = await Promise.all(wrote.map(async (t) => { const x = await REX.hive.talk(t.mask, t.id); return [x.talk.status, ...x.messages.filter((m) => m.from === "host").map((m) => [m.kind, m.say])]; }));
+  check("and her no is as silent as the other one's nothing", ends[0]![0] === "closed" && JSON.stringify(ends[0]) === JSON.stringify(ends[1]), ends);
 
   // Hers is free. Somebody offers the very thing she has for it. She is told, and he isn't.
   const KIM = await person("kim_wish", "Kim Aster"); await freshPasses();
@@ -133,4 +197,4 @@ async function saidYes(who: string, id: string) {
   check("she says no to the swap, and he can have hers for nothing all the same", talk.status === "talking" && talk.offer?.by === "host" && "nothing" in talk.offer.offer.caller, talk.offer);
   check("and not a word of it says what she has", !/already|same/i.test(JSON.stringify((await REX.hive.talk(t.mask, t.id)).messages.filter((m) => m.from === "host"))), (await REX.hive.talk(t.mask, t.id)).messages);
 }
-await end(/Ian\b|Falk|Ela\b|Brandt|Nel\b|Harlan|Yan\b|Okada|Wil\b|Dekker|Lea\b|Ostrow|Mia\b|Sorel|Uma\b|Lindt|Val\b|Orlow|Kim\b|Aster|people\.example/);
+await end(/Ian\b|Falk|Ela\b|Brandt|Nel\b|Harlan|Yan\b|Okada|Wil\b|Dekker|Lea\b|Ostrow|Mia\b|Sorel|Uma\b|Lindt|Val\b|Orlow|Kim\b|Aster|Fay\b|Renner|Gus\b|Tanaka|Hal\b|Ortega|Jan\b|Marlow|people\.example/);

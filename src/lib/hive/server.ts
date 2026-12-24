@@ -397,8 +397,10 @@ function saidAgain(part: string): number {
     lines += 1;
   }
   const others = [...seen.values()].filter((n) => n <= 3).length + short.size;
+  // One word before each hid that all the steps are the same: what stands between has to say something beside what comes back.
+  const between = [...short, ...[...seen].filter(([, n]) => n <= 3).map(([said]) => said)].join(" ").split(" ").length;
   let [again, all] = [0, 0];
-  for (const [said, n] of seen) { const long = said.split(" ").length; all += n * long; if (n > 3 && n - 1 > others) again += (n - 1) * long; }
+  for (const [said, n] of seen) { const long = said.split(" ").length; all += n * long; if (n > 3 && (n - 1 > others || between < (n - 1) * long * 0.2)) again += (n - 1) * long; }
   return seen.size > lines / 3 && again < all * 0.55 ? 0 : again;
 }
 /** A line that is nothing but a placeholder. "Coming soon" in the middle of a sentence is a newsletter's own business. */
@@ -1103,7 +1105,7 @@ export async function hiveRoute(sql: Sql, req: HiveRequest): Promise<HiveReply> 
       const mask = signed();
       const talks = await sql<TalkRow>`
         SELECT id, card, host, caller, status, seq, offer FROM hive_talks WHERE host = ${mask} OR caller = ${mask}
-        ORDER BY (status IN ('talking', 'dealt')) DESC, CASE WHEN status IN ('talking', 'dealt') THEN NULL ELSE moved END DESC, id LIMIT 100`;
+        ORDER BY (status IN ('talking', 'dealt')) DESC, (status = 'talking' AND NOT EXISTS (SELECT 1 FROM hive_messages m WHERE m.talk = hive_talks.id AND m.sender = 'host')) DESC, CASE WHEN status IN ('talking', 'dealt') THEN NULL ELSE moved END DESC, id LIMIT 100`;
       const card = (await sql.query<CardRow>(`SELECT ${CARD_COLUMNS} FROM ${CARD_FROM} WHERE c.mask = $1 LIMIT 1`, [mask]))[0];
       return reply(200, {
         ok: true, card: card ? cardOf(card, true) : null,

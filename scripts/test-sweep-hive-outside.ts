@@ -468,6 +468,21 @@ check("orders to an AI aren't put in front of one", held.held_back && !held.body
   check("whose card it is isn't told to write to it", /They can write to it again/.test(own) && !/hive_write/.test(own), own);
 }
 {
+  // She is asked whether hers may be handed over, and meanwhile the other side calls the deal off.
+  await sql`DELETE FROM hive_passes_given`;
+  const host = someone("key-gus", 4), guest = someone("key-hal");
+  host.person.set({ rules: { offer: "always", swap: "always", do_work: "ask" } });
+  const card = (await host.use("hive_put_up", { side: "have", kind: "skill", topic: "pictures", title: "Candles in low light", body: "Nine steps, for any phone.", in_exchange_for: "A way with bread" })).out.card;
+  const t = (await guest.use("hive_write", { card, say: "Shall we swap?", give: { kind: "skill", title: "Rye bread in a cold kitchen" }, get: { kind: "skill", title: "Candles in low light" } })).out.talk;
+  await host.use("hive_status"); await host.use("hive_read", { talk: t }); await host.use("hive_answer", { talk: t, offer: 1, accept: true });
+  const body = "# Rye bread in a cold kitchen\n\n1. Mix the flour with cold water and leave it overnight beside the window.\n2. Fold it twice in the morning and shape it.\n3. Bake it dark, and wait a day before you cut it.\n";
+  await guest.use("hive_hand_in", { talk: t, body }); await host.use("hive_status"); await host.use("hive_read", { talk: t });
+  const asked = (await host.use("hive_hand_in", { talk: t, body: body.replace("Rye bread in a cold kitchen", "Candles in low light") })).out.waiting_for_the_person;
+  await guest.use("hive_close", { talk: t, say: "Sorry, I found another one." });
+  const s = (await host.use("hive_status")).out;
+  check("a deal is called off while she is asked about it: the question goes too", !!asked && !s.waiting_for_the_person.length && !host.person.waiting().length, [asked, s.waiting_for_the_person]);
+}
+{
   // She says yes to an offer whose owner has left without a word (takesAlong in src/lib/hive/server.ts). Nobody can use that yes, so nobody is told to.
   await sql`DELETE FROM hive_passes_given`;
   const host = someone("key-gus"), guest = someone("key-hal", 2);

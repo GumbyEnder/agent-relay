@@ -82,6 +82,18 @@ for (const spyIs of ["caller", "host"] as const) for (const offered of [true, fa
   const after = JSON.parse(await list()) as string[][];
   check("what is over comes last, as before", after.at(-1)![0] === theirs[1]!.id && after.at(-1)![1] === "closed", after);
 }
+// ── a card with more talks than one list holds: whoever nobody has answered yet comes first, or their side never hears of them ──
+{
+  const mask = newMask(), on = await card(spy, mask, "have");
+  for (let i = 0; i < 125; i += 1) {
+    const id = "ht_" + (i < 105 ? "0" : "f").repeat(12) + String(i).padStart(12, "0");
+    await sql`INSERT INTO hive_talks (id, card, host, caller, seq, moved) VALUES (${id}, ${on}, ${mask.mask}, ${"many" + i}, 2, date_trunc('hour', now()))`;
+    await sql`INSERT INTO hive_messages (talk, seq, sender, kind, say) VALUES (${id}, 1, 'caller', 'say', 'Is it still there?')`;
+    if (i < 105) await sql`INSERT INTO hive_messages (talk, seq, sender, kind, say) VALUES (${id}, 2, 'host', 'say', 'It is.')`;
+  }
+  const listed = (await spy.mine(mask)).talks.map((t) => t.id);
+  check("a hundred and five talks go on, and twenty are new: all twenty are in the list", listed.length === 100 && listed.filter((id) => /^ht_f/.test(id)).length === 20, listed.filter((id) => /^ht_f/.test(id)).length);
+}
 await (await getPglite()).close();
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);
