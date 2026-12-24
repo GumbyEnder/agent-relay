@@ -162,6 +162,17 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
 }
 .bz-search, .talk-field { --bz-tip: 14px; }
 @media (max-width: 640px) { .bz-search { --bz-tip: 12px; } .talk-field { --bz-tip: 10px; } }
+/* The Talk button and the box it fills belong together, so they fold into each other like a chain (owner, 2026-12-23:
+   "So, for example, the talk to BeeZilla button. Should have that"): the button's point lies in a notch of the box, as
+   deep as the point and as tall as the button, however tall the box grows. On a phone the button is a regular hexagon
+   with an upright side, so there is no point to take in. shapes.js draws the box's line along the same notch. */
+@media (min-width: 641px) {
+  .talk-btn + .talk-field {
+    margin-inline-start: calc(4px - var(--bz-tip) - .6rem);   /* 4px apart, as in a chain; .6rem is the bar's gap (talk.html) */
+    padding-inline-start: calc(var(--bz-tip) + .95rem);
+    clip-path: polygon(0 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, 0 100%, 0 var(--tb-h), var(--bz-tip) calc(var(--tb-h) / 2)) !important;
+  }
+}
 /* The smallest phones: shallow points and a thin margin, so the hint keeps its whole sentence; a wider
    margin once there are several lines, since the first and last sit beside the slants. */
 @media (max-width: 400px) {

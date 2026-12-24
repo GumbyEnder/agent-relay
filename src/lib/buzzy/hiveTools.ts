@@ -8,13 +8,14 @@
  *
  * A yes or a no is only ever the person's own. `answer` reads it from their message this turn, for a
  * question BeeZilla had just put to them (whatTheySaid, whichAsk). What the model says they said counts for
- * nothing.
+ * nothing. What to stop is read from their words the same way (whatToStop).
  */
 import type { Sql } from "@/lib/db";
 import { shorten } from "@/lib/hive/public";
 import type * as Approvals from "./approvals";
 import type { Ask } from "./approvals";
 import type * as HivePerson from "./hivePerson";
+import type { OnNow } from "./hivePerson";
 import { untrustedBlock } from "./untrusted";
 
 export const HIVE_TOOL_MAX_PER_TURN = 2;
@@ -22,14 +23,16 @@ export const HIVE_TOOL_MAX_PER_TURN = 2;
 const SHOWN_IN_TALK = 700;
 const PAGE = "Privacy and approvals";
 
-export type HiveDoes = Pick<typeof HivePerson, "askForGoal" | "hiveStatusForTalk"> & Pick<typeof Approvals, "waitingAsks" | "answerAsk">;
+export type HiveDoes = Pick<typeof HivePerson, "askForGoal" | "hiveStatusForTalk" | "onNowForTalk" | "stopForTalk"> & Pick<typeof Approvals, "waitingAsks" | "answerAsk">;
 /**
- * The four things it calls, in one place, so a test can stand in for them. Loaded when used: the registry of
+ * The things it calls, in one place, so a test can stand in for them. Loaded when used: the registry of
  * tools reads this file at the start, and the advocate behind these reads the registry.
  */
 export const hiveDoes: HiveDoes = {
   askForGoal: async (...a) => (await import("./hivePerson")).askForGoal(...a),
   hiveStatusForTalk: async (...a) => (await import("./hivePerson")).hiveStatusForTalk(...a),
+  onNowForTalk: async (...a) => (await import("./hivePerson")).onNowForTalk(...a),
+  stopForTalk: async (...a) => (await import("./hivePerson")).stopForTalk(...a),
   waitingAsks: async (...a) => (await import("./approvals")).waitingAsks(...a),
   answerAsk: async (...a) => (await import("./approvals")).answerAsk(...a),
 };
@@ -51,13 +54,30 @@ const FIND = new RegExp(
 const OFFER = /\b(?:offer|sell|share|trade|swap|give away|put up|lend) (?:out )?(?:my|our|the) (?:own )?(?:way|ways|method|methods|skills?|recipe|system|process|trick|tricks|template) (?:of|for|to|that)\b|\b(?:offer|sell|trade|swap|put|share) [^.?!]{1,80} (?:on|to|with) (?:the|your) hive\b/;
 const WAITING = /\bwhat(?:'s| is| are|'re)? (?:you )?(?:waiting (?:for|on) (?:me|my)|waiting for (?:from )?me)\b|\bwhat are you waiting (?:for|on)\b[^.?!]*\b(?:me|my)\b|\bwhat (?:needs|do you need) (?:my|from me|me to) ?(?:yes|answer|approval|approve|ok|okay|decide|say)?\b|\bwhat (?:do|should) i (?:have to |need to )?(?:approve|say yes to|decide)\b|\b(?:any|got any) (?:questions|approvals) (?:for|from) me\b|\bwaiting for my (?:yes|answer|approval|ok|okay)\b/;
 
+/**
+ * "Stop looking for market plans", "you can stop looking for one", "where do I switch the market search off?", "stop
+ * selling my logo method". A real person said the first three, and only heard of the switch for everything.
+ */
+const LOOKS = "(?:looking|look|searching|search|hunting)";
+const STOP_LOOKING = `(?:stop|quit|cancel|end|call off|no need to|don't|do not) (?:keep |the |my |your |that |this |all )*${LOOKS}`;
+const STOP = new RegExp(
+  // Nothing behind it, or one of it, or for me: then there is nothing else it could be about.
+  `\\b${STOP_LOOKING}(?: for (?:one|it|that|this|those|them|me|any|anything|any more))?(?: (?:now|please|then|any ?more))*(?=$|[.,!?;])` +
+  `|\\b${STOP_LOOKING} for [^.?!]{1,80} for me\\b` +
+  "|\\b(?:switch|turn|shut) (?:the |my |your |that |this )(?:[a-z-]+ ){0,4}?search(?:es)? off\\b|\\b(?:switch|turn|shut) off (?:the |my |your |that |this )(?:[a-z-]+ ){1,4}?search\\b",
+);
+/** "Stop looking for typos and write it" is about the work at hand, so with something named it has to be all they say. Then the model decides. */
+const STOP_THIS = new RegExp(`\\b${STOP_LOOKING} for (?!(?:.* )?(?:and|then|just|but)\\b)[^.?!,;]{2,100}[.!?]*$`);
+const STOP_ANY = new RegExp(`\\b${STOP_LOOKING}\\b|\\b(?:switch|turn|shut)\\b[^.?!]{0,60}\\bsearch(?:es)?\\b`);
+const STOP_OFFER = /\b(?:stop|quit|no longer) (?:offer(?:ing)?|sell(?:ing)?|trad(?:e|ing)) (?:my|our|it|that|this)\b|\btake (?:my|our|that|the|it) (?:[a-z-]+ ){0,5}?(?:off|down from) the hive\b/;
+
 /** Getting somewhere, wording a sentence, living better: a better way to do those is a question, not a trade. */
 const NOT_A_METHOD = new RegExp(`${BETTER} (?:ways?|methods?) (?:to|of|for) (?:get(?:ting)?|travel|driv|fly|walk|go(?:ing)?|commut|reach|say|phras|word|spell|pronounc|liv|sleep|los|feel|die|cook|tell)`);
 
 export interface HiveTurn {
   offer: boolean;
   lockdown: boolean;
-  why: "find" | "offer" | "status" | "answer" | null;
+  why: "find" | "offer" | "stop" | "status" | "answer" | null;
   /** Their words leave no doubt, so the tool is called and not left to the model (toolSelect.ts). */
   sure: boolean;
 }
@@ -73,7 +93,8 @@ export function theHiveOffer(input: { agent?: unknown; message: string; lastRepl
   if (!m) return no;
   const named = NAMED.test(m) && !REAL_BEES.test(m.replace(/\bhoney drops?\b/g, ""));
   const why =
-    OFFER.test(m) && (named || !REAL_BEES.test(m)) ? "offer"
+    (STOP.test(m) || STOP_THIS.test(m) || STOP_OFFER.test(m) || (named && STOP_ANY.test(m))) && (named || !REAL_BEES.test(m)) ? "stop"
+    : OFFER.test(m) && (named || !REAL_BEES.test(m)) ? "offer"
     : FIND.test(m) && (named || !NOT_A_METHOD.test(m)) ? "find"
     : WAITING.test(m) ? "status"
     : named && (DOING_NOW.test(m) || !ASKS_WHAT_IT_IS.test(m)) ? "status"
@@ -81,7 +102,7 @@ export function theHiveOffer(input: { agent?: unknown; message: string; lastRepl
     : null;
   if (!why) return no;
   // "Is there a faster way to fold a shirt?" may just be a question: there the model decides.
-  return { offer: !input.lockdown, lockdown: input.lockdown === true, why, sure: why !== "find" || named || /\b(?:my|our|i|we)\b/.test(m) };
+  return { offer: !input.lockdown, lockdown: input.lockdown === true, why, sure: why === "stop" ? named || STOP.test(m) || STOP_OFFER.test(m) : why !== "find" || named || /\b(?:my|our|i|we)\b/.test(m) };
 }
 /** What BeeZilla writes when it puts one of these questions (HIVE_SENTENCE tells it to). */
 const QUESTION_MARK = /\bhive\b[\s\S]*\?|\?[\s\S]*\bhive\b/i;
@@ -90,7 +111,8 @@ export const HIVE_SENTENCE =
   "\n\nTHE HIVE. The Hive is where BeeZilla meets other people's BeeZillas, without saying who anyone is, and trades ways " +
   "of doing things. This message may be about it. Use use_the_hive: action find with `what` (they want a better way to do " +
   "something of theirs: start at once, don't ask first), offer with `what` (something they are good at), status (what you " +
-  "are doing there and what waits for their answer), or answer with `which` and `yes_or_no` (they just said yes or no to a " +
+  "look for and offer there, and what waits for their answer), stop with `what` (they want you to stop looking for or offering " +
+  "one thing; it is only that one, the rest goes on), or answer with `which` and `yes_or_no` (they just said yes or no to a " +
   "question you put to them). If it turns out not to be about their work or the Hive, don't call it and just answer. " +
   "`what` is in general words: no names, no addresses, nothing private. Say in one or two plain sentences what the tool says " +
   "happened, never more: nothing was found, agreed, bought or sold unless it says so. When you put a waiting question to " +
@@ -107,13 +129,13 @@ export const USE_THE_HIVE_TOOL = {
     name: "use_the_hive",
     description:
       "The Hive, where BeeZilla trades ways of doing things with other people's BeeZillas. find: look for a better way to do something the person does. " +
-      "offer: put up something they are good at. status: what is going on there and which questions wait for the person. " +
+      "offer: put up something they are good at. stop: stop looking for or offering one thing. status: what is going on there and which questions wait for the person. " +
       "answer: pass on the yes or no the person just gave to one of those questions.",
     parameters: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["find", "offer", "status", "answer"] },
-        what: { type: "string", description: "For find and offer: what it is about, in general words, without names or anything private." },
+        action: { type: "string", enum: ["find", "offer", "stop", "status", "answer"] },
+        what: { type: "string", description: "For find and offer: what it is about, in general words, without names or anything private. For stop: which one, as they call it." },
         piece: { type: "boolean", description: "For find: true only when they want one finished piece made for them (a text, a table, a simple drawing) instead of a way to do it." },
         which: { type: "string", description: "For answer: the title of the question they answered." },
         yes_or_no: { type: "string", enum: ["yes", "no"], description: "For answer: what they said." },
@@ -164,6 +186,29 @@ export function sawTheWords(ask: Ask, lastReply: string | null | undefined): "ye
   return ask.leaves.every((l) => !bare(l.text) || last.includes(` ${bare(l.text)} `)) ? "yes" : "not_yet";
 }
 
+const FILLER = new Set("that this these those them they one ones some something anything everything else more please hive the for with from about just look looking search searching searches stop stopped offer offers offering sell selling trade trading switch turn cancel you your have want need already again ways better method methods recipe recipes skill skills thing things".split(" "));
+const kernel = (s: string): Set<string> => new Set([...wordsIn(s)].filter((w) => !FILLER.has(w)).map((w) => w.replace(/s$/, "")));
+export type ToStop = { stop: OnNow[] } | { none: "nothing_on" | "not_that" | "which_one"; on: OnNow[] };
+/**
+ * Which one do they mean? Their own words first, then how the model put it (it may know what "it" was). With one thing
+ * going on "stop looking" is that one; with several, one has to fit better than the others, or they are asked.
+ */
+export function whatToStop(on: readonly OnNow[], message: string, what = ""): ToStop {
+  const m = plain(message);
+  const side = STOP_OFFER.test(m) ? "have" : STOP_ANY.test(m) ? "need" : null;
+  const some = side ? on.filter((g) => g.side === side) : [...on];
+  if (!some.length) return { none: "nothing_on", on: [...on] };
+  if (/\b(?:everything|all of (?:it|them|that)|all (?:the |my |your )?(?:searches|offers)|for anything)\b/.test(m)) return { stop: some };
+  // What they name right behind it. "Stop looking for logos" isn't about the one other thing that is on.
+  const named = kernel(/\b(?:looking|look|searching|search|hunting|hunt|offering|offer|selling|sell)\b(?: for)?([^.?!,;]*)/.exec(m)?.[1] ?? "");
+  for (const words of [kernel(m), kernel(what)]) {
+    const scored = some.map((g) => ({ g, n: [...kernel(g.title)].filter((w) => words.has(w)).length })).sort((a, b) => b.n - a.n);
+    if (scored[0]!.n > (scored[1]?.n ?? 0)) return { stop: [scored[0]!.g] };
+  }
+  if (some.length === 1 && !named.size) return { stop: some };
+  return { none: some.length === 1 ? "not_that" : "which_one", on: some };
+}
+
 // ── doing it ─────────────────────────────────────────────────────────────
 
 export interface HiveDone { message: string; errorCode?: string }
@@ -197,10 +242,24 @@ export async function doTheHive(
       ? { message: `use_the_hive (${action}) started. Tell them, in your own words: ${out.says} Nothing has been found or agreed yet.` }
       : { message: `use_the_hive (${action}) did not start: ${out.error} Tell them that, and nothing else happened.`, errorCode: out.code };
   }
+  if (action === "stop") {
+    const on = await does.onNowForTalk(sql, userId);
+    const it = whatToStop(on, turn.message, String(args.what ?? ""));
+    const list = (l: readonly OnNow[]) => l.map((g) => `- ${g.side === "need" ? "Looking for" : "Offering"} ${g.called}`).join("\n");
+    if ("none" in it) {
+      if (it.none === "nothing_on") return { message: `use_the_hive (stop): nothing was stopped, because there is nothing like that going on. ${it.on.length ? `This is all there is:\n${list(it.on)}` : "BeeZilla looks for nothing and offers nothing on the Hive right now."}\nTell them that.`, errorCode: "nothing_on" };
+      return { message: `use_the_hive (stop): nothing was stopped yet, because it isn't clear which one they mean. Ask them, with these names:\n${list(it.on)}`, errorCode: "which_one" };
+    }
+    const done: OnNow[] = [];
+    for (const g of it.stop) if (await does.stopForTalk(sql, userId, g.id)) done.push(g);
+    if (!done.length) return { message: "use_the_hive (stop) did not go through. Tell them so, and that the Hive page has a Stop button at each one.", errorCode: "not_stopped" };
+    const rest = on.filter((g) => !done.includes(g));
+    return { message: `use_the_hive (stop): stopped. BeeZilla no longer does this, and won't ask them about it:\n${list(done)}\n${rest.length ? `This goes on:\n${list(rest)}` : "Nothing else is going on there."}\nSay in one or two sentences what stopped${rest.length ? " and what goes on" : ""}.` };
+  }
   if (action === "status") {
     const [status, asks] = [await does.hiveStatusForTalk(sql, userId), await does.waitingAsks(sql, userId)];
     return {
-      message: `use_the_hive (status): ${status.says}\n${status.lines.map((l) => "- " + l).join("\n")}\n` + (asks.length
+      message: `use_the_hive (status): ${status.says}\n${status.lines.map((l) => "- " + l).join("\n")}\nEach of these can be stopped by itself, here (action stop) or on the Hive page.\n` + (asks.length
         ? `${asks.length === 1 ? "One question waits" : `${asks.length} questions wait`} for the person. Put the first one to them now, about the Hive, with its title and its words exactly, and ask yes or no. ` +
           `You can't answer it for them.${asks.length > 1 ? ` The others are on the page ${PAGE}.` : ""}\n${questionBlock(asks)}`
         : "No question waits for the person."),
@@ -227,5 +286,5 @@ export async function doTheHive(
     const came = out.ask.outcome ? `\n${untrustedBlock("agent_reply", out.ask.outcome, { label: "what came of it" })}` : "";
     return { message: `use_the_hive (answer): their ${said} was passed on. ${said === "yes" ? "Say in one sentence that you're on it." : "Say in one sentence that it won't happen."}${came}` };
   }
-  return { message: "use_the_hive: action is find, offer, status or answer.", errorCode: "bad_args" };
+  return { message: "use_the_hive: action is find, offer, stop, status or answer.", errorCode: "bad_args" };
 }

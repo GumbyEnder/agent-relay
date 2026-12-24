@@ -689,3 +689,14 @@ export function makeGeneral(text: string, who: Who): string {
   }
   return out + t.slice(at);
 }
+
+const CONTACT = /\b(?:an email address|a contact detail)\b/gi;
+const SAYS_NOTHING = /\bname(?:'s| is| was)? (?:someone|your business)\b|\b(?:i am|i'm|we are|we're|this is|named|called|signed|regards),? (?:someone|your business)\b|\b(?:is|are|am|live|lives|based|located) (?:at|in|on|near) (?:a town|your business)\b/i;
+/**
+ * Does a sentence say nothing any more, now that makeGeneral took the names out? "My name is someone and my workshop is at
+ * a contact detail" went to strangers like that in a real run. Such a sentence is better left out.
+ */
+export function leavesNonsense(before: string, after: string): boolean {
+  if (before === after) return false;
+  return (after.match(CONTACT)?.length ?? 0) > (before.match(CONTACT)?.length ?? 0) || (SAYS_NOTHING.test(after) && !SAYS_NOTHING.test(before));
+}

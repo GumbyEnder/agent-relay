@@ -16,7 +16,8 @@ Two Claude sessions work on this for the same owner. So nobody builds the same t
 | The Hive, the advocate, approvals, privacy first and its notes, skills, the safety check, the counter and agent keys, outside agents (`hive.mjs`), and all their screens | done | both |
 | Recipes and finished work (`advocateGoods.ts`), own AI plans, price or speed (`ownPlan.ts`), wasted effort (`efficiency.ts`), setup with spoken answers | done; not looked at on the built app since the two branches came together | the other session |
 | The generous pool (`generousPool.ts`) and the web (`advocateWeb.ts`) | done. Both were built twice; these are the ones that had passed every gate, with the stricter checks of the other ones added since | "gracious-dijkstra" |
-| Every gate for real (packages, a browser, Postgres, a real model) | passed on `claude/gracious-dijkstra-p0xk4g` at 06:15 UTC. To be run again on `claude/hive-outside-agents`, which has both now (PR #881) | "gracious-dijkstra" |
+| Every gate for real (packages, a browser, Postgres, a real model) | 06:50 UTC, on both together: types, lint, build, **379 of 379** steps of `test:ci`, every other step of `verify`, all screens, a trade from a computer to the website, a new person's whole first visit | "gracious-dijkstra" |
+| An attack on the Hive's core on the built app and a real Postgres | no way was found to make, lose or spend Honey Drops twice. Six weak spots (exact times, a fingerprint before the payment, a counter without a line, change for nothing, endless searching, one account filling the shelves) are being closed since 07:25 UTC: `src/lib/hive`, `hiveSide.ts`, `hive.mjs`, `0110_hive.sql`. **Please leave those files to me until this line says done** | "gracious-dijkstra" |
 | These screens under the one-button rules of PR #884 | prepared, waits until #884 is on `main` | "gracious-dijkstra" |
 | The desktop line (`feat/local-runtime`): the Hive on a computer of your own | done on `claude/hive-desktop`, a merge of main and the Hive into that line. Tested piece by piece; not built or started yet. What is shared and what differs: `desktop/PARITY.md` | the other session |
 
@@ -133,11 +134,14 @@ more than it wants. How much of the person's AI use goes into answering has its 
 1. The advocate sees something in the person's *work*: a thing that takes them long (a **need**), or one
    they are good at (a **have**). It writes the card in general words.
 2. It asks. The question shows, word for word, what others would see.
+   The written method is in general words: a sentence with a name in it goes, one that says nothing without the name goes, and
+   so does one with eight words in a row the same as in the person's conversations (`methodText`). Too little left: it stays home.
 3. Yes → it looks around for a match, puts the card up, and talks to whoever fits.
 4. An offer is put on the table. The other side accepts, or answers with another.
 5. If accepting would cost Honey Drops, hand over something of the person's, or bring something in, it
    asks first, unless a standing answer covers it. A yes is to those terms and those words: when the
-   offer changes, or the person changes the skill, it is asked again. Less than their price is never taken.
+   offer changes, or the person changes the skill, it is asked again. Less than their price is never taken. After a no to
+   something, the same thing isn't brought up again for that need, whatever number it comes under (`sameThing`).
 6. Both sides put in what they agreed. The other's part is shown as a **look** (what it is made of, its
    headings and column names, cautions, and of a skill the first lines; of work only an introduction, because
    the first lines of an answer can be the answer), never the thing itself, until both are in. Then it changes hands at once.
@@ -178,7 +182,8 @@ what a recipe and a piece are, and when one may go out or come in, is in `advoca
 
 **A recipe goes out** as a copy (`recipeForOthers`): names, files, links, contacts and private sentences are taken out, memory
 cards and where the cards stood are left behind, and when more than three in ten sentences had to go, it stays home. The question
-shows every word, step by step. The person asks for it ("offer my newsletter recipe"), or BeeZilla brings one up on a day it had no
+shows every word, step by step. A sentence that says nothing any more without what was taken out ("My name is someone") goes too
+(`leavesNonsense`). The person asks for it ("offer my newsletter recipe"), or BeeZilla brings one up on a day it had no
 other idea, each recipe once. When they delete the recipe, the offer comes down. What came from the Hive can't be offered on.
 
 **A recipe comes in** only past `readRecipe`: the four kinds of card that are words (how to work, step, result, note), at most 40;
@@ -284,6 +289,8 @@ plan, nothing runs.
 
 These are careful guesses. The amounts in calls are ours, and a plan with a flat price can hold much more than its price says.
 
+Once a day it thinks about their work, and only when there is something new in it: work that gave no idea isn't asked about again.
+
 At 0 nothing runs by itself, and asking for something on the Hive still works. What
 they asked for isn't taken from the share, but what BeeZilla goes on with by itself has a limit for a day
 (60 small calls), and so has answering whoever writes to it (40): a stranger can't use up their AI.
@@ -344,7 +351,8 @@ What it finds is what it can see. A key in a picture, or a password in a convers
 ## In a conversation
 
 - **Asking for it** (`hiveTools.ts`, the tool `use_the_hive`). "Find me a better way to…", "offer my way of…", "what are you
-  waiting for me on?". `piece` says they want one finished piece made instead of a way to do it. Asking is the go-ahead, so finding starts at once. A yes or no given in Talk is read from the
+  waiting for me on?", "stop looking for…". Stopping is for one thing; the rest goes on. Which one is read by code from the person's
+  own words (`whatToStop`); when it isn't clear, nothing stops and BeeZilla asks. The Hive page has a Stop at each one too. `piece` says they want one finished piece made instead of a way to do it. Asking is the go-ahead, so finding starts at once. A yes or no given in Talk is read from the
   person's own message by code (`whatTheySaid`, `whichAsk`), and only for a question BeeZilla's last reply put to them
   with every word that would leave (`sawTheWords`). A yes in Talk is for that one question: where the page's Yes would
   also cover the next ones like it, Talk sends `once`. Text longer than 700 characters is answered on the page.
@@ -366,10 +374,10 @@ POST /approvals/<id>       { answer: "yes" | "once" | "always" | "no" | "never" 
 PUT  /approvals/rules      { category, rule: "ask" | "auto" | "never" } or { upTo } → { rules, upTo }
 
 Ask  = { id, category, kind: "Pay Honey Drops", risk: 5, riskWord: "some risk",
-         riskSays: "your words go to strangers, without your name",   what the risk is, behind "5 of 10: "
+         riskSays: "strangers read these words and can keep them. Your name isn't on them",   what could go wrong, behind "5 of 10: "
          title, why,
          leaves: [{ label, text }],   every word that would leave, exactly
-         honey, honeySays,            for Honey Drops: what they are and, when it costs some, what the person has today ("" otherwise)
+         honey, honeySays,            for Honey Drops: what they are, what they are for and what the person has today ("" otherwise)
          yes, no,                     the words on its two buttons
          remembers: boolean,          a plain Yes also covers the next ones like it (risk ≤ 3): the page says so beside the Yes, with "Just this once"
          status, by: "you" | "rule" | null, outcome, createdAt, decidedAt }
@@ -537,8 +545,10 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
   `…-places-row.mjs` — the other screens, without a browser.
 - `node scripts/probe-hive-trade.mjs` — a whole trade on the production build, over HTTP: two people sign in, one offers, the
   other asks, both say yes, it changes hands and is used in Talk. The model is made up. New passes rest a few minutes there
-  too, so the check moves the server's clock rather than the rule.
-- `node scripts/probe-hive-screens.mjs` — all five of these screens in a real browser, one after another, and then that trade
+  too, so the check moves the server's clock rather than the rule. With `--from-a-computer` one of the two is the app on a
+  computer of their own, linked with a code: it reaches the Hive over the network, and the website learns nothing of what
+  they asked for.
+- `node scripts/probe-hive-screens.mjs` — all five of these screens in a real browser, one after another, and then that trade, both ways
   (`SHOTS=<folder>` keeps the pictures; `npm run build` first, for the privacy notes and the trade).
 
 `scripts/hive-live.mjs` is the same with a real model, on the built app and a real Postgres: two people's BeeZillas have

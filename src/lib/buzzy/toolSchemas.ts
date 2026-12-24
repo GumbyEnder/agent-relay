@@ -285,8 +285,9 @@ export const TOOL_ARGUMENT_SCHEMAS: Record<string, JsonSchemaObject> = {
   use_the_hive: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["find", "offer", "status", "answer"] },
+      action: { type: "string", enum: ["find", "offer", "stop", "status", "answer"] },
       what: { type: "string", maxLength: 2000 },
+      piece: { type: "boolean" },
       which: { type: "string", maxLength: 300 },
       yes_or_no: { type: "string", enum: ["yes", "no"] },
     },
