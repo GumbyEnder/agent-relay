@@ -9,6 +9,7 @@ const BLOCK = 512;
 const ZERO = Buffer.alloc(BLOCK);
 const SECRET = /^[a-f0-9]{64}\n?$/i;
 const padding = (size) => (BLOCK - size % BLOCK) % BLOCK;
+// eslint-disable-next-line no-control-regex -- deliberate: a file name in a backup may not hold control bytes
 const unsafeName = (name) => !name || name === "." || name === ".." || /[/\\\x00-\x1f\x7f]/.test(name);
 
 function header(name, type, size, mode) {

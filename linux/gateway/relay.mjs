@@ -14,7 +14,8 @@ function safeSegment(segment) {
   // An upstream may decode more than once before routing. Bound the work and
   // reject ambiguous escapes rather than letting its parser choose the path.
   for (let depth = 0; depth < 8; depth++) {
-    if (segment === "." || segment === ".." || /[;\/\\\x00-\x20\x7f]/.test(segment)) return false;
+    // eslint-disable-next-line no-control-regex -- deliberate: a path with control bytes is turned down
+    if (segment === "." || segment === ".." || /[;/\\\x00-\x20\x7f]/.test(segment)) return false;
     if (!segment.includes("%")) return true;
     try { segment = decodeURIComponent(segment); } catch { return false; }
   }
@@ -60,6 +61,7 @@ export async function createRelay({ getToken, reservedPorts = [], allowHttp = ex
       res.setHeader("allow", METHODS.join(", "));
       return json(res, 405, { ok: false, code: "method_not_allowed" });
     }
+    // eslint-disable-next-line no-control-regex -- deliberate: an address may not hold control bytes
     const match = /^\/(inference|search)(\/[^?#\\\x00-\x20]*)?(\?[^#\x00-\x20]*)?$/.exec(req.url);
     if (!match || (match[1] === "inference" && !match[2])) return json(res, 404, { ok: false, code: "not_found" });
     const [, scope, tail = "", query] = match;

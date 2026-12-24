@@ -198,7 +198,7 @@ export function createTls({
     chmodSync(directory, 0o700);
   }
 
-  function use(next, trusted) {
+  function serve(next, trusted) {
     const before = current?.leaf.fingerprint256;
     const after = next.leaf.fingerprint256;
     const changed = before !== after || current?.cert !== next.cert || issued !== trusted;
@@ -217,7 +217,7 @@ export function createTls({
     const at = now();
     if (previous && previous.leaf.validFromDate.getTime() <= at + CLOCK_SKEW
       && previous.leaf.validToDate.getTime() - at > 30 * DAY && sameNames(previous.leaf, selfNames)) {
-      return use(previous, false);
+      return serve(previous, false);
     }
     const { privateKey, publicKey } = keyPair();
     const cert = selfSignedCertificate({
@@ -233,14 +233,14 @@ export function createTls({
       log("BeeZilla could not save its replacement self-signed certificate. It will serve it from memory.");
     }
     if (!current && previous) log("BeeZilla replaced TLS certificate " + previous.leaf.fingerprint256 + " with " + generated.leaf.fingerprint256 + ".");
-    use(generated, false);
+    serve(generated, false);
   }
 
   function loadFiles() {
     if (!certFile || !keyFile) throw new Error("Set both BZ_TLS_CERT and BZ_TLS_KEY in files mode.");
     const stamp = fileVersion(certFile) + "/" + fileVersion(keyFile);
     if (stamp !== fileStamp) {
-      use(pair(readFileSync(certFile, "utf8"), readFileSync(keyFile, "utf8")), true);
+      serve(pair(readFileSync(certFile, "utf8"), readFileSync(keyFile, "utf8")), true);
       fileStamp = stamp;
     }
     if (current.leaf.validToDate.getTime() - now() <= 14 * DAY && warnedExpiry !== current.leaf.fingerprint256) {
@@ -271,7 +271,7 @@ export function createTls({
           warning = "The trusted certificate expired. BeeZilla is serving a self-signed certificate.";
           log(warning);
         } else if (cached.leaf.validFromDate.getTime() <= at + CLOCK_SKEW) {
-          use(cached, true);
+          serve(cached, true);
         }
       }
     } catch (err) {
@@ -309,7 +309,7 @@ export function createTls({
         store(acmeFile, cert.trimEnd() + "\n" + key);
         downloaded.saved = true;
       }
-      use(next, true);
+      serve(next, true);
       downloaded = undefined;
       warning = undefined;
       nextAttempt = 0;

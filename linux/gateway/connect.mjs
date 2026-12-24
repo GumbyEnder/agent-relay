@@ -13,6 +13,7 @@ const DEFAULT_CLOUD_URL = "https://beezilla.net";
 const printable = (value) => String(value ?? "").replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 80);
 const safeIdentityChars = { "<": "‹", ">": "›", '"': "″", "'": "’", "&": "＆" };
 const identityText = (value) => typeof value === "string"
+  // eslint-disable-next-line no-control-regex -- deliberate: matches control bytes so they can be stripped
   ? value.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, " ").replace(/[<>"'&]/g, (char) => safeIdentityChars[char]).trim().slice(0, 320) : "";
 // Talk also renders the local owner in an HTML menu. Keep account text from
 // becoming markup when it adopts the cloud identity.
@@ -87,7 +88,7 @@ export function createConnect({
   const allowHttp = explicitlyHttpCloud(configuredCloud);
   function accountService() {
     let base;
-    try { base = webUrl(cloudBaseUrl(configuredCloud), allowHttp); } catch {}
+    try { base = webUrl(cloudBaseUrl(configuredCloud), allowHttp); } catch { /* no usable address: refused just below */ }
     if (!base || URL.parse(base).search) throw new Error(CLOUD_URL_ERROR);
     return base.replace(/\/+$/, "");
   }
@@ -200,7 +201,7 @@ export function createConnect({
       return { ok: false, needsSignIn: true, error: lastError };
     }
     let result;
-    try { result = await post("mint", { scopes: SCOPES }, active); } catch {}
+    try { result = await post("mint", { scopes: SCOPES }, active); } catch { /* no answer: handled below, where result is still unset */ }
     if (credential !== active || closed) return { ok: false, needsSignIn: true, error: RECONNECT };
     if ([401, 403].includes(result?.status)) {
       reconnect = true;
@@ -309,7 +310,7 @@ export function createConnect({
     let result;
     try {
       result = await post("token", { device_code: flow.code }, undefined, Math.min(15_000, flow.expires - now()));
-    } catch {}
+    } catch { /* no answer: result stays unset and is handled below */ }
     const body = result?.body;
     const issued = result?.status === 200 && deviceCredential(body.credential) ? body.credential : null;
     if (closed || pending !== flow || now() >= flow.expires) {
@@ -389,7 +390,7 @@ export function createConnect({
         result = await post("code", {
           client_name: printable(hostname), client_host: printable(publicHost || hostname), client_version: printable(version),
         });
-      } catch {}
+      } catch { /* no answer: result stays unset and is handled below */ }
       if (started !== generation || closed) throw new Error("Device sign-in was cancelled. Start again to get a new code.");
       if (result?.status === 429) throw new Error("BeeZilla is receiving too many sign-in requests. Wait a minute and try again.");
       const body = result?.body;
