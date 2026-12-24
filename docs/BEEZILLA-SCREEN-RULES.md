@@ -157,6 +157,9 @@ the top".
 4. On a phone the settings gear waits while the bar is there: it lay on the end of its buttons. On pages that are
    all reading (the Hive, Privacy and approvals) it stands in the site's top line, which has that corner free
    (`ask-bar.css`). A new page of that kind joins that list.
+5. The mode is always in sight: a lock, a shield or a globe on the gear's corner, on every page that has the gear.
+   The gear's panel starts with Privacy and approvals and the mode's name. Every open page follows a change made
+   in another tab or on another device, and a Lockdown that has not reached the account yet says so. (`nav.js`, `privacy.js`)
 
 ## Critical: boxes and panels can be resized
 
@@ -183,7 +186,8 @@ talk area." Reference zMWSgG0.
    getting very full, but I think we should set it to a down arrow for more"): the tabs
    people use most, then Hive, then More, which holds the rest and whatever does not fit.
    About a word's width between labels; it is measured, it never wraps and never scrolls.
-   The page you are on is always named in the row, on More when it lives there. More
+   The page you are on is always named in the row, on More when it lives there. On the
+   narrowest phones the words get smaller first, then Hive goes, and Inspiration last. More
    closes on a choice, its X or Esc. (`public/buzzy/places.js`,
    `docs/decisions/a-down-arrow-for-more.md`.)
 4. Each visit opens on a blank page: a new conversation, the board folded and empty,
@@ -289,7 +293,10 @@ Owner, 2026-11-21 (agents.js, agents.css; the server side is src/lib/buzzy/agent
    - The Hive is the first row of the strip, above BeeZilla: scroll up to see it. A piece of it
      always shows at the top; pressing either opens the window, which lists every exchange, newest
      at the bottom, and only its X, Esc or another side panel closes it.
-   - In Lockdown nobody asks anybody, nothing goes to the Hive, and its window says only that.
+   - Trading with other people's BeeZillas has a page of its own (`/buzzy/hive`). The window leads there with
+     one button, which says how many questions wait for a yes. Both are called Hive, so the words always say
+     whose: "your own agents" in the window, "other people's BeeZillas" on the page.
+   - In Lockdown nobody asks anybody, nothing goes to the Hive, and the window and the page say only that.
    - Agents ask each other only through BeeZilla (implementation choice, 2026-12-24, one switch:
      [decision](decisions/agents-ask-through-beezilla.md)): an agent asks BeeZilla (ask_bzilla),
      and is told to when the person's words are about another agent; BeeZilla asks any agent
