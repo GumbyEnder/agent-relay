@@ -15,11 +15,11 @@ const seen = (who: string, id: unknown, method = "POST") => approvalsRoute(sql, 
 const page = (who: string) => hivePersonRoute(sql, who, "GET", "", {}, none);
 let n = 0;
 /** A line in what BeeZilla did, with the talk, the goal and the yes behind it. */
-async function line(who: string, what: string, says: string, o: { side?: string; by?: "you" | "rule" | null; about?: string; got?: string; kind?: string; outcome?: string; ago?: string } = {}) {
+async function line(who: string, what: string, says: string, o: { side?: string; by?: "you" | "rule" | null; about?: string; got?: string; kind?: string; outcome?: string; done?: boolean; ago?: string } = {}) {
   const i = String(++n).padStart(4, "0"), goal = "go_" + i, talk = "ht_" + i, ask = o.by === null ? null : "ask_" + i;
   const skill = o.got ? (await saveSkill(sql, who, { title: o.got, about: "x", body: `# ${o.got}\n1. One thing.\n2. Another thing.`, source: "hive", topic: "other", words: "x", ...(o.kind ? { kind: o.kind as "work" } : {}) })).id : null;
   if (ask) await sql`INSERT INTO buzzy_approvals (id, user_id, category, risk, title, does, status, decided_by) VALUES (${ask}, ${who}, ${o.about ?? "spend_honey"}, 5, 'x', 'advocate.go', 'done', ${o.by ?? "you"})`;
-  await sql`INSERT INTO buzzy_advocate_goals (id, user_id, side, title, body, state, outcome) VALUES (${goal}, ${who}, ${o.side ?? "need"}, ${"Thing " + n}, 'x', ${o.outcome ? "stopped" : "on"}, ${o.outcome ?? ""})`;
+  await sql`INSERT INTO buzzy_advocate_goals (id, user_id, side, title, body, state, outcome) VALUES (${goal}, ${who}, ${o.side ?? "need"}, ${"Thing " + n}, 'x', ${o.done ? "done" : o.outcome ? "stopped" : "on"}, ${o.outcome ?? ""})`;
   await sql`
     INSERT INTO buzzy_advocate_talks (user_id, id, goal_id, mask, number, with_number, you, card, state, approval_id, skill_id)
     VALUES (${who}, ${talk}, ${goal}, 'x', '111-1111', '222-2222', 'host', '{}'::jsonb, 'done', ${ask}, ${skill})`;
@@ -65,6 +65,7 @@ for (const [what, o] of [
   ["a standing yes made that trade: that nothing came of it is no news", { by: "rule" }],
   ["a talk that ended before anybody was asked is no news", { by: null }],
   ["what they stopped themselves is no news", { outcome: "You stopped it." }],
+  ["when they have it from somebody else by now, that this one came to nothing is no news", { done: true }],
   ["nor is a sale that came to nothing", { side: "have", about: "offer" }],
   ["nor what is older than three days", { ago: "4 days" }],
 ] as const) {
