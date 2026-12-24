@@ -368,5 +368,15 @@ const START = "/api/buzzy/getting-started", MODE = "/api/buzzy/privacy", SHARE =
   check("no answer, or none in time, is Talk", is(await enter("", () => Promise.reject(new Error("offline"))), "/buzzy/talk", 1) && is(await enter("", () => new Promise(() => {})), "/buzzy/talk", 1));
 }
 
+// On a phone the helpers' thin strip lay over the Back button: it isn't there while getting started is on, and nor is the
+// room kept for it. agents.css keeps that room and loads later, so this rule has to be the stronger one.
+{
+  const file = (f) => readFileSync(new URL("../public/buzzy/" + f, import.meta.url), "utf8");
+  const nav = file("nav.js"), room = /"html((?:\.bz-on-getting-started)+)\{padding-left:0!important/.exec(nav)?.[1] ?? "";
+  const strongest = Math.max(...[...file("agents.css").matchAll(/(?:^|[\s}])html((?:\.[\w-]+)+)\s*\{[^}]*padding-left:[^;}]*!important/g)].map((m) => m[1].split(".").length - 1));
+  check("no helpers' strip on it, on a phone either", /html\.bz-on-getting-started :is\([^)]*#bzAgents,#bzAgentsTab,/.test(nav));
+  check("and no room kept for one", strongest > 0 && room.split(".").length - 1 > strongest, `${room.split(".").length - 1} against ${strongest}`);
+}
+
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);

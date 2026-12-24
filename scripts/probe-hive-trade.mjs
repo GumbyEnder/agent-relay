@@ -9,6 +9,10 @@
 //   D. it changes hands: the skill is hers, word for word, and the Honey Drops add up on both sides
 //   E. she asks for minutes in Talk: the skill is in the prompt, inside the fence
 //
+// With --from-a-computer Ana's BeeZilla is the app on her own computer: a second server with a database of its own on
+// disk (BZ_RUNTIME=local), linked to her account on the first one the way people do it, with a code and her yes. It
+// goes to the Hive over the network, and at the end the website must know nothing of what she asked for.
+//
 // The one thing that can't be waited for: new passes rest 2 to 6 minutes before the first is used, so that
 // nobody can tell whose they are (hiveSide.ts). BZ_HIVE_BANK_AT_ONCE does nothing in a production build, and
 // no other switch is needed here: this check moves the server's clock instead. The program it starts it with
@@ -17,7 +21,7 @@
 //
 // No network and no browser. The database is the build's own, in memory, and gone afterwards.
 //
-// usage: NODE_ENV=production npm run build && node scripts/probe-hive-trade.mjs      (under three minutes)
+// usage: NODE_ENV=production npm run build && node scripts/probe-hive-trade.mjs [--from-a-computer]      (under three minutes)
 //   BZ_PROBE_LOG=1   also print what the server said, at the end
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -29,6 +33,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const TMP = mkdtempSync(join(tmpdir(), "bz-hive-trade-"));
+/** Ana's BeeZilla runs on her own computer, not on the website. */
+const AT_HOME = process.argv.includes("--from-a-computer");
 const began = Date.now();
 
 let failures = 0;
@@ -48,10 +54,11 @@ const until = async (what, fn, ms = 25_000) => {
 };
 const freePort = () => new Promise((r) => { const s = createNet(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
 
-let app = null, model = null;
+const apps = [];
+let model = null;
 const finish = async (code) => {
-  if (app && (code || process.env.BZ_PROBE_LOG)) console.log("\nThe server said:\n" + app.out.slice(-6000));
-  app?.kill("SIGKILL");
+  for (const a of apps) if (code || process.env.BZ_PROBE_LOG) console.log(`\nThe server (${a.what}) said:\n` + a.out.slice(-6000));
+  for (const a of apps) a.kill("SIGKILL");
   model?.closeAllConnections();
   model?.close();
   rmSync(TMP, { recursive: true, force: true });
@@ -133,52 +140,72 @@ for (const f of ["pglite.data", "pglite.wasm", "initdb.wasm"]) {
   const src = join(ROOT, "node_modules/@electric-sql/pglite/dist", f);
   if (existsSync(src)) copyFileSync(src, join(ROOT, ".output/server/_libs", f));
 }
-const port = await freePort();
-const ORIGIN = `http://127.0.0.1:${port}`;
-app = spawn(process.execPath, [".output/server/index.mjs"], {
-  cwd: ROOT, stdio: ["ignore", "pipe", "pipe"],
-  env: {
-    PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: "production", PORT: String(port), NITRO_PORT: String(port), HOST: "127.0.0.1",
-    BETTER_AUTH_URL: ORIGIN, BETTER_AUTH_TRUSTED_ORIGINS: ORIGIN, BETTER_AUTH_SECRET: "probe-hive-trade-secret-of-32-chars-and-more",
-    BZ_CONSUMER_HOSTS: "127.0.0.1", BZ_CONSUMER_ORIGIN: ORIGIN, BZ_DEFAULT_PLAN: "pro",
-    AGENT_RELAY_DEV_MAIL: "1", AGENT_RELAY_MAIL_LOG_DIR: TMP,
-    BZ_CHAT_BASE_URL: `http://127.0.0.1:${model.address().port}/v1`, BZ_CHAT_KEY: "stand-in", BZ_CHAT_MODEL: "stand-in", BZ_EXTRACT_MODEL: "stand-in",
-    // One offer is enough to bring to her, and the worker wakes every second. Both may be set on any deployment.
-    BZ_ADVOCATE_PATIENCE_MINUTES: "0", BZ_ADVOCATE_EVERY_SECONDS: "1",
-    // A trade with a price: that is off unless it is switched on.
-    BZ_HIVE_HONEY: "on",
-    // It is a production build, so this does nothing. If it ever did, "passes rest" below would fail.
-    BZ_HIVE_BANK_AT_ONCE: "1",
-    NODE_OPTIONS: "--import=" + pathToFileURL(clock).href,
-  },
-});
-app.out = "";
-for (const s of [app.stdout, app.stderr]) s.on("data", (d) => { app.out += d; });
-await until("the server", async () => {
-  if (app.exitCode !== null) throw new Error("the server stopped");
-  return (await fetch(ORIGIN + "/api/agent/health").catch(() => null))?.ok;
-}, 60_000);
+/** The production build as a server of its own. */
+async function start(what, more = {}) {
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const mail = join(TMP, "mail-" + port);
+  mkdirSync(mail);
+  const app = spawn(process.execPath, [".output/server/index.mjs"], {
+    cwd: ROOT, stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: "production", PORT: String(port), NITRO_PORT: String(port), HOST: "127.0.0.1",
+      BETTER_AUTH_URL: origin, BETTER_AUTH_TRUSTED_ORIGINS: origin, BETTER_AUTH_SECRET: "probe-hive-trade-secret-of-32-chars-and-more",
+      BZ_CONSUMER_HOSTS: "127.0.0.1", BZ_CONSUMER_ORIGIN: origin, BZ_DEFAULT_PLAN: "pro",
+      AGENT_RELAY_DEV_MAIL: "1", AGENT_RELAY_MAIL_LOG_DIR: mail,
+      BZ_CHAT_BASE_URL: `http://127.0.0.1:${model.address().port}/v1`, BZ_CHAT_KEY: "stand-in", BZ_CHAT_MODEL: "stand-in", BZ_EXTRACT_MODEL: "stand-in",
+      // One offer is enough to bring to her, and the worker wakes every second. Both may be set on any deployment.
+      BZ_ADVOCATE_PATIENCE_MINUTES: "0", BZ_ADVOCATE_EVERY_SECONDS: "1",
+      // A trade with a price: that is off unless it is switched on.
+      BZ_HIVE_HONEY: "on",
+      // It is a production build, so this does nothing. If it ever did, "passes rest" below would fail.
+      BZ_HIVE_BANK_AT_ONCE: "1",
+      NODE_OPTIONS: "--import=" + pathToFileURL(clock).href,
+      ...more,
+    },
+  });
+  Object.assign(app, { what, origin, mail: join(mail, "outbound-mail.jsonl"), out: "" });
+  apps.push(app);
+  for (const s of [app.stdout, app.stderr]) s.on("data", (d) => { app.out += d; });
+  await until("the server: " + what, async () => {
+    if (app.exitCode !== null) throw new Error("the server stopped: " + what);
+    return (await fetch(origin + "/api/agent/health").catch(() => null))?.ok;
+  }, 60_000);
+  return app;
+}
+const website = await start("the website");
+const home = AT_HOME ? await start("Ana's own computer", { BZ_RUNTIME: "local", BZ_DATA_DIR: join(TMP, "home"), BZ_SYNC_CLOUD_URL: website.origin }) : null;
 
-async function signIn(name) {
+async function signIn(name, at = website) {
   const email = `${name}-quillfeather@test.local`;
-  const r = await fetch(ORIGIN + "/api/auth/sign-in/magic-link", { method: "POST", headers: { "content-type": "application/json", origin: ORIGIN }, body: JSON.stringify({ email, callbackURL: "/" }) });
+  const r = await fetch(at.origin + "/api/auth/sign-in/magic-link", { method: "POST", headers: { "content-type": "application/json", origin: at.origin }, body: JSON.stringify({ email, callbackURL: "/" }) });
   if (!r.ok) throw new Error("magic link: " + r.status);
-  const log = join(TMP, "outbound-mail.jsonl");
-  const link = await until("the sign-in mail", () => existsSync(log) && readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((m) => m.to === email)
+  const link = await until("the sign-in mail", () => existsSync(at.mail) && readFileSync(at.mail, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((m) => m.to === email)
     .map((m) => m.actionUrl || (m.text || "").match(/https?:\/\/\S*magic-link\/verify\S*/)?.[0]).find(Boolean));
-  const v = await fetch(link.replace(/&amp;/g, "&").replace(/^https?:\/\/[^/]+/, ORIGIN), { redirect: "manual" });
+  const v = await fetch(link.replace(/&amp;/g, "&").replace(/^https?:\/\/[^/]+/, at.origin), { redirect: "manual" });
   const cookie = v.headers.getSetCookie().map((c) => c.split(";")[0]).find((c) => c.includes("session_token"));
   if (!cookie) throw new Error("no session after signing in: " + v.status);
   /** One request as this person: { http, …what it answered }. */
   const api = async (method, path, body) => {
-    const res = await fetch(ORIGIN + "/api/buzzy" + path, { method, headers: { cookie, origin: ORIGIN, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const res = await fetch(at.origin + "/api/buzzy" + path, { method, headers: { cookie, origin: at.origin, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
     return { ...(await res.json().catch(() => ({}))), http: res.status };
   };
   return { name, api };
 }
 
 // ── A. two people ────────────────────────────────────────────────────────
-const [ana, ben] = [await signIn("ana"), await signIn("ben")];
+const [anaOnWeb, ben] = [await signIn("ana"), await signIn("ben")];
+const ana = home ? await signIn("ana", home) : anaOnWeb;
+if (home) {
+  // A computer that isn't linked has no account to ask the counter for passes with.
+  const alone = await ana.api("GET", "/hive");
+  check("before her computer is linked there is no Hive for it, and that is said", alone.http === 200 && alone.on === false, alone);
+  const asks = await ana.api("POST", "/sync/link");
+  const code = asks.userCode;
+  check("her computer asks to be linked, with a code", !!code, asks);
+  check("she says yes on the website", (await anaOnWeb.api("POST", "/sync/approve", { code, confirm: true })).http === 200);
+  await until("the computer to have its key", async () => { const c = await ana.api("POST", "/sync/link/check"); return c.linked || c.state === "linked" || (await ana.api("GET", "/sync/status")).linked; });
+}
 /** "Work now", for both, again and again until something is so. */
 const working = (what, fn, ms = 30_000) => {
   let last = 0;
@@ -194,7 +221,7 @@ const before = await ana.api("GET", "/advocate");
 check("nothing is spent before they choose", before.http === 200 && before.share === 0 && before.chosen === false, before);
 for (const p of [ana, ben]) {
   const s = await p.api("PUT", "/advocate", { share: 10 });
-  check(`${p.name} chose a share of 10, and BeeZilla works`, s.http === 200 && s.share === 10 && s.status === "working", s);
+  check(`${p.name} chose a share of 10, and BeeZilla works${home && p === ana ? ", on her own computer" : ""}`, s.http === 200 && s.share === 10 && s.status === "working", s);
 }
 // Looking at the page fetches the first passes, in a moment when none is used.
 for (const p of [ana, ben]) check(`the Hive is there for ${p.name}, and empty`, ((h) => h.on === true && h.hive?.haves === 0 && h.hive?.needs === 0)(await p.api("GET", "/hive")));
@@ -213,7 +240,7 @@ const mine = async (p) => (await p.api("GET", "/hive")).goals?.[0];
 await until("his yes to be read", async () => (await mine(ben))?.state === "on");
 await nap(2500);
 check("passes rest first, in a production build, whatever BZ_HIVE_BANK_AT_ONCE says", (await mine(ben)).up === false);
-app.kill("SIGUSR2");
+for (const a of apps) a.kill("SIGUSR2");
 await working("his card", async () => (await mine(ben))?.up);
 check(`${AHEAD_MINUTES} minutes later it is up`, (await ben.api("GET", "/hive")).hive?.haves === 1);
 
@@ -225,7 +252,9 @@ const q2 = await working("his offer to come to her", () => questions(ana, "spend
 check("her BeeZilla found his, and asks her: what it is and what it costs", q2.honey === 15 && q2.title.includes(HAVE.title) && /get your Honey Drops back/.test(q2.why), q2);
 const talks = (await ana.api("GET", "/hive")).talks ?? [];
 check("they met as two numbers", talks.length === 1 && /^\d{3}-\d{4}$/.test(talks[0].number) && /^\d{3}-\d{4}$/.test(talks[0].withNumber) && talks[0].number !== talks[0].withNumber, talks);
-check("nothing was paid or taken before her yes", (await honey(ana)).wallet === 100 && (await ana.api("GET", "/skills")).skills?.length === 0);
+/** Her wallet is her account's, so it is on the website, also for the BeeZilla on her computer. */
+const purse = async () => { const h = await honey(ana); return { ...h, wallet: home ? (await honey(anaOnWeb)).wallet : h.wallet }; };
+check("nothing was paid or taken before her yes", (await purse()).wallet === 100 && (await ana.api("GET", "/skills")).skills?.length === 0, await purse());
 check("her yes is taken", (await ana.api("POST", "/approvals/" + q2.id, { answer: "yes" })).ask?.status === "done");
 
 // ── D. it changes hands ──────────────────────────────────────────────────
@@ -235,12 +264,19 @@ const his = (await ben.api("GET", "/skills")).skills?.[0];
 check("the skill is hers, word for word what he said yes to", got?.active === true && got.paid === 15 && got.title === HAVE.title && got.body === (await ben.api("GET", "/skills/" + his.id)).skill?.body && got.body.includes(MARK), got);
 check("it was read before it was kept, behind the fence", /\[\[UNTRUSTED:agent_reply\]\][\s\S]*Read the decisions out loud[\s\S]*\[\[\/UNTRUSTED:agent_reply\]\]/.test(asked.filter((a) => a.step === "check").at(-1)?.prompt ?? ""));
 await working("his part of it", async () => (await honey(ben)).earned === 12);
-const [a, b] = [await honey(ana), await honey(ben)];
+const [a, b] = [await purse(), await honey(ben)];
 check("Ana paid 15: 85 of her 100 are left", a.wallet + a.held === 85 && a.spent === 15, a);
 check("Ben earned 12 and has 112; the Hive kept its 3", b.wallet + b.held === 112 && b.earned === 12, b);
 await working("the end of it", async () => [(await ana.api("GET", "/hive")), (await ben.api("GET", "/hive"))].every((h) => h.talks.every((t) => t.state === "done")));
-const end = await ana.api("GET", "/hive");
-check("her need is met and its card is down; his offer stays up for others", end.goals?.[0]?.state === "done" && end.hive?.needs === 0 && end.hive?.haves === 1, end.goals?.[0]);
+// Over the network the Hive's front page, with these numbers, is worked out once in ten seconds (hive.nitro.ts).
+const end = await until("the Hive's own numbers", async () => { const h = await ana.api("GET", "/hive"); return !home || h.hive?.needs === 0 ? h : null; }, 25_000);
+if (home) {
+  const web = await anaOnWeb.api("GET", "/hive");
+  const did = await anaOnWeb.api("GET", "/advocate");
+  check("the website knows nothing of what she asked for: no need, no talk, no skill, no question, no line in her log", web.goals?.length === 0 && web.talks?.length === 0 && (await anaOnWeb.api("GET", "/skills")).skills?.length === 0
+    && (await anaOnWeb.api("GET", "/approvals")).waiting?.length === 0 && (did.lately ?? []).length === 0, { goals: web.goals, talks: web.talks, lately: did.lately });
+}
+check("her need is met and its card is down; his offer stays up for others", end.goals?.[0]?.state === "done" && end.hive?.needs === 0 && end.hive?.haves === 1, { hive: end.hive, off: end.off, goal: end.goals?.[0] });
 check("nobody asks her to buy it again", (await ana.api("GET", "/approvals")).waiting?.length === 0);
 const read = await Promise.all([ana, ben].map(async (p) => (await p.api("GET", "/hive/talks/" + (await p.api("GET", "/hive")).talks[0].id)).talk));
 check("both can read the whole talk, and neither is named in it", read.every((t) => t?.messages?.length > 2) && !/quillfeather|test\.local/i.test(JSON.stringify(read)), read.map((t) => t?.messages?.length));

@@ -643,8 +643,10 @@
       // Getting started (issue #874) shows one thing at a time and has its own box to talk in, so the
       // rest of the site waits while it is on: Talk's header, the row of places, the helpers down the
       // side, the gear and the bar with a question from BeeZilla. The name row stays, and so does the live-mic pill when a microphone is on.
-      "html.bz-on-getting-started :is(#bzHead,#bzNav,#bzAgents,#bzGear,#bzSettings,#bzAskBar){display:none!important}",
-      "html.bz-on-getting-started{padding-left:0!important}",
+      // (#bzAgentsTab is the helpers' thin strip on a phone: it lay over the Back button. The room for either is agents.css's,
+      // which comes later, hence the name three times.)
+      "html.bz-on-getting-started :is(#bzHead,#bzNav,#bzAgents,#bzAgentsTab,#bzGear,#bzSettings,#bzAskBar){display:none!important}",
+      "html.bz-on-getting-started.bz-on-getting-started.bz-on-getting-started{padding-left:0!important;scroll-padding-left:0!important}",
       // Memory, on a phone: the head is 441px of a 664px screen (the composer's wrapped
       // second row, See board, the search's status line, the twelve-link places row), and
       // the tree — the whole point of the page — started at y=657 with its first row at

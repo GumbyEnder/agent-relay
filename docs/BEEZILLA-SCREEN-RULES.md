@@ -119,7 +119,9 @@ things have a relationship, we show that by having an indented and outdented ver
    still reads as going on. The keyboard's focus ring follows the shape (`shapes.js`).
 4. Today: the mode switch (Lockdown · Advocate · Open) everywhere it stands, the choices of how much
    AI use, Always yes · Ask me · Never, the steps of getting started, its microphone and the box beside
-   it, and what people have or need on the Hive page. Everything new that fits rule 1 uses it.
+   it, what people have or need on the Hive page, and the Talk button with the box it fills (the example
+   the owner gave): the button's point lies in a notch of the box that stays as tall as the button when
+   the box grows. On a phone that button is a regular hexagon, so there is no point to take in. Everything new that fits rule 1 uses it.
    What was there before changes when it is next worked on, not all at once.
 
 ## Critical: BeeZilla asks in a bar at the top

@@ -186,11 +186,11 @@ for (const width of [360, 390, 430, 1366]) {
     return Math.abs(a.top - b.top) < 2 && Math.abs(b.top - c.top) < 2 && a.right <= b.left + 20 && b.right <= c.left + 20 && a.left < b.left && b.left < c.left;
   }));
   check(tag + "the six shares are one row", await page.evaluate(() => new Set([...document.querySelectorAll("#paShares > button")].map((n) => Math.round(n.getBoundingClientRect().top))).size === 1));
-  // Generous, on BeeZilla's own AI: what it gave, and the fourth thing it is for.
+  // Generous, on BeeZilla's own AI: the fourth thing it is for.
   await page.locator('#paShares [data-share="20"]').click();
-  await page.waitForSelector("#paGives:visible");
+  await page.waitForSelector("#paPillars > div:nth-child(4)");
   await shot("page-generous");
-  check(tag + "Generous is drawn whole, with what it gave", !(await faults(page, "#share")).length && (await page.locator("#paPillars > div").count()) === 4, await faults(page, "#share"));
+  check(tag + "Generous is drawn whole, with who it helps", !(await faults(page, "#share")).length && (await page.locator("#paPillars > div").count()) === 4, await faults(page, "#share"));
   await page.locator('#paShares [data-share="0"]').click();
   await page.locator('#paModes [data-mode="open"]').click();
   await page.waitForTimeout(400);
