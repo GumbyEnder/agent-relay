@@ -127,7 +127,8 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
 /* The company drop-down lies unseen over its hexagon and name: a press target, with no shape of its own. */
 #bzAgents select.bz-co-select { clip-path: none !important; }
 /* The pots of colour you pick from are the small hexagon of a button without words, --pot high, with a line inside
-   their edge: white and thicker round the one that is chosen. */
+   their edge: white and thicker round the one that is chosen, with a dark one inside it, so that it shows on white
+   and on yellow too. */
 :root { --pot: 1.75rem; }
 @media (max-width: 640px), (pointer: coarse) { :root { --pot: 2.5rem; } }
 :where(.wb-sk-ink, .wb-menu-colours button, #palette button, .bzag-sw) {
@@ -135,16 +136,18 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   position: relative; flex: none; inline-size: var(--pot) !important; block-size: var(--pot) !important; min-inline-size: 0 !important; min-block-size: 0 !important;
   padding: 0 !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important;
   clip-path: polygon(50% 0, 93.3013% 25%, 93.3013% 75%, 50% 100%, 6.6987% 75%, 6.6987% 25%) !important;
-  &::after {
+  &::before, &::after {
+    --in: var(--w);
     content: ""; position: absolute; inset: 0; background: var(--line); pointer-events: none;
     clip-path: polygon(evenodd,
       50% 0, 93.3013% 25%, 93.3013% 75%, 50% 100%, 6.6987% 75%, 6.6987% 25%, 50% 0,
-      50% calc(1.155 * var(--w)), calc(93.3013% - var(--w)) calc(25% + .577 * var(--w)), calc(93.3013% - var(--w)) calc(75% - .577 * var(--w)),
-      50% calc(100% - 1.155 * var(--w)), calc(6.6987% + var(--w)) calc(75% - .577 * var(--w)), calc(6.6987% + var(--w)) calc(25% + .577 * var(--w)),
-      50% calc(1.155 * var(--w)));
+      50% calc(1.155 * var(--in)), calc(93.3013% - var(--in)) calc(25% + .577 * var(--in)), calc(93.3013% - var(--in)) calc(75% - .577 * var(--in)),
+      50% calc(100% - 1.155 * var(--in)), calc(6.6987% + var(--in)) calc(75% - .577 * var(--in)), calc(6.6987% + var(--in)) calc(25% + .577 * var(--in)),
+      50% calc(1.155 * var(--in)));
   }
-  &:where(:hover, :focus-visible) { --line: #fff; }
-  &:where(.on, .wb-on, [aria-pressed="true"]) { --line: #fff; --w: 3.5px; }
+  &::before { --in: calc(var(--w) + 1.5px); background: var(--inside, transparent); }
+  &:where(:hover, :focus-visible, .on, .wb-on, [aria-pressed="true"]) { --line: #fff; --inside: #121212; }
+  &:where(.on, .wb-on, [aria-pressed="true"]) { --w: 3px; }
 }
 
 /* Pictures, and the boxes they sit in, have two corners cut off: top left and bottom right, the way
@@ -180,11 +183,19 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   /* rows and cards */
   .sheet, .ob-item, .rw-item, .bz-result, .bz-expert, .expert-card, .fw-card, .fw-tile, .jobcard, .docfolder, .ao-item, .pal-item, .issue,
   .card, .stat, .dl-card, .bk-preview, .bzc, .bzb-top, .bzb-tree, .bzb-ex, .fact, .obd-card, .obd-cardview, .obd-banner,
+  .expert-detail, .docitem, .docviewer, .preview, .col, .job, .panel, .report, .ask, .sh-card, .sh-members, .sh-warning, .pshare-block,
+  .bzb-sub-folder, .bzb-item, .bzb-msg, .wb-hist-row, .wb-sell-opt, .wb-nres, .wb-nw-files,
+  /* a conversation, and what comes up in it */
+  .bubble, .talk-ws-thread:not(.wb-side-slot *), .session-card, .bz-job, .bz-talk, .bz-digest, .file-card, .follow-through-card, .brief-bar, #paperPanel,
+  .draft-ready-banner, .draft-warning, .outward-confirm, .pp-confirm, .chat-error, .vs-panel, .vs-text,
+  .bzcm-about, .bzcm-proj, .bzcm-card, .bzcm-slice, .bzcm-words, .bzcm-ask, .bzcm-budget, .bzcm-talk-card,
   /* windows */
+  .bz-modal, .bz-results, .bz-reader, .hero-more-menu, .wb-nwin, .wb-side, #result, #canvasPanel, #transformPanel,
   #bzFeedback, #bzSettings, .privacy-pop, .pshare-box, .obd-dlg, .ob-dialog-box, .insp-dialog, .sh-dialog, .mp-box,
   .bzb-box, .bzag-box, .wb-fly, .wb-menu, .wb-sellpanel, .talk-more-panel, .account-menu, .bz-more-menu, dialog,
   /* what floats over a board */
-  .wb-toolbar, .wb-zoom, .wb-keylist, .wb-history, .wb-editor, .wb-sketchbar, .wb-buildbar, .wb-attach, .wb-areabar, .wb-fpad,
+  .wb-toolbar, .wb-zoom, .wb-keylist, .wb-history, .wb-editor, .wb-sketchbar, .wb-buildbar, .wb-attach, .wb-areabar, .wb-area-bar, .wb-fpad,
+  .wb-selbar, .wb-toast,
   #zoomHud, #canvasHint, #minimap
 ) {
   --c: var(--bz-cut, 14px); --l: var(--cut-line, var(--panel-line));
@@ -201,8 +212,17 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   &:where(a, button, [role="button"], [tabindex="0"], .rw-item, .jobcard, .docfolder, .expert-card, .pal-item, .issue):where(:hover, :focus-visible) { --l: var(--bz-accent); }
 }
 
-/* The bars of buttons and the one-line hint are low: a shallower cut. */
-:where(.wb-toolbar, .wb-zoom, .wb-sketchbar, .wb-buildbar, .wb-areabar, #zoomHud, #canvasHint) { --bz-cut: 8px; }
+/* The bars of buttons and what is one line high are low: a shallower cut. */
+:where(.wb-toolbar, .wb-zoom, .wb-sketchbar, .wb-buildbar, .wb-areabar, .wb-area-bar, .wb-selbar, .wb-toast, #zoomHud, #canvasHint) { --bz-cut: 8px; }
+:where(.bubble, .bz-digest, .draft-warning, .bzb-msg, .wb-hist-row) { --bz-cut: 10px; }
+/* A line that says something keeps its colour. */
+:where(.bubble.me, .session-card.active, .file-card, .follow-through-card, .bz-digest) { --cut-line: color-mix(in srgb, var(--bz-accent) 45%, #242424); }
+:where(.outward-confirm, .wb-sell-opt.wb-picked) { --cut-line: var(--bz-accent); }
+:where(.sh-warning, .sh-card-on, .sh-card:focus-within) { --cut-line: var(--sh-accent, var(--bz-accent)); }
+:where(.draft-ready-banner, .pp-confirm, .wb-nw-files) { --cut-line: var(--bz-status-green, #2e9e5b); }
+:where(.draft-warning) { --cut-line: #b8860b; }
+:where(.chat-error) { --cut-line: var(--bz-status-red); }
+:where(.bzcm-ask, .bzcm-talk-card, .bzcm-budget.is-held, .bzcm-proj:hover) { --cut-line: var(--cm); }
 /* The Idea Board's frame: its header and canvas run to the edge, so its line lies on top of them. */
 .ob-board .wb-panel {
   --c: 18px; border-color: transparent;

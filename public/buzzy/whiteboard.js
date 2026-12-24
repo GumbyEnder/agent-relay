@@ -3137,7 +3137,7 @@
     // The flow in what is selected, in the Orchestrate editor (validator, Mermaid, save).
     var orchBtn = el("button", "wb-selbtn wb-orch-btn");
     orchBtn.type = "button";
-    orchBtn.appendChild(icon("subflow"));
+    orchBtn.setAttribute("data-bz-icon", "flow");   // the menu's own sign for it: on a phone this button has no words
     orchBtn.appendChild(el("span", null, "Open in Orchestrate"));
     orchBtn.title = "Open this flow in the Orchestrate editor: check it, export it, save it";
     orchBtn.setAttribute("aria-label", "Open in Orchestrate");

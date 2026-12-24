@@ -41,16 +41,20 @@ Most pages styled their own.
    came to press is the main one; so is a choice that is on. Everything else is lesser.
 4. **Every button has an icon in front of its words.** `buttons.js` finds it from the words ("Save" the disk,
    "Delete" the bin), so a new button has one without anyone thinking of it; `data-bz-icon="save"` names it.
-   A button without words is the same button as a small hexagon.
+   A button without words is the same button as a small hexagon. A link that is pressed like a button is one too:
+   `class="btn-secondary"` or `class="primary"`, never a line and padding of its own.
 5. **Icons have hard edges.** `public/buzzy/icons/bz-icons.svg`: straight lines, sharp corners, a hexagon where
    others draw a circle. Four are round because they draw something round: the hand (twice), the ellipse and
    the rounded rectangle. After a change there, run `node scripts/build-icons.mjs`.
 6. **A meaning keeps its colour:** the privacy modes stay green, yellow and red, and what throws something away
    has red words. Under the pointer a filled button takes a white line and a lesser one lights up: never another
    yellow.
-7. **Panels** are the Library's cards, Orchestrate's steps, the windows that open over a page, and the Idea
-   Board with its bars, menus and cards. A box whose picture runs to its edge uses `.bz-cut-box`; a picture by
-   itself `.bz-cut`.
+7. **Panels** are the Library's cards, Orchestrate's steps, the windows that open over a page, the Idea Board
+   with its bars, menus and cards, and what comes up while you work: what is said in a conversation, a finished
+   file, a question, a warning, Code Monkey's steps. A box whose picture runs to its edge uses `.bz-cut-box`; a
+   picture by itself `.bz-cut`. A box made by a script is missed easily: look at the page while it is used.
+8. **A colour to pick** is the same small hexagon. The chosen one has a white line with a dark one inside it, so
+   that it shows on white and on yellow too.
 
 `settings.html` keeps its own button styles as well: the desktop app opens that page by itself, without the
 shared sheets.

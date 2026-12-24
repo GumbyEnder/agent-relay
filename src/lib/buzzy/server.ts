@@ -6888,7 +6888,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                   WHERE user_id = ${userId} AND id = ${assetId}`;
         await recordProjectImage(sql, userId, artJobId, { id: assetId, ...renderedImage });
       }
-      // The card's "In your Library →" link is built from `chatState.jobId`, which
+      // The card's "In your Library" button is built from `chatState.jobId`, which
       // the page only learns from `response.jobId`. Without this an image turn in a
       // fresh conversation showed the picture but no way to reach its Library copy
       // (measured 2026-11-18: response keys were image/artifacts/reply/timings only).

@@ -729,20 +729,19 @@
       margin: 0.15rem 0 0.15rem 0.45rem;
     }
 
+    /* Where it is narrow (the board's conversation card, a phone), its buttons stand under the name. */
     .file-card {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 0.7rem;
+      gap: 0.5rem 0.7rem;
       margin: 0.5rem 0;
       padding: 0.7rem 0.85rem;
-      border: 1px solid var(--bz-yellow-dim, color-mix(in srgb, var(--bz-accent) 35%, #141414));
-      border-left: 3px solid var(--yellow, #f5c518);
-      border-radius: 6px;
       background: #1b1b1b;
       font-size: 0.85rem;
     }
     .file-card .file-icon { font-size: 1.35rem; color: var(--bzag-text, var(--bz-accent)); }
-    .file-card .file-meta { flex: 1; min-width: 0; }
+    .file-card .file-meta { flex: 1 1 11rem; min-width: 0; }
     .file-card .file-name {
       display: block;
       font-weight: 600;
@@ -752,16 +751,6 @@
       text-overflow: ellipsis;
     }
     .file-card .file-sub { color: #9A9A9A; font-size: 0.75rem; }
-    .file-card a {
-      color: var(--yellow, #f5c518);
-      text-decoration: none;
-      border: 1px solid var(--bz-yellow-dim, color-mix(in srgb, var(--bz-accent) 35%, #141414));
-      border-radius: 4px;
-      padding: 0.25rem 0.55rem;
-      font-size: 0.78rem;
-      white-space: nowrap;
-    }
-    .file-card a:hover { background: #2a2a1a; }
 
     /* ── Chat input ─────────────────────────────────────── */
     .chat-input-row {
@@ -2959,19 +2948,19 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           '<span class="file-sub">' + (is3d ? "" : "Saved to your files") + size + "</span>" +
           body +
         "</span>" +
-        '<a href="' + url + '" download="' + name + '">Download</a>' +
+        '<a class="btn-secondary" href="' + url + '" download="' + name + '">Download</a>' +
         // A track is not finished when it plays: it opens in the studio, where the
         // owner can see the plan, select a passage and tell BeeZilla what to change.
         // A picture is finished, but it is a Library item: the card says where it lives
         // instead of leaving the owner to guess.
         (isAudio
-          ? '<a class="studio-link" href="/buzzy/studio?job=' +
+          ? '<a class="btn-secondary studio-link" href="/buzzy/studio?job=' +
             encodeURIComponent(chatState.jobId || "") +
-            '">Open studio →</a>'
+            '">Open studio</a>'
           : isImage && chatState.jobId
-            ? '<a class="studio-link" href="/buzzy/library?job=' +
+            ? '<a class="btn-secondary studio-link" href="/buzzy/library?job=' +
               encodeURIComponent(chatState.jobId) +
-              '">In your Library →</a>'
+              '">In your Library</a>'
             : "") +
       "</div>";
     }
@@ -3434,7 +3423,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           '<span class="file-name">' + esc(name) + "</span>" +
           '<span class="file-sub">Saved to your Library' + size + "</span>" +
         "</span>" +
-        '<a href="' + esc(dl) + '"' + (opens ? "" : " download") + ">" + (opens ? "Open" : "Download") + "</a>" +
+        '<a class="btn-secondary" href="' + esc(dl) + '"' + (opens ? "" : " download") + ">" + (opens ? "Open" : "Download") + "</a>" +
     // BZ-14 does not stop at the nav: this card link used to carry a blank
     // target, so "Open in Library" on a file made its own tab and left the
     // conversation (and the mic) behind in the old one. nav.js soft-navigates any
@@ -3442,7 +3431,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // so the link must stay plain — a target here re-opens the hole the nav fix
     // closed. Do not spell the attribute out literally: the QA gate greps the
     // served bytes for it and a comment would read as a live link.
-    (lib ? '<a href="' + esc(lib) + '">Open in Library</a>' : "") +
+    (lib ? '<a class="btn-secondary" href="' + esc(lib) + '">Open in Library</a>' : "") +
         // Share: an explicit Selected team / Public choice (share.js), never automatic.
         // Not in the desktop app (window.beezilla): its links would point at this
         // computer, which nobody else can reach.

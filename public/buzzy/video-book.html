@@ -38,7 +38,7 @@
     .sub { margin: 0 0 1rem; color: var(--bz-muted); font-size: 0.92rem; }
     .muted { color: var(--bz-muted); font-size: 0.86rem; }
     .hidden { display: none !important; }
-    #player { border: 1px solid var(--bz-line); background: #000; }
+    #player { background: #000; }
     .acts { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 1rem 0 0.4rem; }
     /* The save row reserves the gear column, the convention the browse History rows (browse.css
        #714) and the library search row (CR-73) use: #bzGear is 44px (nav.js:355) and the dock
@@ -92,7 +92,7 @@
     <section id="one" class="hidden">
       <h1 id="title">Book</h1>
       <p class="sub" id="sub"></p>
-      <div id="player"></div>
+      <div id="player" class="bz-cut-box"></div>
       <div class="acts">
         <button class="btn" id="saveMp4" type="button">Save as MP4</button>
         <button class="btn alt" id="saveAudio" type="button">Save the audiobook</button>

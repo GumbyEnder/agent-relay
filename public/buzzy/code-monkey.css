@@ -108,12 +108,13 @@
 .bzcm-count { display: inline-flex; align-items: center; gap: 4px; font-size: 0.85rem; padding: 3px 10px; border-radius: 999px; background: var(--cm-surface); border: 1px solid var(--cm-line); }
 
 .bzcm-slices { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-.bzcm-slice { border-left-width: 5px; }
-.bzcm-slice.s-waiting { border-left-color: var(--cm-waiting); }
-.bzcm-slice.s-working { border-left-color: var(--cm-working); }
-.bzcm-slice.s-needs-you { border-left-color: var(--cm); background: var(--cm-soft); }
-.bzcm-slice.s-checking { border-left-color: var(--cm-checking); }
-.bzcm-slice.s-done { border-left-color: var(--cm-done); }
+/* The stripe says how far a step is. It stands inside the line, which follows the panel's cut (shapes.css). */
+.bzcm-slice { padding-left: 20px; box-shadow: inset 4px 0 0 var(--stripe, var(--cm-line)); }
+.bzcm-slice.s-waiting { --stripe: var(--cm-waiting); }
+.bzcm-slice.s-working { --stripe: var(--cm-working); }
+.bzcm-slice.s-needs-you { --stripe: var(--cm); background: var(--cm-soft); }
+.bzcm-slice.s-checking { --stripe: var(--cm-checking); }
+.bzcm-slice.s-done { --stripe: var(--cm-done); }
 .bzcm-state { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; font-size: 0.82rem; }
 .bzcm-state.s-waiting, .bzcm-count.s-waiting { color: var(--cm-waiting); }
 .bzcm-state.s-working, .bzcm-count.s-working { color: var(--cm-working); }

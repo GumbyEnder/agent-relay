@@ -154,9 +154,9 @@
   /* ── No words: the same button, as a regular hexagon ── */
   &:where([data-bz-only]) {
     inline-size: var(--btn-h) !important;
-    min-inline-size: 0 !important;
+    min-inline-size: var(--btn-h) !important;   /* never squeezed or stretched by the row it stands in */
+    max-inline-size: var(--btn-h) !important;
     block-size: var(--btn-h) !important;
-    flex: 0 0 auto;
     padding: 0 !important;
     clip-path: polygon(50% 0%,93.3013% 25%,93.3013% 75%,50% 100%,6.6987% 75%,6.6987% 25%) !important;
   }

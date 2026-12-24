@@ -74,6 +74,16 @@ for (const f of files.filter((x) => /\.(css|html)$/.test(x) && !/^(?:(?:buttons|
     }
   }
 }
+// A link that looks like a button is the button: it takes a class buttons.css knows (btn-secondary, primary). A plain
+// `a` with a line and room round its words is one more kind (the links on a finished file in Talk were).
+for (const f of files.filter((x) => /\.(css|html)$/.test(x) && !/^(?:(?:buttons|shapes)\.css|(?:settings|shared|join)\.html)$/.test(x))) {
+  const css = f.endsWith(".css") ? plain(read(f)) : [...read(f).matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map((m) => plain(m[1])).join("\n");
+  for (const [, heads, inside] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!/(?:^|;)\s*border\s*:(?!\s*(?:0|none|inherit))/.test(inside) || !/(?:^|;)\s*padding\s*:(?!\s*0\s*(?:;|$))/.test(inside)) continue;
+    for (const s of heads.split(/,(?![^()]*\))/).map((x) => x.trim().replace(/\s+/g, " ")))
+      if (/(?:^|[\s>+~])a$/.test(s)) check(`${f}: "${s}" is a link drawn as a button of its own`, false, 'give the link class="btn-secondary" or class="primary"');
+  }
+}
 check("buttons are known by their classes too", madeWith.size > 150 && outOf.length > 25, `${madeWith.size} classes, ${outOf.length} things that are no button`);
 check("only the menu's words are left out, not everything called a tab", !/\[role="?tab/.test(rule ? rule[2] : ""));
 check("what is no button starts as plain words, never as the browser's own grey box", /\n:where\(button\) \{ border: 0; padding: 0; background: none; color: inherit; font: inherit; cursor: pointer; \}/.test(buttons));
@@ -133,7 +143,8 @@ const cut = /\.bz-cut, \.bz-cut-box \{\s*clip-path: polygon\(([^;]*)\);/.exec(sh
 check("a panel loses its top left and bottom right corners, and only those", !!cut &&
   cut[1].replace(/\s+/g, " ").replace(/var\(--bz-cut, 18px\)/g, "C") === "C 0, 100% 0, 100% calc(100% - C), calc(100% - C) 100%, 0 100%, 0 C");
 check("the line round it follows the cut", /\.bz-cut-box::after \{[\s\S]*?polygon\(evenodd,/.test(shapes));
-for (const [what, sel] of Object.entries({ "Inspiration's cards": ".insp-card", "Orchestrate's nodes": ".pal-item", "the Library's cards": ".fw-card", "the board's floating bars": ".wb-toolbar" }))
+for (const [what, sel] of Object.entries({ "Inspiration's cards": ".insp-card", "Orchestrate's nodes": ".pal-item", "the Library's cards": ".fw-card", "the board's floating bars": ".wb-toolbar", "the bar over chosen cards": ".wb-selbar",
+  "what is said in Talk": ".bubble", "a finished file in Talk": ".file-card", "Code Monkey's steps": ".bzcm-slice", "the search window": ".bz-results", "the window you buy a recipe in": ".bz-modal" }))
   check(`${what} are panels`, new RegExp(sel.replace(/[.]/g, "\\.") + "(?![\\w-])").test(shapes) || new RegExp(`${sel.slice(1)} bz-cut-box`).test(files.filter((f) => /\.(js|html)$/.test(f)).map(read).join("\n")), sel);
 
 console.log(failed ? `\n${failed} of ${failed + passed} checks failed` : `buttons: ${passed} checks passed`);

@@ -75,7 +75,9 @@ function looks(listed) {
   }
   const pots = [...document.querySelectorAll(".wb-sk-ink, .wb-menu-colours button, #palette button, .bzag-sw")].filter(seen).map((el) => {
     const r = el.getBoundingClientRect(), hexagon = /^polygon\(50% 0/.test(getComputedStyle(el).clipPath);
-    return { name: el.getAttribute("aria-label") || el.title || el.className, bad: [hexagon ? "" : "not a hexagon", r.width < 24 || Math.abs(r.width - r.height) > 1 ? `${r.width}×${r.height}px` : "", cut(el, r)].filter(Boolean).join(", ") };
+    // Chosen, it has a white line and a dark one inside it: white alone doesn't show on white.
+    const chosen = !el.matches('.on, .wb-on, [aria-pressed="true"]') || (getComputedStyle(el, "::after").backgroundColor === "rgb(255, 255, 255)" && getComputedStyle(el, "::before").backgroundColor === "rgb(18, 18, 18)");
+    return { name: el.getAttribute("aria-label") || el.title || el.className, bad: [hexagon ? "" : "not a hexagon", chosen ? "" : "you can't see that it is chosen", r.width < 24 || Math.abs(r.width - r.height) > 1 ? `${r.width}×${r.height}px` : "", cut(el, r)].filter(Boolean).join(", ") };
   });
   return { out, odd, pots, wide: document.documentElement.scrollWidth - innerWidth };
 }
@@ -109,6 +111,7 @@ async function visit(size, viewport, name) {
         const own = /^(settings|back to top)/i.test(b.name) || b.only;
         check(`${at} has the one height`, Math.abs(b.height - b.high) <= 1 || (own && Math.abs(b.height - 44) <= 1) || (b.lines > 1 && b.height > b.high) || b.only, `${b.height}px, not ${b.high}px`);
         check(`${at} has the one shape`, b.shape === (b.only ? "small" : "long"), b.shape);
+        if (b.only) check(`${at} is a regular hexagon, not squeezed`, Math.abs(b.width - b.height) <= 1, `${b.width}×${b.height}px`);
         check(`${at} has the one weight of letters`, b.only || b.weight === "700", b.weight);
         check(`${at} has an icon`, b.icon !== "" && b.drawn, b.icon || "none");
         check(`${at}: its words fit`, b.spill <= 1, `${b.spill}px too wide`);
