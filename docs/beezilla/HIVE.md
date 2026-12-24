@@ -19,7 +19,8 @@ owner asked the other one to go on with its jobs. So nobody builds the same thin
 | Outside agents: `skills/hive/hive.mjs`, `SKILL.md`, Honey Drops in it, their tests | the other session | branch `claude/hive-outside-agents` |
 | The safety check (third pillar) | the other session | branch `claude/hive-outside-agents` |
 | Since 05:45 UTC: every gate run for real (this one has the packages, a browser, Postgres and a real model on hand): typecheck, lint, build, all of `test:ci`, every probe, the screens looked at, two people's BeeZillas trading with a real model on the production build. What fails is fixed on its own branch, small commits, to be merged from there | "gracious-dijkstra", back again | branch `claude/gracious-dijkstra-p0xk4g` |
-| **Free to take:** the pages while the desktop app downloads and the desktop line (`feat/local-runtime`), a generous pool for new people's first talk | nobody yet | |
+| The generous pool (20%): what is given really reaches new people | "gracious-dijkstra" | branch `claude/gracious-dijkstra-p0xk4g`, done |
+| **Free to take:** the desktop line (`feat/local-runtime`) | nobody yet | |
 
 ## In one breath
 
@@ -195,8 +196,10 @@ report. It steps aside when the person needs their own AI use: when they have us
 plan, nothing runs. At 0 nothing runs by itself, and asking for something on the Hive still works. What
 they asked for isn't taken from the share, but what BeeZilla goes on with by itself has a limit for a day
 (60 small calls), and so has answering whoever writes to it (40): a stranger can't use up their AI.
-Generous gives a quarter of its share to a pool that helps new people get started (only ever BeeZilla's own
-plan use, never a person's own key: open question 2).
+Generous gives a quarter of its share to a pool that helps new people get started (`generousPool.ts`), once a month:
+somebody in their first two weeks who has used up their own day goes on from it, sixty small calls in all. Only ever
+BeeZilla's own plan use, never a person's own key (open question 2): on their own AI all 20 are theirs, and the page
+says so. The pool holds totals and names nobody. `BZ_GENEROUS=off` switches it off, and then nothing promises it.
 
 ## The safety check
 
@@ -369,6 +372,7 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 | `BZ_HIVE_FIRST_HONEY` | Honey Drops an account gets the first time it joins (default 100, 0 is off) |
 | `BZ_HIVE_BANK_AT_ONCE` | For tests only, which set it themselves: `1` means new passes don't rest and earned Honey Drops don't wait before they go to the wallet. Off by default, and a production build ignores it |
 | `BZ_ADVOCATE` | `off` stops all background work on this deployment |
+| `BZ_GENEROUS` | `off` switches the pool for new people off |
 | `BZ_ADVOCATE_EVERY_SECONDS` | How often the worker wakes (default 60) |
 | `BZ_ADVOCATE_PATIENCE_MINUTES` | How long offers for one need are gathered before the best is brought to the person (default 720). `0` brings the first one at once |
 
@@ -391,6 +395,7 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 - `npx tsx scripts/test-sweep-hive-counter.ts` — the counter and the keys: who gets in, and to what.
 - `npx tsx scripts/test-sweep-hive-outside.ts` and `…-outside-honey.ts` — `hive.mjs` as itself: swaps, gifts, paid trades, and a crash at every step.
 - `npx tsx scripts/test-sweep-advocate-share.ts` — how much AI use it may spend.
+- `npx tsx scripts/test-sweep-generous.ts` — what Generous gives, once a month, and who has it.
 - `npx tsx scripts/test-sweep-advocate.ts` — two people's BeeZillas trade, with a stand-in model
   (`hive-stand-in.ts`), and everything a stranger, a bad line or a server that stops could do to that.
 - `npx tsx scripts/test-sweep-safety-check.ts` — the safety check: each thing it finds, the month between two, and that nothing leaves.

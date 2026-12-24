@@ -15,7 +15,7 @@ import { randomBytes } from "node:crypto";
 import { getSql, type Sql } from "@/lib/db";
 import { hiveSweep } from "@/lib/hive/public";
 import { advocateRound, worthARound } from "./advocate";
-import { onWake } from "./advocateShare";
+import { giveIfGenerous, onWake } from "./advocateShare";
 import { hiveAddress } from "./hiveSide";
 
 const env = (k: string) => (process.env[k] ?? "").trim();
@@ -77,6 +77,8 @@ export async function workFor(sql: Sql, userId: string, lease: string): Promise<
   let minutes = 60;
   let did: string[] = [];
   try {
+    // A new month, a new gift (Generous): the round is where the first of the month is noticed.
+    await giveIfGenerous(sql, userId);
     if (!(await worthARound(sql, userId))) { minutes = 12 * 60; return did; }
     const out = await advocateRound(sql, userId, { still: async () => Date.now() < until && (await stillMine(sql, userId, lease)) });
     minutes = out.nextMinutes;

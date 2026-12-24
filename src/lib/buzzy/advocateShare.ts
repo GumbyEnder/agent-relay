@@ -24,6 +24,7 @@
 import type { Sql } from "@/lib/db";
 import { shorten } from "@/lib/hive/public";
 import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
+import { GIVES, gaveThisMonth, giveThisMonth, givenFor, poolOn } from "./generousPool";
 import { chatCompletionFull, onlyOnKey } from "./llm";
 import { selectModel } from "./modelPolicy";
 import { readModelPrefs } from "./modelPrefs";
@@ -93,9 +94,9 @@ export async function monthFor(sql: Sql, userId: string): Promise<Month> {
   return { base: Math.max(OWN_FLOOR, Number(used[0]?.n ?? 0)), own, dayLimit: plan.inferencePerDay, dayUsed };
 }
 
-/** A month's share in calls. Generous gives a quarter of it (5 of its 20 points) to new people. */
-export function callsFor(share: Share, base: number): number {
-  const points = share === 20 ? 15 : share;
+/** A month's share in calls. Generous gives 5 of its 20 points to new people (generousPool.ts); on an own key nothing can be passed on, so all of it stays. */
+export function callsFor(share: Share, base: number, own = false): number {
+  const points = share === 20 && !own ? 20 - GIVES : share;
   return Math.min(MOST_CALLS, Math.floor((base * points) / 100));
 }
 /** The month being counted: from the day their AI plan starts over (or the first) to the day before the next one. */
@@ -123,7 +124,7 @@ export interface Allowance { status: Standing; says: string; settings: Settings;
 export async function allowanceFor(sql: Sql, userId: string, at = new Date()): Promise<Allowance> {
   const settings = await readShare(sql, userId);
   const month = await monthFor(sql, userId);
-  const allowed = callsFor(settings.share, month.base);
+  const allowed = callsFor(settings.share, month.base, month.own);
   const used = (await usedIn(sql, userId, periodOf(at, settings.renewsOn).start)).calls;
   const left = Math.max(0, pacedBy(allowed, at, settings.renewsOn) - used);
   const is = (status: Standing, says: string): Allowance => ({ status, says, settings, month, allowed, used, left });
@@ -241,15 +242,33 @@ export async function lately(sql: Sql, userId: string, most = 20): Promise<Array
 // ── the settings ─────────────────────────────────────────────────────────
 
 const about = (n: number) => (n >= 1000 ? `about ${(Math.round(n / 100) * 100).toLocaleString("en-US")}` : n >= 100 ? `about ${Math.round(n / 10) * 10}` : `${n}`);
+/** Put this month's gift in the pool for new people, for someone who is on Generous and has something that may be passed on. */
+export async function giveIfGenerous(sql: Sql, userId: string): Promise<void> {
+  const a = await allowanceFor(sql, userId);
+  if (a.settings.share !== 20 || a.month.own || a.status === "paused" || a.status === "lockdown") return;
+  if (await gaveThisMonth(sql, userId)) return;
+  const gave = await giveThisMonth(sql, userId, a.month.base);
+  if (gave) await tellWhat(sql, userId, "gave_away", `Put ${gave} small AI calls aside for people who are new to BeeZilla. Thank you.`);
+}
+/** What Generous means for this person: on their own AI, or with the pool switched off, nothing is passed on, and it says so. */
+function generousSays(own: boolean): string {
+  if (own) return "For as much as BeeZilla can do for you. What you use of your own AI can't be passed on, so all of it is for you.";
+  return poolOn() ? CHOICES.at(-1)!.says : "For as much as BeeZilla can do for you.";
+}
 export async function shareView(sql: Sql, userId: string): Promise<Record<string, unknown>> {
   const a = await allowanceFor(sql, userId);
+  const gave = a.settings.share === 20 ? await gaveThisMonth(sql, userId) : 0;
   return {
     ok: true,
     share: a.settings.share, chosen: a.settings.chosen, paused: a.settings.paused, renewsOn: a.settings.renewsOn,
-    choices: CHOICES.map((c) => ({ ...c, calls: callsFor(c.share, a.month.base) })), pillars: PILLARS,
+    choices: CHOICES.map((c) => ({
+      ...c, calls: callsFor(c.share, a.month.base, a.month.own),
+      ...(c.share === 20 ? { says: generousSays(a.month.own), gives: a.month.own || !poolOn() ? 0 : givenFor(a.month.base) } : {}),
+    })), pillars: PILLARS,
     use: {
-      calls: a.used, allowed: a.allowed, left: Math.max(0, a.allowed - a.used),
-      says: !a.settings.share ? "" : a.used ? `${about(a.used)} of ${about(a.allowed)} small AI calls used this month.` : `Up to ${about(a.allowed)} small AI calls a month.`,
+      calls: a.used, allowed: a.allowed, left: Math.max(0, a.allowed - a.used), gave,
+      says: !a.settings.share ? "" : (a.used ? `${about(a.used)} of ${about(a.allowed)} small AI calls used this month.` : `Up to ${about(a.allowed)} small AI calls a month.`)
+        + (gave ? ` ${gave} more went to new people.` : ""),
     },
     status: a.status, says: a.says, lately: await lately(sql, userId),
   };
@@ -277,6 +296,7 @@ export async function setShare(sql: Sql, userId: string, body: Record<string, un
   if (has("share")) await sql`UPDATE buzzy_advocate SET share = ${Number(body.share)}, chosen_at = now(), paused = false, next_at = now(), updated_at = now() WHERE user_id = ${userId}`;
   if (has("paused")) await sql`UPDATE buzzy_advocate SET paused = ${body.paused === true}, next_at = now(), updated_at = now() WHERE user_id = ${userId}`;
   if (has("renewsOn")) await sql`UPDATE buzzy_advocate SET renews_on = ${day === null ? null : Number(day)}, updated_at = now() WHERE user_id = ${userId}`;
+  await giveIfGenerous(sql, userId);
   wakeUp(userId);
   return reply(200, await shareView(sql, userId));
 }
