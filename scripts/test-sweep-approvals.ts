@@ -98,7 +98,7 @@ const first = await ask(ANA, { category: "ask_hive", honey: 40, leaves: [{ label
 check("what nothing covers waits", first.state === "waiting" && /^ask_[a-f0-9]{24}$/.test(first.id));
 const seen = (await A.askById(sql, ANA, first.id))!;
 check("the question has the shape the manual gives it", Object.keys(seen).join() === "id,category,kind,risk,riskWord,riskSays,title,why,leaves,honey,honeySays,yes,no,remembers,status,by,outcome,createdAt,decidedAt", Object.keys(seen));
-check("it says what it is, how risky, and why", seen.kind === "Say on the Hive what you need" && seen.risk === 3 && seen.riskWord === "very low risk" && seen.riskSays === "strangers read what you need, without your name" && seen.why === "You make logos quickly." && seen.honey === 40);
+check("it says what it is, how risky, and why", seen.kind === "Say on the Hive what you need" && seen.risk === 3 && seen.riskWord === "very low risk" && seen.riskSays === "strangers read these words. Your name isn't on them" && seen.why === "You make logos quickly." && seen.honey === 40);
 check("it shows every word that would leave, as it is", isDeepStrictEqual(seen.leaves, [{ label: "Title", text: "A faster way to make weekly sales infographics" }, { label: "What it says", text: "One page a week.\nTakes two hours now." }]), seen.leaves);
 check("nobody answered it, and nothing was done", seen.status === "waiting" && seen.by === null && seen.decidedAt === null && seen.outcome === "" && !Number.isNaN(Date.parse(seen.createdAt)) && !didFor(ANA).length);
 check("it has two buttons when nobody named them", seen.yes === "Yes" && seen.no === "No thanks");

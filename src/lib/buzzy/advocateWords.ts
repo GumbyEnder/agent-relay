@@ -71,6 +71,7 @@ Write down HOW your person does this, as a method another person's AI can follow
 Here is their own work to learn it from (private things were left out):
 ${examples}
 Use only what the work shows and ordinary good practice for it. General words: no names, places, businesses, clients, dates or prices of theirs.
+Where an example helps, make up a neutral one about something else than their work. Never quote or repeat a sentence of theirs, not even a good one: those are their own texts.
 Answer in Markdown, not JSON, 200 to 450 words, with exactly these parts:
 # ${title}
 ## When to use it

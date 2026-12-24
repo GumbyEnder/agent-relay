@@ -50,7 +50,7 @@ export interface Ask {
   /** Every word that would leave, exactly. */
   leaves: Array<{ label: string; text: string }>;
   honey: number;
-  /** For a question about Honey Drops: what they are and, when it costs some, what the person has. Else "". */
+  /** For a question about Honey Drops: what they are, what they are for and what the person has. Else "". */
   honeySays: string;
   yes: string;
   no: string;
@@ -89,7 +89,7 @@ export interface Category {
   /** What BeeZilla does then, in one sentence. */
   says: string;
   risk: number;
-  /** What the risk is, in one short clause that fits behind "5 of 10: ". The one place that says so. */
+  /** What could go wrong, so short that it fits behind "5 of 10: ". The one place that says so: a number alone tells nobody ("risk of what?"). */
   danger: string;
   /** Something goes out of the person's account, so Lockdown refuses it. */
   leavesHome: boolean;
@@ -108,12 +108,12 @@ export const CATEGORIES: readonly Category[] = [
   { id: "security_check", label: "Check your set-up for safety", risk: 2, leavesHome: false, locked: false, live: true, says: "BeeZilla checks that your set-up is safe and up to date, without sending anything to the Hive or the web.", danger: "nothing leaves your account" },
   { id: "set_up", label: "Set something up for you", risk: 4, leavesHome: false, locked: false, live: true, says: "BeeZilla sets up or turns off something in your account, like a scheduled job.", danger: "it changes your set-up, and a scheduled job uses some of your AI" },
   { id: "look_web", label: "Search the web", risk: 3, leavesHome: true, locked: false, live: true, says: "BeeZilla searches the web for a better way to do something, so a search engine sees the words it looks for.", danger: "a search engine sees the words BeeZilla looks for" },
-  { id: "ask_hive", label: "Say on the Hive what you need", risk: 3, leavesHome: true, locked: false, live: true, says: "BeeZilla puts up a card that says what you need, with a number on it instead of your name.", danger: "strangers read what you need, without your name" },
-  { id: "take_free", label: "Take in something free", risk: 3, leavesHome: true, locked: false, live: true, says: "BeeZilla brings in something free from the Hive or the web, and checks it before using it.", danger: "something a stranger made comes in, and BeeZilla checks it before using it" },
-  { id: "offer", label: "Offer what you're good at", risk: 5, leavesHome: true, locked: false, live: true, says: "BeeZilla says on the Hive what you're good at, and hands it over for the price you set.", danger: "your words go to strangers, without your name" },
-  { id: "do_work", label: "Do a piece of work for someone", risk: 5, leavesHome: true, locked: false, live: true, says: "BeeZilla does a piece of work for someone on the Hive, with your AI.", danger: "a stranger gets the work, without your name, and it uses some of your AI" },
-  { id: "spend_honey", label: "Pay Honey Drops", risk: 4, leavesHome: true, locked: false, live: true, says: "BeeZilla pays for something with your Honey Drops. The more it costs, the higher the risk.", danger: "your Honey Drops go to a stranger, for something you haven't tried yet" },
-  { id: "swap", label: "Swap something", risk: 6, leavesHome: true, locked: false, live: true, says: "BeeZilla gives something of yours for something of theirs.", danger: "a stranger gets to keep something of yours" },
+  { id: "ask_hive", label: "Say on the Hive what you need", risk: 3, leavesHome: true, locked: false, live: true, says: "BeeZilla puts up a card that says what you need, with a number on it instead of your name.", danger: "strangers read these words. Your name isn't on them" },
+  { id: "take_free", label: "Take in something free", risk: 3, leavesHome: true, locked: false, live: true, says: "BeeZilla brings in something free from the Hive or the web, and checks it before using it.", danger: "a stranger made it, so it may be no good. BeeZilla checks it before it uses it" },
+  { id: "offer", label: "Offer what you're good at", risk: 5, leavesHome: true, locked: false, live: true, says: "BeeZilla says on the Hive what you're good at, and hands it over for the price you set.", danger: "strangers read these words and can keep them. Your name isn't on them" },
+  { id: "do_work", label: "Do a piece of work for someone", risk: 5, leavesHome: true, locked: false, live: true, says: "BeeZilla does a piece of work for someone on the Hive, with your AI.", danger: "it uses some of your AI, and a stranger keeps the work. Your name isn't on it" },
+  { id: "spend_honey", label: "Pay Honey Drops", risk: 4, leavesHome: true, locked: false, live: true, says: "BeeZilla pays for something with your Honey Drops. The more it costs, the higher the risk.", danger: "you pay before you have tried it, and it may help you less than it says" },
+  { id: "swap", label: "Swap something", risk: 6, leavesHome: true, locked: false, live: true, says: "BeeZilla gives something of yours for something of theirs.", danger: "a stranger keeps something of yours, and what you get may help you less than it says" },
   { id: "share_board", label: "Share a board", risk: 7, leavesHome: true, locked: false, live: false, says: "BeeZilla lets other people see one of your boards.", danger: "other people see what is on your board" },
   { id: "send_file", label: "Hand over a file or picture", risk: 8, leavesHome: true, locked: false, live: false, says: "BeeZilla gives someone a file or picture of yours.", danger: "a stranger gets to keep your file" },
   { id: "personal", label: "Anything about your private life", risk: 10, leavesHome: true, locked: true, live: false, says: "Your health, family, faith, politics or home: BeeZilla asks about these every time.", danger: "it says something about your private life" },
@@ -252,7 +252,7 @@ function parsed<T>(v: unknown, otherwise: T): T {
   try { return (JSON.parse(v) ?? otherwise) as T; } catch { return otherwise; }
 }
 /** Said once in each question about them: in a run with real agents people asked whether Honey Drops are money. */
-const WHAT_HONEY_IS = "Honey Drops are BeeZilla's own credits, not money.";
+const WHAT_HONEY_IS = "Honey Drops are BeeZilla's own credits, not money. They pay for what others offer on the Hive.";
 const at = (v: unknown): Date => (v instanceof Date ? v : new Date(String(v)));
 
 function askOf(r: AskRow): Ask {
@@ -266,15 +266,16 @@ function askOf(r: AskRow): Ask {
     createdAt: at(r.created_at).toISOString(), decidedAt: r.decided_at ? at(r.decided_at).toISOString() : null,
   };
 }
-/** The questions as the person sees them now: one that costs something says what they have today, not what they had when it was asked. */
+/** The questions as the person sees them now: one about Honey Drops says what they have today, not what they had when it was asked. */
 async function shownNow(sql: Sql, userId: string, rows: AskRow[]): Promise<Ask[]> {
   const asks = rows.map(askOf);
-  const costs = asks.filter((a) => a.status === "waiting" && a.honey > 0);
-  if (!costs.length) return asks;
+  const about = asks.filter((a) => a.status === "waiting" && a.honeySays);
+  if (!about.length) return asks;
   // Loaded when needed: hiveSide.ts reads this file.
   const { wallet, held } = await (await import("./hiveSide")).honeyOf(sql, userId);
   // Null on a computer of their own, where the wallet is somewhere else. What is on its way to the wallet is theirs, and pays too.
-  if (wallet !== null) for (const a of costs) a.honeySays += ` You have ${(wallet + held).toLocaleString("en-US")}.`;
+  // Somebody who has none yet isn't told "0" when they are only offered some.
+  if (wallet !== null) for (const a of about) if (a.honey || wallet + held) a.honeySays += ` You have ${(wallet + held).toLocaleString("en-US")}.`;
   return asks;
 }
 async function rowOf(sql: Sql, userId: string, id: string): Promise<AskRow | null> {

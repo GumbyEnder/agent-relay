@@ -25,7 +25,7 @@ import { askCheck, askPickNeeds, askPiece, askWork, methodFor, type About } from
 import { askById, askFirst, decide, standingAnswers } from "./approvals";
 import { isFromHive, listBoardRecipes, recipeOrder, saveHiveRecipe, type BoardRecipe, type RecipeGraph, type RecipeNodeKind } from "./boardRecipes";
 import { HiveNo } from "./hiveSide";
-import { makeGeneral, privateIn, safeToSend, type Who } from "./privacyFirst";
+import { leavesNonsense, makeGeneral, privateIn, safeToSend, type Who } from "./privacyFirst";
 import { SKILL_LIMITS, listSkills, saveSkill, skillById, type NewSkill, type Skill } from "./skills";
 
 // ── what a recipe is, on its way out and in ──────────────────────────────
@@ -110,7 +110,7 @@ function graphOf(r: TradedRecipe): RecipeGraph {
 export function readable(r: TradedRecipe): string {
   let n = 0;
   const says = { agent: () => "How to work", skill: () => `Step ${(n += 1)}`, output: () => "What comes out", note: () => "Note", memory: () => "Note" };
-  return [`Recipe: ${r.name}`, ...r.cards.map((c) => `${says[c.kind]()}: ${c.title}${c.text ? "\n" + c.text : ""}`)].join("\n\n");
+  return [`Recipe: ${r.name}`, ...r.cards.map((c) => { const what = says[c.kind](); return `${what}${c.title === what || c.title === "Step" ? "" : ": " + c.title}${c.text ? "\n" + c.text : ""}`; })].join("\n\n");
 }
 /** What somebody gets, in words: a recipe step by step, anything else as it is. */
 export function wordsOf(s: Pick<Skill, "kind" | "body">): string {
@@ -126,14 +126,18 @@ const KINDS_OF_FILE = "(?:pdf|docx?|xlsx?|csv|pptx?|txt|md|png|jpe?g|gif|svg|web
 /** A path, a name between quotes, or one word with the end of a file. */
 const FILE = new RegExp(`(?<!\\w)(?:[A-Za-z]:\\\\|~/|\\.{0,2}/)(?:[\\w.-]{1,80}[\\\\/])+[\\w.-]+|["“'][^"”'\\n]{1,80}\\.${KINDS_OF_FILE}["”']|\\b[\\w][\\w-]*\\.${KINDS_OF_FILE}`, "gi");
 
+const REACHED_AT = /\b(someone|a client|your business)(?:(?:,| and| or| at| on|:)? \(?(?:an email address|a contact detail)\)?)+/gi;
 /** One text of a recipe without what is the person's own. A sentence that still gives something away is left out. */
 function without(text: string, who: Who): { text: string; left: number; said: number } {
   let [left, said] = [0, 0];
   const lines = text.split("\n").map((l) => l.split(/(?<=[.!?])\s+/).filter((sentence) => sentence.trim()).flatMap((sentence) => {
-    let s = makeGeneral(sentence.replace(LINK, "a web page").replace(FILE, "your file"), who);
+    const before = sentence.replace(LINK, "a web page").replace(FILE, "your file");
+    let s = makeGeneral(before, who);
     for (let i = 0; i < 5; i += 1) for (const g of giveawayWords(s)) s = s.replace(g.words, "a contact detail");
+    // "Send it to Petra, petra@…, 555-…": to someone is all that is left to say of it.
+    s = s.replace(REACHED_AT, "$1");
     said += 1;
-    if (safeToSend(s, who).ok) return [s];
+    if (safeToSend(s, who).ok && !leavesNonsense(before, s)) return [s];
     left += 1;
     return [];
   }).join(" "));
@@ -147,7 +151,7 @@ export function recipeForOthers(b: Pick<BoardRecipe, "name" | "graph">, who: Who
     const [title, words] = [without(n.title, who), without(n.body, who)];
     left += title.left + words.left; said += title.said + words.said;
     // Nothing of it may be told: then not that there was something either.
-    return title.text || words.text ? [{ id: n.id, kind: n.kind, title: title.text || (n.kind === "agent" ? "How to work" : "Step"), text: words.text }] : [];
+    return title.text || words.text ? [{ id: n.id, kind: n.kind, title: (/^your file$/i.test(title.text) ? "" : title.text) || (n.kind === "agent" ? "How to work" : "Step"), text: words.text }] : [];
   });
   if (left > said * 0.3) return { ok: false, why: "Too much in it is about you, so it stays here." };
   const name = without(b.name, who).text || "A recipe";
@@ -168,8 +172,9 @@ async function offerRecipe(r: Round, b: BoardRecipe, n: { why: string; fromYou: 
   const steps = out.recipe.cards.filter((c) => c.kind === "skill");
   const w = await wordsFor(r, {
     title: /\brecipe\b/i.test(out.recipe.name) ? out.recipe.name : `${out.recipe.name}, as a recipe`,
-    body: `A recipe for the Idea Board, in ${steps.length} step${steps.length === 1 ? "" : "s"}: ${steps.map((s) => s.title).join(", ")}.`,
-    topic: "other", tags: steps.flatMap((s) => s.title.toLowerCase().match(/\p{L}{5,}/gu) ?? []),
+    body: `${steps.length === 1 ? "One step" : `${steps.length} steps`} to follow, on the Idea Board in BeeZilla: ${steps.map((s) => s.title).join(", ")}.`,
+    // Its name says what it is for. The words of its steps ("evening", "backwards") say nothing by themselves.
+    topic: "other", tags: [...new Set(out.recipe.name.toLowerCase().match(/\p{L}{4,}/gu) ?? [])].filter((w) => !/^(?:recipe|from|with|into|your|this|that|then|before|after|every|step|steps|weekly|daily|monthly)$/.test(w)),
   }, "have", n.fromYou, "recipe");
   if (!w) return { why: "I couldn't say what it is without saying something about you, so it stays here." };
   const body = bodyOf(out.recipe);
@@ -279,7 +284,7 @@ export async function askToWork(r: Round, g: Goal): Promise<void> {
     category: "do_work", risk: swap ? 6 : 5, title: `May I make this for someone on the Hive, with your AI: “${named(g.title)}”?`,
     why: [
       skill ? `It fits what you're good at: “${skill.title}”.` : "",
-      honey ? `You would get ${honey - feeOf(honey)} Honey Drops: they pay ${honey}${feeOf(honey) ? `, and the Hive keeps ${feeOf(honey)}` : ""}.${least && least < honey ? ` If they offer less, I won't go under a price of ${least}.` : ""}` : `You would get something of theirs for it: “${named(swap ?? "")}”. I check it before I keep it.`,
+      honey ? `You get ${honey - feeOf(honey)} Honey Drops for it. They pay ${honey}${feeOf(honey) ? `, and the Hive keeps ${feeOf(honey)}` : ""}.${least && least < honey ? ` If they want to pay less, I may say yes to ${least} or more, never to less.` : ""}` : `You would get something of theirs for it: “${named(swap ?? "")}”. I check it before I keep it.`,
       `It takes up to ${CALLS} small questions to your AI, out of your share. You have about ${left} left right now.`,
       "They get the finished piece and nothing else: not your name, and not how you do it. I check that before it goes, and you can read the piece with your skills.",
     ].filter(Boolean).join("\n\n"),

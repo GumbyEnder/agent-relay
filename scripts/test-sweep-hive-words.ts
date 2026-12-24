@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 delete process.env.DATABASE_URL;
 const { shorten, checkCard, checkOffer, LIMITS } = await import("../src/lib/hive/protocol");
 const { askLine, askPick, methodFor } = await import("../src/lib/buzzy/advocateWords");
-const { compareOffers } = await import("../src/lib/buzzy/advocate");
+const { compareOffers, methodText } = await import("../src/lib/buzzy/advocate");
 
 let failed = 0;
 const check = (name: string, ok: unknown, more: unknown = "") => {
@@ -65,6 +65,33 @@ check("weighing offers, a model sees no price", !/free|Honey/.test(pick.replace(
 const c = { talk: "t", fit: 88, honey: 15, swap: false, record: { taken: 0, worked: 0, returned: 0, stars: null, rated: 0 } };
 check("a price for somebody who would have liked it free says that nobody offered that, only when told so", compareOffers([c], 100, "none")[0]!.because.endsWith("Nobody offered it for free yet.") && !/free/.test(compareOffers([c], 100)[0]!.because) && /a free one too/.test(compareOffers([c], 100, "fits_less")[0]!.because));
 check("something free never says it", !/Nobody/.test(compareOffers([{ ...c, honey: 0 }], 100, "none")[0]!.because));
+
+check("how well it fits is said in words, not as a number out of 100", [95, 75, 55].map((fit) => /^I think it fits (.+?)\. It costs 15 Honey Drops\./.exec(compareOffers([{ ...c, fit }], 100)[0]!.because)?.[1]).join() === "very well,well,in part");
+
+// ── a method for sale, without the person's own sentences in it ──────────
+const nora = { names: ["Nora Lindqvist", "Nora", "Lindqvist"], businesses: ["Kiln & Co"], places: ["Hebdenfold"], other: ["noramakes"] };
+const theirs = ["Stir a full pot without your hand in the steam. Tomato will colour them; that is normal and does no harm.", "The edge is rounded, so you can lift it off the table with one hand."];
+const wrote = `# Honest shop texts
+## When to use it
+When a handmade thing needs a text of under sixty words.
+## Steps
+1. Write the facts down as a plain list. If one is missing, ask for it.
+2. Start with a verb. "Stir a full pot without your hand in the steam" is better than "Made of fine wood".
+3. The edge is rounded, so you can lift it off the table with one hand.
+4. Take out every advert word. Then read it aloud, slowly, to somebody else.
+5. Count the words, and cut again when there are too many of them.
+## Check before you finish
+- Is every question from buyers answered, the awkward ones too?
+- My name is Nora Lindqvist and you can write to me at noramakes.
+## Common mistakes
+- Starting before the facts are there, and then filling the gaps with nice words.
+- Using one text again for the next thing with only the name changed.`;
+const out = methodText({ who: nora }, wrote, theirs) ?? "";
+check("a sentence out of their own texts isn't sold along", !!out && !/full pot|edge is rounded/.test(out) && /2\. Start with a verb\./.test(out), out);
+check("a sentence that says nothing without the name in it goes too", !/someone|contact detail|My name/.test(out), out);
+check("and the steps are still counted right", /^1\. Write[^]*^2\. Start[^]*^3\. Take out[^]*^4\. Count/m.test(out) && !/^5\./m.test(out), out);
+check("what is theirs alone in a method is left as it was written", methodText({ who: nora }, METHOD + "\n" + METHOD, theirs) === METHOD + "\n" + METHOD);
+check("one that is mostly their own texts stays home", methodText({ who: nora }, wrote, [wrote.replace(/[#\d.-]/g, " ")]) === null);
 
 // ── on the two screens ───────────────────────────────────────────────────
 const parts = ["ask-bar.js", "hive.js"].map((f) => / {2}function firstLines\(text, long\) \{[\s\S]*?\n {2}\}\n/.exec(readFileSync(new URL(`../public/buzzy/${f}`, import.meta.url), "utf8"))?.[0] ?? "");

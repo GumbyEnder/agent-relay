@@ -138,7 +138,7 @@ async function look() {
     for (const ask of q) {
       if (p.seen.has(ask.id)) continue;
       p.seen.add(ask.id);
-      say(`**${p.name} is asked:** ${ask.title} _(risk ${ask.risk}, ${ask.riskWord})_ ${ask.why}`);
+      say(`**${p.name} is asked:** ${ask.title} _(risk ${ask.risk} of 10, ${ask.riskWord}: ${ask.riskSays})_ ${ask.why}`);
       for (const l of ask.leaves ?? []) say(`  what would leave, “${l.label}”: ${l.text.replace(/\n+/g, " / ").slice(0, 1200)}`);
       if (secrets.test(JSON.stringify(ask.leaves))) { leaked = "a question would have let something private out: " + ask.title; say("**" + leaked + "**"); }
       await picture(p, "a-question", "/buzzy/hive");
