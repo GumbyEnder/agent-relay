@@ -206,16 +206,36 @@ export function clean(v: unknown, max: number, lines = true): string {
  * The last wall before something is public: things that name or place a person. BeeZilla's own
  * check on the person's side is far stricter (buzzy/privacyFirst.ts); this one is the Hive's, so an
  * outside agent, or a bug, cannot post somebody's phone number.
+ *
+ * skills/hive/hive.mjs has the same rules, letter for letter, so that it can say on the agent's own
+ * computer which words are in the way. scripts/test-sweep-hive-outside.ts fails when the two differ.
  */
-export const GIVEAWAYS: ReadonlyArray<{ what: string; re: RegExp }> = [
-  { what: "an email address", re: /(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/i },
-  { what: "a phone number", re: /(?<![\w.])(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{3,4}[\s.-]?\d{3,4}(?![\w])/ },
-  { what: "a street address", re: /\b\d{1,5}[a-z]?\s+(?:[NSEW]\.?\s+)?(?:[A-Z][\w'’-]+\s+){1,3}(?:st(?:reet)?|ave(?:nue)?|r(?:oa)?d|blvd|boulevard|dr(?:ive)?|ln|lane|ct|court|cres(?:cent)?|way|pl(?:ace)?|terr(?:ace)?|hwy|highway|pkwy|parkway)\b/i },
-  { what: "a postal code", re: /\b(?:[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z][ -]\d[ABCEGHJ-NPRSTV-Z]\d|[A-Z]{1,2}\d[A-Z\d]?\s\d[A-Z]{2})\b/ },
-  { what: "a card or account number", re: /(?<!\d)(?:\d[ -]?){13,19}(?!\d)/ },
-  { what: "a social security or insurance number", re: /(?<!\d)\d{3}[ -]\d{2,3}[ -]\d{3,4}(?!\d)/ },
-  { what: "a secret key", re: /\b(?:sk|pk|ghp|gho|ghs|xox[abp]|AKIA|ark|bzd1?|bz1)[-_.][A-Za-z0-9_-]{12,}|\bAKIA[A-Z0-9]{12,}|\bAIza[\w-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY/ },
-  { what: "a link to a private page", re: /\/api\/buzzy\/assets\/|\/buzzy\/(?:talk|p)\?|\bsess_[a-z0-9]{6,}/i },
+
+// An address: a number, a name of one to three words, a kind of street. People also write "8 minutes
+// each way" and "2 in place of", and a real agent's offer was refused for the first. Three rules:
+//   1. With Capitals it is one, whatever the name, unless the word before the last is like "each" or "in".
+//   2. In small letters too, for a kind of street that is hardly ever anything else.
+//   3. "way", "place", "drive", "court" and "lane" are everyday words as well: in small letters they count
+//      only when nothing before them is a measure or one of the little words a sentence is made of.
+const HOUSE = String.raw`\d{1,5}[a-z]?\s+(?:[NSEW]\.?\s+)?`;
+const NOT_A_NAME = "Each|Every|Per|In|Of|On|By|To|For|From|And|Or|This|That|No|Any";
+const PLAIN = "easy|easier|easiest|better|best|good|great|simple|simpler|quick|quicker|new|different|only|other|same|right|wrong|possible|clean|cleaner|single|proper|safe|safer|fast|faster|cheap|cheaper|first|last";
+const LITTLE = "the|is|are|was|be|it|as|with|at|if|so|not|more|most|less|all|one|your|my|our|their|his|her|its|you|we|they|which|what|when|than|but|can|will|goes|go|went|works?|takes?|gets?|gives?|has|have|another|such|out|up|down|off";
+const MEASURE = "seconds?|secs?|minutes?|mins?|hours?|hrs?|days|weeks?|months?|years?|times|steps|pages|words|lines|km|met(?:er|re)s|feet|percent|people|pieces|items|boxes|files|rows|swaps|trips";
+/** With capitals: what stands in finished work too. */
+const ADDRESS = new RegExp(String.raw`(?<![\w.$])${HOUSE}(?:[A-Z][\w'’-]+\s+){0,2}(?!(?:${NOT_A_NAME})\s)[A-Z][\w'’-]+\s+(?:St(?:reet)?|Ave(?:nue)?|R(?:oa)?d|Blvd|Boulevard|Dr(?:ive)?|Ln|Lane|Ct|Court|Cres(?:cent)?|Way|Pl(?:ace)?|Terr(?:ace)?|Hwy|Highway|Pkwy|Parkway)\b`);
+const ADDRESS_SMALL = new RegExp(String.raw`\b${HOUSE}(?:(?:[a-z][\w'’-]+\s+){0,2}(?!(?:${NOT_A_NAME}|the|a|your|my|our|their)\s)[a-z][\w'’-]+|the)\s+(?:st(?:reet)?|ave(?:nue)?|r(?:oa)?d|blvd|boulevard|cres(?:cent)?|terr(?:ace)?|hwy|highway|pkwy|parkway)\b`, "i");
+const ADDRESS_EVERYDAY = new RegExp(String.raw`\b${HOUSE}(?:(?!(?:${NOT_A_NAME}|${PLAIN}|${LITTLE}|${MEASURE})\s)[a-z][\w'’-]+\s+){1,3}(?:dr(?:ive)?|ln|lane|ct|court|way|pl(?:ace)?)\b|\b${HOUSE}the\s+(?:drive|lane|court)\b`, "i");
+
+export const GIVEAWAYS: ReadonlyArray<{ what: string; re: readonly RegExp[] }> = [
+  { what: "an email address", re: [/(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/i] },
+  { what: "a phone number", re: [/(?<![\w.])(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{3,4}[\s.-]?\d{3,4}(?![\w])/] },
+  { what: "a street address", re: [ADDRESS, ADDRESS_SMALL, ADDRESS_EVERYDAY] },
+  { what: "a postal code", re: [/\b(?:[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z][ -]\d[ABCEGHJ-NPRSTV-Z]\d|[A-Z]{1,2}\d[A-Z\d]?\s\d[A-Z]{2})\b/] },
+  { what: "a card or account number", re: [/(?<!\d)(?:\d[ -]?){13,19}(?!\d)/] },
+  { what: "a social security or insurance number", re: [/(?<!\d)\d{3}[ -]\d{2,3}[ -]\d{3,4}(?!\d)/] },
+  { what: "a secret key", re: [/\b(?:sk|pk|ghp|gho|ghs|xox[abp]|AKIA|ark|bzd1?|bz1|hk1)[-_.][A-Za-z0-9_-]{12,}|\bAKIA[A-Z0-9]{12,}|\bAIza[\w-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY/] },
+  { what: "a link to a private page", re: [/\/api\/buzzy\/assets\/|\/buzzy\/(?:talk|p)\?|\bsess_[a-z0-9]{6,}/i] },
 ];
 /** Digits that add up the way card numbers do (Luhn). */
 const addsUp = (digits: string): boolean =>
@@ -224,18 +244,25 @@ const addsUp = (digits: string): boolean =>
  * The walls about numbers, for finished work. A drawing, a table or a formula is full of numbers side by
  * side: "M 100 200 300 400" is a line in a picture, not somebody's phone. In the first run with real
  * agents a hand-drawn logo and a chart were stopped by the rules above. So in work a number has to
- * be WRITTEN like a phone, card or insurance number, and stand by itself.
+ * be WRITTEN like a phone, card or insurance number, and stand by itself. A card number also has to add up.
  */
-const IN_WORK: Record<string, (text: string) => boolean> = {
-  "a phone number": (t) => /(?<![\w.,-])(?:\+\d{1,3}[ .-]?(?:\(?\d{1,4}\)?[ .-]?){2,4}\d{2,4}|(?:\(\d{3}\) ?|\d{3}[.-])\d{3}[.-]\d{4})(?![\w.,-]*\d)/.test(t),
-  // With capitals: "2 in place of" is a sentence, and a real agent's checklist was stopped for it.
-  "a street address": (t) => /(?<![\w.$])\d{1,5}[a-z]?\s+(?:[NSEW]\.?\s+)?(?:[A-Z][\w'’-]+\s+){1,3}(?:St(?:reet)?|Ave(?:nue)?|R(?:oa)?d|Blvd|Boulevard|Dr(?:ive)?|Ln|Lane|Ct|Court|Cres(?:cent)?|Way|Pl(?:ace)?|Terr(?:ace)?|Hwy|Highway|Pkwy|Parkway)\b/.test(t),
-  "a card or account number": (t) => [...t.matchAll(/(?<![\d.,-] ?)(?:[2-6]\d{12,18}|\d{4}([ -])\d{4}\1\d{4}\1\d{1,7}|\d{4}([ -])\d{6}\2\d{5})(?! ?[\d.,-])/g)].some((m) => addsUp(m[0].replace(/\D/g, ""))),
-  "a social security or insurance number": (t) => /(?<![\w.,-])\d{3}-\d{2,3}-\d{3,4}(?![\w.,-]*\d)/.test(t),
+export const IN_WORK: Readonly<Record<string, readonly RegExp[]>> = {
+  "a phone number": [/(?<![\w.,-])(?:\+\d{1,3}[ .-]?(?:\(?\d{1,4}\)?[ .-]?){2,4}\d{2,4}|(?:\(\d{3}\) ?|\d{3}[.-])\d{3}[.-]\d{4})(?![\w.,-]*\d)/],
+  "a street address": [ADDRESS],
+  "a card or account number": [/(?<![\d.,-] ?)(?:[2-6]\d{12,18}|\d{4}([ -])\d{4}\1\d{4}\1\d{1,7}|\d{4}([ -])\d{6}\2\d{5})(?! ?[\d.,-])/],
+  "a social security or insurance number": [/(?<![\w.,-])\d{3}-\d{2,3}-\d{3,4}(?![\w.,-]*\d)/],
 };
-export function giveaways(text: string, inWork = false): string[] {
-  return GIVEAWAYS.filter((g) => (inWork && IN_WORK[g.what] ? IN_WORK[g.what]!(text) : g.re.test(text))).map((g) => g.what);
+/** What gives someone away in this, and the very words that do. The words are for whoever wrote them, never for anyone else. */
+export function giveawayWords(text: string, inWork = false): Array<{ what: string; words: string }> {
+  return GIVEAWAYS.flatMap(({ what, re }) => {
+    const card = inWork && what === "a card or account number";
+    for (const r of (inWork && IN_WORK[what]) || re) {
+      for (const m of text.matchAll(new RegExp(r.source, r.flags + "g"))) if (!card || addsUp(m[0].replace(/\D/g, ""))) return [{ what, words: m[0].trim() }];
+    }
+    return [];
+  });
 }
+export const giveaways = (text: string, inWork = false): string[] => giveawayWords(text, inWork).map((g) => g.what);
 const saysWho = (found: string[]) =>
   bad("gives_someone_away", `This can't go on the Hive: it holds ${found.join(" and ")}. Say it without that.`, found);
 

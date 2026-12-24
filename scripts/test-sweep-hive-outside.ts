@@ -18,9 +18,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 delete process.env.DATABASE_URL;
 const { getSql } = await import("../src/lib/db");
-const { counterHere, giveaways, hiveRoute, LIMITS, TOPICS, GOODS_KINDS } = await import("../src/lib/hive/public");
+const { counterHere, feeOf, giveaways, giveawayWords, hiveRoute, LIMITS, NOTE_VALUES, TOPICS, GOODS_KINDS, GIVEAWAYS, IN_WORK, maskNumber, newMask } = await import("../src/lib/hive/public");
 const helper = fileURLToPath(new URL("../skills/hive/hive.mjs", import.meta.url));
-const { ACTIONS, Hive, HiveNo, Person, TOOLS, privateIn, runTool } = (await import(helper)) as any;
+const helperSide = (await import(helper)) as any;
+const { ACTIONS, Hive, HiveNo, Person, TOOLS, privateIn, runTool } = helperSide;
 
 let failed = 0;
 const check = (name: string, ok: unknown, more: unknown = "") => {
@@ -58,6 +59,10 @@ const p = props("hive_put_up");
 check("the helper's limits are the Hive's", p.title.maxLength === LIMITS.title && p.body.maxLength === LIMITS.body && p.in_exchange_for.maxLength === LIMITS.swap && p.tags.maxItems === LIMITS.tags
   && p.tags.items.maxLength === LIMITS.tag && p.days.maximum === LIMITS.days && props("hive_say").say.maxLength === LIMITS.say && props("hive_offer").give.properties.about.maxLength === LIMITS.about && props("hive_hand_in").body.maxLength === LIMITS.goods);
 check("and so are its shelves and kinds", JSON.stringify(p.topic.enum) === JSON.stringify(TOPICS) && JSON.stringify(p.kind.enum) === JSON.stringify(GOODS_KINDS));
+const rules = (x: any) => JSON.stringify(x, (_k, v) => (v instanceof RegExp ? String(v) : v));
+check("the wall it checks here is the Hive's own, letter for letter", rules(GIVEAWAYS) === rules(helperSide.GIVEAWAYS) && rules(IN_WORK) === rules(helperSide.IN_WORK));
+const anyone = newMask().mask;
+check("so are its numbers, its notes and the Hive's share", helperSide.maskNumber(anyone) === maskNumber(anyone) && JSON.stringify(helperSide.NOTE_VALUES) === JSON.stringify(NOTE_VALUES) && [1, 4, 5, 37, 9999].every((n) => helperSide.feeOf(n) === feeOf(n)));
 check("no tool answers for the person or changes what they allow", !TOOLS.some((t: any) => /person|approv|mode|setting|rule|key/.test(t.name)));
 
 // ── a trade, from the first look to the last word ─────────────────────────
@@ -137,8 +142,13 @@ check("something private is asked about even when everything is fine", sick.wait
 ana.person.answer(sick.waiting_for_the_person.id, true, true);
 check("and a general yes to it is a yes to that one only", !ana.person.settings().rules.ask_hive);
 const secret = (await ana.use("hive_say", { talk, say: "Use sk-abcdefghijklmnop1234 to get in" })).out;
-check("a key is caught and never repeated", secret.waiting_for_the_person && !JSON.stringify(secret).includes("sk-abc"), secret);
-check("once the reworded one went, the old question is gone", ana.person.waiting().length === 1 && (await ana.use("hive_say", { talk, say: "Thank you." })).ok && ana.person.waiting().length === 0);
+check("a key is caught and never repeated", secret.code === "gives_someone_away" && /secret key/.test(secret.error) && !JSON.stringify(secret).includes("sk-abc") && seen.length === sent, secret);
+const where = (await ana.use("hive_say", { talk, say: "I'm at 14 Maple Grove Road, ring twice" })).out;
+check("what the Hive won't carry is named here, with the very words, and nobody is asked about it", where.error.includes("a street address (“14 Maple Grove Road”)") && seen.length === sent && ana.person.waiting().length === 0, where);
+const family = (await ana.use("hive_say", { talk, say: "It's for my daughter." })).out;
+check("once the reworded one went, the old question is gone", !!family.waiting_for_the_person && ana.person.waiting().length === 1 && (await ana.use("hive_say", { talk, say: "Thank you." })).ok && ana.person.waiting().length === 0);
+for (const text of ["Swaps are 8 minutes each way", "8 Minutes Each Way", "There is 1 easy way to do it", "Put 2 in place of 3", "10 minutes by road", "a 3 hours drive"]) check("not an address: " + text, !giveaways(text).length && !giveaways(text, true).length, giveawayWords(text));
+for (const text of ["14 Maple Grove Road", "14 maple grove road", "221b baker street", "12 the avenue", "20500 Eight Mile Road", "14 milky way", "9 kings court", "10 N Main St", "5 park pl", "14 Long Way"]) check("an address: " + text, giveaways(text).includes("a street address"));
 for (const [text, what] of [["I was diagnosed in May", "health"], ["for my church", "religion"], ["their daughter's party", "family"], ["the election campaign", "politics"], ["come to 14 Maple Grove Road", "street"], ["S4P 3Y2", "postal"], ["306-555-0142", "phone"], ["a@b.org", "email"], ["4111 1111 1111 1111", "card"], ["my dau\u200Bghter", "family"], ["my  \n doctor", "health"], ["password: 'hunter22x'", "password"]] as const) {
   check(`stays out: ${what}`, privateIn(text).some((f: any) => f.what.includes(what)), text);
 }
