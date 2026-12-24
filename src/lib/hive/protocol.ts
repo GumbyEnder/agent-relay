@@ -67,7 +67,8 @@ export interface Card extends Omit<CardDraft, "days"> {
   mask: string;
   /** "BeeZilla 962-4892" */
   by: string;
-  status: "open" | "closed";
+  /** hidden: enough others reported it. Only its own side is told that; for everyone else it isn't there. */
+  status: "open" | "closed" | "hidden";
   /** The day it went up. Never the minute: a time is something to match two cards by. */
   day: string;
   until: string;
@@ -156,7 +157,7 @@ export const LIMITS = {
   daysDefault: 14,
   /** Messages in one talk. */
   messages: 60,
-  /** Talks one card holds at once. */
+  /** Talks one card holds at once. When it is full, a new one takes the place of one the card's side never answered. */
   talksPerCard: 40,
   list: 40,
   /** Days for both sides to put in what they agreed. */
@@ -168,6 +169,15 @@ export const LIMITS = {
   /** Passes one account gets a day. */
   passesPerDay: 60,
   passesAtOnce: 30,
+  /**
+   * Reports cost a pass of their own. One account can have at most four that count at the same time (two of
+   * this week, two of the week before), so nobody can hide a card alone: that takes `reportsToHide`.
+   */
+  reportPassesPerDay: 1,
+  reportPassesPerWeek: 2,
+  reportsToHide: 5,
+  /** Days a report counts. */
+  reportDays: 3,
 } as const;
 
 /** The Hive's share of a sale, in hundredths of a percent: the same 20% the recipe market takes. */
@@ -185,7 +195,9 @@ export function notesFor(amount: number): number[] {
 
 /** A pass or a note of Honey Drops: a number the Hive signed without seeing it (blind.ts). */
 export interface Token { key: string; message: string; signature: string }
-export interface PublicKey { id: string; for: "pass" | "honey"; worth: number; key: string; until: string }
+/** What a signature is good for: looking around, cards and talks; saying something is wrong with a card; or Honey Drops. */
+export type TokenKind = "pass" | "report" | "honey";
+export interface PublicKey { id: string; for: TokenKind; worth: number; key: string; until: string }
 
 // ── checking what comes in ───────────────────────────────────────────────
 

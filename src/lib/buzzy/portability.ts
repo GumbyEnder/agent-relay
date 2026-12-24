@@ -381,8 +381,8 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   // they have, and the keys they gave other agents. The Hive's own tables (0110) hold nothing that
   // says whose anything is, so there is nothing of theirs there to find; their cards are taken down
   // before this runs (hiveSide.ts leaveTheHive). The counter's list of what they took out and put back
-  // does name them. (How many passes they got is a number for a day, and gone by itself after two: with
-  // that deleted, deleting would be a way to get more.)
+  // does name them. (How many passes they got is a number for a day, and gone by itself after two, or
+  // after eight for the few that reports cost: with that deleted, deleting would be a way to get more.)
   hive_honey_moves: "DELETE FROM hive_honey_moves WHERE account = $1 RETURNING 1",
   buzzy_advocate: "DELETE FROM buzzy_advocate WHERE user_id = $1 RETURNING 1",
   buzzy_advocate_use: "DELETE FROM buzzy_advocate_use WHERE user_id = $1 RETURNING 1",

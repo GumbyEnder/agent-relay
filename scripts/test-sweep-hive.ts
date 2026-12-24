@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 delete process.env.DATABASE_URL;
 const { getSql, getPglite } = await import("../src/lib/db");
 const {
-  HiveClient, HiveNo, counterHere, doorHere, firstHoney, hiveRoute, hiveSweep, honeyIn, newMask, notesFor, sayOffer, feeOf, priceOf,
+  HiveClient, HiveNo, counterHere, doorHere, firstHoney, hiveRoute, hiveSweep, honeyIn, newMask, notesFor, sayOffer, feeOf, priceOf, LIMITS,
 } = await import("../src/lib/hive/public");
 import type { Answer, CardDraft, Mask, Offer, Resumable, Token } from "../src/lib/hive/public";
 
@@ -50,7 +50,7 @@ check("the front door reads no cookie, no key and no address", !/cookie|authoriz
 
 // ── passes ───────────────────────────────────────────────────────────────
 const info = await ana.info();
-check("everyone is told the same keys", info.keys.filter((k) => k.for === "pass").length === 1 && info.keys.filter((k) => k.for === "honey").length === 10);
+check("everyone is told the same keys", info.keys.filter((k) => k.for === "pass").length === 1 && info.keys.filter((k) => k.for === "report").length === 1 && info.keys.filter((k) => k.for === "honey").length === 10);
 check("and the private halves are sealed", (await sql<{ sealed_key: string }>`SELECT sealed_key FROM hive_keys`).every((r) => r.sealed_key.startsWith("h1.")));
 const purse = { ana: await ana.getPasses(30), ben: await ben.getPasses(20) };
 const pass = (who: "ana" | "ben") => purse[who].pop()!;
@@ -234,6 +234,71 @@ const drawFive = async (who: HiveClientT) => who.drawHoney(5);
   const r = await ben.close(t.host, t.id, "Something came up.");
   check("a deal can be called off before it changes hands", r.talk.deal?.state === "void" && (await ana.talk(t.caller, t.id)).talk.deal?.owed === 5);
   await ana.bankHoney("bank-ana-calledoff-1", await ana.collect(t.caller, t.id, 5), "back");
+}
+
+// ── something is wrong with a card ───────────────────────────────────────
+{
+  const say = (n: number) => new HiveClient(door, counterHere(sql, "user_reporter_" + n));
+  const statusOf = async (id: string) => (await sql<{ status: string }>`SELECT status FROM hive_cards WHERE id = ${id}`)[0]?.status;
+  await sql`DELETE FROM hive_passes_given`;
+  purse.ana.push(...await ana.getPasses(20));
+  purse.ben.push(...await ben.getPasses(20));
+  const host = newMask();
+  const bad = await ben.putUp(host, pass("ben"), { ...have, title: "A card people warn about" });
+  const goes = newMask();
+  const t = await ana.startTalk(goes, pass("ana"), bad.id, "Could I have this for 5?", five);
+  await no("an ordinary pass is no good for a report", "not_a_report_pass", async () => ben.report(pass("ben"), bad.id, "I don't like it."));
+  const first = await ana.getReportPass();
+  await no("there is one report pass a day", "no_reports_left", () => ana.getReportPass());
+  await no("a report pass opens nothing else", "bad_pass", () => ana.visit(first));
+  await ana.report(first, bad.id, "It asks for a deposit first.");
+  await no("and it is used once", "pass_used", () => ana.report(first, bad.id, "Again."));
+  // Another day, and then the week's are gone.
+  const daysAgo = () => sql`UPDATE hive_passes_given SET day = day - 1 WHERE kind = 'report'`;
+  const monday = (await sql<{ n: number }>`SELECT extract(isodow FROM now() AT TIME ZONE 'UTC')::int AS n`)[0]!.n === 1;
+  if (!monday) {
+    await daysAgo();
+    await ana.report(await ana.getReportPass(), bad.id, "Still there.");
+    if ((await sql<{ n: number }>`SELECT extract(isodow FROM now() AT TIME ZONE 'UTC')::int AS n`)[0]!.n > 2) {
+      await daysAgo();
+      await no("and two a week", "no_reports_left", () => ana.getReportPass());
+    }
+  }
+  check("one person can't hide a card", (await statusOf(bad.id)) === "open");
+  const key = (await sql<{ days: number; monday: string; id: string }>`
+    SELECT extract(epoch FROM accepts_until - signs_until)::int / 86400 AS days, extract(isodow FROM signs_until AT TIME ZONE 'UTC')::text AS monday, id FROM hive_keys WHERE purpose = 'report'`)[0]!;
+  check("a report pass is a week's, and can't be saved up", key.days === 3 && key.monday === "1", JSON.stringify(key));
+  check("at most four of one account's can count at the same time", 2 * LIMITS.reportPassesPerWeek < LIMITS.reportsToHide && LIMITS.reportDays <= 7 - key.days);
+  // What people said some days ago doesn't add up with today's.
+  await sql`UPDATE hive_reports SET day = CURRENT_DATE - ${LIMITS.reportDays}::int WHERE card = ${bad.id}`;
+  for (let i = 1; i < LIMITS.reportsToHide; i += 1) await say(i).report(await say(i).getReportPass(), bad.id, "It is a trick.");
+  check("reports of three days ago don't count any more", (await statusOf(bad.id)) === "open");
+  await hiveSweep(sql);
+  check("and they are forgotten", Number((await sql<{ n: number }>`SELECT count(*) AS n FROM hive_reports WHERE card = ${bad.id}`)[0]!.n) === LIMITS.reportsToHide - 1);
+  await say(5).report(await say(5).getReportPass(), bad.id, "It is a trick.");
+  check("five people in three days do hide it", (await statusOf(bad.id)) === "hidden");
+  const sixth = await say(6).getReportPass();
+  await no("then there is nothing left to report", "no_card", () => say(6).report(sixth, bad.id, "It is a trick."));
+  const other = newMask();
+  const next = await ben.putUp(other, pass("ben"), { ...have, title: "Another card" });
+  await say(6).report(sixth, next.id, "Wrong shelf.");
+  check("and the pass for that wasn't used up", (await statusOf(next.id)) === "open");
+  await no("nobody else can see it", "no_card", async () => ana.card(bad.id, { visit: await ana.visit(pass("ana")) }));
+  const own = await ben.mine(host);
+  check("whoever put it up is told that it is hidden, and why, without a stranger's words", own.card?.status === "hidden" && /several others said something is wrong/.test(own.hidden ?? "") && !JSON.stringify(own).includes("trick"), JSON.stringify(own));
+  check("someone in a talk about it only hears that it isn't up", (await ana.card(bad.id, { as: goes })).status === "closed" && !(await ana.mine(goes)).hidden);
+  await hiveSweep(sql);
+  check("it is still there to be told of after a sweep", (await ben.mine(host)).card?.status === "hidden");
+  check("their talk goes on", (await ben.answer(host, t.talk.id, "accept", 1)).talk.status === "dealt");
+  await ben.takeDown(host, bad.id);
+  check("they can take it down", (await ben.mine(host)).card?.status === "closed" && (await ana.talk(goes, t.talk.id)).talk.status === "dealt");
+  check("and put up a changed one", (await ben.putUp(newMask(), pass("ben"), { ...have, title: "A card people warn about, put right" })).status === "open");
+  await ana.close(goes, t.talk.id, "No hurry.");
+  const kept = await sql<{ kind: string }>`SELECT DISTINCT kind FROM hive_passes_given WHERE account LIKE 'user_reporter_%'`;
+  check("the counter knows that a pass was given, and not what was said with it", kept.length === 1 && !JSON.stringify(await sql`SELECT * FROM hive_passes_given`).includes(bad.id));
+  await sql`INSERT INTO hive_passes_given (account, kind, day, passes) VALUES ('user_old', 'report', CURRENT_DATE - 7, 1), ('user_old', 'report', CURRENT_DATE - 8, 1), ('user_old', 'pass', CURRENT_DATE - 2, 1)`;
+  await hiveSweep(sql);
+  check("how many were given is forgotten after a week", (await sql`SELECT 1 FROM hive_passes_given WHERE account = 'user_old'`).length === 1);
 }
 
 // ── exact change ─────────────────────────────────────────────────────────

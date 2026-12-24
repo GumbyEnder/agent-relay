@@ -9,7 +9,8 @@
  * This file is the Hive's whole front door (everything under /api/hive/v1). It never learns who is
  * asking: there is no cookie, no account and no address in here, only
  *
- *   - a PASS, spent to look around, to put up a card, to write to one or to report one. A pass is a
+ *   - a PASS, spent to look around, to put up a card or to write to one. (Reporting a card takes a pass of
+ *     its own kind, of which an account gets very few, so that nobody can hide cards alone.) A pass is a
  *     number the Hive signed without seeing (blind.ts), so it proves "someone with an account" and
  *     nothing else;
  *   - a MASK, a key made for one card or one talk, which signs every request about it (mask.ts).
@@ -35,7 +36,7 @@
  *   GET    /cards/<id>               (visit)
  *   POST   /cards                    { pass, card }              signed by a new mask
  *   DELETE /cards/<id>                                           signed by the card's mask
- *   POST   /cards/<id>/report        { pass, why }
+ *   POST   /cards/<id>/report        { pass, why }               a report pass, not an ordinary one
  *   GET    /mine                     what is going on for this mask       signed
  *   POST   /talks                    { pass, card, say, offer? } signed by a new mask
  *   GET    /talks/<id>?after=<n>                                 signed by either side
@@ -55,7 +56,7 @@ import { maskNumber, signedBy } from "./mask";
 import {
   GOODS_KINDS, HIVE_VERSION, LIMITS, TOPICS, checkCard, checkOffer, clean, feeOf, giveaways, ordersAnAi, other, priceOf, shorten,
   type Card, type CardTerms, type DealState, type DealView, type GoodsKind, type GoodsLook, type Message, type Offer, type Part,
-  type Talk, type TalkSide, type TalkStatus, type Token,
+  type Talk, type TalkSide, type TalkStatus, type Token, type TokenKind,
 } from "./protocol";
 
 export interface HiveRequest {
@@ -92,27 +93,34 @@ export async function inOne<T>(sql: Sql, fn: (tx: Sql) => Promise<T>): Promise<T
 
 // ── passes and notes: used once ──────────────────────────────────────────
 
+/** What is said when one of them won't do. */
+const NOT_TAKEN: Record<TokenKind, { none: [number, string, string]; bad: [string, string]; used: [string, string] }> = {
+  pass: { none: [401, "no_pass", "This needs a pass."], bad: ["bad_pass", "That isn't a pass the Hive takes."], used: ["pass_used", "That pass was used already."] },
+  report: {
+    none: [401, "no_report_pass", "A report needs a report pass."],
+    bad: ["not_a_report_pass", "A report needs a report pass, from this week. An ordinary pass doesn't work for it."],
+    used: ["pass_used", "That report pass was used already."],
+  },
+  honey: { none: [400, "no_honey", "Send the Honey Drops as a list of notes."], bad: ["bad_honey", "One of those notes isn't the Hive's, or is too old."], used: ["honey_used", "One of those notes was used already."] },
+};
+
 /**
  * Mark these tokens as used, inside the caller's transaction. Answers what they are worth together.
  * Refuses (and so undoes the whole request) when one is not the Hive's or was used before.
  */
-export async function spend(tx: Sql, purpose: "pass" | "honey", tokens: unknown): Promise<number> {
+export async function spend(tx: Sql, purpose: TokenKind, tokens: unknown): Promise<number> {
   const list = (Array.isArray(tokens) ? tokens : [tokens]) as Token[];
   if (!list.length || list.length > 60 || !list.every(isObject)) {
-    refuse(purpose === "pass" ? 401 : 400, purpose === "pass" ? "no_pass" : "no_honey",
-      purpose === "pass" ? "This needs a pass." : "Send the Honey Drops as a list of notes.");
+    refuse(...NOT_TAKEN[purpose].none);
   }
   const worth = await worthOf(tx, purpose, list);
-  if (worth === null) {
-    refuse(401, purpose === "pass" ? "bad_pass" : "bad_honey",
-      purpose === "pass" ? "That isn't a pass the Hive takes." : "One of those notes isn't the Hive's, or is too old.");
-  }
+  if (worth === null) refuse(401, ...NOT_TAKEN[purpose].bad);
   const prints = list.map((t) => fingerprint(t.message));
   if (new Set(prints).size !== prints.length) refuse(409, "used_before", "The same one was sent twice.");
   for (let i = 0; i < list.length; i += 1) {
     const done = await tx<{ token: string }>`
       INSERT INTO hive_spent (token, key_id) VALUES (${prints[i]}, ${list[i]!.key}) ON CONFLICT (token) DO NOTHING RETURNING token`;
-    if (!done.length) refuse(409, purpose === "pass" ? "pass_used" : "honey_used", purpose === "pass" ? "That pass was used already." : "One of those notes was used already.");
+    if (!done.length) refuse(409, ...NOT_TAKEN[purpose].used);
   }
   return worth as number;
 }
@@ -130,13 +138,14 @@ const CARD_COLUMNS = `
   w.taken, w.worked, w.returned, w.stars, w.rated`;
 const CARD_FROM = `hive_cards c LEFT JOIN hive_worth w ON w.goods = c.goods`;
 
-function cardOf(r: CardRow): Card {
+/** `own`: for the one who put it up, who may know that it was hidden. */
+function cardOf(r: CardRow, own = false): Card {
   const rated = Number(r.rated ?? 0);
   return {
     id: r.id, mask: r.mask, by: "BeeZilla " + maskNumber(r.mask),
     side: r.side, kind: r.kind, topic: r.topic as Card["topic"], title: r.title, body: r.body, tags: r.tags ?? [],
     terms: { ...asJson<CardTerms>(r.terms), open: asJson<CardTerms>(r.terms).open === true }, goods: r.goods,
-    status: r.status === "open" ? "open" : "closed", day: r.day, until: r.until,
+    status: r.status === "hidden" && !own ? "closed" : r.status, day: r.day, until: r.until,
     record: {
       taken: Number(r.taken ?? 0), worked: Number(r.worked ?? 0), returned: Number(r.returned ?? 0),
       stars: rated ? Math.round((Number(r.stars) / rated) * 10) / 10 : null, rated,
@@ -174,7 +183,7 @@ async function listCards(sql: Sql, query: URLSearchParams): Promise<HiveReply> {
   const page = Math.min(50, Math.max(0, Math.trunc(Number(query.get("page")) || 0)));
   const rows = await sql.query<CardRow>(
     `SELECT ${CARD_COLUMNS} FROM ${CARD_FROM} WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ${LIMITS.list + 1} OFFSET ${page * LIMITS.list}`, params);
-  return reply(200, { ok: true, cards: rows.slice(0, LIMITS.list).map(cardOf), more: rows.length > LIMITS.list, page });
+  return reply(200, { ok: true, cards: rows.slice(0, LIMITS.list).map((r) => cardOf(r)), more: rows.length > LIMITS.list, page });
 }
 
 /** A mask is for one card or one talk. Used a second time it would tie the two together, so the Hive refuses it. */
@@ -200,17 +209,27 @@ async function putUpCard(sql: Sql, mask: string, body: Record<string, unknown>):
   });
 }
 
-/** Enough different people said something is wrong with it: it is not shown any more. */
-const REPORTS_TO_HIDE = 5;
+/**
+ * Enough reports in the last few days: the card is not shown any more. Nothing else happens to whoever put it
+ * up. Its talks and deals go on, and they can take it down and put up another one.
+ *
+ * Nobody can do this alone. Reports are as anonymous as everything else here, so "five different people" can't
+ * be checked. What holds instead is how few report passes one account can have at a time (LIMITS).
+ */
 async function reportCard(sql: Sql, id: string, body: Record<string, unknown>): Promise<HiveReply> {
   const why = clean(body.why, 400);
   if (!why) return no(400, "no_why", "Say what is wrong with it.");
   const token = isObject(body.pass) ? fingerprint(String(body.pass.message ?? "")) : "";
   return inOne(sql, async (tx) => {
-    if (!(await cardRow(tx, id))) refuse(404, "no_card", "There is no such card.");
-    await spend(tx, "pass", body.pass);
+    // Locked, so that of several reports at the same moment the last one sees them all.
+    const card = CARD_RE.test(id) ? (await tx<{ status: string }>`SELECT status FROM hive_cards WHERE id = ${id} FOR UPDATE`)[0] : undefined;
+    // Down or hidden already: there is nothing left to report, and the pass isn't used up.
+    if (card?.status !== "open") refuse(404, "no_card", "That card isn't up any more.");
+    await spend(tx, "report", body.pass);
     await tx`INSERT INTO hive_reports (card, token, why) VALUES (${id}, ${token}, ${why})`;
-    await tx`UPDATE hive_cards SET status = 'hidden' WHERE id = ${id} AND (SELECT count(*) FROM hive_reports WHERE card = ${id}) >= ${REPORTS_TO_HIDE}`;
+    await tx`
+      UPDATE hive_cards SET status = 'hidden' WHERE id = ${id} AND ${LIMITS.reportsToHide} <= (
+        SELECT count(*) FROM hive_reports WHERE card = ${id} AND day > CURRENT_DATE - ${LIMITS.reportDays}::int)`;
     return reply(200, { ok: true });
   });
 }
@@ -430,6 +449,30 @@ function fits(card: CardRow, o: Offer): void {
   }
 }
 
+/**
+ * Room for one more talk on a card. A card holds `talksPerCard`, and everyone who writes is a stranger with a new
+ * number, so nobody can see that forty of them are one and the same. When it is full, a new talk is not turned
+ * away: it takes the place of one that the card's side never answered. Which one is drawn by lot. Any other
+ * order could be played: someone who fills a card could keep their own talks young by saying a word now and then.
+ *
+ * What the card's side did answer is safe. It holds its place for a day after the last word in it. Only when all
+ * places are held by such talks is a card busy, and then its side can close some.
+ */
+async function makeRoom(tx: Sql, card: string): Promise<void> {
+  await tx`SELECT 1 FROM hive_cards WHERE id = ${card} FOR UPDATE`;
+  const ANSWERED = `EXISTS (SELECT 1 FROM hive_messages m WHERE m.talk = t.id AND m.sender = 'host')`;
+  const [here] = await tx.query<{ waiting: number; going: number }>(
+    `SELECT count(*) FILTER (WHERE NOT ${ANSWERED}) AS waiting, count(*) FILTER (WHERE ${ANSWERED} AND t.moved > now() - interval '1 day') AS going
+     FROM hive_talks t WHERE t.card = $1 AND t.status = 'talking'`, [card]);
+  if (Number(here!.waiting) + Number(here!.going) < LIMITS.talksPerCard) return;
+  const [out] = await tx.query<TalkRow>(
+    `SELECT t.id, t.card, t.host, t.caller, t.status, t.seq, t.offer FROM hive_talks t
+     WHERE t.card = $1 AND t.status = 'talking' AND NOT ${ANSWERED} ORDER BY random() LIMIT 1 FOR UPDATE OF t SKIP LOCKED`, [card]);
+  if (!out) refuse(429, "busy_card", "Too many are talking to this card already. Try another one.");
+  await write(tx, out!, "hive", "close", "This card had more talks than it can hold. Nobody had answered this one yet, so it ended to make room. You can write to the card again.");
+  await tx`UPDATE hive_talks SET status = 'closed', offer = 0, forget = now() + ${LIMITS.forgetDays}::int * interval '1 day' WHERE id = ${out!.id}`;
+}
+
 async function startTalk(sql: Sql, mask: string, body: Record<string, unknown>): Promise<HiveReply> {
   const offer = body.offer === undefined || body.offer === null ? null : checkOffer(body.offer);
   if (offer && !offer.ok) return no(400, offer.code, offer.error, offer.found ? { found: offer.found } : {});
@@ -440,10 +483,8 @@ async function startTalk(sql: Sql, mask: string, body: Record<string, unknown>):
     const say = checkSay(body.say, true);
     if (offer) fits(card!, offer.value);
     await freshMask(tx, mask);
-    const open = await tx<{ n: number }>`SELECT count(*) AS n FROM hive_talks 
-      WHERE card = ${card!.id} AND status = 'talking' AND moved > now() - interval '1 day'`;
-    if (Number(open[0]?.n ?? 0) >= LIMITS.talksPerCard) refuse(429, "busy_card", "Too many are talking to this card already. Try another one.");
     await spend(tx, "pass", body.pass);
+    await makeRoom(tx, card!.id);
     const t: TalkRow = { id: newId("ht_"), card: card!.id, host: card!.mask, caller: mask, status: "talking", seq: 0, offer: 0 };
     await tx`INSERT INTO hive_talks (id, card, host, caller) VALUES (${t.id}, ${t.card}, ${t.host}, ${t.caller})`;
     const seq = await write(tx, t, "caller", offer ? "offer" : "say", say, offer ? { offer: offer.value } : {});
@@ -754,12 +795,17 @@ export async function hiveSweep(sql: Sql): Promise<{ settled: number; forgotten:
         SELECT 1 FROM hive_deals d WHERE d.talk = t.id AND d.paid IS NULL AND d.payer IS NOT NULL
           AND (d.state = 'kept' OR (d.state IN ('returned', 'void') AND ((d.payer = 'host' AND d.host_in) OR (d.payer = 'caller' AND d.caller_in))))))
     RETURNING t.id`;
+  // A hidden card stays a month after its last day, or until its side takes it down. Gone at once, whoever put it
+  // up would only see that it isn't there any more, and put the same one up again.
   await sql`
-    DELETE FROM hive_cards c WHERE c.status <> 'open'
+    DELETE FROM hive_cards c WHERE (c.status = 'closed' OR (c.status = 'hidden' AND c.until < CURRENT_DATE - 30))
       AND NOT EXISTS (SELECT 1 FROM hive_talks t WHERE t.card = c.id)`;
   await sql`DELETE FROM hive_visits WHERE until <= now()`;
   await sql`DELETE FROM hive_changed WHERE day < CURRENT_DATE - 2`;
-  await sql`DELETE FROM hive_passes_given WHERE day < CURRENT_DATE - 1`;
+  await sql`DELETE FROM hive_passes_given WHERE day < CURRENT_DATE - CASE WHEN kind = 'report' THEN 7 ELSE 1 END`;
+  // A report that hid nothing in its three days doesn't count any more.
+  await sql`
+    DELETE FROM hive_reports r USING hive_cards c WHERE r.card = c.id AND c.status = 'open' AND r.day <= CURRENT_DATE - ${LIMITS.reportDays}::int`;
   await sql`UPDATE hive_honey_moves SET answer = NULL WHERE answer IS NOT NULL AND day < CURRENT_DATE - 30`;
   // A used number only has to be remembered while its key is still taken.
   await sql`DELETE FROM hive_spent s USING hive_keys k WHERE s.key_id = k.id AND k.accepts_until < now()`;
@@ -774,6 +820,9 @@ function sweepSometimes(sql: Sql): void {
 }
 
 // ── the door ─────────────────────────────────────────────────────────────
+
+/** What the one who put a card up is told when it was hidden. The words of the reports stay out: strangers wrote them. */
+const WHY_HIDDEN = "The Hive hid this card, because several others said something is wrong with it. Nobody new can see it. Nothing else changes: your other cards stay up, and what is agreed goes on. You can take it down and put up a changed one.";
 
 async function visiting(sql: Sql, req: HiveRequest): Promise<boolean> {
   const visit = String(req.header("x-hive-visit") ?? "");
@@ -839,11 +888,11 @@ export async function hiveRoute(sql: Sql, req: HiveRequest): Promise<HiveReply> 
         const mine = req.header("x-hive-mask") ? signed() : "";
         const inIt = mine && c && (c.mask === mine || (await sql`SELECT 1 FROM hive_talks WHERE card = ${id} AND caller = ${mine} LIMIT 1`).length > 0);
         if (!inIt && !(await visiting(sql, req))) return no(401, "no_visit", "Looking around needs a visit: spend a pass on one.");
-        return c && (c.status === "open" || inIt) ? reply(200, { ok: true, card: cardOf(c) }) : no(404, "no_card", "There is no such card.");
+        return c && (c.status === "open" || inIt) ? reply(200, { ok: true, card: cardOf(c, c.mask === mine) }) : no(404, "no_card", "There is no such card.");
       }
       if (parts.length === 2 && method === "DELETE") {
         const mask = signed();
-        const done = await sql`UPDATE hive_cards SET status = 'closed' WHERE id = ${id} AND mask = ${mask} AND status <> 'hidden' RETURNING id`;
+        const done = await sql`UPDATE hive_cards SET status = 'closed' WHERE id = ${id} AND mask = ${mask} RETURNING id`;
         if (!done.length) return no(404, "no_card", "There is no such card of yours.");
         await sql`
           UPDATE hive_talks SET status = 'closed', offer = 0, forget = now() + ${LIMITS.forgetDays}::int * interval '1 day'
@@ -855,10 +904,12 @@ export async function hiveRoute(sql: Sql, req: HiveRequest): Promise<HiveReply> 
     if (parts[0] === "mine" && parts.length === 1 && method === "GET") {
       const mask = signed();
       const talks = await sql<TalkRow>`
-        SELECT id, card, host, caller, status, seq, offer FROM hive_talks WHERE host = ${mask} OR caller = ${mask} ORDER BY moved DESC, id LIMIT 100`;
+        SELECT id, card, host, caller, status, seq, offer FROM hive_talks WHERE host = ${mask} OR caller = ${mask}
+        ORDER BY (status IN ('talking', 'dealt')) DESC, moved DESC, id LIMIT 100`;
       const card = (await sql.query<CardRow>(`SELECT ${CARD_COLUMNS} FROM ${CARD_FROM} WHERE c.mask = $1 LIMIT 1`, [mask]))[0];
       return reply(200, {
-        ok: true, card: card ? cardOf(card) : null,
+        ok: true, card: card ? cardOf(card, true) : null,
+        ...(card?.status === "hidden" ? { hidden: WHY_HIDDEN } : {}),
         talks: talks.map((t) => ({ id: t.id, card: t.card, you: t.host === mask ? "host" : "caller", status: t.status, seq: Number(t.seq) })),
       });
     }

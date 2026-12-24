@@ -1,18 +1,20 @@
 /**
- * The Hive's signing keys: one for passes, and one for each worth a note of Honey Drops can have.
+ * The Hive's signing keys: one for passes, one for report passes, and one for each worth a note of Honey Drops can have.
  *
  * A blind signature says nothing about what was signed, so what a token is WORTH has to be the key
  * itself: the 5-Drop key signs only 5-Drop notes. Everyone gets the same keys (they are published
  * at GET /api/hive/v1), because a key given to one person only would be a way to mark them.
  *
  * The private halves are sealed in the database with the server's own secret. Pass keys last a
- * month and are taken for one more; honey keys last a year and are taken for two more, so nobody's
+ * month and are taken for one more. The key for report passes is a week's, Monday to Sunday, and is taken
+ * for three days more: that way they can't be saved up (LIMITS.reportsToHide), and everyone who gets one
+ * that week has the same. Honey keys last a year and are taken for two more, so nobody's
  * Honey Drops go stale while a computer is switched off.
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes, type KeyObject } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { isSigned, newSigningKey, openSigningKey, signUnseen } from "./blind";
-import { NOTE_VALUES, type PublicKey, type Token } from "./protocol";
+import { NOTE_VALUES, type PublicKey, type Token, type TokenKind } from "./protocol";
 
 function sealKey(): Buffer {
   const raw =
@@ -38,7 +40,7 @@ export function unseal(sealed: string | null | undefined): string | null {
   }
 }
 
-interface KeyRow { id: string; purpose: "pass" | "honey"; worth: number; public_key: string; sealed_key: string; signs: boolean; accepts: boolean; until: string }
+interface KeyRow { id: string; purpose: TokenKind; worth: number; public_key: string; sealed_key: string; signs: boolean; accepts: boolean; until: string }
 /** Opened keys, by their public half: an id can be made again when the request that first made it was undone. */
 const opened = new Map<string, KeyObject | null>();
 
@@ -57,8 +59,9 @@ function canSign(r: KeyRow): boolean {
   return !!opened.get(r.public_key);
 }
 
-const WANTED: Array<{ purpose: "pass" | "honey"; worth: number }> = [
+const WANTED: Array<{ purpose: TokenKind; worth: number }> = [
   { purpose: "pass", worth: 0 },
+  { purpose: "report", worth: 0 },
   ...NOTE_VALUES.map((worth) => ({ purpose: "honey" as const, worth })),
 ];
 let making: Promise<void> | null = null;
@@ -72,16 +75,18 @@ async function keysNow(sql: Sql): Promise<KeyRow[]> {
   // place (the id says which month or year it is for), so everyone still ends up with the same.
   making ??= (async () => {
     const at = new Date();
+    // The database's own Monday: it is the one that says when a key stops.
+    const [week] = await sql<{ monday: string }>`SELECT to_char(date_trunc('week', now() AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS monday`;
     for (const w of missing()) {
-      const period = w.purpose === "pass" ? at.toISOString().slice(0, 7) : String(at.getUTCFullYear());
+      const period = w.purpose === "report" ? week!.monday : w.purpose === "pass" ? at.toISOString().slice(0, 7) : String(at.getUTCFullYear());
       const sealedElsewhere = rows.some((r) => r.purpose === w.purpose && Number(r.worth) === w.worth && r.signs && !canSign(r));
       const id = `${w.purpose}${w.worth ? "-" + w.worth : ""}-${period}${sealedElsewhere ? "-" + randomBytes(3).toString("hex") : ""}`;
       const k = await newSigningKey();
-      const [signs, accepts] = w.purpose === "pass" ? ["1 month", "2 months"] : ["1 year", "3 years"];
+      const [signs, accepts] = w.purpose === "report" ? ["7 days", "10 days"] : w.purpose === "pass" ? ["1 month", "2 months"] : ["1 year", "3 years"];
       await sql.query(
         `INSERT INTO hive_keys (id, purpose, worth, public_key, sealed_key, signs_until, accepts_until)
-         VALUES ($1, $2, $3, $4, $5, now() + $6::interval, now() + $7::interval) ON CONFLICT (id) DO NOTHING`,
-        [id, w.purpose, w.worth, k.publicKey, seal(k.privateKey), signs, accepts],
+         VALUES ($1, $2, $3, $4, $5, $8::timestamptz + $6::interval, $8::timestamptz + $7::interval) ON CONFLICT (id) DO NOTHING`,
+        [id, w.purpose, w.worth, k.publicKey, seal(k.privateKey), signs, accepts, w.purpose === "report" ? week!.monday + "T00:00:00Z" : at.toISOString()],
       );
     }
   })().finally(() => { making = null; });
@@ -98,7 +103,7 @@ export async function publicKeys(sql: Sql): Promise<Array<PublicKey & { signs: b
 }
 
 /** Sign wrapped numbers. Null when a key is unknown, of the other kind, or a number is not one it can sign. */
-export async function signAll(sql: Sql, purpose: "pass" | "honey", asked: Array<{ key: string; blinded: string }>): Promise<{ signed: string[]; worth: number } | null> {
+export async function signAll(sql: Sql, purpose: TokenKind, asked: Array<{ key: string; blinded: string }>): Promise<{ signed: string[]; worth: number } | null> {
   const rows = await keysNow(sql);
   const signed: string[] = [];
   let worth = 0;
@@ -114,7 +119,7 @@ export async function signAll(sql: Sql, purpose: "pass" | "honey", asked: Array<
 }
 
 /** What these tokens are worth together, or null when one of them is not the Hive's, is too old, or is for something else. */
-export async function worthOf(sql: Sql, purpose: "pass" | "honey", tokens: Token[]): Promise<number | null> {
+export async function worthOf(sql: Sql, purpose: TokenKind, tokens: Token[]): Promise<number | null> {
   const rows = await rowsNow(sql);
   let worth = 0;
   for (const t of tokens) {

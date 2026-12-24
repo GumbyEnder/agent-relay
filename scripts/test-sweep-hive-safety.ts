@@ -138,6 +138,44 @@ const popular = newMask();
 const wanted = await ann.putUp(popular, pass("ann"), { ...need, title: "A plan for a big day" });
 for (let i = 0; i < LIMITS.talksPerCard; i += 1) await sql`INSERT INTO hive_talks (id, card, host, caller, moved) VALUES (${"ht_" + String(i).padStart(24, "0")}, ${wanted.id}, ${popular.mask}, ${"filler" + i}, now() - interval '2 days')`;
 check("forty talks nobody goes on with don't block a card", (await bob.startTalk(newMask(), pass("bob"), wanted.id, "I can help.")).talk.status === "talking");
+{
+  // One person fills a card with fresh talks, and keeps them fresh.
+  const target = newMask();
+  const full = await ann.putUp(target, pass("ann"), { ...need, title: "A plan for a full day" });
+  const talking = async () => (await ann.mine(target)).talks.filter((t) => t.status === "talking");
+  const early = newMask();
+  const first = (await bob.startTalk(early, pass("bob"), full.id, "I have one that works.")).talk.id;
+  await ann.say(target, first, "Tell me more.");
+  const fill = async (n: number, by: string) => {
+    for (let i = 0; i < n; i += 1) {
+      const talk = "ht_" + Buffer.from(by + String(i).padStart(11, "0")).toString("hex").slice(0, 24);
+      await sql`INSERT INTO hive_talks (id, card, host, caller, seq) VALUES (${talk}, ${full.id}, ${target.mask}, ${by + i}, 1)`;
+      await sql`INSERT INTO hive_messages (talk, seq, sender, kind, say) VALUES (${talk}, 1, 'caller', 'say', 'hello')`;
+    }
+  };
+  await fill(LIMITS.talksPerCard - 1, "f");
+  const late = newMask();
+  const came = (await bob.startTalk(late, pass("bob"), full.id, "Mine takes ten minutes.")).talk;
+  const now = await talking();
+  check("a full card still takes a new talk, in the place of one nobody answered", came.status === "talking" && now.length === LIMITS.talksPerCard && now.some((t) => t.id === came.id));
+  check("never of one that was answered", now.some((t) => t.id === first));
+  const out = await sql<{ id: string; say: string }>`SELECT t.id, m.say FROM hive_talks t JOIN hive_messages m ON m.talk = t.id AND m.sender = 'hive' WHERE t.card = ${full.id}`;
+  check("whoever had to go is told why", out.length === 1 && /ended to make room.*write to the card again/.test(out[0]!.say), JSON.stringify(out));
+  await no("a bad pass pushes nobody out", "pass_used", async () => { const p = pass("bob"); await bob.visit(p); await bob.startTalk(newMask(), p, full.id, "Hello."); });
+  check("so nothing changed", (await talking()).length === LIMITS.talksPerCard);
+  // Several at the same moment never make it more than full.
+  const five = await Promise.all(Array.from({ length: 5 }, () => bob.startTalk(newMask(), pass("bob"), full.id, "Me too.").then(() => 1)));
+  check("five at once don't overfill it", five.length === 5 && (await talking()).length === LIMITS.talksPerCard);
+  await sql`INSERT INTO hive_messages (talk, seq, sender, kind, say) SELECT id, seq + 50, 'host', 'say', 'yes?' FROM hive_talks WHERE card = ${full.id} AND status = 'talking'`;
+  await no("only when its own side is busy in all of them is a card busy", "busy_card", () => bob.startTalk(newMask(), pass("bob"), full.id, "Hello."));
+  await ann.close(target, first);
+  check("and closing one makes room", (await bob.startTalk(newMask(), pass("bob"), full.id, "Hello.")).talk.status === "talking");
+  await sql`UPDATE hive_talks SET moved = now() - interval '25 hours' WHERE card = ${full.id} AND status = 'talking'`;
+  check("so does a day without a word", (await bob.startTalk(newMask(), pass("bob"), full.id, "Hello.")).talk.status === "talking");
+  // A hundred that are over don't push the ones that go on off the list.
+  await sql`UPDATE hive_talks SET moved = now() + interval '1 hour' WHERE card = ${full.id} AND status = 'closed'`;
+  check("what goes on comes first in the list", (await ann.mine(target)).talks[0]!.status === "talking");
+}
 const gone = newMask();
 const short = await ann.putUp(gone, pass("ann"), { ...need, title: "Up for a moment" });
 await ann.takeDown(gone, short.id);
