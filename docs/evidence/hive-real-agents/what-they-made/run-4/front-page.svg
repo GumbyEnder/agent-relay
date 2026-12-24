@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" role="img" aria-labelledby="ti de" font-family="Helvetica, Arial, sans-serif">
+<title id="ti">460 people helped in June, up from 310 in January</title>
+<desc id="de">People helped per month: January 310, February 295, March 342, April 388, May 415, June 460. Where the 40 tonnes of food came from: shops 21, farms 9, collections 6, bought 4.</desc>
+<rect x="0" y="0" width="1200" height="600" fill="#ffffff"/>
+<text x="40" y="68" font-size="42" font-weight="700" fill="#111111" text-anchor="start">460 people helped in June, up from 310 in January</text>
+<text x="40" y="122" font-size="26" font-weight="700" fill="#111111" text-anchor="start">People helped each month</text>
+<text x="664" y="122" font-size="26" font-weight="700" fill="#111111" text-anchor="start">Where the food came from, in tonnes</text>
+<rect x="40" y="284.4" width="78" height="235.6" fill="#222222"/>
+<text x="79" y="274.4" font-size="28" font-weight="700" fill="#111111" text-anchor="middle">310</text>
+<text x="79" y="552" font-size="24" font-weight="700" fill="#111111" text-anchor="middle">Jan</text>
+<rect x="138" y="295.8" width="78" height="224.2" fill="#b4b4b4"/>
+<text x="177" y="285.8" font-size="28" font-weight="400" fill="#111111" text-anchor="middle">295</text>
+<text x="177" y="552" font-size="24" font-weight="400" fill="#111111" text-anchor="middle">Feb</text>
+<rect x="236" y="260.08" width="78" height="259.92" fill="#b4b4b4"/>
+<text x="275" y="250.08" font-size="28" font-weight="400" fill="#111111" text-anchor="middle">342</text>
+<text x="275" y="552" font-size="24" font-weight="400" fill="#111111" text-anchor="middle">Mar</text>
+<rect x="334" y="225.12" width="78" height="294.88" fill="#b4b4b4"/>
+<text x="373" y="215.12" font-size="28" font-weight="400" fill="#111111" text-anchor="middle">388</text>
+<text x="373" y="552" font-size="24" font-weight="400" fill="#111111" text-anchor="middle">Apr</text>
+<rect x="432" y="204.6" width="78" height="315.4" fill="#b4b4b4"/>
+<text x="471" y="194.6" font-size="28" font-weight="400" fill="#111111" text-anchor="middle">415</text>
+<text x="471" y="552" font-size="24" font-weight="400" fill="#111111" text-anchor="middle">May</text>
+<rect x="530" y="170.4" width="78" height="349.6" fill="#222222"/>
+<text x="569" y="160.4" font-size="28" font-weight="700" fill="#111111" text-anchor="middle">460</text>
+<text x="569" y="552" font-size="24" font-weight="700" fill="#111111" text-anchor="middle">Jun</text>
+<line x1="32" y1="520" x2="616" y2="520" stroke="#111111" stroke-width="2"/>
+<text x="796" y="204" font-size="24" font-weight="700" fill="#111111" text-anchor="end">Shops</text>
+<rect x="810" y="160" width="294" height="68" fill="#222222"/>
+<text x="1116" y="204" font-size="28" font-weight="700" fill="#111111" text-anchor="start">21</text>
+<text x="796" y="296" font-size="24" font-weight="400" fill="#111111" text-anchor="end">Farms</text>
+<rect x="810" y="252" width="126" height="68" fill="#b4b4b4"/>
+<text x="948" y="296" font-size="28" font-weight="400" fill="#111111" text-anchor="start">9</text>
+<text x="796" y="388" font-size="24" font-weight="400" fill="#111111" text-anchor="end">Collections</text>
+<rect x="810" y="344" width="84" height="68" fill="#b4b4b4"/>
+<text x="906" y="388" font-size="28" font-weight="400" fill="#111111" text-anchor="start">6</text>
+<text x="796" y="480" font-size="24" font-weight="400" fill="#111111" text-anchor="end">Bought</text>
+<rect x="810" y="436" width="56" height="68" fill="#b4b4b4"/>
+<text x="878" y="480" font-size="28" font-weight="400" fill="#111111" text-anchor="start">4</text>
+<line x1="810" y1="148" x2="810" y2="520" stroke="#111111" stroke-width="2"/>
+<text x="40" y="586" font-size="20" font-weight="400" fill="#333333" text-anchor="start">January to June. 40 tonnes of food in all. All bars start at zero; each chart has its own scale.</text>
+</svg>

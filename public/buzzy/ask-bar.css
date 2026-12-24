@@ -105,16 +105,25 @@ html.bz-ask-loose header.bz-chrome-head:has(#bzChrome) { top: calc(-1 * var(--bz
 
 /* ── The details: why, exactly what others would see, the price, the risk ── */
 .bzq .bzq-more { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
-.bzq .bzq-why { font-size: 18px; color: #EFEFEF; overflow-wrap: anywhere; }
+/* Why comes in short pieces, one under the other. */
+.bzq .bzq-why { font-size: 18px; color: #EFEFEF; white-space: pre-line; overflow-wrap: anywhere; }
 .bzq .bzq-h { margin-bottom: 6px; font-weight: 700; color: #FFFFFF; }
 /* What would leave is on paper, like a page about to be sent. */
 .bzq .bzq-sheet { padding: 14px 16px; border-left: 6px solid var(--q); background: #F3F0E8; color: #141414; }
 .bzq .bzq-sheet dt { font-size: 16px; font-weight: 700; color: #5A5135; }
 .bzq .bzq-sheet dd { margin-bottom: 10px; font-size: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bzq .bzq-sheet dd:last-child { margin-bottom: 0; }
+/* On the paper the quiet button is ink, not yellow. */
+.bzq .bzq-sheet .bzq-btn.soft { color: #141414; font-weight: 700; }
+.bzq .bzq-sheet .bzq-btn.soft:hover { background: none; color: #000000; }
+/* What a Yes also settles stands right by the Yes. */
+.bzq .bzq-also { max-width: 560px; font-size: 16px; line-height: 1.4; color: #EFEFEF; }
+#bzAskBar .bzq-side { display: grid; gap: 6px; }
+#bzAskBar .bzq-side .bzq-also { max-width: 440px; }
 .bzq .bzq-small { margin-top: 6px; font-size: 16px; color: #CFCFCF; }
-.bzq .bzq-facts { display: flex; flex-wrap: wrap; gap: 8px 32px; }
-.bzq .bzq-facts li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.bzq .bzq-facts { display: grid; gap: 10px; }
+.bzq .bzq-facts li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+.bzq .bzq-facts .bzq-says { min-width: 0; color: #EFEFEF; overflow-wrap: anywhere; }
 .bzq .bzq-facts span.k { color: #CFCFCF; }
 .bzq .bzq-facts b { font-weight: 700; color: #FFFFFF; }
 .bzq .bzq-bad { font-weight: 600; color: #FFB4AB; }
@@ -171,11 +180,10 @@ html:has(#pvPage) #bzHead { position: static; }
   #bzAskBar .bzq-words { display: contents; }
   #bzAskBar .bzq-lead { grid-column: 2; }
   #bzAskBar .bzq-x { grid-column: 3; }
-  #bzAskBar .bzq-title, #bzAskBar .bzq-row > .bzq-acts, #bzAskBar .bzq-more, #bzAskBar .bzq-bad { grid-column: 1 / -1; }
+  #bzAskBar .bzq-title, #bzAskBar .bzq-row > .bzq-acts, #bzAskBar .bzq-side, #bzAskBar .bzq-more, #bzAskBar .bzq-bad { grid-column: 1 / -1; }
   .bzq .bzq-title { font-size: 19px; }
   .bzq .bzq-btn { min-height: 50px; }
   .bzq .bzq-acts.main .bzq-btn:not(.soft) { flex: 1 1 auto; }
-  .bzq .bzq-facts { flex-direction: column; }
   .bzq-card { padding: 16px 14px 12px; }
 }
 @media (prefers-reduced-motion: reduce) {

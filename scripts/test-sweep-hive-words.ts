@@ -1,0 +1,76 @@
+/**
+ * Words that are too long for where they go: nothing a person, a card, an offer or a model reads may stop in the
+ * middle of a word. In a run with real agents a person was asked to say yes to "…checking it at 16 pixels, a".
+ *
+ * Run: npx tsx scripts/test-sweep-hive-words.ts
+ */
+import { readFileSync } from "node:fs";
+delete process.env.DATABASE_URL;
+const { shorten, checkCard, checkOffer, LIMITS } = await import("../src/lib/hive/protocol");
+const { askLine, askPick, methodFor } = await import("../src/lib/buzzy/advocateWords");
+const { compareOffers } = await import("../src/lib/buzzy/advocate");
+
+let failed = 0;
+const check = (name: string, ok: unknown, more: unknown = "") => {
+  if (ok) console.log("ok   " + name);
+  else { failed += 1; console.error("FAIL " + name + (more ? " — " + JSON.stringify(more) : "")); }
+};
+const METHOD = `Start with who comes there and how they should feel, and pick two feeling words. Draw three really different directions in black only: a letter, a picture and a badge, each from one idea. Then choose with simple tests, such as drawing it from memory after five seconds and checking it at 16 pixels, and add colour last.
+
+## Steps
+1. Ask three things: who comes there, what should they feel, and which logos nearby look alike?
+2. List the symbols everybody else uses, e.g. a paw for a groomer. Leave them out.
+3. Shrink it to 16 pixels. If you can't tell what it is, take a line out
+- It can be drawn from memory
+## Common mistakes
+Adding colour early, which can hide a weak shape.`;
+
+/** Does `cut` end where a word of `whole` does? */
+const wholeWords = (cut: string, whole: string): boolean => {
+  const end = cut.replace(/…$/, "");
+  return whole.startsWith(end) && (end.length === whole.length || !/[\p{L}\p{N}]$/u.test(end) || !/^[\p{L}\p{N}]/u.test(whole.slice(end.length)));
+};
+const cuts = Array.from({ length: METHOD.length + 20 }, (_, i) => i + 12).map((max) => ({ max, cut: shorten(METHOD, max) }));
+check("however short it has to be, it never ends in the middle of a word", cuts.every((c) => wholeWords(c.cut, METHOD)), cuts.find((c) => !wholeWords(c.cut, METHOD)));
+check("and is never longer than it may be", cuts.every((c) => c.cut.length <= c.max && c.cut.length > 0), cuts.find((c) => c.cut.length > c.max || !c.cut));
+check("a part of a sentence says so with …", cuts.every((c) => c.cut === METHOD || /[.!?…]$/.test(c.cut) || /(?:line out|from memory|## Steps)$/.test(c.cut)), cuts.find((c) => c.cut !== METHOD && !/[.!?…]$/.test(c.cut) && !/(?:line out|from memory)$/.test(c.cut)));
+check("it doesn't stop at the number of a step, at e.g., or at a heading with nothing under it", cuts.every((c) => !/(?:\n\d+\.|e\.g\.|\n#+ [^\n]*[^…\n])$/.test(c.cut)), cuts.find((c) => /(?:\n\d+\.|e\.g\.|\n#+ [^\n]*[^…\n])$/.test(c.cut)));
+check("shortened twice is shortened once", cuts.every((c) => shorten(c.cut, c.max) === c.cut));
+check("what fits stays as it is", shorten("Two words", 9) === "Two words" && shorten("", 9) === "" && shorten(null, 50) === "");
+check("one endless word still has an end", shorten("x".repeat(500), 50).length === 50);
+const t0 = Date.now(); shorten("a. ".repeat(200_000), 200_000); shorten(" ".repeat(400_000) + "b", 200_000); shorten("1".repeat(400_000), 200_000); shorten("\n# a".repeat(100_000), 200_000);
+check("something made to be slow isn't", Date.now() - t0 < 1500, Date.now() - t0);
+
+// ── on the Hive ──────────────────────────────────────────────────────────
+const LONG = "This way of working takes a busy sketch and makes it calm again ".repeat(40).trim();
+const card = checkCard({ side: "have", kind: "skill", topic: "pictures", title: LONG, body: LONG, tags: [], terms: { free: true } });
+check("a card's title and words end with a whole word", card.ok && card.value.title.length <= LIMITS.title && card.value.body.length <= LIMITS.body && [card.value.title, card.value.body].every((w) => wholeWords(w, LONG)), card);
+const offer = checkOffer({ host: { goods: { kind: "skill", title: "A calm sketch", about: LONG } }, caller: { nothing: true } });
+check("and what an offer says it is", offer.ok && "goods" in offer.value.host && wholeWords(offer.value.host.goods.about, LONG) && offer.value.host.goods.about.length <= LIMITS.about, offer);
+
+// ── what a model is asked ────────────────────────────────────────────────
+const need = { id: "hc_1", mask: "m", by: "BeeZilla 1", side: "need", kind: "skill", topic: "pictures", title: "A logo in fewer tries", body: "It takes too many rounds.", tags: [], terms: { free: true, honey: 20, swap: null, open: true }, goods: null, status: "open", day: "", until: "", record: { taken: 0, worked: 0, returned: 0, stars: null, rated: 0 } } as never;
+const talk = (you: "host" | "caller", moves: Array<{ id: string; means: string }>) => askLine({ role: you === "host" ? "buyer" : "seller", goal: { title: "Logos", body: "Step by step." }, card: need, messages: [], you, moves, know: you === "host" ? "" : METHOD });
+const one = talk("caller", [{ id: "offer", means: "put your offer on the table" }]);
+check("with one thing to do it isn't told to choose", !/Choose one|one of \[/.test(one) && one.includes('{"do":"offer","say":"…"}'), one);
+check("with two it is", /Choose one/.test(talk("caller", [{ id: "offer", means: "a" }, { id: "answer", means: "b" }])));
+check("it is told whose card it is, and what that person would give", /You wrote to their card, which asks for this/.test(one) && one.includes("What their person would give for it, as the card says: free is fine, they may pay up to 20 Honey Drops.") && /They wrote to your person's own card, which asks for this/.test(talk("host", [{ id: "ask", means: "a" }])), one);
+check("the seller's model has the whole method, and is told not to give it away", one.includes(METHOD) && /never hand over its steps/.test(one));
+const huge = Array.from({ length: 400 }, (_, i) => `## Part ${i}\n${i + 1}. Do this one thing carefully. ${"And then some more about it. ".repeat(6)}`).join("\n");
+check("a very long one goes in as its outline, never as a piece that stops half way", methodFor(huge).length <= 7000 && /^## Part 0\n1\. Do this one thing carefully\./.test(methodFor(huge)) && /[.…]$/.test(methodFor(huge)), methodFor(huge).slice(-120));
+const pick = askPick({ title: "Logos", body: "Fewer tries." }, [need], false);
+check("weighing offers, a model sees no price", !/free|Honey/.test(pick.replace(/^These are.*$/m, "")), pick);
+
+// ── what the person is told about free ones ──────────────────────────────
+const c = { talk: "t", fit: 88, honey: 15, swap: false, record: { taken: 0, worked: 0, returned: 0, stars: null, rated: 0 } };
+check("a price for somebody who would have liked it free says that nobody offered that, only when told so", compareOffers([c], 100, "none")[0]!.because.endsWith("Nobody offered it for free yet.") && !/free/.test(compareOffers([c], 100)[0]!.because) && /a free one too/.test(compareOffers([c], 100, "fits_less")[0]!.because));
+check("something free never says it", !/Nobody/.test(compareOffers([{ ...c, honey: 0 }], 100, "none")[0]!.because));
+
+// ── on the two screens ───────────────────────────────────────────────────
+const parts = ["ask-bar.js", "hive.js"].map((f) => /  function firstLines\(text, long\) \{[\s\S]*?\n  \}\n/.exec(readFileSync(new URL(`../public/buzzy/${f}`, import.meta.url), "utf8"))?.[0] ?? "");
+check("both screens fold long words the same way", !!parts[0] && parts[0] === parts[1]);
+const firstLines = new Function(parts[0] + "return firstLines;")() as (text: string, long: number) => string;
+const folds = [METHOD, METHOD.replace(/\n/g, " "), LONG, huge].flatMap((w) => [200, 320, 500, 700].map((long) => ({ w, long, first: firstLines(w, long) })));
+check("the first lines end with a whole word and are not nothing", folds.every((f) => (f.w.length <= f.long ? !f.first : f.first.length > 40 && f.first.length < f.w.length && wholeWords(f.first, f.w))), folds.find((f) => f.w.length > f.long && !(f.first.length > 40 && wholeWords(f.first, f.w))));
+check("something without a space still gets an end", firstLines("x".repeat(3000), 700).length <= 421);
+process.exit(failed ? 1 : 0);

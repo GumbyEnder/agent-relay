@@ -13,6 +13,7 @@
  * With either key these four things are all there is to ask for here.
  *
  *   POST /api/buzzy/hive/counter/passes   { blinded }          { signed, left }
+ *                                         { for: "report", blinded }  the pass a report costs: one a day, two a week
  *   POST /api/buzzy/hive/counter/draw     { id, blinded }      { signed, drops, balance }
  *   POST /api/buzzy/hive/counter/bank     { id, honey, why }   { drops, balance }
  *   GET  /api/buzzy/hive/counter/wallet                        { honey, passesLeft }

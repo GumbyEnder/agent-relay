@@ -19,19 +19,19 @@ const KINDS = [
 ];
 const at = (hours) => new Date(Date.UTC(2026, 11, 24, 9) - hours * 3_600_000).toISOString();
 const ask = (n, more) => ({
-  id: "ask_" + String(n).padStart(24, "0"), category: "look", kind: "Look on the Hive", risk: 2, riskWord: "almost harmless",
+  id: "ask_" + String(n).padStart(24, "0"), category: "look", kind: "Look on the Hive", risk: 2, riskWord: "almost harmless", riskSays: "the Hive sees what BeeZilla looks for, but not who is asking",
   title: "Shall I look for a better way to write your invoices?", why: "You wrote four this week, and each took about twenty minutes.",
-  leaves: [], honey: 0, yes: "Yes", no: "No thanks", remembers: true, status: "waiting", by: null, outcome: "", createdAt: at(n), decidedAt: null, ...more,
+  leaves: [], honey: 0, honeySays: "", yes: "Yes", no: "No thanks", remembers: true, status: "waiting", by: null, outcome: "", createdAt: at(n), decidedAt: null, ...more,
 });
 export const ASKS = {
   simple: ask(1, {}),
   honey: ask(2, {
-    category: "spend_honey", kind: "Pay Honey Drops", risk: 5, riskWord: "some risk", title: "Pay 40 Honey Drops for a ready-made invoice template?",
-    why: "It does what you spend an hour on each week. Three people used it, and all three kept it.", honey: 40, yes: "Pay 40", remembers: false,
+    category: "spend_honey", kind: "Pay Honey Drops", risk: 5, riskWord: "some risk", riskSays: "your Honey Drops go to a stranger, for something you haven't tried yet", title: "Pay 40 Honey Drops for a ready-made invoice template?",
+    why: "It does what you spend an hour on each week. Three people used it, and all three kept it.", honey: 40, honeySays: "Honey Drops are BeeZilla's own credits, not money. You have 95.", yes: "Pay 40", remembers: false,
     leaves: [{ label: "What I would answer them", text: "Yes, 40 Honey Drops is fine. We would use it for small jobs: a few lines each, with tax.\nCan it add a due date?" }],
   }),
   card: ask(3, {
-    category: "ask_hive", kind: "Say on the Hive what you need", risk: 3, riskWord: "very low risk", title: "May I ask on the Hive for a good way to plan deliveries?",
+    category: "ask_hive", kind: "Say on the Hive what you need", risk: 3, riskWord: "very low risk", riskSays: "strangers read what you need, without your name", title: "May I ask on the Hive for a good way to plan deliveries?",
     why: "You planned the same round by hand on Monday, Tuesday and Thursday.",
     leaves: [{ label: "Title", text: "Planning a delivery round" }, { label: "What the card says", text: "Looking for a way to put about 15 stops in a good order, with opening hours. Free or for a few Honey Drops." }],
   }),

@@ -27,8 +27,13 @@ async function answered(fn: () => Promise<HiveReply>): Promise<HiveReply> {
   }
 }
 
-/** Sign today's passes for an account: at most `LIMITS.passesPerDay` in a day. */
+/**
+ * Sign today's passes for an account: at most `LIMITS.passesPerDay` in a day. `for: "report"` in the body asks
+ * for the other kind, one a day and two a week, which is only good for saying that something is wrong with a card.
+ */
 export async function givePasses(sql: Sql, account: string, body: Record<string, unknown>): Promise<HiveReply> {
+  if (body.for === "report") return giveReportPass(sql, account, body);
+  if (body.for !== undefined && body.for !== "pass") return reply(400, { ok: false, code: "bad_request", error: "Passes are for \"pass\" or for \"report\"." });
   return answered(async () => {
     const asked = checkBlinded(body.blinded, LIMITS.passesAtOnce);
     if (!asked) return refuse(400, "bad_request", `Send up to ${LIMITS.passesAtOnce} wrapped numbers to be signed.`);
@@ -37,13 +42,36 @@ export async function givePasses(sql: Sql, account: string, body: Record<string,
     return inOne(sql, async (tx) => {
       const given = await tx<{ passes: number }>`
         INSERT INTO hive_passes_given (account, passes) VALUES (${account}, ${asked.length})
-        ON CONFLICT (account, day) DO UPDATE SET passes = hive_passes_given.passes + EXCLUDED.passes
+        ON CONFLICT (account, day, kind) DO UPDATE SET passes = hive_passes_given.passes + EXCLUDED.passes
         RETURNING passes`;
       const used = Number(given[0]!.passes);
       if (used > LIMITS.passesPerDay) refuse(429, "no_passes_left", `That is all the passes for today (${LIMITS.passesPerDay}). There are new ones tomorrow.`);
       const made = await signAll(tx, "pass", asked);
       if (!made) refuse(400, "bad_request", "One of those can't be signed. Ask for the keys again.");
       return reply(200, { ok: true, signed: made!.signed, left: LIMITS.passesPerDay - used });
+    });
+  });
+}
+async function giveReportPass(sql: Sql, account: string, body: Record<string, unknown>): Promise<HiveReply> {
+  return answered(async () => {
+    const asked = checkBlinded(body.blinded, LIMITS.reportPassesPerDay);
+    if (!asked) return refuse(400, "bad_request", "Send one wrapped number to be signed: there is one report pass a day.");
+    await publicKeys(sql);
+    return inOne(sql, async (tx) => {
+      const given = await tx<{ passes: number }>`
+        INSERT INTO hive_passes_given (account, kind, passes) VALUES (${account}, 'report', ${asked.length})
+        ON CONFLICT (account, day, kind) DO UPDATE SET passes = hive_passes_given.passes + EXCLUDED.passes
+        RETURNING passes`;
+      const today = Number(given[0]!.passes);
+      // The same week as the key's (keys.ts), Monday to Sunday.
+      const week = Number((await tx<{ n: number }>`
+        SELECT COALESCE(sum(passes), 0) AS n FROM hive_passes_given
+        WHERE account = ${account} AND kind = 'report' AND day >= date_trunc('week', now() AT TIME ZONE 'UTC')::date`)[0]!.n);
+      if (week > LIMITS.reportPassesPerWeek) refuse(429, "no_reports_left", `That is all the reports for this week (${LIMITS.reportPassesPerWeek}). There are new ones on Monday.`);
+      if (today > LIMITS.reportPassesPerDay) refuse(429, "no_reports_left", "There is one report a day. You can report again tomorrow.");
+      const made = await signAll(tx, "report", asked);
+      if (!made) refuse(400, "bad_request", "That can't be signed. Ask for the keys again.");
+      return reply(200, { ok: true, signed: made!.signed, left: LIMITS.reportPassesPerWeek - week });
     });
   });
 }
@@ -132,9 +160,9 @@ export async function firstHoney(sql: Sql, account: string, env: Record<string, 
   return { given: r.applied ? amount : 0, balance: r.balance };
 }
 
-/** How many passes an account can still get today. */
+/** How many ordinary passes an account can still get today. */
 export async function passesLeft(sql: Sql, account: string): Promise<number> {
-  const rows = await sql<{ passes: number }>`SELECT passes FROM hive_passes_given WHERE account = ${account} AND day = CURRENT_DATE`;
+  const rows = await sql<{ passes: number }>`SELECT passes FROM hive_passes_given WHERE account = ${account} AND day = CURRENT_DATE AND kind = 'pass'`;
   return Math.max(0, LIMITS.passesPerDay - Number(rows[0]?.passes ?? 0));
 }
 

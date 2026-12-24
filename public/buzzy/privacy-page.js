@@ -512,8 +512,9 @@
     draggable(li, f.title, f.says);
     return li;
   }
-  $("paCheck").addEventListener("click", function () {
-    var b = this;
+  var checkNow = $("paCheck");
+  checkNow.addEventListener("click", function () {
+    var b = checkNow;
     if (b.disabled) return;
     b.disabled = true;
     b.textContent = "Checking…";

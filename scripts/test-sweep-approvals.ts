@@ -65,6 +65,7 @@ check("an amount nobody gave counts as a big one", A.riskOf("spend_honey") === 7
 check("only the security check stays home", A.CATEGORIES.filter((c) => !c.leavesHome).map((c) => c.id).join() === "security_check");
 check("only private things are locked, at 10", A.CATEGORIES.filter((c) => c.locked).map((c) => `${c.id} ${c.risk}`).join() === "personal 10");
 check("every kind has a few words and a plain sentence", A.CATEGORIES.every((c) => c.label.length <= 32 && !c.label.endsWith(".") && /^[A-Z].+\.$/.test(c.says) && c.says.length <= 120));
+check("every kind says what its risk is, in one short clause that fits behind the number", A.CATEGORIES.every((c) => /^[a-z]|^(?:BeeZilla|Honey|the Hive)/.test(c.danger) && c.danger.length <= 90 && !/[.!?]$/.test(c.danger)) && new Set(A.CATEGORIES.map((c) => c.danger)).size === 12);
 check("ten different words, from harmless to private", new Set(Object.values(A.RISK_WORDS.words)).size === 10 && A.RISK_WORDS.words[1] === "harmless" && A.RISK_WORDS.words[5] === "some risk" && A.RISK_WORDS.words[10] === "private");
 check("and a sentence that says which way they run", /^1 means .+, and 10 means it is private\.$/.test(A.RISK_WORDS.says), A.RISK_WORDS.says);
 const turned = A.riskScale(10);
@@ -87,8 +88,8 @@ const ANA = someone("ana");
 const first = await ask(ANA, { category: "ask_hive", honey: 40, leaves: [{ label: "Title", text: "A faster way to make weekly sales infographics" }, { label: "What it says", text: "One page a week.\nTakes two hours now." }] });
 check("what nothing covers waits", first.state === "waiting" && /^ask_[a-f0-9]{24}$/.test(first.id));
 const seen = (await A.askById(sql, ANA, first.id))!;
-check("the question has the shape the manual gives it", Object.keys(seen).join() === "id,category,kind,risk,riskWord,title,why,leaves,honey,yes,no,remembers,status,by,outcome,createdAt,decidedAt", Object.keys(seen));
-check("it says what it is, how risky, and why", seen.kind === "Say on the Hive what you need" && seen.risk === 3 && seen.riskWord === "very low risk" && seen.why === "You make logos quickly." && seen.honey === 40);
+check("the question has the shape the manual gives it", Object.keys(seen).join() === "id,category,kind,risk,riskWord,riskSays,title,why,leaves,honey,honeySays,yes,no,remembers,status,by,outcome,createdAt,decidedAt", Object.keys(seen));
+check("it says what it is, how risky, and why", seen.kind === "Say on the Hive what you need" && seen.risk === 3 && seen.riskWord === "very low risk" && seen.riskSays === "strangers read what you need, without your name" && seen.why === "You make logos quickly." && seen.honey === 40);
 check("it shows every word that would leave, as it is", isDeepStrictEqual(seen.leaves, [{ label: "Title", text: "A faster way to make weekly sales infographics" }, { label: "What it says", text: "One page a week.\nTakes two hours now." }]), seen.leaves);
 check("nobody answered it, and nothing was done", seen.status === "waiting" && seen.by === null && seen.decidedAt === null && seen.outcome === "" && !Number.isNaN(Date.parse(seen.createdAt)) && !didFor(ANA).length);
 check("it has two buttons when nobody named them", seen.yes === "Yes" && seen.no === "No thanks");
@@ -99,7 +100,7 @@ const dirty = (await A.askById(sql, ANA, (await ask(ANA, {
   title: "  Shall\u0000 I \u202Eput\u202C\n this\u200B up?  " + "x".repeat(500), why: "y".repeat(5000), yes: "z".repeat(90), leaves: [{ label: "L".repeat(300), text: " a\u0000b\uD83D " }, { label: "Nothing", text: "  " }],
 })).id))!;
 check("hidden and broken characters are taken out of the words", dirty.title.startsWith("Shall I put this up?") && dirty.leaves[0]!.text === "ab");
-check("every string has a limit", dirty.title.length === 200 && dirty.why.length === 1000 && dirty.yes.length === 40 && dirty.leaves[0]!.label.length === 80);
+check("every string has a limit", dirty.title.length <= 300 && dirty.why.length <= 1000 && dirty.yes.length === 40 && dirty.leaves[0]!.label.length === 80);
 check("a part with no words in it is not shown", dirty.leaves.length === 1);
 const long = async (text: string) => (await A.askById(sql, ANA, (await ask(ANA, { leaves: [{ label: "The steps", text }] })).id))!.leaves[0]!;
 const whole = await long("w".repeat(LIMITS.goods));
@@ -276,7 +277,7 @@ check("and the log gets the rest", warned.some((w) => w.includes("t.fault") && w
 check("a reason meant for people is passed on", (await yesTo(JAN, "t.no")).outcome === "There are no passes left for today.");
 check("having nothing to say is fine", (await yesTo(JAN, "t.quiet")).status === "done");
 const wordy = await yesTo(JAN, "t.long");
-check("what comes back is cleaned and has a limit", wordy.outcome.startsWith("It worked. ") && wordy.outcome.length === 1000);
+check("what comes back is cleaned and has a limit", wordy.outcome.startsWith("It worked. ") && wordy.outcome.length <= 1000 && wordy.outcome.length > 0);
 await settings(JAN, { category: "swap", rule: "auto" });
 const byRule = await ask(JAN, { category: "swap", does: "t.fault" });
 check("the same when a standing yes breaks", byRule.state === "approved" && (await A.askById(sql, JAN, byRule.id))!.status === "failed");

@@ -9,7 +9,7 @@
  * Everything is read and written by account. Someone else's skill is answered like one that isn't there.
  */
 import { randomBytes } from "node:crypto";
-import { cautionsIn, clean, goodsPrint, TOPICS } from "@/lib/hive/public";
+import { cautionsIn, clean, goodsPrint, shorten, TOPICS } from "@/lib/hive/public";
 import type { Sql } from "@/lib/db";
 import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
 import { asksForWork, fitOf, fitting, inContext, topicOf, unitsOf } from "./skillMatch";
@@ -71,9 +71,9 @@ const amount = (v: unknown): number => Math.max(0, Math.min(1_000_000_000, Math.
 const shelf = (topic: unknown, text: string): string => ((TOPICS as readonly string[]).includes(String(topic)) ? String(topic) : topicOf(text));
 
 export async function saveSkill(sql: Sql, userId: string, skill: NewSkill): Promise<Skill> {
-  const title = clean(skill.title, SKILL_LIMITS.title, false);
-  const about = clean(skill.about, SKILL_LIMITS.about, false);
-  const words = clean(skill.words, SKILL_LIMITS.words, false);
+  const title = shorten(skill.title, SKILL_LIMITS.title, false);
+  const about = shorten(skill.about, SKILL_LIMITS.about, false);
+  const words = shorten(skill.words, SKILL_LIMITS.words, false);
   if (!title) throw new SkillNo("no_title", "Give it a name.");
   if (String(skill.body ?? "").length > SKILL_LIMITS.body) throw new SkillNo("too_long", "That is too long to keep as one skill.");
   const body = clean(skill.body, SKILL_LIMITS.body);
@@ -120,12 +120,12 @@ export async function updateSkill(sql: Sql, userId: string, id: string, change: 
   const values: unknown[] = [userId, id];
   const put = (column: string, v: unknown) => { values.push(v); set.push(`${column} = $${values.length}`); };
   if (change.title !== undefined) {
-    const v = clean(change.title, SKILL_LIMITS.title, false);
+    const v = shorten(change.title, SKILL_LIMITS.title, false);
     if (!v) throw new SkillNo("no_title", "Give it a name.");
     put("title", v);
   }
-  if (change.about !== undefined) put("about", clean(change.about, SKILL_LIMITS.about, false));
-  if (change.words !== undefined) put("words", clean(change.words, SKILL_LIMITS.words, false));
+  if (change.about !== undefined) put("about", shorten(change.about, SKILL_LIMITS.about, false));
+  if (change.words !== undefined) put("words", shorten(change.words, SKILL_LIMITS.words, false));
   if (change.topic !== undefined) put("topic", shelf(change.topic, `${change.title ?? had.title} ${change.words ?? had.words}`));
   if (change.body !== undefined) {
     if (String(change.body).length > SKILL_LIMITS.body) throw new SkillNo("too_long", "That is too long to keep as one skill.");
@@ -192,12 +192,8 @@ function recipeLines(body: string): string | null {
     return lines.length ? lines.map((l, i) => `${i + 1}. ${l}`).join("\n") : null;
   } catch { return null; }
 }
-/** As much as fits, ending at the end of a line where it can. */
-function cut(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const at = text.lastIndexOf("\n", max);
-  return text.slice(0, at > max * 0.7 ? at : max).trimEnd() + "\n(The rest is left out.)";
-}
+/** As much as fits, ending where a sentence does. */
+const cut = (text: string, max: number): string => (text.length <= max ? text : shorten(text, max) + "\n(The rest is left out.)");
 
 export interface TurnSkills {
   /** For the system prompt: the rule and the fenced skills. "" when none fits. */

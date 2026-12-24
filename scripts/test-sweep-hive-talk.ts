@@ -82,7 +82,7 @@ for (const [m, want] of [
 ] as Array<[string, "yes" | "no" | null]>) check(`“${m}” is ${want ?? "neither"}`, H.whatTheySaid(m) === want, String(H.whatTheySaid(m)));
 
 const ask = (id: string, title: string, more: Partial<Ask> = {}): Ask => ({
-  id, category: "spend_honey", kind: "Pay Honey Drops", risk: 4, riskWord: "some risk", title, why: "It fits.", leaves: [], honey: 5, yes: "Yes", no: "No", remembers: false, status: "waiting", by: null, outcome: "", createdAt: "", decidedAt: null, ...more,
+  id, category: "spend_honey", kind: "Pay Honey Drops", risk: 4, riskWord: "some risk", riskSays: "your Honey Drops go to a stranger", title, why: "It fits.", leaves: [], honey: 5, honeySays: "Honey Drops are BeeZilla's own credits, not money. You have 95.", yes: "Yes", no: "No", remembers: false, status: "waiting", by: null, outcome: "", createdAt: "", decidedAt: null, ...more,
 });
 const [one, two] = [ask("ap_1", "Pay 5 Honey Drops for “Invoices that get paid”"), ask("ap_2", "Say on the Hive that you need better logos", { remembers: true, honey: 0, leaves: [{ label: "What others would see", text: "Looking for a better way to make a logo from one sentence." }] })];
 const shownOne = `On the Hive I found something. **${one.title}**: shall I?`;

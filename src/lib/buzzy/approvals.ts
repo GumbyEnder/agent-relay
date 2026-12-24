@@ -25,7 +25,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
-import { HiveNo, LIMITS, clean } from "@/lib/hive/public";
+import { HiveNo, LIMITS, clean, shorten } from "@/lib/hive/public";
 import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
 import { readMode } from "./openBoards";
 
@@ -43,11 +43,15 @@ export interface Ask {
   kind: string;
   risk: number;
   riskWord: string;
+  /** What the risk is, as the end of a sentence: "your words go to strangers, without your name". */
+  riskSays: string;
   title: string;
   why: string;
   /** Every word that would leave, exactly. */
   leaves: Array<{ label: string; text: string }>;
   honey: number;
+  /** For a question about Honey Drops: what they are and, when it costs some, what the person has. Else "". */
+  honeySays: string;
   yes: string;
   no: string;
   /** A plain Yes also covers the next ones like it. */
@@ -85,6 +89,8 @@ export interface Category {
   /** What BeeZilla does then, in one sentence. */
   says: string;
   risk: number;
+  /** What the risk is, in one short clause that fits behind "5 of 10: ". The one place that says so. */
+  danger: string;
   /** Something goes out of the person's account, so Lockdown refuses it. */
   leavesHome: boolean;
   /** Asked every time: it can never be "Always yes". */
@@ -92,22 +98,22 @@ export interface Category {
 }
 /** Every kind there is. The table in HIVE.md says the same, and the test holds the two together. */
 export const CATEGORIES: readonly Category[] = [
-  { id: "look", label: "Look on the Hive", risk: 2, leavesHome: true, locked: false, says: "BeeZilla looks on the Hive for a better way to do something, without saying who is asking." },
-  { id: "security_check", label: "Check your set-up for safety", risk: 2, leavesHome: false, locked: false, says: "BeeZilla checks that your set-up is safe and up to date, without sending anything to the Hive or the web." },
-  { id: "look_web", label: "Search the web", risk: 3, leavesHome: true, locked: false, says: "BeeZilla searches the web for a better way to do something, so a search engine sees the words it looks for." },
-  { id: "ask_hive", label: "Say on the Hive what you need", risk: 3, leavesHome: true, locked: false, says: "BeeZilla puts up a card that says what you need, with a number on it instead of your name." },
-  { id: "take_free", label: "Take in something free", risk: 3, leavesHome: true, locked: false, says: "BeeZilla brings in something free from the Hive, and checks it before using it." },
-  { id: "offer", label: "Offer what you're good at", risk: 5, leavesHome: true, locked: false, says: "BeeZilla says on the Hive what you're good at, and hands it over for the price you set." },
-  { id: "do_work", label: "Do a piece of work for someone", risk: 5, leavesHome: true, locked: false, says: "BeeZilla does a piece of work for someone on the Hive, with your AI." },
-  { id: "spend_honey", label: "Pay Honey Drops", risk: 4, leavesHome: true, locked: false, says: "BeeZilla pays for something with your Honey Drops. The more it costs, the higher the risk." },
-  { id: "swap", label: "Swap something", risk: 6, leavesHome: true, locked: false, says: "BeeZilla gives something of yours for something of theirs." },
-  { id: "share_board", label: "Share a board", risk: 7, leavesHome: true, locked: false, says: "BeeZilla lets other people see one of your boards." },
-  { id: "send_file", label: "Hand over a file or picture", risk: 8, leavesHome: true, locked: false, says: "BeeZilla gives someone a file or picture of yours." },
-  { id: "personal", label: "Anything about your private life", risk: 10, leavesHome: true, locked: true, says: "Your health, family, faith, politics or home: BeeZilla asks about these every time." },
+  { id: "look", label: "Look on the Hive", risk: 2, leavesHome: true, locked: false, says: "BeeZilla looks on the Hive for a better way to do something, without saying who is asking.", danger: "the Hive sees what BeeZilla looks for, but not who is asking" },
+  { id: "security_check", label: "Check your set-up for safety", risk: 2, leavesHome: false, locked: false, says: "BeeZilla checks that your set-up is safe and up to date, without sending anything to the Hive or the web.", danger: "nothing leaves your account" },
+  { id: "look_web", label: "Search the web", risk: 3, leavesHome: true, locked: false, says: "BeeZilla searches the web for a better way to do something, so a search engine sees the words it looks for.", danger: "a search engine sees the words BeeZilla looks for" },
+  { id: "ask_hive", label: "Say on the Hive what you need", risk: 3, leavesHome: true, locked: false, says: "BeeZilla puts up a card that says what you need, with a number on it instead of your name.", danger: "strangers read what you need, without your name" },
+  { id: "take_free", label: "Take in something free", risk: 3, leavesHome: true, locked: false, says: "BeeZilla brings in something free from the Hive, and checks it before using it.", danger: "something a stranger made comes in, and BeeZilla checks it before using it" },
+  { id: "offer", label: "Offer what you're good at", risk: 5, leavesHome: true, locked: false, says: "BeeZilla says on the Hive what you're good at, and hands it over for the price you set.", danger: "your words go to strangers, without your name" },
+  { id: "do_work", label: "Do a piece of work for someone", risk: 5, leavesHome: true, locked: false, says: "BeeZilla does a piece of work for someone on the Hive, with your AI.", danger: "a stranger gets the work, without your name, and it uses some of your AI" },
+  { id: "spend_honey", label: "Pay Honey Drops", risk: 4, leavesHome: true, locked: false, says: "BeeZilla pays for something with your Honey Drops. The more it costs, the higher the risk.", danger: "your Honey Drops go to a stranger, for something you haven't tried yet" },
+  { id: "swap", label: "Swap something", risk: 6, leavesHome: true, locked: false, says: "BeeZilla gives something of yours for something of theirs.", danger: "a stranger gets to keep something of yours" },
+  { id: "share_board", label: "Share a board", risk: 7, leavesHome: true, locked: false, says: "BeeZilla lets other people see one of your boards.", danger: "other people see what is on your board" },
+  { id: "send_file", label: "Hand over a file or picture", risk: 8, leavesHome: true, locked: false, says: "BeeZilla gives someone a file or picture of yours.", danger: "a stranger gets to keep your file" },
+  { id: "personal", label: "Anything about your private life", risk: 10, leavesHome: true, locked: true, says: "Your health, family, faith, politics or home: BeeZilla asks about these every time.", danger: "it says something about your private life" },
 ];
 const KINDS = new Map<string, Category>(CATEGORIES.map((c) => [c.id, c]));
 /** A question of a kind this version doesn't know is held to the strictest rules there are. */
-const kindOf = (id: string): Category => KINDS.get(id) ?? { ...KINDS.get("personal")!, id: id as CategoryId, label: "Something else", says: "" };
+const kindOf = (id: string): Category => KINDS.get(id) ?? { ...KINDS.get("personal")!, id: id as CategoryId, label: "Something else", says: "", danger: "BeeZilla can't tell what this would do" };
 
 /** Paying: up to this many Honey Drops, this risk. */
 const PAYING: ReadonlyArray<readonly [most: number, risk: number]> = [[10, 4], [50, 5], [200, 6]];
@@ -238,6 +244,8 @@ function parsed<T>(v: unknown, otherwise: T): T {
   if (typeof v !== "string") return (v ?? otherwise) as T;
   try { return (JSON.parse(v) ?? otherwise) as T; } catch { return otherwise; }
 }
+/** Said once in each question about them: in a run with real agents people asked whether Honey Drops are money. */
+const WHAT_HONEY_IS = "Honey Drops are BeeZilla's own credits, not money.";
 const at = (v: unknown): Date => (v instanceof Date ? v : new Date(String(v)));
 
 function askOf(r: AskRow): Ask {
@@ -245,11 +253,22 @@ function askOf(r: AskRow): Ask {
   const risk = RISK_WORDS.shown(r.risk);
   const cutOff = r.status === "approved" && Date.now() - at(r.decided_at).getTime() > CUT_OFF_MS;
   return {
-    id: r.id, category: kind.id, kind: kind.label, risk, riskWord: RISK_WORDS.words[risk]!, title: r.title, why: r.why,
-    leaves: parsed(r.leaves, []), honey: r.honey, yes: r.yes, no: r.no, remembers: remembers(kind, r.risk),
+    id: r.id, category: kind.id, kind: kind.label, risk, riskWord: RISK_WORDS.words[risk]!, riskSays: kind.danger, title: r.title, why: r.why,
+    leaves: parsed(r.leaves, []), honey: r.honey, honeySays: r.honey || /\bHoney Drops?\b/.test(`${r.title} ${r.why}`) ? WHAT_HONEY_IS : "", yes: r.yes, no: r.no, remembers: remembers(kind, r.risk),
     status: cutOff ? "failed" : r.status, by: r.decided_by, outcome: cutOff ? SAYS.cutOff : r.outcome,
     createdAt: at(r.created_at).toISOString(), decidedAt: r.decided_at ? at(r.decided_at).toISOString() : null,
   };
+}
+/** The questions as the person sees them now: one that costs something says what they have today, not what they had when it was asked. */
+async function shownNow(sql: Sql, userId: string, rows: AskRow[]): Promise<Ask[]> {
+  const asks = rows.map(askOf);
+  const costs = asks.filter((a) => a.status === "waiting" && a.honey > 0);
+  if (!costs.length) return asks;
+  // Loaded when needed: hiveSide.ts reads this file.
+  const { wallet, held } = await (await import("./hiveSide")).honeyOf(sql, userId);
+  // Null on a computer of their own, where the wallet is somewhere else. What is set aside only matters when the rest isn't enough.
+  if (wallet !== null) for (const a of costs) a.honeySays += ` You have ${wallet.toLocaleString("en-US")}${held && wallet < a.honey ? `, and ${held.toLocaleString("en-US")} more set aside for trades` : ""}.`;
+  return asks;
 }
 async function rowOf(sql: Sql, userId: string, id: string): Promise<AskRow | null> {
   if (!ASK_ID.test(id)) return null;
@@ -264,7 +283,7 @@ function must(ok: unknown, what: string): asserts ok {
 /** The question as it is kept: words without anything hidden in them (hive/protocol.ts), and nothing cut without saying so. */
 function checked(ask: NewAsk) {
   must(KINDS.has(ask.category), `there is no kind "${ask.category}"`);
-  const title = clean(ask.title, 200, false);
+  const title = shorten(ask.title, 300, false);
   must(title, "a question needs a title");
   const does = nameOf(ask.does);
   must(does, "say what a yes does (does)");
@@ -277,14 +296,14 @@ function checked(ask: NewAsk) {
   const leaves = (ask.leaves ?? []).map((l) => {
     const whole = clean(l.text, Infinity);
     // The person says yes to exactly these words. What is too long to show whole says so, where it is read first.
-    return { label: clean(l.label, 80, false) + (whole.length > LIMITS.goods ? " (only the start: it is too long to show whole)" : ""), text: clean(whole, LIMITS.goods) };
+    return { label: clean(l.label, 80, false) + (whole.length > LIMITS.goods ? " (only the start: it is too long to show whole)" : ""), text: shorten(whole, LIMITS.goods) };
   }).filter((l) => l.text);
   // For the handler, so it is kept as it came, except for what the database can't hold: zero bytes and half characters.
   const data = JSON.stringify(ask.data ?? {}, (_key, v: unknown) => (typeof v === "string" ? v.replace(/[\0\p{Cs}]/gu, "") : v));
   must(data.length <= 1_000_000, "that is too much to keep with a question (data)");
   const key = clean(ask.dedupe, 10_000, false);
   return {
-    category: ask.category, risk, title, why: clean(ask.why, 1000), leaves, honey, does, data,
+    category: ask.category, risk, title, why: shorten(ask.why, 1000), leaves, honey, does, data,
     yes: clean(ask.yes, 40, false) || "Yes", no: clean(ask.no, 40, false) || "No thanks",
     // Two long keys that only differ at the end are still two questions.
     dedupe: key.length > 200 ? createHash("sha256").update(key).digest("hex") : key || null,
@@ -312,10 +331,10 @@ async function carryOut(sql: Sql, userId: string, row: AskRow): Promise<AskRow> 
   if (!run) console.warn(`[approvals] nothing says what a yes to "${row.does}" does (whenApproved)`);
   else {
     try {
-      outcome = clean(await run(sql, userId, parsed(row.data, {}), askOf(row)), 1000);
+      outcome = shorten(await run(sql, userId, parsed(row.data, {}), askOf(row)), 1000);
       status = "done";
     } catch (e) {
-      outcome = (e instanceof HiveNo && clean(e.message, 1000)) || SAYS.wentWrong;
+      outcome = (e instanceof HiveNo && shorten(e.message, 1000)) || SAYS.wentWrong;
       console.warn(`[approvals] a yes to "${row.does}" failed:`, e instanceof Error ? e.message : e);
     }
   }
@@ -348,7 +367,7 @@ export async function takeBack(sql: Sql, userId: string, ids: Array<string | nul
   const these = ids.filter((id): id is string => !!id);
   if (!these.length) return;
   await sql`
-    UPDATE buzzy_approvals SET status = 'expired', outcome = ${clean(outcome, 1000)}, decided_at = now()
+    UPDATE buzzy_approvals SET status = 'expired', outcome = ${shorten(outcome, 1000)}, decided_at = now()
     WHERE user_id = ${userId} AND id = ANY(${these}) AND status = 'waiting'`;
 }
 /** One question too many: the least risky of the others goes, the oldest of those first. */
@@ -411,12 +430,12 @@ export async function askFirst(sql: Sql, userId: string, ask: NewAsk): Promise<{
 export async function askById(sql: Sql, userId: string, id: string): Promise<Ask | null> {
   await expireAsks(sql, userId);
   const row = await rowOf(sql, userId, id);
-  return row && askOf(row);
+  return row && (await shownNow(sql, userId, [row]))[0]!;
 }
 /** What waits for an answer, oldest first. */
 export async function waitingAsks(sql: Sql, userId: string): Promise<Ask[]> {
   await expireAsks(sql, userId);
-  return (await sql<AskRow>`SELECT * FROM buzzy_approvals WHERE user_id = ${userId} AND status = 'waiting' ORDER BY created_at, id`).map(askOf);
+  return shownNow(sql, userId, await sql<AskRow>`SELECT * FROM buzzy_approvals WHERE user_id = ${userId} AND status = 'waiting' ORDER BY created_at, id`);
 }
 /** What was answered, the newest answer first. */
 async function answeredAsks(sql: Sql, userId: string): Promise<Ask[]> {
@@ -435,7 +454,7 @@ async function nextAsk(sql: Sql, userId: string): Promise<{ ask: Ask | null; wai
       AND (${anywhere} OR category = ANY(${CATEGORIES.filter((c) => !c.leavesHome).map((c) => c.id as string)}))
     ORDER BY (risk >= 5), created_at, id LIMIT 1`;
   const n = await sql<{ n: number }>`SELECT count(*) AS n FROM buzzy_approvals WHERE user_id = ${userId} AND status = 'waiting'`;
-  return { ask: rows[0] ? askOf(rows[0]) : null, waiting: Number(n[0]!.n) };
+  return { ask: (await shownNow(sql, userId, rows))[0] ?? null, waiting: Number(n[0]!.n) };
 }
 
 // ── the answers ──────────────────────────────────────────────────────────
