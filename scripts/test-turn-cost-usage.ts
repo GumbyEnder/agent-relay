@@ -219,8 +219,8 @@ const usageFrame = (model: string, usage: object) => ({ model, choices: [], usag
   check(/turnUnreportedCalls === 0 && pricedEntries\.length > 0/.test(pin),
     "§5's NULL rule: any call that ran and reported nothing keeps cost_usd NULL (never 0)");
   const noted = count(/noteMainCall\(reply\);/g);
-  check(noted === 5,
-    `§2 multi-round summation: every main-path round lands on the ledger — after the lane branches, the follow-up round, the tool-echo retry, the #851 artifact-claim retry and the go retry (found ${noted})`);
+  check(noted === 6,
+    `§2 multi-round summation: every main-path round lands on the ledger — after the lane branches, the follow-up round, the tool-echo retry, the #851 artifact-claim retry, the go retry and the #880 search-work naming re-ask (found ${noted})`);
   check(count(/onLedger: noteSideLedger/g) === 1 && count(/\bnoteSideLedger,\n/g) === 1,
     "both named side calls (extractDecisions, interviewQuestion) land on the ledger");
   check(/unreportedCalls: 1,/.test(pin),

@@ -102,13 +102,13 @@ import { recordProjectImage } from "./projectImages";
 import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, guardImageDelivery } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
-import { followUpTools, keepSheetTools, echoRetryMessages, artifactClaimRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
+import { followUpTools, keepSheetTools, echoRetryMessages, artifactClaimRetryMessages, searchWorkNameRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
 import { claimsAudio } from "./audioClaim";
 import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./deliveryClaims";
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, type SearchWorkFoundHit } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
@@ -4250,6 +4250,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // sees a short ref ("hit1"), a display title and a date; the row's real id stays
     // here, where the server (open_item) can use it and the person never sees it.
     const workRefs = new Map<string, { id: string; type: string; title: string }>();
+    // #880: the hits search_my_work returned THIS turn (title + kind). The reply
+    // guard below holds the final answer against them: a recall reply that names
+    // nothing found gets one corrective re-ask, then a deterministic settle that
+    // puts the top title in the reply in code. A prompt asking the model to name
+    // each hit is a request; the 2026-12-24 production evidence (issue #880) is
+    // what a request is worth on the small lane.
+    const searchWorkFound: SearchWorkFoundHit[] = [];
     let lastFollowUpMessages: ChatTurnMessage[] = messages;
     // CR-65 (#743): whether a tool with side effects has run this turn. From then
     // on a model failure fails instead of retrying (a second provider could repeat
@@ -4663,6 +4670,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                 hits: found.hits.map((h, i) => {
                   const ref = `hit${i + 1}`;
                   workRefs.set(ref, { id: h.id, type: h.type, title: h.title });
+                  // #880: remember what was found — the reply guard holds the
+                  // final answer against these titles.
+                  searchWorkFound.push({ title: h.title, type: h.type });
                   const when = h.updatedAt instanceof Date ? h.updatedAt : new Date(String(h.updatedAt ?? ""));
                   return {
                     ref,
@@ -5717,6 +5727,32 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         };
       }
       reply = closing;
+    }
+    // ── Guard: #880 — search_my_work found it; the reply must NAME it ──────
+    // Production (beezilla.net, 2026-12-24, issue #880): the recall turn found
+    // the document (documents=1, tool ok in 17ms) and the reply still shipped
+    // "You can access it directly from your documents list." — naming nothing.
+    // The tool-result framing asks the model to name each hit, but the same code
+    // passed the 2026-12-12 baseline and failed this run: the small lane's reply
+    // is the nondeterminism, so the guarantee lives here, in the same shape as
+    // the #851 guard above — one corrective re-ask, the second answer stands,
+    // and when it STILL names nothing the top hit's title goes in by code.
+    if (reply.toolCalls.length === 0 && searchWorkFound.length > 0 && !replyNamesSearchWorkHit(reply.content, searchWorkFound)) {
+      console.warn("[buzzy/search-work] the reply named nothing search_my_work found — one corrective re-ask");
+      noteGuard(trace, "search_work_name_retry");
+      reply = await chatCompletionFull(
+        searchWorkNameRetryMessages(lastFollowUpMessages, reply.content, searchWorkFound),
+        { model: routedModel, maxTokens: 1200, signal, retry: !sideEffectRan },
+      );
+      noteMainCall(reply);
+      if (reply.toolCalls.length === 0 && !replyNamesSearchWorkHit(reply.content, searchWorkFound)) {
+        const settled = nameSearchWorkHit(reply.content, searchWorkFound);
+        if (settled.changed) {
+          console.warn("[buzzy/search-work] the corrected reply still named nothing — the found title is appended in code");
+          noteGuard(trace, "search_work_name_settled");
+          reply = { ...reply, content: settled.text };
+        }
+      }
     }
     replySpan.done(`${traceN(String(reply.content ?? "").length)} chars written${toolLog.length ? ` · ${toolLog.length} tool call${toolLog.length === 1 ? "" : "s"}` : ""}`);
   } catch (err) {
