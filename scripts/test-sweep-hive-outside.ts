@@ -42,7 +42,7 @@ async function site(req: { method: string; path: string; headers: Record<string,
     : await hiveRoute(sql, { method: req.method, path: req.path.replace(/^\/api\/hive\/v1/, ""), body: req.body, header: (n) => req.headers[n] ?? null });
   return JSON.parse(JSON.stringify(r)) as { status: number; body: any };
 }
-function someone(key: string, upTo = 10) {
+function someone(key: string, upTo = 9) {
   const dir = mkdtempSync(join(tmpdir(), "hive-out-"));
   const person = new Person(dir);
   person.set({ key, upTo });
@@ -109,7 +109,7 @@ const masks = outside.filter((r) => r.path === "/api/hive/v1/cards" || r.path ==
 check("every card and every talk has a number of its own", new Set(masks).size === masks.length && masks.length === 4, masks);
 
 // ── the person decides ────────────────────────────────────────────────────
-const cy = someone("key-cy", 1);
+const cy = someone("key-cy", 2);
 await cy.use("hive_look");
 const before = seen.length;
 const asked = (await cy.use("hive_put_up", wish)).out;
@@ -122,7 +122,7 @@ const went = await cy.use("hive_put_up", wish);
 check("with it, the same call goes through, once", went.ok && went.out.card && (await cy.use("hive_put_up", wish)).out.waiting_for_the_person, went.out);
 cy.person.answer(cy.person.waiting()[0].id, false);
 check("no is no", (await cy.use("hive_put_up", wish)).out.code === "said_no");
-cy.person.rule("ask", "never");
+cy.person.rule("ask_hive", "never");
 check("never is never", (await cy.use("hive_put_up", { ...wish, title: "Something different" })).out.code === "said_never");
 cy.person.set({ mode: "lockdown" });
 const quiet = seen.length;
@@ -134,7 +134,7 @@ const sent = seen.length;
 const sick = (await ana.use("hive_put_up", { ...wish, body: "A chart of my medications for my doctor." })).out;
 check("something private is asked about even when everything is fine", sick.waiting_for_the_person && /health/.test(sick.why) && /medications/.test(sick.why) && seen.length === sent, sick);
 ana.person.answer(sick.waiting_for_the_person.id, true, true);
-check("and a general yes to it is a yes to that one only", !ana.person.settings().rules.ask);
+check("and a general yes to it is a yes to that one only", !ana.person.settings().rules.ask_hive);
 const secret = (await ana.use("hive_say", { talk, say: "Use sk-abcdefghijklmnop1234 to get in" })).out;
 check("a key is caught and never repeated", secret.waiting_for_the_person && !JSON.stringify(secret).includes("sk-abc"), secret);
 check("once the reworded one went, the old question is gone", ana.person.waiting().length === 1 && (await ana.use("hive_say", { talk, say: "Thank you." })).ok && ana.person.waiting().length === 0);

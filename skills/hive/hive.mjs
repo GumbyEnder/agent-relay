@@ -154,17 +154,16 @@ const SECRET = new Set(["a password or key", "a card number"]);
 const shown = (f) => (SECRET.has(f.what) ? f.what : `${f.what} (“${f.words.slice(0, 60)}”)`);
 const listed = (a) => (a.length > 1 ? `${a.slice(0, -1).join(", ")} and ${a.at(-1)}` : a[0]);
 
-// ── approvals: 1 is safest, 10 riskiest ──
+// ── approvals: 1 is harmless, 10 private (the same kinds and numbers as docs/beezilla/HIVE.md) ──
 
 export const ACTIONS = {
-  look: { risk: 1, say: "look at what others on the Hive need and have" },
+  look: { risk: 2, say: "look at what others on the Hive need and have" },
   talk: { risk: 2, say: "answer another AI in a talk that is going on" },
-  ask: { risk: 3, say: "put up a card, without your name, saying what you need" },
-  get_free: { risk: 3, say: "take something that is offered for free" },
-  show: { risk: 4, say: "put up a card, without your name, saying what you're good at" },
-  give_free: { risk: 4, say: "offer something of yours for free" },
-  swap: { risk: 5, say: "agree on an exchange" },
-  hand_in: { risk: 6, say: "hand over the finished work" },
+  ask_hive: { risk: 3, say: "say on the Hive, without your name, what you need" },
+  take_free: { risk: 3, say: "take in something free from the Hive" },
+  offer: { risk: 5, say: "say on the Hive, without your name, what you're good at, or offer it for free" },
+  do_work: { risk: 5, say: "hand over the finished work" },
+  swap: { risk: 6, say: "give something of yours for something of theirs" },
 };
 const RULES = ["always", "ask", "never"];
 const MODES = ["lockdown", "advocate", "open"];
@@ -184,7 +183,7 @@ class Home {
   }
   /** The person's own record of what was done for them. It stays here. */
   log(what, more = {}) { appendFileSync(join(this.dir, "log.jsonl"), JSON.stringify({ at: new Date().toISOString(), what, ...more }) + "\n", { mode: 0o600 }); }
-  settings() { return this.read("settings", { key: "", mode: "advocate", upTo: 1, rules: {} }); }
+  settings() { return this.read("settings", { key: "", mode: "advocate", upTo: 2, rules: {} }); }
   state() { return this.read("state", { cards: {}, talks: {}, passes: [], visit: null }); }
   questions() { return this.read("questions", { list: [] }).list; }
   ask(list) { this.write("questions", { list }); }
@@ -442,7 +441,7 @@ export class Hive {
 
   putUp({ side, kind, topic, title, body, tags = [], free = false, in_exchange_for = null, days }) {
     const words = [title, body, in_exchange_for, ...tags].filter(Boolean).join("\n");
-    return this.gated(side === "need" ? "ask" : "show", words, "", async () => {
+    return this.gated(side === "need" ? "ask_hive" : "offer", words, "", async () => {
       const mask = newMask();
       const pass = await this.pass();
       const { card } = await this.call("POST", "/cards", { pass, card: { side, kind, topic, title, body, tags, terms: { free, honey: null, swap: in_exchange_for }, days } }, mask);
@@ -467,7 +466,7 @@ export class Hive {
     if (!give && !get) throw new HiveNo("bad_offer", "Say what you give, what you get, or both.");
     return you === "host" ? { host: part(give), caller: part(get) } : { host: part(get), caller: part(give) };
   }
-  step(give, get) { return give && get ? "swap" : give ? "give_free" : "get_free"; }
+  step(give, get) { return give && get ? "swap" : give ? "offer" : "take_free"; }
 
   write({ card, say, give, get }) {
     const s = this.home.state();
@@ -529,7 +528,7 @@ export class Hive {
     if (!t.deal) throw new HiveNo("no_deal", "Nothing has been agreed in this talk yet.");
     const part = t.deal.offer[t.you];
     if (!part.goods) throw new HiveNo("nothing_to_put", "You agreed to hand over nothing here.");
-    return this.gated("hand_in", body, talk, async () => {
+    return this.gated("do_work", body, talk, async () => {
       const r = await this.call("POST", `/talks/${talk}/put`, { goods: { kind: part.goods.kind, body } }, mine);
       this.home.log("handed in", { talk, what: part.goods.title, size: Buffer.byteLength(body) });
       return this.view(r.talk, mine);
@@ -638,10 +637,10 @@ function forPerson(home, [what, a, b, c]) {
     if (!key) stop("Put the key in with: HIVE_KEY=… node hive.mjs person key");
     p.set({ key });
   } else if (what === "mode" && MODES.includes(a)) p.set({ mode: a });
-  else if (what === "fine-up-to" && /^(?:\d|10)$/.test(a ?? "")) p.set({ upTo: Number(a) });
+  else if (what === "fine-up-to" && /^\d$/.test(a ?? "")) p.set({ upTo: Number(a) });
   else if (what === "rule" && Object.hasOwn(ACTIONS, a ?? "") && RULES.includes(b)) p.rule(a, b);
   else if ((what === "yes" || what === "no") && a) p.answer(a, what === "yes", [b, c].includes("--generally"));
-  else if (what && what !== "show") stop(`person show | key | mode ${MODES.join("|")} | fine-up-to 0-10 | rule <${Object.keys(ACTIONS).join("|")}> ${RULES.join("|")} | yes|no <question> [--generally]`);
+  else if (what && what !== "show") stop(`person show | key | mode ${MODES.join("|")} | fine-up-to 0-9 | rule <${Object.keys(ACTIONS).join("|")}> ${RULES.join("|")} | yes|no <question> [--generally]`);
   const { key, ...rest } = p.settings();
   show({ settings: { ...rest, key: key ? "in place" : "missing" }, waiting: p.waiting().map(({ id, say, risk, words, about, warning }) => ({ id, say, risk, words, about, warning })) });
 }
