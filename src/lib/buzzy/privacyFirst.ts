@@ -262,7 +262,7 @@ const DESK = any(
 const SIGNS: ReadonlyArray<[PrivateTopic, number, string]> = [
   // Kept from others: whatever it is, it is not ours to write down.
   ["family", 1.5, any(
-    "(?:nobody|no one|noone) (?:else )?(?:knows|has noticed|noticed|can know|must know|believes me)|(?:haven't|have not|havent|never|didn't|can't|cannot|couldn't|don't want to) (?:\\w+ ){0,1}(?:told|tell) (?:anyone|anybody|him|her|them|my \\w+)|(?:don't|dont|do not|please don't) (?:ever )?tell (?:anyone|my|him|her)|(?:if|when|before|until) (?:they|he|she|anyone|someone) finds? out|hiding (?:it|this|that) from|kept it (?:a )?secret|say it out loud|between (?:you and me|us)|behind (?:my|his|her) back",
+    "(?:nobody|no one|noone) (?:else )?(?:knows|has noticed|noticed|can know|must know|believes me)|(?:haven't|have not|havent|never|didn't|can't|cannot|couldn't|don't want to) (?:\\w+ ){0,1}(?:told|tell) (?:anyone|anybody|him|her|them|my \\w+)|(?:don't|dont|do not|please don't) (?:ever )?tell (?:anyone|my|him|her)|(?:if|when|before|until) (?:they|he|she|anyone|someone) finds? out|hiding (?:it|this|that) from|kept it (?:a )?secret|(?<!\\byou (?:would |wouldn't |wouldnt |'d |really |ever )?|\\byou'd )say it out loud|between (?:you and me|us)|behind (?:my|his|her) back",
     "personne ne (?:le )?sait|n'ose pas (?:le )?(?:dire|parler)|ne le dis a personne|sans le dire|nadie (?:lo )?sabe|no se lo he (?:dicho|contado)|no (?:se )?lo digas|a escondidas",
   )],
   ["family", 1, any(
