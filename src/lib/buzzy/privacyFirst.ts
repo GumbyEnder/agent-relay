@@ -25,6 +25,7 @@
  */
 import type { Sql } from "@/lib/db";
 import { giveaways } from "@/lib/hive/public";
+import { lifeScore } from "./privacyScore";
 import { getProfile } from "./profile";
 
 export type PrivateTopic =
@@ -151,10 +152,10 @@ const SURE: ReadonlyArray<[PrivateTopic, string[]]> = [
     `${STATE} (?:${any("pregnant|expecting|depressed|suicidal|autistic|bipolar|diabetic|anorexic|bulimic|epileptic|asthmatic|disabled|deaf|blind|hiv|positive for|infertile|an addict|an alcoholic|addicted|alcoholic|sober|unwell|in (?:pain|hospital|rehab|recovery|therapy|remission|labou?r)|in the (?:hospital|er)|burn(?:ed|t) out|diagnosed|hospitali[sz]ed|anxious|numb|dizzy|nauseous|constipated|bleeding|throwing up|vomiting|hungover|losing my hair|overweight|obese|on (?:medication|meds|antidepressants|insulin|the pill|hrt|chemo|sick leave|dialysis|\\d+ ?mg)|having (?:contractions|panic attacks|surgery|a breakdown)|seeing a (?:therapist|shrink|psychiatrist|counsell?or|psychologist)")})\\b`,
     `\\bi(?:'?m| am|'ve been|ve been)(?: (?:really|so|very|always|still|just|not feeling|feeling)){0,2} (?:${any("sick|ill|unwell|lonely|hopeless|worthless|not well|in a dark place|falling apart")})\\b`,
     `\\b(?:i|she|he|we|they)(?:'ve|ve|'s)?(?: (?:just|finally|have|has|had|was|got|think i|might|may|probably|also|never|nearly|almost)){0,3} (?:${any("relaps\\w+|miscarried|overdosed|attempted suicide|have (?:adhd|ocd|ptsd|cancer|diabetes|hiv|herpes|ibs|covid|depression|anxiety)|has (?:cancer|diabetes|dementia|depression|anxiety|adhd|leuk\\w+)|(?:had|have|got|having|need|get) (?:an? )?(?:\\w+ ){0,1}(?:abortion|miscarriage|biopsy|surgery|mri|stroke|heart attack|seizures?|panic attacks?|transplant|hysterectomy|mastectomy|vasectomy|colonoscopy|hip replacement|knee replacement|tumou?r|lump|rash|fever|migraines?)")})\\b`,
-    `\\b(?:my|his|her|our|mom's|mum's|dad's|their) (?:[a-z]+ ){0,2}?(?:${any("diagnosis|surgery|operation|biopsy|mri|x-?ray|blood (?:tests?|pressure|sugar|work|results)|doctor|gp|therapist|psychiatrist|psychologist|shrink|sponsor|sobriety|medication|meds|prescription|pills|antidepressants|insulin|inhaler|chemo|cancer|tumou?r|diabetes|asthma|anxiety|depression|panic attacks|adhd|ocd|ptsd|autism|dementia|alzheimer'?s|migraines?|insomnia|allerg(?:y|ies)|eating disorder|drinking(?: problem)?|addiction|weight|cholesterol|thyroid|period|pregnancy|miscarriage|abortion|due date|symptoms|illness|disability|hearing aids?|wheelchair|test results|mental health|health|sleep apnea|menopause|hot flashes|mood swings|fertility|ovulation|std|hernia|concussion")})\\b(?! (?:app|brand|blog|client|business|shop|store|site|website|newsletter|podcast|course|coach\\w*|product|page|clinic|practice))`,
+    `\\b(?:my|his|her|our|mom's|mum's|dad's|their) (?!(?:clients?|customers?|compan(?:y|ies)|shops?|firms?|agency|charity|clinic|practice|brand|supplier) )(?:[a-z]+ ){0,2}?(?:${any("diagnosis|surgery|operation|biopsy|mri|x-?ray|blood (?:tests?|pressure|sugar|work|results)|doctor|gp|therapist|psychiatrist|psychologist|shrink|sponsor|sobriety|medication|meds|prescription|pills|antidepressants|insulin|inhaler|chemo|cancer|tumou?r|diabetes|asthma|anxiety|depression|panic attacks|adhd|ocd|ptsd|autism|dementia|alzheimer'?s|migraines?|insomnia|allerg(?:y|ies)|eating disorder|drinking(?: problem)?|addiction|weight|cholesterol|thyroid|period|pregnancy|miscarriage|abortion|due date|symptoms|illness|disability|hearing aids?|wheelchair|test results|mental health|health|sleep apnea|menopause|hot flashes|mood swings|fertility|ovulation|std|hernia|concussion")})\\b(?! (?:app|brand|blog|client|business|shop|store|site|website|newsletter|podcast|course|coach\\w*|product|page|clinic|practice|cent(?:re|er)|counsell\\w+|charity|service|hotline|leaflet|campaign))`,
     `\\b(?:my|his|her) (?:left |right |lower |upper )?${PART}(?:'s| is| are| has| have| was| keeps?|'ve)? ?(?:been |still |really |so |started |just )?(?:${any("hurts?|hurting|aches?|aching|killing me|pains?|painful|swollen|bleeding|numb|itch\\w*|surgery|infection|cancer|injury|sore|broken|fractured|throbbing|burning|condition|gave out")})\\b`,
     `\\b(?:pain|lump|ache|numbness|tingling|rash|tightness|cramps) (?:in|on|under|behind) my\\b`,
-    "\\b(?:i|we) (?:can't|cant|cannot|couldn't|don't|dont|haven't|barely|hardly) (?:\\w+ ){0,1}(?:sleep|slept|eat|breathe|stop (?:crying|shaking|drinking|eating|scratching|throwing up)|get out of bed|keep (?:food|anything) down)\\b",
+    "\\b(?:i|we) (?:can't|cant|cannot|couldn't|don't|dont|haven't|barely|hardly) (?:\\w+ ){0,1}(?:sleep|slept|eat|breathe|stop (?:crying|shaking|drinking|eating|scratching|throwing up)|get out of bed|keep (?:food|anything) down)\\b(?! on (?:this|these|that|the (?:colou?rs?|design|font)))",
     "\\b(?:thinking|think|thoughts?) (?:about|of) (?:dying|suicide|killing myself|ending (?:it|my life)|hurting myself|death)\\b", "\\b(?:kill|hurt|harm|cut|hate|cutting|hurting|starving|starve) myself\\b", "\\b(?:want|wish i was|wanted|ready) to die\\b", "\\b(?:i'?m|i am|she's|he's|she is|he is) (?:\\w+ )?dying\\b(?! (?:to|for))", "\\bend my life\\b",
     "\\bi (?:drink|drank|smoke|gamble|use) (?:too much|too many|way too|every (?:day|night)|alone|at work|again)\\b", "\\b(?:quit|stop|stopped|cut down) (?:drinking|smoking|gambling|vaping|using)\\b(?! (?:the|this|our|that))",
     "\\bi(?:'ve|ve)?(?: have)? (?:\\w+ ){0,1}(?:take|took|been taking|started taking|stopped taking) (?:my )?(?:pills|meds|medication|lithium|insulin|antidepressants|\\d+ ?mg|\\w+ (?:in the morning|at night|for my))", "\\b\\d+ ?mg of\\b",
@@ -195,7 +196,7 @@ const SURE: ReadonlyArray<[PrivateTopic, string[]]> = [
     "\\b(?:my|our) (?:home |new |house |street |mailing |personal |full )?address(?: is|:| =)", "\\b(?:i|we)(?:'ve)? (?:\\w+ ){0,1}live (?:at|on|in|alone|by myself|near|next to|across|above|behind|with)\\b", "\\bi live\\b(?= (?:\\w+ ){0,3}(?:street|lane|road|alone))", "\\bwhere i live\\b", "\\bliving (?:alone|by myself)\\b",
     `\\b(?:house|flat|apartment|place|home) (?:is|will be|'ll be|sits|stands|would be) (?:\\w+ )?empty\\b`, "\\b(?:nobody|no one|noone|no-one)(?:'s| is|'ll be| will be)? (?:\\w+ ){0,1}(?:home|in|at (?:home|our|my|the) (?:place|house|flat)?|there)\\b", "\\bhome alone\\b", "\\balone (?:at home|in the house|until)\\b",
     "\\bwe(?:'re| are|'ll be| will be|'re going)(?: \\w+){0,1} (?:away|out of town|on (?:holiday|vacation)) (?:from|until|till|for|next|this|all)\\b", "\\bi(?:'?m| am|'ll be| will be)(?: \\w+){0,1} (?:away|out of town) (?:from|until|till|for|next|this|all)\\b", "\\b(?:to|at|outside|near) my (?:new |old )?(?:flat|apartment|house|home|door)\\b(?! (?:page|screen|office|business|depot))", "\\bmy (?:kids|son|daughter|children)(?: \\w+){0,2} walks? home\\b",
-    "\\b(?:i|we)(?: just)? moved (?:in|to|into|out)\\b(?! (?:to )?(?:the |a )?(?:new )?(?:office|shop|template|server|host|platform|version))", "\\bmy (?:neighbou?rs?|landlady|roommates?|flatmates?|street|neighbou?rhood)\\b(?! (?:is a client|runs|owns|wants a (?:logo|flyer|sign)))", "\\b(?:the )?spare key\\b",
+    "\\b(?:i|we)(?: just)? moved (?:in|to|into|out)\\b(?! (?:to )?(?:the |a )?(?:new )?(?:office|shop|template|server|host|platform|version))", "(?<!(?:shop|store|cafe|bar|bakery|gym|salon|restaurant|studio) (?:in|on) )\\bmy (?:neighbou?rs?|landlady|roommates?|flatmates?|street|neighbou?rhood)\\b(?! (?:is a client|runs|owns|wants a (?:logo|flyer|sign)))", "\\b(?:the )?spare key\\b",
     "\\bj'habite\\b", "\\bmon adresse\\b", "\\bchez moi\\b", "\\b(?:vivo (?:en|sol[oa]|con)|mi direccion|mi casa (?:esta|estara))\\b", "\\bla casa (?:esta|estara) (?:vacia|sola)\\b", "\\bla maison (?:est|sera) vide\\b",
   ]],
   ["love", [
@@ -353,13 +354,14 @@ const ABOUT_SOMEONE = new RegExp(
   `\\b(?:my|our|one of (?:my|our)) (?:[a-z]+ ){0,2}?${SOMEONE}\\b(?! (?:page|list|portal|base))(?:'s)?(?: \\w+){0,8}? (?:${any("pregnan(?:t|cy)|alcoholic|cancer|divorc(?:e|ed|ing)|depress(?:ed|ion)|suicid\\w+|rehab|arrested|jail|prison|dui|affair|drunk|drugs|addict(?:ed)?|bankrupt|miscarriage|gay|trans|undocumented|dying|died|funeral|autistic|disabled|hospital|stroke|chemo|abusive|cheating|stealing|overdos\\w+|bipolar|hiv")})\\b(?! (?:lawyers?|firm|law|site|website|app|clinic|coach|attorney|charity|blog))`,
 );
 
-/** One sentence. `near` is true when the sentences beside it are said by somebody about themselves. */
-function sort(s: string, near: boolean): PrivateFind[] {
+/** One sentence, by the patterns. `near` is true when the sentences beside it are said by somebody about themselves. */
+function patterns(s: string, near: boolean): { finds: PrivateFind[]; sure: boolean } {
   const out: PrivateFind[] = [];
   for (const [topic, re] of SURE_RE) {
     const m = re.exec(s);
     if (m) out.push({ topic, words: m[0].trim() });
   }
+  const sure = out.length > 0;
   const some = ABOUT_SOMEONE.exec(s);
   const plain = s.replace(NOT_THAT_RE, (m) => " ".repeat(m.length));
   const kin = MY_KIN_RE.exec(plain)?.[0];
@@ -402,8 +404,33 @@ function sort(s: string, near: boolean): PrivateFind[] {
     if (self && someone && sum >= 1 && (!best || best.weight < 1)) best = { topic: "family", words: someone, weight: 1.5 };
     if (best && best.weight >= 1 && sum >= (best.weight === 1.5 && someone ? 1 : 1.5)) out.push({ topic: best.topic, words: best.words });
   }
-  return out;
+  return { finds: out, sure };
 }
+
+/**
+ * Where the weights of privacyScore.ts draw the line. Picked on sentences they had not learned from, so that fewer than one in
+ * ten sentences about work with a private-sounding word in it is taken for private.
+ */
+export const MORE_LIKE_A_LIFE = 0.85;
+/**
+ * What the patterns only guessed at needs this much from the weights too, when the sentence has a word of work in it. Without one
+ * (or in French or Spanish, of which the weights know little) the guess stands.
+ */
+export const MORE_LIKE_WORK = 0.3;
+/** The weights read this many letters of a text. Longer is something pasted in, and the patterns read all of that. */
+const WEIGHED = 24_000;
+
+/** One sentence: the patterns, and then the weights. `near` as above. */
+function sort(s: string, near: boolean, weighed: boolean): PrivateFind[] {
+  const { finds, sure } = patterns(s, near);
+  if (sure || !weighed) return finds;
+  const { score, topic, work } = lifeScore(s);
+  if (finds.length) return !work || score > MORE_LIKE_WORK ? finds : [];
+  return score > MORE_LIKE_A_LIFE ? [{ topic: topic as PrivateTopic, words: s.trim().slice(0, 60) }] : [];
+}
+/** For scripts/build-privacy-weights.ts: the sentences of a text as they are weighed, and what the patterns alone say of one. */
+export const piecesFor = (text: string): string[] => { const flat = fold(text); return pieces(text).map((p) => flat.slice(p.from, p.to)).filter((s) => s.trim().length > 3); };
+export const patternsIn = (s: string): "sure" | "maybe" | null => { const f = patterns(s, false); return f.sure ? "sure" : f.finds.length ? "maybe" : null; };
 
 /** A sentence that goes on about the one before it: "She starts on Monday." */
 const GOES_ON = /^\W*(?:he|she|they|it|it's|he's|she's|they're|mine|his|her|that|this|and|but|because|so)\b/;
@@ -419,9 +446,10 @@ function sorted(text: string): Sorted[] {
   return all.map((p, i) => {
     const s = said[i]!;
     const near = !!(self[i - 1] || self[i + 1]);
-    const key = (near ? "1" : "0") + s;
+    const weighed = p.from < WEIGHED;
+    const key = (near ? "1" : "0") + (weighed ? "1" : "0") + s;
     let finds = seen.get(key);
-    if (!finds) { finds = s.trim().length < 4 ? [] : sort(s, near); seen.set(key, finds); }
+    if (!finds) { finds = s.trim().length < 4 ? [] : sort(s, near, weighed); seen.set(key, finds); }
     const goesOn = !finds.length && before && !work[i] && !ORDER_RE.test(s) && GOES_ON.test(s);
     before = finds.length > 0 || goesOn;
     return { ...p, finds, goesOn } as Sorted & { goesOn: boolean };
