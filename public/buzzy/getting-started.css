@@ -70,7 +70,7 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 /* ── choices ── */
 .gs-picks { display: grid; gap: .8rem; margin-top: .4rem; }
 .gs-pick, .gs-info {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 1.1rem; width: 100%; min-height: 84px;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 1.1rem; width: 100%; min-height: 84px; padding-block: .8rem;
   border: 0; background: var(--gs-quiet); color: var(--gs-text); text-align: left; font-size: 1.125rem; line-height: 1.4;
 }
 .gs-info { padding: 1rem 1.6rem; }

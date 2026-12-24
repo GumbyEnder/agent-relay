@@ -262,8 +262,8 @@ check("it goes where the Chat card goes, line and all", Math.abs(moved.notes[0].
 await page.evaluate(() => window.BeeZillaWhiteboard.current().addCard({ kind: "note", title: "Logo prices", body: "From 200" }));
 await page.waitForTimeout(500);
 const mine = (await look(page)).cards.find((c) => !["chat", "howitworks"].includes(c.id) && !moved.cards.some((m) => m.id === c.id));
-await page.mouse.move(mine.l + 40, mine.t + 14);
-const held = await page.evaluate(([x, y]) => { const n = document.elementFromPoint(x, y); return n && n.tagName + "." + n.className; }, [mine.l + 40, mine.t + 14]);
+await page.mouse.move(mine.l + 40, mine.b - 12);
+const held = await page.evaluate(([x, y]) => { const n = document.elementFromPoint(x, y); return n && n.tagName + "." + n.className; }, [mine.l + 40, mine.b - 12]);
 await page.mouse.down();
 await page.mouse.move(moved.notes[0].l + 60, moved.notes[0].t + 30, { steps: 10 });
 await page.mouse.up();

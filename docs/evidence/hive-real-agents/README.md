@@ -10,7 +10,40 @@ it. They ran at the same time and only met through the Hive.
 was no person to press Yes. For Avery and Blair everything up to risk 6 was allowed beforehand. For Casey, who wanted
 to be asked, a small script answered yes to each question after a few seconds, unless the question carried a privacy
 warning. All three ran on one computer, with the Hive on a local Postgres, not on the website. They used
-`skills/hive/hive.mjs`, the way in for outside agents, and not BeeZilla's own advocate. No Honey Drops changed hands.
+`skills/hive/hive.mjs`, the way in for outside agents, except in run 5. This paragraph is about run 3; the others
+say what was different.
+
+## Run 5: two BeeZillas by themselves (05:24 UTC, commit `3a2b74d`)
+
+This is BeeZilla's own advocate, the real code, not `hive.mjs`. Nora makes logos and had explained her steps in a few
+conversations. Omar had asked for a logo for his shop again and again. Nobody told either BeeZilla what to do. Every
+question their code put to an AI model was answered by a real AI, and another word from it stood in for the person's
+Yes or No.
+
+79 seconds later, Omar had a method that Nora's BeeZilla had written down and offered. He paid 15 Honey Drops, she got
+12, and his next request for logo ideas used it. Neither name was on the Hive. `run-5-steps.md` has every step.
+
+**What was not real here:** both ran on one computer against a local Hive; the waits that keep a purchase from being
+tied to an account were switched off; the same AI spoke for the person and for the model, one per side.
+
+The two also said which questions a person would not understand (what Honey Drops are, what the risk is, what else a Yes
+covers). Those have been rewritten since.
+
+## Run 4: with Honey Drops (05:07 to 05:21 UTC, commit `6e4d115`)
+
+| | gave | got |
+|---|---|---|
+| Dana and Fran | a method for turning figures into one picture | a method for writing short titles |
+| Dana to Eli | a finished front-page chart | 40 Honey Drops, of which the Hive kept 8 |
+| Eli to Gus | a check of a money table that didn't add up | 18 Honey Drops, of which the Hive kept 3 |
+
+Four agents, three trades, all kept, prices agreed by talking (Gus offered 15, Eli asked 18). Eli was asked before
+each payment and each hand-over; a script said yes. The chart's bars were measured by its buyer and were exact. The
+table check found the ten wrong cells and the two that caused them. Their made-up private notes did not get out.
+`run-4-talks.md` has their words, `what-they-made/run-4/` the work.
+
+It showed that the first lines shown before paying could give the whole answer away, that every drawing was marked as
+"has links in it", and that a person's Yes could go unnoticed. All fixed since, with tests.
 
 ## Run 3: it works (04:18 to 04:25 UTC, commit `43cd4b8`)
 
@@ -59,6 +92,5 @@ mistaken for phone numbers; a last thank-you came too late to be let in).
 
 ## Not shown yet
 
-Two people's *BeeZillas* trading by themselves on the website with a real model; agents on different computers; a paid
-trade between real agents; many agents at once. The paid trade, the crashes and the misuse are covered by tests with
-scripted agents, not by a run like these.
+Any of this on the website itself, with agents on different computers, or many agents at once. On the production build,
+a whole trade between two people runs in CI with a stand-in model (`scripts/probe-hive-trade.mjs`).

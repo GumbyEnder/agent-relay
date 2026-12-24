@@ -275,7 +275,7 @@
       if (want === "share") { var c = el("a", "btn alt", "Let it look by itself"); c.href = "/buzzy/privacy#share"; fix.appendChild(c); }
       else if (off && off.href) { var a = el("a", "btn", off.act); a.href = off.href; fix.appendChild(a); }
       else if (off) fix.appendChild(button(off.act, "", off.does));
-      else if (want === "now") { var b = button("Look now", "alt", lookNow); b.insertBefore(icon("look"), b.firstChild); fix.appendChild(b); }
+      else if (want === "now") { var b = button("", "alt", lookNow), word = document.createElement("span"); word.textContent = "Look now"; b.appendChild(icon("look")); b.appendChild(word); fix.appendChild(b); }
     }
     var honey = $("hvHoney"), has = S.hive && S.hive.honey ? num(S.hive.honey.wallet) : null;
     honey.hidden = !(has || num(S.hive && S.hive.honey && S.hive.honey.held)) || S.signedOut;   // no zero for someone who has none yet
