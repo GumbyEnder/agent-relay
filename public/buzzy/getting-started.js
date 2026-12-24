@@ -8,7 +8,7 @@
  *
  * How it holds together:
  *   - one step at a time. The big yellow button goes on; where something is still to choose it is grey and
- *     says "Skip", because nobody is held here;
+ *     says "Skip this", because nobody is held here;
  *   - "Talk about this" beside it. What somebody types or says goes to the server first (…/say), which
  *     answers with a button to press when the words clearly name one. press() then presses that very
  *     button, so talking can do nothing the page can't, and Open still asks its question;
@@ -595,7 +595,7 @@
   function foot() {
     if (S.ended) return el("div.gs-foot", el("a.gs-go.btn", { href: "/buzzy/talk" }, "Talk to BeeZilla"));
     var open = undecided(), last = S.at === S.steps.length - 1;
-    var words = !S.signedIn && S.at === 2 ? "Sign in to go on" : open ? "Skip this step" : last ? "Done" : S.at ? "Next" : "Let’s go";
+    var words = !S.signedIn && S.at === 2 ? "Sign in to go on" : open ? "Skip this" : last ? "Done" : S.at ? "Next" : "Let’s go";
     return el("div.gs-foot",
       S.at ? el("button.gs-side", { on: function () { goTo(S.at - 1); } }, "Back") : null,
       S.signedIn ? el("button.gs-side.gs-mic-go", { "aria-pressed": String(!!mic), "aria-label": "Speak to BeeZilla", on: function () {

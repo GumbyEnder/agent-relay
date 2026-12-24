@@ -222,7 +222,9 @@ DELETE /skills/<id>
 ### `/api/buzzy/getting-started` · `/api/buzzy/board-sharing` · `/api/buzzy/privacy-notes`
 
 ```
-GET /getting-started      { step, done, steps: [{ id, name }] }      PUT { step } or { done: true }
+GET /getting-started      { step, done, first, here: "website" | "computer", ai: { ready, own, ends }, steps: [{ id, name, asks: [{ q, a }] }] }
+PUT /getting-started      { step } or { done: true } → the same; done adds honey: { given, balance } | null
+POST /getting-started/say { step, words } → { choice, says, answer, then? }      which button those words name; it presses nothing
 GET /board-sharing/<board>   { world, business, link, team: n }      PUT { world?, business?, confirm: true }
 GET /privacy-notes?session=<id>   { notes: [{ id, title, body, fix?, at }] }     POST /privacy-notes/<id>/gone
 ```

@@ -230,9 +230,11 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
   .gs-cell:nth-child(9) { display: none; }
   /* The way on stays under the thumb: Back, Talk and the big one. */
   #bzStart .gs-step > .gs-foot { position: fixed; z-index: 30; inset: auto 0 0; margin: 0; padding: .6rem 1rem calc(.6rem + env(safe-area-inset-bottom)); gap: .6rem; background: #0A0A0A; border-top: 1px solid var(--gs-line); }
-  #bzStart .gs-step > .gs-foot .gs-go { flex: 1 1 auto; min-width: 0; min-height: 56px; font-size: 1.2rem !important; }
+  #bzStart .gs-step > .gs-foot .gs-go { flex: 1 1 auto; min-width: 0; min-height: 56px; font-size: 1.2rem !important; line-height: 1.2; --bz-tip: 14px; }
   #bzStart .gs-step > .gs-foot .gs-side { flex: 0 0 auto; min-height: 56px; }
   #bzStart .gs-step > .gs-foot .gs-mic-go { display: inline-flex; background: #3A2E05; color: #FFD95A !important; }
+  /* With the keyboard up (nav.js says so) it must not stand on the box they are typing in. */
+  html.bz-kb #bzStart .gs-step > .gs-foot { position: static; padding-inline: 0; }
   .gs-log { max-height: none; }
 }
 @media (max-width: 380px) {

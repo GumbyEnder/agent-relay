@@ -126,6 +126,10 @@ check("on a computer the answer about an own AI is the computer's", G.readyAnswe
 
 // ── how far they got ─────────────────────────────────────────────────────
 const sql = await getSql();
+// Which migration came when: the app's own runner writes this down. A database that was filled another
+// way (a copy of a template) has no list yet.
+await sql.query("CREATE TABLE IF NOT EXISTS _migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+await sql.query("INSERT INTO _migrations (name) VALUES ('0111_buzzy_advocate.sql') ON CONFLICT (name) DO NOTHING");
 const call = async (user: string, method: string, rest = "", body: Record<string, unknown> = {}) => (await G.gettingStartedRoute(sql, user, method, rest, body, new URLSearchParams()));
 const person = async (id: string, days = 0) => {
   await sql.query(`INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES ($1, $1, $1 || '@example.test', true, now() - ($2::int * interval '1 day'), now())`, [id, days]);
