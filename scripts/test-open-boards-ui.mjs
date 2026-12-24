@@ -4,7 +4,10 @@
 //   - nothing closes on a click outside; Esc and an X do,
 //   - web links carry rel noopener noreferrer nofollow ugc,
 //   - browse.js mounts it in the Inspiration tab and destroys it when the tab is left,
-//   - it runs against a tiny fake page and draws the sections in order.
+//   - it runs against a tiny fake page and draws the sections in order,
+//   - a shared board shows its picture, says whose it is and that this is no team, and is listed once;
+//     Look has Build on it top left and the X top right, the work first, and no steps
+//     (owner, 2026-12-23).
 // usage: node scripts/test-open-boards-ui.mjs
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -65,7 +68,8 @@ ok(/LINK_REL = "noopener noreferrer nofollow ugc"/.test(js) && /\.rel = LINK_REL
 ok(/\^https\?:\\\/\\\//.test(js), "only http(s) addresses become links");
 
 // 5. Colours: the three mode colours are not used.
-ok(!/#(0f0|00ff00|2ecc71|22c55e|ff0000|e53935|ef4444|ffc107|ffeb3b)\b/i.test(css), "css avoids the mode colours green, yellow, red");
+ok(!/#(0f0|00ff00|2ecc71|22c55e|ff0000|e53935|ef4444|ffc107|ffeb3b)\b/i.test(css), "css writes no mode colour (green, yellow, red) of its own");
+ok(/--obd-accent: var\(--bz-accent\)/.test(css) && !/#(8ec2ff|0b5cad)\b/i.test(css), "buttons take the page's accent, never a blue of their own");
 ok(/min-height: 44px/.test(css) && /1\.25rem/.test(css), "buttons 44px, headings 20px");
 ok(/:root\[data-theme="light"\]/.test(css), "light theme");
 
@@ -79,9 +83,17 @@ ok(/mountedBoards\.destroy\(\)/.test(browse), "browse.js destroys it when the ta
 function fakeEl(tag) {
   const n = {
     tag, children: [], parentNode: null, className: "", textContent: "", attrs: {}, listeners: {}, style: {}, disabled: false,
-    classList: { add(c) { n.className += " " + c; } },
+    classList: {
+      add(...c) { c.forEach((x) => { if (!n.classList.contains(x)) n.className = (n.className + " " + x).trim(); }); },
+      remove(...c) { n.className = n.className.split(/\s+/).filter((x) => !c.includes(x)).join(" "); },
+      contains(c) { return n.className.split(/\s+/).includes(c); },
+      toggle(c, on) { if (on === undefined) on = !n.classList.contains(c); n.classList[on ? "add" : "remove"](c); return on; },
+    },
+    insertBefore(c, ref) { c.parentNode = n; const i = n.children.indexOf(ref); n.children.splice(i < 0 ? n.children.length : i, 0, c); return c; },
+    querySelector(sel) { return walk(n).slice(1).find((x) => x.tag === sel) || null; },
     appendChild(c) { c.parentNode = n; n.children.push(c); return c; },
     removeChild(c) { n.children = n.children.filter((x) => x !== c); c.parentNode = null; return c; },
+    replaceChild(c, old) { n.children[n.children.indexOf(old)] = c; c.parentNode = n; old.parentNode = null; return old; },
     setAttribute(k, v) { n.attrs[k] = String(v); },
     getAttribute(k) { return n.attrs[k]; },
     addEventListener(t, f) { (n.listeners[t] = n.listeners[t] || []).push(f); },
@@ -149,12 +161,12 @@ ok(
 ok(/Bees/.test(shown) && !/Mine/.test(shown), "section 4 lists others' boards, not mine");
 // No walls of text (owner, 2026-12-02): what a section is for, and whether yours are shared, is the
 // heading's tooltip; the only short lines left are a card's own (why it can't send yet).
-const h4 = walk(host).find((n) => n.tag === "h2" && n.textContent === "Shared by people in Open");
+const h4 = walk(host).find((n) => n.tag === "h2" && n.textContent === "Boards people share");
 ok(!!h4 && /Yours are shared too \(2 boards\)/.test(h4.title || ""), "whether yours are shared is the heading's tooltip");
 ok(!/You're in Open|Switch to Open|Nobody is sharing|BeeZilla looks here|BeeZilla looked through/.test(shown), "no explanation paragraphs above the boards");
 ok(
   shown.indexOf("Changes sent to you") < shown.indexOf("Boards you built on") &&
-    shown.indexOf("Boards you built on") < shown.indexOf("Shared by people in Open"),
+    shown.indexOf("Boards you built on") < shown.indexOf("Boards people share"),
   "sections are in order",
 );
 ok(
@@ -191,6 +203,75 @@ const inst2 = win.BeeZillaOpenBoards.mount(host2);
 await new Promise((r) => setTimeout(r, 50));
 ok(!walk(host2).some((n) => n.tag === "h2" || n.tag === "p") && textOf(host2).replace(/[ |]/g, "") === "", "nothing to show: no headings and no sentences above the wall");
 inst2.destroy();
+
+// Advocate with two shared boards that match, one of them also in the list of all shared boards.
+const PIC = "/api/buzzy/open-boards/oh_1/s_1/files/7";
+const drone = { handle: "oh_1", board: "s_1", title: "Kyber 1 drone technical design", owner: "Hilarious", cards: 3, files: 1, titles: ["Kyber 1 drone", "kyber-1-drone.png"], picture: PIC, mine: false };
+const words = { handle: "oh_2", board: "s_2", title: "Club evening", owner: "Bo", cards: 1, files: 0, titles: ["Bring the spare motors", "notes.pdf"], mine: false };
+routes["GET /api/buzzy/open-boards/opportunities"] = { ok: true, mode: "advocate", active: true, opportunities: [{ ...drone, words: ["drone"], why: "You both work on drone and design." }] };
+const many = Array.from({ length: 9 }, (_, i) => ({ ...words, board: "m_" + i, title: "Board " + i }));
+routes["GET /api/buzzy/open-boards"] = { ok: true, mode: "advocate", sharing: false, myShared: 0, boards: [drone, words, ...many] };
+routes["GET /api/buzzy/open-boards/oh_1/s_1"] = {
+  ok: true,
+  board: {
+    handle: "oh_1", board: "s_1", title: drone.title, owner: "Hilarious", links: [],
+    cards: [
+      { id: "chat", kind: "chat", title: "Chat", body: "" },
+      { id: "ask", kind: "ask", title: "Chat", body: "" },
+      { id: "how", kind: "trace", title: "How it works", body: "" },
+      { id: "a", kind: "skill", title: "Skill: looked at a picture", body: "BeeZilla read the picture." },
+      { id: "ok", kind: "approval", title: "Approval", body: "" },
+      { id: "b", kind: "note", title: "Kyber 1 drone", body: "Four rotors" },
+      { id: "c", kind: "photo", title: "kyber-1-drone.png", type: "image/png", file: 7, fileUrl: PIC },
+    ],
+  },
+};
+const host3 = fakeEl("div");
+const inst3 = win.BeeZillaOpenBoards.mount(host3);
+await new Promise((r) => setTimeout(r, 50));
+const adv = textOf(host3);
+const has = (n, c) => n.classList.contains(c);
+ok(/Opportunities for you/.test(adv) && /Other people share these with everyone\. This is not a team, and yours stay private\./.test(adv), "says whose boards these are, that this is no team, and that yours stay private");
+ok((adv.match(/This is not a team/g) || []).length === 1, "and says it once");
+ok(/Shared by Hilarious/.test(adv) && !/\| by Hilarious/.test(adv), "a card says who shared it");
+ok((adv.match(/Kyber 1 drone technical design/g) || []).length === 1, "a board already offered is not listed a second time");
+ok(/More boards people share/.test(adv) && /Show all 10/.test(adv) && !/Board 8/.test(adv), "the other shared boards come after, the first eight of them");
+const cards3 = walk(host3).filter((n) => has(n, "obd-card--pic"));
+const covers = cards3.map((c) => c.children[0]);
+ok(cards3.length === 9 && cards3.every((c) => has(c, "bz-cut-box")) && covers.every((c) => has(c, "obd-pic") && has(c, "bz-cut")), "every shared board opens with its picture, and both have cut corners");
+const img = walk(covers[0]).find((n) => n.tag === "img");
+ok(img && img.src === PIC && /^Picture from /.test(img.alt), "a board with a picture shows that picture");
+ok(!walk(covers[1]).some((n) => n.tag === "img") && /Bring the spare motors/.test(textOf(covers[1])) && !/notes\.pdf/.test(textOf(covers[1])), "a board without one shows what it says, not its file names");
+const press = (n) => (n.listeners.click || []).forEach((f) => f({ preventDefault() {}, stopPropagation() {} }));
+press(walk(cards3[0]).find((n) => n.tag === "button" && n.textContent === "Look"));
+await new Promise((r) => setTimeout(r, 50));
+const dlg = walk(body).find((n) => n.attrs.role === "dialog");
+ok(!!dlg, "Look opens a window");
+const buttons = dlg ? walk(dlg).filter((n) => n.tag === "button") : [];
+ok(buttons.length === 2 && buttons[0].textContent === "Build on it" && buttons[1].attrs["aria-label"] === "Close", "Build on it comes first (top left), then the X (top right), and there is no other button: " + buttons.map((b) => b.textContent || b.attrs["aria-label"]).join(", "));
+const look = dlg ? textOf(dlg) : "";
+ok(!/Skill|looked at a picture|Approval/.test(look), "the steps BeeZilla took are not in it");
+ok(!/\bChat\b|How it works/.test(look), "nor the empty chat cards every board has");
+ok(!/kyber-1-drone\.png/.test(look), "nor file names");
+const seq = dlg ? walk(dlg) : [];
+ok(seq.findIndex((n) => n.tag === "img" && n.src === PIC) > 0 && seq.findIndex((n) => n.tag === "img") < seq.findIndex((n) => n.textContent === "Kyber 1 drone"), "the picture comes before the words");
+const gone = seq.find((n) => n.tag === "img");
+if (gone) (gone.listeners.error || []).forEach((f) => f());
+ok(!walk(dlg).some((n) => n.tag === "img") && /This picture can't be shown any more\./.test(textOf(dlg)), "a picture its owner stopped sharing leaves words, not a broken picture");
+press(buttons[1]);
+// A board that is all steps (an orchestration) shows them: they are the work there. Its chat card stays out.
+routes["GET /api/buzzy/open-boards/oh_2/s_2"] = {
+  ok: true,
+  board: {
+    handle: "oh_2", board: "s_2", title: words.title, owner: "Bo", links: [],
+    cards: [{ id: "chat", kind: "chat", title: "Chat", body: "" }, { id: "s", kind: "start", title: "Start", body: "" }, { id: "t", kind: "tool", title: "Search the web", body: "For new motors" }],
+  },
+};
+press(walk(cards3[1]).find((n) => n.tag === "button" && n.textContent === "Look"));
+await new Promise((r) => setTimeout(r, 50));
+const flow = walk(body).filter((n) => n.attrs.role === "dialog").map(textOf).join(" ");
+ok(/Search the web/.test(flow) && !/\bChat\b/.test(flow), "a board that is all steps shows its steps");
+inst3.destroy();
 
 console.log(fails ? `${fails} of ${checks} checks failed` : `open-boards-ui: ${checks} checks passed`);
 process.exit(fails ? 1 : 0);

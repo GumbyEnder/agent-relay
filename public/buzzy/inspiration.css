@@ -159,14 +159,15 @@
 
 /* ---------- cards ---------- */
 
+/* Cut corners and their line: shapes.css .bz-cut-box. */
 .insp-card {
+  --cut-line: var(--insp-border);
   position: relative;
   display: block;
   width: 100%;
   margin: 0 0 10px;
   padding: 0;
-  border: 1px solid var(--insp-border);
-  border-radius: 10px;
+  border: 0;
   overflow: hidden;
   background: var(--insp-panel);
   color: var(--insp-text);
@@ -178,12 +179,12 @@
   -webkit-column-break-inside: avoid;
   break-inside: avoid;
   page-break-inside: avoid;
-  transition: box-shadow 0.18s ease, opacity 0.18s ease;
+  transition: opacity 0.18s ease;
   -webkit-tap-highlight-color: transparent;
 }
 
 .insp-card:hover {
-  box-shadow: var(--insp-shadow);
+  --cut-line: var(--insp-accent);
 }
 
 .insp-card:focus {
@@ -191,7 +192,14 @@
 }
 
 .insp-card:focus-visible {
-  box-shadow: 0 0 0 2px var(--insp-accent);
+  --cut-line: var(--insp-accent);
+  --cut-w: 3px;
+}
+
+/* On a card that is the accent colour itself, the line is black. */
+.insp-card.insp-type--sun:hover,
+.insp-card.insp-type--sun:focus-visible {
+  --cut-line: #0B0B0B;
 }
 
 .insp-card:active {
@@ -416,20 +424,20 @@
 .insp-type--ink {
   background: #0B0B0B;
   color: var(--bzag-text, var(--bz-accent));
-  border-color: #242424;
+  --cut-line: #242424;
 }
 
 .insp-type--paper,
 .insp-type--plain {
   background: #E9E6DF;
   color: #0B0B0B;
-  border-color: transparent;
+  --cut-line: transparent;
 }
 
 .insp-type--sun {
   background: var(--bz-accent);
   color: #0B0B0B;
-  border-color: transparent;
+  --cut-line: transparent;
 }
 
 .insp-type-text {
@@ -491,10 +499,6 @@
   -webkit-appearance: none;
   padding: 18px;
   font-family: inherit;
-}
-
-.insp-card--idea:focus-visible {
-  box-shadow: 0 0 0 2px var(--insp-text);
 }
 
 .insp-tag {
@@ -612,11 +616,50 @@
   font-size: 28px;
 }
 
+/* A song, a 3D model, a file or a document whose work has a picture: the picture fills the top of the
+   card from edge to edge, the words sit under it, and the card is the plain dark one. */
+
+.insp-card--pic {
+  --cut-line: var(--insp-border);
+  min-height: 0;
+  padding: 0 16px 16px;
+  background: var(--insp-panel);
+  color: var(--insp-text);
+}
+
+.insp-cover {
+  display: block;
+  flex: none;
+  width: calc(100% + 32px);
+  max-width: none;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  margin: 0 -16px 2px;
+  object-fit: cover;
+}
+
+.insp-card--pic > .insp-glyph,
+.insp-card--pic > .insp-cube,
+.insp-card--pic > .insp-rule {
+  display: none;
+}
+
+.insp-card--pic .insp-type-text {
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.2;
+  text-transform: none;
+}
+
+/* The picture, the name and the player or button under it all fit without scrolling. */
+.insp-viewer-img.insp-viewer-img--cover {
+  max-height: max(180px, calc(100vh - 340px));
+}
+
 /* loading placeholders */
 
 .insp-skel {
   margin: 0 0 10px;
-  border-radius: 10px;
   -webkit-column-break-inside: avoid;
   break-inside: avoid;
   background: linear-gradient(90deg, var(--insp-panel) 0%, var(--insp-border) 50%, var(--insp-panel) 100%);
@@ -740,6 +783,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  justify-content: safe center;   /* taller than the window: start at the top, or the top can't be scrolled to */
   gap: 14px;
   min-height: 0;
   padding: 18px;
@@ -762,7 +806,6 @@
   max-width: 100%;
   max-height: calc(100vh - 160px);
   object-fit: contain;
-  border-radius: 8px;
 }
 
 .insp-viewer-name {
@@ -805,7 +848,7 @@
 }
 
 .insp-btn-link:hover {
-  filter: brightness(1.06);
+  border-color: var(--bz-hover-line, #fff);
 }
 
 .insp-btn-link:focus-visible,

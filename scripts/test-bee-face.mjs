@@ -46,7 +46,7 @@ check("Log out and Your AI key are still two rows of the Account section",
 // ── 2. one face ───────────────────────────────────────────────────────────────────────────
 const agents = read("public/buzzy/agents.js");
 const avatarFn = agents.slice(agents.indexOf("function avatar("), agents.indexOf("function sizeOf("));
-check("the strip draws BeeZilla with the top-left face", /isBz\(a\)\)\s*\{[\s\S]*still \? beeStill\(pic\) : beeFace\(pic\)/.test(avatarFn), avatarFn.slice(0, 200));
+check("the strip draws BeeZilla with the top-left face", /isBz\(a\)\)\s*\{[\s\S]*still \? beeStill\((\w+)\) : beeFace\(\1\)/.test(avatarFn), avatarFn.slice(0, 200));
 check("a list of conversations draws BeeZilla standing still", /var av = avatar\(a, px, true\);/.test(agents));
 check("the phone tab is BeeZilla's face too", /tab\.appendChild\(beeFace\(el\("img"/.test(agents));
 check("no BeeZilla picture in agents.js is the old still head except the fallback for other agents",

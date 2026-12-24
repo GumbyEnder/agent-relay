@@ -142,7 +142,7 @@
       border-radius: 4px;
       transition: background 0.15s, transform 0.1s;
     }
-    button:hover { background: var(--bz-yellow-dim); border-color: var(--bz-yellow-dim); }
+    button:hover { border-color: var(--bz-hover-line, #fff); }   /* the same yellow, a white line: never another yellow (owner, 2026-12-23) */
     button:active { transform: scale(0.98); }
     button.secondary {
       background: transparent;
@@ -245,8 +245,9 @@
       --tf-max: clamp(9rem, 38vh, 20rem);
       position: relative;
       display: flex;
+      flex-wrap: wrap;   /* a middling width puts the clip, See board and privacy under the box, not in its room */
       align-items: flex-start;
-      gap: 0.6rem;
+      gap: 0.45rem 0.6rem;
       padding: 0.55rem 0.9rem;   /* the button and the last control stay clear of the bar's points (shapes.css) */
       border-radius: 999px;
       background: linear-gradient(180deg, #171717, #121212);
@@ -287,7 +288,7 @@
       50% { filter: drop-shadow(0 0 20px color-mix(in srgb, var(--bz-accent) 90%, transparent)); }
     }
     .talk-field {
-      flex: 1 1 auto;
+      flex: 1 1 min(18rem, 40%);
       min-width: 0;
       min-height: var(--tb-h);
       box-sizing: border-box;
@@ -301,7 +302,7 @@
     }
     .composer-card .talk-field #chatInput {
       flex: 1 1 auto;
-      min-height: 0;
+      min-height: var(--tf-line);
       height: var(--tf-line);
       max-height: var(--tf-max);
       padding: var(--tf-padt) 0 var(--tf-padb);
@@ -315,6 +316,17 @@
       overflow-y: auto;
     }
     .composer-card .talk-field #chatInput::placeholder { color: #6F6F6F; }
+    /* Two lines at least once you are in the box, and the buttons beside it move below (owner,
+       2026-12-23: "When you click into the box, it should naturally open up to 2 lines minimum,
+       moving the other buttons below"). wireTalkBar sets .is-open. In the open board's top edge it
+       is always two lines: there the buttons are below already, and a box that opened and shut
+       would push the whole board down and up with every click. */
+    .talk-bar.is-open .talk-field #chatInput,
+    .wb-dock .talk-bar .talk-field #chatInput { min-height: calc(var(--tf-line) * 2); }
+    .talk-bar.is-open .talk-extras { flex: 1 0 100%; justify-content: flex-end; }
+    @media (prefers-reduced-motion: no-preference) {
+      .composer-card .talk-field #chatInput { transition: min-height 0.14s ease; }
+    }
     /* Do it and Send stay on the first line, at the box's right end, like the button. */
     .talk-actions { display: none; align-items: center; align-self: flex-start; min-height: calc(var(--tb-h) - 2px); gap: 0.35rem; flex: 0 0 auto; }
     .talk-bar.has-text .talk-actions { display: inline-flex; }
@@ -731,7 +743,7 @@
       font-size: 0.85rem;
     }
     .doc-chip::before { content: "\2193"; }
-    .doc-chip:hover { border-color: var(--yellow, #f5c518); }
+    .doc-chip:hover { border-color: var(--bz-accent); }
 
     /* CR-85 "Your next steps": the follow-through card, a sibling under the
        draft banner. Anchored to the JOB (persisted in data.follow_through), so
@@ -1265,6 +1277,8 @@
       opacity: 0; transition: opacity 0.12s;
     }
     .rw-item:hover .rw-tools, .rw-item:focus-within .rw-tools { opacity: 1; }
+    /* On a phone the settings gear floats over the right edge: these buttons stay to its left. */
+    @media (max-width: 640px) { .rw-tools { right: 3rem; background: #121212; } }
     .rw-rename, .rw-delete {
       background: transparent; border: 1px solid #2A2A2A; color: #888;
       border-radius: 5px; padding: 0 0.4rem; font-size: 0.75rem; cursor: pointer; line-height: 1.5;
@@ -3070,7 +3084,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       } else if (isAudio) {
         body = '<audio class="media-audio" data-bz-player data-bz-wave preload="metadata" src="' + url + '"></audio>';
       } else if (isImage) {
-        body = '<img class="media-img" src="' + url + '" alt="' + name + '" loading="lazy" />';
+        body = '<img class="media-img bz-cut" src="' + url + '" alt="' + name + '" loading="lazy" />';
       } else if (is3d) {
         // No engine is bundled yet, so a model is offered as its file, plainly
         // labelled — not a broken viewer pretending to render.
@@ -9343,7 +9357,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // An empty box is one line, whatever its hint says: a hint too long for a narrow
         // box (the Idea Board's top bar, with the agents sidebar open) used to wrap, and
         // the box and the Talk button beside it grew to match.
-        if (!input.value) { input.style.height = ""; bar.classList.remove("has-text"); return; }
+        if (!input.value) { input.style.height = ""; bar.classList.remove("has-text"); settleSoon(); return; }
+        bar.classList.add("is-open");
         var cs = window.getComputedStyle(input);
         var pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
         if (input.getClientRects().length) {             // hidden, it would measure 0 tall
@@ -9357,6 +9372,23 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         bar.classList.toggle("has-text", !!input.value.trim());
       }
       input.addEventListener("input", fit);
+      // Being in the box opens it to two lines (.is-open, the CSS above). It goes back to one only
+      // when it is empty, nobody is in it and no button or finger is down: closing it under a press
+      // would slide the button being pressed out from under the pointer, and the press would be lost.
+      var pressing = false, settleTimer = 0;
+      function settle() {
+        var open = document.activeElement === input || !!input.value;
+        if ((!open && pressing) || bar.classList.contains("is-open") === open) return;
+        bar.classList.toggle("is-open", open);
+        fit();
+      }
+      function settleSoon() { clearTimeout(settleTimer); settleTimer = setTimeout(settle, 60); }
+      input.addEventListener("focus", settle);
+      input.addEventListener("blur", settleSoon);
+      document.addEventListener("pointerdown", function () { pressing = true; }, true);
+      ["pointerup", "pointercancel"].forEach(function (type) {
+        document.addEventListener(type, function () { pressing = false; settleSoon(); }, true);
+      });
       // Two lines or more make the bar a rounded box (the CSS keys on .is-grown): a pill's
       // half-circle ends would cut into the words. It follows the box's height whoever
       // sets it, so a hint that wraps, a paste and a refit all count.

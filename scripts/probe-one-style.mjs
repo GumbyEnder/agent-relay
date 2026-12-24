@@ -50,7 +50,8 @@ function check(label,ok,details) { console.log(`${ok?'PASS':'FAIL'} ${label}${de
 async function inspect(label) {
   const data=await page.evaluate(() => {
     const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0 && r.height>0 && s.display!=='none' && s.visibility!=='hidden' && r.bottom>0 && r.top<innerHeight && r.right>0 && r.left<innerWidth;};
-    const buttons=[...document.querySelectorAll('button')].filter(visible);
+    // A phone's agents rail is a straight strip at the edge of the screen, not a boxed button (shapes.css).
+    const buttons=[...document.querySelectorAll('button:not(#bzAgentsTab)')].filter(visible);
     // Tabs are text with an underline, not outlined or filled controls.
     const boxed=buttons.filter(b=>{const s=getComputedStyle(b); const alpha=s.backgroundColor.match(/rgba?\(([^)]+)\)/); const v=alpha ? alpha[1].split(',') : []; const opaque=v.length===3 || (v.length>3 && Number(v[3])>0); const border=['Top','Right','Bottom','Left'].some(side=>parseFloat(s['border'+side+'Width'])>0 && s['border'+side+'Style']!=='none' && s['border'+side+'Color']!=='rgba(0, 0, 0, 0)'); return opaque || s.backgroundImage!=='none' || border;});
     const bad=boxed.filter(b=>{const s=getComputedStyle(b);return s.clipPath==='none' || parseFloat(s.borderTopLeftRadius)>2 || parseFloat(s.borderTopRightRadius)>2 || parseFloat(s.borderBottomLeftRadius)>2 || parseFloat(s.borderBottomRightRadius)>2;}).map(b=>({label:b.getAttribute('aria-label')||b.innerText.slice(0,50),id:b.id,cls:b.className}));

@@ -22,9 +22,9 @@ the slider and when hovering each choice, and each mode does what its sentence s
   hidden; messages still reach the AI provider. Changes already sent to the person can still be
   read and answered (that sends nothing).
 - **Open** — the person's boards, and the work on them (the pictures, music, videos and 3D
-  models their cards hold), can be seen by everyone signed in to BeeZilla, live (never a
-  drawing, node setting, a file that is not on a shared board, an id or email, or the
-  conversation). Anyone can **build on** a board (a copy, files included, in their own account,
+  models their cards hold), can be seen by everyone signed in to BeeZilla, live (never the
+  "Who it serves" card, which is the person's own whatever the mode, a drawing, node setting, a
+  file that is not on a shared board, an id or email, or the conversation). Anyone can **build on** a board (a copy, files included, in their own account,
   as a new conversation; one copy per person and board) and **send back** what they added or
   improved. Removals are never sent, and instruction cards (agent.md, skills, API and browser
   nodes) never change by an offer: a change to one arrives as a note to read. Each send is its
