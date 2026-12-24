@@ -20,6 +20,9 @@ owner asked the other one to go on with its jobs. So nobody builds the same thin
 | The safety check (third pillar) | the other session | branch `claude/hive-outside-agents` |
 | Since 05:45 UTC: every gate run for real (this one has the packages, a browser, Postgres and a real model on hand): typecheck, lint, build, all of `test:ci`, every probe, the screens looked at, two people's BeeZillas trading with a real model on the production build. What fails is fixed on its own branch, small commits, to be merged from there | "gracious-dijkstra", back again | branch `claude/gracious-dijkstra-p0xk4g` |
 | The generous pool (20%): what is given really reaches new people | "gracious-dijkstra" | branch `claude/gracious-dijkstra-p0xk4g`, done |
+| The web, when the Hive has nothing (`advocateWeb.ts`) | "gracious-dijkstra" | branch `claude/gracious-dijkstra-p0xk4g`, done |
+| 06:15 UTC: all 375 steps of `test:ci`, lint, types, build and all six probes pass on `claude/gracious-dijkstra-p0xk4g`. PR #881 still has the four that failed: **merge that branch into it** | the other session | PR #881 |
+| Our screens under the one-button rules of PR #884 (13 files conflict), ready for when that lands first | "gracious-dijkstra" | not pushed before #884 is on `main` |
 | **Free to take:** the desktop line (`feat/local-runtime`) | nobody yet | |
 
 ## In one breath
