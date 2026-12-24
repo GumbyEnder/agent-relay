@@ -886,6 +886,22 @@
     b.refresh = function () { var now = clusters().filter(function (x) { return x.goal.id === id; })[0]; if (now) showGoal(b, now); };
     showGoal(b, c);
   }
+  /** Where something they got can be read: a skill opens right here, a recipe in Talk. */
+  function opener(link) {
+    var href = link ? str(link.href) : "", skill = /^\/buzzy\/hive#skill-([\w-]+)$/.exec(href);
+    if (!skill && !/^\/buzzy\/talk\?recipe=[\w-]+$/.test(href)) return null;
+    if (skill) return button(str(link.label), "alt hv-open", function (b) { openSkill(skill[1], b); });
+    var a = el("a", "btn alt hv-open", str(link.label));
+    a.href = href;
+    return a;
+  }
+  /** /buzzy/hive#skill-<id>, once: a link in Talk to something BeeZilla got. */
+  function fromAddress() {
+    var at = window.location, id = at ? /^#skill-([\w-]+)$/.exec(at.hash) : null;
+    if (!id || !alive() || !/^\/buzzy\/hive\/?$/.test(at.pathname)) return;
+    try { history.replaceState(history.state, "", "/buzzy/hive"); } catch (_) { /* best effort */ }
+    openSkill(id[1], root);
+  }
   function part(name, words) { return words ? add(el("div", "hv-part"), el("h3", "", name), el("p", "", words)) : null; }
   function showGoal(b, c) {
     var g = c.goal, w = goalWords(g, c.talks.filter(going).length), print = JSON.stringify([g, c.talks.map(talkPrint)]);
@@ -894,7 +910,7 @@
     var held = b.body.contains(document.activeElement) && document.activeElement !== b.body;
     put(b.title, str(g.title));
     add(clear(b.body), add(el("p", "hv-kind"), el("b", "", sideWord(g)), add(el("span", "hv-state"), icon(w[1]), el("span", "", w[0]))),
-      part("What came of it", str(g.outcome)),
+      part("What came of it", str(g.outcome)), opener(g.got),
       part(g.up ? "What others see" : "What it says", str(g.body)),
       part("Why", str(g.why)),
       part("The price", limitWords(g)));
@@ -1229,7 +1245,7 @@
     if (sec.hidden) return;
     $("hvLatelyH").hidden = $("hvDid").hidden = !did.length;
     match($("hvDid"), S.allDid ? did : did.slice(0, LATELY), function (d) { return str(d.at) + str(d.says); }, function (d) {
-      return drag(add(el("li"), el("p", "", str(d.says)), el("span")), "What BeeZilla did", str(d.says));
+      return drag(add(el("li"), el("p", "", str(d.says)), el("span"), opener(d.link)), "What BeeZilla did", str(d.says));
     }, function (n, d) { put(n.children[1], whenWords(d.at)); });
     var rest = did.length > LATELY && !S.allDid;
     if (rest && !more) { more = button("Show more", "link hv-more-did", function () { S.allDid = true; paintLately(); }); sec.insertBefore(more, line); }
@@ -1265,7 +1281,7 @@
   function tellAsks() { telling = true; try { window.dispatchEvent(new CustomEvent("bz:asks")); } catch { /* old browsers */ } telling = false; }
   function asksChanged() { if (!alive()) stop(); else if (!telling) load().then(plan); }
   function modeChanged() { if (!alive()) stop(); else load().then(plan); }
-  function left() { if (!alive()) stop(); }
+  function left() { if (!alive()) stop(); else fromAddress(); }
   function stop() {
     clearTimeout(timer);
     clearTimeout(noteTimer);
@@ -1284,5 +1300,5 @@
   window.addEventListener("bz:privacy", modeChanged);
   window.addEventListener("bz:asks", asksChanged);
   window.addEventListener("bz:page", left);
-  load().then(plan);
+  load().then(plan).then(fromAddress);
 })();

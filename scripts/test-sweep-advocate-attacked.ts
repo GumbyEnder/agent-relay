@@ -20,7 +20,7 @@ const A = await import("../src/lib/buzzy/advocate");
 const { setShare } = await import("../src/lib/buzzy/advocateShare");
 const { answerAsk, approvalsRoute, waitingAsks } = await import("../src/lib/buzzy/approvals");
 const { hivePersonRoute, hiveStatusForTalk } = await import("../src/lib/buzzy/hivePerson");
-const { listSkills, saveSkill, skillById, updateSkill } = await import("../src/lib/buzzy/skills");
+const { saveSkill, skillById, updateSkill } = await import("../src/lib/buzzy/skills");
 const S = await import("../src/lib/buzzy/hiveSide");
 const Hive = await import("../src/lib/hive/public");
 
@@ -46,7 +46,6 @@ const asks = (who: string) => waitingAsks(sql, who);
 const answer = async (who: string, category: string, how: "once" | "yes" | "no" = "once") => { const a = (await asks(who)).find((x) => x.category === category); if (a) await answerAsk(sql, who, a.id, how); return a; };
 const all = async (who: string) => { const h = await S.honeyOf(sql, who); return h.wallet! + h.held; };
 const post = (who: string, body: object) => hivePersonRoute(sql, who, "POST", "goals", body as Record<string, unknown>, new URLSearchParams());
-const goalOf = async (who: string) => (await A.goalsOf(sql, who))[0]!;
 const METHOD = `# Clean product photos
 
 ## Steps

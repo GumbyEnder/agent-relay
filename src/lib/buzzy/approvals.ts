@@ -369,6 +369,10 @@ export async function expireAsks(sql: Sql, userId: string): Promise<number> {
   await tellNo(sql, userId, rows);
   return rows.length;
 }
+/** What came of a yes, once it is known: until then its line among the answered ones only says "I'm on it." */
+export async function cameOf(sql: Sql, userId: string, id: string | null, outcome: string): Promise<void> {
+  if (id) await sql`UPDATE buzzy_approvals SET outcome = ${shorten(outcome, 1000)} WHERE id = ${id} AND user_id = ${userId} AND status = 'done'`;
+}
 /**
  * Take back a question that is about nothing any more: the talk ended, the offer changed, the person
  * stopped it. A yes to it would do nothing. For whoever asked, so whenDeclined doesn't run.

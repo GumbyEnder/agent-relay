@@ -17,7 +17,7 @@ import { shorten } from "@/lib/hive/public";
 import type * as Approvals from "./approvals";
 import type { Ask } from "./approvals";
 import type * as HivePerson from "./hivePerson";
-import type { OnNow } from "./hivePerson";
+import type { GotIt, OnNow } from "./hivePerson";
 import { untrustedBlock } from "./untrusted";
 
 export const HIVE_TOOL_MAX_PER_TURN = 2;
@@ -25,7 +25,7 @@ export const HIVE_TOOL_MAX_PER_TURN = 2;
 const SHOWN_IN_TALK = 700;
 const PAGE = "Privacy and approvals";
 
-export type HiveDoes = Pick<typeof HivePerson, "askForGoal" | "hiveStatusForTalk" | "onNowForTalk" | "stopForTalk"> & Pick<typeof Approvals, "waitingAsks" | "answerAsk">;
+export type HiveDoes = Pick<typeof HivePerson, "askForGoal" | "hiveStatusForTalk" | "goingOnForTalk" | "onNowForTalk" | "stopForTalk"> & Pick<typeof Approvals, "waitingAsks" | "answerAsk">;
 /**
  * The things it calls, in one place, so a test can stand in for them. Loaded when used: the registry of
  * tools reads this file at the start, and the advocate behind these reads the registry.
@@ -33,6 +33,7 @@ export type HiveDoes = Pick<typeof HivePerson, "askForGoal" | "hiveStatusForTalk
 export const hiveDoes: HiveDoes = {
   askForGoal: async (...a) => (await import("./hivePerson")).askForGoal(...a),
   hiveStatusForTalk: async (...a) => (await import("./hivePerson")).hiveStatusForTalk(...a),
+  goingOnForTalk: async (...a) => (await import("./hivePerson")).goingOnForTalk(...a),
   onNowForTalk: async (...a) => (await import("./hivePerson")).onNowForTalk(...a),
   stopForTalk: async (...a) => (await import("./hivePerson")).stopForTalk(...a),
   waitingAsks: async (...a) => (await import("./approvals")).waitingAsks(...a),
@@ -48,6 +49,16 @@ const NAMED = /\b(?:the|your|our) hive\b|\bhive(?:'s)? (?:card|talk|deal|trade)s
 /** "What is the Hive?" is answered from what BeeZilla knows (self-knowledge), not by going there. */
 const ASKS_WHAT_IT_IS = /^(?:(?:hey|hi|so|and|ok|okay|beezilla)[ ,]+)*(?:what(?:'s| is| are|'re)|who(?:'s| is)|how (?:does|do|safe|much|many)|why|is|are|does|can (?:other|any)|tell me about|explain)\b/;
 const DOING_NOW = /\b(?:what (?:are|'re|have) you (?:been )?(?:doing|up to|working on|looking for|found|find|done|got|offering|selling)|how(?:'s| is) it going|anything new|any (?:news|luck|offers|questions)|did (?:you|anyone|anybody|someone))\b/;
+/** "Is it here yet?" By itself this says nothing about the Hive: theHiveTurn looks at what is going on there. */
+const NEWS = new RegExp(
+  "\\b(?:anything|something|nothing)\\b[^.?!]{0,60}\\b(?:yet|new|now|so far|already|back)\\b|\\b(?:any|some) (?:news|word|luck|updates?|progress|results?|answers?|repl(?:y|ies)|offers?)\\b" +
+  "|\\b(?:is|are|has|have|did) (?:my|the|our|that|it|this|they|those)\\b[^.?!]{0,100}\\b(?:ready|done|finished|written|made|found|arrived?|come|came|back|(?:here|there|in|up|on) (?:yet|now|already))\\b" +
+  "|\\b(?:is|are|did) (?:my|the|our|that|it|this)\\b[^.?!]{0,100}\\bhere[ .?!]*$" +
+  "|\\bwhat(?:'s| is| has| did)? ?(?:came|come|became|become|happened|happen|happening)\\b[^.?!]{0,12}\\b(?:of|with|to|about)\\b|\\bwhere(?:'s| is| are) (?:my|the|our|that)\\b" +
+  "|\\bhow(?:'s| is| are| far)\\b[^.?!]{0,60}\\b(?:going|coming|getting on|are you)\\b" +
+  "|\\b(?:did|has|have) (?:you|anyone|anybody|someone|somebody|nobody)\\b[^.?!]{0,80}\\b(?:find|found|get|got|gotten|write|written|wrote|make|made|answer(?:ed)?|reply|replied|take|taken|offer(?:ed)?|have|yet)\\b" +
+  "|\\b(?:still|are you) (?:looking|searching|waiting)\\b",
+);
 const BETTER = "(?:better|faster|quicker|easier|smarter|cheaper|simpler|nicer|less painful)";
 const FIND = new RegExp(
   `\\b(?:find|look for|search for|hunt for|look into|get|show|see if there(?:'s| is)|is there|are there|isn't there|there (?:must|has to|should) be|know(?: of)?) (?:me |us |out )?(?:if there(?:'s| is) )?(?:a |an |any |some )?(?:much |even )?${BETTER} (?:ways?|methods?) (?:to|of|for)\\b` +
@@ -105,13 +116,34 @@ export function theHiveOffer(input: { agent?: unknown; message: string; lastRepl
     : OFFER.test(m) && (named || !REAL_BEES.test(m)) ? "offer"
     : FIND.test(m) && (named || !NOT_A_METHOD.test(m)) ? "find"
     : WAITING.test(m) ? "status"
-    : named && (DOING_NOW.test(m) || !ASKS_WHAT_IT_IS.test(m)) ? "status"
+    : named && (DOING_NOW.test(m) || NEWS.test(m) || !ASKS_WHAT_IT_IS.test(m)) ? "status"
     : (YES.test(m) || NO.test(m) || LATER.test(m)) && m.length <= 200 && QUESTION_MARK.test(String(input.lastReply ?? "")) ? "answer"
     : null;
   if (!why) return no;
   // "Is there a faster way to fold a shirt?" is a question first: there the model decides. So is what sounds like a yes and isn't one.
   const sure = why === "stop" ? named || STOP.test(m) || STOP_OFFER.test(m) : why === "find" ? named || (!onlyAsks(m) && /\b(?:my|our|i|we)\b/.test(m)) : why !== "answer" || whatTheySaid(m) !== null;
   return { offer: !input.lockdown, lockdown: input.lockdown === true, why, sure };
+}
+
+/** Words of asking for news. What is left of the message says what about. */
+const ASKING = new Set("anything something nothing new news word luck update updates progress result results answer answers answered reply replies offer offers offered ready done finished written wrote write found find arrived arrive came come comes coming back happened happening became become going along getting asked asking said told tell show read open today tomorrow yesterday already still waiting waited looking anybody anyone somebody someone nobody made make making gotten bought buying take took taken where when what whats will would does could there here were been being since time soon right please honey drops drop beezilla know whether okay thanks hello".split(" "));
+/**
+ * The same, for somebody who doesn't name the Hive: "anything yet for my market day?", in a new talk, the day after. In a real run
+ * two people asked that three times, and BeeZilla answered that it couldn't see anything, or that it may be on their computer, while
+ * the thing lay with their recipes. So when the words ask for news, what is going on there is looked up: their own rows, nothing
+ * leaves. It is about that when most of what they name is in it, or when they name nothing and no other talk is going on.
+ */
+export async function theHiveTurn(sql: Sql, userId: string, input: Parameters<typeof theHiveOffer>[0], does: Pick<HiveDoes, "goingOnForTalk"> = hiveDoes): Promise<HiveTurn> {
+  const turn = theHiveOffer(input);
+  const m = plain(input.message).slice(0, 2000);
+  if (turn.why || input.agent || input.spoken || m.length > 300 || !NEWS.test(m)) return turn;
+  const on = await does.goingOnForTalk(sql, userId).catch((e: unknown) => { console.warn("[hive] what is going on couldn't be read:", e instanceof Error ? e.message : e); return [] as string[]; });
+  if (!on.length) return turn;
+  // Another talk is under way, and BeeZilla's last words in it weren't about the Hive.
+  const elsewhere = !!plain(input.lastReply ?? "") && !/\bhive\b/i.test(input.lastReply!);
+  const names = [...kernel(m)].filter((w) => !ASKING.has(w));
+  const about = names.length ? on.some((words) => { const all = kernel(words); return names.filter((w) => all.has(w)).length / names.length >= 0.6; }) : !elsewhere;
+  return about ? { offer: !input.lockdown, lockdown: input.lockdown === true, why: "status", sure: !elsewhere } : turn;
 }
 /** What BeeZilla writes when it puts one of these questions (HIVE_SENTENCE tells it to). */
 const QUESTION_MARK = /\bhive\b[\s\S]*\?|\?[\s\S]*\bhive\b/i;
@@ -120,7 +152,7 @@ export const HIVE_SENTENCE =
   "\n\nTHE HIVE. The Hive is where BeeZilla meets other people's BeeZillas, without saying who anyone is, and trades ways " +
   "of doing things. This message may be about it. Use use_the_hive: action find with `what` (they want a better way to do " +
   "something of theirs: start at once, don't ask first), offer with `what` (something they are good at), status (what you " +
-  "look for and offer there, and what waits for their answer), stop with `what` (they want you to stop looking for or offering " +
+  "look for and offer there, what came of it ('is it here yet?'), and what waits for their answer), stop with `what` (they want you to stop looking for or offering " +
   "one thing; it is only that one, the rest goes on), or answer with `which` and `yes_or_no` (they just said yes or no to a " +
   "question you put to them). When they only ask whether there is a better way, answer that yourself; the Hive is for when they " +
   "tell you to look, or when your own answer isn't enough. If it turns out not to be about their work or the Hive, don't call it and just answer. " +
@@ -131,7 +163,7 @@ export const HIVE_SENTENCE =
 export const HIVE_LOCKDOWN_SENTENCE =
   "\n\nTHE HIVE IS OFF. This message seems to be about the Hive, and Lockdown is on, so nothing of theirs goes there. If that is " +
   "what they meant, say so in one sentence and that they can change it with the privacy control at the top; then help with " +
-  "what you can do here. Never say that you looked, asked or offered anything there.";
+  "what you can do here. What they got there before is still theirs: recipes in Talk, under Recipes, and the rest on the Hive page. Never say that you looked, asked or offered anything there.";
 
 export const USE_THE_HIVE_TOOL = {
   type: "function",
@@ -139,7 +171,7 @@ export const USE_THE_HIVE_TOOL = {
     name: "use_the_hive",
     description:
       "The Hive, where BeeZilla trades ways of doing things with other people's BeeZillas. find: look for a better way to do something the person does. " +
-      "offer: put up something they are good at. stop: stop looking for or offering one thing. status: what is going on there and which questions wait for the person. " +
+      "offer: put up something they are good at. stop: stop looking for or offering one thing. status: what is going on there, whether something has come yet, and which questions wait for the person. " +
       "answer: pass on the yes or no the person just gave to one of those questions.",
     parameters: {
       type: "object",
@@ -261,6 +293,14 @@ function questionBlock(asks: readonly Ask[]): string {
   ].filter(Boolean).join("\n")).join("\n\n"), { label: "questions waiting for the person" });
 }
 
+/** What they got, by its own name, and where it opens. The name is a stranger's, so it stands in the fence; the address is ours. */
+function gotBlock(got: readonly GotIt[]): string {
+  if (!got.length) return "";
+  return `What they got there lately, by its name:\n${untrustedBlock("agent_reply", got.map((g, i) => `${i + 1}. ${g.title}`).join("\n"), { label: "names of what they got" })}\n` +
+    `${got.map((g, i) => `Number ${i + 1} was for ${g.about}. It opens here: [${g.link.label}](${g.link.href})`).join("\n")}\n` +
+    "When they ask about one of these, say that it is here, call it by its name, and put its link on a line of its own, copied exactly.\n";
+}
+
 export async function doTheHive(
   sql: Sql, userId: string,
   args: { action?: unknown; what?: unknown; piece?: unknown; which?: unknown; yes_or_no?: unknown },
@@ -296,7 +336,7 @@ export async function doTheHive(
   if (action === "status") {
     const [status, asks] = [await does.hiveStatusForTalk(sql, userId), await does.waitingAsks(sql, userId)];
     return {
-      message: `use_the_hive (status): ${status.says}\n${status.lines.map((l) => "- " + l).join("\n")}\nEach of these can be stopped by itself, here (action stop) or on the Hive page.\n` + (asks.length
+      message: `use_the_hive (status): ${status.says}\n${status.lines.map((l) => "- " + l).join("\n")}\nWhat you look for or offer can be stopped one by one, here (action stop) or on the Hive page. If they asked about one of these, answer that and leave the rest out.\n${gotBlock(status.got ?? [])}` + (asks.length
         ? `${asks.length === 1 ? "One question waits" : `${asks.length} questions wait`} for the person. Put the first one to them now, about the Hive, with its title and its words exactly, and ask yes or no. ` +
           `You can't answer it for them.${asks.length > 1 ? ` The others are on the page ${PAGE}.` : ""}\n${questionBlock(asks)}`
         : "No question waits for the person."),

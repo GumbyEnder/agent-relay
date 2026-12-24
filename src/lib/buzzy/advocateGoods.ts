@@ -18,7 +18,7 @@ import {
   IN_WORK, LIMITS, cautionsIn, clean, feeOf, giveawayWords, giveaways, goodsPrint, ordersAnAi, shorten, type Card, type DealView, type Goods, type GoodsKind, type Offer, type TalkSide,
 } from "@/lib/hive/public";
 import {
-  addGoal, answered, askToOffer, goalsOf, named, startTalk, talksOf, wordsFor, wordsIn, wordsPrint, type Goal, type Limits, type OwnTalk, type Round,
+  addGoal, answered, askToOffer, goalsOf, lessThan, named, startTalk, talksOf, wordsFor, wordsIn, wordsPrint, type Goal, type Limits, type OwnTalk, type Round,
 } from "./advocate";
 import { allowanceFor } from "./advocateShare";
 import { askCheck, askPickNeeds, askPiece, askWork, isTrue, listOf, methodFor, num, outOf100, type About } from "./advocateWords";
@@ -127,33 +127,34 @@ const KINDS_OF_FILE = "(?:pdf|docx?|xlsx?|csv|pptx?|txt|md|png|jpe?g|gif|svg|web
 const FILE = new RegExp(`(?<!\\w)(?:[A-Za-z]:\\\\|~/|\\.{0,2}/)(?:[\\w.-]{1,80}[\\\\/])+[\\w.-]+|["“'][^"”'\\n]{1,80}\\.${KINDS_OF_FILE}["”']|\\b[\\w][\\w-]*\\.${KINDS_OF_FILE}`, "gi");
 
 const REACHED_AT = /\b(someone|a client|your business)(?:(?:,| and| or| at| on|:)? \(?(?:an email address|a contact detail)\)?)+/gi;
-/** One text of a recipe without what is the person's own. A sentence that still gives something away is left out. */
-function without(text: string, who: Who): { text: string; left: number; said: number } {
-  let [left, said] = [0, 0];
-  const lines = text.split("\n").map((l) => l.split(/(?<=[.!?])\s+/).filter((sentence) => sentence.trim()).flatMap((sentence) => {
+/** One text of a recipe in general words, and whether a sentence in it still gives something away or says nothing any more. */
+function without(text: string, who: Who): { text: string; bad: boolean } {
+  let bad = false;
+  const lines = text.split("\n").map((l) => l.split(/(?<=[.!?])\s+/).filter((sentence) => sentence.trim()).map((sentence) => {
     const before = sentence.replace(LINK, "a web page").replace(FILE, "your file");
     let s = makeGeneral(before, who);
     for (let i = 0; i < 5; i += 1) for (const g of giveawayWords(s)) s = s.replace(g.words, "a contact detail");
     // "Send it to Petra, petra@…, 555-…": to someone is all that is left to say of it.
     s = s.replace(REACHED_AT, "$1");
-    said += 1;
-    if (safeToSend(s, who).ok && !leavesNonsense(before, s)) return [s];
-    left += 1;
-    return [];
+    bad ||= !safeToSend(s, who).ok || leavesNonsense(before, s);
+    return s;
   }).join(" "));
-  return { text: clean(lines.join("\n").replace(/\n{3,}/g, "\n\n"), CARD_TEXT), left, said };
+  return { text: clean(lines.join("\n").replace(/\n{3,}/g, "\n\n"), CARD_TEXT), bad };
 }
-/** The person's recipe as others may have it, or why it stays home. */
+/**
+ * The person's recipe as others may have it, or why it stays home. It goes out whole: a card's words are the person's own, so
+ * nothing is cut out of them and no model says them differently. The person is told which card it is, and changes it or not.
+ */
 export function recipeForOthers(b: Pick<BoardRecipe, "name" | "graph">, who: Who): { ok: true; recipe: TradedRecipe } | { ok: false; why: string } {
   const byId = new Map(b.graph.nodes.map((n) => [n.id, n]));
-  let [left, said] = [0, 0];
-  const cards = recipeOrder(b.graph).map((id) => byId.get(id)!).filter((n) => n.kind !== "memory").flatMap((n) => {
+  const bad: string[] = [];
+  const cards = recipeOrder(b.graph).map((id) => byId.get(id)!).filter((n) => n.kind !== "memory" && (n.title.trim() || n.body.trim())).map((n) => {
     const [title, words] = [without(n.title, who), without(n.body, who)];
-    left += title.left + words.left; said += title.said + words.said;
-    // Nothing of it may be told: then not that there was something either.
-    return title.text || words.text ? [{ id: n.id, kind: n.kind, title: (/^your file$/i.test(title.text) ? "" : title.text) || (n.kind === "agent" ? "How to work" : "Step"), text: words.text }] : [];
+    const called = n.kind === "agent" ? "How to work" : "Step";
+    if (title.bad || words.bad) bad.push(n.title.trim() || called);
+    return { id: n.id, kind: n.kind, title: (/^your file$/i.test(title.text) ? "" : title.text) || called, text: words.text };
   });
-  if (left > said * 0.3) return { ok: false, why: "Too much in it is about you, so it stays here." };
+  if (bad.length) return { ok: false, why: `There is something about you or somebody else in ${bad.slice(0, 3).map((t) => `“${named(t, 60)}”`).join(" and ")}${bad.length > 3 ? " and other steps" : ""}, so it stays here. Take that out and save it as a new recipe, and I can offer that one.` };
   const name = without(b.name, who).text || "A recipe";
   const r = readRecipe(JSON.stringify({ name, cards, links: b.graph.links }));
   if (!r.ok) return r;
@@ -285,7 +286,7 @@ export async function askToWork(r: Round, g: Goal): Promise<void> {
     category: "do_work", risk: swap ? 6 : 5, title: `May I make this for someone on the Hive, with your AI: “${named(g.title)}”?`,
     why: [
       skill ? `It fits what you're good at: “${skill.title}”.` : "",
-      honey ? `You get ${honey - feeOf(honey)} Honey Drops for it. They pay ${honey}${feeOf(honey) ? `, and the Hive keeps ${feeOf(honey)}` : ""}.${least && least < honey ? ` If they want to pay less, I may say yes to ${least} or more, never to less.` : ""}` : `You would get something of theirs for it: “${named(swap ?? "")}”. I check it before I keep it.`,
+      honey ? `You get ${honey - feeOf(honey)} Honey Drops for it. They pay ${honey}${feeOf(honey) ? `, and the Hive keeps ${feeOf(honey)}` : ""}.${least && least < honey ? ` ${lessThan(honey, least)}` : ""}` : `You would get something of theirs for it: “${named(swap ?? "")}”. I check it before I keep it.`,
       `It takes up to ${CALLS} small questions to your AI, out of your share. You have about ${left} left right now.`,
       "They get the finished piece and nothing else: not your name, and not how you do it. I check that before it goes, and you can read the piece with your skills.",
     ].filter(Boolean).join("\n\n"),
@@ -352,8 +353,17 @@ export async function lookForWork(r: Round): Promise<void> {
   const near = (c: Card) => [...wordsIn([c.title, c.body, ...c.tags].join(" "))].filter((w) => about.has(w)).length + (c.topic === skill.topic ? 1 : 0);
   const cards = found.filter((c) => c.kind === "work" && !own.has(c.id) && room(c)).map((c) => ({ c, n: near(c) })).sort((a, b) => b.n - a.n).slice(0, 8).map((x) => x.c);
   if (!cards.length) return;
+  // The same cards didn't fit the same skill yesterday: then that isn't asked again (as with the ideas, advocate.ts).
+  const same = "pieces:" + goodsPrint("pieces", JSON.stringify([skill.title, skill.about, ...cards.map((c) => [c.title, c.body])])).slice(0, 32);
+  if ((await r.sql`SELECT 1 FROM buzzy_advocate_use WHERE user_id = ${r.userId} AND month = ${same}`).length) return;
   const t = await r.think(askPickNeeds({ title: skill.title, body: skill.about }, cards), { maxTokens: 400 });
-  const best = listOf(t?.json.picks).filter((p) => outOf100(p.fit) >= 60).sort((a, b) => outOf100(b.fit) - outOf100(a.fit))[0];
+  const picks = t?.json.picks;
+  if (!picks || typeof picks !== "object") return;
+  const best = listOf(picks).filter((p) => outOf100(p.fit) >= 60).sort((a, b) => outOf100(b.fit) - outOf100(a.fit))[0];
+  if (!best) {
+    await r.sql`DELETE FROM buzzy_advocate_use WHERE user_id = ${r.userId} AND month LIKE 'pieces:%'`;
+    await r.sql`INSERT INTO buzzy_advocate_use (user_id, month) VALUES (${r.userId}, ${same}) ON CONFLICT (user_id, month) DO NOTHING`;
+  }
   const card = best && cards[Math.trunc(num(best.card)) - 1];
   if (card) await offerWork(r, skill, card);
 }
@@ -496,10 +506,14 @@ export async function keptAs(r: Round, goods: Goods): Promise<Partial<NewSkill>>
   await saveHiveRecipe(r.sql, r.userId, { name: `${shorten(goods.title, 64, false)} (from the Hive)`, graph: graphOf(read.recipe), print: goods.fingerprint });
   return { active: false, body: bodyOf(read.recipe) };
 }
+/** What kind of thing it is they are asked to get, and what becomes of it. "It is a method for…" said that to nobody. */
+export const whatItIs = (kind: GoodsKind): string => (kind === "recipe" ? "It is a recipe: steps you can read, change and run on your Idea Board. I don't run it by myself."
+  : kind === "work" ? "It is one finished piece, for you to use as it is."
+  : "It is a way of working, written down. From then on I work by it when you ask for something like that.");
 /** What the person can do with it now. */
 export function whatNow(kind: GoodsKind, title: string): string {
-  return kind === "recipe" ? `You have “${title}” now. It is with your recipes, and nothing happens until you open it yourself.`
-    : kind === "work" ? `“${title}” is finished and yours. You can read it with your skills.`
-    : `You have “${title}” now. BeeZilla uses it the next time the work fits.`;
+  return kind === "recipe" ? `You have “${named(title)}” now. It is in Talk, under Recipes. Nothing happens with it until you open it.`
+    : kind === "work" ? `“${named(title)}” is finished and yours. You can read it with your skills.`
+    : `You have “${named(title)}” now. From now on BeeZilla works by it when you ask for something like that.`;
 }
-export const nextUseOf = (kind: GoodsKind): string => (kind === "recipe" ? "It is with your recipes. I don't run it: you open it when you like." : kind === "work" ? "You can read it with your skills." : "I'll use it the next time it fits.");
+export const nextUseOf = (kind: GoodsKind): string => (kind === "recipe" ? "It is in Talk, under Recipes. I don't run it: you open it when you like." : kind === "work" ? "You can read it with your skills." : "From now on I work by it when you ask for something like that.");

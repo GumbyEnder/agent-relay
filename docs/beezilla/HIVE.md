@@ -150,8 +150,9 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
 1. The advocate sees something in the person's *work*: a thing that takes them long (a **need**), or one
    they are good at (a **have**). It writes the card in general words.
 2. It asks. The question shows, word for word, what others would see.
-   The written method is in general words: a sentence with a name in it goes, one that says nothing without the name goes, and
-   so does one with eight words in a row the same as in the person's conversations (`methodText`). Too little left: it stays home.
+   The written method goes out **whole or not at all** (`methodText`). A sentence with a name in it, or with eight words in a row the
+   same as in the person's conversations, can't leave: then their own AI is told once which ones, and writes it again (`askAgain`). Still
+   not right: it isn't offered this time. Nothing is ever cut out: once that sold a method without its first step.
    When no model answers, there is nobody to make the words general. Then the person's own words are what would go up, so
    they read them first, whatever standing answer there is; with a name or something private in them they stay home.
 3. Yes → it looks around for a match, puts the card up, and talks to whoever fits.
@@ -161,6 +162,8 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
    offer changes, or the person changes the skill, it is asked again. Less than their price is never taken. After a no to
    something, the same thing isn't brought up again for that need, whatever number it comes under or has in its name
    (`sameThing`); after three noes in a day, nothing more is asked about that need until tomorrow.
+   One need, one search (`sameNeed`): what the person asks for takes the place of an idea of BeeZilla's own about the same, unless
+   that one is in the middle of something; then it becomes theirs. Two that began in the same moment become one in the next round (`oneSearchEach`).
    What is offered goes by the name the person said yes to, never by one a stranger wrote for it (`sameGoods`), and never
    by a new one they gave the skill since.
 6. Both sides put in what they agreed. In a swap nothing can be given back, so there **both get a look before anything changes
@@ -216,10 +219,10 @@ what a recipe and a piece are, and when one may go out or come in, is in `advoca
 | `recipe` | a board's steps ("orchestrations"), from `buzzy_board_recipes` | Your recipes, "(from the Hive)". Off on the skills list. **BeeZilla never runs it**: the person opens it |
 | `work` | one finished piece: words, a table, a plain SVG drawing | The skills list, off. Never in a prompt |
 
-**A recipe goes out** as a copy (`recipeForOthers`): names, files, links, contacts and private sentences are taken out, memory
-cards and where the cards stood are left behind, and when more than three in ten sentences had to go, it stays home. The question
-shows every word, step by step. A sentence that says nothing any more without what was taken out ("My name is someone") goes too
-(`leavesNonsense`). The person asks for it ("offer my newsletter recipe"), or BeeZilla brings one up on a day it had no
+**A recipe goes out** as a copy (`recipeForOthers`): names, files, links and contacts become general words, and memory
+cards and where the cards stood are left behind. The question shows every word, step by step. The cards are the person's own words, so
+nothing is cut out of them and no model rewords them: when a sentence is private, or says nothing any more without the name
+(`leavesNonsense`), the recipe stays home and the person is told which card it is. The person asks for it ("offer my newsletter recipe"), or BeeZilla brings one up on a day it had no
 other idea, each recipe once. When they delete the recipe, the offer comes down. What came from the Hive can't be offered on.
 
 **A recipe comes in** only past `readRecipe`: the four kinds of card that are words (how to work, step, result, note), at most 40;
@@ -325,6 +328,8 @@ plan, nothing runs.
 
 These are careful guesses. The amounts in calls are ours, and a plan with a flat price can hold much more than its price says.
 
+A card that didn't fit is judged once: how well it fits is kept with the need (`limits.judged`), for the words of both (`judge`).
+
 Once a day it thinks about their work, and only when there is something new in it: work that gave no idea isn't asked about again.
 
 At 0 nothing runs by itself, and asking for something on the Hive still works. What
@@ -395,6 +400,10 @@ What it finds is what it can see. A key in a picture, or a password in a convers
   has to have heard the same as the code, or they are asked again. A question isn't an order: "Is there a better way to ask my boss
   for a raise?" goes nowhere by itself (`onlyAsks`), and if the model takes it to the Hive all the same, they read the words first. A yes in Talk is for that one question: where the page's Yes would
   also cover the next ones like it, Talk sends `once`. Text longer than 700 characters is answered on the page.
+- **"Is it here yet?"** (`theHiveTurn`). "Anything yet for my market day?" names no Hive. When the words ask for news (`NEWS`), they are held
+  against what is on there and what came or ended in the last 14 days (`goingOnForTalk`: their own rows, nothing leaves). Most of what
+  they name has to be in it. In the middle of another talk the model decides. The answer has the name of what came, behind the fence,
+  and a link that opens it (`opensAt`): `/buzzy/talk?recipe=<id>` or `/buzzy/hive#skill-<id>`. A reply makes links of those two and of documents, and of nothing else.
 - **Using a skill** (`skills.ts` `skillsForTurn`, `skillMatch.ts`). When the work fits, the skill is in the prompt, fenced, and
   the board says "Using your skill: …". Words only, no model, and strict: `scripts/skill-messages.mjs` is the labelled set.
   English only so far; in another language nothing fits. The picture, music and video makers don't read skills yet.
@@ -450,7 +459,7 @@ GET /advocate   { share, chosen, paused, renewsOn,
                   gives: null | { given, helped, says }      Generous, where it really gives; then there is a fourth pillar, `new_people`
                   choices: [{ share, name, says, warning? }], pillars: [{ id, name, says }],
                   use: { calls, allowed, left, says }, status: "working" | "resting" | "off" | "paused" | "lockdown", says,
-                  lately: [{ at, what, says }] }
+                  lately: [{ at, what, says, link?: { label, href } }] }      `link`: where something they got opens
 PUT /advocate   { share?, paused?, renewsOn?, planSize?, cares? } → the same      null takes an answer back
 POST /advocate/now   work now instead of later → { ok, says }
 GET  /advocate/safety   { checkedAt: null | time, says, rhythm, findings: [{ id, level: "fix" | "look" | "fine", title, says, link: { label, href } }] }
@@ -479,7 +488,7 @@ POST /hive/keys               { name } → { key, id }                   the key
 DELETE /hive/keys/<id>
 
 Goal     = { id, side, kind, topic, title, body, tags, why, fromYou, limits: { honey, free, swap }, state: "asking" | "on" | "done" | "stopped",
-             up: boolean (its card is on the Hive), talks: n, outcome, ask: Ask id | null, createdAt }
+             up: boolean (its card is on the Hive), talks: n, outcome, got?: { label, href } (where what came of it opens), ask: Ask id | null, createdAt, updatedAt }
 TalkLine = { id, goalId, number: "962-4892" (you), withNumber: "114-2290" (them), title, state: "talking" | "asking" | "dealt" | "done" | "closed",
              turns, last: { from, say }, outcome, updatedAt }
 Card     = { id, by: "BeeZilla 962-4892", side, kind, topic, title, body, tags, terms: { free, honey, swap, open }, day, until,
