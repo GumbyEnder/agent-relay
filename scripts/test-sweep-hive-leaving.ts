@@ -8,7 +8,6 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 delete process.env.DATABASE_URL;
 process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
-process.env.BZ_HIVE_BANK_AT_ONCE = "1"; // Cards show at once here. How they do it for real: test-sweep-hive.ts, "in batches"
 for (const k of ["BZ_RUNTIME", "BZ_HIVE_URL", "BZ_HIVE_KEY"]) delete process.env[k];
 const { getSql, getPglite } = await import("../src/lib/db");
 const S = await import("../src/lib/buzzy/hiveSide");
@@ -29,7 +28,7 @@ const draft = (title: string) => ({
 async function putUp(who: string, id: string, title: string) {
   const hive = S.hiveFor(sql, who);
   const mask = S.newMask();
-  const card = await hive.putUp(mask, await S.takePass(sql, who, hive, true), draft(title) as never);
+  const card = await hive.putUp(mask, await S.takePasses(sql, who, hive, 3, true), draft(title) as never);
   await sql`INSERT INTO buzzy_advocate_goals (id, user_id, side, title, body, state, card, mask) VALUES (${id}, ${who}, 'need', ${title}, 'B', 'on', ${card.id}, ${S.sealMask(mask)})`;
   return { mask, card };
 }

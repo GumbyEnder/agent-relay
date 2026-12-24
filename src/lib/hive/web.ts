@@ -32,6 +32,20 @@ export async function textUpTo(req: Readable, most: number): Promise<string | nu
 }
 
 /**
+ * One at a time for each name, with up to `line` of the same name behind it; whoever comes after that gets null. For a
+ * door that knows who is asking: one account's flood then stands in that account's own line.
+ */
+export function oneEach(line: number): <T>(name: string, fn: () => Promise<T>) => Promise<T | null> {
+  const lanes = new Map<string, { go: ReturnType<typeof onlySoMany>; here: number }>();
+  return async (name, fn) => {
+    const lane = lanes.get(name) ?? { go: onlySoMany(1, line), here: 0 };
+    lanes.set(name, lane);
+    lane.here += 1;
+    try { return await lane.go(fn); } finally { if (!(lane.here -= 1)) lanes.delete(name); }
+  };
+}
+
+/**
  * At most `most` at a time; up to `line` more wait their turn, and whoever comes after that gets null. The
  * Hive shares the website's handful of database connections, so a flood of strangers has to stand in a line
  * of its own instead of in front of everybody's work.

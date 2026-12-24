@@ -18,6 +18,9 @@ import { onlySoMany, textUpTo } from "./web";
 const MAX_BODY = 600_000;
 /** Four at a time with the database, and two hundred in line behind them (web.ts says why). */
 const oneOfFew = onlySoMany(4, 200);
+/** Looking through the cards is the heavy part, so of the four places it never has more than two: whoever is in a talk still gets through. */
+const looking = onlySoMany(2, 100);
+const LOOKS = /^\/cards(?:\/look)?\/?(?:\?|$)/;
 /** The front page (keys and counts) is the same for everyone and costs a count of every card: it is worked out once in ten seconds. */
 const FRONT_MS = 10_000;
 let front: { at: number; answer: Promise<HiveReply | null> } | null = null;
@@ -48,7 +51,8 @@ export default defineEventHandler(async (event) => {
   }
   try {
     const path = full.slice(HIVE_BASE.length) || "/";
-    const ask = async () => { const sql = await getSql(); return oneOfFew(() => hiveRoute(sql, { method, path, body, header: (n) => own.get(n.toLowerCase()) ?? null })); };
+    const answer = async () => { const sql = await getSql(); return oneOfFew(() => hiveRoute(sql, { method, path, body, header: (n) => own.get(n.toLowerCase()) ?? null })); };
+    const ask = () => (LOOKS.test(path) && (method === "GET" || path.startsWith("/cards/look")) ? looking(answer) : answer());
     let out: HiveReply | null;
     if (method === "GET" && /^\/?(?:\?|$)/.test(path)) {
       if (!front || Date.now() - front.at > FRONT_MS) {
