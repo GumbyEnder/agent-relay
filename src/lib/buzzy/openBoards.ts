@@ -1159,26 +1159,18 @@ function boardWords(state: Partial<WhiteboardState>): string[] {
   return out;
 }
 
-interface MyWork { boards: { state: WhiteboardState; title: string }[]; titles: string[]; asked: string[] }
+export interface Talk { id: string; title: string | null; summary: string | null; job_id: string | null; at: unknown }
+interface Said { session_id: string; role: string; content: string }
 
 /**
- * The person's own work that may be compared: whole conversations at a time, each with its board
- * and its papers, and only the ones leaveOut() lets through. What it answers is used in this
- * loop and forgotten: it is not stored, logged, counted or told to anyone, the person included.
+ * Which of these conversations leaveOut() lets through, each judged whole: its name and line, every
+ * message, its board and its papers. Too long is out, and so is what comes after the newest
+ * MY_MAX_CHARS. Used at once and forgotten: which ones are left out is not stored, logged, counted
+ * or told to anyone, the person included.
  */
-async function myWork(sql: Sql, userId: string): Promise<MyWork> {
-  interface Talk { id: string; title: string | null; summary: string | null; job_id: string | null; at: unknown }
-  const recent = await sql<Talk>`
-    SELECT id, title, summary, job_id, updated_at AS at FROM buzzy_sessions
-    WHERE user_id = ${userId} ORDER BY updated_at DESC LIMIT ${MY_TALKS}`;
-  const onBoards = await sql<Talk>`
-    SELECT w.session_id AS id, s.title, s.summary, s.job_id, w.updated_at AS at FROM buzzy_whiteboards w
-    LEFT JOIN buzzy_sessions s ON s.id = w.session_id AND s.user_id = w.user_id
-    WHERE w.user_id = ${userId} AND w.card_count > 0
-    ORDER BY w.updated_at DESC LIMIT ${MY_BOARDS}`;
-  const work: MyWork = { boards: [], titles: [], asked: [] };
-  const talks = new Map([...onBoards, ...recent].map((t) => [t.id, t] as const));
-  if (!talks.size) return work;
+async function workAmong(sql: Sql, userId: string, all: readonly Talk[]): Promise<{ kept: Set<string>; states: Map<string, WhiteboardState>; messages: Said[] }> {
+  const talks = new Map(all.map((t) => [t.id, t] as const));
+  if (!talks.size) return { kept: new Set(), states: new Map(), messages: [] };
   const when = (t: Talk) => new Date(String(t.at)).getTime() || 0;
   const ids = [...talks.values()].sort((a, b) => when(b) - when(a)).map((t) => t.id);
   const jobs = [...new Set([...talks.values()].map((t) => t.job_id).filter((j): j is string => !!j))];
@@ -1209,7 +1201,7 @@ async function myWork(sql: Sql, userId: string): Promise<MyWork> {
   const states = new Map((await sql<{ session_id: string; state: unknown }>`
     SELECT session_id, state FROM buzzy_whiteboards
     WHERE user_id = ${userId} AND card_count > 0 AND session_id = ANY(${readable}::text[])`).map((b) => [b.session_id, stateOf(b.state)] as const));
-  const messages = await sql<{ session_id: string; role: string; content: string }>`
+  const messages = await sql<Said>`
     SELECT session_id, role, content FROM buzzy_chat_messages
     WHERE user_id = ${userId} AND session_id = ANY(${readable}::text[]) ORDER BY created_at DESC, id DESC`;
   const read = new Set(readable);
@@ -1231,6 +1223,31 @@ async function myWork(sql: Sql, userId: string): Promise<MyWork> {
     if (!leaveOut(parts)) kept.add(id);
     await new Promise<void>((next) => setImmediate(next)); // sixty long ones must not hold up everybody else
   }
+  return { kept, states, messages };
+}
+
+/** The same for any number of conversations: as many at a time as always fit, so none is out for its place in the row. */
+export async function workConversations(sql: Sql, userId: string, all: readonly Talk[]): Promise<Set<string>> {
+  const kept = new Set<string>();
+  const atOnce = Math.floor(MY_MAX_CHARS / SORT_MAX_CHARS);
+  for (let i = 0; i < all.length; i += atOnce) for (const id of (await workAmong(sql, userId, all.slice(i, i + atOnce))).kept) kept.add(id);
+  return kept;
+}
+
+interface MyWork { boards: { state: WhiteboardState; title: string }[]; titles: string[]; asked: string[] }
+
+/** The person's own work that may be compared: only the conversations workAmong() lets through. */
+async function myWork(sql: Sql, userId: string): Promise<MyWork> {
+  const recent = await sql<Talk>`
+    SELECT id, title, summary, job_id, updated_at AS at FROM buzzy_sessions
+    WHERE user_id = ${userId} ORDER BY updated_at DESC LIMIT ${MY_TALKS}`;
+  const onBoards = await sql<Talk>`
+    SELECT w.session_id AS id, s.title, s.summary, s.job_id, w.updated_at AS at FROM buzzy_whiteboards w
+    LEFT JOIN buzzy_sessions s ON s.id = w.session_id AND s.user_id = w.user_id
+    WHERE w.user_id = ${userId} AND w.card_count > 0
+    ORDER BY w.updated_at DESC LIMIT ${MY_BOARDS}`;
+  const work: MyWork = { boards: [], titles: [], asked: [] };
+  const { kept, states, messages } = await workAmong(sql, userId, [...onBoards, ...recent]);
   for (const b of onBoards) if (kept.has(b.id) && states.has(b.id)) work.boards.push({ state: states.get(b.id)!, title: clip(b.title, 120) });
   for (const t of recent) if (kept.has(t.id)) work.titles.push(clip(t.title, 120));
   for (const m of messages) if (m.role === "user" && kept.has(m.session_id) && work.asked.length < MY_QUESTIONS) work.asked.push(clip(m.content, 2000));
@@ -1251,7 +1268,7 @@ async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise
   // used here, never stored or sent.
   const work = await myWork(sql, userId);
   const mine = new Map<string, number>();
-  // Two nets (#874): whole conversations that are private or mixed are out already (theirWork, privacySort.ts), and of
+  // Two nets (#874): whole conversations that are private or mixed are out already (workAmong, privacySort.ts), and of
   // what is left only the work is looked at, line by line (privacyFirst.ts).
   const add = (text: string, weight: number) => { for (const w of wordsOf(workOnly(text).text)) mine.set(w, (mine.get(w) ?? 0) + weight); };
   for (const b of work.boards) add(boardText(openStateOf(b.state), b.title), 2);
