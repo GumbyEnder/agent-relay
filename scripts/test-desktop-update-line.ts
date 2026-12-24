@@ -144,6 +144,47 @@ pin(
   /updateState, available, checkedAt:\s*Date\.now\(\), error: null/.test(mainSource),
 );
 
+// ── The legs of #289 that ship beside the sentence (pinned, not re-proven) ──
+pin(
+  "settings.html loads update-line.js before its inline script (the module must exist at paint time)",
+  /<script src="\/buzzy\/update-line\.js"><\/script>\s*<script>/.test(settingsSource),
+);
+pin(
+  "main.mjs never auto-downloads (autoDownload = false — the owner presses Download)",
+  /updater\.autoDownload\s*=\s*false/.test(mainSource),
+);
+pin(
+  "install is a button action: beezilla:update:install is the only quitAndInstall caller (autoInstallOnAppQuit=false: closing the app installs nothing)",
+  /beezilla:update:install[\s\S]{0,400}quitAndInstall/.test(mainSource) && /updater\.autoInstallOnAppQuit\s*=\s*false/.test(mainSource),
+);
+pin(
+  "main.mjs gates the prerelease channel on BZ_UPDATE_PRERELEASE, off by default (issue #289)",
+  /updater\.allowPrerelease\s*=\s*process\.env\.BZ_UPDATE_PRERELEASE\s*===\s*"1"/.test(mainSource),
+);
+pin(
+  "main.mjs keeps the update payload under the app data root, never the install dir (#289)",
+  /Object\.defineProperty\(updater\.app,\s*"baseCachePath"/.test(mainSource) &&
+    /const payloadRoot = dirname\(supervisor\.dataDir\)/.test(mainSource),
+);
+const preloadSource = readFileSync(new URL("../desktop/preload.cjs", import.meta.url), "utf8");
+pin(
+  "preload.cjs bridges updates.{status,check,download,install} to the page",
+  /updates:\s*\{[\s\S]*?status[\s\S]*?check[\s\S]*?download[\s\S]*?install[\s\S]*?\}/.test(preloadSource),
+);
+const pkg = JSON.parse(readFileSync(new URL("../desktop/package.json", import.meta.url), "utf8"));
+pin(
+  "desktop/package.json depends on electron-updater and publishes a generic feed",
+  Boolean(pkg.dependencies?.["electron-updater"]) &&
+    Array.isArray(pkg.build?.publish) &&
+    pkg.build.publish.some((p: { provider?: string; url?: string }) => p.provider === "generic" && /releases\/download\/desktop-channel/.test(p.url ?? "")),
+);
+const releaseSource = readFileSync(new URL("../desktop/release.mjs", import.meta.url), "utf8");
+pin(
+  "release.mjs publishes latest.yml to the desktop-channel feed, manifest last",
+  /CHANNEL_TAG\s*=\s*"desktop-channel"/.test(releaseSource) &&
+    /upload[\s\S]*CHANNEL_TAG,\s*manifest,\s*"--clobber"/.test(releaseSource),
+);
+
 // The module must not reach for anything at load time — that is what keeps it
 // usable from a plain page and a plain test alike.
 const exported = Object.keys(loaded);

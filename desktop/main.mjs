@@ -988,6 +988,25 @@ async function installUpdater() {
   };
   updater.autoDownload = false;
   updater.autoInstallOnAppQuit = false;
+  // Issue #289: the payload belongs under %APPDATA%\BeeZilla (the app's data
+  // root), never in the install dir. electron-updater has no public knob for
+  // the cache root — it joins <baseCachePath>/<updaterCacheDirName ||
+  // app.name>, and baseCachePath is %LOCALAPPDATA% on Windows — so the
+  // adapter's getter is shadowed on the instance. The download helper is
+  // created lazily on the first download and reads it then; this runs before
+  // any check can answer.
+  try {
+    if (updater.app) {
+      const payloadRoot = dirname(supervisor.dataDir); // %APPDATA%\BeeZilla on Windows
+      Object.defineProperty(updater.app, "baseCachePath", {
+        configurable: true,
+        get: () => payloadRoot,
+      });
+      logLine(`[update] payload cache: ${payloadRoot} (never the install dir)`);
+    }
+  } catch (err) {
+    logLine(`[update] payload cache redirect failed (${err?.message ?? err}) — electron-updater default applies`);
+  }
   // BZ-D1: the GitHub provider resolved the release through `releases/latest`,
   // which is the newest NON-prerelease in this repo — the web release v0.3.0 —
   // so it asked for releases/download/v0.3.0/latest.yml and 404'd, forever.
@@ -1002,7 +1021,14 @@ async function installUpdater() {
     updater.setFeedURL({ provider: "generic", url: feedOverride, channel: "latest" });
     logLine(`[update] feed overridden by BZ_UPDATE_FEED_URL → ${feedOverride}`);
   }
-  updater.allowPrerelease = false;
+  // Prerelease channel option (issue #289): off by default — the fixed
+  // desktop-channel feed's latest.yml decides what ships. BZ_UPDATE_PRERELEASE=1
+  // opts the updater into prerelease resolution (honoured by the GitHub
+  // provider; the generic feed ignores it, so today's feed is unaffected).
+  updater.allowPrerelease = process.env.BZ_UPDATE_PRERELEASE === "1";
+  logLine(
+    `[update] prerelease channel: ${updater.allowPrerelease ? "on (BZ_UPDATE_PRERELEASE=1)" : "off — the feed decides"}`,
+  );
   try {
     const feedFile = join(process.resourcesPath ?? "", "app-update.yml");
     logLine(
@@ -1018,7 +1044,7 @@ async function installUpdater() {
   });
   updater.on("update-downloaded", (info) => {
     updateState = { ...updateState, downloaded: info?.version ?? null, downloading: null, error: null };
-    logLine(`[update] ${info?.version} downloaded — waiting for the owner`);
+    logLine(`[update] ${info?.version} downloaded (installed ${app.getVersion()}) — waiting for the owner`);
   });
   updater.on("error", (err) => {
     updateState = { ...updateState, downloading: null };
