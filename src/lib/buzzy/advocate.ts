@@ -36,7 +36,7 @@ import {
 } from "./hiveSide";
 import { readMode } from "./openBoards";
 import { makeGeneral, privateIn, safeToSend, whoIs, workOnly, type Who } from "./privacyFirst";
-import { listSkills, saveSkill, skillById, skillsFor, updateSkill, type Skill } from "./skills";
+import { listSkills, saveSkill, skillById, skillCalled, updateSkill, type Skill } from "./skills";
 
 // ── what it is after ─────────────────────────────────────────────────────
 
@@ -632,7 +632,7 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
     const honey = "honey" in mine ? mine.honey : 0;
     if (honey && (g.limits.onlyFree || (g.limits.honey !== null && honey > g.limits.honey))) continue;
     // They want something of the person's for it: only if there is such a thing.
-    const gives = "goods" in mine ? (await skillsFor(r.sql, r.userId, `${mine.goods.title} ${mine.goods.about}`, 1)).find((s) => s.source === "yours")?.id ?? null : null;
+    const gives = "goods" in mine ? (await skillCalled(r.sql, r.userId, mine.goods.title, mine.goods.about))?.id ?? null : null;
     if ("goods" in mine && !gives) continue;
     list.push({ talk: t.id, fit: Math.min(100, Number(p.fit)), honey, swap: "goods" in mine, record: t.card.side === "have" ? t.card.record : { taken: 0, worked: 0, returned: 0, stars: null, rated: 0 }, why: clean(p.why, 200, false), gives });
   }
