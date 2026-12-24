@@ -22,7 +22,7 @@
 
   var PRE_MS = 650;          // kept from before the first loud frame: the head of the first word
   var START_FRAMES = 3;      // loud frames (about 43 ms each) before it counts as someone speaking
-  var MIN_VOICED_MS = 130;   // less than this in all is a click, not a word
+  var MIN_VOICED_MS = 110;   // less than this in all is a click, not a word
   var YIELD_MS = 700;        // this much talking over the reply pauses it without waiting for words
   var END_OVER_MS = 450;     // quiet that ends a short sound over the reply
   var END_MS = 800;          // quiet that ends what someone is saying
@@ -77,7 +77,7 @@
    * io.changed()     hearing, ducked or queued changed
    */
   function create(io) {
-    var pre = [], preMs = 0, floor = 0.004, echo = 0, farPk = 0, hits = 0;
+    var pre = [], preMs = 0, floor = 0.004, echo = 0, farPk = 0, inE = 0, outE = 0, hits = 0;
     var clock = 0, lastPhase = "listening", spokeAt = 0, quietSince = 0;
     var cur = null, chain = Promise.resolve(), reading = 0, over = false;
     var said = [], sendAt = 0;
@@ -101,9 +101,19 @@
 
     // The share of the reply that comes back in, with the room's own noise taken off first.
     function back(rms, far) { return Math.min(ECHO_CAP, Math.max(0, rms - floor * 1.5) / far); }
+    // Learned from a stretch of sound, never from one frame: what comes in is a little later than
+    // what went out, so single frames give ratios four times too high, and a short "stop" is then
+    // taken for the reply.
+    function listenBack(rms, out, quick) {
+      if (out <= 0.005 && outE < 1e-4) return;
+      var a = quick ? 0.3 : 0.06;
+      inE += (rms * rms - inE) * a;
+      outE += (out * out - outE) * a;
+      if (outE > 4e-4) echo = Math.min(ECHO_CAP, Math.sqrt(Math.max(0, inE - floor * floor * 2) / outE));
+    }
     function threshold(far, inside) {
       var t = Math.min(FLOOR_MAX, Math.max(FLOOR_MIN, floor * 3));
-      if (far > 0.005) t = Math.max(t, floor * 1.5 + far * echo * 1.7);
+      if (far > 0.005) t = Math.max(t, floor * 1.5 + far * echo * 2);
       return inside ? t * 0.6 : t;
     }
 
@@ -114,14 +124,14 @@
       var rms = Math.sqrt(sq / chunk.length), phase = io.phase();
       // Sound takes a moment from the speaker to the microphone and rings on in the room, so the
       // reply is judged by its loudest in the last few frames, not by this instant.
-      var far = farPk = Math.max(io.far() || 0, farPk * 0.85);
+      var out = io.far() || 0, far = farPk = Math.max(out, farPk * 0.85);
       clock += ms;
       if (phase === "speaking" && lastPhase !== "speaking") spokeAt = clock;
       lastPhase = phase;
       var grace = phase === "speaking" && clock - spokeAt < GRACE_MS && !cur;
 
       if (grace) {
-        if (far > 0.05) echo = Math.max(echo, back(rms, far));
+        listenBack(rms, out, true);
         hits = 0;
       }
       var loud = !grace && rms > threshold(far, !!cur);
@@ -129,9 +139,9 @@
         pre.push(chunk); preMs += ms;
         while (preMs - (pre[0].length / io.rate) * 1000 > PRE_MS) { preMs -= (pre[0].length / io.rate) * 1000; pre.shift(); }
         if (!loud && far <= 0.005) floor += (rms - floor) * (rms < floor ? 0.3 : 0.02);
-        // What the reply sounds like coming back, forgotten slowly: the volume knob may have moved.
-        if (far > 0.05) echo = Math.max(echo * 0.9995, loud ? 0 : back(rms, far));
-        hits = loud ? hits + 1 : Math.max(0, hits - 1);
+        if (!loud) listenBack(rms, out, false);
+        // A frame far over the line counts double: "stop" has one short vowel, and it has to be heard.
+        hits = loud ? hits + (rms > threshold(far, false) * 2.5 ? 2 : 1) : Math.max(0, hits - 1);
         if (hits >= START_FRAMES) begin(phase);
       } else {
         cur.chunks.push(chunk); cur.ms += ms;
@@ -155,7 +165,7 @@
 
     function begin(phase) {
       stats.starts++;
-      cur = { chunks: pre.slice(), ms: preMs, voiced: hits * (pre[pre.length - 1].length / io.rate) * 1000, quiet: 0,
+      cur = { chunks: pre.slice(), ms: preMs, voiced: START_FRAMES * (pre[pre.length - 1].length / io.rate) * 1000, quiet: 0,
         over: phase === "speaking", from: phase, ratio: 0, ratioN: 0 };
       pre = []; preMs = 0; hits = 0;
       set("hearing", true);
@@ -196,7 +206,11 @@
       settle(phase === "speaking" ? io.phase() : phase);
     }
     // It was the reply after all: next time that much of it is not taken for a person.
-    function learn(u) { if (u.ratioN) echo = Math.min(ECHO_CAP, Math.max(echo, u.ratio / u.ratioN)); }
+    function learn(u) {
+      if (!u.ratioN || u.ratio / u.ratioN <= echo) return;
+      echo = u.ratio / u.ratioN;
+      inE = echo * echo * outE;
+    }
 
     // Sends what was said once nobody is talking and BeeZilla is free to take it.
     function settle(phase) {

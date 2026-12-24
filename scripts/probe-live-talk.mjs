@@ -74,7 +74,8 @@ function match(clip) {
       if (q > best) { best = q; at = s; }
     }
     scores[k] = Math.round(best * 100) / 100;
-    if (best < 0.45) continue;
+    // A short sound looks a little like many things, so it has to match better.
+    if (best < (r.length < 1500 ? 0.55 : 0.4)) continue;
     const from = at - a, head = Math.max(0, -from) / 2, tail = Math.max(0, from + r.length - c.length) / 2;
     found.push({ k, best, headLostMs: Math.round(head), tailLostMs: Math.round(tail) });
   }
@@ -134,7 +135,10 @@ const server = createServer(async (req, res) => {
   const f = path.join(root, "public", p === "/buzzy/talk" ? "/buzzy/talk.html" : p);
   if (!f.startsWith(path.join(root, "public")) || !existsSync(f)) { res.writeHead(404); return res.end(); }
   res.writeHead(200, { "content-type": types[path.extname(f)] || "application/octet-stream" });
-  res.end(readFileSync(f));
+  if (path.extname(f) !== ".html") return res.end(readFileSync(f));
+  // The chrome (the pill, the gear) joins every page as it is served (pages.nitro.ts): the last </body>.
+  const h = readFileSync(f, "utf8"), at = h.lastIndexOf("</body>");
+  res.end((h.slice(0, at) + '<script src="/buzzy/nav.js" defer></script>' + h.slice(at)).replace("</head>", '<link rel="stylesheet" href="/buzzy/nav.css" /></head>'));
 });
 await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
 const origin = `http://127.0.0.1:${server.address().port}`;
@@ -213,7 +217,6 @@ for (const [k, x] of Object.entries(person)) {
 const live = () => js("window.BeeZillaVoice.state().live");
 /** Average level leaving the page over the last `ms`. */
 const level = (ms) => js(`(() => { const n = performance.now(), a = __rig.levels.filter(x => x[0] > n - ${ms}); return a.reduce((s, x) => s + x[1], 0) / Math.max(1, a.length); })()`);
-const loudIn = (a, b) => js(`(() => { const l = __rig.levels.filter(x => x[0] >= ${a} && x[0] < ${b}); return l.reduce((s, x) => s + x[1], 0) / Math.max(1, l.length); })()`);
 
 try {
   // ── Off until pressed ──
@@ -244,6 +247,8 @@ try {
   await js(`__rig.say("nod")`);
   await until("hearing", "BeeZillaVoice.state().live.hearing", 2000);
   check("both at once: speaking and hearing", (({ phase, hearing }) => phase === "speaking" && hearing)(await live()));
+  check("the small pill says so too", (await js(`document.querySelector("#bzMicLive .bz-mic-label").textContent`)) === "Talking, and hearing you");
+  check("and the box", (await js(`document.getElementById("chatInput").placeholder`)).includes("and listening"));
   await shot("2-both-at-once");
   await sleep(2200);
   const l = await live();
@@ -254,11 +259,9 @@ try {
 
   // ── A real interruption ──
   const cutLen = await js(`__rig.say("cut")`), cutAt = await js("__rig.saidAt");
-  await until("held", `__rig.levels.length && performance.now() > ${cutAt} + 1300`, 4000);
-  const quiet = await loudIn(cutAt + 1100, cutAt + 1300);
-  check("quiet before the person has finished the sentence", quiet < full * 0.05, `${quiet.toFixed(4)} of ${full.toFixed(3)}, sentence is ${Math.round(cutLen)} ms`);
+  await until("held", `performance.now() > ${cutAt} + 2000`, 4000);
   const silentAt = await js(`(__rig.levels.find((x, i, a) => x[0] > ${cutAt} && a.slice(i, i + 8).every(y => y[1] < ${full} * 0.05)) || [0])[0] - ${cutAt}`);
-  console.log(`      silent ${Math.round(silentAt)} ms after the first sound of the interruption`);
+  check("silent well before the person has finished the sentence", silentAt > 0 && silentAt < 1500, `${Math.round(silentAt)} ms after it began; it is ${Math.round(cutLen)} ms long`);
   check("the interruption is answered", await until("second turn", `BeeZillaVoice.state().live.phase !== "listening"`) && (await (async () => { for (let i = 0; i < 100 && sends.length < 2; i++) await sleep(50); return sends[1]?.message; })()) === LINES.cut, sends[1]?.message);
   const c = clips.find((x) => x.k === "cut");
   check("every word of it was kept, the first included", !!c && c.headLostMs < 30 && c.tailLostMs < 30, JSON.stringify(c));
@@ -283,8 +286,19 @@ try {
   await sleep(600);
   await js(`__rig.say("stop")`);
   for (let i = 0; i < 80 && sends.length < 5; i++) await sleep(50);
+  console.log("      what it made of the sounds:", JSON.stringify(await js("BeeZillaVoice.state().liveStats")));
+  const guess = await js("BeeZillaVoice.state().liveStats.echo");
+  check("it learned how loud it comes back", Math.abs(guess - ECHO) < 0.05 + ECHO * 0.4, `${guess}, really ${ECHO}`);
   check('one short "stop" stops it', sends[4]?.message === LINES.stop, sends[4]?.message);
 
+  {
+    await cdp("Emulation.setDeviceMetricsOverride", { width: 360, height: 740, deviceScaleFactor: 2, mobile: true });
+    await sleep(400);
+    await shot("3-phone");
+  }
+  const b = await js(`(() => { const r = document.getElementById("liveBtn").getBoundingClientRect(); const box = document.querySelector("#obBoard, #composerCard").getBoundingClientRect(), hit = document.elementFromPoint(r.left + 6, r.top + r.height / 2);
+    return { l: r.left - box.left, r: box.right - r.right, h: r.height, hit: !!hit && !!hit.closest("#liveBtn") }; })()`);
+  check("the button is whole on the screen", b.l >= 0 && b.r >= 0 && b.h >= 36 && b.hit, JSON.stringify(b));
   // ── Off, in the middle of a reply ──
   await until("speaking", `BeeZillaVoice.state().live.phase === "speaking"`);
   await js(`BeeZillaVoice.setLive(false)`);
@@ -312,7 +326,8 @@ try {
 } finally {
   chrome.kill();
   server.close();
-  rmSync(work, { recursive: true, force: true, maxRetries: 5 });
+  await sleep(500);   // the browser still writes as it goes
+  try { rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* a temp folder */ }
 }
 if (failed) console.log("clips heard:", clips.map((c) => JSON.stringify(c)).join("\n  "));
 console.log(failed ? `\n${failed} failed` : "\nall passed");

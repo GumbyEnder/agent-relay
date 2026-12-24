@@ -2551,6 +2551,7 @@
    *   - BeeZilla is talking    · Interrupt cuts the reply short and listens again
    *                              (the one-click barge-in the header chip used to
    *                              offer; Talk's own mic button ends the session)
+   *   - Talking, and listening · Live talk: both at once (docs/full-duplex-voice-split.md)
    *   - Mic paused             · after a reload the session waits, ARMED, for the
    *                              next touch anywhere (talk.html) — said, not hidden
    */
@@ -2568,8 +2569,16 @@
       var speaking = on && !!(st && st.speaking);
       live.hidden = !(on || armed);
       live.classList.toggle("paused", armed);
-      label.textContent = speaking ? "BeeZilla is talking" : on ? "Listening" : "Mic paused";
-      live.title = speaking
+      // Live talk (voice-duplex.js): the mic is open the whole time, so the pill never says it is off.
+      var duplex = on && st.live && st.live.on ? st.live : null;
+      label.textContent = duplex
+        ? duplex.phase === "speaking" ? (duplex.hearing ? "Talking, and hearing you" : "Talking, and listening")
+          : duplex.phase === "thinking" ? "Thinking, and listening"
+            : duplex.hearing ? "Hearing you" : "Live talk"
+        : speaking ? "BeeZilla is talking" : on ? "Listening" : "Mic paused";
+      live.title = duplex
+        ? "Live talk: BeeZilla hears you on every page, also while it talks. Stop ends it"
+        : speaking
         ? "Your mic is off while BeeZilla talks. Interrupt to speak now, or Stop to end"
         : on
           ? "BeeZilla can hear you on every page until you press Stop"

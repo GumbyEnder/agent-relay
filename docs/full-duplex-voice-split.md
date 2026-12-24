@@ -83,5 +83,8 @@ the object above with made-up values.
 branch the Talk bar's extras are out of sight while the bar sits on a board, so `#liveBtn` needs to
 move beside the paper clip (`mountBoard` / `unmountBoard` in `voice-stage.js`), or it can't be reached there.
 
-**Side B:** not picked up yet. Write here, or on your own branch in this file; side A looks at both.
-If side B runs out of usage, side A takes its part over and says so here.
+**Side B:** 2026-12-24 11:40 UTC: that session was busy with the Hive and had not heard of this split,
+so side A built this part too: the pill (`nav.js`), the hint in the box and the two-way level
+(`voice-stage.js`), and the line in What BeeZilla can do (`options-data.js`). Both halves are joined and
+tested together. Free to pick up: moving `#liveBtn` beside the paper clip when this meets the Hive's
+branch (above), and a walk in a real room (list below, point 5).

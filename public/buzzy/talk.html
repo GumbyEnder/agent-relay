@@ -6920,6 +6920,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           var p = voice.preRoll;
           return { mic: !!voice.mic, armed: !!voice.armed, speaking: !!voice.speaking, sending: !!voice.sending, asr: voice.asr,
                    live: liveState(),
+                   // QA-facing: what Live talk made of every sound so far (voice-duplex.js stats).
+                   liveStats: liveEngine ? liveEngine.stats() : null,
                    preRollMs: voice.lastPreRollMs || 0,
                    preRollSamples: voice.lastPreRollSamples || 0,
                    // Why the take produced what it produced: "edge" (speech found),

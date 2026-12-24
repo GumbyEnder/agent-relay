@@ -81,6 +81,8 @@
     }
     if (restingPlaceholder === null) restingPlaceholder = input.getAttribute("placeholder") || "";
     var words = v.note ? v.note
+      : v.live ? (v.speaking ? "BeeZilla is talking, and listening. Just talk to cut in."
+        : v.sending ? "Thinking… You can add to it." : "Live — just talk. Each sentence goes by itself.")
       : v.speaking ? "BeeZilla is talking. Press Pause to stop it."
         : v.sending ? "Thinking…"
           : v.paused ? "Paused. Press Continue when you're ready."
@@ -128,6 +130,9 @@
     if (!voiceOn() || !levelCanvas) { dropMeter(); return; }
     var v = state();
     var level = v.speaking ? outLevel : v.sending ? 0.18 : micLevel();
+    // Live talk goes both ways at once, so the bars do too: BeeZilla above the line, you below it.
+    var yours = v.live ? micLevel() : 0;
+    if (v.live && !v.speaking) level = 0;
     var dpr = window.devicePixelRatio || 1;
     var w = levelCanvas.clientWidth || 26, h = levelCanvas.clientHeight || 18;
     if (levelCanvas.width !== Math.round(w * dpr)) {
@@ -147,6 +152,12 @@
       heights[i] += (target - heights[i]) * 0.35;
       var bh = Math.max(3, heights[i] * h);
       g.fillStyle = "#141414";
+      if (v.live) {
+        var down = Math.max(1.5, Math.min(1, Math.max(0.1, yours * shape * wobble * 1.4)) * h / 2);
+        g.fillRect(i * gap + (gap - bw) / 2, h / 2 - Math.max(1.5, bh / 2), bw, Math.max(1.5, bh / 2));
+        g.fillRect(i * gap + (gap - bw) / 2, h / 2 + 1, bw, down - 1);
+        continue;
+      }
       // Square-ended bars: nothing in BeeZilla is rounded (owner, 2026-12-16).
       g.fillRect(i * gap + (gap - bw) / 2, (h - bh) / 2, bw, bh);
     }
