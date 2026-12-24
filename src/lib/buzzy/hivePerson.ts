@@ -13,7 +13,7 @@ import {
   askAboutCard, askForGoal as startGoal, goalsOf, stopGoal, talkById, talksOf, type Goal, type OwnTalk,
 } from "./advocate";
 import { allowanceFor } from "./advocateShare";
-import { waitingAsks } from "./approvals";
+import { waitingAsks, type Ask } from "./approvals";
 import { listBoardRecipes, opensAt } from "./boardRecipes";
 import { notFound, reply, said, wrongMethod, type PersonRoute, type Reply } from "./door";
 import { hiveKeysRoute } from "./hiveAgentKeys";
@@ -191,9 +191,12 @@ export const hivePersonRoute: PersonRoute = async (sql, userId, method, rest, bo
 
 // ── for BeeZilla in a conversation (hiveTools.ts) ────────────────────────
 
-export async function askForGoal(sql: Sql, userId: string, q: { side: "need" | "have"; words: string; kind?: "work" }): Promise<{ ok: true; says: string } | { ok: false; code: string; error: string }> {
+/** `ask`: they only asked a question, so they read the words before any of it goes out. `waits`: that question to them. */
+export async function askForGoal(sql: Sql, userId: string, q: { side: "need" | "have"; words: string; kind?: "work"; ask?: boolean }): Promise<{ ok: true; says: string; waits?: Ask } | { ok: false; code: string; error: string }> {
   const out = await startGoal(sql, userId, q);
-  return out.ok ? { ok: true, says: out.says } : out;
+  if (!out.ok) return out;
+  const waits = q.side === "need" && out.ask ? (await waitingAsks(sql, userId)).find((a) => a.id === out.ask) : undefined;
+  return { ok: true, says: out.says, ...(waits ? { waits } : {}) };
 }
 /** Something they got there: its name is a stranger's, `about` is what they were looking for, and `link` is where it opens. */
 export interface GotIt { title: string; about: string; link: { label: string; href: string } }

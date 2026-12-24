@@ -77,6 +77,8 @@ export interface NewAsk {
   no?: string;
   /** The same question is never waiting twice. */
   dedupe?: string;
+  /** Asked even when they said "always yes" to this kind: that yes was to BeeZilla's careful words, and these are something else. */
+  each?: boolean;
 }
 export type Handler = (sql: Sql, userId: string, data: Record<string, unknown>, ask: Ask) => Promise<string>;
 
@@ -427,7 +429,8 @@ export async function askFirst(sql: Sql, userId: string, ask: NewAsk): Promise<{
       SELECT id FROM buzzy_approvals WHERE user_id = ${userId} AND dedupe = ${q.dedupe} AND status = 'waiting' LIMIT 1`)[0];
     if (same) return { state: "waiting", id: same.id };
     const { rules, upTo } = await standingAnswers(sql, userId);
-    const state = decide(rules, upTo, q.category, q.risk);
+    const standing = decide(rules, upTo, q.category, q.risk);
+    const state = standing === "approved" && ask.each ? "waiting" : standing;
     if (state === "refused") return { state, id: await refuse(sql, userId, q) };
     const row = await write(sql, userId, q, state);
     if (!row) continue; // Somebody asked the very same thing a moment ago: find that one.

@@ -18,6 +18,17 @@ export const WHO_YOU_ARE =
   "anything about their health, religion, family, politics or home. Never promise what you can't do. Write short, plain, friendly " +
   "sentences. Answer with ONE JSON object and nothing else, unless you are asked for Markdown." + UNTRUSTED_RULE;
 
+// ── what comes back from a model, as it may have written it ──────────────
+
+/** A number as a model may write it: 2, "2", "card 2". */
+export const num = (v: unknown): number => (typeof v === "number" ? v : Number(/-?\d+(?:\.\d+)?/.exec(String(v ?? ""))?.[0] ?? NaN));
+/** Out of a hundred, also as "90%" or 0.9. */
+export const outOf100 = (v: unknown): number => { const n = num(v); return Math.max(0, Math.min(100, n > 0 && n < 1 ? n * 100 : n || 0)); };
+/** A list, also when a model left the brackets away. */
+export const listOf = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v : v && typeof v === "object" ? [v] : []).filter((x) => x && typeof x === "object") as Array<Record<string, unknown>>;
+/** Only a clear yes is one. */
+export const isTrue = (v: unknown): boolean => v === true || String(v).trim().toLowerCase() === "true";
+
 const HOW_OFTEN = "always|never|often|usually|sometimes|regularly|already|also|now|still|just|clearly|really|only";
 const FOR_YOU: Record<string, string> = { has: "have", is: "are", was: "were", does: "do", goes: "go", "hasn't": "haven't", "isn't": "aren't", "wasn't": "weren't", "doesn't": "don't" };
 const verbForYou = (v: string): string =>
