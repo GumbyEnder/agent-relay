@@ -18,6 +18,7 @@ import type { H3Event } from "h3";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { openpanelClientId } from "@/lib/analytics-id";
+import { askAnalytics } from "./pageAnalytics";
 
 /**
  * Product analytics for the static pages.
@@ -32,6 +33,10 @@ import { openpanelClientId } from "@/lib/analytics-id";
  * trusted to keep their own copy honest. The shim is OpenPanel's documented
  * script-tag snippet verbatim — the queue-proxy shape matters, since op1.js drains
  * whatever window.op.q already holds before it initialises.
+ *
+ * Who gets it: pageAnalytics.ts. `filter` is OpenPanel's own option, asked before every
+ * event it sends: a page that was already open when Lockdown was switched on (privacy.js
+ * writes "bz.privacy", in this tab or another) stops counting from that moment.
  */
 const opSnippet = (host: string | undefined) =>
   [
@@ -45,7 +50,7 @@ const opSnippet = (host: string | undefined) =>
     // op, and keep the IIFE so a throw cannot take the page's later scripts with it.
     "(function(){",
     "if(typeof window.op!=='function'){window.op=function(){var n=[];return new Proxy(function(){arguments.length&&n.push([].slice.call(arguments))},{get:function(t,r){return\"q\"===r?n:function(){n.push([r].concat([].slice.call(arguments)))}} ,has:function(t,r){return\"q\"===r}}) }();}",
-    `try{window.op('init',{clientId:'${openpanelClientId(host)}',trackScreenViews:true,trackOutgoingLinks:false,trackAttributes:true});}catch(err){if(window.console)console.warn('[analytics] op init skipped:',err&&err.message);}`,
+    `try{window.op('init',{clientId:'${openpanelClientId(host)}',trackScreenViews:true,trackOutgoingLinks:false,trackAttributes:true,filter:function(){try{return localStorage.getItem('bz.privacy')!=='lockdown'}catch(e){return true}}});}catch(err){if(window.console)console.warn('[analytics] op init skipped:',err&&err.message);}`,
     "})();",
     "</script>",
     '<script src="https://openpanel.dev/op1.js" defer async></script>',
@@ -152,6 +157,25 @@ async function signedIn(event: H3Event): Promise<boolean> {
   }
 }
 
+const isLocalApp = () => (process.env.BZ_RUNTIME ?? "").trim().toLowerCase() === "local";
+
+/** How long a page waits for "may this view be counted?" Longer than this, and it is not counted. */
+const ANALYTICS_CHECK_MS = 300;
+
+async function wantsAnalytics(event: H3Event): Promise<boolean> {
+  const answer = askAnalytics({ local: isLocalApp(), cookie: getHeader(event, "cookie") }, {
+    userId: async () => {
+      const { getSessionUserFromHeaders } = await import("@/lib/auth/verify.server");
+      return (await getSessionUserFromHeaders(event.req.headers))?.id ?? null;
+    },
+    inLockdown: async (userId) => {
+      const [{ getSql }, { lockdownNow }] = await Promise.all([import("@/lib/db"), import("./lockdown")]);
+      return lockdownNow(await getSql(), userId);
+    },
+  });
+  return (await answerWithin(answer, ANALYTICS_CHECK_MS)) === true;
+}
+
 /**
  * The BeeZilla app on a computer (BZ_RUNTIME=local) brings the person's cloud account down by
  * itself (cloudSync.ts). The app opens a page first, so the first page it is served starts it,
@@ -161,7 +185,7 @@ let cloudPullerAsked = false;
 function startCloudPuller(): void {
   if (cloudPullerAsked) return;
   cloudPullerAsked = true;
-  if ((process.env.BZ_RUNTIME ?? "").trim().toLowerCase() !== "local") return;
+  if (!isLocalApp()) return;
   void import("./cloudSyncLocal").then((m) => m.ensureCloudPuller()).catch((e) => {
     cloudPullerAsked = false;
     console.warn("[cloud-sync] could not start:", e instanceof Error ? e.message : e);
@@ -384,7 +408,7 @@ export default defineEventHandler(async (event) => {
   }
   // Analytics rides the same serve-time seam as nav.js, and is skipped when the
   // page already carries the snippet so a double-include cannot double-count.
-  if (!containsDeviceCode && !page.includes("openpanel.dev/op1.js")) {
+  if (!containsDeviceCode && !page.includes("openpanel.dev/op1.js") && (await wantsAnalytics(event))) {
     const at = page.lastIndexOf("</body>");
     // Host, not the build: this one process answers beezilla.net and
     // app.devboards.ai, and only the request knows which project it is.
