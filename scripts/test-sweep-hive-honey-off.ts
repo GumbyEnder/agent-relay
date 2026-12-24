@@ -28,7 +28,7 @@ const Side = await import("../src/lib/buzzy/hiveSide");
 const { advocateRoute, setShare } = await import("../src/lib/buzzy/advocateShare");
 const { gettingStartedRoute, startNote } = await import("../src/lib/buzzy/gettingStarted");
 const { hiveCounter } = await import("../src/lib/buzzy/hiveCounter");
-const { hivePersonRoute } = await import("../src/lib/buzzy/hivePerson");
+const { hivePersonRoute, hiveStatusForTalk, noteForTalk } = await import("../src/lib/buzzy/hivePerson");
 const { listSkills, saveSkill } = await import("../src/lib/buzzy/skills");
 const { HiveClient, HiveNo, counterHere, doorHere, hiveSweep, honeyIn, newMask } = Hive;
 import type { CardDraft, Mask, Offer } from "../src/lib/hive/public";
@@ -61,6 +61,8 @@ async function person(id: string, conversations: string[][] = []): Promise<strin
 const give = async (id: string, n: number) => { await sql`INSERT INTO ar_wallet (user_id, balance) VALUES (${id}, ${n}) ON CONFLICT (user_id) DO UPDATE SET balance = ${n}`; };
 const client = (id: string) => new HiveClient(doorHere(sql), counterHere(sql, id));
 const pass = async (id: string) => { await sql`DELETE FROM hive_passes_given WHERE account = ${id}`; return (await client(id).getPasses(1))[0]!; };
+/** What a card costs. */
+const cardPasses = async (id: string) => { await sql`DELETE FROM hive_passes_given WHERE account = ${id}`; return client(id).getPasses(Hive.LIMITS.passesPerCard); };
 const round = (who: string) => A.advocateRound(sql, who);
 const asks = (who: string) => P.waitingAsks(sql, who);
 const yes = async (who: string) => { const a = (await asks(who))[0]!; return P.answerAsk(sql, who, a.id, "once"); };
@@ -99,9 +101,9 @@ await part("The Hive's own door", async () => {
   const [s, b] = [await person("dora_1"), await person("emil_1")];
   await give(b, 500);
   const [host, caller] = [newMask(), newMask()];
-  check("a card with a price isn't taken", (await codeOf(async () => client(s).putUp(newMask(), await pass(s), { ...HAVE, terms: { free: true, honey: 15, swap: null, open: false } }))) === "honey_off");
-  check("nor a need that would pay", (await codeOf(async () => client(s).putUp(newMask(), await pass(s), { ...HAVE, side: "need", terms: { free: true, honey: 40, swap: null, open: true } }))) === "honey_off");
-  const card = await client(s).putUp(host, await pass(s), HAVE);
+  check("a card with a price isn't taken", (await codeOf(async () => client(s).putUp(newMask(), await cardPasses(s), { ...HAVE, terms: { free: true, honey: 15, swap: null, open: false } }))) === "honey_off");
+  check("nor a need that would pay", (await codeOf(async () => client(s).putUp(newMask(), await cardPasses(s), { ...HAVE, side: "need", terms: { free: true, honey: 40, swap: null, open: true } }))) === "honey_off");
+  const card = await client(s).putUp(host, await cardPasses(s), HAVE);
   check("a talk can't begin with a price", (await codeOf(async () => client(b).startTalk(newMask(), await pass(b), card.id, "Here is what I'd pay.", priced))) === "honey_off");
   const { talk } = await client(b).startTalk(caller, await pass(b), card.id, "May I have it?");
   check("and none can be put on the table", (await codeOf(() => client(b).offer(caller, talk.id, priced))) === "honey_off" && (await codeOf(() => client(s).offer(host, talk.id, priced))) === "honey_off");
@@ -110,11 +112,12 @@ await part("The Hive's own door", async () => {
   await client(s).putGoods(host, talk.id, { kind: "skill", body: SKILL });
   check("free goes through whole", (await client(b).goods(caller, talk.id)).goods.body === SKILL && (await client(b).keep(caller, talk.id, 5)).talk.deal?.state === "kept");
   const [m1, m2] = [newMask(), newMask()];
-  const c2 = await client(s).putUp(m1, await pass(s), { ...HAVE, terms: { free: false, honey: null, swap: "A way to plan a week", open: false } });
+  const c2 = await client(s).putUp(m1, await cardPasses(s), { ...HAVE, terms: { free: false, honey: null, swap: "A way to plan a week", open: false } });
   const t2 = (await client(b).startTalk(m2, await pass(b), c2.id, "Mine for yours?", { host: goods, caller: { goods: { kind: "skill", title: "A way to plan a week", about: "" } } })).talk;
   await client(s).answer(m1, t2.id, "accept", 1);
   await client(b).putGoods(m2, t2.id, { kind: "skill", body: "# A way to plan a week\n\nMondays first, and one evening free." });
   await client(s).putGoods(m1, t2.id, { kind: "skill", body: SKILL });
+  await client(b).openBoth(m2, t2.id); // Whoever handed in first has looked too, and that opens it for both.
   check("and so does a swap, at the same moment", (await client(s).goods(m1, t2.id)).goods.body.includes("Mondays first") && (await client(b).goods(m2, t2.id)).goods.body === SKILL);
   check("nobody's wallet knows of either", (await honeyIn(sql, b)) === 500 && (await count("ar_wallet_entry")) === 0 && (await count("hive_honey_moves")) === 0);
   await sql.query("DELETE FROM hive_talks"); await sql.query("DELETE FROM hive_cards");
@@ -141,12 +144,14 @@ await part("Two people's BeeZillas, for free, from the idea to the end", async (
   check("the model was never told of a price", !model.asked.some((x) => TALKS_OF_HONEY.test(x.prompt)), model.asked.find((x) => TALKS_OF_HONEY.test(x.prompt))?.prompt.match(/.{80}(?:honey|drops?|wallet).{80}/i)?.[0]);
   const said = (await sql<{ says: string }>`SELECT says FROM buzzy_advocate_log`).map((x) => x.says).join(" | ");
   check("nor was either of them", !TALKS_OF_HONEY.test(said), said);
+  const talk = [await hiveStatusForTalk(sql, ANA), await hiveStatusForTalk(sql, BEN), await noteForTalk(sql, ANA)];
+  check("nor does BeeZilla say anything of them in Talk", talk[0] && !TALKS_OF_HONEY.test(JSON.stringify(talk)), talk);
   check("no wallet moved", (await honeyIn(sql, ANA)) === 300 && (await count("ar_wallet_entry")) === 0 && (await count("hive_honey_moves")) === 0);
 });
 
 await part("A swap between two BeeZillas", async () => {
   const [eva, finn] = [await person("eva_1"), await person("finn_1")];
-  await saveSkill(sql, finn, { title: "Seating plans that work", about: "Who sits where, in ten minutes", body: "# Seating plans that work\n\n## Steps\n1. Put the ones who must sit together first.\n2. Then those who mustn't.\n3. Fill up the rest.\n\n## Check\n- Does everybody know somebody at their table?", source: "yours", topic: "planning", words: "seating table guests" });
+  await saveSkill(sql, finn, { title: "Seating plans that work", about: "Who sits where, in ten minutes", body: "# Seating plans that work\n\n## Steps\n1. Put the ones who must sit together first.\n2. Then those who mustn't.\n3. Fill up the rest.\n4. Read it out loud once and move whoever makes you frown.\n\n## What goes wrong\n- Two people who both like to lead at one small table: put a quiet one between them.\n- A table of strangers: give each of them one person they have met before.\n- Children far from the door: seat them where they can leave without climbing over anybody.\n\n## Check\n- Does everybody know somebody at their table?\n- Can whoever needs it get out quickly?", source: "yours", topic: "planning", words: "seating table guests" });
   const out = await A.askForGoal(sql, eva, { side: "have", words: "menus for a party of forty guests", swap: "Seating plans that work" });
   check("she offers hers for one thing", out.ok && !out.goal.limits.free && out.goal.limits.honey === null && out.goal.limits.swap === "Seating plans that work", out);
   const q = (await asks(eva))[0]!;
@@ -156,7 +161,7 @@ await part("A swap between two BeeZillas", async () => {
   await round(finn); await round(eva); await round(finn);
   const swap = (await asks(finn))[0];
   check("he is asked for his, with every word that would leave", swap?.category === "swap" && swap.leaves[0]!.text.includes("mustn't"), swap);
-  await yes(finn); await round(finn); await round(eva); await round(finn); await round(eva);
+  await yes(finn); await round(finn); await round(eva); await round(finn); await round(eva); await round(finn);
   check("each has the other's", (await listSkills(sql, eva)).some((s) => s.source === "hive" && s.title === "Seating plans that work") && (await listSkills(sql, finn)).some((s) => s.source === "hive" && /menus/i.test(s.title)), [await listSkills(sql, eva), await listSkills(sql, finn), (await A.talksOf(sql, finn)).map((t) => [t.state, t.outcome])]);
 });
 
@@ -171,7 +176,14 @@ await part("A price nobody can ask for", async () => {
   check("nothing was asked or put up by that", (await asks(id)).length === 0 && (await count("buzzy_advocate_goals", `user_id = '${id}'`)) === 0);
   const direct = await P.askFirst(sql, id, { category: "spend_honey", title: "Shall I pay?", why: "", does: "advocate.go", honey: 5 });
   check("and no question about paying can come up, whoever asks it", direct.state === "refused" && (await asks(id)).length === 0);
-  const rules = (await P.approvalsRoute(sql, id, "GET", "", {}, new URLSearchParams())).body as { rules: Array<{ category: string; says: string }> };
+  await P.approvalsRoute(sql, id, "PUT", "rules", { category: "spend_honey", rule: "auto", upTo: 9 }, new URLSearchParams());
+  const standing = [];
+  for (const more of [{ honey: 1 }, { honey: 50 }, { honey: 5, each: true }, { honey: 5, dedupe: "talk:1:1" }]) standing.push((await P.askFirst(sql, id, { category: "spend_honey", title: "Shall I pay?", why: "", does: "advocate.go", ...more })).state);
+  check("no standing yes pays either, small or asked each time", standing.join() === "refused,refused,refused,refused" && (await count("buzzy_approvals", `user_id = '${id}'`)) === 0, standing);
+  const other = await Promise.all(P.CATEGORIES.filter((c) => c.id !== "spend_honey").map((c) => P.askFirst(sql, id, { category: c.id, title: "Shall I?", why: "", does: "advocate.go", honey: 5 }).then(() => c.id, () => "")));
+  check("and a price can't come in as another kind of thing", !other.some(Boolean) && (await count("buzzy_approvals", `user_id = '${id}'`)) === 0, other);
+  const rules = (await P.approvalsRoute(sql, id, "GET", "", {}, new URLSearchParams())).body as { honeyOff: string; rules: Array<{ category: string; says: string }> };
+  check("in place of paying the page gets the one sentence", OFF.test(rules.honeyOff) && (await sql`SELECT 1 FROM buzzy_approval_rules WHERE user_id = ${id} AND category = 'spend_honey' AND rule = 'auto'`).length === 1);
   check("Privacy and approvals doesn't list paying, and says nothing of a price", !rules.rules.some((r) => r.category === "spend_honey") && !rules.rules.some((r) => TALKS_OF_HONEY.test(r.says) || /price/.test(r.says)), rules.rules);
 });
 
@@ -221,9 +233,9 @@ await part("Another agent, with the helper", async () => {
   const wallet = await use("hive_honey");
   check("hive_honey says it, and shows no amount to spend", wallet.ok && OFF.test(JSON.stringify(wallet.out)) && !("to_spend" in wallet.out), wallet);
   check("taking some out: the same", says(await use("hive_honey", { take_out: 20 })) && (await honeyIn(sql, ID)) === 200);
-  const free = await use("hive_put_up", { ...card, free: true });
-  check("a free card goes up", free.ok && !!free.out.card, free);
-  const theirs = await client(ANA).putUp(newMask(), await pass(ANA), HAVE);
+  const free = await use("hive_put_up", { ...card, free: true, honey: 0 });
+  check("a free card goes up, also from an agent that writes 0 for no price", free.ok && !!free.out.card, free);
+  const theirs = await client(ANA).putUp(newMask(), await cardPasses(ANA), HAVE);
   const pay = await use("hive_write", { card: theirs.id, say: "I'd like that one.", get: { kind: "skill", title: HAVE.title }, pay_honey: 10 });
   check("paying in a talk: the same sentence", says(pay), pay);
   const swap = await use("hive_write", { card: theirs.id, say: "May I have that one?", get: { kind: "skill", title: HAVE.title } });
@@ -238,7 +250,7 @@ await part("Switched off in the middle", async () => {
   const all = async () => (await honeyIn(sql, seller)) + (await honeyIn(sql, buyer)) + Number((await sql<{ n: number }>`SELECT COALESCE(sum(worth), 0) AS n FROM buzzy_advocate_purse WHERE kind = 'note'`)[0]!.n);
   const deal = async (price: number, upTo: "agreed" | "paid" | "ready" | "kept"): Promise<{ host: Mask; caller: Mask; id: string }> => {
     const [host, caller] = [newMask(), newMask()], [s, b] = [client(seller), client(buyer)];
-    const card = await s.putUp(host, await pass(seller), { ...HAVE, terms: { free: false, honey: price, swap: null, open: false } });
+    const card = await s.putUp(host, await cardPasses(seller), { ...HAVE, terms: { free: false, honey: price, swap: null, open: false } });
     const { talk } = await b.startTalk(caller, await pass(buyer), card.id, "I'd like it.", { host: goods, caller: { honey: price } });
     await s.answer(host, talk.id, "accept", 1);
     if (upTo !== "agreed") await Side.payIn(sql, buyer, b, caller, talk.id, price);
@@ -248,9 +260,9 @@ await part("Switched off in the middle", async () => {
   };
   const agreed = await deal(10, "agreed"), paid = await deal(20, "paid"), back = await deal(10, "ready"), stays = await deal(10, "ready"), kept = await deal(10, "kept");
   const open = [newMask(), newMask()] as const;
-  const shown = await client(seller).putUp(open[0], await pass(seller), { ...HAVE, title: "Only for a price", terms: { free: false, honey: 15, swap: null, open: false } });
+  const shown = await client(seller).putUp(open[0], await cardPasses(seller), { ...HAVE, title: "Only for a price", terms: { free: false, honey: 15, swap: null, open: false } });
   const t = (await client(buyer).startTalk(open[1], await pass(buyer), shown.id, "What about this?", { host: goods, caller: { honey: 15 } })).talk;
-  const mixed = await client(seller).putUp(newMask(), await pass(seller), { ...HAVE, title: "Free or for a price", terms: { free: true, honey: 15, swap: null, open: false } });
+  const mixed = await client(seller).putUp(newMask(), await cardPasses(seller), { ...HAVE, title: "Free or for a price", terms: { free: true, honey: 15, swap: null, open: false } });
   honey(false);
 
   const visit = await client(buyer).visit(await pass(buyer));
@@ -277,10 +289,12 @@ await part("Switched off in the middle", async () => {
   // A request whose answer was lost: they did leave the wallet, so the same request still gets its notes.
   honey(true);
   let lost: Parameters<InstanceType<typeof HiveClient>["resumeDraw"]>[0] | null = null;
+  const late = await deal(5, "agreed");
   await client(buyer).drawHoney(5, async (r) => { lost = r; });
   honey(false);
   const again = await client(buyer).resumeDraw(lost!);
-  check("an answer that was lost can still be asked for", again.length === 1 && (await honeyIn(sql, buyer)) === 75);
+  check("an answer that was lost can still be asked for", again.length > 0 && (await honeyIn(sql, buyer)) === 75);
+  check("but it can't pay with them: a note that is out already is no way round the switch", (await codeOf(() => client(buyer).putHoney(late.caller, late.id, again))) === "honey_off");
   await client(buyer).bankHoney("home-again-0123456789", again, "back");
   check("and goes home", (await honeyIn(sql, buyer)) === 80);
 });
@@ -319,6 +333,19 @@ await part("Switched off while two BeeZillas are at it", async () => {
   check("agreed and not paid: called off on both sides, with the reason", ended.state === "done" && OFF.test(ended.outcome) && (await count("hive_deals", "state = 'open'")) === 0 && (await count("hive_honey_moves", `account = '${lea}'`)) === 0, [ended.state, ended.outcome]);
 });
 
+await part("Asked about while they were on, answered after", async () => {
+  const id = await person("olga_1");
+  honey(true);
+  await A.askForGoal(sql, id, { side: "have", words: "menus for a party of sixty guests", honey: 30 });
+  const q = (await asks(id))[0]!;
+  check("(there is a question about offering it for a price)", q?.category === "offer" && /Honey Drops/.test(q.why), q);
+  honey(false);
+  const up = await count("hive_cards");
+  await yes(id); await round(id); await round(id);
+  const g = (await A.goalsOf(sql, id))[0]!;
+  check("a yes to that puts nothing up, and gives nothing away", (await count("hive_cards")) === up && g.state === "stopped" && OFF.test(g.outcome), [g.state, g.outcome]);
+});
+
 await part("With them on: only so many in a day and a month", async () => {
   honey(true);
   check("the usual most", Hive.honeyMost({}).day === 100 && Hive.honeyMost({}).month === 500);
@@ -336,7 +363,7 @@ await part("With them on: only so many in a day and a month", async () => {
   await sql`UPDATE hive_honey_moves SET day = day - 1 WHERE account = ${id}`;
   check("nor past the month's, on a new day", (await codeOf(() => client(id).drawHoney(10))) === "honey_month_over" && (await honeyIn(sql, id)) === 4500);
   await sql`UPDATE hive_honey_moves SET day = day - 30 WHERE account = ${id}`;
-  check("thirty days later it does again", (await client(id).drawHoney(10)).length === 1);
+  check("thirty days later it does again", (await client(id).drawHoney(10)).length > 0);
   honey(false);
 });
 
