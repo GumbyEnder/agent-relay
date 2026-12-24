@@ -479,9 +479,12 @@ try {
     await setMode(p.id, "lockdown");
     // A flow is accepted and its web step is refused, so the refusal is in the run and not in the answer.
     assert.deepEqual((await each()).map((x) => x.replace(/, says Lockdown$/, "")), paths.map((x) => `${x} nothing sent`));
-    const letter = (await sql<{ status: string; receipt: unknown }>`SELECT status, receipt FROM buzzy_outbound_actions WHERE user_id = ${p.id}`)[0]!;
-    assert.equal(letter.status, "blocked");
-    assert.match(JSON.stringify(letter.receipt), /"code":"lockdown".*Lockdown is on, so BeeZilla sends no mail/, "the receipt says why it stayed here");
+    // The letter stays and waits for a yes after Lockdown (#899), and the gate behind it says no too, whoever asks it.
+    const letter = (await sql<{ status: string }>`SELECT status FROM buzzy_outbound_actions WHERE user_id = ${p.id}`)[0]!;
+    assert.equal(letter.status, "pending");
+    const { mailGate } = await import("../src/lib/buzzy/mailGate");
+    const gate = async (o: { userId: string; by?: string }) => { const v = await mailGate(sql, { to: "client@example.com", ...o }); return v.ok ? "ok" : v.code; };
+    assert.deepEqual([await gate({ userId: p.id }), await gate({ userId: "somebody_else", by: p.id })], ["lockdown", "lockdown"]);
     await setMode(p.id, "advocate");
     await sql.query("ALTER TABLE buzzy_privacy_mode RENAME COLUMN mode TO mode_away");
     try { assert.deepEqual((await each()).map((x) => x.replace(/, says Lockdown$/, "")), paths.map((x) => `${x} nothing sent`)); }
