@@ -40,7 +40,15 @@ function fold(text: string): string {
     ? text.toLowerCase().replace(/[^\x00-\x7f]/g, plainLetter)
     : text.replace(/[^\x00-\x7f]|[A-Z]/g, plainLetter);
 }
+const LETTERS = new Map<string, string>();
 function plainLetter(c: string): string {
+  const known = LETTERS.get(c);
+  if (known !== undefined) return known;
+  const as = plainOf(c);
+  if (LETTERS.size < 2000) LETTERS.set(c, as);
+  return as;
+}
+function plainOf(c: string): string {
   if (c === "’" || c === "‘" || c === "ʼ") return "'";
   if (c === "“" || c === "”") return '"';
   const base = c.normalize("NFD")[0]!.toLowerCase();
@@ -66,12 +74,12 @@ function pieces(text: string): Piece[] {
     if (to > from) out.push({ from, to, line });
     from = to;
   };
-  for (const m of text.matchAll(/\n|(?<![.!?…])[.!?…]+["'”’)]{0,3}(?=\s)/g)) {
+  for (const m of text.matchAll(/\n+|(?<![.!?…])[.!?…]+["'”’)]{0,3}(?=\s)/g)) {
     const end = m.index + m[0].length;
     // "St. Mark's" and "Dr. Lee" are not two sentences.
     if (m[0] === "." && /\b(?:st|dr|mr|mrs|ms|sr|jr|vs|no|apt|approx|e\.g|i\.e|etc)$/i.test(text.slice(Math.max(from, m.index - 8), m.index))) continue;
     add(end);
-    if (m[0] === "\n") line += 1;
+    if (m[0][0] === "\n") line += 1;
   }
   add(text.length);
   return out;
@@ -293,7 +301,6 @@ const SIGNS_RE = SIGNS.map(([topic, weight, p]) => [topic, weight, word(p)] as c
 const ORDER_RE = new RegExp(ORDER);
 const MY_KIN_RE = new RegExp(MY_KIN + "|(?<!(?:a|the|every|busy|new|for|soccer) )(?<![a-z'])(?:mom|mum|dad|grandma|grandpa|granny|nana)(?:'s)?(?= (?:is|was|has|had|keeps|won't|can't|wants|died|moved|called|needs|and i|dementia|cancer|moved|getting|just|got|still|never|always|thinks|said))");
 const SELF_RE = new RegExp(`(?<![a-z0-9'])(?:${I}|me|my|mine|myself|us|our|ours|je|j'\\w+|moi|mon|ma|mes|yo|mi|mis|me|soy|estoy|tengo)(?![a-z0-9'])`);
-/** A first look: most work has none of these, and is done at once. */
 const count = (re: RegExp, s: string): number => { re.lastIndex = 0; let n = 0; while (n < 3 && re.exec(s)) n += 1; return n; };
 const first = (re: RegExp, s: string): string | null => { re.lastIndex = 0; return re.exec(s)?.[0] ?? null; };
 
@@ -410,6 +417,13 @@ export function asksToKeep(text: string): boolean {
 /** May BeeZilla write something down from this message by itself? Yes for work, and for whatever they asked it to keep. */
 export function mayNote(message: string): boolean {
   return !privateIn(message).length || asksToKeep(message);
+}
+
+/** What a conversation is called when what was said in it is nobody's business. */
+export const PRIVATE_TITLE = "Private conversation";
+/** Did they ask for this conversation to be named, filed or summed up? */
+export function asksToName(text: string): boolean {
+  return /\b(?:title|name|rename|call|label|file|save|summari[sz]e|sum up|recap)\s(?:up\s)?(?:this|the|our)\s(?:whole\s)?(?:chat|conversation|session|talk|thread)\b/i.test(String(text ?? "").slice(0, 4000));
 }
 
 // ── who it is about ──────────────────────────────────────────────────────
@@ -600,7 +614,7 @@ export function safeToSend(text: string, who: Who): { ok: boolean; found: string
   for (const h of hitsIn(t, who)) found.add(SAYS[h.kind]);
   for (const g of giveaways(t)) found.add(g);
   for (const m of t.matchAll(CUE)) if (cued(m[2]!)) { found.add("a person's name"); break; }
-  for (const p of pieces(t)) if (BORN.test(fold(t.slice(p.from, p.to)))) { found.add(TOPIC_SAYS.identity); break; }
+  if (/born|birth|\bdob\b|d\.o\.b|naci|né/i.test(t) && pieces(t).some((p) => BORN.test(fold(t.slice(p.from, p.to))))) found.add(TOPIC_SAYS.identity);
   for (const f of privateIn(t)) found.add(TOPIC_SAYS[f.topic]);
   return { ok: found.size === 0, found: [...found] };
 }

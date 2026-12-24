@@ -16,6 +16,7 @@
  */
 
 import { chatCompletion } from "./llm";
+import { mayNote, PRIVATE_TITLE, privateIn, asksToName, workOnly } from "./privacyFirst";
 import { SESSION_CATEGORIES, categorize, parseSummaryReply } from "./sessionCategories";
 
 const SUMMARY_MODEL = process.env.BZ_SUMMARY_MODEL?.trim() || "google/gemini-3.1-flash-lite";
@@ -51,7 +52,7 @@ function clipWords(text: string, words = MAX_WORDS): string {
  */
 export function keepTitleLine(currentTitle: string): string {
   const t = String(currentTitle ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
-  if (!t || t === "New session") return "";
+  if (!t || t === "New session" || t === PRIVATE_TITLE) return "";
   return (
     `The conversation is called ${JSON.stringify(t)} now. If that name still fits and is 2 to 6 words, ` +
     `return it exactly; change it only when the conversation has clearly moved to a different topic, ` +
@@ -75,7 +76,32 @@ export async function summarizeSessionNow(
     ORDER BY created_at DESC LIMIT 40
   `) as Array<{ role: string; content: string }>;
   if (!msgs.length) return null;
-  const chronological = [...msgs].reverse();
+  const spoken = [...msgs].reverse();
+
+  // Privacy first (#874): when most of what they said is private, no model is asked about it and the
+  // row gets a neutral name, no summary and no category. Asking BeeZilla to name it is enough to get one.
+  const mine = spoken.filter((m) => m.role === "user").map((m) => String(m.content));
+  const secret = mine.map((m) => privateIn(m).length > 0);
+  const named = mine.some(asksToName);
+  // A "thanks" says nothing about what a conversation is about.
+  const tells = mine.filter((m, i) => secret[i] || m.trim().split(/\s+/).length > 3).length;
+  if (!named && secret.some(Boolean) && secret.filter(Boolean).length * 2 >= tells) {
+    await sql`
+      UPDATE buzzy_sessions
+      SET title = CASE WHEN title_custom THEN title ELSE ${PRIVATE_TITLE} END,
+          summary = NULL, category = NULL, summary_at = now(), summary_messages = 0, meta_changed_at = now()
+      WHERE id = ${sessionId} AND user_id = ${userId}
+        AND (summary IS NOT NULL OR category IS NOT NULL OR (NOT title_custom AND title IS DISTINCT FROM ${PRIVATE_TITLE}))
+    `;
+    return null;
+  }
+  // In a conversation about work, what they said in private is left out, and so is the answer to it.
+  let aside = false;
+  const chronological = named ? spoken : spoken.flatMap((m) => {
+    if (m.role === "user") aside = privateIn(String(m.content)).length > 0;
+    const content = m.role === "user" || !aside ? workOnly(String(m.content)).text : "";
+    return content.trim() ? [{ ...m, content }] : [];
+  });
 
   // The owner's own opening line is the honest fallback if the model fails.
   const firstUser = chronological.find((m) => m.role === "user")?.content ?? "";
@@ -172,7 +198,7 @@ export async function summarizeSessionNow(
         UPDATE buzzy_sessions SET title = ${derivedTitle}, meta_changed_at = now()
         WHERE id = ${sessionId} AND user_id = ${userId}
           AND NOT title_custom
-          AND (title IS NULL OR btrim(title) = '' OR title = 'New session')
+          AND (title IS NULL OR btrim(title) = '' OR title IN ('New session', ${PRIVATE_TITLE}))
       `;
     }
   } catch (err) {

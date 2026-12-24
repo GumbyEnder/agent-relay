@@ -187,6 +187,7 @@ import { buildVoiceWebContext } from "./voiceTools";
 import { asksTheLiveWorldThisTurn, personWordsOutsidePaste } from "./webPrepass";
 import { selectTools, opensToolSurface, webToolsRanThisTurn } from "./toolSelect";
 import { touchSession, maybeSummarizeSession } from "./sessions";
+import { mayNote, workOnly } from "./privacyFirst";
 import { agentPromptParts, readyAgents, ROSTER_LINES, type AgentTurn, type ReadyAgent } from "./agents";
 import {
   askAgent,
@@ -431,7 +432,8 @@ function extractSystemPrompt(
  */
 const EXTRACT_MODEL = process.env.BZ_EXTRACT_MODEL?.trim() || "google/gemini-3.1-flash-lite";
 
-async function extractDecisions(
+/** Exported for its test: a private message must not reach this model at all. */
+export async function extractDecisions(
   userMessage: string,
   model?: string,
   existing?: Record<string, string>,
@@ -452,6 +454,11 @@ async function extractDecisions(
   /** The turn's signal: the person leaving stops this side call too (BZ015). */
   signal?: AbortSignal,
 ): Promise<Record<string, string>> {
+  // Privacy first (#874): what is private is not sent to this extra call and not kept, unless they
+  // asked. Answers to a journey's own questions are asked for, so those alone are still read.
+  const mayKeep = mayNote(userMessage);
+  if (!mayKeep && !extra?.length) return {};
+  if (transcript) transcript = workOnly(transcript).text;
   const body = transcript
     ? `Conversation so far (owner's words only):\n${transcript.slice(-3500)}\n\nLatest message:\n${userMessage.slice(0, 2000)}`
     : userMessage.slice(0, 3000);
@@ -465,7 +472,9 @@ async function extractDecisions(
   for (const candidate of candidates) {
     try {
       const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: extra?.length ? 360 : 200, onLedger, signal });
-      return parseExtracted(raw, userMessage, extra?.map((q) => q.id));
+      const found = parseExtracted(raw, userMessage, extra?.map((q) => q.id));
+      if (!mayKeep) for (const id of STATEMENT_IDS) if (!extra?.some((q) => q.id === id)) delete found[id];
+      return found;
     } catch {
       // Try the next candidate; a failed extraction degrades to nothing rather
       // than blocking or inventing facts.
@@ -6702,6 +6711,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
 
   // ── Persist any inline markers the reply emitted (empty-current returns
   //    only markers this turn, not the whole slot set) ──────────────────
+  // Privacy first (#874): they see all of it in the reply; about something private, BeeZilla makes no
+  // memory and no card of its own unless they asked.
+  const noteIt = mayNote(theirRequest) && mayNote(message);
   const markersFromReply = extractSlotsFromReply(sanitizedReply, {});
   for (const [slotId, val] of Object.entries(markersFromReply)) {
     // The extraction of the owner's words wins. A marker that adds an amount
@@ -6709,7 +6721,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     if (newlyExtracted[slotId] || mentionsInventedAmount(val, message)) continue;
     if (!slotValues[slotId] || slotValues[slotId] !== val) {
       slotValues[slotId] = val;
-      await memory.remember(slotId, val);
+      if (noteIt) await memory.remember(slotId, val);
     }
   }
 
@@ -6725,7 +6737,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // on the board beside a wrong answer; the card came from a reply that had no
   // work in it to assume anything about.
   const assumptions = selfNote ? [] : parseAssumptions(cleanReply);
-  if (assumptions.length) {
+  if (assumptions.length && noteIt) {
     // Kept per conversation; a turn with no conversation id would write an account-wide row.
     if (conversationKey) {
       await memory.remember(
@@ -6758,9 +6770,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       if (!val || slotValues[slotId] || mentionsInventedAmount(val, said)) continue;
       ticketSlots[slotId] = val;
       slotValues[slotId] = val;
-      await memory.remember(slotId, val);
+      if (noteIt) await memory.remember(slotId, val);
     }
-    if (ticket.for || ticket.outcome || ticket.doneWhen) {
+    if (noteIt && (ticket.for || ticket.outcome || ticket.doneWhen)) {
       // The why and their idea are kept apart: the idea is a starting point, not a spec.
       await memory.remember(
         "ticket",
@@ -6790,8 +6802,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // ── Sync to Honcho (off the critical path) ─────────────────────────
   // Long-term memory is written AFTER the owner already has the answer. It
   // used to be awaited before the response, so every turn paid two Honcho
-  // round trips for data only future turns read.
-  if (honchoAvailable()) {
+  // round trips for data only future turns read. What is private never goes there (#874).
+  if (honchoAvailable() && noteIt) {
     const msgId = jobId || `buzzy_${userId.slice(0, 8)}`;
     const honchoStarted = Date.now();
     void (async () => {
