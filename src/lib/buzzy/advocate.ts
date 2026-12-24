@@ -28,7 +28,7 @@ import {
   LIMITS, TOPICS, checkCard, clean, feeOf, maskNumber, other, sayOffer,
   type Card, type CardDraft, type DealView, type GoodsKind, type Message, type Offer, type Part, type Talk, type TalkSide, type Topic,
 } from "@/lib/hive/public";
-import { askById, askFirst, whenApproved, whenDeclined, type Ask } from "./approvals";
+import { askById, askFirst, takeBack, whenApproved, whenDeclined, type Ask } from "./approvals";
 import { advocateThinks, allowanceFor, readShare, tellWhat, workNow, type Thought } from "./advocateShare";
 import { WHO_YOU_ARE, askCard, askCheck, askIdeas, askLine, askMethod, askPick, askPickNeeds, askWithout, type Move } from "./advocateWords";
 import {
@@ -177,6 +177,7 @@ class Round {
   }
   /** Keep a talk as it is now. Everything about it is written in one place, so a round that stops half way leaves it whole. */
   async keepTalk(t: OwnTalk): Promise<void> {
+    if (t.state === "closed" || t.state === "done") await takeBack(this.sql, this.userId, [t.approvalId], "That talk is over, so there is nothing to answer any more.");
     await this.sql`
       UPDATE buzzy_advocate_talks SET seq = ${t.seq}, answered = ${t.answered}, turns = ${t.turns}, messages = ${JSON.stringify(t.messages.slice(-80))}::jsonb,
         talk = ${JSON.stringify(t.talk)}::jsonb, state = ${t.state}, approval_id = ${t.approvalId}, asked = ${t.asked}, gives = ${t.gives},
@@ -330,13 +331,23 @@ async function think(r: Round): Promise<void> {
   if (!kept && t) await r.tell("thought", "Looked over your recent work. Nothing stood out that needs a better way right now.");
 }
 
+/** Why something didn't go ahead, in the words the person reads: never "you said no" when they didn't. */
+function whyNot(ask: Ask | null): string {
+  if (ask?.status === "expired") return "You didn't answer, so I let it go.";
+  if (ask?.status === "failed") return ask.outcome;
+  return ask?.by === "rule" ? NEVER_THIS : "You said no.";
+}
+const NEVER_THIS = "You said never to things like this.";
+/** askFirst() refused: a standing Never, or (nothing written down, so no id) Lockdown, turned on while this ran. */
+const refusedSays = (asked: { id: string }): string => (asked.id ? NEVER_THIS : "Lockdown is on, so I let it go.");
+
 async function askToLook(r: Round, g: Goal): Promise<void> {
   const asked = await askFirst(r.sql, r.userId, {
     category: "ask_hive", title: `May I look for this on the Hive: “${g.title}”?`,
     why: g.why || "It could save you time.", leaves: [{ label: "What others would see", text: cardWords(g) }],
     does: "advocate.go", data: { goal: g.id }, dedupe: "goal:" + g.id, yes: "Yes, look", no: "No thanks",
   });
-  await r.setGoal(g.id, asked.state === "refused" ? { state: "stopped", outcome: "You said never to things like this." } : { approval_id: asked.id });
+  await r.setGoal(g.id, asked.state === "refused" ? { state: "stopped", outcome: refusedSays(asked) } : { approval_id: asked.id });
 }
 
 /** Write down how the person does something, and ask if it may be offered: they see every word of it first. */
@@ -355,7 +366,7 @@ async function offerSkill(r: Round, n: { topic: Topic; title: string; body: stri
     leaves: [{ label: "What everyone on the Hive would see", text: cardWords(g) }, { label: "What someone gets when they take it", text: skill.body }],
     does: "advocate.go", data: { goal: g.id }, dedupe: "goal:" + g.id, yes: "Yes, offer it", no: "No thanks",
   });
-  await r.setGoal(g.id, asked.state === "refused" ? { state: "stopped", outcome: "You said never to things like this." } : { approval_id: asked.id });
+  await r.setGoal(g.id, asked.state === "refused" ? { state: "stopped", outcome: refusedSays(asked) } : { approval_id: asked.id });
   return g;
 }
 /** A written method that may leave: line by line, a line that gives something away is left out. */
@@ -566,7 +577,13 @@ const termsMark = (o: Offer): string => JSON.stringify([o.host, o.caller]);
 async function answeredByPerson(r: Round, t: OwnTalk, g: Goal, mask: Mask): Promise<boolean> {
   const on = t.talk!.offer && t.talk!.offer.by !== t.you ? t.talk!.offer : null;
   const ask = await askById(r.sql, r.userId, t.approvalId!);
-  if (ask?.status === "waiting") return !!on;
+  if (ask?.status === "waiting") {
+    if (!on || t.asked === termsMark(on.offer)) return !!on;
+    // They changed their offer while the question waited: a yes to the old one would buy nothing.
+    await takeBack(r.sql, r.userId, [ask.id], "They changed their offer, so this question is gone.");
+    t.approvalId = null; t.asked = ""; t.gives = null; t.state = "talking";
+    return false;
+  }
   if (ask && (ask.status === "approved" || ask.status === "done")) {
     if (on && t.asked === termsMark(on.offer)) {
       r.heard(t, await r.hive.answer(mask, t.id, "accept", on.seq, "Yes, gladly."));
@@ -579,7 +596,7 @@ async function answeredByPerson(r: Round, t: OwnTalk, g: Goal, mask: Mask): Prom
     return false;
   }
   if (on) r.heard(t, await r.hive.answer(mask, t.id, "decline", on.seq, "Thank you, but my person passes on this one."));
-  if (isBuyer(g)) { r.heard(t, await r.hive.close(mask, t.id)); t.state = "closed"; t.outcome = ask?.status === "expired" ? "You didn't answer, so I let it go." : "You said no."; }
+  if (isBuyer(g)) { r.heard(t, await r.hive.close(mask, t.id)); t.state = "closed"; t.outcome = whyNot(ask); }
   else { t.approvalId = null; t.asked = ""; t.gives = null; t.state = "talking"; }
   return true;
 }
@@ -595,12 +612,12 @@ async function askToSwap(r: Round, t: OwnTalk, g: Goal, skillId: string | null, 
     why: [why, theirs.goods.about ? `They say it is: ${theirs.goods.about}` : "", "Both sides get it at the same moment."].filter(Boolean).join(" "),
     leaves: [{ label: "What they would get", text: skill.body }], does: "advocate.go", data: { goal: g.id, talk: t.id }, dedupe: "talk:" + t.id + ":" + t.talk!.offer!.seq, yes: "Yes, swap", no: "No thanks",
   });
-  if (asked.state === "refused") return passOn(r, t);
+  if (asked.state === "refused") return passOn(r, t, refusedSays(asked));
   t.approvalId = asked.id; t.asked = termsMark(offer); t.gives = skill.id; t.state = "asking";
 }
-async function passOn(r: Round, t: OwnTalk): Promise<void> {
+async function passOn(r: Round, t: OwnTalk, why: string): Promise<void> {
   r.heard(t, await r.hive.close(openMask(t.mask)!, t.id, "Thank you, but my person passes."));
-  t.state = "closed"; t.outcome = "You said never to things like this.";
+  t.state = "closed"; t.outcome = why;
 }
 
 /** The offers there are for one need, weighed, and the best one brought to the person. */
@@ -659,7 +676,7 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
     why: [how.why, best.because, list.length > 1 ? `I compared it with ${list.length - 1} other${list.length > 2 ? "s" : ""}.` : "", best.honey ? "You can give it back within three days." : ""].filter(Boolean).join(" "),
     honey: best.honey, does: "advocate.go", data: { goal: g.id, talk: t.id }, dedupe: "talk:" + t.id + ":" + t.talk!.offer!.seq, yes: best.honey ? "Yes, get it" : "Yes, take it", no: "No thanks",
   });
-  if (asked.state === "refused") await passOn(r, t);
+  if (asked.state === "refused") await passOn(r, t, refusedSays(asked));
   else { t.approvalId = asked.id; t.asked = termsMark(offer); t.state = "asking"; }
   await r.keepTalk(t);
 }
@@ -774,7 +791,9 @@ export async function advocateRound(sql: Sql, userId: string, opts: { hive?: Hiv
   // What the person said yes or no to since the last round.
   for (const g of await goalsOf(sql, userId, ["asking"])) {
     const ask = g.approvalId ? await askById(sql, userId, g.approvalId) : null;
-    if (!ask) { if (g.side === "need") await askToLook(r, g); else await r.setGoal(g.id, { state: "stopped", outcome: "It was never asked." }); } else if (ask.status === "approved" || ask.status === "done") { await r.setGoal(g.id, { state: "on" }); } else if (ask.status !== "waiting") await r.setGoal(g.id, { state: "stopped", outcome: ask.status === "expired" ? "You didn't answer, so I let it go." : "You said no." });
+    // Written down a moment ago, by a request that is still asking about it (askForGoal): leave it to that one.
+    if (!ask && Date.now() - new Date(g.createdAt).getTime() < 60_000) continue;
+    if (!ask) { if (g.side === "need") await askToLook(r, g); else await r.setGoal(g.id, { state: "stopped", outcome: "It was never asked." }); } else if (ask.status === "approved" || ask.status === "done") { await r.setGoal(g.id, { state: "on" }); } else if (ask.status !== "waiting") await r.setGoal(g.id, { state: "stopped", outcome: whyNot(ask) });
   }
   const on = await goalsOf(sql, userId, ["on"]);
   if (on.length) await joinTheHive(sql, userId);
@@ -863,7 +882,9 @@ export async function stopGoal(sql: Sql, userId: string, id: string): Promise<Go
   if (g.state === "asking" || g.state === "on") {
     await takeDownGoal(sql, userId, g);
     await sql`UPDATE buzzy_advocate_goals SET state = 'stopped', outcome = 'You stopped it.', updated_at = now() WHERE id = ${id} AND user_id = ${userId}`;
-    await sql`UPDATE buzzy_approvals SET status = 'expired', decided_at = now() WHERE id = ${g.approvalId} AND user_id = ${userId} AND status = 'waiting'`;
+    // What was asked in its talks is about nothing now, too.
+    const talks = (await talksOf(sql, userId, true)).filter((t) => t.goalId === id);
+    await takeBack(sql, userId, [g.approvalId, ...talks.map((t) => t.approvalId)], "You stopped this, so nothing was done.");
     await workNow(sql, userId);
   }
   return goalById(sql, userId, id);

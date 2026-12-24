@@ -340,6 +340,17 @@ export async function expireAsks(sql: Sql, userId: string): Promise<number> {
   await tellNo(sql, userId, rows);
   return rows.length;
 }
+/**
+ * Take back a question that is about nothing any more: the talk ended, the offer changed, the person
+ * stopped it. A yes to it would do nothing. For whoever asked, so whenDeclined doesn't run.
+ */
+export async function takeBack(sql: Sql, userId: string, ids: Array<string | null>, outcome: string): Promise<void> {
+  const these = ids.filter((id): id is string => !!id);
+  if (!these.length) return;
+  await sql`
+    UPDATE buzzy_approvals SET status = 'expired', outcome = ${clean(outcome, 1000)}, decided_at = now()
+    WHERE user_id = ${userId} AND id = ANY(${these}) AND status = 'waiting'`;
+}
 /** One question too many: the least risky of the others goes, the oldest of those first. */
 async function makeRoom(sql: Sql, userId: string, newest: string): Promise<void> {
   const rows = await sql<AskRow>`

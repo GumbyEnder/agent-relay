@@ -329,6 +329,15 @@ await makeOld(lou.id);
 await makeOld(renewed.id);
 check("putting away counts, and only touches this person's", (await A.expireAsks(sql, KIM)) === 1 && (await A.expireAsks(sql, KIM)) === 0 && (await sql<{ status: string }>`SELECT status FROM buzzy_approvals WHERE id = ${lou.id}`)[0]!.status === "waiting");
 
+// ── a question about nothing any more ────────────────────────────────────
+const [OLA, PAT] = [someone("ola"), someone("pat")];
+const [gone1, gone2, stays, pats] = [await ask(OLA), await ask(OLA), await ask(OLA), await ask(PAT)];
+await answer(OLA, gone2.id, "yes");
+await A.takeBack(sql, OLA, [gone1.id, gone2.id, pats.id, null], "That talk is over.");
+const back = (await A.askById(sql, OLA, gone1.id))!;
+check("whoever asked can take a question back, and it says why", back.status === "expired" && back.outcome === "That talk is over." && (await answer(OLA, gone1.id, "yes")).error === "That talk is over." && didFor(OLA).length === 1 && !undoneFor(OLA).length);
+check("only what waits, and only this person's", (await A.askById(sql, OLA, gone2.id))!.status === "done" && (await A.askById(sql, OLA, stays.id))!.status === "waiting" && (await A.askById(sql, PAT, pats.id))!.status === "waiting");
+
 // ── thirty at most ───────────────────────────────────────────────────────
 const MAX = someone("max");
 const kinds: CategoryId[] = ["swap", "ask_hive", "send_file"];

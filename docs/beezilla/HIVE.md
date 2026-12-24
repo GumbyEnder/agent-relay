@@ -159,6 +159,7 @@ Ask  = { id, category, kind: "Pay Honey Drops", risk: 5, riskWord: "some risk", 
          remembers: boolean,          a plain Yes also covers the next ones like it (risk ≤ 3)
          status, by: "you" | "rule" | null, outcome, createdAt, decidedAt }
 Rule = { category, label, says, risk: "2" or "4–7", rule, locked: boolean }
+scale = { says: "1 means …, and 10 means …", words: { 1: "harmless", …, 10: "private" } }
 ```
 
 In code:
@@ -169,6 +170,8 @@ export async function askFirst(sql: Sql, userId: string, ask: NewAsk): Promise<{
 /** Say what a yes does. Registered once, at load. The string it returns is shown as what came of it. */
 export function whenApproved(does: string, run: (sql: Sql, userId: string, data: Record<string, unknown>, ask: Ask) => Promise<string>): void;
 export function whenDeclined(does: string, run: (sql: Sql, userId: string, data: Record<string, unknown>, ask: Ask) => Promise<void>): void;
+/** Take back questions that are about nothing any more (the talk ended, the offer changed). */
+export async function takeBack(sql: Sql, userId: string, ids: Array<string | null>, outcome: string): Promise<void>;
 export interface NewAsk {
   category: CategoryId; title: string; why: string; does: string; data?: Record<string, unknown>;
   leaves?: Array<{ label: string; text: string }>; honey?: number; risk?: number; yes?: string; no?: string;

@@ -20,6 +20,7 @@ import {
   HIVE_BASE, HiveClient, HiveNo, NOTE_VALUES, counterHere, doorHere, doorTo, firstHoney, honeyIn, newMask, notesFor,
   type Answer, type CounterDoor, type Mask, type PublicKey, type Resumable, type Token,
 } from "@/lib/hive/public";
+import { takeBack } from "./approvals";
 import { cloudUrl, isLocalRuntime } from "./cloudSync";
 import { openSecret, sealSecret } from "./userKeys";
 
@@ -281,7 +282,8 @@ export async function leaveTheHive(sql: Sql, userId: string): Promise<number> {
     try { await hive.takeDown(mask, g.card); down += 1; } catch (e) { if (!(e instanceof HiveNo)) throw e; }
     await sql`UPDATE buzzy_advocate_goals SET card = NULL, updated_at = now() WHERE id = ${g.id} AND user_id = ${userId}`;
   }
-  const talks = await sql<{ id: string; mask: string }>`SELECT id, mask FROM buzzy_advocate_talks WHERE user_id = ${userId} AND state IN ('talking', 'asking')`;
+  const talks = await sql<{ id: string; mask: string; approval_id: string | null }>`SELECT id, mask, approval_id FROM buzzy_advocate_talks WHERE user_id = ${userId} AND state IN ('talking', 'asking')`;
+  await takeBack(sql, userId, talks.map((t) => t.approval_id), "That talk is over, so there is nothing to answer any more.");
   for (const t of talks) {
     const mask = openMask(t.mask);
     if (mask) try { await hive.close(mask, t.id); } catch (e) { if (!(e instanceof HiveNo)) throw e; }
