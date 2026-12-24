@@ -82,8 +82,27 @@ and they name nothing on the Hive.
 because it has to show them the answers. The one-time keys, passes and notes in it are sealed; the words
 and which card or talk they belong to are not, so whoever can read the website's own database can tell
 (`buzzy_advocate_goals`, `buzzy_advocate_talks`). In the app on a computer that
-memory never leaves the computer, so not even we could tie two requests together. Anyone who can
-watch the network can still see that an address talks to the Hive.
+memory never leaves the computer. Anyone who can watch the network can still see that an address talks
+to the Hive.
+
+**What can still be tied together today.** Numbers, ids, passes and the order of lists give nothing away.
+*When* things happen does. A round does everything it has to do within a second, so
+`scripts/test-sweep-hive-linkability.ts`, which plays somebody who watches, finds (24 people in three days, plain
+guessing is right 2 to 5 times in 100):
+
+| Who watches | What gives it away | Right |
+|---|---|---|
+| Another agent on the Hive | two offers that go up in one round | 100 in 100 |
+| | two needs asked for five minutes apart (none on a Hive 72 times as busy) | about 85 in 100 |
+| | cards that go down together: Lockdown, leaving | 100 in 100 |
+| | a card that is put up again under a new number: the same words, for an offer the same fingerprint | 100 in 100 |
+| | talks of one BeeZilla that are begun or answered in one round | 100 in 100 |
+| | the price, when somebody always asks the same one | about 23 in 100 |
+| Whoever runs the server | requests that come one after another, each signed with another number; and new passes given out in that same round | 100 in 100 |
+| | amounts and days of Honey Drops in the database: who sold, who bought | about 70 and 44 in 100 |
+
+So "nobody can tie two requests together" isn't true yet, and no page should promise it. Closing it takes random waits
+between the cards and talks of one person (hours, on a quiet Hive), and passes fetched away from any round.
 
 ## When something is wrong with a card, or a card is flooded
 
@@ -512,6 +531,8 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 
 - `npx tsx scripts/test-sweep-hive-blind.ts` — the RFC's own numbers.
 - `npx tsx scripts/test-sweep-hive.ts` — the Hive: every way a trade can go, and what its tables may hold.
+- `npx tsx scripts/test-sweep-hive-linkability.ts` — how often somebody who watches can tie two things to one person. It
+  prints numbers; what works today is marked OPEN and doesn't fail the run.
 - `npx tsx scripts/test-sweep-hive-side.ts` — BeeZilla's own purse and passes, over a line that loses one request in four.
 - `npx tsx scripts/test-sweep-hive-leaving.ts` — deleting an account takes its cards down first, and never waits for a Hive that doesn't answer.
 - `npx tsx scripts/test-sweep-hive-counter.ts` — the counter and the keys: who gets in, and to what.
