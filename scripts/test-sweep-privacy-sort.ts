@@ -412,7 +412,7 @@ function standIn(made: Made) {
     const ids = values.filter(Array.isArray) as string[][];
     const oneOf = (v: unknown, list: string[] | undefined) => !list || list.includes(String(v));
     if (/buzzy_privacy_mode WHERE/.test(text)) return [];
-    if (/JOIN buzzy_privacy_mode/.test(text)) return SHARED;
+    if (/FROM buzzy_privacy_mode p\s+JOIN buzzy_whiteboards/.test(text)) return SHARED;
     if (/FROM buzzy_board_builds/.test(text)) return [];
     if (/FROM buzzy_whiteboards/.test(text)) {
       return newest((made.boards ?? []).filter((b) => oneOf(b.session_id, ids[0])).map((b) => ({ title: null, summary: null, job_id: null, ...made.sessions?.find((s) => s.id === b.session_id), ...b, id: b.session_id })));
@@ -428,6 +428,7 @@ function standIn(made: Made) {
     }
     throw new Error("not expected: " + text);
   }) as unknown as Sql;
+  sql.query = ((text: string, values: unknown[] = []) => sql([text] as unknown as TemplateStringsArray, ...values)) as Sql["query"];
   return { sql, asked };
 }
 const look = async (made: Made) => {

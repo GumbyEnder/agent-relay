@@ -77,16 +77,22 @@ test("an agent someone makes for such a job keeps its folder", () => {
 
 interface Session { title: string; title_custom?: boolean; summary: string | null; category: string | null; summary_messages: number }
 /** The tables the summariser reads, just enough of them. */
-function fake(session: Session, messages: Array<{ role: string; content: string }>, mode = "advocate") {
+function fake(session: Session, messages: Array<{ role: string; content: string }>, mode = "advocate", newest = Infinity) {
   return (async (strings: TemplateStringsArray, ...v: unknown[]) => {
     const q = strings.join("?").replace(/\s+/g, " ");
     if (q.includes("FROM buzzy_privacy_mode")) return [{ mode }];
     if (q.includes("count(*)")) return [{ n: messages.length }];
-    if (q.includes("SELECT role, content")) return [...messages].reverse();
+    if (q.includes("SELECT role, content")) return [...messages].reverse().slice(0, newest);
+    if (q.includes("SELECT content")) return messages.filter((m) => m.role === "user");
+    if (q.includes("summary = NULL")) { // what a private conversation is called (sessions.ts)
+      if (!session.title_custom) session.title = v[0] as string;
+      session.summary = null; session.category = null; session.summary_messages = 0;
+      return [];
+    }
     if (q.includes("FROM buzzy_sessions")) return [{ ...session }];
     if (q.includes("SET summary =")) { session.summary = v[0] as string; session.category = v[1] as string; session.summary_messages = v[2] as number; return []; }
     if (q.includes("SET title =")) {
-      if (!session.title_custom && (!q.includes("'New session'") || session.title === "New session")) session.title = v[0] as string;
+      if (!session.title_custom && (!q.includes("'New session'") || ["New session", "Private conversation"].includes(session.title))) session.title = v[0] as string;
       return [];
     }
     throw new Error("unexpected query: " + q);
@@ -100,17 +106,43 @@ const label = async (session: Session, messages: Array<{ role: string; content: 
   return session;
 };
 
-test("a private conversation: no model is asked, its topic is Chat, its line is the person's own words", async () => {
+test("a private conversation: no model is asked, its name says only that, and it has no line and no topic", async () => {
   for (const mode of ["advocate", "open", "lockdown"]) {
     const s = await label(fresh(), said("Help me plan the week. Thanks", "I was diagnosed with diabetes on Monday"), mode);
     assert.deepEqual(asked, [], mode);
-    assert.deepEqual(s, { title: "Help me plan the week", summary: "Help me plan the week. Thanks", category: "chat", summary_messages: 4 }, mode);
+    assert.deepEqual(s, { title: "Private conversation", summary: null, category: null, summary_messages: 0 }, mode);
   }
+  const had = { title: "Week plan", summary: "Planning the week.", category: "plans", summary_messages: 2 };
+  const talk = said("Help me plan the week", "My divorce is on Tuesday");
+  assert.equal((await label({ ...had }, talk)).title, "Private conversation", "also one that turns into that");
+  assert.equal((await label({ ...had, title_custom: true }, talk)).title, "Week plan", "a name they typed is theirs");
 });
 
-test("one that turns private keeps the labels it had, and the count still moves", async () => {
-  const s = await label(fresh({ title: "Week plan", summary: "Planning the week.", category: "plans", summary_messages: 2 }), said("Help me plan the week", "My divorce is on Tuesday"));
-  assert.deepEqual([asked, s], [[], { title: "Week plan", summary: "Planning the week.", category: "plans", summary_messages: 4 }]);
+test("one the rules only suspect: no model is asked, and none of what they suspect is a name or a line", async () => {
+  for (const mode of ["advocate", "open", "lockdown"]) {
+    const s = await label(fresh(), said("the lump is bigger", "Help me plan the week. Thanks"), mode);
+    assert.deepEqual([asked, s], [[], { title: "Help me plan the week", summary: "Help me plan the week. Thanks", category: "chat", summary_messages: 4 }], mode);
+    assert.deepEqual([(await label(fresh(), said("the lump is bigger"), mode)).title, asked], ["Private conversation", []], mode);
+  }
+  const kept = await label(fresh({ title: "Week plan", summary: "Planning the week.", category: "plans", summary_messages: 2 }), said("the lump is bigger", "blood sugar chart"));
+  assert.deepEqual([asked, kept], [[], { title: "Week plan", summary: "Planning the week.", category: "plans", summary_messages: 4 }], "labels it had stay, and the count still moves");
+});
+
+test("one about work with a private line in it is named for the work, and the line goes nowhere", async () => {
+  const s = await label(fresh(), said("Write a poster headline", "Make the poster bigger", "My divorce is on Tuesday", "Change the poster colours"));
+  assert.deepEqual([s.title, asked.length], ["A new name", 1]);
+  assert.doesNotMatch(asked[0]!, /divorce|Tuesday/);
+});
+
+test("asked to name it, BeeZilla does, whatever it is about; and that name is not taken away later", async () => {
+  const talk = said("My wife and I are separating.", "the lump is bigger", "Call this chat Separation papers");
+  assert.deepEqual([(await label(fresh(), talk)).title, asked.length], ["A new name", 1]);
+  const lots = said("Call this chat Separation papers", ...Array.from({ length: 30 }, () => "My wife and I are separating."));
+  asked = [];
+  const s = fresh({ title: "A new name", summary: "What it is about.", category: "chat" });
+  await summarizeSessionNow(fake(s, lots, "advocate", 40), "s", "u");
+  assert.deepEqual([s.title, s.summary, asked], ["A new name", "What it is about.", []], "the ask is long past, and still counts");
+  assert.doesNotMatch((await label(fresh(), talk, "lockdown")).title, /wife|separating|lump/i, "in Lockdown no model names it, and neither do its private words");
 });
 
 test("a private name is not sent out either, once the words behind it are long past", async () => {

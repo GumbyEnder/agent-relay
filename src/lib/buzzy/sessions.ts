@@ -14,7 +14,9 @@
  *                               and fall back to the owner's own opening line so
  *                               a row is never blank. In Lockdown no model is asked:
  *                               the labels come from the person's own words. The same
- *                               in every mode when those words name something private.
+ *                               in every mode when those words may be private, and then
+ *                               only from those that are not. A conversation that is mostly
+ *                               private is called PRIVATE_TITLE, unless they had it named.
  */
 
 import { chatCompletion, sameModelOnly } from "./llm";
@@ -30,6 +32,8 @@ const MAX_WORDS = 30;
  *  answer. Each refresh is one call to a cheap, fast model (SUMMARY_MODEL), run off the reply's
  *  critical path. */
 const REFRESH_EVERY = 2;
+/** How many of its newest messages are read for it. */
+const NEWEST = 40;
 /** How much transcript the summariser sees (tail-weighted). */
 const TRANSCRIPT_CHARS = 8000;
 
@@ -83,7 +87,7 @@ export async function summarizeSessionNow(
   const msgs = (await sql`
     SELECT role, content FROM buzzy_chat_messages
     WHERE session_id = ${sessionId} AND user_id = ${userId}
-    ORDER BY created_at DESC LIMIT 40
+    ORDER BY created_at DESC LIMIT ${NEWEST}
   `) as Array<{ role: string; content: string }>;
   if (!msgs.length) return null;
   const spoken = [...msgs].reverse();
@@ -96,6 +100,11 @@ export async function summarizeSessionNow(
   // A "thanks" says nothing about what a conversation is about.
   const tells = mine.filter((m, i) => secret[i] || m.trim().split(/\s+/).length > 3).length;
   if (!named && secret.some(Boolean) && secret.filter(Boolean).length * 2 >= tells) {
+    // They may have asked for a name before the newest messages: then it keeps the one it got.
+    if (msgs.length === NEWEST && (await sql`
+      SELECT content FROM buzzy_chat_messages
+      WHERE session_id = ${sessionId} AND user_id = ${userId} AND role = 'user' AND content ~* '(chat|conversation|session|talk|thread)'
+    ` as Array<{ content: string }>).some((m) => asksToName(String(m.content)))) return null;
     await sql`
       UPDATE buzzy_sessions
       SET title = CASE WHEN title_custom THEN title ELSE ${PRIVATE_TITLE} END,
@@ -113,8 +122,11 @@ export async function summarizeSessionNow(
     return content.trim() ? [{ ...m, content }] : [];
   });
 
-  // The owner's own opening line is the honest fallback if the model fails.
-  const firstUser = chronological.find((m) => m.role === "user")?.content ?? "";
+  // The owner's own opening line is the honest fallback if the model fails: the first one that no rule
+  // finds private, or suspects (privacySort.ts).
+  const said = chronological.filter((m) => m.role === "user").map((m) => String(m.content));
+  let firstUser = "";
+  for (const t of said) if (!mayBePrivate(t) && !privateIn(t).length) { firstUser = t; break; }
   const fallback = clipWords(firstUser, MAX_WORDS);
 
   const transcript = chronological
@@ -143,10 +155,9 @@ export async function summarizeSessionNow(
   // counts here. Then the labels a conversation already has stay, and a missing one is filled from
   // the person's own words below. The message count still moves, or this would run on every message.
   const wordsOnly = sameModelOnly() || (await lockdownNow(sql, userId));
-  const said = chronological.filter((m) => m.role === "user").map((m) => String(m.content));
   // Perhaps private: no model writes a line about it, in any mode, and its topic is plain Chat.
-  // Its name counts too, because the model is shown it.
-  if ([currentTitle, ...said].some((t) => mayBePrivate(t))) parsed = { title: null, summary: kept.summary, category: kept.category ?? categoryOf(null).key };
+  // Its name counts too, because the model is shown it. Unless they asked for it to be named.
+  if (!named && [currentTitle, ...said].some((t) => mayBePrivate(t))) parsed = { title: null, summary: kept.summary, category: kept.category ?? categoryOf(null).key };
   else if (wordsOnly) parsed = { title: null, ...kept };
   else try {
     const raw = await chatCompletion(
@@ -173,7 +184,14 @@ export async function summarizeSessionNow(
   const summary = clipWords(parsed.summary ?? "");
 
   const value = summary || fallback;
-  if (!value) return null;
+  if (!value) {
+    // Nothing in it that could be its name: unclear counts as private. A name it already has stays.
+    if (said.length) await sql`
+      UPDATE buzzy_sessions SET title = ${PRIVATE_TITLE}, meta_changed_at = now()
+      WHERE id = ${sessionId} AND user_id = ${userId} AND NOT title_custom AND (title IS NULL OR btrim(title) = '' OR title = 'New session')
+    `;
+    return null;
+  }
 
   // The category: the model's pick, else the keywords in what the person said plus the summary.
   // One given before it was retired stays: nothing already labelled is changed.

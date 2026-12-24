@@ -261,6 +261,36 @@ await ok("\"Who it serves\" stays with its owner: not shown, not matched on, not
   await db.query("DELETE FROM buzzy_whiteboards WHERE session_id = 's_who_viewer'");
   await db.query("DELETE FROM buzzy_sessions WHERE id = 's_who_viewer'");
 });
+await ok("\"How it works\" stays with its owner too: what BeeZilla did there isn't shown, counted, copied or sent back", async () => {
+  const steps = JSON.stringify({ v: 1, runs: [{ ask: "Moosomin pension letter", steps: [{ t: "Looked up the Moosomin office" }] }] });
+  const box = card("how", { kind: "trace", title: "How it works", body: "Looked up the Moosomin office", trace: steps });
+  await saveBoard("title-owner", "s_title_owner", [box, card("menu", { title: "Weekly menu", body: "Soup and barley bread" }), card("shop", { title: "Shopping" })],
+    [{ id: "l1", from: "how", to: "menu" }, { id: "l2", from: "menu", to: "shop" }]);
+  const list = await route("title-viewer", "GET", "");
+  const one = await route("title-viewer", "GET", `${titleHandle}/s_title_owner`);
+  assert.ok(!/Moosomin|How it works/.test(JSON.stringify([list.body, one.body])), "none of it is shown");
+  assert.equal((list.body.boards as Array<{ board: string; cards: number }>).find((b) => b.board === "s_title_owner")!.cards, 2, "nor counted");
+  assert.deepEqual((one.body.board as { lines: Array<{ from: string }> }).lines.map((l) => l.from), ["menu"], "nor is there a line to where it was");
+  const built = await route("title-viewer", "POST", `${titleHandle}/s_title_owner/build`);
+  const copy = (await sql<{ state: unknown }>`SELECT state FROM buzzy_whiteboards WHERE user_id = 'title-viewer' AND session_id = ${(built.body.build as { board: string }).board}`)[0]!;
+  assert.ok(!/Moosomin|How it works|trace/.test(JSON.stringify(copy.state)), "nor copied");
+  const base = openStateOf({ cards: [card("menu", { title: "Weekly menu" })] } as never);
+  assert.deepEqual(positiveChanges(base, openStateOf({ cards: [card("menu", { title: "Weekly menu" }), box] } as never)).added, [], "nor sent back");
+  // One sent before this rule, and still waiting: it isn't handed over any more.
+  const id = "bc_" + "0".repeat(16), build = (built.body.build as { id: string }).id;
+  await db.query("INSERT INTO buzzy_board_changes (id, build_id, from_user_id, from_board_id, to_user_id, to_board_id, changes, summary) VALUES ($1, $2, 'title-viewer', 'x', 'title-owner', 's_title_owner', $3, 'Added 2 cards.')",
+    [id, build, JSON.stringify({ added: [box, card("salt", { title: "Salt" })], improved: [], lines: [] })]);
+  const sent = (await route("title-owner", "GET", "changes/" + id)).body.change as { added: Array<{ id: string }> };
+  assert.deepEqual(sent.added.map((c) => c.id), ["salt"]);
+  await db.query("DELETE FROM buzzy_board_changes WHERE id = $1", [id]);
+  await db.query("DELETE FROM buzzy_sessions WHERE id = $1", [(built.body.build as { board: string }).board]);
+  // A board with nothing else on it is not one of "yours are shared too".
+  const before = Number((await route("title-owner", "GET", "")).body.myShared);
+  await session("s_title_trace", "title-owner", "Only the box");
+  await saveBoard("title-owner", "s_title_trace", [box]);
+  assert.equal(Number((await route("title-owner", "GET", "")).body.myShared), before);
+  await db.query("DELETE FROM buzzy_whiteboards WHERE session_id = 's_title_trace'");
+});
 await ok("one long run of apostrophes on a shared board can't hold up everyone's Inspiration", () => {
   const from = Date.now();
   assert.deepEqual(wordsOf("bakery " + "a" + "'".repeat(200_000) + "b " + "the baker's -- logo--"), ["bakery", "a" + "'".repeat(200_000) + "b", "baker", "logo"]);
@@ -790,8 +820,9 @@ await ok("a shared board shows itself with a picture that is on it, and only whi
   assert.equal(Buffer.from((await readFile(sql, "hal", rel(file("s_joy", poster)), {})).body!).toString(), "PNGDATA-joy-poster");
 
   await person("kim", "Kim");
-  await session("s_kim", "kim", "Jazz festival");
-  await saveBoard("kim", "s_kim", [card("k1", { title: "Jazz festival", body: "Saxophone solo, stage lights, tickets" })]);
+  // Plainly work: one that the rules can't place is left out of what is compared (privacySort.ts).
+  await session("s_kim", "kim", "Jazz festival tickets page");
+  await saveBoard("kim", "s_kim", [card("k1", { title: "Jazz festival tickets page", body: "Saxophone solo, stage lights, tickets" })]);
   const opp = ((await route("kim", "GET", "opportunities")).body.opportunities as Shown[]).find((o) => o.board === "s_joy")!;
   assert.equal(opp.picture, file("s_joy", poster), "an opportunity shows it too");
 
