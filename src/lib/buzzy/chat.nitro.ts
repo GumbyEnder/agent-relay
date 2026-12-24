@@ -136,7 +136,8 @@ import {
   setPlan,
   type PlanName,
 } from "./entitlements";
-import { deliveryEnabled, mailGate } from "./mailGate";
+import { deliveryEnabled, mailGate, recordMailSent } from "./mailGate";
+import { deliverOutboundMail } from "./mailSender";
 import {
   conversationWindowFor,
   contextState,
@@ -6766,6 +6767,20 @@ export default defineEventHandler(async (event) => {
       return { error: "That action isn't on your account.", code: "not_found" };
     }
     const action = rows[0];
+    // A decided action is decided: approving twice must not send twice (the cap
+    // counts sends, not approvals) and must not rewrite the receipt on the row.
+    if (action.status === "sent" || action.status === "cancelled") {
+      setResponseStatus(event, 409);
+      return {
+        error: action.status === "sent"
+          ? "This was already sent — the receipt on it stands."
+          : "This approval was cancelled — preview the document again to send it.",
+        code: "already_decided",
+        status: action.status,
+      };
+    }
+    // BZ-F034: sending is authorized by role or an explicit delegation, in the
+    // acting account's scope — never merely because the caller is signed in.
     const spaces = await sql<{ company_id: string | null }>`
       SELECT j.company_id FROM buzzy_documents d
       LEFT JOIN buzzy_jobs j ON j.id = d.job_id AND j.user_id = d.user_id
@@ -6798,47 +6813,112 @@ export default defineEventHandler(async (event) => {
         code: "stale_action",
       };
     }
-    // Delivery: no outbound mail channel is configured for this deployment.
-    // Say so explicitly — a receipt that claims sending would be a lie.
-    //
-    // CR-42 (#596): the decision now comes from mailGate.ts — plan ceiling
+    // CR-42 (#596): the decision comes from mailGate.ts — plan ceiling
     // (`PLANS[plan].mailSendsPerDay`, counted in bz_usage over a rolling 24 h) and
     // an allowlist of the person's own address plus CONFIRMED directory entries.
-    // A share link is not mail and does not go through that gate. Delivery itself
-    // is still off: `deliveryEnabled()` is false unless BZ_MAIL_DELIVERY=1, and
-    // this build has the gate without the sender, so the receipt says which one it
-    // hit rather than a blanket "no channel".
+    // A share link is not mail and does not go through that gate.
+    //
+    // Delivery itself stays off until the owner switches it on
+    // (BZ_MAIL_DELIVERY=1) — that is an ops decision, not a code one. When the
+    // gate passes AND delivery is on, mailSender.ts delivers for real and the
+    // receipt says so; every other path records exactly why nothing was sent.
     const mail = action.kind === "email"
       ? await mailGate(sql as never, { userId: acting.accountId, to: action.recipient, selfAddress: user.email ?? null })
       : null;
-    const gateCode: string = mail
-      ? (!mail.ok ? String(mail.code) : !deliveryEnabled() ? "delivery_off" : "sender_not_wired")
-      : "no_delivery_channel";
-    const receipt = {
-      result: "not_sent",
-      code: gateCode,
-      reason: mail && !mail.ok
-        ? mail.error
-        : mail
-          ? !deliveryEnabled()
-            ? "delivery is off on this deployment (BZ_MAIL_DELIVERY is not 1) — nothing was sent"
-            : "this build has the allowlist and the cap but no sender — nothing was sent"
-          : "no delivery channel configured for this deployment",
-      target: action.recipient,
-      version: action.version,
-      ...(mail ? { plan: mail.plan, used: mail.used ?? null, limit: mail.limit ?? null } : {}),
-      at: new Date().toISOString(),
+    let status: "blocked" | "sent" = "blocked";
+    let receipt: {
+      result: "not_sent" | "sent";
+      code: string;
+      reason: string;
+      target: string;
+      version: number;
+      plan?: string;
+      used?: number | null;
+      limit?: number | null;
+      transport?: string;
+      messageId?: string;
+      at: string;
     };
+    const mailMeta = mail ? { plan: mail.plan, used: mail.used ?? null, limit: mail.limit ?? null } : {};
+    if (!mail) {
+      receipt = {
+        result: "not_sent",
+        code: "no_delivery_channel",
+        reason: "no delivery channel configured for this deployment",
+        target: action.recipient,
+        version: action.version,
+        at: new Date().toISOString(),
+      };
+    } else if (!mail.ok) {
+      receipt = {
+        result: "not_sent",
+        code: String(mail.code),
+        reason: mail.error ?? "the mail gate refused this send",
+        target: action.recipient,
+        version: action.version,
+        ...mailMeta,
+        at: new Date().toISOString(),
+      };
+    } else if (!deliveryEnabled()) {
+      receipt = {
+        result: "not_sent",
+        code: "delivery_off",
+        reason: "delivery is off on this deployment (BZ_MAIL_DELIVERY is not 1) — nothing was sent",
+        target: action.recipient,
+        version: action.version,
+        ...mailMeta,
+        at: new Date().toISOString(),
+      };
+    } else {
+      // The gate passed and delivery is on: send for real, or record honestly.
+      const body = await sql<{ content: string }>`
+        SELECT content FROM buzzy_document_versions
+        WHERE doc_id = ${action.doc_id} AND version = ${action.version} LIMIT 1
+      `;
+      const started = Date.now();
+      const send = await deliverOutboundMail({
+        to: action.recipient,
+        subject: docs[0]?.title ? `BeeZilla: ${docs[0].title}` : "A document from BeeZilla",
+        text: body[0]?.content ?? "",
+      });
+      if (send.ok) {
+        await recordMailSent(sql as never, { userId: acting.accountId, ms: Date.now() - started });
+        status = "sent";
+        receipt = {
+          result: "sent",
+          code: "sent",
+          reason: `delivered over ${send.transport}`,
+          target: action.recipient,
+          version: action.version,
+          ...mailMeta,
+          transport: send.transport,
+          ...(send.messageId ? { messageId: send.messageId } : {}),
+          at: new Date().toISOString(),
+        };
+      } else {
+        receipt = {
+          result: "not_sent",
+          code: send.code,
+          reason: send.error,
+          target: action.recipient,
+          version: action.version,
+          ...mailMeta,
+          at: new Date().toISOString(),
+        };
+      }
+    }
     await sql`
-      UPDATE buzzy_outbound_actions SET status = 'blocked', decided_at = now(),
+      UPDATE buzzy_outbound_actions SET status = ${status}, decided_at = now(),
         receipt = ${JSON.stringify(receipt)}::jsonb
       WHERE id = ${action.id} AND user_id = ${acting.accountId}
     `;
     return {
       ok: true,
-      action: { ...action, status: "blocked" },
+      action: { ...action, status },
       receipt,
-      note: `Approved — but nothing was sent: ${receipt.reason}.`,
+      note: status === "sent"
+        ? `Sent to ${action.recipient}.`
+        : `Approved — but nothing was sent: ${receipt.reason}.`,
     };
   }
 
