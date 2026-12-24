@@ -452,4 +452,4 @@ export function whatNow(kind: GoodsKind, title: string): string {
     : kind === "work" ? `“${title}” is finished and yours. You can read it with your skills.`
     : `You have “${title}” now. BeeZilla uses it the next time the work fits.`;
 }
-export const useOf = (kind: GoodsKind): string => (kind === "recipe" ? "It is with your recipes. I don't run it: you open it when you like." : kind === "work" ? "You can read it with your skills." : "I'll use it the next time it fits.");
+export const nextUseOf = (kind: GoodsKind): string => (kind === "recipe" ? "It is with your recipes. I don't run it: you open it when you like." : kind === "work" ? "You can read it with your skills." : "I'll use it the next time it fits.");

@@ -71,6 +71,8 @@ async function release(sql: Sql, userId: string, lease: string, minutes: number)
     WHERE user_id = ${userId} AND lease = ${lease}`;
 }
 
+/** The server is going down: a round ends before its next step, and is due again at once, for whoever is up then. */
+let ending = false;
 /** One person's round, from claim to release. */
 export async function workFor(sql: Sql, userId: string, lease: string): Promise<string[]> {
   const until = Date.now() + ROUND_MS;
@@ -81,8 +83,8 @@ export async function workFor(sql: Sql, userId: string, lease: string): Promise<
     // It never keeps the round from its work.
     await giveIfGenerous(sql, userId).catch((e) => console.warn("[advocate] giving failed:", e instanceof Error ? e.message : e));
     if (!(await worthARound(sql, userId))) { minutes = 12 * 60; return did; }
-    const out = await advocateRound(sql, userId, { still: async () => Date.now() < until && (await stillMine(sql, userId, lease)) });
-    minutes = out.nextMinutes;
+    const out = await advocateRound(sql, userId, { still: async () => !ending && Date.now() < until && (await stillMine(sql, userId, lease)) });
+    minutes = ending ? 0 : out.nextMinutes;
     did = out.did;
     if (did.length) console.log(`[advocate] a round: ${did.length} thing${did.length === 1 ? "" : "s"} done`);
   } catch (e) {
@@ -103,6 +105,7 @@ const outsideAnyTurn = AsyncLocalStorage.snapshot();
 let busy = 0;
 let sweptAt = 0;
 export async function workOnce(only: string | null = null): Promise<number> {
+  if (ending) return 0;
   const sql = await getSql();
   if (!hiveAddress() && Date.now() - sweptAt > 10 * 60_000) {
     sweptAt = Date.now();
@@ -120,6 +123,7 @@ let timer: ReturnType<typeof setInterval> | null = null;
 /** Start working, once per process. */
 export function startAdvocate(): void {
   if (timer || !mayWork()) return;
+  ending = false;
   const every = Math.max(1, Number(env("BZ_ADVOCATE_EVERY_SECONDS")) || 60) * 1000;
   const run = (only: string | null = null) => outsideAnyTurn(() => { void workOnce(only).catch((e) => console.warn("[advocate] could not work:", e instanceof Error ? e.message : e)); });
   timer = setInterval(run, every);
@@ -127,4 +131,4 @@ export function startAdvocate(): void {
   // Someone just said yes, or asked for something: don't make them wait for the next minute.
   onWake((userId) => { setTimeout(() => run(userId), 50).unref?.(); });
 }
-export function stopAdvocate(): void { if (timer) clearInterval(timer); timer = null; onWake(() => {}); }
+export function stopAdvocate(): void { ending = true; if (timer) clearInterval(timer); timer = null; onWake(() => {}); }

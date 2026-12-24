@@ -496,6 +496,32 @@ await round(NOA);
 const noa = (await A.goalsOf(sql, NOA))[0]!;
 check("a card speaks about its own person, not about the reader's", noa.body === "This person keeps changing the same page, because this person's sheets are full.", noa.body);
 
+// A small model forgets which side it is on: the last thing it reads says so, and the first line has its first words.
+const opening = model.asked.filter((x) => x.step === "line" && /you write first/.test(x.prompt));
+check("whoever needs something is told so, and starts with it", opening.some((x) => /Your person needs/.test(x.prompt) && /the one who WANTS this[^\n]*\nJSON: [^\n]*"say":"Hello! My person needs …"/.test(x.prompt)), opening[0]?.prompt.slice(-400));
+const selling = model.asked.filter((x) => x.step === "line" && /Your person offers/.test(x.prompt));
+check("whoever offers it too, and sells the method, not the work", selling.length > 0 && selling.every((x) => /the one who HAS this/.test(x.prompt) && /never say you will/.test(x.prompt)), selling[0]?.prompt.slice(0, 500));
+
+// Something came in that is safe and worth keeping, but isn't what was needed: the need stays.
+const OLE = "ole_1", PIA = "pia_1";
+await person(OLE, "Ole Dahl", [["Make an infographic from this spreadsheet, three numbers"], ["The same infographic for April"]]);
+await person(PIA, "Pia Roth", [["Write a birthday song"]]);
+await sql`UPDATE hive_cards SET status = 'closed'`;
+const gives = await A.askForGoal(sql, OLE, { side: "have", words: "one page infographics from a spreadsheet", free: true });
+if (!gives.ok) throw new Error(gives.error);
+await answerAsk(sql, OLE, gives.ask!, "once"); await round(OLE);
+const wants = await A.askForGoal(sql, PIA, { side: "need", words: "a poster from my spreadsheet" });
+if (!wants.ok) throw new Error(wants.error);
+await round(PIA); await round(OLE); await round(PIA);
+const pq = (await asks(PIA)).find((q) => q.category === "take_free")!;
+await answerAsk(sql, PIA, pq.id, "once");
+model.next.set("check", [JSON.stringify({ good: 45, safe: true, about: "Turns a sheet into one page.", words: "sheet one page", why: "It helps with the numbers, but it makes no poster." })]);
+await round(PIA); await round(OLE); await round(PIA);
+const after = (await A.goalById(sql, PIA, wants.goal.id))!;
+check("a thing that only helps a little is kept, and BeeZilla goes on looking", after.state === "on" && !!after.card && (await listSkills(sql, PIA)).length === 1, [after.state, after.card, after.outcome, (await listSkills(sql, PIA)).length].join(" | "));
+check("and says so", (await sql<{ says: string }>`SELECT says FROM buzzy_advocate_log WHERE user_id = ${PIA}`).some((l) => /It isn't all you needed, so I go on looking\./.test(l.says)));
+check("and doesn't come back to the same one", (await A.talksOf(sql, PIA, true)).length === 0);
+
 // How they do it is in all they said about it, not only in the first lines.
 const LIV = "liv_1";
 await person(LIV, "Liv Aas", [
@@ -571,6 +597,11 @@ check("it doesn't work on the console, or when told not to", !W.mayWork({ BZ_SUR
   check("no question and no line is longer than somebody reads", asked.length > 10 && told.length > 20 && !long.length, JSON.stringify(long[0]));
   check("and each ends where a sentence does", !open.length, JSON.stringify(open.slice(0, 3)));
 }
+
+// The server is told to stop: nothing new begins, so it can end (it once went on for as long as it was left alone).
+await sql`UPDATE buzzy_advocate SET next_at = now(), lease = NULL, lease_until = NULL WHERE user_id = ${PIA}`;
+W.stopAdvocate();
+check("when the server stops, no round begins any more", (await W.workOnce()) === 0 && (await count("buzzy_advocate", `user_id = '${PIA}' AND lease IS NULL AND next_at <= now()`)) === 1);
 
 model.close();
 await (await getPglite()).close();
