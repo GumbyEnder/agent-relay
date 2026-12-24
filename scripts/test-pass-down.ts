@@ -30,6 +30,8 @@ for (const said of [
   "have another session look into hotels",
   "look into venues while we keep talking",
   "can you research caterers in the background",
+  "do that on the side",
+  "give the budget its own tab",
 ]) check(said, asksToPassDown(said));
 
 console.log("not an ask to pass work down:");
@@ -44,6 +46,11 @@ for (const said of [
   "hand this invoice down to my accountant by email",
   "our board of directors meets on Monday",
   "write the welcome letter",
+  "Look up a salad dressing recipe with the dressing on the side.",
+  "Check the forecast in a new tab for me.",
+  "Can you get another board for the shelf?",
+  "Find me a dinner idea and put the sauce on the side.",
+  "find a song to play while we go camping",
 ]) check(said, !asksToPassDown(said, ["Venue research"]));
 
 console.log("a board they already have, by name:");
