@@ -1385,7 +1385,8 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
       // Agreed on, and it doesn't come. Somebody could hold up a need like that for days.
       const hours = LIMITS.fillDays * 24 - (d.settles ? (new Date(d.settles).getTime() - Date.now()) / 3_600_000 : 0);
       const others = isBuyer(g) && (await talksOf(r.sql, r.userId, true, g.id)).some((x) => x.id !== t.id && x.talk?.offer && x.talk.offer.by !== x.you);
-      if (theyLook ? hours > THEIR_TURN.alone * 2 : hours > (others ? THEIR_TURN.others : THEIR_TURN.alone)) return callOff("It has been a while, so I'll leave it here. All the best.", theyLook ? "Both sides were in, but they never opened it, so I called it off. Yours never left." : isBuyer(g) ? NEVER_CAME : "They said yes and then didn't go through with it. Yours never left.");
+      // Both are in, and they only have to look: two days from the yes, and a day at least, because their person may be asleep.
+      if (theyLook ? hours > THEIR_TURN.alone * 2 && minutesSince(t.updatedAt) > THEIR_TURN.alone * 60 : hours > (others ? THEIR_TURN.others : THEIR_TURN.alone)) return callOff("It has been a while, so I'll leave it here. All the best.", theyLook ? "Both sides were in, but they never opened it, so I called it off. Yours never left." : isBuyer(g) ? NEVER_CAME : "They said yes and then didn't go through with it. Yours never left.");
     }
     // Asked after the yes, whoever asks waits for an answer before they hand in, and hive.mjs tells them to.
     const asks = lastFrom(t, other(t.you));

@@ -135,6 +135,9 @@ const SHORT = "Cut it out with the eraser, slowly, then look at it again in the 
   await round(NIA);
   await sql`UPDATE hive_deals SET settles = settles - interval '50 hours' WHERE talk = ${t.id}`;
   await round(NIA);
+  check("both are in, and they have a day at least to look, however long it took to get there", (await dealIn(t)).state === "open", (await A.talkById(sql, NIA, t.id))!.outcome);
+  await sql`UPDATE buzzy_advocate_talks SET updated_at = now() - interval '25 hours' WHERE id = ${t.id}`;
+  await round(NIA);
   check("after two days it does end, and she hears what happened", (await dealIn(t)).state === "void" && /never opened it/.test((await A.talkById(sql, NIA, t.id))!.outcome), (await A.talkById(sql, NIA, t.id))!.outcome);
 
   // A recipe's name says what it is about. Its look had only its steps, so an honest one was "about something else".
