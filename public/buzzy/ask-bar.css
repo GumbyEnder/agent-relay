@@ -43,7 +43,8 @@
 .bzq-face { display: block; width: 48px; height: 48px; object-fit: contain; }
 .bzq-lead { color: #E3D5A4; font-size: 16px; line-height: 1.35; }
 .bzq .bzq-title { font-size: 20px; font-weight: 700; line-height: 1.32; color: #FFFFFF; overflow-wrap: anywhere; outline: none; }
-#bzAskBar .bzq-x { grid-column: -2; align-self: start; }
+/* In the first row by name: unfolded, it would follow the details into the second. */
+#bzAskBar .bzq-x { grid-column: -2; grid-row: 1; align-self: start; }
 #bzAskBar.open .bzq-row { align-items: start; }
 #bzAskBar.open .bzq-words { grid-column: 2 / -2; }
 #bzAskBar .bzq-more { grid-column: 2 / -2; max-width: 860px; padding: 8px 0 10px; }
@@ -168,11 +169,11 @@ html:has(#pvPage) #bzHead { position: static; }
   /* The question gets the whole width; the face, the lead and the X share the line above it. */
   #bzAskBar .bzq-words { display: contents; }
   #bzAskBar .bzq-lead { grid-column: 2; }
-  #bzAskBar .bzq-x { grid-column: 3; grid-row: 1; }
-  #bzAskBar .bzq-title, #bzAskBar .bzq-row > .bzq-acts, #bzAskBar .bzq-more { grid-column: 1 / -1; }
+  #bzAskBar .bzq-x { grid-column: 3; }
+  #bzAskBar .bzq-title, #bzAskBar .bzq-row > .bzq-acts, #bzAskBar .bzq-more, #bzAskBar .bzq-bad { grid-column: 1 / -1; }
   .bzq .bzq-title { font-size: 19px; }
   .bzq .bzq-btn { min-height: 50px; }
-  .bzq .bzq-acts.main .bzq-btn:not(.soft) { flex: 1 1 0; }
+  .bzq .bzq-acts.main .bzq-btn:not(.soft) { flex: 1 1 auto; }
   .bzq .bzq-facts { flex-direction: column; }
   .bzq-card { padding: 16px 14px 12px; }
 }

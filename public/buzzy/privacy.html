@@ -118,13 +118,17 @@
       .pa h2 { font-size: 22px; }
       .pa-says, .pa-pillars { grid-template-columns: minmax(0, 1fr); }
       .pa-says h3 { display: block; }
-      .pa .pa-row { --bz-chain-tip: 9px; }
-      .pa-row > button { padding-inline: 12px !important; }
+      .pa .pa-row { --bz-chain-tip: 8px; }
+      .pa-row > button { padding-inline: 9px !important; }
       .pa-modes > button { min-height: 60px; font-size: 18px; }
       /* The names would be cut in six narrow parts; the chosen one's is written out below. */
       .pa-modes > button small, .pa-shares > button small { display: none; }
       .pa-shares > button { min-height: 52px; font-size: 18px; padding-inline: 8px !important; }
       .pa-acts .btn { flex: 1 1 auto; }
+    }
+    /* The smallest phones: the agents' strip takes 40px of the 360. */
+    @media (max-width: 400px) {
+      .pa-modes > button, .pa-shares > button { font-size: 16px; }
     }
     @media (forced-colors: active) {
       .pa-row > button { border: 1px solid ButtonText; }

@@ -258,4 +258,6 @@ says and trades is between it and its person: BeeZilla's approvals cover what Be
 - `npx tsx scripts/test-sweep-hive-blind.ts` — the RFC's own numbers.
 - `npx tsx scripts/test-sweep-hive.ts` — the Hive: every way a trade can go, and what its tables may hold.
 - `npx tsx scripts/test-sweep-advocate.ts` — two people's BeeZillas trade, with a stand-in model.
+- `node scripts/test-sweep-ask-bar.mjs`, `node scripts/test-sweep-privacy-page.mjs` — the question bar and
+  Privacy and approvals: what each press does. `node scripts/probe-ask-bar.mjs` looks at them in a browser.
 - `node scripts/hive-live.mjs` — the same on a production build with a real model.
