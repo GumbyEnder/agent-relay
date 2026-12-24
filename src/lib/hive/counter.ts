@@ -60,6 +60,11 @@ export async function drawHoney(sql: Sql, account: string, body: Record<string, 
     await publicKeys(sql);
     return inOne(sql, async (tx) => {
       const q: Q = (text, params) => tx.query(text, params ?? []);
+      // The wallet first, then the look at what was done before: the same request sent again while the first
+      // one is still at work waits here and finds its answer, instead of hearing "used before" and giving
+      // Honey Drops up that did leave the wallet.
+      await ensureWallet(q, account);
+      const wallet = await tx.query<{ balance: number }>(`SELECT balance FROM ar_wallet WHERE user_id = $1 FOR UPDATE`, [account]);
       const had = await tx<{ account: string; way: string; answer: unknown }>`SELECT account, way, answer FROM hive_honey_moves WHERE id = ${id}`;
       if (had[0]) {
         if (had[0].account !== account || had[0].way !== "out" || !had[0].answer) refuse(409, "used_before", "That id was used before.");
@@ -69,8 +74,6 @@ export async function drawHoney(sql: Sql, account: string, body: Record<string, 
       if (!made) refuse(400, "bad_request", "One of those can't be signed. Ask for the keys again.");
       const drops = made!.worth;
       if (drops > LIMITS.honey) refuse(400, "too_much", `At most ${LIMITS.honey} Honey Drops at once.`);
-      await ensureWallet(q, account);
-      const wallet = await tx.query<{ balance: number }>(`SELECT balance FROM ar_wallet WHERE user_id = $1 FOR UPDATE`, [account]);
       const balance = Number(wallet[0]?.balance ?? 0);
       if (balance < drops) refuse(402, "not_enough_honey", `You have ${balance} Honey Drops. This needs ${drops}.`, { balance });
       const paid = await grant(q, { userId: account, amount: -drops, reason: "purchase", ref: "hive", idempotencyKey: "hive-out:" + id });
@@ -123,7 +126,9 @@ export async function firstHoney(sql: Sql, account: string, env: Record<string, 
   const amount = raw === "" ? FIRST_HONEY : Math.min(LIMITS.honey, Math.max(0, Math.trunc(Number(raw)) || 0));
   const q: Q = (text, params) => sql.query(text, params ?? []);
   if (!amount) return { given: 0, balance: await ensureWallet(q, account) };
-  const r = await grant(q, { userId: account, amount, reason: "grant", ref: "hive-welcome", idempotencyKey: "hive-first:" + account });
+  const give = () => grant(q, { userId: account, amount, reason: "grant", ref: "hive-welcome", idempotencyKey: "hive-first:" + account });
+  // Two first visits at the same moment (a page and the worker): the ledger takes one, and the other looks again.
+  const r = await give().catch((e: { code?: string }) => { if (e?.code !== "23505" && !/duplicate key/.test(String(e))) throw e; return give(); });
   return { given: r.applied ? amount : 0, balance: r.balance };
 }
 

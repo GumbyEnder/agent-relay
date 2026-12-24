@@ -235,6 +235,44 @@ check("and every Honey Drop is somewhere", wallets + heldNow + fees + owed === 2
   check("and the visit that showed them is never seen with either card", lines.filter((l) => l.visit).every((l) => !/hc_/.test(l.path + JSON.stringify(l.body))) && talks.every((l) => !l.visit));
 }
 
+// ── the same thing twice at the same moment ──────────────────────────────
+// An answer that is slow is asked for again while the first request is still at work.
+{
+  const twice = async <T>(fn: () => Promise<T>) => (await Promise.allSettled([fn(), fn()])).map((r) => (r.status === "fulfilled" ? "ok" : String((r.reason as { code?: string }).code ?? r.reason)));
+  const EVE = "user_eve_side";
+  const joined = await Promise.allSettled([1, 2, 3, 4].map(() => H.firstHoney(sql, EVE)));
+  check("joining from four places at once gives the first Honey Drops once, and fails nowhere",
+    joined.every((r) => r.status === "fulfilled") && (await H.honeyIn(sql, EVE)) === H.FIRST_HONEY, JSON.stringify(joined.map((r) => r.status)));
+  const h = S.hiveFor(sql, EVE);
+  let r: Parameters<typeof h.resumeChange>[0] | null = null;
+  const stop = () => { throw new Error("not sent"); };
+  await h.drawHoney(20, async (x) => { r = x as typeof r; stop(); }).catch(() => {});
+  check("a draw sent twice at once is answered twice and paid once", (await twice(() => h.resumeDraw(r!))).every((x) => x === "ok") && (await H.honeyIn(sql, EVE)) === H.FIRST_HONEY - 20);
+  const notes = await h.resumeDraw(r!);
+  await h.change(notes, [10, 10], async (x) => { r = x; stop(); }).catch(() => {});
+  check("change asked for twice at once is given twice, the same", (await twice(() => h.resumeChange(r!))).every((x) => x === "ok"));
+  await h.bankHoney("b".repeat(20), await h.resumeChange(r!), "back");
+
+  // Two rounds finish the same request: the purse holds what came of it once.
+  let letGo = () => {};
+  const heldUp = new Promise<void>((done) => { letGo = done; });
+  let first = true;
+  const inner = H.counterHere(sql, EVE);
+  const slow = new H.HiveClient(H.doorHere(sql), async (what, body) => {
+    const a = await inner(what, body);
+    if (what === "draw" && first) { first = false; await heldUp; }
+    return a;
+  });
+  const paying = S.payIn(sql, EVE, slow, S.newMask(), "ht_" + "0".repeat(24), 20).catch((e: { code?: string }) => e.code);
+  for (let i = 0; first && i < 100; i += 1) await new Promise((done) => setTimeout(done, 20));
+  await S.settleMoney(sql, EVE, slow);
+  letGo();
+  await paying;
+  // The payment for a talk that isn't there keeps its note to one side: nothing else may be left over.
+  const left = await sql<{ kind: string }>`SELECT kind FROM buzzy_advocate_purse WHERE user_id = ${EVE} AND kind IN ('note', 'pending')`;
+  check("notes that came in twice are kept once", left.length === 1 && left[0]!.kind === "pending", JSON.stringify(left));
+}
+
 // ── leaving ──────────────────────────────────────────────────────────────
 {
   const mask = S.newMask();

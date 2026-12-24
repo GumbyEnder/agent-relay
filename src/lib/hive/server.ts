@@ -605,6 +605,8 @@ async function change(sql: Sql, body: Record<string, unknown>): Promise<HiveRepl
   if (!asked || !Array.isArray(body.honey)) return no(400, "bad_request", "Send the notes, and the wrapped numbers to be signed for them.");
   const id = sha(JSON.stringify([body.honey, asked]));
   return inOne(sql, async (tx) => {
+    // Sent again while the first one is still at work: it waits for that one's answer.
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${"hive-change:" + id}, 0))`;
     const had = await tx<{ answer: unknown }>`SELECT answer FROM hive_changed WHERE id = ${id}`;
     if (had[0]) return reply(200, { ok: true, signed: asJson<string[]>(had[0].answer) });
     const worth = await spend(tx, "honey", body.honey);

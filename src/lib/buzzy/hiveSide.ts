@@ -106,9 +106,12 @@ async function takeOut(tx: Sql, userId: string, ids: string[]): Promise<void> {
 }
 async function swapIn(sql: Sql, userId: string, gone: string, notes: Array<{ token: Token; worth: number }>, why: NoteWhy, waitMinutes = 0): Promise<void> {
   // The request is done and what it brought is kept in one step: never both, never neither.
+  // Two answers to one request (it was sent again while the first was still under way) are the same notes:
+  // whoever finds the request still written down keeps them, and the other has nothing to add. The same note
+  // twice in one payment is refused whole.
   await sql.transaction!(async (tx) => {
+    if (!(await tx`DELETE FROM buzzy_advocate_purse WHERE id = ${gone} AND user_id = ${userId} RETURNING 1`).length) return;
     for (const n of notes) await put(tx, userId, "note", n.token, { worth: n.worth, why, waitMinutes });
-    await drop(tx, userId, gone);
   });
 }
 
