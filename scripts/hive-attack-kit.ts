@@ -69,13 +69,13 @@ export async function stranger(id: string) {
 }
 export const goods = (title: string, about = "", kind: "skill" | "recipe" | "work" = "skill") => ({ goods: { kind, title, about } });
 /** Something of theirs that is up on the Hive, after their yes to exactly these words. */
-export async function offers(who: string, title: string, honey: number, body = METHOD) {
+export async function offers(who: string, title: string, honey: number | null, body = METHOD, swap: string | null = null) {
   const skill = await saveSkill(sql, who, { title, about: "Light, angle and background in five steps", body, source: "yours", topic: "pictures", words: "photo product phone" });
   const id = "go_" + Math.random().toString(16).slice(2).padEnd(12, "0").slice(0, 12);
   const print = A.wordsPrint((await skillById(sql, who, skill.id))!);
   await sql`
     INSERT INTO buzzy_advocate_goals (id, user_id, side, topic, title, body, tags, skill_id, limits, state, from_you)
-    VALUES (${id}, ${who}, 'have', 'pictures', ${title}, 'A short method, in a few steps, nothing to buy.', '["photo"]'::jsonb, ${skill.id}, ${JSON.stringify({ honey, free: false, swap: null, least: honey, print })}::jsonb, 'on', true)`;
+    VALUES (${id}, ${who}, 'have', 'pictures', ${title}, 'A short method, in a few steps, nothing to buy.', '["photo"]'::jsonb, ${skill.id}, ${JSON.stringify({ honey, free: false, swap, least: honey ?? 1, print })}::jsonb, 'on', true)`;
   await round(who);
   return (await A.goalById(sql, who, id))!;
 }

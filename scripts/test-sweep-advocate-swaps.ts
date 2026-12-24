@@ -5,7 +5,7 @@
  *
  * Run: npx tsx scripts/test-sweep-advocate-swaps.ts
  */
-import { A, METHOD, answer, approvalsRoute, check, end, freshPasses, goods, hivePersonRoute, offers, person, round, saveSkill, sql, stranger } from "./hive-attack-kit";
+import { A, METHOD, answer, approvalsRoute, asks, check, end, freshPasses, goods, hivePersonRoute, offers, person, post, round, saveSkill, sql, stranger } from "./hive-attack-kit";
 import { listSkills } from "../src/lib/buzzy/skills";
 
 const none = new URLSearchParams();
@@ -121,4 +121,38 @@ for (let i = 0; i < 4; i += 1) {
   await round(PIA); await round(PIA);
   check("two finished pieces that look alike are two", (await got(PIA)).length === 2, await got(PIA));
 }
-await end(/Wes|Harlan|Tom\b|Avery|Ivy|Marlowe|people\.example/);
+{
+  // They wanted one thing for it, and that came from somebody else. Then nobody can take theirs any more: all it asks for is what they have already.
+  // In a crowd of sixty eleven offers stood there like that, for good (scripts/hive-crowd.mjs).
+  process.env.BZ_HIVE_HONEY = "off";
+  const WISH = "Cutting out backgrounds", comes = (who: string, title = WISH) => saveSkill(sql, who, { title, about: "Five steps with checks", body: CUTTING, source: "hive", topic: "pictures", words: "photo cut" });
+  const now = async (who: string, g: { id: string }) => { await round(who); const x = (await A.goalById(sql, who, g.id))!; return { up: !!x.card, state: x.state, limits: x.limits, asks: await asks(who) }; };
+  const NED = await person("ned_wish", "Nedra Falk");
+  await approvalsRoute(sql, NED, "PUT", "rules", { category: "offer", rule: "auto" }, none);
+  await freshPasses();
+  const g = await offers(NED, "Clean product photos with a phone", null, METHOD, WISH);
+  const before = await now(NED, g);
+  check("what she wants for it hasn't come: it stands there, and nobody asks her anything", before.up && before.state === "on" && !before.asks.length, before);
+  await comes(NED);
+  const came = await now(NED, g), ask = came.asks[0];
+  check("it has come: hers is down, and she is asked, though she said that things like this may go up by themselves", !came.up && came.state === "asking" && came.asks.length === 1 && ask?.category === "offer", came);
+  check("the question says what changes, and why", ask?.title === "May I offer this for free from now on: “Clean product photos with a phone”?" && ask.why.startsWith("You have “Cutting out backgrounds” now, and that is what you wanted for it.") && /You would give it away for free\./.test(ask.why), ask);
+  await answer(NED, "offer");
+  const after = await now(NED, g);
+  const [card] = await sql<{ status: string; terms: { free?: boolean; swap?: string | null } }>`SELECT c.status, c.terms FROM hive_cards c JOIN buzzy_advocate_goals g ON g.card = c.id WHERE g.id = ${g.id}`;
+  check("with her yes it is there again, for anybody", after.up && after.state === "on" && card?.status === "open" && card.terms.free === true && !card.terms.swap, [after, card]);
+  check("and that was the only question", !(await now(NED, g)).asks.length && !(await now(NED, g)).asks.length);
+
+  // What they had before they named it isn't what they meant, and what helped only a little is still looked for.
+  const ODA = await person("oda_wish", "Oda Winther"), LIV = await person("liv_wish", "Liv Aster");
+  await comes(ODA); await sql`UPDATE buzzy_skills SET created_at = now() - interval '1 day' WHERE user_id = ${ODA}`;
+  await freshPasses();
+  const [had, half] = [await offers(ODA, "Clean product photos with a phone", null, METHOD, WISH), await offers(LIV, "Clean product photos with a phone", null, METHOD, WISH)];
+  check("something like it that they had already changes nothing", (await now(ODA, had)).up && !(await asks(ODA)).length, await now(ODA, had));
+  await post(LIV, { side: "need", words: WISH });
+  await round(LIV); await comes(LIV);
+  const looks = await now(LIV, half);
+  check("while they still look for it, it stays as it is", looks.up && looks.state === "on" && !looks.asks.some((x) => x.category === "offer"), looks);
+  process.env.BZ_HIVE_HONEY = "on";
+}
+await end(/Wes|Harlan|Tom\b|Avery|Ivy|Marlowe|Nedra|Falk|Winther|Aster|people\.example/);

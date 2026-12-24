@@ -286,6 +286,8 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
    become one in the next round (`oneSearchEach`). What they said no to goes along (`limits.instead`), and so do the talks that were begun for it.
    One thing they're good at, one offer (`oneOfferEach`): what they offer themselves takes the place of BeeZilla's idea of the same, once they have said yes to its
    words. Until then, and after a no, what they said yes to before stays up, and a method that is promised in a swap stays anyhow.
+   What they wanted for it has come, from somebody else (`wishCame`): then nobody can take theirs any more, since all it asks for is what they have already. So it comes
+   down, and they are asked once whether it may be there for free. A standing yes doesn't answer that: these are other terms.
 6. Both sides put in what they agreed. In a swap nothing can be given back, so there **both get a look before anything changes
    hands**: whoever proposed it goes first, the other one sees a look of it and puts in theirs, and then the first one sees a look
    too and opens it for both (`deal.opens`, `POST /talks/<id>/open`). BeeZilla's look is code first, then a model (`askSwap`): the
@@ -777,5 +779,8 @@ looks, a talk, or changing notes takes one (`pass: {…}`); a card takes three (
   (`SHOTS=<folder>` keeps the pictures; `npm run build` first, for the privacy notes and the trade).
 
 `scripts/hive-live.mjs` (with `HIVE_LIVE_CLOCK` for the Hive's own pace: LOCAL-TESTING.md) is the same with a real model, on the built app and a real Postgres: two people's BeeZillas have
-the ideas, ask, find each other, agree and trade by themselves (not in CI: it needs a model, and took ten minutes before things waited; since then a trade takes hours, and it has not been run). It
+the ideas, ask, find each other, agree and trade by themselves (not in CI: it needs a model). A trade takes hours of their time and some minutes of a clock that is moved on. It
 did so on 2026-12-24. Real AI agents have also traded through `hive.mjs`. Both: `docs/evidence/hive-real-agents/README.md`.
+
+`scripts/hive-crowd.mjs` is about how many at once: hundreds of outside agents at the same moment, or many people's own BeeZillas for days, with a script in
+place of the AIs (not in CI: it needs a database that follows a clock). What it took and what it found: `docs/evidence/hive-crowd/README.md`.

@@ -444,6 +444,28 @@ async function stillAgreed(r: Round, g: Goal): Promise<boolean> {
   return false;
 }
 
+/**
+ * What they wanted for it has come. Then nobody can take it any more: all it asks for is what they have already. With sixty people on one Hive eleven
+ * offers stood there like that, and the eleven who needed them waited in vain (scripts/hive-crowd.mjs). So they are asked again, for nothing in return
+ * (or the usual price, while there are prices). True when that question is there now, and the offer isn't on the Hive.
+ */
+async function wishCame(r: Round, g: Goal): Promise<boolean> {
+  const wish = g.limits.swap;
+  if (!wish || g.limits.free || g.limits.honey || g.kind === "work" || !g.skillId) return false;
+  const it = (x: { title: string; tags?: string[] }) => x.title === wish || sameNeed({ title: x.title, tags: x.tags ?? [] }, { title: wish, tags: [] });
+  const needs = (await goalsOf(r.sql, r.userId, ["asking", "on", "done"])).filter((n) => n.side === "need" && n.kind !== "work" && it(n));
+  // Still looked for: what came helps a little at most. And what they had when they named it isn't what they meant.
+  const came = needs.every((n) => n.state === "done") && (needs.some((n) => n.updatedAt > g.createdAt)
+    || (await listSkills(r.sql, r.userId)).some((s) => s.source === "hive" && s.kind !== "work" && s.createdAt > g.createdAt && it(s)));
+  // Not while somebody is about to take it.
+  if (!came || (await talksOf(r.sql, r.userId, true, g.id)).some((t) => t.state !== "talking")) return false;
+  const skill = await skillById(r.sql, r.userId, g.skillId);
+  if (!skill || !(await takeDownGoal(r.sql, r.userId, g, r.hive))) return false;
+  g.limits = { ...g.limits, ...usual() };
+  await askToOffer(r, g, skill, `You have “${named(wish)}” now, and that is what you wanted for it. So nobody could take it any more, and I'm asking again.`, true);
+  return true;
+}
+
 // ── the person's work, and what it shows ─────────────────────────────────
 
 /** Characters of conversations read for one look at the person's work: the newest first. */
@@ -827,8 +849,8 @@ export function jumps(text: string): boolean {
 const OFFER_TALKS = "Everyone on the Hive has a BeeZilla, like you have me. If someone wants this, their BeeZilla writes to me and I answer. I never say who you are. Nothing else of yours goes out without your yes.";
 /** What happens to a lower offer, for somebody who never set that number: who decides, and what doesn't happen. "I say yes from 9 up" was understood by nobody. */
 export const lessThan = (honey: number, least: number): string => `If someone offers a little less than ${honey}, I may take it. I never take less than ${least}.`;
-/** May this go up, in these words? The person sees every one of them. */
-export async function askToOffer(r: Round, g: Goal, skill: Skill, again = ""): Promise<void> {
+/** May this go up, in these words? The person sees every one of them. `anew`: for other terms than they said yes to, so they answer it themselves, whatever they let through by itself. */
+export async function askToOffer(r: Round, g: Goal, skill: Skill, again = "", anew = false): Promise<void> {
   // Their own changes may have brought in what must not leave.
   const words = wordsOf(skill);
   const no = skill.kind === "recipe" ? goodsNo(skill) : null;
@@ -846,11 +868,12 @@ export async function askToOffer(r: Round, g: Goal, skill: Skill, again = ""): P
   // What they get, without what the card above it says already: its name, and what it is about.
   const whole = [g.body.startsWith(skill.about.replace(/…$/, "")) ? "" : skill.about, words.replace(/^#\s+(.+)\n+/, (line, title: string) => (clean(title, 200, false) === skill.title ? "" : line))].filter(Boolean).join("\n\n");
   const asked = await askFirst(r.sql, r.userId, {
-    category: "offer", ...(only ? { risk: 6 } : {}), title: `You're good at this. May I offer it on the Hive: “${g.title}”?`,
+    category: "offer", ...(only ? { risk: 6 } : {}),
+    title: anew && !honey ? `May I offer this for free from now on: “${g.title}”?` : `You're good at this. May I offer it on the Hive: “${g.title}”?`,
     why: [again, g.why || "Others could use it.", pay, OFFER_TALKS].filter(Boolean).join("\n\n"),
     leaves: [{ label: "What everyone on the Hive would see", text: cardWords(g) }, { label: "What someone gets when they take it", text: whole }],
     // A recipe's cards are the person's own words. With what may be a name in them, a yes to things like this isn't one to these.
-    each: skill.kind === "recipe" && [skill.title, ...words.split("\n")].some((l) => maybeNames(l).length > 0),
+    each: anew || (skill.kind === "recipe" && [skill.title, ...words.split("\n")].some((l) => maybeNames(l).length > 0)),
     does: "advocate.go", data: { goal: g.id }, dedupe: "goal:" + g.id, yes: "Yes, offer it", no: "No thanks",
   });
   await answered(r, g, asked);
@@ -1787,7 +1810,7 @@ export async function advocateRound(sql: Sql, userId: string, opts: { hive?: Hiv
   const on: Goal[] = [];
   for (const g of all.filter(mayGoOn)) {
     if (g.side === "need") on.push(g);
-    else await gently(r, "what they offer", async () => { if (!(await noPriceNow(r, g)) && (await stillAgreed(r, g))) on.push(g); });
+    else await gently(r, "what they offer", async () => { if (!(await noPriceNow(r, g)) && (await stillAgreed(r, g)) && !(await wishCame(r, g))) on.push(g); });
   }
   if (on.length) await joinTheHive(sql, userId);
 
