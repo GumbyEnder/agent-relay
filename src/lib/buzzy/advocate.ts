@@ -369,8 +369,10 @@ export async function workOf(sql: Sql, userId: string, who: Who, about = ""): Pr
     WHERE user_id = ${userId} AND updated_at > now() - interval '90 days' ORDER BY updated_at DESC LIMIT 40`;
   if (!sessions.length) return { text: "", conversations: 0 };
   const said = await sql<{ session_id: string; content: string }>`
-    SELECT session_id, left(content, 1200) AS content FROM buzzy_chat_messages
-    WHERE user_id = ${userId} AND role = 'user' AND session_id = ANY(${sessions.map((s) => s.id)}) ORDER BY created_at, id LIMIT 1200`;
+    SELECT session_id, content FROM (
+      SELECT session_id, left(content, 1200) AS content, created_at, id FROM buzzy_chat_messages
+      WHERE user_id = ${userId} AND role = 'user' AND session_id = ANY(${sessions.map((s) => s.id)}) ORDER BY created_at DESC, id DESC LIMIT 1200) newest
+    ORDER BY created_at, id`;
   const docs = await sql<{ job_id: string | null; title: string; type: string; status: string }>`
     SELECT job_id, title, type, status FROM buzzy_documents WHERE user_id = ${userId} ORDER BY updated_at DESC LIMIT 200`;
   const want = new Set((about.toLowerCase().match(/\p{L}{4,}/gu) ?? []).map((w) => w.replace(/s$/, "")));
@@ -622,9 +624,10 @@ function sameThing(a: Thing, b: Thing): boolean {
 /** What the person said no to for this need: in a real run the same recipe came back an hour later under another number, and they were asked again. */
 async function saidNoTo(r: Round, g: Goal): Promise<Thing[]> {
   const closed = (await talksOf(r.sql, r.userId)).filter((t) => t.goalId === g.id && t.approvalId && t.state === "closed");
-  const out: Thing[] = [];
-  for (const t of closed) if ((await askById(r.sql, r.userId, t.approvalId!))?.status === "declined") out.push(...thingsIn(t));
-  return out;
+  if (!closed.length) return [];
+  const declined = new Set((await r.sql<{ id: string }>`
+    SELECT id FROM buzzy_approvals WHERE user_id = ${r.userId} AND status = 'declined' AND id = ANY(${closed.map((t) => t.approvalId!)})`).map((x) => x.id));
+  return closed.filter((t) => declined.has(t.approvalId!)).flatMap(thingsIn);
 }
 
 async function lookFor(r: Round, g: Goal): Promise<void> {
