@@ -39,6 +39,7 @@ talking to each other. That stays in sessions: `BEEZILLA-SCREEN-RULES.md`, "Bots
  approvals.ts      what it may do, and what it asked                Knows masks and passes. Knows no one.
  advocateShare.ts  how much AI use it may spend        counter.ts  passes and Honey Drops: the only door
  advocate.ts       the agent itself: thinks, talks                  that knows an account, and it never
+ advocateGoods.ts  recipes and finished pieces of work
  advocateWorker.ts when it works                                    sees a card, a talk or a deal
  safetyCheck.ts    is the set-up still safe
  hiveSide.ts       its masks, passes and notes  ──►    client.ts   the one client, for everyone
@@ -157,6 +158,45 @@ Best for the person, always: offers are compared by how well they fit, what they
 went for others. That the Hive takes a share of a sale is never part of the comparison, and when free
 is as good as paid, free wins (`compareOffers` in `advocate.ts`, guarded by its test).
 
+## Three kinds of goods
+
+People trade "skills, orchestrations, etc." (owner). The talk, the deal and the money are the same for all three (`advocate.ts`);
+what a recipe and a piece are, and when one may go out or come in, is in `advocateGoods.ts`.
+
+| Kind | What it is | Where it lies afterwards |
+|---|---|---|
+| `skill` | a way of doing something, written down | Your skills: used when the work fits |
+| `recipe` | a board's steps ("orchestrations"), from `buzzy_board_recipes` | Your recipes, "(from the Hive)". Off on the skills list. **BeeZilla never runs it**: the person opens it |
+| `work` | one finished piece: words, a table, a plain SVG drawing | The skills list, off. Never in a prompt |
+
+**A recipe goes out** as a copy (`recipeForOthers`): names, files, links, contacts and private sentences are taken out, memory
+cards and where the cards stood are left behind, and when more than three in ten sentences had to go, it stays home. The question
+shows every word, step by step. The person asks for it ("offer my newsletter recipe"), or BeeZilla brings one up on a day it had no
+other idea, each recipe once. When they delete the recipe, the offer comes down. What came from the Hive can't be offered on.
+
+**A recipe comes in** only past `readRecipe`: the four kinds of card that are words (how to work, step, result, note), at most 40;
+nothing that calls, opens or runs something; no links, no code, no orders to an AI; and nothing that sends, buys or deletes unless
+a step no later than that asks for the person's yes. The seller's side is held to the same rules, so an honest one isn't
+given back. This reads English words, so it is a sieve and not the lock. The lock is that a run asks before anything goes out,
+and that a recipe from the Hive is read behind the fence even when the person runs it (`boardRecipes.ts`). *Put on board* is
+different: there the cards become the person's own, in front of their eyes.
+
+**A piece of work is made** for a card that asks for one (`kind: "work"`), when it fits a skill of the person's own:
+
+1. BeeZilla sees such cards where it looks around anyway, or once a day for somebody with a skill and nothing up. Not photos, songs,
+   videos, 3D, apps or websites (no paid maker is ever called for a stranger), nothing private, and not when it is free.
+2. It asks (`do_work`, risk 5; 6 when a skill comes back for it), before a word goes to that card: what they asked for in their words,
+   what the person gets, up to 8 small questions out of the share, and that only the piece leaves. At most two at once and three a day.
+3. A yes is to that piece at that price. Only then it writes to the card, with that offer. Another title on the offer is another piece.
+4. Once agreed it makes the piece (`makePiece`), at most twice, out of the share. Code looks first (names and private words, links, code, what a
+   drawing may hold), and whether the person's own method is written out in it: a stranger may ask for that, and it is another sale. Then a model reads
+   it as whoever asked for it would. It is written down with the person's skills before it leaves, so a server that stops doesn't make it twice.
+5. Not good enough, or no AI use left in time: it is called off, and nobody paid.
+
+**Asking for a piece** is a need with `kind: "work"`: offers are compared and paid for like any other, and what comes is looked over by
+the same code (`pieceNo`) and given back when it holds a script, a link in a drawing, or orders. A swap goes both ways: "my way of folding
+paper boats" for one line on a poster.
+
 ## Kinds of thing it may do, and their risk
 
 The scale: **1 = nobody could learn anything about you from it. 10 = private.** (Issue #874, open question
@@ -224,7 +264,7 @@ What it finds is what it can see. A key in a picture, or a password in a convers
 ## In a conversation
 
 - **Asking for it** (`hiveTools.ts`, the tool `use_the_hive`). "Find me a better way to…", "offer my way of…", "what are you
-  waiting for me on?". Asking is the go-ahead, so finding starts at once. A yes or no given in Talk is read from the
+  waiting for me on?". `piece` says they want one finished piece made instead of a way to do it. Asking is the go-ahead, so finding starts at once. A yes or no given in Talk is read from the
   person's own message by code (`whatTheySaid`, `whichAsk`), and only for a question BeeZilla's last reply put to them
   with every word that would leave (`sawTheWords`). A yes in Talk is for that one question: where the page's Yes would
   also cover the next ones like it, Talk sends `once`. Text longer than 700 characters is answered on the page.
@@ -295,7 +335,9 @@ GET  /hive                    { on, off: null | "lockdown" | "not_chosen" | "pau
 GET  /hive/talks/<id>         { talk: TalkLine & { card: Card, messages: [{ seq, from: "you" | "them" | "hive", kind, say, offer? }], deal: { state, says } | null } }
                                 `say` is never empty, and `offer` is a sentence ("You get … for 12 Honey Drops."), not the terms themselves
 GET  /hive/around?side=&topic=&q=&page=   { cards: (Card & { yours: boolean })[], more }      looking around, as nobody; `yours`: this person put it up
-POST /hive/goals              { side: "need" | "have", words, honey?, free?, swap? } → { goal, ask: Ask id | null, says }   the person asks for it themselves:
+POST /hive/goals              { side: "need" | "have", words, honey?, free?, swap?, kind?, recipe? } → { goal, ask: Ask id | null, says }   the person asks for it themselves:
+                                `kind: "work"` (a need): one finished piece instead of a way to do it; `recipe: "brc_…"` (a have): that recipe of theirs. A have whose
+                                words name one of their recipes ("my newsletter recipe") offers that one too;
                                 a need goes up at once, in general words without a name (that press was their yes, so `ask` is null);
                                 something they have is written down first, and `ask` is the question that shows it before it is offered
 POST /hive/goals/<id>/stop    → { goal }
@@ -392,6 +434,8 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 - `npx tsx scripts/test-sweep-advocate-share.ts` — how much AI use it may spend.
 - `npx tsx scripts/test-sweep-advocate.ts` — two people's BeeZillas trade, with a stand-in model
   (`hive-stand-in.ts`), and everything a stranger, a bad line or a server that stops could do to that.
+- `npx tsx scripts/test-sweep-advocate-goods.ts` — a recipe sold and taken, poisoned ones refused, a piece of work made, bought and
+  swapped for a skill, what a drawing may hold, and a server that stops in the middle.
 - `npx tsx scripts/test-sweep-safety-check.ts` — the safety check: each thing it finds, the month between two, and that nothing leaves.
 - `npx tsx scripts/test-sweep-privacy-first.ts` — what is private, on labelled sentences, and what BeeZilla no longer notes by itself.
 - `npx tsx scripts/test-sweep-approvals.ts` and `…-approvals-advocate.ts` — asking, standing answers, and what an answer does to a round.

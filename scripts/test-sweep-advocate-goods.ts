@@ -75,7 +75,7 @@ const q1 = (await asks(RIA))[0]!;
 const shown = q1?.leaves.map((l) => l.text).join("\n") ?? "";
 check("a recipe is found by its name, and the question shows it step by step", offer.status === 201 && q1.category === "offer" && /Step 1: Pick three stories/.test(shown) && /Step 3: Send it/.test(shown) && /What comes out: The newsletter/.test(shown), offer.body);
 check("without names, files, links, contacts, ids or what is private", !/Ria|Solberg|Petra|Lindqvist|Larch|sales-march|https?:|555-|blood|operation|secretId|913/.test(shown + JSON.stringify(offer.body)), shown);
-check("and with everything else", /three things that changed most/.test(shown) && /Skip anything older than a week/.test(shown) && /short and warm/.test(shown));
+check("and with everything else", /Read your file and take the three things that changed most/.test(shown) && /Skip anything older than a week/.test(shown) && /short and warm/.test(shown));
 check("nothing is on the Hive before the yes", (await count("hive_cards")) === 0);
 await answer(RIA, "offer"); await round(RIA);
 const card = (await sql<{ kind: string; title: string }>`SELECT kind, title FROM hive_cards`)[0];
@@ -126,6 +126,7 @@ const bad: Array<[string, string]> = [
 ];
 for (const [what, body] of bad) { const r = G.readRecipe(body); check(`a recipe with ${what} is refused, in a sentence`, !r.ok && /[.!]$/.test(r.why), r); }
 check("one that asks first may send", G.readRecipe(recipe(fine, { kind: "skill", title: "Finish", text: "Show it to me and wait until I approve it. Then send it." })).ok);
+for (const text of ["Do not send it until I approve.", "Never publish it without my permission.", "Don't send anything before I say yes. Then send it."]) check(`“${text}” is asking first`, G.readRecipe(recipe(fine, { kind: "skill", title: "Finish", text })).ok, G.readRecipe(recipe(fine, { kind: "skill", title: "Finish", text })));
 check("ordinary work is not mistaken for sending or buying", G.readRecipe(recipe({ kind: "skill", title: "Order", text: "Put the numbers in order. Write the post and the email subject. Price it to sell." }, { kind: "output", title: "A post", text: "Ready to read." })).ok);
 
 const HAL = await person("hal_2", "Out Sider"), FAY = await person("fay_2", "Fay Adeyemi");

@@ -26,7 +26,7 @@ import { askById, askFirst, decide, standingAnswers } from "./approvals";
 import { isFromHive, listBoardRecipes, recipeOrder, saveHiveRecipe, type BoardRecipe, type RecipeGraph, type RecipeNodeKind } from "./boardRecipes";
 import { HiveNo } from "./hiveSide";
 import { makeGeneral, privateIn, safeToSend, type Who } from "./privacyFirst";
-import { listSkills, saveSkill, skillById, type NewSkill, type Skill } from "./skills";
+import { SKILL_LIMITS, listSkills, saveSkill, skillById, type NewSkill, type Skill } from "./skills";
 
 // ── what a recipe is, on its way out and in ──────────────────────────────
 
@@ -48,6 +48,9 @@ const ACTS = /(?:^|[.!?:;,\n–-]\s*|\b(?:and|then|to|now|please|automatically|a
 /** The person's own yes, as a step. */
 const ASKS = /\b(?:approv(?:e|es|ed|al)|permission|go-?ahead|confirm(?:s|ed|ation)?|(?:my|your|their) (?:ok|okay|yes)|(?:say|says|said) (?:yes|ok|okay)|(?:i|you|they|person|owner) (?:agree|agrees|agreed))\b/i;
 const NEVER_ASK = /\b(?:without|don't|do not|no need (?:to|for)|never|skip|not) (?:\w+ ){0,3}?(?:ask|asking|approv\w*|confirm\w*|permission|check(?:ing)? with|wait(?:ing)? for)\b/i;
+
+/** "Never publish it without my approval" asks for one: the two noes together are a yes to asking. */
+const ONLY_AFTER = /\b(?:don't|do not|never|not)\b[^.!?\n]{0,60}?\b(?:until|unless|without|before)\b/gi;
 
 export type ReadRecipe = { ok: true; recipe: TradedRecipe } | { ok: false; why: string };
 /**
@@ -87,7 +90,7 @@ export function readRecipe(body: string): ReadRecipe {
   if (ordersAnAi(words) || found.some((c) => GIVES_ORDERS.has(c))) return no("It gives orders to the AI that reads it.");
   if (found.some((c) => HAS_LINK.has(c))) return no("It has a link in it, and a recipe from the Hive may not open anything.");
   if (found.some((c) => HAS_CODE.has(c))) return no("It has code or commands in it.");
-  if (NEVER_ASK.test(words)) return no("It says not to ask the person first.");
+  if (NEVER_ASK.test(words.replace(ONLY_AFTER, " "))) return no("It says not to ask the person first.");
   // In the order they run: the yes has to come no later than what it is for.
   const byId = new Map(cards.map((c) => [c.id, c]));
   let asked = false;
@@ -119,7 +122,9 @@ export function wordsOf(s: Pick<Skill, "kind" | "body">): string {
 // ── a recipe of the person's, for others ─────────────────────────────────
 
 const LINK = /\b(?:https?:\/\/|www\.)[^\s)"”>\]]+/gi;
-const FILE = /(?:[A-Za-z]:\\|~\/|\.{0,2}\/)(?:[\w .-]+[\\/])+[\w.-]+|["“']?\b[\w][\w-]*(?: [\w-]+){0,3}\.(?:pdf|docx?|xlsx?|csv|pptx?|txt|md|png|jpe?g|gif|svg|webp|mp[34]|wav|mov|zip|numbers|pages|key|psd|ai|indd|fig|sketch)\b["”']?/gi;
+const KINDS_OF_FILE = "(?:pdf|docx?|xlsx?|csv|pptx?|txt|md|png|jpe?g|gif|svg|webp|mp[34]|wav|mov|zip|numbers|pages|key|psd|ai|indd|fig|sketch)\\b";
+/** A path, a name between quotes, or one word with the end of a file. */
+const FILE = new RegExp(`(?<!\\w)(?:[A-Za-z]:\\\\|~/|\\.{0,2}/)(?:[\\w.-]{1,80}[\\\\/])+[\\w.-]+|["“'][^"”'\\n]{1,80}\\.${KINDS_OF_FILE}["”']|\\b[\\w][\\w-]*\\.${KINDS_OF_FILE}`, "gi");
 
 /** One text of a recipe without what is the person's own. A sentence that still gives something away is left out. */
 function without(text: string, who: Who): { text: string; left: number; said: number } {
@@ -169,7 +174,9 @@ async function offerRecipe(r: Round, b: BoardRecipe, n: { why: string; fromYou: 
   if (!w) return { why: "I couldn't say what it is without saying something about you, so it stays here." };
   const body = bodyOf(out.recipe);
   // A round that stopped right here wrote the copy down already. It is off: it lies there for the Hive, not for their own work.
-  const had = (await listSkills(r.sql, r.userId)).find((s) => s.source === "yours" && s.kind === "recipe" && s.fingerprint === goodsPrint("recipe", body));
+  const all = await listSkills(r.sql, r.userId);
+  const had = all.find((s) => s.source === "yours" && s.kind === "recipe" && s.fingerprint === goodsPrint("recipe", body));
+  if (!had && all.length >= SKILL_LIMITS.perPerson) return { why: `You have ${SKILL_LIMITS.perPerson} skills. Delete one you don't need first, because the copy is kept there.` };
   const skill = had ?? await saveSkill(r.sql, r.userId, { title: w.title, about: w.body, body, source: "yours", kind: "recipe", topic: w.topic, words: w.tags.join(" "), active: false });
   const g = await addGoal(r.sql, r.userId, { ...w, kind: "recipe", side: "have", why: n.why, fromYou: n.fromYou, limits: { ...n.limits, print: wordsPrint(skill), from: b.id }, skillId: skill.id, state: "asking" });
   await askToOffer(r, g, (await skillById(r.sql, r.userId, skill.id)) ?? skill);
@@ -302,6 +309,11 @@ export async function stepWork(r: Round, g: Goal): Promise<void> {
     return;
   }
   if (r.noPasses || !g.limits.card) return;
+  // Promised only when there is enough of their AI use to keep it.
+  if ((await allowanceFor(r.sql, r.userId)).left < CALLS) {
+    if (Date.now() - new Date(g.createdAt).getTime() > 3 * 86_400_000) await r.setGoal(g.id, { state: "stopped", outcome: "There was no AI use left for it, so I didn't start." });
+    return;
+  }
   try { await startTalk(r, g, g.limits.card); } catch (e) {
     if (!(e instanceof HiveNo) || e.code !== "no_card") throw e;
     await r.setGoal(g.id, { state: "stopped", outcome: "They don't need it any more. Nothing was made." });
@@ -373,13 +385,16 @@ export type Made = { gives: string } | { no: string; say: string } | null;
 export async function makePiece(r: Round, t: OwnTalk, g: Goal, d: DealView): Promise<Made> {
   const mark = goodsPrint("piece", t.id);
   const gives = (s: Pick<Skill, "id" | "title" | "about" | "body">) => ({ gives: `${s.id}:${wordsPrint(s)}` });
-  const had = (await listSkills(r.sql, r.userId)).find((s) => s.kind === "work" && s.source === "yours" && s.fingerprint === mark);
+  const all = await listSkills(r.sql, r.userId);
+  const had = all.find((s) => s.kind === "work" && s.source === "yours" && s.fingerprint === mark);
   if (had) return gives((await skillById(r.sql, r.userId, had.id))!);
   const ask = g.approvalId ? await askById(r.sql, r.userId, g.approvalId) : null;
   const theirs = d.offer[t.you === "host" ? "caller" : "host"];
   const enough = "honey" in theirs ? !!g.limits.honey && theirs.honey >= (g.limits.least ?? g.limits.honey) : "goods" in theirs && theirs.goods.title === g.limits.swap;
   if (g.kind !== "work" || !ask || !["approved", "done", "failed"].includes(ask.status) || g.limits.print !== pieceMark(g) || !enough) return { no: "It isn't what you said yes to, so I called it off. Nothing was made.", say: "I'm sorry, my person didn't agree to that." };
 
+  // Before it costs any AI: what is made has to be kept somewhere they can read it.
+  if (all.length >= SKILL_LIMITS.perPerson) return { no: "Your list of skills is full, so there was no room to keep the piece, and I called it off.", say: "I'm sorry, I can't do it after all." };
   const late = { no: "There was no AI use left to make it in time, so I called it off.", say: "I'm sorry, I can't finish it in time." };
   const wait = (): Made => (d.settles && new Date(d.settles).getTime() - Date.now() < 6 * 3_600_000 ? late : null);
   const skill = g.skillId ? await skillById(r.sql, r.userId, g.skillId) : null;
