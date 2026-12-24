@@ -91,6 +91,16 @@ export class HiveClient {
     const r: Resumable = { id: "passes", notes: wrapAll(Array.from({ length: n }, () => key)) };
     return finish(r, (await this.count<{ signed: string[] }>("passes", { blinded: sentOf(r) })).signed);
   }
+  /**
+   * The pass a report costs (`report`): one a day, two a week. Get one ahead of time, whether or not there is
+   * something to report. Asked for a moment before a report comes in, it would say who reported.
+   */
+  async getReportPass(): Promise<Token> {
+    const key = (await this.info()).keys.find((k) => k.for === "report" && k.signs);
+    if (!key) throw new HiveNo("no_keys", "The Hive has no report passes to give right now.", 0);
+    const r: Resumable = { id: "report", notes: wrapAll([key]) };
+    return finish(r, (await this.count<{ signed: string[] }>("passes", { for: "report", blinded: sentOf(r) })).signed)[0]!;
+  }
   /** The keys that make up an amount, in the fewest notes. */
   private async noteKeys(amounts: number[]): Promise<PublicKey[]> {
     const keys = (await this.info()).keys.filter((k) => k.for === "honey" && k.signs);
@@ -129,8 +139,10 @@ export class HiveClient {
   }
   async putUp(as: Mask, pass: Token, card: CardDraft): Promise<Card> { return (await this.send<{ card: Card }>("POST", "/cards", { pass, card }, as)).card; }
   async takeDown(as: Mask, card: string): Promise<void> { await this.send("DELETE", "/cards/" + card, undefined, as); }
+  /** `pass` is a report pass (getReportPass). An ordinary one is refused. */
   async report(pass: Token, card: string, why: string): Promise<void> { await this.send("POST", `/cards/${card}/report`, { pass, why }); }
-  mine(as: Mask): Promise<{ card: Card | null; talks: Array<{ id: string; card: string; you: "host" | "caller"; status: Talk["status"]; seq: number }> }> {
+  /** `hidden`: why the card isn't shown any more, in words for the person. Only when enough others reported it. */
+  mine(as: Mask): Promise<{ card: Card | null; hidden?: string; talks: Array<{ id: string; card: string; you: "host" | "caller"; status: Talk["status"]; seq: number }> }> {
     return this.send("GET", "/mine", undefined, as);
   }
   startTalk(as: Mask, pass: Token, card: string, say: string, offer?: Offer): Promise<{ talk: Talk; messages: Message[] }> {

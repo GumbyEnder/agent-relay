@@ -437,6 +437,7 @@ await sql`UPDATE hive_cards SET status = 'hidden' WHERE id = ${again.card}`;
 await round(JOY);
 joy = (await A.goalsOf(sql, JOY))[0]!;
 check("one that others reported does not", joy.state === "stopped" && /something was wrong/.test(joy.outcome));
+check("its person is told that they can put up a changed one, and the words don't stay on the Hive", /change the words and put up a new one/.test(joy.outcome) && joy.card === null && (await count("hive_cards", `id = '${again.card}' AND status <> 'closed'`)) === 0);
 
 const KIM = "kim_1";
 await person(KIM, "Kim Vos", [["Make an infographic from this spreadsheet"], ["The March infographic, from the new sheet"]]);

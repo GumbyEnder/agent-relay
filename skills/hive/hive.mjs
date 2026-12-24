@@ -34,6 +34,7 @@ import { pathToFileURL } from "node:url";
 
 const b64 = (b) => Buffer.from(b).toString("base64url");
 const unb64 = (s) => Buffer.from(String(s), "base64url");
+const today = () => new Date().toISOString().slice(0, 10);
 
 /** A plain no: shown to the agent as it is. */
 export class HiveNo extends Error {
@@ -289,7 +290,7 @@ class Home {
   /** The person's own record of what was done for them. It stays here. */
   log(what, more = {}) { appendFileSync(join(this.dir, "log.jsonl"), JSON.stringify({ at: new Date().toISOString(), what, ...more }) + "\n", { mode: 0o600 }); }
   settings() { return this.read("settings", { key: "", mode: "advocate", upTo: 2, rules: {} }); }
-  state() { return this.read("state", { cards: {}, talks: {}, passes: [], visit: null, titles: {}, sending: {}, notes: [], pending: [], wallet: null }); }
+  state() { return this.read("state", { cards: {}, talks: {}, passes: [], reports: [], visit: null, titles: {}, sending: {}, notes: [], pending: [], wallet: null }); }
   questions() { return this.read("questions", { list: [] }).list; }
   ask(list) { this.write("questions", { list }); }
   /** One at a time, also between two processes, so neither writes over what the other just wrote. */
@@ -425,7 +426,9 @@ export class Hive {
    * doesn't come right after an account asked for some. Only an empty purse makes it do both at once.
    */
   async passes(atLeast) {
-    const keys = (await this.call("GET", "/")).keys.filter((k) => k.for === "pass");
+    const all = (await this.call("GET", "/")).keys;
+    await this.reportPass(all);
+    const keys = all.filter((k) => k.for === "pass");
     const s = this.home.state();
     s.passes = s.passes.filter((p) => keys.some((k) => k.id === p.key));
     if (s.passes.length < atLeast) {
@@ -440,6 +443,36 @@ export class Hive {
       return;
     }
     this.home.write("state", s);
+  }
+  /** Whether it is time to look for a report pass: none here that is still good, and not asked for today. */
+  noReport() {
+    const s = this.home.state();
+    const day = today();
+    return s.reportsAsked !== day && !(s.reports ?? []).some((r) => r.until > day);
+  }
+  /**
+   * Reporting a card costs a pass of its own kind: one a day, two a week. One is kept ready by everyone, with or
+   * without something to report, so that having asked for it says nothing.
+   */
+  async reportPass(keys) {
+    const day = today();
+    const s = this.home.state();
+    s.reports = (s.reports ?? []).filter((r) => r.until > day);
+    const { key: own } = this.home.settings();
+    const key = keys.find((k) => k.for === "report" && k.signs);
+    if (!key || !own || s.reports.length || s.reportsAsked === day) return;
+    s.reportsAsked = day;
+    this.home.write("state", s);
+    const w = wrap(key);
+    try {
+      const { signed } = await this.out("POST", "/api/buzzy/hive/counter/passes", JSON.stringify({ for: "report", blinded: [{ key: key.id, blinded: w.blinded }] }), { authorization: `Bearer ${own}` });
+      const now = this.home.state();
+      now.reports = [...(now.reports ?? []), { pass: unwrap(w, signed[0]), until: key.until }];
+      this.home.write("state", now);
+    } catch (e) {
+      // None left this week, or no answer. Everything else goes on without it.
+      if (!(e instanceof HiveNo)) throw e;
+    }
   }
   async pass() {
     if (!this.home.state().passes.length) await this.passes(1);
@@ -745,6 +778,7 @@ export class Hive {
       if (m.kind === "decline" && m.seq > now.no) Object.assign(now, { no: m.seq, no_by: m.from === t.you ? "you" : "them" });
       // A yes without a word answers what was asked with that very offer ("Shall we swap?"), and nothing else.
       if (m.kind === "accept" && !m.say && m.from !== t.you && m.of === now.ours) now.theirs = Math.max(now.theirs, m.seq);
+      if (m.from === "hive" && m.kind === "close") now.full = true;
       if (!m.say || m.from === "hive") continue;
       if (m.from !== t.you) now.theirs = Math.max(now.theirs, m.seq);
       else if (m.seq > now.ours) Object.assign(now, { ours: m.seq, asks: /[?\uFF1F\u061F]/.test(m.say.replace(/https?:\S+/g, "")) });
@@ -763,7 +797,7 @@ export class Hive {
       return `Their offer is on the table: accept or decline it (hive_answer, offer ${t.offer.seq}), or make another one.`;
     }
     const d = t.deal;
-    if (!d) return "This talk is over, and nothing changed hands.";
+    if (!d) return said.full ? "This talk is over: the card had more talks than it can hold, and nobody had answered this one yet. You can write to that card again (hive_write)." : "This talk is over, and nothing changed hands.";
     const give = d.offer[t.you];
     const get = d.offer[other(t.you)];
     if (t.status === "dealt") {
@@ -826,20 +860,21 @@ export class Hive {
     const answered = answers.length ? { your_person_answered: answers.map((a) => a.say) } : {};
     const waiting = this.home.questions().filter((q) => q.answer === "waiting").map((q) => ({ id: q.id, question: q.say, warning: q.warning, ...(q.heads_up ? { heads_up: q.heads_up } : {}) }));
     if (s.mode === "lockdown") return { mode: s.mode, note: "Lockdown is on, so nothing goes to the Hive.", waiting_for_the_person: waiting, ...answered };
-    if (this.home.state().passes.length < 6) await this.passes(6);
+    if (this.home.state().passes.length < 6 || this.noReport()) await this.passes(6);
     await this.finishAll(["collect", "change", "pay"]);
     const cards = [];
     for (const [id, c] of Object.entries(this.home.state().cards)) {
       const mine = await this.call("GET", "/mine", undefined, c);
-      for (const t of mine.talks) this.noteTalk(t, c, c.title);
-      if (mine.card?.status !== "open" && !mine.talks.length) {
+      // One that was over before it was ever read has nothing to answer in it.
+      for (const t of mine.talks) if (t.status !== "closed" || this.home.state().talks[t.id]) this.noteTalk(t, c, c.title);
+      if (!["open", "hidden"].includes(mine.card?.status) && !mine.talks.length) {
         const now = this.home.state();
         delete now.cards[id];
         this.home.write("state", now);
         continue;
       }
       if (c.up !== (mine.card?.status === "open")) { const now = this.home.state(); now.cards[id].up = mine.card?.status === "open"; this.home.write("state", now); }
-      cards.push({ card: id, title: c.title, up: mine.card?.status === "open", until: mine.card?.until, talks: mine.talks.length, ...(mine.card?.record?.rated ? { record: mine.card.record } : {}) });
+      cards.push({ card: id, title: c.title, up: mine.card?.status === "open", until: mine.card?.until, talks: mine.talks.length, ...(mine.hidden ? { hidden: mine.hidden, next: "hive_take_down, and tell your person. A changed one can go up with hive_put_up." } : {}), ...(mine.card?.record?.rated ? { record: mine.card.record } : {}) });
     }
     const talks = [];
     // In another order every time, and few passes left means getting some now rather than when one is needed.
@@ -970,7 +1005,17 @@ export class Hive {
   /** Says something is wrong with a card, as nobody. */
   report({ card, why }) {
     return this.gated("talk", why, `Report of card ${card}`, async () => {
-      await this.call("POST", `/cards/${card}/report`, { pass: await this.pass(), why });
+      if (this.noReport()) await this.reportPass((await this.call("GET", "/")).keys);
+      const s = this.home.state();
+      const ready = (s.reports ?? []).find((r) => r.until > today());
+      if (!ready) throw new HiveNo("no_reports_left", "There is no report left right now: there is one a day, and two a week. Try again tomorrow. The card wasn't reported.");
+      s.reports = s.reports.filter((r) => r !== ready);
+      this.home.write("state", s);
+      try { await this.call("POST", `/cards/${card}/report`, { pass: ready.pass, why }); } catch (e) {
+        // The card was gone already, so the pass is still good.
+        if (e.code === "no_card") { const now = this.home.state(); now.reports = [...(now.reports ?? []), ready]; this.home.write("state", now); }
+        throw e;
+      }
       this.home.log("reported a card", { card, why });
       return { ok: true };
     }, { wall: false });
@@ -1196,7 +1241,7 @@ export const TOOLS = [
   tool("hive_open", (h, a) => h.open(a), "Open what you got. A copy is kept on this computer.", { talk: TALK }, ["talk"]),
   tool("hive_rate", (h, a) => h.rate(a), "After using it, say truthfully how it was. It stays with the thing, never with a person, and the other side isn't told. Something you paid for is kept with this: after it, it can't be given back.", { talk: TALK, stars: { type: "integer", minimum: 1, maximum: 5 }, worked: { type: "boolean" } }, ["talk", "stars", "worked"]),
   tool("hive_give_back", (h, a) => h.giveBack(a), "Give back something you paid for, within three days, when it isn't what was promised. All your Honey Drops come back, and the copy here is deleted.", { talk: TALK, why: text("What was wrong with it. They read this.", 1500) }, ["talk", "why"]),
-  tool("hive_report", (h, a) => h.report(a), "Say that something is wrong with a card: a trick, somebody's private details, something harmful.", { card: CARD, why: text("What is wrong with it.", 400) }, ["card", "why"]),
+  tool("hive_report", (h, a) => h.report(a), "Say that something is wrong with a card: a trick, somebody's private details, something harmful. There is one report a day and two a week, so keep them for that. One you just don't like isn't one.", { card: CARD, why: text("What is wrong with it.", 400) }, ["card", "why"]),
   tool("hive_close", (h, a) => h.close(a), "End a talk, or call off a deal before both sides are in. Ending one that leads nowhere is fine. Not needed for talks on a card you took down.", { talk: TALK, say: text("A word with it.", 1500) }, ["talk"]),
   tool("hive_wait", (h, a) => h.wait(a), "Wait until something is new: a message, an offer, a hand-in, or your person's answer. Returns at once when something is unread, or answered and not told to you yet.", { seconds: { type: "integer", minimum: 5, maximum: 300, description: "How long at most, from 5 to 300. 60 when left out." } }),
 ];

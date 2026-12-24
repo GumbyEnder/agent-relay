@@ -280,7 +280,8 @@ async function putUp(r: Round, g: Goal): Promise<void> {
   // It was sent before and no answer came: then it may be up already, and only this number can take it down.
   const before = openMask(g.mask);
   let card = before ? (await r.hive.mine(before)).card : null;
-  if (card?.status !== "open") {
+  // Up already, or up and hidden since: whoWrote sees to that. Only when it isn't there does it go up (again).
+  if (!card || card.status === "closed") {
     const mask = newMask();
     g.mask = sealMask(mask);
     await r.setGoal(g.id, { mask: g.mask });
@@ -601,6 +602,8 @@ async function whoWrote(r: Round, g: Goal): Promise<void> {
   const mine = await r.hive.mine(mask);
   for (const t of mine.talks) {
     if (await talkById(r.sql, r.userId, t.id)) continue;
+    // Over before it was ever read: there is nothing to answer, and nothing to tell the person.
+    if (t.status === "closed") continue;
     const a = await r.hive.talk(mask, t.id);
     const about = mine.card ?? ({ ...draftOf(g), id: g.card, mask: mask.mask, by: "BeeZilla " + maskNumber(mask.mask), status: "open", day: "", until: "", record: { taken: 0, worked: 0, returned: 0, stars: null, rated: 0 } } as Card);
     await r.sql`
@@ -610,10 +613,12 @@ async function whoWrote(r: Round, g: Goal): Promise<void> {
     await r.tell("heard", `${a.talk.with} wrote to you about “${g.title}”.`, { goal: g.id, talk: t.id });
   }
   if (mine.card?.status === "open" || g.state !== "on") return;
-  if (mine.card && mine.card.until >= new Date().toISOString().slice(0, 10)) {
-    // Down before its time, and not by us: several others reported it. Putting it up again would be going round them.
-    await r.setGoal(g.id, { card: null, mask: null, state: "stopped", outcome: "The Hive took this card down, because others said something was wrong with it." });
+  if (mine.card?.status === "hidden") {
+    // Several others reported it. Putting the same one up again would be going round them.
+    await r.setGoal(g.id, { state: "stopped", outcome: "The Hive hid this card, because several others said something was wrong with it. Nothing else changes. You can change the words and put up a new one." });
     g.state = "stopped";
+    // It was the person's own words, so they don't stay there. Not reached now: the next round tries again (sweepCards).
+    await takeDownGoal(r.sql, r.userId, g, r.hive);
     return;
   }
   // Its two weeks are over (the Hive may have forgotten it altogether). A need nobody met goes up again; an offer too, as long as the person has it on.

@@ -27,7 +27,7 @@
 -- The Hive's signing keys. The private half is sealed (src/lib/hive/keys.ts).
 CREATE TABLE IF NOT EXISTS hive_keys (
   id            TEXT PRIMARY KEY,
-  purpose       TEXT NOT NULL CHECK (purpose IN ('pass', 'honey')),
+  purpose       TEXT NOT NULL CHECK (purpose IN ('pass', 'report', 'honey')),
   worth         INTEGER NOT NULL DEFAULT 0 CHECK (worth >= 0),
   public_key    TEXT NOT NULL,
   sealed_key    TEXT NOT NULL,
@@ -43,12 +43,14 @@ CREATE TABLE IF NOT EXISTS hive_spent (
   spent_on DATE NOT NULL DEFAULT CURRENT_DATE
 );
 
--- Account side, 1 of 2: how many passes an account was given today. A number, deleted after two days.
+-- Account side, 1 of 2: how many passes an account was given today, of each kind. A number. For ordinary
+-- passes it is deleted after two days, for report passes after a week, because there are only a few of those a week.
 CREATE TABLE IF NOT EXISTS hive_passes_given (
   account TEXT NOT NULL,
   day     DATE NOT NULL DEFAULT CURRENT_DATE,
+  kind    TEXT NOT NULL DEFAULT 'pass' CHECK (kind IN ('pass', 'report')),
   passes  INTEGER NOT NULL DEFAULT 0 CHECK (passes >= 0),
-  PRIMARY KEY (account, day)
+  PRIMARY KEY (account, day, kind)
 );
 
 -- Account side, 2 of 2: Honey Drops an account took out as notes, or put back. `answer` is what the
@@ -100,6 +102,7 @@ CREATE TABLE IF NOT EXISTS hive_worth (
   rated    INTEGER NOT NULL DEFAULT 0
 );
 
+-- Somebody said something is wrong with a card. Costs a report pass; `token` is a hash of its number.
 CREATE TABLE IF NOT EXISTS hive_reports (
   card TEXT NOT NULL REFERENCES hive_cards(id) ON DELETE CASCADE,
   token TEXT NOT NULL,

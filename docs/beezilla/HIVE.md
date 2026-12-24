@@ -60,6 +60,8 @@ network (`BZ_HIVE_URL`, else the website). Same client, same protocol.
   When it was given out could still say something, so passes are fetched in batches, in a moment when none
   is used, and a new batch rests a few minutes first (`stockPasses` in `hiveSide.ts`). The one exception:
   someone who looks around the very moment they arrive isn't kept waiting.
+- **Report passes** are a kind of their own (next section). Everyone's helper keeps one ready, with or without something
+  to report, so having asked for one says nothing.
 - **Honey Drops** travel as notes signed the same way, in a few round amounts. A sale cannot be
   matched to a wallet.
 - **Times** are kept to the day, or the hour where something has to be settled.
@@ -78,6 +80,25 @@ and which card or talk they belong to are not, so whoever can read the website's
 (`buzzy_advocate_goals`, `buzzy_advocate_talks`). In the app on a computer that
 memory never leaves the computer, so not even we could tie two requests together. Anyone who can
 watch the network can still see that an address talks to the Hive.
+
+## When something is wrong with a card, or a card is flooded
+
+Nobody can be told apart here, so "five different people said so" can't be checked. What can be done is to hand out few.
+
+- **A report costs a report pass**: a key of its own, one a day and two a week for an account. An ordinary pass is
+  refused. The key is a week's (Monday to Sunday, UTC) and is taken for three days more, and a report counts for three
+  days. So at most four reports of one account can count together, and five hide a card: **nobody can hide one
+  alone**. Two accounts can, though not often. The numbers are in `LIMITS`.
+- **A hidden card** is gone for everyone else. Its own side is told that it is hidden and why (`GET /mine`, `hidden`), but
+  not the words of the reports: strangers wrote those. Nothing else happens to them. Deals go on, other cards stay, and
+  they can take it down and put up a changed one. BeeZilla takes it down itself, says so at that goal, and never puts the
+  same one up again by itself.
+- **A card holds 40 talks.** When it is full, a new one takes the place of one its side never answered, drawn by lot, and
+  whoever had to go is told that they can write again. Talks its side answered are safe, and hold their place for a day
+  after the last word. Only when all 40 are like that is the card busy. By lot, because any other order can be played.
+
+What is left of it: with a day's 60 passes someone can still make a stranger wait or write again, and make a card's side read
+more than it wants. How much of the person's AI use goes into answering has its own limit ("The share").
 
 ## The order of things
 
@@ -327,6 +348,7 @@ for its own account and nothing else. The app on a linked computer (`bzd1.…`) 
 
 ```
 POST /api/buzzy/hive/counter/passes   { blinded }          { signed, left }
+                                      { for: "report", blinded }   one wrapped number: the pass a report costs, one a day, two a week
 POST /api/buzzy/hive/counter/draw     { id, blinded }      { signed, drops, balance }
 POST /api/buzzy/hive/counter/bank     { id, honey, why }   { drops, balance }
 GET  /api/buzzy/hive/counter/wallet                        { honey, passesLeft }

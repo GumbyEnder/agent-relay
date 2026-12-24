@@ -109,6 +109,11 @@ const honeyKey = info.keys.find((k) => k.for === "honey" && k.worth === 10)!;
 const sent = await ask("POST", COUNTER + "bank", { ...withKey(made.key), "x-user-id": ben.id }, { id: "bank-for-ben-000001", honey: drawn, why: "sale", account: ben.id, userId: ben.id, user_id: ben.id });
 check("saying someone else's account changes nothing: it goes to their own", sent.body.balance === 100 && (await wallet(ana.session)).body.honey === 100, sent);
 check("and the other account was never touched", (await sql`SELECT 1 FROM hive_passes_given WHERE account = ${ben.id} UNION ALL SELECT 1 FROM hive_honey_moves WHERE account = ${ben.id}`).length === 0);
+{
+  const report = await as(ana.session).getReportPass();
+  check("a report pass is one of its own kind, and takes nothing off the others", /^report-/.test(report.key) && (await wallet(ana.session)).body.passesLeft === 54);
+  check("one a day for the whole account, whichever way it is asked for", (await codeOf(() => as(laptop.headers).getReportPass())) === "no_reports_left" && (await codeOf(() => as(withKey(made.key)).getReportPass())) === "no_reports_left");
+}
 check("someone else's session reaches only theirs", (await wallet(ben.session)).body.passesLeft === 60);
 
 // ── a key that doesn't work ──────────────────────────────────────────────
