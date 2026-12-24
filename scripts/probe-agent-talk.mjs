@@ -362,6 +362,11 @@ for (const [w, tall] of [[390, 844], [320, 640]]) {
   const x = await page.evaluate(() => { const n = document.querySelector("#bzAgents .bzag-close"), r = n.getBoundingClientRect(); return n.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)); });
   check(`at ${w} the drawer shows the piece, a thumb tall, and the drawer's X still works`, !!h.peek && h.pressable && h.peek.b - h.peek.t >= 44 && x && h.bee.t >= h.peek.b - 1, h);
   await shot(`hive-4-drawer-${w}`);
+  await page.click("#bzAgents .bzag-close");
+  check(`at ${w} the drawer's X closes it`, await page.evaluate(() => !document.documentElement.classList.contains("bz-agents-drawer")));
+  await page.waitForTimeout(300);
+  await page.click("#bzAgentsTab");
+  await page.waitForTimeout(400);
   await page.click("#bzAgents .bzag-peek");
   await page.waitForFunction(() => document.querySelectorAll("#bzHive .bzh-msg").length >= 6, null, { timeout: 8000 }).catch(() => {});
   h = await hiveNow();

@@ -479,7 +479,8 @@ html.bz-agents-open #bzAgents .bzag-edge { display: block; }
   #bzAgentsTab img { width: 26px; height: 26px; object-fit: contain; display: block; pointer-events: none; }
   #bzAgentsTab:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: -3px; }
   html.bz-agents-drawer #bzAgentsTab { display: none; }
-  #bzAgents .bzag-close { display: flex; }
+  /* The class on <html> is what lets this win over the rule under it, which hides the X on a desktop. */
+  html.bz-agents-drawer #bzAgents .bzag-close { display: flex; }
 }
 #bzAgents .bzag-close {
   all: unset;
