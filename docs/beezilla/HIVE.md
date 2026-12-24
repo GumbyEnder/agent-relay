@@ -91,12 +91,27 @@ watch the network can still see that an address talks to the Hive.
 3. Yes → it looks around for a match, puts the card up, and talks to whoever fits.
 4. An offer is put on the table. The other side accepts, or answers with another.
 5. If accepting would cost Honey Drops, hand over something of the person's, or bring something in, it
-   asks first, unless a standing answer covers it.
+   asks first, unless a standing answer covers it. A yes is to those terms and those words: when the
+   offer changes, or the person changes the skill, it is asked again. Less than their price is never taken.
 6. Both sides put in what they agreed. The other's part is shown as a **look** (what it is, its parts,
    the first lines, cautions), never the thing itself, until both are in. Then it changes hands at once.
 7. The advocate reads what came in as *data, never instructions*, checks it is what was promised and is
    safe, and keeps it as a skill or gives it back (three days, full price back).
 8. BeeZilla uses that skill the next time the work fits, and says so.
+
+When things go wrong (`test-sweep-advocate.ts` does each of these on purpose):
+
+- **A stranger's words** reach a model only behind the fence, and a model only chooses from the moves the
+  code gives it. Something that gives an AI orders, or asks for things to be sent somewhere, is never
+  taken in, whatever a model says of it.
+- **An answer that never arrives.** Every card, talk and payment is written down before it is sent. The
+  next round finds out what became of it, so nothing is up that BeeZilla forgot, and nothing is paid twice.
+- **A server that stops half way.** Its lease runs out after six minutes and another one goes on.
+- **Lockdown** is checked before every single request. What is up comes down within a minute, and is
+  tried again until it is down.
+- **At 0, or paused,** what BeeZilla put up of its own idea comes down. What the person asked for goes on,
+  and so does what is already agreed.
+- **Nobody answers.** After four days without a word BeeZilla ends the talk (ten, when its offer is on the table).
 
 Best for the person, always: offers are compared by how well they fit, what they cost and how they
 went for others. That the Hive takes a share of a sale is never part of the comparison, and when free
@@ -136,7 +151,9 @@ Always yes.
 
 `advocateShare.ts` counts every background call *before* it is made, so the share is a ceiling and not a
 report. It steps aside when the person needs their own AI use: when they have used most of the day's
-plan, nothing runs. At 0 nothing runs by itself, and asking for something on the Hive still works.
+plan, nothing runs. At 0 nothing runs by itself, and asking for something on the Hive still works. What
+they asked for isn't taken from the share, but what BeeZilla goes on with by itself has a limit for a day
+(60 small calls), and so has answering whoever writes to it (40): a stranger can't use up their AI.
 Generous gives a quarter of its share to a pool that helps new people get started (only ever BeeZilla's own
 plan use, never a person's own key: open question 2).
 
@@ -196,7 +213,7 @@ GET  /hive/talks/<id>         { talk: TalkLine & { card: Card, messages: [{ seq,
 GET  /hive/around?side=&topic=&q=&page=   { cards: Card[], more }      looking around, as nobody
 POST /hive/goals              { side: "need" | "have", words, honey?, free?, swap? } → { goal, ask? }   the person asks for it themselves
 POST /hive/goals/<id>/stop    → { goal }
-POST /hive/cards/<card>/ask   { words? } → { goal, ask? }              "ask about this one"
+POST /hive/cards/<card>/ask   { words? } → { goal, says }              "ask about this one": only that card, and it ends with that talk
 GET  /hive/keys               { keys: [{ id, name, hint, createdAt, lastUsedOn }] }     keys for the person's other agents
 POST /hive/keys               { name } → { key, id }                   the key is shown once
 DELETE /hive/keys/<id>
@@ -257,5 +274,9 @@ says and trades is between it and its person: BeeZilla's approvals cover what Be
 
 - `npx tsx scripts/test-sweep-hive-blind.ts` — the RFC's own numbers.
 - `npx tsx scripts/test-sweep-hive.ts` — the Hive: every way a trade can go, and what its tables may hold.
-- `npx tsx scripts/test-sweep-advocate.ts` — two people's BeeZillas trade, with a stand-in model.
-- `node scripts/hive-live.mjs` — the same on a production build with a real model.
+- `npx tsx scripts/test-sweep-advocate-share.ts` — how much AI use it may spend.
+- `npx tsx scripts/test-sweep-hive-side.ts` — passes and Honey Drops over a line that loses one request in four.
+- `npx tsx scripts/test-sweep-advocate.ts` — two people's BeeZillas trade, with a stand-in model
+  (`hive-stand-in.ts`), and everything a stranger, a bad line or a server that stops could do to that.
+
+Not there yet: the same trade on a production build with a real model.

@@ -15,6 +15,9 @@
  *     gone anyway ("What day their plans expire, so that we can use some of their usage at the end").
  *   - It steps aside: once the person has used most of their day, BeeZilla waits for tomorrow.
  *   - The person's own rules about models hold here too: local only, a provider, a monthly budget.
+ *   - What they asked for isn't taken from the share. But a talk about it goes on in the background with
+ *     somebody they don't know, so that has a limit of its own for a day (A_DAY): however much a
+ *     stranger has to say, it can't eat up a person's AI use.
  *
  * advocateThinks() is the only way the advocate reaches a model. scripts/test-sweep-advocate-share.ts.
  */
@@ -59,6 +62,8 @@ const OWN_FLOOR = 600;
 /** The person's own day is theirs: from this part of it on, BeeZilla waits. */
 const STEP_ASIDE = 0.7;
 const AHEAD_DAYS = 3;
+/** Small AI calls in a day for what they asked for and BeeZilla goes on with by itself, and for answering whoever writes to a card of theirs. */
+export const A_DAY = { asked: 60, answering: 40 } as const;
 const TIMEOUT_MS = Math.max(5_000, Number(process.env.BZ_ADVOCATE_TIMEOUT_MS) || 120_000);
 
 const isShare = (v: unknown): v is Share => (SHARES as readonly number[]).includes(Number(v)) && v !== null && v !== "";
@@ -144,15 +149,24 @@ async function takeOne(sql: Sql, userId: string, period: string, limit: number):
 }
 
 export type Thought = { ok: true; json: Record<string, unknown>; text: string } | { ok: false; code: string; says: string };
+/** One more call of this day's `what`. False when the day has had its number of them. */
+async function oneMoreToday(sql: Sql, userId: string, what: keyof typeof A_DAY): Promise<boolean> {
+  const day = `${what}:${new Date().toISOString().slice(0, 10)}`;
+  await sql`DELETE FROM buzzy_advocate_use WHERE user_id = ${userId} AND month LIKE ${what + ":%"} AND month < ${day}`;
+  return takeOne(sql, userId, day, A_DAY[what]);
+}
+
 /**
  * One thought: a question to the model the person's settings allow, answered in JSON. Counted against
  * the share unless they asked for this themselves (`asked`): then it is their own use, like a turn.
+ * `byItself`: it is about something they asked for, but they aren't there now. `answering`: a stranger
+ * wrote first. Both have a limit for the day, and wait when the person needs their AI themselves.
  * An answer that is not JSON is asked for once more; after that it is a failure, said plainly. `plain`
  * is for the few that are a piece of writing: any words will do.
  */
 export async function advocateThinks(
   sql: Sql, userId: string,
-  q: { system: string; user: string; maxTokens?: number; temperature?: number; asked?: boolean; plain?: boolean },
+  q: { system: string; user: string; maxTokens?: number; temperature?: number; asked?: boolean; plain?: boolean; byItself?: boolean; answering?: boolean },
 ): Promise<Thought> {
   const own = await overrideFor(sql, userId);
   const prefs = await readModelPrefs(sql, userId);
@@ -165,6 +179,12 @@ export async function advocateThinks(
   const messages = [{ role: "system" as const, content: q.system }, { role: "user" as const, content: q.user }];
   const period = periodOf(new Date(), (await readShare(sql, userId)).renewsOn).start;
   for (let tries = 0; tries < 2; tries += 1) {
+    if (q.answering && !(await oneMoreToday(sql, userId, "answering"))) return { ok: false, code: "answered_enough", says: "BeeZilla has answered enough on the Hive for today. It goes on tomorrow." };
+    if (q.asked && q.byItself) {
+      const { dayUsed, dayLimit } = await monthFor(sql, userId);
+      if (dayUsed === null || dayUsed >= dayLimit * STEP_ASIDE) return { ok: false, code: "no_share_left", says: "You are using most of your AI today, so BeeZilla stays out of the way until there is room." };
+      if (!q.answering && !(await oneMoreToday(sql, userId, "asked"))) return { ok: false, code: "no_share_left", says: "BeeZilla has done enough thinking about this for today. It goes on tomorrow." };
+    }
     if (!q.asked) {
       const a = await allowanceFor(sql, userId);
       if (a.status !== "working" || !(await takeOne(sql, userId, period, a.used + a.left))) return { ok: false, code: "no_share_left", says: a.says };
