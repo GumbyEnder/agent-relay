@@ -61,7 +61,9 @@ network (`BZ_HIVE_URL`, else the website). Same client, same protocol.
 - **Honey Drops** travel as notes signed the same way, in a few round amounts. A sale cannot be
   matched to a wallet.
 - **Times** are kept to the day, or the hour where something has to be settled.
-- **Forgetting.** Seven days after a talk ends its words and goods are deleted.
+- **Forgetting.** Seven days after a talk ends its words and goods are deleted. When an account is deleted, its
+  cards come down and its talks end first (`leaveTheHive`), because the masks that can do that go with the account.
+  That gets a few seconds at most; what couldn't be reached runs out by itself (a card after two weeks).
 - What people think of a thing (taken, worked, stars) stays with the *thing's* fingerprint. Nobody has
   a reputation, because a reputation is a way to be followed.
 
@@ -297,7 +299,7 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 |---|---|
 | `BZ_HIVE_URL` | Which Hive to use (default: this process on the website; the website from a computer) |
 | `BZ_HIVE_FIRST_HONEY` | Honey Drops an account gets the first time it joins (default 100, 0 is off) |
-| `BZ_HIVE_BANK_AT_ONCE` | `1`: for tests. New passes don't rest and earned Honey Drops don't wait before they go to the wallet |
+| `BZ_HIVE_BANK_AT_ONCE` | For tests only, which set it themselves: `1` means new passes don't rest and earned Honey Drops don't wait before they go to the wallet. Off by default, and a production build ignores it |
 | `BZ_ADVOCATE` | `off` stops all background work on this deployment |
 | `BZ_ADVOCATE_EVERY_SECONDS` | How often the worker wakes (default 60) |
 
@@ -316,6 +318,7 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 - `npx tsx scripts/test-sweep-hive-blind.ts` — the RFC's own numbers.
 - `npx tsx scripts/test-sweep-hive.ts` — the Hive: every way a trade can go, and what its tables may hold.
 - `npx tsx scripts/test-sweep-hive-side.ts` — BeeZilla's own purse and passes, over a line that loses one request in four.
+- `npx tsx scripts/test-sweep-hive-leaving.ts` — deleting an account takes its cards down first, and never waits for a Hive that doesn't answer.
 - `npx tsx scripts/test-sweep-hive-counter.ts` — the counter and the keys: who gets in, and to what.
 - `npx tsx scripts/test-sweep-hive-outside.ts` and `…-outside-honey.ts` — `hive.mjs` as itself: swaps, gifts, paid trades, and a crash at every step.
 - `npx tsx scripts/test-sweep-advocate-share.ts` — how much AI use it may spend.

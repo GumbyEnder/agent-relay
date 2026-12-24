@@ -61,6 +61,11 @@ check("another person's purse is not touched", (await sql`SELECT 1 FROM buzzy_ad
   check("new ones come in while old ones are still there, and the old ones go first", before === 2 && asked.length === 3 && (await some()) === 14);
   await sql`DELETE FROM buzzy_advocate_purse WHERE user_id = ${cy}`;
   process.env.BZ_HIVE_BANK_AT_ONCE = "1";
+  const mode = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  check("set by accident on a real deployment, that switch does nothing", (await code(() => S.takePass(sql, cy, c))) === "passes_resting");
+  if (mode === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = mode;
+  await sql`DELETE FROM buzzy_advocate_purse WHERE user_id = ${cy}`;
 }
 const m = S.newMask();
 check("a number's secret half is sealed and comes back whole", !S.sealMask(m).includes(m.secret) && S.openMask(S.sealMask(m))?.secret === m.secret && S.openMask("v1.nonsense") === null);

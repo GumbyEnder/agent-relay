@@ -113,7 +113,6 @@ async function swapIn(sql: Sql, userId: string, gone: string, notes: Array<{ tok
 }
 
 // ── passes ───────────────────────────────────────────────────────────────
-
 //
 // A pass says nothing about who has it. WHEN it was given out does: "this account got passes" and, a
 // second later, "a card went up" is a good guess at whose card it is, however blind the signature. So
@@ -124,7 +123,12 @@ const PASSES_AT_ONCE = 10;
 const PASSES_LOW = 5;
 /** Minutes after which a new batch has surely rested. */
 export const REST_MOST = 7;
-const restMinutes = () => (process.env.BZ_HIVE_BANK_AT_ONCE === "1" ? 0 : randomInt(2, REST_MOST));
+/**
+ * Nothing waits: a switch for tests, which can't sit through minutes and hours. Those waits keep people
+ * apart from what they do on the Hive, so in a production build it does nothing, whatever is set there.
+ */
+const nothingWaits = () => process.env.BZ_HIVE_BANK_AT_ONCE === "1" && process.env.NODE_ENV !== "production";
+const restMinutes = () => (nothingWaits() ? 0 : randomInt(2, REST_MOST));
 
 /** Get a batch of passes when few are left. For a moment when none is being spent. Answers how many came in. */
 export async function stockPasses(sql: Sql, userId: string, hive: HiveClient): Promise<number> {
@@ -169,7 +173,7 @@ type Pending =
   | { type: "pay"; talk: string; mask: Mask; honey: Array<{ token: Token; worth: number }> };
 
 const worths = (r: Resumable, tokens: Token[]) => tokens.map((token, i) => ({ token, worth: r.notes[i]!.key.worth }));
-const minutesLater = () => (process.env.BZ_HIVE_BANK_AT_ONCE === "1" ? 0 : randomInt(10, 360));
+const minutesLater = () => (nothingWaits() ? 0 : randomInt(10, 360));
 
 /** Notes nobody can say are still good go to the wallet, one by one: the good ones arrive, and the Hive refuses the ones that were used. */
 async function sendHome(sql: Sql, userId: string, id: string, honey: Token[]): Promise<void> {

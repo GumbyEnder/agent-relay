@@ -406,8 +406,27 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_sync_offers: "DELETE FROM buzzy_sync_offers WHERE user_id = $1 RETURNING 1",
 };
 
+/** How long an account's deletion waits for the Hive, at most. */
+const LEAVE_MS = 5_000;
+/**
+ * What the person has up on the Hive comes down before their rows go: the keys to take it down are in
+ * those rows, and afterwards nobody could. Deleting is their right and never depends on this: it gets a few
+ * seconds, and whatever goes wrong or takes longer is let go (a card runs out by itself in two weeks).
+ * Should it still be at it after that, it only updates rows, and those are gone: nothing comes back.
+ */
+async function leaveFirst(sql: any, userId: string): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<string>((done) => { timer = setTimeout(() => done("it took too long"), LEAVE_MS); });
+  // Only loaded here: the Hive has nothing to do with the rest of this file.
+  const leave = import("./hiveSide").then((h) => h.leaveTheHive(sql, userId)).then(() => "", (e) => (e instanceof Error ? e.message : String(e)));
+  const wrong = await Promise.race([leave, late]);
+  clearTimeout(timer);
+  if (wrong) console.warn("[account] leaving the Hive before the deletion:", wrong.slice(0, 200));
+}
+
 /** One-action account deletion. Returns per-table row counts for the receipt. */
 export async function deleteAccountData(sql: any, userId: string): Promise<Record<string, number>> {
+  await leaveFirst(sql, userId);
   const receipt: Record<string, number> = {};
   for (const [table, statement] of Object.entries(DELETION_STATEMENTS)) {
     const rows = await sql.query(statement, [userId]);
