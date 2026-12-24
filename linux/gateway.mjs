@@ -234,6 +234,10 @@ async function main() {
   }
   const owner = createOwnerStore({ stateDir: gatewayDir, log });
   const cipher = loadGatewayCipher({ ...options, gatewayDir, log });
+  // The runtime seals the Hive's passes and Honey Drops, and the key of the linked account, in its
+  // database. From the server key, which is not in the data directory, so a backup without the
+  // secrets can't open them. Without that key the launcher keeps one beside the data (seal.key).
+  if (cipher.encrypted && !process.env.BZ_KEY_SEAL_SECRET?.trim()) process.env.BZ_KEY_SEAL_SECRET = cipher.secretFor("runtime-seal");
   if (!cipher.encrypted) {
     log(options.allowPlaintextKeys ? "BeeZilla was explicitly configured to allow plaintext keys."
       : "BeeZilla disabled saving keys because " + cipher.reason + ".");

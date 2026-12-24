@@ -59,7 +59,7 @@ in a card, the screens, the safety check only with the person's permission, the 
 | The share | with a key of their own: a part of what *their* plan holds (`ownPlan.ts`). With the account: counted on the free plan, the least it can be | The account's plan isn't known here. |
 | Generous | all 20 points are theirs | The pool is on the website, and nobody's own AI use may be passed on. |
 | Sharing a board with others | says that it isn't there | There is nobody else in this database. |
-| The one-time keys, passes and Honey Drops in the database | sealed with this computer's own secret, `seal.key` beside the data (`BZ_KEY_SEAL_SECRET` wins) | The website's secret is not on anybody's computer. Without that file they can't be opened: link again, and what lay in the purse is gone. So it belongs in every backup of the data. |
+| The one-time keys, passes and Honey Drops in the database | sealed with this computer's own secret, `seal.key` beside the data; on a Linux server one made from its key in `/etc/beezilla`, so a backup without the secrets doesn't open them (`BZ_KEY_SEAL_SECRET` wins over both) | The website's secret is not on anybody's computer. Without it they can't be opened: link again, and what lay in the purse is gone. |
 
 **What it can't do as well as the website:** BeeZilla works by itself only while the app runs. In the Windows app the
 account's pass lasts 15 minutes and a new one comes only when the person writes to BeeZilla or starts the app, so in
