@@ -282,7 +282,9 @@ if (home) {
     && (await anaOnWeb.api("GET", "/approvals")).waiting?.length === 0 && (did.lately ?? []).length === 0, { goals: web.goals, talks: web.talks, lately: did.lately });
 }
 check("her need is met and its card is down; his offer stays up for others", end.goals?.[0]?.state === "done" && end.goals[0].up === false && end.hive?.haves === 1, { hive: end.hive, off: end.off, goal: end.goals?.[0] });
-check("nobody asks her to buy it again", (await ana.api("GET", "/approvals")).waiting?.length === 0);
+// A day has gone by for her as well, so what BeeZilla asks once in a while (a safety check) may wait there. Nothing of a trade does.
+const waits = (await ana.api("GET", "/approvals")).waiting;
+check("nobody asks her to buy it again", Array.isArray(waits) && waits.every((q) => q.category === "security_check"), waits);
 const read = await Promise.all([ana, ben].map(async (p) => (await p.api("GET", "/hive/talks/" + (await p.api("GET", "/hive")).talks[0].id)).talk));
 check("both can read the whole talk, and neither is named in it", read.every((t) => t?.messages?.length > 2) && !/quillfeather|test\.local/i.test(JSON.stringify(read)), read.map((t) => t?.messages?.length));
 check("nor in anything a model was asked for the Hive", asked.some((x) => x.step === "line") && !asked.some((x) => x.step && /quillfeather/i.test(x.prompt)));
