@@ -34,8 +34,8 @@
  *  - The face top-left is the real brand art (revision6 expressions), switched by
  *    what BeeZilla is doing — content, listening, thinking, working, talking, done.
  *    Nothing is drawn over it, and it does not blink.
- *  - No More menu: the paper clip and privacy sit on the Talk bar, New conversation
- *    on the board and in History, and "Your AI key" (the person's own provider key,
+ *  - The paper clip and privacy sit on the Talk bar, New conversation on the board and
+ *    in History, and "Your AI key" (the person's own provider key,
  *    in the cloud version too) behind the settings gear.
  *  - Anything dragged anywhere on the site can go on the board: while a drag is on,
  *    a drop strip shows at the top of the window (bzDropStrip below).
@@ -262,16 +262,26 @@
       nb.addEventListener("click", function () { fresh.click(); });
       tools.insertBefore(nb, tools.firstChild);
     }
-    // The real controls move with their listeners and privacy state intact.
-    // Keep the same tab order: message, paper, privacy, board actions.
-    var extras = composer.querySelector(".talk-extras");
-    if (tools && extras) tools.insertBefore(extras, tools.firstChild);
+    // Beside the board's own buttons: the paper clip (the real one, so its listeners come along)
+    // and Share, for this board. The privacy mode is NOT here: "right now we have that button on the
+    // board itself. That should probably be a fundamental setting, not on each board. We should
+    // allow people to share individual boards" (owner, 2026-12-23). It stays in the Talk bar, out of
+    // sight while the bar sits on a board (oneboard.css), and Share links to it.
+    var clip = $("paperToggle");
+    if (tools) {
+      var near = document.createElement("span");
+      near.className = "wb-near";
+      if (clip) near.appendChild(clip);
+      if (window.BeeZillaBoardShare) near.appendChild(window.BeeZillaBoardShare.button(function () { return boardKey; }));
+      tools.insertBefore(near, tools.firstChild);
+    }
   }
   function unmountBoard() {
     if (!board) return;
-    var extras = board.root.querySelector(".wb-tools > .talk-extras");
-    var bar = composer.querySelector(".talk-bar");
-    if (bar && extras) bar.insertBefore(extras, bar.querySelector(".talk-drop-hint"));
+    if (window.BeeZillaBoardShare) window.BeeZillaBoardShare.close();   // it is about this board
+    var clip = board.root.querySelector(".wb-near > #paperToggle");
+    var extras = composer.querySelector(".talk-extras");
+    if (clip && extras) extras.insertBefore(clip, extras.firstChild);
     if (start) start.appendChild(composer);
     if (threadCol && parking) parking.appendChild(threadCol);
     try { board.destroy(); } catch (_) { /* best effort */ }

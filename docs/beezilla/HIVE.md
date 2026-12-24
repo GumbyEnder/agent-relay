@@ -231,7 +231,9 @@ DELETE /skills/<id>
 GET /getting-started      { step, done, first, here: "website" | "computer", ai: { ready, own, ends }, steps: [{ id, name, asks: [{ q, a }] }] }
 PUT /getting-started      { step } or { done: true } → the same; done adds honey: { given, balance } | null
 POST /getting-started/say { step, words } → { choice, says, answer, then? }      which button those words name; it presses nothing
-GET /board-sharing/<board>   { world, business, link, team: n }      PUT { world?, business?, confirm: true }
+GET /board-sharing/<board>   { mode, cards, team: n, world: Way, business: Way, link: Way }      PUT { world?, business?, confirm: true } → the same
+                             Way = { on, since, can, says, ask, all?, url? }      without confirm: 409 { code: "confirm_needed", ask }
+GET /open-boards/business    { boards }      what people share with the business I am in, with whose it is
 GET /privacy-notes?session=<id>   { notes: [{ id, title, body, fix, at, more? }] }     POST /privacy-notes/<id>/gone
 ```
 

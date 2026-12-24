@@ -1741,6 +1741,8 @@
   <link rel="stylesheet" href="/buzzy/oneboard.css" />
   <link rel="stylesheet" href="/buzzy/share.css" />
   <link rel="stylesheet" href="/buzzy/page-share.css" />
+  <link rel="stylesheet" href="/buzzy/board-share.css" />
+  <link rel="stylesheet" href="/buzzy/places.css" />
 </head>
 <body>
   <header>
@@ -1758,6 +1760,9 @@
       <a href="/buzzy/experts" data-nav="experts">Experts</a>
       <a href="/buzzy/recipes" data-nav="recipes">Recipes</a>
       <a href="/buzzy/planner" data-nav="planner">Planner</a>
+      <a href="/buzzy/privacy" data-nav="privacy">Privacy and approvals</a>
+      <a href="/buzzy/getting-started" data-nav="getting-started">Getting started</a>
+      <a href="/buzzy/hive" data-nav="hive">Hive</a>
       <a href="/buzzy/sketch" data-nav="sketch">Sketch</a>
       <a href="/buzzy/orchestrate" data-nav="orchestrate">Orchestrate</a>
       <a href="/buzzy/studio" data-nav="studio">Music studio</a>
@@ -1845,7 +1850,8 @@
                   title="Attach a paper: read an invoice, letter, or photo. You can also drop it on this bar.">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.6l-8.3 8.3a5.4 5.4 0 01-7.6-7.6l8.8-8.8a3.6 3.6 0 015.1 5.1l-8.8 8.8a1.8 1.8 0 01-2.5-2.5l8.1-8.1"/></svg>
           </button>
-          <!-- Privacy: one switch of three parts that fold into each other, Advocate in the middle (privacy.js). Every account starts on Advocate; choosing Open asks first (the confirm panel below). -->
+          <!-- Privacy: one switch of three parts that fold into each other, Advocate in the middle (privacy.js). Every account starts on Advocate; choosing Open asks first (the confirm panel below).
+               This is the one main setting; sharing one board is the board's own Share button (board-share.js). -->
           <div class="talk-privacy">
             <button type="button" id="privacyBtn" class="privacy-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="privacyPop" aria-label="Privacy">
               <span class="pv-icons"></span>
@@ -1864,6 +1870,7 @@
                 <button type="button" role="radio" data-mode="open" aria-checked="false">Open</button>
               </div>
               <p class="pp-desc" id="privacyDesc"></p>
+              <a class="pp-more" href="/buzzy/privacy">Privacy and approvals</a>
               <div class="pp-confirm hidden" id="privacyConfirm" role="group" aria-labelledby="privacyConfirmHead">
                 <strong id="privacyConfirmHead">Share your boards with everyone?</strong>
                 <p id="privacyConfirmText"></p>
@@ -1983,9 +1990,11 @@
       <!-- The website's menu: one row under the search, on every page (owner,
            2026-11-20: "Inspiration, history, library, memory, experts, recipes. And then
            sketch, music studio, what BeeZilla can do, honey… and then publish. All that
-           can just be available by default."). No More menu; the row wraps when it
-           needs to and never scrolls. The first six open here, under the row; the rest
-           are their own pages, which open under the same row. -->
+           can just be available by default."), and since 2026-12-23 one line with a down
+           arrow: "It's getting very full, but I think we should set it to a down arrow for
+           more." places.js measures the row: the tabs, then Hive, then More, which holds the
+           rest and whatever does not fit. The tabs open here, under the row; the others are
+           their own pages, which open under the same row. -->
       <div class="bz-tabrow" id="bzPlaces">
         <div class="bz-tabs" id="bzTabs" role="tablist" aria-label="Places">
           <!-- No baked `on`/aria-selected="true": this row is painted onto pages
@@ -2002,6 +2011,7 @@
           <button type="button" role="tab" data-tab="recipes" aria-selected="false" tabindex="-1">Recipes</button>
         </div>
         <nav class="bz-places" aria-label="More places">
+          <a href="/buzzy/hive" data-place="hive">Hive</a>
           <a href="/buzzy/sketch" data-place="sketch">Sketch</a>
           <a href="/buzzy/orchestrate" data-place="orchestrate">Orchestrate</a>
           <a href="/buzzy/studio" data-place="studio">Music studio</a>
@@ -9995,6 +10005,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 <script src="/buzzy/qr.js"></script>
 <script src="/buzzy/share.js"></script>
 <script src="/buzzy/page-share.js"></script>
+<script src="/buzzy/board-share.js"></script>
 <script src="/buzzy/waveform.js"></script>
 <script src="/buzzy/orchestration.js"></script>
 <script src="/buzzy/videobook-motion.js"></script>
@@ -10005,6 +10016,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 <script src="/buzzy/board-nodes.js"></script>
 <script src="/buzzy/voice-stage.js"></script>
 <script src="/buzzy/browse.js"></script>
+<script src="/buzzy/places.js"></script>
 <script src="/buzzy/pilot.js"></script>
 </body>
 </html>

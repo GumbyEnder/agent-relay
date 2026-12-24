@@ -1,16 +1,30 @@
+// A shared page stops being readable the moment its owner leaves Open or goes to Lockdown, and doesn't
+// come back by itself. Which links open is decided in the query (pageShare.ts OPENS), so this runs on the
+// real schema.
 import assert from 'node:assert/strict';
-import { readPublicPage } from '../src/lib/buzzy/pageShare';
-const snapshot = {v: 1, title: 'Secret', cards: [], messages: []};
-let mode = 'open';
-const sql = (async (strings: TemplateStringsArray) => {
-  const query = strings.join('?');
-  if (query.includes('buzzy_page_shares')) return [{ snapshot, search_blocked: false, revoked_at: null, user_id: 'owner', mode }];
-  if (query.includes('buzzy_privacy_mode')) return [{mode}];
-  throw new Error(query);
-}) as any;
-async function main() {
-  const token = 'ps_' + 'a'.repeat(43);
-  assert.equal((await readPublicPage(sql, token)).status, 200);
-  for (mode of ['advocate', 'lockdown']) assert.equal((await readPublicPage(sql, token)).status, 410);
-}
-main().catch(e => { console.error(e); process.exitCode = 1; });
+delete process.env.DATABASE_URL;
+const { getSql, getPglite } = await import('../src/lib/db');
+const { readPublicPage } = await import('../src/lib/buzzy/pageShare');
+const { setMode } = await import('../src/lib/buzzy/openBoards');
+const sql = await getSql();
+const token = 'ps_' + 'a'.repeat(43);
+const status = async () => (await readPublicPage(sql, token)).status;
+const go = (mode: string) => setMode(sql, 'owner', { mode, confirm: true }, {});
+
+await go('open');
+await sql`INSERT INTO buzzy_page_shares (id, user_id, board_id, token, title, search_blocked, snapshot)
+  VALUES ('pgs_1', 'owner', 'talk', ${token}, 'Secret', false, ${JSON.stringify({ v: 1, title: 'Secret', cards: [], messages: [] })}::jsonb)`;
+assert.equal(await status(), 200, 'Open: anyone with the link reads it');
+await go('advocate');
+assert.equal(await status(), 410, 'leaving Open stops it');
+// Shared again while in Advocate (owner, 2026-12-23: "share via link, those should all be open").
+await sql`UPDATE buzzy_page_shares SET updated_at = now() WHERE id = 'pgs_1'`;
+assert.equal(await status(), 200, 'Advocate: a link made there opens');
+await sql`UPDATE buzzy_privacy_mode SET mode = 'lockdown' WHERE user_id = 'owner'`;
+assert.equal(await status(), 410, 'Lockdown: no link opens, whatever its date');
+await go('lockdown');
+await go('advocate');
+assert.equal(await status(), 410, 'after Lockdown it stays off');
+await (await getPglite()).close();
+console.log('ok   shared pages follow the mode');
+process.exit(0);
