@@ -215,6 +215,45 @@ try {
     assert.deepEqual(models(), ["answers", "reads-aside"], "what had started has finished, and nothing new starts");
   });
 
+  await ok("Lockdown switched on while a model is failing: the turn does not move on to another one", async () => {
+    for (const extra of [{}, { stream: true }]) {
+      const id = `failing${"stream" in extra ? "-stream" : ""}`;
+      const u = await person(id, "advocate");
+      const s = await conversation(u, `s-${id}`);
+      asked = [];
+      onCall = async (a) => { if (a.model !== "answers") return; await setMode(u, "lockdown"); return new Response("busy", { status: 500 }); };
+      await say(u, s, extra);
+      assert.ok(models().includes("answers"));
+      assert.equal(models().includes("neighbour"), false, String(models()));
+    }
+  });
+
+  await ok("Lockdown switched on during a saved flow: its next step runs on the person's own AI, or not at all", async () => {
+    const { startRun, readRun } = await import("../src/lib/buzzy/runner");
+    for (const [name, flip, lost, expected, status] of [
+      ["on", true, false, [HOUSE, THEIRS], "done"],
+      ["off", false, false, [HOUSE, HOUSE], "done"],
+      ["lost", true, true, [HOUSE], "failed"],
+    ] as const) {
+      const u = await person(`steps-${name}`, "advocate");
+      await saveKey(sql, u, { provider: "custom", baseUrl: `${THEIRS}/v1`, apiKey: "their-own-key", model: "their-model" });
+      const id = (await saveGraph(u, {
+        title: "Two steps",
+        nodes: [{ key: "a", kind: "agent", title: "Think" }, { key: "b", kind: "agent", title: "Write" }],
+        edges: [{ from: "a", to: "b", kind: "data" }],
+      } as Parameters<typeof saveGraph>[1])).id;
+      asked = [];
+      onCall = async () => { if (flip) await setMode(u, "lockdown"); };
+      if (lost) process.env.BZ_KEY_SEAL_SECRET = "another-secret";
+      try {
+        const run = (await readRun(u, (await startRun(u, id)).runId))!;
+        assert.equal(run.status, status, run.error ?? "");
+        assert.deepEqual(asked.map((a) => a.origin), expected, name);
+        if (lost) assert.match(run.error ?? "", /nothing was sent/);
+      } finally { process.env.BZ_KEY_SEAL_SECRET = "the-secret-a-key-was-sealed-with"; }
+    }
+  });
+
   await ok("a mode that can't be read is Lockdown for the turn; a database without modes is not", async () => {
     const u = await person("unread");
     const s = await conversation(u, "s-unread");

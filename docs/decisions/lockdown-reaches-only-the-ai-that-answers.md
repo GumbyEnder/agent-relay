@@ -18,11 +18,14 @@ app.
    down goes on ([manual](../beezilla/CLOUD-SYNC.md)).
 3. **One AI.** No second model picks out facts, names the conversation or proposes next steps: those come
    from the words themselves. Saved flows, board building and browser jobs follow the same rule
-   (`theirAi.ts`). A saved own key that can't be used stops the turn before anything is sent; it is
-   never swapped for BeeZilla's account.
+   (`theirAi.ts`). When Lockdown comes on halfway, a model that fails is no longer replaced by another,
+   and a saved flow's next step runs on the person's own AI. A file's search words are written from its
+   request and name, also when Lockdown came on while the file was made. A saved own key that can't be
+   used stops the turn before anything is sent; it is never swapped for BeeZilla's account.
 4. **No makers, also outside a chat turn.** Music is refused in its one function, so the studio and the
    app's gateway refuse too. A video book finishes the step it is on and waits; it goes on after
-   Lockdown. Reading a website for a business card is refused.
+   Lockdown. If the mode couldn't be read, it looks again after a minute. Reading a website for a
+   business card is refused.
 5. **Links wait.** A page link and a document link made earlier stop answering during Lockdown. A document
    link works again afterwards.
 6. **No outside listeners.** The browser's own speech service is not used, because it sends the sound to

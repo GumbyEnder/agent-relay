@@ -1162,6 +1162,7 @@ function sheetWaitLine(bookState: string | undefined, heldFor: string | null | u
   if (s === "held") {
     if (heldFor === "quota") return "Waiting for today's picture or music limit — made next when it resets";
     if (heldFor === "provider") return "Waiting for the picture maker — made next when it answers";
+    if (heldFor === "unread") return "Waiting to check your privacy mode — made next once that works";
     if (heldFor === "lockdown") return "Paused while Lockdown is on — made next when it is off";
     if (heldFor === "budget") return "Waiting for the budget — made next when the book goes again";
     return "Waiting for your answer — made next when the book goes again";

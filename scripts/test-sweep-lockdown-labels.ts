@@ -122,8 +122,12 @@ test("work outside a turn: unchanged outside Lockdown, their one AI inside it, n
   await assert.rejects(onTheirAi(fake({ mode: "lockdown", key: lost }), "u", async () => { ran = true; return go(); }),
     (e: unknown) => e instanceof OwnKeyUnusable && e.code === "own_key_unusable");
   assert.deepEqual([ran, asked], [false, []]);
-  const outside = <T>(fn: () => Promise<T>) => fn();
-  assert.equal(await theirAiRunner(fake({ mode: "open" }), "u", outside), outside);
+  let through = 0;
+  const outside = <T>(fn: () => Promise<T>) => { through++; return fn(); };
+  await (await theirAiRunner(fake({ mode: "open" }), "u", outside))(go);
+  assert.deepEqual([through, asked.length], [1, 1], "outside Lockdown the work goes the caller's own way");
+  await (await theirAiRunner(fake({ mode: "lockdown" }), "u", outside))(go);
+  assert.equal(through, 1);
 });
 
 test("one model only: a silent model is asked twice, and no neighbour is tried", async () => {
