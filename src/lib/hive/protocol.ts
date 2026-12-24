@@ -308,7 +308,7 @@ export const GIVEAWAYS: ReadonlyArray<{ what: string; re: readonly RegExp[] }> =
       // (05.12.2026 18), a row of sizes (100 200 50 40), 10 000 000 and a book's number are none.
       /(?<![\w.])(?:\+\d{1,3}[\s.-]?)?\(\d{2,5}\)[\s.-]?\d{3,4}[\s.-]?\d{2,4}(?:[\s.-]?\d{2})?(?!\w)/,
       /(?<![\w.,-]|\d |[Ii][Ss][Bb][Nn][: -]{0,3})(?:\+\d{1,3}[ .-]?(?:\(0\) ?)?(?:\d[ .-]?){6,11}\d|0[1-9]\d{8,9}|0\d{1,4}[ /-]\d{3,4}[ -]?\d{3,4}|0(?!9[ .-]10)[1-9][ .-](?!0)\d{2}(?:[ .-]\d{2}){3}|(?:9\d|[679]\d{2}) \d{3} \d{2} \d{2})(?!\w|[ .,-]\d)/,
-      /(?<![\w.,])(?:1[ .-])?(?:[2-9]\d{2}[\s.-]\d{3}[\s.-]\d{4}|[5-9]\d{2}[ .-](?!000)\d{3}[ .-]\d{3}|1[3-9]\d[ -]\d{4}[ -]\d{4})(?!\w|[ .,-]\d)/,
+      /(?<![\w.,])(?:1[ .-])?(?:[2-9]\d{2}[\s./-]\d{3}[\s.-]\d{4}|[5-9]\d{2}[ .-](?!000)\d{3}[ .-]\d{3}|1[3-9]\d[ -]\d{4}[ -]\d{4})(?!\w|[ .,-]\d)/,
       // Ten digits in a row, as they are written in North America, unless they number an order or a book.
       /(?<![\w.,+-]|\b(?:order|invoice|part|item|serial|ticket|case|ref|sku|ean|upc|id|isbn|no)\b[^\d\n]{0,12})[2-9]\d{2}[2-9]\d{6}(?!\w|[.,-]\d)/i,
       // Any row of digits behind "call me", unless it is a day.
@@ -317,7 +317,7 @@ export const GIVEAWAYS: ReadonlyArray<{ what: string; re: readonly RegExp[] }> =
   },
   { what: "a street address", re: [ADDRESS, ADDRESS_SMALL, ADDRESS_EVERYDAY, ADDRESS_ELSEWHERE] },
   { what: "a postal code", re: [/\b(?:[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z][ -]\d[ABCEGHJ-NPRSTV-Z]\d|[A-Z]{1,2}\d[A-Z\d]?\s\d[A-Z]{2})\b/] },
-  { what: "a card or account number", re: [/(?<!\d)(?:\d[ -]?){13,19}(?!\d)/] },
+  { what: "a card or account number", re: [/(?<!\d)(?!97[89][ -]?(?:\d[ -]?){9}\d(?![ -]?\d))(?:\d[ -]?){13,19}(?!\d)/] },
   { what: "a social security or insurance number", re: [/(?<!\d)\d{3}[ -]\d{2,3}[ -]\d{3,4}(?!\d)/, /(?:\bNI\b|\bNINO\b|[Ii]nsurance)[^\n]{0,24}?\b[A-Z]{2} ?\d{2} ?\d{2} ?\d{2} ?[A-D]\b/] },
   // A word with a digit in it right behind "password", or four to six digits behind "PIN". "The password field" gives none.
   { what: "a password or code", re: [/\b(?:(?:password|passcode|passwort)\b\s{0,3}(?:is|to|:|=)?|(?:pwd|pw)\s{0,3}[:=])\s{0,3}["']?(?=[^\s"']*[A-Za-z])(?=[^\s"']*\d)[^\s"'<{]{6,}/i, /\bPIN\b\s{0,3}(?:is|:|=)?\s{0,3}\d{4,6}\b(?!\s+[a-z]{3,})/] },
@@ -334,7 +334,7 @@ const addsUp = (digits: string): boolean =>
  * be WRITTEN like a phone, card or insurance number, and stand by itself. A card number also has to add up.
  */
 export const IN_WORK: Readonly<Record<string, readonly RegExp[]>> = {
-  "a phone number": [/(?<![\w.,-])(?:\+\d{1,3}[ .-]?(?:\(?\d{1,4}\)?[ .-]?){2,4}\d{2,4}|(?:\(\d{3}\) ?|\d{3}[.-])\d{3}[.-]\d{4})(?![\w.,-]*\d)/],
+  "a phone number": [/(?<![\w.,-])(?:\+\d{1,3}[ .-]?(?:\(?\d{1,4}\)?[ .-]?){2,4}\d{2,4}|(?:\(\d{3}\) ?|\d{3}[./-])\d{3}[.-]\d{4})(?![\w.,-]*\d)/],
   "a street address": [ADDRESS],
   // An example in a guide is written just like one.
   "a password or code": [],
