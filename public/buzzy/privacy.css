@@ -95,6 +95,8 @@
   cursor: pointer;
   transition: background 0.18s ease;
 }
+/* The two long names get what the short one can spare. */
+.pp-slider button[data-mode="open"] { flex-grow: 0.75; }
 .pp-slider button:hover { background: #3A3A3A; color: #fff; }
 .pp-slider button[data-mode="lockdown"][aria-checked="true"] { background: #E5484D; color: #fff; }
 .pp-slider button[data-mode="advocate"][aria-checked="true"] { background: #FFC107; color: #121212; }

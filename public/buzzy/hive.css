@@ -5,7 +5,8 @@
  *   a HAVE is violet and a full cell: there is something to give ("You have")
  * They are the brain's blue and violet. Green, yellow and red stay the three privacy modes'
  * (docs/BEEZILLA-SCREEN-RULES.md); the page's accent marks only what the person can press or is
- * being waited for.
+ * being waited for: every button is that one colour or an outline, never a blue or violet one
+ * ("why are you using blue in the first place for this button?", owner).
  *
  * Things that belong together fold into each other (owner, 2026-12-23): a talk's cell touches the
  * need or have it is about, and on a phone its top takes in the point of the cell above it.
@@ -39,13 +40,9 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
   font: inherit; font-size: 1.05rem; font-weight: 700; line-height: 1.25; text-align: center; text-decoration: none; cursor: pointer;
   border: 2px solid var(--hv-act); background: var(--hv-act); color: var(--hv-act-ink);
 }
-.hv .btn:hover:not(:disabled) { background: color-mix(in srgb, var(--hv-act) 82%, white); }
+.hv .btn:hover:not(:disabled) { border-color: var(--bz-hover-line, #fff); }
 .hv .btn.alt { border-color: #5A5A5A; background: transparent; color: var(--hv-text); }
 .hv .btn.alt:hover:not(:disabled) { border-color: #9A9A9A; background: #1E1E1E; }
-.hv .btn.need { border-color: var(--hv-need); background: var(--hv-need); color: #06121F; }
-.hv .btn.have { border-color: var(--hv-have); background: var(--hv-have); color: #140A33; }
-.hv .btn.need:hover:not(:disabled) { background: #7CBBFF; }
-.hv .btn.have:hover:not(:disabled) { background: #BFAAFF; }
 .hv .btn.link { min-height: 44px; border: 0; background: transparent; color: var(--hv-soft); font-weight: 600; font-size: 1rem; text-decoration: underline; text-underline-offset: 4px; }
 .hv .btn.link:hover:not(:disabled) { color: #fff; background: #1E1E1E; }
 .hv .btn:disabled { opacity: .6; cursor: default; }
@@ -59,9 +56,9 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 
 /* ── 1. What is going on ── */
 .hv-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "scene say honey" "scene say fix"; column-gap: 28px; row-gap: 12px; align-items: center; }
-.hv-scene { grid-area: scene; display: flex; gap: 2px; --s: 84px; }
+.hv-scene { grid-area: scene; display: flex; flex-wrap: wrap; gap: 2px; --s: 84px; }
 .hv-scene:empty { display: none; }
-.hv-hex { position: relative; display: grid; place-items: center; width: var(--s); height: calc(var(--s) * 1.1547); clip-path: var(--hv-hex); background: var(--edge, #3C3C3C); }
+.hv-hex { position: relative; flex: 0 0 auto; display: grid; place-items: center; width: var(--s); height: calc(var(--s) * 1.1547); clip-path: var(--hv-hex); background: var(--edge, #3C3C3C); }
 .hv-hex::before { content: ""; position: absolute; inset: 3px; clip-path: inherit; background: var(--fill, #131313); }
 .hv-hex > * { position: relative; }
 .hv-hex.is-me { --edge: var(--hv-act); }
@@ -90,7 +87,7 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 .hv-risk svg { width: 30px; height: 34px; }
 .hv-risk text { fill: #fff; stroke: none; font: 800 15px Inter, system-ui, sans-serif; }
 .hv-ask h3 { margin-top: 8px; font-size: 1.5rem; line-height: 1.28; font-weight: 750; letter-spacing: -0.01em; color: #fff; overflow-wrap: anywhere; }
-.hv-danger { margin-top: 4px; font-size: 1rem; color: #DADADA; max-width: 62ch; }
+.hv-danger { margin-top: 4px; font-size: 1rem; color: #DADADA; max-width: 62ch; text-wrap: pretty; }
 .hv-ask-why { margin-top: 10px; font-size: 1.1rem; color: #DADADA; max-width: 62ch; white-space: pre-line; overflow-wrap: anywhere; }
 .hv-also { font-size: 1rem; line-height: 1.4; color: #DADADA; }
 .hv-leaves { margin-top: 18px; padding: 14px 18px; background: var(--hv-deep); border-left: 3px solid #777; }
@@ -102,7 +99,7 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 .hv-price { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
 .hv-price svg { width: 34px; height: 34px; color: var(--hv-act-text); }
 .hv-price b { display: block; font-size: 1.35rem; line-height: 1.2; font-weight: 800; }
-.hv-price span { display: block; color: var(--hv-soft); font-size: 1rem; }
+.hv-price span { display: block; color: var(--hv-soft); font-size: 1rem; text-wrap: pretty; }
 .hv-ask .btn.yes { min-height: 64px; font-size: 1.3rem; font-weight: 800; }
 .hv-ask .btn.no { min-height: 56px; font-size: 1.15rem; }
 .hv-said { padding: 2px 0; }
@@ -288,7 +285,7 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 /* ── Little room: a phone, or a narrow column beside an open panel ── */
 @container hv (max-width: 660px) {
   .hv-top, .hv-top.is-off { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "scene honey" "say say" "fix fix"; row-gap: 10px; }
-  .hv-scene { --s: 48px; }
+  .hv-scene { --s: 48px; min-width: 0; }
   .hv-hex .hv-face { --s: 30px; }
   .hv-say h1 { font-size: 1.6rem; }
   .hv-say p { font-size: 1.1rem; }
@@ -296,6 +293,8 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
   .hv-ask { grid-template-columns: minmax(0, 1fr); padding: 18px 16px; row-gap: 18px; }
   .hv-ask h3 { font-size: 1.3rem; }
   .hv-acts { grid-template-columns: minmax(0, 1fr); }
+  /* Room for the whole example, which takes three lines here. */
+  .hv-act textarea { min-height: 118px; }
   .hv-find { flex-wrap: wrap; }
   /* Side by side, each in two lines if it must: on two rows they would no longer read as one choice. */
   .hv-switch { margin-inline-end: 0; flex-wrap: nowrap; }
@@ -315,6 +314,11 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
   }
   .hv-goal { margin-top: 0; clip-path: polygon(50% 0, 100% var(--f), 100% calc(100% - var(--f)), 50% 100%, 0 calc(100% - var(--f)), 0 var(--f)); }
   .hv-goal-name, .hv-goal-name[data-long="1"], .hv-goal-name[data-long="2"] { font-size: 1.3rem; }
+}
+/* The faces and the Honey Drops don't fit beside each other: the faces keep their shape, and the Honey Drops go under the words. */
+@container hv (max-width: 440px) {
+  .hv-top, .hv-top.is-off { grid-template-areas: "scene scene" "say say" "fix fix" "honey honey"; }
+  .hv-honey { justify-self: start; }
 }
 @media (max-width: 700px) {
   .hv { padding: 16px 16px 8rem; }

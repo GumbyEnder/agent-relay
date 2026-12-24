@@ -88,12 +88,13 @@
       <div class="status" id="status" style="margin-top:0.75rem;">The link is read from the release feed, so it always names the build the app itself would update to.</div>
     </div>
 
-    <!-- While it downloads: the first three pages of getting started, what BeeZilla stands for (issue
+    <!-- While it downloads: the first three pages of getting started and one about the modes (issue
          #874, owner: "as it's downloading the whole thing… we should have a screen and explain to
          people"). Hidden until a download is pressed; no account needed. getting-started.js draws them. -->
     <section class="dl-card" id="meanwhile" aria-labelledby="meanwhile-title" hidden>
       <div class="ver" id="meanwhile-title" role="status">Your browser is downloading BeeZilla.</div>
-      <p class="meanwhile-lede">While you wait: three short pages about what BeeZilla stands for.</p>
+      <p class="meanwhile-lede">While you wait, four short pages: what BeeZilla stands for, and how private you want it.</p>
+      <p class="meanwhile-lede"><strong>Our mission</strong> is to make BeeZilla on your own computer more powerful than what the big corporations have.</p>
       <div id="philosophy"></div>
     </section>
 
@@ -287,7 +288,7 @@
         document.getElementById("linux-downloads").hidden = false;
       }
 
-      // A press that really starts a download (not "Open Releases") opens the three pages under the card.
+      // A press that really starts a download (not "Open Releases") opens those pages under the card.
       // The link is left alone: the browser keeps this page and saves the file beside it.
       document.querySelector("main").addEventListener("click", (event) => {
         const link = event.target.closest("a[data-starts-download]");

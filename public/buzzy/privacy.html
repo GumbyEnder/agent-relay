@@ -96,6 +96,8 @@
     .pa-rules > li { display: grid; grid-template-columns: minmax(0, 1fr) 400px; align-items: center; gap: 8px 28px; padding: 18px 0; border-top: 1px solid #262626; }
     .pa-rules .pa-row { margin-top: 0; }
     .pa-rules .pa-row > button { font-size: 16px; }
+    /* "Always yes" stays on one line; "Never" can spare the room. */
+    .pa-rules .pa-row > button:first-child { flex-grow: 1.45; }
     .pa-rules .bzq-risk { margin: 4px 0; }
     .pa-rules .pa-note { grid-column: 1 / -1; min-height: 0; margin: 0; }
     .pa-rules .pa-note:empty { display: none; }
@@ -152,6 +154,8 @@
     @media (max-width: 400px) {
       .pa { padding-inline: 12px; }
       .pa-modes > button, .pa-shares > button { font-size: 16px; }
+      /* The two long names get what the short one can spare. */
+      .pa-modes > button[data-mode="open"] { flex-grow: 0.65; }
     }
     @media (forced-colors: active) {
       .pa-row > button { border: 1px solid ButtonText; }

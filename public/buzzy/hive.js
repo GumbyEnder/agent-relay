@@ -226,7 +226,7 @@
     trouble: { says: "This page can't reach BeeZilla right now.", more: "Nothing is lost. It tries again by itself.", act: "Try again now", does: again },
     unreachable: { says: "The Hive can't be reached right now.", more: "BeeZilla tries again by itself.", act: "Try again now", does: again },
     lockdown: { says: "The Hive is off in Lockdown.", more: "Nothing of yours goes there, and BeeZilla talks to nobody.", act: "Change the mode", href: "/buzzy/privacy#mode" },
-    not_chosen: { says: "Your BeeZilla isn't on the Hive yet.", more: "One choice first: how much of your AI use may it spend?", act: "Choose how much AI use BeeZilla may spend", href: "/buzzy/privacy#share" },
+    not_chosen: { says: "Your BeeZilla isn't on the Hive yet.", more: "One choice first: how much of your AI use may it spend?", act: "Choose how much", href: "/buzzy/privacy#share" },
     paused: { says: "Your BeeZilla is paused.", more: "It does nothing by itself until you start it again.", act: "Start again", does: startAgain },
   };
   function headline() {
@@ -730,7 +730,9 @@
     box.setAttribute("aria-labelledby", "hvBoxH");
     box.setAttribute("data-bz-resize", "all");
     box.setAttribute("data-bz-resize-anchor", "center");
-    box.setAttribute("data-bz-resize-key", "hive-window");
+    // A talk fills a window, so the size somebody gives it is kept. The others are as tall as what is in them:
+    // with the talk's size they were a long page cut off after three lines, or a short one in an empty box.
+    if (/\bis-talk\b/.test(cls)) box.setAttribute("data-bz-resize-key", "hive-talk");
     box.setAttribute("data-bz-resize-min", "300 320");
     box.setAttribute("data-bz-resize-name", "this window");
     box.tabIndex = -1;
