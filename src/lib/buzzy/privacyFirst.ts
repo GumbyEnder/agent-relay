@@ -25,7 +25,7 @@
  */
 import type { Sql } from "@/lib/db";
 import { giveaways } from "@/lib/hive/public";
-import { lifeScore } from "./privacyScore";
+import { lifeScore, lifeWords } from "./privacyScore";
 import { getProfile } from "./profile";
 
 export type PrivateTopic =
@@ -427,6 +427,14 @@ function sort(s: string, near: boolean, weighed: boolean): PrivateFind[] {
   const { score, topic, work } = lifeScore(s);
   if (finds.length) return !work || score > MORE_LIKE_WORK ? finds : [];
   return score > MORE_LIKE_A_LIFE ? [{ topic: topic as PrivateTopic, words: s.trim().slice(0, 60) }] : [];
+}
+/**
+ * Could `text` say something about a life that `known` doesn't say already? For a line of a talk: it is written from words that were
+ * looked at before, so when nothing in it is new in that way, nobody has to look at it again.
+ */
+export function mayBePersonal(text: string, known: string): boolean {
+  const had = new Set(lifeWords(fold(known)));
+  return lifeWords(fold(text)).some((w) => !had.has(w)) || piecesFor(text).some((s) => lifeScore(s).score > MORE_LIKE_WORK);
 }
 /** For scripts/build-privacy-weights.ts: the sentences of a text as they are weighed, and what the patterns alone say of one. */
 export const piecesFor = (text: string): string[] => { const flat = fold(text); return pieces(text).map((p) => flat.slice(p.from, p.to)).filter((s) => s.trim().length > 3); };

@@ -187,7 +187,9 @@ import { buildVoiceWebContext } from "./voiceTools";
 import { asksTheLiveWorldThisTurn, personWordsOutsidePaste } from "./webPrepass";
 import { selectTools, opensToolSurface, webToolsRanThisTurn } from "./toolSelect";
 import { touchSession, maybeSummarizeSession } from "./sessions";
-import { mayNote, workOnly } from "./privacyFirst";
+import { asksToKeep, mayNote, workOnly } from "./privacyFirst";
+import { forgetTouch } from "./brain";
+import { PRIVATE_FIELD, rememberPrivate, saidYes, toldPrivate } from "./privacyAsk";
 import { agentPromptParts, readyAgents, ROSTER_LINES, type AgentTurn, type ReadyAgent } from "./agents";
 import {
   askAgent,
@@ -399,6 +401,8 @@ function stripSlotMarkers(text: string): string {
 function extractSystemPrompt(
   existing?: Record<string, string>,
   extra?: Array<{ id: string; prompt: string }>,
+  /** Ask in the same breath whether what they said is private (privacyAsk.ts). */
+  askPrivate = false,
 ): string {
   const base = `Extract these four facts from the conversation, using the user's own words. Respond with ONLY a JSON object (no prose, no markdown fences):\n"challenge"    = the core problem (what's wrong),\n"difficulties" = what makes it hard or risky,\n"who_involved" = who is affected,\n"end_goal"     = the outcome they want.\nUse null for any fact the conversation does not state. Never invent a value, a business, or an amount. Earlier turns count: if the user already answered something three messages ago, extract it now rather than leaving it blank.`;
   // A configured journey (the overdue reminder) captures its own discovery
@@ -416,12 +420,13 @@ function extractSystemPrompt(
           .join("\n")
       : "";
   const shape = extra?.length
-    ? `{"challenge":null,"difficulties":null,"who_involved":null,"end_goal":null${extra.map((q) => `,"${q.id}":null`).join("")}}`
-    : `{"challenge":null,"difficulties":null,"who_involved":null,"end_goal":null}`;
+    ? `{"challenge":null,"difficulties":null,"who_involved":null,"end_goal":null${extra.map((q) => `,"${q.id}":null`).join("")}${askPrivate ? ',"private":null' : ""}}`
+    : `{"challenge":null,"difficulties":null,"who_involved":null,"end_goal":null${askPrivate ? ',"private":null' : ""}}`;
   return (
     base +
     extraBlock +
     already +
+    (askPrivate ? PRIVATE_FIELD : "") +
     `\n\nDo not copy an example into the answer: ${shape}`
   );
 }
@@ -461,11 +466,13 @@ export async function extractDecisions(
   const mayKeep = mayNote(userMessage);
   if (!mayKeep && !extra?.length) return {};
   if (transcript) transcript = workOnly(transcript).text;
+  // The words miss what is only hinted at. This model reads the message anyway, so it is asked about that too.
+  const askPrivate = mayKeep && !asksToKeep(userMessage);
   const body = transcript
     ? `Conversation so far (owner's words only):\n${transcript.slice(-3500)}\n\nLatest message:\n${userMessage.slice(0, 2000)}`
     : userMessage.slice(0, 3000);
   const messages = [
-    { role: "system", content: extractSystemPrompt(existing, extra) },
+    { role: "system", content: extractSystemPrompt(existing, extra, askPrivate) },
     { role: "user", content: body },
   ];
   const candidates = [EXTRACT_MODEL, model].filter(
@@ -473,9 +480,11 @@ export async function extractDecisions(
   );
   for (const candidate of candidates) {
     try {
-      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: extra?.length ? 360 : 200, onLedger, signal });
+      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: extra?.length ? 370 : 210, onLedger, signal });
       const found = parseExtracted(raw, userMessage, extra?.map((q) => q.id));
-      if (!mayKeep) for (const id of STATEMENT_IDS) if (!extra?.some((q) => q.id === id)) delete found[id];
+      const isPrivate = askPrivate && saidYes(raw);
+      if (isPrivate) rememberPrivate(userMessage);
+      if (!mayKeep || isPrivate) for (const id of STATEMENT_IDS) if (!extra?.some((q) => q.id === id)) delete found[id];
       return found;
     } catch {
       // Try the next candidate; a failed extraction degrades to nothing rather
@@ -1480,7 +1489,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const extractStarted = Date.now();
   // Owner's own turns, newest last. Bounded so the extractor stays a small task.
   const ownerTurns = history
-    .filter((h) => h.role === "user" && typeof h.content === "string")
+    .filter((h) => h.role === "user" && typeof h.content === "string" && !toldPrivate(h.content))
     .slice(-6)
     .map((h) => String(h.content).slice(0, 400))
     .join("\n");
@@ -1574,6 +1583,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     },
     () => extractSpan.fail("The extraction did not answer; the turn goes on without it"),
   );
+  // Which folder of the brain this turn was about was noted before anybody could ask (chat.nitro.ts). Private: then it goes again.
+  void extractPromise.then(async () => { if (toldPrivate(message)) await forgetTouch(sql, userId, { sessionId: turnSessionId, message }); }).catch(() => {});
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
     const discoveryIds = new Set(journeyDiscovery.map((q) => q.id));
@@ -6775,7 +6786,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   //    only markers this turn, not the whole slot set) ──────────────────
   // Privacy first (#874): they see all of it in the reply; about something private, BeeZilla makes no
   // memory and no card of its own unless they asked.
-  const noteIt = mayNote(theirRequest) && mayNote(message);
+  const noteIt = mayNote(theirRequest) && mayNote(message) && !toldPrivate(theirRequest) && !toldPrivate(message);
   const markersFromReply = extractSlotsFromReply(sanitizedReply, {});
   for (const [slotId, val] of Object.entries(markersFromReply)) {
     // The extraction of the owner's words wins. A marker that adds an amount

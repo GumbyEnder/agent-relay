@@ -663,6 +663,21 @@ export async function noteTurn(
   }
 }
 
+/** A model said afterwards that this message was private (privacyAsk.ts): what it was about is not kept. Never throws. */
+export async function forgetTouch(sql: Sql, userId: string, turn: { sessionId?: string | null; message: string }): Promise<void> {
+  try {
+    const sid = turn.sessionId && /^[A-Za-z0-9_-]{1,80}$/.test(turn.sessionId) ? turn.sessionId : null;
+    await sql`
+      DELETE FROM buzzy_brain_touches WHERE id = (
+        SELECT id FROM buzzy_brain_touches
+        WHERE user_id = ${userId} AND path = ${`knowledge/${subjectOf(turn.message)}`} AND session_id IS NOT DISTINCT FROM ${sid}
+          AND at > now() - interval '15 minutes'
+        ORDER BY id DESC LIMIT 1)`;
+  } catch (err) {
+    console.warn("[buzzy/brain] a touch was not forgotten:", err instanceof Error ? err.message : err);
+  }
+}
+
 interface TouchRow {
   path: string;
   agent_id: string;

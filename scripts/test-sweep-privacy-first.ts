@@ -193,7 +193,7 @@ same("a journey they started gets its own answers, and the account's memory noth
 // What only a whole turn can show is held in the source: these writes ask first.
 const server = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");
 check("a turn's own notes ask mayNote first (assumptions, ticket, markers, long-term memory)",
-  /const noteIt = mayNote\(theirRequest\) && mayNote\(message\);/.test(server) && /if \(assumptions\.length && noteIt\)/.test(server) && /if \(noteIt && \(ticket\.for/.test(server)
+  /const noteIt = mayNote\(theirRequest\) && mayNote\(message\) && !toldPrivate\(theirRequest\) && !toldPrivate\(message\);/.test(server) && /if \(assumptions\.length && noteIt\)/.test(server) && /if \(noteIt && \(ticket\.for/.test(server)
   && (server.match(/if \(noteIt\) await memory\.remember\(slotId, val\)/g) ?? []).length === 2 && /if \(honchoAvailable\(\) && noteIt\)/.test(server));
 
 await (await getPglite()).close();

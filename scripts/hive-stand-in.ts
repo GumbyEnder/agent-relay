@@ -57,6 +57,7 @@ function answer(step: string, prompt: string): string {
     };
     return json({ do: first, say: says[first] ?? "Yes, that works." });
   }
+  if (step === "private") return json({ private: [] });
   if (step === "way") return `# A weekly page in three numbers
 ## When to use it
 When the same page has to be made every week and it takes too many tries.

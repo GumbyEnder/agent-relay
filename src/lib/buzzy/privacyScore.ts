@@ -93,6 +93,11 @@ function aroundOf(s: string): Set<string> {
   return out;
 }
 
+/** Kinds that are hardly ever said but of a life. Not the ones every sentence is full of ("know", "last", "door"). */
+const OF_A_LIFE = new Set(["kin", "mate", "body", "ill", "care", "drunk", "faith", "party", "law", "broke", "hurt", "love", "self", "dead"]);
+/** The words about a life in a folded text. */
+export const lifeWords = (s: string): string[] => (s.replace(/'/g, "").match(/[a-z]+/g) ?? []).filter((w) => KIND.get(w)?.some((k) => OF_A_LIFE.has(k)));
+
 /** Is there a word of work in it? Asking for something ("write", "help") is not one by itself. */
 export const hasWork = (s: string): boolean => (s.replace(/'/g, "").match(/[a-z]+/g) ?? []).some((w) => KIND.get(w)?.some((k) => k !== "ask" && k !== "look" && WORKING.has(k)));
 
