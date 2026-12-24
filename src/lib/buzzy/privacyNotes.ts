@@ -17,7 +17,9 @@
  *   GET  /api/buzzy/privacy-notes?session=<id>   { notes: [{ id, title, body, fix, at, more? }] }
  *   POST /api/buzzy/privacy-notes/<id>/gone      { session? } → it stays gone
  *
- * The note after connecting an AI is `noteForKey`: it rides on the answer of PUT /api/buzzy/ai-key.
+ * The note about the company behind their own AI is said once. Owner: "we would have it once, after they set
+ * up the API key, and it would be after the first conversation". PUT /api/buzzy/ai-key only says that it will
+ * be there (`noteForKey`).
  */
 import type { Sql } from "@/lib/db";
 import { isConsumerHost } from "@/lib/product-hosts";
@@ -274,7 +276,7 @@ export async function notesFor(
   }
 }
 
-/** Right after they connect an AI: what to know about its company, or null. Saving a key never fails on this. */
+/** Right after they connect an AI: the note that will wait on the board, or null. Saving a key never fails on this. */
 export async function noteForKey(sql: Sql, userId: string, env: Env = process.env): Promise<PrivacyNote | null> {
   try {
     const found = await notGone(sql, userId, await aboutTheirAi(sql, userId, await whoAnswers(sql, userId, env)));

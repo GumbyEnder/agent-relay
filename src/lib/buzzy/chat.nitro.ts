@@ -4256,8 +4256,9 @@ export default defineEventHandler(async (event) => {
             : "The provider didn't answer.";
         }
       }
-      // What we believe its company does with what is sent, said once, right here (privacyNotes.ts).
-      return { ok: true, key: saved.summary, works, problem, note: await noteForKey(sql, user.id) };
+      // What we believe its company does with what is sent is said once: at the side of the board, after the
+      // first conversation (privacyNotes.ts). Here only that it will be there.
+      return { ok: true, key: saved.summary, works, problem, noteWaits: (await noteForKey(sql, user.id)) !== null };
     }
     if (method === "DELETE") {
       await deleteKey(sql, user.id);

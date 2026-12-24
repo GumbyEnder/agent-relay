@@ -115,8 +115,10 @@ more than it wants. How much of the person's AI use goes into answering has its 
    our first film") it knew only about half before it was taught them. So nothing may lean on it alone: what
    leaves is always shown to the person first.
 2. **Control**: what the person asks for is done at once. Privacy only decides what BeeZilla does *on
-   its own*. It may leave a note at the side of the board; it does not get in the way. The one limit is
-   helping someone harm somebody else.
+   its own*. It may leave a note at the side of the board; it does not get in the way.
+   What gets refused is up to the AI that answers, and the company that made it: BeeZilla has no rule of its
+   own in its code about harming somebody else, though that is the one limit the owner names, so no page
+   promises one.
 3. **Mode** (the one main setting): Lockdown · Advocate · Open.
 4. **Share**: how much of the month's AI use BeeZilla may spend on its own. 0 until they choose.
 5. **Approval** (`approvals.ts`): each thing it wants to do has a kind and a risk from 1 to 10.
@@ -182,6 +184,10 @@ Each kind has a standing answer: **Ask me** (the start), **Always yes**, **Never
 something harmless is a yes to the next one like it: at risk 3 or lower, **Yes** turns that kind to
 Always yes, and *Just this once* does not. Above 3 only *Always yes* does. `personal` can never be
 Always yes.
+
+Only the kinds that something in BeeZilla really asks about are listed on Privacy and approvals (`live` in `CATEGORIES`): a
+setting that does nothing is a promise. Not asked about by anything yet: `look`, `share_board`, `send_file` and `personal`. A
+standing answer somebody gave to one of those is kept, still counts, and is listed again with it.
 
 ## The share
 
@@ -327,7 +333,8 @@ DELETE /skills/<id>
 ```
 GET /getting-started      { step, done, first, here: "website" | "computer", ai: { ready, own, ends }, steps: [{ id, name, asks: [{ q, a }] }] }
 PUT /getting-started      { step } or { done: true } → the same; done adds honey: { given, balance } | null
-POST /getting-started/say { step, words } → { choice, says, answer, then? }      which button those words name; it presses nothing
+POST /getting-started/say { step, words } → { choice, says, answer, asks, then? }      which button those words name; it presses nothing
+POST /getting-started/read { step, words } → that answer as sound (event-stream: audio { b64, format }, done), for somebody who spoke
 GET /board-sharing/<board>   { mode, cards, team: n, world: Way, business: Way, link: Way }      PUT { world?, business?, confirm: true } → the same
                              Way = { on, since, can, says, ask, all?, url? }      without confirm: 409 { code: "confirm_needed", ask }
 GET /open-boards/business    { boards }      what people share with the business I am in, with whose it is

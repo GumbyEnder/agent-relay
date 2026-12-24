@@ -114,6 +114,12 @@ check("the same question in other words finds its answer", G.readyAnswer("mode",
 check("another question does not", G.readyAnswer("mode", "can you make me a logo") === null && G.readyAnswer("hive", "hello") === null);
 check("on a computer the answer about an own AI is the computer's", G.readyAnswer("ai", "Do I need my own AI?", "computer")!.a.startsWith("On this computer, yes") && G.readyAnswer("ai", "Do I need my own AI?", "website")!.a.startsWith("No."));
 
+// ── the same answers, out loud ───────────────────────────────────────────
+check("read out: the answer the page showed, worked out again from their words", G.aloud("mode", "put me on lockdown") === "Lockdown it is." && G.aloud("mode", "Is Lockdown completely private?").startsWith("Nearly") && /3 and 7/.test(G.aloud("share", "five percent")));
+check("skipping a choice says what it comes to", G.aloud("mode", "skip") === "You stay on Advocate. You can change it any time." && /stays at 0 for now/.test(G.aloud("share", "skip")) && G.aloud("privacy", "skip") === "");
+check("“next” with a choice open asks which", /^Which one/.test(G.aloud("mode", "next")) && /^How much/.test(G.aloud("share", "okay")) && G.aloud("privacy", "next") === "");
+check("nothing else can be read out", [["mode", "say something rude"], ["mode", undefined], ["nowhere", "lockdown"], [undefined, "lockdown"]].every(([s, w]) => G.aloud(s, w) === ""));
+
 // ── what BeeZilla is told ────────────────────────────────────────────────
 {
   const note = G.startNote("mode", "what is lockdown")!;

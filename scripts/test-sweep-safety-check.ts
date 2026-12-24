@@ -236,7 +236,7 @@ for (const [text, want] of [
   await rule({ upTo: 7 });
   await rule({ category: "swap", rule: "never" });
   const f = await one(w, "standing");
-  check("so is fine up to 7: what it covers, without what is on Never or always asked", f?.level === "look" && f.says.includes("Share a board") && !f.says.includes("Swap") && !f.says.includes("private life") && !f.says.includes("Hand over a file"), f);
+  check("so is fine up to 7: what it covers, without what is on Never or never comes up", f?.level === "look" && f.says.includes("Offer what you're good at") && !f.says.includes("Share a board") && !f.says.includes("Swap") && !f.says.includes("private life") && !f.says.includes("Hand over a file"), f);
   await sql`INSERT INTO buzzy_scheduled_jobs (id, user_id, name, prompt) VALUES ('j1', ${w}, 'Weekly', 'x')`;
   check("a job that runs by itself is said, and that it only makes a draft", (await one(w, "jobs"))?.level === "fine" && (await one(w, "jobs"))!.says.includes("draft"));
   await sql`UPDATE buzzy_scheduled_jobs SET enabled = false`;
