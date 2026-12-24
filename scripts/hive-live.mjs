@@ -21,6 +21,7 @@
  *                            Theo presses "Look now" on his Hive page every ten minutes: by itself BeeZilla looks around every six hours.
  *                            HIVE_LIVE_ASKS="…" to ask for something else
  *   HIVE_LIVE_SWAP=1         two others instead, who each need what the other has, and no Honey Drops: until both have it
+ *   HIVE_LIVE_SWAP=itself    the same, but nobody says what they'd give or want for it: BeeZilla has to think of the swap
  *   HIVE_LIVE_CLOCK=<file>   a clock that is moved on whenever nobody is at work. At the Hive's own pace (hivePace.ts) a trade takes a day.
  *                            The database has to follow the same file: "The Hive at its own pace" in docs/beezilla/LOCAL-TESTING.md
  */
@@ -35,7 +36,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const OUT = process.env.HIVE_LIVE_OUT || join(ROOT, ".data", "hive-live");
 const MINUTES = Number(process.env.HIVE_LIVE_MINUTES) || 25;
 const THREE = process.env.HIVE_LIVE_PEOPLE === "3";
-const SWAP = process.env.HIVE_LIVE_SWAP === "1";
+const SWAP = ["1", "itself"].includes(process.env.HIVE_LIVE_SWAP), ITSELF = process.env.HIVE_LIVE_SWAP === "itself";
 // The app gets its time from this file, as the database does (libfaketime). Timers go on as ever, so a model has all the time it needs.
 const CLOCK = process.env.HIVE_LIVE_CLOCK || "";
 const FAKETIME = process.env.HIVE_LIVE_FAKETIME || ["x86_64", "aarch64"].map((a) => `/usr/lib/${a}-linux-gnu/faketime/libfaketimeMT.so.1`).find((f) => existsSync(f));
@@ -141,7 +142,7 @@ say(SWAP ? `${first.name} makes rotas her own way, and nobody can read her poste
 if (SWAP) {
   const [rota, posters] = ["A fair way to make a rota for helpers", "A way to make posters that people can read from the road"];
   // Both cards say what they'd give, so that it can happen in every version, also when BeeZilla doesn't think of a swap itself.
-  const asks = async (p, has, needs, gives) => { for (const g of [{ side: "have", ...has }, { side: "need", words: needs, swap: gives }]) { const r = await p.api("POST", "/api/buzzy/hive/goals", g); say(`${p.name} ${g.side === "have" ? `offers, for “${g.swap}”` : `asks, and would give “${g.swap}” for it`}: “${g.words}” → ${r.body?.says ?? r.body?.error}`); } };
+  const asks = async (p, has, needs, gives) => { for (const { swap, ...g } of [{ side: "have", ...has }, { side: "need", words: needs, swap: gives }].map((x) => (ITSELF ? { ...x, swap: "" } : x))) { if (swap) g.swap = swap; const r = await p.api("POST", "/api/buzzy/hive/goals", g); say(`${p.name} ${g.side === "have" ? `offers${swap ? `, for “${swap}”` : ""}` : `asks${swap ? `, and would give “${swap}” for it` : ""}`}: “${g.words}” → ${r.body?.says ?? r.body?.error}`); } };
   await asks(first, { words: "How I make a fair rota for volunteers: points for the shifts nobody likes, whoever has the fewest points chooses first, two free swaps a month", swap: posters }, posters, "A fair rota for volunteers, with points");
   await asks(second, { words: "How I make posters people can read from across the road: three words, one picture, the date as tall as a hand, and cut whatever can't be read from ten steps away", swap: rota }, rota, "Posters people can read from across the road");
 }

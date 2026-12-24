@@ -54,8 +54,11 @@ for (const [name, text] of Object.entries(NASTY)) {
   const took = (read: (t: string) => unknown, b: string, u: string, n: number) => { const t = (b + u.repeat(Math.ceil(n / u.length))).slice(0, n) + "x"; return workMs(() => read(t)); };
   for (const [name, read] of reads) for (const b of begins) for (const u of units) {
     if (took(read, b, u, long) < 40) continue;
-    // Twice the length may cost twice the time. What costs four times as much stops everything at 200,000.
-    const [half, whole] = [Math.min(took(read, b, u, long / 2), took(read, b, u, long / 2)), Math.min(took(read, b, u, long), took(read, b, u, long))];
+    // Twice the length may cost twice the time. What costs four times as much stops everything at 200,000. The best of a few tries counts, and of
+    // more before it is called slow: on a computer that is full, one try in thousands costs three times as much by itself.
+    const best = (n: number, tries: number) => Math.min(...Array.from({ length: tries }, () => took(read, b, u, n)));
+    let half = best(long / 2, 2), whole = best(long, 2);
+    if (whole > 40 && whole > half * 2.8) { half = Math.min(half, best(long / 2, 8)); whole = Math.min(whole, best(long, 8)); }
     if (whole > 40 && whole > half * 2.8) slow.push(`${name}: ${JSON.stringify(b + u)}… ${Math.round(half)} and ${Math.round(whole)} ms`);
   }
   check(`nor does any of ${reads.length * begins.length * units.length} other texts take longer than its length`, slow.length === 0, slow.slice(0, 8));
