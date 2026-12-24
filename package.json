@@ -70,6 +70,7 @@
     "test:job-url": "node scripts/probe-cr14c-job-url.mjs",
     "posttest:job-url": "node scripts/probe-lockdown-pages.mjs",
     "test:talk-job-address": "node scripts/test-talk-job-address.mjs",
+    "pretest:new-conversation": "node scripts/probe-delete-conversation.mjs",
     "test:new-conversation": "node scripts/probe-new-conversation.mjs",
     "test:agent-colonies": "node scripts/probe-agent-colonies.mjs",
     "test:agent-hive": "node scripts/probe-agent-talk.mjs",
