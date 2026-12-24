@@ -130,7 +130,6 @@
     @media (prefers-reduced-motion: reduce) {
       .bz-job-dot, .bz-job.over .bz-job-bar i { animation: none; }
     }
-    button:active { transform: scale(0.98); }
     button:disabled {
       opacity: 0.35;
       cursor: not-allowed;
@@ -253,10 +252,9 @@
       background: linear-gradient(180deg, var(--bz-accent) 0%, var(--bz-accent) 55%, var(--bz-accent) 100%);
       clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 14px 100%, 0 50%);
       filter: drop-shadow(0 0 10px color-mix(in srgb, var(--bz-accent) 45%, transparent));
-      transition: filter 0.15s, transform 0.1s;
+      transition: filter 0.15s;
     }
     .talk-btn:hover { filter: drop-shadow(0 0 16px color-mix(in srgb, var(--bz-accent) 70%, transparent)); }
-    .talk-btn:active { transform: scale(0.98); }
     .talk-btn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
     .talk-btn .tb-mic { width: 1.35rem; height: 1.35rem; fill: currentColor; flex: 0 0 auto; }
     .talk-btn .tb-pause { display: none; width: 1.35rem; height: 1.35rem; fill: currentColor; flex: 0 0 auto; }

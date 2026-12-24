@@ -38,7 +38,7 @@ assert.match(nav, /\/buzzy\/shapes\.css/);
 const sharedSheets = nav.match(/var SHARED = (\[[^\]]*\]);\s*function isShared\(el\) \{ return SHARED\.indexOf\(el\.getAttribute\("href"\)\) >= 0; \}/);
 assert.ok(sharedSheets, 'the sheets every page shares are named once');
 for (const sheet of ['shapes', 'buttons', 'icons']) assert.ok(JSON.parse(sharedSheets[1]).includes(`/buzzy/${sheet}.css`), `${sheet}.css must survive soft navigation`);
-assert.match(css, /#micBtn\.talk-btn\s*\{[\s\S]*?width:\s*2\.9rem[\s\S]*?clip-path:\s*var\(--bz-hex, polygon\(50% 0%,93\.3013%/, 'phone Talk is a compact regular hexagon');
+assert.match(css, /#micBtn\.talk-btn\s*\{[\s\S]*?width:\s*3rem[\s\S]*?clip-path:\s*var\(--bz-hex, polygon\(50% 0%,93\.3013%/, 'phone Talk is a compact regular hexagon');
 assert.match(nav, /#bzChrome \.bz-account\{[^}]*overflow:hidden;\s*text-overflow:ellipsis/, 'long account names cannot overlap Feedback');
 assert.match(css, /inset:\s*1\.5px;[\s\S]*?clip-path:\s*inherit/, 'outlined controls need an inset shaped fill');
 assert.match(notButton, /\.bz-tabs > \*, \.bz-places > \*/, "the menu's words remain boxless");

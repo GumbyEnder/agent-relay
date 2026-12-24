@@ -41,7 +41,7 @@
   /* The chrome header and the shared #bzHead sit ABOVE this app, so a fixed
      `100vh - 56px` was always wrong; the app takes what is left (CR-13: the editor
      toolbar was pushed past the viewport). */
-  #app { display: grid; grid-template-rows: auto 1fr; flex: 1 1 auto; min-height: 420px; }
+  #app { display: grid; grid-template: auto 1fr / minmax(0, 1fr); flex: 1 1 auto; min-height: 420px; }
   /* nav.js moves body's children into #bzPage on the first soft hop: keep the app a
      flex child that fills what is left, as on a hard load (the Sketch page's rule). */
   #bzPage { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
@@ -56,6 +56,7 @@
   }
   .orch-bar input#orchName:hover, .orch-bar input#orchName:focus { border-color: var(--line-strong); background: var(--field); outline: none; }
   .spacer { flex: 1; }
+  #orchTools { display: contents; }
   button, .btn { cursor: pointer; white-space: nowrap;
   }
   button:focus-visible { outline: 2px solid var(--honey); outline-offset: 2px; }
@@ -183,7 +184,7 @@
   dialog p { color: var(--muted); }
   dialog textarea { width: 100%; height: 260px; font: 12px/1.5 ui-monospace, monospace; background: var(--field); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 8px; padding: 10px; }
   dialog textarea:focus { outline: none; border-color: var(--honey); }
-  .dlg-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+  .dlg-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
   /* The empty-flow hint: a chip at the top of the canvas, out of the fitted
      nodes' way (fit() leaves the top padding clear at every canvas height) and
      never in the pointer path — a drop lands on #canvasWrap, not on this. */
@@ -213,12 +214,16 @@
     #canvasWrap { min-height: 360px; }
   }
   @media (max-width: 640px) {
-    .orch-bar { row-gap: 8px; padding: 10px 16px; }
-    .orch-bar h1 { width: 100%; margin: 0; }
-    .orch-bar input#orchName { min-width: 0; flex: 1 1 100%; }
-    /* Buttons keep their whole word and wrap; the old row shrank "Auto-layout"
-       into "Auto-layou" (CR-13). */
-    .orch-bar button, .orch-bar .btn { flex: 0 0 auto; }
+    /* Three lines, as on Sketch: what it is and how it stands; its name with Full screen beside it; the tools, a
+       row you swipe (.bz-swipe, buttons.css). The bar stays on top while you work, and wrapped the tools alone
+       took half the screen. Every button keeps its whole word (CR-13). */
+    .orch-bar { gap: 8px; padding: 10px 16px; }
+    .orch-bar > .spacer, .dlg-actions > .spacer { flex: 1 0 100%; margin-top: -8px; }   /* the end of the first line */
+    .orch-bar > h1, .orch-bar > #status, .orch-bar > #verNote, .orch-bar > #runStatus { order: -2; margin: 0; }
+    .orch-bar > .spacer { order: -1; }
+    .orch-bar input#orchName { min-width: 0; flex: 1 1 0; padding-left: 0; }
+    #verSel { max-width: 40%; }
+    #orchTools { order: 1; flex: 1 1 100%; display: flex; gap: 6px; }
     /* The settings gear is fixed in the bottom-right corner; leave its column
        clear instead of letting it sit on "Send to agent". */
     #app { padding-bottom: 64px; }
@@ -252,6 +257,7 @@
     <span id="verNote"></span>
     <span class="spacer"></span>
     <select id="verSel" title="Saved versions" style="display:none"></select>
+    <span id="orchTools" class="bz-swipe">
     <button id="btnNew" class="ghost" title="Start an empty flow">New</button>
     <button id="btnImport" class="ghost">Import…</button>
     <button id="btnLayout" class="ghost">Auto-layout</button>
@@ -262,6 +268,7 @@
     <button id="btnSend" class="primary" title="Hand the spec to Buzzy in Talk">Send to agent</button>
     <button id="btnRun" class="primary" disabled title="Run the saved version of this flow">Run</button>
     <button id="btnApprove" class="primary" title="Approve and let the run continue" style="display:none">Approve</button>
+    </span>
     <span id="runStatus"></span>
     <!-- CR-51: full screen. The class and the aria live in fullscreen.js; the label is
          "Full screen" / "Exit full screen" and Esc does the same thing. -->

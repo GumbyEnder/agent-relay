@@ -403,6 +403,7 @@
       // words on one line while the words beside it wrap ("Your AI / key" stood two lines tall).
       "#bzSettings .bzs-name + .bzs-row,#bzSettings .bzs-email + .bzs-row,#bzSettings .bzs-row + .bzs-row{margin-top:12px}",
       "#bzSettings .bzs-row > .bzs-btn{flex:0 0 auto;white-space:nowrap}",
+      "#bzSettings .bzs-row:has(> .bzs-btn + .bzs-btn){flex-wrap:wrap}",   // two buttons: one under the other when the panel is narrow
       "#bzSettings .bzs-row > .bzs-muted{flex:1 1 auto;min-width:0}",
       "#bzSettings .bzs-plan{display:inline-flex;align-items:center;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:800;letter-spacing:.04em;border:1px solid #3a3a3a;color:#cfcfcf}",
       "#bzSettings .bzs-plan.pro{background:var(--bz-accent);color:var(--bz-accent-ink);border-color:var(--bz-accent)}",
@@ -506,7 +507,8 @@
       // "the talk, library, video books buttons have to be proper buttons"): they are marked
       // as they move, and buttons.css draws them.
       ".bz-toolbar nav{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}",
-      "@media (max-width:640px){.bz-toolbar nav{gap:.35rem;--btn-room:.25em;--btn-gap:.3rem}}",
+      // Close together on a phone, so that a page's three places fit side by side at 390px; where they don't, they wrap whole.
+      "@media (max-width:640px){.bz-toolbar nav{gap:.35rem .25rem;padding-inline:.5rem .3rem;--btn-room:.1em;--btn-gap:.3rem}}",
       ".bz-chrome-scroll{overflow-x:auto;scrollbar-width:none}",
       "#bzChrome .bz-account{display:block;flex:0 1 auto;min-width:0!important;max-width:100%;overflow:hidden;text-overflow:ellipsis;color:#8d8d8d;font-size:.82rem;text-decoration:none;white-space:nowrap}",
       "#bzChrome button.bz-ask{flex:0 0 auto}",

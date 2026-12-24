@@ -242,7 +242,7 @@ for (const size of SIZES) {
     check("the Browser skill window opens", !!win, win ? JSON.stringify(win.x) : "no window");
     check("its X is not under the page header", !!win && !win.meets, win ? `X ${JSON.stringify(win.x)} header ${JSON.stringify(win.header)}` : "");
     check("a tap at the X lands on the X", !!win && win.tap);
-    const least = size.w <= 640 ? 44 : 32;   // every button's size: for a finger, and for a pointer (buttons.css)
+    const least = size.width <= 640 ? 44 : 32;   // every button's size: for a finger, and for a pointer (buttons.css)
     check(`the X is a ${least}px target`, !!win && win.x[2] >= least && win.x[3] >= least, win ? `${win.x[2]}x${win.x[3]}` : "");
     await shot(page, `${size.label}-03-browser-x`);
     await page.keyboard.press("Escape");

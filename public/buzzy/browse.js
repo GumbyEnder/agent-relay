@@ -98,7 +98,7 @@
   var TAB_PLACEHOLDERS = {
     history: ["Search history", "History"],
     library: ["Search library", "Library"],
-    inspiration: ["Search inspiration", "Inspiration"],
+    inspiration: ["Search inspiration", "Inspiration", "Search"],   // the longest word of them all: not whole on the smallest phones
     memory: ["Search memory", "Memory"],
     experts: ["Search experts", "Experts"],
     recipes: ["Search recipes", "Recipes"],

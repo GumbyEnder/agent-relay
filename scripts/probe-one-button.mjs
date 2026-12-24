@@ -3,12 +3,13 @@
 // way"). A real browser, no server of BeeZilla's and no sign-in: the pages are read straight from public/, with what
 // pages.nitro.ts puts in their <head>, and everything they ask the server for is "not found".
 //
-// For each button a person can see, on a wide screen and on a phone, it looks at what the browser really drew:
+// For each button a person can see, on a wide screen, on a phone and on a small phone, it looks at what the browser really drew:
 //   - its height is the one height (32px, 44px on a phone) or, for words that need two lines, more,
 //   - its shape is the long hexagon, or the small regular one when it has no words,
 //   - it is the main button (Talk's gradient, no line) or the lesser one (dark, one even line). A meaning keeps its
 //     own colour: throwing something away, and the privacy modes,
-//   - it has an icon, and its words fit in it.
+//   - it has an icon, and its words fit in it,
+//   - it is all there: nothing around it cuts it off, but for a row you swipe (.bz-swipe, buttons.css).
 // What is no button (a menu's words, a row of a list, a colour to pick) is named in buttons.css, "Not buttons"; a
 // button that is neither drawn there nor named there fails. The parts a page keeps hidden until they are needed are
 // looked at too, all shown at once.
@@ -43,6 +44,17 @@ const base = `http://127.0.0.1:${server.address().port}/buzzy/`;
 function looks(listed) {
   const seen = (el) => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }); };
   const tip = (el) => getComputedStyle(el).getPropertyValue("--btn-fill").trim();   // only buttons.css gives this
+  // How much of it is lost at the side of the box it is in, and which box that is. A row that scrolls is there to be swiped.
+  const cut = (el, r) => {
+    for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+      const c = getComputedStyle(a), q = a.getBoundingClientRect(), clips = c.overflowX !== "visible";
+      if (/auto|scroll/.test(c.overflowX) && c.display.includes("flex") && c.flexWrap === "nowrap" && c.flexDirection === "row") return "";
+      const over = Math.round(Math.max(r.right - (clips ? q.left + a.clientLeft + a.clientWidth : q.right), q.left - r.left));
+      if (q.width > 40 && over > 1 && (clips || /fixed|absolute/.test(c.position) || parseFloat(c.borderRightWidth) > 0)) return `${over}px outside ${a.id || a.className || a.localName}`;
+      if (clips) return "";
+    }
+    return "";
+  };
   const out = [], odd = [];
   for (const el of document.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"]')) {
     if (!seen(el) || el.closest('[aria-hidden="true"]')) continue;
@@ -58,10 +70,10 @@ function looks(listed) {
       size: s.fontSize, weight: s.fontWeight, ink: s.color, fill: /gradient/.test(s.backgroundImage) ? "main" : s.backgroundColor, edge: line.backgroundColor,
       shape: (s.clipPath.match(/,/g) || []).length === 5 ? (/^polygon\(50% 0/.test(s.clipPath) ? "small" : "long") : s.clipPath.slice(0, 30),
       icon: el.getAttribute("data-bz-ico") || "", drawn: el.getAttribute("data-bz-ico") === "own" || (mark.maskImage || "none") !== "none",
-      spill: el.scrollWidth - el.clientWidth, high: Math.max(...[getComputedStyle(document.documentElement).getPropertyValue("--btn-h")].map((v) => parseFloat(v) * parseFloat(getComputedStyle(document.documentElement).fontSize))),
+      spill: el.scrollWidth - el.clientWidth, cut: cut(el, r), high: Math.max(...[getComputedStyle(document.documentElement).getPropertyValue("--btn-h")].map((v) => parseFloat(v) * parseFloat(getComputedStyle(document.documentElement).fontSize))),
     });
   }
-  return { out, odd };
+  return { out, odd, wide: document.documentElement.scrollWidth - innerWidth };
 }
 
 const listed = /\):not\(:where\(([\s\S]*?)\)\) \{/.exec(fs.readFileSync(path.join(pub, "buzzy/buttons.css"), "utf8"))[1].replace(/\/\*[\s\S]*?\*\//g, "").trim();
@@ -82,8 +94,9 @@ async function visit(size, viewport, name) {
         });
         await page.waitForTimeout(300);
       }
-      const { out, odd } = await page.evaluate(looks, listed);
+      const { out, odd, wide } = await page.evaluate(looks, listed);
       if (!part) check(`${name} on ${size}: has buttons`, out.length > 0);
+      if (!part) check(`${name} on ${size}: the page is no wider than the screen`, wide <= 1, `${wide}px wider`);
       for (const b of odd) check(`${name} on ${size}: "${b}" is the one button, or named under "Not buttons"`, false);
       for (const b of out) {
         const at = `${name} on ${size}${part}: "${b.name}"`;
@@ -93,6 +106,7 @@ async function visit(size, viewport, name) {
         check(`${at} has the one weight of letters`, b.only || b.weight === "700", b.weight);
         check(`${at} has an icon`, b.icon !== "" && b.drawn, b.icon || "none");
         check(`${at}: its words fit`, b.spill <= 1, `${b.spill}px too wide`);
+        check(`${at} is all there`, !b.cut, b.cut);
         if (b.open && b.fill !== "main") continue;   // lit up, as under the pointer, while what it opens is open
         const look = b.fill === "main" ? "main" : `lesser ${b.fill}`;
         styles.set(look, (styles.get(look) || 0) + 1);
@@ -101,11 +115,11 @@ async function visit(size, viewport, name) {
   } catch (e) { check(`${name} on ${size} opens`, false, String(e).slice(0, 160)); }
   await page.close();
 }
-const jobs = PAGES.flatMap((name) => [["a wide screen", { width: 1280, height: 860 }, name], ["a phone", { width: 390, height: 844 }, name]]);
+const jobs = PAGES.flatMap((name) => [["a wide screen", { width: 1280, height: 860 }, name], ["a phone", { width: 390, height: 844 }, name], ["a small phone", { width: 320, height: 640 }, name]]);
 await Promise.all([0, 1, 2].map(async () => { for (let j; (j = jobs.shift());) await visit(...j); }));
 await browser.close();
 server.close();
 const fills = [...styles.keys()].filter((k) => k !== "main");
 check("a button is filled with Talk's gradient or with the one dark, nothing else", fills.length === 1, [...styles].map((x) => x.join(" × ")).join(", "));
-console.log(failed ? `\n${failed} of ${failed + passed} checks failed` : `\none button on ${PAGES.length} pages, wide and phone: ${passed} checks passed (${[...styles].map((x) => x.join(": ")).join(", ")})`);
+console.log(failed ? `\n${failed} of ${failed + passed} checks failed` : `\none button on ${PAGES.length} pages, wide, phone and small phone: ${passed} checks passed (${[...styles].map((x) => x.join(": ")).join(", ")})`);
 process.exit(failed ? 1 : 0);

@@ -217,7 +217,7 @@
 
 @media (max-width: 640px) {
   .bz-search { min-height: 3.1rem; padding-left: 1rem; }
-  .bz-search input { height: 3rem; font-size: 16px; }
+  .bz-search input { height: 3rem; font-size: 16px; padding-inline: .3rem; }   /* the room goes to the words */
   .bz-results { padding: 1rem; }
   .bz-results-grid { grid-template-columns: 1fr; }
   .bz-tabs { gap: 0.6rem 1.1rem; }

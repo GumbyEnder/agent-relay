@@ -38,6 +38,11 @@ check("Talk's gradient fills the main one", /--btn-main: linear-gradient\(180deg
 check("a choice that is on wears the main look", /\[aria-pressed="true"\], \[aria-checked="true"\], \[aria-selected="true"\], \[aria-current="page"\]\)\s*\{\s*--btn-fill: var\(--btn-main\)/.test(body));
 check("under the pointer it takes a white line, never another yellow (owner, 2026-12-23: \"Now you're using a different yellow for the hover state. Never do that\")",
   /--btn-over: var\(--btn-main\);\s*--btn-over-edge: var\(--bz-hover-line, #ffffff\);/.test(body));
+check("pressed, it gives a little and stays where it is", /:active:not\([^{]*\{ scale: \.98; \}/.test(buttons));
+for (const f of files) {
+  const moved = [...plain(read(f)).matchAll(/(?:^|[\s,}"'])((?:button|a)(?:[.:#[][^{},\s]*)?:active[^{},]*)[^{}]*\{[^{}]*\b(?:transform|translate)\s*:/g)].map((m) => m[1]);
+  if (moved.length) check(`${f}: a pressed button is not moved by a transform`, false, moved.join(", "));
+}
 check("Feedback's height for a pointer, 44px for a finger", /--btn-h: 2rem;/.test(buttons) && /@media \(max-width: 640px\), \(pointer: coarse\) \{ :root \{ --btn-h: 2\.75rem;/.test(buttons));
 for (const f of files.filter((x) => /\.(css|html)$/.test(x) && !/^(buttons|shapes)\.css$/.test(x))) {
   const css = f.endsWith(".css") ? plain(read(f)) : [...read(f).matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map((m) => plain(m[1])).join("\n");

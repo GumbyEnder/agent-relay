@@ -166,7 +166,9 @@ try {
       check(`${label}: visible (restyle, not hide)`, s.visible && s.width > 0 && s.left >= 0 && s.right <= vp.width, `visible=${s.visible} ${s.left}-${s.right}`);
     }
     check(`${vp.name}: only this page is marked`, look.filter((s) => s.here).map((s) => s.text).join() === "Video books", look.map((s) => `${s.text}:${s.here}`).join(" "));
-    check(`${vp.name}: in one line, not over each other`, look.every((s, i) => s.top === look[0].top && (!i || s.left >= look[i - 1].right)), JSON.stringify(look.map((s) => [s.top, Math.round(s.left), Math.round(s.right)])));
+    // Side by side on a wide screen. A phone with wide letters (this check's own computer has them) may take a second line.
+    const beside = (s, p) => s.top === p.top && s.left >= p.right, below = (s, p) => s.top >= p.top + p.height;
+    check(`${vp.name}: ${vp.width > 640 ? "in one line" : "in one line or two"}, not over each other`, look.every((s, i) => !i || beside(s, look[i - 1]) || (vp.width <= 640 && below(s, look[i - 1]))), JSON.stringify(look.map((s) => [s.top, Math.round(s.left), Math.round(s.right)])));
 
     const shot = path.join(shotDir, `${vp.name}.png`);
     await page.screenshot({ path: shot });

@@ -195,11 +195,13 @@ const names = await cat.page.locator(".insp-panel-title").allInnerTexts();
 note("3: always the same three panels, in order", names.join(" · ") === "From your team · From your history · From the greater community", names);
 const community = cat.page.locator('[data-panel="community"]');
 const catWall = await community.innerText();
-note("3: Ann's board stands first, and says why it is there", /^\s*Bakery launch plan[\s\S]*You both work on .*(bakery|logo)/i.test(await community.locator(".insp-card").first().innerText()), await community.locator(".insp-card").first().innerText());
+// It goes by what is on it ("Bakery logo"): what Ann called the conversation ("Bakery launch plan") stays hers.
+note("3: Ann's board stands first, and says why it is there", /^\s*Bakery logo[\s\S]*You both work on .*(bakery|logo)/i.test(await community.locator(".insp-card").first().innerText()), await community.locator(".insp-card").first().innerText());
 // Owner, 2026-12-23: "I neither joined a team on beezilla, nor did I throw anything to a team, but it
 // started to send me stuff from a team, it looks like."
 note("3: it says whose they are and that Cat's own stay private",
   /Shared by\s+Ann/.test(catWall) && /People share these with everyone\. Yours stay private\./.test(catWall), catWall.slice(0, 600));
+note("3: what she called her conversation is not shown", !/Bakery launch plan/.test(catWall), catWall.slice(0, 600));
 const teamWall = await cat.page.locator('[data-panel="team"]').innerText();
 note("3: nothing of Ann's is under From your team, which says Cat is in none", !/Ann/.test(teamWall) && /You're not in a team yet\./.test(teamWall), teamWall.slice(0, 300));
 const annCard = cat.page.locator(".insp-card").filter({ hasText: /Shared by\s+Ann/ });

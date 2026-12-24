@@ -135,8 +135,9 @@
   .text-edit { position:absolute; z-index:6; outline:1px dashed var(--bz-yellow); outline-offset:2px;
                min-width:24px; white-space:pre; cursor:text; padding:0; margin:0; border:0;
                line-height:1.3; caret-color:var(--bz-yellow); }
-  #selbar { display:flex; align-items:center; gap:0.35rem; flex-wrap:wrap;
+  #selbar { display:flex; align-items:center; gap:0.35rem;
             padding:0.3rem 1rem; border-bottom:1px solid var(--bz-line); background:#0f0f0f; }
+  @media (min-width: 641px) { #selbar { flex-wrap:wrap; } }   /* on a phone: .bz-swipe */
   @media (max-width: 640px) {
     #selHint, #textbar .hint { display:none; }
     /* CR-15: a hidden bar is not a bar. #textbar and #orderbar are visibility:hidden
@@ -202,14 +203,10 @@
   #toolStrip, #headStrip { display: contents; }
   #toolSheetBtn { display: none; }
   @media (max-width: 640px) {
-    /* The board's own buttons and the selection's are rows you swipe, full screen or not: every button is a
-       finger tall (buttons.css), and wrapped they pushed the canvas 600px further down. Save comes first, the way
-       to and from full screen stays beside the board's name. */
-    #headStrip { order: 1; flex: 1 1 100%; min-width: 0; display: flex; align-items: center; gap: 0.3rem; }
+    /* The board's own buttons are a row you swipe (.bz-swipe, buttons.css), Save first; the way to and from full
+       screen stays beside the board's name. So are the selection's. */
+    #headStrip { order: 1; flex: 1 1 100%; display: flex; gap: 0.3rem; }
     #save { order: -1; }
-    #headStrip, #selbar { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
-    #headStrip::-webkit-scrollbar, #selbar::-webkit-scrollbar { display: none; }
-    #headStrip > *, #selbar > * { flex: none; }
     /* #705 follow-up (room 15244): the STRIP is the scroller and the More toggle
        sits beside it, outside the scrolling content — never inside it. The first
        cut pinned the toggle with position:sticky inside the toolbar, but
@@ -310,7 +307,7 @@
   </nav>
   <div class="row">
     <span class="title" id="pTitle">Untitled board</span>
-    <span id="headStrip">
+    <span id="headStrip" class="bz-swipe">
     <button id="undo" data-bz-short title="Undo (Ctrl/Cmd+Z)">Undo</button>
     <button id="redo" data-bz-short title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button>
     <button id="del" data-bz-short class="is-off" aria-disabled="true" title="Delete — click a picture or a mark first, then press Delete or Backspace">Delete</button>
@@ -439,7 +436,7 @@
 </div>
 </div>
 
-<div id="selbar">
+<div id="selbar" class="bz-swipe">
   <span class="lbl">Selection</span>
   <button id="selAll" title="Select all (Ctrl/Cmd+A)">Select all</button>
   <button id="selCopy" title="Copy (Ctrl/Cmd+C)">Copy</button>

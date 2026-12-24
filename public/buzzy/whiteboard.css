@@ -956,10 +956,15 @@
 /* A phone has no keyboard: the letter badges are decoration there, and at phone widths they are
    what collided with the names (room 13880: "D key label overlaps Pen"). The icon costs 32px of a
    192px name column, which is what cut "Words on the drawing" under CI's wider system font, so on
-   a phone it goes once the list is dense — the names are the list. */
+   a phone it goes once the list is dense — the names are the list. They stand beside one another,
+   each as wide as its words: fewer rows than two columns make, so a row is as tall as a finger. */
 @media (max-width: 760px) {
   .wb-fly .wb-fly-key { display: none; }
   .wb-fly-dense .wb-fly-ico { display: none; }
+  .wb-fly-dense .wb-fly-list { display: flex; flex-flow: row wrap; gap: 2px; }
+  .wb-fly-dense .wb-fly-list .wb-fly-item { flex: 1 1 auto; width: auto; min-height: 36px; justify-content: center; }
+  .wb-fly-dense .wb-fly-txt { flex: 0 1 auto; }
+  .wb-body:has(> .wb-fly:not([hidden])) .wb-hint { visibility: hidden; }   /* an empty board's words peeped out round the list */
 }
 
 /* An exit: an X alone in its hexagon, 40px, the same on every pop-up of the board. */

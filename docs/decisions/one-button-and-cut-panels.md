@@ -33,7 +33,10 @@ Most pages styled their own.
    height, padding or font for a button in a page's sheet does nothing. A page only places its buttons. What
    is no button (a word in the menu, a row of a list, a colour to pick) is named in the list "Not buttons".
 2. **One height:** 32px (`--btn-h`), 44px on a phone or touch screen. A narrow place may set a smaller icon,
-   gap or margin (`--btn-icon`, `--btn-gap`, `--btn-room`), never a colour.
+   gap or margin (`--btn-icon`, `--btn-gap`, `--btn-room`), never a colour. A page's own row of tools
+   (`class="bz-swipe"`) is one line you swipe on a phone, its main button first: Orchestrate's tools stood on
+   eight rows and left half the screen for the work. A pressed button gives a little (`scale`, never a
+   `transform`, which moved "Show them" out from under the finger).
 3. **Main or lesser says what it is, not how important a page thinks it is.** The one thing you most likely
    came to press is the main one; so is a choice that is on. Everything else is lesser.
 4. **Every button has an icon in front of its words.** `buttons.js` finds it from the words ("Save" the disk,
@@ -56,6 +59,6 @@ shared sheets.
 `shapes.css`; `src/lib/buzzy/pages.nitro.ts` puts them on every page but the two public ones (a shared page and
 an invitation). Guarded by `scripts/test-buttons.mjs` (the sheet, the icons, the words), `scripts/test-one-style.mjs`
 (no page draws its own) and `scripts/probe-one-button.mjs`, which looks at every button on 23 pages, on a wide
-screen and on a phone.
+screen, a phone and a small phone, for its look and for anything that cuts it off.
 
 **Supersedes:** the 40px and 44px buttons of the Talk bar and the board, and each page's own button styles.

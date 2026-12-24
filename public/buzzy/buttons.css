@@ -41,6 +41,10 @@
 /* A finger needs more room than a pointer. */
 @media (max-width: 640px), (pointer: coarse) { :root { --btn-h: 2.75rem; --btn-words: .92rem; --btn-icon: 1.15rem; } }
 
+/* Pressed, it gives a little. `scale`, never `transform`: many buttons are put in their place with a transform, and
+   one pressed on the board ("Show them") jumped away from under the pointer, so the press was lost. */
+:where(button, a.primary, a[class*="btn"]):active:not(:disabled, [aria-disabled="true"]) { scale: .98; }
+
 /* A row or a face you press starts as plain words: no box of the browser's own round it. */
 :where(button) { border: 0; padding: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 
@@ -187,6 +191,18 @@
   border: 0; background: var(--btn-main); color: var(--bz-accent-ink);
   font: inherit; font-size: var(--btn-words); font-weight: 700; cursor: pointer;
   clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%);
+}
+
+/* A page's own row of tools (class="bz-swipe"). On a phone every button is a finger tall, and wrapped into rows
+   they push what the page is for far down: there it is one line you swipe, with the main button first. */
+@media (max-width: 640px) {
+  .bz-swipe {
+    display: flex; flex-wrap: nowrap; align-items: center; min-width: 0;
+    overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+    > * { flex: none; }
+    > .primary { order: -1; }
+    &::-webkit-scrollbar { display: none; }
+  }
 }
 
 /* Hidden is hidden, whatever display a page gives its buttons. */

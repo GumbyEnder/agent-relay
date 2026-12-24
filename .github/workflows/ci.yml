@@ -181,9 +181,9 @@ jobs:
       # Owner, 23 Dec 2026: "We've got to have like one way of having a button … And that
       # one way has got to be the only way." There were 88 different looks over 25 pages.
       # scripts/test-buttons.mjs (in test:ci) reads the sheets; this one opens 23 pages at
-      # 1280 and 390 and measures every button the browser really drew: one height, one
-      # shape, the main or the lesser look, an icon, words that fit. It serves public/
-      # itself and needs no account.
+      # 1280, 390 and 320 and measures every button the browser really drew: one height, one
+      # shape, the main or the lesser look, an icon, words that fit, nothing cutting it off.
+      # It serves public/ itself and needs no account.
       - name: Probe — every button on every page is the one button
         run: node scripts/probe-one-button.mjs
 

@@ -272,8 +272,8 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   /* The label is hidden on phones. Keep the remaining icon square and hexagonal,
      including in the header copied onto other pages. */
   #micBtn.talk-btn {
-    width: 2.9rem; min-width: 2.9rem; max-width: 2.9rem;
-    height: 2.9rem !important; min-height: 2.9rem !important; max-height: 2.9rem;
+    width: 3rem; min-width: 3rem; max-width: 3rem;   /* 48px: what a thumb needs */
+    height: 3rem !important; min-height: 3rem !important; max-height: 3rem;
     padding-inline: 0 !important; justify-content: center; gap: 0;
     clip-path: var(--bz-hex, polygon(50% 0%,93.3013% 25%,93.3013% 75%,50% 100%,6.6987% 75%,6.6987% 25%)) !important;
   }
