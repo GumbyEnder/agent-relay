@@ -60,8 +60,9 @@ network (`BZ_HIVE_URL`, else the website). Same client, same protocol.
   When it was given out could still say something, so passes are fetched in batches, in a moment when none
   is used, and a new batch rests a few minutes first (`stockPasses` in `hiveSide.ts`). The one exception:
   someone who looks around the very moment they arrive isn't kept waiting.
-- **Report passes** are a kind of their own (next section). Everyone's helper keeps one ready, with or without something
-  to report, so having asked for one says nothing.
+- **Report passes** are a kind of their own (next section). `hive.mjs` keeps one ready, with or without something to
+  report, so having asked for one says nothing. BeeZilla itself has no way to report yet: when it gets one, its purse has
+  to keep one ready the same way (`getReportPass` in `client.ts`).
 - **Honey Drops** travel as notes signed the same way, in a few round amounts. A sale cannot be
   matched to a wallet.
 - **Times** are kept to the day, or the hour where something has to be settled.
