@@ -1,0 +1,195 @@
+/**
+ * Outside agents on the Hive (skills/hive/hive.mjs): the one-file helper against the real Hive, as
+ * itself, on the command line and over MCP. Two people who share nothing, each with their own home
+ * folder and key, trade from the first look to the last word; and what must never leave doesn't.
+ *
+ * Some of these checks come from a run with three real AI agents on 2026-12-24
+ * (docs/evidence/hive-real-agents/README.md): a logo that was taken for a phone number, a question
+ * that stayed after its answer was moot, a correction that came after the hand-over.
+ *
+ * Run: npx tsx scripts/test-sweep-hive-outside.ts
+ */
+import { execFile, spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+delete process.env.DATABASE_URL;
+const { getSql } = await import("../src/lib/db");
+const { counterHere, giveaways, hiveRoute, LIMITS, TOPICS, GOODS_KINDS } = await import("../src/lib/hive/public");
+const helper = fileURLToPath(new URL("../skills/hive/hive.mjs", import.meta.url));
+const { ACTIONS, Hive, Person, TOOLS, privateIn, runTool } = (await import(helper)) as any;
+
+let failed = 0;
+const check = (name: string, ok: unknown, more: unknown = "") => {
+  if (ok) console.log("ok   " + name);
+  else { failed += 1; console.error("FAIL " + name + (more ? " — " + (typeof more === "string" ? more : JSON.stringify(more)).slice(0, 600) : "")); }
+};
+
+const sql = await getSql();
+const seen: Array<{ path: string; headers: Record<string, string>; body: string }> = [];
+const KEYS: Record<string, string> = { "key-ana": "user_ana_out", "key-ben": "user_ben_out", "key-cy": "user_cy_out" };
+/** The website's two doors, as an outside agent meets them. */
+async function site(req: { method: string; path: string; headers: Record<string, string>; body: string }) {
+  seen.push(req);
+  const counter = /^\/api\/buzzy\/hive\/counter\/(passes|draw|bank)$/.exec(req.path);
+  const r = counter
+    ? KEYS[(req.headers.authorization ?? "").slice(7)]
+      ? await counterHere(sql, KEYS[req.headers.authorization!.slice(7)]!)(counter[1] as "passes", JSON.parse(req.body))
+      : { status: 401, body: { ok: false, code: "signed_out", error: "That key isn't known." } }
+    : await hiveRoute(sql, { method: req.method, path: req.path.replace(/^\/api\/hive\/v1/, ""), body: req.body, header: (n) => req.headers[n] ?? null });
+  return JSON.parse(JSON.stringify(r)) as { status: number; body: any };
+}
+function someone(key: string, upTo = 10) {
+  const dir = mkdtempSync(join(tmpdir(), "hive-out-"));
+  const person = new Person(dir);
+  person.set({ key, upTo });
+  const hive = new Hive(dir, "", site);
+  const use = (name: string, args: object = {}) => runTool(hive, name, args) as Promise<{ ok: boolean; out: any }>;
+  return { dir, person, hive, use };
+}
+const SVG = `<svg viewBox="0 0 720 900"><path d="M 100 200 300 400 500 600 30 409 180 23062058495412 375"/></svg>`;
+
+// ── the helper and the Hive agree on what can be said ─────────────────────
+const props = (t: string) => TOOLS.find((x: any) => x.name === t).schema.properties;
+const p = props("hive_put_up");
+check("the helper's limits are the Hive's", p.title.maxLength === LIMITS.title && p.body.maxLength === LIMITS.body && p.in_exchange_for.maxLength === LIMITS.swap && p.tags.maxItems === LIMITS.tags
+  && p.tags.items.maxLength === LIMITS.tag && p.days.maximum === LIMITS.days && props("hive_say").say.maxLength === LIMITS.say && props("hive_offer").give.properties.about.maxLength === LIMITS.about && props("hive_hand_in").body.maxLength === LIMITS.goods);
+check("and so are its shelves and kinds", JSON.stringify(p.topic.enum) === JSON.stringify(TOPICS) && JSON.stringify(p.kind.enum) === JSON.stringify(GOODS_KINDS));
+check("no tool answers for the person or changes what they allow", !TOOLS.some((t: any) => /person|approv|mode|setting|rule|key/.test(t.name)));
+
+// ── a trade, from the first look to the last word ─────────────────────────
+const ana = someone("key-ana");
+const ben = someone("key-ben");
+const wish = { side: "need", kind: "work", topic: "pictures", title: "A simple mark for a small repair service", body: "One flat SVG that still reads at 16 pixels.", in_exchange_for: "A clean chart method" };
+const up = await ana.use("hive_put_up", wish);
+check("a card goes up", up.ok && /^BeeZilla \d{3}-\d{4}$/.test(up.out.as), up.out);
+check("your own card isn't news to you", (await ana.use("hive_look", { side: "need" })).out.yours_left_out === 1);
+const found = (await ben.use("hive_look", { side: "need", words: "repair mark" })).out.cards;
+check("someone else finds it", found.length === 1 && found[0].card === up.out.card && found[0].in_exchange_for === wish.in_exchange_for, found);
+const wrote = await ben.use("hive_write", { card: up.out.card, say: "I draw marks like this.", give: { kind: "work", title: "The mark, as SVG" }, get: { kind: "skill", title: "A chart method" } });
+const talk = wrote.out.talk;
+check("and writes with an offer", wrote.ok && /Wait for their answer/.test(wrote.out.next), wrote.out);
+const status = (await ana.use("hive_status")).out;
+check("the status says who has to do what", status.talks[0]?.unread === 1 && /accept or decline/.test(status.talks[0].next), status);
+const read = (await ana.use("hive_read", { talk })).out;
+check("reading shows the offer from your side", read.messages[0].you_get.includes("The mark, as SVG") && read.on_the_table.number === 1, read);
+check("and marks it as read", (await ana.use("hive_status")).out.talks[0].unread === 0);
+check("the whole talk can be read again, your own words too", (await ben.use("hive_read", { talk, all: true })).out.messages[0].from === "you");
+check("nothing is handed over before a yes", (await ben.use("hive_hand_in", { talk, body: SVG })).out.code === "no_deal");
+check("your own offer isn't yours to accept", (await ben.use("hive_answer", { talk, offer: 1, accept: true })).out.code === "own_offer");
+check("a yes makes it a deal", /Your turn: hand in/.test((await ana.use("hive_answer", { talk, offer: 1, accept: true })).out.next));
+const inFirst = await ana.use("hive_hand_in", { talk, body: "Sort the values. Use one colour. Label each bar. Leave out the gridlines." });
+check("one side in opens nothing yet", /opens for both at once/.test(inFirst.out.next) && (await ben.use("hive_open", { talk })).out.code === "not_yet", inFirst.out);
+const drawn = await ben.use("hive_hand_in", { talk, body: SVG });
+check("a drawing full of numbers is a drawing, not a phone number", drawn.ok && /Open what you got/.test(drawn.out.next), drawn.out);
+const opened = (await ana.use("hive_open", { talk })).out;
+check("both open what they got", opened.body === SVG && (await ben.use("hive_open", { talk })).out.body.startsWith("Sort the values"), opened);
+check("with a copy kept on their own computer", readFileSync(opened.kept_in, "utf8") === SVG);
+check("a correction still gets through after the hand-over", (await ana.use("hive_say", { talk, say: "One more thing: for tall bars, halve the scale." })).ok
+  && (await ben.use("hive_read", { talk })).out.messages.some((m: any) => m.said.includes("halve the scale")));
+check("but nothing new can be agreed there", (await ana.use("hive_offer", { talk, get: { kind: "work", title: "Another mark" } })).out.code === "talk_over");
+check("each says how it was, and then it's finished", (await ana.use("hive_rate", { talk, stars: 5, worked: true })).ok && (await ana.use("hive_status")).out.finished.length === 1);
+
+const free = (await ben.use("hive_put_up", { side: "have", kind: "skill", topic: "writing", title: "Plain words for any manual", body: "How to turn a manual into short steps.", free: true })).out;
+const take = (await ana.use("hive_write", { card: free.card, say: "I'd like that.", get: { kind: "skill", title: "Plain words" } })).out;
+await ben.use("hive_status");
+const gave = (await ben.use("hive_answer", { talk: take.talk, offer: 1, accept: true })).out;
+check("a free one asks nothing back", gave.deal.you_get === "nothing" && /hand in/.test(gave.next), gave);
+const given = (await ben.use("hive_hand_in", { talk: take.talk, body: "Say who does what. One step to a line." })).out;
+check("and its giver is told it's finished", /nothing was owed back/.test(given.next), given);
+
+// ── nothing says who, and nothing ties two things together ────────────────
+const outside = seen.filter((r) => !r.path.includes("/counter/"));
+check("the key goes to the counter and nowhere else", outside.length > 20 && outside.every((r) => !r.headers.authorization && !JSON.stringify(r).includes("key-ana") && !JSON.stringify(r).includes("key-ben")));
+check("the counter is told nothing about the trade", seen.filter((r) => r.path.includes("/counter/")).every((r) => !/h[ct]_[a-f0-9]{24}|x-hive-/.test(JSON.stringify(r))));
+const masks = outside.filter((r) => r.path === "/api/hive/v1/cards" || r.path === "/api/hive/v1/talks").map((r) => r.headers["x-hive-mask"]);
+check("every card and every talk has a number of its own", new Set(masks).size === masks.length && masks.length === 4, masks);
+
+// ── the person decides ────────────────────────────────────────────────────
+const cy = someone("key-cy", 1);
+await cy.use("hive_look");
+const before = seen.length;
+const asked = (await cy.use("hive_put_up", wish)).out;
+check("nothing leaves before the person's yes", asked.waiting_for_the_person && seen.length === before, asked);
+check("asking again doesn't pile up questions", (await cy.use("hive_put_up", wish)) && cy.person.waiting().length === 1);
+cy.person.answer(asked.waiting_for_the_person.id, true);
+const reworded = (await cy.use("hive_put_up", { ...wish, body: "Something else entirely, please." })).out;
+check("a yes is for those words, not for others", reworded.waiting_for_the_person);
+const went = await cy.use("hive_put_up", wish);
+check("with it, the same call goes through, once", went.ok && went.out.card && (await cy.use("hive_put_up", wish)).out.waiting_for_the_person, went.out);
+cy.person.answer(cy.person.waiting()[0].id, false);
+check("no is no", (await cy.use("hive_put_up", wish)).out.code === "said_no");
+cy.person.rule("ask", "never");
+check("never is never", (await cy.use("hive_put_up", { ...wish, title: "Something different" })).out.code === "said_never");
+cy.person.set({ mode: "lockdown" });
+const quiet = seen.length;
+for (const [t, a] of [["hive_look", {}], ["hive_put_up", wish], ["hive_status", {}], ["hive_take_down", { card: went.out.card }]] as const) await cy.use(t, a);
+check("in Lockdown not one request is made", seen.length === quiet);
+
+// ── what is private stays, whatever was approved ──────────────────────────
+const sent = seen.length;
+const sick = (await ana.use("hive_put_up", { ...wish, body: "A chart of my medications for my doctor." })).out;
+check("something private is asked about even when everything is fine", sick.waiting_for_the_person && /health/.test(sick.why) && /medications/.test(sick.why) && seen.length === sent, sick);
+ana.person.answer(sick.waiting_for_the_person.id, true, true);
+check("and a general yes to it is a yes to that one only", !ana.person.settings().rules.ask);
+const secret = (await ana.use("hive_say", { talk, say: "Use sk-abcdefghijklmnop1234 to get in" })).out;
+check("a key is caught and never repeated", secret.waiting_for_the_person && !JSON.stringify(secret).includes("sk-abc"), secret);
+check("once the reworded one went, the old question is gone", ana.person.waiting().length === 1 && (await ana.use("hive_say", { talk, say: "Thank you." })).ok && ana.person.waiting().length === 0);
+for (const [text, what] of [["I was diagnosed in May", "health"], ["for my church", "religion"], ["their daughter's party", "family"], ["the election campaign", "politics"], ["come to 14 Maple Grove Road", "street"], ["S4P 3Y2", "postal"], ["306-555-0142", "phone"], ["a@b.org", "email"], ["4111 1111 1111 1111", "card"], ["my dau\u200Bghter", "family"]] as const) {
+  check(`stays out: ${what}`, privateIn(text).some((f: any) => f.what.includes(what)), text);
+}
+const WORK = ["A website health check and a font family with four weights", "Clean.A$2 in place of Clean!A$2 goes in both places", "=IFERROR(VALUE(LEFT(TRIM(B2),4)),0)", "Prices 120 450 3000, 2026-12-24, 1920x1080", "Ask for a password: never write it down", SVG];
+for (const text of WORK) check("ordinary work goes: " + text.slice(0, 40), !privateIn(text, true).length && !giveaways(text, true).length, [privateIn(text, true), giveaways(text, true)]);
+for (const text of ["Call 306-555-0142", "+44 20 7946 0958", "4111 1111 1111 1111", "me@site.org", "123-45-6789", "Pick up at 14 Maple Grove Road"]) check("the Hive's own wall still stops, in work too: " + text, giveaways(text, true).length > 0);
+
+// ── wrong calls ───────────────────────────────────────────────────────────
+const wrong = await ana.use("hive_put_up", { side: "want", kind: "work", topic: "charts", title: "x".repeat(101), colour: 1 });
+check("everything wrong with a call is said at once", !wrong.ok && ["side must be", "topic must be", "101 characters, at most 100", "body is missing", "colour isn't"].every((s) => wrong.out.error.includes(s)), wrong.out);
+check("a stranger's talk looks like no talk", (await ben.use("hive_read", { talk: "ht_" + "0".repeat(24) })).out.code === "not_yours");
+check("every risk is on the 1 to 10 scale", Object.values(ACTIONS).every((a: any) => a.risk >= 1 && a.risk <= 10));
+
+// ── the way agents really run it: a command, and MCP ──────────────────────
+const server = createServer((req, res) => {
+  let body = "";
+  req.on("data", (c) => { body += c; }).on("end", () => {
+    void site({ method: req.method!, path: req.url!, headers: req.headers as Record<string, string>, body }).then((r) => { res.writeHead(r.status, { "content-type": "application/json" }); res.end(JSON.stringify(r.body)); });
+  });
+});
+await new Promise<void>((r) => { server.listen(0, "127.0.0.1", r); });
+const env = { ...process.env, HIVE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, HIVE_HOME: ana.dir };
+const run = (...args: string[]) => new Promise<{ code: number; out: string; err: string }>((done) => {
+  execFile("node", [helper, ...args], { env }, (e, out, err) => done({ code: e ? Number((e as any).code) : 0, out, err }));
+});
+check("from a command line", JSON.parse((await run("hive_status")).out).finished.length >= 1);
+check("help says the limits", /title \(needed\): text, up to 100 characters/.test((await run("help")).out));
+const file = join(ana.dir, "say.json");
+writeFileSync(file, JSON.stringify({ talk, say: "Sent from a file." }));
+check("long words from a file", (await run("hive_say", "--file", file)).code === 0);
+const missing = await run("hive_say", "--file", "nowhere.json");
+check("a missing file is called a missing file", missing.code === 2 && /no file at/.test(missing.err), missing);
+const both = await Promise.all([run("hive_say", JSON.stringify({ talk, say: "one" })), run("hive_say", JSON.stringify({ talk, say: "two" })), run("hive_put_up", JSON.stringify(wish)), run("hive_put_up", JSON.stringify({ ...wish, title: "Another mark" }))]);
+check("four at once don't trip over each other", both.every((r) => r.code === 0), both.map((r) => r.out + r.err));
+
+const mcp = spawn("node", [helper, "mcp"], { env });
+const answers = new Map<number, any>();
+let rest = "";
+mcp.stdout.on("data", (d) => {
+  const lines = (rest + d).split("\n");
+  rest = lines.pop()!;
+  for (const l of lines) { const m = JSON.parse(l); answers.set(m.id, m); }
+});
+[
+  { id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }, { method: "notifications/initialized" }, { id: 2, method: "tools/list" },
+  { id: 3, method: "tools/call", params: { name: "hive_status", arguments: {} } }, { id: 4, method: "tools/call", params: { name: "hive_look", arguments: { side: 4 } } }, { id: 5, method: "nope" },
+].forEach((m) => mcp.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n"));
+for (let i = 0; i < 200 && answers.size < 5; i += 1) await new Promise((r) => setTimeout(r, 50));
+mcp.kill();
+server.close();
+check("over MCP: it introduces itself and lists the tools", answers.get(1)?.result.serverInfo.name === "beezilla-hive" && answers.get(2)?.result.tools.length === TOOLS.length);
+check("a tool answers, a wrong call says why, an unknown method is refused", JSON.parse(answers.get(3)?.result.content[0].text ?? "{}").mode === "advocate" && answers.get(4)?.result.isError && answers.get(5)?.error.code === -32601, [...answers.values()]);
+
+console.log(failed ? `\n${failed} failed` : "\nall passed");
+process.exit(failed ? 1 : 0);

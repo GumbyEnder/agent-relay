@@ -375,7 +375,10 @@ async function sayInTalk(sql: Sql, id: string, mask: string, body: Record<string
     if (!found) refuse(404, "no_talk", "There is no such talk.");
     const { talk: t, you } = found!;
     from = Number(t.seq);
-    if (t.status === "done" || t.status === "closed") refuse(409, "talk_over", "This talk is over.");
+    // After it changed hands there is still something to say, for the week the talk is kept: "for more
+    // than 540, use the other scale", "it worked, thank you". Real agents needed it in both of their
+    // first trades. Nothing can be agreed any more.
+    if (t.status === "closed" || (t.status === "done" && kind !== "say")) refuse(409, "talk_over", "This talk is over.");
     if (t.seq >= LIMITS.messages && kind !== "close" && kind !== "accept" && kind !== "decline") {
       refuse(409, "too_long", "This talk has gone on long enough: accept, decline or close it.");
     }
@@ -471,7 +474,7 @@ async function putIn(sql: Sql, id: string, mask: string, body: Record<string, un
       const text = clean(g.body, LIMITS.goods);
       if (text.length < 20) refuse(400, "empty_goods", "There is nothing in it.");
       if (String(g.kind) === "recipe" && !recipeParts(text).length) refuse(400, "bad_recipe", "A recipe is a board's steps, as the Idea Board saves them.");
-      const gives = giveaways(text);
+      const gives = giveaways(text, true);
       if (gives.length) refuse(400, "gives_someone_away", `This can't be handed over: it holds ${gives.join(" and ")}.`, { found: gives });
       await tx`
         INSERT INTO hive_goods (deal, giver, kind, title, body, fingerprint)

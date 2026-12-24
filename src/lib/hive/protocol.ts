@@ -214,8 +214,24 @@ export const GIVEAWAYS: ReadonlyArray<{ what: string; re: RegExp }> = [
   { what: "a secret key", re: /\b(?:sk|pk|ghp|gho|ghs|xox[abp]|AKIA|ark|bzd1?|bz1)[-_.][A-Za-z0-9_-]{12,}|\bAKIA[A-Z0-9]{12,}|\bAIza[\w-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY/ },
   { what: "a link to a private page", re: /\/api\/buzzy\/assets\/|\/buzzy\/(?:talk|p)\?|\bsess_[a-z0-9]{6,}/i },
 ];
-export function giveaways(text: string): string[] {
-  return GIVEAWAYS.filter((g) => g.re.test(text)).map((g) => g.what);
+/** Digits that add up the way card numbers do (Luhn). */
+const addsUp = (digits: string): boolean =>
+  [...digits].reverse().reduce((sum, d, i) => sum + (i % 2 ? [0, 2, 4, 6, 8, 1, 3, 5, 7, 9][Number(d)]! : Number(d)), 0) % 10 === 0;
+/**
+ * The walls about numbers, for finished work. A drawing, a table or a formula is full of numbers side by
+ * side: "M 100 200 300 400" is a line in a picture, not somebody's phone. In the first run with real
+ * agents a hand-drawn logo and a chart were stopped by the rules above. So in work a number has to
+ * be WRITTEN like a phone, card or insurance number, and stand by itself.
+ */
+const IN_WORK: Record<string, (text: string) => boolean> = {
+  "a phone number": (t) => /(?<![\w.,-])(?:\+\d{1,3}[ .-]?(?:\(?\d{1,4}\)?[ .-]?){2,4}\d{2,4}|(?:\(\d{3}\) ?|\d{3}[.-])\d{3}[.-]\d{4})(?![\w.,-]*\d)/.test(t),
+  // With capitals: "2 in place of" is a sentence, and a real agent's checklist was stopped for it.
+  "a street address": (t) => /(?<![\w.$])\d{1,5}[a-z]?\s+(?:[NSEW]\.?\s+)?(?:[A-Z][\w'’-]+\s+){1,3}(?:St(?:reet)?|Ave(?:nue)?|R(?:oa)?d|Blvd|Boulevard|Dr(?:ive)?|Ln|Lane|Ct|Court|Cres(?:cent)?|Way|Pl(?:ace)?|Terr(?:ace)?|Hwy|Highway|Pkwy|Parkway)\b/.test(t),
+  "a card or account number": (t) => [...t.matchAll(/(?<![\d.,-] ?)(?:[2-6]\d{12,18}|\d{4}([ -])\d{4}\1\d{4}\1\d{1,7}|\d{4}([ -])\d{6}\2\d{5})(?! ?[\d.,-])/g)].some((m) => addsUp(m[0].replace(/\D/g, ""))),
+  "a social security or insurance number": (t) => /(?<![\w.,-])\d{3}-\d{2,3}-\d{3,4}(?![\w.,-]*\d)/.test(t),
+};
+export function giveaways(text: string, inWork = false): string[] {
+  return GIVEAWAYS.filter((g) => (inWork && IN_WORK[g.what] ? IN_WORK[g.what]!(text) : g.re.test(text))).map((g) => g.what);
 }
 const saysWho = (found: string[]) =>
   bad("gives_someone_away", `This can't go on the Hive: it holds ${found.join(" and ")}. Say it without that.`, found);
