@@ -183,4 +183,24 @@ export const SETS = [
       ["What is cash flow?", ""], ["Rename the board", ""], ["ok next", ""], ["Make it blue", ""],
     ],
   },
+  // Got on the Hive for something they had looked for (`gotFor`: the title, tags and words of that search). The first skill and
+  // message are from a real run (2026-12-24, run 10): the mug's text was written without the method bought for such texts.
+  {
+    skills: {
+      shoptext: { title: "Short, honest shop texts for handmade things", about: "A step-by-step way to write a 50 to 60 word shop text for a handmade everyday thing, from its facts and the questions buyers ask.", words: "shop text for a handmade thing descriptions shop handmade ceramics plain", topic: "writing",
+        gotFor: { title: "Plain product descriptions for handmade tableware", body: "descriptions shop handmade ceramics plain\nI need short shop descriptions for handmade plates, bowls, mugs and vases that sound like a real person and could only be about that one piece. What I get now is either advertising talk or so bare that it says nothing. The text has to give the size and answer what buyers ask, without getting long." } },
+      sunday: { title: "Five evenings, one bag of shopping", about: "Cook once, eat twice.", words: "evenings family quick", topic: "planning",
+        gotFor: { title: "Dinners for a family with two jobs", body: "dinner family cooking lunchbox\nI need dinners that are on the table in twenty minutes, and something for the lunchbox the day after." } },
+    },
+    messages: [
+      ["that one is good, I can use it. now do the mug for the shop too. stoneware, dishwasher safe, customers keep asking that", "shoptext"],
+      ["Now do the vase for the shop", "shoptext"], ["write the big plate too, handmade, 30 cm", "shoptext"], ["Do the small bowl for my shop as well", "shoptext"],
+      ["Write a product description for the blue mug", "shoptext"], ["Can you write the text for the vase in my shop?", "shoptext"], ["Do the lunchbox for the family tomorrow", "sunday"],
+      ["Draw a picture of a mug", ""], ["Make a logo for my shop with a bowl in it", ""], ["Make a 3D model of a vase", ""], ["Photograph the mug for the shop", ""], ["Make a video of the handmade bowl", ""],
+      ["How do I get tea stains out of a mug?", ""], ["I broke the blue bowl", ""], ["The mug sold in the shop today!", ""], ["Order more bowls for the shop", ""], ["Write an email to the customer who broke the vase", ""],
+      ["Make a price list for the plates and mugs in the shop", ""], ["Do the dishes", ""], ["Write a poem about a handmade bowl", ""], ["Make an invoice for two mugs", ""], ["do the shop's opening hours", ""],
+      ["Fix the mug", ""], ["What sells better, plates or bowls?", ""], ["Make a spreadsheet of the mugs in the shop", ""], ["Start the dishwasher", ""], ["Write a story about a family and a lunchbox", ""], ["Plan a trip for the family", ""],
+      ["Make a plan for the market with plates and bowls", ""], ["Do my taxes", ""], ["Make me a bowl of soup", ""], ["Put the mug in the shop", ""], ["Write to the shop about the broken plate", ""], ["Do a stock count of mugs", ""],
+    ],
+  },
 ];

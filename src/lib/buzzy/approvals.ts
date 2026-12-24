@@ -274,10 +274,11 @@ async function shownNow(sql: Sql, userId: string, rows: AskRow[]): Promise<Ask[]
   const about = asks.filter((a) => a.status === "waiting" && a.honeySays);
   if (!about.length) return asks;
   // Loaded when needed: hiveSide.ts reads this file.
-  const { wallet, held } = await (await import("./hiveSide")).honeyOf(sql, userId);
+  const side = await import("./hiveSide");
+  const [{ wallet, held }, promised] = [await side.honeyOf(sql, userId), await side.promisedHoney(sql, userId)];
   // Null on a computer of their own, where the wallet is somewhere else. What is on its way to the wallet is theirs, and pays too.
   // Somebody who has none yet isn't told "0" when they are only offered some.
-  if (wallet !== null) for (const a of about) if (a.honey || wallet + held) a.honeySays += ` You have ${(wallet + held).toLocaleString("en-US")}.`;
+  if (wallet !== null) for (const a of about) if (a.honey || wallet + held) a.honeySays += ` You have ${Math.max(0, wallet + held - promised).toLocaleString("en-US")}${promised ? ` left. Another ${promised.toLocaleString("en-US")} are set aside for what you said yes to already` : ""}.`;
   return asks;
 }
 async function rowOf(sql: Sql, userId: string, id: string): Promise<AskRow | null> {

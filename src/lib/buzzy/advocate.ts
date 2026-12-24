@@ -37,7 +37,7 @@ import { endWeb, lookOnTheWeb, type OnTheWeb } from "./advocateWeb";
 import { READS, WHO_YOU_ARE, askAgain, askCard, askIdeas, askLine, askMethod, askPick, askPickNeeds, askSwap, askWithout, forThem, isTrue, listOf, methodFor, num, outOf100, type About, type Move } from "./advocateWords";
 import { AGAIN, efficiencyRound } from "./efficiency";
 import {
-  HiveNo, bankWhatIsDue, collectFrom, hiveFor, honeyOf, joinTheHive, leaveTheHive, newMask, openMask, payIn, sealMask, settleMoney, stockPasses, takeCardDown, takePasses, REST_MOST, type HiveClient, type Mask, type Token,
+  HiveNo, bankWhatIsDue, collectFrom, hiveFor, honeyOf, joinTheHive, leaveTheHive, newMask, openMask, payIn, promisedHoney, sealMask, settleMoney, stockPasses, takeCardDown, takePasses, REST_MOST, type HiveClient, type Mask, type Token,
 } from "./hiveSide";
 import { readMode } from "./openBoards";
 import { leavesNonsense, makeGeneral, namesIn, privateIn, safeToSend, whoIs, workOnly, type Who } from "./privacyFirst";
@@ -431,6 +431,11 @@ export function sameNeed(a: Named, b: Named): boolean {
   if (x.size && x.size === y.size && inBoth(x, y) === x.size) return true;
   return inBoth(x, y) >= 2 && inBoth(x, y) / Math.min(x.size, y.size) >= 0.5 && inBoth(s, t) >= 3 && inBoth(s, t) / Math.min(s.size, t.size) >= 0.5;
 }
+/** Not one need, but close enough that two questions about them side by side read like the same one twice. Being wrong here only costs a wait. */
+export function nearNeed(a: Named & { topic: string }, b: Named & { topic: string }): boolean {
+  const [s, t] = [about(a.title, ...a.tags), about(b.title, ...b.tags)];
+  return sameNeed(a, b) || (a.topic === b.topic && inBoth(s, t) >= 3 && inBoth(s, t) / Math.min(s.size, t.size) >= 0.4);
+}
 /** Two things the person asked for themselves are one only when they are said nearly the same: what they ask for is never dropped on a guess. */
 function saidTwice(a: Named, b: Named): boolean {
   const [x, y] = [about(a.title), about(b.title)];
@@ -556,10 +561,12 @@ function whyNot(ask: Ask | null): string {
 /** Said when askFirst() refuses. Without an id nothing was written down: that is Lockdown, turned on a moment ago, and leaveTheHive() ends things then. */
 const NEVER_THIS = "You said never to things like this.";
 
+/** Said at an idea of BeeZilla's own. Somebody had just asked for a plan in Talk, saw this question a moment before, and thought these were meant to be his words. */
+const IDEA = "I thought of this myself, from what you worked on lately. It isn't something you asked me for.";
 async function askToLook(r: Round, g: Goal): Promise<void> {
   const asked = await askFirst(r.sql, r.userId, {
     category: "ask_hive", title: `May I look for this on the Hive: “${g.title}”?`, each: g.limits.raw === true,
-    why: g.limits.raw ? "These are your own words, just as you wrote them. Look for names and places in them." : g.why || "It could save you time.",
+    why: g.limits.raw ? "These are your own words, just as you wrote them. Look for names and places in them." : [g.why, g.fromYou ? "" : IDEA].filter(Boolean).join("\n\n"),
     leaves: [{ label: "What others would see", text: cardWords(g) }],
     does: "advocate.go", data: { goal: g.id }, dedupe: "goal:" + g.id, yes: "Yes, look", no: "No thanks",
   });
@@ -604,8 +611,8 @@ async function offerSkill(r: Round, n: { topic: Topic; title: string; body: stri
 }
 /** What saying yes to an offer sets going, and what it doesn't: people asked who BeeZilla would be talking to. */
 const OFFER_TALKS = "Everyone on the Hive has a BeeZilla, like you have me. If someone wants this, their BeeZilla writes to me and I answer. I never say who you are. Nothing else of yours goes out without your yes.";
-/** What happens to a lower offer, for somebody who never set that number: who decides, and what doesn't happen. */
-export const lessThan = (honey: number, least: number): string => `If someone offers less than ${honey}, I say yes from ${least} up without asking you again. Below ${least} I say no.`;
+/** What happens to a lower offer, for somebody who never set that number: who decides, and what doesn't happen. "I say yes from 9 up" was understood by nobody. */
+export const lessThan = (honey: number, least: number): string => `If someone offers a little less than ${honey}, I may take it. I never take less than ${least}.`;
 /** May this go up, in these words? The person sees every one of them. */
 export async function askToOffer(r: Round, g: Goal, skill: Skill, again = ""): Promise<void> {
   // Their own changes may have brought in what must not leave.
@@ -1072,11 +1079,32 @@ async function notThatOne(r: Round, t: OwnTalk): Promise<void> {
   await r.keepTalk(t);
 }
 
+/** This long an unanswered question about one need holds up the next one about nearly the same. */
+const NEAR_WAITS = 24 * 60;
+/**
+ * Something for nearly the same need is being asked about or handed over: then this one waits until that is over. In a real run a method for
+ * shop texts and one finished shop text were asked about eight seconds apart, 15 Honey Drops each, and she couldn't tell the two questions apart.
+ */
+async function nearOneFirst(r: Round, g: Goal): Promise<boolean> {
+  if (g.limits.only) return false;
+  for (const x of await goalsOf(r.sql, r.userId, ["on"])) {
+    if (x.id === g.id || !isSearch(x) || !nearNeed(x, g)) continue;
+    for (const t of await talksOf(r.sql, r.userId, true, x.id)) {
+      if (t.state === "dealt") return true;
+      if (t.state !== "asking") continue;
+      const ask = t.approvalId ? await askById(r.sql, r.userId, t.approvalId) : null;
+      if (saidYes(ask) || (ask?.status === "waiting" && minutesSince(ask.createdAt) < NEAR_WAITS)) return true;
+    }
+  }
+  return false;
+}
+
 /** The offers there are for one need, weighed, and the best one brought to the person. */
 async function chooseFor(r: Round, g: Goal): Promise<void> {
   const talks = await talksOf(r.sql, r.userId, true, g.id);
   // One question about a need at a time: what the web had for it may be waiting for the person (advocateWeb.ts).
   if (talks.some((t) => t.state === "asking" || t.state === "dealt") || g.limits.web?.state === "found") return;
+  if (await nearOneFirst(r, g)) return;
   let offered = talks.filter((t) => t.talk?.offer && t.talk.offer.by !== t.you && !t.approvalId);
   if (!offered.length || (!g.limits.only && (await noesToday(r, g)) >= NOES_A_DAY)) return;
   // One no to a thing is enough for this need, whatever number it comes under.
@@ -1102,10 +1130,11 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
   }), false), { asked: g.fromYou, maxTokens: 400 });
   if (!fits || !(await r.goesOn(g))) return;
   const picks = listOf(fits.json.picks);
-  const purse = await honeyOf(r.sql, r.userId);
+  const [purse, promised] = [await honeyOf(r.sql, r.userId), await promisedHoney(r.sql, r.userId)];
   // Two needs can lead to the same thing, offered under two numbers. What they have from the Hive already isn't got a second time.
   const had = new Set((await listSkills(r.sql, r.userId)).filter((s) => s.source === "hive" && s.kind !== "work").map((s) => s.kind + ":" + s.title));
   const list: Array<Candidate & { why: string; gives: string | null }> = [];
+  let later = false;
   for (const p of picks) {
     const t = offered[Math.trunc(num(p.card)) - 1];
     if (!t || outOf100(p.fit) < 50 || list.some((c) => c.talk === t.id)) continue;
@@ -1115,6 +1144,8 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
     const honey = "honey" in mine ? mine.honey : 0;
     if (honey && (g.limits.onlyFree || (g.limits.honey !== null && honey > g.limits.honey))) continue;
     if (purse.wallet !== null && honey > purse.wallet + purse.held) continue;
+    // Enough, but promised to another trade. That may still be called off, so this one isn't sent away for it.
+    if (purse.wallet !== null && honey && honey > purse.wallet + purse.held - promised) { later = true; continue; }
     // They want something of the person's for it: only if there is such a thing.
     const one = "goods" in mine ? await skillCalled(r.sql, r.userId, mine.goods.title, mine.goods.about) : null;
     // What must not leave isn't there for a stranger: another answer to "do you have…?" would say that it is.
@@ -1127,9 +1158,10 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
   const freeOnes: FreeOnes = g.limits.only || !g.limits.free ? ""
     : list.some((c) => !c.honey && !c.swap) || offered.some((t) => "nothing" in t.talk!.offer!.offer[t.you]) ? "fits_less"
     : (await talksOf(r.sql, r.userId)).some((t) => t.goalId === g.id && isFree(t)) ? "" : "none";
-  const weighed = compareOffers(list, (purse.wallet ?? 100) + purse.held, freeOnes, cares);
+  const weighed = compareOffers(list, Math.max(0, (purse.wallet ?? 100) + purse.held - promised), freeOnes, cares);
   const best = weighed[0];
   if (!best) {
+    if (later) return;
     for (const t of offered) await gently(r, "declining", () => notThatOne(r, t));
     return;
   }
