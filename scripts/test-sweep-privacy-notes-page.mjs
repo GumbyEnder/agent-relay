@@ -166,20 +166,12 @@ p.node.one("bz-pn-ok").fire("click");
 check("Got it takes the line away", !p.node.one("bz-pn-strip"));
 p.notes.destroy();
 
-// ── the key window ───────────────────────────────────────────────────────
-const host = new Node("div");
-api.under(host, GOOGLE);
-check("under the key's result: the same note, with no Got it", host.one("bz-pn-title").words === GOOGLE.title && !host.one("bz-pn-ok") && !!host.one("bz-pn-how"));
-api.under(host, { ...GOOGLE, body: "<b>x</b>", more: { label: "x", href: "javascript:alert(1)" } });
-check("words stay words, and only a web page is a link", host.one("bz-pn-body").words === "<b>x</b>" && !host.one("bz-pn-more"));
-api.under(host, null);
-check("no note, nothing there", host.children.length === 0);
-
 // ── its place in the other files ─────────────────────────────────────────
 const wb = read("public/buzzy/whiteboard.js"), stage = read("public/buzzy/voice-stage.js"), talk = read("public/buzzy/talk.html"), own = read("public/buzzy/privacy-notes.js"), css = read("public/buzzy/privacy-notes.css");
 check("the board mounts it, moves it with its lines and lets it go", /BeeZillaPrivacyNotes\.mount\(/.test(wb) && /if \(privacyNotes\) privacyNotes\.place\(\)/.test(wb) && /privacyNotes\.destroy\(\)/.test(wb));
 check("it is never one of the board's cards", !/state\.cards|addCard|localStorage/.test(own) && !/state/.test(wb.slice(wb.indexOf("BeeZillaPrivacyNotes.mount("), wb.indexOf("}) : null;", wb.indexOf("BeeZillaPrivacyNotes.mount(")))));
-check("a reply and a saved key ask for it", /__bzTurnDone = function \(data\) \{\s+running = \{\};\s+if \(window\.BeeZillaPrivacyNotes\) window\.BeeZillaPrivacyNotes\.refresh\(\)/.test(stage) && /privacyNote\(j\.note\)/.test(stage));
+check("a reply asks for it", /__bzTurnDone = function \(data\) \{\s+running = \{\};\s+if \(window\.BeeZillaPrivacyNotes\) window\.BeeZillaPrivacyNotes\.refresh\(\)/.test(stage) );
+check("the key window only says that the note will be there", /j\.noteWaits \? " Once you've talked with it, a note about this company's terms waits beside your board\."/.test(stage) && !/PrivacyNotes\.under|under:/.test(stage + own));
 check("Talk loads it before the board", talk.indexOf("/buzzy/privacy-notes.js") > 0 && talk.indexOf("/buzzy/privacy-notes.js") < talk.indexOf('src="/buzzy/whiteboard.js"') && talk.includes("/buzzy/privacy-notes.css"));
 check("no clock in it", !/setInterval/.test(own));
 check("the line is the board's red, the card is not", /\.bz-pn-line \{[^}]*var\(--ob-red\)/.test(css) && !/--ob-red|e07a7a/.test(css.slice(css.indexOf(".bz-pn {"), css.indexOf(".bz-pn-stack"))));

@@ -702,7 +702,6 @@
       '<label class="ob-field"><span>Model (optional)</span><input name="model" type="text" autocomplete="off" spellcheck="false" placeholder="The model name your provider uses" /></label>' +
       '<p class="ob-dialog-note">Talking out loud still uses BeeZilla\'s own voice service. Pictures, music and 3D use BeeZilla\'s makers.</p>' +
       '<p class="ob-key-msg" role="status" aria-live="polite"></p>' +
-      '<div class="ob-key-note" aria-live="polite"></div>' +
       '<div class="ob-dialog-row"><button type="submit" class="ob-primary">Test and save</button>' +
       '<button type="button" class="ob-forget" hidden>Remove my key</button></div>' +
       "</form>";
@@ -717,13 +716,6 @@
     var now = form.querySelector(".ob-key-now");
     var forget = form.querySelector(".ob-forget");
     var custom = form.querySelector(".ob-custom");
-    // What we believe the company behind the key does with what is sent: said once, under the result.
-    function privacyNote(n) {
-      if (!window.BeeZillaPrivacyNotes) return;
-      var at = form.querySelector(".ob-key-note");
-      window.BeeZillaPrivacyNotes.under(at, n);
-      if (n) at.scrollIntoView({ block: "nearest" });
-    }
     function close() { d.remove(); keyDlg = null; document.removeEventListener("keydown", onEsc, true); if (keyBtn) keyBtn.focus(); }
     // Esc closes it wherever focus is: a press on the dark around the box moves focus
     // out of it, and with no click-outside close Esc must still work from there.
@@ -757,7 +749,6 @@
       var key = form.querySelector("[name=apiKey]").value.trim();
       if (!key) { msg.textContent = "Paste your API key first."; form.querySelector("[name=apiKey]").focus(); return; }
       msg.textContent = "Checking the key with your provider…";
-      privacyNote(null);
       var go = form.querySelector(".ob-primary");
       go.disabled = true;
       fetch("/api/buzzy/ai-key", {
@@ -778,14 +769,15 @@
         paintNow(j.key);
         msg.textContent = j.works === false
           ? "Saved, but it didn't work yet: " + (j.problem || "the provider said no") + " BeeZilla keeps using it until you fix or remove it."
-          : "Saved and working. BeeZilla now answers on your key.";
-        privacyNote(j.note);
+          : "Saved and working. BeeZilla now answers on your key." +
+            // The note itself is said once: beside the board, after the first conversation (privacy-notes.js).
+            (j.noteWaits ? " Once you've talked with it, a note about this company's terms waits beside your board." : "");
       }).catch(function () { go.disabled = false; msg.textContent = "Couldn't reach BeeZilla — check the connection."; });
     });
     forget.addEventListener("click", function () {
       fetch("/api/buzzy/ai-key", { method: "DELETE", credentials: "same-origin" })
         .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); })
-        .then(function (result) { var j = result.body; if (!result.ok || !j || !j.ok) { msg.textContent = (j && j.error) || "Could not remove the key."; return; } paintNow(null); privacyNote(null); msg.textContent = "Removed. BeeZilla's own AI answers you again."; })
+        .then(function (result) { var j = result.body; if (!result.ok || !j || !j.ok) { msg.textContent = (j && j.error) || "Could not remove the key."; return; } paintNow(null); msg.textContent = "Removed. BeeZilla's own AI answers you again."; })
         .catch(function () { msg.textContent = "Couldn't reach BeeZilla — check the connection."; });
     });
     sel.focus();

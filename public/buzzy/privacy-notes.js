@@ -1,5 +1,5 @@
 /**
- * Privacy notes on the page: at the side of the Idea Board, and after an AI is connected.
+ * Privacy notes on the page: at the side of the Idea Board.
  *
  * Owner, 2026-12-23 (issue #874): "we inform them when we think something they're doing is probably bad
  * for their privacy. But we don't hinder them. Just like on the board, we have that how it works on the
@@ -12,14 +12,14 @@
  *     recipe, BeeZilla is never told about it, and undo never brings it back. It steps aside for every
  *     card and goes where the Chat card goes;
  *   - where there is no room beside the Chat card (a phone): one line at the top of the Chat card, which
- *     opens;
- *   - in the AI key window: under the result.
+ *     opens.
+ * Nowhere else: the note about an AI company "we would have once… after the first conversation" (owner), so
+ * the AI key window only says that it will be here.
  * It asks when the board opens, after a reply and when the mode changes; nothing runs in between.
  *
  * window.BeeZillaPrivacyNotes = {
  *   mount(board)       the board on screen (whiteboard.js) → { place, reach, refresh, destroy }
  *   refresh()          something may have changed: ask again
- *   under(host, note)  one note in a window of its own, or nothing when there is no note
  * }
  */
 (function () {
@@ -295,10 +295,5 @@
     mount: mount,
     // A moment after the reply, so the answer is what they see first.
     refresh: function () { if (live) live.refresh(600); },
-    under: function (host, note) {
-      if (!host) return;
-      host.textContent = "";
-      if (note && note.title && note.body) host.appendChild(noteCard(note, {}));
-    },
   };
 })();

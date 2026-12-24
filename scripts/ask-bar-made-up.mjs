@@ -3,8 +3,8 @@
  * docs/beezilla/HIVE.md (approvals.ts, advocateShare.ts, openBoards.ts, hiveAgentKeys.ts) and it remembers
  * what it is told. Used by test-sweep-privacy-page.mjs and, in a browser, by probe-ask-bar.mjs.
  */
+// Only the kinds that can come up (CATEGORIES in approvals.ts, `live`).
 const KINDS = [
-  ["look", "Look on the Hive", "2", "BeeZilla looks on the Hive for a better way to do something, without saying who is asking."],
   ["security_check", "Check your set-up for safety", "2", "BeeZilla checks that your set-up is safe and up to date, without sending anything to the Hive or the web."],
   ["look_web", "Search the web", "3", "BeeZilla searches the web for a better way to do something, so a search engine sees the words it looks for."],
   ["ask_hive", "Say on the Hive what you need", "3", "BeeZilla puts up a card that says what you need, with a number on it instead of your name."],
@@ -13,10 +13,9 @@ const KINDS = [
   ["do_work", "Do a piece of work for someone", "5", "BeeZilla does a piece of work for someone on the Hive, with your AI."],
   ["spend_honey", "Pay Honey Drops", "4–7", "BeeZilla pays for something with your Honey Drops. The more it costs, the higher the risk."],
   ["swap", "Swap something", "6", "BeeZilla gives something of yours for something of theirs."],
-  ["share_board", "Share a board", "7", "BeeZilla lets other people see one of your boards."],
-  ["send_file", "Hand over a file or picture", "8", "BeeZilla gives someone a file or picture of yours."],
-  ["personal", "Anything about your private life", "10", "Your health, family, faith, politics or home: BeeZilla asks about these every time."],
 ];
+// Asked every time, whatever somebody says: listed again on the day something asks about it.
+const PERSONAL = ["personal", "Anything about your private life", "10", "Your health, family, faith, politics or home: BeeZilla asks about these every time."];
 const at = (hours) => new Date(Date.UTC(2026, 11, 24, 9) - hours * 3_600_000).toISOString();
 const ask = (n, more) => ({
   id: "ask_" + String(n).padStart(24, "0"), category: "look", kind: "Look on the Hive", risk: 2, riskWord: "almost harmless", riskSays: "the Hive sees what BeeZilla looks for, but not who is asking",
@@ -37,7 +36,7 @@ export const ASKS = {
   }),
 };
 
-export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks = 2, checked = false, own = false, local = false, signedOut = false, notBuilt = false } = {}) {
+export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks = 2, checked = false, own = false, local = false, signedOut = false, notBuilt = false, personal = false } = {}) {
   const S = {
     mode: "advocate", share, chosen, calls, paused: false, renewsOn: null, planSize: null, cares: null, upTo: 0, rules: {}, keys: [], done: [], later: [],
     waiting: [ASKS.honey, ASKS.card, ASKS.simple].slice(0, asks),
@@ -81,7 +80,7 @@ export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks =
       lately: Array.from({ length: lately }, (_, i) => ({ at: at(i * 7 + 1), what: "look", says: i % 2 ? "Looked at how you write quotes, and found nothing better." : "Found two people on the Hive who plan delivery rounds the way you do." })),
     });
   };
-  const rules = () => ({ rules: KINDS.map(([category, label, risk, says]) => ({ category, label, says, risk, rule: S.rules[category] ?? "ask", locked: category === "personal" })), upTo: S.upTo });
+  const rules = () => ({ rules: [...KINDS, ...(personal ? [PERSONAL] : [])].map(([category, label, risk, says]) => ({ category, label, says, risk, rule: S.rules[category] ?? "ask", locked: category === "personal" })), upTo: S.upTo });
   const FOUND = [
     { id: "shared-secret", level: "fix", title: "Something you share may hold a password or a key", says: "It is on “Van wrap”. Take it off, and then change that password or key: somebody may have seen it already. To stop sharing, open that conversation in Talk and press Share on its board.", link: { label: "Open Talk", href: "/buzzy/talk" } },
     { id: "standing", level: "look", title: "BeeZilla may do 2 bigger things without asking you", says: "You said yes once and for all to: Pay Honey Drops and Swap something. These reach other people or cost Honey Drops. Is that still what you want?", link: { label: "What BeeZilla may do without asking", href: "/buzzy/privacy#rules" } },

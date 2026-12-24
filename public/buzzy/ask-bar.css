@@ -82,7 +82,8 @@ html.bz-ask-loose header.bz-chrome-head:has(#bzChrome) { top: calc(-1 * var(--bz
 }
 .bzq .bzq-btn:hover { border-color: #FFFFFF; background: #2B240E; color: #FFFFFF; }
 .bzq .bzq-btn.yes { border-color: var(--q); background: var(--q); color: var(--q-ink); }
-.bzq .bzq-btn.yes:hover { border-color: #FFD55C; background: #FFD55C; color: var(--q-ink); }
+/* One yellow (docs/BEEZILLA-SCREEN-RULES.md): under the pointer it takes a line, not another shade. */
+.bzq .bzq-btn.yes:hover { border-color: #FFFFFF; background: var(--q); color: var(--q-ink); }
 /* Said quietly, still 44px to press. */
 .bzq .bzq-btn.soft {
   --bz-tip: 0px;
@@ -172,6 +173,17 @@ html.bz-asks #bzAgentsTab::after { left: 3px; top: 48px; }
 /* ── Privacy and approvals is a long page of settings: there the header scrolls away with it, as on
    Recipes. (A page's own sheet can't reach the header: nav.js.) ── */
 html:has(#pvPage) #bzHead { position: static; }
+
+/* ── A phone has no free corner: the settings gear and Back to top lay on the ends of words and buttons ──
+   While BeeZilla asks they wait (what is running keeps its Stop: only the gear goes, not the pill beside it).
+   On the pages that are all reading (the Hive, Privacy and approvals, the pages while a download runs) the
+   gear stands in the site's top line instead, which is always there and has that corner free. */
+@media (max-width: 640px) {
+  html:has(#bzAskBar.on) :is(#bzGear, .bz-totop) { display: none; }
+  html:has(:is(#hive, #pvPage, #meanwhile:not([hidden]))) .bz-totop { display: none; }
+  html:has(:is(#hive, #pvPage, #meanwhile:not([hidden]))) #bzDock:not(:has(#bzMicLive:not([hidden]))) { top: 8px; bottom: auto; z-index: 801; }   /* over the pinned top line (800, nav.js), under every box */
+  html:has(:is(#hive, #pvPage, #meanwhile:not([hidden]))) #bzDock:not(:has(#bzMicLive:not([hidden]))) #bzSettings { top: calc(var(--bz-chrome-h, 52px) + 8px); bottom: auto; }
+}
 
 @media (max-width: 640px) {
   #bzAskBar .bzq-row { grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 8px 10px; padding: 10px 16px 14px; }

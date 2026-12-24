@@ -18,7 +18,8 @@
  *
  *   GET  /api/buzzy/getting-started        { step, done, first, steps: [{ id, name, asks: [{ q, a }] }], here, ai }
  *   PUT  /api/buzzy/getting-started        { step } or { done: true } → the same, and what finishing gave (honey)
- *   POST /api/buzzy/getting-started/say    { step, words } → { choice, says, answer }
+ *   POST /api/buzzy/getting-started/say    { step, words } → { choice, says, answer, asks }
+ *   POST /api/buzzy/getting-started/read   { step, words } → that same answer out loud, for somebody who spoke (gettingStarted.nitro.ts)
  */
 import type { Sql } from "@/lib/db";
 import { firstHoney } from "@/lib/hive/public";
@@ -69,7 +70,7 @@ export const READY: Record<StepId, Ready[]> = {
     },
     {
       q: "Do I have to do all of this now?",
-      a: "No. Press “Skip for now” and start talking. You find this again in the settings, the gear at the bottom right, and it goes on where you stopped.",
+      a: "No. Press “Skip for now” and start talking. You find this again in the settings, behind the gear, and it goes on where you stopped.",
       sources: [
         { file: "public/buzzy/getting-started.js", symbol: "Skip for now" },
         { file: "public/buzzy/nav.js", symbol: "/buzzy/getting-started" },
@@ -102,8 +103,8 @@ export const READY: Record<StepId, Ready[]> = {
     },
     {
       q: "Is there anything it won't do?",
-      a: "It won't help anyone harm somebody else. The AI that answers you has rules of its own too. Those come from the company that made it, not from us.",
-      sources: [{ file: "docs/beezilla/HIVE.md", symbol: "helping someone harm somebody else" }],
+      a: "That is up to the AI that answers you. It has rules of its own, for example about harming somebody. They come from the company that made it, not from us, and we can't promise what it will refuse.",
+      sources: [{ file: "docs/beezilla/HIVE.md", symbol: "What gets refused is up to the AI that answers" }],
     },
   ],
   ai: [
@@ -331,6 +332,16 @@ const NEXT = /^(?:next(?: step| one| page)?|go on|go|go ahead|move on|carry on|k
 const OKAY = /^(?:ok|okay|yes|yep|yeah|yup|sure|got it|understood|i understand|i see|makes sense|that makes sense|sounds good|good|great|cool|perfect|alright|all right|fine|nice|clear|agreed|(?:that's|that is) (?:good|great|fine|clear|nice))(?:,? (?:got it|great|good|cool|thanks|then))?$/;
 const BACK = /^(?:(?:go|take me|move|one|one step|one page) )?back(?: (?:one|a step|one step|a page))?$|^previous(?: step| one| page)?$/;
 const SKIP = /^(?:skip|pass|not now|(?:maybe )?later|ask me later|(?:i'll|i will) (?:do|decide|choose)(?: (?:it|that|this))? later|decide later|skip (?:it|this|that|this (?:one|step|page|part)))$/;
+/** What skipping one of the two choices comes to: nobody has it chosen for them without a word. */
+const SKIPPED: Partial<Record<StepId, string>> = {
+  mode: "You stay on Advocate. You can change it any time.",
+  share: "It stays at 0 for now. You can choose a number any time.",
+};
+/** "Next" with a choice still open: which one? */
+const ASKS: Partial<Record<StepId, string>> = {
+  mode: "Which one: Lockdown, Advocate or Open? Say “skip” to stay on Advocate.",
+  share: "How much: 0, 3, 7, 10, 15 or 20 percent? Say “skip” to leave it at 0 for now.",
+};
 const LEAVE = /^(?:skip (?:all|everything|all of (?:it|this)|the rest|the whole thing|setup|set up|for now)|(?:take|bring) me to talk|go to talk|leave|exit|quit|close(?: this)?|get me out(?: of here)?|let me (?:out|in))$/;
 const DONE = /^(?:(?:i'm |i am |we're |all )?(?:done|finished)|finish|that's (?:it|all)|complete)$/;
 
@@ -352,7 +363,7 @@ export function choiceIn(step: StepId, words: unknown): Heard {
     if (NEXT.test(w)) return go("next");
     if (OKAY.test(w)) return go("next", true);
     if (BACK.test(w)) return go("back");
-    if (SKIP.test(w)) return go("skip");
+    if (SKIP.test(w)) return { ...go("skip"), says: SKIPPED[step] ?? "" };
     if (LEAVE.test(w)) return go("leave");
     if (DONE.test(w)) return go(step === LAST ? "next" : "leave");
   }
@@ -374,6 +385,22 @@ export function choiceIn(step: StepId, words: unknown): Heard {
   return none;
 }
 
+/** Answers of this page read out loud to one person in a day (each is a sentence or two). */
+export const READ_A_DAY = 80;
+/**
+ * What the page just showed as BeeZilla's answer to these words, to be read out. Worked out again from the
+ * words, so the page can't have anything else read. "" when the page said nothing of ours: BeeZilla's own
+ * answers come with their sound (chat.nitro.ts), and going on needs no words.
+ */
+export function aloud(step: unknown, words: unknown): string {
+  const id = stepOf(step);
+  if (!id) return "";
+  const heard = choiceIn(id, words);
+  if (heard.says) return heard.says;
+  if (heard.choice) return (heard.choice.do === "go" && heard.choice.pick === "next" && ASKS[id]) || "";
+  return readyAnswer(id, String(words ?? ""), hereNow())?.a ?? "";
+}
+
 // ── what BeeZilla is told when they ask something else ───────────────────
 
 /** What the page says at each step, for the model that answers about it. */
@@ -382,8 +409,8 @@ const ON_THE_PAGE: Record<StepId, string> = {
   privacy: "BeeZilla's philosophy: it protects them as if someone wanted to harm them. By default it stays out of their health, religion, family, politics and home.",
   control: "They decide everything. BeeZilla doesn't stop them, because the choice is always theirs. Privacy notes wait at the side of the Idea Board and don't interrupt. BeeZilla puts what they want ahead of what its company wants, wherever legally possible.",
   ai: "Which AI answers them: BeeZilla's own, or their own AI account with a key.",
-  mode: "Three buttons: Lockdown, Advocate (in the middle, the recommended one) and Open. They have to choose; until they do, they are on Advocate.",
-  share: "How much of their monthly AI use BeeZilla may spend on working for them in the background: 0, 3, 7, 10, 15 or 20 percent. No number is recommended.",
+  mode: "Three buttons: Lockdown, Advocate (in the middle, the recommended one) and Open. They have to choose; until they do, they are on Advocate, and the big button says “Keep Advocate”.",
+  share: "How much of their monthly AI use BeeZilla may spend on working for them in the background: 0, 3, 7, 10, 15 or 20 percent. No number is recommended. The big button says “Leave it at 0 for now” until they choose.",
   hive: "The Hive is where their BeeZilla meets other people's BeeZillas and swaps ways of doing things, for free, for something in return or for Honey Drops, without names.",
 };
 
@@ -474,7 +501,7 @@ export const gettingStartedRoute: PersonRoute = async (sql, userId, method, rest
     const heard = choiceIn(step, body.words);
     // Their question in other words: answered from the ready answers when it is plainly one of them.
     const known = heard.choice || heard.says ? null : readyAnswer(step, String(body.words ?? ""), hereNow());
-    return reply(200, { ok: true, ...heard, answer: known?.a ?? null });
+    return reply(200, { ok: true, ...heard, answer: known?.a ?? null, asks: ASKS[step] ?? "" });
   }
   if (rest) return notFound();
   if (method === "GET") return reply(200, await view(sql, userId));

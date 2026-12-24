@@ -352,6 +352,8 @@ a.ob-item { text-decoration: none; }
      full-width row everywhere this block applies — no coupling to the rail class.
      Review 17019/17023 (buzzygrok); pinned by test-board-composer-layout.mjs. */
   #obBoard .wb-tools .wb-fold { grid-column: 1 / -1; }
+  /* So does Sell this orchestration: in half of 360 its long word was broken in two. */
+  #obBoard .wb-tools .wb-sell-btn { grid-column: 1 / -1; }
 }
 
 /* Search results: pictures look like pictures, music shows its waveform. */

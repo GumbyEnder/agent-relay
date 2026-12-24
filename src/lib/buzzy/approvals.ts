@@ -95,21 +95,27 @@ export interface Category {
   leavesHome: boolean;
   /** Asked every time: it can never be "Always yes". */
   locked: boolean;
+  /**
+   * Something in BeeZilla really asks about this today (askFirst). Only these are listed on Privacy and
+   * approvals: a setting that does nothing is a promise. A standing answer to another kind is kept, still
+   * counts, and is listed again with it. scripts/test-sweep-approvals.ts looks in the code for who asks.
+   */
+  live: boolean;
 }
 /** Every kind there is. The table in HIVE.md says the same, and the test holds the two together. */
 export const CATEGORIES: readonly Category[] = [
-  { id: "look", label: "Look on the Hive", risk: 2, leavesHome: true, locked: false, says: "BeeZilla looks on the Hive for a better way to do something, without saying who is asking.", danger: "the Hive sees what BeeZilla looks for, but not who is asking" },
-  { id: "security_check", label: "Check your set-up for safety", risk: 2, leavesHome: false, locked: false, says: "BeeZilla checks that your set-up is safe and up to date, without sending anything to the Hive or the web.", danger: "nothing leaves your account" },
-  { id: "look_web", label: "Search the web", risk: 3, leavesHome: true, locked: false, says: "BeeZilla searches the web for a better way to do something, so a search engine sees the words it looks for.", danger: "a search engine sees the words BeeZilla looks for" },
-  { id: "ask_hive", label: "Say on the Hive what you need", risk: 3, leavesHome: true, locked: false, says: "BeeZilla puts up a card that says what you need, with a number on it instead of your name.", danger: "strangers read what you need, without your name" },
-  { id: "take_free", label: "Take in something free", risk: 3, leavesHome: true, locked: false, says: "BeeZilla brings in something free from the Hive, and checks it before using it.", danger: "something a stranger made comes in, and BeeZilla checks it before using it" },
-  { id: "offer", label: "Offer what you're good at", risk: 5, leavesHome: true, locked: false, says: "BeeZilla says on the Hive what you're good at, and hands it over for the price you set.", danger: "your words go to strangers, without your name" },
-  { id: "do_work", label: "Do a piece of work for someone", risk: 5, leavesHome: true, locked: false, says: "BeeZilla does a piece of work for someone on the Hive, with your AI.", danger: "a stranger gets the work, without your name, and it uses some of your AI" },
-  { id: "spend_honey", label: "Pay Honey Drops", risk: 4, leavesHome: true, locked: false, says: "BeeZilla pays for something with your Honey Drops. The more it costs, the higher the risk.", danger: "your Honey Drops go to a stranger, for something you haven't tried yet" },
-  { id: "swap", label: "Swap something", risk: 6, leavesHome: true, locked: false, says: "BeeZilla gives something of yours for something of theirs.", danger: "a stranger gets to keep something of yours" },
-  { id: "share_board", label: "Share a board", risk: 7, leavesHome: true, locked: false, says: "BeeZilla lets other people see one of your boards.", danger: "other people see what is on your board" },
-  { id: "send_file", label: "Hand over a file or picture", risk: 8, leavesHome: true, locked: false, says: "BeeZilla gives someone a file or picture of yours.", danger: "a stranger gets to keep your file" },
-  { id: "personal", label: "Anything about your private life", risk: 10, leavesHome: true, locked: true, says: "Your health, family, faith, politics or home: BeeZilla asks about these every time.", danger: "it says something about your private life" },
+  { id: "look", label: "Look on the Hive", risk: 2, leavesHome: true, locked: false, live: false, says: "BeeZilla looks on the Hive for a better way to do something, without saying who is asking.", danger: "the Hive sees what BeeZilla looks for, but not who is asking" },
+  { id: "security_check", label: "Check your set-up for safety", risk: 2, leavesHome: false, locked: false, live: true, says: "BeeZilla checks that your set-up is safe and up to date, without sending anything to the Hive or the web.", danger: "nothing leaves your account" },
+  { id: "look_web", label: "Search the web", risk: 3, leavesHome: true, locked: false, live: true, says: "BeeZilla searches the web for a better way to do something, so a search engine sees the words it looks for.", danger: "a search engine sees the words BeeZilla looks for" },
+  { id: "ask_hive", label: "Say on the Hive what you need", risk: 3, leavesHome: true, locked: false, live: true, says: "BeeZilla puts up a card that says what you need, with a number on it instead of your name.", danger: "strangers read what you need, without your name" },
+  { id: "take_free", label: "Take in something free", risk: 3, leavesHome: true, locked: false, live: true, says: "BeeZilla brings in something free from the Hive, and checks it before using it.", danger: "something a stranger made comes in, and BeeZilla checks it before using it" },
+  { id: "offer", label: "Offer what you're good at", risk: 5, leavesHome: true, locked: false, live: true, says: "BeeZilla says on the Hive what you're good at, and hands it over for the price you set.", danger: "your words go to strangers, without your name" },
+  { id: "do_work", label: "Do a piece of work for someone", risk: 5, leavesHome: true, locked: false, live: true, says: "BeeZilla does a piece of work for someone on the Hive, with your AI.", danger: "a stranger gets the work, without your name, and it uses some of your AI" },
+  { id: "spend_honey", label: "Pay Honey Drops", risk: 4, leavesHome: true, locked: false, live: true, says: "BeeZilla pays for something with your Honey Drops. The more it costs, the higher the risk.", danger: "your Honey Drops go to a stranger, for something you haven't tried yet" },
+  { id: "swap", label: "Swap something", risk: 6, leavesHome: true, locked: false, live: true, says: "BeeZilla gives something of yours for something of theirs.", danger: "a stranger gets to keep something of yours" },
+  { id: "share_board", label: "Share a board", risk: 7, leavesHome: true, locked: false, live: false, says: "BeeZilla lets other people see one of your boards.", danger: "other people see what is on your board" },
+  { id: "send_file", label: "Hand over a file or picture", risk: 8, leavesHome: true, locked: false, live: false, says: "BeeZilla gives someone a file or picture of yours.", danger: "a stranger gets to keep your file" },
+  { id: "personal", label: "Anything about your private life", risk: 10, leavesHome: true, locked: true, live: false, says: "Your health, family, faith, politics or home: BeeZilla asks about these every time.", danger: "it says something about your private life" },
 ];
 const KINDS = new Map<string, Category>(CATEGORIES.map((c) => [c.id, c]));
 /** A question of a kind this version doesn't know is held to the strictest rules there are. */
@@ -194,7 +200,7 @@ function lineOf(kind: Category, rule: Rule = "ask"): RuleLine {
 }
 async function settingsOf(sql: Sql, userId: string): Promise<{ rules: RuleLine[]; upTo: number }> {
   const { rules, upTo } = await standingAnswers(sql, userId);
-  return { rules: CATEGORIES.map((c) => lineOf(c, rules[c.id])), upTo: upTo && RISK_WORDS.shown(upTo) };
+  return { rules: CATEGORIES.filter((c) => c.live).map((c) => lineOf(c, rules[c.id])), upTo: upTo && RISK_WORDS.shown(upTo) };
 }
 
 // ── what a yes does ──────────────────────────────────────────────────────

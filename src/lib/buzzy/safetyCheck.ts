@@ -322,7 +322,7 @@ async function theTeam(sql: Sql, userId: string, env: Env): Promise<Finding[]> {
 async function withoutAsking(sql: Sql, userId: string): Promise<Finding[]> {
   const { rules, upTo } = await standingAnswers(sql, userId);
   const goes = CATEGORIES.filter((c) => {
-    if (c.locked || rules[c.id] === "never") return false;
+    if (!c.live || c.locked || rules[c.id] === "never") return false;
     // riskOf() without an amount is the most a kind can risk: a payment has no roof of its own.
     return rules[c.id] === "auto" ? riskOf(c.id) >= RISKY : upTo >= Math.max(c.risk, RISKY);
   });

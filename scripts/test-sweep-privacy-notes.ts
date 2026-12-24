@@ -88,7 +88,7 @@ check("an AI on the person's own computer: no note", (await noteForKey(sql, "lou
 await key("rou", "https://openrouter.ai/api/v1");
 check("OpenRouter: the careful general one", /^As we read its guide/.test((await noteForKey(sql, "rou", WEB))?.body ?? ""));
 const chat = readFileSync(new URL("../src/lib/buzzy/chat.nitro.ts", import.meta.url), "utf8");
-check("saving a key answers with the note", /works, problem, note: await noteForKey\(sql, user\.id\)/.test(chat) && /import \{ noteForKey \} from "\.\/privacyNotes"/.test(chat));
+check("saving a key only says that the note will be there", /works, problem, noteWaits: \(await noteForKey\(sql, user\.id\)\) !== null/.test(chat) && /import \{ noteForKey \} from "\.\/privacyNotes"/.test(chat));
 
 // ── the route, and Got it ────────────────────────────────────────────────
 const call = (who: string, method: string, rest = "", body: Record<string, unknown> = {}, q = "") => privacyNotesRoute(sql, who, method, rest, body, new URLSearchParams(q));

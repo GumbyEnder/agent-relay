@@ -5,7 +5,7 @@
  *
  * Run: npx tsx scripts/test-sweep-approvals.ts
  */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 delete process.env.DATABASE_URL;
 const { getSql, getPglite } = await import("../src/lib/db");
@@ -38,7 +38,7 @@ const answer = async (user: string, id: string, a: string) => {
   return { status: r.status, ...(r.body as { ok: boolean; code?: string; error?: string; ask?: Ask; rule?: RuleLine }) };
 };
 const settings = (user: string, body: Record<string, unknown>) => call(user, "PUT", "rules", body);
-const ruleFor = async (user: string, kind: CategoryId) => (await page(user)).rules.find((r) => r.category === kind)!.rule;
+const ruleFor = async (user: string, kind: CategoryId) => (await A.standingAnswers(sql, user)).rules[kind] ?? "ask";
 const mode = (user: string, m: string) => sql`
   INSERT INTO buzzy_privacy_mode (user_id, mode) VALUES (${user}, ${m}) ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode`;
 const rows = async (user: string) => Number((await sql<{ n: number }>`SELECT count(*) AS n FROM buzzy_approvals WHERE user_id = ${user}`)[0]!.n);
@@ -63,6 +63,17 @@ check("paying gets riskier by the steps the manual says", steps.length === 3 && 
 check("which are 4 up to 10, 5 up to 50, 6 up to 200 and 7 above", [1, 10, 11, 50, 51, 200, 201, 10_000].map((honey) => A.riskOf("spend_honey", { honey })).join() === "4,4,5,5,6,6,7,7");
 check("an amount nobody gave counts as a big one", A.riskOf("spend_honey") === 7 && A.riskOf("spend_honey", { honey: NaN }) === 7);
 check("only the security check stays home", A.CATEGORIES.filter((c) => !c.leavesHome).map((c) => c.id).join() === "security_check");
+{
+  // Read from the code: who calls askFirst, and with what kind. A kind nobody asks about isn't in the settings.
+  const lib = new URL("../src/lib/buzzy/", import.meta.url);
+  const asked = new Set(readdirSync(lib).filter((f) => f.endsWith(".ts") && f !== "approvals.ts").map((f) => readFileSync(new URL(f, lib), "utf8")).filter((t) => /\baskFirst\(/.test(t))
+    .flatMap((t) => [...t.matchAll(/\bcategory: ([^,\n]+)/g)].flatMap((m) => [...m[1]!.matchAll(/"(\w+)"/g)].map((x) => x[1]!))));
+  // Being built on 2026-12-24: take a name out of here once it is there.
+  const coming = ["look_web", "do_work"];
+  const wrongly = A.CATEGORIES.filter((c) => c.live !== asked.has(c.id) && !(c.live && coming.includes(c.id))).map((c) => c.id);
+  check("only what something really asks about is live", wrongly.length === 0, { wrongly, asked: [...asked] });
+  check("the manual names the ones that are not", A.CATEGORIES.filter((c) => !c.live).every((c) => /Not asked about by anything yet: ([^.]+)\./.exec(manual.replace(/\s+/g, " "))![1]!.includes("`" + c.id + "`")));
+}
 check("only private things are locked, at 10", A.CATEGORIES.filter((c) => c.locked).map((c) => `${c.id} ${c.risk}`).join() === "personal 10");
 check("every kind has a few words and a plain sentence", A.CATEGORIES.every((c) => c.label.length <= 32 && !c.label.endsWith(".") && /^[A-Z].+\.$/.test(c.says) && c.says.length <= 120));
 check("every kind says what its risk is, in one short clause that fits behind the number", A.CATEGORIES.every((c) => /^[a-z]|^(?:BeeZilla|Honey|the Hive)/.test(c.danger) && c.danger.length <= 90 && !/[.!?]$/.test(c.danger)) && new Set(A.CATEGORIES.map((c) => c.danger)).size === 12);
@@ -358,8 +369,8 @@ const NED = someone("ned");
 const empty = await call(NED, "GET", "");
 const start = empty.body as unknown as Page;
 check("the page gets everything it shows", empty.status === 200 && Object.keys(start).join() === "ok,waiting,done,rules,upTo,scale" && start.ok && !start.waiting.length && !start.done.length && start.upTo === 0, Object.keys(start));
-check("all twelve kinds, asking about each to begin with", start.rules.length === 12 && start.rules.every((r) => r.rule === "ask" && Object.keys(r).join() === "category,label,says,risk,rule,locked") && start.rules.filter((r) => r.locked).map((r) => r.category).join() === "personal");
-check("paying shows its range, the others their number", start.rules.find((r) => r.category === "spend_honey")!.risk === "4–7" && start.rules.find((r) => r.category === "look")!.risk === "2" && start.rules.find((r) => r.category === "personal")!.risk === "10");
+check("every kind that can come up, asking about each to begin with", start.rules.map((r) => r.category).join() === A.CATEGORIES.filter((c) => c.live).map((c) => c.id).join() && start.rules.every((r) => r.rule === "ask" && Object.keys(r).join() === "category,label,says,risk,rule,locked") && !start.rules.some((r) => r.locked));
+check("paying shows its range, the others their number", start.rules.find((r) => r.category === "spend_honey")!.risk === "4–7" && start.rules.find((r) => r.category === "security_check")!.risk === "2" && start.rules.find((r) => r.category === "swap")!.risk === "6");
 check("and what the numbers mean", start.scale.words[1] === "harmless" && start.scale.words[10] === "private" && Object.keys(start.scale.words).length === 10 && start.scale.says.length > 20 && JSON.stringify(start.scale) === JSON.stringify(JSON.parse(JSON.stringify(start.scale))));
 check("nothing to bring up", JSON.stringify((await call(NED, "GET", "next")).body) === JSON.stringify({ ok: true, ask: null, waiting: 0 }));
 const bar: string[] = [];
@@ -398,7 +409,7 @@ for (const [status, code, body] of wrong) {
   if (r.status !== status || r.body.code !== code || r.body.ok !== false || !/^[A-Za-z].+\.$/.test(String(r.body.error))) check("settings refuse " + JSON.stringify(body), false, r);
 }
 check(`${wrong.length} wrong settings are refused in words, and change nothing`, JSON.stringify((await page(NED)).rules) + (await page(NED)).upTo === wasSet);
-check("private things can be set to never", ((await settings(NED, { category: "personal", rule: "never" })).body as unknown as Page).rules.find((r) => r.category === "personal")!.rule === "never" && (await ask(NED, { category: "personal" })).state === "refused");
+check("a kind that isn't listed keeps its answer all the same", (await settings(NED, { category: "personal", rule: "never" })).status === 200 && (await ruleFor(NED, "personal")) === "never" && !(await page(NED)).rules.some((r) => r.category === "personal") && (await ask(NED, { category: "personal" })).state === "refused");
 
 const open = await ask(NED, { category: "do_work" });
 for (const a of [undefined, null, "", "YES", "maybe", 1, ["yes"], { yes: true }]) {
