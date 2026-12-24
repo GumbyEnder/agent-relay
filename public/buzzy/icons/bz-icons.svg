@@ -123,6 +123,7 @@
 <symbol id="i-shrink" viewBox="0 0 24 24" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="8"><path d="M20 10H14V4"/><path d="M14 10L20.5 3.5"/><path d="M4 14H10V20"/><path d="M10 14L3.5 20.5"/></symbol>
 <symbol id="i-steps" viewBox="0 0 24 24" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="8"><path d="M3 20V15H9V10H15V5H21"/><path d="M3 20H21V5"/></symbol>
 <symbol id="i-sound" viewBox="0 0 24 24" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="8"><path d="M3 10V14M7.5 6V18M12 3V21M16.5 7V17M21 10V14"/></symbol>
+<symbol id="i-captions" viewBox="0 0 24 24" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="8"><path d="M6 4H22V16.5L18.5 20H2V7.5Z"/><path d="M6.5 15.5H10.5M14 15.5H17.5"/></symbol>
 <symbol id="i-type" viewBox="0 0 24 24" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="8"><path d="M4 7V4H20V7"/><path d="M12 4V20M8.5 20H15.5"/></symbol>
 <symbol id="i-wand" viewBox="0 0 24 24" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="8"><path d="M4 20L14 10"/><path d="M16.5 3V8M14 5.5H19"/><path d="M20 11V15M18 13H22"/><path d="M9 3V6M7.5 4.5H10.5"/></symbol>
 <symbol id="i-heart" viewBox="0 0 24 24" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="8"><path d="M12 20.5L3 11.5V7L6.5 3.5H9L12 6.5L15 3.5H17.5L21 7V11.5Z"/></symbol>

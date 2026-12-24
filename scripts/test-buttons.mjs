@@ -113,7 +113,7 @@ const expected = {
   "See board": "eye", "Fold away": "shrink", Advocate: "shield", Lockdown: "lock", Music: "kind-audio", Pictures: "kind-image", Videos: "kind-video", Documents: "kind-doc", "3D": "kind-model",
   All: "all", Talk: "", Library: "books", "Video books": "kind-book", History: "clock", Memory: "comb", "Sign out": "signout", "Try again": "retry", Accept: "check", Decline: "close",
   "No": "close", "No website — use a name": "company", "Create invitation": "people", "Create public link": "share", "Exit full screen": "shrink",
-  Eraser: "tool-eraser", "Erase all": "bin", Thin: "line-thin", Thick: "line-thick", Small: "size-small", Large: "size-large", "List it": "share",
+  Eraser: "tool-eraser", "Erase all": "bin", Thin: "line-thin", Thick: "line-thick", Small: "size-small", Large: "size-large", "List it": "share", "CC on": "captions",
   "×": "close", "✕": "close", "+": "plus", "←": "back",
 };
 for (const [words, want] of Object.entries(expected)) if (want) check(`"${words}" gets the ${want} icon`, icon(words) === want, icon(words) || "none");

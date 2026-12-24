@@ -78,7 +78,7 @@
     // drawing and flows
     [/^(mermaid|agent)/, "flow"], [/^(json|yaml|code)/, "code"], [/^fit/, "fit"], [/^(grid)/, "grid"], [/^(rulers?|canvas)/, "panel"],
     [/^(eraser)/, "tool-eraser"], [/^(select all|selected)/, "tool-selrect"], [/^(fill)/, "tool-fill"], [/^(flip)/, "swap"],
-    [/^(180|rotate)/, "turnr"], [/^(front|up$)/, "up"], [/^(down$)/, "down"], [/^(listen|cc)/, "speaker"], [/^mute/, "mute"],
+    [/^(180|rotate)/, "turnr"], [/^(front|up$)/, "up"], [/^(down$)/, "down"], [/^listen/, "speaker"], [/^(cc\b|captions)/, "captions"], [/^mute/, "mute"],
     [/^(grab a frame|take a picture|screenshot)/, "camera"], [/^thin/, "line-thin"], [/^thick/, "line-thick"], [/^small/, "size-small"], [/^medium/, "size-medium"], [/^large/, "size-large"], [/^(help|how)/, "help"], [/^(my budget)/, "check"]
   ];
 

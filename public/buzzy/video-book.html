@@ -167,6 +167,7 @@
       var kindLabel = b.format === "audiobook" ? "Audiobook" : "Video book";
       $("title").textContent = b.title || kindLabel;
       document.title = "BeeZilla — " + (b.title || kindLabel);
+      $("saveMp4").classList.toggle("alt", !!b.previewHeld);   // while a book waits for a yes, that is its one main button
       var length = t && t.complete && Number.isFinite(t.duration) ? minutes(t.duration)
         : b.status === "done" ? "" : "about " + b.minutes + " min";
       $("sub").textContent = [
