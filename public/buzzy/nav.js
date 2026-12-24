@@ -3597,6 +3597,15 @@
     timer = setTimeout(function () { if (owner === el) place(el); }, wait);
   }
 
+  // Has a real user action happened this page load? Phantom focus on load (focus restoration,
+  // or a script focus call) must not open a tooltip; a keypress or tap always precedes real focus.
+  var userActed = false;
+  function markActed() { userActed = true; }
+  var narrow = window.matchMedia("(max-width: 700px)"); // the phone breakpoint agents.js uses
+  document.addEventListener("keydown", markActed, true);
+  document.addEventListener("pointerdown", markActed, true);
+  document.addEventListener("touchstart", markActed, { capture: true, passive: true });
+
   document.addEventListener("pointerover", function (e) {
     if (e.pointerType && e.pointerType !== "mouse") return;
     var el = holder(e.target);
@@ -3612,6 +3621,11 @@
   document.addEventListener("focusin", function (e) {
     var el = holder(e.target);
     if (!el || el !== e.target) return;
+    // A fresh load can receive focus with no human behind it (focus restoration, or a script
+    // focus call), and Chrome counts that as :focus-visible — the agents tooltip used to pop
+    // over the nav on phones with no hover, tap or keypress (QA, msg 18726). A real keyboard
+    // user always arrives via keydown first, and a narrow viewport is a phone: no tooltip there.
+    if (!userActed || narrow.matches) return;
     var visible = false;
     try { visible = el.matches(":focus-visible"); } catch (_) { visible = false; }
     if (visible) start(el, 120);
