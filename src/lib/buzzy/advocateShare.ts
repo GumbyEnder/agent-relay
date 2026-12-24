@@ -19,7 +19,7 @@
  * advocateThinks() is the only way the advocate reaches a model. scripts/test-sweep-advocate-share.ts.
  */
 import type { Sql } from "@/lib/db";
-import { notFound, reply, said, useMethod, type PersonRoute } from "./door";
+import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
 import { chatCompletionFull, onlyOnKey } from "./llm";
 import { selectModel } from "./modelPolicy";
 import { readModelPrefs } from "./modelPrefs";
@@ -262,10 +262,10 @@ export const advocateRoute: PersonRoute = async (sql, userId, method, rest, body
   if (rest === "") {
     if (method === "GET") return reply(200, await shareView(sql, userId));
     if (method === "PUT") return setShare(sql, userId, body);
-    return useMethod("GET or PUT");
+    return wrongMethod("GET or PUT");
   }
   if (rest === "now") {
-    if (method !== "POST") return useMethod("POST");
+    if (method !== "POST") return wrongMethod("POST");
     const a = await allowanceFor(sql, userId);
     if (a.status !== "working") return said(409, a.status, a.says);
     await workNow(sql, userId);

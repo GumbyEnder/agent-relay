@@ -15,7 +15,7 @@ export const reply = (status: number, body: Record<string, unknown>): Reply => (
 export const said = (status: number, code: string, error: string, more: Record<string, unknown> = {}): Reply =>
   reply(status, { ok: false, code, error, ...more });
 export const notFound = (): Reply => said(404, "not_found", "There is nothing here.");
-export const useMethod = (m: string): Reply => said(405, "method_not_allowed", `Use ${m}.`);
+export const wrongMethod = (m: string): Reply => said(405, "method_not_allowed", `Use ${m}.`);
 
 export type PersonRoute = (sql: Sql, userId: string, method: string, rest: string, body: Record<string, unknown>, query: URLSearchParams) => Promise<Reply>;
 
