@@ -319,6 +319,12 @@ export async function storeListingsRoute(
                   jsonb_array_length(COALESCE(snapshot->'nodes', '[]'::jsonb)) AS card_count,
                   created_at, updated_at, (xmax = 0) AS created`;
       const row = rows[0]!;
+      // Copying takes a moment. Whoever left Open meanwhile ended what was listed by then, not this one.
+      const still = await mayList(sql, userId, env);
+      if (!still.ok) {
+        await sql`UPDATE buzzy_store_listings SET revoked_at = now(), snapshot = '{}'::jsonb, bytes = 0 WHERE id = ${row.id} AND user_id = ${userId}`;
+        return reply(409, { ok: false, error: still.error, code: still.code });
+      }
       return reply(row.created ? 201 : 200, { ok: true, created: row.created === true, listing: listingOf(row, userId) });
     }
 
