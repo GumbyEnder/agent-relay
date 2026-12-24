@@ -267,8 +267,22 @@ check("back from it, what comes up again waits hours or days, each its own", aga
   await saveSkill(sql, LEA, { title: WISH, about: "Five steps with checks", body: method(WISH), source: "hive", topic: "pictures", words: "" });
   await until(async () => (await asked()).length === 2, 12);
   check("their wish has come: they are asked about both, and nothing has changed on the Hive", (await asked()).length === 2 && (await both()).every((g, i) => g.card === cards[i]), [(await asked()).length, cards, (await both()).map((g) => g.card)]);
+  // Two write to the first card meanwhile: one proposes the swap that it asks for, and one only says hello.
+  await clock.set(midnight() + HOUR); await sql`DELETE FROM hive_passes_given`;
+  const wrote = async (say: string, offer?: Parameters<HiveClient["startTalk"]>[4]) => { const mask = newMask(), { talk } = await c.startTalk(mask, passes.pop()!, cards[0]!, say, offer); return { mask, id: talk.id }; };
+  const goods = (title: string) => ({ goods: { kind: "skill" as const, title, about: "Four steps with a check" } });
+  const [swaps, hello] = [await wrote("Shall we swap?", { host: goods("Labels for jam jars"), caller: goods(WISH) }), await wrote("Hello! Does it work for small jars, too?")];
+  const heard = async (x: { mask: ReturnType<typeof newMask>; id: string }) => (await c.talk(x.mask, x.id)).messages.filter((m) => m.from === "host").map((m) => [m.kind, m.say]);
+  await until(async () => (await heard(swaps)).length > 0, 6);
+  await until(async () => false, 6);
+  check("while they think, a swap for what they have already isn't agreed, and nobody is told why", JSON.stringify([await heard(swaps), await heard(hello)]) === JSON.stringify([[["say", "Thank you. I'm asking my person, and I come back to you."]], []])
+    && !(await waitingAsks(sql, LEA)).some((a) => a.category === "swap"), [await heard(swaps), await heard(hello)]);
   for (const a of await asked()) await answerAsk(sql, LEA, a.id, "once");
+  nextAt.set(LEA, clock.now());
   const yes = clock.now(), changed = new Map<string, number>();
+  const free = async (x: { mask: ReturnType<typeof newMask>; id: string }) => { const o = (await c.talk(x.mask, x.id)).talk.offer; return o?.by === "host" && "nothing" in o.offer.caller; };
+  await until(async () => (await free(swaps)) && (await free(hello)), 5);
+  check("from their yes on it is free for whoever is in a talk about it, hours before the card says so", (await free(swaps)) && (await free(hello)) && (await both()).every((g, i) => g.card === cards[i]), [await heard(swaps), await heard(hello), (clock.now() - yes) / HOUR]);
   await until(async () => changed.size === 2, 90, async () => { for (const [i, g] of (await both()).entries()) if (g.card !== cards[i] && !changed.has(g.id)) changed.set(g.id, (clock.now() - yes) / HOUR); });
   const took = [...changed.values()].sort((a, b) => a - b);
   check("after their yes each changes hours or days later, at a moment of its own", took.length === 2 && took[0]! >= 6 && took[1]! <= 74 && took[1]! - took[0]! > 0, took);

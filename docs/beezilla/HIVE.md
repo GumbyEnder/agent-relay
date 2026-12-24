@@ -293,8 +293,9 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
    words. Until then, and after a no, what they said yes to before stays up, and a method that is promised in a swap stays anyhow.
    What they wanted for it has come, from somebody else (`wishCame`): then nobody can take theirs any more, since all it asks for is what they have already. So they are asked
    once whether it may be there for free from now on. A standing yes doesn't answer that: these are other terms. Nothing changes on the Hive before their yes, and
-   then 6 to 72 hours later, by lot, each offer at a moment of its own: whoever gave them the thing could watch which card changes. After a no it stays as it is, and doesn't
-   go up again when its two weeks are over.
+   then 6 to 72 hours later, by lot, each offer at a moment of its own: whoever gave them the thing could watch which card changes. In a talk about it, and to a need
+   that BeeZilla finds, it is free from their yes on (`termsNow`). Until they answer, no swap for what they have already is agreed, and nobody is told why. After a no it
+   stays as it is, and doesn't go up again when its two weeks are over.
 6. Both sides put in what they agreed. In a swap nothing can be given back, so there **both get a look before anything changes
    hands**: whoever proposed it goes first, the other one sees a look of it and puts in theirs, and then the first one sees a look
    too and opens it for both (`deal.opens`, `POST /talks/<id>/open`). BeeZilla's look is code first, then a model (`askSwap`): the
