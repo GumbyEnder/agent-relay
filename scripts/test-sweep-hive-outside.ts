@@ -384,12 +384,22 @@ check("orders to an AI aren't put in front of one", held.held_back && !held.body
   await guest.use("hive_close", { talk: one, say: "No, thank you." });
 
   // Their person said yes to handing in before the other side's was there. What came is rubbish, and that is another question.
-  const two = await deal("Candle photos that glow, once more");
+  const two = await deal("Candle photos that glow, once more"), slow = await deal("Candle photos that glow, for the slow ones");
   const kinds = Object.keys(ACTIONS).filter((k) => !["look", "talk", "write"].includes(k));
   guest.person.set({ rules: Object.fromEntries(kinds.map((k) => [k, "ask"])) });
   const first = (await guest.use("hive_hand_in", { talk: two, body: mine })).out;
   check("she is asked before anything goes in", !!first.waiting_for_the_person && guest.person.waiting().length === 1 && !guest.person.waiting()[0].warning, first);
+  // The same with somebody who hasn't answered yet when theirs comes in: one question, the one with the warning.
   guest.person.answer(guest.person.waiting()[0].id, true);
+  const about = () => guest.person.waiting().filter((q: any) => q.place.includes(slow));
+  await guest.use("hive_hand_in", { talk: slow, body: mine });
+  const plain = about().length;
+  await host.use("hive_hand_in", { talk: slow, body: rubbish });
+  await guest.use("hive_read", { talk: slow }); await guest.use("hive_hand_in", { talk: slow, body: mine });
+  const both = about();
+  check("a question with a warning takes the place of the same one without", plain === 1 && both.length === 1 && !!both[0].warning, both);
+  for (const q of both) guest.person.answer(q.id, false);
+  await guest.use("hive_close", { talk: slow });
   await host.use("hive_hand_in", { talk: two, body: rubbish });
   await guest.use("hive_read", { talk: two });
   const again = (await guest.use("hive_hand_in", { talk: two, body: mine })).out;
@@ -418,6 +428,52 @@ check("orders to an AI aren't put in front of one", held.held_back && !held.body
   const from = seen.length;
   await host.use("hive_status");
   check("and what is over isn't asked after again", !seen.slice(from).some((r) => /\/talks\/ht_7{12}/.test(r.path)) && names((await host.use("hive_status")).out) === 1);
+
+  // Hundreds at one card, and the lot fell on hers seven times. Her yes was to these words for this card, and nobody has read them yet.
+  await sql`DELETE FROM hive_passes_given`;
+  const shy = someone("key-hal", 2), wanted = { card, say: "I'd like that one. Is it still free?" };
+  const crowd = async (many: number, status: string) => {
+    for (let i = 0; i < many; i += 1) {
+      const id = "ht_" + (status === "closed" ? "9" : "8").repeat(12) + String(i).padStart(12, "0");
+      await sql`INSERT INTO hive_talks (id, card, host, caller, seq, status, moved) VALUES (${id}, ${card}, ${row!.mask}, ${status + i}, 1, ${status}, date_trunc('hour', now()))`;
+      await sql`INSERT INTO hive_messages (talk, seq, sender, kind, say) VALUES (${id}, 1, 'caller', 'say', 'Is it still free?')`;
+      if (status === "closed") await sql`INSERT INTO hive_messages (talk, seq, sender, kind, say) VALUES (${id}, 2, 'hive', 'close', 'This card had more talks than it can hold.')`;
+    }
+  };
+  await crowd(LIMITS.talksPerCard, "talking"); await crowd(4000, "closed");
+  await shy.use("hive_look", { side: "have" });
+  let questions = 0, tries = 0, got = "";
+  for (let n = 0; n < 30 && !got; n += 1) {
+    if (tries === 7) await sql`UPDATE hive_talks SET status = 'closed', moved = moved - interval '2 hours' WHERE card = ${card} AND caller LIKE 'talking%' OR caller LIKE 'closed%'`;
+    const r = (await shy.use("hive_write", wanted)).out;
+    if (r.waiting_for_the_person) { questions += 1; for (const q of shy.person.waiting()) shy.person.answer(q.id, true); continue; }
+    tries += 1;
+    if (r.ended !== "no deal" && !/You can write to|This talk is over/.test(r.next ?? "")) got = r.talk;
+  }
+  check("one yes is enough until somebody can read it", questions === 1 && tries === 8 && !!got, [questions, tries, got]);
+  await shy.use("hive_write", wanted);
+  check("and once there was room it is used up", shy.person.waiting().length === 1, shy.person.waiting());
+}
+{
+  // She is being asked about a stranger's offer, and meanwhile that talk ends: with a word from them, or because the card was full.
+  for (const how of ["with a word", "because the card was full"]) {
+    await sql`DELETE FROM hive_passes_given`;
+    const host = someone("key-gus", 2), guest = someone("key-hal");
+    host.person.set({ rules: { offer: "always" } });
+    const card = (await host.use("hive_put_up", { side: "have", kind: "skill", topic: "pictures", title: "Candle photos that glow", body: "Nine steps, for any phone.", in_exchange_for: "A way with bread" })).out.card;
+    const t = (await guest.use("hive_write", { card, say: "Shall we swap?", give: { kind: "skill", title: "Rye bread in a cold kitchen" }, get: { kind: "skill", title: "Candle photos that glow" } })).out.talk;
+    await host.use("hive_status"); await host.use("hive_read", { talk: t });
+    const asked = (await host.use("hive_answer", { talk: t, offer: 1, accept: true })).out;
+    if (how === "with a word") await guest.use("hive_close", { talk: t, say: "I found one somewhere else this morning, sorry!" });
+    else {
+      await sql`INSERT INTO hive_messages (talk, seq, sender, kind, say) SELECT id, seq + 1, 'hive', 'close', 'This card had more talks than it can hold.' FROM hive_talks WHERE id = ${t}`;
+      await sql`UPDATE hive_talks SET status = 'closed', seq = seq + 1, offer = 0 WHERE id = ${t}`;
+    }
+    const s = (await host.use("hive_status")).out, there = [...s.talks, ...s.finished].find((x: any) => x.talk === t);
+    check(`a talk she is being asked about ends ${how}: her agent still hears of it`, !!asked.waiting_for_the_person && there?.ended === "no deal", [asked, there]);
+    const read = await host.use("hive_read", { talk: t });
+    check(`and can read how it ended ${how}`, read.ok && (how !== "with a word" || JSON.stringify(read.out).includes("I found one somewhere else")), read.out);
+  }
 }
 
 // ── when an answer gets lost ──────────────────────────────────────────────

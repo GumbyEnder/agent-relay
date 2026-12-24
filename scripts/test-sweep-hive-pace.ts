@@ -246,6 +246,36 @@ await until(upOf(BEN), 80);
 const again = sent.slice(back).filter((s) => s.who === BEN && s.what === "POST /cards").map((s) => (s.at - backAt) / HOUR);
 check("back from it, what comes up again waits hours or days, each its own", again.length === 3 && again.every((h) => h >= 0) && again[2]! - again[0]! > 0.3, again);
 
+// Somebody offers two things for the same wish, and it comes from somebody else (wishCame in advocate.ts). Whoever gave it to them can watch which cards change after
+// that: so nothing does before their yes, and then not right away, and not both together.
+{
+  const { saveSkill, skillById } = await import("../src/lib/buzzy/skills");
+  nextAt.clear();
+  const LEA = await moveIn("lea_pace"), WISH = "Cutting out backgrounds", ids = ["go_lea_1", "go_lea_2"];
+  const method = (title: string) => `# ${title}\n\n## Steps\n1. Lay everything out on a table and count it.\n2. Do the slow half first, while it is light.\n3. Look at the first one from two metres away.\n4. Do the others the same way.\n\n## Check\n- Do two in a row look the same?\n`;
+  for (const [i, title] of ["Labels for jam jars", "Boxes folded from one sheet"].entries()) {
+    const skill = await saveSkill(sql, LEA, { title, about: "Four steps with a check", body: method(title), source: "yours", topic: "other", words: "" });
+    const print = A.wordsPrint((await skillById(sql, LEA, skill.id))!);
+    await sql`INSERT INTO buzzy_advocate_goals (id, user_id, side, topic, title, body, tags, skill_id, limits, state, from_you)
+      VALUES (${ids[i]!}, ${LEA}, 'have', 'other', ${title}, 'A short method, in a few steps.', '[]'::jsonb, ${skill.id}, ${JSON.stringify({ honey: null, free: false, swap: WISH, least: 1, print })}::jsonb, 'on', true)`;
+  }
+  nextAt.set(LEA, clock.now());
+  const both = async () => Promise.all(ids.map(async (id) => (await A.goalById(sql, LEA, id))!));
+  await until(async () => (await both()).every((g) => g.card), 60);
+  const cards = (await both()).map((g) => g.card), asked = async () => (await waitingAsks(sql, LEA)).filter((a) => a.title.startsWith("May I offer this for free from now on"));
+  await clock.set(clock.now() + 5 * HOUR);
+  await saveSkill(sql, LEA, { title: WISH, about: "Five steps with checks", body: method(WISH), source: "hive", topic: "pictures", words: "" });
+  await until(async () => (await asked()).length === 2, 12);
+  check("their wish has come: they are asked about both, and nothing has changed on the Hive", (await asked()).length === 2 && (await both()).every((g, i) => g.card === cards[i]), [(await asked()).length, cards, (await both()).map((g) => g.card)]);
+  for (const a of await asked()) await answerAsk(sql, LEA, a.id, "once");
+  const yes = clock.now(), changed = new Map<string, number>();
+  await until(async () => changed.size === 2, 90, async () => { for (const [i, g] of (await both()).entries()) if (g.card !== cards[i] && !changed.has(g.id)) changed.set(g.id, (clock.now() - yes) / HOUR); });
+  const took = [...changed.values()].sort((a, b) => a - b);
+  check("after their yes each changes hours or days later, at a moment of its own", took.length === 2 && took[0]! >= 6 && took[1]! <= 74 && took[1]! - took[0]! > 0, took);
+  await until(async () => (await both()).every((g) => g.card && g.limits.free), 24);
+  check("and then both are there for free", (await both()).every((g) => g.card && g.limits.free && !g.limits.swap && !g.limits.came), (await both()).map((g) => [g.card, g.limits]));
+}
+
 model.close();
 await (await getPglite()).close();
 console.log(failed ? `\n${failed} failed` : "\nall passed");

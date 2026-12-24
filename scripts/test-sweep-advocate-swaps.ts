@@ -129,6 +129,7 @@ for (let i = 0; i < 4; i += 1) {
   process.env.BZ_HIVE_HONEY = "off";
   const WISH = "Cutting out backgrounds", comes = (who: string, title = WISH) => saveSkill(sql, who, { title, about: "Five steps with checks", body: CUTTING, source: "hive", topic: "pictures", words: "photo cut" });
   const now = async (who: string, g: { id: string }) => { await round(who); const x = (await A.goalById(sql, who, g.id))!; return { up: !!x.card, state: x.state, limits: x.limits, asks: await asks(who) }; };
+  const card = async (g: { id: string }) => (await sql<{ status: string; terms: { free?: boolean; swap?: string | null } }>`SELECT c.status, c.terms FROM hive_cards c JOIN buzzy_advocate_goals g ON g.card = c.id WHERE g.id = ${g.id}`)[0];
   const NED = await person("ned_wish", "Nedra Falk");
   await approvalsRoute(sql, NED, "PUT", "rules", { category: "offer", rule: "auto" }, none);
   await freshPasses();
@@ -136,14 +137,36 @@ for (let i = 0; i < 4; i += 1) {
   const before = await now(NED, g);
   check("what she wants for it hasn't come: it stands there, and nobody asks her anything", before.up && before.state === "on" && !before.asks.length, before);
   await comes(NED);
-  const came = await now(NED, g), ask = came.asks[0];
-  check("it has come: hers is down, and she is asked, though she said that things like this may go up by themselves", !came.up && came.state === "asking" && came.asks.length === 1 && ask?.category === "offer", came);
-  check("the question says what changes, and why", ask?.title === "May I offer this for free from now on: “Clean product photos with a phone”?" && ask.why.startsWith("You have “Cutting out backgrounds” now, and that is what you wanted for it.") && /You would give it away for free\./.test(ask.why), ask);
+  const came = await now(NED, g), ask = came.asks[0], same = await card(g);
+  check("it has come: she is asked, though she said that things like this may go up by themselves", came.asks.length === 1 && ask?.category === "offer", came);
+  check("and until she says yes nothing changes there: whoever gave it to her could see which offer is hers", came.up && came.state === "on" && same?.status === "open" && same.terms.swap === WISH && !same.terms.free, same);
+  check("the question says what changes, why, and what others could tell by it", ask?.title === "May I offer this for free from now on: “Clean product photos with a phone”?" && ask.why.startsWith("You have “Cutting out backgrounds” now, and that is what you wanted for it.")
+    && /You would give it away for free\. Others could then tell that this offer and what you were looking for come from the same person\. They still don't learn who you are\./.test(ask.why) && ask.leaves[0]!.text.includes("For: free") && ask.leaves[1]!.text.includes("Stand by a window"), ask);
   await answer(NED, "offer");
-  const after = await now(NED, g);
-  const [card] = await sql<{ status: string; terms: { free?: boolean; swap?: string | null } }>`SELECT c.status, c.terms FROM hive_cards c JOIN buzzy_advocate_goals g ON g.card = c.id WHERE g.id = ${g.id}`;
-  check("with her yes it is there again, for anybody", after.up && after.state === "on" && card?.status === "open" && card.terms.free === true && !card.terms.swap, [after, card]);
+  const after = await now(NED, g), there = await card(g);
+  check("with her yes it is there for anybody", after.up && after.state === "on" && there?.status === "open" && there.terms.free === true && !there.terms.swap, [after, there]);
   check("and that was the only question", !(await now(NED, g)).asks.length && !(await now(NED, g)).asks.length);
+
+  // A no: it stays as it is, she isn't asked again, and when its two weeks are over it doesn't go up again.
+  const NIA = await person("nia_wish", "Nia Sorel");
+  await freshPasses();
+  const nias = await offers(NIA, "Clean product photos with a phone", null, METHOD, WISH);
+  await comes(NIA); await now(NIA, nias);
+  await answer(NIA, "offer", "no");
+  const no = await now(NIA, nias), still = await card(nias);
+  check("after a no it stays as it is, and she isn't asked again", no.up && no.state === "on" && !no.asks.length && still?.status === "open" && still.terms.swap === WISH && !(await now(NIA, nias)).asks.length, [no, still]);
+  await sql`UPDATE hive_cards SET status = 'closed' WHERE id = (SELECT card FROM buzzy_advocate_goals WHERE id = ${nias.id})`;
+  const over = await now(NIA, nias);
+  check("and once its time is over it doesn't go up again", !over.up && over.state === "stopped" && !over.asks.length, over);
+
+  // She stops it, or changes the words, while the question waits: then there is nothing to answer any more.
+  const IDA = await person("ida_wish", "Ida Brun");
+  await freshPasses();
+  const own = await offers(IDA, "Clean product photos with a phone", null, METHOD, WISH);
+  await comes(IDA); await now(IDA, own);
+  const one = (await asks(IDA)).length;
+  await A.stopGoal(sql, IDA, own.id);
+  check("stopped while the question waits: the question goes too", one === 1 && !(await asks(IDA)).length, await asks(IDA));
 
   // What they had before they named it isn't what they meant, and what helped only a little is still looked for.
   const ODA = await person("oda_wish", "Oda Winther"), LIV = await person("liv_wish", "Liv Aster");
@@ -192,8 +215,8 @@ for (let i = 0; i < 4; i += 1) {
   const took = await answer(UMA, "take_free");
   await round(UMA); await round(UMA);
   const told = await sql<{ what: string; says: string }>`SELECT what, says FROM buzzy_advocate_log WHERE user_id = ${UMA} ORDER BY id`, on = (await A.goalById(sql, UMA, hers.id))!;
-  check("a yes to what has just gone: they hear it, once, and it is still looked for", !!took && told.filter((l) => l.what === "too_late" && l.says === `You said yes to “${on.title}”, but they had ended the talk by then.`).length === 1
+  check("a yes to what has just gone: they hear it, once, and it is still looked for", !!took && told.filter((l) => l.what === "too_late" && l.says === `You said yes to “${on.title}”, but the talk had ended by then.`).length === 1
     && !told.some((l) => l.what === "agreed") && on.state === "on", [told.slice(-3), on.state]);
   process.env.BZ_HIVE_HONEY = "on";
 }
-await end(/Wes|Harlan|Tom\b|Avery|Ivy|Marlowe|Nedra|Falk|Winther|Aster|Pam\b|Orlow|Uma\b|Brandt|people\.example/);
+await end(/Wes|Harlan|Tom\b|Avery|Ivy|Marlowe|Nedra|Falk|Nia\b|Sorel|Ida\b|Brun\b|Winther|Aster|Pam\b|Orlow|Uma\b|Brandt|people\.example/);

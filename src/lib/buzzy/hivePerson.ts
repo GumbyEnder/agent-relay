@@ -10,7 +10,7 @@
 import type { Sql } from "@/lib/db";
 import { HONEY_OFF, honeyOn, maskNumber, sayOffer, shorten, type Card, type DealView, type HiveInfo, type Message, type TalkSide } from "@/lib/hive/public";
 import {
-  askAboutCard, askForGoal as startGoal, goalsOf, STOPPED_IT, stopGoal, talkById, talksOf, type Goal, type OwnTalk,
+  WAS_FULL, askAboutCard, askForGoal as startGoal, goalsOf, STOPPED_IT, stopGoal, talkById, talksOf, type Goal, type OwnTalk,
 } from "./advocate";
 import { allowanceFor } from "./advocateShare";
 import { waitingAsks, type Ask } from "./approvals";
@@ -342,7 +342,8 @@ export async function hiveStatusForTalk(sql: Sql, userId: string): Promise<{ say
   // The card is a stranger's here, and the person never saw it "on the Hive": they were asked if they want to make a piece for it.
   const piece = (g: ReturnType<typeof goalView>, talks: Array<{ state: string }>): string => (g.state === "asking" ? "Someone on the Hive asks for a piece of work you're good at. I make it once you say yes."
     : talks.some((t) => t.state === "dealt") ? "Making a piece of work for someone on the Hive. They agreed, and it is being made and handed over now."
-    : talks.length ? "I offered someone on the Hive to make a piece of work for them, and I'm waiting for their answer." : "You said yes to making a piece of work for someone on the Hive. I'm writing to them now.");
+    : talks.some((t) => t.state === "talking") ? "I offered someone on the Hive to make a piece of work for them, and I'm waiting for their answer."
+    : talks.length ? "I offered someone on the Hive to make a piece of work for them, but so many are writing to them that nobody has read it yet. I try again in some hours." : "You said yes to making a piece of work for someone on the Hive. I'm writing to them now.");
   const lines = o.goals.filter((g) => g.state === "on" || g.state === "asking").slice(0, 6).map((g) => {
     const talks = o.talks.filter((t) => t.goalId === g.id);
     if (g.side === "have" && g.kind === "work") return piece(g, talks);
@@ -352,6 +353,7 @@ export async function hiveStatusForTalk(sql: Sql, userId: string): Promise<{ say
       : talks.some((t) => t.state === "asking") ? (g.side === "need" ? " I found something, and my question about it waits for you." : " Someone offers a swap, and my question about it waits for you.")
       : o.off === "paused" ? " I'm paused, so nothing happens with it now."
       : n ? ` I'm talking about it with ${n === 1 ? "one other BeeZilla" : `${n} other BeeZillas`}.`
+      : g.seen && talks.length && talks.every((t) => t.outcome === WAS_FULL) ? " So many are writing to them that nobody has read mine yet. I try again in some hours."
       : g.side === "need" ? " Nobody has offered the right thing yet." : " Nobody is asking about it right now.";
     return `${g.side === "need" ? (g.kind === "work" ? "Looking for someone to make" : "Looking for") : "Offering"} ${called(g)}.${now}`;
   });

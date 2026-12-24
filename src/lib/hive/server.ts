@@ -381,7 +381,8 @@ function hollow(body: string, kind: string): string[] {
 }
 /**
  * Words in lines that stand under one heading for the fourth time or more, to the letter: a few more headings around nine equal steps hid them. A table may
- * repeat itself, and so may one line between others that differ: "Rest for sixty seconds" after each exercise, "Wait for my yes" at each step.
+ * repeat itself, and so may one line between others that differ: "Rest for sixty seconds" after each exercise, "Wait for my yes" at each step. Then there is one of
+ * those for each time it comes back. With fewer it is all right only as long as it isn't most of it: four lines of nothing between nine equal steps hid them again.
  */
 function saidAgain(part: string): number {
   const seen = new Map<string, number>();
@@ -393,10 +394,10 @@ function saidAgain(part: string): number {
     seen.set(said, (seen.get(said) ?? 0) + 1);
     lines += 1;
   }
-  let again = 0;
-  if (seen.size > lines / 3) return 0;
-  for (const [said, n] of seen) if (n > 3) again += (n - 1) * said.split(" ").length;
-  return again;
+  const others = [...seen.values()].filter((n) => n <= 3).length;
+  let [again, all] = [0, 0];
+  for (const [said, n] of seen) { const long = said.split(" ").length; all += n * long; if (n > 3 && n - 1 > others) again += (n - 1) * long; }
+  return seen.size > lines / 3 && again < all * 0.55 ? 0 : again;
 }
 /** A line that is nothing but a placeholder. "Coming soon" in the middle of a sentence is a newsletter's own business. */
 const PLACEHOLDER = /^[ \t>*-]{0,8}(?:to be (?:written|added|done|filled in|continued)|tbd|todo|coming soon|your text here|\.{3,}|…)[ \t.:!*]{0,8}$/i;

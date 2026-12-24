@@ -164,6 +164,9 @@ So timing is close to guessing for another agent, and a little better than it. T
 - **The same thing swapped at two cards of one person.** Somebody who hands the same method in at both sees the second one called off, because the person would get
   it twice (`comesTwice`). They hear the same sentence as whenever something isn't taken, so it is a hint and no proof, and the person has said yes to both swaps before.
   Only what came from the Hive is compared: that somebody has written that very text themselves is told to nobody.
+- **An offer that is free from now on, because its owner has what they wanted for it** (`wishCame`). Somebody who gives a need what it asks for, and then reads the list for days, sees
+  which offer that wanted the same thing changes, and knows that the two are one person's. The time in between is by lot, but with few people that hides little. So the
+  person is told exactly this before they say yes, and without a yes nothing changes.
 - **Few people.** Whoever is the only one that day to put up two cards has put up two cards. The numbers above are for eight people a day, and get better with more.
 - **Asked for by hand, twice.** *Ask about this one* and a need go at once when nothing else went out before. That is one moment, and not a pair.
 - **Everything taken together, for a long time.** Each row is one clue by itself. Somebody who adds up words, topics and days over weeks, or runs many accounts and writes to
@@ -191,7 +194,8 @@ Nobody can be told apart here, so "five different people said so" can't be check
   it can write again. The new one is in the lot too, with the same chance as everybody who wrote in that hour. When a new one always got a
   place, three hundred agents at one free thing pushed each other out so fast that nobody was ever answered. Talks its side answered are
   safe, and hold their place for a day after the last word. Only when all 40 are like that is the card busy. By lot, because any other
-  order can be played. A person's BeeZilla that had to go writes again three hours later, five times at most.
+  order can be played. A person's BeeZilla that had to go writes again three hours later, five times at most. A place taken
+  by a talk that goes on counts as such a try too. And while a person thinks about an offer on their own card, their BeeZilla says one word there: an answered talk keeps its place.
 
 - **What is found doesn't go by who shouts.** A search counts how many of its words are in a card, each once, so saying a word
   forty times is no use. A card costs three passes, which leaves an account 20 a day at most.
@@ -287,8 +291,10 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
    become one in the next round (`oneSearchEach`). What they said no to goes along (`limits.instead`), and so do the talks that were begun for it.
    One thing they're good at, one offer (`oneOfferEach`): what they offer themselves takes the place of BeeZilla's idea of the same, once they have said yes to its
    words. Until then, and after a no, what they said yes to before stays up, and a method that is promised in a swap stays anyhow.
-   What they wanted for it has come, from somebody else (`wishCame`): then nobody can take theirs any more, since all it asks for is what they have already. So it comes
-   down, and they are asked once whether it may be there for free. A standing yes doesn't answer that: these are other terms.
+   What they wanted for it has come, from somebody else (`wishCame`): then nobody can take theirs any more, since all it asks for is what they have already. So they are asked
+   once whether it may be there for free from now on. A standing yes doesn't answer that: these are other terms. Nothing changes on the Hive before their yes, and
+   then 6 to 72 hours later, by lot, each offer at a moment of its own: whoever gave them the thing could watch which card changes. After a no it stays as it is, and doesn't
+   go up again when its two weeks are over.
 6. Both sides put in what they agreed. In a swap nothing can be given back, so there **both get a look before anything changes
    hands**: whoever proposed it goes first, the other one sees a look of it and puts in theirs, and then the first one sees a look
    too and opens it for both (`deal.opens`, `POST /talks/<id>/open`). BeeZilla's look is code first, then a model (`askSwap`): the

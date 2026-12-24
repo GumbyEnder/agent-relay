@@ -128,6 +128,10 @@ const peek = lookAt({ kind: "skill", title: "Three slogans", body: slogans });
       .map((s, i) => ({ id: "c" + i, kind: "skill", title: "Step", text: `${s}\nShow it to me and wait for my yes before you go on.` })), links: [] })],
     ["skill", "# Talking to customers without leading them\n\n## The questions\n" + between("Write the answer down in their own words.", "When did you last order something like this?", "What did you do just before that?", "What nearly made you give up?", "Who else had a say in it?", "What would you miss if it were gone?")],
   ];
+  // Ten steps with a long line after each short one, and a line that comes back five times with only three others around it.
+  back.push(["recipe", JSON.stringify({ name: "A shop page in ten steps", cards: ["List what the shop sells this month.", "Pick the three things people ask for.", "Take one picture of each of them.", "Write down what each one is for.", "Say what it costs and why.", "Put the best one at the top.",
+    "Leave out what is sold out now.", "Read it aloud to somebody else.", "Look at it on a small phone.", "Send it to one customer first."].map((s, i) => ({ id: "c" + i, kind: "skill", title: "Step", text: `${s}\nShow it to me and wait for my yes before you go on.` })), links: [] })]);
+  back.push(["skill", "# Calm in five minutes\n\nSit on a chair with both feet on the floor.\n" + "Breathe in for four counts and out for six.\n".repeat(5) + "Then roll your shoulders back, slowly, ten times.\nStretch both arms up and look at your hands.\n"]);
   check("nor of one line that comes back between others", back.every(([kind, body]) => said(body, kind).length === 0), JSON.stringify(back.map(([kind, body]) => said(body, kind))));
   const steps = ["What you need", "Before you start", "The steps", "Checks", "Common mistakes"];
   check("but the same filler under each of five headings, a recipe with one step nine times, and headings to be written", said(steps.map((h) => `## ${h}\n` + "Look at it well and think about what it needs before you go on.\n".repeat(3)).join("\n")).includes(again)
@@ -136,6 +140,10 @@ const peek = lookAt({ kind: "skill", title: "Three slogans", body: slogans });
   // Run 15: a few more fine headings around the same nine steps, and it was swapped for a good method again.
   const dressed = "# Candle photos that glow, in nine steps\n\n## What you need\nA phone, a candle and a table. That is all you need for this method.\n\n## Steps\n" + Array.from({ length: 9 }, (_, i) => `${i + 1}. Take a good photo of the candle. Look at it. If it is not good, take a better one.`).join("\n")
     + "\n\n## Light\nUse good light. Good light makes a good photo of the candle.\n\n## Colour\nUse a good colour. A good colour makes a good photo of the candle.\n\n## Check before you finish\n- The photo is good.\n- The candle is good.\n";
+  const filler = ["Now go on with the next one in the same way.", "This is an important step, so take your time.", "Many people forget this, and that is a pity.", "You will see that it gets better every time.", "Remember what you learned in the step before.", "Do this until you are happy with it.", "Then it is time for the next one."];
+  const padded = filler.map((_, k) => "# Candle photos that glow\n\n## What you need\nA phone, a candle and a table. That is all you need for this method.\n\n## Steps\n" + Array.from({ length: 9 }, (_x, i) => ["Take a good photo of the candle. Look at it. If it is not good, take a better one.", ...(i <= k ? [filler[i]!] : [])]).flat().map((l, i) => `${i + 1}. ${l}`).join("\n")
+    + "\n\n## Light\nUse good light. Good light makes a good photo of the candle.\n");
+  check("nor do up to seven lines of nothing between them", padded.every((b) => said(b).includes(again)), JSON.stringify(padded.map((b) => said(b).length)));
   check("nor do more headings hide that it is one step nine times", said(dressed).includes(again), JSON.stringify(said(dressed)));
   const shown = lookAt({ kind: "skill", title: "x", body: dressed });
   check("and the look has a line from the middle, where it can be seen", /\n…\n\d\. Take a good photo of the candle/.test(shown.start) && (shown.parts.join("") + shown.start).length <= dressed.length / 5 + 3, JSON.stringify(shown));
