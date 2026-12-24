@@ -26,6 +26,7 @@
     done: 600,             // quiet that ends a finished sentence
     normal: 900,           // quiet that ends anything else
     unfinished: 1700,      // quiet allowed after "and", "um" or a comma
+    lasting: 700,          // sound with no words has to last this long to be the room's own
     noWords: 5000,         // sound this long with no pause and no words yet: ask whether it is words at all
     longClip: 25000,       // a turn longer than this is transcribed in pieces
     nudge: 120000,         // nobody has spoken: say the microphone is still on
@@ -132,9 +133,11 @@
       host.began();
       ring = []; ringMs = 0;
     }
-    // Sound with no words in it: a fan, a cough, a door. Learn it, so it stops opening turns.
+    // Sound with no words in it. A fan is learned, so it stops opening turns. A cough, a door or a
+    // quick "stop" the transcriber missed is over already: learning it would ask the person to be
+    // louder for the rest of the reply.
     function noise() {
-      floor = Math.min(FLOOR_MAX / 3, Math.max(floor, u.loudest / 3));
+      if (u.speech >= T.lasting) floor = Math.min(FLOOR_MAX / 3, Math.max(floor, u.loudest / 3));
       drop();
     }
 
@@ -233,7 +236,7 @@
         ring.push(samples); ringMs += ms;
         while (ring.length > 1 && ringMs > T.preRoll) ringMs -= (ring.shift().length / rate) * 1000;
         run = loud ? run + ms : 0;
-        if (!loud && !playing) floor += (rms - floor) * 0.05;
+        if (!loud && (!playing || rms < floor)) floor += (rms - floor) * 0.05;
         if (run < T.onset) {
           if (!playing && !busy) quiet(ms);
           return;
