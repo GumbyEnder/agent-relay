@@ -1,8 +1,10 @@
 /* Open boards (open-boards.js): changes sent to you, opportunities, boards you built on, boards
  * shared by people in Open. Every selector starts with obd- so nothing here reaches the page.
  * Big text for low vision: 16px body, 20px headings, buttons 44px tall. Dark by default; light
- * when <html data-theme="light">. The accent is blue: green, yellow and red belong to the three
- * privacy modes and mean nothing else (docs/BEEZILLA-SCREEN-RULES.md). */
+ * when <html data-theme="light">. The accent is the page's own (--bz-accent: BeeZilla's yellow, or the
+ * colour of the agent you are talking to). It was blue once, so it would not be read as a privacy mode;
+ * owner, 2026-12-23: "why are you using blue in the first place for this button? You need to have design
+ * consistency across the board here." Pictures and their boxes have cut corners (shapes.css .bz-cut). */
 
 .obd-theme {
   --obd-panel: #141414;
@@ -10,9 +12,10 @@
   --obd-border: #3a3a3a;
   --obd-text: #f4f4f4;
   --obd-muted: #c4c4c4;
-  --obd-accent: #8ec2ff;
-  --obd-accent-text: #07101c;
-  --obd-focus: #8ec2ff;
+  --obd-accent: var(--bz-accent);
+  --obd-accent-text: var(--bz-accent-ink, #141414);
+  --obd-focus: var(--bz-accent);
+  --obd-link: var(--bzag-text, var(--bz-accent));
   color: var(--obd-text);
   color-scheme: dark;
   font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -23,9 +26,8 @@
   --obd-border: #8d8a82;
   --obd-text: #141414;
   --obd-muted: #3d3d3d;
-  --obd-accent: #0b5cad;
-  --obd-accent-text: #ffffff;
-  --obd-focus: #0b5cad;
+  --obd-focus: #141414;
+  --obd-link: #141414;
   color-scheme: light;
 }
 
@@ -58,13 +60,27 @@
 .obd-drag button, .obd-drag a { cursor: pointer; }
 .obd-cardtitle { margin: 0 0 0.3rem; font-size: 1.1rem; font-weight: 700; line-height: 1.35; color: var(--obd-text); }
 .obd-kind { margin: 0 0 0.2rem; font-size: 0.9rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--obd-muted); }
-.obd-leads { margin: 0.2rem 0 0; font-size: 1rem; color: var(--obd-muted); }
 .obd-urlline { margin: 0 0 0.4rem; }
-.obd-titles { margin: 0 0 0.7rem; padding-left: 1.2rem; color: var(--obd-muted); font-size: 1rem; }
-.obd-titles li { margin: 0 0 0.15rem; }
+/* A shared board: its picture, whose it is, Look and Build on it. The picture runs to the box's edges,
+   so the box's cut corner is the picture's too, and its own bottom right corner is cut as well. */
+.obd-card--pic {
+  --cut-line: var(--obd-border);
+  display: flex; flex-direction: column; padding: 0 0 1rem; border: 0;
+}
+.obd-card--pic > * { margin-inline: 1rem; }
+.obd-card--pic > .obd-pic { margin: 0 0 0.8rem; aspect-ratio: 16 / 10; overflow: hidden; background: #0b0b0b; cursor: pointer; }
+.obd-pic img, .obd-pic video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.obd-pic--words { display: flex; flex-direction: column; justify-content: center; gap: 0.5rem; padding: 1.2rem 1.6rem; }
+.obd-card--pic > .obd-pic--words { background: var(--obd-raise); }
+.obd-pic--words p {
+  margin: 0; font-size: 1.15rem; font-weight: 600; line-height: 1.35; color: var(--obd-text);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.obd-card--pic > .obd-cardtitle { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.obd-card--pic > .obd-row { margin-top: auto; }
 .obd-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 0.6rem; }
 
-.obd-link { color: var(--obd-accent); text-decoration: underline; overflow-wrap: anywhere; }
+.obd-link { color: var(--obd-link); text-decoration: underline; overflow-wrap: anywhere; }
 .obd-row { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.4rem; }
 
 .obd-btn {
@@ -73,7 +89,9 @@
   font: inherit; font-weight: 700; cursor: pointer;
 }
 .obd-btn:hover:not(:disabled) { border-color: var(--obd-accent); }
-.obd-btn--primary { background: var(--obd-accent); border-color: var(--obd-accent); color: var(--obd-accent-text); }
+.obd-btn:hover { background: transparent; }
+.obd-btn--primary, .obd-btn--primary:hover { background: var(--obd-accent); border-color: var(--obd-accent); color: var(--obd-accent-text); }
+.obd-btn--primary:hover:not(:disabled) { border-color: var(--bz-hover-line, #fff); }
 .obd-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .obd-btn:focus-visible, .obd-x:focus-visible, .obd-link:focus-visible, .obd-input:focus-visible {
   outline: 3px solid var(--obd-focus); outline-offset: 2px;
@@ -81,7 +99,8 @@
 .obd-msg { margin: 0.5rem 0 0; font-size: 1rem; color: var(--obd-text); }
 .obd-msg:empty { display: none; }
 
-/* Dialogs: on the dimmed page; only Esc, the X or Close/Cancel closes them. */
+/* Dialogs: on the dimmed page; only Esc, the X or Cancel closes them. The top and the buttons stay put
+   and the middle scrolls, so nothing ever lies over what you are reading. */
 .obd-dlg-wrap {
   position: fixed; inset: 0; z-index: 1300; display: flex; align-items: center; justify-content: center;
   padding: 12px; background: rgba(0, 0, 0, 0.62);
@@ -89,19 +108,28 @@
 .obd-dlg {
   box-sizing: border-box; display: flex; flex-direction: column;
   width: min(720px, 100%); max-height: 100%; min-width: min(300px, 100%); min-height: 220px;
-  overflow: auto; resize: both; padding: 16px 18px;
+  overflow: hidden; resize: both; padding: 16px 18px;
   background: var(--obd-panel); color: var(--obd-text); border: 1px solid var(--obd-border);
   border-radius: 16px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6); outline: none;
 }
 .obd-dlg-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin: 0 0 8px; }
 .obd-dlg-title { margin: 0; font-size: 1.25rem; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; }
+/* Look: Build on it in the top left corner, X in the top right one, the board's name under them. */
+.obd-dlg-head--lead { display: grid; grid-template: "lead x" auto "title title" auto / minmax(0, 1fr) auto; align-items: center; gap: 10px 12px; }
+.obd-dlg-head--lead > .obd-btn { grid-area: lead; justify-self: start; flex: 0 0 auto; }
+.obd-dlg-head--lead > .obd-x { grid-area: x; }
+.obd-dlg-head--lead > .obd-dlg-title { grid-area: title; }
+.obd-work { margin: 0 0 1.1rem; }
+.obd-work > .obd-media { margin: 0 0 0.6rem; max-height: min(62vh, 620px); }
+.obd-work--words { --cut-line: var(--obd-border); padding: 0.9rem 1.1rem; background: var(--obd-raise); }
+.obd-work > :last-child { margin-bottom: 0; }
 .obd-x {
   flex: 0 0 auto; box-sizing: border-box; width: 44px; height: 44px; padding: 0; border-radius: 50%;
   border: 2px solid var(--obd-border); background: transparent; color: var(--obd-text);
   font: inherit; font-weight: 700; cursor: pointer;
 }
-.obd-x:hover { border-color: var(--obd-accent); }
-.obd-dlg-body { flex: 1 1 auto; min-height: 0; }
+.obd-x:hover { background: transparent; border-color: var(--obd-accent); }
+.obd-dlg-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .obd-dlg-foot { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 12px; }
 .obd-dlg-foot:empty { display: none; }
 .obd-label { display: block; margin: 0.6rem 0 0.3rem; font-weight: 700; }
@@ -114,10 +142,11 @@
   .obd-root { margin-left: 0.4rem; margin-right: 0.4rem; }
   .obd-btn { flex: 1 1 100%; }
   .obd-dlg-foot .obd-btn { flex: 1 1 100%; }
+  .obd-card--pic .obd-btn { flex: 1 1 auto; }   /* Look and Build on it share a line under the picture */
 }
 
 /* The work on a shared card: a picture, a song, a video. Big enough to see, never wider than its card. */
-.obd-media { display: block; max-width: 100%; max-height: 360px; margin: 0.5rem 0; border-radius: 10px; }
+.obd-media { display: block; max-width: 100%; max-height: 360px; margin: 0.5rem 0; }
 img.obd-media { width: auto; height: auto; min-width: 64px; image-rendering: auto; }
 video.obd-media { width: 100%; background: #000; }
 audio.obd-media { width: 100%; height: 48px; background: transparent; }

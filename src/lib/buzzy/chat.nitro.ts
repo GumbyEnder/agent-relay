@@ -1806,10 +1806,10 @@ export default defineEventHandler(async (event) => {
     // the desktop issue where the column itself was missing).
     const rows = await sql<{
       id: number; filename: string; rel_path: string; content_type: string | null;
-      bytes: number; created_at: string; job_id: string | null; job_title: string | null;
+      bytes: number; created_at: string; job_id: string | null; session_id: string | null; job_title: string | null;
     }>`
       SELECT a.id, a.filename, a.rel_path, a.content_type, a.bytes, a.created_at,
-             a.job_id, j.title AS job_title
+             a.job_id, a.session_id, j.title AS job_title
       FROM buzzy_assets a
       LEFT JOIN buzzy_jobs j ON j.id = a.job_id
       WHERE a.user_id = ${user.id}
@@ -4953,7 +4953,22 @@ export default defineEventHandler(async (event) => {
         AND (${statusFilter}::text IS NULL OR d.status = ${statusFilter})
       ORDER BY d.updated_at DESC, d.id DESC LIMIT 200 OFFSET ${offset}
     `;
-    return { documents: rows.map((row) => ({ ...row, original_format: documentArtifactFormat(String(row.original_content_type ?? "")) })) };
+    // The conversation each was written in, so Inspiration can show a picture made there. Only in the
+    // person's own list: someone on a team is not told the account owner's conversations.
+    const jobIds = acting.accountId === user.id ? [...new Set(rows.map((row) => String(row.job_id ?? "")).filter(Boolean))] : [];
+    const writtenIn = jobIds.length ? await sql<{ job_id: string; session_id: string }>`
+      SELECT DISTINCT ON (job_id) job_id, session_id FROM buzzy_chat_messages
+      WHERE user_id = ${user.id} AND job_id = ANY(${jobIds}::text[]) AND session_id <> ''
+      ORDER BY job_id, created_at DESC
+    ` : [];
+    const sessionOf = new Map(writtenIn.map((m) => [m.job_id, m.session_id]));
+    return {
+      documents: rows.map((row) => ({
+        ...row,
+        session_id: sessionOf.get(String(row.job_id ?? "")) ?? null,
+        original_format: documentArtifactFormat(String(row.original_content_type ?? "")),
+      })),
+    };
   }
 
   // ── GET /api/buzzy/documents/:id?version=N — one document, chosen version ─

@@ -187,6 +187,13 @@ talk area." Reference zMWSgG0.
    never (2026-12-23). If a share
    ever exposes more than the window lists, change the window (`includesOf`,
    `NOT_INCLUDED` in `src/lib/buzzy/pageShare.ts`) in the same change.
+8. Beside the Talk box, in this order: the clip (attach), See board, the privacy button
+   (owner, 2026-12-23: "The C board button… next left of advocate and the little clip icon for
+   attach. Actually, between those two"). Pressing into the box opens it to at least two lines
+   and those buttons move below it; it goes back to one line when it is empty and you leave.
+   Every button beside or below the box is one height, 44px (`--bar-ctl` in `oneboard.css`) ("All the
+   other buttons below got to be the same height instead of all sorts of different heights").
+   `scripts/test-talk-box.mjs` holds it.
 
 ## The owner's picture of the Talk page
 
@@ -234,6 +241,14 @@ Owner, 2026-11-21 (agents.js, agents.css; the server side is src/lib/buzzy/agent
    it); pulling its corner resizes it.
 6. On a phone the strip is a drawer: a small tab at the left edge opens it, and only its X or
    Esc closes it.
+   Every button in the strip is a hexagon: each agent, a colony, the plus, and the face in the
+   header (owner, 2026-12-23: "the icons went back to being square… All those buttons have to be
+   hexagonal… you got to be careful with that"). The shape is the class `.bzag-hex`, which clips;
+   a border-radius is always 0 here and turned them square once. `scripts/test-sweep-agent-hexagons.mjs`
+   holds it.
+   The company you are working for sits at the very bottom of the strip, in the bottom left corner
+   of every page: its letters in a hexagon, its name, and a press to change it or add another
+   (owner, 2026-12-23: "you're going to get the company in the bottom left").
 7. Colonies (owner: "you can drop it on another agent, just like you can drop a Discord server
    on another Discord server"): dragging one agent onto the middle of another makes a colony
    and asks for its name and purpose, with grey examples chosen from what the agents inside
@@ -356,6 +371,24 @@ Each rule is a lesson the owner taught on a game; the quote is theirs.
     should be yellow, lockdown should be red… be careful with that" (owner,
     2026-11-21). `npm run test:mode-colors` holds the stylesheet to it and
     `scripts/probe-mode-colors.mjs` draws it in a real browser.
+15. One yellow. A button is `--bz-accent`, at rest and under the pointer; the pointer adds a line
+    (`--bz-hover-line` round a filled button, the accent round an outlined one), never another
+    shade, and no button is blue (owner, 2026-12-23: "Now you're using a different yellow for the
+    hover state. Never do that. And why are you using blue in the first place for this button?
+    You need to have design consistency across the board here."). `scripts/test-sweep-one-yellow.mjs`
+    reads every page for it.
+16. Pictures, and the boxes they sit in, have two corners cut off, top left and bottom right, the
+    way XGA cuts its boxes ("This is to make it look sci-fi for beezilla", owner, 2026-12-23): the
+    classes `.bz-cut` and `.bz-cut-box` in `shapes.css`. Not on the Idea Board, where a picture is
+    the person's own material and shows whole.
+17. Inspiration shows a picture wherever there is one (owner, 2026-12-23: "try to find an image
+    wherever possible. So if you made a single image in something, it should use that image"): a
+    shared board by a picture that is on it, and your own song, file or document by a picture from
+    the same work. Words only when there is none.
+18. Another person's work says whose it is, and that it is no team ("I neither joined a team on
+    beezilla, nor did I throw anything to a team", owner, 2026-12-23). In the window that shows it,
+    the work comes first, what BeeZilla did to make it is left out, the action is in the top left
+    corner and the X in the top right, and nothing lies over what you are reading.
 
 ## Miro's ways, used by default
 
@@ -487,5 +520,8 @@ Answer yes to each, or fix it:
 12. Does everything that opens close only with its own X, Close or Esc, and keep what was
     typed when the page around it is pressed?
 13. Can every box and panel be resized by a side or a corner?
-14. Are buttons that are parts of one thing drawn as one connected row (`bz-chain`), and buttons that
+14. Is every button the page's one accent, also under the pointer, and are the buttons in a row
+    one height?
+15. Do pictures show, with their cut corners, wherever there is one to show?
+16. Are buttons that are parts of one thing drawn as one connected row (`bz-chain`), and buttons that
     only stand side by side not?

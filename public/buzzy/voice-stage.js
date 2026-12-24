@@ -344,8 +344,10 @@
   // able to fold it back down with the open button. Maybe a see board button. Or just
   // clicking in the what would you like to make box should open up the board as well."
   // Clicking (or tapping) in the Talk box opens the board; while it's folded, a See
-  // board button sits by the Talk bar wherever the Idea Board button itself is out of
-  // sight (in the More menu).
+  // board button sits on the Talk bar wherever the Idea Board button itself is out of
+  // sight (in the More menu): between the paper clip and the privacy button (owner,
+  // 2026-12-23: "next left of advocate and the little clip icon for attach. Actually,
+  // between those two").
   if (input) {
     input.addEventListener("pointerdown", function () { if (!board) openBoard(); });
   }
@@ -353,7 +355,8 @@
   function paintSeeBoard() {
     var open = !!board;
     var toggleInSight = !!(toggle && (toggle.offsetWidth || toggle.offsetHeight) && !toggle.closest(".hidden"));
-    if (open || toggleInSight || !composer || !composer.parentNode) {
+    var clip = $("paperToggle");
+    if (open || toggleInSight || !clip || !clip.parentNode) {
       if (seeBoard) seeBoard.hidden = true;
       return;
     }
@@ -361,12 +364,12 @@
       seeBoard = document.createElement("button");
       seeBoard.type = "button";
       seeBoard.className = "ob-see-board";
-      seeBoard.textContent = "See board";
+      seeBoard.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4.5h18v15H3zM7 8.5h5v4H7zM14.5 11.5h3v4h-3z"/></svg><span>See board</span>';
       seeBoard.title = "Open the Idea Board";
       seeBoard.setAttribute("aria-label", "See the Idea Board");
       seeBoard.addEventListener("click", function () { openBoard(); });
     }
-    if (seeBoard.parentNode !== composer.parentNode || seeBoard.previousSibling !== composer) composer.parentNode.insertBefore(seeBoard, composer.nextSibling);
+    if (seeBoard.previousSibling !== clip) clip.parentNode.insertBefore(seeBoard, clip.nextSibling);
     seeBoard.hidden = false;
   }
   // The Idea Board button comes into sight and goes again with the More menu.

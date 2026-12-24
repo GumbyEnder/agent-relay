@@ -12,14 +12,23 @@
  *   2. Opportunities for you                                             Advocate only
  *   3. Boards you built on  (Open · Send back my changes)
  *   4. From your business  (Look · Build on it), what the people whose team you are on share with it
- *   5. Shared by people in Open  (Look · Build on it)
+ *   5. More boards people share  (Look · Build on it)
  * Lockdown: only section 1.  The desktop app has nobody to share with: it says so, nothing else.
  * No paragraphs of explanation (owner, 2026-12-02: "You can't just have large text walls in
  * anything like that. It's just not okay."): an empty section is not shown at all, and what a
- * section is for lives in its heading's tooltip.
+ * section is for lives in its heading's tooltip. One line is said out loud, because without it these
+ * were taken for a team's (owner, 2026-12-23: "I neither joined a team on beezilla, nor did I throw
+ * anything to a team, but it started to send me stuff from a team, it looks like"): whose they are,
+ * that it is not a team, and that yours stay private. A board is shown once, never in two sections.
+ *
+ * A board is its picture first (owner, the same day: "the inspiration page should try to find an
+ * image wherever possible… that image is what you see under inspiration"), and so is the window
+ * that Look opens: the picture, then the words; the steps BeeZilla took are left out ("Skill looked
+ * at a picture, blah, blah, blah"). Build on it is at the window's top left, X at its top right, and
+ * neither ever lies over the work.
  *
  * Rules kept here (docs/BEEZILLA-SCREEN-RULES.md): nothing closes on a click outside it, only Esc
- * or an X (or Close / Cancel); every board card can be dragged to the Idea Board (data-bz-card);
+ * or an X (or Cancel); every board card can be dragged to the Idea Board (data-bz-card);
  * every word from a person or the server goes in through textContent, never as markup.
  * Plain ES5, no libraries, no timers: it refreshes after an action and on `bz:privacy`.
  */
@@ -91,7 +100,7 @@
   }
 
   // ── Dialogs ──────────────────────────────────────────────────────────
-  // Nothing closes on a click outside: the only ways out are the X, a Close / Cancel button, Esc.
+  // Nothing closes on a click outside: the only ways out are the X, a Cancel button, Esc.
   var stack = [];
   var escBound = false;
   var titleSeq = 0;
@@ -116,7 +125,10 @@
     }
   }
 
-  // Returns { box, body, foot, status, close, setTitle }.
+  // Returns { box, body, foot, status, close, setTitle }. opts.lead is a button for the top left corner
+  // (Look's Build on it): it, the title and the X stay put while the work scrolls under them, so
+  // nothing covers it (owner, 2026-12-23: "That build on it thing is covered. Maybe you can keep that
+  // at the top. Build on it. Top left corner. And then the close can be replaced by the X on the right").
   function openDialog(title, opts) {
     opts = opts || {};
     var opener = document.activeElement;
@@ -127,12 +139,13 @@
     box.setAttribute("aria-modal", "true");
     box.setAttribute("aria-labelledby", id);
     box.tabIndex = -1;
-    var head = make("div", "obd-dlg-head");
+    var head = make("div", "obd-dlg-head" + (opts.lead ? " obd-dlg-head--lead" : ""));
     var h = make("h2", "obd-dlg-title", title);
     h.id = id;
     var x = make("button", "obd-x", "X");
     x.type = "button";
     x.setAttribute("aria-label", "Close");
+    if (opts.lead) head.appendChild(opts.lead);
     head.appendChild(h);
     head.appendChild(x);
     var body = make("div", "obd-dlg-body");
@@ -141,8 +154,9 @@
     status.setAttribute("aria-live", "polite");
     var foot = make("div", "obd-dlg-foot");
     box.appendChild(head);
+    if (opts.lead) box.appendChild(status);   // what the button up there has to say belongs beside it
     box.appendChild(body);
-    box.appendChild(status);
+    if (!opts.lead) box.appendChild(status);
     box.appendChild(foot);
     wrap.appendChild(box);
     document.body.appendChild(wrap);
@@ -199,17 +213,23 @@
 
   // The work on a card (a picture, a song, a video, a 3D model), from an address the server
   // checks every time: only open-boards addresses are ever used here.
+  var SHARED_FILE = /^\/api\/buzzy\/open-boards\/[A-Za-z0-9_/-]+$/;
+  function isPicture(type, kind) { return /^image\//.test(str(type).toLowerCase()) || /^(photo|image|picture)$/.test(str(kind).toLowerCase()); }
   function mediaView(url, type, kind, title) {
     var u = str(url);
-    if (!/^\/api\/buzzy\/open-boards\/[A-Za-z0-9_/-]+$/.test(u)) return null;
+    if (!SHARED_FILE.test(u)) return null;
     var t = str(type).toLowerCase();
     var k = str(kind).toLowerCase();
     var name = str(title) || "this file";
-    if (/^image\//.test(t) || k === "photo" || k === "image" || k === "picture") {
-      var img = make("img", "obd-media");
+    if (isPicture(t, k)) {
+      var img = make("img", "obd-media bz-cut");
       img.src = u;
       img.alt = name;
       img.loading = "lazy";
+      // Its owner can stop sharing while you look: words, not a broken picture.
+      img.addEventListener("error", function () {
+        if (img.parentNode) img.parentNode.replaceChild(make("p", "obd-note", "This picture can't be shown any more."), img);
+      });
       return img;
     }
     if (/^audio\//.test(t) || k === "audio" || k === "music") {
@@ -237,8 +257,8 @@
     return p;
   }
 
-  // A read-only card inside a dialog: kind, title, the work on it, notes, link, optional "Leads to".
-  function cardView(c, leadsTo) {
+  // A read-only card in the window that shows what a change would do: kind, title, the work, notes, link.
+  function cardView(c) {
     var box = make("div", "obd-cardview");
     box.appendChild(make("p", "obd-kind", kindWord(c.kind)));
     box.appendChild(make("p", "obd-cardtitle", str(c.title) || "Untitled"));
@@ -247,7 +267,6 @@
     if (c.body) box.appendChild(make("p", "obd-notes", str(c.body)));
     var a = webLink(c.url);
     if (a) { var p = make("p", "obd-urlline"); p.appendChild(a); box.appendChild(p); }
-    if (leadsTo && leadsTo.length) box.appendChild(make("p", "obd-leads", "Leads to: " + leadsTo.join(", ")));
     draggable(box, c.title, c.body, c.url);
     return box;
   }
@@ -261,8 +280,8 @@
     var notice = "";
     var dead = false;
 
-    function dialog(title) {
-      var d = openDialog(title, { onClose: function () { var i = owned.indexOf(d); if (i >= 0) owned.splice(i, 1); } });
+    function dialog(title, lead) {
+      var d = openDialog(title, { lead: lead, onClose: function () { var i = owned.indexOf(d); if (i >= 0) owned.splice(i, 1); } });
       owned.push(d);
       return d;
     }
@@ -286,12 +305,9 @@
       var d = dialog("What " + str(change.from) + " would change");
       var accept = button("Accept", "primary");
       var decline = button("Decline", "");
-      var close = button("Close", "");
       accept.disabled = decline.disabled = true;
       d.foot.appendChild(accept);
       d.foot.appendChild(decline);
-      d.foot.appendChild(close);
-      close.addEventListener("click", d.close);
       d.body.appendChild(make("p", "obd-note", "Loading what changes..."));
       api("GET", BASE + "/changes/" + enc(change.id)).then(function (res) {
         if (dead) return;
@@ -397,14 +413,28 @@
       }, into);
     }
 
+    // The steps BeeZilla took on the way (a skill it used, a page it opened) are not the work, and a
+    // chat card holds nothing to see: the conversation stays private.
+    var STEP = /^(skill|agent|api|browser|memory|tool|start|decision|parallel|loop|approval|trigger|subflow)$/;
+    var CHAT = /^(chat|ask|trace)$/;
+    var FILE_NAME = /^[^/\s][^/]*\.[a-z0-9]{2,5}$/i;
+    // One thing on the board: the picture (or song, video, model) at full width, or the words.
+    function workView(c) {
+      var media = c.fileUrl ? mediaView(c.fileUrl, c.type, c.kind, c.title) : null;
+      var box = make("div", media ? "obd-work" : "obd-work obd-work--words bz-cut-box");
+      if (media) box.appendChild(media);
+      var title = str(c.title);
+      if (title && !(media && FILE_NAME.test(title))) box.appendChild(make("p", "obd-cardtitle", title));
+      if (c.body) box.appendChild(make("p", "obd-notes", str(c.body)));
+      var a = webLink(c.url);
+      if (a) { var p = make("p", "obd-urlline"); p.appendChild(a); box.appendChild(p); }
+      draggable(box, c.title, c.body, c.url);
+      return box;
+    }
     function lookDialog(b) {
-      var d = dialog(str(b.title) || "Shared board");
       var build = button("Build on it", "primary");
-      var close = button("Close", "");
       build.disabled = true;
-      d.foot.appendChild(build);
-      d.foot.appendChild(close);
-      close.addEventListener("click", d.close);
+      var d = dialog(str(b.title) || "Shared board", build);
       d.body.appendChild(make("p", "obd-note", "Loading the board..."));
       api("GET", BASE + "/" + enc(b.handle) + "/" + enc(b.board)).then(function (res) {
         if (dead) return;
@@ -412,35 +442,60 @@
         if (!res.ok || !res.data.board) { d.body.appendChild(make("p", "obd-msg obd-msg--on", sentence(res))); return; }
         var bd = res.data.board;
         var cards = Array.isArray(bd.cards) ? bd.cards : [];
-        var lines = Array.isArray(bd.lines) ? bd.lines : [];
-        d.body.appendChild(make("p", "obd-note", "From " + str(bd.owner || b.owner) + ". " + plural(cards.length, "card", "cards") + ". You can read it here; nothing on it changes."));
-        var names = {};
-        cards.forEach(function (c) { names[c.id] = str(c.title) || "Untitled"; });
-        cards.forEach(function (c) {
-          var leads = [];
-          lines.forEach(function (ln) {
-            if (ln.from === c.id && names[ln.to]) leads.push(names[ln.to] + (ln.label ? " (" + str(ln.label) + ")" : ""));
-          });
-          d.body.appendChild(cardView(c, leads));
-        });
-        if (!cards.length) d.body.appendChild(make("p", "obd-note", "There is nothing on this board yet."));
+        d.body.appendChild(make("p", "obd-by", "Shared by " + str(bd.owner || b.owner)));
+        // The pictures first, then everything else in the board's own order. A board that is all
+        // steps (an orchestration) shows them: they are the work there.
+        var seen = cards.filter(function (c) { return !CHAT.test(str(c.kind).toLowerCase()); });
+        var work = seen.filter(function (c) { return c.fileUrl || !STEP.test(str(c.kind).toLowerCase()); });
+        if (!work.length) work = seen;
+        function leads(c) { return !!c.fileUrl && isPicture(c.type, c.kind); }
+        work.filter(leads).concat(work.filter(function (c) { return !leads(c); }))
+          .forEach(function (c) { d.body.appendChild(workView(c)); });
+        if (!work.length) d.body.appendChild(make("p", "obd-note", "There is nothing on this board yet."));
         build.disabled = false;
         build.addEventListener("click", function () { buildOn(b.handle, b.board, build, d.status, d); });
       });
     }
 
-    function boardCard(b, opts) {
-      var card = make("div", "obd-card");
-      card.appendChild(make("p", "obd-cardtitle", str(b.title) || "Untitled board"));
-      card.appendChild(make("p", "obd-by", "By " + str(b.owner) + " - " + plural(Number(b.cards) || 0, "card", "cards") +
-        (Number(b.files) > 0 ? ", with " + plural(Number(b.files), "picture, song or model", "pictures, songs or models") : "")));
-      if (opts && opts.why) card.appendChild(make("p", "obd-lead", opts.why));
-      var titles = Array.isArray(b.titles) ? b.titles.slice(0, 4) : [];
-      if (titles.length) {
-        var ul = make("ul", "obd-titles");
-        titles.forEach(function (t) { ul.appendChild(make("li", "", str(t))); });
-        card.appendChild(ul);
+    // What a board is seen by: its picture, a still of its video, or (with neither) what its cards
+    // say, in a box of the same shape so the rows stay even. Pressing it is pressing Look.
+    function cover(b, titles) {
+      var box = make("div", "obd-pic bz-cut");
+      function words() {
+        clear(box);
+        box.classList.add("obd-pic--words");
+        titles.slice(0, 3).forEach(function (t) { box.appendChild(make("p", "", str(t))); });
       }
+      var picture = str(b.picture), video = str(b.video), node = null;
+      if (SHARED_FILE.test(picture)) {
+        node = make("img");
+        node.alt = "Picture from " + (str(b.title) || "this board");
+        node.loading = "lazy";
+        node.src = picture;
+      } else if (SHARED_FILE.test(video)) {
+        node = make("video");
+        node.muted = true;
+        node.preload = "metadata";
+        node.setAttribute("playsinline", "");
+        node.setAttribute("aria-hidden", "true");
+        node.src = video + "#t=0.1";
+      }
+      if (!node) { words(); return box; }
+      node.addEventListener("error", words);
+      box.appendChild(node);
+      return box;
+    }
+
+    function boardCard(b, opts) {
+      var card = make("div", "obd-card obd-card--pic bz-cut-box");
+      var titles = Array.isArray(b.titles) ? b.titles.slice(0, 4) : [];
+      var said = titles.filter(function (t) { return !FILE_NAME.test(str(t)); });   // "valley.png" says nothing
+      var pic = cover(b, said.length ? said : [str(b.title) || "Untitled board"]);
+      pic.addEventListener("click", function () { lookDialog(b); });
+      card.appendChild(pic);
+      card.appendChild(make("p", "obd-cardtitle", str(b.title) || "Untitled board"));
+      card.appendChild(make("p", "obd-by", "Shared by " + str(b.owner)));
+      if (opts && opts.why) card.appendChild(make("p", "obd-lead", opts.why));
       draggable(card, b.title, titles.join(", "), "");
       var row = make("div", "obd-row");
       var msg = make("p", "obd-msg obd-msg--on");
@@ -454,6 +509,12 @@
       return card;
     }
 
+    // Whose these are, said once, above the first of them.
+    function whose(open) {
+      return make("p", "obd-note", "Other people share these with everyone. " + (open ? "Yours are shared too." : "This is not a team, and yours stay private."));
+    }
+    function keyOf(b) { return str(b.handle) + "/" + str(b.board); }
+
     // ── Section 2: opportunities (Advocate) ────────────────────────────
     function opportunitiesSection(data) {
       var list = Array.isArray(data.opportunities) ? data.opportunities : [];
@@ -464,6 +525,7 @@
       h.id = "obdH2";
       h.title = "BeeZilla looked through boards people share openly for work that could help you. Yours stay private.";
       sec.appendChild(h);
+      sec.appendChild(whose(false));
       var grid = make("div", "obd-grid");
       list.forEach(function (o) { grid.appendChild(boardCard(o, { why: str(o.why) })); });
       sec.appendChild(grid);
@@ -552,13 +614,15 @@
       return sec;
     }
 
-    // ── Section 5: shared by people in Open ────────────────────────────
-    function sharedSection(data, m) {
-      var others = (Array.isArray(data.boards) ? data.boards : []).filter(function (b) { return !b.mine; });
+    // ── Section 5: the other boards people in Open share ───────────────
+    var FIRST = 8;   // so other people's boards never push your own pictures out of sight
+    function sharedSection(data, m, above) {
+      var others = (Array.isArray(data.boards) ? data.boards : []).filter(function (b) { return !b.mine && !above[keyOf(b)]; });
       if (!others.length) return null;
+      var after = Object.keys(above).length > 0;
       var sec = make("section", "obd-sec");
       sec.setAttribute("aria-labelledby", "obdH4");
-      var h = make("h2", "obd-h", "Shared by people in Open");
+      var h = make("h2", "obd-h", after ? "More boards people share" : "Boards people share");
       h.id = "obdH4";
       // Whether yours are shared is the privacy button's job (green Open, on the Talk bar): here it is
       // only a tooltip, not a line of text above the boards.
@@ -566,9 +630,22 @@
         ? "Boards people in Open share with everyone. Yours are shared too (" + plural(Number(data.myShared) || 0, "board", "boards") + ")."
         : "Boards people in Open share with everyone. Yours are private.";
       sec.appendChild(h);
+      if (!after) sec.appendChild(whose(m === "open"));
       var grid = make("div", "obd-grid");
-      others.forEach(function (b) { grid.appendChild(boardCard(b)); });
+      others.slice(0, FIRST).forEach(function (b) { grid.appendChild(boardCard(b)); });
       sec.appendChild(grid);
+      if (others.length > FIRST) {
+        var row = make("div", "obd-row");
+        var all = button("Show all " + others.length, "", function () {
+          var from = grid.children.length;
+          others.slice(FIRST).forEach(function (b) { grid.appendChild(boardCard(b)); });
+          sec.removeChild(row);
+          var next = grid.children[from] && grid.children[from].querySelector("button");
+          if (next) next.focus({ preventScroll: true });
+        });
+        row.appendChild(all);
+        sec.appendChild(row);
+      }
       return sec;
     }
 
@@ -616,10 +693,14 @@
           root.appendChild(problem(sentence(changes)));
         }
         if (lock) return;
+        var above = {};   // the boards already shown as opportunities
         if (opps) {
           if (opps.ok) {
             var oppSec = opps.data.active !== false ? opportunitiesSection(opps.data) : null;
-            if (oppSec) root.appendChild(oppSec);
+            if (oppSec) {
+              root.appendChild(oppSec);
+              opps.data.opportunities.forEach(function (o) { above[keyOf(o)] = true; });
+            }
           } else if (opps.status !== 403) {
             root.appendChild(problem(sentence(opps)));
           }
@@ -637,7 +718,7 @@
         }
         if (boards) {
           if (boards.ok) {
-            var shared = sharedSection(boards.data, boards.data.mode || m);
+            var shared = sharedSection(boards.data, boards.data.mode || m, above);
             if (shared) root.appendChild(shared);
           } else root.appendChild(problem(sentence(boards)));
         }

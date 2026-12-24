@@ -34,7 +34,7 @@
       ".bz-co-empty{color:#9a9a9a;font-size:0.85rem;margin-right:0.25rem}" +
       ".bz-co-tab{font:inherit;font-size:0.85rem;padding:0.38rem 0.8rem;border-radius:999px;border:1px solid #3a3a3a;background:transparent;color:#C9CDD2;cursor:pointer;font-weight:600}" +
       ".bz-co-tab.is-on{background:var(--bz-accent);color:var(--bz-accent-ink);border-color:var(--bz-accent);font-weight:800;box-shadow:0 0 0 2px var(--bz-accent)}" +
-      ".bz-co-add{font:inherit;font-size:0.85rem;padding:0.38rem 0.8rem;border-radius:999px;border:1px dashed #B8860B;background:transparent;color:var(--bzag-text, var(--bz-accent));cursor:pointer;font-weight:700}" +
+      ".bz-co-add{font:inherit;font-size:0.85rem;padding:0.38rem 0.8rem;border-radius:999px;border:1px dashed var(--bz-accent);background:transparent;color:var(--bzag-text, var(--bz-accent));cursor:pointer;font-weight:700}" +
       ".bz-co-form,.bz-co-wait{max-width:1120px;margin:0 auto;padding:0 1.5rem 0.75rem;display:flex;flex-wrap:wrap;gap:0.45rem;align-items:center}" +
       ".bz-co-form input{font:inherit;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid #333;background:#0A0A0A;color:#fff;min-width:16rem}" +
       ".bz-co-form button,.bz-co-line button,.bz-co-edit button{font:inherit;font-size:0.85rem;padding:0.42rem 0.75rem;border-radius:6px;border:1px solid var(--bz-accent);background:var(--bz-accent);color:var(--bz-accent-ink);font-weight:800;cursor:pointer}" +
@@ -58,7 +58,20 @@
       ".bz-co-view.is-on,.bz-co-edit-btn.is-on{background:#2A2A2A;color:var(--bzag-text, var(--bz-accent));border-color:var(--bz-accent)}" +
       ".bz-co-details{margin:0.4rem 0 0.8rem}" +
       ".bz-co-details input{font:inherit;padding:0.4rem 0.55rem;border-radius:6px;border:1px solid #333;background:#141414;color:#fff;width:min(36rem,100%);display:block;margin:0.2rem 0 0.5rem}" +
-      ".bz-co-save-details{font:inherit;font-size:0.85rem;padding:0.42rem 0.75rem;border-radius:6px;border:1px solid var(--bz-accent);background:var(--bz-accent);color:var(--bz-accent-ink);font-weight:800;cursor:pointer}";
+      ".bz-co-save-details{font:inherit;font-size:0.85rem;padding:0.42rem 0.75rem;border-radius:6px;border:1px solid var(--bz-accent);background:var(--bz-accent);color:var(--bz-accent-ink);font-weight:800;cursor:pointer}" +
+      // The window the company control at the bottom left opens (openAdd below).
+      "#bzCoWindow{position:fixed;left:calc(var(--bzag-w,72px) + 12px);bottom:12px;z-index:900;box-sizing:border-box;width:min(560px,calc(100vw - var(--bzag-w,72px) - 24px));max-height:calc(100vh - 24px);display:flex;flex-direction:column;background:#101010;border:1px solid #2c2c2c;box-shadow:0 24px 60px rgba(0,0,0,.55);color:#e8e8e8;font:15px/1.4 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}" +
+      "#bzCoWindow[hidden]{display:none}" +
+      "#bzCoWindow .bz-co-win-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px 4px 18px;font-size:1.1rem;font-weight:700}" +
+      "#bzCoWindow .bz-co-win-x{flex:0 0 auto;width:36px;height:36px;padding:0;border:1px solid #3a3a3a;background:#101010;color:#e8e8e8;font:inherit;cursor:pointer}" +
+      "#bzCoWindow .bz-co-win-x:hover{border-color:var(--bz-accent)}" +
+      "#bzCoWindow .bz-co-win-body{overflow:auto;overscroll-behavior:contain;padding-bottom:8px}" +
+      "#bzCoWindow .bz-co-bar,#bzCoWindow .bz-co-form,#bzCoWindow .bz-co-wait,#bzCoWindow .bz-co-card{padding-inline:18px}" +
+      "#bzCoWindow .bz-co-form label{flex:1 1 100%;display:flex;flex-direction:column;gap:6px;font-weight:600}" +
+      "#bzCoWindow .bz-co-form input{min-width:0;width:100%;box-sizing:border-box;min-height:44px}" +
+      "#bzCoWindow button:not(.bz-co-win-x){min-height:40px}" +
+      "#bzCoWindow .bz-co-err{flex:1 1 100%;color:#ff9a9a;font-size:1rem}" +
+      "@media (max-width:640px){#bzCoWindow{left:12px;right:12px;width:auto}}";
     document.head.appendChild(style);
   }
 
@@ -143,11 +156,11 @@
 
   function renderInto(el) {
     var current = active();
-    var html = '<div class="bz-co-bar" role="tablist" aria-label="Companies">';
+    var html = '<div class="bz-co-bar" role="group" aria-label="Companies">';
     if (!state.companies.length) html += '<span class="bz-co-empty">No company yet</span>';
     state.companies.forEach(function (c) {
       var on = c.id === state.activeId;
-      html += '<button type="button" class="bz-co-tab' + (on ? " is-on" : "") + '" role="tab" aria-selected="' +
+      html += '<button type="button" class="bz-co-tab' + (on ? " is-on" : "") + '" aria-pressed="' +
         (on ? "true" : "false") + '" data-co="' + esc(c.id) + '"' +
         (on ? ' title="Current company"' : "") + ">" + esc(c.name) + "</button>";
     });
@@ -320,6 +333,50 @@
       });
   }
 
+  // The add form in a small window of its own, above the company at the bottom left (nav.js). Until
+  // 2026-12-23 "＋ Add a company…" went to Talk, where no form was ever shown. Only the X and Esc
+  // close it, like every BeeZilla window.
+  var win = null;
+  var opener = null;
+  function closeWindow() {
+    if (!win || win.hidden) return;
+    win.hidden = true;
+    adding = false;
+    err = "";
+    editingId = "";
+    if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+  }
+  function openAdd(from) {
+    opener = from || document.activeElement;
+    if (!win) {
+      win = document.createElement("div");
+      win.id = "bzCoWindow";
+      win.setAttribute("role", "dialog");
+      win.setAttribute("aria-label", "Your companies");
+      win.setAttribute("data-bz-resize", "n e ne");
+      win.setAttribute("data-bz-resize-anchor", "start end");
+      win.setAttribute("data-bz-resize-key", "companies");
+      win.setAttribute("data-bz-resize-min", "320 220");
+      win.setAttribute("data-bz-resize-name", "Your companies");
+      win.innerHTML = '<div class="bz-co-win-head"><span>Your companies</span>' +
+        '<button type="button" class="bz-co-win-x bz-hex-icon" aria-label="Close">&times;</button></div>' +
+        '<div class="bz-co-win-body"></div>';
+      document.body.appendChild(win);
+      win.querySelector(".bz-co-win-x").addEventListener("click", closeWindow);
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && !win.hidden && !e.defaultPrevented) { e.preventDefault(); closeWindow(); }
+      });
+      mounts.push(win.querySelector(".bz-co-win-body"));
+    }
+    win.hidden = false;
+    adding = true;
+    addMode = "website";
+    err = "";
+    editingId = "";
+    cardMode = "hidden";
+    renderAll();
+  }
+
   function applyCreated(company) {
     replaceCompany(company);
     state.activeId = company.id;
@@ -333,6 +390,7 @@
     cardMode = company && company.lines && company.lines.length ? "edit" : "hidden";
     renderAll();
     emit();
+    if (cardMode === "hidden") closeWindow();   // added by its name: nothing to check, and the bottom left shows it
   }
 
   function readJson(r) {
@@ -446,6 +504,7 @@
     activeId: function () { return state.activeId; },
     // The chrome's dropdown needs to switch companies without rendering tabs.
     select: select,
+    openAdd: openAdd,
     onChange: function (fn) {
       listeners.push(fn);
       if (state.ready) {

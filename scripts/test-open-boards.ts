@@ -26,6 +26,8 @@
  *   - the desktop app says sharing works on beezilla.net;
  *   - the work on a board (its pictures, music, 3D) is shown while shared and copied by a build;
  *     a file not on a shared board, or not a picture/song/video/3D model, is never served;
+ *   - a shared board shows itself with a picture that is on it (owner, 2026-12-23), at an address that
+ *     stops answering the moment its owner stops sharing;
  *   - one copy per person and board; each send is its own offer (no swapping what was seen);
  *     two Accepts can't both add it; an answered offer is never offered again; Accept never
  *     writes over a card the owner changed since; an instruction card never changes by an offer;
@@ -208,6 +210,60 @@ await ok("BZ002: untitled cards use Idea Board; a shared title keeps its existin
   await saveBoard("title-owner", "s_title_owner", [card("long-title", { title: "x".repeat(100) })]);
   const long = await route("title-viewer", "GET", `${titleHandle}/s_title_owner`);
   assert.equal((long.body.board as { title: string }).title, "x".repeat(80));
+});
+await ok("a board is named by the work on it, never by a name every board has (\"Chat\"), and never by a camera's number", async () => {
+  // As the app makes them: the first card on every board is the conversation, called "Chat".
+  const chat = { id: "chat", kind: "chat", title: "Chat", body: "", url: "", x: 0, y: 0 };
+  const look = card("look", { kind: "skill", title: "Looked at your pictures", body: "A drone from above" });
+  const file = (id: string, title: string) => card(id, { kind: "image", title, url: "/api/buzzy/assets/77", contentType: "image/png" });
+  const named = async (cards: unknown[]) => {
+    await saveBoard("title-owner", "s_title_owner", cards as never);
+    const seen = await route("title-viewer", "GET", "");
+    return (seen.body.boards as Array<{ board: string; title: string; titles: string[] }>).find((b) => b.board === "s_title_owner");
+  };
+  const picture = (await named([chat, look, file("p", "kyber-1-drone.png")]))!;
+  assert.equal(picture.title, "Kyber 1 drone", "a file's name, in words");
+  assert.deepEqual(picture.titles, ["Looked at your pictures", "kyber-1-drone.png"], "the list leaves the board's own names out");
+  assert.equal((await named([chat, look, file("p", "kyber-1-drone.png"), card("n", { title: "Technical design of a drone" })]))!.title, "Technical design of a drone", "words someone wrote come first");
+  assert.equal((await named([chat, look, file("p", "IMG_2034.png")]))!.title, "Looked at your pictures");
+  assert.equal((await named([chat, file("p", "IMG_2034.png")]))!.title, "Idea Board");
+  assert.equal((await named([chat, file("p", "3f9a1c77d2e84b10.png")]))!.title, "Idea Board");
+  assert.equal(await named([chat]), undefined, "a board with only its conversation shows nothing to anyone, so it isn't listed");
+  // An orchestration's own step names ("Start", "Decision") say nothing either.
+  const step = (id: string, kind: string, title: string) => card(id, { kind, title });
+  assert.equal((await named([chat, step("s", "start", "Start"), step("t", "tool", "Search the web"), step("d", "decision", "Decision")]))!.title, "Search the web");
+  assert.equal((await named([chat, step("s", "start", "Start"), card("area", { kind: "area", title: "Invoices to the bookkeeper" }), step("a", "approval", "Approval")]))!.title, "Invoices to the bookkeeper");
+  assert.equal((await named([chat, step("s", "start", "Start"), step("a", "approval", "Approval")]))!.title, "Idea Board");
+});
+await ok("\"Who it serves\" stays with its owner: not shown, not matched on, not copied, not sent back", async () => {
+  // Owner, 2026-11-20: "that needs to be obfuscated whenever something is shared with somebody else".
+  const secret = "Diabetic grandmother in Moosomin, wheelchair, pension of nineteen hundred";
+  await saveBoard("title-owner", "s_title_owner", [
+    card("who", { kind: "person", title: "Who it serves", body: secret }),
+    card("menu", { title: "Weekly menu", body: "Soup and barley bread" }),
+  ], [{ id: "l1", from: "who", to: "menu" }]);
+  await session("s_who_viewer", "title-viewer", "Pension forms");
+  await saveBoard("title-viewer", "s_who_viewer", [card("w1", { title: "Diabetic grandmother", body: "Moosomin wheelchair pension" })]);
+  const everything = [
+    await route("title-viewer", "GET", ""),
+    await route("title-viewer", "GET", `${titleHandle}/s_title_owner`),
+    await route("title-viewer", "GET", "opportunities"),
+  ].map((r) => JSON.stringify(r.body)).join("\n");
+  assert.ok(/Weekly menu/.test(everything), "the rest of the board is shared");
+  assert.ok(!/grandmother|Moosomin|wheelchair|pension|Who it serves/i.test(everything), "none of it reaches anyone, not even as a word both work on");
+  const one = await route("title-viewer", "GET", `${titleHandle}/s_title_owner`);
+  assert.deepEqual((one.body.board as { links: unknown[] }).links ?? [], [], "nor a line to where it was");
+  // The other way round: someone who built on a board never sends their own back.
+  const base = openStateOf({ cards: [card("menu", { title: "Weekly menu" })] } as never);
+  const mine = openStateOf({ cards: [card("menu", { title: "Weekly menu" }), card("me", { kind: "person", title: "Who it serves", body: secret })] } as never);
+  assert.deepEqual(positiveChanges(base, mine).added, []);
+  await db.query("DELETE FROM buzzy_whiteboards WHERE session_id = 's_who_viewer'");
+  await db.query("DELETE FROM buzzy_sessions WHERE id = 's_who_viewer'");
+});
+await ok("one long run of apostrophes on a shared board can't hold up everyone's Inspiration", () => {
+  const from = Date.now();
+  assert.deepEqual(wordsOf("bakery " + "a" + "'".repeat(200_000) + "b " + "the baker's -- logo--"), ["bakery", "a" + "'".repeat(200_000) + "b", "baker", "logo"]);
+  assert.ok(Date.now() - from < 2000, `took ${Date.now() - from} ms`);
 });
 await setMode(sql, "title-owner", { mode: "advocate" });
 
@@ -484,6 +540,7 @@ await ok("Ann sees exactly what would change; Cat sees what she sent", async () 
   assert.ok(!JSON.stringify(one.body).includes("Opening day\",\"status"), "the removal is not in it");
   const sent = await route("cat", "GET", "changes");
   assert.equal((sent.body.outgoing as Array<Record<string, unknown>>).length, 1);
+  assert.ok(!JSON.stringify(sent.body).includes("Bakery launch plan"), "the name of Ann's conversation stays Ann's");
   assert.equal((await route("dan", "GET", `changes/${changeId}`)).status, 404, "nobody else can read it");
   assert.equal((await route("cat", "POST", `changes/${changeId}/accept`)).status, 404, "only the owner can accept");
 });
@@ -659,6 +716,56 @@ await ok("the work on a shared board is shown, and only that work", async () => 
   await setMode(sql, "hal", { mode: "lockdown" });
   assert.equal((await readFile(sql, "hal", `${gusHandle}/s_gus/files/${gusPic}`, {})).status, 403, "not in Lockdown");
   await setMode(sql, "hal", { mode: "advocate" });
+});
+
+await ok("a shared board shows itself with a picture that is on it, and only while it is shared", async () => {
+  await person("joy", "Joy");
+  const sketch = await asset("joy", "sketch.png", "image/png", "PNGDATA-joy-sketch");
+  const poster = await asset("joy", "poster.png", "image/png", "PNGDATA-joy-poster");
+  const walk = await asset("joy", "walk.mp4", "video/mp4", "MP4DATA-joy-walk");
+  const at = (id: number) => `/api/buzzy/assets/${id}`;
+  await session("s_joy", "joy", "Jazz festival poster");
+  await saveBoard("joy", "s_joy", [
+    card("j1", { title: "Jazz festival", body: "Saxophone and stage lights" }),
+    card("j2", { kind: "photo", title: "sketch.png", url: at(sketch), contentType: "image/png" }),
+    card("j3", { kind: "output", title: "Poster", url: at(poster), contentType: "image/png" }),
+    card("j4", { kind: "video", title: "walk.mp4", url: at(walk), contentType: "video/mp4" }),
+  ]);
+  await session("s_joy_photo", "joy", "One photo");
+  await saveBoard("joy", "s_joy_photo", [card("p1", { title: "Notes" }), card("p2", { kind: "photo", title: "sketch.png", url: at(sketch), contentType: "image/png" })]);
+  await session("s_joy_video", "joy", "Only a video");
+  await saveBoard("joy", "s_joy_video", [card("v1", { kind: "video", title: "walk.mp4", url: at(walk), contentType: "video/mp4" })]);
+  await session("s_joy_words", "joy", "Only words");
+  await saveBoard("joy", "s_joy_words", [card("w1", { title: "Shopping", body: "Milk" })]);
+  type Shown = { board: string; picture?: string; video?: string };
+  const seen = async () => ((await route("hal", "GET", "")).body.boards as Shown[]);
+  assert.ok(!(await seen()).some((b) => b.board.startsWith("s_joy")), "nothing of Joy's before she says yes");
+  await goOpen("joy");
+  const h = await handleOf("joy");
+  const of = async (id: string) => (await seen()).find((b) => b.board === id)!;
+  const file = (board: string, id: number) => `/api/buzzy/open-boards/${h}/${board}/files/${id}`;
+  assert.equal((await of("s_joy")).picture, file("s_joy", poster), "the picture made on it comes before one brought to it");
+  assert.equal((await of("s_joy_photo")).picture, file("s_joy_photo", sketch), "one picture on a board is its picture");
+  assert.equal((await of("s_joy_video")).picture, undefined);
+  assert.equal((await of("s_joy_video")).video, file("s_joy_video", walk), "no picture: its video");
+  assert.ok(!("picture" in (await of("s_joy_words"))) && !("video" in (await of("s_joy_words"))), "words only: neither");
+  const rel = (url: string) => url.replace("/api/buzzy/open-boards/", "");
+  assert.equal(Buffer.from((await readFile(sql, "hal", rel(file("s_joy", poster)), {})).body!).toString(), "PNGDATA-joy-poster");
+
+  await person("kim", "Kim");
+  await session("s_kim", "kim", "Jazz festival");
+  await saveBoard("kim", "s_kim", [card("k1", { title: "Jazz festival", body: "Saxophone solo, stage lights, tickets" })]);
+  const opp = ((await route("kim", "GET", "opportunities")).body.opportunities as Shown[]).find((o) => o.board === "s_joy")!;
+  assert.equal(opp.picture, file("s_joy", poster), "an opportunity shows it too");
+
+  await setMode(sql, "joy", { mode: "advocate" });
+  assert.ok(!(await seen()).some((b) => b.board.startsWith("s_joy")), "her boards are gone the moment she stops sharing");
+  assert.equal((await readFile(sql, "hal", rel(file("s_joy", poster)), {})).status, 404, "and so is the picture");
+});
+
+await ok("asking about a picture is not a subject two people share", () => {
+  assert.deepEqual(wordsOf("Tell me what you see based on this image"), []);
+  assert.deepEqual(wordsOf("Skill: looked at a picture"), []);
 });
 
 let halBuild = "";

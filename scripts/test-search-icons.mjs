@@ -180,7 +180,7 @@ ok("closing or clearing the search puts the filter back on All",
 
 // 7. A picture tile carries its type icon too, readable over any photo, and a long result title
 // keeps the word searched for in view (owner: "identify what is what ... at a glance").
-ok("a picture tile draws the picture icon", /class="bz-hit-img"[^\n]*\n[^\n]*iconSvg\("image"\)/.test(browse));
+ok("a picture tile draws the picture icon", /class="bz-hit-img[^"]*"[^\n]*\n[^\n]*iconSvg\("image"\)/.test(browse));
 ok("the picture icon sits in the tile's corner on a dark backing",
   /\.bz-hit-img > \.bz-ico\s*\{[^}]*position:\s*absolute/.test(css) && /\.bz-hit-img > \.bz-ico \.bz-ico-frame\s*\{[^}]*fill:\s*#141414/.test(css));
 ok("a long result title shows up to four lines before it is cut", /\.bz-result-title\s*\{[^}]*-webkit-line-clamp:\s*4;/.test(css));

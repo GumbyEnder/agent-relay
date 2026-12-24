@@ -11,6 +11,36 @@
  * when you move between pages.
  */
 
+/* ── Every agent button is a hexagon ──────────────────────────────────────
+   Owner, 2026-12-23: "the icons went back to being square for adding new zillas like Code
+   Monkey and Bunnyzilla. Add an agent. All those buttons have to be hexagonal." They went
+   square because their shape was a border-radius, and shapes.css sets every border-radius in
+   BeeZilla to 0. So the shape here is a clip and never a border-radius: anything with
+   .bzag-hex is a regular hexagon (in a square box), and its line is its own background showing
+   round a fill that sits 2px inside it, because a CSS border would be cut off the slants.
+   Set --hex-line and --hex-fill, nothing else. Held by scripts/test-sweep-agent-hexagons.mjs. */
+.bzag-hex {
+  --hex: polygon(50% 0%, 93.3013% 25%, 93.3013% 75%, 50% 100%, 6.6987% 75%, 6.6987% 25%);
+  --hex-line: #4d4d4d;
+  --hex-fill: #121212;
+  position: relative;
+  isolation: isolate;
+  border: 0;
+  background: var(--hex-line);
+  clip-path: var(--hex);
+}
+.bzag-hex::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  z-index: -1;
+  background: var(--hex-fill);
+  clip-path: var(--hex);
+  pointer-events: none;
+}
+/* High-contrast mode repaints backgrounds, and the line with them. */
+@media (forced-colors: active) { .bzag-hex { background: CanvasText; } .bzag-hex::before { background: Canvas; } }
+
 /* ── The page moves over ──────────────────────────────────────────────────
    agents.js sets --bzag-w on <html> (72px for the strip of faces, wider when it is
    opened to show names) and everything in the flow of the page follows. */
@@ -123,8 +153,9 @@ img[data-bz-bee-face], img[data-bz-bee-still] { transform: scale(1.3); }
 .bz-fitpic > img { position: absolute; max-width: none; pointer-events: none; user-select: none; -webkit-user-drag: none; }
 .bz-fitpic > img[data-bz-bee-face], .bz-fitpic > img[data-bz-bee-still] { transform: none; }
 /* Not given a job yet: grey, and quiet, like a seat waiting for someone. */
-#bzAgents .is-unset .bzag-pic { filter: grayscale(1); opacity: 0.5; }
-#bzAgents .is-unset:hover .bzag-pic, #bzAgents .is-unset:focus-visible .bzag-pic { opacity: 0.8; }
+#bzAgents .is-unset .bzag-pic, #bzAgents .is-unset .bzag-ring .bz-fitpic { filter: grayscale(1); opacity: 0.6; }
+#bzAgents .is-unset:hover .bzag-pic, #bzAgents .is-unset:focus-visible .bzag-pic,
+#bzAgents .is-unset:hover .bz-fitpic, #bzAgents .is-unset:focus-visible .bz-fitpic { opacity: 0.9; }
 /* Given a job: its face is the thing it helps with (an emoji), ringed in its own colour,
    with the Zilla it is peeking from the corner. */
 #bzAgents .bzag-ring {
@@ -133,12 +164,13 @@ img[data-bz-bee-face], img[data-bz-bee-still] { transform: scale(1.3); }
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 50%;
-  background: #1a1a1a;
-  background: color-mix(in srgb, var(--c, var(--bz-accent)) 22%, #121212);
-  border: 2px solid var(--c, var(--bz-accent));
+  --hex-line: var(--c, var(--bz-accent));
+  --hex-fill: color-mix(in srgb, var(--c, var(--bz-accent)) 22%, #121212);
   transition: transform 0.14s ease;
 }
+/* A picture on its own (no job yet, or a job without an emoji) sits in the same hexagon. */
+#bzAgents .is-unset .bzag-ring { --hex-line: #4d4d4d; --hex-fill: #161616; }
+#bzAgents .bzag-ring .bz-fitpic { transition: filter 0.16s ease, opacity 0.16s ease; }
 #bzAgents .bzag-item:hover .bzag-ring { transform: scale(1.06); }
 #bzAgents .bzag-face {
   font-size: calc(var(--s, 46px) * 0.52);
@@ -148,10 +180,10 @@ img[data-bz-bee-face], img[data-bz-bee-still] { transform: scale(1.3); }
 }
 #bzAgents .bzag-badge {
   position: absolute;
-  right: -7px;
-  bottom: -7px;
-  width: calc(var(--s, 46px) * 0.52);
-  height: calc(var(--s, 46px) * 0.52);
+  right: -5px;
+  bottom: -5px;
+  width: calc(var(--s, 46px) * 0.46);
+  height: calc(var(--s, 46px) * 0.46);
   object-fit: contain;
   pointer-events: none;
   user-select: none;
@@ -196,28 +228,25 @@ img[data-bz-bee-face], img[data-bz-bee-still] { transform: scale(1.3); }
 #bzAgents .bzag-more:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: -2px; }
 
 /* ── Colonies: folders of agents ─────────────────────────────────────────
-   A colony is a rounded square with up to four of its agents' faces in it; open, its
+   A colony is a hexagon with up to four of its agents' faces in it; open, its
    agents sit under it behind a thin line. While something is dragged, the row under the
    pointer shows where it would land: a line above or below, or a dashed ring for "into". */
 #bzAgents .bzag-folder {
   width: var(--s, 46px);
   height: var(--s, 46px);
-  border-radius: 14px;
-  background: #171717;
-  border: 2px solid #3a3a3a;
+  --hex-line: #4d4d4d;
+  --hex-fill: #171717;
   display: grid;
   grid-template-columns: 1fr 1fr;
   grid-template-rows: auto auto;
   align-content: center;
   align-items: center;
   gap: 1px;
-  padding: 3px;
-  overflow: hidden;
-  transition: border-color 0.14s ease;
+  padding: calc(var(--s, 46px) * 0.17);   /* the faces stay inside the slants */
 }
 #bzAgents .bzag-folder img { width: 100%; height: auto; aspect-ratio: 1 / 1; object-fit: contain; display: block; pointer-events: none; -webkit-user-drag: none; }
-#bzAgents .bzag-colony[aria-expanded="true"] .bzag-folder { border-color: var(--bz-accent); }
-#bzAgents .bzag-colony:hover .bzag-folder { border-color: var(--bz-accent); }
+#bzAgents .bzag-colony[aria-expanded="true"] .bzag-folder,
+#bzAgents .bzag-colony:hover .bzag-folder { --hex-line: var(--bz-accent); }
 #bzAgents .bzag-fold { display: none; flex: 0 0 auto; align-items: center; margin-right: 6px; color: #8d8d8d; }
 #bzAgents .bzag-fold svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2.2; fill: none; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.14s ease; }
 #bzAgents .bzag-colony[aria-expanded="true"] .bzag-fold svg { transform: rotate(90deg); }
@@ -266,32 +295,81 @@ html.bz-agents-open #bzAgents .bzag-fold, html.bz-agents-drawer #bzAgents .bzag-
 }
 #bzAgents .bzag-plus {
   flex: 0 0 auto;
-  /* Centred in the faces' 56 px column (.bzag-slot), whatever size the faces are. */
-  margin-left: calc((56px - var(--s, 46px)) / 2);
+  /* The faces' 56 px column (.bzag-slot) centres it. A margin here pushed it 3px to the right. */
   display: flex;
   align-items: center;
   justify-content: center;
   width: var(--s, 46px);
   height: var(--s, 46px);
-  border-radius: 50%;
-  border: 2px dashed #3b3b3b;
-  color: #9a9a9a;
-  transition: border-color 0.14s ease, color 0.14s ease;
+  --hex-line: #6a6a6a;
+  --hex-fill: #161616;
+  color: #cfcfcf;
 }
 #bzAgents .bzag-plus svg { width: 22px; height: 22px; stroke: currentColor; stroke-width: 2.4; fill: none; stroke-linecap: round; }
-#bzAgents .bzag-add:hover .bzag-plus, #bzAgents .bzag-add:focus-visible .bzag-plus { border-color: var(--bz-accent); color: var(--bzag-text, var(--bz-accent)); }
+#bzAgents .bzag-add:hover .bzag-plus, #bzAgents .bzag-add:focus-visible .bzag-plus { --hex-line: var(--bz-accent); color: var(--bzag-text, var(--bz-accent)); }
 #bzAgents .bzag-add:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 3px; border-radius: 12px; }
 #bzAgents .bzag-add-text { display: none; font-size: 13px; font-weight: 600; color: #bdbdbd; white-space: nowrap; }
 #bzAgents .bzag-add[aria-busy="true"] { opacity: 0.6; cursor: progress; }
 
-/* The foot: show or hide the names. */
+/* The foot: show or hide the names, and under it, at the very bottom left, the company. */
 #bzAgents .bzag-foot {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  border-top: 1px solid #1f1f1f;
+}
+/* The company you work for (owner, 2026-12-23: "you're going to get the company in the bottom left").
+   nav.js owns the control. Its real drop-down lies see-through over the whole tile, so the keyboard and
+   a phone's own picker work; the hexagon and the name under it are what you see. */
+#bzAgents .bzag-co { border-top: 1px solid #1f1f1f; }
+#bzAgents .bzag-co:empty { display: none; }
+#bzAgents .bz-co-wrap { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 9px 3px 10px; }
+#bzAgents .bz-co-mark {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-top: 1px solid #1f1f1f;
+  width: 48px;
+  height: 48px;
+  --hex-line: #6a6a6a;
+  --hex-fill: #161616;
+  color: #f2f2f2;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
 }
+.bz-co-mark svg { width: 22px; height: 22px; stroke: currentColor; stroke-width: 1.9; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+#bzAgents .bz-co-words { display: flex; flex-direction: column; min-width: 0; max-width: 100%; }
+#bzAgents .bz-co-label { display: none; color: #9a9a9a; font-size: 12px; font-weight: 600; }
+#bzAgents .bz-co-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: #d8d8d8;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.2;
+  text-align: center;
+}
+#bzAgents select.bz-co-select {
+  all: unset;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+#bzAgents select.bz-co-select option { background: #151515; color: #f2f2f2; }
+#bzAgents .bz-co-wrap:hover .bz-co-mark, #bzAgents .bz-co-wrap:focus-within .bz-co-mark { --hex-line: var(--bz-accent); color: var(--bzag-text, var(--bz-accent)); }
+#bzAgents .bz-co-wrap:hover .bz-co-name { color: #fff; }
+#bzAgents .bz-co-wrap:has(select:focus-visible) { outline: 2px solid var(--bz-accent); outline-offset: -3px; }
 #bzAgents .bzag-toggle {
   all: unset;
   box-sizing: border-box;
@@ -352,6 +430,9 @@ html.bz-agents-open #bzAgents .bzag-text { display: block; }
 html.bz-agents-open #bzAgents .bzag-more { display: inline-flex; }
 html.bz-agents-open #bzAgents .bzag-add-text { display: block; }
 html.bz-agents-open #bzAgents .bzag-toggle-text { display: inline; }
+html.bz-agents-open #bzAgents .bz-co-wrap { flex-direction: row; gap: 14px; padding: 8px 12px 10px; }
+html.bz-agents-open #bzAgents .bz-co-label { display: block; }
+html.bz-agents-open #bzAgents .bz-co-name { font-size: 14px; text-align: left; }
 html.bz-agents-open #bzAgents .bzag-toggle svg { transform: rotate(180deg); }
 html.bz-agents-open #bzAgents .bzag-edge { display: block; }
 
@@ -387,7 +468,11 @@ html.bz-agents-open #bzAgents .bzag-edge { display: block; }
   html.bz-agents-drawer #bzAgents .bzag-text { display: block; }
   html.bz-agents-drawer #bzAgents .bzag-more { display: inline-flex; }
   html.bz-agents-drawer #bzAgents .bzag-add-text { display: block; }
-  #bzAgents .bzag-foot { display: none; }
+  /* The drawer always shows names, so its foot is only the company. */
+  #bzAgents .bzag-toggle { display: none; }
+  #bzAgents .bz-co-wrap { flex-direction: row; gap: 14px; padding: 8px 12px 10px; }
+  #bzAgents .bz-co-label { display: block; }
+  #bzAgents .bz-co-name { font-size: 14px; text-align: left; }
   #bzAgents .bzag-edge { display: none !important; }
   :root { --bz-phone-rail: 34px; }
   #bzAgentsTab {
@@ -396,7 +481,9 @@ html.bz-agents-open #bzAgents .bzag-edge { display: block; }
     left: 0;
     top: 0;
     bottom: 0;
-    z-index: 43;
+    /* Under the page's two bars (nav.js: 40 and 41): a window that opens from them, such as Privacy,
+       reaches to the left edge and must lie over this strip. */
+    z-index: 39;
     box-sizing: border-box;
     display: flex;
     align-items: flex-start;
@@ -411,9 +498,12 @@ html.bz-agents-open #bzAgents .bzag-edge { display: block; }
     cursor: pointer;
   }
   #bzAgentsTab img { width: 26px; height: 26px; object-fit: contain; display: block; pointer-events: none; }
+  #bzAgentsTab .bz-co-mark { position: absolute; left: 2px; bottom: 10px; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; --hex-line: #6a6a6a; --hex-fill: #161616; color: #f2f2f2; font: 800 11px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; pointer-events: none; }
+  #bzAgentsTab .bz-co-mark svg { width: 15px; height: 15px; }
   #bzAgentsTab:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: -3px; }
   html.bz-agents-drawer #bzAgentsTab { display: none; }
-  #bzAgents .bzag-close { display: flex; }
+  /* html… in front: the plain rule below comes later and hid the X, so a phone could not close the drawer. */
+  html.bz-has-agents #bzAgents .bzag-close { display: flex; }
 }
 #bzAgents .bzag-close {
   all: unset;
@@ -439,11 +529,14 @@ html.bz-agents-open #bzAgents .bzag-edge { display: block; }
 html[data-theme="light"] #bzAgents { background: #f6f6f4; border-right-color: #dcdcd6; color: #1c1c1c; }
 html[data-theme="light"] #bzAgents .bzag-item, html[data-theme="light"] #bzAgents .bzag-name { color: #1c1c1c; }
 html[data-theme="light"] #bzAgents .bzag-role, html[data-theme="light"] #bzAgents .bzag-add-text { color: #5d5d58; }
-html[data-theme="light"] #bzAgents .bzag-ring { background: #ffffff; background: color-mix(in srgb, var(--c, var(--bz-accent)) 16%, #ffffff); }
-html[data-theme="light"] #bzAgents .bzag-plus { border-color: #b9b9b2; color: #5d5d58; }
-html[data-theme="light"] #bzAgents .bzag-foot { border-top-color: #dcdcd6; }
+html[data-theme="light"] #bzAgents .bzag-ring { --hex-fill: color-mix(in srgb, var(--c, var(--bz-accent)) 16%, #ffffff); }
+html[data-theme="light"] #bzAgents .is-unset .bzag-ring, html[data-theme="light"] #bzAgents .bzag-folder { --hex-line: #a9a9a2; --hex-fill: #ffffff; }
+html[data-theme="light"] #bzAgents .bzag-plus { --hex-line: #8d8d86; --hex-fill: #ffffff; color: #5d5d58; }
+html[data-theme="light"] #bzAgents .bzag-foot, html[data-theme="light"] #bzAgents .bzag-co { border-top-color: #dcdcd6; }
+html[data-theme="light"] #bzAgents .bz-co-mark { --hex-line: #8d8d86; --hex-fill: #ffffff; color: #1c1c1c; }
+html[data-theme="light"] #bzAgents .bz-co-name { color: #1c1c1c; }
 html[data-theme="light"] #bzAgents .bzag-toggle, html[data-theme="light"] #bzAgents .bzag-more { color: #5d5d58; }
-html[data-theme="light"] #bzAgents .bzag-toggle:hover, html[data-theme="light"] #bzAgents .bzag-more:hover { background: #ebebe6; color: #8a6a00; }
+html[data-theme="light"] #bzAgents .bzag-toggle:hover, html[data-theme="light"] #bzAgents .bzag-more:hover { background: #ebebe6; color: #1c1c1c; }
 html[data-theme="light"] #bzAgents .bzag-addrow { background: linear-gradient(180deg, rgba(246, 246, 244, 0), #f6f6f4 22%); }
 
 @media print { #bzAgents, #bzAgentsTab, #bzAgentsModal { display: none !important; } html.bz-has-agents { padding-left: 0 !important; } }
@@ -507,16 +600,12 @@ html[data-bz-agent] .bz-brand .bz-agent-face {
   flex: 0 0 auto;
   width: 44px;
   height: 44px;
-  border-radius: 50%;
-  background: #1a1a1a;
-  background: color-mix(in srgb, var(--bzag) 22%, #121212);
-  border: 2px solid var(--bzag);
-  font-size: 24px;
+  --hex-line: var(--bzag);
+  --hex-fill: color-mix(in srgb, var(--bzag) 22%, #121212);
+  font-size: 23px;
   line-height: 1;
   font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", system-ui, sans-serif;
-  overflow: hidden;
 }
-html[data-bz-agent] .bz-brand .bz-agent-face.is-picture { background-color: transparent; background-size: contain; background-position: center; background-repeat: no-repeat; border-color: transparent; border-radius: 0; }
 
 /* ── The dialogs (edit an agent) ─────────────────────────────────────────
    Nothing closes on a click outside it: only Esc or the X (owner, 2026-11-21: "a
@@ -590,7 +679,7 @@ html[data-bz-agent] .bz-brand .bz-agent-face.is-picture { background-color: tran
 #bzAgentsModal .bzag-btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 18px; border-radius: 999px; border: 1px solid #3a3a3a; color: #e6e6e6; font-size: 0.92rem; font-weight: 600; cursor: pointer; }
 #bzAgentsModal .bzag-btn:hover { border-color: var(--bz-accent); color: var(--bzag-text, var(--bz-accent)); }
 #bzAgentsModal .bzag-btn.primary { background: var(--bz-accent); border-color: var(--bz-accent); color: var(--bz-accent-ink); font-weight: 700; }
-#bzAgentsModal .bzag-btn.primary:hover { background: var(--bzag-hi); color: var(--bzag-hi-ink); }
+#bzAgentsModal .bzag-btn.primary:hover { border-color: var(--bz-hover-line, #fff); color: var(--bz-accent-ink); }
 #bzAgentsModal .bzag-btn.danger { color: #ffb4b4; border-color: #5b2a2e; }
 #bzAgentsModal .bzag-btn.danger:hover { border-color: #ff7a7a; color: #ff9a9a; }
 #bzAgentsModal .bzag-btn[disabled] { opacity: 0.55; cursor: default; }
@@ -621,7 +710,6 @@ html[data-bz-agent] .bz-talk-own {
 html[data-bz-agent] .bz-pane-link { color: var(--bzag-text, var(--bzag)) !important; }
 html[data-bz-agent] .bz-totop { background: var(--bzag) !important; color: var(--bzag-ink, #141414) !important; }
 html[data-bz-agent] #bzChrome button.bz-ask { background: var(--bzag) !important; color: var(--bzag-ink, #141414) !important; }
-html[data-bz-agent] #bzChrome button.bz-ask[aria-expanded="true"] { background: var(--bzag-hi) !important; color: var(--bzag-hi-ink) !important; }
 /* The row of places: the open place's word and underline. */
 html[data-bz-agent] .bz-tabs button.on,
 html[data-bz-agent] .bz-tabs > button.here,
@@ -723,8 +811,8 @@ html.bz-has-agents.bz-agent-panel #bzFeedback.min { left: calc(var(--bzag-w, 72p
 /* An agent's face in the panel: the same picture, ring and corner Zilla as in the strip. */
 #bzAgentPanel .bzag-av { position: relative; flex: 0 0 auto; display: block; width: var(--s, 42px); height: var(--s, 42px); }
 #bzAgentPanel .bzag-pic { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none; -webkit-user-drag: none; }
-#bzAgentPanel .bzag-ring { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border-radius: 50%;
-  background: color-mix(in srgb, var(--c, var(--bz-accent)) 22%, #121212); border: 2px solid var(--c, var(--bz-accent)); }
+#bzAgentPanel .bzag-ring { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  --hex-line: var(--c, var(--bz-accent)); --hex-fill: color-mix(in srgb, var(--c, var(--bz-accent)) 22%, #121212); }
 #bzAgentPanel .bzag-face { font-size: calc(var(--s, 42px) * 0.52); line-height: 1; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", system-ui, sans-serif; }
 #bzAgentPanel .bzag-badge { position: absolute; right: -6px; bottom: -6px; width: calc(var(--s, 42px) * 0.52); height: calc(var(--s, 42px) * 0.52); object-fit: contain; pointer-events: none; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6)); }
 
@@ -733,8 +821,8 @@ html.bz-has-agents.bz-agent-panel #bzFeedback.min { left: calc(var(--bzag-w, 72p
 html.bzag-folder-focus #bzAgents .bzag-item[data-agent] { opacity: 0.38; transition: opacity 0.14s ease; }
 html.bzag-folder-focus #bzAgents .bzag-item.bzag-works { opacity: 1; }
 html.bzag-folder-focus #bzAgents .bzag-item.bzag-works .bzag-slot {
-  border-radius: 16px;
-  box-shadow: 0 0 0 2px var(--c), 0 0 16px color-mix(in srgb, var(--c) 55%, transparent);
+  /* A glow that follows the hexagon (a box-shadow would draw a square round it). */
+  filter: drop-shadow(0 0 5px var(--c)) drop-shadow(0 0 12px color-mix(in srgb, var(--c) 55%, transparent));
 }
 
 /* The Edit window: the picture choice and the folders it works in. */
@@ -778,8 +866,7 @@ html.bzag-folder-focus #bzAgents .bzag-item.bzag-works .bzag-slot {
 }
 
 /* The search status is interface chrome, not an agent identity swatch. */
-html[data-bz-agent] #bzSearchNote,
-html[data-bz-agent] .ob-see-board { color: var(--bzag-text, var(--bzag)) !important; }
+html[data-bz-agent] #bzSearchNote { color: var(--bzag-text, var(--bzag)) !important; }
 
 /* ── Two faces: the bots that spoke to each other (agents.js facesEl, agentTalk.ts) ──────────
    Owner, 2026-11-30: "you will see in the session. The two faces of a box that spoke to each
@@ -787,18 +874,17 @@ html[data-bz-agent] .ob-see-board { color: var(--bzag-text, var(--bzag)) !import
    edge so two faces read as two. Used in the panel's sessions, Talk's sessions drawer, the
    History tab and in the conversation itself. */
 .bz-faces { display: inline-flex; align-items: center; flex: 0 0 auto; vertical-align: middle; line-height: 1; }
-.bz-faces .bzag-av { position: relative; flex: 0 0 auto; display: block; width: var(--s, 24px); height: var(--s, 24px); border-radius: 50%; }
+.bz-faces .bzag-av { position: relative; isolation: isolate; flex: 0 0 auto; display: block; width: var(--s, 24px); height: var(--s, 24px); }
 .bz-faces .bzag-av + .bzag-av { margin-left: calc(var(--s, 24px) * -0.28); }
-.bz-faces .bzag-av::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; box-shadow: 0 0 0 2px #121212; pointer-events: none; }
+.bz-faces .bzag-av::before { content: ""; position: absolute; inset: -3px; z-index: -1; background: #121212; clip-path: polygon(50% 0%, 93.3013% 25%, 93.3013% 75%, 50% 100%, 6.6987% 75%, 6.6987% 25%); pointer-events: none; }
 .bz-faces .bzag-pic { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none; -webkit-user-drag: none; }
-.bz-faces .bzag-ring { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border-radius: 50%;
-  background: color-mix(in srgb, var(--c, #8a8a8a) 22%, #121212); border: 2px solid var(--c, #8a8a8a); }
+.bz-faces .bzag-ring { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  --hex-line: var(--c, #8a8a8a); --hex-fill: color-mix(in srgb, var(--c, #8a8a8a) 22%, #121212); }
 .bz-faces .bzag-face { font-size: calc(var(--s, 24px) * 0.5); line-height: 1; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", system-ui, sans-serif; }
 .bz-faces .bzag-initial { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-weight: 700; color: #d6d6d6; }
 .bz-faces .bzag-badge { position: absolute; right: -4px; bottom: -4px; width: calc(var(--s, 24px) * 0.5); height: calc(var(--s, 24px) * 0.5); object-fit: contain; pointer-events: none; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6)); }
-.bz-faces .bzag-gone .bzag-ring { border-style: dashed; }
-/* Two or three faces in one row: just the faces, each on a dark disc, overlapping a little. */
-.bz-faces-many .bzag-av { background: #121212; }
+.bz-faces .bzag-gone .bzag-ring { opacity: 0.75; }   /* a bot that has since been removed */
+/* Two or three faces in one row: just the faces, each on a dark hexagon, overlapping a little. */
 .bz-faces-many .bzag-av + .bzag-av { margin-left: calc(var(--s, 24px) * -0.2); }
 .bz-faces-many .bzag-badge { display: none; }
 .bz-faces .bz-faces-more { margin-left: 4px; font-size: 11px; font-weight: 700; color: #9a9a9a; }

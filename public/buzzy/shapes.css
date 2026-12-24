@@ -6,13 +6,17 @@
   --bzag-hi: color-mix(in srgb, var(--bz-accent) 72%, white);
   --bzag-hi-ink: #141414;
   --bz-accent-soft: color-mix(in srgb, var(--bz-accent) 16%, transparent);
+  /* Under the pointer a filled button keeps its colour and takes this line; an outlined one takes the
+     accent line. Never another yellow (owner, 2026-12-23: "Now you're using a different yellow for the
+     hover state. Never do that."; scripts/test-sweep-one-yellow.mjs). */
+  --bz-hover-line: #ffffff;
   --bz-yellow: var(--bz-accent) !important;
   --ob-yellow: var(--bz-accent) !important;
   --cm: var(--bz-accent) !important;
   --cm-text: var(--bzag-text, var(--bz-accent)) !important;
   --cm-soft: color-mix(in srgb, var(--bz-accent) 12%, #101010) !important;
 }
-:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="light"] { color-scheme: light; --bz-hover-line: #141414; }
 /* Scroll bars stay dark, quiet and visible (2026-11-30). Chrome, Brave, Edge and Safari draw a
    scrollbar-color thumb as a rounded pill, so they get a square thumb through their own scroll-bar
    parts instead (2026-12-16). Those parts are ignored on any element that sets scrollbar-color, so
@@ -121,6 +125,31 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important;
   border-radius: 0 !important;
 }
+/* Two press targets have no shape of their own: the straight rail at a phone's edge that opens the
+   agents (a hexagon as tall as the screen cut into the bee and the company on it), and the company
+   drop-down, which lies unseen over its hexagon and name. */
+#bzAgentsTab, #bzAgents select.bz-co-select { clip-path: none !important; }
+
+/* Pictures, and the boxes they sit in, have two corners cut off: top left and bottom right, the way
+   XGA cuts its boxes (owner, 2026-12-23: "you should be cutting off the edges on these pictures, like
+   the picture box. The edge should be cut… it's pretty similar to how XGA cuts the edges. But this is
+   to make it look sci-fi for beezilla"). .bz-cut cuts a picture. .bz-cut-box is a box with a line: a CSS
+   border would be cut off the slants, so the line is a frame laid over the box, and a picture inside can
+   run to the edge. --bz-cut is how deep the cut is, --cut-line and --cut-w the line's colour and width.
+   A clip also cuts a focus ring drawn outside the box: thicken the line instead. */
+.bz-cut, .bz-cut-box {
+  clip-path: polygon(var(--bz-cut, 18px) 0, 100% 0, 100% calc(100% - var(--bz-cut, 18px)), calc(100% - var(--bz-cut, 18px)) 100%, 0 100%, 0 var(--bz-cut, 18px));
+}
+.bz-cut-box { position: relative; border: 0; }
+.bz-cut-box::after {
+  --c: var(--bz-cut, 18px); --w: var(--cut-w, 1px); --i: calc(var(--c) + 0.41 * var(--w));
+  content: ""; position: absolute; inset: 0; z-index: 1; background: var(--cut-line, #3a3a3a); pointer-events: none;
+  clip-path: polygon(evenodd,
+    var(--c) 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%, 0 var(--c), var(--c) 0,
+    var(--i) var(--w), calc(100% - var(--w)) var(--w), calc(100% - var(--w)) calc(100% - var(--i)), calc(100% - var(--i)) calc(100% - var(--w)), var(--w) calc(100% - var(--w)), var(--w) var(--i), var(--i) var(--w));
+}
+@media (forced-colors: active) { .bz-cut-box::after { background: CanvasText; } }
+
 /* Search boxes and text boxes take the same elongated hexagon (owner, 2026-12-16: "make it so that the
    search box is the same shape as one of those buttons with the square edges"; 2026-12-21: "This should
    be the same for text boxes"). shapes.js marks every text field that draws its own box
@@ -227,7 +256,7 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   a[class*="btn"], a[class*="button"], a[class*="chip"], select):not(
   .bz-more-list > button, :has(> svg:only-child), :has(> img:only-child), [aria-label*="Close"], [aria-label*="close"],
   [aria-label*="Zoom"], [aria-label*="zoom"], .talk-icon, .bzcm-x, .bzap-x, .bzh-x, #bzGear,
-  .wb-tool, .wb-zoom button, #toolbar .tool, .bz-hex-icon, .bz-totop, .bzb-row, .bzag-add, .bzb-ex-name, .bzb-ex-chev,
+  .wb-tool, .wb-zoom button, #toolbar .tool, .bz-hex-icon, .bz-totop, .bzb-row, .bzag-add, #bzAgentsTab, .bzb-ex-name, .bzb-ex-chev,
   [role="tab"], .bz-tabs > button, .bz-places > button, .bz-chain > *) {
   padding-inline: calc(var(--bz-tip) + var(--bz-control-padding)) calc(var(--bz-tip-end, var(--bz-tip)) + var(--bz-control-padding)) !important;
 }

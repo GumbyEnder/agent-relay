@@ -228,18 +228,35 @@ a.ob-item { text-decoration: none; }
 #voiceToggle, #sessionsToggle { display: none !important; }
 
 /* ── Beside the box: the paper clip and the privacy control ─────────── */
-/* The paper clip and privacy keep the height of one line of the box and stay at the top
-   when the box grows (talk.html, --tb-h); their buttons are centred in that line. */
-.talk-extras { flex: 0 0 auto; align-self: flex-start; height: var(--tb-h); display: inline-flex; align-items: center; gap: 6px; padding-right: 4px; }
+/* The paper clip, See board and privacy are centred on the box while it is one line, and
+   move below it once it is open (talk.html, .is-open).
+   Every control beside or below the box is ONE height, --bar-ctl: these three, and on the open
+   board New conversation, Sell this orchestration and Fold away (owner, 2026-12-23: "All the
+   other buttons below got to be the same height instead of all sorts of different heights").
+   44px, the least a finger needs. */
+.talk-bar, .wb-tools { --bar-ctl: 2.75rem; }
+.talk-extras { flex: 0 0 auto; align-self: flex-start; min-height: var(--tb-h); margin-inline-start: auto; display: inline-flex; align-items: center; gap: 6px; padding-right: 4px; }
+.talk-bar.is-open .talk-extras { min-height: 0; }
 .talk-extras .talk-privacy { align-self: center; }
-.talk-extras .privacy-btn { margin-top: 0; height: 2.5rem; padding: 0 0.75rem; }
+.talk-extras .privacy-btn { margin-top: 0; height: var(--bar-ctl); padding: 0 0.75rem; }
+/* "See board", while the board is folded (voice-stage.js paintSeeBoard): dressed like its neighbours. */
+.ob-see-board {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; box-sizing: border-box;
+  height: var(--bar-ctl, 2.75rem); min-height: 0; margin: 0; padding: 0 0.75rem;
+  border: 1px solid #2c2c2c; background: #1a1a1a; color: #e6e6e6;
+  font: inherit; font-size: 0.8rem; font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+.ob-see-board svg { width: 1.05rem; height: 1.05rem; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.ob-see-board:hover { background: #1a1a1a; border-color: var(--bz-accent); }
+.ob-see-board:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; }
+.ob-see-board[hidden] { display: none; }
 .talk-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  width: 2.5rem;
-  height: 2.5rem;
+  width: var(--bar-ctl, 2.75rem);
+  height: var(--bar-ctl, 2.75rem);
   min-height: 0;
   margin: 0;
   padding: 0;
@@ -250,7 +267,7 @@ a.ob-item { text-decoration: none; }
   cursor: pointer;
 }
 .talk-icon svg { width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.talk-icon:hover, .talk-icon[aria-expanded="true"] { color: var(--bzag-text, var(--bz-accent)); border-color: #4a3b0a; }
+.talk-icon:hover, .talk-icon[aria-expanded="true"] { background: #1a1a1a; color: var(--bzag-text, var(--bz-accent)); border-color: var(--bz-accent); }
 .talk-icon:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; }
 
 /* Only the open shared Idea Board. The original Talk bar goes back to its
@@ -264,7 +281,7 @@ a.ob-item { text-decoration: none; }
 #obBoard .wb-dock { grid-area: 1 / 1 / 2 / -1; min-width: 0; order: 0; }
 #obBoard .wb-dock #chatInput { min-width: 0; }
 #obBoard .wb-dock .talk-field:focus-within { outline: 2px solid var(--ob-yellow); }
-#obBoard .wb-title { grid-area: 2 / 1; min-height: 0; }
+#obBoard .wb-title { grid-area: 2 / 1; align-self: center; min-height: 0; }
 #obBoard .wb-tools {
   position: relative;
   grid-area: 2 / 2;
@@ -283,8 +300,9 @@ a.ob-item { text-decoration: none; }
 #obBoard .wb-tools .talk-icon { width: 2.25rem; height: 2.25rem; }
 #obBoard .wb-tools .wb-btn {
   --bz-control-padding: .25em;
+  box-sizing: border-box;
   font-size: .8rem;
-  min-height: 2.25rem;
+  min-height: var(--bar-ctl);
   justify-content: center;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -292,15 +310,14 @@ a.ob-item { text-decoration: none; }
 }
 #obBoard .wb-tools .wb-fold {
   margin-inline-start: auto;
-  min-height: 2.75rem;
-  border: 0;
+  border: 1px solid var(--ob-yellow);
   font-size: .95rem;
   font-weight: 750;
   background: var(--ob-yellow);
   color: var(--bz-accent-ink, #141414);
 }
+#obBoard .wb-tools .wb-fold:hover { border-color: var(--bz-hover-line, #fff); background: var(--ob-yellow); color: var(--bz-accent-ink, #141414); }
 #obBoard .wb-tools .wb-fold .wb-btn-label { display: inline; }
-#obBoard .wb-tools .wb-fold:hover { filter: brightness(1.12); }
 /* The ring sits inside the button, so it shows within the shared hexagon. Focus never
    turns a button into a box: no clip-path override here (test-one-style.mjs). */
 #obBoard .wb-tools button:focus-visible {
@@ -340,7 +357,9 @@ a.ob-item { text-decoration: none; }
 /* Search results: pictures look like pictures, music shows its waveform. */
 .bz-results-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 .bz-media-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; grid-column: 1 / -1; }
-.bz-hit-img { position: relative; display: block; border-radius: 12px; overflow: hidden; background: #111; border: 1px solid #242424; aspect-ratio: 1 / 1; }
+.bz-hit-img { --bz-cut: 14px; position: relative; display: block; overflow: hidden; background: #111; aspect-ratio: 1 / 1; }   /* cut corners: shapes.css .bz-cut-box */
+.bz-hit-img:hover { --cut-line: var(--ob-yellow); }
+.bz-hit-img:focus-visible { outline: 0; --cut-line: var(--ob-yellow); --cut-w: 3px; }
 .bz-hit-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .bz-hit-img .bz-hit-cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 10px 8px; font-size: 0.8rem; color: #fff; background: linear-gradient(transparent, rgba(0, 0, 0, 0.75)); }
 .bz-hit-track { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px; background: #141414; border: 1px solid #242424; }
@@ -449,8 +468,6 @@ a.ob-item { text-decoration: none; }
   .bz-tabrow .bz-tabs, .bz-tabrow .bz-places { display: contents; }
   .bz-head .bz-browse { padding-right: 0; }
   .talk-extras { gap: 4px; padding-right: 0; }
-  .talk-icon, .talk-extras .privacy-btn { height: 2.3rem; }
-  .talk-icon { width: 2.3rem; }
 }
 /* ── A phone: the places row ends above the gear, never under it ────────
    The settings gear (nav.js #bzDock) floats 16px in from the bottom-right and is
@@ -498,11 +515,14 @@ a.ob-item { text-decoration: none; }
 @media (max-width: 520px) {
   .ob-start .talk-bar { flex-wrap: wrap; row-gap: 6px; }
   .ob-start .talk-bar .talk-field { flex: 1 1 calc(100% - 4.4rem); }
-  .ob-start .talk-bar .talk-extras { flex: 1 0 100%; justify-content: flex-end; height: auto; }
+  .ob-start .talk-bar .talk-extras { flex: 1 0 100%; flex-wrap: wrap; justify-content: flex-end; min-width: 0; min-height: 0; }
   .bz-search-tools .bz-share-btn > span { display: none; }
   .bz-search-tools .bz-share-btn { padding: 0.2rem 0.5rem; }
   .ob-item { flex-direction: column; }
   .ob-item-tools { justify-content: flex-start; }
+}
+@media (max-width: 360px) {
+  .ob-see-board svg { display: none; }   /* its words are what says what it does */
 }
 .bz-tabrow.hidden { display: none; }
 

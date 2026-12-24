@@ -295,6 +295,26 @@ await ok("the board in front of a new conversation ('talk') can be shared withou
   assert.ok(!html.includes("Conversation"));
 });
 
+await ok("\"Who it serves\" never goes out with a link, not even with one made before it was left out", async () => {
+  // Owner, 2026-11-20: "that needs to be obfuscated whenever something is shared with somebody else".
+  const secret = "A grandmother in Moosomin on a small pension";
+  await saveBoard("u5", "talk", [card("w1", { kind: "person", title: "Who it serves", body: secret }), card("t1", { title: "Loose idea", body: "just a note" })], [{ id: "l1", from: "w1", to: "t1" }]);
+  const pre = await route("u5", "GET", "preview", undefined, "board=talk");
+  assert.ok(!JSON.stringify(pre.body).includes("Moosomin"));
+  assert.ok((pre.body.notIncluded as string[]).some((t) => /Who it serves/.test(t)), "and the window says so");
+  const r = await route("u5", "POST", "", { board: "talk", confirm: true });
+  const token = tokenOf((r.body.share as { url: string }).url);
+  const { html } = await readPublicPage(sql, token);
+  assert.ok(html.includes("Loose idea") && !html.includes("Moosomin"));
+  const kept = await db.query("SELECT snapshot::text AS t FROM buzzy_page_shares WHERE token = $1", [token]);
+  assert.ok(!(kept.rows[0] as { t: string }).t.includes("Moosomin"), "nor is it in the copy that is kept");
+  await db.query("UPDATE buzzy_page_shares SET snapshot = jsonb_set(snapshot, '{cards}', (snapshot->'cards') || $2::jsonb) WHERE token = $1",
+    [token, JSON.stringify([{ id: "w1", kind: "person", title: "Who it serves", body: secret, url: "", to: [] }])]);
+  const old = await readPublicPage(sql, token);
+  assert.equal(old.status, 200);
+  assert.ok(old.html.includes("Loose idea") && !old.html.includes("Moosomin"), "an older copy that holds it does not show it");
+});
+
 await ok("a page too big to read is refused", async () => {
   await session("sess_huge", "u6");
   const cards = Array.from({ length: 160 }, (_, i) => card("h" + i, { title: "t" + i, body: "x".repeat(4000), y: i }));

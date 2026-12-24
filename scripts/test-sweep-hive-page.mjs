@@ -35,8 +35,8 @@ const ok = (yes, what, more = "") => { if (yes) { passed += 1; console.log("ok  
   const mixes = [[0], [1], [2], [3], [4], [5], [2, 1, 0, 1], [5, 5, 5], [5, 4, 3, 2, 1, 0], [0, 0, 0, 0, 0, 0, 0], [3, 0, 5, 1, 2, 2, 0, 4, 1, 0, 5, 3]];
   let over = 0, apartToo = 0, out = 0, far = 0, slow = 0, tallest = 0;
   for (const room of rooms) for (const mix of mixes) {
-    const A = Math.max(264, Math.min(304, room / 4.12)), wide = room / A, t0 = Date.now(), plan = sums.honeycomb(mix, wide);
-    slow = Math.max(slow, Date.now() - t0);
+    const A = Math.max(264, Math.min(304, room / 4.12)), wide = room / A, t0 = process.cpuUsage(), plan = sums.honeycomb(mix, wide);
+    slow = Math.max(slow, Math.round(process.cpuUsage(t0).user / 1000));      // its own work, not how busy the machine is
     if (plan.clusters.length !== mix.length || plan.clusters.some((c, i) => !c || c.length !== mix[i] + 1)) { out += 1; continue; }
     const all = plan.clusters.flatMap((cells, k) => cells.map((c, j) => ({ ...c, k, j })));
     for (const c of all) {

@@ -25,15 +25,15 @@
 .pv-icons svg { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 /* Icons alone were a guessing game (owner, Nov 2026): say the mode out loud.
    Under 520px the word would squeeze the prompt bar, so the tooltip carries it. */
-.pv-label { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.01em; white-space: nowrap; }
+.pv-label { font-size: 0.8rem; font-weight: 600; letter-spacing: 0.01em; white-space: nowrap; }
 @media (max-width: 520px) { .pv-label { display: none; } }
 /* Open is green, Advocate is yellow, Lockdown is red: the button, the picker's slider, the pill. */
 .privacy-btn[data-mode="open"] { color: #5FD38D; }
 .privacy-btn[data-mode="advocate"] { color: #FFC107; }
 .privacy-btn[data-mode="lockdown"] { color: #FF8A80; }
-.privacy-btn[data-mode="open"]:hover, .privacy-btn[data-mode="open"][aria-expanded="true"] { color: #8FE8B2; border-color: #2E9E5B; }
-.privacy-btn[data-mode="advocate"]:hover, .privacy-btn[data-mode="advocate"][aria-expanded="true"] { color: #FFD54F; border-color: #6B5410; }
-.privacy-btn[data-mode="lockdown"]:hover, .privacy-btn[data-mode="lockdown"][aria-expanded="true"] { color: #FFA8A0; border-color: #8E2A2E; }
+.privacy-btn[data-mode="open"]:hover, .privacy-btn[data-mode="open"][aria-expanded="true"] { color: #5FD38D; border-color: #5FD38D; }
+.privacy-btn[data-mode="advocate"]:hover, .privacy-btn[data-mode="advocate"][aria-expanded="true"] { color: #FFC107; border-color: #FFC107; }
+.privacy-btn[data-mode="lockdown"]:hover, .privacy-btn[data-mode="lockdown"][aria-expanded="true"] { color: #FF8A80; border-color: #FF8A80; }
 .privacy-btn[data-mode="open"]:focus-visible { outline-color: #5FD38D; }
 .privacy-btn[data-mode="advocate"]:focus-visible { outline-color: #FFC107; }
 .privacy-btn[data-mode="lockdown"]:focus-visible { outline-color: #FF8A80; }
@@ -136,9 +136,9 @@
 :root[data-theme="light"] .privacy-btn[data-mode="open"] { color: #1E7B45; }
 :root[data-theme="light"] .privacy-btn[data-mode="advocate"] { color: #8A6D00; }
 :root[data-theme="light"] .privacy-btn[data-mode="lockdown"] { color: #C62828; }
-:root[data-theme="light"] .privacy-btn[data-mode="open"]:hover, :root[data-theme="light"] .privacy-btn[data-mode="open"][aria-expanded="true"] { color: #145C33; border-color: #2E9E5B; }
-:root[data-theme="light"] .privacy-btn[data-mode="advocate"]:hover, :root[data-theme="light"] .privacy-btn[data-mode="advocate"][aria-expanded="true"] { color: #6B5300; border-color: #C99A00; }
-:root[data-theme="light"] .privacy-btn[data-mode="lockdown"]:hover, :root[data-theme="light"] .privacy-btn[data-mode="lockdown"][aria-expanded="true"] { color: #9B1C1C; border-color: #D14343; }
+:root[data-theme="light"] .privacy-btn[data-mode="open"]:hover, :root[data-theme="light"] .privacy-btn[data-mode="open"][aria-expanded="true"] { color: #1E7B45; border-color: #1E7B45; }
+:root[data-theme="light"] .privacy-btn[data-mode="advocate"]:hover, :root[data-theme="light"] .privacy-btn[data-mode="advocate"][aria-expanded="true"] { color: #8A6D00; border-color: #8A6D00; }
+:root[data-theme="light"] .privacy-btn[data-mode="lockdown"]:hover, :root[data-theme="light"] .privacy-btn[data-mode="lockdown"][aria-expanded="true"] { color: #C62828; border-color: #C62828; }
 :root[data-theme="light"] .privacy-btn[data-mode="open"]:focus-visible { outline-color: #1E7B45; }
 :root[data-theme="light"] .privacy-btn[data-mode="advocate"]:focus-visible { outline-color: #8A6D00; }
 :root[data-theme="light"] .privacy-btn[data-mode="lockdown"]:focus-visible { outline-color: #C62828; }
