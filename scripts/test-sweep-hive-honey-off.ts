@@ -204,7 +204,7 @@ await part("What the screens are told", async () => {
   const done = (await gettingStartedRoute(sql, id, "PUT", "", { done: true }, new URLSearchParams())).body as { honey: { given: number } | null };
   check("finishing brings none", !done.honey?.given && (await honeyIn(sql, id)) === 80, done.honey);
   const js = readFileSync(new URL("../public/buzzy/hive.js", import.meta.url), "utf8") + readFileSync(new URL("../public/buzzy/privacy-page.js", import.meta.url), "utf8") + readFileSync(new URL("../public/buzzy/getting-started.js", import.meta.url), "utf8");
-  check("and the pages read it", /honey\.off/.test(js) && /body\.honey === false/.test(js) && /honeyOn === false/.test(js));
+  check("and the pages read it", /honey\.off/.test(js) && /body\.honey === false/.test(js) && /honeyOn !== true/.test(js));
 });
 
 await part("Another agent, with the helper", async () => {

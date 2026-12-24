@@ -190,7 +190,7 @@ await page.click('#bzAgents .bzag-item[data-agent="bzilla"]');
 await page.waitForSelector("#bzAgentPanel:not([hidden])");
 check("BeeZilla's panel takes the Hive's place", !(await hiveNow()).win);
 await page.evaluate(() => window.BeeZillaAgents.closePanel());
-const hiveRoute = await api("POST", "/api/buzzy/hive", { kind: "ask", body: "x" });
+const hiveRoute = await api("POST", "/api/buzzy/agents/talk", { kind: "ask", body: "x" });
 check("nothing can be written to the Hive from a page", hiveRoute.status >= 400, { status: hiveRoute.status });
 
 // ── Two agents with a job ─────────────────────────────────────────────────────
@@ -329,11 +329,13 @@ await shot("hive-3-open");
 await api("PUT", "/api/buzzy/privacy", { mode: "lockdown" });
 await page.waitForFunction(() => /Lockdown is on/.test(document.querySelector("#bzHive .bzh-empty")?.textContent || ""), null, { timeout: 12000 }).catch(() => {});
 h = await hiveNow();
-check("in Lockdown the Hive says that Lockdown is on, and shows nothing else", h.empty === "Lockdown is on, so nothing goes to the Hive." && h.lines.length === 0, h);
+const trade = () => page.evaluate(() => { const a = document.querySelector("#bzHive .bzh-trade"); return { shown: !!a.getClientRects().length, href: a.getAttribute("href"), says: a.textContent }; });
+check("in Lockdown the Hive says that Lockdown is on, and shows nothing else", h.empty === "Lockdown is on, so nothing goes to the Hive." && h.lines.length === 0 && !(await trade()).shown, h);
 await shot("hive-3b-lockdown");
 await api("PUT", "/api/buzzy/privacy", { mode: "advocate" });
 await page.waitForFunction(() => document.querySelectorAll("#bzHive .bzh-msg").length >= 6, null, { timeout: 12000 }).catch(() => {});
 check("out of Lockdown the Hive is as it was", (await hiveNow()).lines.length === 6);
+{ const t = await trade(); check("the window leads to the page where other people's BeeZillas are", t.shown && t.href === "/buzzy/hive" && /^Trade with other people’s BeeZillas/.test(t.says), t); }
 await page.click("#bzHive .bzh-x");
 h = await hiveNow();
 check("its X closes it and the keyboard is back on the piece", !h.win && /bzag-peek/.test(h.focus), h);

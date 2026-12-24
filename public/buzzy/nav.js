@@ -377,6 +377,19 @@
       "#bzGear[aria-expanded='true'] svg{transform:rotate(45deg)}",
       "#bzGear:focus-visible{outline:2px solid var(--bz-accent);outline-offset:3px}",
       "@media (prefers-reduced-motion:reduce){#bzGear svg,#bzSettings .bzs-bar span{transition:none}}",
+      // The mode's sign lies on the gear's own corner and takes no room of its own. Its shape says it as well as
+      // its colour: a lock, a shield, a globe.
+      "#bzModeSign{position:absolute;right:-7px;top:-9px;display:flex;align-items:center;justify-content:center;width:26px;height:26px;background:#0a0a0a;clip-path:polygon(50% 0%,93.3013% 25%,93.3013% 75%,50% 100%,6.6987% 75%,6.6987% 25%);pointer-events:none}",
+      "#bzModeSign svg{width:16px;height:16px}",
+      "#bzModeSign svg,#bzSettings .bzs-mode svg{display:block;fill:none;stroke:currentColor;stroke-width:2.4}",
+      "#bzModeSign[data-mode='lockdown'],#bzSettings .bzs-mode[data-mode='lockdown']{color:#ff8a80}",
+      "#bzModeSign[data-mode='advocate'],#bzSettings .bzs-mode[data-mode='advocate']{color:#ffc107}",
+      "#bzModeSign[data-mode='open'],#bzSettings .bzs-mode[data-mode='open']{color:#5fd38d}",
+      "#bzSettings .bzs-mode{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 4px;font-size:17px;font-weight:700}",
+      "#bzSettings .bzs-mode svg{width:22px;height:22px}",
+      "#bzSettings .bzs-mode .bzs-muted{flex:1 1 100%;font-weight:400}",
+      "@media (max-width:640px){html:has(#bzAskBar.on) #bzModeSign{display:none}}",   // with the gear (ask-bar.css)
+      "@media (forced-colors:active){#bzModeSign{clip-path:none;border:1px solid CanvasText}}",
       "#bzMicLive{display:inline-flex;align-items:center;gap:8px;box-sizing:border-box;height:36px;padding:0 6px 0 12px;border-radius:999px;border:1px solid color-mix(in srgb, var(--bz-accent) 30%, #141414);background:color-mix(in srgb, var(--bz-accent) 5%, #141414);color:var(--bzag-text, var(--bz-accent));font-size:13px;font-weight:700;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.45)}",
       "#bzMicLive .bz-mic-dot{width:8px;height:8px;border-radius:50%;background:#ff5a5a;box-shadow:0 0 0 3px rgba(255,90,90,.2)}",
       "#bzMicLive.paused .bz-mic-dot{background:#9a9a9a;box-shadow:none}",
@@ -404,6 +417,7 @@
       "#bzSettings .bzs-name + .bzs-row,#bzSettings .bzs-email + .bzs-row,#bzSettings .bzs-row + .bzs-row{margin-top:12px}",
       "#bzSettings .bzs-row > .bzs-btn,#bzSettings .bzs-row > a.bzs-link{flex:0 0 auto;white-space:nowrap}",
       "#bzSettings .bzs-row > .bzs-muted{flex:1 1 auto;min-width:0}",
+      "@media (max-width:360px){#bzSettings .bzs-row{flex-wrap:wrap}#bzSettings .bzs-row > .bzs-muted{flex:1 1 9em}}",   // a wide font pushed Log out over the edge
       "#bzSettings a.bzs-link{display:inline-flex;align-items:center;min-height:44px;color:var(--bzag-text, var(--bz-accent));text-decoration:none;font-size:16px;font-weight:600;white-space:nowrap}",
       "#bzSettings a.bzs-link:hover{text-decoration:underline}",
       "#bzSettings .bzs-btn{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:0;min-width:0;margin:0;box-shadow:none;padding:6px 12px;border-radius:8px;border:1px solid #333;background:#1b1b1b;color:#e8e8e8;font:inherit;font-size:13px;font-weight:600;text-decoration:none;cursor:pointer}",
@@ -426,6 +440,8 @@
       "#bzSettings .bzs-muted{font-size:16px;line-height:1.4;color:#bdbdbd;margin:0}",
       // Phone width: the corner insets match the 16px page gutter, and the panel's
       // buttons grow to thumb size (Talk asks for 48px targets on a phone).
+      // The narrowest phones: the kinds above the Inspiration wall stop short of the gear, which lay on one of them.
+      "@media (max-width:360px){.bz-insp-kinds{padding-inline-end:52px!important}}",
       "@media (max-width:640px){#bzDock{right:16px;bottom:16px}#bzSettings{right:16px;bottom:72px;max-height:calc(100vh - 100px)}#bzSettings .bzs-close{width:40px;height:40px}#bzSettings .bzs-btn{min-height:40px;padding:8px 14px}#bzMicLive button{height:32px}}",
       // The Feedback pill (CR-6) wears the class the Ask pill had, and its panel opens
       // under the header. Minimised it docks bottom-LEFT, the app's corner for folded
@@ -645,7 +661,7 @@
       // side, the gear and the bar with a question from BeeZilla. The name row stays, and so does the live-mic pill when a microphone is on.
       // (#bzAgentsTab is the helpers' thin strip on a phone: it lay over the Back button. The room for either is agents.css's,
       // which comes later, hence the name three times.)
-      "html.bz-on-getting-started :is(#bzHead,#bzNav,#bzAgents,#bzAgentsTab,#bzGear,#bzSettings,#bzAskBar){display:none!important}",
+      "html.bz-on-getting-started :is(#bzHead,#bzNav,#bzAgents,#bzAgentsTab,#bzGear,#bzModeSign,#bzSettings,#bzAskBar){display:none!important}",
       "html.bz-on-getting-started.bz-on-getting-started.bz-on-getting-started{padding-left:0!important;scroll-padding-left:0!important}",
       // Memory, on a phone: the head is 441px of a 664px screen (the composer's wrapped
       // second row, See board, the search's status line, the twelve-link places row), and
@@ -1068,6 +1084,10 @@
       try {
         window.localStorage.removeItem("bz_plan");
         window.localStorage.removeItem("bz_honey");
+        // The mode (privacy.js) is kept with its account's id. Without one, nobody could tell later
+        // whose it was, so it isn't left for the next person who signs in here.
+        if (window.localStorage.getItem("bz.privacy.owed") === "1") window.localStorage.removeItem("bz.privacy.owed");
+        if (!window.localStorage.getItem("bz.privacy.for")) window.localStorage.removeItem("bz.privacy");
       } catch (err) { /* private mode: nothing was stored */ }
       window.location.href = "/buzzy/";
     }).catch(function () {
@@ -2307,6 +2327,13 @@
       '<div class="bzs-muted">You\u2019re not signed in.</div>',
       '<div class="bzs-row" style="margin-top:12px"><a class="bzs-btn primary" href="/buzzy/landing">Sign in</a></div>',
       "</div>",
+      // First: the main privacy setting, with the mode they are on, and what BeeZilla may do without
+      // asking (issue #874).
+      '<div class="bzs-sec" data-bzs="privacy">',
+      '<div class="bzs-h" role="heading" aria-level="3">Privacy and approvals</div>',
+      '<div class="bzs-mode" id="bzsMode" hidden></div>',
+      '<div class="bzs-row"><span class="bzs-muted">What stays private, and what BeeZilla asks first</span><a class="bzs-link" href="/buzzy/privacy">Open</a></div>',
+      "</div>",
       '<div class="bzs-sec" data-bzs="account">',
       '<div class="bzs-h" role="heading" aria-level="3">Account</div>',
       '<div class="bzs-name"></div>',
@@ -2343,11 +2370,6 @@
       '<div class="bzs-sec" data-bzs="planner">',
       '<div class="bzs-h" role="heading" aria-level="3">Planner</div>',
       '<div class="bzs-row"><span class="bzs-muted">What BeeZilla repeats, and when</span><a class="bzs-link" href="/buzzy/planner">Open</a></div>',
-      "</div>",
-      // The main privacy setting, and what BeeZilla may do without asking (issue #874).
-      '<div class="bzs-sec" data-bzs="privacy">',
-      '<div class="bzs-h" role="heading" aria-level="3">Privacy and approvals</div>',
-      '<div class="bzs-row"><span class="bzs-muted">What stays private, and what BeeZilla asks first</span><a class="bzs-link" href="/buzzy/privacy">Open</a></div>',
       "</div>",
       // Getting started, for whoever skipped it or wants to look again (gettingStarted.ts opens it by
       // itself only once, and only for somebody new).
@@ -2566,10 +2588,50 @@
       });
     }
 
+    // ── The mode, on every page: a small sign on the gear's corner, and by name in its panel ──
+    // privacy.js holds it and says when it changes. The sign is a picture on the gear, not a button of
+    // its own: the gear says it in words and leads to where it is changed.
+    var sign = document.createElement("span");
+    sign.id = "bzModeSign";
+    sign.setAttribute("aria-hidden", "true");
+    sign.hidden = true;
+    dock.insertBefore(sign, gear.nextSibling);
+    function paintMode() {
+      var M = window.BeeZillaMode;
+      if (!M) return;
+      var mode = M.get(), name = M.words(mode).label, line = document.getElementById("bzsMode");
+      sign.setAttribute("data-mode", mode);
+      sign.innerHTML = M.icon(mode);
+      sign.hidden = gear.hidden;
+      gear.title = "Settings. Your mode is " + name;
+      gear.setAttribute("aria-label", "Settings. Your mode is " + name);
+      line.hidden = false;
+      line.setAttribute("data-mode", mode);
+      line.innerHTML = M.icon(mode);   // privacy.js's own drawing
+      line.appendChild(document.createTextNode("You\u2019re on " + name));
+      var unsaved = M.unsaved();
+      if (unsaved) {
+        var more = document.createElement("div");
+        more.className = "bzs-muted";
+        more.textContent = unsaved;
+        line.appendChild(more);
+      }
+    }
+    ["bz:mode-ready", "bz:privacy", "bz:mode-unsaved"].forEach(function (type) { window.addEventListener(type, paintMode); });
+    var modeAsked = false;
+    function loadMode() {
+      if (modeAsked || window.BeeZillaMode) return;
+      modeAsked = true;
+      var s = document.createElement("script");
+      s.src = "/buzzy/privacy.js";   // Talk has a tag of its own, early; it counts once either way
+      document.head.appendChild(s);
+    }
+
     dock.syncPage = function () {
       var hide = onSignInPage();
       gear.hidden = hide;
-      if (hide) close(false);
+      if (hide) { sign.hidden = true; close(false); }
+      else { loadMode(); paintMode(); }
     };
     dock.syncPage();
     micPill(live);

@@ -8,8 +8,8 @@
  *
  * How it holds together:
  *   - one step at a time. The big yellow button goes on. Where something is still to choose it is grey and
- *     says what going on comes to: "Keep Advocate", "Leave it at 0 for now". "They have to make the choice"
- *     (owner), and nobody has it made for them without a word;
+ *     says so. "They have to make the choice" (owner): the mode has to be picked before going on, with
+ *     nothing ticked and Advocate marked as recommended. The amount may stay at 0, and the button says that;
  *   - "Talk about this" beside it. What somebody types or says goes to the server first (…/say), which
  *     answers with a button to press when the words clearly name one. press() then presses that very
  *     button, so talking can do nothing the page can't, and Open still asks its question;
@@ -90,24 +90,24 @@
   // page doesn't say BeeZilla will tell you (owner, 2026-12-23: "that's almost giving you a guarantee").
   var PAGES = {
     welcome: function () {
-      return idea("16-smiling", "Welcome", "BeeZilla is always on, and works on your behalf.", [
+      return idea("16-smiling", "Welcome", "BeeZilla is an agent that works for you.", [
         el("p", "You say what you need, and it gets to work."),
-        el("p", "If you let it, it also looks for better ways for you in the background.")
+        el("p", "If you let it, it also looks for better ways for you in the background. That stays off until you choose how much.")
       ]);
     },
     privacy: function () {
       var out = [["health", "Health"], ["religion", "Religion"], ["family", "Family"], ["politics", "Politics"], ["home", "Home"]];
-      return idea("17-attentive", "Our philosophy", "It protects you as if someone wanted to harm you.", [
-        el("p", "Unless you ask, BeeZilla stays out of your:"),
+      return idea("17-attentive", "Our philosophy", "We build it as if someone wanted to harm you.", [
+        el("p", "Unless you bring them up, BeeZilla is meant to stay out of your:"),
         el("ul.gs-out", out.map(function (o) { return el("li", icon(o[0]), o[1]); })),
-        el("p", "It is meant to help with your work. It does not go looking for what could be used against you.")
+        el("p", "When it works by itself it leaves out what looks private. It can miss some.")
       ]);
     },
     control: function () {
       return idea("12-content", "Our philosophy", "You decide everything.", [
         el("p", "BeeZilla may leave a note at the side of your board when something could cost you privacy. It does not get in your way."),
         el("p", el("strong", "It won’t stop you, because the choice is always yours.")),
-        el("p", "BeeZilla puts what you want ahead of what we want, wherever legally possible.")
+        el("p", "What you want is meant to come before what we want. That is what we aim for, not a guarantee.")
       ]);
     },
     // Only on the download page, to read. Owner: "We want to explain to them lockdown versus advocate versus
@@ -117,7 +117,7 @@
         el("p", "You pick one when you start. You can change it any time."),
         el("ul.gs-read", MODES.map(function (m) {
           return el("li", { "data-mode": m.id }, el("span.gs-mode-top", face(m.pic), el("span", el("b", m.name), el("i", m.tag))), el("p", m.says),
-            m.id === "lockdown" ? el("p", "What you write still goes to the AI company that answers you, unless that AI runs on your own computer.") : null,
+            m.id === "lockdown" ? el("p", "What you write still goes to the AI company that answers you, unless that AI runs on your own computer. What you say out loud goes to an AI too. On the website, your work stays in your BeeZilla account.") : null,
             m.id === "open" ? el("p", "Open is on the website, not in the app.") : null);
         }))
       ]);
@@ -125,9 +125,9 @@
   };
   var MODES = [
     { id: "lockdown", name: "Lockdown", pic: "15-neutral", tag: "The most private",
-      says: "Nothing of yours is shared, nothing is looked up, and nothing goes to the Hive. This limits what BeeZilla can do for you." },
+      says: "Nothing of yours is shared, nothing is looked up, and nothing goes to the Hive. What you write still goes to the AI that answers you. BeeZilla can do less for you this way." },
     { id: "advocate", name: "Advocate", pic: "16-smiling", tag: "Recommended",
-      says: "Your work stays private. BeeZilla looks for ways to help you do more with less, and asks before anything leaves." },
+      says: "Your work stays yours. BeeZilla can look things up on the web, and look for ways to help you do more with less. What it thinks of by itself, it asks you about before anything leaves." },
     { id: "open", name: "Open", pic: "02-joy", tag: "Shared with everyone",
       says: "Everyone on BeeZilla can see your boards, build on them and send changes back. Best in a separate account, with nothing sensitive in it." }
   ];
@@ -189,21 +189,30 @@
     mode: null, modeChosen: false, asking: false, openHere: true, confirm: "",
     share: null, shareChosen: false, choices: [], pillars: [],
     keyOpen: false, providers: null, keyNote: "", honey: null, ended: false,
-    log: [], session: null, waiting: false, hint: "", going: false
+    log: [], session: null, waiting: false, hint: "",
+    nudged: false, modeStuck: false   // asked to pick a mode; saving one failed, so nobody is held at it
   };
   var alive = function () { return root.isConnected; };
   var stepId = function () { return S.steps[S.at] ? S.steps[S.at].id : "welcome"; };
   var talk = null;      // the box beside the step: { log, qs, input, mic, hint }
 
   // ── what a step still waits for ────────────────────────────────────────
-  // Only the mode and the AI use are choices ("They have to make the choice"); going on is always there, and
-  // the big button says what that comes to. Everybody starts on Advocate and at 0.
+  // Only the mode and the AI use are choices ("They have to make the choice"). The mode comes first: nothing
+  // after it opens before one is picked. The amount may stay at 0, where everybody starts. "Skip for now"
+  // is always there.
+  function needsMode() { return S.signedIn && !S.modeChosen && !!S.mode && !S.modeStuck; }
+  function mustPick() { return stepId() === "mode" && needsMode(); }
   function undecided() { return (stepId() === "mode" && !S.modeChosen) || (stepId() === "share" && !S.shareChosen); }
 
   // ── going from step to step ────────────────────────────────────────────
   function goTo(i) {
     if (i < 0 || i >= S.steps.length) return;
+    if (i > indexOf("mode") && needsMode()) {
+      if (mustPick()) { nudge(); return; }
+      i = indexOf("mode");
+    }
     S.seen[stepId()] = true;
+    S.nudged = false;
     S.at = i; S.asking = false; S.keyOpen = false; S.ended = false; S.log = []; S.hint = "";
     // Kept on the account, so it goes on here on another computer. Nobody waits for it.
     if (S.signedIn) api("PUT", "/api/buzzy/getting-started", { step: stepId() });
@@ -216,19 +225,13 @@
     if (S.at < S.steps.length - 1) { goTo(S.at + 1); return Promise.resolve(); }
     return finish();
   }
-  /** The big button. "Keep Advocate" is a choice like the other two, so it is saved as one. */
-  function forward() {
-    if (S.going) return Promise.resolve();
-    if (stepId() !== "mode" || S.modeChosen || !S.mode) return next();
-    S.going = true;
-    // Whatever becomes of saving it, that is the mode they are on: nobody is held here.
-    return saveMode({ mode: S.mode }).then(function () { S.going = false; return alive() ? next() : null; });
-  }
+  /** The big button, or the arrows, with no mode picked: it says what is missing, and where. */
+  function nudge() { S.nudged = true; draw(false); focusOn(".gs-modes button"); }
   function goWords() {
     var open = undecided();
     if (!S.signedIn && S.at === 2) return "Sign in to go on";
-    if (open && stepId() === "mode" && S.mode) return "Keep " + MODE_NAME[S.mode];
-    if (open && stepId() === "share" && S.choices.length) return "Leave it at 0 for now";
+    if (mustPick()) return "Pick one";
+    if (open && stepId() === "share" && S.choices.length) return "Leave it at 0";
     return open ? "Skip this" : S.at === S.steps.length - 1 ? "Done" : S.at ? "Next" : "Let’s go";
   }
   // A link pressed for them: the page shell sees it like any other link.
@@ -266,11 +269,12 @@
       if (!alive()) return { ok: false };
       if (!res.ok) {
         if (res.body.code === "not_available_here") { S.openHere = false; S.asking = false; }
-        if (res.body.code === "confirm_needed") { S.confirm = res.body.confirm || S.confirm; S.asking = true; }
+        else if (res.body.code === "confirm_needed") { S.confirm = res.body.confirm || S.confirm; S.asking = true; }
+        else S.modeStuck = true;
         draw(false);
         return { ok: false, says: errorOf(res) };
       }
-      S.mode = body.mode; S.modeChosen = true; S.asking = false;
+      S.mode = body.mode; S.modeChosen = true; S.asking = false; S.nudged = false;
       // The privacy button on Talk, and what this browser remembers, follow (privacy.js).
       try { localStorage.setItem("bz.privacy", body.mode); } catch (e) { /* private mode */ }
       try { window.dispatchEvent(new CustomEvent("bz:privacy", { detail: { mode: body.mode } })); } catch (e) { /* old browsers */ }
@@ -323,12 +327,13 @@
     mode: function () {
       return wide("Your mode", "How private should BeeZilla be?", [
         el("p", S.modeChosen ? "You can change this any time." : "This one is yours to choose. You can change it any time."),
-        el("div.gs-modes.bz-chain.bz-chain-even", { role: "group", "aria-label": "Mode" }, MODES.filter(function (m) { return m.id !== "open" || S.openHere; }).map(function (m) {
+        el("div.gs-modes.bz-chain.bz-chain-even.bz-chain-upright-phone", { role: "group", "aria-label": "Mode" }, MODES.filter(function (m) { return m.id !== "open" || S.openHere; }).map(function (m) {
           return el("button", { "data-mode": m.id, "aria-pressed": String(S.modeChosen && S.mode === m.id), on: function () { told(chooseMode(m.id)); } },
             el("span.gs-mode-top", face(m.pic), el("span", el("b", m.name), el("i", m.tag))), el("span", m.says), icon("tick", "gs-tick"));
         })),
         S.asking ? openQuestion() : null,
-        S.modeChosen && S.mode === "lockdown" ? el("p.gs-note", "What you write still goes to the AI company that answers you. That is how it can answer.") : null
+        S.nudged && needsMode() ? el("p.gs-bad", { role: "alert" }, "Pick one of these first. Advocate is the one we recommend.") : null,
+        S.modeChosen && S.mode === "lockdown" ? el("p.gs-note", lockdownKeeps()) : null
       ]);
     },
 
@@ -336,14 +341,15 @@
       var now = S.shareChosen ? S.choices.filter(function (c) { return c.share === S.share; })[0] : null;
       if (!S.choices.length) return wide("AI use", "How much AI use may BeeZilla spend for you?", [el("p", "This didn’t load. You can skip it and choose later.")]);
       return wide("AI use", "How much AI use may BeeZilla spend for you?", [
-        el("p", "To work for you in the background, BeeZilla needs a part of your monthly AI use. It goes to three things:"),
+        [el("p", "To work for you in the background, BeeZilla needs a part of your monthly AI use. It goes to three things."),
+          el("p", el("strong", "Above 0, it reads your recent work"), " with the AI that answers you, to find ways to help. It leaves out what looks private, but it can miss some.")],
         el("div.gs-pillars", S.pillars.map(function (p) { return el("div", el("b", p.name), p.says); })),
         el("div.gs-shares.bz-chain.bz-chain-even", { role: "group", "aria-label": "Percent of your monthly AI use" }, S.choices.map(function (c) {
           return el("button", { "aria-pressed": String(!!now && now.share === c.share), "aria-label": c.share + " percent, " + c.name, on: function () { told(chooseShare(c.share)); } }, c.share + "%");
         })),
         el("div.gs-means", { role: "status" }, now
           ? [el("b", now.share + "%: " + now.name), el("p", now.says), now.warning ? el("p.gs-warning", now.warning) : null]
-          : el("p", "Press a number to see what it means. It is a ceiling: BeeZilla never spends more.")),
+          : el("p", "Press a number to see what it means. It is the most BeeZilla may spend. Until you pick one it is 0: BeeZilla answers you in the moment, and does nothing for you between conversations.")),
         S.mode === "lockdown" ? el("p.gs-note", "You’re on Lockdown. There BeeZilla works only here, when you ask, and not on the Hive. This number counts once you leave Lockdown.") : null
       ]);
     },
@@ -358,6 +364,13 @@
     }
   };
 
+  // What Lockdown can't change, for this person: who gets their words, who hears them, and where their work is.
+  function lockdownKeeps() {
+    return "What you write still goes to the AI company that answers you. That is how it can answer. " +
+      (S.ai.own ? "What you say out loud goes to that company too when BeeZilla can use it for voice. If not, voice is off."
+        : "What you say out loud goes to BeeZilla’s speech AI, to be written down.") +
+      (S.here === "website" ? " This is the website, so your work is still kept in your BeeZilla account." : " Nothing you make here goes up to your BeeZilla account on the website.");
+  }
   function pick(name, says, pic, on, press) {
     return el("button.gs-pick", { "aria-pressed": String(!!on), on: press }, face(pic), el("span", el("b", name), says), icon("tick", "gs-tick"));
   }
@@ -480,12 +493,12 @@
     if (choice.do === "go") {
       if (choice.pick === "back") { if (S.at) goTo(S.at - 1); return null; }
       if (choice.pick === "leave") { leave("/buzzy/talk"); return null; }
-      // "Okay" is not a choice: with something still open it asks for one.
-      if (choice.pick === "next" && undecided()) {
+      // "Okay" is not a choice: with something still open it asks for one. Nor is "skip", for the mode.
+      if ((choice.pick === "next" && undecided()) || mustPick()) {
         return { say: heard.asks, ours: true };
       }
       var open = undecided();
-      return forward().then(function () { return open && says ? { say: says, ours: true } : null; });
+      return next().then(function () { return open && says ? { say: says, ours: true } : null; });
     }
     if (choice.do === "mode") {
       if (stepId() !== "mode" && choice.pick === "open") { goTo(indexOf("mode")); }
@@ -649,7 +662,10 @@
     try { if (window.BeeZillaVoice && window.BeeZillaVoice.state().mic) window.BeeZillaVoice.stop(); } catch (e) { /* not there */ }
     micOn(true);
     var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (SR && !navigator.brave) listen(SR); else record();
+    // The browser's own listening sends the sound to the browser's maker: never in Lockdown, nor while the
+    // mode isn't known (as on Talk).
+    var may = S.mode && S.mode !== "lockdown";
+    if (SR && !navigator.brave && may) listen(SR); else record();
   }
   function listen(SR) {
     var rec = new SR(), words = "", me = {}, dropped = false;
@@ -754,7 +770,7 @@
         if (t && !mic && !(aloud && aloud.heard)) t.scrollIntoView({ block: "end" });
         toggleMic();
       } }, icon("mic", "gs-i-mic"), icon("stop", "gs-i-stop")) : null,
-      el("button.gs-go" + (undecided() ? ".is-skip" : ""), { on: function () { forward(); } }, goWords()));
+      el("button.gs-go" + (undecided() ? ".is-skip" : ""), { on: function () { if (mustPick()) nudge(); else next(); } }, goWords()));
   }
   /** `fresh`: another step, so the focus goes to its title. Otherwise a press changed this one: the box keeps its words. */
   function draw(fresh) {
@@ -793,6 +809,15 @@
     stopMic();
   });
 
+  // The mode changed somewhere else (another tab, another device: privacy.js says so): this step shows it.
+  window.addEventListener("bz:privacy", function follow(e) {
+    if (!alive()) { window.removeEventListener("bz:privacy", follow); return; }
+    var m = e.detail && e.detail.mode;
+    if (!MODE_NAME[m] || m === S.mode || S.mode === null) return;
+    S.mode = m; S.modeChosen = true; S.asking = false; S.nudged = false;
+    if (S.signedIn && !S.ended) draw(false);
+  });
+
   // ── start ──────────────────────────────────────────────────────────────
   Promise.all([api("GET", "/api/buzzy/getting-started"), api("GET", "/api/buzzy/privacy"), api("GET", "/api/buzzy/advocate")]).then(function (all) {
     if (!alive()) return;
@@ -806,12 +831,13 @@
     }
     S.steps = me.body.steps || [];
     S.here = me.body.here === "computer" ? "computer" : "website";
-    S.noHoney = me.body.honeyOn === false;
+    S.noHoney = me.body.honeyOn !== true;   // named only where the server says they are on
     S.ai = me.body.ai || S.ai;
     S.at = indexOf(me.body.step);
     for (var i = 0; i < S.at; i++) S.seen[S.steps[i].id] = true;
     if (all[1].ok) { S.mode = mode.mode; S.modeChosen = !!mode.saved; S.openHere = mode.openAvailable !== false; S.confirm = mode.confirm || ""; }
     if (share.ok) readShare(share.body);
+    if (needsMode()) S.at = Math.min(S.at, indexOf("mode"));
     draw(false);
     // Seen once is enough: it never opens by itself again, wherever they stop.
     if (me.body.first) api("PUT", "/api/buzzy/getting-started", { step: stepId() });

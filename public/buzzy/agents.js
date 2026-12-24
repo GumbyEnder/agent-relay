@@ -58,6 +58,8 @@
  *    piece of it always shows at the top, and pressing that opens it. The window sits where an
  *    agent's panel does and lists every exchange from every session, read-only. The sessions
  *    keep theirs: the Hive reads the same lines (agentTalk.ts listHive), it does not move them.
+ *    Trading with other people's BeeZillas has a page of its own (/buzzy/hive, hive.js); the window
+ *    leads there, and says how many questions wait for a yes.
  *  - "Edit" (the ⋯ button, or a right-click) changes the name, job, face, colour and size,
  *    or removes the agent. It is a dialog that only Esc or its X closes (no click-outside
  *    close, ever), and its box can be pulled bigger by the corner.
@@ -105,7 +107,9 @@
   var LS_W = "bz.agents.w";
   var TALK = "/buzzy/talk";
   var BRAIN_API = "/api/buzzy/brain";
-  var HIVE_API = "/api/buzzy/hive";
+  // Not /api/buzzy/hive: that answers for the page where BeeZillas of different people meet (hivePerson.ts).
+  var HIVE_API = "/api/buzzy/agents/talk";
+  var HIVE_PAGE = "/buzzy/hive";
   var HIVE_EVERY = 4000;                       // how often an open Hive asks for new lines
   var HIVE_SHOWN = 200;                        // the most lines the window holds
   var PANEL_W = 300;
@@ -745,7 +749,7 @@
       "aria-label": "Hive, where your agents ask each other for help",
     });
     item.style.setProperty("--c", "var(--bz-accent)");
-    item.setAttribute("data-tip", "Hive: watch your agents ask each other for help.");
+    item.setAttribute("data-tip", "Hive: your agents ask each other for help, and the way to other people\u2019s BeeZillas.");
     var slot = el("span", "bzag-slot");
     var box = el("span", "bzag-hexbox");
     box.appendChild(svg(ICON_HIVE));
@@ -817,9 +821,23 @@
     if (!S.hive.loaded) return "Loading the Hive\u2026";
     return "Nothing here yet. When one of your agents asks BeeZilla for help, or she asks one of them, you can watch it here.";
   }
+  // The way to the page where other people's BeeZillas are, with how many questions wait there. The
+  // bar at the top has that number already (ask-bar.js), so nothing more is asked of the server.
+  function paintTrade() {
+    var link = hiveWin && hiveWin.querySelector(".bzh-trade");
+    if (!link) return;
+    link.hidden = hiveLocked() || pathNow() === HIVE_PAGE;
+    var n = window.BeeZillaAsk ? window.BeeZillaAsk.waiting() : 0;
+    var says = n ? (n === 1 ? "1 question waits for you" : n + " questions wait for you") : "They meet without names";
+    var line = link.querySelector(".bzh-waits");
+    line.classList.toggle("on", n > 0);
+    if (line.textContent !== says) line.textContent = says;
+  }
   // Only what is new is added, so a screen reader hears each line once and a selection survives.
   function paintHive(added) {
     if (!hiveWin) return;
+    paintTrade();
+    hiveWin.querySelector("#bzHiveWords").hidden = hiveLocked();   // in Lockdown only why
     var feed = hiveWin.querySelector(".bzh-feed");
     var empty = hiveWin.querySelector(".bzh-empty");
     empty.hidden = S.hive.messages.length > 0;
@@ -832,6 +850,7 @@
   }
   function loadHive() {
     if (!hiveWin || S.hive.busy) return;
+    paintTrade();
     var seq = S.hive.seq, fresh = !S.hive.loaded;
     S.hive.busy = true;
     api("GET", HIVE_API + (fresh ? "" : "?after=" + S.hive.lastId)).then(function (res) {
@@ -841,6 +860,8 @@
       var got = res.body.messages, was = S.hive.error;
       S.hive.error = "";
       S.hive.locked = !!res.body.locked;
+      // Lockdown was switched on or off somewhere else: the rest of this page should say so too.
+      if (window.BeeZillaMode && window.BeeZillaMode.lookAgain && S.hive.locked !== (window.BeeZillaMode.get() === "lockdown")) window.BeeZillaMode.lookAgain();
       if (hiveLocked()) { forgetHive(); paintHive(); return; }
       S.hive.loaded = true;
       S.hive.messages = (fresh ? got : S.hive.messages.concat(got)).slice(-HIVE_SHOWN);
@@ -897,13 +918,20 @@
     head.appendChild(ico);
     var ttl = el("div", "bzh-title");
     var h = words("h2", "", "Hive"); h.id = "bzHiveName";
-    var sub = words("p", "", "Your agents asking each other for help. Newest at the bottom."); sub.id = "bzHiveWords";
+    var sub = words("p", "", "Your own agents asking each other for help. Newest at the bottom."); sub.id = "bzHiveWords";
     ttl.appendChild(h); ttl.appendChild(sub);
     head.appendChild(ttl);
     var x = el("button", "bzh-x", { type: "button", "aria-label": "Close the Hive" });
     x.innerHTML = "&#10005;";
     head.appendChild(x);
     hiveWin.appendChild(head);
+    var trade = el("a", "bzh-trade", { href: HIVE_PAGE });
+    trade.appendChild(words("strong", "", "Trade with other people\u2019s BeeZillas"));
+    trade.appendChild(words("span", "bzh-waits", ""));
+    trade.addEventListener("click", function (e) {
+      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) setTimeout(closeHive, 0);   // once nav.js has taken the press
+    });
+    hiveWin.appendChild(trade);
     var feed = el("div", "bzh-feed", { role: "log", "aria-live": "polite", "aria-label": "What your agents asked each other", tabindex: "0" });
     hiveWin.appendChild(feed);
     hiveWin.appendChild(el("p", "bzh-empty", { role: "status" }));

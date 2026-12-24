@@ -276,6 +276,19 @@ img[data-bz-bee-face], img[data-bz-bee-still] { transform: scale(1.3); }
 #bzHive .bzh-x { all: unset; box-sizing: border-box; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 1px solid #333; color: #ddd; cursor: pointer; font-size: 16px; }
 #bzHive .bzh-x:hover { border-color: var(--bz-accent); color: #fff; }
 #bzHive .bzh-x:focus-visible, #bzHive .bzh-feed:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: -2px; }
+/* The way to the page where other people's BeeZillas are: one button, with a point at both ends (shapes.css). */
+#bzHive .bzh-trade {
+  flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 56px;
+  margin: 12px 12px 2px; padding: 8px 30px; text-decoration: none; color: var(--bz-accent-ink, #141414);
+  background: var(--bz-accent); clip-path: polygon(18px 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 18px 100%, 0 50%);
+}
+#bzHive .bzh-trade[hidden] { display: none; }
+#bzHive .bzh-trade strong { font-size: 14px; font-weight: 800; line-height: 1.25; }
+#bzHive .bzh-trade .bzh-waits { font-size: 13px; line-height: 1.3; }
+#bzHive .bzh-trade .bzh-waits.on { font-weight: 700; }
+#bzHive .bzh-trade:hover strong { text-decoration: underline; }
+#bzHive .bzh-trade:focus-visible { outline: none; box-shadow: inset 0 0 0 3px var(--bz-accent-ink, #141414); }
+@media (forced-colors: active) { #bzHive .bzh-trade { clip-path: none; border: 1px solid LinkText; } }
 #bzHive .bzh-feed { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 14px 18px; display: flex; flex-direction: column; gap: 10px; }
 #bzHive .bzh-feed[hidden], #bzHive .bzh-empty[hidden] { display: none; }
 #bzHive .bzh-empty { margin: 0; padding: 22px; color: #a5a5a5; line-height: 1.55; }
@@ -569,7 +582,7 @@ html.bz-agents-open #bzAgents .bzag-edge { display: block; }
   #bzAgentsTab:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: -3px; }
   html.bz-agents-drawer #bzAgentsTab { display: none; }
   /* html… in front: the plain rule below comes later and hid the X, so a phone could not close the drawer. */
-  html.bz-has-agents #bzAgents .bzag-close { display: flex; }
+  html.bz-agents-drawer #bzAgents .bzag-close { display: flex; }
 }
 #bzAgents .bzag-close {
   all: unset;

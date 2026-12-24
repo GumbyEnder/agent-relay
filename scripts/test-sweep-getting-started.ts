@@ -12,6 +12,7 @@ process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-
 delete process.env.BZ_CHAT_KEY;
 delete process.env.BZ_CHAT_BASE_URL;
 delete process.env.BZ_RUNTIME;
+delete process.env.BZ_SETUP_FIRST_VISIT;
 delete process.env.BZ_HIVE_FIRST_HONEY;
 
 const { getSql, getPglite } = await import("../src/lib/db");
@@ -111,13 +112,13 @@ for (const s of G.STEPS) {
     check(`${s.id}: “${r.q}” is found when asked`, G.readyAnswer(s.id, r.q, r.here ?? "website")?.a === r.a);
   }
 }
-check("the same question in other words finds its answer", G.readyAnswer("mode", "so is lockdown completely private then")?.a.startsWith("Nearly") && G.readyAnswer("hive", "what are these honey drops")?.a.includes("aren't real money"));
+check("the same question in other words finds its answer", G.readyAnswer("mode", "so is lockdown completely private then")?.a.startsWith("Not completely") && G.readyAnswer("hive", "what are these honey drops")?.a.includes("aren't real money"));
 check("another question does not", G.readyAnswer("mode", "can you make me a logo") === null && G.readyAnswer("hive", "hello") === null);
 check("on a computer the answer about an own AI is the computer's", G.readyAnswer("ai", "Do I need my own AI?", "computer")!.a.startsWith("On this computer, yes") && G.readyAnswer("ai", "Do I need my own AI?", "website")!.a.startsWith("No."));
 
 // ── the same answers, out loud ───────────────────────────────────────────
-check("read out: the answer the page showed, worked out again from their words", G.aloud("mode", "put me on lockdown") === "Lockdown it is." && G.aloud("mode", "Is Lockdown completely private?").startsWith("Nearly") && /3 and 7/.test(G.aloud("share", "five percent")));
-check("skipping a choice says what it comes to", G.aloud("mode", "skip") === "You stay on Advocate. You can change it any time." && /stays at 0 for now/.test(G.aloud("share", "skip")) && G.aloud("privacy", "skip") === "");
+check("read out: the answer the page showed, worked out again from their words", G.aloud("mode", "put me on lockdown") === "Lockdown it is." && G.aloud("mode", "Is Lockdown completely private?").startsWith("Not completely") && /3 and 7/.test(G.aloud("share", "five percent")));
+check("skipping a choice says what it comes to, and the mode can't be skipped", /^Which one/.test(G.aloud("mode", "skip")) && G.choiceIn("mode", "skip").says === "" && /stays at 0 for now/.test(G.aloud("share", "skip")) && G.aloud("privacy", "skip") === "");
 check("“next” with a choice open asks which", /^Which one/.test(G.aloud("mode", "next")) && /^How much/.test(G.aloud("share", "okay")) && G.aloud("privacy", "next") === "");
 check("nothing else can be read out", [["mode", "say something rude"], ["mode", undefined], ["nowhere", "lockdown"], [undefined, "lockdown"]].every(([s, w]) => G.aloud(s, w) === ""));
 
@@ -143,6 +144,9 @@ const person = async (id: string, days = 0) => {
   return id;
 };
 const ANA = await person("user_ana");
+check("nobody is taken there by itself unless this copy of BeeZilla asks for it", (await G.isNewHere(sql, ANA)) === false && ((await call(ANA, "GET")).body as Record<string, any>).first === false
+  && !G.firstVisitOn({}) && !G.firstVisitOn({ BZ_SETUP_FIRST_VISIT: "0" }) && !G.firstVisitOn({ BZ_SETUP_FIRST_VISIT: "true" }) && G.firstVisitOn({ BZ_SETUP_FIRST_VISIT: " 1 " }));
+process.env.BZ_SETUP_FIRST_VISIT = "1"; // from here on, with it switched on
 let v = (await call(ANA, "GET")).body as Record<string, any>;
 check("someone new starts at the beginning and is taken there", v.step === "welcome" && v.done === false && v.first === true && v.steps.map((s: { id: string }) => s.id).join() === "welcome,privacy,control,ai,mode,share,hive");
 check("looking changes nothing", (await sql`SELECT 1 FROM buzzy_getting_started`).length === 0);
@@ -192,7 +196,7 @@ const say = async (step: string, words: unknown) => (await call(EVE, "POST", "sa
 check("say: a choice comes back as the button to press", (await say("mode", "put me on lockdown")).choice?.pick === "lockdown");
 check("say: and changes nothing by itself", (await sql`SELECT 1 FROM buzzy_privacy_mode WHERE user_id = ${EVE}`).length === 0);
 check("say: Open too is only a button: its question is still asked", (await say("mode", "open")).choice?.pick === "open" && /asks you something first/.test((await say("mode", "open")).says));
-check("say: a ready question brings its answer", /^Nearly/.test((await say("mode", "Is Lockdown completely private?")).answer));
+check("say: a ready question brings its answer", /^Not completely/.test((await say("mode", "Is Lockdown completely private?")).answer));
 check("say: anything else is left for BeeZilla", (await say("mode", "do you like bees")).answer === null && (await say("mode", "do you like bees")).choice === null);
 check("wrong ways in are refused", (await call(EVE, "GET", "say")).status === 405 && (await call(EVE, "DELETE")).status === 405 && (await call(EVE, "GET", "else")).status === 404 && (await call(EVE, "POST", "say", { step: "x" })).status === 400);
 
