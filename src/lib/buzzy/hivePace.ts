@@ -5,13 +5,12 @@
  * begun in one round, were one person's for whoever watched (scripts/test-sweep-hive-linkability.ts). So:
  *
  *   - every number of a person's (a card with its talks, or a talk they began) has a clock of its own. It is looked at, and
- *     answered, when that comes round, and the next moment is drawn by lot. No clock knows of another, not even to keep out of its
- *     way: two numbers that never once moved in the same minute would be one person's just as surely;
+ *     answered, when that comes round, and the next moment is drawn by lot. When two come round together, one goes some minutes later;
  *   - a new number goes out only some time after the last one, by lot too: hours between two talks they begin.
  *     What the person asks for themselves goes at once, unless another one of theirs went out just before;
  *   - passes are fetched in a round in which nothing else is done there.
  *
- * What ends needs none of this: the Hive itself tells others a day or three later (server.ts), so Lockdown is at once. When cards
+ * What ends needs none of this: the Hive itself tells others some days later (server.ts), so Lockdown is at once. When cards
  * show is told by the day (server.ts). The moments are written down among the counters (buzzy_advocate_use, "pace:…", in milliseconds),
  * so a server that starts again keeps to them. The rest of BeeZilla knows of all this only that a client may say `not_now`.
  */
@@ -24,14 +23,16 @@ type Between = readonly [number, number];
 const EVERY = {
   /** A talk in which somebody may answer any minute, or that waits for the person or for goods; and one that is quiet, or a card nobody wrote to. */
   live: [5, 30], quiet: [30, 90],
+  /** Another number had its turn in this round. Short, so that these two are near each other as often as any other two. */
+  aside: [1, 10],
 } as const satisfies Record<string, Between>;
 /** Its moment went by so many minutes before this round, because no server ran: then it isn't now, or everything of theirs would be. */
 const MISSED = 10;
 const AFTER_ONE = {
   /** A talk BeeZilla begins by itself, or a second one for the same need. */
-  talk: [60, 12 * 60],
+  talk: [60, 18 * 60],
   /** The first one for something the person asked for just now. */
-  asked: [45, 5 * 60],
+  asked: [45, 8 * 60],
   /** A card. Others see it the next day, whenever it goes up: this is for whoever runs the server. */
   card: [20, 3 * 60],
 } as const satisfies Record<string, Between>;
@@ -60,8 +61,10 @@ export const notNow = (e: unknown): boolean => e instanceof HiveNo && e.code ===
 
 export class Pace {
   private clocks: Map<string, number> | null = null;
-  /** The numbers that had their turn in this round. */
-  private readonly had = new Set<string>();
+  /** The number that had its turn in this round, or went out in it. */
+  private actor = "";
+  /** Those that came round in it too, and step aside. */
+  private readonly aside = new Set<string>();
   /** A new one went out in it. */
   private sent = false;
   /** When something that had to wait may go, at the earliest. */
@@ -95,16 +98,17 @@ export class Pace {
     });
   }
   private async turn(number: string): Promise<boolean> {
-    if (this.had.has(number)) return true;
+    if (this.actor === number) return true;
     // One without a clock gets it at the end of this round.
     const at = await this.at(number);
     if (at === undefined || at > Date.now() || at < this.began - MISSED * 60_000) return false;
-    this.had.add(number);
+    if (this.actor) { this.aside.add(number); return false; }
+    this.actor = number;
     return true;
   }
   private async wentOut(what: "talk" | "asked" | "card", number: string): Promise<void> {
     this.sent = true;
-    this.had.add(number);
+    this.actor = number;
     const set = (what === "card" ? ["card"] as const : ["talk", "asked"] as const).map((k) => [k, later(AFTER_ONE[k])] as const);
     for (const [k, t] of set) this.clocks?.set(k, t);
     await write(this.sql, this.userId, set);
@@ -121,15 +125,15 @@ export class Pace {
   async mayFetch(): Promise<boolean> {
     if (nothingWaits()) return true;
     const at = await this.at("passes");
-    if (at !== undefined && at <= Date.now() && !this.had.size) { this.clocks!.set("passes", 0); return true; }
+    if (at !== undefined && at <= Date.now() && !this.actor) { this.clocks!.set("passes", 0); return true; }
     const next = at && at > Date.now() ? at : later(PASSES);
     if (next !== at) { this.clocks!.set("passes", next); await write(this.sql, this.userId, [["passes", next]]); }
     return this.wait(next);
   }
 
-  /** At the end of a round: a moment for every number that had its turn or has none yet, and in how many minutes the next round is due. */
-  async next(most: number): Promise<number> {
-    if (nothingWaits()) return most;
+  /** At the end of a round: a moment for every number that had its turn or has none yet, and in how many minutes the next round is due. `atOnce`: when nothing waits. */
+  async next(most: number, atOnce: number): Promise<number> {
+    if (nothingWaits()) return atOnce;
     const talks = await this.sql<{ number: string; live: boolean }>`
       SELECT number, bool_or(state <> 'talking' OR updated_at > now() - interval '3 hours') AS live FROM buzzy_advocate_talks
       WHERE user_id = ${this.userId} AND state IN ('talking', 'asking', 'dealt') GROUP BY number`;
@@ -139,8 +143,9 @@ export class Pace {
     const drawn: Array<readonly [string, number]> = [];
     for (const [number, live] of open) {
       let at = (await this.at(number)) ?? 0;
+      if (this.aside.has(number)) drawn.push([number, at = later(EVERY.aside)]);
       // Due since this round began: the next one comes at once.
-      if (this.had.has(number) || at < this.began - MISSED * 60_000) drawn.push([number, at = later(live ? EVERY.live : EVERY.quiet)]);
+      else if (number === this.actor || at < this.began - MISSED * 60_000) drawn.push([number, at = later(live ? EVERY.live : EVERY.quiet)]);
       this.wait(at);
     }
     await write(this.sql, this.userId, drawn);

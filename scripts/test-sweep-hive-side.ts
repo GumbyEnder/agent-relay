@@ -220,6 +220,8 @@ check("and every Honey Drop is somewhere", wallets + heldNow + fees + owed === 2
   const g = side(GUS);
   const [host, caller] = [S.newMask(), S.newMask()];
   const card = await side(BEN).putUp(caller, await threePasses(BEN), { side: "need", kind: "skill", topic: "other", title: "A way to do it", body: "Something that takes three steps and one check.", tags: [], terms: { free: false, honey: 60, swap: null, open: false } });
+  // The next day, when others see it.
+  await sql`UPDATE hive_cards SET day = day - 1 WHERE id = ${card.id}`;
   await sql`UPDATE ar_wallet SET balance = balance + 100 WHERE user_id = ${BEN}`;
   const { talk } = await g.startTalk(host, await freshPass(GUS), card.id, "I have one.", { host: { honey: 60 }, caller: { goods: { kind: "skill", title: "A way to do it", about: "" } } });
   await side(BEN).answer(caller, talk.id, "accept", 1);

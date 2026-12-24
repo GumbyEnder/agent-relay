@@ -1041,7 +1041,8 @@ export class Hive {
           s.pointed = (s.pointed ?? []).map((p) => (p.includes(fresh) ? p.map((x) => (x === fresh ? c.id : x)).sort() : p));
         });
       this.home.log("put up a card", { card: card.id, as: card.by, title: card.title });
-      return { card: card.id, as: card.by, until: card.until };
+      // For everybody the list changes once a day, at midnight UTC.
+      return { card: card.id, as: card.by, others_see_it_from: card.day, until: card.until };
     }, { ask: `May I ${side === "need" ? "ask" : "offer"} on the Hive, ${how}: “${title}”?`, own: {}, twice: this.twice([title, in_exchange_for], { is: fresh, side, gets: side === "need" ? title : in_exchange_for }) });
   }
   /**

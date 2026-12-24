@@ -1576,8 +1576,9 @@ export async function advocateRound(sql: Sql, userId: string, opts: { hive?: Hiv
   const waiting = (await goalsOf(sql, userId, ["on"])).length;
   // Someone may answer any minute; a sale only has to be settled within days; nothing going on is a few times a day.
   const soon = busy.some((t) => (t.state === "talking" && minutesSince(t.updatedAt) < 180) || (t.state === "dealt" && t.talk?.deal?.state === "open"));
+  const due = r.over ? 60 : r.resting ? REST_MOST : r.mute ? 60 : busy.some((t) => t.state === "dealt") ? 60 : waiting ? 30 : 6 * 60;
   // Or sooner, when one of their numbers has its turn before that.
-  return { did: r.did, nextMinutes: await r.pace.next(r.over ? 60 : r.resting ? REST_MOST : r.mute ? 60 : soon ? 5 : busy.some((t) => t.state === "dealt") ? 60 : waiting ? 30 : 6 * 60) };
+  return { did: r.did, nextMinutes: await r.pace.next(due, soon ? Math.min(5, due) : due) };
 }
 
 /** The same need, on the web (advocateWeb.ts). When that met it, its card comes down like after a deal. */
@@ -1758,7 +1759,7 @@ export async function askAboutCard(
   await r.setGoal(g.id, { looked: true });
   if (!(await r.pace.room("talk", { asked: true }))) {
     await workNow(sql, userId);
-    return { ok: true, goal: (await goalById(sql, userId, g.id))!, says: "I'm on it. I write to them within a few hours: two talks begun at once could be seen to be one person's." };
+    return { ok: true, goal: (await goalById(sql, userId, g.id))!, says: "I'm on it. I write to them some hours from now: two talks begun at once could be seen to be one person's." };
   }
   try { await startTalk(r, g, card, say); } catch (e) {
     if (!(e instanceof HiveNo)) throw e;

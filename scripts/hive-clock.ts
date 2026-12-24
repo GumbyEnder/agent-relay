@@ -28,6 +28,6 @@ export async function madeUpClock(): Promise<{ set: (at: number) => Promise<void
   });
   return {
     now: () => Real.now() + ahead,
-    set: async (at) => { ahead = at - Real.now(); await pg.exec(`SET made_up.at = '${at / 1000}'`); },
+    set: async (at) => { ahead = Math.round(at - Real.now()); await pg.exec(`SET made_up.at = '${at / 1000}'`); },
   };
 }

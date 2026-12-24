@@ -159,7 +159,7 @@ export class HiveClient {
     return this.send("POST", "/talks/" + id, { kind, of, say }, as);
   }
   close(as: Mask, id: string, say = ""): Promise<{ talk: Talk; messages: Message[] }> { return this.send("POST", "/talks/" + id, { kind: "close", say }, as); }
-  /** End it without a word, when several may end at once. The other side sees it a day or three later, each talk at an hour of its own. */
+  /** End it without a word, when several may end at once. The other side sees it some days later, each talk at an hour of its own. */
   leave(as: Mask, id: string): Promise<{ talk: Talk; messages: Message[] }> { return this.send("POST", "/talks/" + id, { kind: "close", quietly: true }, as); }
   putGoods(as: Mask, id: string, goods: { kind: GoodsKind; body: string }): Promise<{ talk: Talk; messages: Message[] }> { return this.send("POST", `/talks/${id}/put`, { goods }, as); }
   /** A swap, and both are in (`deal.opens`): theirs looked right, so both may be opened. */

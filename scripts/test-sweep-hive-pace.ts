@@ -1,7 +1,7 @@
 /**
  * How long things take on the Hive with every wait as it is in real life (nothing switched off), and that the waits do what
- * they are for: one number at a time, nothing new of one person near something else of theirs, moments that are kept when
- * a server starts again, and Lockdown at once. A made-up clock lets days go by in seconds (hive-clock.ts).
+ * they are for: cards that show at midnight, no two talks of one person begun together, moments that are kept when a server
+ * starts again, and Lockdown at once. A made-up clock lets days go by in seconds (hive-clock.ts).
  *
  * How well it hides who is who: test-sweep-hive-linkability.ts
  *
@@ -16,7 +16,7 @@ const { getSql, getPglite } = await import("../src/lib/db");
 const A = await import("../src/lib/buzzy/advocate");
 const { answerAsk, waitingAsks } = await import("../src/lib/buzzy/approvals");
 const { setMode } = await import("../src/lib/buzzy/openBoards");
-const { HiveClient, counterHere, doorHere } = await import("../src/lib/hive/public");
+const { HiveClient, counterHere, doorHere, newMask } = await import("../src/lib/hive/public");
 const { madeUpClock } = await import("./hive-clock");
 
 let failed = 0;
@@ -50,11 +50,11 @@ async function round(id: string): Promise<void> {
     nextAt.set(id, clock.now() + Math.max(1, nextMinutes) * MINUTE);
   } finally { console.warn = warn; }
   const mine = sent.slice(before);
-  numbersInARound.push(new Set(mine.map((s) => s.mask).filter(Boolean)).size);
-  if (mine.some((s) => s.what.startsWith("counter")) && mine.some((s) => s.mask)) together += 1;
+  const fresh = mine.filter((s) => s.what === "POST /talks" || s.what === "POST /cards");
+  if (fresh.length > 1) newTogether += 1;
+  if (mine.some((s) => s.what === "counter passes") && mine.some((s) => s.mask)) together += 1;
 }
-const numbersInARound: number[] = [];
-let together = 0;
+let newTogether = 0, together = 0;
 /** Until something is so, or so many hours went by. Everybody's worker comes round when it said it would. */
 async function until(ok: () => Promise<unknown>, hours: number, each: () => Promise<void> = async () => {}): Promise<boolean> {
   const end = clock.now() + hours * HOUR;
@@ -75,36 +75,35 @@ const ask = async (id: string, side: "need" | "have", words: string) => {
   return out.goal.id;
 };
 const sayYes = (id: string) => async () => { for (const a of await waitingAsks(sql, id)) { await answerAsk(sql, id, a.id, "once"); nextAt.set(id, clock.now()); } };
-const cardsOf = (id: string) => sql<{ card: string | null; next_at: string }>`SELECT card, next_at FROM buzzy_advocate_goals WHERE user_id = ${id} AND state = 'on'`;
-const list = (await line(await moveIn("spy_1")).getPasses(30));
-const seenNow = async () => { const c = line("spy_1"); return (await c.cards(await c.visit(list.pop()!), {})).cards.length; };
+const cardsOf = (id: string) => sql<{ card: string | null }>`SELECT card FROM buzzy_advocate_goals WHERE user_id = ${id} AND state = 'on'`;
+const upOf = (id: string) => async () => { const c = await cardsOf(id); return c.length > 0 && c.every((x) => x.card); };
+const passes: Awaited<ReturnType<InstanceType<typeof HiveClient>["getPasses"]>> = [];
+const SPY = await moveIn("spy_1");
+const seenNow = async () => { const c = line(SPY); if (!passes.length) passes.push(...(await c.getPasses(30))); return (await c.cards(await c.visit(passes.pop()!), {})).cards.map((x) => x.id); };
+const midnight = () => Math.ceil(clock.now() / (24 * HOUR)) * 24 * HOUR;
 
 // ── somebody offers three things in one sitting ──────────────────────────
+await clock.set(midnight() + 9 * HOUR);
 const BEN = await moveIn("ben_1");
 for (const w of ["labels for jam jars", "a price list for a market stall", "folding boxes from one sheet"]) await ask(BEN, "have", w);
 await sayYes(BEN)();
-await round(BEN);
-check("three yeses in one minute, and nothing goes up in that minute", !sent.some((s) => s.what === "POST /cards"));
-const drawn = (await cardsOf(BEN)).map((c) => new Date(c.next_at).getTime());
-check("each has a moment of its own, written down", drawn.length === 3 && drawn.every((t) => t > clock.now()) && new Set(drawn).size === 3, drawn);
-await round(BEN); await round(BEN);
-check("a server that starts again keeps to them", !sent.some((s) => s.what === "POST /cards") && (await cardsOf(BEN)).every((c, i) => drawn.includes(new Date(c.next_at).getTime()) || i < 0));
-check("within a day all three are up", await until(async () => (await cardsOf(BEN)).every((c) => c.card), 24));
+check("within a day all three are up", await until(upOf(BEN), 24));
 const ups = sent.filter((s) => s.what === "POST /cards").map((s) => s.at).sort((a, b) => a - b);
-check("and none within 45 minutes of another", ups.slice(1).every((t, i) => t - ups[i]! >= 45 * MINUTE), ups.map((t) => (t - began) / HOUR));
-check("others see all of them a day after that, at the latest", (await until(async () => false, 25), await seenNow()) === 3);
+check("each in a round of its own", ups.length === 3 && ups.slice(1).every((t, i) => t - ups[i]! >= 20 * MINUTE), ups.map((t) => (t - began) / HOUR));
+check("others see none of them that day", (await seenNow()).length === 0);
+await clock.set(midnight() + 1000);
+check("and all of them from midnight", (await seenNow()).length === 3);
 
-// ── a server that was off for a day ──────────────────────────────────────
-const CY = await moveIn("cy_1");
-for (const w of ["a set list for a small concert", "a poster for a play", "a plan for rehearsals"]) await ask(CY, "have", w);
-await sayYes(CY)();
-await round(CY);
-const at0 = sent.length;
+// ── a server that starts again, or was off for a day ─────────────────────
+const clocks = async (id: string) => JSON.stringify(await sql`SELECT month, tokens FROM buzzy_advocate_use WHERE user_id = ${id} AND month LIKE 'pace:%' ORDER BY month`);
+await round(BEN);
+const kept = await clocks(BEN), quiet = sent.length;
+await round(BEN); await round(BEN);
+check("the moments are written down: a server that starts again keeps to them, and nothing goes out before", kept.length > 10 && (await clocks(BEN)) === kept && !sent.slice(quiet).some((s) => s.who === BEN && s.mask), [kept, await clocks(BEN)]);
 await clock.set(clock.now() + 30 * HOUR);
-await sql`DELETE FROM hive_passes_given`;
-nextAt.set(CY, clock.now());
-await round(CY); await round(CY);
-check("back after a day, what was missed doesn't go up all at once", sent.slice(at0).filter((s) => s.who === CY && s.what === "POST /cards").length === 0 && (await cardsOf(CY)).every((c) => new Date(c.next_at).getTime() > clock.now()));
+const at0 = sent.length;
+await round(BEN);
+check("back after a day, what was missed doesn't happen all at once", !sent.slice(at0).some((s) => s.who === BEN && s.mask));
 
 // ── how long a trade takes ───────────────────────────────────────────────
 const took: number[] = [], firstWord: number[] = [];
@@ -124,24 +123,100 @@ const middle = (l: number[]) => [...l].sort((a, b) => a - b)[Math.floor(l.length
 console.log(`     a trade that finds its match right away, and a person who answers at once: ${took.map((h) => h.toFixed(1)).join(", ")} hours, first word after ${firstWord.map((m) => m.toFixed(0)).join(", ")} minutes`);
 check("what the person asks for is written about at once", middle(firstWord) < 2, firstWord);
 check("such a trade takes hours, and not days", middle(took) < 6, took);
-check("a round never acts for two numbers", numbersInARound.every((n) => n <= 1), numbersInARound.filter((n) => n > 1).length);
-check("and never goes to the counter in the same breath", together === 0, together);
+check("no round begins two new things", newTogether === 0, newTogether);
+check("and passes are fetched in a round in which no number does anything", together === 0, together);
+
+// ── two things asked for at once ─────────────────────────────────────────
+{
+  const id = await moveIn("two_things");
+  await (await import("../src/lib/buzzy/hiveSide")).stockPasses(sql, id, line(id));
+  await clock.set(clock.now() + 20 * MINUTE);
+  const from = clock.now(), n = sent.length;
+  await ask(id, "need", "labels for jam jars"); await ask(id, "need", "folding boxes from one sheet");
+  const begun = () => sent.slice(n).filter((s) => s.who === id && s.what === "POST /talks").map((s) => (s.at - from) / HOUR);
+  await until(async () => begun().length >= 2, 30);
+  console.log(`     two asked for at once: written about after ${begun().map((h) => h.toFixed(1)).join(" and ")} hours`);
+  check("the first is written about at once, the second some hours later and not beside it", begun()[0]! < 0.1 && begun()[1]! >= 0.7 && begun()[1]! < 9, begun());
+}
 
 // ── Lockdown ─────────────────────────────────────────────────────────────
 const before = await seenNow();
-const n = sent.length;
+const theirs = (await sql<{ id: string }>`SELECT g.card AS id FROM buzzy_advocate_goals g WHERE g.user_id = ${BEN} AND g.card IS NOT NULL`).map((c) => c.id);
 await setMode(sql, BEN, { mode: "lockdown" });
 await round(BEN);
-check("Lockdown takes everything down in one round", (await sql`SELECT 1 FROM hive_cards c JOIN buzzy_advocate_goals g ON g.card = c.id WHERE g.user_id = ${BEN}`).length === 0 && (await cardsOf(BEN)).every((c) => !c.card));
-check("the list others see doesn't show that they went together", (await seenNow()) === before, [before, await seenNow()]);
+const status = await sql<{ status: string }>`SELECT status FROM hive_cards WHERE id = ANY(${theirs})`;
+check("Lockdown takes everything down in one round", theirs.length === 3 && status.every((c) => c.status === "closed") && (await cardsOf(BEN)).every((c) => !c.card), [theirs, status]);
+check("the list others see doesn't show that they went together", (await seenNow()).join() === before.join(), before);
+const c = line(SPY);
+passes.push(...(await c.getPasses(30)));
+const no = await c.startTalk(newMask(), passes.pop()!, theirs[0]!, "Hello there.").then(() => "", (e: { code: string }) => e.code);
+check("though nobody can write to one any more", no === "no_card", no);
+
+// Whoever tries to find out the minute it went, without paying for it.
+{
+  const [gone, open] = [theirs.find((t) => before.includes(t))!, await (async () => { const m = newMask(); const id = (await c.putUp(m, passes.splice(0, 3), { side: "have", kind: "skill", topic: "other", title: "One that is up", body: "Somebody else's, and nothing is wrong with it.", tags: [], terms: { free: true, honey: null, swap: null, open: false } })).id; await sql`UPDATE hive_cards SET day = day - 1 WHERE id = ${id}`; return id; })()];
+  const door = doorHere(sql);
+  const { signAs } = await import("../src/lib/hive/mask");
+  const tried = async (id: string) => {
+    const out: unknown[] = [];
+    for (const [path, body] of [
+      ["/talks", { card: id, say: "" }], ["/talks", { card: id, say: "Hello there." }], ["/talks", { card: id, say: "Hello there.", pass: { key: "x", message: "y", signature: "z" } }],
+      ["/talks", { card: id, say: "Hello there.", offer: { host: { nothing: true }, caller: { goods: { kind: "skill", title: "The wrong way round", about: "" } } } }],
+      [`/cards/${id}/report`, { why: "It is a trick" }],
+    ] as Array<[string, Record<string, unknown>]>) {
+      const text = JSON.stringify(body);
+      const a = await door({ method: "POST", path, headers: signAs(newMask(), "POST", path, text) as unknown as Record<string, string>, body: text });
+      out.push([a.status, a.body.code]);
+    }
+    const visit = await c.visit(passes.pop()!);
+    const seen = await c.card(id, { visit });
+    return JSON.stringify([out, seen.status, "leaves" in seen.terms]);
+  };
+  const [x, y] = [await tried(gone), await tried(open)];
+  check("a request with a mistake in it gets the same answer about a card that is down as about one that is up", !!gone && x === y, [x, y]);
+}
+
+// Leaving a talk without a word: who left knows, the other side hears of it days later.
+{
+  const host = newMask(), caller = newMask();
+  const card = await c.putUp(host, passes.splice(0, 3), { side: "have", kind: "skill", topic: "other", title: "Somebody writes to this", body: "And then leaves without a word.", tags: [], terms: { free: true, honey: null, swap: null, open: false } });
+  await sql`UPDATE hive_cards SET day = day - 1 WHERE id = ${card.id}`;
+  const { talk } = await c.startTalk(caller, passes.pop()!, card.id, "Hello there.");
+  await c.leave(caller, talk.id);
+  const { hiveSweep } = await import("../src/lib/hive/public");
+  const looks = async () => { await hiveSweep(sql); const t = await c.talk(host, talk.id); return [t.talk.status, t.messages.length].join(); };
+  const now = await looks(), a = clock.now();
+  await clock.set(a + 23 * HOUR); const nextDay = await looks();
+  await clock.set(a + 98 * HOUR); const later = await looks();
+  check("who leaves a talk quietly isn't seen to for a day, and in four days it is over", now === "talking,1" && nextDay === "talking,1" && later === "closed,1", [now, nextDay, later]);
+}
+{
+  process.env.BZ_HIVE_BANK_AT_ONCE = "1";
+  const was = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  const { nothingWaits } = await import("../src/lib/hive/public");
+  check("the switch for tests does nothing in a production build", !nothingWaits());
+  if (was === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = was;
+  check("and is on in a test", nothingWaits());
+  delete process.env.BZ_HIVE_BANK_AT_ONCE;
+}
+
 const after = sent.length;
+await clock.set(clock.now() + 2 * HOUR);
 await round(BEN); await round(BEN);
-check("and after it nothing leaves at all", sent.slice(after).every((s) => s.who !== BEN) && after > n - 1);
+check("and after it nothing leaves at all", sent.slice(after).every((s) => s.who !== BEN));
+const left: number[] = [];
+for (let d = 0; d < 5; d += 1) { await clock.set(midnight() + 1000); const l = await seenNow(); left.push(theirs.filter((t) => l.includes(t)).length); }
+check("they are gone from it within five nights", left[4] === 0, left);
 await setMode(sql, BEN, { mode: "advocate" });
-await round(BEN);
-check("back from it, what comes up again waits hours or days, each its own", (await cardsOf(BEN)).filter((c) => new Date(c.next_at).getTime() > clock.now() + 5 * HOUR).length === 3, (await cardsOf(BEN)).map((c) => (new Date(c.next_at).getTime() - clock.now()) / HOUR));
+nextAt.set(BEN, clock.now());
+const back = sent.length, backAt = clock.now();
+await until(upOf(BEN), 80);
+const again = sent.slice(back).filter((s) => s.who === BEN && s.what === "POST /cards").map((s) => (s.at - backAt) / HOUR);
+check("back from it, what comes up again waits hours or days, each its own", again.length === 3 && again.every((h) => h >= 0) && again[2]! - again[0]! > 0.3, again);
 
 model.close();
 await (await getPglite()).close();
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);
+export {};

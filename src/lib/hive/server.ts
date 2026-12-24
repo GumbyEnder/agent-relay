@@ -27,7 +27,7 @@
  *
  * When cards come and go is told by the day only. The list changes at midnight (UTC), for all cards at once, in the
  * order of their ids: a new one shows from the next day, and one that is taken down stays in the list until
- * one of the next three midnights, by lot. Two that came or went within a second were one person's for whoever watched.
+ * one of the next five midnights, by lot. Two that came or went within a second were one person's for whoever watched.
  *
  * What a person allows is decided on the person's side, before anything gets here
  * (buzzy/approvals.ts); what is private is taken out there too (buzzy/privacyFirst.ts). The
@@ -146,8 +146,8 @@ interface CardRow {
  * is told that it is down already. now() and not CURRENT_DATE, so that a test can move the clock.
  */
 const LISTED = `(c.day <= now()::date AND ((c.status = 'open' AND c.until >= now()::date) OR (c.status = 'closed' AND c.terms->>'leaves' > to_char(now(), 'YYYY-MM-DD'))))`;
-/** A talk that ends without a word is one nobody says anything in any more: made to look that old, the sweep closes it in one to three days, at an hour by lot. */
-const ENDS_QUIETLY = `moved = date_trunc('hour', now()) - interval '14 days' + (24 + floor(random() * 48)) * interval '1 hour'`;
+/** A talk that ends without a word is one nobody says anything in any more: made to look that old, the sweep closes it in one to four days, at an hour by lot. */
+const ENDS_QUIETLY = `moved = date_trunc('hour', now()) - interval '14 days' + (24 + floor(random() * 72)) * interval '1 hour'`;
 const CARD_COLUMNS = `
   c.id, c.mask, c.side, c.kind, c.topic, c.title, c.body, c.tags, c.terms, c.goods, c.status, ${LISTED} AS listed,
   to_char(c.day, 'YYYY-MM-DD') AS day, to_char(c.until, 'YYYY-MM-DD') AS until,
@@ -989,7 +989,7 @@ export async function hiveRoute(sql: Sql, req: HiveRequest): Promise<HiveReply> 
         // Down from this moment: nobody can write to it any more. When others see that is told by the day, and by lot.
         const done = await sql.query(`
           UPDATE hive_cards c SET status = 'closed', terms = CASE WHEN $3 OR c.status <> 'open' OR NOT ${LISTED} THEN c.terms
-            ELSE c.terms || jsonb_build_object('leaves', to_char(now() + (1 + floor(random() * 3)) * interval '1 day', 'YYYY-MM-DD')) END
+            ELSE c.terms || jsonb_build_object('leaves', to_char(now() + (1 + floor(random() * 5)) * interval '1 day', 'YYYY-MM-DD')) END
           WHERE c.id = $1 AND c.mask = $2 RETURNING c.id`, [id, mask, nothingWaits()]);
         if (!done.length) return no(404, "no_card", "There is no such card of yours.");
         if (!nothingWaits()) await sql.query(`UPDATE hive_talks SET ${ENDS_QUIETLY} WHERE card = $1 AND status = 'talking' AND moved > now() - interval '10 days'`, [id]);
