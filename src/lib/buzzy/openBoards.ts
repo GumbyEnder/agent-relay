@@ -115,7 +115,9 @@ export const MODE_WORDS: Record<PrivacyMode, string> = {
   advocate: "BeeZilla looks for opportunities for collaboration between your account and others, to your benefit.",
   lockdown:
     "BeeZilla goes the extra mile to protect your data: no web lookups, and no music, picture or 3D makers. " +
-    "The Inspiration wall is hidden. But your messages still reach the AI provider that answers you; that is how the website works.",
+    "The Inspiration wall is hidden, nothing goes to the Hive, and the app sends none of your work up to your cloud account. " +
+    "But your messages still reach the AI provider that answers you, and anything spoken, by you or by BeeZilla, goes " +
+    "through BeeZilla's speech AI. On the website, your work is already in your cloud account.",
   open: "Your boards and work are shared with everyone, so they can build on your work and send you back positive changes.",
 };
 export const CONFIRM_OPEN =

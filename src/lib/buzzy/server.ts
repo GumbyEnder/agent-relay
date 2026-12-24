@@ -3422,11 +3422,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   if (lockdown) {
     if (wants3d) threeDRefusal = { code: "lockdown", error: "3D models are off in Lockdown" };
     messages[0]!.content +=
-      "\n\nPRIVACY — LOCKDOWN: the owner chose Lockdown. Nothing leaves BeeZilla this turn except this reply: " +
+      "\n\nPRIVACY — LOCKDOWN: the owner chose Lockdown. Nothing leaves BeeZilla this turn except what you, the AI that answers, are given: " +
       "no web lookups, and no music, picture or 3D makers. If they ask for one of those, say it is off in Lockdown " +
       "and that the privacy control on the Talk bar switches it back. Never claim you looked something up. " +
       "The person's Zilla agents and BeeZilla do not ask each other in Lockdown, and nothing goes to the Hive: if they want " +
-      "one to ask another, say that is off in Lockdown too, and never say another agent was asked.";
+      "one to ask another, say that is off in Lockdown too, and never say another agent was asked. " +
+      "The BeeZilla app on a computer pushes none of their work to the cloud in Lockdown; what they make on the website is already in their " +
+      "account there. No other AI model reads what they type, and a model that is down is not replaced by another. Anything spoken, by " +
+      "them or by you, goes through BeeZilla's speech AI, also when they use their own AI key. If they ask what Lockdown does, say these " +
+      "things plainly, and never say that nothing at all leaves BeeZilla.";
   } else if (wants3d) {
     if (!threeDConfigured()) {
       threeDRefusal = { code: "not_configured", error: "3D models are not set up on this deployment" };

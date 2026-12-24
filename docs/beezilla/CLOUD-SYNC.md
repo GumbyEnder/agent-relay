@@ -111,6 +111,9 @@ The website's `receiveFile` and `receiveRows` refuse first of all when *that* ac
 Lockdown, whatever version of the app is asking. Coming down, linking, unlinking and picking a
 version go on: they send nothing of the person's work. The app and the website each keep their own
 mode, so an app from before this rule, in Lockdown while the website is not, can still push.
+A Cloud page that was already open shows its buttons until it asks again; pressing one is refused
+all the same. What else Lockdown stops, and what it does not:
+`docs/decisions/lockdown-reaches-only-the-ai-that-answers.md`.
 
 ## What the agents are told
 
@@ -127,6 +130,7 @@ BeeZilla and every Zilla agent know it. Questions about it get the verified answ
 
 ## Not yet
 
+- One mode for the app and the website: turning Lockdown on in one does not turn it on in the other.
 - The desktop line (`feat/local-runtime`, the Electron shell) gets this with its next merge of
   main; its Connect window can open the website's `/buzzy/cloud?code=…` link.
 - Pushing what BeeZilla remembers, the business profile, templates, contacts and the brain (they

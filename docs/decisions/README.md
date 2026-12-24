@@ -22,6 +22,9 @@ and the memo is deleted or marked superseded.
 
 | Decision | Date |
 |---|---|
+| [Lockdown reaches only the AI that answers](lockdown-reaches-only-the-ai-that-answers.md) (implementation choice) | 2026-12-24 |
+| [No key is saved without a real secret](no-key-is-saved-without-a-real-secret.md) (implementation choice) | 2026-12-24 |
+| [Private conversations are sorted out before Advocate compares](the-modes-do-what-they-say.md#sorting-before-advocate-compares-2026-12-24-implementation-choice) (implementation choice) | 2026-12-24 |
 | [An idea in, a finished video book out](a-video-book-from-an-idea.md) | 2026-12-16 |
 | [BeeZilla runs on Linux servers, feature for feature with the Windows app](beezilla-runs-on-linux-servers.md) | 2026-12-10 |
 | [The bounding box: where a board opens, and "How it works" outside it](the-bounding-box.md) | 2026-12-23 |
