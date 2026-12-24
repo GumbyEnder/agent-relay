@@ -97,6 +97,7 @@ function answer(step, prompt) {
     return JSON.stringify({ do: move, say: { ask: "Hello! Does it work from rough notes?", offer: "It does. Here is what I can offer." }[move] ?? "Yes, that works." });
   }
   if (step === "check") return JSON.stringify({ good: 90, safe: true, about: "Turns rough notes into short minutes.", words: "meeting minutes notes", why: "It is short and puts the decisions first." });
+  if (step === "private") return JSON.stringify({ private: [] });
   if (step === "without") return JSON.stringify({ text: "A small team wants shorter minutes." });
   return "Minutes: the shop opens at nine, and the plumber is called today. I used your skill “" + HAVE.title + "”.";
 }

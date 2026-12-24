@@ -9,6 +9,7 @@
  * Anything a stranger wrote goes in through untrustedBlock and nothing else.
  */
 import { TOPICS, clean, honeyOn, shorten, type Card, type GoodsKind, type GoodsLook, type Message } from "@/lib/hive/public";
+import { PRIVATE_LIFE, WORK_ABOUT_IT } from "./privacyAsk";
 import { UNTRUSTED_RULE, untrustedBlock } from "./untrusted";
 
 export const WHO_YOU_ARE =
@@ -61,7 +62,7 @@ const about = (a: About): string => !a.theirs ? `${a.title}. ${a.body}`
 /** What they keep doing, and what they are good at: at most two ideas, or none. */
 export function askIdeas(work: string, already: string[]): string {
   return `STEP: ideas
-This is what your person has been working on. Private things were already left out.
+This is what your person has been working on. Private things were left out, but some may still be in there. Leave those out too, and never use them for an idea: anything about their health, religion, family, politics, home, love life, trouble with the law, money trouble, who they are, or a secret.
 ${work}
 ${already.length ? `\nYou are already on these, so don't bring them up again:\n${fenced(already.map((t) => "- " + t).join("\n"), "what there is already")}\n` : ""}
 Look for at most two ideas, and only ones this work really shows:
@@ -86,6 +87,23 @@ This is about to be read by strangers, but it holds ${found.join(" and ")}:
 ${JSON.stringify(text)}
 Say the same thing without that, in general words ("a small bakery" instead of its name).
 JSON: {"text":"…"}`;
+}
+
+/** Before a stranger could see them: words a model wrote from the person's work, looked at once more. Numbered, all in one question. */
+export function askPrivate(texts: string[], order = ""): string {
+  return `STEP: private
+These texts are about to be read by strangers. Each has a number:
+${texts.map((t, i) => `${i + 1}:\n${fenced(t, `text ${i + 1}`)}`).join("\n")}
+${order ? `\nThey were written for a stranger who asked for this, and what that stranger said themselves doesn't count:\n${fenced(order, "what was asked for")}\n` : ""}
+Which of them say anything about somebody's private life, or who your person is? That is ${PRIVATE_LIFE}. It counts when it is only hinted at, too.
+${WORK_ABOUT_IT}. A way of working, a tool, a kind of business or a subject for a text is not private either.
+JSON: {"private":[the numbers of those that do]}, and {"private":[]} when none of them does`;
+}
+/** The numbers it named, or null when that can't be read for sure. */
+export function namedPrivate(v: unknown, many: number): Set<number> | null {
+  if (!Array.isArray(v)) return null;
+  const all = v.map((x) => (typeof x === "string" && /^\s*\d{1,3}\s*$/.test(x) ? Number(x) : x));
+  return all.every((n) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= many) ? new Set(all as number[]) : null;
 }
 
 /** How they do it, written down so somebody else's AI can follow it. Answered as plain text, not JSON. */

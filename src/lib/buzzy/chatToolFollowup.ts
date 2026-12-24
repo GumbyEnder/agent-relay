@@ -122,6 +122,33 @@ export function artifactClaimRetryMessages(messages: Message[], claim: string): 
 }
 
 /**
+ * #880: the corrective note for a recall reply that named nothing the search
+ * found.
+ *
+ * Same shape as artifactClaimRetryMessages: the answer is quoted back, the
+ * instruction says what actually happened (search_my_work returned these
+ * hits) and what the reply owes the person (the title, the kind). The model
+ * gets ONE chance to name the hit before the deterministic settle in
+ * replyGuards.nameSearchWorkHit puts the top title in the reply itself. No
+ * tools are offered: the search result is already in this conversation, and
+ * a second search cannot make the reply name anything it will not name.
+ */
+export function searchWorkNameRetryMessages(
+  messages: Message[],
+  answer: string,
+  hits: ReadonlyArray<{ title: string; type: string }>,
+): Message[] {
+  const named = hits
+    .slice(0, 6)
+    .map((h) => `"${h.title}" (${h.type})`)
+    .join(", ");
+  return [...messages, { role: 'assistant', content: answer }, {
+    role: 'user',
+    content: `That answer names nothing search_my_work found this turn. The search returned: ${named}. Reply again and name what was found by its title — say which kind it is — the way you would to the person who asked. Answer from the search result already in this conversation; do not call a tool.`,
+  }];
+}
+
+/**
  * The last-resort sentence for a turn whose tool call never got an answer.
  *
  * CR-66 (#744) replaced the old "tool limit" failure with a budget close-out

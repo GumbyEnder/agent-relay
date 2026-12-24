@@ -37,3 +37,6 @@ desktop/stage/
 # run here and the 7-day baseline reads them where they were written; 13 cases
 # × 5 runs per night would bloat the repo. evals/baseline.json IS committed.
 evals/history/*.json
+
+# Pictures a probe leaves behind (scripts/probe-fullscreen.mjs). They were committed by mistake once.
+/.probe-*/

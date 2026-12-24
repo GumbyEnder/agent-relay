@@ -2035,3 +2035,86 @@ export function settleFabricatedArtifactClaims(
   if (cleaned.trim()) return { text: cleaned, changed: true, fallbackUsed: false };
   return { text: ARTIFACT_CLAIM_FALLBACK, changed: true, fallbackUsed: true };
 }
+
+// ── #880: a recall reply that found something must still NAME what it found ──
+//
+// Production (beezilla.net, 2026-12-24, issue #880): "find my AG04 Meridian
+// Ledger 12240029" ran search_my_work, the document was found (documents=1,
+// 17ms), and the reply shipped anyway: "You can access it directly from your
+// documents list." — naming nothing. The tool-result framing already asks the
+// model to name each hit, but a prompt is a request, not a guarantee: the same
+// code path passed the 2026-12-12 baseline and failed this run, so the small
+// lane's reply is the nondeterminism and the guarantee has to live in code.
+// This pair is the guarantee's two halves: `replyNamesSearchWorkHit` decides
+// whether the reply names what the search returned, and `nameSearchWorkHit`
+// is the deterministic settle that puts the top hit's title in the reply when
+// the model will not.
+
+/** One hit `search_my_work` returned this turn: the title the reply owes the person. */
+export type SearchWorkFoundHit = { title: string; type: string };
+
+// Words that occur in almost any title and identify nothing on their own. A
+// reply that says "your document" about a hit titled "Insurance document" has
+// named nothing — the #880 reply said exactly that shape. These never count as
+// the naming token; every other word in the title of four characters or more
+// does (a date stamp, a codeword, a subject).
+const GENERIC_TITLE_WORDS = new Set([
+  "this", "that", "these", "those", "with", "from", "your", "mine", "have", "has",
+  "been", "were", "said", "will", "just", "about", "into", "over", "such", "them",
+  "then", "than", "when", "what", "which", "their", "there", "here",
+  "document", "documents", "file", "files", "page", "pages", "sheet", "sheets",
+  "note", "notes", "draft", "drafts", "copy", "copies", "item", "items", "list",
+  "work", "new", "final", "version",
+]);
+
+/** The title's words, lowercased, as they would appear inside a reply. */
+function titleWords(title: string): string[] {
+  return String(title ?? "").toLowerCase().match(/[a-z0-9][a-z0-9'’-]*/g) ?? [];
+}
+
+/** The words that identify THIS document: four characters or more, not generic. */
+function identifyingWords(title: string): string[] {
+  return titleWords(title).filter((w) => w.length >= 4 && !GENERIC_TITLE_WORDS.has(w));
+}
+
+/**
+ * True when the reply names at least one of the hits the search returned:
+ * the full title, or one of the title's identifying words. An empty reply
+ * names nothing; an empty hit list is not this guard's business (the miss
+ * path owns it) and returns false so callers gate on their own hit list.
+ */
+export function replyNamesSearchWorkHit(text: string, hits: ReadonlyArray<SearchWorkFoundHit>): boolean {
+  const body = String(text ?? "").toLowerCase();
+  if (!body.trim() || !hits.length) return false;
+  return hits.some((h) => {
+    const title = String(h?.title ?? "").trim();
+    if (!title) return false;
+    if (body.includes(title.toLowerCase())) return true;
+    return identifyingWords(title).some((w) => body.includes(w));
+  });
+}
+
+/**
+ * The deterministic settle for #880: when the corrected reply STILL names
+ * nothing the search found, the top hit's title goes into the reply in code —
+ * the person asked "find my X", they get X back by name. The top hit is the
+ * search's own ranking answer; the corrective re-ask is where a full list of
+ * hits gets named. An empty reply becomes the naming line alone, so the turn
+ * is never silent about what was found.
+ */
+export function nameSearchWorkHit(
+  text: string,
+  hits: ReadonlyArray<SearchWorkFoundHit>,
+): { text: string; changed: boolean } {
+  const body = String(text ?? "").trim();
+  if (!hits.length || replyNamesSearchWorkHit(body, hits)) return { text: body, changed: false };
+  const title = String(hits[0]?.title ?? "").trim();
+  if (!title) return { text: body, changed: false };
+  const kind = hits[0].type === "job" ? "job" : hits[0].type === "session" ? "chat" : "document";
+  const where =
+    kind === "job" ? "It's one of your jobs."
+    : kind === "chat" ? "It's one of your chats."
+    : "It's in your documents list.";
+  const line = `I found it: "${title}" — your ${kind}. ${where}`;
+  return { text: body ? `${body}\n\n${line}` : line, changed: true };
+}

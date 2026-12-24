@@ -309,7 +309,9 @@ function owedTo(d: DealRow, side: TalkSide): number {
 const TOO_SHORT_TO_QUOTE = 400;
 const HEADING = /^#{1,4}\s+(\S.*)$/;
 /** The line that opens an introduction: "# Introduction", "**About this work**", "Intro:". */
-const INTRODUCTION = /^(?:#{1,4}\s+)?\**(?:introduction|intro|about this(?: work| piece| file)?)\**:?\**$/i;
+const INTRODUCTION = /^(?:#{1,4}\s+)?\*{0,4}(?:introduction|intro|about this(?: work| piece| file)?)\*{0,4}:?\*{0,4}$/i;
+/** Only a short line is a heading of that kind. With "introduction" and 100,000 asterisks behind it, one request held up the whole site. */
+const opensIt = (line: string): boolean => line.length <= 60 && INTRODUCTION.test(line);
 /**
  * What can be said about something without handing it over: what it is made of, then its headings and
  * the names of its columns, then its first lines. Never more of its own words than a fifth.
@@ -378,7 +380,7 @@ function madeOf(body: string, kind: string, rough: boolean): { shape: string; ou
   for (let i = 0; i < lines.length; i += 1) {
     const l = lines[i]!;
     const h = HEADING.exec(l);
-    if (h) { headings += 1; if (!INTRODUCTION.test(l)) outline.push(h[1]!); continue; }
+    if (h) { headings += 1; if (!opensIt(l)) outline.push(h[1]!); continue; }
     if (/^(?:[-*•]|\d{1,3}[.)])\s/.test(l)) { listed += 1; continue; }
     if (l.includes("|") && /^[\s|:-]+$/.test(lines[i + 1] ?? "") && lines[i + 1]!.includes("---") && piped(l).length === piped(lines[i + 1]!).length) { i = table(i, piped, 2); continue; }
     const mark = ["\t", ";", ","].find((m) => l.includes(m) && split(m)(l).length > 1 && [1, 2].every((n) => split(m)(lines[i + n] ?? "").length === split(m)(l).length));
@@ -386,7 +388,7 @@ function madeOf(body: string, kind: string, rough: boolean): { shape: string; ou
   }
   const at = lines.findIndex(Boolean);
   let introduction = "";
-  if (at >= 0 && INTRODUCTION.test(lines[at]!)) {
+  if (at >= 0 && opensIt(lines[at]!)) {
     const rest = lines.slice(at + 1);
     const next = rest.findIndex((l) => HEADING.test(l));
     const from = rest.findIndex(Boolean);

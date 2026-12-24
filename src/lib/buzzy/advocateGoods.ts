@@ -18,14 +18,14 @@ import {
   IN_WORK, LIMITS, cautionsIn, clean, feeOf, giveawayWords, giveaways, goodsPrint, honeyOn, ordersAnAi, shorten, type Card, type DealView, type Goods, type GoodsKind, type Offer, type TalkSide,
 } from "@/lib/hive/public";
 import {
-  addGoal, answered, askToOffer, goalsOf, lessThan, named, startTalk, talksOf, wordsFor, wordsIn, wordsPrint, type Goal, type Limits, type OwnTalk, type Round,
+  addGoal, answered, askToOffer, goalsOf, lessThan, named, ownWordsFor, startTalk, talksOf, wordsFor, wordsIn, wordsPrint, type Goal, type Limits, type OwnTalk, type Round,
 } from "./advocate";
 import { allowanceFor } from "./advocateShare";
 import { askCheck, askPickNeeds, askPiece, askWork, isTrue, listOf, methodFor, num, outOf100, type About } from "./advocateWords";
 import { askById, askFirst, decide, standingAnswers } from "./approvals";
 import { isFromHive, listBoardRecipes, recipeOrder, saveHiveRecipe, type BoardRecipe, type RecipeGraph, type RecipeNodeKind } from "./boardRecipes";
 import { HiveNo } from "./hiveSide";
-import { leavesNonsense, makeGeneral, privateIn, safeToSend, type Who } from "./privacyFirst";
+import { leavesNonsense, makeGeneral, privateInText, safeToSend, type Who } from "./privacyFirst";
 import { SKILL_LIMITS, listSkills, saveSkill, skillById, type NewSkill, type Skill } from "./skills";
 
 // ── what a recipe is, on its way out and in ──────────────────────────────
@@ -171,12 +171,14 @@ async function offerRecipe(r: Round, b: BoardRecipe, n: { why: string; fromYou: 
   const out = recipeForOthers(b, r.who);
   if (!out.ok) return { why: out.why };
   const steps = out.recipe.cards.filter((c) => c.kind === "skill");
-  const w = await wordsFor(r, {
+  const words = {
     title: /\brecipe\b/i.test(out.recipe.name) ? out.recipe.name : `${out.recipe.name}, as a recipe`,
     body: `${steps.length === 1 ? "One step" : `${steps.length} steps`} to follow, on the Idea Board in BeeZilla: ${steps.map((s) => s.title).join(", ")}.`,
     // Its name says what it is for. The words of its steps ("evening", "backwards") say nothing by themselves.
     topic: "other", tags: [...new Set(out.recipe.name.toLowerCase().match(/\p{L}{4,}/gu) ?? [])].filter((w) => !/^(?:recipe|from|with|into|your|this|that|then|before|after|every|step|steps|weekly|daily|monthly)$/.test(w)),
-  }, "have", n.fromYou, "recipe");
+  };
+  // Its cards are their own words. An idea of BeeZilla's own to offer it is only had when their AI finds nothing private in them.
+  const w = n.fromYou ? await wordsFor(r, words, "have", true, "recipe") : await ownWordsFor(r, words, "have", "recipe", [readable(out.recipe)]);
   if (!w) return { why: "I couldn't say what it is without saying something about you, so it stays here." };
   const body = bodyOf(out.recipe);
   // A round that stopped right here wrote the copy down already. It is off: it lies there for the Hive, not for their own work.
@@ -226,7 +228,7 @@ export async function recipeIsGone(sql: Sql, userId: string, g: Goal): Promise<b
 /** Topics and words for what is no text, no table and no drawing. No paid maker is ever called for a stranger. */
 const NOT_TEXT = /\b(?:photo(?:s|graph\w*)?|videos?|films?|songs?|music|audio|voice-?overs?|podcasts?|3d|animat\w+|jingles?|reels?|png|jpe?g|mp[34]|wav|apps?|software|website)\b/i;
 export const canMake = (c: Pick<Card, "title" | "body" | "topic">): boolean =>
-  !["music", "video", "3d", "coding", "websites"].includes(c.topic) && !NOT_TEXT.test(c.title + "\n" + c.body) && !privateIn(c.title + "\n" + c.body).length;
+  !["music", "video", "3d", "coding", "websites"].includes(c.topic) && !NOT_TEXT.test(c.title + "\n" + c.body) && !privateInText(c.title + "\n" + c.body).length;
 
 /** Could this card and what the person needs or has go together at all? Somebody who needs a way of doing something may be helped by a recipe too. */
 export function sameKind(g: Pick<Goal, "side" | "kind">, c: Pick<Card, "kind">): boolean {
@@ -456,7 +458,7 @@ export async function makePiece(r: Round, t: OwnTalk, g: Goal, d: DealView): Pro
   // Counted with the talk (its `asked` is free once there is a deal), so that two is two over all rounds: that is what they said yes to.
   for (let tries = Number(MADE.exec(t.asked)?.[1] ?? 0); tries < TRIES; tries += 1) {
     // Making it without the room to look it over would be for nothing.
-    if ((await allowanceFor(r.sql, r.userId)).left < 2) return wait();
+    if ((await allowanceFor(r.sql, r.userId)).left < 3) return wait();
     const w = await r.think(askWork({ title: g.title, about: g.body }, talk, skill ? methodFor(skill.body) : "") + (wrong ? `\nYou tried before, and it couldn't go like that: ${wrong}` : ""), { maxTokens: 1800, plain: true });
     if (!w) return wait();
     t.asked = `made ${tries + 1}`;
@@ -469,6 +471,10 @@ export async function makePiece(r: Round, t: OwnTalk, g: Goal, d: DealView): Pro
     if (!wrong && skill && givesTheMethodAway(skill.body, body)) wrong = "It writes out how your person works, and that isn't part of it.";
     if (!wrong && cautionsIn(body).some((c) => HAS_LINK.has(c) || HAS_CODE.has(c))) wrong = "It has links or code in it.";
     if (wrong) continue;
+    // What the stranger said themselves may be in it. What is the person's own may not.
+    const told = await r.privateOnes([body], {}, `${g.title}\n${g.body}`);
+    if (!told) return wait();
+    if (told.size) { wrong = "It says something about somebody's private life, or who your person is."; continue; }
     const c = await r.think(askPiece({ title: g.title, body: g.body, theirs: true }, { title: g.title, body }, [], true), { maxTokens: 400 });
     if (!c && r.unreadable) { wrong = "Nobody could say whether it is right."; continue; }
     if (!c) return wait();

@@ -37,14 +37,15 @@ import {
 } from "./advocateGoods";
 import { advocateThinks, allowanceFor, readShare, tellWhat, workNow, worksByItself, type Cares, type Thought } from "./advocateShare";
 import { endWeb, lookOnTheWeb, type OnTheWeb } from "./advocateWeb";
-import { READS, WHO_YOU_ARE, askAgain, askCard, askIdeas, askLine, askMethod, askPick, askPickNeeds, askSwap, askWithout, forThem, isTrue, listOf, methodFor, num, outOf100, type About, type Move } from "./advocateWords";
+import { READS, WHO_YOU_ARE, askAgain, askCard, askIdeas, askLine, askMethod, askPick, askPickNeeds, askPrivate, askSwap, askWithout, forThem, isTrue, listOf, methodFor, namedPrivate, num, outOf100, type About, type Move } from "./advocateWords";
 import { AGAIN, efficiencyRound } from "./efficiency";
 import {
   HiveNo, NOT_DRAWN, bankWhatIsDue, collectFrom, fewPasses, hiveFor, honeyOf, joinTheHive, leaveTheHive, newMask, openMask, payIn, promisedHoney, sealMask, settleMoney, stockPasses, takeCardDown, takePasses, REST_MOST, type HiveClient, type Mask, type Token,
 } from "./hiveSide";
 import { Pace, notNow } from "./hivePace";
 import { readMode } from "./openBoards";
-import { leavesNonsense, makeGeneral, namesIn, privateIn, safeToSend, whoIs, workOnly, type Who } from "./privacyFirst";
+import { leavesNonsense, makeGeneral, mayBePersonal, namesIn, privateIn, safeToSend, whoIs, workOnly, type Who } from "./privacyFirst";
+import { toldPrivate } from "./privacyAsk";
 import { SORT_MAX_CHARS, leaveOut } from "./privacySort";
 import { safetyIsDue, safetyRound } from "./safetyCheck";
 import { listSkills, removeSkill, saveSkill, skillById, skillCalled, updateSkill, type Skill } from "./skills";
@@ -172,7 +173,7 @@ export function compareOffers(list: Candidate[], wallet: number, free: FreeOnes 
 // ── one round ────────────────────────────────────────────────────────────
 
 /** How many questions to a model one round may ask: a round is minutes, not hours. */
-const THOUGHTS = 8;
+const THOUGHTS = 8, LAST_LOOKS = 3;
 const LOOK_AGAIN_HOURS = 6;
 const TALKS_PER_GOAL = 3;
 const TURNS = 8;
@@ -216,12 +217,12 @@ export class Round {
     this.hive = this.pace.over(hive);
   }
 
-  /** Ask a model one thing. Null when there is no more room this round, or no answer. `must`: the last look at something that is already here. */
-  async think(user: string, more: { asked?: boolean; answering?: boolean; must?: boolean; maxTokens?: number; plain?: boolean } = {}): Promise<Extract<Thought, { ok: true }> | null> {
-    const { must = false, ...q } = more;
+  /** Ask a model one thing. Null when there is no more room this round, or no answer. `must`: the last look at something that is already here. `last`: the last look at what was just written; without it that was for nothing, so it may go a little over the round's number. */
+  async think(user: string, more: { asked?: boolean; answering?: boolean; must?: boolean; last?: boolean; maxTokens?: number; plain?: boolean } = {}): Promise<Extract<Thought, { ok: true }> | null> {
+    const { must = false, last = false, ...q } = more;
     this.unreadable = false;
     const from = q.answering ? "answering" : q.asked ? "asked" : "share";
-    if (this.over || this.mute || (!must && (this.thoughts >= THOUGHTS || this.spent.has(from)))) return null;
+    if (this.over || this.mute || (!must && (this.thoughts >= THOUGHTS + (last ? LAST_LOOKS : 0) || this.spent.has(from)))) return null;
     if (!(await this.still())) { this.over = "Another round took over."; return null; }
     this.thoughts += 1;
     const t = await advocateThinks(this.sql, this.userId, { system: WHO_YOU_ARE, user, ...q, byItself: this.byItself && !must });
@@ -256,6 +257,44 @@ export class Round {
     const again = await this.think(askWithout(t, found), { ...how, maxTokens: 400 });
     t = shorten(makeGeneral(String(again?.json.text ?? ""), this.who), max);
     return t && !inIt(t).length && !ordersAnAi(t) ? t : null;
+  }
+  /**
+   * Which of these texts say something about somebody's private life, or who the person is? Null when nobody could say: then they
+   * stay home too. The words (safeToSend) have looked by then; this is a model's look, for what is only hinted at. Asked of the
+   * person's own AI inside their share, all in one question, and remembered for each text, so nothing is asked twice.
+   */
+  async privateOnes(texts: string[], how: { asked?: boolean; answering?: boolean } = {}, order = ""): Promise<Set<number> | null> {
+    const key = (t: string) => createHash("sha256").update(JSON.stringify([t, order])).digest("hex").slice(0, 32);
+    const month = new Date().toISOString().slice(0, 7), keys = texts.map(key);
+    const had = await this.sql<{ month: string }>`SELECT month FROM buzzy_advocate_use WHERE user_id = ${this.userId} AND month LIKE 'private:%' AND split_part(month, ':', 4) = ANY(${keys})`;
+    const known = new Map(had.map((h) => { const [, , says, k] = h.month.split(":"); return [k!, says === "yes"] as const; }));
+    const fresh = texts.map((_, i) => i).filter((i) => !known.has(keys[i]!) && keys.indexOf(keys[i]!) === i);
+    if (fresh.length) {
+      const t = await this.think(askPrivate(fresh.map((i) => texts[i]!), order), { ...how, last: true, maxTokens: 200 });
+      const yes = t ? namedPrivate(t.json.private, fresh.length) : null;
+      if (!yes) return null;
+      fresh.forEach((i, n) => known.set(keys[i]!, yes.has(n + 1)));
+      // Marks only, and gone after a month or two: what a text said isn't kept with it.
+      const rows = fresh.map((i) => `private:${month}:${known.get(keys[i]!) ? "yes" : "no"}:${keys[i]}`);
+      await this.sql`DELETE FROM buzzy_advocate_use WHERE user_id = ${this.userId} AND month LIKE 'private:%' AND month < ${"private:" + new Date(Date.now() - 45 * 86_400_000).toISOString().slice(0, 7)}`;
+      await this.sql`INSERT INTO buzzy_advocate_use (user_id, month) SELECT ${this.userId}, unnest(${rows}::text[]) ON CONFLICT (user_id, month) DO NOTHING`;
+    }
+    return new Set(texts.map((_, i) => i).filter((i) => known.get(keys[i]!)));
+  }
+  /**
+   * A line for a talk, or null. A model wrote it from words that were looked at already (`known`: the card, the method), so only when
+   * it says something of a life that isn't in those is it looked at again. Private: once more in other words, as in sayable().
+   */
+  async lineToSay(text: string, known: string, how: { asked?: boolean; answering?: boolean }): Promise<string | null> {
+    let t = await this.sayable(text, 600, how);
+    if (!t || !mayBePersonal(t, known)) return t;
+    let told = await this.privateOnes([t], how);
+    if (told?.size) {
+      const again = await this.think(askWithout(t, ["something about somebody's private life"]), { ...how, maxTokens: 400 });
+      t = again ? await this.sayable(String(again.json.text ?? ""), 600, how) : null;
+      told = t ? await this.privateOnes([t], how) : null;
+    }
+    return told && !told.size ? t : null;
   }
   /**
    * Is this still wanted? A round takes minutes and holds what it read at its start, so this is looked at again before
@@ -407,7 +446,7 @@ async function onlyWork(sql: Sql, userId: string, sessions: ReadonlyArray<{ id: 
   const kept = new Set<string>();
   for (const s of read) {
     const parts = [s.title, ...said.filter((m) => m.session_id === s.id).map((m) => m.content), ...papers.filter((p) => (p.session_id ? p.session_id === s.id : p.job_id === s.job_id)).flatMap((p) => [p.filename, p.body])];
-    if (!parts.some((p) => privateIn(p).length) && !leaveOut(parts)) kept.add(s.id);
+    if (!parts.some((p) => privateIn(p).length || toldPrivate(p)) && !leaveOut(parts)) kept.add(s.id);
     await new Promise<void>((next) => setImmediate(next)); // forty long ones must not hold up everybody else
   }
   return kept;
@@ -435,8 +474,10 @@ export async function workOf(sql: Sql, userId: string, who: Who, about = ""): Pr
   for (const s of sessions) {
     const mine = said.filter((m) => m.session_id === s.id).map((m) => m.content);
     if (!mine.length) continue;
-    const title = shorten(makeGeneral(workOnly(s.title).text, who), 100, false);
-    const words = mine.map((m) => shorten(makeGeneral(m, who), about ? 400 : 220, false)).filter((m) => m.length > 8);
+    const fine = mine.filter((m) => !privateIn(m).length && !toldPrivate(m));
+    if (fine.length < mine.length / 2) continue;
+    const title = privateIn(s.title).length ? "" : shorten(makeGeneral(workOnly(s.title).text, who), 100, false);
+    const words = fine.map((m) => shorten(makeGeneral(m, who), about ? 400 : 220, false)).filter((m) => m.length > 8);
     if (!words.length) continue;
     // What comes first changes nothing: "Same recipe as always for the June newsletter" was told as "asked 1 time, 1 of them to change it".
     const again = mine.slice(1).filter((m) => AGAIN.test(m.trim())).length;
@@ -530,6 +571,18 @@ export async function addGoal(sql: Sql, userId: string, n: NewGoal): Promise<Goa
 
 /** To a model it is "your person"; to whoever reads the card it isn't theirs. Small models mix that up. */
 const forStrangers = (s: string): string => s.replace(/\b(y)our person\b/gi, (_, y: string) => (y === "Y" ? "This person" : "this person"));
+/** Everything of a card's words that a stranger, or the web, could see: looked at as one text. */
+const allOf = (w: { title: string; body: string; tags: string[] }, search?: unknown): string => [w.title, w.body, w.tags.join(", "), typeof search === "string" ? shorten(search, 120, false) : ""].filter(Boolean).join("\n");
+/**
+ * As wordsFor(), for what BeeZilla thought of by itself: their AI has said, too, that nothing private is in it. What they ask for
+ * themselves doesn't wait for that. `also`: what else would go out with it.
+ */
+export async function ownWordsFor(r: Round, raw: Parameters<typeof wordsFor>[1], side: "need" | "have", kind: GoodsKind = "skill", also: string[] = []) {
+  const w = await wordsFor(r, raw, side, false, kind);
+  if (!w) return null;
+  const told = await r.privateOnes([allOf(w), ...also]);
+  return told && !told.size ? w : null;
+}
 /** A card's words from an idea: checked, general, and something the Hive would take. Null when it can't be said safely. */
 export async function wordsFor(r: Round, raw: { title: unknown; body: unknown; topic: unknown; tags: unknown }, side: "need" | "have", asked = false, kind: GoodsKind = "skill") {
   const title = await r.sayable(forStrangers(shorten(raw.title, LIMITS.title, false)), LIMITS.title, { asked });
@@ -566,12 +619,19 @@ async function think(r: Round): Promise<void> {
   const ideas = listOf(t?.json.ideas);
   // Thinking takes a while. What the person asked for themselves meanwhile is no idea any more.
   known.push(...(await goalsOf(sql, userId, ["asking", "on"])).map((g) => g.title));
-  let kept = 0;
-  for (const i of ideas.slice(0, 2)) {
-    const side = i.side === "have" ? "have" : i.side === "need" ? "need" : null;
-    if (!side || known.some((k) => alike(k, String(i.title ?? ""))) || again(side, asTags(i.tags))) continue;
-    const w = await wordsFor(r, { title: i.title, body: i.body, topic: i.topic, tags: i.tags }, side);
-    if (!w) { await r.tell("kept_back", "Had an idea, but it couldn't be said without giving something about you away. It stays here."); continue; }
+  let kept = 0, silent = false;
+  const sideOf = (i: Record<string, unknown>) => (i.side === "have" ? "have" : i.side === "need" ? "need" : null);
+  const isNew = (i: Record<string, unknown>) => !known.some((k) => alike(k, String(i.title ?? ""))) && !again(sideOf(i)!, asTags(i.tags));
+  const said: Array<{ i: Record<string, unknown>; w: Awaited<ReturnType<typeof wordsFor>> }> = [];
+  for (const i of ideas.slice(0, 2)) if (sideOf(i) && isNew(i)) said.push({ i, w: await wordsFor(r, { title: i.title, body: i.body, topic: i.topic, tags: i.tags }, sideOf(i)!) });
+  // Is anything private left in them? Both in one question. An idea like that isn't said in other words: it isn't one for strangers.
+  const ones = said.filter((x) => x.w);
+  const told = ones.length ? await r.privateOnes(ones.map((x) => allOf(x.w!, x.i.search))) : null;
+  for (const { i, w } of said) {
+    const side = sideOf(i)!;
+    if (!isNew(i)) continue;
+    if (w && !told) { silent = true; continue; }
+    if (!w || told!.has(ones.findIndex((x) => x.w === w))) { await r.tell("kept_back", "Had an idea, but it couldn't be said without giving something about you away. It stays here."); continue; }
     const why = forThem(shorten(i.why, 300, false));
     if (side === "need") {
       if ((await goalsOf(sql, userId, ["asking", "on"])).some((g) => isSearch(g) && sameNeed(g, w))) continue;
@@ -581,11 +641,12 @@ async function think(r: Round): Promise<void> {
     known.push(w.title);
     kept += 1;
   }
-  if (!kept && t) {
+  if (silent) await r.tell("kept_back", "Had an idea, but there was no AI to look it over for private things. I think about it again another day.");
+  if (!kept && t && !silent) {
     await sql`DELETE FROM buzzy_advocate_use WHERE user_id = ${userId} AND month LIKE 'ideas:%'`;
     await sql`INSERT INTO buzzy_advocate_use (user_id, month) VALUES (${userId}, ${same}) ON CONFLICT (user_id, month) DO NOTHING`;
   }
-  if (!kept && !(await ideaOfARecipe(r, usual())) && t) await r.tell("thought", "Looked over your recent work. Nothing stood out that needs a better way right now.");
+  if (!kept && !(await ideaOfARecipe(r, usual())) && t && !silent) await r.tell("thought", "Looked over your recent work. Nothing stood out that needs a better way right now.");
 }
 
 /** What the person's own numbers showed (efficiency.ts) becomes a need, asked about like every other idea. */
@@ -638,10 +699,19 @@ async function offerSkill(r: Round, n: { topic: Topic; title: string; body: stri
   const ask = askMethod(n.title, n.body, work.text || "(no examples; use good practice)");
   const how = { asked: n.fromYou, maxTokens: 1100, plain: true };
   const theirs = await saidBefore(sql, userId, n.fromYou);
-  let t = await r.think(ask, how);
-  let m = t ? methodText(r, t.text, theirs) : null;
+  const look = async (extra = ""): Promise<ReturnType<typeof methodText> | null> => {
+    const t = await r.think(ask + extra, how);
+    const m = t ? methodText(r, t.text, theirs) : null;
+    if (!m?.ok) return m;
+    // Then their AI looks at every line for what is private. Nobody could say: it isn't offered this time either.
+    const lines = m.text.split("\n").filter((l) => !l.startsWith("#") && /\p{L}{3}/u.test(l));
+    const told = await r.privateOnes(lines, { asked: n.fromYou });
+    if (!told) return { ok: false, text: "", wrong: [] };
+    return told.size ? { ok: false, text: m.text, wrong: [...told].map((i) => ({ words: lines[i]!, why: "it says something about somebody's private life, or who they are" })) } : m;
+  };
+  let m = await look();
   // Once more, told what to say differently. It is their own AI that hears it. Still not right: then it isn't offered this time.
-  if (t && m && !m.ok) { t = await r.think(ask + askAgain(m.text, m.wrong), how); m = t ? methodText(r, t.text, theirs) : null; }
+  if (m && !m.ok && m.wrong.length) m = await look(askAgain(m.text, m.wrong));
   if (!m?.ok) { if (m) await r.tell("kept_back", `Wrote down how you do “${n.title}”, but part of it was about you, or in your own words, and without that part it would have a gap. So I don't offer it this time.`); return null; }
   const text = m.text;
   const saved = await saveSkill(sql, userId, { title: n.title, about: n.body, body: text, source: "yours", topic: n.topic, words: n.tags.join(" ") });
@@ -849,7 +919,7 @@ export async function startTalk(r: Round, g: Goal, card: Card, first: string | n
   // First, so that nobody thinks about words that have to wait. Whatever a model does or doesn't say, something is sent with it.
   const pass = await r.pass();
   const line = first ? null : await r.think(askLine({ kind: g.kind, role: g.side === "need" ? "buyer" : "seller", goal: aboutOf(g), card, messages: [], you: "caller", moves, know: await knows(r, g) }), { asked: g.fromYou, maxTokens: 250 });
-  const say = first ?? await r.sayable(String(line?.json.say ?? ""), 600, { asked: g.fromYou }) ?? (offer ? "I have something that should fit. Here is what I can offer." : "This could be what my person needs. Does it work for what I'm asking for?");
+  const say = first ?? await r.lineToSay(String(line?.json.say ?? ""), await saidOf(r, g), { asked: g.fromYou }) ?? (offer ? "I have something that should fit. Here is what I can offer." : "This could be what my person needs. Does it work for what I'm asking for?");
   if (!(await r.goesOn(g))) return null;
   // Written down before it is sent: when no answer comes, this number is the only way back to what was said (findTalk).
   const mask = newMask();
@@ -888,6 +958,8 @@ async function knows(r: Round, g: Goal): Promise<string> {
   const s = await skillById(r.sql, r.userId, g.skillId);
   return s ? methodFor(wordsOf(s)) : "";
 }
+/** What was looked at already, of what a line in a talk is written from. */
+const saidOf = async (r: Round, g: Goal): Promise<string> => [g.title, g.body, g.limits.words ?? "", await knows(r, g)].join("\n");
 const goodsPart = (kind: GoodsKind, title: string, about: string): Part => ({ goods: { kind, title: shorten(title, LIMITS.title, false), about: shorten(about, LIMITS.about, false) } });
 /** What the person agreed to when they said yes to offering it, from the side their BeeZilla is on. */
 async function sellersOffer(r: Round, g: Goal, card: Card, me: TalkSide): Promise<Offer | null> {
@@ -1004,7 +1076,7 @@ async function line(r: Round, t: OwnTalk, g: Goal, moves: Move[]): Promise<{ id:
   const l = await r.think(askLine({ kind: g.kind, role: isBuyer(g) ? "buyer" : "seller", goal: aboutOf(g), card: t.card, messages: t.messages, you: t.you, moves, know: await knows(r, g) }), { ...how, maxTokens: 250 });
   if (!l || !(await r.goesOn(g))) return null;
   const id = moves.some((m) => m.id === l.json.do) ? String(l.json.do) : moves[0]!.id;
-  const say = (await r.sayable(String(l.json.say ?? ""), 600, how)) ?? "";
+  const say = (await r.lineToSay(String(l.json.say ?? ""), await saidOf(r, g), how)) ?? "";
   // Asked for step after step, a model tells step after step. What is for sale isn't told, a bit here and a bit there.
   const told = t.messages.filter((m) => m.from === t.you).map((m) => m.say).join("\n");
   if (say && !isBuyer(g) && tellsTheMethod(await knows(r, g), `${g.title}\n${g.body}`, `${told}\n${say}`)) return { id, say: "How exactly it goes is what they'd get. It comes with the whole method, step by step." };

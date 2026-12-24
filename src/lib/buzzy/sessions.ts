@@ -23,6 +23,7 @@ import { chatCompletion, sameModelOnly } from "./llm";
 import { lockdownNow } from "./lockdown";
 import { mayNote, PRIVATE_TITLE, privateIn, asksToName, workOnly } from "./privacyFirst";
 import { mayBePrivate } from "./privacySort";
+import { PRIVATE_TALK, saidYes, toldPrivate } from "./privacyAsk";
 import { CATEGORIES_IN_USE, categorize, categoryOf, parseSummaryReply } from "./sessionCategories";
 
 const SUMMARY_MODEL = process.env.BZ_SUMMARY_MODEL?.trim() || "google/gemini-3.1-flash-lite";
@@ -91,11 +92,12 @@ export async function summarizeSessionNow(
   `) as Array<{ role: string; content: string }>;
   if (!msgs.length) return null;
   const spoken = [...msgs].reverse();
+  const isPrivate = (m: string): boolean => privateIn(m).length > 0 || toldPrivate(m);
 
   // Privacy first (#874): when most of what they said is private, no model is asked about it and the
   // row gets a neutral name, no summary and no category. Asking BeeZilla to name it is enough to get one.
   const mine = spoken.filter((m) => m.role === "user").map((m) => String(m.content));
-  const secret = mine.map((m) => privateIn(m).length > 0);
+  const secret = mine.map(isPrivate);
   const named = mine.some(asksToName);
   // A "thanks" says nothing about what a conversation is about.
   const tells = mine.filter((m, i) => secret[i] || m.trim().split(/\s+/).length > 3).length;
@@ -114,11 +116,16 @@ export async function summarizeSessionNow(
     `;
     return null;
   }
+  // The model that names it was asked already and said it is private. Until something new is said, it isn't asked again.
+  if (!named && (await sql`
+    SELECT 1 FROM buzzy_sessions s WHERE s.id = ${sessionId} AND s.user_id = ${userId} AND s.summary IS NULL AND s.category IS NULL AND s.summary_messages > 0
+      AND s.summary_messages >= (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id AND m.user_id = s.user_id)
+  `).length) return null;
   // In a conversation about work, what they said in private is left out, and so is the answer to it.
   let aside = false;
   const chronological = named ? spoken : spoken.flatMap((m) => {
-    if (m.role === "user") aside = privateIn(String(m.content)).length > 0;
-    const content = m.role === "user" || !aside ? workOnly(String(m.content)).text : "";
+    if (m.role === "user") aside = isPrivate(String(m.content));
+    const content = aside && (m.role !== "user" || toldPrivate(String(m.content))) ? "" : workOnly(String(m.content)).text;
     return content.trim() ? [{ ...m, content }] : [];
   });
 
@@ -165,18 +172,29 @@ export async function summarizeSessionNow(
         {
           role: "system",
           content:
-            `Reply with ONLY a JSON object: {"title": "...", "summary": "...", "category": "..."}.\n` +
+            `Reply with ONLY a JSON object: {"title": "...", "summary": "...", "category": "..."${named ? "" : ', "private": true or false'}}.\n` +
             `title: a short name for the conversation as it stands NOW, 2 to 6 words, like a file name a person scans in a list; ` +
             `no quotes, no trailing period.\n` +
             keepTitle +
             `summary: ONE line describing what it is about and what was decided or produced. ${MAX_WORDS} words maximum, ` +
             `plain language, no preamble ("The conversation is about…" is banned), no quotes, no exclamation marks.\n` +
+            (named ? "" : PRIVATE_TALK) +
             `category: exactly one key from this list: ${keys}.`,
         },
         { role: "user", content: transcript },
       ],
-      { model: SUMMARY_MODEL, temperature: 0.2, maxTokens: 240 },
+      { model: SUMMARY_MODEL, temperature: 0.2, maxTokens: 250 },
     );
+    // It read the words anyway, so it was asked this too (privacyAsk.ts). A yes counts like most of it being private above.
+    if (!named && saidYes(raw)) {
+      await sql`
+        UPDATE buzzy_sessions
+        SET title = CASE WHEN title_custom THEN title ELSE ${PRIVATE_TITLE} END, summary = NULL, category = NULL, summary_at = now(), meta_changed_at = now(),
+            summary_messages = (SELECT count(*)::int FROM buzzy_chat_messages WHERE session_id = ${sessionId} AND user_id = ${userId})
+        WHERE id = ${sessionId} AND user_id = ${userId}
+      `;
+      return null;
+    }
     parsed = parseSummaryReply(raw);
   } catch {
     parsed = { title: null, summary: null, category: null };
