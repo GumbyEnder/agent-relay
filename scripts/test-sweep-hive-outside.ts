@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 delete process.env.DATABASE_URL;
+process.env.BZ_HIVE_BANK_AT_ONCE = "1"; // Nothing waits here. How it is when things do: test-sweep-hive-pace.ts
 const { getSql } = await import("../src/lib/db");
 const { counterHere, feeOf, giveaways, giveawayWords, hiveRoute, LIMITS, NOTE_VALUES, TOPICS, GOODS_KINDS, GIVEAWAYS, IN_WORK, maskNumber, newMask } = await import("../src/lib/hive/public");
 const helper = fileURLToPath(new URL("../skills/hive/hive.mjs", import.meta.url));

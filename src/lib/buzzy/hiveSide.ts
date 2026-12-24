@@ -16,11 +16,12 @@
 import { randomBytes, randomInt } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import {
-  HIVE_BASE, HiveClient, HiveNo, LIMITS, NOTE_VALUES, counterHere, doorHere, doorTo, firstHoney, honeyIn, newMask, notesFor, notesToPayWith,
+  HIVE_BASE, HiveClient, HiveNo, LIMITS, NOTE_VALUES, counterHere, doorHere, doorTo, firstHoney, honeyIn, newMask, notesFor, notesToPayWith, nothingWaits,
   type Answer, type Change, type CounterDoor, type Mask, type PublicKey, type Resumable, type Token,
 } from "@/lib/hive/public";
 import { takeBack } from "./approvals";
 import { cloudUrl, isLocalRuntime } from "./cloudSync";
+import { restAgain } from "./hivePace";
 import { readMode } from "./openBoards";
 import { openSecret, sealSecret } from "./userKeys";
 
@@ -118,25 +119,24 @@ async function swapIn(sql: Sql, userId: string, gone: string, notes: Array<{ tok
 //
 // A pass says nothing about who has it. WHEN it was given out does: "this account got passes" and, a
 // second later, "a card went up" is a good guess at whose card it is, however blind the signature. So
-// passes are fetched ahead, a batch at a time, in a moment when nothing is spent (stockPasses), and a
-// new batch rests a while before the first of it is used.
+// passes are fetched ahead, a batch at a time, in a moment when nothing is spent (stockPasses; hivePace.ts says
+// when, for BeeZilla by itself), and a new batch rests a while before the first of it is used. A card takes
+// three, so the next batch comes while there are still some left.
 
 const PASSES_AT_ONCE = 10;
 const PASSES_LOW = 5;
 /** Minutes after which a new batch has surely rested. */
 export const REST_MOST = 7;
-/**
- * Nothing waits: a switch for tests, which can't sit through minutes and hours. Those waits keep people
- * apart from what they do on the Hive, so in a production build it does nothing, whatever is set there.
- */
-const nothingWaits = () => process.env.BZ_HIVE_BANK_AT_ONCE === "1" && process.env.NODE_ENV !== "production";
 const restMinutes = () => (nothingWaits() ? 0 : randomInt(2, REST_MOST));
 
-/** Get a batch of passes when few are left. For a moment when none is being spent. Answers how many came in. */
-export async function stockPasses(sql: Sql, userId: string, hive: HiveClient): Promise<number> {
+export async function fewPasses(sql: Sql, userId: string): Promise<boolean> {
   const had = await sql<{ n: number }>`
     SELECT count(*) AS n FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind = 'pass' AND created_at > now() - interval '25 days'`;
-  if (Number(had[0]?.n ?? 0) >= PASSES_LOW) return 0;
+  return Number(had[0]?.n ?? 0) < PASSES_LOW;
+}
+/** Get a batch of passes when few are left. For a moment when none is being spent. Answers how many came in. */
+export async function stockPasses(sql: Sql, userId: string, hive: HiveClient): Promise<number> {
+  if (!(await fewPasses(sql, userId))) return 0;
   const fresh = await hive.getPasses(PASSES_AT_ONCE);
   const waitMinutes = restMinutes();
   for (const t of fresh) await put(sql, userId, "pass", t, { waitMinutes });
@@ -427,7 +427,8 @@ export async function takeCardDown(hive: HiveClient, mask: Mask, card: string | 
   }
 }
 /**
- * Take down everything of a person's on the Hive: on Lockdown, and before an account is deleted. What
+ * Take down everything of a person's on the Hive, at once: on Lockdown, and before an account is deleted. (That these things
+ * went together is not what others see: hive/server.ts.) What
  * can't be reached now stays written down, so the next try takes it down (and a card runs out by itself).
  * Something already agreed is left alone: nothing more of theirs goes there, so it is called off after
  * three days, and what they paid in can be collected when they are back.
@@ -442,6 +443,7 @@ export async function leaveTheHive(sql: Sql, userId: string): Promise<number> {
     if (mask && !(await takeCardDown(hive, mask, g.card))) continue;
     if (g.card) down += 1;
     await sql`UPDATE buzzy_advocate_goals SET card = NULL, mask = NULL, updated_at = now() WHERE id = ${g.id} AND user_id = ${userId}`;
+    await restAgain(sql, userId, [g.id]);
   }
   const talks = await sql<{ id: string; mask: string; approval_id: string | null }>`SELECT id, mask, approval_id FROM buzzy_advocate_talks WHERE user_id = ${userId} AND state IN ('talking', 'asking')`;
   await takeBack(sql, userId, talks.map((t) => t.approval_id), "That talk is over, so there is nothing to answer any more.");
@@ -450,7 +452,7 @@ export async function leaveTheHive(sql: Sql, userId: string): Promise<number> {
     if (mask) {
       try {
         const id = t.id.startsWith("new_") ? (await hive.mine(mask)).talks[0]?.id : t.id;
-        if (id) await hive.close(mask, id);
+        if (id) await hive.leave(mask, id);
       } catch (e) {
         if (!(e instanceof HiveNo)) throw e;
         if (!GONE.has(e.code)) continue;

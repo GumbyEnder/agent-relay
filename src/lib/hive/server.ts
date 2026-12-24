@@ -25,6 +25,10 @@
  * it back (the buyer is paid back). Silence keeps it. Seven days after the end the words and the
  * goods are deleted.
  *
+ * When cards come and go is told by the day only. The list changes at midnight (UTC), for all cards at once, in the
+ * order of their ids: a new one shows from the next day, and one that is taken down stays in the list until
+ * one of the next three midnights, by lot. Two that came or went within a second were one person's for whoever watched.
+ *
  * What a person allows is decided on the person's side, before anything gets here
  * (buzzy/approvals.ts); what is private is taken out there too (buzzy/privacyFirst.ts). The
  * checks here are the last wall, for a bug or an outside agent.
@@ -40,7 +44,7 @@
  *   GET    /mine                     what is going on for this mask       signed
  *   POST   /talks                    { pass, card, say, offer? } signed by a new mask
  *   GET    /talks/<id>?after=<n>                                 signed by either side
- *   POST   /talks/<id>               { kind, say, offer?, of? }  signed
+ *   POST   /talks/<id>               { kind, say, offer?, of? }  signed; { kind: "close", quietly: true } ends it later, without a word
  *   POST   /talks/<id>/put           { goods } or { honey }      signed
  *   POST   /talks/<id>/open                                      signed by whoever went first in a swap, after a look at the other's
  *   GET    /talks/<id>/goods                                     signed, once the deal is ready
@@ -56,7 +60,7 @@ import { HONEY_OFF, HONEY_OFF_NO, honeyOn } from "./honeySwitch";
 import { publicKeys, signAll, worthOf } from "./keys";
 import { maskNumber, signedBy } from "./mask";
 import {
-  GOODS_KINDS, HIVE_VERSION, LIMITS, TOPICS, checkCard, checkOffer, clean, feeOf, giveaways, ordersAnAi, other, priceOf, shorten,
+  GOODS_KINDS, HIVE_VERSION, LIMITS, TOPICS, checkCard, checkOffer, clean, feeOf, giveaways, nothingWaits, ordersAnAi, other, priceOf, shorten,
   type Card, type CardTerms, type DealState, type DealView, type GoodsKind, type GoodsLook, type Message, type Offer, type Part,
   type Talk, type TalkSide, type TalkStatus, type Token, type TokenKind,
 } from "./protocol";
@@ -134,11 +138,18 @@ export async function spend(tx: Sql, purpose: TokenKind, tokens: unknown): Promi
 
 interface CardRow {
   id: string; mask: string; side: "need" | "have"; kind: GoodsKind; topic: string; title: string; body: string; tags: string[] | null;
-  terms: unknown; goods: string | null; status: "open" | "closed" | "hidden"; day: string; until: string;
+  terms: unknown; goods: string | null; status: "open" | "closed" | "hidden"; listed: boolean; day: string; until: string;
   taken: number | null; worked: number | null; returned: number | null; stars: number | null; rated: number | null;
 }
+/**
+ * What others find today. A card that was taken down has the day it leaves the list beside its terms (`leaves`), and only its own side
+ * is told that it is down already. now() and not CURRENT_DATE, so that a test can move the clock.
+ */
+const LISTED = `(c.day <= now()::date AND ((c.status = 'open' AND c.until >= now()::date) OR (c.status = 'closed' AND c.terms->>'leaves' > to_char(now(), 'YYYY-MM-DD'))))`;
+/** A talk that ends without a word is one nobody says anything in any more: made to look that old, the sweep closes it in one to three days, at an hour by lot. */
+const ENDS_QUIETLY = `moved = date_trunc('hour', now()) - interval '14 days' + (24 + floor(random() * 48)) * interval '1 hour'`;
 const CARD_COLUMNS = `
-  c.id, c.mask, c.side, c.kind, c.topic, c.title, c.body, c.tags, c.terms, c.goods, c.status,
+  c.id, c.mask, c.side, c.kind, c.topic, c.title, c.body, c.tags, c.terms, c.goods, c.status, ${LISTED} AS listed,
   to_char(c.day, 'YYYY-MM-DD') AS day, to_char(c.until, 'YYYY-MM-DD') AS until,
   w.taken, w.worked, w.returned, w.stars, w.rated`;
 const CARD_FROM = `hive_cards c LEFT JOIN hive_worth w ON w.goods = c.goods`;
@@ -146,12 +157,13 @@ const CARD_FROM = `hive_cards c LEFT JOIN hive_worth w ON w.goods = c.goods`;
 /** `own`: for the one who put it up, who may know that it was hidden. */
 function cardOf(r: CardRow, own = false): Card {
   const rated = Number(r.rated ?? 0);
+  const { free, honey, swap, open } = asJson<CardTerms>(r.terms);
   return {
     id: r.id, mask: r.mask, by: "BeeZilla " + maskNumber(r.mask),
     side: r.side, kind: r.kind, topic: r.topic as Card["topic"], title: r.title, body: r.body, tags: r.tags ?? [],
     // A price from before they were switched off is one nobody can pay.
-    terms: { ...asJson<CardTerms>(r.terms), open: asJson<CardTerms>(r.terms).open === true, ...(honeyOn() ? {} : { honey: null }) }, goods: r.goods,
-    status: r.status === "hidden" && !own ? "closed" : r.status, day: r.day, until: r.until,
+    terms: { free, honey: honeyOn() ? honey : null, swap, open: open === true }, goods: r.goods,
+    status: own ? r.status : r.listed ? "open" : r.status === "hidden" ? "closed" : r.status, day: r.day, until: r.until,
     record: {
       taken: Number(r.taken ?? 0), worked: Number(r.worked ?? 0), returned: Number(r.returned ?? 0),
       stars: rated ? Math.round((Number(r.stars) / rated) * 10) / 10 : null, rated,
@@ -172,7 +184,7 @@ export function searchWords(q: string): string {
 
 async function listCards(sql: Sql, query: URLSearchParams): Promise<HiveReply> {
   const params: unknown[] = [];
-  const where = [`c.status = 'open'`, `c.until >= CURRENT_DATE`];
+  const where = [LISTED];
   const add = (cond: (n: string) => string, value: unknown) => { params.push(value); where.push(cond("$" + params.length)); };
   const side = query.get("side");
   if (side === "need" || side === "have") add((n) => `c.side = ${n}`, side);
@@ -214,9 +226,9 @@ async function putUpCard(sql: Sql, mask: string, body: Record<string, unknown>):
     await spend(tx, "pass", body.pass);
     const id = newId("hc_");
     await tx.query(
-      `INSERT INTO hive_cards (id, mask, side, kind, topic, title, body, tags, tag_words, terms, goods, until)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, CURRENT_DATE + $12::int)`,
-      [id, mask, c.side, c.kind, c.topic, c.title, c.body, c.tags, [c.topic, ...c.tags, c.terms.swap ?? ""].join(" "), JSON.stringify(c.terms), c.goods ?? null, c.days]);
+      `INSERT INTO hive_cards (id, mask, side, kind, topic, title, body, tags, tag_words, terms, goods, day, until)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, now()::date + $13::int, now()::date + $13::int + $12::int)`,
+      [id, mask, c.side, c.kind, c.topic, c.title, c.body, c.tags, [c.topic, ...c.tags, c.terms.swap ?? ""].join(" "), JSON.stringify(c.terms), c.goods ?? null, c.days, nothingWaits() ? 0 : 1]);
     return reply(201, { ok: true, card: cardOf((await cardRow(tx, id))!) });
   });
 }
@@ -234,13 +246,13 @@ async function reportCard(sql: Sql, id: string, body: Record<string, unknown>): 
   const token = isObject(body.pass) ? fingerprint(String(body.pass.message ?? "")) : "";
   return inOne(sql, async (tx) => {
     // Locked, so that of several reports at the same moment the last one sees them all.
-    const card = CARD_RE.test(id) ? (await tx<{ status: string }>`SELECT status FROM hive_cards WHERE id = ${id} FOR UPDATE`)[0] : undefined;
-    // Down or hidden already: there is nothing left to report, and the pass isn't used up.
-    if (card?.status !== "open") refuse(404, "no_card", "That card isn't up any more.");
+    const card = CARD_RE.test(id) ? (await tx.query<{ listed: boolean }>(`SELECT ${LISTED} AS listed FROM hive_cards c WHERE id = $1 FOR UPDATE`, [id]))[0] : undefined;
+    // Not in the list: there is nothing left to report, and the pass isn't used up. One that is down and still in it is answered like any other.
+    if (!card?.listed) refuse(404, "no_card", "That card isn't up any more.");
     await spend(tx, "report", body.pass);
     await tx`INSERT INTO hive_reports (card, token, why) VALUES (${id}, ${token}, ${why})`;
     await tx`
-      UPDATE hive_cards SET status = 'hidden' WHERE id = ${id} AND ${LIMITS.reportsToHide} <= (
+      UPDATE hive_cards SET status = 'hidden' WHERE id = ${id} AND status = 'open' AND ${LIMITS.reportsToHide} <= (
         SELECT count(*) FROM hive_reports WHERE card = ${id} AND day > CURRENT_DATE - ${LIMITS.reportDays}::int)`;
     return reply(200, { ok: true });
   });
@@ -517,12 +529,15 @@ async function startTalk(sql: Sql, mask: string, body: Record<string, unknown>):
   if (offer) noPrice(priceOf(offer.value).price);
   const made = await inOne(sql, async (tx) => {
     const card = await cardRow(tx, String(body.card ?? ""));
-    if (!card || card.status !== "open") refuse(404, "no_card", "That card isn't up any more.");
+    const gone = () => refuse(404, "no_card", "That card isn't up any more.");
+    if (!card?.listed) gone();
     if (card!.mask === mask) refuse(409, "own_card", "That card is yours.");
     const say = checkSay(body.say, true);
     if (offer) fits(card!, offer.value);
     await freshMask(tx, mask);
     await spend(tx, "pass", body.pass);
+    // Down, and still in the list. Said only now: before, a request with a mistake in it would tell the minute a card went, for nothing.
+    if (card!.status !== "open") gone();
     await makeRoom(tx, card!.id);
     const t: TalkRow = { id: newId("ht_"), card: card!.id, host: card!.mask, caller: mask, status: "talking", seq: 0, offer: 0 };
     await tx`INSERT INTO hive_talks (id, card, host, caller) VALUES (${t.id}, ${t.card}, ${t.host}, ${t.caller})`;
@@ -579,6 +594,8 @@ async function sayInTalk(sql: Sql, id: string, mask: string, body: Record<string
       await write(tx, t, you, kind, checkSay(body.say, false), { of });
       await tx`UPDATE hive_talks SET offer = 0 WHERE id = ${t.id}`;
       if (kind === "accept") await strike(tx, t, asJson<Offer>(on.offer));
+    } else if (kind === "close" && body.quietly === true && t.status === "talking" && !nothingWaits()) {
+      await tx.query(`UPDATE hive_talks SET ${ENDS_QUIETLY} WHERE id = $1`, [t.id]);
     } else if (kind === "close") {
       await write(tx, t, you, "close", checkSay(body.say, false));
       if (t.status === "dealt") {
@@ -866,7 +883,7 @@ export async function hiveSweep(sql: Sql): Promise<{ settled: number; forgotten:
   // A hidden card stays a month after its last day, or until its side takes it down. Gone at once, whoever put it
   // up would only see that it isn't there any more, and put the same one up again.
   await sql`
-    DELETE FROM hive_cards c WHERE (c.status = 'closed' OR (c.status = 'hidden' AND c.until < CURRENT_DATE - 30))
+    DELETE FROM hive_cards c WHERE ((c.status = 'closed' AND COALESCE(c.terms->>'leaves', '') <= to_char(now(), 'YYYY-MM-DD')) OR (c.status = 'hidden' AND c.until < CURRENT_DATE - 30))
       AND NOT EXISTS (SELECT 1 FROM hive_talks t WHERE t.card = c.id)`;
   await sql`DELETE FROM hive_visits WHERE until <= now()`;
   await sql`DELETE FROM hive_changed WHERE day < CURRENT_DATE - 2`;
@@ -899,10 +916,17 @@ async function visiting(sql: Sql, req: HiveRequest): Promise<boolean> {
   return (await sql`UPDATE hive_visits SET looks = looks + 1 WHERE visit = ${sha(visit)} AND until > now() AND looks < ${LIMITS.looksPerVisit} RETURNING 1`).length > 0;
 }
 
+/** Counted once an hour: anybody can ask as often as they like, and would see the minute something began or ended. */
+let counted: { hour: number; is: Awaited<ReturnType<typeof count>> } | null = null;
 async function counts(sql: Sql) {
-  const c = await sql<{ needs: number; haves: number }>`
-    SELECT count(*) FILTER (WHERE side = 'need') AS needs, count(*) FILTER (WHERE side = 'have') AS haves
-    FROM hive_cards WHERE status = 'open' AND until >= CURRENT_DATE`;
+  const hour = Math.floor(Date.now() / 3_600_000);
+  if (nothingWaits()) return count(sql);
+  if (counted?.hour !== hour) counted = { hour, is: await count(sql) };
+  return counted.is;
+}
+async function count(sql: Sql) {
+  const c = await sql.query<{ needs: number; haves: number }>(`
+    SELECT count(*) FILTER (WHERE side = 'need') AS needs, count(*) FILTER (WHERE side = 'have') AS haves FROM hive_cards c WHERE ${LISTED}`);
   const t = await sql<{ talking: number }>`SELECT count(*) AS talking FROM hive_talks WHERE status IN ('talking', 'dealt')`;
   const f = await sql<{ done: number }>`SELECT COALESCE(sum(sales), 0) AS done FROM hive_fees`;
   return { needs: Number(c[0]?.needs ?? 0), haves: Number(c[0]?.haves ?? 0), talking: Number(t[0]?.talking ?? 0), done: Number(f[0]?.done ?? 0) };
@@ -958,13 +982,18 @@ export async function hiveRoute(sql: Sql, req: HiveRequest): Promise<HiveReply> 
         const mine = req.header("x-hive-mask") ? signed() : "";
         const inIt = mine && c && (c.mask === mine || (await sql`SELECT 1 FROM hive_talks WHERE card = ${id} AND caller = ${mine} LIMIT 1`).length > 0);
         if (!inIt && !(await visiting(sql, req))) return no(401, "no_visit", "Looking around needs a visit: spend a pass on one.");
-        return c && (c.status === "open" || inIt) ? reply(200, { ok: true, card: cardOf(c, c.mask === mine) }) : no(404, "no_card", "There is no such card.");
+        return c && (c.listed || inIt) ? reply(200, { ok: true, card: cardOf(c, c.mask === mine) }) : no(404, "no_card", "There is no such card.");
       }
       if (parts.length === 2 && method === "DELETE") {
         const mask = signed();
-        const done = await sql`UPDATE hive_cards SET status = 'closed' WHERE id = ${id} AND mask = ${mask} RETURNING id`;
+        // Down from this moment: nobody can write to it any more. When others see that is told by the day, and by lot.
+        const done = await sql.query(`
+          UPDATE hive_cards c SET status = 'closed', terms = CASE WHEN $3 OR c.status <> 'open' OR NOT ${LISTED} THEN c.terms
+            ELSE c.terms || jsonb_build_object('leaves', to_char(now() + (1 + floor(random() * 3)) * interval '1 day', 'YYYY-MM-DD')) END
+          WHERE c.id = $1 AND c.mask = $2 RETURNING c.id`, [id, mask, nothingWaits()]);
         if (!done.length) return no(404, "no_card", "There is no such card of yours.");
-        await sql`
+        if (!nothingWaits()) await sql.query(`UPDATE hive_talks SET ${ENDS_QUIETLY} WHERE card = $1 AND status = 'talking' AND moved > now() - interval '10 days'`, [id]);
+        else await sql`
           UPDATE hive_talks SET status = 'closed', offer = 0, forget = date_trunc('hour', now()) + ${LIMITS.forgetDays}::int * interval '1 day'
           WHERE card = ${id} AND status = 'talking'`;
         return reply(200, { ok: true });

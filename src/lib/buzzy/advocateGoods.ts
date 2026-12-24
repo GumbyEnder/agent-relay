@@ -331,6 +331,7 @@ export async function stepWork(r: Round, g: Goal): Promise<void> {
     if (Date.now() - new Date(g.createdAt).getTime() > 3 * 86_400_000) await r.setGoal(g.id, { state: "stopped", outcome: "There was no AI use left for it, so I didn't start." });
     return;
   }
+  if (!(await r.pace.room("talk"))) return;
   try { await startTalk(r, g, g.limits.card); } catch (e) {
     if (!(e instanceof HiveNo) || e.code !== "no_card") throw e;
     await r.setGoal(g.id, { state: "stopped", outcome: "They don't need it any more. Nothing was made." });

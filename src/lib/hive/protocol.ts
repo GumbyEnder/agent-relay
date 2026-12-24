@@ -12,6 +12,13 @@
 export const HIVE_VERSION = 1;
 export const HIVE_BASE = "/api/hive/v1";
 
+/**
+ * Nothing waits: the one switch for tests, which can't sit through hours and days. Everything that waits does so to keep two
+ * things of one person apart: a card until midnight (server.ts), what BeeZilla does there (buzzy/hivePace.ts), passes and earned
+ * Honey Drops (buzzy/hiveSide.ts). So in a production build it does nothing, whatever is set there.
+ */
+export const nothingWaits = (): boolean => process.env.BZ_HIVE_BANK_AT_ONCE === "1" && process.env.NODE_ENV !== "production";
+
 /** A card says what someone needs, or what someone has. */
 export type CardSide = "need" | "have";
 export const SIDES: readonly CardSide[] = ["need", "have"];
@@ -69,7 +76,7 @@ export interface Card extends Omit<CardDraft, "days"> {
   by: string;
   /** hidden: enough others reported it. Only its own side is told that; for everyone else it isn't there. */
   status: "open" | "closed" | "hidden";
-  /** The day it went up. Never the minute: a time is something to match two cards by. */
+  /** The day it shows from, the one after it was put up. Never the minute: a time is something to match two cards by. */
   day: string;
   until: string;
   /** How it went for the people who took it. */
