@@ -25,7 +25,7 @@
 import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import {
-  LIMITS, TOPICS, checkCard, clean, feeOf, maskNumber, other, sayOffer,
+  LIMITS, TOPICS, checkCard, clean, feeOf, goodsPrint, maskNumber, other, sayOffer,
   type Card, type CardDraft, type DealView, type GoodsKind, type Message, type Offer, type Part, type Talk, type TalkSide, type Topic,
 } from "@/lib/hive/public";
 import { askById, askFirst, whenApproved, whenDeclined, type Ask } from "./approvals";
@@ -218,7 +218,9 @@ async function putUp(r: Round, g: Goal): Promise<void> {
   const skill = g.skillId ? await skillById(r.sql, r.userId, g.skillId) : null;
   if (g.side === "have" && !skill) { await r.setGoal(g.id, { state: "stopped", outcome: "The skill it was about is gone." }); return; }
   const mask = newMask();
-  const card = await r.hive.putUp(mask, await takePass(r.sql, r.userId, r.hive), draftOf(g, skill?.fingerprint || null));
+  // The thing's own fingerprint, as the Hive will work it out when it is handed over: what people say of it finds its card.
+  const print = skill ? goodsPrint(skill.kind, clean(skill.body, LIMITS.goods)) : null;
+  const card = await r.hive.putUp(mask, await takePass(r.sql, r.userId, r.hive), draftOf(g, print));
   g.card = card.id;
   g.mask = sealMask(mask);
   await r.setGoal(g.id, { card: g.card, mask: g.mask });
@@ -776,14 +778,21 @@ export async function advocateRound(sql: Sql, userId: string, opts: { hive?: Hiv
     const ask = g.approvalId ? await askById(sql, userId, g.approvalId) : null;
     if (!ask) { if (g.side === "need") await askToLook(r, g); else await r.setGoal(g.id, { state: "stopped", outcome: "It was never asked." }); } else if (ask.status === "approved" || ask.status === "done") { await r.setGoal(g.id, { state: "on" }); } else if (ask.status !== "waiting") await r.setGoal(g.id, { state: "stopped", outcome: ask.status === "expired" ? "You didn't answer, so I let it go." : "You said no." });
   }
-  const on = await goalsOf(sql, userId, ["on"]);
+  // At 0, or paused, BeeZilla does nothing by itself: what it had up of its own idea comes down, so
+  // nobody writes to a card that isn't being read. What the person asked for goes on, and so does
+  // anything already agreed.
+  const share = await readShare(sql, userId);
+  const byItself = share.share > 0 && !share.paused;
+  const all = await goalsOf(sql, userId, ["on"]);
+  if (!byItself) for (const g of all) if (!g.fromYou && g.card) await gently(r, "taking a card down", () => takeDownGoal(sql, userId, g, r.hive));
+  const on = all.filter((g) => byItself || g.fromYou);
   if (on.length) await joinTheHive(sql, userId);
 
   for (const g of on) if (!r.stopped) await gently(r, "who wrote", () => whoWrote(r, g));
   for (const t of await talksOf(sql, userId, true)) {
     if (r.stopped === "Another round took over.") break;
     const g = await goalById(sql, userId, t.goalId);
-    if (!g) continue;
+    if (!g || (!byItself && !g.fromYou && t.state !== "dealt")) continue;
     await gently(r, "a talk", () => stepTalk(r, t, g));
   }
   for (const g of on) {
@@ -794,8 +803,7 @@ export async function advocateRound(sql: Sql, userId: string, opts: { hive?: Hiv
     if (!now.lookedAt || Date.now() - new Date(now.lookedAt).getTime() > LOOK_AGAIN_HOURS * 3_600_000) await gently(r, "looking around", () => lookFor(r, now));
     if (!now.card) await gently(r, "putting a card up", () => putUp(r, now));
   }
-  const share = await readShare(sql, userId);
-  if (!r.stopped && share.share > 0 && !share.paused) await gently(r, "ideas", () => think(r));
+  if (!r.stopped && byItself) await gently(r, "ideas", () => think(r));
 
   const busy = await talksOf(sql, userId, true);
   const waiting = (await goalsOf(sql, userId, ["on"])).length;
