@@ -1526,10 +1526,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const commandTurn = meetingJob && (requestedDraft || asksForPaperCards(message) || isFileRequest(message));
   const extractSpan = traceStep(
     "Pull out what's decided",
-    `A quick model call reads your last ${ownerTurns ? ownerTurns.split("\n").length : 1} message(s) and fills in the facts of the work as JSON` +
+    lockdown ? "Lockdown: no second model reads your words" : `A quick model call reads your last ${ownerTurns ? ownerTurns.split("\n").length : 1} message(s) and fills in the facts of the work as JSON` +
       (surface === "voice" ? " (runs alongside the spoken answer)" : ""),
   );
-  const extractPromise = extractDecisions(
+  // In Lockdown the only model that reads the message is the one that answers it. The markers in the
+  // reply and the rule-based capture still fill the facts.
+  const extractPromise = lockdown ? Promise.resolve<Record<string, string>>({}) : extractDecisions(
     message,
     resolvedModel,
     slotValues,
@@ -1541,7 +1543,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   extractPromise.then(
     (found) => {
       const keys = Object.keys(found ?? {});
-      extractSpan.done(keys.length ? `Found ${keys.length}: ${keys.slice(0, 6).join(", ")}` : "Nothing new decided in this message");
+      extractSpan.done(lockdown ? "Skipped in Lockdown" : keys.length ? `Found ${keys.length}: ${keys.slice(0, 6).join(", ")}` : "Nothing new decided in this message");
     },
     () => extractSpan.fail("The extraction did not answer; the turn goes on without it"),
   );
@@ -2063,6 +2065,16 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   let oneState = scheduleAsk || scheduleJobAsk || runFlowAsk ? null : decided.state;
   let carry = decided.carry === true;
   let asked: { q: string; suggested: string } | null = null;
+  // In Lockdown the model that would answer asks the question too, picked by the same policy. When that
+  // policy allows no model (or its settings can't be read) none is asked, and the reply says why.
+  const lockdownModels = (): string[] => {
+    const picked = lookPrefs && selectModel({
+      jobType, phase: "discovery", overrideModel: resolvedModel,
+      preference: lookPrefs.preference, provider: lookPrefs.provider, localOnly: lookPrefs.localOnly,
+      budgetCapCents: lookPrefs.budgetCapCents, spentCents: lookPrefs.spentCents,
+    });
+    return picked && !picked.refused ? [picked.model] : [];
+  };
   if (step.kind === "ask" && oneState) {
     req.onStage?.({ phase: "question", label: "Picking the next question", etaMs: 2500 });
     const transcript = [...history, { role: "user", content: message }]
@@ -2098,7 +2110,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
             setTimeout(() => reject(new Error("question timed out")), Number(process.env.BZ_QUESTION_TIMEOUT_MS) || 8000),
           ),
         ]),
-      models: [EXTRACT_MODEL, resolvedModel].filter(
+      models: lockdown ? lockdownModels() : [EXTRACT_MODEL, resolvedModel].filter(
         (m, i, all): m is string => typeof m === "string" && m.length > 0 && all.indexOf(m) === i,
       ),
     });

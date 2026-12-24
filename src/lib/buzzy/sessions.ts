@@ -12,10 +12,12 @@
  *   maybeSummarizeSession()   — keep a one-line summary fresh. Cheap model, run
  *                               off the critical path, refresh every N messages,
  *                               and fall back to the owner's own opening line so
- *                               a row is never blank.
+ *                               a row is never blank. In Lockdown no model is asked:
+ *                               the labels come from the person's own words.
  */
 
-import { chatCompletion } from "./llm";
+import { chatCompletion, sameModelOnly } from "./llm";
+import { lockdownNow } from "./lockdown";
 import { SESSION_CATEGORIES, categorize, parseSummaryReply } from "./sessionCategories";
 
 const SUMMARY_MODEL = process.env.BZ_SUMMARY_MODEL?.trim() || "google/gemini-3.1-flash-lite";
@@ -89,11 +91,13 @@ export async function summarizeSessionNow(
   // The name the row shows now. The model keeps it unless the talk has clearly moved on, so a
   // person who finds a conversation by its name is not met with a reworded one after every reply.
   let currentTitle = "";
+  let kept: { summary: string | null; category: string | null } = { summary: null, category: null };
   try {
     const cur = (await sql`
-      SELECT title FROM buzzy_sessions WHERE id = ${sessionId} AND user_id = ${userId}
-    `) as Array<{ title: string | null }>;
+      SELECT title, summary, category FROM buzzy_sessions WHERE id = ${sessionId} AND user_id = ${userId}
+    `) as Array<{ title: string | null; summary: string | null; category: string | null }>;
     currentTitle = String(cur[0]?.title ?? "");
+    kept = { summary: cur[0]?.summary ?? null, category: cur[0]?.category ?? null };
   } catch {
     currentTitle = "";
   }
@@ -101,7 +105,12 @@ export async function summarizeSessionNow(
 
   const keys = SESSION_CATEGORIES.map((c) => `${c.key} (${c.label})`).join(", ");
   let parsed: ReturnType<typeof parseSummaryReply> = { title: null, summary: null, category: null };
-  try {
+  // Asked right before the call, not when the turn began: Lockdown switched on during a long answer
+  // counts here. Then the labels a conversation already has stay, and a missing one is filled from
+  // the person's own words below. The message count still moves, or this would run on every message.
+  const wordsOnly = sameModelOnly() || (await lockdownNow(sql, userId));
+  if (wordsOnly) parsed = { title: null, ...kept };
+  else try {
     const raw = await chatCompletion(
       [
         {

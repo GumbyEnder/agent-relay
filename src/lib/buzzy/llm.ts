@@ -51,6 +51,22 @@ export function usingOwnKey(): boolean {
   return !!overrideStore.getStore();
 }
 
+const oneModelStore = new AsyncLocalStorage<true>();
+
+/**
+ * Run fn with every completion inside it kept to the model it asked for. A model that fails is
+ * still tried again, but the call never moves on to another one: in Lockdown the words go to
+ * the AI that answers and to nobody else (theirAi.ts).
+ */
+export function withSameModelOnly<T>(on: boolean, fn: () => Promise<T>): Promise<T> {
+  return on ? oneModelStore.run(true, fn) : fn();
+}
+
+/** True inside withSameModelOnly. */
+export function sameModelOnly(): boolean {
+  return oneModelStore.getStore() === true;
+}
+
 /** Where this call goes: the person's endpoint inside an override, else the deployment's. */
 function endpoint(requestedModel?: string): { url: string; key: string; model: string } {
   const o = overrideStore.getStore();
@@ -837,7 +853,7 @@ async function chatCompletionFullRaw(
     // catalog. Measured on glm-5.3-flash: a fact-bearing message returned an empty
     // first choice 8 times in a row, so two tries on one model is not a ceiling
     // that survives a bad provider day (#541).
-    const ladder = modelLadder(model);
+    const ladder = sameModelOnly() ? [model] : modelLadder(model);
     let lastError: unknown = null;
     // T-16: attempts the ladder burns before one answers still spent tokens
     // (the provider reports usage on the empty completion too). They are kept
@@ -1047,7 +1063,7 @@ async function streamAttempt(
   const model = ep.model;
   // The turn's signal (cancel / leaving), joined with the caller's own.
   const signal = turnSignal(opts?.signal);
-  const ladder = _ladder ?? modelLadder(model);
+  const ladder = _ladder ?? (sameModelOnly() ? [model] : modelLadder(model));
   const retry = _retry ?? { attempts: 0, firstAt: 0 };
   const started = Date.now();
   // CR-65 (#743): the first word within 10 s, and no 45 s of silence between
