@@ -181,6 +181,8 @@ export async function setMode(sql: Sql, userId: string, body: unknown, env: Reco
   if (mode !== "advocate" && mode !== "lockdown" && mode !== "open") {
     return reply(400, { ok: false, error: "mode must be advocate, lockdown or open", code: "bad_mode" });
   }
+  // A Lockdown that a browser kept for another account (privacy.js) is never put on this one.
+  if (b.owner !== undefined && b.owner !== userId) return reply(403, { ok: false, error: "That mode was chosen on another account.", code: "other_account" });
   if (mode === "open") {
     const now = await readMode(sql, userId);
     if (isLocal(env)) return reply(409, { ok: false, error: OPEN_NOT_HERE, code: "not_available_here", mode: now.mode });
@@ -234,7 +236,7 @@ export async function getModeReply(sql: Sql, userId: string, env: Record<string,
   const m = await readMode(sql, userId);
   const openAvailable = !isLocal(env);
   return reply(200, {
-    ok: true, mode: m.mode, saved: m.saved, defaultMode: DEFAULT_MODE, sharing: m.sharing, openSince: m.openSince,
+    ok: true, owner: userId, mode: m.mode, saved: m.saved, defaultMode: DEFAULT_MODE, sharing: m.sharing, openSince: m.openSince,
     words: MODE_WORDS, confirm: CONFIRM_OPEN, openAvailable, ...(openAvailable ? {} : { openSays: OPEN_NOT_HERE }),
   });
 }
