@@ -110,6 +110,7 @@ import { clipConfigured, isClipJob } from "./clip";
 import { fetchPageText } from "./webpage";
 import { resolvePinLive, resolveReviewLive, frontierAsOfLive, frontierAsOf, getSnapshot, saveSnapshot, validateSnapshot, providerOf, type ModelPin } from "./frontier";
 import { startRun, resumeRun, readRun } from "./runner";
+import { fireOrchestratedJob } from "./orchSchedule";
 import { priceTable, frontierModels } from "./pricing";
 import { buildRanking } from "./ranking";
 import { assetResponsePolicy, mediaRange } from "./assetPolicy";
@@ -2153,7 +2154,8 @@ export default defineEventHandler(async (event) => {
       if (b && typeof b === "object" && b.spec && typeof b.spec === "object") {
         try {
           const saved = await saveOrchestrationGraph(user.id, b.spec);
-          return { ok: true, id: saved.id, version: saved.version, spec: saved.spec };
+          return { ok: true, id: saved.id, version: saved.version, spec: saved.spec,
+                   armed: saved.arm?.armed ?? 0, arm_reason: saved.arm?.reason ?? null };
         } catch (e) {
           setResponseStatus(event, 400);
           const err = e as Error & { code?: string; issues?: unknown };
@@ -3211,10 +3213,18 @@ export default defineEventHandler(async (event) => {
     }
     const sql = await getSql();
     const due = await dueScheduledJobs(sql, 3);
-    const results: Array<{ id: string; draftId?: string; error?: string }> = [];
+    const results: Array<{ id: string; draftId?: string; runId?: string; status?: string; error?: string }> = [];
     for (const job of due) {
       try {
         const userId = job.user_id;
+        if (job.graph_id) {
+          // CR-43 (#597): a graph-armed job starts the flow through the same startRun the
+          // Run button uses, so the run stops at every approval gate. No draft, no chat
+          // turn, nothing new goes out.
+          const fired = await fireOrchestratedJob(sql, job, startRun);
+          results.push({ id: job.id, runId: fired.runId, status: fired.status });
+          continue;
+        }
         const result = await chatLoop({
           userId,
           jobId: null,

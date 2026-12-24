@@ -101,9 +101,13 @@ await saveBoard("u2", "sess_b2", [card("d-area", { kind: "area", title: "Theirs"
 
 console.log("\nThe Orchestration Store — open-source listings\n");
 
-await ok("the migration is there and is the newest number", () => {
-  const names = readdirSync(dir).filter((n) => n.endsWith(".sql")).sort();
-  assert.equal(names[names.length - 1], "0104_buzzy_store_listings.sql");
+// Pinned by presence, not by rank: a later migration (0105_buzzy_scheduled_graph_arm.sql,
+// CR-43 / #882) legitimately takes the newest number, so asserting 0104 sorts last would
+// fail on every PR that adds one. The invariant this test guards is that the
+// store-listings migration exists in the sequence.
+await ok("the migration is there", () => {
+  const names = readdirSync(dir).filter((n) => n.endsWith(".sql"));
+  assert.ok(names.includes("0104_buzzy_store_listings.sql"), "0104_buzzy_store_listings.sql is present");
 });
 
 await ok("nothing is listed without the confirmation", async () => {
