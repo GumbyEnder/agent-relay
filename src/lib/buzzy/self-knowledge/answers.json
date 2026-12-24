@@ -465,7 +465,7 @@
   {
     "id": "sk-022",
     "q": "Can BeeZilla send emails for me?",
-    "a": "Not yet. No email sending is set up, so BeeZilla never claims it sent anything. Invitations and approvals say plainly that nothing was sent.",
+    "a": "Not yet. The sender is wired but delivery stays off until the owner switches it on, so BeeZilla never claims it sent anything. Invitations and approvals say plainly that nothing was sent.",
     "sources": [
       {
         "file": "src/lib/buzzy/chat.nitro.ts",
@@ -473,14 +473,14 @@
       },
       {
         "file": "docs/BEEZILLA-CAPABILITIES.md",
-        "symbol": "No outbound mail channel is wired."
+        "symbol": "delivery stays off until the owner switches it on"
       }
     ],
     "surfaces": [
       "website",
       "desktop"
     ],
-    "limits": "Sending email is planned, not built."
+    "limits": "The sender is built; delivery stays off until the owner enables it (BZ_MAIL_DELIVERY)."
   },
   {
     "id": "sk-023",
