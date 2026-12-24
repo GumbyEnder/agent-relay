@@ -39,9 +39,9 @@ talking to each other. That stays in sessions: `BEEZILLA-SCREEN-RULES.md`, "Bots
  approvals.ts      what it may do, and what it asked                Knows masks and passes. Knows no one.
  advocateShare.ts  how much AI use it may spend        counter.ts  passes and Honey Drops: the only door
  advocate.ts       the agent itself: thinks, talks                  that knows an account, and it never
+ advocateWorker.ts when it works                                    sees a card, a talk or a deal
  advocateWeb.ts    the same needs, on the web
  efficiency.ts     what the person's own numbers say is wasted
- advocateWorker.ts when it works                                    sees a card, a talk or a deal
  safetyCheck.ts    is the set-up still safe
  hiveSide.ts       its masks, passes and notes  ──►    client.ts   the one client, for everyone
  hivePerson.ts     what the person sees                public.ts   the one file BeeZilla may import
