@@ -39,13 +39,13 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
   font: inherit; font-size: 1.05rem; font-weight: 700; line-height: 1.25; text-align: center; text-decoration: none; cursor: pointer;
   border: 2px solid var(--hv-act); background: var(--hv-act); color: var(--hv-act-ink);
 }
-.hv .btn:hover:not(:disabled) { background: color-mix(in srgb, var(--hv-act) 82%, white); }
+/* Under the pointer a filled button keeps its colour and takes a white line (the site's rule: one yellow). */
+.hv .btn:hover:not(:disabled) { border-color: var(--bz-hover-line, #fff); }
 .hv .btn.alt { border-color: #5A5A5A; background: transparent; color: var(--hv-text); }
 .hv .btn.alt:hover:not(:disabled) { border-color: #9A9A9A; background: #1E1E1E; }
 .hv .btn.need { border-color: var(--hv-need); background: var(--hv-need); color: #06121F; }
 .hv .btn.have { border-color: var(--hv-have); background: var(--hv-have); color: #140A33; }
-.hv .btn.need:hover:not(:disabled) { background: #7CBBFF; }
-.hv .btn.have:hover:not(:disabled) { background: #BFAAFF; }
+.hv .btn.need:hover:not(:disabled), .hv .btn.have:hover:not(:disabled) { border-color: var(--bz-hover-line, #fff); }
 .hv .btn.link { min-height: 44px; border: 0; background: transparent; color: var(--hv-soft); font-weight: 600; font-size: 1rem; text-decoration: underline; text-underline-offset: 4px; }
 .hv .btn.link:hover:not(:disabled) { color: #fff; background: #1E1E1E; }
 .hv .btn:disabled { opacity: .6; cursor: default; }

@@ -82,7 +82,8 @@ html.bz-ask-loose header.bz-chrome-head:has(#bzChrome) { top: calc(-1 * var(--bz
 }
 .bzq .bzq-btn:hover { border-color: #FFFFFF; background: #2B240E; color: #FFFFFF; }
 .bzq .bzq-btn.yes { border-color: var(--q); background: var(--q); color: var(--q-ink); }
-.bzq .bzq-btn.yes:hover { border-color: #FFD55C; background: #FFD55C; color: var(--q-ink); }
+/* One yellow everywhere: under the pointer a filled button keeps its colour and takes a white line. */
+.bzq .bzq-btn.yes:hover { border-color: var(--bz-hover-line, #fff); background: var(--q); color: var(--q-ink); }
 /* Said quietly, still 44px to press. */
 .bzq .bzq-btn.soft {
   --bz-tip: 0px;
