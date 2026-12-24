@@ -277,6 +277,9 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_turns: "DELETE FROM buzzy_turns WHERE user_id = $1 RETURNING 1",
   buzzy_music_edits: "DELETE FROM buzzy_music_edits WHERE user_id = $1 RETURNING 1",
   buzzy_video_jobs: "DELETE FROM buzzy_video_jobs WHERE user_id = $1 RETURNING 1",
+  // CR-9: a deal memo run is the owner's financial work product, same as a video.
+  // Stages and files cascade on the job delete; their bytes live in buzzy_assets.
+  buzzy_deal_memo_jobs: "DELETE FROM buzzy_deal_memo_jobs WHERE user_id = $1 RETURNING 1",
   // A person's video books (videoBookJob.ts): the whole record, budget and plan included. The shared
   // technique notes (buzzy_video_book_notes) hold nothing of anyone's and stay.
   buzzy_video_books: "DELETE FROM buzzy_video_books WHERE user_id = $1 RETURNING 1",
