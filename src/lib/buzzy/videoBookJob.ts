@@ -55,7 +55,7 @@ import {
   shotPrompt, shotsFromBeats, slug, spentDollars, suggestedBudget, timeScenes, voiceList, beatSeconds, cardPrefix,
   bookMusicWorld, explicitBookMusic, DEFAULT_BOOK_MUSIC,
   coloursFromHtml, domainIn, LINE_GAP, SCENE_GAP, LEAD_IN, isNarratorAlias, resolveRoleVoice, type VoiceEdit,
-  type FormatEstimate, type Pillars,
+  type FormatEstimate, type Pillars, PREVIEW_SCENES, soundOnlyAsked,
 } from "./videoBook";
 
 import { originalSpeakerIds, quoteRemaining, validOriginalDialogue } from "./videoBookRefit";
@@ -197,7 +197,7 @@ export interface QuickBrief {
 }
 
 const QUICK_SYSTEM = `You size up a request for a video book (a narrated video of pictures that slowly pan and zoom, with character voices, music and captions) or an audiobook. Reply with ONLY one JSON object, no other words:
-{"title": "a short title", "minutes": number (how long it should be to do the idea justice, 1-20; an existing text: about 150 spoken words a minute), "characters": number of recurring people or creatures who need a character sheet, "objects": number of recurring objects or places that need their own sheet, "audience": "your best guess", "look": "your best guess: realistic cinematic photographs / storybook watercolour / …", "wants": "videobook" | "audiobook" | "movie" | null (only if their words say), "text": "the existing text to read word for word, with a public-domain edition, e.g. 'Ezekiel 1 (World English Bible)', or '' for an original script", "rules": ["at most 4 rules this subject needs, each under 15 words, e.g. for Scripture: God is never shown with a face or a human body"], "questions": [{"ask": "a question whose answer would most change the result — about who it's for, what it should do for them, length, look or budget, never technology", "guess": "the answer you will go with if they don't reply", "options": ["2-4 short answers"]}] (3 or 4 questions, each under 15 words)}
+{"title": "a short title", "minutes": number (how long it should be to do the idea justice, 1-20; an existing text: about 150 spoken words a minute), "characters": number of recurring people or creatures who need a character sheet, "objects": number of recurring objects or places that need their own sheet, "audience": "your best guess", "look": "your best guess: realistic cinematic photographs / storybook watercolour / …", "wants": "videobook" | "audiobook" | "movie" | null (only if their words say; an audiobook here has pictures, so it is "videobook"; "audiobook" only when they ask for sound only), "text": "the existing text to read word for word, with a public-domain edition, e.g. 'Ezekiel 1 (World English Bible)', or '' for an original script", "rules": ["at most 4 rules this subject needs, each under 15 words, e.g. for Scripture: God is never shown with a face or a human body"], "questions": [{"ask": "a question whose answer would most change the result — about who it's for, what it should do for them, length, look or budget, never technology", "guess": "the answer you will go with if they don't reply", "options": ["2-4 short answers"]}] (3 or 4 questions, each under 15 words)}
 Ask only unresolved questions, and include the concrete default you will use for each. Music is part of every book unless the person explicitly asks for none; choose a musical style by default, never silence. The recipe already gives each speaking character a distinct voice; never ask whether the narrator should read every role. Never ask for an explicit format again, and never ask how long a fixed passage should be. For audio-only work do not ask about visuals.
 Keep every value short. Reply with the JSON object only.`;
 
@@ -252,6 +252,16 @@ export async function quickBrief(words: string, opts: { signal?: AbortSignal } =
   } catch {
     return fallback;
   }
+}
+
+/** The owner's picture rules for Scripture (their video guide), kept by every picture of a Bible text. */
+function scriptureRules(look: string): string[] {
+  return [
+    "God is never shown with a face or a human body.",
+    "Clothing is era-correct and modest: long sleeves, high necklines, covered heads, long tunics.",
+    "Buildings look lived in and new for their time, with plastered walls, never ruins.",
+    ...(/illustrat|cartoon|paint|drawing|anime|watercolou?r/i.test(look) ? [] : ["Photographic cinematic realism, never an oil painting."]),
+  ];
 }
 
 // ── Starting one ──────────────────────────────────────────────────────────────────────────────
@@ -359,7 +369,9 @@ export async function startVideoBook(opts: {
   const fixedSeconds = source ? fixedTextSeconds(source.text) : null;
   let minutes = fixedSeconds == null ? opts.brief.minutes : fixedSeconds / 60;
   const sizing = { characters: opts.brief.characters, objects: opts.brief.objects, fixedLength: fixedSeconds != null };
-  let format = chooseFormat(estimateFormats({ minutes, ...sizing }, prices), said, opts.ask.wants ?? opts.brief.wants, canMove);
+  // An audiobook here has pictures; sound only is their own words (soundOnlyAsked), never the model's guess.
+  const wants = soundOnlyAsked(opts.words) ? "audiobook" : opts.ask.wants ?? (opts.brief.wants === "audiobook" ? null : opts.brief.wants);
+  let format = chooseFormat(estimateFormats({ minutes, ...sizing }, prices), said, wants, canMove);
   if (!pictures) format = "audiobook";
   const questions = bookQuestions(opts.brief.questions, format, fixedSeconds != null, musicOff);
   if (fixedSeconds == null) {
@@ -386,7 +398,7 @@ export async function startVideoBook(opts: {
       source: source ? { kind: "text", name: source.name, url: source.url, edition: source.edition }
         : { kind: opts.brief.text || ref ? "text" : "original", name: opts.brief.text || ref || "" },
     },
-    pillars: { brand: "", palette: [], look: opts.brief.look, feel: "", emotion: "", writing: "", music: DEFAULT_BOOK_MUSIC, era: "", rules: opts.brief.rules },
+    pillars: { brand: "", palette: [], look: opts.brief.look, feel: "", emotion: "", writing: "", music: DEFAULT_BOOK_MUSIC, era: "", rules: [...(ref ? scriptureRules(opts.brief.look) : []), ...opts.brief.rules] },
     cast: [],
     scenes: [],
     questions,
@@ -397,6 +409,7 @@ export async function startVideoBook(opts: {
     written: {},
     log: [],
     inbox: [],
+    previewFirst: true,
   };
   applyQuestionDefaults(data);
   log(data, `Started from: "${opts.words.slice(0, 200)}"`);
@@ -429,7 +442,9 @@ export function statusLine(row: BookRow): string {
   if (row.status === "stopped") return `Stopped · ${made} · spent ${money}`;
   if (row.status === "failed") return `Stopped by a problem: ${row.error ?? "unknown"} · ${made} · spent ${money}`;
   if (row.status === "held") {
-    const why = row.held_for === "budget"
+    const why = row.held_for === "budget" && d.previewHeld
+      ? `say "keep going" and I'll make the rest (about ${dollars(restCost(row))})`
+      : row.held_for === "budget"
       ? `waiting for your budget (the rest costs about ${dollars(restCost(row))})`
       : row.held_for === "quota" ? "today's picture or music limit is used up; I'll carry on when it resets"
       : isVoiceVerificationHold(row) ? VOICE_VERIFICATION_PAUSE
@@ -528,6 +543,16 @@ export function isBookControl(words: string): boolean {
 }
 
 /**
+ * Once it has stopped at the first scenes, "keep going" or an amount means: make the rest. Before that
+ * stop an amount only sets the budget, so the first three scenes still come first.
+ */
+export function approveRest(data: BookData): void {
+  if (!data.previewHeld) return;
+  delete data.previewFirst;
+  delete data.previewHeld;
+}
+
+/**
  * Something the person said in a conversation that has a book: a budget in their own words is applied
  * at once (only their words raise or set it); stop and keep going are applied at once; everything else
  * goes into the book's inbox and the worker folds it in at the next step (a model reads it against the
@@ -536,6 +561,8 @@ export function isBookControl(words: string): boolean {
 export async function noteFromPerson(sql: Sql, row: BookRow, words: string): Promise<{ budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean }> {
   const out: { budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean } = { queued: false };
   const said = budgetInWords(words);
+  // A question with a price in it ("why did it cost $2?") is not a go-ahead.
+  if (asksToGo(words.trim()) || (said != null && !HOLD_BACK.test(words) && (budgetOnly(words.trim()) || GO_WORDS.test(words)))) approveRest(row.data);
   if (said != null) {
     // "Add $10 more" adds to what is there; "spend up to $20" sets it (their words either way).
     const adds = /\b(?:add|another|more|extra|increase|raise|top\s*up|on top)\b/i.test(words) && row.budget_cents != null;
@@ -775,6 +802,8 @@ export async function mergeAndSave(sql: Sql, row: BookRow): Promise<void> {
     const known = new Set(row.data.inbox.map((n) => n.at + n.words));
     for (const n of now.data.inbox) if (!known.has(n.at + n.words) && !row.data.handled?.includes(n.at)) row.data.inbox.push(n);
     if (now.status === "stopped" && row.status === "running") row.status = "stopped";
+    // Their "keep going" reached the book while this step ran: it stays.
+    if (!now.data.previewFirst) { delete row.data.previewFirst; delete row.data.previewHeld; }
   }
   await saveRow(sql, row);
   row.updated_at = new Date().toISOString();
@@ -820,6 +849,13 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
     if (!fit.fits) throw new Hold("budget", 0, continuationBudgetNote(row));
   }
   const scene = d.scenes.find((s) => s.state !== "done");
+  const made = d.scenes.filter((s) => s.state === "done").length;
+  // A new book shows its first scenes and waits, before anything more is paid for.
+  if (scene && d.previewFirst && made >= PREVIEW_SCENES && !scene.afterVoiceEdit) {
+    d.previewHeld = true;
+    const ready = d.brief.format === "audiobook" ? "listen to" : "watch";
+    throw new Hold("budget", 0, `The first ${made} scenes are ready to ${ready}. The rest would cost about ${dollars(restCost(row))}. Say "keep going" and I'll make it.`);
+  }
   if (d.brief.format !== "audiobook") {
     // Every sheet is made before the first scene it is in (owner: "Generate the character sheets before
     // you begin"), the next scene's first, so the first scene plays sooner; the rest follow scene by
@@ -839,7 +875,8 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
     // budget is needed for the rest (the first minute is there to watch meanwhile).
     if (firstDone && row.budget_cents == null && !scene.afterVoiceEdit) {
       const ready = d.brief.format === "audiobook" ? "listen to" : "watch";
-      throw new Hold("budget", 0, `The first scene is ready to ${ready}. The rest would cost about ${dollars(restCost(row))} — waiting for the person's budget.`);
+      const next = d.previewFirst && d.scenes.length > PREVIEW_SCENES ? ` With a budget I'll make up to scene ${PREVIEW_SCENES}, then stop again.` : "";
+      throw new Hold("budget", 0, `The first scene is ready to ${ready}. The rest would cost about ${dollars(restCost(row))} — waiting for the person's budget.${next}`);
     }
     // Deep research is optional: preserve the full ending estimate plus already committed work.
     if (firstDone && !d.deepResearched && scene.state === "planned") {
@@ -861,6 +898,8 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
   }
   row.stage = "finish";
   row.status = "done";
+  delete d.previewFirst;
+  delete d.previewHeld;
   log(d, `Finished: ${d.scenes.length} scenes, spent ${dollars(spentDollars(d.spend))}.`);
   return true;
 }
@@ -1344,12 +1383,13 @@ async function makeSheet(sql: Sql, row: BookRow, c: CastMember): Promise<void> {
     const made = await paidPicture(sql, row, sheetPrompt(c, d.pillars), []);
     const kept = await keepFile(sql, row, made.bytes, `Sheet - ${c.name.replace(/[\\/]+/g, " ")}.jpg`, made.contentType);
     c.sheet = { ...kept, w: made.w, h: made.h, prompt: "sheet", version: (c.sheet?.version ?? 0) + 1 };
+    delete c.sheetError;
     delete d.pictureFailures;
     await mergeAndSave(sql, row);   // kept and counted before anything else can fail
     log(d, `Made the ${c.kind === "object" || c.kind === "place" ? "object" : "character"} sheet for ${c.name}.`);
   } catch (e) {
     if (e instanceof Hold) throw e;
-    pictureFailed(row, `Couldn't make the sheet for ${c.name}`, e);
+    c.sheetError = pictureFailed(row, `Couldn't make the sheet for ${c.name}`, e);
     c.sheetFailed = true;
   }
 }
@@ -1781,7 +1821,7 @@ async function sceneMusic(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
 
 const FOLD_SYSTEM = `You apply a person's note to their video book. Reply with ONLY one JSON object:
 {"answers": [{"q": "question id", "answer": "their answer"}], "narrator": {"voice": "requested voice name, or description", "gender": "male|female|any", "direction": ""}, "brief": {"audience": "", "minutes": number, "format": "videobook|audiobook"}, "pillars": {"look": "", "feel": "", "music": "", "writing": "", "era": "", "palette": [], "rules": ["a new rule from them"]}, "cast": [{"id": "existing id", "look": "", "head": "", "gender": "male|female|any", "voice": "requested voice name or description", "direction": "", "redo": true, "rerecord": true, "voiceScenes": [number]}], "scenes": [{"n": number, "summary": "", "redo": true}], "redoAll": false, "say": "one line: what you changed"}
-Only include what the note changes; leave everything else out. Narrator voice changes belong under narrator, never cast; change only that role’s recorded voice unless asked otherwise. "redo" means make the already-made pictures or words again (only when their note asks for a change to something already made, or changes a character's look). A change of look for the whole book sets redoAll true only if they ask for the made parts to change too. For an explicit request to record a character’s existing lines again, set that cast member’s rerecord to true and voiceScenes to the requested scene numbers, or omit voiceScenes only when all scenes are requested. Keep redo and scenes[].redo out of the voice-only edit; keep the original words, pictures, music and every unrelated recording.`;
+Only include what the note changes; leave everything else out. Narrator voice changes belong under narrator, never cast; change only that role’s recorded voice unless asked otherwise. "redo" means make the already-made pictures or words again (only when their note asks for a change to something already made, or changes a character's look). A change of look for the whole book sets redoAll true only if they ask for the made parts to change too. For an explicit request to record a character’s existing lines again, set that cast member’s rerecord to true and voiceScenes to the requested scene numbers, or omit voiceScenes only when all scenes are requested. Keep redo and scenes[].redo out of the voice-only edit; keep the original words, pictures, music and every unrelated recording. An audiobook here has pictures: set format to "audiobook" only when their note asks for sound only (no pictures).`;
 
 function reserveOtherVoices(d: BookData, except?: CastMember): Set<string> {
   const used = new Set<string>();
@@ -1954,7 +1994,8 @@ async function foldInbox(row: BookRow): Promise<void> {
     const m = clampMinutes(br.minutes);
     if (m !== d.brief.minutes) { d.brief.minutes = m; changes.push(`length ${m} min`); await resizeScenes(row, m); }
   }
-  if (br.format === "audiobook" && d.brief.format !== "audiobook") { d.brief.format = "audiobook"; changes.push("audiobook only"); }
+  // Only their own words turn the pictures off ("make it an audiobook" still has pictures here).
+  if (br.format === "audiobook" && d.brief.format !== "audiobook" && notes.some((n) => soundOnlyAsked(n.words))) { d.brief.format = "audiobook"; changes.push("sound only"); }
   if (br.format === "videobook" && d.brief.format === "audiobook" && artConfigured()) { d.brief.format = "videobook"; changes.push("video book"); }
   const pl = (j.pillars ?? {}) as Record<string, unknown>;
   for (const k of ["look", "feel", "music", "writing", "era"] as const) {
@@ -2199,6 +2240,21 @@ function placeFor(cards: WhiteboardCard[]): { x: number; y: number } {
 // ── For the routes ────────────────────────────────────────────────────────────────────────────
 
 /** What the page polls: status, money, progress, the board's revision. */
+/** Every picture or character sheet that is missing, and why, in plain words. */
+function bookProblems(row: BookRow): string[] {
+  const d = row.data;
+  const missing = [
+    ...d.cast.filter((c) => !c.sheet && c.sheetError).map((c) => `No character sheet for ${c.name}: ${c.sheetError}`),
+    ...d.scenes.flatMap((s) => s.shots.flatMap((x, i) => (x.failed && !x.picture ? [`Scene ${s.n}, picture ${i + 1} is missing: ${x.failed}`] : []))),
+  ];
+  // Two failures in a row pause the book before the picture is marked: the last reason is in the log.
+  if (row.held_for === "provider" && (d.pictureFailures ?? 0) >= 2) {
+    const last = d.log.filter((l) => /didn't work \(|^Couldn't make the sheet/.test(l.text)).slice(-1)[0];
+    if (last) missing.push(last.text.replace(/;\s*[^;]*\([^)]*:\d+\)/g, ""));
+  }
+  return missing.slice(-6);
+}
+
 export async function bookSummary(sql: Sql, row: BookRow) {
   const b = budgetOf(row);
   const p = bookProgress(row);
@@ -2223,6 +2279,8 @@ export async function bookSummary(sql: Sql, row: BookRow) {
     sessionId: row.session_id,
     questions: row.data.questions.filter((q) => !q.answer).map((q) => ({ id: q.id, ask: q.ask, options: q.options })),
     log: row.data.log.slice(-8),
+    problems: bookProblems(row),
+    previewHeld: Boolean(row.status === "held" && row.data.previewHeld),
     updatedAt: row.updated_at,
   };
 }
