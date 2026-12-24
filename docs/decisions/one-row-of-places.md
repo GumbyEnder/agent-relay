@@ -23,9 +23,3 @@ list of places. Guards: `scripts/test-sweep-places-row.mjs`, `scripts/test-downl
 
 **Supersedes:** "one long row, no More menu" of 2026-11-20
 (`BEEZILLA-SCREEN-RULES.md`), when the row had eleven places. It has fifteen now.
-
-## 24 December 2026: More stands where Recipes did
-
-The owner: "Where recipes is now, there should be the more button, so we don't have 2 lanes of buttons. Or any
-time on any screen size when it gets too much, there should be the more button." So Recipes waits under More
-as well. The row reached the live site with this.

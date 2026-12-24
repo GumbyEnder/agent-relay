@@ -70,11 +70,12 @@
     [/^(music studio)/, "sliders"], [/^(music|songs?|audio|sounds?)/, "kind-audio"], [/^3d/, "kind-model"],
     [/^(documents?|docs?|papers?)/, "kind-doc"], [/^(slides?|decks?)/, "kind-slides"], [/^(web ?sites?|pages?)/, "kind-site"],
     [/^(chats?|conversations?)/, "kind-chat"], [/^(ideas?$|idea board|put on|add to board|board)/, "board"], [/^flows?/, "kind-flow"],
-    [/^(inspiration)/, "spark"], [/^(history|last result|remembered|recent$)/, "clock"], [/^by topic/, "list"], [/^(schedul|planner|calendar|reminders?)/, "calendar"],
+    [/^(inspiration)/, "spark"], [/^(history|last result|remembered)/, "clock"], [/^(schedul|planner|calendar|reminders?)/, "calendar"],
     [/^(memory|brain)/, "comb"], [/^(experts?)/, "star"], [/^(recipes?|my recipes)/, "list"], [/^sketch/, "brush"],
     [/^(orchestrate|auto.layout)/, "flow"], [/^what beezilla/, "bulb"], [/^(honey|drops|wallet)/, "drop"], [/^more\b/, "dots"],
     // the privacy modes
     [/^advocate/, "shield"], [/^lockdown/, "lock"],
+    [/^recent$/, "clock"], [/^by topic/, "list"],   // an agent's history, two ways to see it
     // drawing and flows
     [/^(mermaid|agent)/, "flow"], [/^(json|yaml|code)/, "code"], [/^fit/, "fit"], [/^(grid)/, "grid"], [/^(rulers?|canvas)/, "panel"],
     [/^(eraser)/, "tool-eraser"], [/^(select all|selected)/, "tool-selrect"], [/^(fill)/, "tool-fill"], [/^(flip)/, "swap"],
