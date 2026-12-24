@@ -14,7 +14,8 @@ import type { Sql } from "@/lib/db";
 import { LOCKDOWN_CODE, lockdownNow } from "./lockdown";
 import { OWN_KEY_UNUSABLE_CODE, OWN_KEY_UNUSABLE_SAYS } from "./theirAi";
 import { ownKeyFor } from "./userKeys";
-import { voiceAvailable, voiceCompletion, type SpeechAccount } from "./voice";
+import { voiceAvailable, voiceCompletion, voiceGone, type SpeechAccount } from "./voice";
+import { VOICE_GONE_CODE, VOICE_GONE_SAYS, VoiceGoneError } from "./voiceModel";
 
 export const LOCKDOWN_VOICE_CODE = "lockdown_voice";
 export const LOCKDOWN_VOICE_SAYS =
@@ -68,7 +69,7 @@ export async function lockdownVoiceSays(sql: Sql, userId: string): Promise<strin
 export const saidLockdown = (privacy: unknown): boolean => privacy === LOCKDOWN_CODE;
 
 export interface TurnVoice {
-  /** May this turn's answer be read aloud right now? When not because of Lockdown, `off` says so. */
+  /** May this turn's answer be read aloud right now? When Lockdown or a missing voice model is why not, `off` says so. */
   ready(): Promise<boolean>;
   /** voiceCompletion on the account it may use, asked again before each request. */
   say: typeof voiceCompletion;
@@ -84,19 +85,32 @@ export function turnVoice(sql: Sql, userId: string, locked: boolean): TurnVoice 
     if (v.kind === "off") turn.off = { code: v.code, error: v.says };
     return v;
   };
+  /** The provider no longer has a voice for this account. */
+  const gone = (account?: SpeechAccount): boolean => {
+    if (!voiceGone(account)) return false;
+    turn.off = { code: VOICE_GONE_CODE, error: VOICE_GONE_SAYS };
+    return true;
+  };
   const turn: TurnVoice = {
     off: null,
     async ready() {
       const v = await now();
-      return v.kind === "own" || (v.kind === "beezilla" && voiceAvailable());
+      if (v.kind === "off" || (v.kind === "beezilla" && !voiceAvailable())) return false;
+      return !gone(v.kind === "own" ? v.account : undefined);
     },
     async say(messages, opts, handlers) {
       const v = await now();
       if (v.kind === "off") throw new Error(v.says);
-      return voiceCompletion(messages, v.kind === "own" ? { ...opts, account: v.account } : opts, handlers);
+      const account = v.kind === "own" ? v.account : undefined;
+      try {
+        return await voiceCompletion(messages, account ? { ...opts, account } : opts, handlers);
+      } catch (err) {
+        if (err instanceof VoiceGoneError) gone(account);
+        throw err;
+      }
     },
     async mayAnswer() {
-      return !locked && !(await lockdownNow(sql, userId));
+      return !locked && !(await lockdownNow(sql, userId)) && !gone();
     },
   };
   return turn;

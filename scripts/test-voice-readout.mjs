@@ -265,7 +265,7 @@ test("real provider parser handles CRLF, split Unicode and an unterminated last 
     controller.close();
   } }));
   const complete = new Function("fetch", "sendLateSystemSafely", "turnSignal", "traceModel",
-    "const BASE_URL='https://example.invalid', API_KEY='fake', VOICE_MODEL='fake', VOICE_FORMAT='pcm16', VOICE_NAME='fake';" +
+    "const BASE_URL='https://example.invalid', API_KEY='fake', VOICE_MODEL='fake', VOICE_FORMAT='pcm16', VOICE_NAME='fake', urlFor=()=>BASE_URL, voiceModelsFor=()=>[VOICE_MODEL], modelSpoke=()=>{};" +
     strip(voiceFn) + "\nreturn voiceCompletion;")(fakeFetch, (_, messages, send) => send(messages), (signal) => signal, () => ({ done() {}, fail() {} }));
   const frames = [];
   const r = await readAloud({ onAudio: x => frames.push(x), onText: () => assert.fail("duplicate text") }, phrase, complete);

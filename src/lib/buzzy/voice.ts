@@ -18,18 +18,17 @@
  * with modalities returns 400 "Audio output requires stream: true".
  */
 
-import { requestFailed, sendLateSystemSafely } from "./llm";
+import { providerWords, requestFailed, sendLateSystemSafely } from "./llm";
 import type { CompletionUsage } from "./llm";
 import { turnSignal } from "./turnCancellation";
 import { traceModel } from "./boardTrace";
+import { modelGone, modelSpoke, saysModelGone, VOICE_MODEL, VoiceGoneError, voiceModelsFor } from "./voiceModel";
 
 const env = (key: string): string => process.env[key]?.trim() ?? "";
 
 const BASE_URL = env("BZ_CHAT_BASE_URL") || "https://inference-api.nousresearch.com/v1";
 const API_KEY = env("BZ_CHAT_KEY");
 
-/** Audio-capable model. Mini is the latency pick; pro is an escalation. */
-export const VOICE_MODEL = env("BZ_VOICE_MODEL") || "openai/gpt-audio-mini";
 export const VOICE_NAME = env("BZ_VOICE_NAME") || "alloy";
 /** pcm16 = 24kHz mono 16-bit little-endian — playable straight into Web Audio. */
 export const VOICE_FORMAT = env("BZ_VOICE_FORMAT") || "pcm16";
@@ -79,9 +78,18 @@ export function voiceAvailable(): boolean {
   return API_KEY !== "";
 }
 
+const urlFor = (account?: SpeechAccount) => (account?.baseUrl ?? BASE_URL).replace(/\/+$/, "") + "/chat/completions";
+
+/** Has this account just answered that every voice model it could use is gone (voiceModel.ts)? */
+export function voiceGone(account?: SpeechAccount): boolean {
+  return !voiceModelsFor(urlFor(account), account?.apiKey ?? API_KEY).length;
+}
+
 /**
  * Stream one spoken reply. Throws on transport/HTTP failure so the caller can
- * fall back to the text lane rather than going silent.
+ * fall back to the text lane rather than going silent. A model the provider no
+ * longer has is not a failure yet: the one its maker named instead is asked
+ * (voiceModel.ts), and VoiceGoneError says that there is none.
  */
 export async function voiceCompletion(
   messages: Array<{ role: string; content: string }>,
@@ -98,9 +106,33 @@ export async function voiceCompletion(
 ): Promise<VoiceResult> {
   turnSignal(opts.signal)?.throwIfAborted();
   if (!opts.account && !API_KEY) throw new Error("BZ_CHAT_KEY is not set");
-  const model = opts.model || VOICE_MODEL;
+  const wanted = opts.model || VOICE_MODEL;
   const format = opts.format || VOICE_FORMAT;
-  const url = (opts.account?.baseUrl ?? BASE_URL).replace(/\/+$/, "") + "/chat/completions";
+  const url = urlFor(opts.account);
+  const key = opts.account?.apiKey ?? API_KEY;
+  for (const model of voiceModelsFor(url, key, wanted)) {
+    try {
+      const out = await voiceCompletionBy(model, messages, opts, handlers, format, url);
+      if (out.audioBytes) modelSpoke(url, key, wanted, model, !opts.account);
+      return out;
+    } catch (err) {
+      // The refusal comes before any word or sound, so asking the next one says nothing twice.
+      const { status } = err as { status?: unknown };
+      if (typeof status !== "number" || !saysModelGone(status, providerWords(err), model)) throw err;
+      modelGone(url, key, model);
+    }
+  }
+  throw new VoiceGoneError();
+}
+
+async function voiceCompletionBy(
+  model: string,
+  messages: Array<{ role: string; content: string }>,
+  opts: Parameters<typeof voiceCompletion>[1],
+  handlers: VoiceHandlers,
+  format: string,
+  url: string,
+): Promise<VoiceResult> {
   // The "How it works" box (boardTrace.ts): the spoken answer is a model call that talks back.
   const span = traceModel({ model, url, purpose: "spoken reply", stream: true });
   const asked = Date.now();
@@ -213,11 +245,19 @@ async function voiceCompletionOnce(
               finish_reason?: string | null;
             }>;
             model?: string;
+            error?: { code?: unknown; message?: unknown };
           };
           try {
             parsed = JSON.parse(payload);
           } catch {
             continue;
+          }
+          // A provider that fails after the stream has opened says so in it. With nothing said yet
+          // it is a refusal like any other; later it is a voice that broke off.
+          if (parsed.error) {
+            const code = Number(parsed.error.code);
+            const failed = requestFailed("Voice", code >= 400 && code < 600 ? code : 502, JSON.stringify(parsed.error), 300);
+            throw text || audioBytes ? new Error(failed.message) : failed;
           }
           const choice = parsed.choices?.[0];
           if (choice?.finish_reason) finishReason = choice.finish_reason;

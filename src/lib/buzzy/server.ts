@@ -139,8 +139,9 @@ import {
 // CR-85: the approved next steps, read into the job-context prompt block.
 import { followThroughPromptLines } from "./followThrough";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
-import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
+import { voiceAvailable, type VoiceHandlers, type VoiceResult } from "./voice";
 import { turnVoice } from "./voiceAccount";
+import { VoiceGoneError } from "./voiceModel";
 import { readAloud, type Readout } from "./voiceReadout";
 import { liveVoiceNote } from "./liveVoice";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
@@ -4179,7 +4180,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // In Lockdown the audio model never writes the answer: the AI that answers typed turns does,
     // and the settled reply is read aloud below, where that is allowed (voiceAccount.ts).
     const toolTurnNeeded = explicitDocumentRequest || browserTurn || diagramIntent || arithmeticTool;
-    const useVoiceLane =
+    let useVoiceLane =
       surface === "voice" && !!req.speech && voiceAvailable() && !toolTurnNeeded && (await theirVoice.mayAnswer());
     if (useVoiceLane && !bookResult?.replyText) { spokeThisTurn = true; lane = "audio"; }
     if (surface === "voice" && !useVoiceLane) {
@@ -4200,19 +4201,36 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         (toolNames.length ? ` · ${toolNames.length} tools offered: ${toolNames.slice(0, 8).join(", ")}${toolNames.length > 8 ? "…" : ""}` : ""),
     );
     const llmStarted = Date.now();
+    let spoken: VoiceResult | null = null;
+    if (useVoiceLane && !bookResult?.replyText) {
+      const speech = req.speech!;   // useVoiceLane is only true with one
+      let heard = false;
+      try {
+        spoken = await theirVoice.say(
+          messages,
+          // `signal` is the turn's: they left, so it is cancelled. Live's `speech.signal` is them
+          // talking over the reply: it stops there and keeps what was said (voice.ts keepPartial).
+          { voice: req.voiceName, maxTokens: 400, signal },
+          { ...speech, ...(req.live ? { keepPartial: true } : {}), onAudio: (b64, format) => { heard = true; speech.onAudio?.(b64, format); } },
+        );
+      } catch (err) {
+        if (isTurnAborted(err) || signal?.aborted) throw err;
+        // No voice is no reason for no answer: the AI that answers typed turns writes this one. It is
+        // read aloud below when the voice works by then, unless they already heard part of another.
+        console.warn("[buzzy/voice] answering in writing:", err instanceof Error ? err.message : err);
+        useVoiceLane = false;
+        spokeThisTurn = voiceIncomplete = heard;
+        lane = "text";
+        if (!(err instanceof VoiceGoneError)) turnUnreportedCalls += 1;
+        replySpan.fail("The voice didn't answer, so the reply is written");
+        replySpan = traceStep("Write the reply", "The AI that answers typed messages writes it instead");
+      }
+    }
     if (bookResult?.replyText) {
       // The worker's receipt, not a second model, states what the book actually started.
       reply = { content: bookResult.replyText, toolCalls: [], usage: null, usageLedger: [], unreportedCalls: 0, latencyMs: 0, model: "", finishReason: "stop" };
-    } else if (useVoiceLane) {
-      const speech = req.speech!;   // useVoiceLane is only true with one
-      const spoken = await voiceCompletion(
-        messages,
-        // `signal` is the turn's: they left, so it is cancelled. Live's `speech.signal` is them
-        // talking over the reply: it stops there and keeps what was said (voice.ts keepPartial).
-        { model: VOICE_MODEL, voice: req.voiceName, maxTokens: 400, signal },
-        req.live ? { ...speech, keepPartial: true } : speech,
-      );
-      if (req.live && speech.signal?.aborted) {
+    } else if (spoken) {
+      if (req.live && req.speech?.signal?.aborted) {
         // They talked over it. The conversation keeps what had been said, so the next turn
         // follows from it; the checks below are for a reply that is still going to be read.
         const said = spoken.text ? `${spoken.text.replace(/[\s.…]+$/, "")} …` : "";
