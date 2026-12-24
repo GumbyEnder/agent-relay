@@ -99,7 +99,7 @@ function measure() {
     tab: tr ? { l: +tr.left.toFixed(1), t: +tr.top.toFixed(1), w: +tr.width.toFixed(1), h: +tr.height.toFixed(1), display: getComputedStyle(tab).display } : null,
     hits,
     htmlPaddingLeft: html.paddingLeft,
-    placesLines: places ? new Set([...places.querySelectorAll("a")].map((a) => Math.round(a.getBoundingClientRect().top))).size : null,
+    placesLines: places ? new Set([...places.querySelectorAll("a, button")].filter((a) => a.getClientRects().length).map((a) => Math.round(a.getBoundingClientRect().top))).size : null,
     clientW: document.documentElement.clientWidth,
     scrollW: document.documentElement.scrollWidth,
     innerW: window.innerWidth,

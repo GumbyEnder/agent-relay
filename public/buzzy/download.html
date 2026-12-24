@@ -29,6 +29,7 @@
     .sig-status { display:block; margin-top:0.6rem; font-size:0.78rem; color:#8F8F8F; }
     .status { font-size:0.8rem; color:#7A7A7A; }
     .status.bad { color:#FF8A80; }
+    .meanwhile-lede { margin:.2rem 0 1.4rem; font-size:1.0625rem; color:#C9CDD2; }
     .linux-card h2 { margin:0 0 .35rem; border:0; padding:0; text-transform:none; letter-spacing:normal; font-size:1.15rem; color:#fff; }
     .linux-card button { font:inherit; cursor:pointer; }
     .linux-card .command { display:flex; align-items:start; gap:.75rem; flex-wrap:wrap; }
@@ -43,6 +44,7 @@
     .linux-card .hash { color:#B8B8B8; }
     .linux-card [hidden] { display:none !important; }
   </style>
+  <link rel="stylesheet" href="/buzzy/getting-started.css" />
   <link rel="stylesheet" href="/buzzy/nav.css" />
 </head>
 <body data-bz-active="download">
@@ -85,6 +87,15 @@
       </div>
       <div class="status" id="status" style="margin-top:0.75rem;">The link is read from the release feed, so it always names the build the app itself would update to.</div>
     </div>
+
+    <!-- While it downloads: the first three pages of getting started, what BeeZilla stands for (issue
+         #874, owner: "as it's downloading the whole thing… we should have a screen and explain to
+         people"). Hidden until a download is pressed; no account needed. getting-started.js draws them. -->
+    <section class="dl-card" id="meanwhile" aria-labelledby="meanwhile-title" hidden>
+      <div class="ver" id="meanwhile-title" role="status">Your browser is downloading BeeZilla.</div>
+      <p class="meanwhile-lede">While you wait: three short pages about what BeeZilla stands for.</p>
+      <div id="philosophy"></div>
+    </section>
 
     <section class="dl-card linux-card" aria-labelledby="linux-title">
       <h2 id="linux-title">Linux servers</h2>
@@ -137,6 +148,7 @@
     </div>
   </main>
 
+  <script src="/buzzy/getting-started.js"></script>
   <script>
     (function () {
       var verEl = document.getElementById("ver");
@@ -171,6 +183,7 @@
           metaEl.textContent = [d.fileName, bytes(d.size)].filter(Boolean).join(" · ");
           btn.textContent = "Download for Windows" + (d.size ? " (" + bytes(d.size) + ")" : "");
           btn.href = d.url;
+          btn.setAttribute("data-starts-download", "");
           // No `download` attribute: it is ignored cross-origin. GitHub answers
           // the asset with Content-Disposition: attachment, which is what
           // actually starts the save.
@@ -222,6 +235,7 @@
           const link = document.createElement("a");
           link.className = "btn";
           link.href = file.url;
+          link.setAttribute("data-starts-download", "");
           link.textContent = extensions[file.format] + " (" + (file.size / 1048576).toFixed(1) + " MB)";
           link.setAttribute("aria-label", "Download " + file.name + " (" + (file.size / 1048576).toFixed(1) + " MB)");
           const details = document.createElement("details");
@@ -272,6 +286,17 @@
         showPackages(document.getElementById("linux-other"), data.files, otherArch);
         document.getElementById("linux-downloads").hidden = false;
       }
+
+      // A press that really starts a download (not "Open Releases") opens the three pages under the card.
+      // The link is left alone: the browser keeps this page and saves the file beside it.
+      document.querySelector("main").addEventListener("click", (event) => {
+        const link = event.target.closest("a[data-starts-download]");
+        const meanwhile = document.getElementById("meanwhile");
+        if (!link || !meanwhile || !meanwhile.hidden || !window.bzPhilosophy) return;
+        meanwhile.hidden = false;
+        window.bzPhilosophy(document.getElementById("philosophy"), () => { meanwhile.hidden = true; link.focus(); });
+        meanwhile.scrollIntoView({ block: "nearest", behavior: "auto" });
+      });
 
       loadLinux().catch(() => {
         version.textContent = "Linux release feed unavailable";

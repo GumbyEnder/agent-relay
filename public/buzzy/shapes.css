@@ -192,13 +192,43 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   }
 }
 
+/* Things that belong together fold into each other (owner, 2026-12-23: "they should be like the side of a
+   that arrow key that's next to your period, like that… and the next one should have an indent of that same
+   size… When they have connection with each other. That indicates connection."). Put bz-chain on the row
+   that holds them: the first part starts flat, every next one is cut in exactly as deep as the point before
+   it, and they lie in each other with a thin gap between. It works for two to seven parts of any kind (a
+   button, a link, a box round a field). A row with no room left goes on below, and its first part keeps its
+   indent, so it still reads as going on. bz-chain-even gives every part the same width; --bz-chain-tip on
+   the row is how deep the points are. The rule for when to use it: docs/BEEZILLA-SCREEN-RULES.md. */
+/* How deep, how far apart and whether it may wrap is the row's own to say: zero specificity, because this
+   sheet is loaded after a page's own. */
+:where(.bz-chain) { --bz-chain-tip: 14px; --bz-chain-gap: 4px; flex-wrap: wrap; row-gap: 6px; }
+.bz-chain {
+  display: flex; align-items: stretch;
+  padding-inline-start: calc(var(--bz-chain-tip) - var(--bz-chain-gap));
+}
+.bz-chain > * {
+  --bz-tip: var(--bz-chain-tip);
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  min-height: 44px; margin: 0; margin-inline-start: calc(var(--bz-chain-gap) - var(--bz-chain-tip));
+  padding: .4em calc(var(--bz-tip) + .5em);
+  clip-path: polygon(0 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, 0 100%, var(--bz-tip) 50%) !important;
+}
+.bz-chain > :first-child { clip-path: polygon(0 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, 0 100%) !important; }
+.bz-chain-even > * { flex: 1 1 0; min-width: 0; }
+/* High-contrast mode repaints every fill the same, and an indent drawn by its fill is gone: plain boxes. */
+@media (forced-colors: active) {
+  .bz-chain { padding-inline-start: 0; column-gap: 4px; }
+  .bz-chain > * { clip-path: none !important; margin-inline-start: 0; }
+}
+
 /* Labels start beyond the points; regular icon hexagons and tabs keep their size. */
 :where(button, [data-bz-shaped-button], input[type="button"], input[type="submit"], input[type="reset"],
   a[class*="btn"], a[class*="button"], a[class*="chip"], select):not(
-  :has(> svg:only-child), :has(> img:only-child), [aria-label*="Close"], [aria-label*="close"],
+  .bz-more-list > button, :has(> svg:only-child), :has(> img:only-child), [aria-label*="Close"], [aria-label*="close"],
   [aria-label*="Zoom"], [aria-label*="zoom"], .talk-icon, .bzcm-x, .bzap-x, .bzh-x, #bzGear,
   .wb-tool, .wb-zoom button, #toolbar .tool, .bz-hex-icon, .bz-totop, .bzb-row, .bzag-add, .bzb-ex-name, .bzb-ex-chev,
-  [role="tab"], .bz-tabs > button, .bz-places > button) {
+  [role="tab"], .bz-tabs > button, .bz-places > button, .bz-chain > *) {
   padding-inline: calc(var(--bz-tip) + var(--bz-control-padding)) calc(var(--bz-tip-end, var(--bz-tip)) + var(--bz-control-padding)) !important;
 }
 
@@ -209,7 +239,7 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
 
 /* Text-only navigation stays a tab, with its existing underline and hit area; so do the rows of
    Memory's folder window, like a computer's folder tree (a name with an icon, not a button box). */
-:where([role="tab"], .bz-tabs > button, .bz-places > button, .bzb-ex-name, .bzb-ex-chev) {
+:where([role="tab"], .bz-tabs > button, .bz-places > button, .bz-more-list > button, .bzb-ex-name, .bzb-ex-chev) {
   clip-path: none !important;
 }
 

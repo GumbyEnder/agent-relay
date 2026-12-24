@@ -26,23 +26,24 @@
  * when someone opens the link, so what is public is what the window listed; later changes
  * stay private until they choose Update. Left out, and said so in the window: pictures,
  * music, 3D models, files and drawings (only their names show), the Memory and the Library,
- * and anything about the account.
+ * the "Who it serves" card, and anything about the account.
  *
  * The "Block searches" tick is on unless the request says `searchBlocked: false`. While it
  * is on the page is served `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet` and says
  * so in a robots meta tag too; a crawler can read both because /robots.txt does not shut
  * /buzzy/p/ out. Unticked, the page says `index, follow`.
  *
- * Privacy modes keep their word: only Open shares ("Your boards and work are shared with
- * everyone", owner 2026-11-28). Advocate (the person's work stays theirs; BeeZilla looks
- * out for them) and Lockdown ("goes the extra mile to protect your data") refuse and say
- * how to switch. The desktop app has no public address, so it refuses too. Nobody has a
+ * Privacy modes keep their word: Lockdown ("goes the extra mile to protect your data") refuses
+ * and says how to switch. In Advocate and Open one page can be shared, always after the question
+ * (owner, 2026-12-23: "We should allow people to share individual boards instead of having advocate
+ * locked down and open on the board… share with my business, share with the world, share via link,
+ * those should all be open"; until then only Open could). The desktop app has no public address, so it refuses too. Nobody has a
  * row until they choose, and then the mode is Advocate (openBoards.ts DEFAULT_MODE).
  */
 import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { getWhiteboard, ownsBoard, SCRATCH_BOARD } from "./whiteboards";
-import { CONSUMER_HOST_LABEL, DEFAULT_MODE } from "./openBoards";
+import { CONSUMER_HOST_LABEL, DEFAULT_MODE, staysPrivate } from "./openBoards";
 
 /** Live links one person may hold at once: a public host is not free storage. */
 export const MAX_LIVE_SHARES = 20;
@@ -81,6 +82,7 @@ export interface IncludeLine { key: "board" | "conversation"; label: string; det
 export const NOT_INCLUDED = [
   "pictures, music, 3D models, files and drawings (only their names show)",
   "your Memory and your Library",
+  "the “Who it serves” card",
   "your account details",
 ];
 
@@ -127,7 +129,7 @@ export async function buildSnapshot(sql: Sql, userId: string, boardId: string, n
     return { ok: false, status: 404, code: "not_your_conversation", error: "That conversation isn't on your account, so there is nothing of it to share." };
   }
   const stored = await getWhiteboard(sql, userId, boardId);
-  const raw = stored?.state?.cards ?? [];
+  const raw = (stored?.state?.cards ?? []).filter((c) => !staysPrivate(c));
   const lines = stored?.state?.links ?? [];
   const titleOf = new Map<string, string>();
   for (const c of raw) titleOf.set(String(c.id), clip(c.title, 200));
@@ -188,7 +190,7 @@ export async function buildSnapshot(sql: Sql, userId: string, boardId: string, n
 // ── who may share, and where ─────────────────────────────────────────────
 
 type Gate = { ok: true } | { ok: false; code: string; error: string };
-/** Open shares; the desktop app has no public address; Advocate and Lockdown keep their word. */
+/** Advocate and Open share a page when asked to; Lockdown keeps its word; the desktop app has no public address. */
 export async function mayShare(sql: Sql, userId: string, env: Record<string, string | undefined> = process.env): Promise<Gate> {
   const local = (env.BZ_RUNTIME ?? "").trim().toLowerCase() === "local";
   if (local) {
@@ -196,11 +198,8 @@ export async function mayShare(sql: Sql, userId: string, env: Record<string, str
   }
   const rows = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${userId} LIMIT 1`;
   const mode = rows[0]?.mode ?? DEFAULT_MODE;
-  if (mode === "advocate") {
-    return { ok: false, code: "privacy_advocate", error: "Privacy is set to Advocate, so your pages stay private. Switch to Open (the privacy button on the Talk bar) if you want to share this page." };
-  }
   if (mode === "lockdown") {
-    return { ok: false, code: "privacy_lockdown", error: "Privacy is set to Lockdown, so nothing leaves BeeZilla. Switch to Open (the privacy button on the Talk bar) if you want to share this page." };
+    return { ok: false, code: "privacy_lockdown", error: "Privacy is set to Lockdown, so nothing leaves BeeZilla. Switch to Advocate (the privacy button on the Talk bar) if you want to share this page." };
   }
   return { ok: true };
 }
@@ -219,10 +218,19 @@ const shareOf = (r: Row) => ({
   updatedAt: iso(r.updated_at),
 });
 
-async function liveFor(sql: Sql, userId: string, boardId: string): Promise<Row | null> {
-  const rows = await sql<Row>`
-    SELECT id, token, search_blocked, created_at, updated_at, title, board_id FROM buzzy_page_shares
-    WHERE user_id = ${userId} AND board_id = ${boardId} AND revoked_at IS NULL LIMIT 1`;
+/**
+ * Does this link open right now? Never in Lockdown. In Advocate only a link made, or shared again,
+ * since the person chose Advocate: one from their time in Open stopped when they left it ("Leave Open
+ * any time and sharing stops at once", openBoards.ts), and it must not come back by itself.
+ */
+const OPENS = `(s.revoked_at IS NULL AND (p.mode IS NULL OR p.mode = 'open' OR (p.mode = 'advocate' AND s.updated_at >= p.updated_at)))`;
+
+/** The link of this board that opens now, if there is one (boardSharing.ts shows it too). */
+export async function liveFor(sql: Sql, userId: string, boardId: string): Promise<Row | null> {
+  const rows = await sql.query(`
+    SELECT s.id, s.token, s.search_blocked, s.created_at, s.updated_at, s.title, s.board_id
+    FROM buzzy_page_shares s LEFT JOIN buzzy_privacy_mode p ON p.user_id = s.user_id
+    WHERE s.user_id = $1 AND s.board_id = $2 AND ${OPENS} LIMIT 1`, [userId, boardId]) as unknown as Row[];
   return rows[0] ?? null;
 }
 
@@ -378,7 +386,8 @@ function shell(title: string, searchBlocked: boolean, inner: string): string {
 
 /** A shared page as HTML. Every word from the person goes through esc(); links are web addresses only. */
 export function renderSharedPage(s: PageSnapshot, searchBlocked: boolean): string {
-  const cards = s.cards.map((c) =>
+  // Copies made before 23 December 2026 can still hold it: it is not drawn either.
+  const cards = s.cards.filter((c) => !staysPrivate(c)).map((c) =>
     '<li class="card">' +
     `<span class="kind">${esc(c.kind)}</span>` +
     (c.title ? `<h3>${esc(c.title)}</h3>` : "") +
@@ -414,12 +423,12 @@ function gonePage(status: 404 | 410): string {
 /** What anyone with the link gets. No sign-in; the token is the only key. */
 export async function readPublicPage(sql: Sql, token: string): Promise<PublicRead> {
   if (!TOKEN_RE.test(token)) return { status: 404, searchBlocked: true, html: gonePage(404) };
-  const rows = await sql<{ snapshot: unknown; search_blocked: boolean; revoked_at: unknown; mode: string | null }>`
-    SELECT s.snapshot, s.search_blocked, s.revoked_at, p.mode FROM buzzy_page_shares s
-    LEFT JOIN buzzy_privacy_mode p ON p.user_id = s.user_id WHERE s.token = ${token} LIMIT 1`;
+  const rows = await sql.query(`
+    SELECT s.snapshot, s.search_blocked, ${OPENS} AS opens FROM buzzy_page_shares s
+    LEFT JOIN buzzy_privacy_mode p ON p.user_id = s.user_id WHERE s.token = $1 LIMIT 1`, [token]) as unknown as Array<{ snapshot: unknown; search_blocked: boolean; opens: boolean }>;
   const r = rows[0];
   if (!r) return { status: 404, searchBlocked: true, html: gonePage(404) };
-  if (r.revoked_at || r.mode !== "open") return { status: 410, searchBlocked: true, html: gonePage(410) };
+  if (r.opens !== true) return { status: 410, searchBlocked: true, html: gonePage(410) };
   const snap = (typeof r.snapshot === "string" ? JSON.parse(r.snapshot) : r.snapshot) as PageSnapshot;
   if (!snap || snap.v !== 1 || !Array.isArray(snap.cards) || !Array.isArray(snap.messages)) {
     return { status: 410, searchBlocked: true, html: gonePage(410) };

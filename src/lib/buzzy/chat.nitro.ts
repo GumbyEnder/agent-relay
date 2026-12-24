@@ -63,6 +63,7 @@ import { jobAccess } from "./jobAccess";
 import { cleanBoardView } from "./boardView";
 import { withLlmOverride } from "./llm";
 import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
+import { noteForKey } from "./privacyNotes";
 import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags";
 import { searchWork, validateSearchQuery } from "./searchWork";
 import { displayJobStatus, seedFirstQuestion } from "./jobLifecycle";
@@ -171,6 +172,7 @@ import {
 import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges, acceptedDocumentForExecution } from "./documents";
 // CR-85: the follow-through ("Your next steps") derived at the approve tap.
 import { composeFollowThrough, buildFollowThroughIcs, proposeFollowThroughSteps, type FollowThrough } from "./followThrough";
+import { startNote } from "./gettingStarted";
 import { ensureExecutionBoard } from "./execution";
 import { renderInfographicPdf, renderTextPdf } from "./pdf";
 import {
@@ -2286,6 +2288,8 @@ export default defineEventHandler(async (event) => {
       : [];
     // The expert they came from on the Experts page (a known id only).
     const expert = typeof body.expert === "string" && /^[a-z0-9]{2,20}$/.test(body.expert) ? body.expert : null;
+    // Asked while getting started: which step they are on (its id only; the note is gettingStarted.ts's).
+    const pageNote = startNote(body.gettingStarted, message);
     // The Talk bar's privacy control. Unknown values mean the default (no change).
     let privacy: "advocate" | "lockdown" | "open" | undefined =
       body.privacy === "lockdown" || body.privacy === "advocate" || body.privacy === "open" ? body.privacy : undefined;
@@ -2492,6 +2496,7 @@ export default defineEventHandler(async (event) => {
         chatPictureIds,
         boardPictures,
         expert,
+        pageNote,
         // CR-65 (#743): the request's own signal — the turn stops if they leave.
         signal,
         });
@@ -4251,7 +4256,8 @@ export default defineEventHandler(async (event) => {
             : "The provider didn't answer.";
         }
       }
-      return { ok: true, key: saved.summary, works, problem };
+      // What we believe its company does with what is sent, said once, right here (privacyNotes.ts).
+      return { ok: true, key: saved.summary, works, problem, note: await noteForKey(sql, user.id) };
     }
     if (method === "DELETE") {
       await deleteKey(sql, user.id);

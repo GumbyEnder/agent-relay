@@ -34,8 +34,8 @@
  *  - The face top-left is the real brand art (revision6 expressions), switched by
  *    what BeeZilla is doing — content, listening, thinking, working, talking, done.
  *    Nothing is drawn over it, and it does not blink.
- *  - No More menu: the paper clip and privacy sit on the Talk bar, New conversation
- *    on the board and in History, and "Your AI key" (the person's own provider key,
+ *  - The paper clip and privacy sit on the Talk bar, New conversation on the board and
+ *    in History, and "Your AI key" (the person's own provider key,
  *    in the cloud version too) behind the settings gear.
  *  - Anything dragged anywhere on the site can go on the board: while a drag is on,
  *    a drop strip shows at the top of the window (bzDropStrip below).
@@ -262,16 +262,26 @@
       nb.addEventListener("click", function () { fresh.click(); });
       tools.insertBefore(nb, tools.firstChild);
     }
-    // The real controls move with their listeners and privacy state intact.
-    // Keep the same tab order: message, paper, privacy, board actions.
-    var extras = composer.querySelector(".talk-extras");
-    if (tools && extras) tools.insertBefore(extras, tools.firstChild);
+    // Beside the board's own buttons: the paper clip (the real one, so its listeners come along)
+    // and Share, for this board. The privacy mode is NOT here: "right now we have that button on the
+    // board itself. That should probably be a fundamental setting, not on each board. We should
+    // allow people to share individual boards" (owner, 2026-12-23). It stays in the Talk bar, out of
+    // sight while the bar sits on a board (oneboard.css), and Share links to it.
+    var clip = $("paperToggle");
+    if (tools) {
+      var near = document.createElement("span");
+      near.className = "wb-near";
+      if (clip) near.appendChild(clip);
+      if (window.BeeZillaBoardShare) near.appendChild(window.BeeZillaBoardShare.button(function () { return boardKey; }));
+      tools.insertBefore(near, tools.firstChild);
+    }
   }
   function unmountBoard() {
     if (!board) return;
-    var extras = board.root.querySelector(".wb-tools > .talk-extras");
-    var bar = composer.querySelector(".talk-bar");
-    if (bar && extras) bar.insertBefore(extras, bar.querySelector(".talk-drop-hint"));
+    if (window.BeeZillaBoardShare) window.BeeZillaBoardShare.close();   // it is about this board
+    var clip = board.root.querySelector(".wb-near > #paperToggle");
+    var extras = composer.querySelector(".talk-extras");
+    if (clip && extras) extras.insertBefore(clip, extras.firstChild);
     if (start) start.appendChild(composer);
     if (threadCol && parking) parking.appendChild(threadCol);
     try { board.destroy(); } catch (_) { /* best effort */ }
@@ -402,6 +412,7 @@
   window.__bzClearRunning = function () { running = {}; paintFace(); };
   window.__bzTurnDone = function (data) {
     running = {};
+    if (window.BeeZillaPrivacyNotes) window.BeeZillaPrivacyNotes.refresh();
     if (!data) { paintFace(); return; }
     // Bots talked to each other this turn (agentTalk.ts): an open bot panel reads its sessions
     // again, so this conversation shows there at once with both faces.
@@ -688,6 +699,7 @@
       '<label class="ob-field"><span>Model (optional)</span><input name="model" type="text" autocomplete="off" spellcheck="false" placeholder="The model name your provider uses" /></label>' +
       '<p class="ob-dialog-note">Talking out loud still uses BeeZilla\'s own voice service. Pictures, music and 3D use BeeZilla\'s makers.</p>' +
       '<p class="ob-key-msg" role="status" aria-live="polite"></p>' +
+      '<div class="ob-key-note" aria-live="polite"></div>' +
       '<div class="ob-dialog-row"><button type="submit" class="ob-primary">Test and save</button>' +
       '<button type="button" class="ob-forget" hidden>Remove my key</button></div>' +
       "</form>";
@@ -702,6 +714,13 @@
     var now = form.querySelector(".ob-key-now");
     var forget = form.querySelector(".ob-forget");
     var custom = form.querySelector(".ob-custom");
+    // What we believe the company behind the key does with what is sent: said once, under the result.
+    function privacyNote(n) {
+      if (!window.BeeZillaPrivacyNotes) return;
+      var at = form.querySelector(".ob-key-note");
+      window.BeeZillaPrivacyNotes.under(at, n);
+      if (n) at.scrollIntoView({ block: "nearest" });
+    }
     function close() { d.remove(); keyDlg = null; document.removeEventListener("keydown", onEsc, true); if (keyBtn) keyBtn.focus(); }
     // Esc closes it wherever focus is: a press on the dark around the box moves focus
     // out of it, and with no click-outside close Esc must still work from there.
@@ -735,6 +754,7 @@
       var key = form.querySelector("[name=apiKey]").value.trim();
       if (!key) { msg.textContent = "Paste your API key first."; form.querySelector("[name=apiKey]").focus(); return; }
       msg.textContent = "Checking the key with your provider…";
+      privacyNote(null);
       var go = form.querySelector(".ob-primary");
       go.disabled = true;
       fetch("/api/buzzy/ai-key", {
@@ -756,12 +776,13 @@
         msg.textContent = j.works === false
           ? "Saved, but it didn't work yet: " + (j.problem || "the provider said no") + " BeeZilla keeps using it until you fix or remove it."
           : "Saved and working. BeeZilla now answers on your key.";
+        privacyNote(j.note);
       }).catch(function () { go.disabled = false; msg.textContent = "Couldn't reach BeeZilla — check the connection."; });
     });
     forget.addEventListener("click", function () {
       fetch("/api/buzzy/ai-key", { method: "DELETE", credentials: "same-origin" })
         .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); })
-        .then(function (result) { var j = result.body; if (!result.ok || !j || !j.ok) { msg.textContent = (j && j.error) || "Could not remove the key."; return; } paintNow(null); msg.textContent = "Removed. BeeZilla's own AI answers you again."; })
+        .then(function (result) { var j = result.body; if (!result.ok || !j || !j.ok) { msg.textContent = (j && j.error) || "Could not remove the key."; return; } paintNow(null); privacyNote(null); msg.textContent = "Removed. BeeZilla's own AI answers you again."; })
         .catch(function () { msg.textContent = "Couldn't reach BeeZilla — check the connection."; });
     });
     sel.focus();

@@ -237,10 +237,13 @@ GET  /hive                    { on, off: null | "lockdown" | "not_chosen" | "pau
                                 hive: { needs, haves, talking, done }, honey: { wallet, held, earned, spent },
                                 goals: Goal[], talks: TalkLine[], skills: n }
 GET  /hive/talks/<id>         { talk: TalkLine & { card: Card, messages: [{ seq, from: "you" | "them" | "hive", kind, say, offer? }], deal: { state, says } | null } }
-GET  /hive/around?side=&topic=&q=&page=   { cards: Card[], more }      looking around, as nobody
-POST /hive/goals              { side: "need" | "have", words, honey?, free?, swap? } → { goal, ask? }   the person asks for it themselves
+                                `say` is never empty, and `offer` is a sentence ("You get … for 12 Honey Drops."), not the terms themselves
+GET  /hive/around?side=&topic=&q=&page=   { cards: (Card & { yours: boolean })[], more }      looking around, as nobody; `yours`: this person put it up
+POST /hive/goals              { side: "need" | "have", words, honey?, free?, swap? } → { goal, ask: Ask id | null, says }   the person asks for it themselves:
+                                a need goes up at once, in general words without a name (that press was their yes, so `ask` is null);
+                                something they have is written down first, and `ask` is the question that shows it before it is offered
 POST /hive/goals/<id>/stop    → { goal }
-POST /hive/cards/<card>/ask   { words? } → { goal, says }              "ask about this one": only that card, and it ends with that talk
+POST /hive/cards/<card>/ask   { words? } → { goal, says }              "ask about this one": BeeZilla writes to only that card, at once, and it ends with that talk
 GET  /hive/keys               { keys: [{ id, name, hint, createdAt, lastUsedOn }] }     keys for the person's other agents
 POST /hive/keys               { name } → { key, id }                   the key is shown once
 DELETE /hive/keys/<id>
@@ -266,9 +269,13 @@ DELETE /skills/<id>
 ### `/api/buzzy/getting-started` · `/api/buzzy/board-sharing` · `/api/buzzy/privacy-notes`
 
 ```
-GET /getting-started      { step, done, steps: [{ id, name }] }      PUT { step } or { done: true }
-GET /board-sharing/<board>   { world, business, link, team: n }      PUT { world?, business?, confirm: true }
-GET /privacy-notes?session=<id>   { notes: [{ id, title, body, fix?, at }] }     POST /privacy-notes/<id>/gone
+GET /getting-started      { step, done, first, here: "website" | "computer", ai: { ready, own, ends }, steps: [{ id, name, asks: [{ q, a }] }] }
+PUT /getting-started      { step } or { done: true } → the same; done adds honey: { given, balance } | null
+POST /getting-started/say { step, words } → { choice, says, answer, then? }      which button those words name; it presses nothing
+GET /board-sharing/<board>   { mode, cards, team: n, world: Way, business: Way, link: Way }      PUT { world?, business?, confirm: true } → the same
+                             Way = { on, since, can, says, ask, all?, url? }      without confirm: 409 { code: "confirm_needed", ask }
+GET /open-boards/business    { boards }      what people share with the business I am in, with whose it is
+GET /privacy-notes?session=<id>   { notes: [{ id, title, body, fix, at, more? }] }     POST /privacy-notes/<id>/gone
 ```
 
 ## An outside agent on the Hive
@@ -331,5 +338,12 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 - `npx tsx scripts/test-sweep-approvals.ts` and `…-approvals-advocate.ts` — asking, standing answers, and what an answer does to a round.
 - `npx tsx scripts/test-sweep-skills.ts` — which skill fits, whose it is, its fence, and a real turn with one in it.
 - `npx tsx scripts/test-sweep-hive-talk.ts` — the Hive in Talk: when it is there, and whose yes counts.
+- `node scripts/test-sweep-ask-bar.mjs`, `node scripts/test-sweep-privacy-page.mjs` — the question bar and
+  Privacy and approvals: what each press does. `node scripts/probe-ask-bar.mjs` looks at them in a browser.
+- `node scripts/test-sweep-hive-page.mjs`, `…-getting-started-page.mjs`, `…-privacy-notes-page.mjs`, `…-board-share-ui.mjs`,
+  `…-places-row.mjs` — the other screens, without a browser.
+- `node scripts/probe-hive-screens.mjs` — all five of these screens in a real browser, one after another (`SHOTS=<folder>` keeps
+  the pictures; `npm run build` first, for the privacy notes).
 
-Not there yet: the same trade on a production build with a real model.
+Not there yet: the same trade between two BeeZillas on a production build with a real model. Real AI agents have
+traded on it through `hive.mjs`: `docs/evidence/hive-real-agents/README.md`.

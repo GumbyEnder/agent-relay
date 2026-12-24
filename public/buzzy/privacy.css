@@ -69,7 +69,6 @@
     max-height: calc(100vh - 8rem);
     overflow-y: auto;
   }
-  .pp-slider { width: 100%; }
 }
 .pp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.7rem; }
 .pp-head strong { color: #F2F2F2; font-size: 0.98rem; }
@@ -82,48 +81,29 @@
 .pp-tools button:hover { background: #222; color: var(--bzag-text, var(--bz-accent)); }
 .pp-tools button:focus-visible { outline: 2px solid var(--bz-accent); }
 
-/* One three-position slider: a sliding thumb under three equal choices. */
-.pp-slider {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  padding: 0.25rem;
-  border-radius: 999px;
-  background: #0E0E0E;
-  border: 1px solid #262626;
-}
-.pp-thumb {
-  position: absolute;
-  top: 0.25rem;
-  bottom: 0.25rem;
-  left: 0.25rem;
-  width: calc((100% - 0.5rem) / 3);
-  border-radius: 999px;
-  background: #FFC107;
-  transition: transform 0.18s ease, background 0.18s;
-}
-.pp-slider[data-mode="lockdown"] .pp-thumb { transform: translateX(100%); background: #E5484D; }
-.pp-slider[data-mode="open"] .pp-thumb { transform: translateX(200%); background: #2E9E5B; }
+/* One switch of three equal parts that fold into each other (bz-chain, shapes.css): the one that is on
+   wears its mode's colour, the other two are quiet. */
+.pp-slider { --bz-chain-tip: 12px; }
 .pp-slider button {
-  position: relative;
-  z-index: 1;
-  min-height: 0;
-  padding: 0.5rem 0.3rem;
+  padding-block: 0.4rem;
   border: none;
-  border-radius: 999px;
-  background: transparent;
-  color: #BDBDBD;
+  background: #2A2A2A;
+  color: #E0E0E0;
   font: inherit;
-  font-size: 0.86rem;
+  font-size: 0.95rem;
   font-weight: 600;
   cursor: pointer;
+  transition: background 0.18s ease;
 }
-.pp-slider button[aria-checked="true"] { color: #121212; }
-.pp-slider[data-mode="lockdown"] button[aria-checked="true"],
-.pp-slider[data-mode="open"] button[aria-checked="true"] { color: #fff; }
-.pp-slider button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+.pp-slider button:hover { background: #3A3A3A; color: #fff; }
+.pp-slider button[data-mode="lockdown"][aria-checked="true"] { background: #E5484D; color: #fff; }
+.pp-slider button[data-mode="advocate"][aria-checked="true"] { background: #FFC107; color: #121212; }
+.pp-slider button[data-mode="open"][aria-checked="true"] { background: #2E9E5B; color: #fff; }
 /* What the chosen mode does, in the owner's words: big enough to read without leaning in. */
 .pp-desc { margin: 0.75rem 0.15rem 0; color: #E0E0E0; font-size: 1rem; line-height: 1.5; }
+
+.pp-more { display: inline-flex; align-items: center; min-height: 44px; margin: 0.35rem 0.15rem 0; color: #F2F2F2; font-size: 1rem; text-decoration: underline; text-underline-offset: 3px; }
+.pp-more:hover, .pp-more:focus-visible { color: #fff; text-decoration-thickness: 2px; }
 
 /* Minimised: the mode stays in view as a small pill (reference: "Open to the world"). */
 .privacy-chip {
@@ -146,10 +126,10 @@
 .privacy-chip[data-mode="advocate"] { border-color: #8A6D00; background: #2A2204; color: #FFE08A; }
 .privacy-chip[data-mode="lockdown"] { border-color: #8E2A2E; background: #2E1213; color: #FFC7C9; }
 .privacy-chip .pv-icons svg { width: 0.95rem; height: 0.95rem; }
-@media (prefers-reduced-motion: reduce) { .pp-thumb { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .pp-slider button { transition: none; } }
 
 /* ── The light theme: the same three colours, darker so they read on a light page ───────────
-   (the picker itself stays a dark card, so its slider needs no second set). */
+   (the picker itself stays a dark card, so its switch needs no second set). */
 :root[data-theme="light"] .privacy-btn { background: #FFFFFF; border-color: #CFCFCF; color: #444444; }
 :root[data-theme="light"] .privacy-btn:hover, :root[data-theme="light"] .privacy-btn[aria-expanded="true"] { color: #1A1A1A; border-color: #9A9A9A; }
 :root[data-theme="light"] .privacy-btn:focus-visible { outline-color: #1A1A1A; }

@@ -22,6 +22,8 @@ and the memo is deleted or marked superseded.
 
 | Decision | Date |
 |---|---|
+| [A down arrow for more](a-down-arrow-for-more.md) | 2026-12-23 |
+| [The mode is one setting; each board has a Share button](share-one-board.md) | 2026-12-23 |
 | [An idea in, a finished video book out](a-video-book-from-an-idea.md) | 2026-12-16 |
 | [BeeZilla runs on Linux servers, feature for feature with the Windows app](beezilla-runs-on-linux-servers.md) | 2026-12-10 |
 | [Revoked sessions stop on the next request](revoked-sessions-stop-on-the-next-request.md) (BZ027 implementation choice) | 2026-12-10 |

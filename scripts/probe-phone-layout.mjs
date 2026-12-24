@@ -485,7 +485,9 @@ async function sweepTabs(width, height) {
   for (const t of TABS) {
     const tabBtn = await page.$(`#bzPlaces button[data-tab="${t}"]`);
     if (!tabBtn) { recordNote(`tab ${t} @${width}x${height}: no tab button — not measured`); continue; }
-    await tabBtn.click({ timeout: 4000 }).catch(() => {});
+    // A tab that doesn't fit is under More (places.js): choose it the way More does.
+    if (await tabBtn.isVisible()) await tabBtn.click({ timeout: 4000 }).catch(() => {});
+    else await tabBtn.evaluate((b) => b.click());
     await sweepTarget(width, height, `talk/${t}`, { wait: 1200, history: t === "history" });
   }
 }

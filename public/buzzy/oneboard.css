@@ -275,9 +275,12 @@ a.ob-item { text-decoration: none; }
   min-height: 0;
   min-width: 0;
 }
-#obBoard .wb-tools .talk-extras { align-self: center; height: auto; gap: 4px; padding: 0; }
+/* The privacy mode is one main setting, not a button on each board (owner, 2026-12-23): it waits in
+   the Talk bar until the board is folded away. On the board: the paper clip and Share. */
+#obBoard .wb-dock .talk-extras { display: none; }
+#obBoard .wb-near { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+#obBoard .wb-near .wb-share svg { flex: 0 0 auto; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: square; }
 #obBoard .wb-tools .talk-icon { width: 2.25rem; height: 2.25rem; }
-#obBoard .wb-tools .privacy-btn { height: 2.25rem; --bz-control-padding: .25em; }
 #obBoard .wb-tools .wb-btn {
   --bz-control-padding: .25em;
   font-size: .8rem;
@@ -304,17 +307,6 @@ a.ob-item { text-decoration: none; }
   outline: 2px solid currentColor;
   outline-offset: -4px;
 }
-@media (min-width: 521px) {
-  /* Privacy is now on the left. Anchor its panel to the tools, not off-screen. */
-  #obBoard .wb-tools .talk-privacy { position: static; }
-  #obBoard .wb-tools .privacy-pop {
-    left: 0;
-    right: auto;
-    max-width: 100%;
-    max-height: clamp(15rem, 72vh - 17rem, 30rem);
-    overflow-y: auto;
-  }
-}
 @media (max-width: 900px) {
   #obBoard .wb-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #obBoard .wb-tools { grid-column: 1 / -1; }
@@ -323,11 +315,10 @@ a.ob-item { text-decoration: none; }
   #obBoard .wb-head { padding: 6px; }
   #obBoard .wb-dock .composer-card { padding: 0; }
   #obBoard .wb-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
-  #obBoard .wb-tools .talk-extras { justify-content: center; flex-wrap: wrap; }
+  #obBoard .wb-near .wb-share { flex: 1 1 auto; }
+  #obBoard .wb-near .wb-share svg { display: none; }
   #obBoard .wb-tools .talk-icon { min-width: 2.25rem; }
-  #obBoard .wb-tools .privacy-btn { font-size: .8rem; --bz-tip: .45em; --bz-control-padding: .2em; }
-  #obBoard .wb-tools .pv-icons { display: none; }
-  #obBoard .wb-tools .pv-label, #obBoard .wb-tools .wb-btn-label { display: inline; }
+  #obBoard .wb-tools .wb-btn-label { display: inline; }
   #obBoard .wb-tools .wb-fold { margin-inline-start: 0; }
   #obBoard .wb-tools .wb-btn { min-width: 0; }
 }

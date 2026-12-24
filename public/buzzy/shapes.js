@@ -297,6 +297,14 @@
       requestAnimationFrame(function () { outline(el); });
     }, true);
   });
+  // A part of a connected row (.bz-chain in shapes.css) goes in on the left and out on the right, so its
+  // ring does too: every line runs `pad` inside the part's own edge. The first part starts flat.
+  function chainPoints(w, h, tip, pad, flat) {
+    var slope = tip / (h / 2), off = pad * Math.sqrt(1 + slope * slope), start = pad * slope;
+    var right = [[w - tip + start - off, pad], [w - off, h / 2], [w - tip + start - off, h - pad]];
+    return flat ? [[pad, pad]].concat(right, [[pad, h - pad]])
+      : [[start + off, pad]].concat(right, [[start + off, h - pad], [tip + off, h / 2]]);
+  }
   var overlay, frame;
   function clear() { cancelAnimationFrame(frame); if (overlay) overlay.remove(); overlay = null; }
   document.addEventListener('focusin', function (event) {
@@ -320,6 +328,7 @@
       overlay.setAttribute('width', w); overlay.setAttribute('height', h);
       var points;
       if (s.clipPath === 'none') points = [[pad,pad],[w-pad,pad],[w-pad,h-pad],[pad,h-pad]];
+      else if (el.parentElement && el.parentElement.classList.contains('bz-chain')) points = chainPoints(w, h, Math.min(w / 2, tipPx(s)), pad, el === el.parentElement.firstElementChild);
       // The same regular geometry as the clip, inset by pad (square boxes match the percent polygon).
       else if (pctHex.test(s.clipPath) || (el.style.getPropertyValue('--bz-hex') !== '' && s.clipPath.indexOf('calc(') < 0)) points = hexPoints(w - 2*pad, h - 2*pad, pad, pad);
       else {
