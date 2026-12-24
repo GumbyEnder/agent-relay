@@ -211,7 +211,7 @@ import {
   animationNote, animationReply, boardStep as animationBoardStep, animatorConfigured, type AnimationRun, type BoardPicture,
 } from "./animateTurn";
 import { appActionsNote, asksToOrchestrate, boardHasFlow, ORCHESTRATE_USER_LINE, planAppActions, setsUpBrowserJob, type AppAction } from "./pilot";
-import { lostNote, soundsLost } from "./boardPilot";
+import { lostNote, modelBoardStep, soundsLost, type BoardStep } from "./boardPilot";
 import { STARTING_BOARDS, findStartingBoards, startingBoardByName } from "./starterBoards";
 import { starterRulesBlock, discoveryFor, journeyIdFromData, type JourneyDiscoveryQuestion } from "./starters";
 import { inspirationNote, inspirationResult, searchInspiration, wantsInspiration } from "./inspirationSearch";
@@ -3220,6 +3220,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   let animationNothingReply = "";
   /** The same file under two names on the board (an identical upload is one Library file). */
   let animationTwins: string[] = [];
+  // CR-40 (#594), answer (b): the note this turn proposed for the board — set by the
+  // add_idea_board_note tool call below, performed by the page beside the person.
+  let boardNoteStep: BoardStep | null = null;
   if (animateAsk || continuingAsk) {
     // A new request starts its own batch; "keep going" carries on the conversation's last one, and
     // only when that one asked for every picture ("animate the wink one" leaves nothing to carry on).
@@ -5460,6 +5463,24 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
               bytes: text.length,
             };
           }
+          // CR-40 (#594), answer (b): the one board write a chat turn may propose — a
+          // note. The verb whitelist, the scale and the grounding all live in
+          // modelBoardStep (boardPilot.ts); nothing is written here — the step rides
+          // response.actions to the page, which performs the add beside the person on
+          // the same road a spoken "add a note" takes, so the board keeps one writer
+          // and Ctrl/⌘+Z takes the note back.
+          if (tc.name === "add_idea_board_note") {
+            const verdict = modelBoardStep("note", { title: content.title, body: content.body }, message);
+            if (!verdict.ok) {
+              return {
+                message: `${verdict.reason} Say so in one sentence and do not claim a card was added.`,
+                errorCode: "not_on_the_list",
+              };
+            }
+            boardNoteStep = verdict.step;
+            const said = `The note "${verdict.step.title}" is going on the board now.`;
+            return { message: said, bytes: said.length };
+          }
           return { message: `Tool ${tc.name} is not available.`, errorCode: "unknown_tool" };
         },
       );
@@ -6895,6 +6916,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // The GIFs go on the board beside the pictures they came from (whiteboard.js act "animations").
   const animationStep = animationRun ? animationBoardStep(animationRun) : null;
   if (animationStep) response.actions = [...(response.actions ?? []), animationStep];
+  // CR-40 (#594), answer (b): the note this turn proposed rides the same road — the
+  // page performs the add beside the person (whiteboard.js act "note"), so the board
+  // keeps one writer and the person's Ctrl/⌘+Z takes it back.
+  if (boardNoteStep) response.actions = [...(response.actions ?? []), boardNoteStep];
   if (rememberedThisTurn) response.remembered = rememberedThisTurn;
   response.oneMode = { step: goHow === "ticket" ? "ticket" : "go", why: oneModeWhy };
   if (carried) response.choice = { kind: carried.kind, options: carried.options, note: WAITING_NOTE };
