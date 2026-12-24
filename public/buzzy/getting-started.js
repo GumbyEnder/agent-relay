@@ -809,6 +809,15 @@
     stopMic();
   });
 
+  // The mode changed somewhere else (another tab, another device: privacy.js says so): this step shows it.
+  window.addEventListener("bz:privacy", function follow(e) {
+    if (!alive()) { window.removeEventListener("bz:privacy", follow); return; }
+    var m = e.detail && e.detail.mode;
+    if (!MODE_NAME[m] || m === S.mode || S.mode === null) return;
+    S.mode = m; S.modeChosen = true; S.asking = false; S.nudged = false;
+    if (S.signedIn && !S.ended) draw(false);
+  });
+
   // ── start ──────────────────────────────────────────────────────────────
   Promise.all([api("GET", "/api/buzzy/getting-started"), api("GET", "/api/buzzy/privacy"), api("GET", "/api/buzzy/advocate")]).then(function (all) {
     if (!alive()) return;
