@@ -975,14 +975,22 @@ async function keepJudged(r: Round, g: Goal, said: Record<string, number>): Prom
  * can be written to again (makeRoom in hive/server.ts). With a hundred agents at one free thing (scripts/hive-crowd.mjs) sixty were sent away like that,
  * and a person's BeeZilla never came back. It does now: some hours later, and not for ever.
  */
-export const WAS_FULL = "So many wrote to that one at the same time that the Hive ended this before anybody had read it. I write to it again later.";
+export const WAS_FULL = "So many wrote to that one at the same time that the Hive ended this before anybody had read it.";
 const FULL_AGAIN = { times: 5, minutes: 3 * 60 };
+export const NEVER_ROOM = "So many write to that one that I never got through. I tried five times.";
+/** The talks there were about one card: may it be written to (again)? "no" when one of them ended for any other reason, or enough of them did for this one. */
+export function writesAgain(talks: OwnTalk[]): "now" | "later" | "no" {
+  if (talks.length >= FULL_AGAIN.times || talks.some((t) => t.state !== "closed" || t.outcome !== WAS_FULL)) return "no";
+  return talks.some((t) => minutesSince(t.updatedAt) < FULL_AGAIN.minutes) ? "later" : "now";
+}
+/** How it ended, for a goal that is about one card only. */
+export const endOf = (talks: OwnTalk[]): string => (talks[0]?.outcome === WAS_FULL ? NEVER_ROOM : talks[0]?.outcome) || "Nothing came of it.";
 /** The cards that aren't written to now: there was a talk about them already, unless it only ended because the card was full, or was about an offer that this one took the place of. */
 function metAlready(all: OwnTalk[], g: Goal): Set<string> {
-  const met = new Set<string>(), full = new Map<string, OwnTalk[]>(), replaced = g.side === "have" ? new Set(insteadOf(g).filter((id) => id !== g.id)) : new Set<string>();
-  for (const t of all) if (t.state === "closed" && replaced.has(t.goalId)) continue; else if (t.state === "closed" && t.outcome === WAS_FULL) full.set(t.card.id, [...(full.get(t.card.id) ?? []), t]); else met.add(t.card.id);
-  for (const [card, tries] of full) if (tries.length >= FULL_AGAIN.times || tries.some((t) => minutesSince(t.updatedAt) < FULL_AGAIN.minutes)) met.add(card);
-  return met;
+  const replaced = g.side === "have" ? new Set(insteadOf(g).filter((id) => id !== g.id)) : new Set<string>();
+  const by = new Map<string, OwnTalk[]>();
+  for (const t of all) if (t.state !== "closed" || !replaced.has(t.goalId)) by.set(t.card.id, [...(by.get(t.card.id) ?? []), t]);
+  return new Set([...by].filter(([, talks]) => writesAgain(talks) !== "now").map(([card]) => card));
 }
 
 async function lookFor(r: Round, g: Goal): Promise<void> {
@@ -1167,6 +1175,11 @@ async function stepTalk(r: Round, t: OwnTalk, g: Goal): Promise<void> {
   try {
     if (v.deal) await stepDeal(r, t, g, mask, v.deal);
     else if (v.status === "closed") {
+      // One of forty and more who wrote to a card of theirs, and it was gone before BeeZilla had answered: that says nothing to anybody.
+      if (t.you === "host" && lastOf(t, "close")?.from === "hive" && !t.messages.some((m) => m.from === "host")) {
+        await r.sql`DELETE FROM buzzy_advocate_talks WHERE id = ${t.id} AND user_id = ${r.userId}`;
+        return;
+      }
       t.outcome ||= t.state === "asking" ? "They ended it before it was agreed." : lastOf(t, "close")?.from === "hive" ? WAS_FULL : "It ended without a deal.";
       if (t.state === "asking" && saidYes(t.approvalId ? await askById(r.sql, r.userId, t.approvalId) : null)) await r.tell("too_late", `You said yes to “${named(t.card.title)}”, but they had ended the talk by then.`, { goal: g.id, talk: t.id });
       t.state = "closed";
@@ -1868,9 +1881,9 @@ async function endTalk(r: Round, t: OwnTalk, g: Goal): Promise<void> {
 }
 /** They asked about one card, and its first word has to wait until nothing else of theirs is near. True once it is said, or can't be any more. */
 async function firstWord(r: Round, g: Goal): Promise<boolean> {
-  const card = g.limits.card;
-  if (!card || (await talksOf(r.sql, r.userId, false, g.id)).length) return true;
-  if (!(await r.pace.room("talk", { asked: true }))) return false;
+  const card = g.limits.card, again = writesAgain(await talksOf(r.sql, r.userId, false, g.id));
+  if (!card || again === "no") return true;
+  if (again === "later" || !(await r.pace.room("talk", { asked: true }))) return false;
   try { await startTalk(r, g, card, g.limits.words ?? null); } catch (e) {
     if (!(e instanceof HiveNo) || e.code !== "no_card") throw e;
     await r.setGoal(g.id, { state: "stopped", outcome: e.message });
@@ -1881,7 +1894,7 @@ async function firstWord(r: Round, g: Goal): Promise<boolean> {
 async function onlyThat(r: Round, g: Goal): Promise<void> {
   const talks = (await talksOf(r.sql, r.userId)).filter((t) => t.goalId === g.id);
   if (talks.some((t) => ["talking", "asking", "dealt"].includes(t.state)) || minutesSince(g.createdAt) < 2) return;
-  await r.setGoal(g.id, { state: "stopped", outcome: talks[0]?.outcome || "Nothing came of it." });
+  await r.setGoal(g.id, { state: "stopped", outcome: endOf(talks) });
 }
 
 // ── when the person asks for it themselves ───────────────────────────────
@@ -2017,14 +2030,15 @@ export async function askAboutCard(
     await workNow(sql, userId);
     return { ok: true, goal: (await goalById(sql, userId, g.id))!, says: "I'm on it. I write to them some hours from now: two talks begun at once could be seen to be one person's." };
   }
-  try { await startTalk(r, g, card, say); } catch (e) {
+  let first: OwnTalk | null = null;
+  try { first = await startTalk(r, g, card, say); } catch (e) {
     if (!(e instanceof HiveNo)) throw e;
     // No answer: it may have arrived. The next round finds out.
     if (e.code !== "unreachable" && e.code !== "unreadable") await r.setGoal(g.id, { state: "stopped", outcome: e.message });
     return { ok: false, code: e.code, error: e.message };
   }
   await workNow(sql, userId);
-  return { ok: true, goal: (await goalById(sql, userId, g.id))!, says: "I'm on it. I wrote to them." };
+  return { ok: true, goal: (await goalById(sql, userId, g.id))!, says: first?.talk?.status === "closed" ? "I'm on it. So many are writing to them right now that there is no room, so I try again in a few hours." : "I'm on it. I wrote to them." };
 }
 export async function stopGoal(sql: Sql, userId: string, id: string): Promise<Goal | null> {
   const g = await goalById(sql, userId, id);

@@ -162,9 +162,10 @@ export const hivePersonRoute: PersonRoute = async (sql, userId, method, rest, bo
   try {
     if (!parts.length) {
       if (method !== "GET") return wrongMethod("GET");
-      // What came is on that page, so the bar at the top needn't say it any more.
+      // What came is on that page, so the bar at the top needn't say it any more. Only what had come before it was put together: the rest isn't on it.
+      const last = Number((await sql<{ id: number }>`SELECT COALESCE(max(id), 0) AS id FROM buzzy_advocate_log WHERE user_id = ${userId}`)[0]!.id);
       const page = await overview(sql, userId);
-      await toldUpTo(sql, userId, Number.MAX_SAFE_INTEGER);
+      await toldUpTo(sql, userId, last);
       return page;
     }
     if (parts[0] === "around" && parts.length === 1) return method === "GET" ? await around(sql, userId, query) : wrongMethod("GET");

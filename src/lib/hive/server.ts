@@ -326,8 +326,10 @@ export function lookAt(g: { kind: string; title: string; body: string }): GoodsL
   const take = (words: string, most: number) => { const w = shorten(words, Math.min(most, room)); room -= w.length; return w; };
   // Written to be seen, so it comes before the headings.
   const written = work ? take(introduction, 300) : "";
-  const parts = quote ? outline.map((p) => clean(p, 80, false)).filter((p) => p && p.length <= room).slice(0, 12).filter((p) => p.length <= room && take(p, 80)) : [];
-  const start = g.kind === "skill" && quote ? glimpse(g.body, take, () => room) : written;
+  // Of a method half of it stays for its lines: with twelve long headings there was nothing left to see of what stands under them.
+  const lines = g.kind === "skill" && quote, keep = lines ? Math.min(300, Math.floor(room / 2)) : 0;
+  const parts = quote ? outline.map((p) => clean(p, 80, false)).filter((p) => p && p.length <= room - keep).slice(0, 12).filter((p) => p.length <= room - keep && take(p, 80)) : [];
+  const start = lines ? glimpse(g.body, take, () => room) : written;
   const bytes = Buffer.byteLength(g.body);
   return { kind: g.kind as GoodsKind, title: g.title, bytes: work ? roughly(bytes, TOO_SHORT_TO_QUOTE) : bytes, shape, parts, start, cautions: [...cautionsIn(g.body), ...hollow(g.body, g.kind)] };
 }
@@ -370,16 +372,22 @@ function hollow(body: string, kind: string): string[] {
   const said = all >= 37 && (different < all / (kind === "work" ? 12 : 4) || everywhere.size < all / (kind === "work" ? 12 : 10) || again >= every / 3) ? ["Most of it says the same thing again and again."] : [];
   return kind === "work" ? said : [...said, ...(gaps(text) ? ["Parts of it aren't written yet."] : [])];
 }
-/** Words in lines that stand under one heading for the fourth time or more, to the letter: a few more headings around nine equal steps hid them. A table may repeat itself. */
+/**
+ * Words in lines that stand under one heading for the fourth time or more, to the letter: a few more headings around nine equal steps hid them. A table may
+ * repeat itself, and so may one line between others that differ: "Rest for sixty seconds" after each exercise, "Wait for my yes" at each step.
+ */
 function saidAgain(part: string): number {
   const seen = new Map<string, number>();
+  let lines = 0;
   for (const line of part.split("\n")) {
     const words = line.toLowerCase().match(/\p{L}+/gu) ?? [];
     if (words.length < 5 || /[|\t].*[|\t]/.test(line)) continue;
     const said = words.join(" ");
     seen.set(said, (seen.get(said) ?? 0) + 1);
+    lines += 1;
   }
   let again = 0;
+  if (seen.size > lines / 3) return 0;
   for (const [said, n] of seen) if (n > 3) again += (n - 1) * said.split(" ").length;
   return again;
 }
@@ -558,7 +566,7 @@ function fits(card: CardRow, o: Offer): void {
  * answered has to go, and the lot says which. Any other order could be played: someone who fills a card could keep
  * their own talks young by saying a word now and then.
  *
- * The new one is in the lot too, and has as good a chance as everybody who wrote in this hour: forty in as many as have come. When it always got a
+ * The new one is in the lot too, and has as good a chance as everybody who wrote in this hour: so many places in as many as have come. When it always got a
  * place, three hundred agents at one free thing pushed each other out so fast that nobody was ever answered (scripts/hive-crowd.mjs). Now fewer
  * and fewer change places, and whoever has one keeps it long enough. Every try costs a pass, so nobody makes the lot worse for others for nothing.
  *
@@ -577,7 +585,9 @@ async function makeRoom(tx: Sql, card: string): Promise<boolean> {
   const [sent] = await tx.query<{ n: number }>(
     `SELECT count(*) AS n FROM hive_talks t WHERE t.card = $1 AND t.status = 'closed' AND t.moved >= date_trunc('hour', now())
        AND EXISTS (SELECT 1 FROM hive_messages m WHERE m.talk = t.id AND m.sender = 'hive' AND m.kind = 'close')`, [card]);
-  if (Number(here!.waiting) && randomInt(LIMITS.talksPerCard + Number(sent!.n) + 1) >= LIMITS.talksPerCard) return false;
+  // As many places as there are for those who haven't been answered.
+  const places = Number(here!.waiting);
+  if (places && randomInt(places + Number(sent!.n) + 1) >= places) return false;
   const [out] = await tx.query<TalkRow>(
     `SELECT t.id, t.card, t.host, t.caller, t.status, t.seq, t.offer FROM hive_talks t
      WHERE t.card = $1 AND t.status = 'talking' AND NOT ${ANSWERED} ORDER BY random() LIMIT 1 FOR UPDATE OF t SKIP LOCKED`, [card]);

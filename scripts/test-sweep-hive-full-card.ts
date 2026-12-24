@@ -56,7 +56,7 @@ const sentAway = async () => {
 check("the card fills up, and hers has to go", (await sentAway()) > 0);
 await look();
 const first = (await hers())[0]!;
-check("it says why, and that it writes again", first.state === "closed" && first.outcome === A.WAS_FULL && /again later/.test(A.WAS_FULL), [first.state, first.outcome]);
+check("it says why", first.state === "closed" && first.outcome === A.WAS_FULL, [first.state, first.outcome]);
 await look(); await look();
 check("not at once: everybody who was sent away would come back in the same minute", (await hers()).length === 1);
 
@@ -99,8 +99,33 @@ check("one that ended without a deal isn't begun again", (await hers()).length =
   await sql`UPDATE hive_talks SET moved = moved - interval '1 hour' WHERE card = ${at}`;
   let next = 0; for (let i = 0; i < 6; i += 1) { const [p] = await S.takePasses(sql, HAL, hal, 1); if (((await hal.startTalk(S.newMask(), p!, at, "It is an hour later.")) as { talk: { status: string } }).talk.status === "talking") next += 1; }
   check("in the next hour everybody has a good chance again", next >= 4, next);
+  // Nearly everybody there was answered, so few places are left, and those don't change hands all the time either.
+  await sql`UPDATE hive_talks SET moved = moved - interval '1 hour' WHERE card = ${at}`;
+  const going = await sql<{ id: string; seq: number }>`SELECT id, seq FROM hive_talks WHERE card = ${at} AND status = 'talking' ORDER BY id LIMIT 38`;
+  for (const t of going) { await sql`INSERT INTO hive_messages (talk, seq, sender, kind, say) VALUES (${t.id}, ${Number(t.seq) + 1}, 'host', 'say', 'It is.')`; await sql`UPDATE hive_talks SET seq = seq + 1, moved = date_trunc('hour', now()) WHERE id = ${t.id}`; }
+  let few = 0;
+  for (let i = 0; i < 100; i += 1) { const [p] = await S.takePasses(sql, HAL, hal, 1); if (((await hal.startTalk(S.newMask(), p!, at, "One of the last two places?")) as { talk: { status: string } }).talk.status === "talking") few += 1; if (i % 20 === 19) await sql`DELETE FROM hive_passes_given`; }
+  check("two places left, and a hundred more: about seven get one, and not fifty", few >= 1 && few <= 18, few);
 }
-check("a card still holds as many as before", Number((await sql<{ n: number }>`SELECT count(*) AS n FROM hive_talks WHERE card = ${id} AND status = 'talking'`)[0]!.n) === LIMITS.talksPerCard);
+
+// ── the same for one single card: "Ask about this one", and a piece of work she said yes to making ──
+{
+  const JUN = "jun_full";
+  await sql.query(`INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt") VALUES ($1, 'Jun Park', $2, true, now(), now())`, [JUN, `${JUN}@example.test`]);
+  const shown = (await hal.mine(mask)).card!;
+  const asked = await A.askAboutCard(sql, JUN, { ...shown, id } as never, "Does it work for plates, too?");
+  const his = async () => (await A.talksOf(sql, JUN)).filter((t) => t.card.id === id);
+  const go = async () => { await sql`UPDATE hive_talks SET status = 'closed', seq = seq + 1 WHERE id = ${(await his())[0]!.id} AND status = 'talking'`; await sql`INSERT INTO hive_messages (talk, seq, sender, kind, say) SELECT id, seq, 'hive', 'close', 'This card had more talks than it can hold.' FROM hive_talks WHERE id = ${(await his())[0]!.id} ON CONFLICT DO NOTHING`; await A.advocateRound(sql, JUN); };
+  const goal = async () => (await A.goalById(sql, JUN, (asked as { goal: { id: string } }).goal.id))!;
+  await go();
+  check("he asked about that one, and it had to go: BeeZilla is still on it", asked.ok && (await his())[0]!.outcome === A.WAS_FULL && (await goal()).state === "on", [asked, (await goal()).state]);
+  const later = async () => { await sql`UPDATE buzzy_advocate_talks SET updated_at = updated_at - interval '4 hours' WHERE user_id = ${JUN}`; await sql`UPDATE buzzy_advocate_goals SET created_at = created_at - interval '4 hours' WHERE user_id = ${JUN}`; await A.advocateRound(sql, JUN); await A.advocateRound(sql, JUN); };
+  await later();
+  check("some hours later it asks again, in his words", (await his()).length === 2 && (await his())[0]!.messages[0]?.say === "Does it work for plates, too?", (await his()).map((t) => [t.state, t.messages[0]?.say]));
+  for (let n = 0; n < 6 && (await goal()).state === "on"; n += 1) { await go(); await later(); }
+  check("and after five times it says that it never got through", (await his()).length === 5 && (await goal()).state === "stopped" && (await goal()).outcome === A.NEVER_ROOM, [(await his()).length, (await goal()).outcome]);
+}
+check("a card never holds more than before", Number((await sql<{ n: number }>`SELECT count(*) AS n FROM hive_talks WHERE card = ${id} AND status = 'talking'`)[0]!.n) <= LIMITS.talksPerCard);
 
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 model.close();

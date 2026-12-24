@@ -50,6 +50,19 @@ const two = await came(ANA);
 check("two at once are one line", two?.says === "2 things you wanted are here. The newest: “Third”." && two.link?.href === "/buzzy/hive", JSON.stringify(two));
 await page(ANA);
 check("the Hive page has them all: nothing is left for the bar", (await came(ANA)) === null);
+{
+  // It arrives while that page is being put together: it isn't on it, so the bar still has to say it.
+  let first = true;
+  const meanwhile = new Proxy(sql, { apply: (f, self, a: unknown[]) => {
+    if (!first || !/FROM buzzy_advocate_goals/.test(String(a[0]))) return Reflect.apply(f as never, self, a);
+    first = false;
+    return (Reflect.apply(f as never, self, a) as Promise<unknown>).then(async (rows) => { await line(ANA, "got", "Got “Late” from BeeZilla 222-2222.", { got: "Late" }); return rows; });
+  } });
+  await hivePersonRoute(meanwhile as typeof sql, ANA, "GET", "", {}, none);
+  const late = await came(ANA);
+  check("what comes while the page is on its way is still told", !first && late?.says === "It's here: “Late”.", JSON.stringify(late));
+  await page(ANA);
+}
 
 // ── what is news ─────────────────────────────────────────────────────────
 await line(BEN, "called_off", "The trade about “Door text” is off. The other side called it off, so you didn't get it and it costs you nothing.");

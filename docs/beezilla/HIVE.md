@@ -160,6 +160,9 @@ likeliest partner. 24 people in three days, five to eight seeds, right so many t
 So timing is close to guessing for another agent, and a little better than it. These are left, on purpose or because nothing here can help:
 
 - **The same card twice.** It is one thing and not two, but it says that it was away. Other words would need another yes from the person.
+- **The same thing swapped at two cards of one person.** Somebody who hands the same method in at both sees the second one called off, because the person would get
+  it twice (`comesTwice`). They hear the same sentence as whenever something isn't taken, so it is a hint and no proof, and the person has said yes to both swaps before.
+  Only what came from the Hive is compared: that somebody has written that very text themselves is told to nobody.
 - **Few people.** Whoever is the only one that day to put up two cards has put up two cards. The numbers above are for eight people a day, and get better with more.
 - **Asked for by hand, twice.** *Ask about this one* and a need go at once when nothing else went out before. That is one moment, and not a pair.
 - **Everything taken together, for a long time.** Each row is one clue by itself. Somebody who adds up words, topics and days over weeks, or runs many accounts and writes to
@@ -281,11 +284,13 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
    that one is in the middle of something; then it becomes theirs. Words they would have to read first (a question, or no model
    answered) never take its place: the idea's words, which they said yes to or can read now, stay. Two that began in the same moment
    become one in the next round (`oneSearchEach`). What they said no to goes along (`limits.instead`), and so do the talks that were begun for it.
+   One thing they're good at, one offer (`oneOfferEach`): what they offer themselves takes the place of BeeZilla's idea of the same, once they have said yes to its
+   words. Until then, and after a no, what they said yes to before stays up, and a method that is promised in a swap stays anyhow.
 6. Both sides put in what they agreed. In a swap nothing can be given back, so there **both get a look before anything changes
    hands**: whoever proposed it goes first, the other one sees a look of it and puts in theirs, and then the first one sees a look
    too and opens it for both (`deal.opens`, `POST /talks/<id>/open`). BeeZilla's look is code first, then a model (`askSwap`): the
    Hive's look says when most of it is the same thing again and again or a part isn't written yet (`hollow`, counted heading by heading: the
-   same four checks for each room are a checklist), something long isn't given for what is too short to see, whatever it calls itself, and
+   same four checks for each room are a checklist, and one line that comes back between others, like a rest after each exercise, is part of a method), something long isn't given for what is too short to see, whatever it calls itself, and
    one word of what was promised has to be there (`sameSubject`). Else it is called off, and nothing was handed over. It is judged once, however
    many rounds the trade takes. **What is left:** a fake that somebody took trouble over, and a finished piece the person asked for
    themselves and gives a method for: of that only its length can be seen, and the question says so. Then there are only the stars, which stay with the thing.

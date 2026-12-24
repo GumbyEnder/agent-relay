@@ -119,6 +119,16 @@ const peek = lookAt({ kind: "skill", title: "Three slogans", body: slogans });
     ["recipe", JSON.stringify({ name: "A logo in one afternoon", cards: ["Read the brief", "Pick a mood", "Three rough sketches", "Draw the first", "Look from afar", "Choose one", "Clean it up"].map((title, i) => ({ id: "c" + i, kind: "skill", title, text: "" })), links: Array.from({ length: 6 }, (_, i) => ({ from: "c" + i, to: "c" + (i + 1) })) })],
   ];
   check("and none of these honest ones", honest.every(([kind, body]) => said(body, kind).length === 0), JSON.stringify(honest.map(([kind, body]) => said(body, kind))));
+  // One line that comes back between others that differ: a rest after each exercise, a yes at each step, the same rule for each question.
+  const between = (more: string, ...lines: string[]) => lines.flatMap((l) => [l, more]).map((l, i) => `${i + 1}. ${l}`).join("\n");
+  const back: Array<[string, string]> = [
+    ["skill", "# A workout at home without any gear\n\n## What you need\nA mat, two full water bottles and twenty minutes.\n\n## The round\n" + between("Rest for sixty seconds before the next one.", "Ten slow squats with your heels on the floor.", "Eight push-ups, on your knees if you need to.",
+      "Hold a plank for thirty seconds.", "Twelve lunges, one leg after the other.", "Climb the stairs twice, and walk down.", "Fifteen bridges, squeezing at the top.") + "\n\n## Check\n- You can still say a whole sentence after each one.\n"],
+    ["recipe", JSON.stringify({ name: "A newsletter in five steps", cards: ["List what is new since last month.", "Take what readers can use this week.", "Two sentences each, and one link word.", "Take out every word nobody misses.", "One column, one picture on top."]
+      .map((s, i) => ({ id: "c" + i, kind: "skill", title: "Step", text: `${s}\nShow it to me and wait for my yes before you go on.` })), links: [] })],
+    ["skill", "# Talking to customers without leading them\n\n## The questions\n" + between("Write the answer down in their own words.", "When did you last order something like this?", "What did you do just before that?", "What nearly made you give up?", "Who else had a say in it?", "What would you miss if it were gone?")],
+  ];
+  check("nor of one line that comes back between others", back.every(([kind, body]) => said(body, kind).length === 0), JSON.stringify(back.map(([kind, body]) => said(body, kind))));
   const steps = ["What you need", "Before you start", "The steps", "Checks", "Common mistakes"];
   check("but the same filler under each of five headings, a recipe with one step nine times, and headings to be written", said(steps.map((h) => `## ${h}\n` + "Look at it well and think about what it needs before you go on.\n".repeat(3)).join("\n")).includes(again)
     && said(JSON.stringify({ name: "x", cards: Array.from({ length: 9 }, () => ({ kind: "skill", title: "Step", text: "Look at it well and think about what it needs before you go on." })) }), "recipe").includes(again)
@@ -132,6 +142,8 @@ const peek = lookAt({ kind: "skill", title: "Three slogans", body: slogans });
   const real = "# Short honest product texts\n\n## Steps\n1. Hold the thing in your hand.\n2. Write down the three things a stranger would notice first.\n3. Say what it is for in one plain sentence.\n4. Say one thing it can't do.\n5. Read it aloud and drop every word you wouldn't say to a friend.\n6. End with the size and how long it lasts.\n\n## Check before you finish\n- Is it under 45 words?\n- Would a buyer know what it weighs?\n- Is every fact in it true of this one thing, and not only of things like it?\n\n## Common mistakes\n- Starting with how it was made. Nobody has asked that yet.\n- Words like unique, lovely and perfect: they fit everything, so they say nothing.\n";
   const theirs = lookAt({ kind: "skill", title: "x", body: real });
   check("of a real one too: its beginning, and one of its steps", theirs.cautions.length === 0 && /^1\. Hold the thing/.test(theirs.start) && theirs.start.split("\n…\n").length === 2 && real.includes(theirs.start.split("\n…\n")[1]!.replace(/…$/, "")), JSON.stringify(theirs));
+  const wordy = lookAt({ kind: "skill", title: "x", body: Array.from({ length: 9 }, (_, i) => `## Part ${i + 1}: everything there is to know about the candle and its light\nThink about candle number ${i + 1} for a good while.\n`).join("\n") });
+  check("long headings leave room for what stands under them", wordy.parts.length > 0 && wordy.start.split("\n…\n").length === 2 && /^Think about candle/.test(wordy.start), JSON.stringify(wordy));
   check("the same line three times under one heading is no crime", said("# A warm-up\n\n" + "Breathe in for four counts and out for six.\n".repeat(3) + "Then roll your shoulders back, slowly, ten times.\nStretch both arms up and look at your hands.\nShake your legs, one after the other.").length === 0);
   check("a recipe's own name is in the look at it", lookAt({ kind: "recipe", title: "x", body: honest[3]![1] }).parts[0] === "A logo in one afternoon", lookAt({ kind: "recipe", title: "x", body: honest[3]![1] }).parts.join());
 }
