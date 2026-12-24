@@ -259,7 +259,7 @@ export async function cameSince(sql: Sql, userId: string): Promise<Came | null> 
     SELECT l.id, l.what, l.says, g.title AS goal, s.id AS sid, s.title, s.kind, s.fingerprint AS print FROM buzzy_advocate_log l
       JOIN buzzy_advocate_goals g ON g.user_id = l.user_id AND g.id = l.goal_id LEFT JOIN buzzy_advocate_talks t ON t.user_id = l.user_id AND t.id = l.talk_id
       LEFT JOIN buzzy_skills s ON s.user_id = l.user_id AND s.id = t.skill_id
-      LEFT JOIN buzzy_approvals a ON a.user_id = l.user_id AND a.id = COALESCE(t.approval_id, g.limits->'web'->>'ask')
+      LEFT JOIN buzzy_approvals a ON a.user_id = l.user_id AND a.id = CASE WHEN l.talk_id IS NULL THEN g.limits->'web'->>'ask' ELSE t.approval_id END
     WHERE l.user_id = ${userId} AND l.at > now() - interval '3 days' AND l.id > COALESCE((SELECT told FROM buzzy_advocate WHERE user_id = ${userId}), 0)
       AND ((l.what = 'got' AND s.id IS NOT NULL)
         OR (l.what IN ('not_kept', 'called_off', 'too_late', 'searched_web') AND a.decided_by = 'you' AND (g.side = 'need' OR a.category = 'swap') AND g.outcome <> ${STOPPED_IT}))
