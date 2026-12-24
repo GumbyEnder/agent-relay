@@ -363,6 +363,14 @@ async function page(_chrome, cookie) {
     await until("Live", () => live(p));
     await sleep(700);
     const on = await look("live");
+    // The signs in the Mute button stand inside its shape: at its middle a hexagon is 87 % as wide as its box.
+    const signs = await p.evaluate(() => {
+      const b = document.getElementById("micBtn"), r = b.getBoundingClientRect(), phone = innerWidth <= 640;
+      const seen = [...b.querySelectorAll(".tb-pause, .tb-level")].map((n) => n.getBoundingClientRect()).filter((n) => n.width);
+      const room = phone ? r.width * 0.067 : 0;
+      return { n: seen.length, ok: seen.every((n) => n.left >= r.left + room - 0.5 && n.right <= r.right - room + 0.5), b: [r.left, r.right], seen: seen.map((n) => [n.left, n.right]) };
+    });
+    assert.ok(signs.n === 2 && signs.ok, `${w} live: the signs in the Mute button run past its edge: ${JSON.stringify(signs)}`);
     await shot(p, `live-on-${w}`);
     // Keyboard: Enter on the same button ends it.
     await p.focus("#liveBtn");
