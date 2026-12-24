@@ -423,7 +423,7 @@ export default defineConfig(({ command }) => ({
               ],
             },
             // BeeZilla working for people by itself (advocateWorker.ts): starts with the server.
-            plugins: ["./src/lib/buzzy/advocate.plugin.ts"],
+            plugins: ["./src/lib/logPipe.plugin.ts", "./src/lib/buzzy/advocate.plugin.ts"],
             // Agent REST + Better Auth on the production Node server
             handlers: [
               {

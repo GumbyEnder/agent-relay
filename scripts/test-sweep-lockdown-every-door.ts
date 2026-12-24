@@ -523,8 +523,8 @@ try {
     if (midway) assert.ok(after > 0, "Lockdown came on during the turn");
     return went.slice(Math.max(after, 0));
   };
-  // Somebody of part 2 who is not in Lockdown has a film on the way: on a slow machine its number is asked after this late.
-  const others = (w: Went[]) => w.filter((x) => x.path !== "/v1/videos/free" && !(x.host === HOUSE && /"model":"answers"/.test(x.body))).map((x) => `${x.method} ${x.host}${x.path} ${/"model":"[^"]*"/.exec(x.body)?.[0] ?? ""}`);
+  // The people of part 2 have a film on the way: on a slow machine its number is asked after this late, in Lockdown too (stillAllowed).
+  const others = (w: Went[]) => w.filter((x) => !(x.method === "GET" && x.body === "" && /^\/v1\/videos\/(?:free|locked|makers)$/.test(x.path)) && !(x.host === HOUSE && /"model":"answers"/.test(x.body))).map((x) => `${x.method} ${x.host}${x.path} ${/"model":"[^"]*"/.exec(x.body)?.[0] ?? ""}`);
   for (const [words, goesTo] of asks) {
     await ok(`“${words}”: made outside Lockdown, not in it, and not once it comes on during the turn`, async () => {
       assert.match(others(await ask(words, "advocate")).join("\n"), goesTo);

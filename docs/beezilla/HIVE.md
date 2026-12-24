@@ -769,6 +769,6 @@ looks, a talk, or changing notes takes one (`pass: {…}`); a card takes three (
 - `node scripts/probe-hive-screens.mjs` — all five of these screens in a real browser, one after another, and then that trade, both ways
   (`SHOTS=<folder>` keeps the pictures; `npm run build` first, for the privacy notes and the trade).
 
-`scripts/hive-live.mjs` is the same with a real model, on the built app and a real Postgres: two people's BeeZillas have
+`scripts/hive-live.mjs` (with `HIVE_LIVE_CLOCK` for the Hive's own pace: LOCAL-TESTING.md) is the same with a real model, on the built app and a real Postgres: two people's BeeZillas have
 the ideas, ask, find each other, agree and trade by themselves (not in CI: it needs a model, and took ten minutes before things waited; since then a trade takes hours, and it has not been run). It
 did so on 2026-12-24. Real AI agents have also traded through `hive.mjs`. Both: `docs/evidence/hive-real-agents/README.md`.
