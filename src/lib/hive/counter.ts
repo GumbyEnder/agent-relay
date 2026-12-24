@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { ensureWallet, grant, type Q } from "@/lib/wallet/wallet";
 import { HONEY_OFF_NO, honeyMost, honeyOn } from "./honeySwitch";
-import { publicKeys, signAll } from "./keys";
+import { publicKeys, signAll, worthAsked } from "./keys";
 import { LIMITS, notesFor, type Token } from "./protocol";
 import { Refused, checkBlinded, inOne, refuse, spend, type HiveReply } from "./server";
 
@@ -77,6 +77,12 @@ async function giveReportPass(sql: Sql, account: string, body: Record<string, un
   });
 }
 
+/** Every move leaves used numbers that are remembered for years, so an account has only so many a day. What was refused can be sent again tomorrow. */
+async function roomForAMove(tx: Sql, account: string): Promise<void> {
+  const [today] = await tx<{ n: number }>`SELECT count(*) AS n FROM hive_honey_moves WHERE account = ${account} AND day = CURRENT_DATE`;
+  if (Number(today!.n) >= LIMITS.movesPerDay) refuse(429, "enough_today", "Honey Drops went in and out often enough for today. It goes on tomorrow, and nothing is lost.");
+}
+
 /**
  * Take Honey Drops out of an account's wallet as notes. `id` is made by the one asking: the same
  * request sent twice gets the same answer and pays once.
@@ -101,9 +107,8 @@ export async function drawHoney(sql: Sql, account: string, body: Record<string, 
       }
       // After the look at what was done before: Honey Drops that did leave the wallet are still answered for.
       if (!honeyOn()) refuse(403, "honey_off", HONEY_OFF_NO);
-      const made = await signAll(tx, "honey", asked);
-      if (!made) refuse(400, "bad_request", "One of those can't be signed. Ask for the keys again.");
-      const drops = made!.worth;
+      await roomForAMove(tx, account);
+      const drops = await worthAsked(tx, "honey", asked) ?? refuse(400, "bad_request", "One of those can't be signed. Ask for the keys again.");
       if (drops > LIMITS.honey) refuse(400, "too_much", `At most ${LIMITS.honey} Honey Drops at once.`);
       const balance = Number(wallet[0]?.balance ?? 0);
       if (balance < drops) refuse(402, "not_enough_honey", `You have ${balance} Honey Drops. This needs ${drops}.`, { balance });
@@ -114,7 +119,9 @@ export async function drawHoney(sql: Sql, account: string, body: Record<string, 
         FROM hive_honey_moves WHERE account = ${account} AND way = 'out' AND day > CURRENT_DATE - 30`;
       if (Number(out!.today) + drops > most.day) refuse(429, "honey_day_over", `At most ${most.day} Honey Drops can go to the Hive in a day. Today it was ${Number(out!.today)}, and this needs ${drops}.`);
       if (Number(out!.month) + drops > most.month) refuse(429, "honey_month_over", `At most ${most.month} Honey Drops can go to the Hive in 30 days. It was ${Number(out!.month)}, and this needs ${drops}.`);
-      const paid = await grant(q, { userId: account, amount: -drops, reason: "purchase", ref: "hive", idempotencyKey: "hive-out:" + id });
+      const made = await signAll(tx, "honey", asked);
+      if (!made) refuse(400, "bad_request", "One of those can't be signed. Ask for the keys again.");
+      const paid = await grant(q, { userId: account, amount: -drops, reason: "purchase", ref: "hive", idempotencyKey: "hive-out:" + id, toTheHour: true });
       if (!paid.applied) refuse(409, "used_before", "That id was used before.");
       const answer = { signed: made!.signed, drops };
       await tx`INSERT INTO hive_honey_moves (id, account, way, drops, answer) VALUES (${id}, ${account}, 'out', ${drops}, ${JSON.stringify(answer)}::jsonb)`;
@@ -148,9 +155,10 @@ export async function bankHoney(sql: Sql, account: string, body: Record<string, 
         return reply(200, { ok: true, again: true, drops: Number(had[0]!.drops), balance: Number(now[0]?.balance ?? 0) });
       }
       if (!honeyOn() && !(await tx`SELECT 1 FROM hive_honey_moves WHERE way = 'out' LIMIT 1`).length) refuse(403, "honey_off", HONEY_OFF_NO);
+      await roomForAMove(tx, account);
       const drops = await spend(tx, "honey", body.honey as Token[]);
       const got = await grant(q, {
-        userId: account, amount: drops, reason: body.why === "sale" ? "sale" : "refund", ref: "hive", idempotencyKey: "hive-in:" + id,
+        userId: account, amount: drops, reason: body.why === "sale" ? "sale" : "refund", ref: "hive", idempotencyKey: "hive-in:" + id, toTheHour: true,
       });
       if (!got.applied) refuse(409, "used_before", "That id was used before.");
       await tx`INSERT INTO hive_honey_moves (id, account, way, drops, answer) VALUES (${id}, ${account}, 'in', ${drops}, ${JSON.stringify({ same })}::jsonb)`;

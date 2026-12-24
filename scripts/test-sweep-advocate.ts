@@ -74,8 +74,8 @@ const q2 = (await asks(BEN))[0];
 check("what Ben is good at is written down, and shown to him whole", q2?.category === "offer" && q2.leaves.length === 2 && q2.leaves[1]!.text.includes("## Steps"), JSON.stringify(q2)?.slice(0, 300));
 check("the one answer that is a piece of writing isn't asked for as JSON and as Markdown at once", /unless you are asked for Markdown/.test(model.asked.find((x) => x.step === "method")!.system) && /Answer in Markdown, not JSON/.test(model.asked.find((x) => x.step === "method")!.prompt));
 check("with what he would get for it", /12 Honey Drops/.test(q2?.why ?? ""));
-check("what Honey Drops are is said once", q2!.honeySays === "Honey Drops are BeeZilla's own credits, not money." && !/credits/.test(q2!.why));
-check("that BeeZilla will talk to whoever is interested, and what it won't do", /I talk with their BeeZilla/.test(q2!.why) && /never say who you are/.test(q2!.why) && /without asking you/.test(q2!.why));
+check("what Honey Drops are is said once", q2!.honeySays === "Honey Drops are BeeZilla's own credits, not money. They pay for what others offer on the Hive." && !/credits/.test(q2!.why));
+check("that BeeZilla will talk to whoever is interested, and what it won't do", /their BeeZilla writes to me and I answer/.test(q2!.why) && /never say who you are/.test(q2!.why) && /without your yes/.test(q2!.why));
 check("its name and what it is about stand there once", q2!.leaves.map((l) => l.text).join("\n").split("One-page infographics from a spreadsheet").length === 2 && q2!.leaves.map((l) => l.text).join("\n").split("turns a sheet of numbers").length === 2 && q2!.leaves[1]!.text.startsWith("## When to use it"), JSON.stringify(q2!.leaves));
 check("still nothing is on the Hive", (await count("hive_cards")) === 0);
 
@@ -96,7 +96,7 @@ const q3 = (await asks(ANA))[0];
 check("hers brings it to her: what it is, what it costs, that she gets her Honey Drops back if it is not right", q3?.category === "spend_honey" && q3.honey === 15 && /get your Honey Drops back/.test(q3.why), JSON.stringify(q3));
 check("and has not said yes for her", (await A.talkById(sql, ANA, talk.id))!.talk?.status === "talking");
 check("that nobody offered it for free, because that is true and she would have liked it", /Nobody offered it for free yet\./.test(q3!.why), q3!.why);
-check("what Honey Drops are, and what she has today", q3!.honeySays === "Honey Drops are BeeZilla's own credits, not money. You have 100.", q3!.honeySays);
+check("what Honey Drops are, and what she has today", q3!.honeySays === "Honey Drops are BeeZilla's own credits, not money. They pay for what others offer on the Hive. You have 100.", q3!.honeySays);
 const sold = model.asked.filter((x) => x.step === "line" && /Your person offers/.test(x.prompt)).at(-1)!.prompt;
 check("the seller's model has the whole method, whose card it is, and what is asked for it", sold.includes("- Too many numbers. Three is enough.") && /They wrote to your person's own card, which offers this/.test(sold) && /What the card asks for it: 15 Honey Drops\./.test(sold), sold);
 const weighed = model.asked.filter((x) => x.step === "pick").at(-1)!.prompt;
@@ -125,7 +125,8 @@ check("and what it cost", said.some((s) => /^Got “.*for 15 Honey Drops\./.test
 {
   const { hiveStatusForTalk } = await import("../src/lib/buzzy/hivePerson");
   const [hers, seller] = [await hiveStatusForTalk(sql, ANA), await hiveStatusForTalk(sql, BEN)];
-  check("in a conversation BeeZilla can say how it ended, to both", hers.lines.some((l) => /^The last trade: you got something for “.+”, for 15 Honey Drops\./.test(l)) && seller.lines.some((l) => /^The last trade: You earned 12 Honey Drops: someone took your “/.test(l)), JSON.stringify([hers.lines, seller.lines]));
+  check("and what goes on, without “in 1 talk”", seller.lines[0] === "Offering “One-page infographics from a spreadsheet”. Nobody is asking about it right now.", JSON.stringify(seller.lines));
+  check("in a conversation BeeZilla can say how it ended, to both", hers.lines.some((l) => /^The last trade: it's here\. You got something for “.+”, for 15 Honey Drops\. It is a set of steps for me/.test(l)) && seller.lines.some((l) => /^The last trade: You earned 12 Honey Drops: someone took your “/.test(l)), JSON.stringify([hers.lines, seller.lines]));
 }
 const everything = JSON.stringify([await sql`SELECT * FROM hive_cards`, await sql`SELECT * FROM hive_messages`, await sql`SELECT * FROM hive_goods`]);
 check("no name of either is anywhere on the Hive", !/Ana|Petrova|Ben\b|Okafor|people\.example|ana_4417|ben_9083/.test(everything));
@@ -200,7 +201,7 @@ async function outsider(id: string) {
     hive,
     offer: async (title: string, body: string, terms: Partial<import("../src/lib/hive/public").CardTerms>) => {
       const mask = S.newMask();
-      return { mask, card: await hive.putUp(mask, await S.takePass(sql, id, hive), { side: "have", kind: "skill", topic: "pictures", title, body, tags: ["photo"], terms: { free: false, honey: null, swap: null, open: false, ...terms } }) };
+      return { mask, card: await hive.putUp(mask, await S.takePasses(sql, id, hive, 3), { side: "have", kind: "skill", topic: "pictures", title, body, tags: ["photo"], terms: { free: false, honey: null, swap: null, open: false, ...terms } }) };
     },
     /** What an outside agent does with whoever wrote to it: an offer, and later the goods. */
     answer: async (mask: import("../src/lib/hive/public").Mask, honey: number, title: string) => {
@@ -298,6 +299,31 @@ check("stopped after the yes and before the payment: nothing is paid", f.talk?.d
   const heard = await sql<{ what: string; says: string }>`SELECT what, says FROM buzzy_advocate_log WHERE user_id = ${DAN} ORDER BY id DESC LIMIT 5`;
   check("a sale that is given back is told as that, once", heard.filter((x) => x.what === "given_back" && x.says === "Someone gave back your “Clean product photos with a phone”, so you earned nothing with it this time.").length === 1, JSON.stringify(heard));
 }
+// She says no to something, and it comes back under another number. In a real run somebody was asked twice about the same recipe.
+{
+  const NIA = "nia_1";
+  await person(NIA, "Nia Falk", [["hello"], ["again"]]);
+  const words = "Swans from one square, in nine folds.";
+  const first = await HAL.offer("Origami swans", words, { honey: 5 });
+  await goal(NIA, "origami swans");
+  await round(NIA); await HAL.answer(first.mask, 5, "Origami swans"); await round(NIA);
+  const q = (await asks(NIA))[0];
+  await answerAsk(sql, NIA, q!.id, "no"); await round(NIA);
+  await HAL.hive.takeDown(first.mask, first.card.id);
+  const second = await HAL.offer("Origami swans", words, { honey: 5 });
+  const other = await HAL.offer("Origami swans that stand up", "Swans with a stiff neck, from two sheets.", { honey: 6 });
+  const again = async () => { await sql`UPDATE buzzy_advocate_goals SET looked_at = NULL WHERE user_id = ${NIA}`; await round(NIA); };
+  await again();
+  const cards = (await A.talksOf(sql, NIA)).map((t) => t.card.id);
+  check("after a no, the same thing under a new number isn't written to again; another one is", q?.honey === 5 && !cards.includes(second.card.id) && cards.includes(other.card.id), JSON.stringify(cards));
+  // And when its seller finds her card and writes to it.
+  const hers = (await A.goalsOf(sql, NIA))[0]!;
+  const back = S.newMask();
+  const t = await HAL.hive.startTalk(back, await S.takePass(sql, "hal_1", HAL.hive), hers.card!, "I have just that.", { host: { honey: 5 }, caller: { goods: { kind: "skill", title: "Origami swans", about: `${MARK} says it is very good` } } });
+  await round(NIA); await round(NIA);
+  check("nor is she asked when its seller writes to her", (await A.talkById(sql, NIA, t.talk.id))?.state === "closed" && !(await asks(NIA)).length && (await count("buzzy_approvals", `user_id = '${NIA}' AND category = 'spend_honey'`)) === 1, JSON.stringify(await A.talkById(sql, NIA, t.talk.id)).slice(0, 300));
+  await A.stopGoal(sql, NIA, hers.id); await round(NIA);
+}
 // More than she has is not even brought to her.
 const dear = await HAL.offer("Photos for the very rich", "A lot of light, and a lot of Honey Drops.", { honey: 900 });
 await ask(FAY, dear.card.id);
@@ -374,8 +400,11 @@ await sql`UPDATE buzzy_skills SET body = ${skill.body} WHERE id = ${skill.id}`;
   const q6 = (await asks(DAN)).find((x) => x.category === "swap");
   check("a swap is asked about, with every word that would leave", q6?.title === "Shall I swap your “Clean product photos with a phone” for “Cutting out backgrounds”?" && q6.leaves[0]!.text.includes("Stand by a window"), JSON.stringify(q6));
   await answerAsk(sql, DAN, q6!.id, "once"); await round(DAN);
-  await out.putGoods(mask, t.talk.id, { kind: "skill", body: "# Cutting out backgrounds\n\n1. Duplicate the layer.\n2. Trace the edge slowly.\n3. Soften by one pixel.\n4. Check it on black and on white." });
+  await out.putGoods(mask, t.talk.id, { kind: "skill", body: "# Cutting out backgrounds\n\n## When to use it\nWhen a product stands on a table and has to stand on plain white.\n\n## Steps\n1. Duplicate the layer, so that nothing is lost.\n2. Trace the edge slowly at twice the size, a little inside the shape.\n3. Soften by one pixel, and no more.\n4. Check it on black and on white.\n\n## Common mistakes\n- Hair and glass are cut like a box. Leave some of what is behind them in." });
   await round(DAN);
+  const looked = (await out.talk(mask, t.talk.id)).talk.deal!;
+  check("Dan's is in after a look at the other's, and whoever went first gets a look too", looked.state === "open" && looked.opens === "caller" && looked.look?.title === "Clean product photos with a phone" && model.asked.at(-1)!.step === "look" && model.asked.at(-1)!.prompt.includes("Cutting out backgrounds"), looked);
+  await out.openBoth(mask, t.talk.id); await round(DAN);
   const back = await out.goods(mask, t.talk.id);
   check("both have it", back.goods.body.includes("Stand by a window") && (await listSkills(sql, DAN)).some((s) => s.title === "Cutting out backgrounds" && s.source === "hive"));
   check("and Dan's offer is still up", (await A.goalsOf(sql, DAN, ["on"])).length === 1);
@@ -489,6 +518,23 @@ const kimSkills = (await listSkills(sql, KIM)).length;
 await answerAsk(sql, KIM, (await asks(KIM))[0]!.id, "no"); await round(KIM);
 check("a no to an idea of BeeZilla's own leaves nothing behind", kimSkills === 1 && (await listSkills(sql, KIM)).length === 0);
 
+// Two live rounds each offered the same method a second time, under another name, a few minutes later.
+{
+  const LEA = "lea_1";
+  await person(LEA, "Lea Brun", [["Write the club newsletter"], ["The April newsletter, please"]]);
+  await setShare(sql, LEA, { share: 10 });
+  const idea = (side: string, title: string, tags: string[]) => ({ side, topic: "writing", title, body: "A short text in three steps, for any club that writes to its members.", tags, why: "You do this often, and it works." });
+  model.next.set("ideas", [JSON.stringify({ ideas: [idea("have", "Newsletter writing guide", ["newsletter", "writing", "simple", "guide"])] })]);
+  await round(LEA);
+  await answerAsk(sql, LEA, (await asks(LEA))[0]!.id, "once"); await round(LEA);
+  await sql`UPDATE buzzy_advocate SET thought_on = NULL WHERE user_id = ${LEA}`;
+  model.next.set("ideas", [JSON.stringify({ ideas: [idea("have", "Three-part template for clubs", ["newsletter", "writing", "template", "simple", "structure"]), idea("need", "Reading aloud to find rough spots", ["editing", "reading", "clarity"])] })]);
+  await round(LEA);
+  const now = await asks(LEA);
+  check("the same thing under another name isn't brought up again, and another thing is", now.length === 1 && /Reading aloud/.test(now[0]!.title), JSON.stringify(now.map((q) => q.title)));
+  check("the model was told what there is already, with the words it is found by", /- Newsletter writing guide \(newsletter, writing, simple, guide\)/.test(model.asked.filter((x) => x.step === "ideas").at(-1)!.prompt));
+}
+
 // What a model calls them ("your person") is nothing a stranger should read about somebody else.
 const NOA = "noa_1";
 await person(NOA, "Noa Berg", [["Make an infographic from this spreadsheet", "again, simpler"], ["The May infographic", "make it simpler"]]);
@@ -497,6 +543,78 @@ model.next.set("ideas", [JSON.stringify({ ideas: [{ side: "need", topic: "pictur
 await round(NOA);
 const noa = (await A.goalsOf(sql, NOA))[0]!;
 check("a card speaks about its own person, not about the reader's", noa.body === "This person keeps changing the same page, because this person's sheets are full.", noa.body);
+
+// The same work showed nothing the last time: a real run asked five times over, a day apart, and nothing had changed.
+{
+  const SAM = "sam_1";
+  await person(SAM, "Sam Orton", [["Write a birthday song"], ["Write a letter to the landlord about the heating"]]);
+  await setShare(sql, SAM, { share: 10 });
+  const ideas = () => model.asked.filter((x) => x.step === "ideas").length;
+  const nextDay = async () => { await sql`UPDATE buzzy_advocate SET thought_on = NULL WHERE user_id = ${SAM}`; await sql`UPDATE buzzy_sessions SET updated_at = updated_at - interval '1 day' WHERE user_id = ${SAM}`; await round(SAM); };
+  const n0 = ideas();
+  await round(SAM); await nextDay(); await nextDay();
+  const same = ideas() - n0;
+  await sql`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${SAM}, 'sess_sam_1_0', 'user', 'Make the second verse about her garden')`;
+  await nextDay();
+  check("no ideas once is no ideas until there is new work", same === 1 && ideas() - n0 === 2, JSON.stringify([same, ideas() - n0]));
+}
+
+// The same card for the same need is judged once. In a real run it was asked 23 times, and the answer was the same 23 times.
+{
+  const IVY = "ivy_1";
+  await person(IVY, "Ivy Lang", [["hello"], ["again"]]);
+  const up = await HAL.offer("Kites from newspaper", "Kites from two sheets and a stick.", { honey: 5 });
+  await goal(IVY, "kites from newspaper");
+  const picks = () => model.asked.filter((x) => x.step === "pick").length, look = async () => { await sql`UPDATE buzzy_advocate_goals SET looked_at = NULL WHERE user_id = ${IVY}`; await round(IVY); };
+  model.next.set("pick", [JSON.stringify({ picks: [{ card: 1, fit: 45, why: "Close, but no." }] })]);
+  const n0 = picks();
+  await round(IVY); await look(); await look();
+  const first = picks() - n0;
+  await HAL.hive.takeDown(up.mask, up.card.id);
+  await HAL.offer("Kites from newspaper", "Kites from two sheets and a stick.", { honey: 5 });
+  await look();
+  const sameWords = picks() - n0;
+  await HAL.offer("Kites from newspaper", "Kites from two sheets and a stick, with a tail that keeps them up.", { honey: 5 });
+  await look();
+  check("a card that didn't fit isn't judged again, also not under another number; with other words it is", first === 1 && sameWords === 1 && picks() - n0 === 2 && (await A.talksOf(sql, IVY)).length === 1, JSON.stringify([first, sameWords, picks() - n0]));
+}
+// BeeZilla's idea and the person's own ask of the same day: one search, and theirs is the one that stays.
+{
+  const TIM = "tim_1";
+  await person(TIM, "Tim Roth", [["hello"], ["again"]]);
+  const plan = { topic: "other" as const, body: "I need a plan for the day.", why: "You asked three times.", limits: { honey: null, free: true, swap: null } };
+  const idea = { ...plan, side: "need" as const, title: "A market stall day plan that works, from packing to closing up", tags: ["market", "stall", "checklist", "packing", "schedule"], fromYou: false };
+  const card = JSON.stringify({ topic: "planning", title: "A ready-to-follow plan for a day selling at a market stall", body: "I need a plan for a whole day at a market stall.", tags: ["market", "stall", "plan", "packing", "timetable"] });
+  const state = async (id: string) => (await A.goalById(sql, TIM, id))!;
+  const old = await A.addGoal(sql, TIM, { ...idea, state: "on" });
+  model.next.set("card", [card, card]);
+  const mine = await A.askForGoal(sql, TIM, { side: "need", words: "a plan for my market day, ready to follow" });
+  check("what they ask for takes the place of the idea", mine.ok && mine.goal.fromYou && mine.goal.id !== old.id && (await state(old.id)).state === "stopped" && /You asked for the same thing yourself/.test((await state(old.id)).outcome), JSON.stringify([mine, await state(old.id)]));
+  const twice = await A.askForGoal(sql, TIM, { side: "need", words: "a plan for my market day, ready to follow" });
+  check("asked for twice, it is still one search", twice.ok && mine.ok && twice.goal.id === mine.goal.id && /already/.test(twice.says) && (await A.goalsOf(sql, TIM, ["asking", "on"])).length === 1, JSON.stringify(twice));
+  // Written down in the same moment, neither saw the other: the next round does.
+  const late = await A.addGoal(sql, TIM, { ...idea, state: "asking" });
+  await round(TIM);
+  check("two that began at the same moment become one, and no question about the other is left", (await state(late.id)).state === "stopped" && (await A.goalsOf(sql, TIM, ["on"])).map((g) => g.id).join() === (mine.ok ? mine.goal.id : "") && (await asks(TIM)).length === 0, JSON.stringify(await A.goalsOf(sql, TIM)));
+  await A.stopGoal(sql, TIM, mine.ok ? mine.goal.id : ""); await round(TIM);
+}
+// A method with a sentence of the person's own in it: the model is asked once more, and it goes out whole or not at all.
+{
+  const own = "Take the three numbers that changed most and give each one a shape.";
+  const written = (step: string) => `# One page from a sheet\n## When to use it\nWhen one page has to say one thing at a glance.\n## Steps\n1. ${step}\n2. Put the biggest change at the top left.\n3. Leave out what changes nothing for whoever reads it.\n## Check before you finish\n- Can it be read from across a room?`;
+  const offers = async (id: string, ...says: string[]) => {
+    await person(id, "Some One " + id, [["Make an infographic from this spreadsheet. " + own], ["The same infographic for May"]]);
+    await setShare(sql, id, { share: 10 });
+    model.next.set("method", says);
+    const n = model.asked.filter((x) => x.step === "method").length;
+    await round(id);
+    return { q: (await asks(id)).find((a) => a.category === "offer"), prompts: model.asked.filter((x) => x.step === "method").slice(n).map((x) => x.prompt), said: (await sql<{ says: string }>`SELECT says FROM buzzy_advocate_log WHERE user_id = ${id}`).map((x) => x.says).join(" ") };
+  };
+  const second = await offers("eva_1", written(own), written("Look for what moved the furthest, and draw only that."));
+  check("said differently the second time, it is offered whole", second.prompts.length === 2 && second.prompts[1]!.includes(own) && /Leave no step out/.test(second.prompts[1]!) && !!second.q?.leaves[1]?.text.includes("1. Look for what moved the furthest, and draw only that.\n2. Put the biggest"), JSON.stringify(second.q?.leaves));
+  const never = await offers("eva_2", written(own), written(own));
+  check("still their own words: it isn't offered, nothing is kept, and it says why", never.prompts.length === 2 && !never.q && (await listSkills(sql, "eva_2")).length === 0 && /So I don't offer it this time/.test(never.said), never.said);
+}
 
 // A small model forgets which side it is on: the last thing it reads says so, and the first line has its first words.
 const opening = model.asked.filter((x) => x.step === "line" && /you write first/.test(x.prompt));
@@ -574,11 +692,13 @@ await W.workFor(sql, w1[1]!, "one");
 check("someone else waits their turn", (await count("buzzy_advocate", `user_id = '${w1[1]}' AND next_at > now() AND lease IS NULL`)) === 1);
 await sql`UPDATE buzzy_advocate SET lease = 'gone', lease_until = now() - interval '1 minute', next_at = now() + interval '1 day' WHERE user_id = ${ANA}`;
 check("what a server left half way is picked up again, not tomorrow", (await W.claim(sql, 50, "three")).includes(ANA));
+// Whether his turn came above is chance, and all cards were closed before: this puts his up again.
+await round(BEN); await round(BEN);
 await sql`UPDATE buzzy_advocate SET lease = NULL, lease_until = NULL, paused = true, next_at = now() WHERE user_id = ${BEN}`;
 const wasUp = await count("hive_cards", "status = 'open' AND title LIKE 'One-page%'");
 check("paused people have their turn", (await W.claim(sql, 50, "four")).includes(BEN));
 await W.workFor(sql, BEN, "four");
-check("which takes down what BeeZilla put up by itself", wasUp === 1 && (await count("hive_cards", "status = 'open' AND title LIKE 'One-page%'")) === 0);
+check("which takes down what BeeZilla put up by itself", wasUp === 1 && (await count("hive_cards", "status = 'open' AND title LIKE 'One-page%'")) === 0, String(wasUp));
 const held = new Hive.HiveClient(async () => { throw new Error("nobody may get here"); });
 check("a round whose turn is over does nothing more", (await A.advocateRound(sql, ANA, { hive: held, still: async () => false })).did.length === 0 && (await (async () => { try { await S.hiveFor(sql, ANA, { still: async () => false }).info(); return ""; } catch (e) { return (e as { code: string }).code; } })()) === "not_my_turn");
 

@@ -147,11 +147,17 @@ function instructionsOf(r: BoardRecipe): string {
   // The page sends at most 4000 characters: the end of the fence has to be among them.
   return isFromHive(r.id) ? HIVE_RULE + skillBlock(r.name, text.length > 3000 ? text.slice(0, 3000) + "\n(The rest is left out.)" : text, "hive") : text;
 }
+/** The id a recipe from the Hive lies under with this person, from its fingerprint: so it can be linked to later. */
+export const hiveRecipeId = (userId: string, print: string): string => FROM_HIVE + createHash("sha256").update(userId + "\n" + print).digest("base64url").slice(0, 20);
+/** Where the person opens something they got on the Hive: that recipe in Talk's Recipes, with its steps, or that skill or piece on the Hive page. */
+export const opensAt = (userId: string, s: { id: string; kind: string; fingerprint?: string | null }): { label: string; href: string } => (s.kind === "recipe" && s.fingerprint
+  ? { label: "Read the recipe", href: "/buzzy/talk?recipe=" + hiveRecipeId(userId, s.fingerprint) }
+  : { label: s.kind === "work" ? "Read it" : "Read how it goes", href: "/buzzy/hive#skill-" + s.id });
 /** Kept once, however often a round that was cut off comes by. Not held to the hundred: it may have been paid for. */
 export async function saveHiveRecipe(sql: Sql, userId: string, r: { name: string; graph: unknown; print: string }): Promise<string | null> {
   const checked = cleanGraph(r.graph);
   if (!checked.ok) return null;
-  const id = FROM_HIVE + createHash("sha256").update(userId + "\n" + r.print).digest("base64url").slice(0, 20);
+  const id = hiveRecipeId(userId, r.print);
   await sql`
     INSERT INTO buzzy_board_recipes (id, user_id, name, graph) VALUES (${id}, ${userId}, ${text(r.name, 80) || "A recipe from the Hive"}, ${JSON.stringify(checked.graph)}::jsonb)
     ON CONFLICT (id) DO NOTHING`;
@@ -169,13 +175,13 @@ function row(r: Record<string, unknown>): BoardRecipe {
   };
 }
 
-export async function listBoardRecipes(sql: Sql, userId: string): Promise<Array<BoardRecipe & { instructions: string }>> {
+export async function listBoardRecipes(sql: Sql, userId: string): Promise<Array<BoardRecipe & { instructions: string; /** The cards' ids in the order they run, to read it by. */ order: string[] }>> {
   const rows = await sql`
     SELECT id, name, graph, created_at, updated_at FROM buzzy_board_recipes
     WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 200`;
   return rows.map((r) => {
     const rec = row(r);
-    return { ...rec, instructions: instructionsOf(rec) };
+    return { ...rec, instructions: instructionsOf(rec), order: recipeOrder(rec.graph) };
   });
 }
 

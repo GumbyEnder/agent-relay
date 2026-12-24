@@ -27,7 +27,7 @@
  */
 import { boardOps } from "@/lib/board-server";
 import type { Sql } from "@/lib/db";
-import { counterHere, firstHoney, honeyIn, passesLeft } from "@/lib/hive/public";
+import { counterHere, firstHoney, honeyIn, oneEach, onlySoMany, passesLeft } from "@/lib/hive/public";
 import { isLocalRuntime } from "./cloudSync";
 import { DEVICE_KEY_PREFIX, deviceOf } from "./cloudSyncCloud";
 import { notFound, reply, said, wrongMethod, type Reply } from "./door";
@@ -47,6 +47,11 @@ export interface CounterRequest {
 }
 
 const POSTS: readonly string[] = ["passes", "draw", "bank"];
+/**
+ * An account's requests go one after the other: they all need its one wallet, and a hundred at once would each hold one of
+ * the website's few database connections while they wait for it. And of everybody's together only two at a time.
+ */
+const perAccount = oneEach(8), atOnce = onlySoMany(2, 100);
 
 /** The account behind a request, or why not. A key counts alone: a wrong one isn't made good by a session next to it. */
 async function whoAsks(sql: Sql, req: CounterRequest): Promise<{ userId: string } | Reply> {
@@ -70,14 +75,18 @@ export async function hiveCounter(sql: Sql, req: CounterRequest): Promise<Reply>
   if (req.method !== method) return wrongMethod(method);
   const who = await whoAsks(sql, req);
   if ("status" in who) return who;
-  const { userId } = who;
-  if (req.what !== "bank" && (await readMode(sql, userId)).mode === "lockdown") {
-    return said(403, "lockdown", "Lockdown is on, so nothing goes to the Hive. Honey Drops can still be put back.");
-  }
+  // Read before it stands in line: a slow sender holds nobody up.
   const body = await req.body();
   if (!body) return said(400, "bad_body", "That couldn't be read.");
+  return (await perAccount(who.userId, () => atOnce(() => served(sql, who.userId, req.what, body))))
+    ?? said(503, "busy", "The counter is very busy. Try again in a moment.");
+}
+async function served(sql: Sql, userId: string, what: string, body: Record<string, unknown>): Promise<Reply> {
+  if (what !== "bank" && (await readMode(sql, userId)).mode === "lockdown") {
+    return said(403, "lockdown", "Lockdown is on, so nothing goes to the Hive. Honey Drops can still be put back.");
+  }
   // The first time an account comes here is when it joins. Given once, however often it is asked for.
   await firstHoney(sql, userId);
-  if (req.what === "wallet") return reply(200, { ok: true, honey: await honeyIn(sql, userId), passesLeft: await passesLeft(sql, userId) });
-  return counterHere(sql, userId)(req.what as "passes" | "draw" | "bank", body);
+  if (what === "wallet") return reply(200, { ok: true, honey: await honeyIn(sql, userId), passesLeft: await passesLeft(sql, userId) });
+  return counterHere(sql, userId)(what as "passes" | "draw" | "bank", body);
 }

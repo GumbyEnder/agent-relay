@@ -141,6 +141,32 @@ for (const [what, prep] of [["at share 0", (w: string) => setShare(sql, w, { sha
   check("what is written down about it is the kind of thing, never words of theirs", kept.every((k) => /^efficiency:\d{4}-\d\d-\d\d:(?:(?:changes|repeat|unused|model):[\w ./-]+)?$/.test(k.month)), kept);
 }
 
+{
+  // Somebody who asks for logos all day, each time for another one: the look may not hold up everybody else's requests.
+  const who = await person("pam_4009", "Pam Dorsey");
+  await sql`INSERT INTO buzzy_sessions (id, user_id, title) SELECT 'pam_' || n, ${who}, 'Logos' FROM generate_series(1, 50) n`;
+  // Every one about something else, so that no two are alike and each is held against all the others.
+  const about = "bakery florist garage school band museum clinic farm studio library bridge harbour circus garden tailor orchard bicycle lantern pottery bookshop aquarium sailing carpet window candle mountain river teapot violin umbrella telescope chimney blanket ladder compass feather marble saddle walnut ribbon".split(" ");
+  const texts = Array.from({ length: 500 }, (_, i) => `Make a logo for the ${[1, 7, 11, 17, 23, 29].map((k, n) => about[(i * k + n * 13 + Math.floor(i / 40) * (n + 1)) % 40]).join(" ")}`);
+  await sql.query("INSERT INTO buzzy_chat_messages (user_id, session_id, role, content, created_at) SELECT $1, 'pam_' || (1 + n % 50), 'user', t, now() - n * interval '1 minute' FROM unnest($2::text[]) WITH ORDINALITY AS x (t, n)", [who, texts]);
+  let last = performance.now(), longest = 0;
+  const beat = setInterval(() => { longest = Math.max(longest, performance.now() - last); last = performance.now(); }, 5);
+  const from = performance.now();
+  await look(who);
+  clearInterval(beat);
+  longest = Math.max(longest, performance.now() - last);
+  check("a look at five hundred requests doesn't hold up everybody else", longest < 300 && performance.now() - from < 5000, [Math.round(longest), Math.round(performance.now() - from)]);
+}
+{
+  // Somebody with a lot to say: what BeeZilla learns from is what they said lately, not what they said first.
+  const who = await person("quin_4010", "Quin Abara");
+  await sql`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('quin_old', ${who}, 'Old work'), ('quin_new', ${who}, 'New work')`;
+  await sql`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content, created_at) SELECT ${who}, 'quin_old', 'user', 'Sort the receipts of box ' || n, now() - interval '20 days' + n * interval '1 minute' FROM generate_series(1, 1300) n`;
+  await sql`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${who}, 'quin_new', 'user', 'Make a poster for the spring market')`;
+  const work = await A.workOf(sql, who, await (await import("../src/lib/buzzy/privacyFirst")).whoIs(sql, who));
+  check("the newest work is in what it thinks about, however much there was before", work.text.includes("poster for the spring market"), work.text.slice(0, 200));
+}
+
 model.close();
 await (await getPglite()).close();
 if (failed) console.error(`\n${failed} failed`); else console.log("\nall good");

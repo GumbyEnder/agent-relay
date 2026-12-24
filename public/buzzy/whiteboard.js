@@ -47,10 +47,12 @@
  *     docs/decisions/a-line-out-of-a-card-is-a-chat.md). It can still be made a step.
  *   - An area cordons off a piece of the board: select cards, Make an area. Drag its
  *     label to move everything inside; connect it to a step to bring all of it.
- *   - Sell this orchestration (coming soon), on an area or for the whole board:
- *     open-source it — and say whether what it made can be shown as examples in
- *     Inspiration and Recipes. (The money trades were removed; a board that
- *     saved one keeps it and is told the option is no longer offered.)
+ *   - Sell this orchestration, on an area or for the whole board: open-source it
+ *     in the Orchestration Store — and say whether what it made can be shown as
+ *     examples in Inspiration and Recipes. (#604: the money trades were removed;
+ *     a board that saved one keeps it and is told the option is no longer offered.
+ *     Listing waits for a fresh "you are opening this up" confirm — a saved
+ *     choice is never read as consent.)
  *
  *   var board = BeeZillaWhiteboard.mount(el, { boardId, onFold });
  *   board.flow(step)        // a live step from the chat stream (see FlowStep in server.ts)
@@ -821,6 +823,9 @@
   //   who   — which account it was last saved to (a short code from the account), so
   //           on a shared computer one person's unsaved board never goes into another's
   var API = "/api/buzzy/whiteboards/";
+  // The Orchestration Store's listing side (#604 / CR-50): the store front, list,
+  // open one, turn off. Signed in only; see src/lib/buzzy/storeListings.ts.
+  var STORE_API = "/api/buzzy/store-listings";
   var PREFIX = "bz.board.";
   var SCRATCH = "talk";                  // the board in front of a conversation with no id yet
   var PUSH_WAIT = 1500, PUSH_MAX_WAIT = 10000;
@@ -2328,9 +2333,8 @@
     sellBtn.type = "button";
     sellBtn.appendChild(icon("sell"));
     sellBtn.appendChild(el("span", "wb-btn-label", "Sell this orchestration"));
-    sellBtn.appendChild(el("span", "wb-soon", "Coming soon"));
-    sellBtn.title = "Sell, trade or open-source what you built here (coming soon)";
-    sellBtn.setAttribute("aria-label", "Sell this orchestration (coming soon)");
+    sellBtn.title = "Open-source what you built here in the Orchestration Store";
+    sellBtn.setAttribute("aria-label", "Sell this orchestration: list it open source");
     // The top bar's button is always the whole board; an area has its own on its label.
     sellBtn.addEventListener("click", function () {
       if (sell.hidden || sellFor !== null) openSell(null); else closeSell();
@@ -3133,7 +3137,7 @@
       histBtn.focus({ preventScroll: true });
     });
 
-    // Sell this orchestration (coming soon): the right-hand panel. Built by paintSell().
+    // Sell this orchestration (#604): the right-hand panel. Built by paintSell().
     var sell = el("div", "wb-sellpanel");
     sell.hidden = true;
     sell.setAttribute("role", "dialog");
@@ -3182,8 +3186,7 @@
     selSellBtn.type = "button";
     selSellBtn.appendChild(icon("sell"));
     selSellBtn.appendChild(el("span", null, "Sell this orchestration"));
-    selSellBtn.appendChild(el("span", "wb-soon", "Soon"));
-    selSellBtn.title = "Sell, trade or open-source these cards (coming soon)";
+    selSellBtn.title = "List these cards open source in the Orchestration Store";
     selSellBtn.addEventListener("click", function () {
       var area = state.cards.filter(function (c) { return selected[c.id] && kindOf(c) === "area"; })[0];
       if (!area) area = makeArea(state.cards.filter(function (c) { return selected[c.id] && kindOf(c) !== "area"; }));
@@ -7713,14 +7716,13 @@
       barEl.appendChild(el("span", "wb-area-name", c.title || "My orchestration"));
       var count = areaMembers(c, state.cards).length;
       barEl.appendChild(el("span", "wb-area-count", count === 1 ? "1 card" : count + " cards"));
-      if (c.share) barEl.appendChild(el("span", "wb-area-tag", (SHARE_LABEL[c.share] || "Shared") + (RETIRED_SHARE[c.share] ? " · no longer offered" : " · coming soon")));
+      if (c.share) barEl.appendChild(el("span", "wb-area-tag", (SHARE_LABEL[c.share] || "Shared") + (RETIRED_SHARE[c.share] ? " · no longer offered" : c.listingId ? " · listed" : " · ready to list")));
       var sb = el("button", "wb-area-sell");
       sb.type = "button";
       sb.appendChild(icon("sell"));
       sb.appendChild(el("span", null, "Sell"));
-      sb.appendChild(el("span", "wb-soon", "Soon"));
-      sb.title = "Sell this orchestration (coming soon)";
-      sb.setAttribute("aria-label", "Sell this orchestration: " + (c.title || "area") + " (coming soon)");
+      sb.title = "Sell this orchestration: list it open source";
+      sb.setAttribute("aria-label", "Sell this orchestration: " + (c.title || "area"));
       sb.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
       sb.addEventListener("click", function (e) { e.stopPropagation(); openSell(c.id); });
       barEl.appendChild(sb);
@@ -7804,16 +7806,19 @@
       sizing.held = { id: c.id, how: "resizing it" };
     }
 
-    // ── Sell this orchestration (coming soon) ───────────────────────────────
+    // ── Sell this orchestration ─────────────────────────────────────────────
     // Owner, 2026-11-20: "sell this orchestration. Trade for honey drop or honey, or
     // open source it… it should ask if it can use… the outputs you've used before, to
     // help advertise it, so that when it shows up in the inspiration panel and in the
     // recipes panel, we have a lot of outputs to work with as examples."
-    // Nothing is listed or charged yet: the choice is kept on the area (share,
-    // examples, shareAt) and saved with the board, ready for when the store opens.
+    // #604 / CR-50: the store is open, open-source only. The choice is kept on the
+    // area (share, examples, shareAt, listingId) and saved with the board; the
+    // listing itself is made on the server, and only after a fresh confirm — a
+    // saved choice is never read as consent (the pageShare.ts confirm pattern).
     var sellFor = null;          // the area's id, or null for the whole board
     var sellStep = "choose";
     var sellPick = null;
+    var sellPending = "ask";     // the examples answer waiting for the confirm
     var SHARE_OPTIONS = [
       // #604: "Trade for Honey Drops" and "Trade for Honey" were removed here — the
       // store offers open-source listings only. RETIRED_SHARE above keeps already
@@ -7827,17 +7832,24 @@
     function madeIn(list) {
       return list.filter(function (c) { var k = kindOf(c); return roleOf(k) === "output" && (c.url || c.thumb) && c.state !== "running"; });
     }
+    function sellStartStep(area) {
+      // #604: a saved choice is where the person left off, never consent to list.
+      if (!area || !area.share) return "choose";
+      if (RETIRED_SHARE[area.share]) return "saved";
+      return area.listingId ? "listed" : "ready";
+    }
     function openSell(areaId) {
       hist.hidden = true;
       keyList.hidden = true;
       sellFor = areaId || null;
       var area = sellFor ? cardById(sellFor) : null;
       sellPick = area && area.share ? area.share : null;
-      sellStep = area && area.share ? "saved" : "choose";
+      sellStep = sellStartStep(area);
       paintSell();
       sell.hidden = false;
       var first = sell.querySelector("button.wb-sell-opt") || sell.querySelector(".wb-sell-row button") || sell.querySelector("button");
       if (first) first.focus({ preventScroll: true });
+      if (area && area.share && !RETIRED_SHARE[area.share]) refreshListing(area);
     }
     function closeSell() { if (sell) sell.hidden = true; }
     function sellButton(cls, label, fn) {
@@ -7853,7 +7865,6 @@
       var headEl = el("div", "wb-sell-head");
       var h = el("strong", null, "Sell this orchestration");
       headEl.appendChild(h);
-      headEl.appendChild(el("span", "wb-soon", "Coming soon"));
       var x = sellButton("wb-btn wb-sell-x", "Close", function () { closeSell(); sellBtn.focus({ preventScroll: true }); });
       headEl.appendChild(x);
       sell.appendChild(headEl);
@@ -7908,18 +7919,58 @@
         sell.appendChild(sellButton("wb-sell-back", "Back", function () { sellStep = "choose"; paintSell(); focusFirst(); }));
         return;
       }
-      // saved
-      var opt = SHARE_OPTIONS.filter(function (o) { return o[0] === (area && area.share); })[0];
+      // #604: the store is open. A fresh "you are opening this up" window comes
+      // before the first listing — a saved choice is never read as consent — and
+      // a retired money trade keeps its honest "no longer offered" copy.
+      if (sellStep === "confirm") {
+        sell.appendChild(el("p", "wb-sell-q", "You are opening this up"));
+        sell.appendChild(el("p", "wb-sell-note", "This lists the orchestration in the Orchestration Store, open source: anyone signed in can open it and build on it. It's free — nothing is charged and nothing can be bought."));
+        if (list.some(function (c) { return kindOf(c) === "person"; })) {
+          sell.appendChild(el("p", "wb-sell-note", "Who it serves stays yours: it's left blank for whoever uses this."));
+        }
+        sell.appendChild(el("p", "wb-sell-note", "Copies already opened by others cannot be recalled."));
+        var rowC = el("div", "wb-sell-row");
+        rowC.appendChild(sellButton("wb-selbtn wb-primary", "List it", function () { listIt(); }));
+        rowC.appendChild(sellButton("wb-selbtn", "Back", function () { sellStep = "examples"; paintSell(); focusFirst(); }));
+        sell.appendChild(rowC);
+        return;
+      }
+      if (sellStep === "ready") {
+        var optR = SHARE_OPTIONS.filter(function (o) { return o[0] === (area && area.share); })[0];
+        sell.appendChild(el("p", "wb-sell-q", "Ready to list"));
+        if (optR && area) {
+          sell.appendChild(el("p", "wb-sell-pick", optR[1] + " · " + (area.examples === "yes" ? "examples shown" : "examples kept private")));
+        }
+        sell.appendChild(el("p", "wb-sell-note", "The Orchestration Store is open. List it and anyone signed in can open it and build on it — free, and nothing is charged."));
+        var rowR = el("div", "wb-sell-row");
+        rowR.appendChild(sellButton("wb-selbtn wb-primary", "List it", function () { sellStep = "confirm"; paintSell(); focusFirst(); }));
+        rowR.appendChild(sellButton("wb-selbtn", "Change", function () { sellStep = "choose"; paintSell(); focusFirst(); }));
+        sell.appendChild(rowR);
+        return;
+      }
+      if (sellStep === "listed") {
+        var optL = SHARE_OPTIONS.filter(function (o) { return o[0] === (area && area.share); })[0];
+        sell.appendChild(el("p", "wb-sell-q", "Listed in the Orchestration Store"));
+        if (optL && area) {
+          sell.appendChild(el("p", "wb-sell-pick", optL[1] + " · " + (area.examples === "yes" ? "examples shown" : "examples kept private")));
+        }
+        sell.appendChild(el("p", "wb-sell-note", "Anyone signed in can open it and build on it. Free — nothing is charged and nothing can be bought. Turning it off stops new openings; copies already opened by others cannot be recalled."));
+        var rowL = el("div", "wb-sell-row");
+        rowL.appendChild(sellButton("wb-selbtn wb-primary", "Done", function () { closeSell(); sellBtn.focus({ preventScroll: true }); }));
+        rowL.appendChild(sellButton("wb-selbtn", "Turn off listing", function () { withdrawListing(); }));
+        rowL.appendChild(sellButton("wb-selbtn", "Change", function () { sellStep = "choose"; paintSell(); focusFirst(); }));
+        sell.appendChild(rowL);
+        return;
+      }
+      // saved — only a retired money trade lands here now (#604).
       var retired = area && RETIRED_SHARE[area.share];
-      sell.appendChild(el("p", "wb-sell-q", "Saved for when the store opens"));
-      if (opt && area) {
-        sell.appendChild(el("p", "wb-sell-pick", opt[1] + " · " + (area.examples === "yes" ? "examples shown" : "examples kept private")));
-      } else if (retired && area) {
+      sell.appendChild(el("p", "wb-sell-q", "Saved before the store opened"));
+      if (retired && area) {
         // #604: a money trade saved before the removal is kept on the board, shown
         // as no longer offered (not a blank step) — "Change" below picks again.
         sell.appendChild(el("p", "wb-sell-pick", SHARE_LABEL[area.share] + " · saved before this option was removed — choose again"));
       }
-      sell.appendChild(el("p", "wb-sell-note", "The Orchestration Store is coming soon. When it opens, this one is ready to list, and you'll find what other people built there too, ready to start from."));
+      sell.appendChild(el("p", "wb-sell-note", "The Orchestration Store is open, open-source only. Choose again to list this orchestration — free, and nothing is charged."));
       var row2 = el("div", "wb-sell-row");
       row2.appendChild(sellButton("wb-selbtn wb-primary", "Done", function () { closeSell(); sellBtn.focus({ preventScroll: true }); }));
       row2.appendChild(sellButton("wb-selbtn", "Change", function () { sellStep = "choose"; paintSell(); focusFirst(); }));
@@ -7929,25 +7980,108 @@
       var b = sell.querySelector("button.wb-sell-opt") || sell.querySelector(".wb-sell-row button");
       if (b) b.focus({ preventScroll: true });
     }
+    // #604: saving the choice is not listing. The choice is kept on the area and
+    // the person is asked, in a fresh window, whether to open it up — the same
+    // "nothing happens until you confirm" rule as a page share (pageShare.ts).
+    // An unpicked choice is not defaulted to open source: an open-source store
+    // would otherwise list anything a person clicked through without choosing.
     function saveShare(examples) {
+      if (!sellPick || !SHARE_OPTIONS.some(function (o) { return o[0] === sellPick; })) return;
+      sellPending = examples === "yes" ? "yes" : "no";
+      sellStep = "confirm";
+      paintSell();
+      focusFirst();
+    }
+    function listIt() {
       var area = sellFor ? cardById(sellFor) : null;
+      var madeArea = false;
       if (!area) {
         // The whole board: an area around everything, so it's plain what's included.
+        // makeArea takes its own snapshot() before it draws the new area, so this
+        // path stays undoable; the existing-area path snapshots below.
         var all = state.cards.filter(function (c) { return kindOf(c) !== "area"; });
         area = state.cards.filter(function (c) {
           return kindOf(c) === "area" && all.every(function (m) { return inArea(c, m); });
-        })[0] || makeArea(all, "Whole board");
-        if (!area) return;
+        })[0] || null;
+        madeArea = !area;
+        if (madeArea) {
+          area = makeArea(all, "Whole board");
+          if (!area) return;
+        }
         sellFor = area.id;
-      } else snapshot();
-      area.share = sellPick || "open";
-      area.examples = examples === "yes" ? "yes" : "no";
-      area.shareAt = new Date().toISOString();
-      if (nodes[area.id]) fillCard(nodes[area.id], area);
-      persist();
-      sellStep = "saved";
-      paintSell();
-      focusFirst();
+      }
+      var listBtn = sell.querySelector("button.wb-primary");
+      if (listBtn) { listBtn.disabled = true; listBtn.textContent = "Listing…"; }
+      request("POST", STORE_API, { board: boardId, area: area.id, examples: sellPending, confirm: true }).then(function (res) {
+        if (listBtn) { listBtn.disabled = false; listBtn.textContent = "List it"; }
+        var j = res && res.json;
+        if (!res || (res.status !== 200 && res.status !== 201) || !j || !j.ok || !j.listing) {
+          say((j && j.error) || "The listing could not be made — check the connection.");
+          return;
+        }
+        // #604: the existing-area path used to skip the snapshot, so listing was
+        // the one change here that was not undoable. It takes one now, before
+        // the area changes — Ctrl/⌘+Z brings the choice back.
+        if (!madeArea) snapshot();
+        area.share = sellPick;
+        area.examples = sellPending === "yes" ? "yes" : "no";
+        area.shareAt = new Date().toISOString();
+        area.listingId = j.listing.id;
+        if (nodes[area.id]) fillCard(nodes[area.id], area);
+        persist();
+        sellStep = "listed";
+        paintSell();
+        focusFirst();
+        say("Listed in the Orchestration Store — open source and free. Anyone signed in can open it and build on it.", 4600);
+      }).catch(function () {
+        if (listBtn) { listBtn.disabled = false; listBtn.textContent = "List it"; }
+        say("The listing could not be made — check the connection.");
+      });
+    }
+    // Withdraw (#604): the server's row goes and the choice comes off the area —
+    // one snapshot(), so Ctrl/⌘+Z brings the choice back. The listing stays off:
+    // copies already opened by others cannot be recalled, and the window said so.
+    function withdrawListing() {
+      var area = sellFor && cardById(sellFor);
+      if (!area || !area.listingId) { sellStep = sellStartStep(area); paintSell(); return; }
+      var id = area.listingId;
+      request("DELETE", STORE_API + "/" + encodeURIComponent(id)).then(function (res) {
+        var j = res && res.json;
+        if (!res || res.status !== 200 || !j || !j.ok) {
+          say("The listing could not be turned off — check the connection.");
+          return;
+        }
+        if (j.revoked === false) { say("This listing is already turned off."); return; }
+        snapshot();
+        delete area.share; delete area.examples; delete area.shareAt; delete area.listingId;
+        if (nodes[area.id]) fillCard(nodes[area.id], area);
+        persist();
+        sellStep = "choose";
+        paintSell();
+        focusFirst();
+        say("Listing turned off. Copies already opened by others cannot be recalled.", 5200);
+      }).catch(function () {
+        say("The listing could not be turned off — check the connection.");
+      });
+    }
+    // The server is the truth about what is listed (a turn-off on another computer
+    // leaves this board's tag stale): reconcile when the dialog opens. Best effort.
+    function refreshListing(area) {
+      request("GET", STORE_API + "?board=" + encodeURIComponent(boardId)).then(function (res) {
+        var j = res && res.json;
+        if (!res || res.status !== 200 || !j || !j.ok || !Array.isArray(j.listings)) return;
+        var found = null;
+        j.listings.forEach(function (l) { if (l && l.areaId === area.id) found = l.id; });
+        var before = area.listingId || null;
+        if (found) area.listingId = found; else if (area.listingId) delete area.listingId;
+        if ((area.listingId || null) === before) return;
+        if (nodes[area.id]) fillCard(nodes[area.id], area);
+        persist();
+        if (sellFor === area.id && !sell.hidden && (sellStep === "listed" || sellStep === "ready" || sellStep === "saved")) {
+          sellStep = sellStartStep(area);
+          paintSell();
+        }
+      }).catch(function () { /* the tag keeps its best-effort answer */ });
     }
 
     // ── Pointer: the board itself (pan, box-select, place a new card) ────────
@@ -11417,9 +11551,9 @@
             sellStep = "examples";
             paintSell();
             focusFirst();
-            return ok("Sell this orchestration is open (coming soon). It's asking whether what it made can show as examples.");
+            return ok("Sell this orchestration is open. It's asking whether what it made can show as examples.");
           }
-          return ok("Sell this orchestration is open (coming soon): pick how to share it.");
+          return ok("Sell this orchestration is open: pick how to share it.");
         case "recipe":
           r = a.target ? findCards(a.target) : { cards: state.cards.filter(function (x) { return selected[x.id]; }) };
           if (!r.cards.length && !a.target) r = findCards("everything");
