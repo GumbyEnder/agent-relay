@@ -80,7 +80,7 @@ const textOf = async (sel) => (await page.locator(sel).first().innerText().catch
 const checks = {};
 const note = (name, ok, detail) => { checks[name] = { ok: !!ok, detail }; };
 
-// Everyone starts on Advocate and only Open shares (owner, 2026-11-28): choose Open, with the yes.
+// Everyone starts on Advocate (decided 2026-11-28); this walk is done in Open, chosen with the yes.
 const opened = await api("PUT", "/api/buzzy/privacy", { mode: "open", confirm: true });
 if (opened.status !== 200) throw new Error("could not choose Open: " + JSON.stringify(opened));
 await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "load" });
@@ -174,20 +174,20 @@ await shot("5-stopped");
 await page.locator(".pshare-btn", { hasText: "Close" }).click();
 await settle(300);
 
-// 6. Advocate refuses
-await api("PUT", "/api/buzzy/privacy", { mode: "advocate" });
-await page.evaluate(() => { try { localStorage.setItem("bz.privacy", "advocate"); } catch (_) { /* storage can be off; the server value still stands */ } });
+// 6. Lockdown refuses (Advocate can share one page since 2026-12-23)
+await api("PUT", "/api/buzzy/privacy", { mode: "lockdown" });
+await page.evaluate(() => { try { localStorage.setItem("bz.privacy", "lockdown"); } catch (_) { /* storage can be off; the server value still stands */ } });
 await page.locator("#bzCopy").click();
 await box().waitFor({ state: "visible" });
 await page.waitForFunction(() => /can't be shared right now/.test(document.querySelector(".pshare-box")?.innerText || ""), null, { timeout: 8000 });
 const adv = await textOf(".pshare-box");
-note("6: Advocate says why, and how to switch", /your pages stay private/.test(adv) && /Switch to Open/.test(adv), adv);
+note("6: Lockdown says why, and how to switch", /pages are not shared/.test(adv) && /Switch to Advocate/.test(adv), adv);
 note("6: no Yes button is offered", (await page.getByRole("button", { name: "Yes, share this page" }).count()) === 0);
-await shot("6-advocate");
+await shot("6-lockdown");
 await page.keyboard.press("Escape");
 const advPost = await api("POST", "/api/buzzy/page-shares", { board: "talk", confirm: true });
-note("6: the server refuses too", advPost.status === 409 && advPost.json.code === "privacy_advocate");
-await api("PUT", "/api/buzzy/privacy", { mode: "open" });
+note("6: the server refuses too", advPost.status === 409 && advPost.json.code === "privacy_lockdown");
+await api("PUT", "/api/buzzy/privacy", { mode: "open", confirm: true });
 await page.evaluate(() => { try { localStorage.setItem("bz.privacy", "open"); } catch (_) { /* storage can be off; the server value still stands */ } });
 
 // 7. From another page, styled; a corner resizes

@@ -270,5 +270,13 @@ check("an agent's button still wears its own colour over BeeZilla's (agents.css 
   /html\[data-bz-agent\] #micBtn\.talk-btn\s*\{[^}]*linear-gradient\(180deg, var\(--bzag-hi\)/.test(agentsCss) &&
   /html\[data-bz-agent\] #micBtn\.talk-btn\.on\s*\{\s*animation: bzagPulse/.test(agentsCss));
 
+// The button and the box it fills belong together, so they fold into each other (decided 2026-12-23),
+// also while dictation is paused, when the box says how to go on.
+const shapesCss = readFileSync(new URL("../public/buzzy/shapes.css", import.meta.url), "utf8"), shapesJs = readFileSync(new URL("../public/buzzy/shapes.js", import.meta.url), "utf8");
+const notch = /@media \(min-width: 641px\) \{\s*\.talk-btn \+ \.talk-field \{([^}]*)\}/.exec(shapesCss)?.[1] ?? "";
+check("the box takes the button's point into a notch as tall as the button, however tall it grows",
+  /clip-path: polygon\(0 0, [^;]*0 var\(--tb-h\), var\(--bz-tip\) calc\(var\(--tb-h\) \/ 2\)\) !important/.test(notch) && /margin-inline-start: calc\(4px - var\(--bz-tip\) - \.6rem\)/.test(notch), notch);
+check("…and its line goes along that notch", /el\.matches\('\.talk-btn \+ \.talk-field'\)/.test(shapesJs) && /\[\[0,h\],\[0,notch\],\[tip,notch\/2\],\[0,0\]\]/.test(shapesJs));
+
 console.log(failed ? `\n${failed} check(s) failed, ${passed} passed` : `\nall ${passed} checks passed`);
 process.exit(failed ? 1 : 0);

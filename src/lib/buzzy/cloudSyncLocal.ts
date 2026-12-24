@@ -11,21 +11,23 @@
  *   - UP, ONLY WHEN CHOSEN: pushUnits is the one function that sends anything of the person's
  *     to the cloud. It refuses without `confirm: true`, and is called only by the Push route
  *     (after the Cloud page's question) and by acceptOffer (the person's own press of Yes
- *     under BeeZilla's offer). scripts/test-cloud-sync-guard.mjs keeps it that way.
+ *     under BeeZilla's offer). scripts/test-cloud-sync-guard.mjs keeps it that way. In Lockdown
+ *     it sends nothing, asked again before every request.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { getSql, type Sql } from "@/lib/db";
-import { openSecret, sealSecret } from "./userKeys";
+import { canSeal, noSealWords, openSecret, sealSecret } from "./userKeys";
 import { cleanWhiteboard, getWhiteboard, ownsBoard, saveWhiteboard } from "./whiteboards";
 import { saveOrchestrationGraph } from "./graphs";
 import { ORCH_SCHEMA } from "./orchestration";
 import { plainLine } from "./cloudSyncCloud";
 import { CODE_MONKEY, CREATURES, defaultName } from "./agents";
+import { LOCKDOWN_CODE, lockdownNow } from "./lockdown";
 import {
-  COMES_DOWN, KIND, NEVER_OVERWRITTEN, PUSH_CHOICE_PREFIX, PUSH_DECLINE, PUSH_NO, PUSH_QUESTION, PUSH_YES, STAYS_HERE,
-  STARTER_SQL, SYNC_KINDS, boardHash, cloudUrl, filesComingDown, filesGoingUp, filesNamed, isLocalRuntime, isoOf, jsonOf,
-  keyOf, keyValues, rewriteFiles, rowHash, stableJson, type PushUnitKind, type Row, type SyncKind,
+  COMES_DOWN, KIND, NEVER_OVERWRITTEN, PUSH_CHOICE_PREFIX, PUSH_CUT_SHORT, PUSH_DECLINE, PUSH_NO, PUSH_OFF, PUSH_OFF_THERE,
+  PUSH_QUESTION, PUSH_YES, STAYS_HERE, STARTER_SQL, SYNC_KINDS, boardHash, cloudUrl, filesComingDown, filesGoingUp, filesNamed,
+  isLocalRuntime, isoOf, jsonOf, keyOf, keyValues, rewriteFiles, rowHash, stableJson, type PushUnitKind, type Row, type SyncKind,
 } from "./cloudSync";
 
 type Fetch = typeof fetch;
@@ -129,6 +131,8 @@ export async function startLink(sql: Sql, userId: string, deps: Deps = {}, name?
   if (!base) return refuse(500, "no_cloud", "This computer doesn't know where BeeZilla's cloud is (BZ_SYNC_CLOUD_URL).");
   const link = await readLink(sql, userId);
   if (linkKey(link)) return refuse(409, "already_linked", `This computer is already linked${link?.cloud_email ? " to " + link.cloud_email : ""}.`);
+  // Linking ends with a key kept here: with nothing to lock it with, the cloud is asked for nothing.
+  if (!canSeal()) return refuse(409, "no_seal_secret", noSealWords());
   const r = await call(deps, base, "/api/buzzy/sync/device/start", { json: { name: computerName(name) } });
   if (r.status !== 200 || !r.body?.ok) return refuse(r.status || 502, r.body?.code || "cloud_unreachable", r.body?.error || "The cloud couldn't be reached.");
   const { deviceCode, userCode, verifyUrl, expiresIn } = r.body as { deviceCode: string; userCode: string; verifyUrl: string; expiresIn: number };
@@ -147,6 +151,8 @@ export async function checkLink(sql: Sql, userId: string, deps: Deps = {}) {
   if (linkKey(link)) return { ok: true as const, linked: true, email: link!.cloud_email };
   const deviceCode = link?.pending_code_sealed ? openSecret(link.pending_code_sealed) : null;
   if (!link || !deviceCode) return { ok: true as const, linked: false, waiting: false };
+  // The cloud hands the key over once, so it is not asked for until it can be kept.
+  if (!canSeal()) return { ok: true as const, linked: false, waiting: false, note: noSealWords() };
   const r = await call(deps, link.cloud_url, "/api/buzzy/sync/device/key", { json: { deviceCode } });
   if (r.status === 428) return { ok: true as const, linked: false, waiting: true };
   if (r.status !== 200 || !r.body?.ok) {
@@ -1307,6 +1313,7 @@ export async function pushUnits(
   if (o.confirm !== true) {
     return refuse(400, "confirm_required", `${PUSH_QUESTION} Nothing goes to the cloud without your yes.`);
   }
+  if (await lockdownNow(sql, userId)) return refuse(403, LOCKDOWN_CODE, PUSH_OFF);
   return oneAtATime(userId, () => pushAfterYes(sql, userId, what, o.force === true, deps));
 }
 
@@ -1428,9 +1435,13 @@ async function pushAfterYes(sql: Sql, userId: string, what: unknown, force: bool
   const { up } = await fileNumbers(sql, userId);
   const refused: PushOutcome["refused"] = [];
   let sentFiles = 0;
+  // Lockdown, here or on the website: why the rest stays. Asked again before every request, so
+  // switching it on during a long push stops the push at what already went.
+  let locked = "";
   for (const f of files) {
     const id = Number(f.id);
     if (up.has(id)) continue;
+    if (await lockdownNow(sql, userId)) { locked = PUSH_OFF; break; }
     const a = await assetRow(sql, userId, id);
     if (!a) continue; // a file named in a message but no longer here
     // The bytes that go are the bytes that were there when it was chosen (their sha256), with the
@@ -1449,6 +1460,7 @@ async function pushAfterYes(sql: Sql, userId: string, what: unknown, force: bool
       },
     });
     if (r.status === 401) { await forgetKey(sql, userId, "This computer was unlinked on the website."); return refuse(401, "unlinked", "This computer was unlinked on the website. Link it again first."); }
+    if (r.body?.code === LOCKDOWN_CODE) { locked = r.body.error || PUSH_OFF_THERE; break; }
     if (r.status !== 200 || !r.body?.ok) { refused.push({ kind: "file", name: f.filename, code: r.body?.code || "failed", error: r.body?.error || "It couldn't be sent." }); continue; }
     const cloudId = Number(r.body.id);
     up.set(id, cloudId);
@@ -1471,10 +1483,12 @@ async function pushAfterYes(sql: Sql, userId: string, what: unknown, force: bool
   // paired as soon as it lands: a batch that cannot go stops the push, and what went is kept.
   let pushed = 0;
   let stopped = "";
-  for (let from = 0; from < outgoing.length && !stopped; from += PUSH_BATCH) {
+  for (let from = 0; from < outgoing.length && !stopped && !locked; from += PUSH_BATCH) {
+    if (await lockdownNow(sql, userId)) { locked = PUSH_OFF; break; }
     const batch = outgoing.slice(from, from + PUSH_BATCH);
     const r = await call(deps, link.cloud_url, "/api/buzzy/sync/push", { key, json: { rows: batch, force }, ms: 120_000 });
     if (r.status === 401) { await forgetKey(sql, userId, "This computer was unlinked on the website."); return refuse(401, "unlinked", "This computer was unlinked on the website. Link it again first."); }
+    if (r.body?.code === LOCKDOWN_CODE) { locked = r.body.error || PUSH_OFF_THERE; break; }
     if (r.status !== 200 || !Array.isArray(r.body?.results)) {
       if (!pushed && !sentFiles) return refuse(r.status || 502, r.body?.code || "cloud_unreachable", r.body?.error || "The cloud couldn't be reached. Nothing was pushed.");
       stopped = r.body?.error || "The cloud stopped answering.";
@@ -1500,10 +1514,14 @@ async function pushAfterYes(sql: Sql, userId: string, what: unknown, force: bool
   }
   if (stopped) refused.push({ kind: "push", name: "the rest", code: "stopped", error: `${stopped} What did not go is still here; push again to send it` });
   const total = pushed + sentFiles;
+  if (locked && !total) return refuse(403, LOCKDOWN_CODE, locked);
+  if (locked) refused.push({ kind: "push", name: "the rest", code: LOCKDOWN_CODE, error: PUSH_CUT_SHORT });
   // Say it by name ("My secret novel"), not as a count of rows.
   const named = await unitNames(sql, userId, units);
   const list = named.length > 3 ? `${named.slice(0, 3).join(", ")} and ${named.length - 3} more` : named.join(" and ");
-  const said = total
+  const said = locked
+    ? `Only part of ${list || "what you chose"} went to your BeeZilla account.`
+    : total
     ? `Pushed to the cloud: ${list || "what you chose"}. ${named.length > 1 ? "They are" : "It is"} in your BeeZilla account now, as well as on this computer.`
     : refused.length ? "Nothing was pushed." : "That is already the same in the cloud.";
   return {
@@ -1538,6 +1556,7 @@ export interface Offer { text: string; options?: Array<{ label: string; send: st
  * Not now. Nothing goes until they press Yes (acceptOffer).
  */
 export async function offerPush(sql: Sql, userId: string, o: { sessionId: string | null; everything: boolean }, deps: Deps = {}): Promise<Offer> {
+  if (await lockdownNow(sql, userId)) return { text: PUSH_OFF };
   const link = await readLink(sql, userId);
   const key = linkKey(link);
   if (!link || !key) return { text: `${STAYS_HERE} ${NOT_LINKED}` };
@@ -1589,6 +1608,8 @@ export async function acceptOffer(sql: Sql, userId: string, offerId: string, dep
   if (!offer.manifest) return { text: "That question can't be answered any more, so nothing was pushed. Ask me again." };
   const r = await pushUnits(sql, userId, { manifest: offer.manifest }, { confirm: true }, deps);
   if (!r.ok) return { text: r.error };
+  // Cut short by Lockdown: that is why the rest is still here, not a change after the question.
+  if (r.refused.some((x) => x.code === LOCKDOWN_CODE)) return { text: r.said };
   // Say exactly what stayed (a new name, a message written after the question), not just "something".
   const still = (await onlyHere(sql, userId)).filter((u) => offer.manifest!.units.some((m) => m.kind === u.kind && m.id === u.id));
   const what = still.map((u) => u.detail.replace(/^(Made|Changed) here:?\s*/, "")).filter(Boolean).join("; ");
@@ -1619,6 +1640,8 @@ export async function linkStatus(sql: Sql, userId: string) {
     pending,
     onlyHere: waiting,
     bothChanged: conflicts,
+    /** In Lockdown: why the page's Push buttons are off. */
+    pushOff: (await lockdownNow(sql, userId)) ? PUSH_OFF : null,
     words: { staysHere: STAYS_HERE, comesDown: COMES_DOWN, neverOverwritten: NEVER_OVERWRITTEN, question: PUSH_QUESTION, yes: PUSH_YES, no: PUSH_NO },
   };
 }

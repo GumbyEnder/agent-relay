@@ -169,24 +169,21 @@ await page.waitForTimeout(800);
 await page.evaluate(() => { const t = document.querySelector('#bzTabs [data-tab="scheduled"]'); if (t) t.scrollIntoView({ block: "center" }); });
 await page.waitForTimeout(300);
 const phone = await page.evaluate(() => {
-  const t = document.querySelector('#bzTabs [data-tab="scheduled"]');
-  const r = t ? t.getBoundingClientRect() : null;
+  // It is open here, so it is always named in the row: as a tab, or on More when it lives there (2026-12-23).
+  const tab = document.querySelector('#bzTabs [data-tab="scheduled"]');
+  const t = tab && tab.hidden ? document.querySelector(".bz-places-more.on") : tab;
+  const r = t && /Scheduled/.test(t.textContent) ? t.getBoundingClientRect() : null;
   return { tab: r ? { x: Math.round(r.x), right: Math.round(r.right), w: Math.round(r.width) } : null, sideways: document.scrollingElement.scrollWidth - innerWidth };
 });
 check("on a 390px phone the tab is on screen and nothing scrolls sideways", phone.tab && phone.tab.x >= 0 && phone.tab.right <= 390 && phone.sideways <= 1, JSON.stringify(phone));
-// How many lines the places take on a phone, with the tab and (for comparison) without it.
+// The places are one line on a phone too; the rest is under More (decided 2026-12-23).
 const lines = await page.evaluate(() => {
-  const items = () => [...document.querySelectorAll("#bzPlaces .bz-tabs > *, #bzPlaces .bz-places > a")].filter((n) => n.offsetParent);
-  const count = () => new Set(items().map((n) => Math.round(n.getBoundingClientRect().top))).size;
-  const withTab = count();
-  const t = document.querySelector('#bzTabs [data-tab="scheduled"]');
-  t.style.display = "none";
-  const without = count();
-  t.style.display = "";
-  return { withTab, without };
+  const items = () => [...document.querySelectorAll("#bzPlaces .bz-tabs > *, #bzPlaces .bz-places > *")].filter((n) => n.offsetParent);
+  // Centres, not tops: More is a button beside the tabs.
+  return new Set(items().map((n) => { const r = n.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2 / 8); })).size;
 });
 console.log("      phone rows of places:", JSON.stringify(lines));
-check("on a phone the places take at most one more line than before", lines.withTab <= lines.without + 1, JSON.stringify(lines));
+check("on a phone the places take one line", lines === 1, String(lines));
 await shot("04-phone");
 
 // A bot that is removed: its jobs still run, so they show under BeeZilla, never under no one.

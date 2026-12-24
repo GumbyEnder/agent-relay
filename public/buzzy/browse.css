@@ -504,4 +504,14 @@
 .ob-item .ob-item-tools button.bz-pin[aria-pressed="true"]:focus-visible { background: #fff; border-color: #fff; color: #111; }
 .ob-item .ob-item-tools button.bz-pin:disabled { opacity: 0.5; cursor: wait; }
 .ob-item .ob-item-tools button.ob-go { min-height: 44px; }
+/* Delete: the row becomes the question (browse.js delQuestion). No red: that is Lockdown's. */
+.ob-item.bz-del-ask { flex-direction: column; border-color: #A8A8A8; }
+.bz-del-ask .ob-item-main { width: 100%; }
+.bz-del-ask .ob-item-tools { justify-content: flex-start; }
+.bz-del-ask .bz-del-head { margin: 0.6rem 0 0; font-size: 0.9rem; font-weight: 700; color: #f2f2f2; }
+.bz-del-ask ul { margin: 0.2rem 0 0; padding-left: 1.2rem; font-size: 0.9rem; line-height: 1.45; color: #d0d0d0; overflow-wrap: anywhere; }
+.bz-del-ask .bz-del-error { margin: 0.6rem 0 0; font-size: 0.95rem; color: #ffb4b4; }
+.ob-item.bz-del-ask .ob-item-tools button { min-height: 44px; }
+.bz-del-ask .ob-item-tools button:focus-visible { background: #fff; border-color: #fff; color: #111; outline: none; }
+.bz-del-ask .ob-item-tools button:disabled { opacity: 0.6; cursor: wait; }
 @media (prefers-reduced-motion: reduce) { #bzPane .bz-hist-bot { transition: none; } }

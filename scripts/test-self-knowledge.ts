@@ -26,7 +26,9 @@ function check(ok: unknown, label: string): void {
 // understand my pictures?" (sk-057) met in one merge, 2026-11-29.
 // 61 since the cloud and the BeeZilla app on a computer (sk-058…061, owner 2026-11-30: "the
 // agents should know that and make that clear to the user").
-check(SELF_ANSWERS.length === 61, `exactly 61 answers (got ${SELF_ANSWERS.length})`);
+// 69 since the Hive, approvals and what BeeZilla does by itself (sk-062…069, issue #874; decided
+// 2026-12-23: people must be able to see plainly that it does).
+check(SELF_ANSWERS.length === 69, `exactly 69 answers (got ${SELF_ANSWERS.length})`);
 const ids = new Set<string>();
 const root = resolve(import.meta.dirname, "..");
 const fileText = new Map<string, string>();
@@ -145,6 +147,11 @@ const expected: [string, string][] = [
   ["Does what I make in the app go to the cloud?", "Does what I make in the BeeZilla app on my computer go to the cloud?"],
   ["Will what I make on the website show up in the app?", "Will what I make on the website show up in the BeeZilla app on my computer?"],
   ["how do I link my computer to my account?", "How do I link my computer to my BeeZilla account?"],
+  ["what is the hive?", "What is the Hive?"],
+  ["does anyone see who I am on the hive?", "Does anyone on the Hive see who I am?"],
+  ["what does the hive cost?", "What does the Hive cost?"],
+  ["Is a skill from the hive safe?", "What is a skill from the Hive, and is it safe?"],
+  ["Does Lockdown stop the Hive?", "Do Lockdown, Advocate and Open change what BeeZilla does on the Hive?"],
   ["what if I change something on my computer and on the website?", "What happens if I change the same thing on my computer and on the website?"],
 ];
 for (const [message, question] of expected) {
@@ -171,6 +178,13 @@ check(
   typeof colony === "string" && !/\b(dao|smart contracts?|blockchain|reputation voting)\b/i.test(colony),
   "the Colony note does not carry the blockchain Colony",
 );
+
+// What Lockdown stops doesn't all come back the same way, and a mode belongs to one place.
+const answerTo = (q: string): string => SELF_ANSWERS.find((e) => e.q === q)?.a ?? "";
+for (const q of ["What are the privacy modes?", "What exactly does Lockdown turn off?"]) {
+  check(/document links work again by themselves/.test(answerTo(q)) && /boards and page links need a new yes/.test(answerTo(q)), `"${q}" says what comes back after Lockdown`);
+}
+check(/each keep their own mode/.test(answerTo("Which privacy mode do I start in?")) && !/everywhere you sign in/.test(answerTo("Which privacy mode do I start in?")), "the website and the app each keep their own mode");
 
 if (failures) {
   console.error(`self-knowledge: ${failures} check(s) failed`);

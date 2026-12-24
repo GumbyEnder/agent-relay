@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BeeZilla — Getting started</title>
+  <!--
+    Getting started, step by step (issue #874). getting-started.js draws it, getting-started.css
+    dresses it, src/lib/buzzy/gettingStarted.ts keeps how far somebody got and reads their words.
+    One idea a page, and a box at its side to talk instead of pressing. While it shows, nav.js hides
+    the rest of the site (html.bz-on-getting-started). The first three steps are the ones the
+    download page shows too (with one about the modes, to read), so they need no account.
+  -->
+  <link rel="stylesheet" href="/buzzy/getting-started.css" />
+  <link rel="stylesheet" href="/buzzy/nav.css" />
+</head>
+<body data-bz-active="getting-started">
+  <header>
+    <div class="header-inner">
+      <a href="/buzzy/talk" class="brand-link"><div class="brand"><img class="mascot-mark" src="/buzzy/brand/revision6_expressions_16-smiling.png" alt="BeeZilla" /><strong>BeeZilla</strong></div></a>
+      <nav id="bzNav"></nav>
+    </div>
+  </header>
+
+  <main id="bzStart" class="gs">
+    <noscript><p class="gs-note">Getting started needs JavaScript. You can go on to <a href="/buzzy/talk">Talk</a> without it.</p></noscript>
+  </main>
+
+  <script src="/buzzy/key-check.js"></script>
+  <script src="/buzzy/getting-started.js"></script>
+</body>
+</html>

@@ -26,7 +26,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Sql } from "../src/lib/db";
 import {
-  ALREADY_THE_CLOUD, COMES_DOWN, PUSH_ONE_THING, PUSH_QUESTION, PUSH_YES, STAYS_HERE, SYNC_KINDS, asksToPush, asksToPushEverything, rowHash, stampSql,
+  ALREADY_THE_CLOUD, COMES_DOWN, PUSH_OFF, PUSH_OFF_THERE, PUSH_ONE_THING, PUSH_QUESTION, PUSH_YES, STAYS_HERE, SYNC_KINDS, asksToPush, asksToPushEverything, rowHash, stampSql,
   asksToPushSomethingElse, cleanCloudUrl, filesComingDown, filesGoingUp, offerIdOfChoice, whereThingsLiveNote,
 } from "../src/lib/buzzy/cloudSync";
 import {
@@ -43,6 +43,9 @@ import { ensureSeeded } from "../src/lib/buzzy/agents";
 import { DELETION_STATEMENTS } from "../src/lib/buzzy/portability";
 import { patchSession } from "../src/lib/buzzy/sessionList";
 import { summarizeSessionNow } from "../src/lib/buzzy/sessions";
+
+// The computer keeps its key only where there is a real secret to lock it with (test-sweep-key-seal.ts).
+process.env.BZ_KEY_SEAL_SECRET = "test-only-seal-secret-for-cloud-sync";
 
 let pass = 0, fail = 0;
 const ok = async (name: string, fn: () => Promise<void> | void) => {
@@ -96,6 +99,8 @@ const L = "local_owner";     // the same person, on their computer
 
   /** The cloud, answering as cloudSync.nitro.ts does (same functions, same statuses). */
   let calls: string[] = [];
+  /** Runs once, right after the cloud took a batch (something happens here during a push). */
+  let afterBatch: (() => Promise<void>) | null = null;
   const fakeFetch = (async (url: string, init: RequestInit = {}) => {
     const u = new URL(url);
     const path = u.pathname.replace(/^\/api\/buzzy\/sync\/?/, "");
@@ -133,6 +138,9 @@ const L = "local_owner";     // the same person, on their computer
     if (path === "push") {
       const b = json();
       const r = await receiveRows(c, device, b.rows, b.force === true);
+      const then = afterBatch;
+      afterBatch = null;
+      await then?.();
       return Array.isArray(r) ? reply(200, { ok: true, results: r }) : reply(r.status, r);
     }
     return reply(404, { ok: false, code: "not_found" });
@@ -907,6 +915,41 @@ const L = "local_owner";     // the same person, on their computer
     truthy(r.ok && (r as { refused: unknown[] }).refused.length === 0, JSON.stringify(r).slice(0, 300));
     eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE session_id = 'sess_long'"), 1200);
   });
+  const setMode = (sql: Sql, who: string, mode: string) =>
+    sql`INSERT INTO buzzy_privacy_mode (user_id, mode) VALUES (${who}, ${mode}) ON CONFLICT (user_id) DO UPDATE SET mode = ${mode}`;
+  await ok("in Lockdown nothing goes up, and what the website makes still comes down", async () => {
+    await h`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('sess_lock', ${L}, 'Locked chat')`;
+    await h.query(`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content)
+                   SELECT $1, 'sess_lock', CASE WHEN g % 2 = 0 THEN 'user' ELSE 'assistant' END, 'line ' || g FROM generate_series(1, 1200) g`, [L]);
+    const asked = offerIdOfChoice((await offerPush(h, L, { sessionId: "sess_lock", everything: false }, deps)).options![0]!.value)!;
+    await setMode(h, L, "lockdown");
+    calls = [];
+    const r = await pushUnits(h, L, [{ kind: "conversation", id: "sess_lock" }], { confirm: true }, deps);
+    eq([r.ok, (r as { status: number }).status, (r as { code: string }).code], [false, 403, "lockdown"]);
+    const o = await offerPush(h, L, { sessionId: "sess_lock", everything: false }, deps);
+    eq([o.text, o.options], [PUSH_OFF, undefined]);
+    eq((await acceptOffer(h, L, asked, deps)).text, PUSH_OFF, "a Yes to a question from before Lockdown");
+    eq((await linkStatus(h, L)).pushOff, PUSH_OFF);
+    eq(calls, [], "nothing was asked of the cloud");
+    eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_sessions WHERE id = 'sess_lock'"), 0);
+    await c`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('sess_down', ${U}, 'Made on the website')`;
+    await pullNow(h, L, deps);
+    eq(await count(h, "SELECT count(*)::int AS n FROM buzzy_sessions WHERE id = 'sess_down'"), 1);
+  });
+  await ok("Lockdown switched on during a push: the next batch stays here, and goes after Lockdown", async () => {
+    const inCloud = () => count(c, "SELECT count(*)::int AS n FROM buzzy_chat_messages WHERE session_id = 'sess_lock'");
+    await setMode(h, L, "advocate");
+    afterBatch = async () => { await setMode(h, L, "lockdown"); };
+    calls = [];
+    const r = await pushUnits(h, L, [{ kind: "conversation", id: "sess_lock" }], { confirm: true }, deps);
+    eq(calls, ["POST push"], "one batch of three");
+    truthy(r.ok && r.refused.some((x) => x.code === "lockdown") && /Only part of “Locked chat” went/.test(r.said), JSON.stringify(r));
+    eq(await inCloud(), 499, "the conversation and its first messages");
+    await setMode(h, L, "advocate");
+    const rest = await pushUnits(h, L, [{ kind: "conversation", id: "sess_lock" }], { confirm: true }, deps);
+    truthy(rest.ok && rest.refused.length === 0, JSON.stringify(rest).slice(0, 300));
+    eq(await inCloud(), 1200, "every message, none twice");
+  });
   await ok("new search words for a file on the website come down (any update moves sync_at)", async () => {
     await c`UPDATE buzzy_asset_tags SET description = 'a sunny beach' WHERE asset_id = ${cloudFile}`;
     await pullNow(h, L, deps);
@@ -938,6 +981,23 @@ const L = "local_owner";     // the same person, on their computer
 
   const device = (await c`SELECT id, user_id, email, name FROM buzzy_sync_devices WHERE revoked_at IS NULL LIMIT 1`)[0] as { id: string; user_id: string; email: string; name: string };
   const dev = { id: device.id, userId: device.user_id, email: device.email, name: device.name };
+  await ok("an account in Lockdown on the website takes nothing from any computer", async () => {
+    await setMode(c, U, "lockdown");
+    await c`UPDATE buzzy_sync_devices SET last_push_at = NULL WHERE id = ${dev.id}`;
+    const secret = "never-to-arrive";
+    const rows = await receiveRows(c, dev, [{ kind: "conversation", key: ["sess_never"], local: '["sess_never"]', values: { title: "Never" }, base: null }], true);
+    const file = await receiveFile(c, dev, { sha256: sha(secret), filename: "never.txt" }, new TextEncoder().encode(secret));
+    eq([rows, file], [
+      { ok: false, status: 403, code: "lockdown", error: PUSH_OFF_THERE },
+      { ok: false, status: 403, code: "lockdown", error: PUSH_OFF_THERE },
+    ]);
+    eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_sessions WHERE id = 'sess_never'"), 0);
+    eq(await count(c, "SELECT count(*)::int AS n FROM buzzy_assets WHERE filename = 'never.txt'"), 0);
+    eq((await c`SELECT last_push_at FROM buzzy_sync_devices WHERE id = ${dev.id}`)[0], { last_push_at: null });
+    const r = await pushUnits(h, L, [{ kind: "conversation", id: "sess_l3" }], { confirm: true }, deps);
+    eq([r.ok, (r as { error: string }).error], [false, PUSH_OFF_THERE], "the computer says which side it is");
+    await setMode(c, U, "advocate");
+  });
   await ok("a push cannot touch someone else's conversation", async () => {
     const r = await receiveRows(c, dev, [{ kind: "conversation", key: ["sess_other"], local: '["sess_other"]', values: { title: "pwned" }, base: null }], true);
     truthy(Array.isArray(r) && r[0]!.ok === false && r[0]!.code === "not_yours", JSON.stringify(r));

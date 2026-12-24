@@ -24,6 +24,7 @@
  * The durable job that calls the models and makers is videoBookJob.ts; the skill BeeZilla reads while
  * it works is videoBookSkill.ts; the manual is docs/beezilla/VIDEO-BOOK.md.
  */
+import { voiceMinutePrice } from "./voiceModel";
 
 // ── Words that ask for one ────────────────────────────────────────────────────────────────────
 
@@ -121,7 +122,7 @@ function topicOf(text: string): string {
 export interface PriceTable {
   /** One picture (Gemini 3 Pro Image at 2K: about $0.134). */
   picture: number;
-  /** One minute of a character's voice. */
+  /** One minute of a character's voice; the model that speaks decides (voiceModel.ts). */
   voicePerMinute: number;
   /** One minute of original music. */
   musicPerMinute: number;
@@ -135,9 +136,8 @@ export interface PriceTable {
   look: number;
 }
 
-const PRICE_DEFAULTS: PriceTable = {
+const PRICE_DEFAULTS: Omit<PriceTable, "voicePerMinute"> = {
   picture: 0.14,
-  voicePerMinute: 0.03,
   musicPerMinute: 0.2,
   clipPerSecond: 0.05,
   search: 0.005,
@@ -156,7 +156,7 @@ const PRICE_ENV: Record<keyof PriceTable, string> = {
 };
 
 export function priceTable(env: Record<string, string | undefined> = process.env): PriceTable {
-  const out = { ...PRICE_DEFAULTS };
+  const out = { ...PRICE_DEFAULTS, voicePerMinute: voiceMinutePrice() };
   for (const key of Object.keys(PRICE_ENV) as Array<keyof PriceTable>) {
     const raw = env[PRICE_ENV[key]];
     const n = raw == null || raw.trim() === "" ? NaN : Number(raw);
@@ -1209,6 +1209,8 @@ function sheetWaitLine(bookState: string | undefined, heldFor: string | null | u
   if (s === "held") {
     if (heldFor === "quota") return "Waiting for today's picture or music limit — made next when it resets";
     if (heldFor === "provider") return "Waiting for the picture maker — made next when it answers";
+    if (heldFor === "unread") return "Waiting to check your privacy mode — made next once that works";
+    if (heldFor === "lockdown") return "Paused while Lockdown is on — made next when it is off";
     if (heldFor === "budget") return "Waiting for the budget — made next when the book goes again";
     return "Waiting for your answer — made next when the book goes again";
   }

@@ -57,6 +57,10 @@ const NAMES = TOOL_POLICIES.map((p) => p.name);
 type Declaration = { function?: { parameters?: { properties?: Record<string, unknown>; required?: string[] } } };
 
 console.log("1. every registered tool has a schema (the unit-test gate):");
+// What a model is told it may say has to get through: a word the schema doesn't know is dropped without a sound.
+const dropped = TOOL_POLICIES.flatMap((p) => Object.keys((p.schema as Declaration | undefined)?.function?.parameters?.properties ?? {})
+  .filter((k) => argumentSchemaFor(p.name) && !(k in (argumentSchemaFor(p.name)!.properties ?? {}))).map((k) => `${p.name}.${k}`));
+check("nothing a tool declares is dropped by its schema", dropped.length === 0, dropped.join(", "));
 const missing = toolsWithoutSchemas(NAMES);
 check(`all ${NAMES.length} registered tools have a schema`, missing.length === 0, missing.join(", "));
 check(

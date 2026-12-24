@@ -842,3 +842,44 @@ jobs:
           path: .output/server/index.mjs
           if-no-files-found: ignore
           retention-days: 3
+
+  # The screens of issue #874 (getting started, the question bar, Privacy and approvals, the Hive page, privacy
+  # notes, sharing one board) in Chromium at phone and desktop widths. A job of its own, so `verify` keeps its room
+  # under the 60 minutes and the pictures are there in minutes. Same rule as #410 and #684 above: a probe wired to
+  # nothing only fails when a person runs it. The pictures are kept as an artifact because nobody can judge a page
+  # by its test alone.
+  hive-screens:
+    name: hive-screens
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      NODE_ENV: development
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install
+        run: npm ci --no-audit --no-fund
+      - name: Build
+        env:
+          NODE_ENV: production
+        run: npm run build
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Probe — the Hive's screens (#874)
+        env:
+          SHOTS: ${{ github.workspace }}/hive-shots
+        run: node scripts/probe-hive-screens.mjs
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: hive-screens
+          path: hive-shots
+          if-no-files-found: ignore
+          retention-days: 7

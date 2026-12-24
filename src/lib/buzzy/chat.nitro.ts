@@ -44,6 +44,7 @@
  *   PATCH /api/buzzy/agents/colonies/:id — change its name, purpose or whether it is open
  *   DELETE /api/buzzy/agents/colonies/:id — ungroup it (its agents stay, in its place)
  *   PUT  /api/buzzy/agents/layout   — the whole order and who is in which colony ({ items })
+ *   GET  /api/buzzy/agents/talk     — what the agents asked each other, and what came back (?after=<id>, ?limit=)
  *   GET  /api/buzzy/brain           — the brain: every folder and thing in it, A to Z (tidies when due)
  *   GET  /api/buzzy/brain/folder    — one folder (?path=): the bots that work there, its recent conversations
  *   GET  /api/buzzy/brain/agent/:id — an agent's folders (lit on top, grey below) and its History
@@ -61,8 +62,11 @@ import { mirrorSoon } from "./localFolder";
 import { normalizeTimeZone } from "./scheduleJob";
 import { jobAccess } from "./jobAccess";
 import { cleanBoardView } from "./boardView";
-import { withLlmOverride } from "./llm";
-import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
+import { withLlmOverride, withSameModelOnly } from "./llm";
+import { LOCKDOWN_CODE, LOCKDOWN_WHERE, lockdownNow } from "./lockdown";
+import { noteForKey } from "./privacyNotes";
+import { OWN_KEY_UNUSABLE_CODE, OWN_KEY_UNUSABLE_SAYS, OwnKeyUnusable, onTheirAi, theirAiRunner, type AiRunner } from "./theirAi";
+import { overrideFor, ownKeyFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
 import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags";
 import { searchWork, validateSearchQuery } from "./searchWork";
 import { displayJobStatus, seedFirstQuestion } from "./jobLifecycle";
@@ -70,9 +74,11 @@ import { listBoardRecipes, saveBoardRecipe, deleteBoardRecipe } from "./boardRec
 import { boardBuildResponse, readBuildRequest } from "./boardOrchestrator";
 import { whiteboardRoute, WHITEBOARD_MAX_BYTES, WHITEBOARD_MAX_REQUEST_BYTES, placeCard, getWhiteboard, ownsBoard, saveWhiteboard } from "./whiteboards";
 import { agentsRoute, agentForSession, ownsAgent, AGENT_BODY_MAX_BYTES, type AgentTurn } from "./agents";
-import { attachTalks, facesFor, talkersIn, talksIn, BEEZILLA, type TalkEvent } from "./agentTalk";
+import { attachTalks, facesFor, hiveLocked, listHive, talkersIn, talksIn, BEEZILLA, type TalkEvent } from "./agentTalk";
 import { brainRoute, noteTurn } from "./brain";
 import type { VoiceHandlers } from "./voice";
+import { hush, speakingNow } from "./liveVoice";
+import { lockdownVoiceSays, saidLockdown, voiceAccountFor } from "./voiceAccount";
 import { summarizeSessionNow } from "./sessions";
 import { AGENT_PARAM, listSessions, patchSession, pinFields } from "./sessionList";
 import { publicCategories } from "./sessionCategories";
@@ -86,6 +92,7 @@ import { validateGraph, saveGraph, listGraphs, loadGraph, saveOrchestrationGraph
 import { parseGraphDetailPath } from "./orchestration";
 import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
 import { conversationPictures } from "./chatPictures";
+import { conversationIsHere, finishDeletion, startAgainIfGone } from "./deleteConversation";
 import { recordPolledVideoState } from "./videoPoll";
 import { storeImage } from "./art";
 import { fetchBoardPicture } from "./boardPicture";
@@ -162,15 +169,15 @@ import {
   createScheduledJob,
   dueScheduledJobs,
   listScheduledJobs,
-  markScheduledRun,
   normalizeCadence,
-  saveScheduledDraft,
   scheduleAgentId,
   setScheduledEnabled,
 } from "./scheduled";
+import { runScheduledJob, type ScheduledOutcome } from "./scheduledRun";
 import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges, acceptedDocumentForExecution } from "./documents";
 // CR-85: the follow-through ("Your next steps") derived at the approve tap.
 import { composeFollowThrough, buildFollowThroughIcs, proposeFollowThroughSteps, type FollowThrough } from "./followThrough";
+import { startNote } from "./gettingStarted";
 import { ensureExecutionBoard } from "./execution";
 import { renderInfographicPdf, renderTextPdf } from "./pdf";
 import {
@@ -674,7 +681,7 @@ export default defineEventHandler(async (event) => {
     const sql = await getSql();
     const rows = await sql`
       SELECT s.id, s.doc_id, s.version, s.expires_at, s.revoked_at,
-             d.title, (SELECT content FROM buzzy_document_versions v
+             d.user_id AS owner_id, d.title, (SELECT content FROM buzzy_document_versions v
                         WHERE v.doc_id = s.doc_id AND v.version = s.version) AS content
       FROM buzzy_share_links s
       JOIN buzzy_documents d ON d.id = s.doc_id
@@ -685,6 +692,12 @@ export default defineEventHandler(async (event) => {
     if (!link || link.revoked_at || new Date(String(link.expires_at)).getTime() < Date.now()) {
       setResponseStatus(event, 410);
       return { error: "That link has expired or been turned off. Ask the owner for a fresh one.", code: "link_gone" };
+    }
+    // A link made before Lockdown stops answering while the owner is in it, and works again afterwards:
+    // nothing is revoked. A mode that can't be read keeps the text here too.
+    if (await lockdownNow(sql, String(link.owner_id))) {
+      setResponseStatus(event, 410);
+      return { error: "The owner has paused this link. It may work again later.", code: "link_paused" };
     }
     if (link.content == null) {
       setResponseStatus(event, 410);
@@ -895,6 +908,14 @@ export default defineEventHandler(async (event) => {
     const headers = headersFromEvent(event);
     const hashed = anonIpHash(clientIp(headers), pepper);
     const sql = await getSql();
+    // Signed in or not makes no other difference here, but Lockdown holds: with an own key saved
+    // the clip goes to their own provider or nowhere (voiceAccount.ts).
+    const speaker = await getSessionUserFromHeaders(headers);
+    const hears = speaker ? await voiceAccountFor(sql, speaker.id, saidLockdown(queryValue(fullPath, "privacy"))) : null;
+    if (hears?.kind === "off") {
+      setResponseStatus(event, 403);
+      return { ok: false, error: hears.says, code: hears.code };
+    }
     // One durable hit row, then count including it. Two services share the
     // table, so the route cap is a route cap, not a per-process cap.
     const hit = (await sql`
@@ -925,7 +946,7 @@ export default defineEventHandler(async (event) => {
     try {
       // Empty vocabulary and no voice-metrics insert: nothing to attribute an
       // anonymous clip to, and no text of it is logged anywhere.
-      const result = await transcribeAudio(audio, "wav", []);
+      const result = await transcribeAudio(audio, "wav", [], hears?.kind === "own" ? hears.account : undefined);
       return { ok: true, text: result.text };
     } catch {
       setResponseStatus(event, 502);
@@ -1213,12 +1234,18 @@ export default defineEventHandler(async (event) => {
     }
     // The product's own coinages, which no owner can be expected to have typed.
     addVocab(["Honey Drops"]);
+    // Whose account may hear this, asked right before it goes (voiceAccount.ts).
+    const hears = await voiceAccountFor(await getSql(), user.id, saidLockdown(queryValue(fullPath, "privacy")));
+    if (hears.kind === "off") {
+      setResponseStatus(event, 403);
+      return { ok: false, error: hears.says, code: hears.code };
+    }
     // partial=1: a live guess at the words while the person is still talking (the
     // recorder lane shows it in the field, talk.html liveWords). Only a turn's final
     // clip is a time-to-transcript number, so guesses are not recorded.
     const partial = queryValue(fullPath, "partial") === "1";
     try {
-      const r = await transcribeAudio(audio, format, vocab);
+      const r = await transcribeAudio(audio, format, vocab, hears.kind === "own" ? hears.account : undefined);
       // Time to transcript is a product number, not a log line. Recorded with
       // lane "asr" so ops can tell the browser recognizer apart from this path.
       if (!partial) {
@@ -1287,7 +1314,7 @@ export default defineEventHandler(async (event) => {
       const sqlStart = await getSql();
       if (body.privacy === "lockdown" || (await lockdownOn(sqlStart, user.id))) {
         setResponseStatus(event, 403);
-        return { ok: false, error: "Videos are off in Lockdown — nothing leaves BeeZilla.", code: "lockdown" };
+        return { ok: false, error: "Videos are off in Lockdown, because an outside video maker makes them.", code: "lockdown" };
       }
       if (!clipConfigured()) {
         setResponseStatus(event, 503);
@@ -1596,6 +1623,10 @@ export default defineEventHandler(async (event) => {
         setResponseStatus(event, 400);
         return { ok: false, error: "Send JSON: { prompt }.", code: "bad_json" };
       }
+      if (await lockdownNow(await getSql(), user.id)) {
+        setResponseStatus(event, 403);
+        return { ok: false, error: `3D models are off in Lockdown, so nothing was sent to the 3D maker. ${LOCKDOWN_WHERE}`, code: LOCKDOWN_CODE };
+      }
       const r = await createModelTask(String(body.prompt || ""), user.id);
       if (!r.ok) {
         setResponseStatus(event, r.code === "not_configured" ? 503 : r.code === "no_credits" ? 402 : 502);
@@ -1635,7 +1666,9 @@ export default defineEventHandler(async (event) => {
       // 402 is the account's plan, not the caller's mistake — keep that status.
       setResponseStatus(
         event,
-        r.code === "plan_required" || r.code === "paid_plan_required"
+        r.code === LOCKDOWN_CODE
+          ? 403
+          : r.code === "plan_required" || r.code === "paid_plan_required"
           ? 402
           : r.code === "quota_exhausted"
             ? 429
@@ -2057,10 +2090,14 @@ export default defineEventHandler(async (event) => {
 
     if (method === "POST" && runId && action === "approve") {
       try {
-        const r = await resumeRun(user.id, runId);
+        const r = await onTheirAi(await getSql(), user.id, () => resumeRun(user.id, runId));
         const run = await readRun(user.id, runId);
         return { ok: true, resumed: r, run };
       } catch (e) {
+        if (e instanceof OwnKeyUnusable) {
+          setResponseStatus(event, 409);
+          return { ok: false, error: e.message, code: e.code };
+        }
         setResponseStatus(event, 400);
         return { ok: false, error: (e as Error).message, code: "cannot_resume" };
       }
@@ -2078,10 +2115,14 @@ export default defineEventHandler(async (event) => {
     }
     const graphId = path.split("/")[4]!;
     try {
-      const r = await startRun(user.id, graphId);
+      const r = await onTheirAi(await getSql(), user.id, () => startRun(user.id, graphId));
       const run = await readRun(user.id, r.runId);
       return { ok: true, ...r, run };
     } catch (e) {
+      if (e instanceof OwnKeyUnusable) {
+        setResponseStatus(event, 409);
+        return { ok: false, error: e.message, code: e.code };
+      }
       setResponseStatus(event, 400);
       return { ok: false, error: (e as Error).message, code: "cannot_run" };
     }
@@ -2197,6 +2238,18 @@ export default defineEventHandler(async (event) => {
     return { ok: false, error: "Use GET, POST or DELETE.", code: "method_not_allowed" };
   }
 
+  // ── POST /api/buzzy/chat/hush — they talked over this reply (liveVoice.ts) ──
+  if (method === "POST" && path === "/api/buzzy/chat/hush") {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    const body = (await event.req.json().catch(() => null)) as { attemptId?: unknown } | null;
+    const attempt = typeof body?.attemptId === "string" ? body.attemptId.trim().slice(0, 80) : "";
+    return { ok: true, stopped: !!attempt && hush(user.id, attempt) };
+  }
+
   // ── POST /api/buzzy/chat — session-gated ─────────────────────────────
   if (method === "POST" && path === "/api/buzzy/chat") {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
@@ -2286,6 +2339,8 @@ export default defineEventHandler(async (event) => {
       : [];
     // The expert they came from on the Experts page (a known id only).
     const expert = typeof body.expert === "string" && /^[a-z0-9]{2,20}$/.test(body.expert) ? body.expert : null;
+    // Asked while getting started: which step they are on (its id only; the note is gettingStarted.ts's).
+    const pageNote = startNote(body.gettingStarted, message);
     // The Talk bar's privacy control. Unknown values mean the default (no change).
     let privacy: "advocate" | "lockdown" | "open" | undefined =
       body.privacy === "lockdown" || body.privacy === "advocate" || body.privacy === "open" ? body.privacy : undefined;
@@ -2294,6 +2349,8 @@ export default defineEventHandler(async (event) => {
     const voice = body.voice === true;
     const voiceName = typeof body.voiceName === "string" ? body.voiceName.trim().slice(0, 24) : undefined;
     const surface: "text" | "voice" = voice ? "voice" : "text";
+    const liveBody = voice && typeof body.live === "object" && body.live !== null ? (body.live as { heard?: unknown }) : null;
+    const live = liveBody ? { heard: typeof liveBody.heard === "string" ? liveBody.heard.slice(0, 4000) : undefined } : null;
 
     const sql = await getSql();
 
@@ -2314,7 +2371,10 @@ export default defineEventHandler(async (event) => {
       const accountMode = pm[0]?.mode;
       if (accountMode === "lockdown") privacy = "lockdown";
       else if (!privacy && (accountMode === "advocate" || accountMode === "open")) privacy = accountMode;
-    } catch { /* no table yet: the request's own value stands */ }
+    } catch {
+      // No table yet: the request's own value stands. Any other failed read counts as Lockdown.
+      if (await lockdownNow(sql, userId)) privacy = "lockdown";
+    }
 
     // ── BZ-F024: pause/cancel stops future work (QA-15) ───────────────
     // A cancelled or paused job takes no new turns — no further model calls
@@ -2377,6 +2437,14 @@ export default defineEventHandler(async (event) => {
       }
     }
 
+    // Their own AI key, when they saved one. In Lockdown a key that can't be used stops the turn here,
+    // before anything is counted or sent: BeeZilla's account is not a stand-in for it.
+    const own = await ownKeyFor(sql, userId);
+    if (privacy === "lockdown" && own.kind === "unusable") {
+      setResponseStatus(event, 409);
+      return { ok: false, error: OWN_KEY_UNUSABLE_SAYS, code: OWN_KEY_UNUSABLE_CODE };
+    }
+
     // ── Plan + quota, before any provider call ───────────────────────────────
     // The web app calls the provider from OUR server, not through /api/inference,
     // so a session turn is metered and refused here. Without this a free account
@@ -2427,6 +2495,11 @@ export default defineEventHandler(async (event) => {
       } catch { /* memory is additive — never block the chat */ }
     }
 
+    // Deleted in another tab or on another computer while this page was still on it: it goes on in a
+    // new, empty conversation. Known to be there now, it is looked for again when the turn ends.
+    if (sessionId) await startAgainIfGone(sql, userId, sessionId);
+    let answeringIn: string | null = sessionId && (await conversationIsHere(sql, userId, sessionId)) ? sessionId : null;
+
     // The brain (brain.ts): which folder this turn is about, and who is speaking, so an agent's
     // panel can show the folders it often works in and a folder its recent conversations.
     // One small write; it never throws, and a message about nothing in particular writes nothing.
@@ -2439,7 +2512,7 @@ export default defineEventHandler(async (event) => {
     const turnTools: Array<{ name: string; state: string; ms?: number }> = [];
     // Their own AI key, when they saved one: every completion in this turn goes to
     // their provider instead of the deployment's (owner, 2026-11-18).
-    const ownKey = await overrideFor(sql, userId);
+    const ownKey = own.kind === "ready" ? own.override : null;
     // BZ015: a reply stream that dies stops the turn, as a closed socket does.
     const cancelTurn = () => personLeft(event);
     const runTurn = (opts?: {
@@ -2452,7 +2525,7 @@ export default defineEventHandler(async (event) => {
       /** The "How it works" box: each step the turn takes and each model call (boardTrace.ts). */
       onTrace?: TraceSink;
     }) =>
-      withLlmOverride(ownKey, () => withBoardTrace(opts?.onTrace, { message, surface }, async () => {
+      withLlmOverride(ownKey, () => withSameModelOnly(privacy === "lockdown" || (() => lockdownNow(sql, userId)), () => withBoardTrace(opts?.onTrace, { message, surface }, async () => {
         const done = await chatLoop({
         userId,
         jobId,
@@ -2472,6 +2545,7 @@ export default defineEventHandler(async (event) => {
         agent,
         surface,
         speech: opts?.speech,
+        live,
         voiceName,
         onText: opts?.onText,
         // Drop this and the SSE sink above is dead code: the loop fires, nothing
@@ -2491,6 +2565,7 @@ export default defineEventHandler(async (event) => {
         browserNodes,
         chatPictureIds,
         boardPictures,
+        pageNote,
         expert,
         // CR-65 (#743): the request's own signal — the turn stops if they leave.
         signal,
@@ -2501,7 +2576,7 @@ export default defineEventHandler(async (event) => {
           ? `Nothing to send: ${String(done.error || "the turn could not answer").slice(0, 160)}`
           : `${said.toLocaleString("en-US")} chars back to the Chat card${done.artifacts && done.artifacts.length ? ` · ${done.artifacts.length} file${done.artifacts.length === 1 ? "" : "s"}` : ""}`);
         return done;
-      })).then(async (result) => {
+      }))).then(async (result) => {
         try {
           await sql`
             INSERT INTO buzzy_turn_log (user_id, session_id, job_id, surface, model, latency_ms, stages, tools, artifacts)
@@ -2517,7 +2592,16 @@ export default defineEventHandler(async (event) => {
         // In the BeeZilla app on a computer, the folder of files follows (localFolder.ts): this chat
         // and anything it made are written there a little later, off the turn's path.
         mirrorSoon(sql, userId);
+        // Sent without a conversation: the turn made its own (server.ts).
+        if (!sessionId) answeringIn = (result as { sessionId?: string }).sessionId ?? null;
         return result;
+      }).finally(async () => {
+        // The person deleted this conversation while it was answering: what the turn wrote since
+        // goes with it. After the last write of the turn, however the turn ended.
+        if (answeringIn) {
+          await finishDeletion(sql, userId, answeringIn).catch((err) =>
+            console.warn("[buzzy/conversations] clearing after a turn failed:", err instanceof Error ? err.message : err));
+        }
       });
 
     // ── Voice lane: text + audio streamed as Server-Sent Events ────────
@@ -2527,6 +2611,7 @@ export default defineEventHandler(async (event) => {
     if (voice) {
       const encoder = new TextEncoder();
       const readout = new AbortController();
+      const spoken = speakingNow(userId, attemptId, readout);
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           let closed = false;
@@ -2595,6 +2680,7 @@ export default defineEventHandler(async (event) => {
             console.error("[buzzy/voice] turn failed:", err instanceof Error ? err.message : err);
             send("error", { error: "The voice turn failed. Try again — the text chat still works." });
           } finally {
+            spoken();
             clearInterval(beat);
             signal.removeEventListener("abort", disconnected);
             closed = true;
@@ -3210,32 +3296,8 @@ export default defineEventHandler(async (event) => {
     }
     const sql = await getSql();
     const due = await dueScheduledJobs(sql, 3);
-    const results: Array<{ id: string; draftId?: string; error?: string }> = [];
-    for (const job of due) {
-      try {
-        const userId = job.user_id;
-        const result = await chatLoop({
-          userId,
-          jobId: null,
-          sessionId: null,
-          message: job.prompt + "\n\n(This is a scheduled run — produce the draft; it will wait for approval.)",
-          jobContext: undefined,
-          companyName: null,
-          companyFacts: [],
-        });
-        if (result.ok && result.reply) {
-          const draftId = await saveScheduledDraft(sql, job, result.reply);
-          await markScheduledRun(sql, job, "draft created: " + draftId);
-          results.push({ id: job.id, draftId });
-        } else {
-          await markScheduledRun(sql, job, "run failed: " + (result.error ?? "unknown"));
-          results.push({ id: job.id, error: result.error ?? "unknown" });
-        }
-      } catch (err) {
-        await markScheduledRun(sql, job, "run threw: " + String(err));
-        results.push({ id: job.id, error: String(err) });
-      }
-    }
+    const results: ScheduledOutcome[] = [];
+    for (const job of due) results.push(await runScheduledJob(sql, job, { turn: chatLoop }));
     return { ok: true, ran: results.length, results };
   }
 
@@ -3627,13 +3689,10 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    try {
-      const pm = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${user.id} LIMIT 1`;
-      if (pm[0]?.mode === "lockdown") {
-        setResponseStatus(event, 403);
-        return { ok: false, error: "Reading web pages is off while privacy is set to Lockdown.", code: "lockdown" };
-      }
-    } catch { /* no table yet: not in Lockdown */ }
+    if (await lockdownNow(sql, user.id)) {
+      setResponseStatus(event, 403);
+      return { ok: false, error: "Reading web pages is off while privacy is set to Lockdown.", code: "lockdown" };
+    }
     const url = (queryValue(fullPath, "url") ?? "").trim().slice(0, 2000);
     if (!url) {
       setResponseStatus(event, 400);
@@ -3677,7 +3736,8 @@ export default defineEventHandler(async (event) => {
       return out.body;
     }
     const out = await getPrivacyModeReply(sql, user.id);
-    return out.body;
+    // Said before the mode is Lockdown too, so the page knows it the moment Lockdown is chosen.
+    return { ...out.body, lockdownVoice: await lockdownVoiceSays(sql, user.id) };
   }
 
   // ── /api/buzzy/model-prefs — the seven model controls, per account ────
@@ -3721,7 +3781,7 @@ export default defineEventHandler(async (event) => {
         key: "localOnly",
         label: "Private — stay on this machine",
         kind: "toggle",
-        hint: "only models that run here; nothing leaves your computer",
+        hint: "only AI models on this computer answer you; other parts, like looking on the web, can still go out",
       },
       {
         key: "provider",
@@ -3886,6 +3946,11 @@ export default defineEventHandler(async (event) => {
         body = parsed as Record<string, unknown>;
       }
     } catch { /* handled below */ }
+    const sql = await getSql();
+    if (await lockdownNow(sql, user.id)) {
+      setResponseStatus(event, 403);
+      return { error: `Reading a website is off in Lockdown, so nothing was opened. ${LOCKDOWN_WHERE}`, code: LOCKDOWN_CODE };
+    }
     const read = await readPublicWebsite(body.url);
     if (!read.ok) {
       setResponseStatus(event, read.code === "bad_url" || read.code === "blocked" ? 400 : 422);
@@ -3894,7 +3959,6 @@ export default defineEventHandler(async (event) => {
     const named = read.lines.find((l) => l.key === "name");
     const name = companyName(named?.value) || fallbackCompanyName(read.page);
     const id = `co_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
-    const sql = await getSql();
     const rows = await sql<CompanyRow>`
       INSERT INTO buzzy_companies (id, user_id, name, website)
       VALUES (${id}, ${user.id}, ${name}, ${read.page})
@@ -4251,7 +4315,9 @@ export default defineEventHandler(async (event) => {
             : "The provider didn't answer.";
         }
       }
-      return { ok: true, key: saved.summary, works, problem };
+      // What we believe its company does with what is sent is said once: at the side of the board, after the
+      // first conversation (privacyNotes.ts). Here only that it will be there.
+      return { ok: true, key: saved.summary, works, problem, noteWaits: (await noteForKey(sql, user.id)) !== null };
     }
     if (method === "DELETE") {
       await deleteKey(sql, user.id);
@@ -4282,14 +4348,21 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 400);
       return { ok: false, error: input.error, code: "bad_request" };
     }
+    const sql = await getSql();
+    const ownKey = await overrideFor(sql, user.id);
+    let onAi: AiRunner = (fn) => withLlmOverride(ownKey, fn);
+    try { onAi = await theirAiRunner(sql, user.id, onAi); } catch (e) {
+      if (!(e instanceof OwnKeyUnusable)) throw e;
+      setResponseStatus(event, 409);
+      return { ok: false, error: e.message, code: e.code };
+    }
     const quota = await reserveInference({ userId: user.id });
     if (!quota.ok) {
       await recordUsage({ userId: user.id, scope: "inference", units: 0, ms: 0, status: "refused", code: quota.code ?? "quota", model: null });
       setResponseStatus(event, quota.code === "plan_required" ? 402 : 429);
       return { ok: false, error: quota.error, code: quota.code, plan: quota.plan, limit: quota.limit, used: quota.used };
     }
-    const ownKey = await overrideFor(await getSql(), user.id);
-    return boardBuildResponse(input, (fn) => withLlmOverride(ownKey, fn));
+    return boardBuildResponse(input, onAi);
   }
 
   // ── /api/buzzy/board-recipes — recipes made from a whiteboard selection ──
@@ -4364,6 +4437,23 @@ export default defineEventHandler(async (event) => {
   // more. The person's own agents only; agents.ts has the rules (list, add, change,
   // remove, POST :id/identity, where they tell an agent its job, and the colonies that
   // agents are grouped into: POST/PATCH/DELETE colonies, PUT layout).
+  // (The Hive first: the window above BeeZilla in that strip. It reads the person's own lines and
+  // has no way to write one: agentTalk.ts keepExchange does that, inside a turn.)
+  if (path === "/api/buzzy/agents/talk") {   // not /api/buzzy/hive: hivePerson.nitro.ts answers there (vite.config.ts)
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    if (method !== "GET") {
+      setResponseStatus(event, 405);
+      return { ok: false, error: "Use GET.", code: "method_not_allowed" };
+    }
+    const sql = await getSql();
+    // In Lockdown the Hive shows nothing but that it is on; the lines are there again afterwards.
+    if (await hiveLocked(sql, user.id)) return { ok: true, locked: true, messages: [] };
+    return { ok: true, locked: false, messages: await listHive(sql, user.id, { after: queryValue(fullPath, "after"), limit: queryValue(fullPath, "limit") }) };
+  }
   if (path === "/api/buzzy/agents" || path.startsWith("/api/buzzy/agents/")) {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
     if (!user) {
@@ -4578,6 +4668,8 @@ export default defineEventHandler(async (event) => {
       const cascade: Record<string, number> = {};
       cascade.messages = (await sql`DELETE FROM buzzy_chat_messages WHERE user_id = ${user.id} AND job_id = ${id} RETURNING 1`).length;
       cascade.memory = (await sql`DELETE FROM buzzy_user_memory WHERE user_id = ${user.id} AND job_id = ${id} RETURNING 1`).length;
+      // What was asked of its music, in their own words (studio.ts).
+      cascade.music_changes = (await sql`DELETE FROM buzzy_music_edits WHERE user_id = ${user.id} AND job_id = ${id} RETURNING 1`).length;
       cascade.document_versions = (await sql`DELETE FROM buzzy_document_versions WHERE doc_id = ${docId} RETURNING 1`).length;
       cascade.documents = (await sql`DELETE FROM buzzy_documents WHERE id = ${docId} AND user_id = ${user.id} RETURNING 1`).length;
       return {
@@ -4729,7 +4821,8 @@ export default defineEventHandler(async (event) => {
             ftSource = accDoc ? accDoc.content : null;
           }
           if (ftSource && ftSource.trim()) {
-            const proposed = await proposeFollowThroughSteps({
+            // In Lockdown no model reads the document again: the steps come from its own words.
+            const proposed = (await lockdownNow(sql, user.id)) ? null : await proposeFollowThroughSteps({
               approvedText: ftSource,
               title: typeof rows[0].title === "string" ? String(rows[0].title) : null,
               callChat: (messages, o) =>
@@ -5601,7 +5694,7 @@ export default defineEventHandler(async (event) => {
     const modes = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${user.id} LIMIT 1`;
     if (modes[0]?.mode === "lockdown") {
       setResponseStatus(event, 403);
-      return { code: "privacy_lockdown", error: "Privacy is set to Lockdown, so nothing leaves BeeZilla. Switch privacy modes on the Talk bar if you want to share this document." };
+      return { code: "privacy_lockdown", error: "Lockdown is on, so documents are not shared. Switch privacy modes on the Talk bar if you want to share this one." };
     }
     // Retry idempotent (QA-16): an active link for the same doc+version is
     // returned, never duplicated.

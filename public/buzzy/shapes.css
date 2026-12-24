@@ -162,6 +162,16 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
 }
 .bz-search, .talk-field { --bz-tip: 14px; }
 @media (max-width: 640px) { .bz-search { --bz-tip: 12px; } .talk-field { --bz-tip: 10px; } }
+/* The Talk button and the box it fills belong together, so they fold into each other like a chain
+   (decided 2026-12-23): the button's point lies in a notch of the box, as deep as the point and as tall as the button, however tall the box grows. On a phone the button is a regular hexagon
+   with an upright side, so there is no point to take in. shapes.js draws the box's line along the same notch. */
+@media (min-width: 641px) {
+  .talk-btn + .talk-field {
+    margin-inline-start: calc(4px - var(--bz-tip) - .6rem);   /* 4px apart, as in a chain; .6rem is the bar's gap (talk.html) */
+    padding-inline-start: calc(var(--bz-tip) + .95rem);
+    clip-path: polygon(0 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, 0 100%, 0 var(--tb-h), var(--bz-tip) calc(var(--tb-h) / 2)) !important;
+  }
+}
 /* The smallest phones: shallow points and a thin margin, so the hint keeps its whole sentence; a wider
    margin once there are several lines, since the first and last sit beside the slants. */
 @media (max-width: 400px) {
@@ -221,13 +231,50 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   }
 }
 
+/* Things that belong together fold into each other (decided 2026-12-23): a point that lies in a
+   notch shows that two parts are connected. Put bz-chain on the row
+   that holds them: every part after the first is cut in exactly as deep as the point before it, and they lie
+   in each other with a thin gap between. The row's own two ends point outward, like a button on its own
+   ("Start with BeeZilla"), so the whole row is one shape (decided 2026-12-23). It works for two to seven parts of any kind (a
+   button, a link, a box round a field). A row with no room left goes on below, and its first part keeps its
+   indent, so it still reads as going on. bz-chain-even gives every part the same width; --bz-chain-tip on
+   the row is how deep the points are. Parts that stand under each other on a phone
+   (bz-chain-upright-phone) are each a whole button, outward on both sides. The rule for when to use it: docs/BEEZILLA-SCREEN-RULES.md. */
+/* How deep, how far apart and whether it may wrap is the row's own to say: zero specificity, because this
+   sheet is loaded after a page's own. */
+:where(.bz-chain) { --bz-chain-tip: 14px; --bz-chain-gap: 4px; flex-wrap: wrap; row-gap: 6px; }
+.bz-chain {
+  display: flex; align-items: stretch;
+  padding-inline-start: calc(var(--bz-chain-tip) - var(--bz-chain-gap));
+}
+.bz-chain > * {
+  --bz-tip: var(--bz-chain-tip);
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  min-height: 44px; margin: 0; margin-inline-start: calc(var(--bz-chain-gap) - var(--bz-chain-tip));
+  padding: .4em calc(var(--bz-tip) + .5em);
+  clip-path: polygon(0 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, 0 100%, var(--bz-tip) 50%) !important;
+}
+.bz-chain > :first-child { clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important; }
+.bz-chain-even > * { flex: 1 1 0; min-width: 0; }
+@media (max-width: 760px) {
+  .bz-chain-upright-phone { flex-direction: column; flex-wrap: nowrap; }
+  .bz-chain-upright-phone > * + * {
+    clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important;
+  }
+}
+/* High-contrast mode repaints every fill the same, and an indent drawn by its fill is gone: plain boxes. */
+@media (forced-colors: active) {
+  .bz-chain { padding-inline-start: 0; column-gap: 4px; }
+  .bz-chain > *, .bz-chain > :first-child, .bz-chain > * + * { clip-path: none !important; margin-inline-start: 0; }
+}
+
 /* Labels start beyond the points; regular icon hexagons and tabs keep their size. */
 :where(button, [data-bz-shaped-button], input[type="button"], input[type="submit"], input[type="reset"],
   a[class*="btn"], a[class*="button"], a[class*="chip"], select):not(
-  :has(> svg:only-child), :has(> img:only-child), [aria-label*="Close"], [aria-label*="close"],
+  .bz-more-list > button, :has(> svg:only-child), :has(> img:only-child), [aria-label*="Close"], [aria-label*="close"],
   [aria-label*="Zoom"], [aria-label*="zoom"], .talk-icon, .bzcm-x, .bzap-x, .bzh-x, #bzGear,
   .wb-tool, .wb-zoom button, #toolbar .tool, .bz-hex-icon, .bz-totop, .bzb-row, .bzag-add, #bzAgentsTab, .bzb-ex-name, .bzb-ex-chev,
-  [role="tab"], .bz-tabs > button, .bz-places > button) {
+  [role="tab"], .bz-tabs > button, .bz-places > button, .bz-chain > *) {
   padding-inline: calc(var(--bz-tip) + var(--bz-control-padding)) calc(var(--bz-tip-end, var(--bz-tip)) + var(--bz-control-padding)) !important;
 }
 
@@ -238,7 +285,7 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
 
 /* Text-only navigation stays a tab, with its existing underline and hit area; so do the rows of
    Memory's folder window, like a computer's folder tree (a name with an icon, not a button box). */
-:where([role="tab"], .bz-tabs > button, .bz-places > button, .bzb-ex-name, .bzb-ex-chev) {
+:where([role="tab"], .bz-tabs > button, .bz-places > button, .bz-more-list > button, .bzb-ex-name, .bzb-ex-chev) {
   clip-path: none !important;
 }
 

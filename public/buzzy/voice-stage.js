@@ -34,8 +34,8 @@
  *  - The face top-left is the real brand art (revision6 expressions), switched by
  *    what BeeZilla is doing — content, listening, thinking, working, talking, done.
  *    Nothing is drawn over it, and it does not blink.
- *  - No More menu: the paper clip and privacy sit on the Talk bar, New conversation
- *    on the board and in History, and "Your AI key" (the person's own provider key,
+ *  - The paper clip and privacy sit on the Talk bar, New conversation on the board and
+ *    in History, and "Your AI key" (the person's own provider key,
  *    in the cloud version too) behind the settings gear.
  *  - Anything dragged anywhere on the site can go on the board: while a drag is on,
  *    a drop strip shows at the top of the window (bzDropStrip below).
@@ -63,11 +63,17 @@
   var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   function state() { return window.bzVoice || {}; }
   // "armed": a voice session is on and waiting for you between turns (talk.html).
-  function voiceOn() { var v = state(); return !!(v.mic || v.armed || v.speaking || v.sending); }
+  function voiceOn() { var v = state(); return !!(v.mic || v.live || v.armed || v.speaking || v.sending); }
 
   // ── What the voice is doing, said where you would type ──────────────
   // The words themselves go into the box (talk.html's dictation); while it is empty
   // the hint says what is happening and what the button does next.
+  // Live voice (live-voice.js) has no Send: the hint says whose turn it is, and the words
+  // it has heard show here until they become a message.
+  var LIVE_HINTS = {
+    listening: "Live. Just talk.", hearing: "Listening…", thinking: "Thinking…",
+    speaking: "BeeZilla is talking. Talk over it any time.", held: "Go ahead.", muted: "Muted.",
+  };
   var restingPlaceholder = null;
   function paintWords() {
     if (!input) return;
@@ -81,6 +87,7 @@
     }
     if (restingPlaceholder === null) restingPlaceholder = input.getAttribute("placeholder") || "";
     var words = v.note ? v.note
+      : v.live ? (v.liveCaption ? "“" + v.liveCaption + "”" : LIVE_HINTS[v.liveState] || "")
       : v.speaking ? "BeeZilla is talking. Press Pause to stop it."
         : v.sending ? "Thinking…"
           : v.paused ? "Paused. Press Continue when you're ready."
@@ -94,7 +101,7 @@
   var meter = { stream: null, ctx: null, src: null, an: null, buf: null };
   function micLevel() {
     var v = state();
-    var stream = v && v.mic && v.micStream;
+    var stream = v && (v.live ? v.liveMic && v.liveState !== "muted" && v.liveMic.stream : v.mic && v.micStream);
     if (!stream) { dropMeter(); return 0; }
     if (meter.stream !== stream) {
       dropMeter();
@@ -107,9 +114,10 @@
         meter.src.connect(meter.an);
         meter.buf = new Float32Array(meter.an.fftSize);
         meter.stream = stream;
-        if (meter.ctx.state === "suspended") Promise.resolve(meter.ctx.resume()).catch(function () {});
       } catch (_) { dropMeter(); return 0; }
     }
+    // Nothing is drawn while the screen is off, so this is the first look after a phone was locked.
+    if (meter.ctx.state !== "running") Promise.resolve(meter.ctx.resume()).catch(function () {});
     meter.an.getFloatTimeDomainData(meter.buf);
     var sum = 0;
     for (var i = 0; i < meter.buf.length; i++) sum += meter.buf[i] * meter.buf[i];
@@ -172,7 +180,7 @@
     if (v.speaking) return "talking";
     if (Object.keys(running).length) return "working";
     if (v.sending || $("thinkingIndicator")) return "thinking";
-    if (v.mic || v.armed) return "listening";
+    if (v.mic || v.live || v.armed) return "listening";
     return "idle";
   }
   function paintFace() {
@@ -216,6 +224,8 @@
   // opens the board. It opens once the person presses Talk to BeeZilla in this page.
   var asked = false;
   micBtn.addEventListener("click", function () { asked = true; }, true);
+  var liveBtn = $("liveBtn");
+  if (liveBtn) liveBtn.addEventListener("click", function () { asked = true; }, true);
   // The conversation on screen in THIS tab (talk.html): bz_session_id is shared by every
   // tab, so another tab opening Talk or History used to swap this tab's board under a
   // reply still on its way. The shared id stays for pages without Talk's own.
@@ -262,16 +272,27 @@
       nb.addEventListener("click", function () { fresh.click(); });
       tools.insertBefore(nb, tools.firstChild);
     }
-    // The real controls move with their listeners and privacy state intact.
-    // Keep the same tab order: message, paper, privacy, board actions.
-    var extras = composer.querySelector(".talk-extras");
-    if (tools && extras) tools.insertBefore(extras, tools.firstChild);
+    // Beside the board's own buttons: Live voice and the paper clip (the real ones, so their listeners come along)
+    // and Share, for this board. The privacy mode is NOT here: it holds for
+    // the whole account, and only sharing is chosen board by board (decided 2026-12-23). It stays in the Talk bar, out of
+    // sight while the bar sits on a board (oneboard.css), and Share links to it.
+    var clip = $("paperToggle");
+    if (tools) {
+      var near = document.createElement("span");
+      near.className = "wb-near";
+      if (liveBtn) near.appendChild(liveBtn);
+      if (clip) near.appendChild(clip);
+      if (window.BeeZillaBoardShare) near.appendChild(window.BeeZillaBoardShare.button(function () { return boardKey; }));
+      tools.insertBefore(near, tools.firstChild);
+    }
   }
   function unmountBoard() {
     if (!board) return;
-    var extras = board.root.querySelector(".wb-tools > .talk-extras");
-    var bar = composer.querySelector(".talk-bar");
-    if (bar && extras) bar.insertBefore(extras, bar.querySelector(".talk-drop-hint"));
+    if (window.BeeZillaBoardShare) window.BeeZillaBoardShare.close();   // it is about this board
+    var clip = board.root.querySelector(".wb-near > #paperToggle");
+    var extras = composer.querySelector(".talk-extras");
+    if (clip && extras) extras.insertBefore(clip, extras.firstChild);
+    if (liveBtn && extras) extras.insertBefore(liveBtn, extras.firstChild);
     if (start) start.appendChild(composer);
     if (threadCol && parking) parking.appendChild(threadCol);
     try { board.destroy(); } catch (_) { /* best effort */ }
@@ -405,6 +426,7 @@
   window.__bzClearRunning = function () { running = {}; paintFace(); };
   window.__bzTurnDone = function (data) {
     running = {};
+    if (window.BeeZillaPrivacyNotes) window.BeeZillaPrivacyNotes.refresh();
     if (!data) { paintFace(); return; }
     // Bots talked to each other this turn (agentTalk.ts): an open bot panel reads its sessions
     // again, so this conversation shows there at once with both faces.
@@ -689,7 +711,7 @@
       '<label class="ob-field ob-custom" hidden><span>Address (https://…)</span><input name="baseUrl" type="url" placeholder="https://api.example.com/v1" autocomplete="off" /></label>' +
       '<label class="ob-field"><span>API key</span><input name="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key" /></label>' +
       '<label class="ob-field"><span>Model (optional)</span><input name="model" type="text" autocomplete="off" spellcheck="false" placeholder="The model name your provider uses" /></label>' +
-      '<p class="ob-dialog-note">Talking out loud still uses BeeZilla\'s own voice service. Pictures, music and 3D use BeeZilla\'s makers.</p>' +
+      '<p class="ob-dialog-note">Talking out loud still uses BeeZilla\'s own voice service; in Lockdown it uses your OpenRouter key, or is off with any other. Pictures, music and 3D use BeeZilla\'s makers.</p>' +
       '<p class="ob-key-msg" role="status" aria-live="polite"></p>' +
       '<div class="ob-dialog-row"><button type="submit" class="ob-primary">Test and save</button>' +
       '<button type="button" class="ob-forget" hidden>Remove my key</button></div>' +
@@ -714,7 +736,11 @@
     // Only its X or Esc closes it: a click on the page around it does nothing, so a key
     // half-pasted is never lost by accident (owner, 2026-11-21: "no click-outside-to-close").
     sel.addEventListener("change", function () { custom.hidden = sel.value !== "custom"; });
+    var seen = false;
     function paintNow(k) {
+      // After the first look it was saved or removed here: Lockdown's voice may change with it (privacy.js).
+      if (seen) window.dispatchEvent(new CustomEvent("bz:ai-key"));
+      seen = true;
       if (k && k.saved) {
         now.textContent = "In use: your key ending " + k.hint + (k.model ? " · model " + k.model : "") + ".";
         forget.hidden = false;
@@ -758,7 +784,9 @@
         paintNow(j.key);
         msg.textContent = j.works === false
           ? "Saved, but it didn't work yet: " + (j.problem || "the provider said no") + " BeeZilla keeps using it until you fix or remove it."
-          : "Saved and working. BeeZilla now answers on your key.";
+          : "Saved and working. BeeZilla now answers on your key." +
+            // The note itself is said once: beside the board, after the first conversation (privacy-notes.js).
+            (j.noteWaits ? " Once you've talked with it, a note about this company's terms waits beside your board." : "");
       }).catch(function () { go.disabled = false; msg.textContent = "Couldn't reach BeeZilla — check the connection."; });
     });
     forget.addEventListener("click", function () {

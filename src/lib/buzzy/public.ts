@@ -28,6 +28,9 @@ export { clientIp, UNKNOWN_IP } from "./feedback";
 // Plans and quotas — whose request is allowed which model, voice or minute.
 export { checkQuota, getEntitlement, recordUsage, reserveInference } from "./entitlements";
 
+// The account's Lockdown, which every gateway that reaches out keeps too.
+export { LOCKDOWN_CODE, LOCKDOWN_WHERE, lockdownNow } from "./lockdown";
+
 // Music generation behind that entitlements gate.
 export { gatedMusic, musicConfigured } from "./music";
 

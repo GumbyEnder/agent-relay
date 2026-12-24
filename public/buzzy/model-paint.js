@@ -225,7 +225,7 @@ export function fillChannel(data, mask, channel, value) {
   return count;
 }
 
-const LOCKDOWN_SAYS = "Lockdown is on, and nothing leaves BeeZilla in that mode, so the picture maker cannot repaint this. " +
+const LOCKDOWN_SAYS = "Lockdown is on, so the picture maker cannot repaint this: pictures are not sent to it in that mode. " +
   "Colours, glass, shiny or matte finishes and “remove it” still work. The privacy control on the Talk bar switches Lockdown off.";
 const FINISH_NOT = "this part's material is flat-shaded or uses an older material type, so shininess has no effect on it";
 const MAX_TEXELS = 8192 * 8192;

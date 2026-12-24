@@ -313,6 +313,8 @@
       return cache.files;
     });
   }
+  /** The recipe an address asked for, until the list is there. */
+  var showRecipe = "";
   function boardRecipes(force) {
     if (cache.boardRecipes && !force) return Promise.resolve(cache.boardRecipes);
     return getJSON("/api/buzzy/board-recipes").then(function (j) {
@@ -832,6 +834,7 @@
     // (the failure text says "press the bot again").
     if (hist !== h || !id || (id === h.sel && h.loaded && !h.failed)) return;
     h.sel = id;
+    h.asking = null;
     h.cat = "all"; // switching bot starts from everything
     paintHistBots(h);
     paintHistDrafts(h);
@@ -939,6 +942,125 @@
 
   var PIN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 3.5h6l-.9 5.2 3 3.3v1.8H6.9V12l3-3.3zM12 13.8v6.7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
+  var BIN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.5 6.5h15M9.5 6.5v-2h5v2M6.5 6.5l1 13h9l1-13M10 10v6M14 10v6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  // ── Deleting a conversation ─────────────────────────────────────────────
+  // The row turns into the question, with the server's own words for what goes and what stays
+  // (deleteConversation.ts). Delete shows only once those words are there; Keep and Esc put the row
+  // back. h.asking: { id, says, error, busy }, one question at a time.
+  function delQuestion(a, title) {
+    var list = function (head, items) {
+      return '<p class="bz-del-head">' + head + "</p><ul>" + (items || []).map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul>";
+    };
+    return '<div class="ob-item bz-del-ask" role="group" tabindex="-1" aria-labelledby="bzDelAsk">' +
+      '<div class="ob-item-main"><p class="ob-item-title" id="bzDelAsk">' + esc("Delete “" + title + "” for good?") + "</p>" +
+      (a.says ? list("Goes, and can't be brought back", a.says.goes) + list("Stays", a.says.stays)
+        : a.error ? "" : '<p class="ob-item-sub">Checking what goes with it…</p>') +
+      (a.error ? '<p class="bz-del-error" role="alert">' + esc(a.error) + "</p>" : "") + "</div>" +
+      '<div class="ob-item-tools">' +
+      (a.says ? '<button type="button" class="bz-del-yes" data-del-yes="1"' + (a.busy ? " disabled" : "") + ">" + (a.busy ? "Deleting…" : "Delete") + "</button>"
+        : a.error ? '<button type="button" data-del-again="1">Try again</button>' : "") +
+      '<button type="button" class="ob-go" data-del-keep="1"' + (a.busy ? " disabled" : "") + ">Keep</button></div></div>";
+  }
+  function delSel(id) { return '[data-del="' + String(id).replace(/["\\]/g, "\\$&") + '"]'; }
+  // Redrawn in place: same scroll, and the focus where the keyboard goes on from (or on the note).
+  function repaintHist(h, sel, note) {
+    var y = window.scrollY;
+    paintHistList(h, note);
+    try { window.scrollTo(0, y); } catch { /* best effort */ }
+    var at = (sel && h.listEl.querySelector(sel)) || (note ? h.listEl.querySelector(".bz-hist-note") : null);
+    if (at && at.focus) at.focus();
+  }
+  function histTitle(h, id) {
+    var s = h.sessions.filter(function (x) { return x.id === id; })[0];
+    return (s && s.title) || "Untitled conversation";
+  }
+  function askDelete(h, id) {
+    if (!h.loaded || (h.asking && h.asking.busy)) return;
+    var a = h.asking = { id: id, says: null, error: "", busy: false };
+    repaintHist(h, "[data-del-keep]");
+    var mine = function () { return hist === h && h.asking === a; };
+    fetch("/api/buzzy/conversations/" + encodeURIComponent(id) + "/deleting", { credentials: "same-origin", headers: { Accept: "application/json" } })
+      .then(function (r) { return r.json().catch(function () { return null; }).then(function (j) { return { status: r.status, j: j }; }); })
+      .then(function (res) {
+        if (!mine()) return;
+        if (res.status === 404) { conversationGone(h, id, "That conversation is no longer there."); return; }
+        if (res.status === 200 && res.j && Array.isArray(res.j.goes) && Array.isArray(res.j.stays)) a.says = res.j;
+        else a.error = res.status === 401 ? "You are signed out. Sign in again to delete conversations." : "Could not check what goes with it. Try again.";
+        repaintHist(h, "[data-del-keep]");
+      }, function () {
+        if (!mine()) return;
+        a.error = "Could not check what goes with it. Check the connection and try again.";
+        repaintHist(h, "[data-del-keep]");
+      });
+  }
+  function keepAsked(h) {
+    var a = h.asking;
+    if (!a || a.busy) return;
+    h.asking = null;
+    repaintHist(h, delSel(a.id));
+  }
+  function deleteAsked(h) {
+    var a = h.asking;
+    if (!a || !a.says || a.busy) return;
+    var title = histTitle(h, a.id);
+    a.busy = true;
+    a.error = "";
+    repaintHist(h, ".bz-del-ask");
+    var failed = function (status) {
+      a.busy = false;
+      a.error = status === 401 ? "You are signed out. Sign in again to delete conversations."
+        : "That didn't work. Check the connection and try again.";
+      if (hist === h && h.asking === a) repaintHist(h, "[data-del-yes]");
+    };
+    fetch("/api/buzzy/conversations/" + encodeURIComponent(a.id), {
+      method: "DELETE",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ confirm: true }),
+    }).then(function (r) {
+      if (r.status === 200) conversationGone(h, a.id, "Deleted: " + title);
+      else if (r.status === 404) conversationGone(h, a.id, "That conversation is no longer there.");
+      else failed(r.status);
+    }, function () { failed(0); });
+  }
+  // It is gone from the account: its row goes, this browser's copies go, and a page that shows it
+  // starts a new conversation.
+  function conversationGone(h, id, note) {
+    var shown = window.bzTabSession ? window.bzTabSession() === id : false;
+    if (shown) { var fresh = document.getElementById("newSessionBtn"); if (fresh) fresh.click(); }
+    clearCopies(id);
+    // The board on screen is put away a moment later (voice-stage.js) and writes itself down once more.
+    if (shown) [2500, 8000].forEach(function (ms) {
+      setTimeout(function () { if (!window.bzTabSession || window.bzTabSession() !== id) clearCopies(id); }, ms);
+    });
+    h.sessions = h.sessions.filter(function (x) { return x.id !== id; });
+    if (h.asking && h.asking.id === id) h.asking = null;
+    if (hist !== h || current !== "history" || !h.loaded) return;
+    paintHistCats(h);
+    repaintHist(h, null, note);
+  }
+  // What this browser kept of it (whiteboard.js): its board, with the copies set aside beside it
+  // ("~"), the note that its core identity was drafted, and which conversation was open last.
+  function clearCopies(id) {
+    var key = "bz.board." + id;
+    try {
+      for (var i = localStorage.length - 1; i >= 0; i--) {
+        var k = localStorage.key(i);
+        if (k && (k === key || k.indexOf(key + "~") === 0 || k === "bz.board.identity." + id)) localStorage.removeItem(k);
+      }
+      if (localStorage.getItem("bz_session_id") === id) localStorage.removeItem("bz_session_id");
+    } catch (_) { /* private mode: nothing was kept */ }
+  }
+  // Esc keeps it, from anywhere in History (a window open on top of it has the focus, and its own Esc).
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || e.defaultPrevented || !hist || !hist.asking || current !== "history") return;
+    var at = document.activeElement;
+    if (at && at !== document.body && !pane.contains(at)) return;
+    e.preventDefault();
+    keepAsked(hist);
+  });
+
   function paintHistList(h, note) {
     var listEl = h.listEl;
     var name = histBot(h, h.sel).name || "this bot";
@@ -956,6 +1078,7 @@
       return;
     }
     listEl.innerHTML = html + shown.slice(0, 60).map(function (c) {
+      if (h.asking && h.asking.id === c.id) return delQuestion(h.asking, c.title || "Untitled conversation");
       var n = c.messageCount != null ? c.messageCount + " message" + (c.messageCount === 1 ? "" : "s") : "";
       // Drag a conversation onto the Idea Board: it lands as a note with its gist.
       var card = { kind: "note", title: String(c.title || "Conversation").slice(0, 120), body: String(c.summary || n || "").slice(0, 600) };
@@ -974,6 +1097,7 @@
         '<p class="ob-item-sub">' + esc(c.summary || n) + "</p></div>" +
         '<div class="ob-item-tools"><button type="button" class="bz-pin" data-pin="' + esc(c.id) + '" aria-pressed="' + pinned +
         '" aria-label="' + esc("Pin to the top: " + rowTitle) + '" title="' + pinTip + '">' + PIN_SVG + "</button>" +
+        '<button type="button" class="bz-pin bz-del" data-del="' + esc(c.id) + '" aria-label="' + esc("Delete " + rowTitle) + '" title="Delete">' + BIN_SVG + "</button>" +
         '<button type="button" class="ob-go" data-open="' + esc(c.id) + '" aria-label="' + esc("Open " + rowTitle) + '">Open</button>' +
         // In the BeeZilla app on a computer, the chat is also a file (localFolder.ts): show it there.
         '<button type="button" class="ob-go ob-folder" data-folder="' + esc(c.id) + '" aria-label="' + esc("Show in folder: " + rowTitle) + '"' +
@@ -1155,6 +1279,7 @@
         sel: histFocusId(),   // starts on the bot in use
         seen: histFocusId(),  // the bot Talk last had, so a switch in the left strip is noticed
         cat: "all",
+        asking: null,         // the conversation the person is asked about deleting
         sessions: [],
         categories: [],
         failed: false,
@@ -1174,6 +1299,13 @@
       h.listEl.addEventListener("click", function (e) {
         var pin = e.target.closest ? e.target.closest("[data-pin]") : null;
         if (pin) { pinSession(h, pin.getAttribute("data-pin")); return; }
+        var del = e.target.closest ? e.target.closest("[data-del], [data-del-yes], [data-del-again], [data-del-keep]") : null;
+        if (del) {
+          if (del.hasAttribute("data-del-yes")) deleteAsked(h);
+          else if (del.hasAttribute("data-del-keep")) keepAsked(h);
+          else askDelete(h, del.getAttribute("data-del") || (h.asking && h.asking.id));
+          return;
+        }
         var fb = e.target.closest ? e.target.closest("[data-folder]") : null;
         if (fb) { showChatInFolder(fb); return; }
         var b = e.target.closest ? e.target.closest("[data-open]") : null;
@@ -1195,6 +1327,7 @@
         var b = e.target.closest ? e.target.closest("[data-cat]") : null;
         if (!b) return;
         h.cat = b.getAttribute("data-cat");
+        if (h.asking && !h.asking.busy) h.asking = null;
         paintHistCats(h);
         paintHistList(h);
       });
@@ -1237,13 +1370,16 @@
           var steps = (rc.graph && rc.graph.nodes || []).filter(function (n) { return n.kind === "skill"; }).length;
           var card = { kind: "note", title: String(rc.name || "Recipe").slice(0, 120), body: "Recipe: " + steps + " step" + (steps === 1 ? "" : "s") + ". Recipes → Put on board brings back every step." };
           return '<div class="ob-item ob-drag" draggable="true" data-bz-card="' + esc(JSON.stringify(card)) + '"><div class="ob-item-main"><p class="ob-item-title">' + esc(rc.name) + "</p>" +
-            '<p class="ob-item-sub">' + steps + " step" + (steps === 1 ? "" : "s") + " · made on your Idea Board</p></div>" +
+            '<p class="ob-item-sub">' + steps + " step" + (steps === 1 ? "" : "s") + (/^brc_hive_/.test(rc.id) ? " · from the Hive" : " · made on your Idea Board") + "</p>" +
+            '<div class="ob-read" id="obRead' + i + '" hidden></div></div>' +
             '<div class="ob-item-tools"><button type="button" class="ob-go" data-run="' + i + '">Run</button>' +
+            '<button type="button" data-read="' + i + '" aria-expanded="false" aria-controls="obRead' + i + '">Read</button>' +
             '<button type="button" data-put="' + i + '">Put on board</button><button type="button" data-del="' + i + '">Delete</button></div></div>';
         }).join("");
         mine.addEventListener("click", function (e) {
           var b = e.target.closest ? e.target.closest("button") : null;
           if (!b) return;
+          if (b.hasAttribute("data-read")) { readRecipe(b, list[Number(b.getAttribute("data-read"))]); return; }
           var idx = Number(b.getAttribute("data-run") || b.getAttribute("data-put") || b.getAttribute("data-del"));
           var rc = list[idx];
           if (!rc) return;
@@ -1255,6 +1391,15 @@
               .then(function () { cache.boardRecipes = null; select("recipes"); });
           }
         });
+        // Asked for by its address (bzShowRecipe): unfolded, and in sight.
+        var at = showRecipe ? list.findIndex(function (rc) { return rc.id === showRecipe; }) : -1;
+        showRecipe = "";
+        var read = at < 0 ? null : mine.querySelector('[data-read="' + at + '"]');
+        if (!read) return;
+        readRecipe(read, list[at]);
+        var item = read.closest(".ob-item");
+        read.focus({ preventScroll: true });
+        item.scrollIntoView({ block: "start", behavior: window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       });
       recipes().then(function (list) {
         // #199 / #200 / #201: the configured journeys are startable, not Drops
@@ -1458,6 +1603,8 @@
     orchestrate: "orchestrate",
     // CR-48: the Planner is a full page in the row too.
     planner: "planner",
+    // The Hive has its place in the row (issue #874).
+    hive: "hive",
   };
   var places = document.querySelector("#bzPlaces .bz-places");
   function paintPlaces() {
@@ -1523,7 +1670,8 @@
   });
   tabs.addEventListener("keydown", function (e) {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-    var all = Array.prototype.slice.call(tabs.querySelectorAll("[data-tab]"));
+    // Only the tabs in sight: the others are under More (places.js).
+    var all = Array.prototype.slice.call(tabs.querySelectorAll("[data-tab]")).filter(function (b) { return !b.hidden; });
     var at = all.findIndex(function (b) { return b === document.activeElement; });
     if (at < 0) at = all.findIndex(function (b) { return b.getAttribute("data-tab") === current; });
     var next = all[(at + (e.key === "ArrowRight" ? 1 : all.length - 1)) % all.length];
@@ -1533,6 +1681,25 @@
   });
 
   window.bzBrowseSelect = function (name) { choose(name); };
+  /** Unfold a recipe where it stands, every step in its order, or fold it again. */
+  function readRecipe(btn, rc) {
+    var box = document.getElementById(btn.getAttribute("aria-controls"));
+    if (!box || !rc) return;
+    var open = box.hidden;
+    if (open && !box.innerHTML) {
+      var nodes = (rc.graph && rc.graph.nodes) || [], n = 0;
+      (rc.order || []).map(function (id) { return nodes.filter(function (x) { return x.id === id; })[0]; }).concat(rc.order ? [] : nodes).forEach(function (x) {
+        if (!x) return;
+        var head = x.kind === "skill" ? "Step " + (n += 1) + ": " + (x.title || "") : x.kind === "output" ? "What comes out: " + (x.title || "") : x.kind === "agent" ? "How to work" : x.title || "Note";
+        box.innerHTML += "<h4>" + esc(head) + "</h4>" + (x.body ? "<p>" + esc(x.body) + "</p>" : "");
+      });
+    }
+    box.hidden = !open;
+    btn.textContent = open ? "Close" : "Read";
+    btn.setAttribute("aria-expanded", String(open));
+  }
+  // /buzzy/talk?recipe=<id>: where the Hive page and BeeZilla's replies send somebody who got a recipe.
+  window.bzShowRecipe = function (id) { showRecipe = String(id || ""); closeSearch(); choose("recipes"); };
   window.addEventListener("bz:chat-drafts", function () {
     if (current === "history" && hist) paintHistDrafts(hist);
   });
@@ -1556,6 +1723,12 @@
   // Every visit opens on Inspiration (owner, 2026-11-20: "The tab in question should
   // be Inspiration by default"). The last place you chose is no longer reopened.
   select("inspiration");
+  var recipeAsked = null;
+  try { recipeAsked = onTalk() ? new URLSearchParams(location.search).get("recipe") : null; } catch (_) { /* old browsers */ }
+  if (recipeAsked) {
+    try { history.replaceState(history.state, "", "/buzzy/talk"); } catch (_) { /* best effort */ }
+    window.bzShowRecipe(recipeAsked);
+  }
   window.addEventListener("load", function () {
     if (current === "inspiration" && !mounted && window.BeeZillaInspiration) select("inspiration");
   });

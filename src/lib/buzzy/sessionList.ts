@@ -2,6 +2,7 @@
  * The History tab's session list and the pin/rename update, kept apart from the route so a
  * hermetic test can run the real SQL on PGlite (scripts/test-session-list.ts).
  */
+import { PRIVATE_TITLE, workOnly } from "./privacyFirst";
 import { categorize, categoryOf } from "./sessionCategories";
 
 type Sql = { query: <T = Record<string, unknown>>(text: string, params?: unknown[]) => Promise<T[]> };
@@ -65,7 +66,8 @@ export function pinFields(r: Record<string, unknown>): {
 } {
   const stored = typeof r.category === "string" && r.category ? r.category : null;
   // Not stored yet: work it out from what the row says (never written back by a read).
-  const key = stored ?? categorize([r.title, r.summary, r.preview].filter((v) => typeof v === "string").join(" "));
+  // Nothing private is filed under a subject (#874), here either.
+  const key = stored ?? categorize(r.title === PRIVATE_TITLE ? "" : workOnly([r.title, r.summary, r.preview].filter((v) => typeof v === "string").join("\n")).text);
   const cat = categoryOf(key);
   const pinnedAt = r.pinned_at ?? null;
   return {
