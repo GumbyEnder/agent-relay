@@ -227,6 +227,26 @@ f = (await A.talkById(sql, FAY, f.id))!;
 const all = async (who: string) => { const h = await honeyOf(sql, who); return h.wallet! + h.held; };
 check("what turns out bad after it was paid goes back, and so does the money", f.state === "done" && /gave it back/.test(f.outcome) && (await all(FAY)) === 100 && (await listSkills(sql, FAY)).length === 0, `${f.outcome} ${await all(FAY)}`);
 
+// Two people offer the same thing. Once she has it, nobody asks her to buy it again.
+{
+  const LEE = "lee_1";
+  await person(LEE, "Lee Marsh", [["hello"], ["again"]]);
+  const one = await HAL.offer("Folding paper boats", "Boats from one sheet, in six folds.", { honey: 5 });
+  const two = await HAL.offer("Paper boats that float, by folding", "Boats that stay dry, in eight folds.", { honey: 6 });
+  await goal(LEE, "folding paper boats");
+  await round(LEE);
+  await HAL.answer(one.mask, 5, "Folding paper boats"); await HAL.answer(two.mask, 6, "Paper boats that float");
+  await round(LEE);
+  const first = (await asks(LEE))[0]!;
+  await yes(LEE); await round(LEE);
+  await HAL.hive.putGoods(one.mask, (await A.talksOf(sql, LEE)).find((t) => t.card.id === one.card.id)!.id, { kind: "skill", body: GOOD });
+  await round(LEE);
+  const met = (await A.goalsOf(sql, LEE))[0]!;
+  check("with two offers for one need, a yes to one is the end of the other: she isn't asked twice", first?.honey === 5 && met.state === "done" && (await asks(LEE)).length === 0 && (await count("buzzy_approvals", `user_id = '${LEE}' AND category = 'spend_honey'`)) === 1, JSON.stringify([first?.honey, met.state, await asks(LEE)]));
+  await round(LEE);
+  check("and the other talk ends", (await A.talksOf(sql, LEE, true)).length === 0 && (await listSkills(sql, LEE)).length === 1);
+}
+
 const { hiveStatusForTalk } = await import("../src/lib/buzzy/hivePerson");
 const trap3 = await HAL.offer(`Third photos ${MARK}`, `${MARK} again, with more light.`, { honey: 5 });
 await ask(FAY, trap3.card.id);
@@ -424,6 +444,15 @@ await round(KIM);
 const kimSkills = (await listSkills(sql, KIM)).length;
 await answerAsk(sql, KIM, (await asks(KIM))[0]!.id, "no"); await round(KIM);
 check("a no to an idea of BeeZilla's own leaves nothing behind", kimSkills === 1 && (await listSkills(sql, KIM)).length === 0);
+
+// How they do it is in all they said about it, not only in the first lines.
+const LIV = "liv_1";
+await person(LIV, "Liv Aas", [
+  ["Make a poster for the market", "Start with the date, as big as it goes", "Then one drawing and nothing behind it", "Now read it from the other side of the room", "Take out every word that isn't needed", "My doctor says my blood pressure is too high"],
+  ["What is the weather like today", "And what about tomorrow then", "And the day after that one", "And next week, will it rain"],
+]);
+const how = (await A.workOf(sql, LIV, await (await import("../src/lib/buzzy/privacyFirst")).whoIs(sql, LIV), "Posters for a market")).text;
+check("a method is learned from everything they said about it, still without what is private", how.includes("Take out every word") && !/doctor|blood/.test(how) && !how.includes("will it rain"), how);
 
 // ── Lockdown, and stopping ───────────────────────────────────────────────
 await setMode(sql, DAN, { mode: "lockdown" });

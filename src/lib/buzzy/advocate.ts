@@ -325,6 +325,7 @@ const AGAIN = /^(?:again|no\b|not (?:like|that|quite)|change|make it|redo|try ag
 /**
  * What the person has been working on, as a few lines a model can read. Private things never get in:
  * a message with something private in it is left out whole, and so is a conversation that is mostly that.
+ * `about`: how they do this one thing is what counts, so what fits comes first, with more of what they said in it.
  */
 export async function workOf(sql: Sql, userId: string, who: Who, about = ""): Promise<{ text: string; conversations: number }> {
   const sessions = await sql<{ id: string; title: string; job_id: string | null; days: number }>`
@@ -344,14 +345,15 @@ export async function workOf(sql: Sql, userId: string, who: Who, about = ""): Pr
     const fine = mine.filter((m) => !privateIn(m).length);
     if (fine.length < mine.length / 2) continue;
     const title = privateIn(s.title).length ? "" : clean(makeGeneral(workOnly(s.title).text, who), 100, false);
-    const words = fine.map((m) => clean(makeGeneral(m, who), 220, false)).filter((m) => m.length > 8);
+    const words = fine.map((m) => clean(makeGeneral(m, who), about ? 400 : 220, false)).filter((m) => m.length > 8);
     if (!words.length) continue;
     const again = fine.filter((m) => AGAIN.test(m.trim())).length;
     const made = docs.filter((d) => s.job_id && d.job_id === s.job_id && !privateIn(d.title).length);
     const have = new Set(((title + " " + words.join(" ")).toLowerCase().match(/\p{L}{4,}/gu) ?? []).map((w) => w.replace(/s$/, "")));
+    const score = [...want].filter((w) => have.has(w)).length;
     lines.push({
-      score: want.size ? [...want].filter((w) => have.has(w)).length : 0,
-      line: `- ${title ? `“${title}”: ` : ""}asked ${fine.length} time${fine.length === 1 ? "" : "s"}${again ? `, ${again} of them to change it` : ""}, ${s.days < 1 ? "today" : `${s.days} days ago`}${made.length ? `; made: ${made.slice(0, 3).map((d) => d.type + (d.status === "accepted" ? " (accepted)" : "")).join(", ")}` : ""}. They said: ${words.slice(0, 3).map((w) => JSON.stringify(w)).join(" / ")}`,
+      score,
+      line: `- ${title ? `“${title}”: ` : ""}asked ${fine.length} time${fine.length === 1 ? "" : "s"}${again ? `, ${again} of them to change it` : ""}, ${s.days < 1 ? "today" : `${s.days} days ago`}${made.length ? `; made: ${made.slice(0, 3).map((d) => d.type + (d.status === "accepted" ? " (accepted)" : "")).join(", ")}` : ""}. They said: ${words.slice(0, score ? 10 : 3).map((w) => JSON.stringify(w)).join(" / ")}`,
     });
   }
   if (want.size) lines.sort((a, b) => b.score - a.score);
@@ -1035,7 +1037,8 @@ export async function advocateRound(sql: Sql, userId: string, opts: { hive?: Hiv
   await step([0, 1, 2]);
   for (const g of on) {
     if (r.over) break;
-    if (isBuyer(g)) await gently(r, "choosing", () => chooseFor(r, g));
+    // What was handed over a moment ago met this need: then the other offers for it are nobody's question any more.
+    if (isBuyer(g) && (await goalById(sql, userId, g.id))?.state === "on") await gently(r, "choosing", () => chooseFor(r, g));
     const now = await goalById(sql, userId, g.id);
     if (!now || now.state !== "on") continue;
     if (now.limits.only) { await gently(r, "the one they asked about", () => onlyThat(r, now)); continue; }
