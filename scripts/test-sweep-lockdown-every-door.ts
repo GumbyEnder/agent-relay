@@ -9,6 +9,8 @@
 //    reach out; the second may reach the one AI that answers, and nothing else.
 // 3. The asks that make something (music, pictures, 3D, video, a web lookup…) in a conversation, and
 //    Lockdown switched on while such a turn is under way.
+// 4. What BeeZilla does by herself, and what reaches other people without leaving the server: the Hive,
+//    its counter, the web search for a need, the store's listings and what a Generous person gives.
 // The database is real, every outside address is a stand-in, and the names of hosts are not looked up.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -34,6 +36,7 @@ type Lockdown =
   | "the one AI"     // the AI that answers this person, and no other
   | "the same for everyone" // a fixed public address; nothing about the person or their work is in it
   | "only a job's number"   // asks after something started before Lockdown; no words, no files
+  | "only taking down" // nothing new goes there; what is up from before comes down, once
   | "down only"      // the app's link to the website: work comes down, none goes up
   | "their own ask"  // the person presses it, and it takes something away outside
   | "not theirs";    // does not carry a BeeZilla person's work
@@ -83,6 +86,10 @@ const DOORS: Record<string, [calls: number, goes: string, lockdown: Lockdown]> =
   "buzzy/cdp.ts › connect": [2, "the browser service", "refused"],
   // This computer and the cloud: down is allowed, up is not (test-sweep-lockdown-push.ts)
   "buzzy/cloudSyncLocal.ts › call": [1, "the person's own BeeZilla account on the website", "down only"],
+  // The Hive, from a person's own computer: on the website it is a function call and not a door. What
+  // BeeZilla looks up on the web for a need goes through "The web" above. 4. shows all of it.
+  "hive/client.ts › doorTo": [1, "the Hive on the website", "only taking down"],
+  "buzzy/hiveSide.ts › counterAt": [1, "the Hive's counter on the website", "only taking down"],
   // The app
   "buzzy/chat.nitro.ts › readDesktopRelease": [1, "which version of the app is newest", "the same for everyone"],
   "buzzy/linux-release.ts › createLinuxReleaseReader": [1, "which version of the app is newest", "the same for everyone"],
@@ -103,6 +110,8 @@ const PACKAGES = ["@electric-sql/pglite", "@tanstack/react-start/server", "archi
 function readDoors(edit: (file: string, text: string) => string = (_f, t) => t) {
   const file = (p: string) => [p, p + ".ts", p + ".tsx", join(p, "index.ts")].find((f) => existsSync(f) && statSync(f).isFile());
   const queue = readdirSync(join(ROOT, "src/lib/buzzy")).filter((f) => f.endsWith(".nitro.ts")).map((f) => join(ROOT, "src/lib/buzzy", f));
+  // Not behind a BeeZilla route: what she does by herself, and the Hive's own front door.
+  queue.push(join(ROOT, "src/lib/buzzy/advocate.plugin.ts"), join(ROOT, "src/lib/hive/hive.nitro.ts"));
   for (const g of ["inference", "music", "search"]) queue.push(join(ROOT, `src/lib/${g}-gateway.nitro.ts`));
   const NET = /^(?:node:)?(?:http|https|http2|net|tls|dgram|dns|dns\/promises|child_process|undici|nodemailer|ws)$/;
   const GLOBALS = new Set(["fetch", "WebSocket", "EventSource", "XMLHttpRequest"]);
@@ -203,6 +212,7 @@ Object.assign(process.env, {
   BZ_CLIP_KEY: "k", BZ_CLIP_BASE_URL: "https://clips.stand-in.test/v1",
   BZ_HYPERBROWSER_KEY: "k", BZ_HYPERBROWSER_BASE: "https://browser.stand-in.test/api",
   BZ_INFERENCE_SIGNING_KEY: "local-only-signing-key-for-tests", BZ_SCHEDULER_SECRET: "cron", BZ_KEY_SEAL_SECRET: "a-seal-secret-for-tests",
+  BZ_HIVE_URL: "https://hive.stand-in.test", BZ_HIVE_KEY: "k", BZ_ADVOCATE_PATIENCE_MINUTES: "0", BZ_HIVE_BANK_AT_ONCE: "1",
   BZ_FEEDBACK_PEPPER: "pepper", BZ_QUESTION_TIMEOUT_MS: "2000",
 });
 /** What went out: host, method, path, and the body as text. */
@@ -254,6 +264,7 @@ for (const [mod, scheme] of [[http, "http:"], [https, "https:"]] as const) {
   }) as typeof mod.request;
 }
 syncBuiltinESMExports();
+const REAL_FETCH = globalThis.fetch;
 globalThis.WebSocket = class { constructor(url: string) { note(url, "SOCKET"); throw new Error("a stand-in: no socket"); } } as unknown as typeof WebSocket;
 
 const { getSql, getPglite } = await import("../src/lib/db");
@@ -436,7 +447,7 @@ try {
     const { seen } = await sweep(free, ["POST"]);
     const hosts = new Set(seen.map((w) => w.host));
     for (const h of ["api.elevenlabs.io", "meshy.stand-in.test", "clips.stand-in.test", "videokit.stand-in.test", "browser.stand-in.test",
-      "pictures.example.com", "harbour.example.com", "search.stand-in.test", HOUSE]) assert.ok(hosts.has(h), `${h} was never asked`);
+      "pictures.example.com", "harbour.example.com", "search.stand-in.test", "hive.stand-in.test", HOUSE]) assert.ok(hosts.has(h), `${h} was never asked`);
     assert.ok(seen.some((w) => w.host === HOUSE && !/"model":"answers"/.test(w.body)), "other models are asked too");
   });
 
@@ -524,6 +535,78 @@ try {
     assert.match(others(await ask(asks[2]![0], "")).join("\n"), asks[2]![1]);
     const mode = await call(`ask-${n - 1}-token`, "GET", "/api/buzzy/privacy");
     assert.equal(mode.json.mode, "advocate", mode.text);
+  });
+
+  // ── 4. By herself, and to other people ─────────────────────────────────────────────────────────
+  const { advocateRound, askForGoal } = await import("../src/lib/buzzy/advocate");
+  const { setShare } = await import("../src/lib/buzzy/advocateShare");
+  const { answerAsk, waitingAsks } = await import("../src/lib/buzzy/approvals");
+  const { hiveFor, newMask } = await import("../src/lib/buzzy/hiveSide");
+  const byHerself = async (id: string) => { went = []; await advocateRound(sql, id); await settle(); return others(went); };
+  const someone = async (id: string) => {
+    await person(id);
+    await sql`UPDATE "user" SET "createdAt" = now() - interval '200 days' WHERE id = ${id}`;
+    await setShare(sql, id, { share: 10 });
+    const g = await askForGoal(sql, id, { side: "need", words: "make my weekly sales infographics faster" });
+    assert.ok(g.ok, JSON.stringify(g));
+    return g.goal.id;
+  };
+  await ok("the Hive from somebody's own computer: asked outside Lockdown, in Lockdown only to take down what is up", async () => {
+    await someone("hive-away");
+    assert.match((await byHerself("hive-away")).join("\n"), /hive\.stand-in\.test/);
+    const each = async (how: { leaving?: boolean }) => {
+      went = [];
+      const hive = hiveFor(sql, "hive-away", how);
+      const tries = [() => hive.info(), () => hive.resumeDraw({ id: "d", notes: [] }), () => hive.takeDown(newMask(), "c_none")];
+      for (const t of tries) await t().catch(() => {});
+      return went.map((w) => w.path);
+    };
+    assert.equal((await each({})).length, 3, "the front door, the counter and a card's end");
+    await setMode("hive-away", "lockdown");
+    assert.deepEqual(await each({}), []);
+    assert.deepEqual(await byHerself("hive-away"), []);
+    assert.equal((await each({ leaving: true })).length, 3, "what is up can still come down");
+  });
+  await ok("the web search for a need, after a yes: made outside Lockdown, not in it", async () => {
+    // The Hive is right here for this one, and the model answers her questions the way a sensible one does.
+    const { standIn } = await import("./hive-stand-in");
+    const model = await standIn();
+    const url = process.env.BZ_HIVE_URL, stood = globalThis.fetch;
+    delete process.env.BZ_HIVE_URL;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const to = String(input), body = String(init?.body ?? "");
+      if (!body.includes("STEP: ")) return stood(input, init);
+      note(to, init?.method, body);
+      return REAL_FETCH(model.url + "/chat/completions", { method: "POST", headers: { "content-type": "application/json" }, body });
+    }) as typeof fetch;
+    try {
+      const goal = await someone("needs-web");
+      await advocateRound(sql, "needs-web");
+      const asked = (await waitingAsks(sql, "needs-web")).find((a) => a.category === "look_web");
+      assert.ok(asked, "it asks before it searches");
+      await answerAsk(sql, "needs-web", asked.id, "once");
+      await setMode("needs-web", "lockdown");
+      assert.deepEqual(await byHerself("needs-web"), []);
+      await setMode("needs-web", "advocate");
+      await sql`UPDATE buzzy_advocate_goals SET state = 'on' WHERE id = ${goal}`;
+      assert.match((await byHerself("needs-web")).join("\n"), /search\.brave\.com.*infographics/);
+    } finally { globalThis.fetch = stood; process.env.BZ_HIVE_URL = url; model.close(); }
+  });
+  await ok("the Hive's counter, a listing in the store and what a Generous person gives stop in Lockdown", async () => {
+    const p = await person("gives"), given = async () => Number((await sql<{ n: number }>`SELECT COALESCE(sum(given), 0) AS n FROM bz_generous_pool`)[0]!.n);
+    const list = () => call(p.token, "POST", "/api/buzzy/store-listings", { board: `s-${p.id}`, area: "a", confirm: true });
+    const wallet = () => call(p.token, "GET", "/api/buzzy/hive/counter/wallet");
+    const before = await given();
+    await setMode(p.id, "lockdown");
+    await setShare(sql, p.id, { share: 20 });
+    assert.equal(await given(), before);
+    const shut = [await list(), await wallet()];
+    assert.deepEqual(shut.map((r) => [r.status, r.json.code]), [[409, "privacy_lockdown"], [403, "lockdown"]]);
+    await setMode(p.id, "open");
+    await setShare(sql, p.id, { share: 0 }); await setShare(sql, p.id, { share: 20 });
+    assert.ok((await given()) > before);
+    assert.notEqual((await list()).json.code, "privacy_lockdown");
+    assert.equal((await wallet()).status, 200);
   });
 
   console.log(`\n${pass} passed, ${fail} failed`);
