@@ -3572,8 +3572,16 @@
       howTag.classList.toggle("wb-up", small && side);       // a phone has only the line's own strip beside the card
       var w = howTag.offsetWidth, h = howTag.offsetHeight, edge = small ? 3 : 8;
       var x = off.x < left ? left + edge : off.x > r.width ? r.width - w - edge : end.x + 12;
-      howTag.style.left = Math.round(clamp(x, left + edge, Math.max(left + edge, r.width - w - edge))) + "px";
-      howTag.style.top = Math.round(clamp(end.y + 12, seen.top + 8, Math.max(seen.top + 8, seen.bottom - h - edge))) + "px";
+      x = clamp(x, left + edge, Math.max(left + edge, r.width - w - edge));
+      var y = clamp(end.y + 12, seen.top + 8, Math.max(seen.top + 8, seen.bottom - h - edge));
+      // Never on a privacy note, which has to be read: above it where there is room, else under it.
+      Array.prototype.forEach.call(canvas.querySelectorAll(".bz-pn-stack .bz-pn"), function (n) {
+        var b = n.getBoundingClientRect(), top = b.top - r.top, bottom = b.bottom - r.top;
+        if (!b.width || x + w <= b.left - r.left || x >= b.right - r.left || y + h <= top || y >= bottom) return;
+        if (top - h - 6 >= seen.top + 2) y = top - h - 6; else if (bottom + 6 + h <= seen.bottom) y = bottom + 6;
+      });
+      howTag.style.left = Math.round(x) + "px";
+      howTag.style.top = Math.round(y) + "px";
     }
 
     // ── What the owner sees right now, for BeeZilla (see viewOf) ─────────────────
@@ -11836,6 +11844,7 @@
         setTimeout(function () { world.classList.remove("wb-glide"); }, 420);
         persist();
       },
+      placed: placeHowTag,
     }) : null;
 
     function pointerDown() { pointerBusy = true; }
