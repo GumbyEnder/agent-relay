@@ -12,7 +12,7 @@
  */
 import { getSql } from "@/lib/db";
 import { chatCompletion } from "./llm";
-import { videoBookAsk, dollars, budgetChoices, type BookAsk, type BookFormat, type FormatEstimate } from "./videoBook";
+import { videoBookAsk, dollars, budgetChoices, PREVIEW_SCENES, type BookAsk, type BookFormat, type FormatEstimate } from "./videoBook";
 import { videoBookSkillBlock } from "./videoBookSkill";
 import {
   bookContextBlock, continuationBudgetNote, bookInSession, getBook, noteFromPerson, quickBrief, resumeOnce, isBookControl, budgetInWords, startVideoBook, videoBooksConfigured, type BookRow,
@@ -198,11 +198,11 @@ export async function runBookTurn(opts: {
     const estimates = estimatesLine(audioOnly ? [chosen] : started.estimates, length);
     const starterWork = audioOnly ? "the first scene so they have something to listen to" : "the character sheets and the first scene so they have something to watch";
     opts.onFlow?.({ kind: "skill", id: "skill:video-book", title: "Book maker", parent: "agent", state: "done", detail: `${chosen.label}, about ${length}` });
-    const kind = audioOnly ? "audiobook" : "video book";
+    const kind = audioOnly ? "audiobook" : /\baudio[\s-]?books?\b/i.test(opts.message) ? "audiobook with pictures" : "video book";
     const replyText = [
       `I started your ${kind}. The full ${kind} is about ${length} and is estimated to cost ${dollars(chosenCost)}.`,
       started.fixedSeconds != null ? "The narration uses the source text without an added introduction." : "",
-      started.budget != null ? `Your spending limit is ${dollars(started.budget)}.`
+      started.budget != null ? `Your spending limit is ${dollars(started.budget)}. I'll show you the first ${PREVIEW_SCENES} scenes before I make any more.`
         : started.starter > 0 ? `The ${dollars(started.starter)} starter amount covers the first scene. Choose a budget to continue after that.`
         : "Choose a budget to start making it.",
     ].filter(Boolean).join(" ");
@@ -242,6 +242,8 @@ export async function runBookTurn(opts: {
   }
   // A note for the book this conversation is making.
   const sql = await getSql();
+  // Read the book again: the worker may have saved since this turn first loaded it.
+  Object.assign(t.row, await getBook(sql, t.row.id));
   const applied = await noteFromPerson(sql, t.row, opts.message);
   const row = (await getBook(sql, t.row.id)) ?? t.row;
   const what = [

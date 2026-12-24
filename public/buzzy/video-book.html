@@ -101,12 +101,14 @@
         <button class="btn alt" id="saveAudio" type="button">Save the audiobook</button>
         <a class="btn alt" id="saveVtt" href="#">Save captions (.vtt)</a>
         <button class="btn alt hidden" id="stopSave" type="button">Stop saving</button>
+        <button class="btn hidden" id="makeRest" type="button">Make the rest</button>
       </div>
       <p class="status" id="status" role="status" aria-live="polite"></p>
       <div class="facts">
         <div class="fact"><b>Where it stands</b><span id="line">…</span></div>
         <div class="fact"><b>Spent</b><span id="money">…</span></div>
         <div class="fact"><b>Made on</b><span id="madeOn">Your Idea Board shows the book as it is made. Change any of it there, or say it in Talk.</span></div>
+        <div class="fact hidden" id="missingFact"><b>Missing</b><span id="missing"></span></div>
       </div>
     </section>
     <section id="all" class="hidden">
@@ -166,7 +168,7 @@
 
     $("one").classList.remove("hidden");
     $("saveVtt").href = "/api/buzzy/video-books/" + encodeURIComponent(id) + "/captions.vtt";
-    var player = null, timeline = null, saving = null;
+    var player = null, timeline = null, saving = null, again = 0;
     // A book that is not here never appears: once the API has said 404, the page stops following.
     var dead = false;
     function setStatus(text, bad) { var s = $("status"); s.textContent = text || ""; s.classList.toggle("bad", !!bad); }
@@ -190,6 +192,11 @@
         ? "Your Idea Board shows the voices and scenes as they are made. Change any of it there, or say it in Talk."
         : "Your Idea Board shows the storyboard: the pillars, the character sheets and every scene, joined with lines. Change any of it there, or say it in Talk.";
       $("money").textContent = money(b.spent) + " of " + money(b.ceiling) + (b.budgetIsTheirs ? "" : " (the starter amount, until you say a budget)");
+      var missing = b.problems || [];
+      $("missingFact").classList.toggle("hidden", !missing.length);
+      $("missing").textContent = missing.join(" · ");
+      $("makeRest").classList.toggle("hidden", !b.previewHeld);
+      $("makeRest").textContent = "Make the rest (about " + money(b.rest) + ")";
     }
     function poll() {
       if (dead) return;
@@ -203,7 +210,8 @@
           else { if (player.setAudioOnly) player.setAudioOnly(j.book.format === "audiobook"); if (grew) player.refresh(t); }
           label();
           var working = j.book.status === "running" || (j.book.status === "held" && j.book.heldFor !== "budget");
-          if (!t.complete) setTimeout(poll, working ? 10000 : 30000);
+          clearTimeout(again);
+          if (!t.complete) again = setTimeout(poll, working ? 10000 : 30000);
         });
       }).catch(function (e) {
         if (e.message === "signed out") return;
@@ -220,7 +228,8 @@
           return;
         }
         setStatus(e.message + " Trying again shortly…", true);
-        setTimeout(poll, 20000);   // a hiccup never stops the page following the book
+        clearTimeout(again);
+        again = setTimeout(poll, 20000);   // a hiccup never stops the page following the book
       });
     }
     poll();
@@ -245,6 +254,20 @@
       $("stopSave").classList.toggle("hidden", !on);
     }
     $("stopSave").addEventListener("click", function () { if (saving) saving.abort(); });
+    $("makeRest").addEventListener("click", function () {
+      $("makeRest").disabled = true;
+      fetch("/api/buzzy/video-books/" + encodeURIComponent(id), { method: "POST", credentials: "same-origin",
+        headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "keep-going" }) })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          $("makeRest").disabled = false;
+          if (!j.ok) { setStatus(j.error || "That didn't work. Try again.", true); return; }
+          $("makeRest").classList.add("hidden");
+          setStatus("Making the rest now.");
+          poll();
+        })
+        .catch(function () { $("makeRest").disabled = false; setStatus("That didn't work. Try again.", true); });
+    });
     document.addEventListener("keydown", function (e) { if (e.key === "Escape" && saving) saving.abort(); });
 
     $("saveMp4").addEventListener("click", function () {
