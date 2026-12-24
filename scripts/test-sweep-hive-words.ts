@@ -52,7 +52,7 @@ check("and what an offer says it is", offer.ok && "goods" in offer.value.host &&
 const need = { id: "hc_1", mask: "m", by: "BeeZilla 1", side: "need", kind: "skill", topic: "pictures", title: "A logo in fewer tries", body: "It takes too many rounds.", tags: [], terms: { free: true, honey: 20, swap: null, open: true }, goods: null, status: "open", day: "", until: "", record: { taken: 0, worked: 0, returned: 0, stars: null, rated: 0 } } as never;
 const talk = (you: "host" | "caller", moves: Array<{ id: string; means: string }>) => askLine({ role: you === "host" ? "buyer" : "seller", goal: { title: "Logos", body: "Step by step." }, card: need, messages: [], you, moves, know: you === "host" ? "" : METHOD });
 const one = talk("caller", [{ id: "offer", means: "put your offer on the table" }]);
-check("with one thing to do it isn't told to choose", !/Choose one|one of \[/.test(one) && one.includes('{"do":"offer","say":"…"}'), one);
+check("with one thing to do it isn't told to choose", !/Choose one|one of \[/.test(one) && one.includes('{"do":"offer","say":"Hello! My person has …"}'), one);
 check("with two it is", /Choose one/.test(talk("caller", [{ id: "offer", means: "a" }, { id: "answer", means: "b" }])));
 check("it is told whose card it is, and what that person would give", /You wrote to their card, which asks for this/.test(one) && one.includes("What their person would give for it, as the card says: free is fine, they may pay up to 20 Honey Drops.") && /They wrote to your person's own card, which asks for this/.test(talk("host", [{ id: "ask", means: "a" }])), one);
 check("the seller's model has the whole method, and is told not to give it away", one.includes(METHOD) && /never hand over its steps/.test(one));
