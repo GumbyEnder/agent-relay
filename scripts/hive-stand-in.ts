@@ -58,6 +58,14 @@ function answer(step: string, prompt: string): string {
     return json({ do: first, say: says[first] ?? "Yes, that works." });
   }
   if (step === "check") return json({ good: 90, safe: true, about: "Turns a sheet into one clear page.", words: "infographic one page weekly sales", why: "It is short, and it covers what you change most." });
+  if (step === "work") return `# Ten lines for a market stall
+
+${["Bread that was dough at midnight.", "Two hands, one oven, no hurry.", "Come early. The crust won't wait.", "Smell first, then choose."].map((l, i) => `${i + 1}. ${l}`).join("\n")}
+
+| Line | Where it goes |
+|---|---|
+| 1 | The board in front |
+| 2 | The paper bag |`;
   return json({});
 }
 
