@@ -144,7 +144,7 @@ export const CONSUMER_HOST_LABEL = new URL(CONSUMER_ORIGIN).host;
 export const OPEN_NOT_HERE = `Open shares boards on ${CONSUMER_HOST_LABEL}. The desktop app has no one to share with, so it stays private here.`;
 const BUSY_COPY = "Your copy of this board is being made right now. It will be in your conversations in a moment.";
 const SAYS = {
-  lockdown: "Lockdown is on, so this is off. The privacy button on the Talk bar switches it back.",
+  lockdown: "Lockdown is on, so this is off. Settings (the gear) switches it back.",
   local: `Sharing boards works on ${CONSUMER_HOST_LABEL}. The desktop app has no one to share with.`,
   notShared: "That board isn't shared. Its owner may have stopped sharing it.",
   confirm: "Open shares your boards with everyone. Nothing is shared until you say yes.",

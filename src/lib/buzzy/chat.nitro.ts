@@ -6925,7 +6925,7 @@ export default defineEventHandler(async (event) => {
     // Lockdown: nothing leaves BeeZilla, so an email stays here and keeps waiting for a yes.
     if (action.kind === "email" && ((await lockdownOn(sql, user.id)) || (await lockdownOn(sql, acting.accountId)))) {
       setResponseStatus(event, 403);
-      return { error: "Sending an email is off in Lockdown, so nothing was sent. It still waits for your yes: the privacy button on the Talk bar switches Lockdown off.", code: "lockdown" };
+      return { error: "Sending an email is off in Lockdown, so nothing was sent. It still waits for your yes: Settings (the gear) switches Lockdown off.", code: "lockdown" };
     }
     // CR-42 (#596): the decision comes from mailGate.ts — plan ceiling
     // (`PLANS[plan].mailSendsPerDay`, counted in bz_usage over a rolling 24 h) and

@@ -391,6 +391,10 @@
       "#bzSettings .bzs-mode{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 4px;font-size:17px;font-weight:700}",
       "#bzSettings .bzs-mode svg{width:22px;height:22px}",
       "#bzSettings .bzs-mode .bzs-muted{flex:1 1 100%;font-weight:400}",
+      // The switch itself, moved in from the Talk bar: its window opens in the panel, under its button.
+      "#bzSettings .talk-privacy{position:static;align-self:flex-start;margin:4px 0 8px}",
+      "#bzSettings .privacy-pop{position:static;width:auto;max-width:100%;margin:8px 0 0}",
+      "#bzSettings #privacyMin{display:none}",
       "@media (max-width:640px){html:has(#bzAskBar.on) #bzModeSign{display:none}}",   // with the gear (ask-bar.css)
       "@media (forced-colors:active){#bzModeSign{clip-path:none;border:1px solid CanvasText}}",
       "#bzMicLive{display:inline-flex;align-items:center;gap:8px;box-sizing:border-box;height:36px;padding:0 6px 0 12px;border-radius:999px;border:1px solid color-mix(in srgb, var(--bz-accent) 30%, #141414);background:color-mix(in srgb, var(--bz-accent) 5%, #141414);color:var(--bzag-text, var(--bz-accent));font-size:13px;font-weight:700;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.45)}",
@@ -2394,9 +2398,17 @@
     }
     window.addEventListener("resize", function () { if (isOpen()) fitPanel(); });
 
+    // The main privacy setting is chosen here (owner, 24 December 2026: "that advocate button is going to the
+    // settings"). It is Talk's own switch, moved: privacy.js goes on working it wherever it stands.
+    function takePrivacy() {
+      var holder = document.querySelector(".talk-privacy"), mode = q("#bzsMode");
+      if (!holder || holder.parentElement === mode.parentElement) return;
+      mode.parentElement.insertBefore(holder, mode.nextSibling);
+    }
     function open() {
       if (isOpen()) return;
       window.BeeZillaPanels.open("settings");
+      takePrivacy();
       panel.hidden = false;
       fitPanel();
       gear.setAttribute("aria-expanded", "true");

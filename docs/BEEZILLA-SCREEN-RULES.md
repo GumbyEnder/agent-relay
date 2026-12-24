@@ -191,9 +191,11 @@ talk area." Reference zMWSgG0.
 4. Each visit opens on a blank page: a new conversation, the board folded and empty,
    Inspiration under the row. The board opens when the person talks, sends, or puts
    something on it. Older conversations are one click away in History.
-5. Talking controls sit on the Talk bar (privacy, which is one main setting and is not on
-   the Idea Board: a board has a Share button instead, decided 2026-12-23; Attach a paper opens the paper sheet, and a
-   file dropped on the bar is read); Attach a file is in the Idea Board's tools on the left
+5. Talking controls sit on the Talk bar. Where the privacy button was is **Share board** (owner, 2026-12-24:
+   "you choose your general setting. Then you can open up a particular board using the QR code or share the
+   board button where the advocate button now is"); the privacy mode is one main setting, chosen in Settings
+   (the gear), and the gear carries its sign. Attach a paper opens the paper sheet, and a
+   file dropped on the bar is read. Attach a file is in the Idea Board's tools on the left
    and opens a card on the board, in view (owner, 2026-12-02); New conversation is on the
    board and in History; personal settings (your AI key) are behind the gear.
    No walls of text on any page (owner, 2026-12-02: "You can't just have large text walls
@@ -211,8 +213,8 @@ talk area." Reference zMWSgG0.
    never (2026-12-23). If a share
    ever exposes more than the window lists, change the window (`includesOf`,
    `NOT_INCLUDED` in `src/lib/buzzy/pageShare.ts`) in the same change.
-8. Beside the Talk box, in this order: the clip (attach), See board, the privacy button
-   (owner, 2026-12-23: "The C board button… next left of advocate and the little clip icon for
+8. Beside the Talk box, in this order: the clip (attach), See board, Share board (which took the privacy button's
+   place on 2026-12-24; owner, 2026-12-23: "The C board button… next left of advocate and the little clip icon for
    attach. Actually, between those two"). Pressing into the box opens it to at least two lines
    and those buttons move below it; it goes back to one line when it is empty and you leave.
    On the open board it is always two lines, except on a phone 340px wide or less, where the board needs that line.

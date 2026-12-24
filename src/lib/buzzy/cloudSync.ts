@@ -99,7 +99,7 @@ export const PUSH_OFF =
 export const PUSH_CUT_SHORT = "Lockdown came on before everything went, so the rest stays on this computer";
 /** The website's answer to a push when the account is in Lockdown there (the app keeps its own mode). */
 export const PUSH_OFF_THERE =
-  "Your BeeZilla account on the website is in Lockdown, so it takes nothing from a computer. Everything stays here. The privacy button on the website's Talk bar switches it back.";
+  "Your BeeZilla account on the website is in Lockdown, so it takes nothing from a computer. Everything stays here. Settings (the gear) on the website switches it back.";
 
 /** The question before anything goes up (the page and the offer in a conversation). */
 export const PUSH_QUESTION = "Push this to the cloud?";

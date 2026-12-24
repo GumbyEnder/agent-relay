@@ -195,10 +195,10 @@ export async function mayList(sql: Sql, userId: string, env: Record<string, stri
   const rows = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${userId} LIMIT 1`;
   const mode = rows[0]?.mode ?? DEFAULT_MODE;
   if (mode === "advocate") {
-    return { ok: false, code: "privacy_advocate", error: "Privacy is set to Advocate, so your work stays private. Switch to Open (the privacy button on the Talk bar) if you want to list this orchestration." };
+    return { ok: false, code: "privacy_advocate", error: "Privacy is set to Advocate, so your work stays private. Switch to Open (in Settings, the gear) if you want to list this orchestration." };
   }
   if (mode === "lockdown") {
-    return { ok: false, code: "privacy_lockdown", error: "Lockdown is on, so nothing is listed. Switch to Open (the privacy button on the Talk bar) if you want to list this orchestration." };
+    return { ok: false, code: "privacy_lockdown", error: "Lockdown is on, so nothing is listed. Switch to Open (in Settings, the gear) if you want to list this orchestration." };
   }
   return { ok: true };
 }

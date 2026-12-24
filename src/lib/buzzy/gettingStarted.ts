@@ -155,7 +155,7 @@ export const READY: Record<StepId, Ready[]> = {
     },
     {
       q: "Can I change it later?",
-      a: "Yes, any time: press the privacy button in the Talk bar, or the settings gear and then Privacy and approvals. If you leave Open, the sharing stops at once.",
+      a: "Yes, any time: press the settings gear, then choose under Privacy and approvals. If you leave Open, the sharing stops at once.",
       sources: [
         { file: "public/buzzy/talk.html", symbol: "id=\"privacyBtn\"" },
         { file: "src/lib/buzzy/openBoards.ts", symbol: "Leave Open any time and sharing stops at once." },
