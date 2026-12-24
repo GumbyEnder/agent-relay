@@ -59,6 +59,7 @@ import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { cleanWhiteboard, getWhiteboard, VERSIONS_KEPT, VERSIONS_MAX_DAYS, type CleanBoard, type WhiteboardCard, type WhiteboardState } from "./whiteboards";
 import { CONSUMER_ORIGIN } from "@/lib/product-hosts";
+import { PRIVATE_TITLE, workOnly } from "./privacyFirst";
 
 export type PrivacyMode = "advocate" | "lockdown" | "open";
 export const MODES: readonly PrivacyMode[] = ["advocate", "lockdown", "open"];
@@ -974,9 +975,10 @@ async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise
   const asked = await sql<{ content: string }>`
     SELECT content FROM buzzy_chat_messages WHERE user_id = ${userId} AND role = 'user' ORDER BY created_at DESC LIMIT 40`;
   const mine = new Map<string, number>();
-  const add = (text: string, weight: number) => { for (const w of wordsOf(text)) mine.set(w, (mine.get(w) ?? 0) + weight); };
+  // Privacy first (#874): only their work is looked at here, never their life.
+  const add = (text: string, weight: number) => { for (const w of wordsOf(workOnly(text).text)) mine.set(w, (mine.get(w) ?? 0) + weight); };
   for (const r of mineRows) add(boardText(openStateOf(stateOf(r.state)), clip(r.title, 120)), 2);
-  for (const t of titles) add(clip(t.title, 120), 2);
+  for (const t of titles) if (t.title !== PRIVATE_TITLE) add(clip(t.title, 120), 2);
   for (const a of asked) add(clip(a.content, 2000), 1);
   const none = "Nothing that matches your work yet. When people share boards in Open, BeeZilla shows the ones that could help you here.";
   if (!mine.size) {

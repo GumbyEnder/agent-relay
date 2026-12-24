@@ -41,6 +41,7 @@
 import type { Sql } from "@/lib/db";
 import { BZILLA, agentImage, listAgents, type Agent } from "./agents";
 import { facesFor, talkersIn, type TalkParty } from "./agentTalk";
+import { mayNote } from "./privacyFirst";
 import {
   ASSET_KINDS,
   BRANCHES,
@@ -642,6 +643,8 @@ export async function noteTurn(
   turn: { agentId?: string | null; sessionId?: string | null; message: string },
 ): Promise<string | null> {
   try {
+    // Privacy first (#874): what a private message was about is not written down.
+    if (!mayNote(turn.message)) return null;
     const subject = subjectOf(turn.message);
     if (subject === GENERAL.id) return null;
     const path = `knowledge/${subject}`;
