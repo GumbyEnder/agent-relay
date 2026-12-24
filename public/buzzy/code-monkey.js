@@ -217,11 +217,12 @@
       if (r.status === 401) return signedOut();
       if (r.status === 404) { body.innerHTML = '<p class="bzcm-empty">That project isn\'t yours or no longer exists.</p>'; return; }
       if (!r.j || !r.j.project) return;
-      paint(r.j.project, quiet);
+      paint(r.j.project, quiet, r.j.paused);
     }).catch(function () { if (!quiet) body.innerHTML = '<p class="bzcm-empty">Could not load the project — check your connection.</p>'; });
   }
 
-  function paint(p, quiet) {
+  /** `paused`: why nothing new goes to the agents that build (Lockdown), or nothing. */
+  function paint(p, quiet, paused) {
     // Don't repaint over a half-typed answer; the next poll after it is sent will.
     if (quiet && (panel.querySelector("textarea:focus") || panel.querySelector("[data-cm-notyet-box]:not([hidden]) textarea"))) return;
     var c = p.card || {};
@@ -230,7 +231,7 @@
     var summary = ["needs-you", "working", "checking", "waiting", "done"].filter(function (k) { return counts[k]; })
       .map(function (k) { return '<span class="bzcm-count s-' + k + '">' + icon(STATES[k].shape) + " " + counts[k] + " " + STATES[k].label.toLowerCase() + "</span>"; }).join("");
 
-    var html = "";
+    var html = paused ? '<p class="bzcm-line" data-cm-paused>' + esc(paused) + "</p>" : "";
     html += '<section class="bzcm-card" draggable="true" data-bz-card="' + cardAttr(c.making, "For " + c.forWhom + ". " + c.outcome) + '">' +
       '<div class="bzcm-card-top"><span class="bzcm-stakes" title="' + esc(st.hint) + '">' + icon(st.shape) + " " + esc(st.label) + "</span>" +
       (p.stakesRaisedFrom ? '<span class="bzcm-raised">raised from ' + esc(p.stakesRaisedFrom) + " — " + esc(c.stakesWhy) + "</span>" : "") + "</div>" +
@@ -413,7 +414,11 @@
       var text = ta ? ta.value.trim() : "";
       if (!text) { if (ta) ta.focus(); return; }
       t.disabled = true;
-      return post({ action: "answer", jobId: current, callId: callId, text: text }).then(function () { loadProject(true); });
+      return post({ action: "answer", jobId: current, callId: callId, text: text }).then(function (r) {
+        // Not taken (Lockdown): the words stay in the box, and the line at the top says why.
+        if (r && r.status === 403) { t.disabled = false; return; }
+        loadProject(true);
+      });
     }
     if (t.hasAttribute("data-cm-addbudget")) {
       t.disabled = true;

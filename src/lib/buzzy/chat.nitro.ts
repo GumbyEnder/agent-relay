@@ -1623,6 +1623,10 @@ export default defineEventHandler(async (event) => {
         setResponseStatus(event, 400);
         return { ok: false, error: "Send JSON: { prompt }.", code: "bad_json" };
       }
+      if (await lockdownNow(await getSql(), user.id)) {
+        setResponseStatus(event, 403);
+        return { ok: false, error: `3D models are off in Lockdown, so nothing was sent to the 3D maker. ${LOCKDOWN_WHERE}`, code: LOCKDOWN_CODE };
+      }
       const r = await createModelTask(String(body.prompt || ""), user.id);
       if (!r.ok) {
         setResponseStatus(event, r.code === "not_configured" ? 503 : r.code === "no_credits" ? 402 : 502);

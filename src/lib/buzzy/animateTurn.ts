@@ -18,6 +18,7 @@
  *    made from the shapes alone, nothing is sent anywhere, and the GIF is still made.
  */
 import type { Sql } from "@/lib/db";
+import { sameModelNow } from "./llm";
 import {
   animatePixels, decodePicture, findScreen, toRaster, type Animated, type Pixels, type Plan, type Planner,
 } from "./animate";
@@ -593,7 +594,9 @@ export async function runAnimations(
         // Its own remembered head; gone, none (said above). Not looked up because a head was picked
         // with it: that picked head.
         const head = ownId !== undefined && ownHeads.has(ownId) ? (stageWanted ? ownHeads.get(ownId) ?? null : null) : stagePx && stage ? stage : null;
-        const out = await animatePixels(r.px!, { message: opts.message, planner, holderNearby: Boolean(stage), stage: head ? head.px : null, reuse: opts.reuse?.get(r.id) ?? null });
+        // Many pictures take minutes: once Lockdown comes on, the rest are planned from their shapes.
+        const look = planner && !(await sameModelNow()) ? planner : null;
+        const out = await animatePixels(r.px!, { message: opts.message, planner: look, holderNearby: Boolean(stage), stage: head ? head.px : null, reuse: opts.reuse?.get(r.id) ?? null });
         if (!out.ok) {
           if (out.error === "stage" || out.error === "skip") {
             const why = out.plan?.why || (out.error === "stage" ? "it is the holder the others go into" : "it isn't one of the things to animate");
@@ -617,7 +620,7 @@ export async function runAnimations(
         } catch (_) { /* the files are kept either way; "keep going" just won't know this one */ }
         run.made.push({
           sourceId: r.id, title: r.title, gif, frames, ...(staged ? { staged } : {}), frameCount: res.frames, plan: res.plan,
-          ...(out.planError ? { planNote: out.planError } : !planner ? { planNote: "planned from the shapes alone" } : {}),
+          ...(out.planError ? { planNote: out.planError } : !look ? { planNote: "planned from the shapes alone" } : {}),
           ...(res.note ? { note: res.note } : {}),
         });
         finished++;

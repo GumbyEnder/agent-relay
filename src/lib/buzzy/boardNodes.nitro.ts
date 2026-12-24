@@ -193,7 +193,8 @@ async function browserInfo(userId: string): Promise<Response> {
     idleSeconds: idleSeconds(),
     open: open ? { id: open.id, recording: open.recording, busy: open.busy() } : null,
     // BeeZilla's browser remembers the sites the person signed in to (they can make it forget).
-    signIns: configured ? await signInsKept(userId) : false,
+    // Asking the browser service about them is a request too, so in Lockdown only what is known here counts.
+    signIns: configured ? await signInsKept(userId, (await lockState(userId)) === "off") : false,
     // How the last run ended: a board that missed the end of a long one picks it up from here.
     lastRun: last ? { nodeId: last.nodeId ?? null, at: new Date(last.at).toISOString(), run: runForCard(last.result) } : null,
   });
