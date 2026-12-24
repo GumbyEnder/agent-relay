@@ -307,6 +307,9 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_share_links: "DELETE FROM buzzy_share_links WHERE user_id = $1 RETURNING 1",
   // Pages the person shared by link (0064): the copies go with the account.
   buzzy_page_shares: "DELETE FROM buzzy_page_shares WHERE user_id = $1 RETURNING 1",
+  // Open-source orchestrations the person listed in the Orchestration Store (0104,
+  // #604): the copies go with the account, like the page shares above.
+  buzzy_store_listings: "DELETE FROM buzzy_store_listings WHERE user_id = $1 RETURNING 1",
   // Open boards (0065): the boards this person built on (their copies are their own
   // conversations, deleted with buzzy_sessions/buzzy_whiteboards below) and every change
   // they sent or were sent.
