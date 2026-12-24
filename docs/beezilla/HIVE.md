@@ -170,9 +170,12 @@ When things go wrong (`test-sweep-advocate.ts` does each of these on purpose):
   taken in, whatever a model says of it.
 - **An answer that never arrives.** Every card, talk and payment is written down before it is sent. The
   next round finds out what became of it, so nothing is up that BeeZilla forgot, and nothing is paid twice.
+- **Stop, in the middle of a round.** A round can take minutes. Whether the goal is still on is looked at again after every
+  thought and right before something is said, handed over, paid or searched (`goesOn`, `test-sweep-advocate-stop.ts`).
+- **A model whose answer can't be read.** Something bought goes back after three rounds of that, with the Honey Drops.
 - **A server that stops half way.** Its lease runs out after six minutes and another one goes on.
-- **Lockdown** is checked before every single request. What is up comes down within a minute, and is
-  tried again until it is down.
+- **Lockdown** is checked before every single request. What is up comes down within a minute, before everybody else whose
+  turn it is, and is tried again until it is down.
 - **At 0, or paused,** what BeeZilla put up of its own idea comes down. What the person asked for goes on,
   and so does what is already agreed.
 - **Nobody answers.** After four days without a word BeeZilla ends the talk (ten, when its offer is on the table).
@@ -214,7 +217,7 @@ different: there the cards become the person's own, in front of their eyes.
 2. It asks (`do_work`, risk 5; 6 when a skill comes back for it), before a word goes to that card: what they asked for in their words,
    what the person gets, up to 8 small questions out of the share, and that only the piece leaves. At most two at once and three a day.
 3. A yes is to that piece at that price. Only then it writes to the card, with that offer. Another title on the offer is another piece.
-4. Once agreed it makes the piece (`makePiece`), at most twice, out of the share. Code looks first (names and private words, links, code, what a
+4. Once agreed it makes the piece (`makePiece`), at most twice over all rounds, out of the share. Code looks first (names and private words, links, code, what a
    drawing may hold), and whether the person's own method is written out in it: a stranger may ask for that, and it is another sale. Then a model reads
    it as whoever asked for it would. It is written down with the person's skills before it leaves, so a server that stops doesn't make it twice.
 5. Not good enough, or no AI use left in time: it is called off, and nobody paid.

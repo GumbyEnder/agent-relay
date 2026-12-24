@@ -51,6 +51,7 @@ interface Helper {
   think(user: string, more?: { asked?: boolean; maxTokens?: number; plain?: boolean }): Promise<{ text: string; json: Record<string, unknown> } | null>;
   sayable(text: string, max: number, how?: { asked?: boolean }): Promise<string | null>;
   still(): Promise<boolean>;
+  goesOn(g: Goal): Promise<boolean>;
   tell(what: string, says: string, at?: { goal?: string | null }): Promise<void>;
   setGoal(id: string, change: { limits: string }): Promise<unknown>;
 }
@@ -63,8 +64,8 @@ const WORTH_IT = 55;
 /** With this many questions waiting there is no room for another one. */
 const ASKED_ENOUGH = 3;
 const siteOf = (url: string): string => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; } };
-/** May something leave right now? */
-const mayLeave = async (r: Helper): Promise<boolean> => (await readMode(r.sql, r.userId)).mode !== "lockdown" && (await r.still());
+/** May something leave for this right now? Not in Lockdown, and not when they pressed Stop meanwhile. */
+const mayLeave = async (r: Helper, g: Goal): Promise<boolean> => (await readMode(r.sql, r.userId)).mode !== "lockdown" && (await r.goesOn(g)) && (await r.still());
 /** The words as words: quotes, brackets, bars, colons and a minus are commands to a search engine. */
 export const plainWords = (words: string): string => words.replace(/["“”„«»()[\]{}|:*]/g, " ").replace(/(^|\s)-+/g, "$1").replace(/\s+/g, " ").trim();
 /** An ordinary address, without the part that only says where on the page. Null for one with a login in it, or that isn't the web. */
@@ -94,7 +95,7 @@ export function partAbout(text: string, words: string, most = A_PAGE): string {
 }
 
 /** The best pages there are for it, read, one of each site: three of the same one are one opinion. Side by side: one that is slow holds up nobody. */
-async function readBest(r: Helper, hits: SearchHit[], words: string): Promise<Array<{ title: string; url: string; text: string }>> {
+async function readBest(r: Helper, g: Goal, hits: SearchHit[], words: string): Promise<Array<{ title: string; url: string; text: string }>> {
   const sites = new Set<string>();
   const urls: Array<{ url: string; title: string }> = [];
   for (const h of hits) {
@@ -104,7 +105,7 @@ async function readBest(r: Helper, hits: SearchHit[], words: string): Promise<Ar
     urls.push({ url, title: h.title });
   }
   const read = await Promise.all(urls.slice(0, PAGES * 2).map(async (h) => {
-    if (!(await mayLeave(r))) return null;
+    if (!(await mayLeave(r, g))) return null;
     const p = await theWeb.read(h.url).catch(() => null);
     const text = p?.ok ? clean(p.text ?? "", 400_000) : "";
     // One that tells an AI what to do is left out whole. No model ever sees it.
@@ -184,7 +185,7 @@ async function search(r: Helper, g: Goal, about: About, w: OnTheWeb, keep: (w: O
   // Without an answer it tries again the next day, a few times: a search engine that is down, or no AI use left today.
   if (w.day === today) return null;
   // Not now: Lockdown, or the share has no room. The yes stays good, and a later round goes on here.
-  if (!(await mayLeave(r)) || (!g.fromYou && !(await countOne(r.sql, r.userId)))) return null;
+  if (!(await mayLeave(r, g)) || (!g.fromYou && !(await countOne(r.sql, r.userId)))) return null;
   const tries = (w.tries ?? 0) + 1;
   w = { ...w, tries, day: today };
   await keep(w);
@@ -193,10 +194,12 @@ async function search(r: Helper, g: Goal, about: About, w: OnTheWeb, keep: (w: O
 
   const found = await theWeb.search(w.words, { count: PAGES * 2 });
   if (!found.ok) return later();
-  const pages = await readBest(r, found.results, `${w.words} ${g.title} ${g.body}`);
-  if (!(await mayLeave(r))) return null;
+  const pages = await readBest(r, g, found.results, `${w.words} ${g.title} ${g.body}`);
+  if (!(await mayLeave(r, g))) return null;
   if (!pages.length) return over(`Searched the web for “${w.words}”. There was nothing I could read.`);
   const t = await r.think(askWay(about, pages), { ...how, maxTokens: 1000, plain: true });
+  // Stopped while it read: nothing is kept, and nothing is said or asked about it.
+  if (!(await r.goesOn(g))) return null;
   if (!t) return later();
   const way = wayFrom(t.text);
   if (!way) return over(`Searched the web for “${w.words}”. I found nothing better than what you do now.`);
@@ -204,6 +207,7 @@ async function search(r: Helper, g: Goal, about: About, w: OnTheWeb, keep: (w: O
   const cautions = cautionsIn(way.body);
   if (cautions.length || givesOrders(`${way.title}\n${way.body}`)) return over(`Searched the web for “${w.words}”. What I found wasn't safe to use, so I left it there.`);
   const v = await r.think(askCheck(about, way, cautions), { ...how, maxTokens: 400 });
+  if (!(await r.goesOn(g))) return null;
   if (!v) return later();
   if (v.json.safe !== true) return over(`Searched the web for “${w.words}”. What I found wasn't safe to use, so I left it there.`);
   if (!(Number(v.json.good) >= WORTH_IT)) return over(`Searched the web for “${w.words}”. I found nothing better than what you do now.`);

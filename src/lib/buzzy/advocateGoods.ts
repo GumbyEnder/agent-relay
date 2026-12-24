@@ -241,6 +241,7 @@ const AT_ONCE = 2, A_DAY = 3;
 /** What one piece takes, at the most: two short lines, and twice making and checking it. */
 const CALLS = 8;
 const TRIES = 2;
+const MADE = /^made (\d+)$/;
 
 /**
  * Is there room for another piece now, and which card hasn't been asked about before? A card that comes back under another
@@ -386,7 +387,9 @@ export function givesTheMethodAway(method: string, piece: string): boolean {
 function givesThemAway(piece: string, who: Who): string[] {
   const words = piece.replace(/<[^<>]*>/g, " ");
   const real = new Set(giveaways(piece, true));
-  return safeToSend(words, who).found.filter((f) => !IN_WORK[f] || real.has(f));
+  // In a drawing a name can also stand where nobody sees it: id="ana-petrova".
+  const unseen = [...piece.matchAll(/=\s{0,20}(?:"([^"<>]*)"|'([^'<>]*)')/g)].map((m) => (m[1] ?? m[2] ?? "").replace(/[-_]+/g, " ")).filter((s) => /\p{L}{3}/u.test(s) && !/^http:\/\/www\.w3\.org\//.test(s)).join("\n");
+  return [...new Set([...safeToSend(words, who).found.filter((f) => !IN_WORK[f] || real.has(f)), ...safeToSend(unseen, who).found.filter((f) => !IN_WORK[f])])];
 }
 
 export type Made = { gives: string } | { no: string; say: string } | null;
@@ -412,9 +415,14 @@ export async function makePiece(r: Round, t: OwnTalk, g: Goal, d: DealView): Pro
   const skill = g.skillId ? await skillById(r.sql, r.userId, g.skillId) : null;
   const talk = shorten(t.messages.filter((m) => m.from !== "hive" && m.say).slice(-10).map((m) => `${m.from === t.you ? "You" : "They"}: ${m.say}`).join("\n"), 3000);
   let wrong = "";
-  for (let tries = 0; tries < TRIES; tries += 1) {
+  // Counted with the talk (its `asked` is free once there is a deal), so that two is two over all rounds: that is what they said yes to.
+  for (let tries = Number(MADE.exec(t.asked)?.[1] ?? 0); tries < TRIES; tries += 1) {
+    // Making it without the room to look it over would be for nothing.
+    if ((await allowanceFor(r.sql, r.userId)).left < 2) return wait();
     const w = await r.think(askWork({ title: g.title, about: g.body }, talk, skill ? methodFor(skill.body) : "") + (wrong ? `\nYou tried before, and it couldn't go like that: ${wrong}` : ""), { maxTokens: 1800, plain: true });
     if (!w) return wait();
+    t.asked = `made ${tries + 1}`;
+    await r.keepTalk(t);
     // Names aren't swapped for others here: "By someone" is no piece. It is made again without.
     const body = unwrapped(w.text);
     const away = givesThemAway(body, r.who);
@@ -424,6 +432,7 @@ export async function makePiece(r: Round, t: OwnTalk, g: Goal, d: DealView): Pro
     if (!wrong && cautionsIn(body).some((c) => HAS_LINK.has(c) || HAS_CODE.has(c))) wrong = "It has links or code in it.";
     if (wrong) continue;
     const c = await r.think(askPiece({ title: g.title, body: g.body, theirs: true }, { title: g.title, body }, [], true), { maxTokens: 400 });
+    if (!c && r.unreadable) { wrong = "Nobody could say whether it is right."; continue; }
     if (!c) return wait();
     // Something they asked for isn't in it: then it goes in, for as long as there is a try left.
     const missing = (Array.isArray(c.json.missing) ? c.json.missing : []).map((m) => shorten(m, 80, false)).filter(Boolean).slice(0, 8);
