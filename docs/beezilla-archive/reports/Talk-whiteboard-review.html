@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Talk whiteboard review</title>
+<style>
+  :root {
+    --bg: #f7f6f2;
+    --surface: #ffffff;
+    --text: #1d1d1f;
+    --muted: #66666c;
+    --line: #e4e2dc;
+    --accent: #2563d6;
+    --accent-soft: #e9f0fc;
+    --warn: #b45f06;
+    --warn-soft: #fdf1e1;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #151517;
+      --surface: #1e1e21;
+      --text: #f1f1f3;
+      --muted: #a3a3aa;
+      --line: #303035;
+      --accent: #7ba6ff;
+      --accent-soft: #1b2740;
+      --warn: #ffb24d;
+      --warn-soft: #33260f;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #151517;
+    --surface: #1e1e21;
+    --text: #f1f1f3;
+    --muted: #a3a3aa;
+    --line: #303035;
+    --accent: #7ba6ff;
+    --accent-soft: #1b2740;
+    --warn: #ffb24d;
+    --warn-soft: #33260f;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 18px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 56px 20px 72px; }
+  header { margin-bottom: 36px; }
+  h1 { font-size: 2.3rem; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 12px; }
+  .lede { font-size: 1.2rem; color: var(--muted); margin: 0; }
+  .updated { font-size: 0.85rem; color: var(--muted); margin: 14px 0 0; }
+  h2 { font-size: 1.35rem; margin: 0 0 14px; }
+  section { margin: 0 0 44px; }
+  .items { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .item { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; }
+  .item strong { display: block; font-size: 1.05rem; margin-bottom: 2px; }
+  .item .conf { display: block; color: var(--muted); font-size: 0.92rem; margin-bottom: 6px; }
+  .item p { margin: 8px 0 0; }
+  .plain { padding-left: 1.2em; margin: 0; }
+  .plain li + li { margin-top: 8px; }
+  details { border-top: 1px solid var(--line); padding-top: 18px; }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { margin: 10px 0 0; color: var(--muted); font-size: 0.95rem; }
+  @media (max-width: 600px) {
+    body { font-size: 17px; }
+    main { padding-top: 32px; }
+    h1 { font-size: 1.85rem; }
+  }
+  @media print {
+    body { background: #fff; color: #000; }
+    .item { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Talk whiteboard: review of the account sync</h1>
+    <p class="lede">Six problems, most serious first.</p>
+    <p class="updated">Reviewed 18 November 2026, commit 252eacf. No repository files were changed.</p>
+  </header>
+
+  <section>
+    <h2>Findings</h2>
+    <ul class="items">
+      <li class="item">
+        <strong>1. Another person's unsaved scratch cards can reach the current account</strong>
+        <span class="conf">High. Confidence: high on the code path. Trigger: unsaved scratch work on a shared browser.</span>
+        <p>Route 1: carry() copies the local "talk" board into a conversation without checking its owner (whiteboard.js 623–638). Person A's unsaved cards reach person B's account when B's first message starts a conversation (voice-stage.js 375–381; whiteboard.js 475–493).</p>
+        <p>Route 2: a board edited while signed out has no owner (whiteboard.js 518), so the next person to open Talk saves it to their own account (550–571). The server accepts "talk" for anyone signed in (whiteboards.ts 202). The shared-computer test (scripts/test-board-sync.ts 428) covers only boards saved once.</p>
+      </li>
+      <li class="item">
+        <strong>2. An upload that finishes after its board is closed can lose its result or delete cards</strong>
+        <span class="conf">Medium to high. Confidence: high on the mechanism. Trigger: an upload still running when the board is switched away.</span>
+        <p>A closed board's late write (whiteboard.js 726–731) replaces the stored cards with its old copy. The upload still saves (1869–1879), and closing never clears the card list (2057).</p>
+        <p>(i) Drop a file, switch conversation, and return before it finishes: line 729 returns, the link is never saved, and the card stays "Adding to your Library…" everywhere.</p>
+        <p>(ii) Another computer changes the board meanwhile: line 731 writes back the old cards at the current revision. The server accepts them, and the other computer's cards are removed.</p>
+      </li>
+      <li class="item">
+        <strong>3. Going back in History drops edits made during the request</strong>
+        <span class="conf">Medium. Confidence: high. Trigger: any edit made while the restore request runs.</span>
+        <p>restoreVersion() (whiteboard.js 606–612) replaces the board when the request returns and clears the unsaved flag (line 429). Edits drawn in between are wiped and never sent.</p>
+      </li>
+      <li class="item">
+        <strong>4. Opening an older conversation moves the scratch cards into it</strong>
+        <span class="conf">Medium. Confidence: high on the mechanism. Whether this is wanted is a product call.</span>
+        <p>Opening a conversation from the list sets its id (browse.js 563). The poll (voice-stage.js 375–381) then carries the scratch cards into it and empties the scratch board (carry() checks only that the source is "talk", line 624). They then steer its next message.</p>
+        <p>Smaller: graft() (lines 311–313) drops the "user" flag on a matching step card, so its words stop being sent as instructions.</p>
+      </li>
+      <li class="item">
+        <strong>5. Full browser storage can lose scratch cards during carry()</strong>
+        <span class="conf">Medium-low. Confidence: medium. Trigger: browser storage is full.</span>
+        <p>carry() ignores whether its save worked (whiteboard.js 635), and save() returns false when storage is full (line 177). The scratch board is then cleared (636–637), so the cards exist nowhere.</p>
+      </li>
+      <li class="item">
+        <strong>6. Retries never back off when reads work but saves fail</strong>
+        <span class="conf">Low. Confidence: high. Trigger: saves fail with a server error while reads succeed.</span>
+        <p>pull() resets the backoff (line 587) before takeIn, so each failed save restarts at 5 seconds (457–461): a read and a save every 5 seconds, with the status showing "offline".</p>
+      </li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Checked and fine</h2>
+    <ul class="plain">
+      <li>Every server query is keyed by the owner, and writes check ownership first.</li>
+      <li>merge3 and graft: no wrong-winner or dropped-link bug beyond the flag in finding 4.</li>
+      <li>The History step-back on late saves is fixed (commit 40eb183).</li>
+    </ul>
+  </section>
+
+  <details>
+    <summary>More detail</summary>
+    <p>Reviewed HEAD 252eacf. The diff base origin/beezilla/one-board (88f053d) lacks this feature.</p>
+  </details>
+</main>
+</body>
+</html>

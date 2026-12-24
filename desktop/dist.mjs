@@ -50,8 +50,11 @@ function stage() {
   // `.output` merely EXISTS ships whatever was built last — that is how the
   // packaged app ended up running pre-pin-file server code and reporting zero
   // publisher keys while the shipped publishers.json had one.
-  log("building the runtime (vite build)…");
-  run("npx", ["vite", "build"], { env: { ...process.env, NODE_ENV: "production" } });
+  // Through npm, not `vite build` alone: what runs before it puts src/lib/private in
+  // place (stubs without the marketplace) and makes the browser's copy of the
+  // orchestration code, and without those the build fails or ships an old one.
+  log("building the runtime (npm run build)…");
+  run("npm", ["run", "build"], { env: { ...process.env, NODE_ENV: "production" } });
 
   // `migrations/` is not optional: the schema comes from those .sql files at
   // boot. A stage without them starts, listens, and fails every DB route with

@@ -1,0 +1,7 @@
+BEEZILLA / ZILLA EXPRESSIONS
+BeeZilla-Blank-Circle-Safe.png is the blank white BeeZilla head.
+The 25 separate Expression PNGs are transparent (2048 by 2048 pixels). They include light bloom, but no background, black screen, head or bezel.
+Their visible artwork fits a centered circular avatar crop. Do not crop transparent padding off individual faces if you want stable expression swaps.
+For the included blank BeeZilla at 2048 by 2048, place the expression PNG at 1024 by 1024 with top-left at x=512 and y=704; equivalent CSS dimensions are width/height 50%, left 25%, top 34.375%.
+For other Zillas, center this expression layer over the visor or face area and adjust its scale one time for that mascot. If you show the expression by itself in a circular avatar, use its full square with a centered circle mask.
+Alarm and plain sweat share the same inside-screen artwork. Spring and regular nervous faces also share inside-screen artwork; only the original outer antenna detail distinguished them.

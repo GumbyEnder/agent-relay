@@ -213,9 +213,15 @@ export async function savePlan(userId: string, jobId: string, plan: Partial<Musi
 export async function registerChatTrack(
   userId: string,
   jobId: string,
-  opts: { brief: string; seconds: number; assetId: number; bytes: number },
+  opts: { brief: string; seconds: number; assetId: number; bytes: number; sessionId?: string | null },
 ): Promise<void> {
   const sql = await getSql();
+  // Name the project the file belongs to, so the Library and Studio agree on it. An older
+  // schema in a local runtime may lack these columns: the link is an improvement, not a gate.
+  try {
+    await sql`UPDATE buzzy_assets SET job_id = ${jobId}, session_id = ${opts.sessionId ?? null}
+      WHERE user_id = ${userId} AND id = ${opts.assetId}`;
+  } catch (_) { /* see above */ }
   const existing = await getStudio(userId, jobId);
   const plan: MusicPlan = {
     ...(existing?.plan ?? EMPTY_PLAN),
@@ -225,14 +231,16 @@ export async function registerChatTrack(
   };
   // Upsert, not update: a track can be the first thing in a conversation, and then
   // there is no project row yet. The studio needs one to open on.
-  await sql`
+  const saved = await sql`
     INSERT INTO buzzy_jobs (id, user_id, template, title, status, company_id, data, updated_at)
     VALUES (${jobId}, ${userId}, null, ${opts.brief.slice(0, 80) || "Untitled track"}, 'Audio ready', null,
             ${JSON.stringify({ ...(existing?.plan ? {} : {}), music: plan, approved: false })}::jsonb, now())
     ON CONFLICT (id) DO UPDATE SET
       data = jsonb_set(COALESCE(buzzy_jobs.data, '{}'::jsonb), '{music}', ${JSON.stringify(plan)}::jsonb, true),
       status = 'Audio ready', updated_at = now()
+    WHERE buzzy_jobs.user_id = EXCLUDED.user_id RETURNING id
   `;
+  if (!saved.length) throw new Error('Job not saved');
   await sql`
     INSERT INTO buzzy_music_edits
       (user_id, job_id, actor, instruction, before_asset_id, after_asset_id, note)

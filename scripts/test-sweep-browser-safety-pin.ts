@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import { resolvePublicAddress } from "../src/lib/buzzy/website";
+let calls = 0;
+const resolver = (async () => { calls++; return [{ address: "8.8.8.8", family: 4 }]; }) as any;
+assert.equal((await resolvePublicAddress("example.test", resolver)).address, "8.8.8.8");
+assert.equal(calls, 1);
+await assert.rejects(resolvePublicAddress("example.test", (async () => [{ address: "8.8.8.8", family: 4 }, { address: "127.0.0.1", family: 4 }]) as any));
+await assert.rejects(resolvePublicAddress("127.0.0.1", resolver));
+const { readPublicWebsite, guardedPublicFetch } = await import("../src/lib/buzzy/website");
+const blocked = await readPublicWebsite("http://127.0.0.1/");
+assert.ok(!blocked.ok);
+if (!blocked.ok) assert.equal(blocked.code, "blocked");
+await assert.rejects(guardedPublicFetch("http://127.0.0.1/"));

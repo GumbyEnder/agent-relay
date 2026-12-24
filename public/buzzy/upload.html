@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>BeeZilla — Learn a recipe</title>
   <style>
-    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-yellow:#FFC107; --bz-yellow-dim:#B8860B; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
+    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-yellow:var(--bz-accent); --bz-yellow-dim:#B8860B; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
     * { box-sizing: border-box; }
     body { font-family: var(--bz-font); color:#E8E8E8; background: var(--bz-black); margin:0; line-height:1.55; }
     main { max-width: 860px; margin:0 auto; padding:2rem 1.25rem 4rem; }
@@ -21,9 +21,9 @@
     .job { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:0.7rem 0.85rem; border:1px solid #232323; background:var(--bz-panel); border-radius:6px; margin-bottom:0.5rem; }
     .job .t { font-size:0.92rem; color:#fff; }
     .job .m { font-size:0.73rem; color:#7A7A7A; }
-    .job button { background:var(--bz-yellow); color:#111; border:0; font-weight:700; font-size:0.78rem; padding:0.4rem 0.8rem; }
+    .job button { background:var(--bz-yellow); color:var(--bz-accent-ink); border:0; font-weight:700; font-size:0.78rem; padding:0.4rem 0.8rem; }
     .job button:disabled { opacity:0.45; cursor:default; }
-    .publish { background:var(--bz-yellow); color:#111; border:0; font-weight:700; font-size:0.95rem; padding:0.7rem 1.4rem; margin-top:1.5rem; }
+    .publish { background:var(--bz-yellow); color:var(--bz-accent-ink); border:0; font-weight:700; font-size:0.95rem; padding:0.7rem 1.4rem; margin-top:1.5rem; }
     .publish:disabled { opacity:0.5; cursor:default; }
     .msg { margin-top:1rem; font-size:0.9rem; }
     .msg.ok { color:#67D99B; } .msg.err { color:#FF8A80; }
@@ -43,7 +43,6 @@
       <a href="/buzzy/talk" data-nav="talk">Talk</a>
       <a href="/buzzy/library" data-nav="library">Library</a>
       <a href="/buzzy/capabilities" data-nav="capabilities">Capabilities</a>
-      <a href="/buzzy/sketch" data-nav="sketch">Sketch</a>
       <a href="/buzzy/memory" data-nav="memory">Memory</a>
       <a href="/buzzy/experts" data-nav="experts">Experts</a>
       <a href="/buzzy/recipes" data-nav="recipes">Recipes</a>
@@ -140,7 +139,6 @@
     <button id="bulkRetry" class="secondary hidden" type="button">Retry the ones that failed</button>
   </main>
 
-  <script src="/buzzy/wallet-chip.js"></script>
   <script>
     // ── Bulk upload: a folder, not a file ──────────────────────────────────
     // A skills corpus is markdown plus thousands of images, so the unit here is
@@ -316,7 +314,7 @@
         })
           .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b }; }); })
           .then(function (res) {
-            if (res.s === 201) { say("Published. It is on the shelf now.", true); setTimeout(function () { location.href = "/buzzy/recipes"; }, 900); }
+            if (res.s === 201) { say("Published. It is on the shelf now.", true); setTimeout(function () { if (window.BeeZillaShell) window.BeeZillaShell.go("/buzzy/recipes"); }, 900); }
             else { say(res.b.error || "That did not publish.", false); btn.disabled = false; }
           })
           .catch(function (e) { say("Could not reach the server (" + e.message + ").", false); btn.disabled = false; });
@@ -325,7 +323,11 @@
       var link = document.querySelector(".account-link");
       if (link) {
         fetch("/api/auth/get-session", { credentials: "same-origin" })
-          .then(function (r) { return r.ok ? r.json() : null; })
+          // A non-2xx is an outage, not a logout: only a 200 with no user may eject.
+          .then(function (r) {
+            if (!r.ok) throw new Error("get-session " + r.status);
+            return r.json();
+          })
           .then(function (s) {
             var u = s && s.user;
             if (!u) { window.location.replace("/buzzy/landing"); return; }

@@ -23,11 +23,15 @@ export interface MusicResult {
   contentType?: string;
   code?: string;
   error?: string;
+  /** No successful provider response; callers may release a reserved budget. */
+  uncharged?: boolean;
 }
 
+/** Can music be made here at all: an ElevenLabs key, or in the BeeZilla app on a computer the managed gateway. */
 export function musicConfigured(): boolean {
-  return Boolean(KEY);
+  return Boolean(KEY) || Boolean(VIA_GATEWAY());
 }
+export const musicAvailable = musicConfigured;
 
 /** Human sentences for the two account-level refusals that will actually happen. */
 function explain(status: number, body: string): { code: string; error: string } {
@@ -100,32 +104,34 @@ export const GENERATE_MUSIC_TOOL = {
 const VIA_GATEWAY = () => (process.env.BZ_MUSIC_VIA_GATEWAY ?? "").trim().replace(/\/+$/, "");
 const GATEWAY_TOKEN = () => (process.env.BZ_CHAT_KEY ?? "").trim();
 
-export async function generateMusic(prompt: string, lengthMs = 20000): Promise<MusicResult> {
+export async function generateMusic(prompt: string, lengthMs = 20000, opts: { instrumental?: boolean } = {}): Promise<MusicResult> {
   const via = VIA_GATEWAY();
   if (!via && !KEY) {
     return {
       ok: false,
       code: "not_configured",
+      uncharged: true,
       error:
         "No music provider is configured — either connect a BeeZilla account (managed music) or add your own ElevenLabs key in Settings.",
     };
   }
   const text = prompt.trim().slice(0, 2000);
-  if (!text) return { ok: false, code: "no_prompt", error: "Describe the music you want." };
+  if (!text) return { ok: false, code: "no_prompt", error: "Describe the music you want.", uncharged: true };
   const ms = Math.min(Math.max(lengthMs, 3000), 300000);
 
+  let acceptedResponse = false;
   // Managed first: a connected account is the normal case, and it needs no key on
   // this machine at all. Quota, plan and revocation are enforced by the gateway.
   if (via) {
     const token = GATEWAY_TOKEN();
     if (!token) {
-      return { ok: false, code: "not_configured", error: "BeeZilla music needs a signed-in account — reconnect from Settings." };
+      return { ok: false, code: "not_configured", error: "BeeZilla music needs a signed-in account — reconnect from Settings.", uncharged: true };
     }
     try {
       const res = await fetch(`${via}/music`, {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "audio/mpeg" },
-        body: JSON.stringify({ prompt: text, seconds: Math.round(ms / 1000) }),
+        body: JSON.stringify({ prompt: text, seconds: Math.round(ms / 1000), ...(opts.instrumental ? { instrumental: true } : {}) }),
         signal: AbortSignal.timeout(180000),
       });
       if (!res.ok) {
@@ -138,6 +144,7 @@ export async function generateMusic(prompt: string, lengthMs = 20000): Promise<M
         return {
           ok: false,
           code: parsed.code || `gateway_${res.status}`,
+          uncharged: true,
           error:
             parsed.error ||
             (res.status === 402
@@ -147,11 +154,12 @@ export async function generateMusic(prompt: string, lengthMs = 20000): Promise<M
                 : `BeeZilla music answered ${res.status}.`),
         };
       }
+      acceptedResponse = true;
       const buf = Buffer.from(await res.arrayBuffer());
       if (!buf.length) return { ok: false, code: "empty_audio", error: "BeeZilla music returned no audio." };
       return { ok: true, bytes: buf, contentType: res.headers.get("content-type") || "audio/mpeg" };
     } catch (e) {
-      return { ok: false, code: "unreachable", error: `Could not reach BeeZilla music: ${(e as Error).message.slice(0, 120)}` };
+      return { ok: false, code: "unreachable", uncharged: !acceptedResponse, error: `Could not reach BeeZilla music: ${(e as Error).message.slice(0, 120)}` };
     }
   }
 
@@ -161,19 +169,21 @@ export async function generateMusic(prompt: string, lengthMs = 20000): Promise<M
       headers: { "xi-api-key": KEY, "content-type": "application/json", accept: "audio/mpeg" },
       // music_v2_5 is the current model; without model_id the API silently serves
       // music_v1, which is older and 128 kbps. Verified against the compose docs.
-      body: JSON.stringify({ prompt: text, music_length_ms: ms, model_id: "music_v2_5" }),
+      // force_instrumental: no voice at all, for music under narration (a video book's score).
+      body: JSON.stringify({ prompt: text, music_length_ms: ms, model_id: "music_v2_5", ...(opts.instrumental ? { force_instrumental: true } : {}) }),
       signal: AbortSignal.timeout(120000),
     });
     if (!res.ok) {
       const body = await res.text();
       const e = explain(res.status, body);
-      return { ok: false, ...e };
+      return { ok: false, uncharged: true, ...e };
     }
+    acceptedResponse = true;
     const buf = Buffer.from(await res.arrayBuffer());
     if (!buf.length) return { ok: false, code: "empty_audio", error: "ElevenLabs returned no audio." };
     return { ok: true, bytes: buf, contentType: res.headers.get("content-type") || "audio/mpeg" };
   } catch (e) {
-    return { ok: false, code: "unreachable", error: `Could not reach ElevenLabs: ${(e as Error).message.slice(0, 120)}` };
+    return { ok: false, code: "unreachable", uncharged: !acceptedResponse, error: `Could not reach ElevenLabs: ${(e as Error).message.slice(0, 120)}` };
   }
 }
 
@@ -186,10 +196,10 @@ export async function generateMusic(prompt: string, lengthMs = 20000): Promise<M
  * plan=free, POST /api/buzzy/music → 200, 144,620 B). Every server-side call goes
  * through this function so there is one place that can spend our music quota.
  */
-export async function gatedMusic(userId: string, prompt: string, lengthMs = 20000): Promise<MusicResult> {
+export async function gatedMusic(userId: string, prompt: string, lengthMs = 20000, opts: { instrumental?: boolean } = {}): Promise<MusicResult> {
   const seconds = Math.max(3, Math.round(lengthMs / 1000));
-  const { checkQuota, recordUsage } = await import("./entitlements");
-  const verdict = await checkQuota({ userId, scope: "music", units: seconds });
+  const { reserveMusic, recordUsage } = await import("./entitlements");
+  const verdict = await reserveMusic({ userId, seconds, model: "music_v2_5" });
   if (!verdict.ok) {
     await recordUsage({
       userId,
@@ -200,13 +210,14 @@ export async function gatedMusic(userId: string, prompt: string, lengthMs = 2000
       code: verdict.code ?? "quota",
       model: "music_v2_5",
     });
-    return { ok: false, code: verdict.code ?? "quota_exhausted", error: verdict.error ?? "music quota reached" };
+    return { ok: false, code: verdict.code ?? "quota_exhausted", error: verdict.error ?? "music quota reached", uncharged: true };
   }
   const started = Date.now();
-  const made = await generateMusic(prompt, lengthMs);
+  const made = await generateMusic(prompt, lengthMs, opts);
   await recordUsage({
     userId,
     scope: "music",
+    reservationId: verdict.reservationId,
     units: made.ok ? seconds : 0,
     ms: Date.now() - started,
     status: made.ok ? "ok" : "failed",

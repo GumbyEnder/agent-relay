@@ -9,7 +9,7 @@
       --bz-black: #0A0A0A;
       --bz-panel: #141414;
       --bz-col: #1A1A1A;
-      --bz-yellow: #FFC107;
+      --bz-yellow: var(--bz-accent);
       --bz-yellow-dim: #B8860B;
       --bz-silver: #C9CDD2;
       --bz-charcoal: #111111;
@@ -143,7 +143,7 @@
       border-radius: 4px;
       transition: background 0.15s, transform 0.1s;
     }
-    button:hover { background: var(--bz-yellow-dim); border-color: var(--bz-yellow-dim); }
+    button:hover { border-color: var(--bz-hover-line, #fff); }   /* the same yellow, a white line: never another yellow (owner, 2026-12-23) */
     button:active { transform: scale(0.98); }
     button.secondary {
       background: transparent;
@@ -152,7 +152,7 @@
     }
     button.secondary:hover {
       border-color: var(--bz-yellow);
-      background: rgba(255,193,7,0.08);
+      background: color-mix(in srgb, var(--bz-accent) 8%, transparent);
     }
     button:disabled {
       opacity: 0.35;
@@ -174,7 +174,6 @@
       <a href="/buzzy/talk" data-nav="talk">Talk</a>
       <a href="/buzzy/library" data-nav="library">Library</a>
       <a href="/buzzy/capabilities" data-nav="capabilities">Capabilities</a>
-      <a href="/buzzy/sketch" data-nav="sketch">Sketch</a>
       <a href="/buzzy/memory" data-nav="memory">Memory</a>
       <a href="/buzzy/experts" data-nav="experts">Experts</a>
       <a href="/buzzy/recipes" data-nav="recipes">Recipes</a>
@@ -315,18 +314,28 @@
         "<div class='card'><h2>What is not stored</h2><ul><li>Model names and token counts</li><li>Wallet or payment details</li><li>Full interview dumps forever</li></ul></div>" +
         "<p class='muted'>Device id (will be your Honcho peer later): " + escapeHtml(catalog.userId || "—") + "</p>" +
         "<div class='row'><button id='forgetJob' class='secondary'>Forget this job</button><button id='back' class='secondary'>Back</button></div>";
-      document.getElementById("forgetJob").onclick = () => {
+      document.getElementById("forgetJob").onclick = async () => {
         // BZ-F031: forget propagates to the SERVER memory, not just this
         // device. The note from the server says exactly what was (and was
         // not) forgotten — the Library and approved documents stay.
         const jobId = state.id;
-        if (jobId) {
-          fetch("/api/buzzy/memory", {
+        const button = document.getElementById("forgetJob");
+        button.disabled = true;
+        try {
+          if (!jobId) throw new Error("No job selected");
+          const response = await fetch("/api/buzzy/memory", {
             method: "DELETE",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ jobId: jobId }),
-          }).catch(() => {});
+          });
+          if (!response.ok) throw new Error("Forget failed");
+        } catch (_) {
+          button.disabled = false;
+          let error = document.getElementById("forgetError");
+          if (!error) { error = document.createElement("p"); error.id = "forgetError"; button.parentNode.appendChild(error); }
+          error.textContent = "Could not forget this job. Please sign in if needed and try again.";
+          return;
         }
         state.answers = {};
         state.skipped = {};
@@ -334,38 +343,24 @@
         goRemember();
       };
       document.getElementById("back").onclick = () => {
-        window.location.href = "/buzzy/";
+        if (window.BeeZillaShell) window.BeeZillaShell.go("/buzzy/");
       };
     }
 
-    // ── Account: session-aware Sign in / user name + Log out ──────────
-    (function account() {
-      var link = document.querySelector(".account-link");
-      if (!link) return;
+    // ── Account gate. The chrome (nav.js) owns the identity chip and its menu;
+    // this page only refuses a signed-out visitor. A second menu here raced the
+    // chrome's and made the name disappear on some loads. ─────────────────────
+    (function accountGate() {
       fetch("/api/auth/get-session", { credentials: "same-origin" })
-        .then(function (r) { return r.ok ? r.json() : null; })
+        // A non-2xx is an OUTAGE, not a logout. `r.ok ? r.json() : null` turned a
+        // 500 from get-session into "signed out" and ejected a signed-in reader to
+        // /buzzy/landing. Only a 200 whose body has no user may refuse.
+        .then(function (r) {
+          if (!r.ok) throw new Error("get-session " + r.status);
+          return r.json();
+        })
         .then(function (session) {
-          var user = session && session.user;
-          if (!user) { window.location.replace("/buzzy/landing"); return; }
-          var bzDisplayName = user.name || user.email || "Account";
-          link.textContent = bzDisplayName;
-          link.removeAttribute("href");
-          link.style.cursor = "default";
-          var out = document.createElement("a");
-          out.href = "#";
-          out.textContent = "Log out";
-          out.addEventListener("click", function (e) {
-            e.preventDefault();
-            fetch("/api/auth/sign-out", {
-              method: "POST",
-              credentials: "same-origin",
-              headers: { "content-type": "application/json" },
-              body: "{}",
-            }).then(function () { window.location.href = "/buzzy/"; });
-          });
-          var navEl = document.querySelector("#bzNav");
-          if (navEl && navEl.parentNode && navEl.contains(link)) navEl.parentNode.insertBefore(out, navEl.nextSibling);
-          else link.parentNode.insertBefore(out, link.nextSibling);
+          if (!(session && session.user)) window.location.replace("/buzzy/landing");
         })
         .catch(function () {});
     })();

@@ -6,7 +6,7 @@
 <title>BeeZilla — Studio</title>
 <link rel="stylesheet" href="/buzzy/nav.css" />
 <style>
-  :root { --bz-bg:#0d0d0d; --bz-card:#151515; --bz-line:#242424; --bz-yellow:#ffd40d;
+  :root { --bz-bg:#0d0d0d; --bz-card:#151515; --bz-line:#242424; --bz-yellow:var(--bz-accent);
           --bz-text:#f2f2f2; --bz-muted:#8d8d8d; --bz-good:#6ee7a8; --bz-bad:#ff6b6b; }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bz-bg); color:var(--bz-text); font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif; }
@@ -22,7 +22,7 @@
   .row { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; }
   button { background:#1b1b1b; color:var(--bz-text); border:1px solid var(--bz-line); border-radius:9px; padding:.4rem .7rem; font:inherit; font-size:.84rem; cursor:pointer; }
   button:hover { border-color:#3a3a3a; }
-  button.primary { background:var(--bz-yellow); color:#111; border-color:var(--bz-yellow); font-weight:600; }
+  button.primary { background:var(--bz-yellow); color:var(--bz-accent-ink); border-color:var(--bz-yellow); font-weight:600; }
   button:disabled { opacity:.5; cursor:default; }
   input[type=text], textarea, input[type=number] { background:#101010; border:1px solid var(--bz-line); color:var(--bz-text); border-radius:9px; padding:.45rem .6rem; font:inherit; width:100%; }
   textarea { resize:vertical; }
@@ -79,7 +79,7 @@
         <button id="playSel" disabled>Play selection</button>
       </span>
     </div>
-    <audio id="player" controls preload="metadata"></audio>
+    <audio id="player" data-bz-player preload="metadata"></audio>
 
     <div class="row" style="margin-top:.8rem">
       <input type="text" id="instruction" placeholder="Tell BeeZilla what to change in the selected passage — e.g. 'bring the cello forward, drop the synth bass'" />
@@ -132,6 +132,7 @@
   </div>
 </main>
 
+<script src="/buzzy/reply-markdown.js"></script>
 <script src="/buzzy/chat.js"></script>
 <script>
   // The studio is the interface behind "make me a track": the plan (brief, lyrics,
@@ -141,6 +142,13 @@
   (function () {
     var jobId = new URLSearchParams(location.search).get("job");
     var state = null;
+    // A track whose read did not answer is not an empty track. Until a GET says
+    // otherwise the form on screen is not the person's brief, and saving it would
+    // replace the real one (measured: prompt "", lyrics "", instruments [] over
+    // "KEEP THIS BRIEF" / "KEEP THESE WORDS"). CR-17's rule, on the studio: a page
+    // that did not read must not write.
+    var loaded = false;
+    var renderPending = false;
     var selection = null; // {fromMs,toMs}
     var audioCtx = null;
 
@@ -256,7 +264,7 @@
       $("selLabel").textContent = selection
         ? "Selected " + fmt(selection.fromMs) + " – " + fmt(selection.toMs) + " (" + ((selection.toMs - selection.fromMs) / 1000).toFixed(1) + "s)"
         : "Selection too short — drag a longer passage.";
-      $("editBtn").disabled = !selection;
+      armRenders();
       $("playSel").disabled = !selection;
       drawWave(peaksCache);
     });
@@ -283,16 +291,9 @@
     window.addEventListener("resize", function () { drawWave(peaksCache); });
 
     // ── render ──────────────────────────────────────────────────────────
-    function renderRows() {
-      if (!state) return;
-      $("title").textContent = state.title || "Studio";
-      $("prompt").value = state.plan.prompt || "";
-      $("lyrics").value = state.plan.lyrics || "";
-      $("tempo").value = state.plan.tempo || "";
-      $("key").value = state.plan.key || "";
-      $("seconds").value = state.plan.seconds || 30;
-      $("planLine").textContent = state.musicConfigured === false ? "music provider not configured" : "";
-
+    // Instrument changes only redraw the chips. Repainting the whole form from
+    // state would replace the person's unsaved brief, lyrics and music details.
+    function renderInstruments() {
       var inst = state.plan.instruments || [];
       var list = $("instList");
       list.innerHTML = "";
@@ -305,11 +306,23 @@
         x.title = "Remove";
         x.addEventListener("click", function () {
           state.plan.instruments = inst.filter(function (n) { return n !== name; });
-          renderRows();
+          renderInstruments();
         });
         chip.appendChild(x);
         list.appendChild(chip);
       });
+    }
+
+    function renderRows() {
+      if (!state) return;
+      $("title").textContent = state.title || "Studio";
+      $("prompt").value = state.plan.prompt || "";
+      $("lyrics").value = state.plan.lyrics || "";
+      $("tempo").value = state.plan.tempo || "";
+      $("key").value = state.plan.key || "";
+      $("seconds").value = state.plan.seconds || 30;
+      $("planLine").textContent = state.musicConfigured === false ? "music provider not configured" : "";
+      renderInstruments();
 
       var versions = $("versions");
       versions.innerHTML = "";
@@ -377,22 +390,66 @@
           body: JSON.stringify({ id: id, title: "Untitled track", status: "In progress", data: {} }),
         }).then(function (r) {
           if (!r.ok) throw new Error("could not create the project");
+          var url = "/buzzy/studio?job=" + encodeURIComponent(id);
           // Soft hop: same URL, loaded into the shell, so a live mic in the
           // stashed Talk document survives. location.replace would be a full
           // document load and would kill it (BZ-16).
-          if (window.BeeZillaShell) window.BeeZillaShell.go("/buzzy/studio?job=" + encodeURIComponent(id));
+          if (window.BeeZillaShell) { window.BeeZillaShell.go(url); return; }
+          // No shell: nav.js is deferred, so a quick answer can get here first (or it
+          // never comes). Take the address in place and read the track here. Loading the
+          // address as a new page would override a link the person had just pressed.
+          jobId = id;
+          history.replaceState(null, "", url);
+          load();
         }).catch(function (e) { setStatus("Could not start a track: " + e.message, "bad"); });
         return;
       }
       api("GET").then(function (res) {
-        if (!res.ok) { setStatus(res.body.error || "Could not load this track.", "bad"); return; }
+        if (!res.ok) {
+          // The form is empty because nothing was read, not because the track is
+          // empty. Saves stay off until a reload gets an answer.
+          loaded = false;
+          armWrites(false);
+          // Whatever the server said, say what to do about it: the form on screen is
+          // not the track, and saving it would replace the track.
+          setStatus((res.body && res.body.error ? res.body.error + " — " : "Could not load this track — ")
+            + "reload before saving.", "bad");
+          return;
+        }
         state = res.body;
+        loaded = true;
+        armWrites(true);
         renderRows();
         if (window.BeeZillaChat) mountAI();
         else { var s2 = document.createElement("script"); s2.src = "/buzzy/chat.js"; s2.onload = mountAI; document.head.appendChild(s2); }
         if (state.asset) setStatus("Loaded " + (state.versions || []).length + " version(s).", "good");
         else setStatus("No track yet — fill in the brief and press Create track.");
+      }).catch(function () {
+        loaded = false;
+        armWrites(false);
+        setStatus("Could not load this track — check the connection. Reload before saving.", "bad");
       });
+    }
+
+    // The three buttons that write the form back. An unread track keeps them off, and
+    // the handlers check again so a hidden path cannot slip a save through.
+    function armWrites(on) {
+      ["savePlan", "saveLyrics"].forEach(function (id) {
+        var b = $(id);
+        if (b) b.disabled = !on;
+      });
+      armRenders();
+    }
+    // Selecting another passage must not unlock a paid request already in flight.
+    // Create track and Change this passage both re-render the same track.
+    function armRenders() {
+      $("renderBtn").disabled = !loaded || renderPending;
+      $("editBtn").disabled = !loaded || renderPending || !selection;
+    }
+    function canWrite() {
+      if (loaded) return true;
+      setStatus("This track did not load, so the form is empty. Reload before saving — an empty brief would replace what is already there.", "bad");
+      return false;
     }
 
     function planFromForm() {
@@ -414,46 +471,61 @@
       if (!state) state = { plan: { instruments: [] } };
       state.plan.instruments = (state.plan.instruments || []).concat([v]);
       e.target.value = "";
-      renderRows();
+      renderInstruments();
     });
 
     function busy(btn, label) {
+      var renders = btn.id === "renderBtn" || btn.id === "editBtn";
+      if (renders) { renderPending = true; armRenders(); }
       btn.disabled = true;
       var old = btn.textContent;
       btn.textContent = label;
-      return function () { btn.disabled = false; btn.textContent = old; };
+      return function () {
+        if (renders) { renderPending = false; armRenders(); }
+        else btn.disabled = !loaded;
+        btn.textContent = old;
+      };
     }
 
     $("savePlan").addEventListener("click", function () {
+      if (!canWrite()) return;
       var done = busy(this, "Saving…");
       api("POST", { action: "save", jobId: jobId, plan: planFromForm() }).then(function (r) {
-        done();
         setStatus(r.ok ? "Brief saved." : (r.body.error || "Could not save."), r.ok ? "good" : "bad");
-      });
+      }).catch(function () {
+        setStatus("Could not confirm the brief was saved — check the connection and try again.", "bad");
+      }).finally(done);
     });
 
     $("saveLyrics").addEventListener("click", function () {
+      if (!canWrite()) return;
       var done = busy(this, "Saving…");
       api("POST", { action: "save", jobId: jobId, plan: { lyrics: $("lyrics").value } }).then(function (r) {
-        done();
         setStatus(r.ok ? "Lyrics saved." : (r.body.error || "Could not save lyrics."), r.ok ? "good" : "bad");
-      });
+      }).catch(function () {
+        setStatus("Could not confirm the lyrics were saved — check the connection and try again.", "bad");
+      }).finally(done);
     });
 
     $("renderBtn").addEventListener("click", function () {
+      if (!canWrite()) return;
+      if (renderPending) return;
       var btn = this;
       var done = busy(btn, "Composing…");
       setStatus("Composing the track — this takes as long as the track is long…");
       api("POST", { action: "render", jobId: jobId, plan: planFromForm(), actor: "user" }).then(function (r) {
-        done();
         if (!r.ok) { setStatus(r.body.error || "Could not create the track.", "bad"); return; }
         state = r.body.state;
         renderRows();
         setStatus("Track created — " + Math.round((r.body.bytes || 0) / 1024) + " KB.", "good");
-      });
+      }).catch(function () {
+        setStatus("Could not confirm the track was created — check the connection and try again.", "bad");
+      }).finally(done);
     });
 
     $("editBtn").addEventListener("click", function () {
+      if (!canWrite()) return;
+      if (renderPending) return;
       var instruction = $("instruction").value.trim();
       if (!instruction) { setStatus("Say what should change in the selection.", "bad"); return; }
       if (!selection) { setStatus("Select a passage on the waveform first.", "bad"); return; }
@@ -464,7 +536,6 @@
         action: "edit", jobId: jobId, plan: planFromForm(), actor: "user",
         instruction: instruction, fromMs: selection.fromMs, toMs: selection.toMs,
       }).then(function (r) {
-        done();
         if (!r.ok) { setStatus(r.body.error || "Could not change that passage.", "bad"); return; }
         state = r.body.state;
         renderRows();
@@ -473,7 +544,9 @@
         $("playSel").disabled = true;
         $("selLabel").textContent = "Drag on the waveform to select a passage.";
         setStatus("Changed " + fmt(r.body.state && r.body.state.edits && r.body.state.edits[0] ? r.body.state.edits[0].fromMs : null) + " — new version created.", "good");
-      });
+      }).catch(function () {
+        setStatus("Could not confirm the passage was changed — check the connection and try again.", "bad");
+      }).finally(done);
     });
 
     var aiMounted = false;
@@ -496,6 +569,7 @@
       }, 5000);
     }
 
+    armWrites(false);   // nothing may write the form before a read has answered
     load();
   })();
 </script>

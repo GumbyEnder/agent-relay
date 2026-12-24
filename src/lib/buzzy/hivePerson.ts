@@ -1,0 +1,221 @@
+/**
+ * What a person sees of the Hive: what their BeeZilla is after, the talks it has, and a look around.
+ *
+ * Owner, 2026-12-23: "The hive is going to start asking and revealing what people need and how those
+ * people interact with each other." And: "that should be obvious to them. That has to be clear."
+ *
+ * Everything here reads the person's own side (advocate.ts, hiveSide.ts) and, for looking around, goes
+ * to the Hive as nobody, with a pass of theirs. The shapes are written down in docs/beezilla/HIVE.md.
+ */
+import type { Sql } from "@/lib/db";
+import { maskNumber, sayOffer, type Card, type DealView, type HiveInfo, type Message, type TalkSide } from "@/lib/hive/public";
+import {
+  askAboutCard, askForGoal as startGoal, goalsOf, stopGoal, talkById, talksOf, type Goal, type OwnTalk,
+} from "./advocate";
+import { allowanceFor } from "./advocateShare";
+import { waitingAsks } from "./approvals";
+import { notFound, reply, said, wrongMethod, type PersonRoute, type Reply } from "./door";
+import { hiveKeysRoute } from "./hiveAgentKeys";
+import { HiveNo, hiveFor, honeyOf, stockPasses, takePass } from "./hiveSide";
+
+type Off = null | "lockdown" | "not_chosen" | "paused" | "unreachable";
+
+const goalView = (g: Goal, talks: OwnTalk[]) => ({
+  id: g.id, side: g.side, kind: g.kind, topic: g.topic, title: g.title, body: g.body, tags: g.tags, why: g.why, fromYou: g.fromYou,
+  limits: { honey: g.limits.honey, free: g.limits.free, swap: g.limits.swap }, state: g.state === "idea" ? "asking" : g.state,
+  up: !!g.card, seen: !!g.limits.only, talks: talks.filter((t) => t.goalId === g.id).length, outcome: g.outcome, ask: g.state === "asking" ? g.approvalId : null, createdAt: g.createdAt,
+});
+const who = (from: Message["from"], you: TalkSide): "you" | "them" | "hive" => (from === "hive" ? "hive" : from === you ? "you" : "them");
+/** A line that is only an offer or an answer still says something. */
+function sayLine(m: Message, you: TalkSide): string {
+  if (m.say) return m.say;
+  if (m.kind === "offer") return "Here is an offer.";
+  if (m.kind === "accept") return "Agreed.";
+  if (m.kind === "decline") return "No, thank you.";
+  if (m.kind === "close") return who(m.from, you) === "you" ? "I ended the talk." : "They ended the talk.";
+  return "";
+}
+function talkView(t: OwnTalk, title: string) {
+  const last = [...t.messages].reverse().find((m) => m.from !== "hive") ?? t.messages.at(-1);
+  return {
+    id: t.id, goalId: t.goalId, number: t.number, withNumber: t.withNumber, title, state: t.state, turns: t.messages.filter((m) => m.from !== "hive").length,
+    last: last ? { from: who(last.from, t.you), say: sayLine(last, t.you) } : null, outcome: t.outcome, updatedAt: t.updatedAt,
+  };
+}
+function dealSays(d: DealView, you: TalkSide): string {
+  const terms = sayOffer(d.offer, you);
+  if (d.state === "open") return d.waitingFor.includes(you) ? `Agreed. ${terms} Your side goes in next.` : `Agreed. ${terms} Waiting for the other side.`;
+  if (d.state === "ready") return `It changed hands. ${terms} It can be given back for three days.`;
+  if (d.state === "kept") return `Done. ${terms}`;
+  if (d.state === "returned") return "It was given back.";
+  return "It was called off.";
+}
+
+async function overview(sql: Sql, userId: string): Promise<Reply> {
+  const [a, goals, talks, purse, asks] = await Promise.all([allowanceFor(sql, userId), goalsOf(sql, userId), talksOf(sql, userId), honeyOf(sql, userId), waitingAsks(sql, userId)]);
+  const active = goals.some((g) => g.state === "on") || talks.some((t) => ["talking", "asking", "dealt"].includes(t.state));
+  let off: Off = a.status === "lockdown" ? "lockdown" : a.settings.paused ? "paused" : !a.settings.chosen && !active ? "not_chosen" : null;
+  let hive: HiveInfo["counts"] | null = null;
+  if (off !== "lockdown") {
+    const door = hiveFor(sql, userId);
+    try {
+      hive = (await door.info()).counts;
+      // Now, while they only look at the page, and not when they press something that needs one.
+      if (off !== "paused") await stockPasses(sql, userId, door).catch((e) => { if (!(e instanceof HiveNo)) throw e; });
+    } catch (e) {
+      if (!(e instanceof HiveNo)) throw e;
+      off = "unreachable";
+    }
+  }
+  const busy = talks.filter((t) => t.state === "talking" || t.state === "dealt").length;
+  const says = off === "lockdown" ? "Lockdown is on, so BeeZilla isn't on the Hive."
+    : off === "unreachable" ? "The Hive can't be reached right now. BeeZilla tries again by itself."
+    : off === "paused" ? "BeeZilla is paused."
+    : asks.length ? (asks.length === 1 ? "BeeZilla has a question for you." : `BeeZilla has ${asks.length} questions for you.`)
+    : busy ? `Your BeeZilla is talking to ${busy === 1 ? "one other" : `${busy} others`}.`
+    : off === "not_chosen" ? "Choose how much AI use BeeZilla may spend for you, and it starts looking."
+    : goals.some((g) => g.state === "on") ? "BeeZilla is looking around for you. Nothing needs you right now."
+    : a.status === "resting" ? a.says : "Nothing needs you right now.";
+  const totals = await sql<{ earned: number; spent: number }>`
+    SELECT COALESCE(sum(earned), 0) AS earned, COALESCE(sum(paid), 0) AS spent FROM buzzy_skills WHERE user_id = ${userId}`;
+  const skills = await sql<{ n: number }>`SELECT count(*) AS n FROM buzzy_skills WHERE user_id = ${userId}`;
+  const titles = new Map(goals.map((g) => [g.id, g.title]));
+  return reply(200, {
+    ok: true, on: !off, off, says, hive,
+    honey: { wallet: purse.wallet, held: purse.held, earned: Number(totals[0]?.earned ?? 0), spent: Number(totals[0]?.spent ?? 0) },
+    goals: goals.map((g) => goalView(g, talks)),
+    talks: talks.slice(0, 60).map((t) => talkView(t, titles.get(t.goalId) ?? t.card.title)), skills: Number(skills[0]?.n ?? 0),
+  });
+}
+
+async function oneTalk(sql: Sql, userId: string, id: string): Promise<Reply> {
+  const t = await talkById(sql, userId, id);
+  if (!t) return notFound();
+  const { mask: _mask, goods: _goods, ...card } = t.card;
+  return reply(200, {
+    ok: true,
+    talk: {
+      ...talkView(t, t.card.title), card,
+      messages: t.messages.map((m) => ({ seq: m.seq, from: who(m.from, t.you), kind: m.kind, say: sayLine(m, t.you), ...(m.offer ? { offer: sayOffer(m.offer, t.you) } : {}) })),
+      deal: t.talk?.deal ? { state: t.talk.deal.state, says: dealSays(t.talk.deal, t.you) } : null,
+    },
+  });
+}
+
+/**
+ * Looking around as nobody. One visit is used for half an hour, so paging through costs one pass, not
+ * twenty. The cards it showed are remembered with it: asking the Hive for one of them again on the same
+ * visit, and then writing to it, would tell the Hive that all the talks begun that way are one person's.
+ */
+const visits = new Map<string, { visit: string; until: number; seen: Map<string, Card> }>();
+async function lookingAround(sql: Sql, userId: string, look: (visit: string) => Promise<{ cards: Card[]; more: boolean }>): Promise<{ cards: Card[]; more: boolean }> {
+  const hive = hiveFor(sql, userId);
+  const had = visits.get(userId);
+  if (had && had.until > Date.now()) {
+    try { return remember(had, await look(had.visit)); } catch (e) { if (!(e instanceof HiveNo) || e.code !== "no_visit") throw e; }
+  }
+  const now = { visit: await hive.visit(await takePass(sql, userId, hive, true)), until: Date.now() + 25 * 60_000, seen: had?.seen ?? new Map<string, Card>() };
+  // What a visit showed is of no use once it is over, and a few hundred cards a person add up.
+  for (const [who, v] of visits) if (v.until < Date.now() || visits.size > 500) visits.delete(who); else break;
+  visits.delete(userId);
+  visits.set(userId, now);
+  return remember(now, await look(now.visit));
+}
+function remember<T extends { cards: Card[] }>(v: { seen: Map<string, Card> }, out: T): T {
+  if (v.seen.size > 500) v.seen.clear();
+  for (const c of out.cards) v.seen.set(c.id, c);
+  return out;
+}
+/** The card they want to ask about: as it was shown to them, else looked up on a visit of its own. */
+async function cardFor(sql: Sql, userId: string, id: string): Promise<Card> {
+  const seen = visits.get(userId)?.seen.get(id);
+  if (seen) return seen;
+  const hive = hiveFor(sql, userId);
+  return hive.card(id, { visit: await hive.visit(await takePass(sql, userId, hive, true)) });
+}
+const cardView = ({ mask, goods: _goods, ...c }: Card) => ({ ...c, by: "BeeZilla " + maskNumber(mask) });
+
+async function around(sql: Sql, userId: string, query: URLSearchParams): Promise<Reply> {
+  if ((await allowanceFor(sql, userId)).status === "lockdown") return said(403, "lockdown", "Lockdown is on, so BeeZilla isn't on the Hive.");
+  const out = await lookingAround(sql, userId, (v) => hiveFor(sql, userId).cards(v, {
+    side: query.get("side") ?? undefined, topic: query.get("topic") ?? undefined, q: (query.get("q") ?? "").slice(0, 200) || undefined, page: Number(query.get("page")) || undefined,
+  }));
+  const own = new Set((await goalsOf(sql, userId)).map((g) => g.card).filter(Boolean));
+  return reply(200, { ok: true, cards: out.cards.map((c) => ({ ...cardView(c), yours: own.has(c.id) })), more: out.more });
+}
+
+export const hivePersonRoute: PersonRoute = async (sql, userId, method, rest, body, query) => {
+  const parts = rest.split("/").filter(Boolean);
+  try {
+    if (!parts.length) return method === "GET" ? await overview(sql, userId) : wrongMethod("GET");
+    if (parts[0] === "around" && parts.length === 1) return method === "GET" ? await around(sql, userId, query) : wrongMethod("GET");
+    if (parts[0] === "talks" && parts.length === 2) return method === "GET" ? await oneTalk(sql, userId, parts[1]!) : wrongMethod("GET");
+    if (parts[0] === "goals" && parts.length === 1) {
+      if (method !== "POST") return wrongMethod("POST");
+      if (body.side !== "need" && body.side !== "have") return said(400, "bad_side", "side is need or have.");
+      const out = await startGoal(sql, userId, {
+        side: body.side, words: String(body.words ?? ""), honey: body.honey === undefined || body.honey === null || body.honey === "" ? null : Number(body.honey),
+        free: body.free === true, swap: typeof body.swap === "string" ? body.swap : null,
+        kind: body.kind === "work" || body.kind === "recipe" ? body.kind : undefined, recipe: typeof body.recipe === "string" ? body.recipe : null,
+      });
+      return out.ok ? reply(201, { ok: true, goal: goalView(out.goal, []), ask: out.ask, says: out.says }) : said(409, out.code, out.error);
+    }
+    if (parts[0] === "goals" && parts.length === 3 && parts[2] === "stop") {
+      if (method !== "POST") return wrongMethod("POST");
+      const g = await stopGoal(sql, userId, parts[1]!);
+      return g ? reply(200, { ok: true, goal: goalView(g, await talksOf(sql, userId)) }) : notFound();
+    }
+    if (parts[0] === "cards" && parts.length === 3 && parts[2] === "ask") {
+      if (method !== "POST") return wrongMethod("POST");
+      const card = await cardFor(sql, userId, parts[1]!);
+      const out = await askAboutCard(sql, userId, card, typeof body.words === "string" ? body.words : "");
+      return out.ok ? reply(201, { ok: true, goal: goalView(out.goal, await talksOf(sql, userId)), says: out.says }) : said(409, out.code, out.error);
+    }
+    // Keys for the person's other agents (hiveAgentKeys.ts), so that the person's Hive has one address.
+    if (parts[0] === "keys") return await hiveKeysRoute(sql, userId, method, parts.slice(1).join("/"), body, query);
+  } catch (e) {
+    if (e instanceof HiveNo) return said(e.code === "no_card" ? 404 : e.code === "lockdown" ? 403 : e.status === 429 ? 429 : 502, e.code, e.message);
+    throw e;
+  }
+  return notFound();
+};
+
+// ── for BeeZilla in a conversation (hiveTools.ts) ────────────────────────
+
+export async function askForGoal(sql: Sql, userId: string, q: { side: "need" | "have"; words: string; kind?: "work" }): Promise<{ ok: true; says: string } | { ok: false; code: string; error: string }> {
+  const out = await startGoal(sql, userId, q);
+  return out.ok ? { ok: true, says: out.says } : out;
+}
+/**
+ * How the last trade ended, in one plain sentence. The log says it with the other side's title in it, or with why a
+ * model liked it; here only the person's own words are used, so what they got is named by what they were looking for.
+ */
+async function lastTrade(sql: Sql, userId: string, called: (goal: string | null) => string): Promise<string | null> {
+  const [last] = await sql<{ what: string; says: string; goal_id: string | null; talk_id: string | null }>`
+    SELECT what, says, goal_id, talk_id FROM buzzy_advocate_log
+    WHERE user_id = ${userId} AND what IN ('got', 'not_kept', 'called_off', 'earned', 'gave', 'given_back') ORDER BY id DESC LIMIT 1`;
+  if (!last) return null;
+  // These three name only what the person offers themselves.
+  if (last.what === "earned" || last.what === "gave" || last.what === "given_back") return `The last trade: ${last.says}`;
+  const t = last.talk_id ? await talkById(sql, userId, last.talk_id) : null;
+  const deal = t?.talk?.deal;
+  const gave = t && deal ? deal.offer[t.you] : null;
+  const paid = gave && "honey" in gave ? gave.honey : 0;
+  const got = t && deal ? deal.offer[t.you === "host" ? "caller" : "host"] : null;
+  const gotWhat = got && "goods" in got ? got.goods.kind : "skill";
+  const about = called(last.goal_id);
+  if (last.what === "got") return `The last trade: you got something for ${about}${paid ? `, for ${paid} Honey Drops` : gave && "nothing" in gave ? ", for free" : ", in a swap"}. ${gotWhat === "work" ? "It is a finished piece, with their skills." : gotWhat === "recipe" ? "It is with their recipes, and only they open it." : "BeeZilla uses it the next time it fits."}`;
+  if (last.what === "called_off") return `The last trade, about ${about}, was called off. Nothing was paid or handed over.`;
+  return `The last trade, about ${about}: what came in wasn't right, so BeeZilla didn't keep it.${deal?.state === "returned" ? ` It went back, and you get your ${paid} Honey Drops back.` : ""}`;
+}
+/** What it is doing on the Hive, in sentences BeeZilla can say. Words of strangers are not in here: a card the person asked about is only named as that. */
+export async function hiveStatusForTalk(sql: Sql, userId: string): Promise<{ says: string; lines: string[] }> {
+  const o = (await overview(sql, userId)).body as { says: string; goals: ReturnType<typeof goalView>[]; honey: { wallet: number | null; earned: number } };
+  const called = (g: ReturnType<typeof goalView>) => (g.seen ? "something you saw on the Hive" : `“${g.title}”`);
+  const lines = o.goals.filter((g) => g.state === "on" || g.state === "asking").slice(0, 6).map((g) =>
+    `${g.side === "need" ? "Looking for" : "Offering"} ${called(g)}${g.state === "asking" ? " (waiting for your yes)" : g.talks ? `, in ${g.talks} talk${g.talks === 1 ? "" : "s"}` : ""}.`);
+  const ended = await lastTrade(sql, userId, (id) => { const g = o.goals.find((x) => x.id === id); return g ? called(g) : "something"; });
+  if (ended) lines.push(ended);
+  if (o.honey.earned) lines.push(`Earned so far: ${o.honey.earned} Honey Drops.`);
+  return { says: o.says, lines };
+}

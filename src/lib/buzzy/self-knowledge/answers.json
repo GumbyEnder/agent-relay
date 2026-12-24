@@ -1,0 +1,1581 @@
+[
+  {
+    "id": "sk-001",
+    "q": "What is BeeZilla?",
+    "a": "You describe what you want in plain words and BeeZilla does it, asking first only when a big request could easily be misread. It keeps your drafts, decisions and documents together in one place.",
+    "sources": [
+      {
+        "file": "src/routes/__root.tsx",
+        "symbol": "describe the job, approve the draft, watch it get done"
+      },
+      {
+        "file": "public/buzzy/landing.html",
+        "symbol": "Your work, handled."
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-002",
+    "q": "Is BeeZilla legal or financial advice?",
+    "a": "No. BeeZilla helps you get the work done, but it is not legal or financial advice. Even the Legal expert says it helps with letters, agreements and notices, not legal advice.",
+    "sources": [
+      {
+        "file": "public/buzzy/landing.html",
+        "symbol": "this is not legal or financial advice"
+      },
+      {
+        "file": "public/buzzy/experts-data.js",
+        "symbol": "not legal advice"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-003",
+    "q": "How do I start a job?",
+    "a": "Type what you need into the Talk bar (it says \"What would you like to make?\") and press Send. Most things BeeZilla just does. For something big that could easily be misread, it first offers one quick choice: a few questions, or just go.",
+    "sources": [
+      {
+        "file": "public/buzzy/talk.html",
+        "symbol": "What would you like to make?"
+      },
+      {
+        "file": "src/lib/buzzy/oneMode.ts",
+        "symbol": "I can ask a few questions before I start, or just go for it — which do you prefer?"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-004",
+    "q": "How do I get BeeZilla to just make it instead of asking?",
+    "a": "Just ask for it. There is one Send button, and asking for something to be made makes it now, using what BeeZilla already knows; there is no separate Do it button any more. Pressing \"Just go for it\" under one of its questions does the same. For work it hands to its agents (a coding project or big research), it still asks one thing first, as a single tap: how much to spend, unless you already said an amount.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/intent.ts",
+        "symbol": "Only an instruction addressed to BeeZilla starts a new written deliverable."
+      },
+      {
+        "file": "public/buzzy/talk.html",
+        "symbol": "\"Just go for it\" means: stop asking and produce it now."
+      },
+      {
+        "file": "src/lib/buzzy/oneMode.ts",
+        "symbol": "How much should I spend on this, at most? I'll keep my work under that amount."
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-005",
+    "q": "What is the difference between Chat and Work?",
+    "a": "There's no difference any more: BeeZilla has one mode. For each request it weighs how likely it is to misread you and how costly a mistake would be (more for work other people will see, most for money, health, legal matters, security, people's data or live systems) against the time it takes you to answer. Clear or small things it just does, then shows what it made and lists what it assumed so you can change it. For something big and open it first offers one quick choice: a few questions, or just go. The questions ask why you want it and what it must stay within (time, money, who it's for, what must never happen), never how it should work or anything technical, and each comes with its suggested answer, so one tap accepts it. Anything else you ask meanwhile goes ahead. It remembers your answer for that kind of work, so it asks once. Say \"just do it\" or press Do it and it goes straight to the work. Work it hands to its agents costs money, so before that starts it asks how much to spend, with three amounts to tap, unless you already named one; that question stays even when you say just go.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/askOrGo.ts",
+        "symbol": "export function askOrGo"
+      },
+      {
+        "file": "src/lib/buzzy/askOrGo.ts",
+        "symbol": "export function askFirst"
+      },
+      {
+        "file": "src/lib/buzzy/oneMode.ts",
+        "symbol": "I can ask a few questions before I start, or just go for it — which do you prefer?"
+      },
+      {
+        "file": "src/lib/buzzy/oneMode.ts",
+        "symbol": "What I assumed for you:"
+      },
+      {
+        "file": "src/lib/buzzy/intent.ts",
+        "symbol": "cut to the chase|just get (it|the job|this) done"
+      },
+      {
+        "file": "src/lib/buzzy/oneMode.ts",
+        "symbol": "Anything else you ask meanwhile goes ahead."
+      },
+      {
+        "file": "src/lib/buzzy/oneMode.ts",
+        "symbol": "export function isTechnicalQuestion"
+      },
+      {
+        "file": "src/lib/buzzy/askOrGo.ts",
+        "symbol": "export function askBudget"
+      },
+      {
+        "file": "src/lib/buzzy/oneMode.ts",
+        "symbol": "export function isSpecQuestion"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-006",
+    "q": "What can BeeZilla make?",
+    "a": "Documents (Word), slide decks (PowerPoint) and spreadsheets (Excel). It can also make pictures, music and 3D models — a 3D model from your own picture or concept art, or from words — when your plan and this site's setup allow it.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/toolRegistry.ts",
+        "symbol": "render_document"
+      },
+      {
+        "file": "src/lib/buzzy/toolRegistry.ts",
+        "symbol": "render_presentation"
+      },
+      {
+        "file": "src/lib/buzzy/toolRegistry.ts",
+        "symbol": "render_sheet"
+      },
+      {
+        "file": "src/lib/buzzy/art.ts",
+        "symbol": "Image generation."
+      },
+      {
+        "file": "src/lib/buzzy/music.ts",
+        "symbol": "Music, from ElevenLabs."
+      },
+      {
+        "file": "src/lib/buzzy/models3d.ts",
+        "symbol": "3D models, from Meshy."
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ],
+    "limits": "Pictures, music and 3D each need their maker to be set up on this site, and pictures and music need a paid plan."
+  },
+  {
+    "id": "sk-007",
+    "q": "Do I need to press a Music or 3D button?",
+    "a": "No. Just ask, for example \"make a song about rain\" or \"make a 3D model of a chair\", and BeeZilla works out which maker to use.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/intent.ts",
+        "symbol": "export function isMusicRequest"
+      },
+      {
+        "file": "src/lib/buzzy/intent.ts",
+        "symbol": "export function is3dRequest"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-008",
+    "q": "How long does a 3D model take?",
+    "a": "Usually two to four minutes: BeeZilla makes the shape, then paints it, and checks it has its colours before it appears in the chat as a download. Meshy can take longer when it is busy.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/models3d.ts",
+        "symbol": "Generation takes one to four minutes"
+      },
+      {
+        "file": "src/lib/buzzy/server.ts",
+        "symbol": "it takes two to four minutes"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ],
+    "limits": "Only when a 3D maker is set up on this site; otherwise BeeZilla says it can't make one here."
+  },
+  {
+    "id": "sk-009",
+    "q": "Can I make music on the free plan?",
+    "a": "No. The free plan has no music. Starter includes 15 minutes a day, up to 3 minutes per track. Pro includes 60 minutes a day, up to 10 minutes per track.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/entitlements.ts",
+        "symbol": "free: { inferencePerDay: 100, musicSecondsPerDay: 0"
+      },
+      {
+        "file": "src/lib/buzzy/entitlements.ts",
+        "symbol": "starter: { inferencePerDay: 1000, musicSecondsPerDay: 900, musicMaxSeconds: 180"
+      },
+      {
+        "file": "src/lib/buzzy/entitlements.ts",
+        "symbol": "pro: { inferencePerDay: 10000, musicSecondsPerDay: 3600, musicMaxSeconds: 600"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-010",
+    "q": "How many chats do I get?",
+    "a": "Free: 100 a day. Starter: 1,000 a day. Pro: 10,000 a day. Open your account menu (your name in the top bar) and the line there shows your plan and how many chats you have left today.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/entitlements.ts",
+        "symbol": "inferencePerDay: 100"
+      },
+      {
+        "file": "src/lib/buzzy/entitlements.ts",
+        "symbol": "inferencePerDay: 1000"
+      },
+      {
+        "file": "src/lib/buzzy/entitlements.ts",
+        "symbol": "inferencePerDay: 10000"
+      },
+      {
+        "file": "public/buzzy/nav.js",
+        "symbol": " chats left"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-011",
+    "q": "Can I make pictures on the free plan?",
+    "a": "No. The free plan has no picture making. Starter allows 60 pictures a day and Pro allows 400.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/entitlements.ts",
+        "symbol": "imagesPerDay: 0"
+      },
+      {
+        "file": "src/lib/buzzy/entitlements.ts",
+        "symbol": "imagesPerDay: 60"
+      },
+      {
+        "file": "src/lib/buzzy/entitlements.ts",
+        "symbol": "imagesPerDay: 400"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-012",
+    "q": "Where are my files saved?",
+    "a": "In your Library. It lists what BeeZilla finished for you, newest first: documents, pictures, audio and video. Keep working on it reopens the conversation that made a piece. Every change to a document becomes a new version, and older versions are kept.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/documents.ts",
+        "symbol": "export async function materializeDraft"
+      },
+      {
+        "file": "public/buzzy/talk.html",
+        "symbol": "Saved to your Library"
+      },
+      {
+        "file": "public/buzzy/library.html",
+        "symbol": "Keep working on it"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-013",
+    "q": "What file formats can I download?",
+    "a": "PDF, Word (.docx), Markdown (.md) and CSV, made from the exact version you pick. An infographic also downloads as SVG, or as a PNG made in the page.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/chat.nitro.ts",
+        "symbol": "supported: infoSpec ? [\"svg\", \"pdf\", \"docx\", \"md\", \"csv\"]"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-014",
+    "q": "What does accepting a document mean?",
+    "a": "Accepting marks one exact version as approved. Only an accepted version can be shared or sent. If the document changes later, you accept the new version again.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/chat.nitro.ts",
+        "symbol": "Only the accepted version can be shared."
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-015",
+    "q": "Can I share a draft that isn't accepted yet?",
+    "a": "No. Sharing needs an accepted version, so review it and accept it first. That rule is there so a draft never goes out by mistake.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/chat.nitro.ts",
+        "symbol": "sharing a draft is exactly what this gate prevents"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-016",
+    "q": "How do I share a document?",
+    "a": "Press Share on a document card in Talk, then choose Selected team or Public. Nothing is shared until you choose.",
+    "sources": [
+      {
+        "file": "public/buzzy/share.js",
+        "symbol": "Nothing is shared until you choose one."
+      },
+      {
+        "file": "public/buzzy/talk.html",
+        "symbol": "file-share"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-017",
+    "q": "What do people see when they open a public link?",
+    "a": "A clean, read-only page showing the accepted version. There are no menus and they don't need an account. Each public link also comes with a QR code, so someone can open it with a phone camera.",
+    "sources": [
+      {
+        "file": "public/buzzy/shared.html",
+        "symbol": "Shared with you · read only"
+      },
+      {
+        "file": "public/buzzy/share.js",
+        "symbol": "QR code for the public link"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-018",
+    "q": "How long does a public link last, and can I turn it off?",
+    "a": "Three days unless set otherwise, and never more than 30 days. You can press Turn link off at any time, and the link stops working at once.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/chat.nitro.ts",
+        "symbol": "Number(body.ttlHours) || 72"
+      },
+      {
+        "file": "public/buzzy/share.js",
+        "symbol": "Turn link off"
+      },
+      {
+        "file": "src/lib/buzzy/chat.nitro.ts",
+        "symbol": "That link has expired or been turned off."
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-019",
+    "q": "How do I invite a teammate?",
+    "a": "In Share, choose Selected team, enter their email and a role, then press Create invitation. BeeZilla does not email them, so copy the invitation link and send it yourself. It lasts 7 days.",
+    "sources": [
+      {
+        "file": "public/buzzy/share.js",
+        "symbol": "Create invitation"
+      },
+      {
+        "file": "src/lib/buzzy/chat.nitro.ts",
+        "symbol": "No email was sent (this deployment has no delivery channel)"
+      },
+      {
+        "file": "src/lib/buzzy/chat.nitro.ts",
+        "symbol": "It expires in 7 days."
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-020",
+    "q": "How does an invited teammate join?",
+    "a": "They open the invitation link, sign in (or create an account) with the email you invited, and press Join the team.",
+    "sources": [
+      {
+        "file": "public/buzzy/join.html",
+        "symbol": "Join the team"
+      },
+      {
+        "file": "src/lib/buzzy/chat.nitro.ts",
+        "symbol": "Sign in with that address to accept it."
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-021",
+    "q": "What can each team role do?",
+    "a": "The owner can do everything. An admin runs the work, shares and manages the team, but cannot delete the account. A reviewer can read, accept and ask for changes. A member reads and drafts.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/team.ts",
+        "symbol": "accepting a document is reserved for the owner, an admin, or a reviewer"
+      },
+      {
+        "file": "src/lib/buzzy/team.ts",
+        "symbol": "creating a share link needs the owner or an admin"
+      },
+      {
+        "file": "src/lib/buzzy/team.ts",
+        "symbol": "only the account owner can delete the account"
+      },
+      {
+        "file": "src/lib/buzzy/team.ts",
+        "symbol": "member: new Set([\"read\", \"draft\"])"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-022",
+    "q": "Can BeeZilla send emails for me?",
+    "a": "Not yet. No email sending is set up, so BeeZilla never claims it sent anything. Invitations and approvals say plainly that nothing was sent.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/chat.nitro.ts",
+        "symbol": "this deployment has no delivery channel"
+      },
+      {
+        "file": "docs/BEEZILLA-CAPABILITIES.md",
+        "symbol": "No outbound mail channel is wired."
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ],
+    "limits": "Sending email is planned, not built."
+  },
+  {
+    "id": "sk-023",
+    "q": "Who can see my work?",
+    "a": "Only you and the teammates you invite, unless you share it: a public link, a board you share, or Open mode, and you can turn each of those off. On the Hive, others see only the words you said yes to or asked BeeZilla to put there, and never your name.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/chat.nitro.ts",
+        "symbol": "The ONLY unauthenticated buzzy route."
+      },
+      {
+        "file": "public/buzzy/share.js",
+        "symbol": "Turn link off"
+      },
+      {
+        "file": "docs/beezilla/HIVE.md",
+        "symbol": "without saying who they are"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-024",
+    "q": "What are the privacy modes?",
+    "a": "Advocate (where everyone starts): BeeZilla looks through boards people share openly for work that could help you, and shows it on the Inspiration wall as \"Opportunities for you\". Those come from people who chose to share with everyone, not from a team, and seeing them does not join you to anything. Your own work stays private, and BeeZilla can trade for you on the Hive without saying who you are. Lockdown: no web lookups, no music, picture or 3D makers, no Hive, and the Inspiration wall is hidden; your messages still reach the AI provider that answers you. Open: your boards, and the pictures, music and 3D models on them, are shared with everyone signed in to BeeZilla, so they can build on your work and send you back positive changes. Switching to Open asks you first.",
+    "sources": [
+      {
+        "file": "public/buzzy/privacy.js",
+        "symbol": "BeeZilla looks for opportunities for collaboration"
+      },
+      {
+        "file": "public/buzzy/privacy.js",
+        "symbol": "BeeZilla goes the extra mile to protect your data"
+      },
+      {
+        "file": "public/buzzy/privacy.js",
+        "symbol": "send you back positive changes"
+      },
+      {
+        "file": "src/lib/buzzy/openBoards.ts",
+        "symbol": "CONFIRM_OPEN"
+      },
+      {
+        "file": "src/lib/buzzy/advocate.ts",
+        "symbol": "Lockdown is on, so nothing goes to the Hive."
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-025",
+    "q": "What exactly does Lockdown turn off?",
+    "a": "Web lookups and the music, picture and 3D makers. BeeZilla also stays off the Hive: what it had up there for you comes down. The Inspiration wall is hidden. Your messages still go to the AI provider that answers you, because that is how BeeZilla replies.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/server.ts",
+        "symbol": "no web lookups, and no music, picture or 3D makers"
+      },
+      {
+        "file": "public/buzzy/privacy.js",
+        "symbol": "your messages still reach the AI provider that answers you"
+      },
+      {
+        "file": "src/lib/buzzy/advocate.ts",
+        "symbol": "Lockdown is on, so BeeZilla took everything of yours off the Hive."
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-026",
+    "q": "What happens to my work in Open mode?",
+    "a": "Your boards, and the pictures, music and 3D models on them, are shared with everyone signed in to BeeZilla. They can build on a board (a copy in their own account, so yours is never changed) and send you back changes. Only additions and improvements come back, never removals, and nothing changes on your board unless you accept it. If you changed a card since, your version stays and theirs is added beside it. You can decline any change, and leaving Open stops the sharing at once.",
+    "sources": [
+      {
+        "file": "public/buzzy/privacy.js",
+        "symbol": "send you back positive changes"
+      },
+      {
+        "file": "src/lib/buzzy/openBoards.ts",
+        "symbol": "positiveChanges"
+      },
+      {
+        "file": "src/lib/buzzy/openBoards.ts",
+        "symbol": "CONFIRM_OPEN"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ],
+    "limits": "Open shares boards with people signed in to BeeZilla, not with the whole public web."
+  },
+  {
+    "id": "sk-027",
+    "q": "Which privacy mode do I start in?",
+    "a": "Everyone starts on Advocate, on the website and in the desktop app. Switching to Open asks you first and nothing is shared until you say yes. Once you pick a mode, it is saved to your account and applies everywhere you sign in.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/openBoards.ts",
+        "symbol": "DEFAULT_MODE"
+      },
+      {
+        "file": "src/lib/buzzy/openBoards.ts",
+        "symbol": "CONFIRM_OPEN"
+      },
+      {
+        "file": "public/buzzy/privacy.js",
+        "symbol": "Saved to the account"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-028",
+    "q": "Can BeeZilla look things up on the web?",
+    "a": "Yes. It can search the web and read public pages. When your question needs current facts, like prices, opening hours or deadlines, it looks them up first and answers from what it read, not from memory. It doesn't do this in Lockdown.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/toolRegistry.ts",
+        "symbol": "name: \"web_search\""
+      },
+      {
+        "file": "src/lib/buzzy/toolRegistry.ts",
+        "symbol": "name: \"read_web_page\""
+      },
+      {
+        "file": "src/lib/buzzy/server.ts",
+        "symbol": "Research pre-pass"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ],
+    "limits": "Web search must be set up on this site."
+  },
+  {
+    "id": "sk-029",
+    "q": "Can I open a website inside BeeZilla?",
+    "a": "Yes. Type a web address into the search bar and it opens in a built-in reader with Home, Back and a trail of where you've been. Pages are shown as text you can read. Addresses on private networks are refused, and the reader is off in Lockdown.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/chat.nitro.ts",
+        "symbol": "/api/buzzy/read"
+      },
+      {
+        "file": "public/buzzy/browse.js",
+        "symbol": "bzReader"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-030",
+    "q": "Can BeeZilla log in to websites or fill in forms for me?",
+    "a": "Yes, in its own browser. Put a globe on the Idea Board (or just ask) and BeeZilla goes to the site, clicks, types, presses Create and downloads what it made into your Library. It never types your passwords and never pays: sign in once yourself in its browser and it stays signed in.",
+    "sources": [
+      {
+        "file": "docs/BEEZILLA-CAPABILITIES.md",
+        "symbol": "Interaction and signed-in sites came with the globe"
+      },
+      {
+        "file": "src/lib/buzzy/remoteBrowser.ts",
+        "symbol": "BeeZilla never types those"
+      },
+      {
+        "file": "src/lib/buzzy/remoteBrowser.ts",
+        "symbol": "paying, buying and subscribing are yours to press"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ],
+    "limits": "Buttons that pay, buy, subscribe or change your account are always yours to press; boxes inside embedded frames (like a payment box) aren't seen yet."
+  },
+  {
+    "id": "sk-031",
+    "q": "What does the search bar search?",
+    "a": "Everything of yours: past conversations, documents and saved files, memory, the skills listed under Experts and the recipes. With a place open below it, such as History or Memory, the box names it (Search history) and that place's results come first. A web address opens in the reader instead.",
+    "sources": [
+      {
+        "file": "public/buzzy/browse.js",
+        "symbol": "/api/buzzy/search"
+      },
+      {
+        "file": "public/buzzy/browse.js",
+        "symbol": "TAB_PLACEHOLDERS"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-032",
+    "q": "What is the Inspiration wall?",
+    "a": "A wall of your own finished work (pictures, music, 3D and documents) with filters, plus a few ideas to start from. Every card shows the grabbing hand: drag it onto the Idea Board, or press it and click the strip that appears at the top of the window. ↗ shows similar work and ⛶ opens a piece bigger. It is hidden in Lockdown.",
+    "sources": [
+      {
+        "file": "public/buzzy/inspiration.js",
+        "symbol": "BeeZillaInspiration"
+      },
+      {
+        "file": "public/buzzy/inspiration.css",
+        "symbol": "cursor: grab;"
+      },
+      {
+        "file": "public/buzzy/voice-stage.js",
+        "symbol": "Drag it up here to put it on your Idea Board"
+      },
+      {
+        "file": "public/buzzy/privacy.js",
+        "symbol": "The Inspiration wall is hidden"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-033",
+    "q": "What is the Idea Board (formerly the Whiteboard)?",
+    "a": "It's where BeeZilla's work happens (it used to be called the Whiteboard). Each visit starts with it folded and blank. When you talk or send a message it opens full width and draws what BeeZilla does as it does it: a line to each skill it uses, and what it makes — pictures, music with a waveform, 3D models and documents. Your conversation sits on it as a card you can move and scroll. You can drag anything on the site onto it, edit any card, draw your own process with the tools on the left, and select an area to save it as a recipe. BeeZilla sees the whole board with your next message: your own edits as instructions, and the pictures, music, files and links on it to look at and talk about. To point BeeZilla at something, drag the dot on a card's right edge onto one of its steps: what you connect, it uses there in full, and a connected picture is what it draws from. Make an area around a piece of the board to move, save or share it together; selling an orchestration (for Honey Drops or Honey, or open-sourcing it) is coming soon. You can draw on it too: the Draw tool (D) gives you a pen, shapes and colours, and Make it real turns your drawing into a finished picture beside it. Once you've laid out a few cards, BeeZilla drafts your agent's core identity (how it works here) from them, and a Who it serves card holds who it's working for, which stays private when you share.",
+    "sources": [
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "the moment it reads the"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "Create recipe"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "Also on the board:"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "Connected to BeeZilla's steps"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "Make an area"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "Sell this orchestration"
+      },
+      {
+        "file": "src/lib/buzzy/server.ts",
+        "symbol": "onFlow?: (f: FlowStep) => void;"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "\"chat\" is the conversation itself, sitting on the board as a card"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "function makeReal(c, ask)"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "function maybeDraftIdentity()"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-034",
+    "q": "Is my Idea Board (formerly the Whiteboard) saved to my account?",
+    "a": "Yes. Each conversation's Idea Board is saved to your account a moment after every change, so it follows you to any computer you sign in on. This browser keeps a copy too, so nothing is lost if the connection drops: it catches up when you're back online. History, the clock by the zoom buttons, keeps earlier versions (the last 30, for up to 90 days), and Go back to this brings one back. Recipes you make from it are saved to your account as well.",
+    "sources": [
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "var API = \"/api/buzzy/whiteboards/\";"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "Go back to this"
+      },
+      {
+        "file": "src/lib/buzzy/whiteboards.ts",
+        "symbol": "export const VERSIONS_KEPT = 30;"
+      },
+      {
+        "file": "src/lib/buzzy/whiteboards.ts",
+        "symbol": "export const VERSIONS_MAX_DAYS = 90;"
+      },
+      {
+        "file": "src/lib/buzzy/chat.nitro.ts",
+        "symbol": "if (path.startsWith(\"/api/buzzy/whiteboards/\")) {"
+      },
+      {
+        "file": "src/lib/buzzy/boardRecipes.ts",
+        "symbol": "INSERT INTO buzzy_board_recipes"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ],
+    "limits": "Going back to an earlier version needs a connection. A board saved to your account is up to 1 MB."
+  },
+  {
+    "id": "sk-035",
+    "q": "How does talking to BeeZilla by voice work?",
+    "a": "Press Talk to BeeZilla. The Idea Board opens with the bar inside it, the face at the top left listens, and your words appear in the box as you speak, in every browser. Stopping to think doesn't send anything: the button has become Pause, so press it whenever you like, press Continue to keep talking, and press Send (or Enter) when your message is ready.",
+    "sources": [
+      {
+        "file": "public/buzzy/talk.html",
+        "symbol": "Dictation: what you say collects in the box until you send it"
+      },
+      {
+        "file": "public/buzzy/talk.html",
+        "symbol": "Sending is the person's own act"
+      },
+      {
+        "file": "public/buzzy/voice-stage.js",
+        "symbol": "We have a voice toggle. That does not need to be there."
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-036",
+    "q": "Can BeeZilla read its replies out loud?",
+    "a": "Yes. Press Talk to BeeZilla: it listens, and BeeZilla reads its answers aloud. Press Pause for quiet to think (it also stops BeeZilla mid-answer) and Continue to talk again. The Talk bar is at the top of every page, so you can pause from wherever you are, and the browser tab says when it's listening.",
+    "sources": [
+      {
+        "file": "public/buzzy/talk.html",
+        "symbol": "toggleMic owns both halves of its state"
+      },
+      {
+        "file": "public/buzzy/nav.js",
+        "symbol": "Talk to BeeZilla is the voice switch on every page"
+      },
+      {
+        "file": "public/buzzy/voice-stage.js",
+        "symbol": "We have a voice toggle. That does not need to be there."
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-037",
+    "q": "Can I give BeeZilla a document to read?",
+    "a": "Yes. Drag the file onto the Idea Board or the Talk bar, or press Attach a file (the paper clip) in the Idea Board's tools on the left: a card opens on the board where you can choose the file or paste a letter. It takes PDFs, text, Markdown, CSV, pictures, audio and 3D files. A locked (password-protected) PDF is spotted and you're asked to unlock it first.",
+    "sources": [
+      {
+        "file": "public/buzzy/talk.html",
+        "symbol": ".pdf,.txt,.md,.csv,image/*,audio/*,.glb,.gltf,.obj,.usdz"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "id: \"upload\", label: \"Attach a file\", name: \"Attach a file\", icon: \"attach\", key: \"U\""
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "A file from the computer goes to the person's Library first"
+      },
+      {
+        "file": "src/lib/buzzy/paper.ts",
+        "symbol": "encrypted PDFs get their own next action"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-038",
+    "q": "Where are my past conversations?",
+    "a": "Under History, in the row of places below the search bar. It shows one Zilla's conversations at a time, starting with the one you are using: press another Zilla at the top of the list to see theirs. The pin keeps a conversation at the top. When your conversations are of different kinds, the row of emoji under the Zillas shows one kind at a time. Open one to carry on where it stopped. New conversation is there too.",
+    "sources": [
+      {
+        "file": "public/buzzy/talk.html",
+        "symbol": "data-tab=\"history\""
+      },
+      {
+        "file": "public/buzzy/browse.js",
+        "symbol": "bz-hist-bots"
+      },
+      {
+        "file": "public/buzzy/browse.js",
+        "symbol": "Pin to the top"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-039",
+    "q": "What are the Experts?",
+    "a": "Twelve areas: Legal, Medical, Software, Technology, Accounting, Home & Contractors, Career & Work, Insurance, Government & Forms, Education, Landlord & Tenant and Travel. Each lists skills BeeZilla is set up for. Picking a skill puts a request for it into the Talk bar for you.",
+    "sources": [
+      {
+        "file": "public/buzzy/experts-data.js",
+        "symbol": "Landlord & Tenant"
+      },
+      {
+        "file": "public/buzzy/browse.js",
+        "symbol": "I need help with "
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-040",
+    "q": "What is a recipe?",
+    "a": "A tested, sealed way of doing a job that someone has already worked out. You can see what it does, who made it, when it last changed and what it costs. The steps stay sealed until you open it.",
+    "sources": [
+      {
+        "file": "public/buzzy/recipes.html",
+        "symbol": "A recipe is a way of doing a job that someone has already worked out, tested and sealed."
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-041",
+    "q": "How do I make my own recipe?",
+    "a": "Use Learn a recipe. Pick a job you already finished, and BeeZilla works out the method from what you actually did. You correct it, then set a price in Honey Drops or make it free.",
+    "sources": [
+      {
+        "file": "public/buzzy/upload.html",
+        "symbol": "You don't write a recipe here."
+      },
+      {
+        "file": "public/buzzy/upload.html",
+        "symbol": "Price in Honey Drops"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-042",
+    "q": "What are Honey Drops?",
+    "a": "Play money for recipes. You spend them to open a recipe and earn them when someone opens yours. They can't be bought with real money, and they can't leave the site.",
+    "sources": [
+      {
+        "file": "public/buzzy/wallet.html",
+        "symbol": "Honey Drops are the currency here."
+      },
+      {
+        "file": "public/buzzy/wallet.html",
+        "symbol": "This is play money for now"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-043",
+    "q": "What is Memory?",
+    "a": "Your brain: one tree of everything BeeZilla and your agents keep. It starts at brain and splits into knowledge (what they learned, filed by subject), systems (your agents with their agent.md and picture, the skills by what they are for, your recipes) and assets (pictures, videos, music and files to use again). It opens like a computer's folder window: folders first, then what is filed in each; the arrow opens a folder in place and its name goes into it. New things are filed by subject and the tree is tidied once a day; you can move things, make folders and forget a memory. If it is empty, talk to BeeZilla or your agents and what they learn will show up there.",
+    "sources": [
+      {
+        "file": "public/buzzy/brain.js",
+        "symbol": "When you talk about this with BeeZilla or your agents, what they learn lands here."
+      },
+      {
+        "file": "src/lib/buzzy/brainMap.ts",
+        "symbol": "id: \"knowledge\""
+      },
+      {
+        "file": "src/lib/buzzy/brain.ts",
+        "symbol": "export const TIDY_EVERY_MS"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-044",
+    "q": "What is Sketch?",
+    "a": "A drawing board. Drop or paste pictures, draw arrows and notes between them, then press Create to make a new picture. You can also mark an area of a picture and describe a change.",
+    "sources": [
+      {
+        "file": "public/buzzy/sketch.html",
+        "symbol": "Drop or paste images, draw between them, then Create."
+      },
+      {
+        "file": "public/buzzy/sketch.html",
+        "symbol": "Drag a box on the picture, then describe the change."
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-045",
+    "q": "What is Studio?",
+    "a": "A workspace for a music track. Select part of the track on the waveform to change it, keep versions, edit the brief and the lyrics, and ask BeeZilla about the track.",
+    "sources": [
+      {
+        "file": "public/buzzy/studio.html",
+        "symbol": "Drag on the waveform to select a passage."
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-046",
+    "q": "What is the Capabilities page?",
+    "a": "A live list of what this BeeZilla can do, read from the same list the chat uses. A green line means that capability is set up here.",
+    "sources": [
+      {
+        "file": "public/buzzy/capabilities.html",
+        "symbol": "Read from the same registry the chat loop uses."
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-047",
+    "q": "Does BeeZilla get the math right?",
+    "a": "It uses an exact calculator for arithmetic instead of guessing numbers, and it checks drafts for amounts you never gave it.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/toolRegistry.ts",
+        "symbol": "name: \"calculate\""
+      },
+      {
+        "file": "src/lib/buzzy/server.ts",
+        "symbol": "mentionsInventedAmount"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-048",
+    "q": "Does BeeZilla remember facts about my business?",
+    "a": "It only uses facts you have confirmed: your company facts, facts confirmed from your papers and decisions you made. If nothing is confirmed, it asks you instead of guessing.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/toolRegistry.ts",
+        "symbol": "name: \"search_knowledge\""
+      },
+      {
+        "file": "docs/BEEZILLA-CAPABILITIES.md",
+        "symbol": "Account's **confirmed** facts only"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-049",
+    "q": "What happens when BeeZilla can't do something?",
+    "a": "It says so plainly and gives the reason, for example \"not set up here\" or \"off in Lockdown\", instead of pretending.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/toolRegistry.ts",
+        "symbol": "refusalFor"
+      },
+      {
+        "file": "src/lib/buzzy/server.ts",
+        "symbol": "no 3D provider is configured on this deployment"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-050",
+    "q": "Is there a desktop app, and can it share links?",
+    "a": "Yes, there is a BeeZilla desktop app that runs on your own computer and, like every account, starts in Advocate mode. Share links only work from the website: links made on your computer would point at a machine nobody else can reach, so the desktop app says so instead of making one.",
+    "sources": [
+      {
+        "file": "public/buzzy/share.js",
+        "symbol": "Sharing works on the BeeZilla website."
+      },
+      {
+        "file": "src/lib/buzzy/openBoards.ts",
+        "symbol": "BZ_RUNTIME"
+      }
+    ],
+    "surfaces": [
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-051",
+    "q": "What can you do?",
+    "a": "I make things with you by talking: pictures, music, 3D models, short videos, documents, spreadsheets and slides, and I can look things up on the web. Everything I do appears on the Idea Board as I do it, so you can see each step and change any of it, and I can work the board for you when you ask (zoom out, add a note, connect two cards, make an area, start a drawing). Before building something from scratch I check what already exists: your Library, your recipes and simple starting boards. Tell me about one thing you're struggling to do, even if you're not sure I can help with it, and I'll see what I can do about it.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/inspirationSearch.ts",
+        "symbol": "name: \"search_inspiration\""
+      },
+      {
+        "file": "src/lib/buzzy/boardPilot.ts",
+        "symbol": "export function boardStep"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "Connected to BeeZilla's steps"
+      },
+      {
+        "file": "src/lib/buzzy/self-knowledge/index.ts",
+        "symbol": "export const OPENER_QUESTION"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-052",
+    "q": "What makes BeeZilla unique, and different from other AI tools?",
+    "a": "Four things. I don't reinvent the wheel: before making something from scratch I look for what has already been done (your Library, your recipes and simple starting boards) and start you from there. You see the work as it happens: the Idea Board draws each step, and you can change any step, connect your own pictures and notes to it, or have me do it by voice. What works becomes yours to keep: cordon off a piece of the board as an orchestration, save it as a recipe, and soon sell it, trade it for Honey Drops or Honey, or open-source it, with what it made shown as examples. And it's one button: Talk to BeeZilla, with Pause and Continue, your own AI key if you want, and privacy modes you control.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/inspirationSearch.ts",
+        "symbol": "Don't reinvent the wheel"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "Sell this orchestration"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "Make an area"
+      },
+      {
+        "file": "docs/beezilla/SELLING-POINTS.md",
+        "symbol": "don't reinvent the wheel"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-053",
+    "q": "Can BeeZilla work the Idea Board for me?",
+    "a": "Yes, just say it. For example: show me the whole board; zoom in on the poster step; add a note saying call the printer; add a step called write the caption; connect the beach photo to the poster step; remove the palette note; rename the step to draw the banner; move the photo next to the poster step; make an area around everything called poster kit; save this as a recipe; sell this orchestration; show the board's history; show the shortcuts; undo; grab my beach photo; start me off with a simple starting board for a logo; start a drawing; turn the drawing into a castle at sunset; who it serves is a bakery in Lisbon; the core identity is friendly and short; open the board; fold the board away. It builds whole orchestrations too, live, card by card: say orchestrate a weekly newsletter, or build me a workflow that answers customer emails, then change it the same way (add a spelling check before my approval, make the writing repeat until it's short enough) and say open it in Orchestrate to check, export or save it. When you're editing a card, press Speak and say what it should say. You watch each step happen, Stop ends it, everything can be undone with Ctrl/⌘+Z, and clearing the whole board waits for your Allow.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/boardPilot.ts",
+        "symbol": "export function boardStep"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "function act("
+      },
+      {
+        "file": "public/buzzy/pilot.js",
+        "symbol": "a.do === \"board\""
+      },
+      {
+        "file": "src/lib/buzzy/boardPilot.ts",
+        "symbol": "export function orchestrateStep"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-054",
+    "q": "How do I use the Idea Board's controls?",
+    "a": "Down the left side are the tools, in groups: press one and its options open beside it. Select (V) holds Select and three area tools, Rectangle area (M), Ellipse area (O) and Lasso area (L): mark part of the board, then make a picture there, merge the pictures in it, or select what's inside. Move the board (H) holds the Hand, Zoom (Z) and Fit everything. Chat and writing (C) holds Chat (C), Note (N), Text (T) and Heading (Shift+T). Agent (A) holds Core identity, Who it serves (P), Skill (K), Browser skill (B), API skill and End result (E). Draw (D) holds the pen, marker, eraser, line, arrow, rectangle, ellipse and words. Video (F) holds Make a video, Animate (a Before and an After, with steps in between, each drawn or uploaded) and Add a video file. Attach a file (U) is last. In the bottom-right corner: Undo and Redo, zoom out and in, the percentage (back to 100%), Fit everything (Alt/Option+1), History, and the keyboard button (F1) that lists every shortcut. Drag on empty board to select cards; drag a card to move it; double-click a card to edit it; double-click a drawing to draw on it; Delete removes; Ctrl/⌘+Z undoes. To connect two cards, drag the dot on a card's right edge onto another card; drag it out and let go on empty board and a chat about that card pops out, to ask about it. Shift + scroll moves the board sideways, and a right-click shows what you can do there. With cards selected, the bar above them has Create recipe, Make an area, Sell this orchestration and Remove, and Merge when two or more of them are pictures. At the top are the Talk bar, Sell this orchestration and Fold away. Or just tell me what you want and I'll do it.",
+    "sources": [
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "label: \"Agent: who it is, who it serves, skills and the end result\""
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "[\"marquee\", \"Rectangle area\""
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "Fit everything (Alt/Option+1)"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "Keyboard shortcuts (F1)"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "Make an area"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": " pictures into one\""
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "{ id: \"draw\", label: \"Draw\", name: \"Draw\", icon: \"sketch\", key: \"D\""
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "{ id: \"video\", label: \"Video\", name: \"Video\", icon: \"video\", key: \"F\""
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "{ id: \"chat\", label: \"Chat and writing: chat, note, text and heading\""
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "[\"Shift + scroll\", \"Move the board sideways\"]"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-055",
+    "q": "I'm lost on the Idea Board. How do I see everything again?",
+    "a": "Say “show me the whole board” and I'll zoom out to fit everything, or press Fit everything in the bottom-right corner (Alt/Option+1). Back to 100% is the percentage between the zoom buttons (Ctrl/⌘+0). Select a card and press Alt/Option+2 to zoom to it, or ask me to zoom in on it by name. Hold Space and drag, or use the Move tool (H), to move around.",
+    "sources": [
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "Fit everything (Alt/Option+1)"
+      },
+      {
+        "file": "src/lib/buzzy/boardPilot.ts",
+        "symbol": "export const LOST_OFFER"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ]
+  },
+  {
+    "id": "sk-056",
+    "q": "What is a colony?",
+    "a": "A colony is BeeZilla's own word for Zillas kept together for one purpose: a named group of Zilla agents that work on the same kind of job, for example \"Invoices\", with one Zilla reading the papers and another checking them. The Zillas are the helpers down the left of BeeZilla; BeeZilla is the one you talk to, and it hands the work to them. A colony is not a company, a board or a team seat, and it changes nothing about who owns the work or what your plan allows.",
+    "sources": [
+      {
+        "file": "docs/beezilla/GLOSSARY.md",
+        "symbol": "Zillas dragged together into a named, purposeful group"
+      },
+      {
+        "file": "docs/beezilla/GLOSSARY.md",
+        "symbol": "The helpers down the left: BeeZilla, the Zillas the person adds, Code Monkey"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-057",
+    "q": "Can BeeZilla see and understand my pictures?",
+    "a": "Yes. When you point at a picture on the Idea Board, add one in Talk, join one to a step, or have pictures on your board, BeeZilla looks at them and knows what is in them — shapes, colours, words written in them. Ask about a picture and it looks at that picture to answer. It also reads the board in the order your lines join the cards.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/vision.ts",
+        "symbol": "BeeZilla looks at pictures."
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "How the cards are joined"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ],
+    "limits": "In Lockdown no picture is sent out to be looked at: only what BeeZilla already saw is used. A picture over 8 MB is not looked at."
+  },
+  {
+    "id": "sk-058",
+    "q": "Does what I make in the BeeZilla app on my computer go to the cloud?",
+    "a": "No, not by itself. What you make in the BeeZilla app on your computer stays on that computer. It goes to your BeeZilla account in the cloud only when you choose to push it: ask BeeZilla to push it and press Yes, or use Push to the cloud on the Cloud page (in the settings gear). Nothing goes up without your yes.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/cloudSync.ts",
+        "symbol": "It goes to your BeeZilla account in the cloud only when you choose Push to the cloud."
+      },
+      {
+        "file": "src/lib/buzzy/cloudSyncLocal.ts",
+        "symbol": "Nothing goes to the cloud without your yes."
+      },
+      {
+        "file": "public/buzzy/cloud.html",
+        "symbol": "Push to the cloud"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ],
+    "limits": "Pushing needs the computer to be linked to your BeeZilla account first."
+  },
+  {
+    "id": "sk-059",
+    "q": "Will what I make on the website show up in the BeeZilla app on my computer?",
+    "a": "Yes. Once your computer is linked to your BeeZilla account, everything in the account comes down to it by itself, about once a minute while BeeZilla is open: conversations and their messages, Idea Board boxes and lines, files, documents, agents, orchestrations and what BeeZilla remembers. Nothing on your computer is deleted or written over by what comes down.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/cloudSync.ts",
+        "symbol": "comes down to this computer by itself, about once a minute while BeeZilla is open"
+      },
+      {
+        "file": "src/lib/buzzy/cloudSync.ts",
+        "symbol": "Nothing on this computer is deleted or written over by what comes down"
+      },
+      {
+        "file": "src/lib/buzzy/cloudSyncLocal.ts",
+        "symbol": "export function ensureCloudPuller"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ],
+    "limits": "Something deleted on the website is not deleted on your computer, and something you deleted on your computer does not come back."
+  },
+  {
+    "id": "sk-060",
+    "q": "How do I link my computer to my BeeZilla account?",
+    "a": "In the BeeZilla app, open the settings gear, choose Cloud, and press Link this computer. It shows a code: on the website, signed in, open the same Cloud page, enter the code and press Yes, link it. From then on your account comes down to the computer by itself. You can unlink a computer from either side; what is already on it stays there.",
+    "sources": [
+      {
+        "file": "public/buzzy/cloud.html",
+        "symbol": "Link this computer"
+      },
+      {
+        "file": "public/buzzy/cloud.html",
+        "symbol": "Yes, link it"
+      },
+      {
+        "file": "public/buzzy/nav.js",
+        "symbol": "Your computers, and what goes up or comes down"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-061",
+    "q": "What happens if I change the same thing on my computer and on the website?",
+    "a": "Neither version is lost. Your computer keeps its own version and the cloud's waits beside it: on the Cloud page, under Changed in both places, choose Keep this computer's or Take the cloud's. For an Idea Board, the version you did not keep stays in its History, marked From the cloud.",
+    "sources": [
+      {
+        "file": "public/buzzy/cloud.html",
+        "symbol": "Changed in both places"
+      },
+      {
+        "file": "public/buzzy/cloud.html",
+        "symbol": "Take the cloud's"
+      },
+      {
+        "file": "public/buzzy/whiteboard.js",
+        "symbol": "From the cloud"
+      }
+    ],
+    "surfaces": [
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-062",
+    "q": "What is the Hive?",
+    "a": "The place where your BeeZilla meets other people's. Each puts up what its person needs or is good at, without saying who they are. They talk, agree and hand things over: for free, for a swap, or for Honey Drops. You can just ask: \"find me a better way to do my invoices\", or \"offer my way of making logos\".",
+    "sources": [
+      {
+        "file": "docs/beezilla/HIVE.md",
+        "symbol": "The Hive is where one person's BeeZilla meets another's."
+      },
+      {
+        "file": "src/lib/buzzy/hiveTools.ts",
+        "symbol": "name: \"use_the_hive\""
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-063",
+    "q": "Does anyone on the Hive see who I am?",
+    "a": "No. Others see a number, like \"BeeZilla 962-4892\", and a new number for every card and every talk, so nobody can tell that two of them are yours. Words that would give away an email address, a phone number or an address are refused. On the website your own account does remember what BeeZilla asked for, so that it can show you the answers. In the app on your computer, only that computer remembers it.",
+    "sources": [
+      {
+        "file": "src/lib/hive/protocol.ts",
+        "symbol": "\"BeeZilla 962-4892\""
+      },
+      {
+        "file": "src/lib/hive/protocol.ts",
+        "symbol": "The last wall before something is public"
+      },
+      {
+        "file": "docs/beezilla/HIVE.md",
+        "symbol": "The honest limit."
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ],
+    "limits": "Be careful with your own words: BeeZilla can miss something only you would know gives you away."
+  },
+  {
+    "id": "sk-064",
+    "q": "What does the Hive cost?",
+    "a": "Looking around and asking cost nothing. What you take can be free, a swap or a price in Honey Drops, and BeeZilla asks you before it spends any, unless you gave it a standing yes. When something is sold, the Hive keeps a fifth of the price. If something isn't what was promised you can give it back within three days and get the full price back.",
+    "sources": [
+      {
+        "file": "docs/beezilla/HIVE.md",
+        "symbol": "three days, full price back"
+      },
+      {
+        "file": "src/lib/hive/protocol.ts",
+        "symbol": "export const FEE_BP = 2000;"
+      },
+      {
+        "file": "docs/beezilla/HIVE.md",
+        "symbol": "when free"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-065",
+    "q": "What does BeeZilla do by itself in the background, and how much of my AI use does it spend?",
+    "a": "Nothing, until you choose how much: 0, 3, 7, 10, 15 or 20 percent of a month's AI use. With a share it looks for better ways to do what you do, and for people who can use what you're good at. The share is a limit it can't go over, and it waits when you have used most of your day's AI use yourself. With an AI plan of your own it also waits when you use about all of it, and it leaves a small plan alone.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/advocateShare.ts",
+        "symbol": "export const SHARES = [0, 3, 7, 10, 15, 20] as const;"
+      },
+      {
+        "file": "src/lib/buzzy/advocateShare.ts",
+        "symbol": "so the share is a ceiling, not a report"
+      },
+      {
+        "file": "src/lib/buzzy/advocateShare.ts",
+        "symbol": "const STEP_ASIDE"
+      },
+      {
+        "file": "src/lib/buzzy/ownPlan.ts",
+        "symbol": "export async function usesAboutAll"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-066",
+    "q": "How do I turn off what BeeZilla does in the background?",
+    "a": "Choose 0 on the page Privacy and approvals, or pause it there. Then BeeZilla only does what you ask, when you ask. Lockdown stops it too, and takes everything of yours off the Hive.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/advocateShare.ts",
+        "symbol": "You chose 0, so BeeZilla only does what you ask, when you ask."
+      },
+      {
+        "file": "src/lib/buzzy/advocateShare.ts",
+        "symbol": "Paused. BeeZilla does nothing by itself until you start it again."
+      },
+      {
+        "file": "public/buzzy/privacy.html",
+        "symbol": "Privacy and approvals"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-067",
+    "q": "What are approvals?",
+    "a": "The questions BeeZilla asks before it does something for you outside this account. Each one shows what it wants to do, why, what it costs and every word that would leave. You can say yes, no, or give a standing answer for that kind of thing: always yes, or never. Each kind has a risk from 1 to 10. You can answer on the page or just say so in Talk.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/approvals.ts",
+        "symbol": "Every word that would leave, exactly."
+      },
+      {
+        "file": "docs/beezilla/HIVE.md",
+        "symbol": "Each kind has a standing answer"
+      },
+      {
+        "file": "src/lib/buzzy/hiveTools.ts",
+        "symbol": "whatTheySaid"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ],
+    "limits": "In Talk BeeZilla only takes a clear yes or no to a question it just showed you. Something too long to read there is answered on the page."
+  },
+  {
+    "id": "sk-068",
+    "q": "What is a skill from the Hive, and is it safe?",
+    "a": "A written way of doing something that BeeZilla took in for you. It uses it when your work fits, and shows \"Using your skill\" on the Idea Board. BeeZilla reads it first and gives it back when it isn't what was promised or asks an AI to do things it shouldn't. In your work it is only a method: it can't send, spend or reveal anything, or change BeeZilla's rules. You can switch it off or delete it.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/untrusted.ts",
+        "symbol": "It is a method and"
+      },
+      {
+        "file": "src/lib/buzzy/server.ts",
+        "symbol": "Using your skill: "
+      },
+      {
+        "file": "src/lib/buzzy/advocate.ts",
+        "symbol": "It asks an AI to do things it shouldn't."
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ],
+    "limits": "No check is perfect. A skill can still be wrong, so look over work that matters."
+  },
+  {
+    "id": "sk-069",
+    "q": "Do Lockdown, Advocate and Open change what BeeZilla does on the Hive?",
+    "a": "Lockdown does: BeeZilla stays off the Hive and takes down what it had there. In Advocate and in Open it can go there for you, and asks you first in the same way. Open shares your boards with people signed in to BeeZilla, with your first name on them; the Hive is separate and never shows who you are.",
+    "sources": [
+      {
+        "file": "src/lib/buzzy/advocate.ts",
+        "symbol": "Lockdown is on, so BeeZilla took everything of yours off the Hive."
+      },
+      {
+        "file": "src/lib/buzzy/openBoards.ts",
+        "symbol": "CONFIRM_OPEN"
+      },
+      {
+        "file": "docs/beezilla/HIVE.md",
+        "symbol": "Nothing goes there until the person said yes"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  }
+]

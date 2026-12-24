@@ -40,6 +40,12 @@ export interface MoneyInput {
   facts?: MoneyFact[];
   brief?: MoneyBriefLine[];
   kind?: string;
+  /**
+   * C-04 (room 15576, door c): the OWNER's own chat messages in this
+   * conversation, joined — never an assistant turn. Their amounts count as
+   * supplied; a figure that appears only in a reply still reads as invented.
+   */
+  ownerWords?: string;
 }
 
 type CheckFn = (input: MoneyInput) => MoneyCheck;
