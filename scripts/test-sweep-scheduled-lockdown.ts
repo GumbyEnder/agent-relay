@@ -40,7 +40,7 @@ async function run(o: { mode?: string | Error; key?: Record<string, unknown>; sa
 }
 
 const asBefore = {
-  userId: "u", jobId: null, sessionId: null, jobContext: undefined, companyName: null, companyFacts: [],
+  userId: "u", jobId: null, sessionId: null, unattended: true, jobContext: undefined, companyName: null, companyFacts: [],
   message: "Write the weekly note\n\n(This is a scheduled run — produce the draft; it will wait for approval.)",
 };
 
