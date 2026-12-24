@@ -282,6 +282,16 @@ export const TOOL_ARGUMENT_SCHEMAS: Record<string, JsonSchemaObject> = {
     },
     required: ["job"],
   },
+  use_the_hive: {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: ["find", "offer", "status", "answer"] },
+      what: { type: "string", maxLength: 2000 },
+      which: { type: "string", maxLength: 300 },
+      yes_or_no: { type: "string", enum: ["yes", "no"] },
+    },
+    required: ["action"],
+  },
 
   // ── Code Monkey, and the orchestrate steps ──────────────────────────
   start_code_project: {

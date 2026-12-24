@@ -167,6 +167,7 @@ export const SKILLS: Skill[] = [
   { id: "ask_bzilla", name: "Ask BeeZilla", blurb: "One of your agents asks BeeZilla for something outside its job.", uses: ["teamwork"] },
   { id: "ask_agent", name: "Ask an agent", blurb: "BeeZilla asks one of your agents something that is its job.", uses: ["teamwork"] },
   { id: "make_agent", name: "Make an agent", blurb: "BeeZilla makes a new agent for one part of your life or work, with its own job and folders.", uses: ["teamwork"], ask: "Make me a new agent for " },
+  { id: "use_the_hive", name: "The Hive", blurb: "BeeZilla looks for a better way to do something, or offers yours, with other people's BeeZillas. Nobody sees who you are.", uses: ["teamwork"], ask: "Find me a better way to " },
 ];
 
 export const purposeById = (id: string): Purpose | undefined => PURPOSES.find((p) => p.id === id);

@@ -1,0 +1,225 @@
+/**
+ * The Hive in a conversation: "find a better way to…", "sell my way of…", "what are you waiting for me on?"
+ *
+ * One tool, use_the_hive, offered on BeeZilla's own written turn when the person's words are about it
+ * (useTheHiveOffer), never otherwise. Asking for it is itself the go-ahead (owner, 2026-12-23: "if they
+ * say, 'I want you to look into…' We're just going to immediately say, I'm on it."), so `find` starts at
+ * once. What leaves the account still goes through approvals.ts like everything else.
+ *
+ * A yes or a no is only ever the person's own. `answer` reads it from their message this turn, for a
+ * question BeeZilla had just put to them (whatTheySaid, whichAsk). What the model says they said counts for
+ * nothing.
+ */
+import type { Sql } from "@/lib/db";
+import type * as Approvals from "./approvals";
+import type { Ask } from "./approvals";
+import type * as HivePerson from "./hivePerson";
+import { untrustedBlock } from "./untrusted";
+
+export const HIVE_TOOL_MAX_PER_TURN = 2;
+/** Longer than this can't be read out in a reply: the person reads it on the page, and answers there. */
+const SHOWN_IN_TALK = 700;
+const PAGE = "Privacy and approvals";
+
+export type HiveDoes = Pick<typeof HivePerson, "askForGoal" | "hiveStatusForTalk"> & Pick<typeof Approvals, "waitingAsks" | "answerAsk">;
+/**
+ * The four things it calls, in one place, so a test can stand in for them. Loaded when used: the registry of
+ * tools reads this file at the start, and the advocate behind these reads the registry.
+ */
+export const hiveDoes: HiveDoes = {
+  askForGoal: async (...a) => (await import("./hivePerson")).askForGoal(...a),
+  hiveStatusForTalk: async (...a) => (await import("./hivePerson")).hiveStatusForTalk(...a),
+  waitingAsks: async (...a) => (await import("./approvals")).waitingAsks(...a),
+  answerAsk: async (...a) => (await import("./approvals")).answerAsk(...a),
+};
+
+// ── is it about the Hive? ────────────────────────────────────────────────
+
+const plain = (s: string): string => String(s ?? "").toLowerCase().replace(/[’‘`´]/g, "'").replace(/\s+/g, " ").trim();
+/** The other kind of hive, with bees in it. */
+const REAL_BEES = /\b(?:bees?|beekeep\w*|honeybees?|queen|swarm\w*|wasps?|hornets?|larvae?|pollen|beeswax|garden|frames?|beehives?)\b/;
+const NAMED = /\b(?:the|your|our) hive\b|\bhive(?:'s)? (?:card|talk|deal|trade)s?\b/;
+/** "What is the Hive?" is answered from what BeeZilla knows (self-knowledge), not by going there. */
+const ASKS_WHAT_IT_IS = /^(?:(?:hey|hi|so|and|ok|okay|beezilla)[ ,]+)*(?:what(?:'s| is| are|'re)|who(?:'s| is)|how (?:does|do|safe|much|many)|why|is|are|does|can (?:other|any)|tell me about|explain)\b/;
+const DOING_NOW = /\b(?:what (?:are|'re|have) you (?:been )?(?:doing|up to|working on|looking for|found|find|done|got|offering|selling)|how(?:'s| is) it going|anything new|any (?:news|luck|offers|questions)|did (?:you|anyone|anybody|someone))\b/;
+const BETTER = "(?:better|faster|quicker|easier|smarter|cheaper|simpler|nicer|less painful)";
+const FIND = new RegExp(
+  `\\b(?:find|look for|search for|hunt for|look into|get|show|see if there(?:'s| is)|is there|are there|isn't there|there (?:must|has to|should) be|know(?: of)?) (?:me |us |out )?(?:if there(?:'s| is) )?(?:a |an |any |some )?(?:much |even )?${BETTER} (?:ways?|methods?) (?:to|of|for)\\b` +
+  "|\\b(?:find|look for|search for|get) (?:me |us )?(?:a |an |some )?(?:good |better |great |new )?(?:skills?|methods?) (?:for|to|that)\\b",
+);
+const OFFER = /\b(?:offer|sell|share|trade|swap|give away|put up|lend) (?:out )?(?:my|our|the) (?:own )?(?:way|ways|method|methods|skills?|recipe|system|process|trick|tricks|template) (?:of|for|to|that)\b|\b(?:offer|sell|trade|swap|put|share) [^.?!]{1,80} (?:on|to|with) (?:the|your) hive\b/;
+const WAITING = /\bwhat(?:'s| is| are|'re)? (?:you )?(?:waiting (?:for|on) (?:me|my)|waiting for (?:from )?me)\b|\bwhat are you waiting (?:for|on)\b[^.?!]*\b(?:me|my)\b|\bwhat (?:needs|do you need) (?:my|from me|me to) ?(?:yes|answer|approval|approve|ok|okay|decide|say)?\b|\bwhat (?:do|should) i (?:have to |need to )?(?:approve|say yes to|decide)\b|\b(?:any|got any) (?:questions|approvals) (?:for|from) me\b|\bwaiting for my (?:yes|answer|approval|ok|okay)\b/;
+
+/** Getting somewhere, wording a sentence, living better: a better way to do those is a question, not a trade. */
+const NOT_A_METHOD = new RegExp(`${BETTER} (?:ways?|methods?) (?:to|of|for) (?:get(?:ting)?|travel|driv|fly|walk|go(?:ing)?|commut|reach|say|phras|word|spell|pronounc|liv|sleep|los|feel|die|cook|tell)`);
+
+export interface HiveTurn {
+  offer: boolean;
+  lockdown: boolean;
+  why: "find" | "offer" | "status" | "answer" | null;
+  /** Their words leave no doubt, so the tool is called and not left to the model (toolSelect.ts). */
+  sure: boolean;
+}
+/**
+ * Is use_the_hive on the table this turn? BeeZilla's own written turn only: an agent has its own job, and a
+ * spoken turn on the voice lane has no tools. `lastReply` is what BeeZilla said just before: "yes, do that"
+ * is about the Hive only when that was. In Lockdown it is never offered and `lockdown` says to explain.
+ */
+export function useTheHiveOffer(input: { agent?: unknown; message: string; lastReply?: string | null; spoken?: boolean; lockdown?: boolean }): HiveTurn {
+  const no: HiveTurn = { offer: false, lockdown: false, why: null, sure: false };
+  if (input.agent || input.spoken) return no;
+  const m = plain(input.message).slice(0, 2000);
+  if (!m) return no;
+  const named = NAMED.test(m) && !REAL_BEES.test(m.replace(/\bhoney drops?\b/g, ""));
+  const why =
+    OFFER.test(m) && (named || !REAL_BEES.test(m)) ? "offer"
+    : FIND.test(m) && (named || !NOT_A_METHOD.test(m)) ? "find"
+    : WAITING.test(m) ? "status"
+    : named && (DOING_NOW.test(m) || !ASKS_WHAT_IT_IS.test(m)) ? "status"
+    : whatTheySaid(input.message) && QUESTION_MARK.test(String(input.lastReply ?? "")) ? "answer"
+    : null;
+  if (!why) return no;
+  // "Is there a faster way to fold a shirt?" may just be a question: there the model decides.
+  return { offer: !input.lockdown, lockdown: input.lockdown === true, why, sure: why !== "find" || named || /\b(?:my|our|i|we)\b/.test(m) };
+}
+/** What BeeZilla writes when it puts one of these questions (HIVE_SENTENCE tells it to). */
+const QUESTION_MARK = /\bhive\b[\s\S]*\?|\?[\s\S]*\bhive\b/i;
+
+export const HIVE_SENTENCE =
+  "\n\nTHE HIVE. The Hive is where BeeZilla meets other people's BeeZillas, without saying who anyone is, and trades ways " +
+  "of doing things. This message may be about it. Use use_the_hive: action find with `what` (they want a better way to do " +
+  "something of theirs: start at once, don't ask first), offer with `what` (something they are good at), status (what you " +
+  "are doing there and what waits for their answer), or answer with `which` and `yes_or_no` (they just said yes or no to a " +
+  "question you put to them). If it turns out not to be about their work or the Hive, don't call it and just answer. " +
+  "`what` is in general words: no names, no addresses, nothing private. Say in one or two plain sentences what the tool says " +
+  "happened, never more: nothing was found, agreed, bought or sold unless it says so. When you put a waiting question to " +
+  "them, say that it is about the Hive, give its title and every word that would leave exactly as the tool gave them, and end " +
+  "with a question.";
+export const HIVE_LOCKDOWN_SENTENCE =
+  "\n\nTHE HIVE IS OFF. This message seems to be about the Hive, and Lockdown is on, so nothing of theirs goes there. If that is " +
+  "what they meant, say so in one sentence and that they can change it with the privacy control at the top; then help with " +
+  "what you can do here. Never say that you looked, asked or offered anything there.";
+
+export const USE_THE_HIVE_TOOL = {
+  type: "function",
+  function: {
+    name: "use_the_hive",
+    description:
+      "The Hive, where BeeZilla trades ways of doing things with other people's BeeZillas. find: look for a better way to do something the person does. " +
+      "offer: put up something they are good at. status: what is going on there and which questions wait for the person. " +
+      "answer: pass on the yes or no the person just gave to one of those questions.",
+    parameters: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["find", "offer", "status", "answer"] },
+        what: { type: "string", description: "For find and offer: what it is about, in general words, without names or anything private." },
+        which: { type: "string", description: "For answer: the title of the question they answered." },
+        yes_or_no: { type: "string", enum: ["yes", "no"], description: "For answer: what they said." },
+      },
+      required: ["action"],
+    },
+  },
+} as const;
+
+// ── what the person said ─────────────────────────────────────────────────
+
+const START = "(?:(?:oh|um+|uh+|well|hmm+|ok|okay|alright|right|so|beezilla|hey)[ ,.!]+)*";
+const YES = new RegExp(`^${START}(?:yes|yeah|yep|yup|sure|ok|okay|absolutely|definitely|please do|go ahead|go for it|do it|do that|approve(?:d| it| that| this)?|i approve|sounds good|that's fine|fine|fine by me|i agree|agreed|say yes|let's do it)(?=$|[ ,.!:;-])`);
+const NO = new RegExp(`^${START}(?:no|nope|nah|no thanks|no thank you|don't|do not|never|not (?:now|this|that|really)|decline(?:d| it| that)?|reject|refuse|say no|i'd rather not|rather not|please don't|i don't want)(?=$|[ ,.!:;-])`);
+/** Said together with a yes, these make it something else: a condition, a doubt, a question. */
+const BUT = /\b(?:but|if|unless|maybe|perhaps|not sure|wait|hold on|later|first|except|instead|only|though|however|don't|do not|not|no)\b|\?/;
+
+/** A clear yes or no, from the person's own words. Null for anything with a condition, a doubt or a question in it. */
+export function whatTheySaid(message: string): "yes" | "no" | null {
+  const m = plain(message);
+  if (!m || m.length > 200) return null;
+  if (NO.test(m)) return /\byes\b/.test(m) || /\?/.test(m) || /^(?:\S+ )*no (?:problem|worries|idea|need to ask|doubt)\b/.test(m) ? null : "no";
+  if (YES.test(m)) return BUT.test(m) ? null : "yes";
+  return null;
+}
+
+const bare = (s: string): string => plain(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const wordsIn = (s: string): Set<string> => new Set(bare(s).split(" ").filter((w) => w.length > 3));
+
+export type Which = { ask: Ask } | { none: "not_asked" | "which_one"; asks: Ask[] };
+/**
+ * The question a yes or no is for: one BeeZilla put to them in its last reply, by its title. With several in
+ * it, the one their own words name. Never picked by the model, and never one they were not shown.
+ */
+export function whichAsk(asks: readonly Ask[], message: string, lastReply: string | null | undefined): Which {
+  const last = ` ${bare(String(lastReply ?? ""))} `;
+  const shown = String(lastReply ?? "").includes("?") ? asks.filter((a) => bare(a.title) && last.includes(` ${bare(a.title)} `)) : [];
+  if (shown.length === 1) return { ask: shown[0]! };
+  if (!shown.length) return { none: "not_asked", asks: [...asks] };
+  const said = wordsIn(message);
+  const scored = shown.map((ask) => ({ ask, n: [...wordsIn(ask.title)].filter((w) => said.has(w) && shown.filter((o) => wordsIn(o.title).has(w)).length === 1).length })).sort((a, b) => b.n - a.n);
+  return scored[0]!.n > 0 && scored[0]!.n > (scored[1]?.n ?? 0) ? { ask: scored[0]!.ask } : { none: "which_one", asks: shown };
+}
+/** Did they see every word that would leave? "Nothing goes there until the person said yes to exactly those words." */
+export function sawTheWords(ask: Ask, lastReply: string | null | undefined): "yes" | "not_yet" | "too_long" {
+  if (ask.leaves.some((l) => l.text.length > SHOWN_IN_TALK)) return "too_long";
+  const last = ` ${bare(String(lastReply ?? ""))} `;
+  return ask.leaves.every((l) => !bare(l.text) || last.includes(` ${bare(l.text)} `)) ? "yes" : "not_yet";
+}
+
+// ── doing it ─────────────────────────────────────────────────────────────
+
+export interface HiveDone { message: string; errorCode?: string }
+
+/** A question as BeeZilla reads it. Its words may be a stranger's (the title of what they offer), so it stands in the fence. */
+function questionBlock(asks: readonly Ask[]): string {
+  return untrustedBlock("agent_reply", asks.slice(0, 5).map((a, i) => [
+    `${i + 1}. Title: ${a.title}`,
+    a.why ? `Why: ${a.why}` : "",
+    a.honey ? `Costs: ${a.honey} Honey Drops` : "",
+    ...a.leaves.map((l) => (l.text.length > SHOWN_IN_TALK ? `${l.label}: too long to read out here; it is on the page ${PAGE}` : `${l.label}: “${l.text}”`)),
+  ].filter(Boolean).join("\n")).join("\n\n"), { label: "questions waiting for the person" });
+}
+
+export async function useTheHive(
+  sql: Sql, userId: string,
+  args: { action?: unknown; what?: unknown; which?: unknown; yes_or_no?: unknown },
+  turn: { message: string; lastReply?: string | null; lockdown?: boolean },
+  does: HiveDoes = hiveDoes,
+): Promise<HiveDone> {
+  if (turn.lockdown) return { message: "use_the_hive: Lockdown is on, so nothing goes to the Hive. Tell them so in one sentence.", errorCode: "lockdown" };
+  const action = String(args.action ?? "");
+  if (action === "find" || action === "offer") {
+    const words = String(args.what ?? "").replace(/\s+/g, " ").trim().slice(0, 600) || turn.message.replace(/\s+/g, " ").trim().slice(0, 600);
+    const out = await does.askForGoal(sql, userId, { side: action === "find" ? "need" : "have", words });
+    return out.ok
+      ? { message: `use_the_hive (${action}) started. Tell them, in your own words: ${out.says} Nothing has been found or agreed yet.` }
+      : { message: `use_the_hive (${action}) did not start: ${out.error} Tell them that, and nothing else happened.`, errorCode: out.code };
+  }
+  if (action === "status") {
+    const [status, asks] = [await does.hiveStatusForTalk(sql, userId), await does.waitingAsks(sql, userId)];
+    return {
+      message: `use_the_hive (status): ${status.says}\n${status.lines.map((l) => "- " + l).join("\n")}\n` + (asks.length
+        ? `${asks.length === 1 ? "One question waits" : `${asks.length} questions wait`} for the person. Put the first one to them now, about the Hive, with its title and its words exactly, and ask yes or no. ` +
+          `You can't answer it for them.${asks.length > 1 ? ` The others are on the page ${PAGE}.` : ""}\n${questionBlock(asks)}`
+        : "No question waits for the person."),
+    };
+  }
+  if (action === "answer") {
+    const said = whatTheySaid(turn.message);
+    if (!said) return { message: "use_the_hive (answer): nothing was answered, because their message is not a clear yes or no. Ask them which it is.", errorCode: "not_clear" };
+    const which = whichAsk(await does.waitingAsks(sql, userId), turn.message, turn.lastReply);
+    if ("none" in which) {
+      if (!which.asks.length) return { message: "use_the_hive (answer): no question is waiting any more. Tell them so.", errorCode: "nothing_waiting" };
+      return which.none === "which_one"
+        ? { message: `use_the_hive (answer): nothing was answered, because it isn't clear which question they meant. Ask them, with the titles.\n${questionBlock(which.asks)}`, errorCode: "which_one" }
+        : { message: `use_the_hive (answer): nothing was answered, because your last reply didn't put a waiting question to them. Put this one to them now, with its title and its words exactly, and ask yes or no.\n${questionBlock(which.asks.slice(0, 1))}`, errorCode: "not_asked" };
+    }
+    if (said === "yes") {
+      const saw = sawTheWords(which.ask, turn.lastReply);
+      if (saw === "too_long") return { message: `use_the_hive (answer): nothing was answered yet. What would leave is too long to read here, so they read it and say yes on the page ${PAGE}. Tell them that.`, errorCode: "read_it_first" };
+      if (saw === "not_yet") return { message: `use_the_hive (answer): nothing was answered yet, because they haven't seen every word that would leave. Show them exactly and ask again.\n${questionBlock([which.ask])}`, errorCode: "show_it_first" };
+    }
+    // "Yes" on the page also settles the next ones like it, and says so on its button. Said in a talk it is for this one.
+    const out = await does.answerAsk(sql, userId, which.ask.id, said === "no" ? "no" : which.ask.remembers ? "once" : "yes");
+    if (!out.ok) return { message: `use_the_hive (answer) did not go through: ${out.error} Tell them that.`, errorCode: out.code };
+    const came = out.ask.outcome ? `\n${untrustedBlock("agent_reply", out.ask.outcome, { label: "what came of it" })}` : "";
+    return { message: `use_the_hive (answer): their ${said} was passed on. ${said === "yes" ? "Say in one sentence that you're on it." : "Say in one sentence that it won't happen."}${came}` };
+  }
+  return { message: "use_the_hive: action is find, offer, status or answer.", errorCode: "bad_args" };
+}

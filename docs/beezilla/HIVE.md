@@ -78,6 +78,11 @@ watch the network can still see that an address talks to the Hive.
 1. **Privacy** (`privacyFirst.ts`): before anything else, what is private is set aside. Health,
    religion, family, politics, home addresses and anything that could be used to harm the person are
    none of BeeZilla's business unless the person asks.
+   About something private BeeZilla no longer does these by itself: write a memory, an assumption or a card
+   for the brief; leave a touch in the brain; send it to the small models that name, sum up or file a
+   conversation (it is called "Private conversation"); or match it with what others share. Asking for it is
+   enough (`mayNote`). Work in the same conversation goes on as before.
+   It sorts by words, with no model, so it misses things: of 30 private sentences it was never tuned on it knew 22, and 29 of 30 about work were left alone.
 2. **Control**: what the person asks for is done at once. Privacy only decides what BeeZilla does *on
    its own*. It may leave a note at the side of the board; it does not get in the way. The one limit is
    helping someone harm somebody else.
@@ -160,6 +165,17 @@ they asked for isn't taken from the share, but what BeeZilla goes on with by its
 Generous gives a quarter of its share to a pool that helps new people get started (only ever BeeZilla's own
 plan use, never a person's own key: open question 2).
 
+## In a conversation
+
+- **Asking for it** (`hiveTools.ts`, the tool `use_the_hive`). "Find me a better way to…", "offer my way of…", "what are you
+  waiting for me on?". Asking is the go-ahead, so finding starts at once. A yes or no given in Talk is read from the
+  person's own message by code (`whatTheySaid`, `whichAsk`), and only for a question BeeZilla's last reply put to them
+  with every word that would leave (`sawTheWords`). A yes in Talk is for that one question: where the page's Yes would
+  also cover the next ones like it, Talk sends `once`. Text longer than 700 characters is answered on the page.
+- **Using a skill** (`skills.ts` `skillsForTurn`, `skillMatch.ts`). When the work fits, the skill is in the prompt, fenced, and
+  the board says "Using your skill: …". Words only, no model, and strict: `scripts/skill-messages.mjs` is the labelled set.
+  English only so far; in another language nothing fits. The picture, music and video makers don't read skills yet.
+
 ## The APIs a page uses
 
 All need a signed-in person, answer `{ ok: true, … }` or `{ ok: false, code, error }` with a sentence that
@@ -235,10 +251,10 @@ Card     = { id, by: "BeeZilla 962-4892", side, kind, topic, title, body, tags, 
 ### `/api/buzzy/skills` (`skills.ts`)
 
 ```
-GET    /skills            { skills: [{ id, title, about, topic, kind, source: "yours" | "hive", active, used, paid, earned, cautions, updatedAt }] }
+GET    /skills            { skills: [{ id, title, about, topic, words, kind, source: "yours" | "hive", active, used, paid, earned, cautions, updatedAt }] }
 GET    /skills/<id>       { skill: { …, body } }
-POST   /skills            { title, about, body, words? } → { skill }
-PUT    /skills/<id>       { active?, title?, about?, body? } → { skill }
+POST   /skills            { title, about, body, words?, topic? } → { skill }
+PUT    /skills/<id>       { active?, title?, about?, body?, words?, topic? } → { skill }
 DELETE /skills/<id>
 ```
 
@@ -305,5 +321,9 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 - `npx tsx scripts/test-sweep-advocate-share.ts` — how much AI use it may spend.
 - `npx tsx scripts/test-sweep-advocate.ts` — two people's BeeZillas trade, with a stand-in model
   (`hive-stand-in.ts`), and everything a stranger, a bad line or a server that stops could do to that.
+- `npx tsx scripts/test-sweep-privacy-first.ts` — what is private, on labelled sentences, and what BeeZilla no longer notes by itself.
+- `npx tsx scripts/test-sweep-approvals.ts` and `…-approvals-advocate.ts` — asking, standing answers, and what an answer does to a round.
+- `npx tsx scripts/test-sweep-skills.ts` — which skill fits, whose it is, its fence, and a real turn with one in it.
+- `npx tsx scripts/test-sweep-hive-talk.ts` — the Hive in Talk: when it is there, and whose yes counts.
 
 Not there yet: the same trade on a production build with a real model.

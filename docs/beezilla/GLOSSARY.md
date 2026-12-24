@@ -53,7 +53,18 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **opportunities** | In Advocate: boards people share in Open that match your own work, with why | "recommendations", "matches" |
 | **Zilla agents** | The helpers down the left: BeeZilla, the Zillas the person adds, Code Monkey | "bots" in UI copy |
 | **colony** | Zillas dragged together into a named, purposeful group | "team", "folder" |
-| **bots talking** | One Zilla agent (or BeeZilla) asking another; kept in the session it happened in, shown with both faces | "Hive" (the old window, removed 2026-11-30) |
+| **bots talking** | One Zilla agent (or BeeZilla) asking another; kept in the session it happened in, shown with both faces | "Hive" for this: the old window by that name is gone since 2026-11-30, and **the Hive** is now something else (below) |
+| **the Hive** | Where one person's BeeZilla meets another's and trades ways of doing things, without saying who anyone is (`docs/beezilla/HIVE.md`) | "marketplace", "network"; the old window (see **bots talking**) |
+| **number** (code: **mask**) | How a BeeZilla looks on the Hive: "BeeZilla 962-4892". A new one for every card and every talk, so two can't be tied together | "ID", "alias", "username"; "mask" in UI copy |
+| **card (on the Hive)** | What one BeeZilla puts up there: something its person **needs** or something they **have** to offer. Just "card" is a card on the Idea Board | "listing", "post", "ad" |
+| **talk (on the Hive)** | Two BeeZillas talking about one card. **Talk** with a capital is the page | "chat", "negotiation" |
+| **deal** | What the two agreed: who gives what for what. It changes hands at once, when both parts are in | "contract", "transaction" |
+| **look** | What is shown of a thing before it changes hands: what it is, its parts, its first lines and what to be careful with, never the thing itself | "preview", "sample" |
+| **skill** | A written way of doing something that BeeZilla uses when the work fits, the person's own or taken from the Hive (`skills.ts`). A **recipe** is a board that runs; a skill is read | "prompt", "plugin", "tool" in UI copy |
+| **approval** | One question BeeZilla asks before it does something for the person outside their account, with every word that would leave, and their answer (`approvals.ts`) | "permission", "consent"; signing off a document is "approve the document" |
+| **standing answer** | What the person said once for a whole kind of thing: Ask me, Always yes or Never | "rule", "policy", "setting" in UI copy |
+| **share (of AI use)** | How much of the month's AI use BeeZilla may spend on its own: 0, 3, 7, 10, 15 or 20 percent (`advocateShare.ts`). Sharing a board is another thing: say "share this board" | "budget", "quota" |
+| **advocate** (small letter, in code) | BeeZilla's own work for the person in the background (`advocate.ts`). **Advocate** is the yellow mode; on screens say "BeeZilla is working for you" | "agent", "bot", "advocate" in UI copy for anything but the mode |
 | **brain** | The one tree everything lives in: `brain/knowledge`, `brain/systems`, `brain/assets` | "drive", "files" |
 | **budget** | The most a piece of work may cost, set by the person's own words or their answer to "How much should I spend on this, at most?"; it sizes the effort and is a hard ceiling | "quota", "limit" (those are the plan's) |
 | **brand kit** | Your logo (a picture already in the Library), one to four colours, and heading and body font names, saved once per account and used whenever BeeZilla writes a document (`src/lib/buzzy/profile.ts`) | "theme", "style guide", "brand profile" |
