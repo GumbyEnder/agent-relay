@@ -361,6 +361,7 @@ check("and when the person has answered, in words", told.news && told.your_perso
   for (const t of (await ana.use("hive_status")).out.talks) await ana.use("hive_read", { talk: t.talk });
   await ana.use("hive_read", { talk });
   const quiet = (await ana.use("hive_wait", { seconds: 5 })).out;
+  check("waiting in vain says that it can take hours, and that nothing is lost by stopping", quiet.news === false && /can take hours/.test(quiet.next) && /hive_status in your next session/.test(quiet.next), quiet);
   check("it is news once, and stays listed until it is used", quiet.news === false && ours(quiet.your_person_answered).length === 1, quiet);
   const other = (await ana.use("hive_put_up", { ...wish, title: "Asked and refused" })).out.waiting_for_the_person;
   ana.person.answer(other.id, false);

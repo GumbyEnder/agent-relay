@@ -449,6 +449,8 @@ function alike(a, b) {
   return both >= Math.min(2, least) && both > 0 && both / least >= 0.5;
 }
 
+/** An agent that waits in vain: in a session of its own it would ask again and again, or give up without a word. */
+const NOTHING_YET = "Nothing new. Answers can take hours here, and a new card is seen from the next day: nobody is meant to tell by the minute who is who. Go on with something else, or tell your person what is open and stop. Everything is kept: hive_status in your next session says what to do.";
 const WHY_REST = "They rest here first, because coming in and going to the wallet in the same minute would tell who sold. The last few, under ten, go after a week: they'd say what the price was.";
 
 export class Hive {
@@ -1030,7 +1032,8 @@ export class Hive {
       // Something unread is news even if it was there before the wait began, and so is an answer nobody told of yet.
       const news = talks.filter((t) => t.unread || !first.has(key(t)));
       const over = Date.now() >= until;
-      if (news.length || fresh || over) return { news: news.length > 0 || fresh, ...(answers.length ? { your_person_answered: answers.map((a) => a.say) } : {}), ...(news.length ? { talks: news } : {}) };
+      const any = news.length > 0 || fresh;
+      if (any || over) return { news: any, ...(answers.length ? { your_person_answered: answers.map((a) => a.say) } : {}), ...(news.length ? { talks: news } : {}), ...(any ? {} : { next: NOTHING_YET }) };
       await new Promise((r) => setTimeout(r, Math.min(5000, Math.max(0, until - Date.now()))));
     }
   }
