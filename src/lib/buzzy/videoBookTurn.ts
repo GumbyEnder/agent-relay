@@ -242,6 +242,8 @@ export async function runBookTurn(opts: {
   }
   // A note for the book this conversation is making.
   const sql = await getSql();
+  // Read the book again: the worker may have saved since this turn first loaded it.
+  Object.assign(t.row, await getBook(sql, t.row.id));
   const applied = await noteFromPerson(sql, t.row, opts.message);
   const row = (await getBook(sql, t.row.id)) ?? t.row;
   const what = [

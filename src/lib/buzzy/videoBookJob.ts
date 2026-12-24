@@ -369,8 +369,8 @@ export async function startVideoBook(opts: {
   const fixedSeconds = source ? fixedTextSeconds(source.text) : null;
   let minutes = fixedSeconds == null ? opts.brief.minutes : fixedSeconds / 60;
   const sizing = { characters: opts.brief.characters, objects: opts.brief.objects, fixedLength: fixedSeconds != null };
-  // An audiobook here has pictures; sound only is their own words (soundOnlyAsked).
-  const wants = soundOnlyAsked(opts.words) ? "audiobook" : opts.ask.wants ?? opts.brief.wants;
+  // An audiobook here has pictures; sound only is their own words (soundOnlyAsked), never the model's guess.
+  const wants = soundOnlyAsked(opts.words) ? "audiobook" : opts.ask.wants ?? (opts.brief.wants === "audiobook" ? null : opts.brief.wants);
   let format = chooseFormat(estimateFormats({ minutes, ...sizing }, prices), said, wants, canMove);
   if (!pictures) format = "audiobook";
   const questions = bookQuestions(opts.brief.questions, format, fixedSeconds != null, musicOff);
@@ -1821,7 +1821,7 @@ async function sceneMusic(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
 
 const FOLD_SYSTEM = `You apply a person's note to their video book. Reply with ONLY one JSON object:
 {"answers": [{"q": "question id", "answer": "their answer"}], "narrator": {"voice": "requested voice name, or description", "gender": "male|female|any", "direction": ""}, "brief": {"audience": "", "minutes": number, "format": "videobook|audiobook"}, "pillars": {"look": "", "feel": "", "music": "", "writing": "", "era": "", "palette": [], "rules": ["a new rule from them"]}, "cast": [{"id": "existing id", "look": "", "head": "", "gender": "male|female|any", "voice": "requested voice name or description", "direction": "", "redo": true, "rerecord": true, "voiceScenes": [number]}], "scenes": [{"n": number, "summary": "", "redo": true}], "redoAll": false, "say": "one line: what you changed"}
-Only include what the note changes; leave everything else out. Narrator voice changes belong under narrator, never cast; change only that role’s recorded voice unless asked otherwise. "redo" means make the already-made pictures or words again (only when their note asks for a change to something already made, or changes a character's look). A change of look for the whole book sets redoAll true only if they ask for the made parts to change too. For an explicit request to record a character’s existing lines again, set that cast member’s rerecord to true and voiceScenes to the requested scene numbers, or omit voiceScenes only when all scenes are requested. Keep redo and scenes[].redo out of the voice-only edit; keep the original words, pictures, music and every unrelated recording.`;
+Only include what the note changes; leave everything else out. Narrator voice changes belong under narrator, never cast; change only that role’s recorded voice unless asked otherwise. "redo" means make the already-made pictures or words again (only when their note asks for a change to something already made, or changes a character's look). A change of look for the whole book sets redoAll true only if they ask for the made parts to change too. For an explicit request to record a character’s existing lines again, set that cast member’s rerecord to true and voiceScenes to the requested scene numbers, or omit voiceScenes only when all scenes are requested. Keep redo and scenes[].redo out of the voice-only edit; keep the original words, pictures, music and every unrelated recording. An audiobook here has pictures: set format to "audiobook" only when their note asks for sound only (no pictures).`;
 
 function reserveOtherVoices(d: BookData, except?: CastMember): Set<string> {
   const used = new Set<string>();
@@ -1994,7 +1994,8 @@ async function foldInbox(row: BookRow): Promise<void> {
     const m = clampMinutes(br.minutes);
     if (m !== d.brief.minutes) { d.brief.minutes = m; changes.push(`length ${m} min`); await resizeScenes(row, m); }
   }
-  if (br.format === "audiobook" && d.brief.format !== "audiobook") { d.brief.format = "audiobook"; changes.push("audiobook only"); }
+  // Only their own words turn the pictures off ("make it an audiobook" still has pictures here).
+  if (br.format === "audiobook" && d.brief.format !== "audiobook" && notes.some((n) => soundOnlyAsked(n.words))) { d.brief.format = "audiobook"; changes.push("sound only"); }
   if (br.format === "videobook" && d.brief.format === "audiobook" && artConfigured()) { d.brief.format = "videobook"; changes.push("video book"); }
   const pl = (j.pillars ?? {}) as Record<string, unknown>;
   for (const k of ["look", "feel", "music", "writing", "era"] as const) {

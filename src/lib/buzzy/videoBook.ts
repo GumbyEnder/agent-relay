@@ -59,12 +59,21 @@ const VIDEO_ON = /\b(?:a|an|the)\s+(?:long\s+|short\s+|full\s+)?(?:video|film|mo
 
 /** Sound only, in their own words: "audio only", "just the audio", "no pictures" (never "no pictures of …"). */
 export function soundOnlyAsked(words: string): boolean {
-  const t = String(words ?? "").replace(/\s+/g, " ");
-  return /\b(?:audio|sound)[\s-]*only\b/i.test(t)
-    || /\b(?:only|just)\s+(?:the\s+|an?\s+)?(?:audio|sound)\b(?!\s*(?:and|\+|&|with|plus|book))/i.test(t)
+  const t = String(words ?? "").replace(/\s+/g, " ").replace(/’/g, "'");
+  // "audio only" and "radio drama" can also be what the book is ABOUT ("a video book about radio drama").
+  const aboutIt = (at: number) => {
+    const before = t.slice(0, at);
+    return /\b(?:about|on|of|regarding|covering|explaining)\b[^,.;:!?]*$/i.test(before) && !/\b(?:into|as)\s+(?:an?\s+)?(?:[\w-]+\s+){0,2}$/i.test(before);
+  };
+  const drama = /\b(?:audio|radio)\s+(?:drama|play)s?\b/i.exec(t);
+  if (drama && !aboutIt(drama.index)) return true;
+  const only = /\b(?:audio|sound)[\s-]*only\b/i.exec(t);
+  if (only && !(aboutIt(only.index) && /^[\s-]+(?!(?:please|version|book|audiobook|thanks|for|this|no)\b)[a-z]/i.test(t.slice(only.index + only[0].length)))) return true;
+  return /\b(?:only|just)\s+(?:the\s+|an?\s+)?(?:audio|sound)\b(?!\s*(?:and|\+|&|with|plus|book))/i.test(t)
     || /\b(?:no|without)\s+(?:any\s+)?(?:pictures?|images?|visuals?|illustrations?|artwork)\b(?!\s+(?:of|with|that|which|in|on|showing|containing|where)\b)/i.test(t)
-    || /\b(?:audio|sound)\b[^.!?]{0,40}\b(?:no|without)\s+(?:any\s+)?video\b/i.test(t)
-    || /\b(?:audio|radio)\s+(?:drama|play)\b/i.test(t);
+    // "stop making pictures", "I don't want pictures": only as the whole request ("don't make the pictures so dark" is not).
+    || /\b(?:drop|skip|remove|stop|forget|don'?t (?:need|want|make|do)|do not (?:need|want|make|do))\s+(?:making\s+|doing\s+)?(?:the\s+|any\s+|all the\s+)?(?:pictures?|images?|visuals?|illustrations?)(?=\s*(?:$|[,.;!?]|at all\b|please\b|any ?more\b))/i.test(t)
+    || /\b(?:audio|sound)\b[^.!?]{0,40}\b(?:no|without)\s+(?:any\s+)?video\b/i.test(t);
 }
 
 /** Does this message ask for a video book (or an audiobook, or a movie) — sure, or maybe? */
@@ -75,11 +84,16 @@ export function videoBookAsk(message: string): BookAsk | null {
   // not an order — the same rule as the video lane (intent.ts videoAsk). "Can you make…" still asks.
   if (/^\s*(?:how|what|why|where|when|which|who|whose)\b/i.test(text) ||
       /^\s*(?:is|are|was|were|does|do|did|should)\s+(?:you|i|we|they|it|he|she|there|this|that|these|those|audio\s?books?|video\s?books?)\b/i.test(text)) return null;
+  // "Tell me about audiobooks", "I watched a great documentary": talk, not an order.
+  const talk = /^\s*(?:tell me about|i (?:just |really )?(?:watched|saw|heard|listened to|read|liked?|loved?|enjoy(?:ed)?)\b)/i;
+  if (talk.test(text) && !MAKE.test(text.replace(/^\s*tell me about\s*/i, ""))) return null;
   for (const [re, wants] of SURE_WORDS) {
     if (re.test(text)) return { sure: true, topic: topicOf(text), wants: soundOnlyAsked(text) ? "audiobook" : wants };
   }
   if (NAMED_TEXT.test(text) && MAKE.test(text) && WATCH_OR_HEAR.test(text)) {
-    return { sure: true, topic: topicOf(text), wants: /\b(?:audio|listen)\b/i.test(text) && !/\bvideo|watch\b/i.test(text) ? "audiobook" : "videobook" };
+    // Sound only when they say so, or when they ask to listen and mention nothing to see.
+    const listen = /\b(?:audio|listen)\b/i.test(text) && !/\b(?:video|watch|pictures?|images?|illustrat\w*|visuals?)\b/i.test(text);
+    return { sure: true, topic: topicOf(text), wants: soundOnlyAsked(text) || listen ? "audiobook" : "videobook" };
   }
   const on = VIDEO_ON.exec(text);
   if (on && MAKE.test(text)) return { sure: false, topic: on[1]!.replace(/[.?!]+$/, "").trim(), wants: null };
@@ -1107,7 +1121,7 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
     madeUntil = scEnd + SCENE_GAP;
   }
   // A missing first picture never leaves a black screen: the first one that was made is up from the start.
-  if (shots.length && shots[0]!.scene === data.scenes[0]?.n) shots[0]!.start = 0;
+  if (shots.length) shots[0]!.start = 0;
   // Keep a good frame through missing shots or scenes without stretching its camera move.
   for (let i = 0; i < shots.length; i++) {
     const shot = shots[i]!;

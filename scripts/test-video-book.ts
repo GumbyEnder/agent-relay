@@ -192,6 +192,14 @@ for (const m of [
 }
 // Owner, 23 Dec 2026: an audiobook here is sound AND pictures; sound only is their own words.
 ok("an audiobook means sound and pictures", VB.videoBookAsk("make an audiobook about stoicism")?.wants === "videobook");
+ok("talk about audiobooks starts no book", VB.videoBookAsk("Tell me about audiobooks") === null &&
+  VB.videoBookAsk("I watched a great documentary yesterday") === null && VB.videoBookAsk("I love a good documentary. Make me one about bees")?.sure === true);
+ok("a subject about radio or audio-only is not sound only", ["Make a video book about the history of radio drama", "Make a video book about audio-only podcasts"]
+  .every((m) => !VB.soundOnlyAsked(m) && VB.videoBookAsk(m)?.wants === "videobook"));
+ok("asking for a drama or no pictures is sound only", ["Turn the book of Ruth into an audio drama", "An audiobook of Ruth, audio only", "stop making pictures please", "I don't want any pictures."]
+  .every((m) => VB.soundOnlyAsked(m)) && !VB.soundOnlyAsked("Don't make the pictures so dark"));
+ok("a Bible passage with pictures keeps them", VB.videoBookAsk("Make Psalm 23 as audio with pictures")?.wants === "videobook" &&
+  VB.videoBookAsk("I want to listen to Psalm 23")?.wants === "audiobook");
 ok("sound only when they say so", [
   "make an audiobook about stoicism, audio only", "make an audiobook of Ruth, just the audio", "an audiobook with no pictures please",
   "make me a radio drama about Jonah", "make an audiobook of Psalm 23, audio with no video",
