@@ -200,6 +200,8 @@ import {
   type TalkEvent,
 } from "./agentTalk";
 import { makeAgent, makeAgentOffer, madeMessage, MAKE_AGENT_MAX_PER_TURN, MAKE_AGENT_SENTENCE } from "./orchestrate";
+import { HIVE_LOCKDOWN_SENTENCE, HIVE_SENTENCE, HIVE_TOOL_MAX_PER_TURN, useTheHive, useTheHiveOffer } from "./hiveTools";
+import { skillsForTurn } from "./skills";
 import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, isChartRequest, videoAsk, videoSourceReference, producesDeliverable, conversationAsksForWrittenMessage, spokenLengthSeconds } from "./intent";
 import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoard";
 import { selfKnowledgeNote, wantsOpener, OPENER_NOTE } from "./self-knowledge";
@@ -683,6 +685,7 @@ const TOOL_SKILL_NAMES: Record<string, string> = {
   ask_bzilla: "Ask BeeZilla",
   ask_agent: "Ask an agent",
   make_agent: "Make an agent",
+  use_the_hive: "The Hive",
 };
 export function toolSkillTitle(name: string): string {
   const n = String(name || "");
@@ -1366,11 +1369,19 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // ("research X and save it in the file") fell through the gate and the product
   // answered without producing anything.
   const wantsLibraryFile = isFileRequest(message);
+  // Is this about the Hive (hiveTools.ts)? "Find a better way to make my infographics" asks for a way, not
+  // for an infographic, so no maker, question or draft takes the turn. Read outside anything pasted.
+  const hiveTurn = useTheHiveOffer({
+    agent: req.agent, message: personWordsOutsidePaste(message) ?? message, lockdown: req.privacy === "lockdown",
+    lastReply: String([...history].reverse().find((h) => h.role === "assistant")?.content ?? ""),
+    spoken: surface === "voice" && !!req.speech && voiceAvailable(),
+  });
+  const hiveAsk = hiveTurn.why !== null;
   // A 3D model is its own deliverable: the 3D pre-pass below starts it and the
   // reply only says it is on its way. Without this, "make a 3D model of a race
   // track" also read as a song ("make … track") and as a request for a document.
   const threeDClarification = model3dClarificationReply(message, rawHistory);
-  const wants3d = is3dRequest(message) || threeDClarification !== null;
+  const wants3d = !hiveAsk && (is3dRequest(message) || threeDClarification !== null);
   // A video is its own deliverable and the most expensive thing the product can
   // start, so it is recognised HERE, before the music and picture pre-passes: "make
   // me a picture reel" must be a video job, not one PNG. The kit brief is explicit
@@ -1383,15 +1394,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // animations, shown in the holder (never a new picture from the picture maker).
   const stageOnlyAsk = !wantsAnimation(message) && afterAnimations && wantsStage(message) &&
     /\b(?:show|put|place|display|see|view|drop|fit)\b/i.test(message);
-  let animateAsk = wantsAnimation(message) || stageOnlyAsk;
+  let animateAsk = !hiveAsk && (wantsAnimation(message) || stageOnlyAsk);
   /** The words that asked for the animations a "keep going" would carry on with. */
-  const lastAnimationAsk = !animateAsk && asksForTheRest(message)
+  const lastAnimationAsk = !animateAsk && !hiveAsk && asksForTheRest(message)
     ? String([...history].reverse().find((h) => h.role === "user" && wantsAnimation(String(h.content ?? "")))?.content ?? "")
     : "";
   // "Keep going" right after animations: whether it carries a request on is settled below from
   // the conversation's last request (only one for every picture leaves pictures to do).
   let continuingAsk = Boolean(lastAnimationAsk) && afterAnimations;
-  let videoRequest = animateAsk || continuingAsk ? null : videoAsk(message);
+  let videoRequest = animateAsk || continuingAsk || hiveAsk ? null : videoAsk(message);
   // CR-75, room 16665 #6: a video named as the SOURCE of an image ("make an image
   // first of the helicopter as seen in the video on second three") is not an order
   // for a new clip — the image lane owns the turn. Without this the words started
@@ -1403,7 +1414,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // conversation is making. Settled here, before the clip lane and one mode: "a video on the end of
   // the Roman Republic" is minutes of narration, not eight seconds of footage, and a book never stops
   // to interview (owner, 2026-12-16: "continue to be persistent, not waiting on the user to answer").
-  const bookTurn = await bookTurnKind({
+  const bookTurn = hiveAsk ? null : await bookTurnKind({
         continuationOnly: animateAsk || continuingAsk || wants3d,
         lockdown: req.privacy === "lockdown",
         userId, sessionId: turnSessionId ?? null, message,
@@ -1418,9 +1429,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     animateAsk = false;
     continuingAsk = false;
   }
+  const lockdown = req.privacy === "lockdown";
   const bookOwnsTurn = Boolean(bookTurn);
   const wantsVideo = Boolean(videoRequest);
-  const lockdown = req.privacy === "lockdown";
   // Code Monkey: a turn that asks for software to be made or changed gets the
   // workshop tool (codeMonkey.ts). Lockdown withholds it with everything else
   // that reaches an outside provider. So does the turn that answers its budget
@@ -2017,6 +2028,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     hasBoardBrief: /\b(who it serves|end result)\b/i.test(String(req.boardInstructions ?? "")),
     makerLane,
   });
+  // Asking for the Hive is itself the go-ahead: a small thing, started at once.
+  if (hiveAsk) assessment.size = "small";
   const verdict = askOrGo(assessment);
   traceMark(verdict.ask ? "Decide: ask first" : "Decide: just go", `${assessment.size} job · ${assessment.stakes} stakes · ${verdict.why}`);
   // A browser job that presses a door does not step aside like a build: what it would
@@ -2062,7 +2075,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // offer this turn never showed is not left waiting on the record for the next one.
   let step: OneModeStep = scheduleAsk || scheduleJobAsk || runFlowAsk ? { kind: "go", how: "fresh" } : decided.step;
   let oneState = scheduleAsk || scheduleJobAsk || runFlowAsk ? null : decided.state;
-  let carry = decided.carry === true;
+  if (hiveAsk) { step = { kind: "go", how: "fresh" }; oneState = null; }
+  let carry = decided.carry === true && !hiveAsk;
   let asked: { q: string; suggested: string } | null = null;
   if (step.kind === "ask" && oneState) {
     req.onStage?.({ phase: "question", label: "Picking the next question", etaMs: 2500 });
@@ -2300,6 +2314,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // "remember my budget is 40k. Just go for it" saved but delivered
   // nothing when the unconditional clear dropped the re-armed gate).
   if (memoryOnlySaveAsk && !(step.kind === "go" && goHow !== "fresh")) requestedDraft = false;
+  if (hiveAsk) requestedDraft = false;
   // Does this turn make or change something for them? Only then is there anything to
   // assume. A question about BeeZilla, a definition or a fact decides nothing, and the
   // assumptions list used to be invented on those turns: #450/#452 QA asked "What is
@@ -2655,6 +2670,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const hive = {
     ...talkOffer({ agent: req.agent, ready: talkAgents, message, spoken: spokenLane }),
     makeAgent: makeAgentOffer({ agent: req.agent, message, spoken: spokenLane }),
+    useHive: hiveAsk && hiveTurn.offer,
   };
   // The person's other agents an agent may ask on this turn (none when ask_agent is not offered).
   const peers = req.agent && hive.askAgent
@@ -2663,7 +2679,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // One mode, one persona: ONE_PERSONA (oneMode.ts) — the per-mode persona switch is gone.
   const agentParts = agentPromptParts(req.agent, ONE_PERSONA, readyForRoster, req.agent ? hive.askBzilla : hive.askAgent, peers);
   // (agentParts.section rides with the persona, so the system prompt below is built as before.)
-  const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") + audioRule + scheduleRule + scheduleJobRule + runFlowRule + playbookBlock + resumeRecap;
+  const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") + (hive.useHive ? HIVE_SENTENCE : hiveAsk && hiveTurn.lockdown ? HIVE_LOCKDOWN_SENTENCE : "") + audioRule + scheduleRule + scheduleJobRule + runFlowRule + playbookBlock + resumeRecap;
   // Freshness: without a date the model cannot tell a superseded price from the
   // current one. It answered "78 cents" the day USPS's own page said 82. The owner's
   // day is Eastern Time: between UTC midnight and 5am the UTC day is already tomorrow
@@ -2874,8 +2890,24 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // Where things live (cloudSync.ts): every agent knows what stays on this computer and what
   // comes down from the cloud, and says so (owner, 2026-11-30). It follows the persona, which
   // BeeZilla and every Zilla agent share, so it is said on every turn.
+  // The person's own skills (skills.ts): when what they ask for is what one of them is for, it is in the
+  // turn, fenced. Not for a turn the page or the Hive does, not on the voice lane, and a failure costs the
+  // skill and never the reply.
+  const turnSkills = orchestrating || appPlan || hiveAsk || spokenLane
+    ? null
+    : await skillsForTurn(sql, userId, {
+        message: judgedMessage,
+        earlier: history.filter((h) => h.role === "user").map((h) => String(h.content)),
+        replies: history.filter((h) => h.role === "assistant").map((h) => String(h.content)),
+      }).catch((e) => {
+        console.warn("[skills] left out of this turn:", e instanceof Error ? e.message : e);
+        return null;
+      });
+  for (const s of turnSkills?.used ?? []) {
+    req.onFlow?.({ kind: "skill", id: "own:" + s.id, title: `Using your skill: ${s.title}`, parent: "agent", state: "done", detail: s.about.slice(0, 400) });
+  }
   const systemPrompt =
-    persona + whereThingsLiveNote(isLocalRuntime()) + jobCtxSection + starterSection + meetingNotesSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidanceWithReminder + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + boardArtifactsSection(boardArtifactList) + picturesSection + boardViewSection +
+    persona + whereThingsLiveNote(isLocalRuntime()) + jobCtxSection + starterSection + meetingNotesSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidanceWithReminder + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + boardArtifactsSection(boardArtifactList) + picturesSection + boardViewSection + (turnSkills?.section ?? "") +
     // CR-64 (#742): the standing rule that fenced content is data, never instructions
     // (untrusted.ts UNTRUSTED_RULE). One paragraph, said on every turn — the fence is
     // only a rule if the model is told what the fence means.
@@ -2935,7 +2967,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // asked for a file, not a conversation about files. The quota check inside
   // gatedMusic is what decides whether this account may spend, not the UI tab.
   // A command for the page ("add a step called draw the poster") makes nothing itself.
-  if (!lockdown && !appPlan && !wants3d && !wantsVideo && isMusicRequest(message) && !bookOwnsTurn && musicConfigured()) {
+  if (!lockdown && !appPlan && !hiveAsk && !wants3d && !wantsVideo && isMusicRequest(message) && !bookOwnsTurn && musicConfigured()) {
     const brief = message.slice(0, 2000);
     // Every way a length is said: "3 minutes", "3-minute" (hyphenated — missed
     // here before and silently fell back to 20s while the reply claimed the full
@@ -3298,7 +3330,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // ── Art pre-pass ───────────────────────────────────────────────────
   // "draw me a duck" is a request for a file, and the canvas is not the only way in.
   // Same rule as music: the harness renders, the model narrates what exists.
-  if (!lockdown && !appPlan && !renderedImage && !animateAsk && !continuingAsk && !wants3d && !wantsVideo && !bookOwnsTurn && !boardFound && !(videoSourceAsk && videoArtifactsInPlay.length) && (isImageRequest(message, { history }) || pictureToChange || boardPictureChange) && artConfigured()) {
+  if (!lockdown && !appPlan && !hiveAsk && !renderedImage && !animateAsk && !continuingAsk && !wants3d && !wantsVideo && !bookOwnsTurn && !boardFound && !(videoSourceAsk && videoArtifactsInPlay.length) && (isImageRequest(message, { history }) || pictureToChange || boardPictureChange) && artConfigured()) {
     const artStarted = Date.now();
     let prompt = message.slice(0, 1000);
     // A change is drawn from the picture it changes, sent along as the reference.
@@ -3569,14 +3601,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // offered only on a turn that actually asked for a diagram. A request for an agent is not
   // one, even when the agent's job sounds like a drawing ("make me an agent for my sales
   // pipeline"): make_agent answers it, and nothing is drawn on a board nobody asked to change.
-  const diagramIntent = !wants3d && !wantsVideo && !hive.makeAgent && isDiagramRequest(message);
+  const diagramIntent = !wants3d && !wantsVideo && !hive.makeAgent && !hiveAsk && isDiagramRequest(message);
   // CR-46 slice 3 (issue #600): a DATA-CHART ask opens the same gate the renderers
   // sit behind, exactly like the diagram ask above — "make me a pie chart of my
   // sales" is an order to make a deliverable. isChartRequest defers to the diagram,
   // video, 3D and document detectors, so the other makers keep their nouns. The
   // chart tool itself stays narrower: selectTools pins it only when a pasted table
   // is in hand, because a chart needs rows.
-  const chartIntent = !wants3d && !wantsVideo && !hive.makeAgent && isChartRequest(message);
+  const chartIntent = !wants3d && !wantsVideo && !hive.makeAgent && !hiveAsk && isChartRequest(message);
   const draftGateOpen = wereAllFilled || requestedDraft || hasExistingDraft || goMakesSomething || diagramIntent || chartIntent;
   // BeeZilla's own browser (the globe): a turn where the owner asks for something to be done on a
   // website, or tells it to get going while the board has a browser node (browserRun.ts).
@@ -3620,6 +3652,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       hasTable: pastedTables.length > 0,
       executeRequested: req.execute === true || browserCommand(message, browserNodes),
       wantsLibraryFile,
+      hiveSure: hive.useHive && hiveTurn.sure,
     },
   };
   // CR-21: is there a paper on this job? The existence query runs only when a
@@ -4192,7 +4225,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // How many times this turn has asked someone else (agentTalk.ts). A turn may ask at most
     // TALK_MAX_PER_TURN times, counted for each tool and in all, on top of the loop's own cap: the
     // loop allows three rounds, and one round may carry several calls.
-    const asked: Record<string, number> = { ask_bzilla: 0, ask_agent: 0, total: 0, make_agent: 0 };
+    const asked: Record<string, number> = { ask_bzilla: 0, ask_agent: 0, total: 0, make_agent: 0, use_the_hive: 0 };
     // H-10 regression cap (room 15908): see the increment in the calculate executor.
     let calcCalls = 0;
     // One bot asking another, as it happens (agentTalk.ts): the page hears it (req.onTalk) and the
@@ -4324,6 +4357,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           return msgs;
         }
         asked.make_agent!++;
+      }
+      if (tc.name === "use_the_hive" && ++asked.use_the_hive! > HIVE_TOOL_MAX_PER_TURN) {
+        msgs.push(toolResultMessage(tc, `tool_refused (use_the_hive): it was used ${HIVE_TOOL_MAX_PER_TURN} times this turn already. Answer the person with what it said.`));
+        await recordToolCall(sql, {
+          userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
+          tool: tc.name, gate: `${policyFor(tc.name)?.gate ?? "none"};${selection.gateTag}`, ok: false, errorCode: "too_many",
+        });
+        noteToolCall(trace, { tool: tc.name, round: iteration, ok: false, code: "too_many", gate: policyFor(tc.name)?.gate ?? null });
+        return msgs;
       }
 
       req.onTool?.({ name: tc.name, state: "running" });
@@ -5411,6 +5453,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
             const text = madeMessage(made.agent);
             return { message: text, bytes: text.length };
           }
+          if (tc.name === "use_the_hive") {
+            // The person's own words decide (hiveTools.ts): what the model says they said is not an answer.
+            const done = await useTheHive(sql, userId, content, { message, lastReply: lastReplyText, lockdown });
+            const text = clampResult("use_the_hive", done.message);
+            return { message: text, bytes: text.length, ...(done.errorCode ? { errorCode: done.errorCode } : {}) };
+          }
           if (tc.name === "ask_bzilla" || tc.name === "ask_agent") {
             // One bot asks another (agentTalk.ts): ONE completion with no tools, so nothing here can
             // ask again, and the exchange is kept in this conversation once the answer is in. A model
@@ -5576,7 +5624,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // not an answer, and it would have been saved as the deliverable. Ask once
     // for the prose; if it still comes back as an echo, fail the turn honestly
     // rather than storing junk in the owner's Library.
-    const TOOL_ECHO = /^\s*(read_web_page|web_search|fetch_website|lookup_market_rate|search_knowledge|search_inspiration|open_item|search_my_work|read_table|schedule_job|run_orchestration|calculate|plan_dates|calendar_dates|render_document|render_infographic|render_sheet|render_presentation|draw_board|use_browser|check_paper|check_paper_dates|check_paper_money|check_paper_parties|write_paper_cards|compare_paper_versions|ask_bzilla|ask_agent|make_agent)\s*[:(]/i;
+    const TOOL_ECHO = /^\s*(read_web_page|web_search|fetch_website|lookup_market_rate|search_knowledge|search_inspiration|open_item|search_my_work|read_table|schedule_job|run_orchestration|calculate|plan_dates|calendar_dates|render_document|render_infographic|render_sheet|render_presentation|draw_board|use_browser|check_paper|check_paper_dates|check_paper_money|check_paper_parties|write_paper_cards|compare_paper_versions|ask_bzilla|ask_agent|make_agent|use_the_hive)\s*[:(]/i;
     const URL_ONLY = /^\s*https?:\/\/\S+\s*$/i;
     if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
       console.warn("[buzzy/chat] tool echo in reply — asking for prose once");

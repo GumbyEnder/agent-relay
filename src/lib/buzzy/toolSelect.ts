@@ -137,6 +137,8 @@ export interface ToolSelectFacts {
   hasTable?: boolean;
   /** The turn asks for a file to be made or saved. */
   wantsLibraryFile?: boolean;
+  /** Their words are about the Hive beyond a doubt (hiveTools.ts useTheHiveOffer). */
+  hiveSure?: boolean;
   /** Names the registry offers on a turn that has a tool surface. */
   candidates?: string[];
   /** Names the registry offers on a turn that has none (the hive's asking tools). */
@@ -291,6 +293,12 @@ const notBeatenBy = (a: TurnAsks, f: ToolSelectFacts): boolean =>
  * ask is the failure that arm exists to prevent.
  */
 const FORCED_RULES: ForcedRule[] = [
+  {
+    tool: "use_the_hive",
+    why: "asked for something on the Hive, or answered a question from it",
+    // First: "find a better way to do my weekly invoices" names a schedule and a document, and is about neither.
+    when: (_a, f) => f.hiveSure === true,
+  },
   {
     tool: "plan_dates",
     why: "asked only WHEN this happens",

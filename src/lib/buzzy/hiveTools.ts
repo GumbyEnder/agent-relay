@@ -11,8 +11,9 @@
  * nothing.
  */
 import type { Sql } from "@/lib/db";
-import { answerAsk, waitingAsks, type Ask } from "./approvals";
-import { askForGoal, hiveStatusForTalk } from "./hivePerson";
+import type * as Approvals from "./approvals";
+import type { Ask } from "./approvals";
+import type * as HivePerson from "./hivePerson";
 import { untrustedBlock } from "./untrusted";
 
 export const HIVE_TOOL_MAX_PER_TURN = 2;
@@ -20,9 +21,17 @@ export const HIVE_TOOL_MAX_PER_TURN = 2;
 const SHOWN_IN_TALK = 700;
 const PAGE = "Privacy and approvals";
 
-/** The four things it calls, in one place, so a test can stand in for them. */
-export const hiveDoes = { askForGoal, hiveStatusForTalk, waitingAsks, answerAsk };
-export type HiveDoes = typeof hiveDoes;
+export type HiveDoes = Pick<typeof HivePerson, "askForGoal" | "hiveStatusForTalk"> & Pick<typeof Approvals, "waitingAsks" | "answerAsk">;
+/**
+ * The four things it calls, in one place, so a test can stand in for them. Loaded when used: the registry of
+ * tools reads this file at the start, and the advocate behind these reads the registry.
+ */
+export const hiveDoes: HiveDoes = {
+  askForGoal: async (...a) => (await import("./hivePerson")).askForGoal(...a),
+  hiveStatusForTalk: async (...a) => (await import("./hivePerson")).hiveStatusForTalk(...a),
+  waitingAsks: async (...a) => (await import("./approvals")).waitingAsks(...a),
+  answerAsk: async (...a) => (await import("./approvals")).answerAsk(...a),
+};
 
 // ── is it about the Hive? ────────────────────────────────────────────────
 
@@ -41,27 +50,37 @@ const FIND = new RegExp(
 const OFFER = /\b(?:offer|sell|share|trade|swap|give away|put up|lend) (?:out )?(?:my|our|the) (?:own )?(?:way|ways|method|methods|skills?|recipe|system|process|trick|tricks|template) (?:of|for|to|that)\b|\b(?:offer|sell|trade|swap|put|share) [^.?!]{1,80} (?:on|to|with) (?:the|your) hive\b/;
 const WAITING = /\bwhat(?:'s| is| are|'re)? (?:you )?(?:waiting (?:for|on) (?:me|my)|waiting for (?:from )?me)\b|\bwhat are you waiting (?:for|on)\b[^.?!]*\b(?:me|my)\b|\bwhat (?:needs|do you need) (?:my|from me|me to) ?(?:yes|answer|approval|approve|ok|okay|decide|say)?\b|\bwhat (?:do|should) i (?:have to |need to )?(?:approve|say yes to|decide)\b|\b(?:any|got any) (?:questions|approvals) (?:for|from) me\b|\bwaiting for my (?:yes|answer|approval|ok|okay)\b/;
 
-export type HiveTurn = { offer: boolean; lockdown: boolean; why: "find" | "offer" | "status" | "answer" | null };
+/** Getting somewhere, wording a sentence, living better: a better way to do those is a question, not a trade. */
+const NOT_A_METHOD = new RegExp(`${BETTER} (?:ways?|methods?) (?:to|of|for) (?:get(?:ting)?|travel|driv|fly|walk|go(?:ing)?|commut|reach|say|phras|word|spell|pronounc|liv|sleep|los|feel|die|cook|tell)`);
+
+export interface HiveTurn {
+  offer: boolean;
+  lockdown: boolean;
+  why: "find" | "offer" | "status" | "answer" | null;
+  /** Their words leave no doubt, so the tool is called and not left to the model (toolSelect.ts). */
+  sure: boolean;
+}
 /**
  * Is use_the_hive on the table this turn? BeeZilla's own written turn only: an agent has its own job, and a
  * spoken turn on the voice lane has no tools. `lastReply` is what BeeZilla said just before: "yes, do that"
  * is about the Hive only when that was. In Lockdown it is never offered and `lockdown` says to explain.
  */
 export function useTheHiveOffer(input: { agent?: unknown; message: string; lastReply?: string | null; spoken?: boolean; lockdown?: boolean }): HiveTurn {
-  const no: HiveTurn = { offer: false, lockdown: false, why: null };
+  const no: HiveTurn = { offer: false, lockdown: false, why: null, sure: false };
   if (input.agent || input.spoken) return no;
   const m = plain(input.message).slice(0, 2000);
   if (!m) return no;
   const named = NAMED.test(m) && !REAL_BEES.test(m.replace(/\bhoney drops?\b/g, ""));
   const why =
     OFFER.test(m) && (named || !REAL_BEES.test(m)) ? "offer"
-    : FIND.test(m) ? "find"
+    : FIND.test(m) && (named || !NOT_A_METHOD.test(m)) ? "find"
     : WAITING.test(m) ? "status"
     : named && (DOING_NOW.test(m) || !ASKS_WHAT_IT_IS.test(m)) ? "status"
     : whatTheySaid(input.message) && QUESTION_MARK.test(String(input.lastReply ?? "")) ? "answer"
     : null;
   if (!why) return no;
-  return { offer: !input.lockdown, lockdown: input.lockdown === true, why };
+  // "Is there a faster way to fold a shirt?" may just be a question: there the model decides.
+  return { offer: !input.lockdown, lockdown: input.lockdown === true, why, sure: why !== "find" || named || /\b(?:my|our|i|we)\b/.test(m) };
 }
 /** What BeeZilla writes when it puts one of these questions (HIVE_SENTENCE tells it to). */
 const QUESTION_MARK = /\bhive\b[\s\S]*\?|\?[\s\S]*\bhive\b/i;
