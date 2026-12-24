@@ -340,6 +340,7 @@
 #bzPane .ob-item-title, #bzPane .ob-item-sub { overflow-wrap: anywhere; }
 .ob-item.bz-pinned { --cut-line: color-mix(in srgb, var(--bz-accent) 55%, #242424); }
 /* Delete: the row becomes the question (browse.js delQuestion). */
+@media (min-width: 641px) and (pointer: fine) { .bz-del, .bz-del-ask { --btn-h: 2.25rem; } }   /* 36px: what deletes is never small */
 .ob-item.bz-del-ask { flex-direction: column; }
 .bz-del-ask .ob-item-main { width: 100%; }
 .bz-del-ask .ob-item-tools { justify-content: flex-start; }
