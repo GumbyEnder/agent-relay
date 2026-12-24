@@ -77,7 +77,10 @@ check("web, page reading and music are marked as leaving BeeZilla", ["web_search
 check("lockdown offers none of them", outside.every((n) => !locked.includes(n)), locked.join(","));
 check("lockdown keeps the local tools", ["calculate", "render_document", "render_sheet"].every((n) => locked.includes(n)), locked.join(","));
 check("a withheld outside tool explains Lockdown", /Lockdown/.test(refusalFor("web_search", { draftGateOpen: true, lockdown: true }) ?? ""));
-check("without lockdown nothing changes", outside.filter((n) => policyFor(n)?.offered).every((n) => offeredToolNames({ draftGateOpen: true, codeRequest: true, browser: true }).includes(n)));
+check("without lockdown nothing changes", outside.filter((n) => policyFor(n)?.offered).every((n) => offeredToolNames({ draftGateOpen: true, codeRequest: true, browser: true, hive: { useHive: true } }).includes(n)));
+// use_the_hive (#874): only on a turn about the Hive, and other people are there, so never in Lockdown.
+check("the Hive's tool is offered on a turn about it, and on no other", offeredToolNames({ draftGateOpen: false, hive: { useHive: true } }).includes("use_the_hive") && !offeredToolNames({ draftGateOpen: true, codeRequest: true }).includes("use_the_hive"));
+check("Lockdown withholds it and says why", !offeredToolNames({ draftGateOpen: false, lockdown: true, hive: { useHive: true } }).includes("use_the_hive") && /Lockdown/.test(refusalFor("use_the_hive", { draftGateOpen: false, lockdown: true, hive: { useHive: true } }) ?? ""));
 
 console.log("code gate (Code Monkey's workshop):");
 check("not offered on an ordinary turn", !offeredToolNames({ draftGateOpen: true }).includes("start_code_project"));

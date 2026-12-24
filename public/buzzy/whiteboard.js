@@ -3498,6 +3498,7 @@
     function frame(list, maxZ, opening) {
       stopGlide();   // Fit everything and Show them land where they aim, not a glide's rest away
       var b = bounds(list);
+      if (b && privacyNotes && list === state.cards) privacyNotes.reach(b);
       var r = canvas.getBoundingClientRect();
       if (!b || !r.width) { view.x = 80; view.y = 40; view.z = 1; applyView(); persist(); return; }
       var a = openArea();
@@ -5372,6 +5373,7 @@
           linkX.style.top = mid.y + "px";
         } catch (_) { linkX.hidden = true; }
       }
+      if (privacyNotes) privacyNotes.place();
     }
 
     // ── Connecting: drag a card's dot onto another card ─────────────────────
@@ -11527,6 +11529,21 @@
     }
     fitRail();
 
+    // Privacy notes, to the left of the Chat card with a red line to it (owner, 2026-12-23). Shown beside
+    // the board's cards and never one of them: nothing of them is in `state` (privacy-notes.js).
+    var privacyNotes = window.BeeZillaPrivacyNotes ? window.BeeZillaPrivacyNotes.mount({
+      id: boardId, world: world, canvas: canvas, view: view, phone: phone, room: openArea, spot: freeSpot,
+      chat: function () { var c = cardById(CHAT_ID); return c && nodes[c.id] ? { card: c, node: nodes[c.id] } : null; },
+      busy: function () { return pointerBusy || Date.now() - steeredAt < 4000; },
+      pan: function (dx) {
+        world.classList.add("wb-glide");
+        view.x += dx;
+        applyView();
+        setTimeout(function () { world.classList.remove("wb-glide"); }, 420);
+        persist();
+      },
+    }) : null;
+
     function pointerDown() { pointerBusy = true; }
     function pointerDone() { pointerBusy = false; }
     body.addEventListener("pointerdown", pointerDown, true);
@@ -11631,6 +11648,7 @@
       isOpen: function () { return !!root.isConnected; },
       count: function () { return state.cards.length; },
       destroy: function () {
+        if (privacyNotes) privacyNotes.destroy();
         closeNodes();
         document.removeEventListener("keydown", onKeyDown);
         document.removeEventListener("keyup", onKeyUp);

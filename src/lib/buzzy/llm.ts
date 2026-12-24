@@ -13,7 +13,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { recordModelCall } from "./usageLedger";
+import { noteOwnLimit, recordModelCall } from "./usageLedger";
 import { turnSignal } from "./turnCancellation";
 import { traceModel, type TraceSpan } from "./boardTrace";
 
@@ -44,6 +44,15 @@ const overrideStore = new AsyncLocalStorage<LlmOverride>();
 /** Run fn with every completion inside it sent to the person's own endpoint. */
 export function withLlmOverride<T>(o: LlmOverride | null | undefined, fn: () => Promise<T>): Promise<T> {
   return o && o.baseUrl && o.apiKey ? overrideStore.run(o, fn) : fn();
+}
+
+/**
+ * Run fn on exactly this key, or with null on the deployment's, whatever turn it was started from.
+ * For work BeeZilla does by itself (advocateShare.ts): withLlmOverride(null, …) leaves an outer key in
+ * place, so work woken by one person's turn would have run on that person's key.
+ */
+export function onlyOnKey<T>(o: LlmOverride | null, fn: () => Promise<T>): Promise<T> {
+  return overrideStore.run((o && o.baseUrl && o.apiKey ? o : undefined) as LlmOverride, fn);
 }
 
 /** True while the current turn is running on the person's own key. */
@@ -630,8 +639,23 @@ async function countedModelCall<T extends { usageLedger: CallUsage[]; unreported
       model: err instanceof EmptyCompletionError ? err.model : requestedModel,
       status: aborted ? "aborted" : "error",
     });
+    const limit = usingOwnKey() ? limitReached(err) : null;
+    if (limit) await noteOwnLimit(limit === "plan");
     throw err;
   }
+}
+
+/**
+ * Did a provider refuse because a limit was reached: the whole plan's ("plan": no credit or month left), or one
+ * that passes by itself ("moment": this minute, these hours, this week)? In doubt it is the second.
+ */
+export function limitReached(err: unknown): "plan" | "moment" | null {
+  const status = (err as { status?: unknown } | null)?.status;
+  if (status === 402) return "plan";
+  if (status !== 429 && transportKind(err) !== "rate_limit") return null;
+  const words = providerWords(err);
+  if (/minute|second|hour|session|daily|per.?day|week|retry.?(?:in|delay|after)/i.test(words)) return "moment";
+  return /insufficient.?quota|exceeded your current quota|usage limit|monthly|credits?\b|balance/i.test(words) ? "plan" : "moment";
 }
 
 /**

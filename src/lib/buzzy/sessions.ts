@@ -16,6 +16,8 @@
  */
 
 import { chatCompletion } from "./llm";
+import { mayNote, PRIVATE_TITLE, privateIn, asksToName, workOnly } from "./privacyFirst";
+import { PRIVATE_TALK, saidYes, toldPrivate } from "./privacyAsk";
 import { SESSION_CATEGORIES, categorize, parseSummaryReply } from "./sessionCategories";
 
 const SUMMARY_MODEL = process.env.BZ_SUMMARY_MODEL?.trim() || "google/gemini-3.1-flash-lite";
@@ -51,7 +53,7 @@ function clipWords(text: string, words = MAX_WORDS): string {
  */
 export function keepTitleLine(currentTitle: string): string {
   const t = String(currentTitle ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
-  if (!t || t === "New session") return "";
+  if (!t || t === "New session" || t === PRIVATE_TITLE) return "";
   return (
     `The conversation is called ${JSON.stringify(t)} now. If that name still fits and is 2 to 6 words, ` +
     `return it exactly; change it only when the conversation has clearly moved to a different topic, ` +
@@ -75,7 +77,38 @@ export async function summarizeSessionNow(
     ORDER BY created_at DESC LIMIT 40
   `) as Array<{ role: string; content: string }>;
   if (!msgs.length) return null;
-  const chronological = [...msgs].reverse();
+  const spoken = [...msgs].reverse();
+  const isPrivate = (m: string): boolean => privateIn(m).length > 0 || toldPrivate(m);
+
+  // Privacy first (#874): when most of what they said is private, no model is asked about it and the
+  // row gets a neutral name, no summary and no category. Asking BeeZilla to name it is enough to get one.
+  const mine = spoken.filter((m) => m.role === "user").map((m) => String(m.content));
+  const secret = mine.map(isPrivate);
+  const named = mine.some(asksToName);
+  // A "thanks" says nothing about what a conversation is about.
+  const tells = mine.filter((m, i) => secret[i] || m.trim().split(/\s+/).length > 3).length;
+  if (!named && secret.some(Boolean) && secret.filter(Boolean).length * 2 >= tells) {
+    await sql`
+      UPDATE buzzy_sessions
+      SET title = CASE WHEN title_custom THEN title ELSE ${PRIVATE_TITLE} END,
+          summary = NULL, category = NULL, summary_at = now(), summary_messages = 0, meta_changed_at = now()
+      WHERE id = ${sessionId} AND user_id = ${userId}
+        AND (summary IS NOT NULL OR category IS NOT NULL OR (NOT title_custom AND title IS DISTINCT FROM ${PRIVATE_TITLE}))
+    `;
+    return null;
+  }
+  // The model that names it was asked already and said it is private. Until something new is said, it isn't asked again.
+  if (!named && (await sql`
+    SELECT 1 FROM buzzy_sessions s WHERE s.id = ${sessionId} AND s.user_id = ${userId} AND s.summary IS NULL AND s.category IS NULL AND s.summary_messages > 0
+      AND s.summary_messages >= (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id AND m.user_id = s.user_id)
+  `).length) return null;
+  // In a conversation about work, what they said in private is left out, and so is the answer to it.
+  let aside = false;
+  const chronological = named ? spoken : spoken.flatMap((m) => {
+    if (m.role === "user") aside = isPrivate(String(m.content));
+    const content = aside && (m.role !== "user" || toldPrivate(String(m.content))) ? "" : workOnly(String(m.content)).text;
+    return content.trim() ? [{ ...m, content }] : [];
+  });
 
   // The owner's own opening line is the honest fallback if the model fails.
   const firstUser = chronological.find((m) => m.role === "user")?.content ?? "";
@@ -107,18 +140,29 @@ export async function summarizeSessionNow(
         {
           role: "system",
           content:
-            `Reply with ONLY a JSON object: {"title": "...", "summary": "...", "category": "..."}.\n` +
+            `Reply with ONLY a JSON object: {"title": "...", "summary": "...", "category": "..."${named ? "" : ', "private": true or false'}}.\n` +
             `title: a short name for the conversation as it stands NOW, 2 to 6 words, like a file name a person scans in a list; ` +
             `no quotes, no trailing period.\n` +
             keepTitle +
             `summary: ONE line describing what it is about and what was decided or produced. ${MAX_WORDS} words maximum, ` +
             `plain language, no preamble ("The conversation is about…" is banned), no quotes, no exclamation marks.\n` +
+            (named ? "" : PRIVATE_TALK) +
             `category: exactly one key from this list: ${keys}.`,
         },
         { role: "user", content: transcript },
       ],
-      { model: SUMMARY_MODEL, temperature: 0.2, maxTokens: 240 },
+      { model: SUMMARY_MODEL, temperature: 0.2, maxTokens: 250 },
     );
+    // It read the words anyway, so it was asked this too (privacyAsk.ts). A yes counts like most of it being private above.
+    if (!named && saidYes(raw)) {
+      await sql`
+        UPDATE buzzy_sessions
+        SET title = CASE WHEN title_custom THEN title ELSE ${PRIVATE_TITLE} END, summary = NULL, category = NULL, summary_at = now(), meta_changed_at = now(),
+            summary_messages = (SELECT count(*)::int FROM buzzy_chat_messages WHERE session_id = ${sessionId} AND user_id = ${userId})
+        WHERE id = ${sessionId} AND user_id = ${userId}
+      `;
+      return null;
+    }
     parsed = parseSummaryReply(raw);
   } catch {
     parsed = { title: null, summary: null, category: null };
@@ -172,7 +216,7 @@ export async function summarizeSessionNow(
         UPDATE buzzy_sessions SET title = ${derivedTitle}, meta_changed_at = now()
         WHERE id = ${sessionId} AND user_id = ${userId}
           AND NOT title_custom
-          AND (title IS NULL OR btrim(title) = '' OR title = 'New session')
+          AND (title IS NULL OR btrim(title) = '' OR title IN ('New session', ${PRIVATE_TITLE}))
       `;
     }
   } catch (err) {

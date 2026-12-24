@@ -1,7 +1,9 @@
 /**
- * The privacy control on the Talk bar: one three-position slider —
- * Advocate · Lockdown · Open (owner's roadmap, phase 5; reference A6b7ky7 shows
- * the globe + open-lock control at the bar's top right, zMWSgG0 the green pill).
+ * The privacy control on the Talk bar: one switch of three parts that fold into each
+ * other, Lockdown · Advocate · Open (owner's roadmap, phase 5; reference A6b7ky7 shows
+ * the globe + open-lock control at the bar's top right, zMWSgG0 the green pill; the order
+ * is the owner's of 2026-12-23: "we would put advocate as the recommended choice in the
+ * middle", and so is the shape: bz-chain in shapes.css).
  *
  * What each mode does TODAY (the sentences below are word for word the server's
  * MODE_WORDS in src/lib/buzzy/openBoards.ts; scripts/test-privacy-words.mjs holds them equal).
@@ -48,7 +50,7 @@
       desc: "Your boards and work are shared with everyone, so they can build on your work and send you back positive changes.",
     },
   };
-  var ORDER = ["advocate", "lockdown", "open"];
+  var ORDER = ["lockdown", "advocate", "open"]; // as they stand on the switch, for the arrow keys
 
   var fallback = "advocate"; // every account starts here; the server confirms it
   function read() {
@@ -277,6 +279,12 @@
     if (confirmShowing()) { notNow(); return; } // Esc answers "Not now" first; a second Esc closes
     close(false);
     btn.focus();
+  });
+  // Changed somewhere else on the site (getting started and Privacy and approvals have the same
+  // three): this button and its switch show it too. apply() announces the same event, after it has painted.
+  window.addEventListener("bz:privacy", function (e) {
+    var m = e.detail && e.detail.mode;
+    if (MODES[m] && btn.getAttribute("data-mode") !== m) { write(m); paint(); }
   });
   // No click handler on the page around it: the privacy pop-up closes with its X, its
   // minimise button, Esc, or the button that opened it (owner, 2026-11-21: "no

@@ -101,9 +101,10 @@ await saveBoard("u2", "sess_b2", [card("d-area", { kind: "area", title: "Theirs"
 
 console.log("\nThe Orchestration Store — open-source listings\n");
 
-await ok("the migration is there and is the newest number", () => {
-  const names = readdirSync(dir).filter((n) => n.endsWith(".sql")).sort();
-  assert.equal(names[names.length - 1], "0104_buzzy_store_listings.sql");
+// It said "is the newest number", which stopped being true with the next migration (0110, the Hive).
+await ok("the migration is there, and no other has its number", () => {
+  const names = readdirSync(dir).filter((n) => n.endsWith(".sql"));
+  assert.deepEqual(names.filter((n) => n.startsWith("0104_")), ["0104_buzzy_store_listings.sql"]);
 });
 
 await ok("nothing is listed without the confirmation", async () => {

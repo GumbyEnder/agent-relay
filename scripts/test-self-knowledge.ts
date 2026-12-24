@@ -26,7 +26,9 @@ function check(ok: unknown, label: string): void {
 // understand my pictures?" (sk-057) met in one merge, 2026-11-29.
 // 61 since the cloud and the BeeZilla app on a computer (sk-058…061, owner 2026-11-30: "the
 // agents should know that and make that clear to the user").
-check(SELF_ANSWERS.length === 61, `exactly 61 answers (got ${SELF_ANSWERS.length})`);
+// 69 since the Hive, approvals and what BeeZilla does by itself (sk-062…069, issue #874, owner
+// 2026-12-23: "that should be obvious to them. That has to be clear.").
+check(SELF_ANSWERS.length === 69, `exactly 69 answers (got ${SELF_ANSWERS.length})`);
 const ids = new Set<string>();
 const root = resolve(import.meta.dirname, "..");
 const fileText = new Map<string, string>();
@@ -145,6 +147,11 @@ const expected: [string, string][] = [
   ["Does what I make in the app go to the cloud?", "Does what I make in the BeeZilla app on my computer go to the cloud?"],
   ["Will what I make on the website show up in the app?", "Will what I make on the website show up in the BeeZilla app on my computer?"],
   ["how do I link my computer to my account?", "How do I link my computer to my BeeZilla account?"],
+  ["what is the hive?", "What is the Hive?"],
+  ["does anyone see who I am on the hive?", "Does anyone on the Hive see who I am?"],
+  ["what does the hive cost?", "What does the Hive cost?"],
+  ["Is a skill from the hive safe?", "What is a skill from the Hive, and is it safe?"],
+  ["Does Lockdown stop the Hive?", "Do Lockdown, Advocate and Open change what BeeZilla does on the Hive?"],
   ["what if I change something on my computer and on the website?", "What happens if I change the same thing on my computer and on the website?"],
 ];
 for (const [message, question] of expected) {

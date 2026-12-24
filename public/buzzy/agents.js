@@ -389,6 +389,8 @@
     if (keep) { var again = list.querySelector('[data-agent="' + keep + '"]'); if (again) again.focus({ preventScroll: true }); }
     else if (keepColony) { var c2 = list.querySelector('[data-colony="' + keepColony + '"]'); if (c2) c2.focus({ preventScroll: true }); }
     root.setAttribute("data-bz-agent-count", String(S.agents.length));
+    // The dot with how many questions wait, on BeeZilla's face (ask-bar.js).
+    if (window.BeeZillaAsk) window.BeeZillaAsk.mark();
   }
   // The strip shows faces only, so each face carries its words as a tooltip; opened, the
   // words are on the page and the tooltip would only repeat them.
@@ -1396,6 +1398,8 @@
       if (more) { var m = byId(more.getAttribute("data-more")); if (m) editDialog(m, more); return; }
       var item = e.target.closest && e.target.closest(".bzag-item");
       if (item && item.getAttribute("data-colony")) { toggleColony(item.getAttribute("data-colony")); return; }
+      // "You click on it, and it'll talk to you about it right away": a question that waits comes first (ask-bar.js).
+      if (item && item.getAttribute("data-agent") === "bzilla" && window.BeeZillaAsk && window.BeeZillaAsk.fromFace()) { if (phone.matches) closeDrawer(); return; }
       if (item) { var a = byId(item.getAttribute("data-agent")); openAgent(a); return; }
       if (e.target.closest(".bzag-add")) { add(); return; }
       if (e.target.closest(".bzag-toggle")) { toggle(); return; }

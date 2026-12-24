@@ -63,6 +63,7 @@ import { jobAccess } from "./jobAccess";
 import { cleanBoardView } from "./boardView";
 import { withLlmOverride } from "./llm";
 import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
+import { noteForKey } from "./privacyNotes";
 import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags";
 import { searchWork, validateSearchQuery } from "./searchWork";
 import { displayJobStatus, seedFirstQuestion } from "./jobLifecycle";
@@ -171,6 +172,7 @@ import {
 import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges, acceptedDocumentForExecution } from "./documents";
 // CR-85: the follow-through ("Your next steps") derived at the approve tap.
 import { composeFollowThrough, buildFollowThroughIcs, proposeFollowThroughSteps, type FollowThrough } from "./followThrough";
+import { startNote } from "./gettingStarted";
 import { ensureExecutionBoard } from "./execution";
 import { renderInfographicPdf, renderTextPdf } from "./pdf";
 import {
@@ -2286,6 +2288,8 @@ export default defineEventHandler(async (event) => {
       : [];
     // The expert they came from on the Experts page (a known id only).
     const expert = typeof body.expert === "string" && /^[a-z0-9]{2,20}$/.test(body.expert) ? body.expert : null;
+    // Asked while getting started: which step they are on (its id only; the note is gettingStarted.ts's).
+    const pageNote = startNote(body.gettingStarted, message);
     // The Talk bar's privacy control. Unknown values mean the default (no change).
     let privacy: "advocate" | "lockdown" | "open" | undefined =
       body.privacy === "lockdown" || body.privacy === "advocate" || body.privacy === "open" ? body.privacy : undefined;
@@ -2491,6 +2495,7 @@ export default defineEventHandler(async (event) => {
         browserNodes,
         chatPictureIds,
         boardPictures,
+        pageNote,
         expert,
         // CR-65 (#743): the request's own signal — the turn stops if they leave.
         signal,
@@ -3219,6 +3224,9 @@ export default defineEventHandler(async (event) => {
           jobId: null,
           sessionId: null,
           message: job.prompt + "\n\n(This is a scheduled run — produce the draft; it will wait for approval.)",
+          // Nobody is there, and Lockdown holds for a job of theirs too: it looked things up on the web all the same.
+          unattended: true,
+          privacy: (await lockdownOn(sql, userId)) ? "lockdown" : undefined,
           jobContext: undefined,
           companyName: null,
           companyFacts: [],
@@ -4251,7 +4259,9 @@ export default defineEventHandler(async (event) => {
             : "The provider didn't answer.";
         }
       }
-      return { ok: true, key: saved.summary, works, problem };
+      // What we believe its company does with what is sent is said once: at the side of the board, after the
+      // first conversation (privacyNotes.ts). Here only that it will be there.
+      return { ok: true, key: saved.summary, works, problem, noteWaits: (await noteForKey(sql, user.id)) !== null };
     }
     if (method === "DELETE") {
       await deleteKey(sql, user.id);

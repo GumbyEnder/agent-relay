@@ -1,6 +1,9 @@
 # BeeZilla screen rules
 
-Updated 2026-12-23. Every change to a BeeZilla screen is checked against this page.
+Updated 2026-12-24. Every change to a BeeZilla screen is checked against this page.
+**This is the one document on how BeeZilla is designed** (owner, 2026-12-23: "we should have a
+single document on how things are designed"): a new design rule is written here, with the owner's
+words, and nowhere else.
 It joins three sources: the owner's own words about BeeZilla, the interface lessons
 from the owner's games (Unbearable, Gone Dark / Cozy Driver, Mech Arena), and Miro's
 standard ways of working, which people already know.
@@ -29,6 +32,13 @@ everything."
    (its Talk button, the open place in the row, links and focus rings: Code Monkey is #B8591F).
    Fixed meanings never change colour: the privacy modes stay green, yellow and red, and a warning
    stays yellow, whoever is talking.
+   One exception, asked for by the owner (2026-12-23): a **privacy note** is joined to the Chat card by a
+   red LINE. "Just like on the board, we have that how it works on the left side. We would have a red line
+   that goes to, here's a warning… It's just a passive background notification… it won't stop you, because
+   the choice is always yours." So only the line is red. The card stays calm and grey, to the left of the
+   Chat card (on a phone, one line at the top of it that opens), never more than two, and gone for good
+   after "Got it". It never blocks anything, never says what looked private, and is never one of the
+   board's own cards: not saved, not shared, not joined to a step (`privacy-notes.js`, `privacyNotes.ts`).
 4. Shortcuts are welcome; a shortcut alone is not. A summary, a lit folder or "Works here" is a
    quick way in, and the same thing can always be reached and understood step by step from
    `brain`. Explain what the automatic parts do, in a sentence, where they act (the tidy says when
@@ -89,6 +99,48 @@ Escape key or an X closes anything that opens up."
    being wholly inside the viewport, actually hittable at its centre, and closing on a real
    click. A recipe dialog legitimately has no X; `Cancel`/`Close` satisfies this rule.
 
+## Critical: things that belong together fold into each other
+
+Owner, 2026-12-23: "That's actually how it should be with BeeZilla everywhere… they should be
+folding into each other. That they should be like the side of a that arrow key that's next to your
+period, like that" *(the > shape)*, "and the next one should have an indent of that same size.
+That's how the buttons should be. When they're next to each other. When they have connection with
+each other. That indicates connection. So, for example, the talk to BeeZilla button." And: "when two
+things have a relationship, we show that by having an indented and outdented version of um, the arrow".
+
+1. Two or more buttons next to each other that are parts of one thing (the choices of one setting,
+   the steps of one road, a button and the box it fills) are drawn as one connected row: each ends in
+   a point, and the next is cut in exactly that deep, so they lie in each other.
+2. Buttons that only happen to stand side by side (Save and Cancel, Copy and Share) do not get it.
+   It means "these belong together", and a shape that means everything means nothing.
+3. It is one class, `bz-chain`, on the row (`public/buzzy/shapes.css`); `bz-chain-even` makes the
+   parts equally wide. The first part starts flat. Two to seven parts, any kind of element, 44px tall
+   or more. A row that runs out of room goes on below, and its first part keeps its indent, so it
+   still reads as going on. The keyboard's focus ring follows the shape (`shapes.js`).
+4. Today: the mode switch (Lockdown · Advocate · Open) everywhere it stands, the choices of how much
+   AI use, Always yes · Ask me · Never, the steps of getting started, its microphone and the box beside
+   it, what people have or need on the Hive page, and the Talk button with the box it fills (the example
+   the owner gave): the button's point lies in a notch of the box that stays as tall as the button when
+   the box grows. On a phone that button is a regular hexagon, so there is no point to take in. Everything new that fits rule 1 uses it.
+   What was there before changes when it is next worked on, not all at once.
+
+## Critical: BeeZilla asks in a bar at the top
+
+Owner, 2026-12-23: "I have a question for you about this. And we can click OK to answer. Maybe that's
+better than this whole hovering over thing. We just move the whole website down, we have a little bar at
+the top".
+
+1. One question at a time, in a bar above the header that moves the page down and never covers it. A
+   simple one has its Yes and No there; one that sends words, costs Honey Drops or has risk 4 or more
+   has OK, which unfolds exactly what others will see.
+2. It never interrupts typing, talking or an open box. Later, its X or Esc puts it into BeeZilla's face,
+   where a dot says how many wait.
+3. It is not on the sign-in pages, getting started or a shared page, and not where the page lists the
+   questions itself (Privacy and approvals, the Hive page). (`public/buzzy/ask-bar.js`)
+4. On a phone the settings gear waits while the bar is there: it lay on the end of its buttons. On pages that are
+   all reading (the Hive, Privacy and approvals) it stands in the site's top line, which has that corner free
+   (`ask-bar.css`). A new page of that kind joins that list.
+
 ## Critical: boxes and panels can be resized
 
 Owner, 2026-11-22: boxes and panels (conversation history and the like) can be resized by
@@ -110,13 +162,18 @@ talk area." Reference zMWSgG0.
    top of any page.
 2. One element, `#bzHead`, kept alive by the page shell (nav.js) across pages: talking
    on Sketch opens the board above Sketch, and Sketch stays where it is.
-3. The row of places is one long row, no More menu: Inspiration, History, Library,
-   Memory, Experts, Recipes, Sketch, Music studio, What BeeZilla can do, Honey,
-   Publish. About a word's width between labels; it wraps, it never scrolls.
+3. The row of places is one line with a down arrow for more (owner, 2026-12-23: "It's
+   getting very full, but I think we should set it to a down arrow for more"): the tabs
+   people use most, then Hive, then More, which holds the rest and whatever does not fit.
+   About a word's width between labels; it is measured, it never wraps and never scrolls.
+   The page you are on is always named in the row, on More when it lives there. More
+   closes on a choice, its X or Esc. (`public/buzzy/places.js`,
+   `docs/decisions/a-down-arrow-for-more.md`.)
 4. Each visit opens on a blank page: a new conversation, the board folded and empty,
    Inspiration under the row. The board opens when the person talks, sends, or puts
    something on it. Older conversations are one click away in History.
-5. Talking controls sit on the Talk bar (privacy; Attach a paper opens the paper sheet, and a
+5. Talking controls sit on the Talk bar (privacy, which is one main setting and is not on
+   the Idea Board: a board has a Share button instead, owner, 2026-12-23; Attach a paper opens the paper sheet, and a
    file dropped on the bar is read); Attach a file is in the Idea Board's tools on the left
    and opens a card on the board, in view (owner, 2026-12-02); New conversation is on the
    board and in History; personal settings (your AI key) are behind the gear.
@@ -131,7 +188,8 @@ talk area." Reference zMWSgG0.
    window: it lists what becomes public (from the server, with numbers), what is left
    out, and the small "Block searches" tick, ticked until it is unticked. Nothing is made
    until "Yes, share this page"; while the tick is on, the shared page (`/buzzy/p/<token>`)
-   is served `X-Robots-Tag: noindex…` and a robots meta tag. Only Open shares. If a share
+   is served `X-Robots-Tag: noindex…` and a robots meta tag. Advocate and Open can share one, Lockdown
+   never (2026-12-23). If a share
    ever exposes more than the window lists, change the window (`includesOf`,
    `NOT_INCLUDED` in `src/lib/buzzy/pageShare.ts`) in the same change.
 8. Beside the Talk box, in this order: the clip (attach), See board, the privacy button
@@ -161,7 +219,7 @@ Owner, 2026-11-18, in order of the page:
 6. "The search bar is underneath… it searches both inspiration and your own stuff."
    One search. Pictures show as pictures, music always with a waveform.
 7. "Put the top menu below everything else." The places sit under the search, never
-   on top (2026-11-20: one long row, no More).
+   on top (2026-12-23: one line, then More).
 8. "We don't need to have a difference between chat and work." One bar, one
    conversation. BeeZilla asks about the end result before building something big,
    points out what already exists, and cuts to the chase when asked.
@@ -470,3 +528,5 @@ Answer yes to each, or fix it:
 14. Is every button the page's one accent, also under the pointer, and are the buttons in a row
     one height?
 15. Do pictures show, with their cut corners, wherever there is one to show?
+16. Are buttons that are parts of one thing drawn as one connected row (`bz-chain`), and buttons that
+    only stand side by side not?

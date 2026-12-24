@@ -48,6 +48,7 @@ import { START_CODE_PROJECT_TOOL } from "./codeMonkey";
 import { USE_BROWSER_TOOL } from "./browserRun";
 import { ASK_AGENT_TOOL, ASK_BZILLA_TOOL } from "./agentTalk";
 import { MAKE_AGENT_TOOL } from "./orchestrate";
+import { USE_THE_HIVE_TOOL } from "./hiveTools";
 import { SAVE_DRAFT_TOOL, ADD_IDEA_BOARD_CARD_TOOL } from "./orchWriteTools";
 
 /**
@@ -67,7 +68,7 @@ import { SAVE_DRAFT_TOOL, ADD_IDEA_BOARD_CARD_TOOL } from "./orchWriteTools";
  * paper: only while a paper is on the job — the confirmed-lines check (CR-21) and the
  * tap that puts its cards on the board (CR-22). Neither has egress (so Lockdown does not
  * withhold them: nothing leaves BeeZilla); the tap writes the owner's own board.
- * hive: offered only on a turn whose ToolContext.hive says so (the tools one bot asks another with, and make_agent).
+ * hive: offered only on a turn whose ToolContext.hive says so (the tools one bot asks another with, make_agent, and use_the_hive).
  * Neither is egress: a delegation IS the turn's own model call (one completion, no tools), and
  * Lockdown already says the person's messages still reach the AI provider — so Lockdown leaves
  * these on. Nothing leaves BeeZilla here that Lockdown was promising to withhold.
@@ -113,6 +114,8 @@ export interface HiveFlags {
   askAgent?: boolean;
   /** BeeZilla's turn may make the person a new agent (orchestrate.ts): the message asks for one. */
   makeAgent?: boolean;
+  /** BeeZilla's turn is about the Hive, where people's BeeZillas trade (hiveTools.ts): the person's words say so. */
+  useHive?: boolean;
 }
 
 export const TOOL_POLICIES: ToolPolicy[] = [
@@ -586,6 +589,24 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     withheldReason:
       "only BeeZilla herself can make a new agent, and only when the person asks her for one, which this message does not.",
   },
+  // ── The Hive, asked for in a conversation (hiveTools.ts, issue #874) ──
+  // Offered only on BeeZilla's own written turn when the person's words are about it. What it starts goes
+  // out in general words and under a number, and everything past that asks first (approvals.ts). Egress:
+  // it is where other people are, so Lockdown withholds it.
+  {
+    name: "use_the_hive",
+    schema: USE_THE_HIVE_TOOL,
+    gate: "hive",
+    hiveFlag: "useHive",
+    offered: true,
+    timeoutMs: 60_000,
+    maxResultBytes: 12_000,
+    cost: "metered",
+    sideEffects: "starts-work",
+    egress: true,
+    withheldReason:
+      "only BeeZilla herself goes to the Hive from a conversation, and only when the person's words are about it, which this message's are not.",
+  },
   {
     // Code Monkey's workshop (codeMonkey.server.ts): turns a coding request into
     // slices that agents build on a board, with proof. Egress: the agents that
@@ -891,6 +912,7 @@ const ALWAYS_SERIAL = new Set([
   "ask_bzilla",
   "ask_agent",
   "make_agent",
+  "use_the_hive",
   "use_browser",
   "run_orchestration",
   "start_code_project",

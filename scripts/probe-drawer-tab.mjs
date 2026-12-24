@@ -101,7 +101,7 @@ function measure() {
     railWidth: parseFloat(html.getPropertyValue("--bz-phone-rail")) || 0,
     hits,
     htmlPaddingLeft: html.paddingLeft,
-    placesLines: places ? new Set([...places.querySelectorAll("a")].map((a) => Math.round(a.getBoundingClientRect().top))).size : null,
+    placesLines: places ? new Set([...places.querySelectorAll("a, button")].filter((a) => a.getClientRects().length).map((a) => Math.round(a.getBoundingClientRect().top))).size : null,
     clientW: document.documentElement.clientWidth,
     scrollW: document.documentElement.scrollWidth,
     innerW: window.innerWidth,

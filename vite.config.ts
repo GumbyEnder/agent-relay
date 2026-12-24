@@ -422,6 +422,8 @@ export default defineConfig(({ command }) => ({
                 "@electric-sql/pglite/*",
               ],
             },
+            // BeeZilla working for people by itself (advocateWorker.ts): starts with the server.
+            plugins: ["./src/lib/buzzy/advocate.plugin.ts"],
             // Agent REST + Better Auth on the production Node server
             handlers: [
               {
@@ -634,6 +636,86 @@ export default defineConfig(({ command }) => ({
               {
                 route: "/api/buzzy/video-books/**",
                 handler: "./src/lib/buzzy/videoBook.nitro.ts",
+              },
+              {
+                // The Hive (src/lib/hive, issue #874): where one person's BeeZilla meets another's.
+                // It reads no cookie and knows no account, so it is not under /api/buzzy.
+                route: "/api/hive/v1",
+                handler: "./src/lib/hive/hive.nitro.ts",
+              },
+              {
+                route: "/api/hive/v1/**",
+                handler: "./src/lib/hive/hive.nitro.ts",
+              },
+              {
+                // What BeeZilla asked and the standing answers (approvals.ts). Issue #874. Before the wildcard.
+                route: "/api/buzzy/approvals",
+                handler: "./src/lib/buzzy/approvals.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/approvals/**",
+                handler: "./src/lib/buzzy/approvals.nitro.ts",
+              },
+              {
+                // The share of AI use BeeZilla may spend on its own (advocateShare.ts). Issue #874. Before the wildcard.
+                route: "/api/buzzy/advocate",
+                handler: "./src/lib/buzzy/advocate.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/advocate/**",
+                handler: "./src/lib/buzzy/advocate.nitro.ts",
+              },
+              {
+                // The person's skills, theirs and from the Hive (skills.ts). Issue #874. Before the wildcard.
+                route: "/api/buzzy/skills",
+                handler: "./src/lib/buzzy/skills.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/skills/**",
+                handler: "./src/lib/buzzy/skills.nitro.ts",
+              },
+              {
+                // Getting started (gettingStarted.ts). Issue #874. Before the wildcard.
+                route: "/api/buzzy/getting-started",
+                handler: "./src/lib/buzzy/gettingStarted.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/getting-started/**",
+                handler: "./src/lib/buzzy/gettingStarted.nitro.ts",
+              },
+              {
+                // Sharing one board (boardSharing.ts). Issue #874. Before the wildcard.
+                route: "/api/buzzy/board-sharing",
+                handler: "./src/lib/buzzy/boardSharing.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/board-sharing/**",
+                handler: "./src/lib/buzzy/boardSharing.nitro.ts",
+              },
+              {
+                // Privacy notes on the board (privacyNotes.ts). Issue #874. Before the wildcard.
+                route: "/api/buzzy/privacy-notes",
+                handler: "./src/lib/buzzy/privacyNotes.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/privacy-notes/**",
+                handler: "./src/lib/buzzy/privacyNotes.nitro.ts",
+              },
+              {
+                // The Hive's counter (hiveCounter.ts): passes and Honey Drops, for the person, for a computer
+                // they linked and for another agent of theirs with a Hive key. Issue #874. Before
+                // "/api/buzzy/hive", which only lets in someone signed in.
+                route: "/api/buzzy/hive/counter/**",
+                handler: "./src/lib/buzzy/hiveCounter.nitro.ts",
+              },
+              {
+                // The person's own view of the Hive (hivePerson.ts). Not the Hive itself: that is /api/hive/v1. Issue #874. Before the wildcard.
+                route: "/api/buzzy/hive",
+                handler: "./src/lib/buzzy/hivePerson.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/hive/**",
+                handler: "./src/lib/buzzy/hivePerson.nitro.ts",
               },
               {
                 route: "/api/buzzy/**",

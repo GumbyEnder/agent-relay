@@ -156,6 +156,26 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
     yield* csv("zilla_talk.csv", rows(`SELECT id::text AS id, created_at, session_id, from_name, to_name, kind, body FROM buzzy_hive_messages
       WHERE user_id = $1 AND id > $2::bigint ORDER BY id::bigint LIMIT $3`, ["0"], ["id"], 1, true),
     (m) => ({ time: m.created_at instanceof Date ? m.created_at.toISOString() : m.created_at, conversation: m.session_id ?? "", from: m.from_name, to: m.to_name, kind: m.kind, text: m.body }), true);
+    // BeeZilla working for them (0111): their skills whole, what they were asked and answered, and
+    // what it did, in the sentences they saw.
+    yield* csv("skills.csv", rows(`SELECT id, title, about, topic, kind, source, active, used, paid, earned, body, created_at FROM buzzy_skills
+      WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], 1, true),
+    (s) => ({ title: s.title, about: s.about, topic: s.topic, kind: s.kind, from: s.source === "hive" ? "the Hive" : s.source === "web" ? "the web" : "you", on: s.active ? "yes" : "no", used: s.used, honey_paid: s.paid, honey_earned: s.earned, text: s.body, created_at: s.created_at }), true);
+    yield* csv("approvals.csv", rows(`SELECT id, category, risk, title, why, leaves, honey, status, decided_by, outcome, created_at, decided_at FROM buzzy_approvals
+      WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], PAGE_ROWS, true),
+    (a) => ({ asked: a.created_at, kind: a.category, risk: a.risk, question: a.title, why: a.why, what_would_leave: typeof a.leaves === "string" ? a.leaves : JSON.stringify(a.leaves ?? []), honey: a.honey, answer: a.status, by: a.decided_by ?? "", answered: a.decided_at ?? "", outcome: a.outcome }), true);
+    yield* csv("what_beezilla_did.csv", rows(`SELECT id::text AS id, at, what, says FROM buzzy_advocate_log
+      WHERE user_id = $1 AND id > $2::bigint ORDER BY id::bigint LIMIT $3`, ["0"], ["id"], PAGE_ROWS, true),
+    (l) => ({ time: l.at instanceof Date ? l.at.toISOString() : l.at, what: l.what, text: l.says }), true);
+    // What they chose about BeeZilla's work in the background (0111).
+    yield* csv("beezilla_settings.csv", rows(`SELECT user_id AS id, share, chosen_at, paused, renews_on, plan_size, cares, limited_at FROM buzzy_advocate
+      WHERE user_id = $1 AND user_id > $2 ORDER BY user_id LIMIT $3`, [""], ["id"], 1, true),
+    (s) => ({ percent: s.share, chosen: s.chosen_at ?? "", paused: s.paused ? "yes" : "no", ai_plan_starts_over_on_day: s.renews_on ?? "", ai_plan_size: s.plan_size ?? "", cares_more_about: s.cares ?? "", ai_provider_said_limit_reached: s.limited_at ?? "" }), true);
+    // What the last safety check found (0112), a line for each thing.
+    yield* csv("safety_check.csv", rows(`SELECT f.n AS id, a.safety->>'at' AS at, f.v->>'level' AS level, f.v->>'title' AS title, f.v->>'says' AS says
+      FROM buzzy_advocate a CROSS JOIN LATERAL jsonb_array_elements(a.safety->'findings') WITH ORDINALITY AS f(v, n)
+      WHERE a.user_id = $1 AND jsonb_typeof(a.safety->'findings') = 'array' AND f.n > $2::bigint ORDER BY f.n LIMIT $3`, ["0"], ["id"], PAGE_ROWS, true),
+    (f) => ({ checked: f.at, level: f.level, what: f.title, text: f.says }), true);
 
     // CR-67 (#745): what their turns spent, newest first — numbers only: this table has no column
     // that could hold a message. An older database without the table exports no file at all,
@@ -363,6 +383,27 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_agent_colonies: "DELETE FROM buzzy_agent_colonies WHERE user_id = $1 RETURNING 1",
   // What the agents asked each other and what came back (0083), in every conversation.
   buzzy_hive_messages: "DELETE FROM buzzy_hive_messages WHERE user_id = $1 RETURNING 1",
+  // BeeZilla working for the person (0111): what it was after, the talks it had on the Hive and the
+  // one-time keys it had them with, its passes and notes, what it asked and was told, the skills
+  // they have, and the keys they gave other agents. The Hive's own tables (0110) hold nothing that
+  // says whose anything is, so there is nothing of theirs there to find; their cards are taken down
+  // before this runs (hiveSide.ts leaveTheHive). The counter's list of what they took out and put back
+  // does name them. (How many passes they got is a number for a day, and gone by itself after two, or
+  // after eight for the few that reports cost: with that deleted, deleting would be a way to get more.)
+  hive_honey_moves: "DELETE FROM hive_honey_moves WHERE account = $1 RETURNING 1",
+  buzzy_advocate: "DELETE FROM buzzy_advocate WHERE user_id = $1 RETURNING 1",
+  buzzy_advocate_use: "DELETE FROM buzzy_advocate_use WHERE user_id = $1 RETURNING 1",
+  buzzy_advocate_log: "DELETE FROM buzzy_advocate_log WHERE user_id = $1 RETURNING 1",
+  buzzy_advocate_talks: "DELETE FROM buzzy_advocate_talks WHERE user_id = $1 RETURNING 1",
+  buzzy_advocate_goals: "DELETE FROM buzzy_advocate_goals WHERE user_id = $1 RETURNING 1",
+  buzzy_advocate_purse: "DELETE FROM buzzy_advocate_purse WHERE user_id = $1 RETURNING 1",
+  buzzy_skills: "DELETE FROM buzzy_skills WHERE user_id = $1 RETURNING 1",
+  buzzy_approvals: "DELETE FROM buzzy_approvals WHERE user_id = $1 RETURNING 1",
+  buzzy_approval_rules: "DELETE FROM buzzy_approval_rules WHERE user_id = $1 RETURNING 1",
+  buzzy_hive_agent_keys: "DELETE FROM buzzy_hive_agent_keys WHERE user_id = $1 RETURNING 1",
+  buzzy_getting_started: "DELETE FROM buzzy_getting_started WHERE user_id = $1 RETURNING 1",
+  buzzy_privacy_notes: "DELETE FROM buzzy_privacy_notes WHERE user_id = $1 RETURNING 1",
+  buzzy_board_sharing: "DELETE FROM buzzy_board_sharing WHERE user_id = $1 RETURNING 1",
   // The brain (0084): where the person and the tidy filed things, the folders they made, which
   // folders their turns were about, when it was last tidied, and the marker for Code Monkey.
   buzzy_brain_places: "DELETE FROM buzzy_brain_places WHERE user_id = $1 RETURNING 1",
@@ -380,8 +421,27 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_sync_offers: "DELETE FROM buzzy_sync_offers WHERE user_id = $1 RETURNING 1",
 };
 
+/** How long an account's deletion waits for the Hive, at most. */
+const LEAVE_MS = 5_000;
+/**
+ * What the person has up on the Hive comes down before their rows go: the keys to take it down are in
+ * those rows, and afterwards nobody could. Deleting is their right and never depends on this: it gets a few
+ * seconds, and whatever goes wrong or takes longer is let go (a card runs out by itself in two weeks).
+ * Should it still be at it after that, it only updates rows, and those are gone: nothing comes back.
+ */
+async function leaveFirst(sql: any, userId: string): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<string>((done) => { timer = setTimeout(() => done("it took too long"), LEAVE_MS); });
+  // Only loaded here: the Hive has nothing to do with the rest of this file.
+  const leave = import("./hiveSide").then((h) => h.leaveTheHive(sql, userId)).then(() => "", (e) => (e instanceof Error ? e.message : String(e)));
+  const wrong = await Promise.race([leave, late]);
+  clearTimeout(timer);
+  if (wrong) console.warn("[account] leaving the Hive before the deletion:", wrong.slice(0, 200));
+}
+
 /** One-action account deletion. Returns per-table row counts for the receipt. */
 export async function deleteAccountData(sql: any, userId: string): Promise<Record<string, number>> {
+  await leaveFirst(sql, userId);
   const receipt: Record<string, number> = {};
   for (const [table, statement] of Object.entries(DELETION_STATEMENTS)) {
     const rows = await sql.query(statement, [userId]);
