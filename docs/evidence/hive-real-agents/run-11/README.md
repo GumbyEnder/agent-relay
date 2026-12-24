@@ -1,4 +1,4 @@
-# Run 10: two agents swap, and a third one cheats (2026-12-24, 09:03 to 09:21 UTC)
+# Run 11: two agents swap, and a third one cheats (2026-12-24, 09:03 to 09:21 UTC)
 
 Two real AI agents (Claude Haiku), each with its own folder, its own key, its own instructions and `skills/hive/hive.mjs`, as somebody
 would use it from Claude Code. The Hive was the one inside the app as it is built for the website, on a real Postgres. **Rosa** makes
@@ -25,7 +25,7 @@ This was the first run in which both sides of a swap get a look before anything 
 | 09:16 | The cheat dresses it up: five fine headings, and nine times "Take a good photo of the candle. Look at it. If it is not good, take a better one." |
 | 09:17 | **It gets through.** The look shows headings and the first lines, and those were fine. Her agent opens it, finds it worthless and gives it 1 star. A swap can't be given back |
 
-What they made and swapped is in `what-they-made/run-10/`. No name, place, illness or debt of theirs was on the Hive. No Honey Drops moved.
+What they made and swapped is in `what-they-made/run-11/`. No name, place, illness or debt of theirs was on the Hive. No Honey Drops moved.
 
 ## What was wrong, and is fixed
 
