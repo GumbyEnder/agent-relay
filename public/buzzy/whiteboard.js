@@ -114,6 +114,7 @@
     file: "M6 3h9l4 4v14H6z",
     memory: "M12 2.5L18 6V12L15 15V18H9V15L6 12V6ZM9 21.5H15",
     history: "M3 3V8H8M3.6 7.6L7.5 4H16L21 8.5V15.5L16 20.5H8L3 15.5V12.5M12 7.5V12.5L15.5 14.5",
+    board: "M3 4H21V20H3ZM6.5 7.5H12V12.5H6.5ZM14.5 12H17.7V16.2H14.5Z",
     area: "M4 4h4M11 4h2M16 4h4v4M20 11v2M20 16v4h-4M13 20h-2M8 20H4v-4M4 13v-2M4 8V4",
     sell: "M3 12V4h8l10 10-8 8zM7.4 7.4h.2v.2h-.2z",
     sketch: "M4 20l4-1 10.5-10.5-3-3L5 16zM14 7l3 3",
@@ -285,6 +286,8 @@
       try { var m = JSON.parse(c.drawing || "[]"); marks = Array.isArray(m) ? m.length : 0; } catch (_) { marks = 0; }
       bits.push(marks ? "a drawing, " + marks + (marks === 1 ? " stroke" : " strokes") : "an empty drawing");
       if (body) bits.push("to become: " + body);
+    } else if (k === "session") {
+      bits.push(c.style === "from" ? "goes back to the board this one was passed down from" : "a sub-board, " + (SUB_STATES[c.state] || "open").toLowerCase() + (body ? ": " + body : ""));
     } else if (k === "chat") {
       bits.push("the chat with BeeZilla");
     } else if (k === "trace") {
@@ -485,7 +488,7 @@
   // What a card is, from whatever the source called it.
   function kindOf(c) {
     var k = String(c.kind || "").toLowerCase();
-    if (k === "area" || k === "sketch" || k === "person" || k === "api" || k === "browser" || k === "ask" || k === "frames" || k === "videobook" || k === "trace") return k;
+    if (k === "area" || k === "sketch" || k === "person" || k === "api" || k === "browser" || k === "ask" || k === "frames" || k === "videobook" || k === "trace" || k === "session") return k;
     if (k === "agent" || k === "skill" || k === "memory" || k === "note" || k === "chat") return k;
     if (FLOW[k]) return k;
     var name = String(c.title || c.url || "").toLowerCase();
@@ -723,7 +726,7 @@
   // "ask" is a chat of its own on the board (the Chat tool, C, or a line let go on empty board):
   // a question about whatever is joined to it, answered in the card. "frames" is an animation
   // made from frames (Before, steps, After). Neither is a step of BeeZilla's main conversation.
-  var ROLE = { agent: "agent", skill: "skill", memory: "skill", note: "note", chat: "chat", area: "area", person: "person", api: "node", browser: "node", ask: "ask", frames: "frames", trace: "trace" };
+  var ROLE = { agent: "agent", skill: "skill", memory: "skill", note: "note", chat: "chat", area: "area", person: "person", api: "node", browser: "node", ask: "ask", frames: "frames", trace: "trace", session: "session" };
   var CHAT_ID = "chat";
   // The "How it works" box: one per board, beside the Chat card (owner, 2026-12-08).
   var TRACE_ID = "howitworks";
@@ -740,8 +743,19 @@
     agent: "Core identity", skill: "Skill", memory: "Memory", note: "Note", chat: "Chat", image: "Picture", track: "Music",
     model: "3D model", video: "Video", document: "Document", sheet: "Spreadsheet", slides: "Slides", pdf: "PDF", file: "File",
     area: "Area", sketch: "Drawing", person: "Who it serves", api: "API skill", browser: "Browser skill",
-    ask: "Chat", frames: "Animation", videobook: "Video book", trace: "How it works",
+    ask: "Chat", frames: "Animation", videobook: "Video book", trace: "How it works", session: "Sub-board",
   };
+  // A lesser board (docs/beezilla/SUB-BOARDS.md): how its job stands, in the card's words.
+  var SUB_STATES = { running: "Working", needs: "Needs you", done: "Done", failed: "Stopped", waiting: "Waiting" };
+  // What a card can be passed down as: a copy of what it holds. The conversation, areas and the
+  // cards that open other boards stay where they are.
+  function passable(c) {
+    var k = kindOf(c);
+    if (k === "chat" || k === "trace" || k === "area" || k === "session" || k === "ask" || k === "videobook") return null;
+    var out = { kind: c.kind, title: c.title || "", body: c.body || "", user: true };
+    ["url", "thumb", "contentType", "style", "node", "drawing", "color", "orch"].forEach(function (f) { if (c[f]) out[f] = c[f]; });
+    return out;
+  }
   var FLOW_LABEL = {
     start: "Start", tool: "Tool", decision: "Decision", parallel: "At the same time", loop: "Repeat",
     approval: "Approval", trigger: "When", subflow: "Orchestration",
@@ -1845,6 +1859,16 @@
       if (lines.length) lines.push("");
       lines.push("Also on the board:");
       Array.prototype.push.apply(lines, also);
+    }
+    // The boards passed down from this one (owner, 2026-12-24: orchestrate across boards), and
+    // on a sub-board, where it came from.
+    var subs = order.filter(function (c) { return kindOf(c) === "session" && c.style !== "from"; });
+    var up = order.filter(function (c) { return kindOf(c) === "session" && c.style === "from"; })[0];
+    if (subs.length || up) {
+      if (lines.length) lines.push("");
+      if (up) lines.push("This board was passed down from “" + up.title + "”.");
+      if (subs.length) lines.push("Sub-boards passed down from this one, each with its own conversation (how each stands):");
+      subs.forEach(function (c) { lines.push("- “" + c.title + "” (" + (SUB_STATES[c.state] || "open").toLowerCase() + "): " + String(c.body || "").replace(/\s+/g, " ").slice(0, 300)); });
     }
     // An orchestration on the board (a start, decisions, approvals…): the plan the person
     // had laid out, card by card with where each line goes. Last, after what is only there
@@ -3111,6 +3135,20 @@
       if (made) { say("Area made. Drag its label to move everything inside; double-click the label to name it.", 4200); }
     });
     selbar.appendChild(areaBtn);
+    var subBtn = el("button", "wb-selbtn wb-sub-btn");
+    subBtn.type = "button";
+    subBtn.appendChild(icon("board"));
+    subBtn.appendChild(el("span", null, "New board with these"));
+    subBtn.title = "Put these on a sub-board of their own, opened from a card here";
+    subBtn.hidden = true;
+    subBtn.addEventListener("click", function () {
+      var list = state.cards.filter(function (c) { return selected[c.id]; }).map(passable).filter(Boolean);
+      if (!list.length || !window.BeeZillaSubBoards) return;
+      window.BeeZillaSubBoards.fromCards(list);
+      selected = {};          // the bar would sit over the new card
+      paintSelection();
+    });
+    selbar.appendChild(subBtn);
     // Two or more pictures selected: one press joins them into one 4K picture (owner, 2026-12-05).
     // The one yellow button in the bar while it is offered: the action he asked for, easy to see.
     var mergeBtn = el("button", "wb-selbtn wb-primary wb-merge-btn");
@@ -3792,6 +3830,7 @@
       if (kindOf(c) === "ask") { fillAsk(n, c); return; }
       if (kindOf(c) === "frames") { fillFrames(n, c); return; }
       if (kindOf(c) === "videobook") { fillVideoBook(n, c); return; }
+      if (kindOf(c) === "session") { fillSession(n, c); return; }
       // Was a chat, an animation or a drawing (turned into a step or a note): none of their own bits stay.
       if (n.hasAttribute("data-bz-resize")) { n.removeAttribute("data-bz-resize"); n.style.height = ""; }
       var keep = Array.prototype.filter.call(n.childNodes, function (x) { return x.classList && (x.classList.contains("wb-handle") || x.classList.contains("wb-rm")); });
@@ -3907,6 +3946,57 @@
         n.appendChild(portDot(c));
       }
       n.setAttribute("aria-label", (KIND_LABEL[k] || "Card") + ": " + (c.title || "Untitled"));
+    }
+    // ── A lesser board (owner, 2026-12-24: "when you click on that lesser session, it opens that
+    // board… so you can go back a session again") ──
+    // One press opens it as a tab (public/buzzy/sub-boards.js). style "from" is the card on a
+    // lesser board that goes back to the board it was passed down from.
+    function fillSession(n, c) {
+      var from = c.style === "from";
+      var keep = Array.prototype.filter.call(n.childNodes, function (x) { return x.classList && (x.classList.contains("wb-handle") || x.classList.contains("wb-rm")); });
+      n.textContent = "";
+      n.style.width = "";
+      n.className = "wb-card wb-k-session wb-r-session" + (from ? " wb-from" : "") + (c.state ? " wb-s-" + c.state : "") + (selected[c.id] ? " wb-on" : "");
+      var top = el("div", "wb-ctop");
+      top.appendChild(icon("board", "wb-cico"));
+      top.appendChild(el("span", "wb-ckind", from ? "Came from" : "Sub-board"));
+      var word = from ? "" : SUB_STATES[c.state] || "";
+      if (word) top.appendChild(el("span", "wb-badge wb-badge-" + (c.state === "running" ? "run" : c.state === "failed" ? "fail" : c.state === "needs" ? "needs" : "wait"), word));
+      n.appendChild(top);
+      n.appendChild(el("span", "wb-name", c.title || "Untitled"));
+      if (!from && c.body) n.appendChild(el("p", "wb-body-text wb-sub-text", c.body));
+      var go = el("button", "wb-open wb-sub-open", from ? "Back" : "Open");
+      go.type = "button";
+      go.setAttribute("data-bz-icon", from ? "back" : "open");
+      go.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+      go.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+      go.addEventListener("click", function (e) { e.stopPropagation(); openSession(c); });
+      n.appendChild(go);
+      keep.forEach(function (x) { n.appendChild(x); });
+      if (!keep.length) {
+        var rm = el("button", "wb-rm");
+        rm.type = "button";
+        rm.textContent = "×";
+        rm.setAttribute("aria-label", "Remove " + (c.title || "card"));
+        rm.title = "Remove this card. The board it opens stays in History.";
+        rm.addEventListener("click", function (e) { e.stopPropagation(); snapshot(); removeCards([c.id]); });
+        n.appendChild(rm);
+        n.appendChild(portDot(c));
+      }
+      n.setAttribute("aria-label", (from ? "Back to " : "Sub-board ") + (c.title || "Untitled") + (word ? ", " + word : "") + ". Press to open.");
+    }
+    function openSession(c) {
+      if (c.session && window.BeeZillaSubBoards) window.BeeZillaSubBoards.open(c.session, c.title || "", c.style === "from");
+    }
+    // A line drawn from a card into a sub-board passes that card down to it.
+    function joinedToSub(a, b) {
+      if (!b || kindOf(b) !== "session" || b.style === "from" || !b.session) return false;
+      var thing = passable(a);
+      if (!thing) return false;
+      window.BeeZillaWhiteboard.addTo(b.session, [thing]).then(function (n) {
+        say(n ? "Passed down to “" + b.title + "”." : "“" + b.title + "” already has that.", 3600);
+      });
+      return true;
     }
     // ── Words on the board: text and headings (the Text tools, owner 2026-12-05) ──
     // "Note tool should be everything to do with text writing." A note with a style: the
@@ -4206,7 +4296,7 @@
       var isTrace = kindOf(card) === "trace";
       if (isTrace && cardById(TRACE_ID)) return null;    // one "How it works" box per board
       var c = {
-        id: isChat ? CHAT_ID : isTrace ? TRACE_ID : uid(),
+        id: isChat ? CHAT_ID : isTrace ? TRACE_ID : kindOf(card) === "session" && card.id ? String(card.id).slice(0, 40) : uid(),
         kind: kindOf(card),
         title: String(card.title || card.name || "Untitled").slice(0, 140),
         body: String(card.body || "").slice(0, 4000),
@@ -4229,6 +4319,7 @@
       if (c.kind === "trace") c.trace = String(card.trace || "");     // the box's commands (board-trace.js)
       if (/^#[0-9a-f]{6}$/i.test(String(card.color || ""))) c.color = String(card.color);   // its own colour
       if (card.maker && c.kind === "video") c.maker = true;            // a video card that makes its video (Make a video, Talk)
+      if (c.kind === "session") { c.session = String(card.session || ""); if (card.style === "from") c.style = "from"; if (card.at) c.at = Number(card.at); }
       var free = at && card.exact ? spot : isChat ? freeSpot(spot.x, spot.y, 360, 480) : freeSpot(spot.x, spot.y);
       c.x = free.x; c.y = free.y;
       state.cards.push(c);
@@ -4292,6 +4383,7 @@
       if (n === 0) { namer.hidden = true; recipeBtn.hidden = false; }
       selCount.textContent = n === 1 ? "1 card" : n + " cards";
       areaBtn.hidden = !state.cards.some(function (c) { return selected[c.id] && kindOf(c) !== "area"; });
+      subBtn.hidden = !window.BeeZillaSubBoards || !state.cards.some(function (c) { return selected[c.id] && passable(c); });
       var pics = state.cards.filter(function (c) { return selected[c.id] && isPicture(c); }).length;
       mergeBtn.hidden = pics < 2;
       if (pics >= 2) mergeBtn.lastChild.textContent = "Merge " + pics + " pictures into one";
@@ -4301,7 +4393,7 @@
     }
     // On a phone the bar says it in one word (the whole name is still read aloud): two rows, not four,
     // so the cards it is about stay in sight.
-    var SEL_WORDS = [[recipeBtn, "Create recipe", "Recipe"], [areaBtn, "Make an area", "Area"], [selSellBtn, "Sell this orchestration", "Sell"]];
+    var SEL_WORDS = [[recipeBtn, "Create recipe", "Recipe"], [areaBtn, "Make an area", "Area"], [selSellBtn, "Sell this orchestration", "Sell"], [subBtn, "New board with these", "Sub-board"]];
     SEL_WORDS.forEach(function (w) { w[0].setAttribute("aria-label", w[1]); });
     function selWords(brief) {
       SEL_WORDS.forEach(function (w) { var s = w[0].lastChild, say = w[brief ? 2 : 1]; if (s.textContent !== say) s.textContent = say; });
@@ -5032,7 +5124,7 @@
             var drawn = link(c.id, toId, corner, th ? th.getAttribute("data-corner") : nearestCorner(to, toWorld(ev.clientX, ev.clientY)));
             if (drawn) drawn.user = true;
             persist();
-            if (drawn) videoJoined(c, to);      // as joining by the dot does
+            if (drawn && !joinedToSub(c, to)) videoJoined(c, to);      // as joining by the dot does
           };
           follow(n, e.pointerId, move, up, function () { if (preview) { preview.remove(); preview = null; } }).held = { id: c.id, how: "joining it to another card" };
           return;
@@ -5090,7 +5182,7 @@
             persist();
             // Pictures just put together are what "make that into one picture" means.
             lastMoved = { ids: orig.map(function (o) { return o.c.id; }), at: Date.now() };
-          }
+          } else if (ev && ev.type === "pointerup" && !adding && !e.altKey && kindOf(c) === "session") openSession(c);
         };
         var moveDrag = follow(n, e.pointerId, mv, upm, function () {
           // Taken back: every card where it was, and the selection as it was (and no copies made).
@@ -5144,6 +5236,7 @@
     function openEditor(c) {
       closeEditor(c.id);
       var k = kindOf(c);
+      if (k === "session") { openSession(c); return; }
       if (NODE_KINDS[k]) { openNode(c); return; }
       if (k === "ask") { focusAsk(c); return; }            // a chat is written in its own box
       if (k === "trace") return;                            // the box shows what happened; nothing to write
@@ -6049,7 +6142,7 @@
           var joined = link(c.id, to.id, null, null, true);
           if (joined) joined.user = true;
           persist();
-          if (videoJoined(c, to)) return;
+          if (joinedToSub(c, to) || videoJoined(c, to)) return;
           if (isStep(to)) say("Connected. BeeZilla uses it for " + stepName(to) + " from your next message.", 4200);
           return;
         }
@@ -11563,6 +11656,24 @@
     window.addEventListener("pointerup", pointerDone, true);
     window.addEventListener("pointercancel", pointerDone, true);
 
+    // Cards passed down or made while this board's job ran elsewhere (addTo).
+    function addMany(cards) {
+      var n = 0;
+      (cards || []).forEach(function (card) {
+        if (card.url && state.cards.some(function (x) { return x.url === card.url; })) return;
+        if (card.kind === "session" && card.id && cardById(card.id)) return;
+        // A sub-board's card goes beside the chat that passed it down, with a line from it.
+        var chat = card.kind === "session" && card.style !== "from" ? cardById(CHAT_ID) : null, at;
+        if (chat) at = { x: chat.x + ((nodes[chat.id] && nodes[chat.id].offsetWidth) || 360) + 90, y: chat.y };
+        var made = addCard(card, at);
+        if (!made) return;
+        n++;
+        if (chat) { link(chat.id, made.id, null, null, true); drawLinks(); persist(); }
+        reveal(made);
+      });
+      return n;
+    }
+
     // Bound to its engine: read from the account now, and again whenever the page
     // comes back into view (another computer may have changed it meanwhile); on the
     // way out, anything unsaved goes to the account.
@@ -11574,6 +11685,7 @@
       write: function () { if (saveTimer) writeNow(); else save(key, state); },
       apply: applyRemote,
       patch: settleCard,
+      add: addMany,
       busy: function () { return pointerBusy || !!editor || nodesOpen(); },
       status: paintSync,
     };
@@ -11751,8 +11863,49 @@
     return /gltf/.test(type) || /\.(?:glb|gltf)$/.test(name) || /\.(?:glb|gltf)$/.test(url);
   }
 
+  // Cards onto any board of theirs, on screen or not (a sub-board's passed-down cards and what
+  // its job made). Resolves with how many were new.
+  function addTo(boardId, cards) {
+    var e = engine(boardId);
+    if (e.live) return Promise.resolve(e.live.add(cards));
+    return syncBoard(e).then(function () {
+      if (e.live) return e.live.add(cards);
+      var doc = load(keyFor(boardId)) || blank();
+      if (foreign(doc)) return 0;
+      var n = 0;
+      editDoc(doc, function (d) {
+        var y = d.cards.reduce(function (m, c) { return Math.max(m, (Number(c.y) || 0) + (Number(c.h) || 180)); }, 40);
+        (cards || []).forEach(function (card) {
+          if (card.url && d.cards.some(function (x) { return x.url === card.url; })) return;
+          var keeps = card.kind === "session" && card.id;
+          if (keeps && d.cards.some(function (x) { return x.id === card.id; })) return;
+          var c = copy(card);
+          c.id = keeps ? card.id : uid();
+          c.x = 320;
+          c.y = y + 30;
+          y += 210;
+          d.cards.push(c);
+          n++;
+        });
+      });
+      if (!doc.sync.who) ours(doc);
+      if (n && save(keyFor(boardId), doc)) return push(e).then(function () { return n; });
+      return n;
+    });
+  }
+  // The cards of a board that opens another one (sub-boards.js), on screen or not.
+  function subCardsOf(boardId) {
+    var e = engines[String(boardId || "default").slice(0, 80)];
+    var v = e && e.live ? e.live.state : load(keyFor(boardId));
+    return v && !foreign(v) ? copy((v.cards || []).filter(function (c) { return kindOf(c) === "session"; })) : [];
+  }
+
   window.BeeZillaWhiteboard = {
     mount: mount,
+    addTo: addTo,
+    subCards: subCardsOf,
+    /** One card's words or state, on screen or not. */
+    setCard: function (boardId, cardId, fields) { patchCard(boardId, cardId, fields); },
     /** The board as the owner sees it now (viewOf), on screen or folded away. */
     seeing: function () { return viewNow("now"); },
     markSpeech: markSpeech,

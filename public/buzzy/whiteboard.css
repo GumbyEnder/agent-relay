@@ -364,6 +364,12 @@
 .wb-k-video .wb-grabframe { margin-top: 10px; margin-right: 6px; vertical-align: top; }
 /* A note that came from a painted area carries that brush's colour: an edge and a dot, beside its words. */
 .wb-card.wb-reg-red { border-left: 5px solid #ff4d4d; }
+/* A sub-board's card (sub-boards.js): pressing it opens its board as a tab. */
+.wb-card.wb-k-session { cursor: pointer; border-left: 4px solid var(--bz-accent); }
+.wb-card.wb-k-session.wb-from { border-left-color: var(--ob-muted); }
+.wb-sub-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.wb-sub-open { margin-top: 8px; }
+.wb-badge-needs { background: var(--bz-accent); color: #111; }
 .wb-card.wb-reg-blue { border-left: 5px solid #4d8dff; }
 .wb-regdot { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
 .wb-reg-red .wb-regdot { background: #ff4d4d; }

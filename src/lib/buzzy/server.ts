@@ -186,6 +186,7 @@ import {
 } from "./turnTrace";
 import { buildVoiceWebContext } from "./voiceTools";
 import { asksTheLiveWorldThisTurn, personWordsOutsidePaste } from "./webPrepass";
+import { asksToPassDown, mentionsBoard, passDownMessages, passDownReply, passToBoard, readPassDownCalls, subBoardsOf, PASS_DOWN_TOOL, type PassedDown } from "./passDown";
 import { selectTools, opensToolSurface, webToolsRanThisTurn, prepassToolLog } from "./toolSelect";
 import { touchSession, maybeSummarizeSession } from "./sessions";
 import { agentPromptParts, readyAgents, ROSTER_LINES, type AgentTurn, type ReadyAgent } from "./agents";
@@ -722,6 +723,8 @@ export interface TurnTimings {
 }
 
 export interface ChatResponse {
+  /** Jobs this turn passed down to their own boards (passDown.ts); the page shows and runs them. */
+  subBoards?: PassedDown[];
   /** The settled text is intact but its audio readback could not be confirmed complete. */
   voiceIncomplete?: boolean;
   /** A coding project Code Monkey started this turn; Talk shows a card that opens its workshop. */
@@ -1101,6 +1104,57 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       (compacted ? ` · ${traceN(droppedCount)} older folded into a summary to fit` : "") +
       ` · room for ${traceN(ctxLimit)} tokens`,
   );
+
+  // ── Passing a job down to its own board (passDown.ts) ──
+  // Owner, 2026-12-24: "one board can orchestrate to another". Read from the person's own words
+  // only (never a pasted letter), only from a message they typed or said (never a button press,
+  // so a lesser board's own job cannot pass itself on), and only with a page watching, which
+  // shows the card and runs the job there.
+  const ownWords = personWordsOutsidePaste(message) ?? message;
+  if (turnSessionId && !req.choice && !req.execute && typeof req.onFlow === "function") {
+    const children = mentionsBoard(ownWords) ? await subBoardsOf(sql, userId, turnSessionId).catch(() => []) : [];
+    if (asksToPassDown(ownWords, children.map((c) => c.title))) {
+      const kids = children.length ? children : await subBoardsOf(sql, userId, turnSessionId).catch(() => []);
+      req.onStage?.({ phase: "pass-down", label: "Passing it to its own board", etaMs: 4000 });
+      const view = req.boardView;
+      const picked = (view?.items ?? []).filter((i) => (view?.selected ?? []).includes(i.id)).map((i) => `${i.kind} “${i.title}”`);
+      const worded = await chatCompletionFull(
+        passDownMessages({ said: ownWords, history, boardText: String(req.boardInstructions ?? ""), selected: picked, children: kids }),
+        { model: resolvedModel, tools: [PASS_DOWN_TOOL], toolChoice: { type: "function", function: { name: "pass_to_board" } }, maxTokens: 1800, signal, onLedger: noteSideLedger },
+      ).catch(() => null);
+      const passed: PassedDown[] = [];
+      for (const plan of readPassDownCalls(worded?.toolCalls ?? [], ownWords, history)) {
+        const made = await passToBoard(sql, userId, turnSessionId, plan, kids).catch((err) => {
+          console.warn("[buzzy/pass-down] failed:", err instanceof Error ? err.message : err);
+          return null;
+        });
+        if (made) passed.push(made);
+      }
+      const replyText = passDownReply(passed);
+      await sql`
+        INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
+        VALUES (${userId}, ${jobId}, ${turnSessionId}, 'user', ${message})
+      `;
+      await touchSession(sql, turnSessionId, userId);
+      req.onText?.(replyText);
+      if (surface === "voice") req.speech?.onText?.(replyText);
+      const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
+      const readCost = read ? await priceReadout(read) : null;
+      await sql`
+        INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, cost_usd, attempt_id)
+        VALUES (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${replyText}, ${Date.now() - turnStart}, ${worded?.model || "sub-board"}, ${readCost}, ${req.attemptId ?? null})
+      `;
+      return {
+        ok: true,
+        reply: replyText,
+        subBoards: passed,
+        ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
+        sessionId: mintedSessionId ?? undefined,
+        context: contextState(estimateTokens([...history, { role: "user", content: message }]) + CONTEXT_TOOL_OVERHEAD_TOKENS, ctxLimit, compacted, droppedCount),
+        timings: { extractMs: 0, artMs: 0, llmMs: worded?.latencyMs ?? 0, honchoMs: 0, totalMs: Date.now() - turnStart, ttftMs: null, ttfaMs: null, model: worded?.model || "sub-board", surface, lane: read?.spoken ? "audio" : "text" },
+      };
+    }
+  }
 
   // ── This computer and the cloud (cloudSync.ts): BeeZilla asks, only the person's Yes pushes ──
   // Owner, 2026-11-30: local work goes to the cloud only when they "deliberately want that change
