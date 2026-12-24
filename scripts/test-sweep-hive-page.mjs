@@ -420,6 +420,8 @@ for (const [kind, [says, more, act, sections]] of Object.entries(SAYS)) {
   ok(p.text("#hvHoney") === "340 Honey Drops" && p.$("#hvHoney").attrs.href === "/buzzy/wallet", "the wallet stands at the top right");
   await p.press("Look now");
   ok(p.asked("POST", "advocate/now").length === 1 && p.text("#hvMore") === "BeeZilla is having a look.", "Look now says what happens");
+  const none = await page("not_chosen", { change: (w) => { w.wallet = w.held = 0; } });
+  ok(none.$("#hvHoney").hidden, "and isn't there for someone who has no Honey Drops yet");
   const calm = await page("empty");
   ok([...calm.timers.values()].some((t) => t.ms === 60000) && [...p.timers.values()].some((t) => t.ms === 20000), "it looks again every 20 seconds while something goes on, every 60 otherwise");
   const n = p.asked("GET", "hive").length;

@@ -155,7 +155,7 @@ const CHOICES = [
 export const WORLDS = ["busy", "quiet", "empty", "not_chosen", "lockdown", "paused", "unreachable", "resting", "asks_nothing", "many", "zero", "down", "signed_out", "not_built"];
 export function world(kind = "busy") {
   const w = {
-    kind, on: true, off: null, says: "", goals: [], talks: [], asks: [], skills: [], lately: [], messages: { ...MESSAGES }, wallet: 340,
+    kind, on: true, off: null, says: "", goals: [], talks: [], asks: [], skills: [], lately: [], messages: { ...MESSAGES }, wallet: 340, held: 12,
     share: 7, chosen: true, paused: false, status: "working", advocateSays: "BeeZilla is working for you.",
     log: [], slow: 0, broken: {}, around: AROUND, rules: {},
   };
@@ -191,7 +191,7 @@ const LATELY = () => [
 const no = (status, code, error) => ({ status, body: { ok: false, code, error } });
 const hiveOf = (w) => ({
   ok: true, on: w.on, off: w.off, says: w.says, hive: w.off === "lockdown" || w.off === "unreachable" ? null : { needs: 214, haves: 389, talking: 57, done: 1203 },
-  honey: { wallet: w.wallet, held: 12, earned: 36, spent: 20 }, goals: w.goals, talks: w.talks, skills: w.skills.length,
+  honey: { wallet: w.wallet, held: w.held, earned: 36, spent: 20 }, goals: w.goals, talks: w.talks, skills: w.skills.length,
 });
 const advocateOf = (w) => ({
   ok: true, share: w.share, chosen: w.chosen, paused: w.paused, renewsOn: 1, choices: CHOICES,

@@ -278,7 +278,7 @@
       else if (want === "now") { var b = button("Look now", "alt", lookNow); b.insertBefore(icon("look"), b.firstChild); fix.appendChild(b); }
     }
     var honey = $("hvHoney"), has = S.hive && S.hive.honey ? num(S.hive.honey.wallet) : null;
-    honey.hidden = has === null || S.signedOut;
+    honey.hidden = !(has || num(S.hive && S.hive.honey && S.hive.honey.held)) || S.signedOut;   // no zero for someone who has none yet
     if (has !== null) {
       if (!honey.firstChild) add(honey, icon("drop"), el("span"));
       put(honey.lastChild, drops(has));
