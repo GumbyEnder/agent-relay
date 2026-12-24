@@ -372,6 +372,12 @@ async function page(_chrome, cookie) {
     });
     assert.ok(signs.n === 2 && signs.ok, `${w} live: the signs in the Mute button run past its edge: ${JSON.stringify(signs)}`);
     await shot(p, `live-on-${w}`);
+    // The board scrolls, and the Talk bar with it: an open microphone still shows, with a way to end it.
+    await p.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await until(`${w}: a sign of the open microphone after scrolling`, () => p.evaluate(() => ["micBtn", "bzMicStop"].some((id) => {
+      const r = document.getElementById(id)?.getBoundingClientRect(); return !!r && r.width > 0 && r.bottom > 70 && r.top < innerHeight; })), 4000);
+    await shot(p, `live-scrolled-${w}`);
+    await p.evaluate(() => window.scrollTo(0, 0));
     // Keyboard: Enter on the same button ends it.
     await p.focus("#liveBtn");
     await p.keyboard.press("Enter");

@@ -1962,7 +1962,10 @@ export async function advocateRound(sql: Sql, userId: string, opts: { hive?: Hiv
   for (const g of all) if (!mayGoOn(g) && g.mask && !r.over) await gently(r, "taking a card down", async () => { await takeDownGoal(sql, userId, g, r.hive); });
   // Nobody would act on a yes to other terms now. It is asked again when BeeZilla works by itself again.
   for (const g of all) if (!mayGoOn(g) && g.limits.came && !g.limits.came.no && !g.limits.came.at) await gently(r, "a question nobody can use", async () => {
-    if (saidYes(await askById(sql, userId, g.limits.came!.ask))) { await sql`UPDATE buzzy_advocate_goals SET from_you = true WHERE id = ${g.id} AND user_id = ${userId}`; return; }
+    const ask = await askById(sql, userId, g.limits.came!.ask);
+    if (saidYes(ask)) { await sql`UPDATE buzzy_advocate_goals SET from_you = true WHERE id = ${g.id} AND user_id = ${userId}`; return; }
+    // Their no stays a no: without this it was forgotten here, and they were asked again later.
+    if (ask?.status === "declined") return void (await sql`UPDATE buzzy_advocate_goals SET limits = jsonb_set(limits, '{came,no}', 'true'::jsonb) WHERE id = ${g.id} AND user_id = ${userId}`);
     await takeBack(sql, userId, [g.limits.came!.ask], "BeeZilla isn't working by itself right now, so this isn't offered at the moment.");
     await sql`UPDATE buzzy_advocate_goals SET limits = limits - 'came' WHERE id = ${g.id} AND user_id = ${userId}`;
   });
