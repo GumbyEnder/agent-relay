@@ -1,6 +1,7 @@
 // The browser's own speech service in Lockdown, in a real browser: on Talk and on the Idea Board it is
 // never started while the account is in Lockdown or has not answered yet, it is used as before in
 // Advocate, and turning Lockdown on while it listens ends it and goes on with BeeZilla's recorder.
+// With an own AI key that can't do voice, Talk, Live and Speak say so instead of opening a microphone.
 //
 // Serves the real Talk page and its scripts from this checkout with a stubbed account (the way
 // probe-bounding-box.mjs does), so no build, server or sign-in is needed. The speech service and the
@@ -42,8 +43,9 @@ const INIT = () => {
   };
 };
 
-/** `mode`: what the account answers, or null for an account that can't be reached. */
-async function open(browser, width, height, mode) {
+/** `mode`: what the account answers, or null for an account that can't be reached. `noVoice`: its
+ *  sentence for an own AI key that can't do voice in Lockdown. */
+async function open(browser, width, height, mode, noVoice = null) {
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce", serviceWorkers: "block" });
   page.setDefaultTimeout(15000);
   page.bzErrors = [];
@@ -57,7 +59,7 @@ async function open(browser, width, height, mode) {
     if (path === "/api/auth/get-session") return json(route, 200, { user: { id: "ld-user", email: "ld@buzzy.test", name: "LD" } });
     if (path === "/api/buzzy/privacy") {
       if (route.request().method() === "PUT") return json(route, 200, { ok: true });
-      return mode ? json(route, 200, { ok: true, mode, saved: true, sharing: mode === "open" }) : json(route, 500, { ok: false });
+      return mode ? json(route, 200, { ok: true, mode, saved: true, sharing: mode === "open", lockdownVoice: noVoice }) : json(route, 500, { ok: false });
     }
     if (path === "/api/buzzy/transcribe") return json(route, 200, { ok: true, text: "" });
     if (path.startsWith("/api/")) return json(route, 404, { error: "no backend in this test" });
@@ -103,6 +105,31 @@ try {
     check(`${on} turning Lockdown on ends it at once, and no other is made`, after.made === 1 && /^start,abort/.test(after.did[0]), after);
     check(`${on} and the page goes on listening`, after.listening, after);
     check(`${on} no page errors`, page.bzErrors.length === 0, page.bzErrors);
+    await page.close();
+  }
+
+  // An own AI key that can't do voice: a press says so, and Lockdown chosen meanwhile ends the listening.
+  const OFF = "Voice is off here with your own key. Typing works.";
+  for (const [w, h] of [[1440, 900], [390, 844], [320, 640]]) {
+    for (const button of ["#micBtn", "#liveBtn"]) {
+      const page = await open(browser, w, h, "lockdown", OFF);
+      await press(page, button);
+      await wait(page);
+      const m = await now(page);
+      check(`[${w}] no voice in Lockdown: ${button} opens no microphone`, m.mics === 0 && m.made === 0 && !m.listening, m);
+      const says = await page.evaluate(() => { const n = document.getElementById("voiceStatus"); return n.classList.contains("hidden") ? "" : n.textContent; });
+      check(`[${w}] no voice in Lockdown: ${button} says why`, says === OFF, says);
+      check(`[${w}] no voice in Lockdown: no page errors`, page.bzErrors.length === 0, page.bzErrors);
+      await page.close();
+    }
+    const page = await open(browser, w, h, "advocate", OFF);
+    await press(page, "#micBtn");
+    await wait(page);
+    const before = await now(page);
+    await press(page, '#privacyPop [data-mode="lockdown"]');
+    await wait(page);
+    const after = await now(page);
+    check(`[${w}] no voice in Lockdown: choosing it ends the listening`, before.listening && !after.listening && after.mics === before.mics, [before, after]);
     await page.close();
   }
 

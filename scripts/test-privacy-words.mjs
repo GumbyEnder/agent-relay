@@ -73,7 +73,8 @@ for (const [part, what] of [
   ["nothing goes to the Hive", "the Hive"],
   ["the app sends none of your work up to your cloud account", "the push from the app"],
   ["your messages still reach the AI provider that answers you", "the AI that answers"],
-  ["anything spoken, by you or by BeeZilla, goes through BeeZilla's speech AI", "speech"],
+  ["any voice goes through BeeZilla's speech AI", "speech"],
+  ["with your own AI key, yours, or it is off", "speech with an own key"],
   ["On the website, your work is already in your cloud account", "the website"],
 ]) check(locked.includes(part), `Lockdown's sentence names ${what}`);
 check(locked.length <= 440, `Lockdown's sentence still fits the pop-up on a phone (${locked.length} characters)`);

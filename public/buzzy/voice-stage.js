@@ -63,11 +63,17 @@
   var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   function state() { return window.bzVoice || {}; }
   // "armed": a voice session is on and waiting for you between turns (talk.html).
-  function voiceOn() { var v = state(); return !!(v.mic || v.armed || v.speaking || v.sending); }
+  function voiceOn() { var v = state(); return !!(v.mic || v.live || v.armed || v.speaking || v.sending); }
 
   // ── What the voice is doing, said where you would type ──────────────
   // The words themselves go into the box (talk.html's dictation); while it is empty
   // the hint says what is happening and what the button does next.
+  // Live voice (live-voice.js) has no Send: the hint says whose turn it is, and the words
+  // it has heard show here until they become a message.
+  var LIVE_HINTS = {
+    listening: "Live. Just talk.", hearing: "Listening…", thinking: "Thinking…",
+    speaking: "BeeZilla is talking. Talk over it any time.", held: "Go ahead.", muted: "Muted.",
+  };
   var restingPlaceholder = null;
   function paintWords() {
     if (!input) return;
@@ -81,6 +87,7 @@
     }
     if (restingPlaceholder === null) restingPlaceholder = input.getAttribute("placeholder") || "";
     var words = v.note ? v.note
+      : v.live ? (v.liveCaption ? "“" + v.liveCaption + "”" : LIVE_HINTS[v.liveState] || "")
       : v.speaking ? "BeeZilla is talking. Press Pause to stop it."
         : v.sending ? "Thinking…"
           : v.paused ? "Paused. Press Continue when you're ready."
@@ -94,7 +101,7 @@
   var meter = { stream: null, ctx: null, src: null, an: null, buf: null };
   function micLevel() {
     var v = state();
-    var stream = v && v.mic && v.micStream;
+    var stream = v && (v.live ? v.liveMic && v.liveState !== "muted" && v.liveMic.stream : v.mic && v.micStream);
     if (!stream) { dropMeter(); return 0; }
     if (meter.stream !== stream) {
       dropMeter();
@@ -172,7 +179,7 @@
     if (v.speaking) return "talking";
     if (Object.keys(running).length) return "working";
     if (v.sending || $("thinkingIndicator")) return "thinking";
-    if (v.mic || v.armed) return "listening";
+    if (v.mic || v.live || v.armed) return "listening";
     return "idle";
   }
   function paintFace() {
@@ -216,6 +223,8 @@
   // opens the board. It opens once the person presses Talk to BeeZilla in this page.
   var asked = false;
   micBtn.addEventListener("click", function () { asked = true; }, true);
+  var liveBtn = $("liveBtn");
+  if (liveBtn) liveBtn.addEventListener("click", function () { asked = true; }, true);
   // The conversation on screen in THIS tab (talk.html): bz_session_id is shared by every
   // tab, so another tab opening Talk or History used to swap this tab's board under a
   // reply still on its way. The shared id stays for pages without Talk's own.
@@ -686,7 +695,7 @@
       '<label class="ob-field ob-custom" hidden><span>Address (https://…)</span><input name="baseUrl" type="url" placeholder="https://api.example.com/v1" autocomplete="off" /></label>' +
       '<label class="ob-field"><span>API key</span><input name="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key" /></label>' +
       '<label class="ob-field"><span>Model (optional)</span><input name="model" type="text" autocomplete="off" spellcheck="false" placeholder="The model name your provider uses" /></label>' +
-      '<p class="ob-dialog-note">Talking out loud still uses BeeZilla\'s own voice service. Pictures, music and 3D use BeeZilla\'s makers.</p>' +
+      '<p class="ob-dialog-note">Talking out loud still uses BeeZilla\'s own voice service; in Lockdown it uses your OpenRouter key, or is off with any other. Pictures, music and 3D use BeeZilla\'s makers.</p>' +
       '<p class="ob-key-msg" role="status" aria-live="polite"></p>' +
       '<div class="ob-dialog-row"><button type="submit" class="ob-primary">Test and save</button>' +
       '<button type="button" class="ob-forget" hidden>Remove my key</button></div>' +
@@ -711,7 +720,11 @@
     // Only its X or Esc closes it: a click on the page around it does nothing, so a key
     // half-pasted is never lost by accident (owner, 2026-11-21: "no click-outside-to-close").
     sel.addEventListener("change", function () { custom.hidden = sel.value !== "custom"; });
+    var seen = false;
     function paintNow(k) {
+      // After the first look it was saved or removed here: Lockdown's voice may change with it (privacy.js).
+      if (seen) window.dispatchEvent(new CustomEvent("bz:ai-key"));
+      seen = true;
       if (k && k.saved) {
         now.textContent = "In use: your key ending " + k.hint + (k.model ? " · model " + k.model : "") + ".";
         forget.hidden = false;

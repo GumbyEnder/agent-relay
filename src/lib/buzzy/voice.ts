@@ -34,11 +34,19 @@ export const VOICE_NAME = env("BZ_VOICE_NAME") || "alloy";
 /** pcm16 = 24kHz mono 16-bit little-endian — playable straight into Web Audio. */
 export const VOICE_FORMAT = env("BZ_VOICE_FORMAT") || "pcm16";
 
+/** Another account to hear or speak on than BeeZilla's: the person's own (voiceAccount.ts). */
+export interface SpeechAccount { baseUrl: string; apiKey: string }
+
 export interface VoiceHandlers {
-  /** End a settled readback when its response stream disconnects. */
+  /** Stop speaking: the response stream disconnected, or the person talked over it. */
   signal?: AbortSignal;
   /** Text as it arrives — render it live, never wait for the full reply. */
   onText?: (text: string) => void;
+  /**
+   * Live voice: when `signal` above fires the person talked over this reply, so it ends quietly
+   * and keeps what was said. A turn that was cancelled (`opts.signal`) still rejects.
+   */
+  keepPartial?: boolean;
   /** Base64 audio chunk + its container format. */
   onAudio?: (b64: string, format: string) => void;
 }
@@ -84,25 +92,36 @@ export async function voiceCompletion(
     temperature?: number;
     maxTokens?: number;
     signal?: AbortSignal;
+    account?: SpeechAccount;
   },
   handlers: VoiceHandlers = {},
 ): Promise<VoiceResult> {
-  const signal = turnSignal(opts.signal);
-  signal?.throwIfAborted();
-  if (!API_KEY) throw new Error("BZ_CHAT_KEY is not set");
+  turnSignal(opts.signal)?.throwIfAborted();
+  if (!opts.account && !API_KEY) throw new Error("BZ_CHAT_KEY is not set");
   const model = opts.model || VOICE_MODEL;
   const format = opts.format || VOICE_FORMAT;
-  const url = BASE_URL.replace(/\/+$/, "") + "/chat/completions";
+  const url = (opts.account?.baseUrl ?? BASE_URL).replace(/\/+$/, "") + "/chat/completions";
   // The "How it works" box (boardTrace.ts): the spoken answer is a model call that talks back.
   const span = traceModel({ model, url, purpose: "spoken reply", stream: true });
+  const asked = Date.now();
   try {
     const out = await voiceCompletionOnce(messages, opts, handlers, model, format, url);
     span.done(`Spoke ${out.text.length.toLocaleString("en-US")} chars of answer`);
     return out;
   } catch (err) {
+    if (talkedOver(opts.signal, handlers)) {
+      // Talked over before its first word: nothing was said, and nothing failed.
+      span.done("Stopped before it spoke");
+      return { text: "", transcript: "", model, ttftMs: null, ttfaMs: null, totalMs: Date.now() - asked, audioBytes: 0, finishReason: null, usage: null };
+    }
     span.fail(err instanceof Error ? err.message.slice(0, 200) : "The spoken reply failed");
     throw err;
   }
+}
+
+/** The person spoke over this reply, and is still there to go on with the turn. */
+function talkedOver(signal: AbortSignal | undefined, handlers: VoiceHandlers): boolean {
+  return !!handlers.keepPartial && !!handlers.signal?.aborted && !turnSignal(signal)?.aborted;
 }
 
 async function voiceCompletionOnce(
@@ -114,24 +133,28 @@ async function voiceCompletionOnce(
     temperature?: number;
     maxTokens?: number;
     signal?: AbortSignal;
+    account?: SpeechAccount;
   },
   handlers: VoiceHandlers,
   model: string,
   format: string,
   url: string,
 ): Promise<VoiceResult> {
-  const signal = turnSignal(opts.signal);
+  const key = opts.account?.apiKey ?? API_KEY;
+  const turn = turnSignal(opts.signal);
+  const over = handlers.keepPartial ? handlers.signal : undefined;
+  const signal = turn && over ? AbortSignal.any([turn, over]) : turn ?? over;
   const started = Date.now();
 
   // A provider that refuses a system message after the person's gets the late notes
   // inside their message instead (llm.ts sendLateSystemSafely); the refusal arrives
   // before any word or sound, so nothing is said twice.
-  const res = await sendLateSystemSafely({ url, model, key: API_KEY }, messages, async (sent) => {
+  const res = await sendLateSystemSafely({ url, model, key }, messages, async (sent) => {
     const r = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${API_KEY}`,
+        Authorization: `Bearer ${key}`,
       },
       body: JSON.stringify({
         model,
@@ -228,11 +251,14 @@ async function voiceCompletionOnce(
       }
       if (done) break;
     }
+  } catch (err) {
+    // Talked over: what was said so far is the reply. Anything else is a failure or a cancelled turn.
+    if (!talkedOver(opts.signal, handlers)) throw err;
   } finally {
     await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
-  signal?.throwIfAborted();
+  turn?.throwIfAborted();
 
   // Some providers return the spoken words only in the transcript stream.
   if (!text.trim() && transcript.trim()) text = transcript.trim();

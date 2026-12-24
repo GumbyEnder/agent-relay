@@ -139,7 +139,9 @@ import {
 import { followThroughPromptLines } from "./followThrough";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
+import { turnVoice } from "./voiceAccount";
 import { readAloud, type Readout } from "./voiceReadout";
+import { liveVoiceNote } from "./liveVoice";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
 import { checkToolArguments, argumentRepairMessage } from "./toolSchemas";
 import { planDates, asksForSchedule, todayLocalIso, type PlanStepInput } from "./planDates";
@@ -525,6 +527,11 @@ export interface ChatRequest {
   /** "voice" turns stream text + audio so speech starts on the first chunk. */
   surface?: "text" | "voice";
   /**
+   * Live voice (docs/beezilla/LIVE-VOICE.md): a spoken back and forth, where the person can
+   * talk over the reply. `heard` is the last reply up to the word they cut it off at.
+   */
+  live?: { heard?: string } | null;
+  /**
    * The browser's own IANA timezone, so a reply that names a created job's first
    * run dates it on the owner's calendar instead of the server's (UTC).
    */
@@ -724,6 +731,10 @@ export interface TurnTimings {
 export interface ChatResponse {
   /** The settled text is intact but its audio readback could not be confirmed complete. */
   voiceIncomplete?: boolean;
+  /** Nothing was read aloud because Lockdown leaves no voice the person chose (voiceAccount.ts). */
+  voiceOff?: { code: string; error: string };
+  /** Live voice: the person talked over this reply while it was being written; `reply` is what there was of it. */
+  cut?: boolean;
   /** A coding project Code Monkey started this turn; Talk shows a card that opens its workshop. */
   codeProject?: { jobId: string; making: string; stakes: "play" | "product" | "critical"; slices: number; budget?: string };
   ok: boolean;
@@ -992,6 +1003,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   }
 
   const sql = await getSql();
+  // Whose account reads this turn's answer aloud, asked before each request (voiceAccount.ts).
+  const theirVoice = turnVoice(sql, userId, req.privacy === "lockdown");
 
   // ── Sessionless turn: neither id → this turn mints its own session ──
   // Minted before memory and the history query below, so the whole turn is
@@ -1138,7 +1151,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // row when it ran and reported. Capture-first: the read-aloud reports
     // nothing today, so the columns stay NULL, never 0-from-missing. The text
     // is already on screen (onText above) before the audio call starts.
-    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
+    const read = surface === "voice" && !!req.speech && (await theirVoice.ready()) ? await readAloud(req.speech, replyText, theirVoice.say, req.voiceName) : null;
     const readUsage = read?.usage ?? null;
     const readCost = read ? await priceReadout(read) : null;
     const spoke = read?.spoken ?? false;
@@ -1155,6 +1168,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       ok: true,
       reply: replyText,
       ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
+      ...(theirVoice.off ? { voiceOff: theirVoice.off } : {}),
       // The sessionless turn reports the session it minted (undefined when this
       // turn arrived with one, so those responses stay byte-identical).
       sessionId: mintedSessionId ?? undefined,
@@ -2163,7 +2177,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     if (surface === "voice") req.speech?.onText?.(replyText);
     // T-16: same as the cloud-sync quick path — the read-aloud is this row's
     // only usage source; NULL while the voice lane is capture-first (15620 §3).
-    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
+    const read = surface === "voice" && !!req.speech && (await theirVoice.ready()) ? await readAloud(req.speech, replyText, theirVoice.say, req.voiceName) : null;
     const readUsage = read?.usage ?? null;
     const readCost = read ? await priceReadout(read) : null;
     const spoke = read?.spoken ?? false;
@@ -2186,6 +2200,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       ok: true,
       reply: replyText,
       ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
+      ...(theirVoice.off ? { voiceOff: theirVoice.off } : {}),
       sessionId: mintedSessionId ?? undefined,
       context: quickCtx,
       // H-04: the door's field question is answered in their own words, so it
@@ -3431,8 +3446,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       "The person's Zilla agents and BeeZilla do not ask each other in Lockdown, and nothing goes to the Hive: if they want " +
       "one to ask another, say that is off in Lockdown too, and never say another agent was asked. " +
       "The BeeZilla app on a computer pushes none of their work to the cloud in Lockdown; what they make on the website is already in their " +
-      "account there. No other AI model reads what they type, and a model that is down is not replaced by another. Anything spoken, by " +
-      "them or by you, goes through BeeZilla's speech AI, also when they use their own AI key. If they ask what Lockdown does, say these " +
+      "account there. No other AI model reads what they type, and a model that is down is not replaced by another. BeeZilla's speech AI " +
+      "writes down what they say and reads your answers aloud, and answers nothing itself; with their own AI key saved, voice goes " +
+      "through their own account, or is off when that provider can't do it, and typing works. If they ask what Lockdown does, say these " +
       "things plainly, and never say that nothing at all leaves BeeZilla.";
   } else if (wants3d) {
     if (!threeDConfigured()) {
@@ -3851,6 +3867,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   if (step.kind === "go" && (goHow !== "fresh" || goMakesSomething || printWanted)) {
     messages[0] = { role: "system", content: String(messages[0]!.content) + "\n\n" + goReminder(surface === "voice", printWanted) };
   }
+  if (req.live) afterNotes.push(liveVoiceNote(req.live.heard));
   if (afterNotes.length) messages.push({ role: "system", content: afterNotes.join("\n\n") });
   // CR-63 (#741): the prompt version — a HASH of the instructions exactly as they are about
   // to be sent (the system prompt, already carrying this turn's prepass and rules, plus the
@@ -3886,7 +3903,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     if (turnSessionId) await touchSession(sql, turnSessionId, userId);
     req.onText?.(replyText);
     if (surface === "voice") req.speech?.onText?.(replyText);
-    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
+    const read = surface === "voice" && !!req.speech && (await theirVoice.ready()) ? await readAloud(req.speech, replyText, theirVoice.say, req.voiceName) : null;
     // Cost and tokens stay NULL: this turn's extraction call may still be running,
     // and a part of the spend is never written as the whole (15620 §3).
     await sql`
@@ -3897,6 +3914,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       ok: true,
       reply: replyText,
       ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
+      ...(theirVoice.off ? { voiceOff: theirVoice.off } : {}),
       sessionId: mintedSessionId ?? undefined,
       context: ctx,
       timings: {
@@ -4105,9 +4123,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // schedule turn, and those turns must not lose the audio lane to a detector that
     // is no longer going to force a tool (room 14983 — a false positive on
     // arithmeticAsk took "Are you open 24/7?" off the voice lane).
+    // In Lockdown the audio model never writes the answer: the AI that answers typed turns does,
+    // and the settled reply is read aloud below, where that is allowed (voiceAccount.ts).
     const toolTurnNeeded = explicitDocumentRequest || browserTurn || diagramIntent || arithmeticTool;
     const useVoiceLane =
-      surface === "voice" && !!req.speech && voiceAvailable() && !toolTurnNeeded;
+      surface === "voice" && !!req.speech && voiceAvailable() && !toolTurnNeeded && (await theirVoice.mayAnswer());
     if (useVoiceLane && !bookResult?.replyText) { spokeThisTurn = true; lane = "audio"; }
     if (surface === "voice" && !useVoiceLane) {
       // Say WHY the audio lane was skipped — otherwise a slow text turn looks
@@ -4115,7 +4135,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       console.log(
         `[buzzy/voice] audio lane skipped: step=${goHow} gate=${draftGateOpen} requestedDraft=${requestedDraft} ` +
           `allFilled=${wereAllFilled} existing=${hasExistingDraft} docRequest=${explicitDocumentRequest} ` +
-          `speechSink=${!!req.speech} available=${voiceAvailable()}`,
+          `speechSink=${!!req.speech} available=${voiceAvailable()} lockdown=${lockdown}`,
       );
     }
     const streamsWords = typeof req.onText === "function" && !(loopTools && loopTools.length);
@@ -4131,11 +4151,27 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // The worker's receipt, not a second model, states what the book actually started.
       reply = { content: bookResult.replyText, toolCalls: [], usage: null, usageLedger: [], unreportedCalls: 0, latencyMs: 0, model: "", finishReason: "stop" };
     } else if (useVoiceLane) {
+      const speech = req.speech!;   // useVoiceLane is only true with one
       const spoken = await voiceCompletion(
         messages,
+        // `signal` is the turn's: they left, so it is cancelled. Live's `speech.signal` is them
+        // talking over the reply: it stops there and keeps what was said (voice.ts keepPartial).
         { model: VOICE_MODEL, voice: req.voiceName, maxTokens: 400, signal },
-        req.speech,
+        req.live ? { ...speech, keepPartial: true } : speech,
       );
+      if (req.live && speech.signal?.aborted) {
+        // They talked over it. The conversation keeps what had been said, so the next turn
+        // follows from it; the checks below are for a reply that is still going to be read.
+        const said = spoken.text ? `${spoken.text.replace(/[\s.…]+$/, "")} …` : "";
+        if (said) {
+          await sql`
+            INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, attempt_id)
+            VALUES (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${said}, ${spoken.totalMs}, ${spoken.model}, ${req.attemptId ?? null})
+          `;
+        }
+        replySpan.done("You talked over it, so it stopped");
+        return { ok: true, cut: true, reply: said, sessionId: mintedSessionId ?? undefined, context: ctx };
+      }
       llmMs = Date.now() - llmStarted;
       ttftMs = spoken.ttftMs;
       ttfaMs = spoken.ttfaMs;
@@ -6619,11 +6655,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // has no audio. The client used to fall back to the browser's speech engine,
   // so the owner heard a different (robotic) voice mid-conversation. Read the
   // settled reply through the audio model instead, so the voice never changes.
-  if (surface === "voice" && !spokeThisTurn && req.speech && voiceAvailable() && cleanReply.trim()) {
+  if (surface === "voice" && !spokeThisTurn && req.speech && cleanReply.trim() && (await theirVoice.ready())) {
     // Show the full, settled answer immediately. Never read a document,
     // invent an approval prefix, or stream provider text over the real reply.
     req.speech.onText?.(cleanReply);
-    const read = await readAloud(req.speech, cleanReply, voiceCompletion, req.voiceName);
+    const read = await readAloud(req.speech, cleanReply, theirVoice.say, req.voiceName);
     voiceIncomplete = !read.spoken && !req.speech.signal?.aborted;
     turnMainLedger.push(...read.usageLedger);
     turnUnreportedCalls += read.unreportedCalls;
@@ -6849,6 +6885,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     ok: true,
     reply: cleanReply,
     ...(voiceIncomplete ? { voiceIncomplete: true } : {}),
+    ...(theirVoice.off ? { voiceOff: theirVoice.off } : {}),
     context: ctx,
     timings: {
       extractMs,

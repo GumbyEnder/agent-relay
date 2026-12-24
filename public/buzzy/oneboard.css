@@ -252,6 +252,8 @@ a.ob-item { text-decoration: none; }
 .talk-icon svg { width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .talk-icon:hover, .talk-icon[aria-expanded="true"] { color: var(--bzag-text, var(--bz-accent)); border-color: #4a3b0a; }
 .talk-icon:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; }
+/* Live voice on: filled with the accent, so the open microphone is never a guess. */
+.talk-live[aria-pressed="true"], .talk-live[aria-pressed="true"]:hover { background: var(--bz-accent); border-color: var(--bz-accent); color: #141414; }
 
 /* Only the open shared Idea Board. The original Talk bar goes back to its
    compact layout when folded. Keep the input clear even with the agents rail. */
