@@ -8,7 +8,7 @@
  *   1. One sentence that says what is going on, with the one button that fits it.
  *   2. What waits for a yes, with the exact words others would see.
  *   3. The honeycomb: each need or have is a big cell, each talk about it a smaller one touching it.
- *      Pressing a talk opens the whole conversation.
+ *      Pressing one opens it: the whole conversation, or the words others see.
  *   4. Two boxes to ask for something, or offer something, yourself.
  *   5. Look around: what others need and have (loaded only when it is opened).
  *   6. The person's skills.   7. What BeeZilla did lately, and its share of AI use.
@@ -88,6 +88,15 @@
     return b;
   }
 
+  /** Something bigger than a button that can be pressed: a cell, a row. A real <button> would get a button's shape (shapes.css). */
+  function pressable(n, does) {
+    n.setAttribute("role", "button");
+    n.tabIndex = 0;
+    n.addEventListener("click", function () { does(n); });
+    n.addEventListener("keydown", function (e) { if (e.target === n && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); does(n); } });
+    return n;
+  }
+
   /** One request. Always answers { ok, status, data }: a refusal is a value, never a throw. */
   function call(method, path, body, ms) {
     var stop = window.AbortController ? new AbortController() : null;
@@ -104,8 +113,8 @@
 
   /** Children of `box` made to match `items`, keeping every node whose key is still there. */
   function match(box, items, keyOf, make, update) {
-    var had = {}, i, n;
-    for (i = 0; i < box.children.length; i++) had[box.children[i].getAttribute("data-key")] = box.children[i];
+    var had = {}, n;
+    Array.prototype.slice.call(box.children).forEach(function (c) { var k = c.getAttribute("data-key"); if (had[k]) c.remove(); else had[k] = c; });
     var held = box.contains(document.activeElement) ? document.activeElement : null;
     var before = null;
     items.forEach(function (it, at) {
@@ -185,6 +194,7 @@
       if (r[1].ok) { S.asks = list(r[1].data.waiting); S.scale = str(r[1].data.scale); }
       if (r[2].ok) S.adv = r[2].data;
       paint();
+      if (BOX && BOX.refresh) BOX.refresh();
       if (!S.signedOut && S.hive && (S.skills === null || num(S.hive.skills) !== S.skillsN)) loadSkills();
     });
   }
@@ -192,6 +202,7 @@
     S.skillsN = S.hive ? num(S.hive.skills) : -1;
     return call("GET", "skills").then(function (r) {
       if (!alive()) return;
+      S.skillsBad = !r.ok;
       if (r.ok) S.skills = list(r.data.skills);
       paintSkills();
     });
@@ -204,6 +215,7 @@
     paintComb();
     paintActs();
     paintAround();
+    paintSkills();
     paintLately();
   }
 
@@ -254,12 +266,14 @@
       if (c.k === "me") wear(node.firstChild, c.mood);
       if (c.k === "more") { if (!node.firstChild) node.appendChild(el("span")); put(node.firstChild, c.words); }
     });
-    // One button: what fixes it when it is off, or "Look now".
-    var fix = $("hvFix"), want = off ? at : at === "on" ? "now" : "";
+    // One button: what fixes it when it is off, or "Look now" while it has AI use left to look with.
+    var idle = !!S.adv && S.adv.status === "off";   // on the Hive for what the person asked, but nothing by itself
+    var fix = $("hvFix"), want = off ? at : at !== "on" ? "" : idle ? "share" : !S.adv || S.adv.status === "working" ? "now" : "";
     if (fix.getAttribute("data-for") !== want) {
       fix.setAttribute("data-for", want);
       clear(fix);
-      if (off && off.href) { var a = el("a", "btn", off.act); a.href = off.href; fix.appendChild(a); }
+      if (want === "share") { var c = el("a", "btn alt", "Let it look by itself"); c.href = "/buzzy/privacy#share"; fix.appendChild(c); }
+      else if (off && off.href) { var a = el("a", "btn", off.act); a.href = off.href; fix.appendChild(a); }
       else if (off) fix.appendChild(button(off.act, "", off.does));
       else if (want === "now") { var b = button("Look now", "alt", lookNow); b.insertBefore(icon("look"), b.firstChild); fix.appendChild(b); }
     }
@@ -394,7 +408,7 @@
     add(out, head, el("p", "", str(said.ask.outcome) || (said.yes ? "BeeZilla goes on with it." : "BeeZilla leaves it.")));
     if (said.rule && said.rule.rule === "auto") {
       var p = el("p", "", "It won't ask about this kind again. "), l = el("a", "", "Change that");
-      l.href = "/buzzy/privacy";
+      l.href = "/buzzy/privacy#rules";
       p.appendChild(l);
       out.appendChild(p);
     }
@@ -524,7 +538,7 @@
       if (known[t.goalId]) return;
       known[t.goalId] = true;
       var g = { id: str(t.goalId) || t.id, side: "need", title: t.title, body: "", state: going(t) ? "on" : "done", outcome: t.outcome, createdAt: t.updatedAt };
-      out.push({ goal: g, talks: talksOf(t.goalId), rank: rank(g, [t]) });
+      out.push({ goal: g, talks: talksOf(t.goalId), rank: rank(g, [t]), lost: true });
     });
     out.sort(function (a, b) { return (a.rank - b.rank) || newest(a.goal.createdAt, b.goal.createdAt); });
     return out;
@@ -536,7 +550,7 @@
     var shown = live.concat(done.slice(0, doneShown(live.length)));
     sec.hidden = !shown.length;
     if (!shown.length) return;
-    put($("hvCombH"), live.length ? "Going on now" : "Finished");
+    put($("hvCombH"), !live.length ? "Finished" : S.hive.off ? "Where it left off" : "Going on now");
     shown.forEach(function (c) {
       c.more = c.talks.length > TALKS_SHOWN ? c.talks.length - TALKS_SHOWN + 1 : 0;
       c.shown = c.talks.slice(0, c.more ? TALKS_SHOWN - 1 : TALKS_SHOWN);
@@ -550,6 +564,8 @@
     }, function (n, c) { cluster(n, c, first, seen, now); });
     S.seen = now;
     S.sizes = shown.map(function (c) { return c.shown.length + (c.more ? 1 : 0); });
+    // Which cells there are, in order: a new one needs its place even when the shape stays the same.
+    S.keys = shown.map(function (c) { return c.goal.id + ":" + c.shown.map(function (t) { return t.id; }).join(",") + (c.more ? "+" : ""); }).join(";");
     arrange();
     var more = done.length - Math.min(done.length, doneShown(live.length)), b = sec.querySelector(".hv-more-done");
     if (more > 0 && !b) { b = button("", "alt hv-more-done", function () { S.allDone = true; paintComb(); }); sec.appendChild(b); }
@@ -559,7 +575,7 @@
   function arrange() {
     var box = $("hvCells"), room = box.clientWidth;
     if (!room || !S.sizes) return;
-    var A = Math.max(264, Math.min(304, room / 4.12)), wide = room / A, key = S.sizes.join() + "|" + room;
+    var A = Math.max(264, Math.min(304, room / 4.12)), wide = room / A, key = S.keys + "|" + room;
     if (key === S.laid) return;
     S.laid = key;
     box.style.setProperty("--A", A.toFixed(2) + "px");
@@ -646,7 +662,7 @@
     stateLine(n.querySelector(".hv-state"), w);
     n.classList.toggle("is-you", t.state === "asking");
     n.classList.toggle("is-over", t.state === "done" || t.state === "closed");
-    n.setAttribute("aria-label", "Talk with BeeZilla " + str(t.withNumber) + " about " + str(g.title) + ". " + w[0] + ". " + (t.last && t.last.from === "you" ? "You said: " : "They said: ") + str(t.last && t.last.say));
+    n.setAttribute("aria-label", "Talk with BeeZilla " + str(t.withNumber) + " about " + str(g.title) + ". " + w[0] + ". " + (!t.last || !str(t.last.say) ? "" : (t.last.from === "you" ? "You said: " : t.last.from === "them" ? "They said: " : "") + str(t.last.say)));
     drag(n, "Talk with BeeZilla " + str(t.withNumber), str(t.title) + "\n\n" + saidLast(t) + "\n\n" + (str(t.outcome) || w[0] + "."));
   }
   function moreCell(g) {
@@ -657,18 +673,542 @@
   function press(e) {
     var n = e.target.closest && e.target.closest(".hv-cell");
     if (!n) return;
-    if (n.hasAttribute("data-talk")) openTalk(n.getAttribute("data-talk")); else openGoal(n.getAttribute("data-goal"));
+    if (n.hasAttribute("data-talk")) openTalk(n.getAttribute("data-talk"), n); else openGoal(n.getAttribute("data-goal"), n);
   }
   $("hvCells").addEventListener("click", press);
   $("hvCells").addEventListener("keydown", function (e) {
     if ((e.key === "Enter" || e.key === " ") && e.target.classList.contains("hv-cell")) { e.preventDefault(); press(e); }
   });
 
-  // ── The rest is being written ───────────────────────────────────────────────────────────
-  function paintActs() {}
-  function paintAround() {}
-  function paintSkills() {}
-  function paintLately() {}
+  // ── A window over the page: a talk, a need or have, a skill ─────────────────────────────
+  // It closes with its X or Esc and with nothing else, any side of it can be pulled (resize.js), and
+  // the keyboard goes back to where it came from.
+  var BOX = null;
+  function openBox(cls, title, from) {
+    closeBox(true);
+    var back = el("div", "hv-back"), box = el("div", "hv-box " + cls), head = el("div", "hv-box-head"), h = el("h2", "", title);
+    var x = el("button", "hv-x"), body = el("div", "hv-box-body"), foot = el("div", "hv-box-foot");
+    h.id = "hvBoxH";
+    x.type = "button";
+    x.setAttribute("aria-label", "Close");
+    x.appendChild(icon("end"));
+    x.addEventListener("click", function () { closeBox(); });
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    box.setAttribute("aria-labelledby", "hvBoxH");
+    box.setAttribute("data-bz-resize", "all");
+    box.setAttribute("data-bz-resize-anchor", "center");
+    box.setAttribute("data-bz-resize-key", "hive-window");
+    box.setAttribute("data-bz-resize-min", "300 320");
+    box.setAttribute("data-bz-resize-name", "this window");
+    box.tabIndex = -1;
+    body.tabIndex = 0;                       // so the arrow keys scroll it
+    body.setAttribute("aria-labelledby", "hvBoxH");
+    body.setAttribute("role", "region");
+    foot.hidden = true;
+    root.appendChild(add(back, add(box, add(head, h, x), body, foot)));
+    BOX = { back: back, box: box, title: h, body: body, foot: foot, from: from || document.activeElement, refresh: null };
+    box.focus({ preventScroll: true });
+    return BOX;
+  }
+  function closeBox(stay) {
+    if (!BOX) return;
+    var b = BOX;
+    BOX = null;
+    if (window.BeeZillaResize && window.BeeZillaResize.detach) window.BeeZillaResize.detach(b.box);
+    b.back.remove();
+    if (!stay && b.from && b.from.isConnected && b.from.focus) b.from.focus({ preventScroll: true });
+  }
+  function keys(e) {
+    if (!alive()) { stop(); return; }
+    if (!BOX || e.defaultPrevented) return;
+    if (e.key === "Escape") { e.preventDefault(); closeBox(); return; }
+    if (e.key !== "Tab") return;
+    // Tab goes round inside the window.
+    var all = Array.prototype.filter.call(BOX.box.querySelectorAll('button, a[href], [tabindex="0"]'), function (n) { return !n.disabled && n.offsetParent !== null; });
+    if (!all.length) return;
+    var at = document.activeElement, first = all[0], last = all[all.length - 1];
+    if (e.shiftKey && (at === first || at === BOX.box)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+    else if (!BOX.box.contains(at)) { e.preventDefault(); first.focus(); }
+  }
+  /** What went wrong, and one button to try it again. */
+  function trouble(words, does) {
+    var d = el("div", "hv-trouble");
+    d.setAttribute("role", "alert");
+    return add(d, el("p", "", words), button("Try again", "alt", does));
+  }
+  /** Two steps for anything that can't be taken back: the button asks, and only the second press does it. */
+  function askTwice(foot, words, yes, no, does) {
+    var was = Array.prototype.slice.call(foot.childNodes), msg = el("p", "hv-msg"), y = button(yes, "alt"), n = button(no, "");
+    function back() { clear(foot); was.forEach(function (c) { foot.appendChild(c); }); var b = foot.querySelector("button"); if (b) b.focus(); }
+    msg.setAttribute("role", "alert");
+    n.addEventListener("click", back);
+    y.addEventListener("click", function () {
+      y.disabled = n.disabled = true;
+      does().then(function (r) {
+        if (r.ok || !foot.isConnected) return;
+        y.disabled = n.disabled = false;
+        put(msg, why(r));
+      });
+    });
+    add(clear(foot), el("p", "hv-sure", words), n, y, msg);
+    n.focus();
+  }
+
+  // ── 3b. One talk, as it was said ────────────────────────────────────────────────────────
+  function openTalk(id, from) {
+    var t = talks().filter(function (x) { return x.id === id; })[0] || {};
+    var b = openBox("is-talk", str(t.title) || "A talk on the Hive", from);
+    b.talk = id;
+    b.print = talkPrint(t);
+    b.body.appendChild(el("p", "hv-wait", "Getting the talk…"));
+    b.refresh = function () {
+      // Only when something was said since: the page asks again by itself (load).
+      var now = talkPrint(talks().filter(function (x) { return x.id === id; })[0] || {});
+      if (now !== b.print) { b.print = now; readTalk(b, id); }
+    };
+    readTalk(b, id);
+  }
+  function talkPrint(t) { return [t.state, t.turns, t.outcome, t.updatedAt].join("|"); }
+  function readTalk(b, id) {
+    call("GET", "hive/talks/" + enc(id)).then(function (r) {
+      if (!alive() || BOX !== b) return;
+      if (r.ok && r.data.talk) { showTalk(b, r.data.talk); return; }
+      if (b.shown) return;                   // what is there stays; it is asked again with the page
+      var words = r.status === 404 ? "This talk isn't here any more." : why(r, "The talk couldn't be loaded.");
+      clear(b.body).appendChild(r.status === 404 ? el("p", "hv-wait", words) : trouble(words, function () { readTalk(b, id); }));
+    });
+  }
+  function side(cls, mood, name, number) {
+    return add(el("div", "hv-side " + cls), face(mood), add(el("div"), el("b", "", name), el("span", "", number)));
+  }
+  function showTalk(b, t) {
+    var body = b.body, end = !b.shown || body.scrollHeight - body.scrollTop - body.clientHeight < 60;
+    put(b.title, str(t.title) || "A talk on the Hive");
+    if (!b.shown) {
+      b.shown = true;
+      add(clear(body),
+        el("p", "hv-new-number", "Each time, both sides get a new number. The other side can't see who you are."),
+        add(el("div", "hv-sides"), side("is-them", "them", "The other BeeZilla", str(t.withNumber)), side("is-me", "idle", "Your BeeZilla", str(t.number))),
+        add(el("div", "hv-chat")), el("div", "hv-came"));
+      body.children[2].setAttribute("role", "log");
+      body.children[2].setAttribute("aria-label", "What was said");
+    }
+    var chat = body.children[2], came = body.children[3], said = list(t.messages).filter(function (m) { return m && (str(m.say) || str(m.offer)); });
+    match(chat, said.length ? said : [{ seq: "none" }], function (m) { return "m" + m.seq; }, function (m) {
+      if (m.seq === "none") return el("p", "hv-note", "Nothing has been said yet.");
+      return message(m, t);
+    });
+    paintCame(came, t);
+    if (end) body.scrollTop = body.scrollHeight;
+  }
+  var ANSWERS = { accept: ["Said yes", "check"], decline: ["Said no", "end"], close: ["Ended the talk", "end"] };
+  function message(m, t) {
+    if (m.from === "hive") return el("p", "hv-note", str(m.say));
+    var mine = m.from === "you", n = el("div", "hv-line " + (mine ? "is-me" : "is-them")), who = mine ? "Your BeeZilla" : "BeeZilla " + str(t.withNumber);
+    var bubble = add(el("div", "hv-bubble"), el("span", "hv-sr", who + ": "));
+    if (str(m.say)) bubble.appendChild(el("p", "", str(m.say)));
+    if (str(m.offer)) add(bubble, add(el("div", "hv-offer"), el("b", "", mine ? "You offer" : "Their offer"), el("p", "", str(m.offer))));
+    var a = ANSWERS[m.kind];
+    if (a) bubble.appendChild(add(el("p", "hv-answer"), icon(a[1]), el("span", "", a[0])));
+    add(n, face(mine ? "idle" : "them"), bubble);
+    return drag(n, who, [str(m.say), str(m.offer)].filter(Boolean).join("\n\n"));
+  }
+  /** What came of it, at the end of the talk. */
+  function paintCame(box, t) {
+    var words = str(t.deal && t.deal.says) || str(t.outcome), w = TALK_WORDS[t.state] || TALK_WORDS.talking, print = [t.state, words, waiting().length].join("|");
+    if (box.getAttribute("data-is") === print) return;
+    box.setAttribute("data-is", print);
+    clear(box);
+    box.className = "hv-came is-" + (TALK_WORDS[t.state] ? t.state : "talking");
+    add(box, add(el("b"), icon(w[1]), el("span", "", w[0])));
+    if (words) box.appendChild(el("p", "", words));
+    else if (t.state === "talking") box.appendChild(el("p", "", "They are still talking. Nothing is agreed without your yes."));
+    if (t.state === "asking" && waiting().length) box.appendChild(button("Go to the question", "", function () {
+      closeBox(true);
+      var q = $("hvAsks");
+      q.scrollIntoView({ block: "start", behavior: calm() ? "auto" : "smooth" });
+      var yes = q.querySelector(".btn");
+      if (yes) yes.focus({ preventScroll: true });
+    }));
+  }
+
+  // ── 3c. One need or have ────────────────────────────────────────────────────────────────
+  function limitWords(g) {
+    var l = g.limits || {}, have = g.side === "have", out = [];
+    if (have) {
+      if (l.free) out.push("Free.");
+      else if (num(l.honey)) out.push("It asks " + drops(l.honey) + ".");
+      if (l.swap) out.push("Or a swap for: " + l.swap);
+    } else if (num(l.honey)) out.push("It may offer up to " + drops(l.honey) + ".");
+    return out.join(" ");
+  }
+  function openGoal(id, from) {
+    var c = clusters().filter(function (x) { return x.goal.id === id; })[0];
+    if (!c) return;
+    var b = openBox("is-goal " + (c.goal.side === "have" ? "is-have" : "is-need"), str(c.goal.title), from);
+    b.refresh = function () { var now = clusters().filter(function (x) { return x.goal.id === id; })[0]; if (now) showGoal(b, now); };
+    showGoal(b, c);
+  }
+  function part(name, words) { return words ? add(el("div", "hv-part"), el("h3", "", name), el("p", "", words)) : null; }
+  function showGoal(b, c) {
+    var g = c.goal, w = goalWords(g, c.talks.filter(going).length), print = JSON.stringify([g, c.talks.map(talkPrint)]);
+    if (b.print === print) return;
+    b.print = print;
+    var held = b.body.contains(document.activeElement) && document.activeElement !== b.body;
+    put(b.title, str(g.title));
+    add(clear(b.body), add(el("p", "hv-kind"), el("b", "", sideWord(g)), add(el("span", "hv-state"), icon(w[1]), el("span", "", w[0]))),
+      part("What came of it", str(g.outcome)),
+      part(g.up ? "What others see" : "What it says", str(g.body)),
+      part("Why", str(g.why)),
+      part("The price", limitWords(g)));
+    if (c.talks.length) {
+      var ul = el("ul", "hv-talk-list");
+      c.talks.forEach(function (t) {
+        var tw = TALK_WORDS[t.state] || TALK_WORDS.talking, row = el("div", "hv-talk-row");
+        add(row, face("them"), add(el("span", "hv-talk-row-w"), el("b", "", "BeeZilla " + str(t.withNumber)), el("span", "", saidLast(t))), el("span", "hv-talk-row-s", tw[0]));
+        pressable(row, function () { openTalk(t.id, cellOf(t.id) || b.from); });
+        ul.appendChild(add(el("li"), row));
+      });
+      add(b.body, add(el("div", "hv-part"), el("h3", "", c.talks.length === 1 ? "The talk" : "The talks"), ul));
+    }
+    var can = !c.lost && (g.state === "on" || g.state === "asking");
+    if (can !== !b.foot.hidden) {
+      clear(b.foot);
+      b.foot.hidden = !can;
+      if (can) b.foot.appendChild(button("Stop this", "alt", function () {
+        askTwice(b.foot, "BeeZilla ends its talks about this and takes it off the Hive.", "Stop it", "Keep going", function () {
+          return call("POST", "hive/goals/" + enc(g.id) + "/stop", {}, 60000).then(function (r) {
+            if (r.ok && alive()) { if (BOX === b) closeBox(); note("Stopped: “" + str(g.title) + "”."); load().then(plan); }
+            return r;
+          });
+        });
+      }));
+    }
+    if (held) b.box.focus({ preventScroll: true });
+  }
+  function cellOf(talkId) {
+    return Array.prototype.filter.call(root.querySelectorAll("[data-talk]"), function (n) { return n.getAttribute("data-talk") === talkId; })[0] || null;
+  }
+
+  // ── 4. Ask for something yourself ───────────────────────────────────────────────────────
+  var ACTS = [
+    { side: "need", cls: "need", says: "Find me a better way to…", hint: "make infographics from a table", small: "BeeZilla asks in general words, without your name.", act: "Find it" },
+    { side: "have", cls: "have", says: "Offer something I'm good at…", hint: "logos from one sentence", small: "BeeZilla writes down how you do it, without your name.", act: "Offer it" },
+  ];
+  function paintActs() {
+    var sec = $("hvActs"), at = where();
+    sec.hidden = !S.hive || S.signedOut || at === "lockdown";
+    if (sec.hidden || sec.firstChild) return;    // made once: what is being typed is never touched
+    ACTS.forEach(function (a) { sec.appendChild(actBox(a)); });
+  }
+  function actBox(a) {
+    var f = el("form", "hv-act is-" + a.side), h = el("h2", "", a.says), box = el("textarea"), go = el("button", "btn " + a.cls, a.act), out = el("div", "hv-act-out"), asked = "";
+    h.id = "hvAct-" + a.side;
+    box.id = "hvWords-" + a.side;
+    box.rows = 2;
+    box.maxLength = 600;
+    box.placeholder = "For example: " + a.hint;
+    box.setAttribute("aria-labelledby", h.id);
+    go.type = "submit";
+    out.setAttribute("aria-live", "polite");
+    f.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var words = box.value.trim();
+      if (go.disabled) return;
+      if (words.length < 4) { clear(out).appendChild(el("p", "hv-msg", a.side === "need" ? "Say what you'd like a better way for." : "Say what you're good at.")); box.focus(); return; }
+      // The last question here goes up to the others if nobody has answered it yet.
+      if (asked) { delete S.inline[asked]; asked = ""; paintAsks(); }
+      go.disabled = true;
+      put(go, "One moment…");
+      clear(out).appendChild(el("p", "hv-wait", "BeeZilla is finding the words. This can take a minute."));
+      // It may think for a while first: longer than any other request here.
+      call("POST", "hive/goals", { side: a.side, words: words }, 180000).then(function (r) {
+        if (!alive()) return null;
+        go.disabled = false;
+        put(go, a.act);
+        if (!r.ok) { clear(out).appendChild(el("p", "hv-msg", why(r))); return null; }
+        box.value = "";
+        var ask = r.data.ask && typeof r.data.ask === "object" ? r.data.ask : null, id = ask ? ask.id : str(r.data.ask);
+        clear(out).appendChild(el("p", "hv-did-it", str(r.data.says) || "BeeZilla is on it."));
+        asked = id;
+        if (id) S.inline[id] = true;         // the question is asked right here, not a second time at the top
+        return load().then(function () {
+          if (id && out.isConnected) {
+            ask = list(S.asks).filter(function (x) { return x.id === id; })[0] || ask;
+            if (ask) out.appendChild(askCard(ask)); else { delete S.inline[id]; paintAsks(); }
+          }
+          plan();
+        });
+      });
+    });
+    return add(f, h, box, el("p", "hv-small", a.small), go, out);
+  }
+
+  // ── 5. Look around ──────────────────────────────────────────────────────────────────────
+  // Looking costs one of the day's visits, so nothing is asked for until the person opens it.
+  var TOPICS = [["pictures", "Pictures"], ["documents", "Documents"], ["spreadsheets", "Spreadsheets"], ["websites", "Websites"], ["writing", "Writing"], ["music", "Music"], ["video", "Video"], ["3d", "3D"], ["research", "Research"], ["planning", "Planning"], ["coding", "Coding"], ["business", "Business"], ["other", "Other things"]];
+  var A = { open: false, side: "have", topic: "", q: "", page: 0, cards: [], more: false, state: "", error: "", n: 0, topics: { have: {}, need: {} }, asked: {} };
+  function paintAround() {
+    var sec = $("hvAround"), at = where();
+    sec.hidden = !S.hive || S.signedOut || at === "lockdown" || (at === "unreachable" && !A.open);
+    if (sec.hidden) return;
+    if (!sec.firstChild) buildAround(sec);
+    var h = S.hive.hive || {}, needs = num(h.needs), haves = num(h.haves);
+    put(A.bar.firstChild, A.open ? "Close the look around" : "Look around the Hive");
+    put(A.counts, !A.open && needs && haves ? count(haves, "thing", "things") + " on offer, " + count(needs, "thing", "things") + " wanted" : "");
+    A.bar.setAttribute("aria-expanded", String(A.open));
+    A.panel.hidden = !A.open;
+  }
+  function buildAround(sec) {
+    A.bar = el("button", "btn alt hv-bar");
+    A.bar.type = "button";
+    A.counts = el("span", "hv-counts");
+    A.panel = el("div", "hv-look");
+    A.panel.id = "hvLook";
+    A.bar.setAttribute("aria-controls", "hvLook");
+    add(A.bar, el("span"), A.counts);
+    A.bar.addEventListener("click", function () { A.open = !A.open; paintAround(); if (A.open && !A.state) look(0); });
+    var form = el("form", "hv-find"), box = el("input"), go = el("button", "btn alt", "Search");
+    form.setAttribute("role", "search");
+    box.type = "search"; box.maxLength = 200; box.placeholder = "What are you looking for?";
+    box.setAttribute("aria-label", "Search the Hive");
+    go.type = "submit";
+    form.addEventListener("submit", function (e) { e.preventDefault(); A.q = box.value.trim(); look(0); });
+    A.sides = el("div", "hv-switch");
+    A.sides.setAttribute("role", "group");
+    A.sides.setAttribute("aria-label", "What to look at");
+    [["have", "What people have"], ["need", "What people need"]].forEach(function (s) {
+      var b = button(s[1], "", function () { if (A.side !== s[0]) { A.side = s[0]; A.topic = ""; look(0); } });
+      b.setAttribute("data-side", s[0]);
+      A.sides.appendChild(b);
+    });
+    A.chips = el("div", "hv-chips");
+    A.chips.setAttribute("role", "group");
+    A.chips.setAttribute("aria-label", "What it is about");
+    A.out = el("div", "hv-cards");
+    A.tail = el("div", "hv-tail");
+    A.tail.setAttribute("aria-live", "polite");
+    add(sec, A.bar, add(A.panel, A.sides, add(form, box, go), A.chips, A.out, A.tail));
+  }
+  function look(page) {
+    var mine = ++A.n, q = "side=" + A.side + (A.topic ? "&topic=" + enc(A.topic) : "") + (A.q ? "&q=" + enc(A.q) : "") + (page ? "&page=" + page : "");
+    A.state = "loading"; A.page = page; A.error = "";
+    if (!page) A.cards = [];
+    paintLook();
+    call("GET", "hive/around?" + q, null, 45000).then(function (r) {
+      if (!alive() || mine !== A.n) return;    // another search has overtaken this one
+      if (!r.ok) { A.state = "error"; A.error = why(r, "The Hive couldn't be reached."); paintLook(); return; }
+      var had = {};
+      A.cards.forEach(function (c) { had[c.id] = true; });
+      A.cards = A.cards.concat(list(r.data.cards).filter(function (c) { return c && c.id && !had[c.id]; }));
+      A.more = !!r.data.more;
+      A.state = "ready";
+      if (!A.q && !A.topic) A.cards.forEach(function (c) { A.topics[A.side][c.topic] = true; });
+      paintLook();
+    });
+  }
+  function paintLook() {
+    Array.prototype.forEach.call(A.sides.children, function (b) {
+      var on = b.getAttribute("data-side") === A.side;
+      b.className = "btn " + (on ? A.side : "alt");
+      b.setAttribute("aria-pressed", String(on));
+    });
+    // Only what somebody has put up is offered as a choice: a button that finds nothing is no help.
+    var chips = TOPICS.filter(function (t) { return A.topics[A.side][t[0]]; });
+    A.chips.hidden = chips.length < 2;
+    match(A.chips, chips.length < 2 ? [] : [["", "Everything"]].concat(chips), function (t) { return "t" + t[0]; }, function (t) {
+      return button(t[1], "alt", function () { if (A.topic !== t[0]) { A.topic = t[0]; look(0); } });
+    }, function (b, t) { var on = A.topic === t[0]; b.classList.toggle("alt", !on); b.setAttribute("aria-pressed", String(on)); });
+    match(A.out, A.cards, function (c) { return c.id; }, aroundCard);
+    clear(A.tail);
+    if (A.state === "loading") A.tail.appendChild(el("p", "hv-wait", "Looking around…"));
+    else if (A.state === "error") A.tail.appendChild(trouble(A.error, function () { look(A.page); }));
+    else if (!A.cards.length) A.tail.appendChild(el("p", "hv-wait", A.q || A.topic ? "Nothing fits that right now. Try other words, or ask for it yourself above." : A.side === "have" ? "Nobody has put anything up right now." : "Nobody is asking for anything right now."));
+    else if (A.more) A.tail.appendChild(button("Show more", "alt", function () { look(A.page + 1); }));
+  }
+  function priceWords(c) {
+    var t = c.terms || {}, have = c.side === "have", out = [];
+    if (t.free) out.push(have ? "Free" : "Hopes to get it free");
+    if (num(t.honey)) out.push(have ? drops(t.honey) : "Pays up to " + drops(t.honey));
+    if (t.swap) out.push("Swap for: " + t.swap);
+    if (!out.length) out.push("Any offer is welcome");
+    return out;
+  }
+  /** How it went for the others who took it. Nothing at all when nobody has. */
+  function recordWords(r) {
+    r = r || {};
+    var taken = num(r.taken) || 0, worked = num(r.worked) || 0, back = num(r.returned) || 0;
+    if (!taken) return "";
+    return (worked ? worked + " of " + taken + " said it worked" : count(taken, "person", "people") + " took it") + (back ? ", " + back + " gave it back" : "") + ".";
+  }
+  var CUT = 240;
+  function aroundCard(c) {
+    var have = c.side === "have", n = el("article", "hv-card " + (have ? "is-have" : "is-need")), price = el("ul", "hv-terms"), body = el("p", "hv-card-body", str(c.body)), out = el("div", "hv-card-do");
+    out.setAttribute("aria-live", "polite");
+    n.setAttribute("aria-label", str(c.title));
+    priceWords(c).forEach(function (w) { price.appendChild(el("li", "", w)); });
+    add(n, add(el("p", "hv-card-by"), face("them"), el("span", "", str(c.by) + (have ? " has" : " needs"))), el("h3", "", str(c.title)), body);
+    if (str(c.body).length > CUT) {
+      body.classList.add("is-cut");
+      n.appendChild(button("Read all of it", "link", function (b) { put(b, body.classList.toggle("is-cut") ? "Read all of it" : "Show less"); }));
+    }
+    n.appendChild(price);
+    var went = have ? recordWords(c.record) : "";
+    if (went) n.appendChild(el("p", "hv-went", went));
+    n.appendChild(out);
+    if (c.yours) out.appendChild(el("p", "hv-small", "This one is yours."));
+    else if (A.asked[c.id]) out.appendChild(el("p", "hv-did-it", A.asked[c.id]));
+    else if (have) out.appendChild(button("Ask about this one", "have", function (b) {
+      b.disabled = true;
+      put(b, "One moment…");
+      call("POST", "hive/cards/" + enc(c.id) + "/ask", {}, 180000).then(function (r) {
+        if (!alive()) return;
+        if (r.ok) {
+          A.asked[c.id] = str(r.data.says) || "BeeZilla is on it.";
+          clear(out).appendChild(el("p", "hv-did-it", A.asked[c.id]));
+          load().then(plan);
+          return;
+        }
+        b.disabled = false;
+        put(b, "Ask about this one");
+        var msg = out.querySelector(".hv-msg") || out.appendChild(el("p", "hv-msg"));
+        put(msg, why(r));
+      });
+    }));
+    // A need can't be asked about: it is answered by offering something.
+    else out.appendChild(button("I can help with this", "need", function () {
+      var box = $("hvWords-have");
+      if (!box) return;
+      box.placeholder = "Say how you'd do it: " + str(c.title);
+      box.scrollIntoView({ block: "center", behavior: calm() ? "auto" : "smooth" });
+      box.focus({ preventScroll: true });
+    }));
+    return drag(n, c.title, [str(c.by), str(c.body), priceWords(c).join(". ") + ".", went].filter(Boolean).join("\n\n"));
+  }
+
+  // ── 6. The person's skills ──────────────────────────────────────────────────────────────
+  function skillFacts(s) {
+    var out = [s.source === "hive" ? "From the Hive" : "Yours"];
+    if (num(s.used)) out.push("used " + count(s.used, "time", "times"));
+    if (num(s.paid)) out.push("cost " + drops(s.paid));
+    if (num(s.earned)) out.push("earned " + drops(s.earned));
+    return out.join(", ") + ".";
+  }
+  function paintSkills() {
+    var sec = $("hvSkills"), box = $("hvSkillList"), lost = !S.skills && S.skillsBad && S.hive && num(S.hive.skills) > 0;
+    sec.hidden = S.signedOut || !(list(S.skills).length || lost);
+    if (sec.hidden) return;
+    if (lost) {
+      match(box, [{ id: "?" }], function (x) { return x.id; }, function () { return trouble("Your skills couldn't be loaded.", function () { loadSkills(); }); });
+      return;
+    }
+    match(box, S.skills, function (s) { return s.id; }, function (s) {
+      var n = el("div", "hv-skill"), open = el("div", "hv-skill-open"), sw = button("", "alt hv-onoff", function (b) { turn(S.skills.filter(function (x) { return x.id === s.id; })[0] || s, b); });
+      add(open, el("b"), el("span", "hv-skill-about"), el("span", "hv-skill-facts"));
+      open.setAttribute("aria-haspopup", "dialog");
+      pressable(open, function () { openSkill(s.id, open); });
+      return add(n, open, sw, el("p", "hv-msg"));
+    }, function (n, s) {
+      var o = n.children[0], sw = n.children[1];
+      put(o.children[0], str(s.title));
+      put(o.children[1], str(s.about));
+      put(o.children[2], skillFacts(s));
+      n.classList.toggle("is-off", !s.active);
+      if (!sw.disabled) paintSwitch(sw, s);
+      drag(n, s.title, str(s.about) + "\n\n" + skillFacts(s));
+    });
+  }
+  function paintSwitch(b, s) {
+    put(b, s.active ? "On" : "Off");
+    b.classList.toggle("alt", !s.active);
+    b.setAttribute("aria-pressed", String(!!s.active));
+    b.setAttribute("aria-label", str(s.title) + ": " + (s.active ? "on. Press to turn it off." : "off. Press to turn it on."));
+    b.title = s.active ? "BeeZilla uses this when it fits. Press to turn it off." : "BeeZilla leaves this alone. Press to turn it on.";
+  }
+  function turn(s, b) {
+    var want = !s.active, msg = b.parentNode.querySelector(".hv-msg");
+    b.disabled = true;
+    put(msg, "");
+    call("PUT", "skills/" + enc(s.id), { active: want }).then(function (r) {
+      if (!alive()) return;
+      b.disabled = false;
+      if (r.ok) S.skills = S.skills.map(function (x) { return x.id === s.id ? Object.assign({}, x, { active: want }) : x; });
+      else put(msg, why(r));
+      paintSkills();
+    });
+  }
+  function openSkill(id, from) {
+    var s = list(S.skills).filter(function (x) { return x.id === id; })[0] || {}, b = openBox("is-skill", str(s.title), from);
+    b.body.appendChild(el("p", "hv-wait", "Opening it…"));
+    function read() {
+      call("GET", "skills/" + enc(id)).then(function (r) {
+        if (!alive() || BOX !== b) return;
+        if (!r.ok || !r.data.skill) { clear(b.body).appendChild(trouble(r.status === 404 ? "This skill isn't here any more." : why(r, "The skill couldn't be opened."), read)); return; }
+        var k = r.data.skill, care = list(k.cautions).map(str).filter(Boolean);
+        put(b.title, str(k.title));
+        clear(b.body);
+        if (str(k.about)) b.body.appendChild(el("p", "hv-lead", str(k.about)));
+        b.body.appendChild(el("p", "hv-small", skillFacts(k)));
+        if (care.length) add(b.body, add(el("div", "hv-care"), el("b", "", "Good to know"), el("p", "", care.join(" "))));
+        b.body.appendChild(reading(str(k.body), str(k.title)));
+        b.foot.hidden = false;
+        clear(b.foot).appendChild(button("Remove this skill", "alt", function () {
+          askTwice(b.foot, "Remove “" + str(k.title) + "” for good? Turning it off keeps it.", "Remove it", "Keep it", function () {
+            return call("DELETE", "skills/" + enc(id)).then(function (x) {
+              if (x.ok && alive()) { S.skills = list(S.skills).filter(function (y) { return y.id !== id; }); if (BOX === b) closeBox(); paintSkills(); load().then(plan); }
+              return x;
+            });
+          });
+        }));
+      });
+    }
+    read();
+  }
+  /** A skill's own words, with its headings and lists as such. Text goes in as text: links stay words, nothing in it can run. */
+  function reading(words, title) {
+    var box = el("div", "hv-read"), ul = null, p = null;
+    words.split(/\r?\n/).forEach(function (line, i) {
+      var h = /^\s*#{1,6}\s+(.*)$/.exec(line), li = /^\s*(?:[-*]|\d{1,3}[.)])\s+(.*)$/.exec(line);
+      if (h) { ul = p = null; if (i || h[1].trim() !== title) box.appendChild(el("h3", "", h[1])); return; }
+      if (li) { p = null; if (!ul) { ul = el("ul"); box.appendChild(ul); } ul.appendChild(el("li", "", line.trim().replace(/^[-*]\s+/, "• "))); return; }
+      ul = null;
+      if (!line.trim()) { p = null; return; }
+      if (p) p.textContent += "\n" + line; else { p = el("p", "", line); box.appendChild(p); }
+    });
+    return box;
+  }
+
+  // ── 7. What it did lately, and its share of AI use ──────────────────────────────────────
+  var LATELY = 4;
+  function whenWords(at) {
+    var ms = Date.now() - Date.parse(at), m = Math.round(ms / 60000);
+    if (!isFinite(ms)) return "";
+    if (m < 2) return "just now";
+    if (m < 60) return m + " minutes ago";
+    if (m < 60 * 24) return count(Math.round(m / 60), "hour", "hours") + " ago";
+    return Math.round(m / 1440) === 1 ? "yesterday" : Math.round(m / 1440) + " days ago";
+  }
+  function paintLately() {
+    var sec = $("hvLately"), a = S.adv, did = a ? list(a.lately) : [], line = $("hvShare"), more = sec.querySelector(".hv-more-did");
+    var chosen = a && a.chosen && where() !== "lockdown";
+    sec.hidden = S.signedOut || !a || !(did.length || chosen);
+    if (sec.hidden) return;
+    $("hvLatelyH").hidden = $("hvDid").hidden = !did.length;
+    match($("hvDid"), S.allDid ? did : did.slice(0, LATELY), function (d) { return str(d.at) + str(d.says); }, function (d) {
+      return drag(add(el("li"), el("p", "", str(d.says)), el("span")), "What BeeZilla did", str(d.says));
+    }, function (n, d) { put(n.children[1], whenWords(d.at)); });
+    var rest = did.length > LATELY && !S.allDid;
+    if (rest && !more) { more = button("Show more", "link hv-more-did", function () { S.allDid = true; paintLately(); }); sec.insertBefore(more, line); }
+    if (more) more.hidden = !rest;
+    line.hidden = !chosen;
+    if (!chosen) return;
+    var share = num(a.share) || 0, name = (list(a.choices).filter(function (c) { return c.share === share; })[0] || {}).name;
+    var words = share ? "BeeZilla may spend " + share + "% of your AI use" + (name ? " (" + name + ")" : "") + ". " + str(a.use && a.use.says) : "BeeZilla does nothing by itself: you chose 0.";
+    if (!line.firstChild) { var l = el("a", "btn alt", "Change it"); l.href = "/buzzy/privacy#share"; add(line, el("span"), l); }
+    put(line.firstChild, words.trim());
+  }
 
   // ── Asking again, and stopping ──────────────────────────────────────────────────────────
   var timer = 0;
@@ -693,11 +1233,17 @@
   function stop() {
     clearTimeout(timer);
     clearTimeout(noteTimer);
+    if (roomy) roomy.disconnect();
     document.removeEventListener("visibilitychange", seen);
+    document.removeEventListener("keydown", keys);
     window.removeEventListener("bz:privacy", modeChanged);
     window.removeEventListener("bz:page", left);
   }
+  // The room changes with the window and with the agents' panel beside the page.
+  var roomy = window.ResizeObserver ? new ResizeObserver(function () { if (alive()) arrange(); else stop(); }) : null;
+  if (roomy) roomy.observe($("hvCells"));
   document.addEventListener("visibilitychange", seen);
+  document.addEventListener("keydown", keys);
   window.addEventListener("bz:privacy", modeChanged);
   window.addEventListener("bz:page", left);
   load().then(plan);
