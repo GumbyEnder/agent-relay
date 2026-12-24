@@ -388,10 +388,12 @@ async function addGoal(sql: Sql, userId: string, n: NewGoal): Promise<Goal> {
   return (await goalById(sql, userId, id))!;
 }
 
+/** To a model it is "your person"; to whoever reads the card it isn't theirs. Small models mix that up. */
+const forStrangers = (s: string): string => s.replace(/\b(y)our person\b/gi, (_, y: string) => (y === "Y" ? "This person" : "this person"));
 /** A card's words from an idea: checked, general, and something the Hive would take. Null when it can't be said safely. */
 async function wordsFor(r: Round, raw: { title: unknown; body: unknown; topic: unknown; tags: unknown }, side: "need" | "have", asked = false) {
-  const title = await r.sayable(shorten(raw.title, LIMITS.title, false), LIMITS.title, { asked });
-  const body = await r.sayable(shorten(raw.body, 700), 700, { asked });
+  const title = await r.sayable(forStrangers(shorten(raw.title, LIMITS.title, false)), LIMITS.title, { asked });
+  const body = await r.sayable(forStrangers(shorten(raw.body, 700)), 700, { asked });
   if (!title || !body) return null;
   // One by one, and side by side: a name can be two harmless words.
   let tags = asTags(raw.tags).filter((t) => safeToSend(t, r.who).ok);
@@ -504,7 +506,7 @@ async function askToOffer(r: Round, g: Goal, skill: Skill, again = ""): Promise<
 }
 /** A written method that may leave: line by line, a line that gives something away is left out. */
 function methodText(r: Round, raw: string): string | null {
-  const t = shorten(makeGeneral(raw.replace(/^```(?:markdown|md)?\s*|\s*```$/g, ""), r.who), 20_000);
+  const t = shorten(makeGeneral(forStrangers(raw.replace(/^```(?:markdown|md)?\s*|\s*```$/g, "")), r.who), 20_000);
   if (safeToSend(t, r.who).ok) return t.length >= 120 ? t : null;
   const lines = t.split("\n").filter((l) => !l.trim() || safeToSend(l, r.who).ok).join("\n");
   return lines.length >= 120 && lines.length > t.length * 0.7 && safeToSend(lines, r.who).ok ? lines : null;

@@ -480,6 +480,15 @@ const kimSkills = (await listSkills(sql, KIM)).length;
 await answerAsk(sql, KIM, (await asks(KIM))[0]!.id, "no"); await round(KIM);
 check("a no to an idea of BeeZilla's own leaves nothing behind", kimSkills === 1 && (await listSkills(sql, KIM)).length === 0);
 
+// What a model calls them ("your person") is nothing a stranger should read about somebody else.
+const NOA = "noa_1";
+await person(NOA, "Noa Berg", [["Make an infographic from this spreadsheet", "again, simpler"], ["The May infographic", "make it simpler"]]);
+await setShare(sql, NOA, { share: 10 });
+model.next.set("ideas", [JSON.stringify({ ideas: [{ side: "need", topic: "pictures", title: "Weekly infographics", body: "Your person keeps changing the same page, because your person's sheets are full.", tags: ["infographic"], why: "You change it often." }] })]);
+await round(NOA);
+const noa = (await A.goalsOf(sql, NOA))[0]!;
+check("a card speaks about its own person, not about the reader's", noa.body === "This person keeps changing the same page, because this person's sheets are full.", noa.body);
+
 // How they do it is in all they said about it, not only in the first lines.
 const LIV = "liv_1";
 await person(LIV, "Liv Aas", [

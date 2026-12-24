@@ -44,7 +44,7 @@ Look for at most two ideas, and only ones this work really shows:
 - a NEED: something they do again and again, or that takes them many tries, where somebody may have a better way.
 - a HAVE: something they clearly do well and often, that others could follow as a written method.
 No ideas is a good answer when nothing stands out.
-JSON: {"ideas":[{"side":"need" or "have","topic":one of ${JSON.stringify(TOPICS)},"title":"what is needed or offered, under 80 characters","body":"two or three sentences for the card, which strangers read, not your person. A need starts with \\"I need\\" and says what falls short now; a have says what it does and for whom. No names","tags":["up to five single words"],"why":"one sentence to your person: what you saw that made you think of it","search":"for a need: what you would type into a search engine to find a better way, under 12 words, no names"}]}`;
+JSON: {"ideas":[{"side":"need" or "have","topic":one of ${JSON.stringify(TOPICS)},"title":"what is needed or offered, as a name for it, under 80 characters","body":"two or three sentences for the card, which strangers read, not your person. A need starts with \\"I need\\" and says what falls short now; a have says what it does and for whom. No names","tags":["up to five single words"],"why":"one sentence to your person: what you saw that made you think of it","search":"for a need: what you would type into a search engine to find a better way, under 12 words, no names"}]}`;
 }
 
 /** The person's own words, turned into a card a stranger understands. */
