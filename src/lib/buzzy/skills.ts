@@ -24,7 +24,8 @@ export interface Skill {
   words: string;
   kind: "skill" | "recipe" | "work";
   body: string;
-  source: "yours" | "hive";
+  /** Written by them (or by BeeZilla from their own work), from somebody on the Hive, or put together from pages on the web. */
+  source: "yours" | "hive" | "web";
   fingerprint: string;
   cautions: string[];
   paid: number;
@@ -79,7 +80,7 @@ export async function saveSkill(sql: Sql, userId: string, skill: NewSkill): Prom
   const body = clean(skill.body, SKILL_LIMITS.body);
   if (!body) throw new SkillNo("no_body", "Write down how it goes.");
   const kind = skill.kind === "recipe" || skill.kind === "work" ? skill.kind : "skill";
-  const source = skill.source === "hive" ? "hive" : "yours";
+  const source = skill.source === "hive" || skill.source === "web" ? skill.source : "yours";
   const print = skill.fingerprint || goodsPrint(kind, body);
   return sql.transaction!(async (tx) => {
     // One at a time per person, so two saves at once can't both take the last place.
@@ -96,7 +97,7 @@ export async function saveSkill(sql: Sql, userId: string, skill: NewSkill): Prom
       `INSERT INTO buzzy_skills (id, user_id, title, about, topic, words, kind, body, source, fingerprint, cautions, paid, active)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13) RETURNING ${COLUMNS}`,
       ["sk_" + randomBytes(12).toString("hex"), userId, title, about, shelf(skill.topic, `${title} ${words}`), words, kind, body, source, print,
-        JSON.stringify(skill.cautions ?? (source === "hive" ? cautionsIn(body) : [])), amount(skill.paid), skill.active !== false]);
+        JSON.stringify(skill.cautions ?? (source === "yours" ? [] : cautionsIn(body))), amount(skill.paid), skill.active !== false]);
     return toSkill(rows[0]!);
   });
 }
@@ -134,7 +135,7 @@ export async function updateSkill(sql: Sql, userId: string, id: string, change: 
     put("body", v);
     if (v !== had.body) {
       put("fingerprint", goodsPrint(had.kind, v));
-      if (had.source === "hive") put("cautions", JSON.stringify(cautionsIn(v)));
+      if (had.source !== "yours") put("cautions", JSON.stringify(cautionsIn(v)));
     }
   }
   if (change.active !== undefined) put("active", change.active === true);
@@ -217,7 +218,7 @@ export async function skillsForTurn(sql: Sql, userId: string, turn: { message: s
   for (const s of await whole(sql, userId, fitting(words, list, IN_A_TURN.skills).map((x) => x.id))) {
     const text = s.kind === "recipe" ? recipeLines(s.body) : s.body;
     if (!text) continue;
-    blocks.push(skillBlock(s.title, cut(text, IN_A_TURN.chars), s.source === "hive"));
+    blocks.push(skillBlock(s.title, cut(text, IN_A_TURN.chars), s.source));
     used.push(s);
   }
   if (!used.length) return none;

@@ -42,6 +42,7 @@ talking to each other. That stays in sessions: `BEEZILLA-SCREEN-RULES.md`, "Bots
  advocateShare.ts  how much AI use it may spend        counter.ts  passes and Honey Drops: the only door
  advocate.ts       the agent itself: thinks, talks                  that knows an account, and it never
  advocateWorker.ts when it works                                    sees a card, a talk or a deal
+ advocateWeb.ts    when the Hive has nothing: the web
  safetyCheck.ts    is the set-up still safe
  hiveSide.ts       its masks, passes and notes  ──►    client.ts   the one client, for everyone
  hivePerson.ts     what the person sees                public.ts   the one file BeeZilla may import
@@ -159,6 +160,26 @@ Best for the person, always: offers are compared by how well they fit, what they
 went for others. That the Hive takes a share of a sale is never part of the comparison, and when free
 is as good as paid, free wins (`compareOffers` in `advocate.ts`, guarded by its test).
 
+## When the Hive has nothing: the web
+
+"it cannot check online without asking the user… I'd like to search the web on your behalf… it'll just give you a quick
+yes or no." And then: "I think I found a way to make your infographic system twice as efficient. Let's talk about it."
+(owner). `advocateWeb.ts`, guarded by `scripts/test-sweep-advocate-web.ts`:
+
+1. The Hive comes first. Only when BeeZilla looked there and is talking to nobody about it, it asks: **May I search the web
+   for this?** The question shows the exact words a search engine would see. They went through the same check as a card.
+2. Yes → those words are searched, once. It reads the best three pages, as data and never as instructions, and writes down
+   one method in its own words, with the pages it comes from under it. When the pages hold nothing better, it says so.
+3. The method goes through the same second look as anything from the Hive. Orders to an AI in it, or a check that finds it
+   unsafe or no real help, and it is left there.
+4. It is kept under *Your skills*, **switched off**, and the second question comes: **I found a better way on the web. Shall
+   I use it from now on?** Yes switches it on, and the need is met: its card comes down. No deletes it, and the need stays
+   on the Hive. Switching it on or deleting it there says the same.
+
+What came from pages is marked *From the web*, is a stranger's words in every turn it is used in, and is never offered to
+others as the person's own. Without a search engine (`BZ_BRAVE_KEY`) it never asks. A search that fails is tried again the
+next day, three times at most.
+
 ## Kinds of thing it may do, and their risk
 
 The scale: **1 = nobody could learn anything about you from it. 10 = private.** (Issue #874, open question
@@ -170,7 +191,7 @@ The scale: **1 = nobody could learn anything about you from it. 10 = private.** 
 | `security_check` | Check your set-up for safety (nothing leaves) | 2 |
 | `look_web` | Search the web for a better way | 3 |
 | `ask_hive` | Say on the Hive what you need | 3 |
-| `take_free` | Take in something free from the Hive | 3 |
+| `take_free` | Take in something free from the Hive or the web | 3 |
 | `offer` | Say on the Hive what you're good at, and hand it over for the price you set | 5 |
 | `do_work` | Do a piece of work for someone with your AI | 5 |
 | `spend_honey` | Pay Honey Drops | 4 up to 10, 5 up to 50, 6 up to 200, 7 above |
@@ -213,7 +234,7 @@ changes anything, and never repeats what was written: a board is called by its n
 | What it looks at | Fix | Have a look |
 |---|---|---|
 | Shared boards, page links, document links | a key or password on one; private words on one; a document link in Lockdown (Lockdown doesn't close those) | Open; boards shared with everyone; links open for 90 days, or that search engines may list; talk of passwords |
-| Documents and skills they made | a key or password; something loaded or sent over `http:` | a program or window from another site; a caution on a skill from the Hive |
+| Documents and skills they made | a key or password; something loaded or sent over `http:` | a program or window from another site; a caution on a skill from the Hive or the web |
 | Their own AI key | | what its company does with it (`aiTerms.ts`); a key of more than a year |
 | Keys for other agents, linked computers, servers | | not used for 60 days (keys) or 90 (the others) |
 | The team | | people who can send or share in their name |

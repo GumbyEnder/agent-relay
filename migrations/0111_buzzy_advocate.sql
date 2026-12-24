@@ -135,7 +135,7 @@ CREATE TABLE IF NOT EXISTS buzzy_skills (
   words        TEXT NOT NULL DEFAULT '',
   kind         TEXT NOT NULL DEFAULT 'skill' CHECK (kind IN ('skill', 'recipe', 'work')),
   body         TEXT NOT NULL,
-  source       TEXT NOT NULL CHECK (source IN ('yours', 'hive')),
+  source       TEXT NOT NULL CHECK (source IN ('yours', 'hive', 'web')),
   fingerprint  TEXT NOT NULL DEFAULT '',
   cautions     JSONB NOT NULL DEFAULT '[]',
   paid         INTEGER NOT NULL DEFAULT 0,

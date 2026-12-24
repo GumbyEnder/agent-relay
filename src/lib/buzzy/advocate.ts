@@ -30,6 +30,7 @@ import {
 } from "@/lib/hive/public";
 import { askById, askFirst, takeBack, whenApproved, whenDeclined, type Ask } from "./approvals";
 import { advocateThinks, allowanceFor, readShare, tellWhat, workNow, type Thought } from "./advocateShare";
+import { endWeb, lookOnTheWeb, type OnTheWeb } from "./advocateWeb";
 import { READS, WHO_YOU_ARE, askCard, askCheck, askIdeas, askLine, askMethod, askPick, askPickNeeds, askWithout, methodFor, type About, type Move } from "./advocateWords";
 import {
   HiveNo, bankWhatIsDue, collectFrom, hiveFor, honeyOf, joinTheHive, leaveTheHive, newMask, openMask, payIn, sealMask, settleMoney, stockPasses, takeCardDown, takePass, REST_MOST, type HiveClient, type Mask, type Token,
@@ -45,9 +46,10 @@ import { listSkills, removeSkill, saveSkill, skillById, skillCalled, updateSkill
  * A need: the most to pay, if they said. A have: the price, and the least they'd take. `onlyFree`: a need for which nothing may be paid.
  * `print`: a have's exact words when the person said yes to them (wordsPrint). Other words are another question.
  * `only`: they asked about this one card, so its title and words are a stranger's, it goes on no card of theirs, and it
- * ends with that talk. `words`: what they said about it themselves.
+ * ends with that talk. `words`: what they said about it themselves. `search`, `web`: what a need would be looked for with on
+ * the web, and how far that is (advocateWeb.ts).
  */
-export interface Limits { honey: number | null; free: boolean; swap: string | null; least?: number; onlyFree?: boolean; print?: string; only?: string; words?: string | null }
+export interface Limits { honey: number | null; free: boolean; swap: string | null; least?: number; onlyFree?: boolean; print?: string; only?: string; words?: string | null; search?: string; web?: OnTheWeb }
 export interface Goal {
   id: string; userId: string; side: "need" | "have"; kind: GoodsKind; topic: Topic; title: string; body: string; tags: string[]; why: string;
   fromYou: boolean; skillId: string | null; limits: Limits; state: "idea" | "asking" | "on" | "done" | "stopped";
@@ -339,7 +341,7 @@ export async function workOf(sql: Sql, userId: string, who: Who, about = ""): Pr
   if (!sessions.length) return { text: "", conversations: 0 };
   const said = await sql<{ session_id: string; content: string }>`
     SELECT session_id, left(content, 1200) AS content FROM buzzy_chat_messages
-    WHERE user_id = ${userId} AND role = 'user' AND session_id = ANY(${sessions.map((s) => s.id)}) ORDER BY created_at LIMIT 1200`;
+    WHERE user_id = ${userId} AND role = 'user' AND session_id = ANY(${sessions.map((s) => s.id)}) ORDER BY created_at, id LIMIT 1200`;
   const docs = await sql<{ job_id: string | null; title: string; type: string; status: string }>`
     SELECT job_id, title, type, status FROM buzzy_documents WHERE user_id = ${userId} ORDER BY updated_at DESC LIMIT 200`;
   const want = new Set((about.toLowerCase().match(/\p{L}{4,}/gu) ?? []).map((w) => w.replace(/s$/, "")));
@@ -419,7 +421,7 @@ async function think(r: Round): Promise<void> {
     if (!w) { await r.tell("kept_back", "Had an idea, but it couldn't be said without giving something about you away. It stays here."); continue; }
     const why = shorten(i.why, 300, false);
     if (side === "need") {
-      const g = await addGoal(sql, userId, { ...w, side, why, fromYou: false, limits: { honey: null, free: true, swap: null }, state: "asking" });
+      const g = await addGoal(sql, userId, { ...w, side, why, fromYou: false, limits: { honey: null, free: true, swap: null, ...searchWords(i.search) }, state: "asking" });
       await askToLook(r, g);
     } else await offerSkill(r, { ...w, why, fromYou: false });
     known.push(w.title);
@@ -427,6 +429,9 @@ async function think(r: Round): Promise<void> {
   }
   if (!kept && t) await r.tell("thought", "Looked over your recent work. Nothing stood out that needs a better way right now.");
 }
+
+/** What a need would be looked for with on the web. Checked again, and shown to the person, before it goes anywhere. */
+const searchWords = (v: unknown): Pick<Limits, "search"> => { const s = typeof v === "string" ? shorten(v, 120, false) : ""; return s.length >= 6 ? { search: s } : {}; };
 
 /** Why something didn't go ahead, in the words the person reads: never "you said no" when they didn't. */
 function whyNot(ask: Ask | null): string {
@@ -931,6 +936,7 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
   if (t.skillId && isBuyer(g) && g.state === "on") {
     await r.setGoal(g.id, { state: "done", outcome: t.outcome });
     g.state = "done";
+    await endWeb(r.sql, r.userId, g, "You got it on the Hive, so there is nothing to answer any more.");
     await takeDownGoal(r.sql, r.userId, g, r.hive);
   }
   const v = t.talk!.deal!;
@@ -1075,6 +1081,8 @@ export async function advocateRound(sql: Sql, userId: string, opts: { hive?: Hiv
     if (!now.lookedAt || minutesSince(now.lookedAt) > LOOK_AGAIN_HOURS * 60) await gently(r, "looking around", () => lookFor(r, now));
     if (!now.card) await gently(r, "putting a card up", () => putUp(r, now));
   }
+  // What the Hive has nothing for may be on the web. Only with a yes to the exact words, and nothing is used before another one.
+  for (const g of on.filter(isBuyer)) if (!r.over && !r.mute) await gently(r, "looking on the web", () => webToo(r, g.id));
   await step([3]);
   if (!r.over && byItself) await gently(r, "ideas", () => think(r));
   await safety();
@@ -1086,6 +1094,18 @@ export async function advocateRound(sql: Sql, userId: string, opts: { hive?: Hiv
   // Someone may answer any minute; a sale only has to be settled within days; nothing going on is a few times a day.
   const soon = busy.some((t) => (t.state === "talking" && minutesSince(t.updatedAt) < 180) || (t.state === "dealt" && t.talk?.deal?.state === "open"));
   return { did: r.did, nextMinutes: r.over ? 60 : r.resting ? REST_MOST : r.mute ? 60 : soon ? 5 : busy.some((t) => t.state === "dealt") ? 60 : waiting ? 30 : 6 * 60 };
+}
+
+/** The same need, on the web (advocateWeb.ts). When that met it, its card comes down like after a deal. */
+async function webToo(r: Round, id: string): Promise<void> {
+  const g = await goalById(r.sql, r.userId, id);
+  if (!g || g.state !== "on" || g.limits.only) return;
+  const busy = (await talksOf(r.sql, r.userId, true)).some((t) => t.goalId === g.id);
+  const met = await lookOnTheWeb(r, g, aboutOf(g), busy, mustNot);
+  if (!met) return;
+  await r.setGoal(g.id, { state: "done", outcome: met });
+  g.state = "done";
+  await takeDownGoal(r.sql, r.userId, g, r.hive);
 }
 
 /** What became of the question about a goal. */
@@ -1156,7 +1176,7 @@ export async function askForGoal(
     await workNow(sql, userId);
     return { ok: true, goal: fresh, ask: fresh.approvalId, says: `I wrote down how you do “${g.title}”. Read it, and say yes if I may offer it.` };
   }
-  const g = await addGoal(sql, userId, { ...w, side: "need", why: "You asked me to.", fromYou: true, limits: { honey, free: true, swap, ...(q.free === true && !honey ? { onlyFree: true } : {}) }, state: "on" });
+  const g = await addGoal(sql, userId, { ...w, side: "need", why: "You asked me to.", fromYou: true, limits: { honey, free: true, swap, ...(q.free === true && !honey ? { onlyFree: true } : {}), ...searchWords(t?.json.search) }, state: "on" });
   await tellWhat(sql, userId, "asked", `You asked for: “${g.title}”.`, { goal: g.id });
   await workNow(sql, userId);
   return { ok: true, goal: g, ask: null, says: `I'm on it. On the Hive I'm asking, without your name: “${g.title}”.` };
@@ -1200,6 +1220,7 @@ export async function stopGoal(sql: Sql, userId: string, id: string): Promise<Go
     // What was asked in its talks is about nothing now, too.
     const talks = (await talksOf(sql, userId, true)).filter((t) => t.goalId === id);
     await takeBack(sql, userId, [g.approvalId, ...talks.map((t) => t.approvalId)], "You stopped this, so nothing was done.");
+    await endWeb(sql, userId, g, "You stopped this, so nothing was done.");
     await takeDownGoal(sql, userId, g);
     await workNow(sql, userId);
   }

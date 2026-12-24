@@ -112,7 +112,7 @@ const ASKS = () => [
     honey: 12, honeySays: "Honey Drops are BeeZilla's own credits, not money. You have 340.", yes: "Yes, pay 12", no: "No thanks", remembers: false, status: "waiting", by: null, outcome: "", createdAt: ago(14), decidedAt: null,
   },
   {
-    id: "a_contract", category: "ask_hive", kind: "Say on the Hive what you need", risk: 3, riskWord: "little risk", riskSays: "strangers read what you need, without your name", title: "Ask the Hive how to read long contracts faster?",
+    id: "a_contract", category: "ask_hive", kind: "Say on the Hive what you need", risk: 3, riskWord: "very low risk", riskSays: "strangers read what you need, without your name", title: "Ask the Hive how to read long contracts faster?",
     why: "You read four contracts this month and each took most of an afternoon.",
     leaves: [
       { label: "Title", text: "Read long contracts faster" },

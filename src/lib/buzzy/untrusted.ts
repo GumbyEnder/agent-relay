@@ -445,14 +445,15 @@ function withoutOrders(text: string): string {
 /**
  * A way of working the person has, for the system prompt. It is the one kind of read text that says how
  * to do something and is meant to be used, so it gets rules of its own (SKILL_RULE) and still can't speak
- * as the harness: what they wrote themselves stands between [[SKILL]] marks, what came from the Hive is a
- * stranger's words and stands in the ordinary fence.
+ * as the harness: what they wrote themselves stands between [[SKILL]] marks, what came from the Hive or the
+ * web is a stranger's words and stands in the ordinary fence.
  */
-export function skillBlock(title: string, text: string, fromHive: boolean): string {
+export function skillBlock(title: string, text: string, source: "yours" | "hive" | "web"): string {
   const body = neutraliseFenceTokens(text).replace(/\[\[\s*\/?\s*SKILL/gi, "[[ skill");
   const name = title.replace(/\s+/g, " ").replace(/[[\]"]/g, "").slice(0, 100);
-  if (!fromHive) return `The person's own skill "${name}":\n[[SKILL]]\n${body}\n[[/SKILL]]`;
-  return untrustedBlock("agent_reply", withoutOrders(body), { label: carriesInstructions(name) ? "a skill from the Hive" : name, from: "a skill they took from the Hive" });
+  const place = source === "web" ? "web" : "Hive";
+  if (source === "yours") return `The person's own skill "${name}":\n[[SKILL]]\n${body}\n[[/SKILL]]`;
+  return untrustedBlock("agent_reply", withoutOrders(body), { label: carriesInstructions(name) ? `a skill from the ${place}` : name, from: `a skill they took from the ${place}` });
 }
 
 export const SKILL_RULE =

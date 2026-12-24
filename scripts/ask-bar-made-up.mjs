@@ -8,7 +8,7 @@ const KINDS = [
   ["security_check", "Check your set-up for safety", "2", "BeeZilla checks that your set-up is safe and up to date, without sending anything to the Hive or the web."],
   ["look_web", "Search the web", "3", "BeeZilla searches the web for a better way to do something, so a search engine sees the words it looks for."],
   ["ask_hive", "Say on the Hive what you need", "3", "BeeZilla puts up a card that says what you need, with a number on it instead of your name."],
-  ["take_free", "Take in something free", "3", "BeeZilla brings in something free from the Hive, and checks it before using it."],
+  ["take_free", "Take in something free", "3", "BeeZilla brings in something free from the Hive or the web, and checks it before using it."],
   ["offer", "Offer what you're good at", "5", "BeeZilla says on the Hive what you're good at, and hands it over for the price you set."],
   ["do_work", "Do a piece of work for someone", "5", "BeeZilla does a piece of work for someone on the Hive, with your AI."],
   ["spend_honey", "Pay Honey Drops", "4–7", "BeeZilla pays for something with your Honey Drops. The more it costs, the higher the risk."],
