@@ -526,17 +526,22 @@ export function fitting<T extends Described>(message: string, skills: readonly T
 /** Said between two requests without being one: "thanks!", "ok nice". */
 const SMALL = /^(?:(?:ok|okay|thanks|thank you|thx|great|perfect|nice|cool|lovely|awesome|good|yes|yeah|yep|love it|like it|that's|it's|very|much|so|looks|looking|better|now|wow|ha|haha|:\)|👍)[\s,.!]*)+$/i;
 
+/** The answer to "I can ask a few questions, or just go for it?" (oneMode.ts): it names nothing, and starts the work asked for before it. */
+const GO = /^(?:(?:ok|okay|yes|yeah|sure|please|no|nah)[\s,.!]+)*(?:just\s+)?(?:go(?:\s+for\s+it|\s+ahead)?|do\s+it|start)(?:\s+(?:now|please))?[\s.!]*$/i;
+
 /**
  * The words a skill is chosen by. "Make it shorter" names nothing: it belongs to the request it changes, so
- * that request is read with it. Only an unbroken line of such changes reaches back; anything else in
+ * that request is read with it, and so it is with "Just go for it". Only an unbroken line of such changes reaches back; anything else in
  * between means they moved on.
  */
 export function inContext(message: string, earlier: readonly string[]): string {
-  const now = askedOf(message);
-  if (!now.work || !now.vague || now.asked.some((u) => u.thing) || message.length > 400) return message;
+  if (!GO.test(message)) {
+    const now = askedOf(message);
+    if (!now.work || !now.vague || now.asked.some((u) => u.thing) || message.length > 400) return message;
+  }
   for (let i = earlier.length - 1; i >= 0 && i >= earlier.length - 6; i -= 1) {
     const said = String(earlier[i] ?? "").trim();
-    if (!said || SMALL.test(said)) continue;
+    if (!said || SMALL.test(said) || GO.test(said)) continue;
     const then = askedOf(said);
     if (!then.work) return message;
     if (!then.vague || then.asked.some((u) => u.thing)) return said + "\n" + message;

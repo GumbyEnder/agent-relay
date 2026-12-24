@@ -74,6 +74,7 @@ check("two skills for the same thing: only the better one", M.fitting("Make a lo
   { title: "Logos in three directions", about: "", words: "logo brand", topic: "pictures" }, { title: "Logos for bands", about: "", words: "logo", topic: "pictures" }]).length === 1);
 check("“make it shorter” belongs to the request before it", M.inContext("make it shorter", ["Write a job ad for a baker", "ok thanks"]).startsWith("Write a job ad"));
 check("and not to one before they moved on", M.inContext("make it shorter", ["Write a job ad for a baker", "What time is it in Rome?"]) === "make it shorter");
+check("“just go for it” starts what was asked for before it", ["Just go for it", "ok, go ahead", "Yes. Do it!"].every((m) => M.inContext(m, ["Write a job ad for a baker"]).startsWith("Write a job ad")) && M.inContext("Just go for it", ["Write a job ad for a baker", "What time is it in Rome?"]) === "Just go for it" && M.inContext("Go for a walk", ["Write a job ad for a baker"]) === "Go for a walk");
 const slow = Date.now();
 for (const s of ["make a ".repeat(40_000), "how to ".repeat(40_000), "i need ".repeat(40_000), "can you just ".repeat(30_000)]) M.fitting(s, [{ title: s.slice(0, 100), about: s.slice(0, 300), words: "", topic: "x" }]);
 check("a very long message is no trouble", Date.now() - slow < 3000, `${Date.now() - slow}ms`);

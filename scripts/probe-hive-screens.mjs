@@ -12,7 +12,7 @@
  *   exit:  0 all passed, 1 one failed, took too long or could not run
  *
  * Four of them answer their own APIs and need nothing but a browser (npx playwright install chromium).
- * probe-privacy-notes starts the built app itself, so `npm run build` comes first.
+ * probe-privacy-notes and probe-hive-trade start the built app themselves, so `npm run build` comes first.
  */
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
@@ -27,6 +27,8 @@ const PROBES = [
   ["probe-board-share", 300],
   ["probe-hive-page", 480],
   ["probe-privacy-notes", 420],
+  // No screen: a whole trade between two people, over HTTP, on the same build.
+  ["probe-hive-trade", 200],
 ];
 const only = process.argv.slice(2);
 const wanted = PROBES.filter(([name]) => !only.length || only.some((o) => name.includes(o)));
