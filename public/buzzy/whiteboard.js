@@ -5911,6 +5911,7 @@
       if (dictation && dictation.named === "ask:" + c.id) { speak.classList.add("on"); speak.lastChild.textContent = "Stop"; dictation.btn = speak; }
       row.appendChild(speak);
       form.appendChild(row);
+      form.appendChild(keyHold);
       // Just put down and nothing asked yet: it can still be what a let-go line used to make.
       if (freshAsk === c.id && !chat.m.length && !busy) {
         var alt = el("div", "wb-ask-alt");

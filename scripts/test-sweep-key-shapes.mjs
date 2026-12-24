@@ -90,6 +90,7 @@ test("the chat on the board holds it the same way", () => {
   const src = read("public/buzzy/whiteboard.js"), from = src.indexOf('      var keyHold = el("div", "wb-ask-alt");'), to = src.indexOf("      // Enter asks, Shift+Enter is a new line");
   assert.ok(from > 0 && to > from);
   assert.equal(src.split("askSend(c, box.value)").length, 1, "no way round it is left in the form");
+  assert.match(src.slice(to), /^[\s\S]{0,4000}form\.appendChild\(keyHold\);/, "and it stands in the form");
   assert.equal(src.split("askIt();").length, 3, "Enter and the Ask button both go through it");
   const sent = [], ctx = page({ sent, el: (t, cls) => Object.assign(new Node(t), { cls }), box: { value: HELD }, c: { id: "c1" }, askBusy: {}, askSend: (_c, t) => sent.push(t) });
   vm.runInContext(src.slice(from, to) + "\nthis.ask = askIt; this.row = keyHold;", ctx);
