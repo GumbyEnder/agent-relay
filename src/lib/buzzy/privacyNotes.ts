@@ -60,7 +60,7 @@ const inTheApp = (env: Env) => (env.BZ_RUNTIME ?? "").trim().toLowerCase() === "
 
 // ── who answers this person ──────────────────────────────────────────────
 
-interface Answers {
+export interface Answers {
   host: string;
   /** The company, as a person knows it. */
   company: string;
@@ -72,7 +72,8 @@ interface Answers {
   since: string;
 }
 
-async function whoAnswers(sql: Sql, userId: string, env: Env): Promise<Answers | null> {
+/** Who answers what this person writes. Null: nobody does, so nothing goes anywhere. (safetyCheck.ts asks it too.) */
+export async function whoAnswers(sql: Sql, userId: string, env: Env): Promise<Answers | null> {
   const key = await keySummary(sql, userId);
   // No AI at all: nothing goes anywhere.
   if (!key.saved && !env.BZ_CHAT_KEY?.trim()) return null;

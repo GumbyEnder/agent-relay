@@ -36,6 +36,7 @@ import {
 } from "./hiveSide";
 import { readMode } from "./openBoards";
 import { makeGeneral, privateIn, safeToSend, whoIs, workOnly, type Who } from "./privacyFirst";
+import { safetyIsDue, safetyRound } from "./safetyCheck";
 import { listSkills, removeSkill, saveSkill, skillById, skillCalled, updateSkill, type Skill } from "./skills";
 
 // ── what it is after ─────────────────────────────────────────────────────
@@ -990,9 +991,12 @@ async function takeIn(r: Round, t: OwnTalk, g: Goal, mask: Mask): Promise<boolea
 export async function advocateRound(sql: Sql, userId: string, opts: { hive?: HiveClient; still?: () => Promise<boolean> } = {}): Promise<RoundResult> {
   const still = opts.still ?? (async () => true);
   const r = new Round(sql, userId, opts.hive ?? hiveFor(sql, userId, { still }), still, true);
+  // The safety check stays inside the account, so it goes on in Lockdown too.
+  const safety = () => gently(r, "the safety check", async () => { if ((await still()) && (await safetyRound(sql, userId)) === "done") r.did.push("Checked their set-up for safety."); });
   if ((await readMode(sql, userId)).mode === "lockdown") {
     // "If they put in that they want their computer on lockdown, nothing goes to the cloud": what was up comes down, once.
     if (await leaveTheHive(sql, userId)) await r.tell("left", "Lockdown is on, so BeeZilla took everything of yours off the Hive.");
+    await safety();
     return { did: r.did, nextMinutes: 60 };
   }
   r.who = await whoIs(sql, userId);
@@ -1045,6 +1049,7 @@ export async function advocateRound(sql: Sql, userId: string, opts: { hive?: Hiv
   }
   await step([3]);
   if (!r.over && byItself) await gently(r, "ideas", () => think(r));
+  await safety();
 
   // Passes for later, in a round that used none. Not for somebody who has nothing going on and doesn't want BeeZilla to.
   if (!r.usedPass && !r.over && (byItself || on.length)) await gently(r, "passes", async () => { await stockPasses(sql, userId, r.hive); });
@@ -1186,6 +1191,7 @@ export async function worthARound(sql: Sql, userId: string): Promise<boolean> {
   return (await sql`SELECT 1 FROM buzzy_advocate_goals WHERE user_id = ${userId} AND state IN ('asking', 'on') LIMIT 1`).length > 0
     || (await sql`SELECT 1 FROM buzzy_advocate_talks WHERE user_id = ${userId} AND state IN ('talking', 'asking', 'dealt') LIMIT 1`).length > 0
     || (await sql`SELECT 1 FROM buzzy_advocate_goals WHERE user_id = ${userId} AND mask IS NOT NULL LIMIT 1`).length > 0
-    || (await sql`SELECT 1 FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind IN ('note', 'pending') LIMIT 1`).length > 0;
+    || (await sql`SELECT 1 FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind IN ('note', 'pending') LIMIT 1`).length > 0
+    || (await safetyIsDue(sql, userId));
 }
 export type { Ask, Skill };
