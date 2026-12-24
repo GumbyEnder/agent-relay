@@ -164,7 +164,8 @@ const shown = (n) => !!n && n.getClientRects().length > 0;
   slider.focus();
   slider.dispatchEvent(new w.win.Event("input"));
   check("the slider says what it covers while it moves, before anything is saved",
-    w.text("#paUpToL") === "Fine up to risk 4" && w.text("#paUpToSays").includes("Check your set-up for safety") && w.text("#paUpToSays").includes("Pay Honey Drops (only when its risk is 4 or lower)") && !w.text("#paUpToSays").includes("Swap") && w.puts().length === 1, w.text("#paUpToSays"));
+    w.text("#paUpToL") === "Fine up to risk 4" && w.text("#paUpToSays").includes("Check your set-up for safety") && w.text("#paUpToSays").includes("Set something up for you") && !w.text("#paUpToSays").includes("Swap") && w.puts().length === 1, w.text("#paUpToSays"));
+  check("and that it never covers paying, a board, a file or private life", !w.text("#paUpToSays").includes("Pay Honey Drops") && w.text("#paUpToSays").includes("never covers paying Honey Drops, sharing a board, handing over a file or anything about your private life"), w.text("#paUpToSays"));
   slider.dispatchEvent(new w.win.Event("change"));
   await w.pass(0);
   check("letting go saves it", w.puts().at(-1) === 'PUT approvals/rules {"upTo":4}' && w.text("#paUpToNote") === "Saved");
@@ -172,11 +173,50 @@ const shown = (n) => !!n && n.getClientRects().length > 0;
   w.press(w.rule("Check your set-up for safety").querySelector('[data-rule="never"]'));
   await w.pass(0);
   check("Never is stronger than the slider", !w.text("#paUpToSays").includes("Check your set-up for safety") && !w.rule("Check your set-up for safety").textContent.includes("Goes ahead"));
+  check("paying says nothing of going ahead", !w.rule("Pay Honey Drops").textContent.includes("Goes ahead"));
   w.server.refuse = { status: 409, body: { ok: false, error: "Not now." } };
   slider.value = "9";
   slider.dispatchEvent(new w.win.Event("change"));
   await w.pass(0);
   check("a refused number goes back", slider.value === "4" && w.text("#paUpToL") === "Fine up to risk 4" && w.text("#paUpToNote") === "Not now.");
+}
+// ── how far a standing yes goes ──────────────────────────────────────────
+{
+  const w = await open();
+  const pay = w.rule("Pay Honey Drops"), most = pay.querySelector(".pa-most"), field = most.querySelector("input");
+  check("on Ask me it only says what Always yes would mean", !shown(most) && pay.textContent.includes("Always yes would mean at most 100 Honey Drops in 30 days."), pay.textContent);
+  w.press(pay.querySelector('[data-rule="auto"]'));
+  await w.pass(0);
+  check("on Always yes the number is there to see and change, with what was used", shown(most) && field.value === "100" && most.textContent.includes("Honey Drops in 30 days") && most.textContent.includes("40 so far") && !pay.textContent.includes("would mean"), most.textContent);
+  check("the box has a name, and digits on a phone", most.querySelector("label").getAttribute("for") === field.id && field.getAttribute("inputmode") === "numeric" && !!field.id);
+  w.set(field, "250");
+  await w.pass(0);
+  check("another number is saved at once, and says so", w.puts().at(-1) === 'PUT approvals/rules {"category":"spend_honey","most":250}' && pay.querySelector(".pa-note").textContent === "Saved" && field.value === "250", w.puts());
+  const sent = w.puts().length;
+  for (const wrong of ["", "0", "501", "a lot", "2.5"]) w.set(field, wrong);
+  await w.pass(0);
+  check("one that can't be isn't sent, and it says what can", w.puts().length === sent && pay.querySelector(".pa-note").textContent === "Choose a whole number from 1 to 500." && pay.querySelector(".pa-note").classList.contains("bad") && field.getAttribute("aria-invalid") === "true");
+  w.set(field, "60");
+  await w.pass(0);
+  check("a right one takes that away", w.puts().at(-1) === 'PUT approvals/rules {"category":"spend_honey","most":60}' && !field.hasAttribute("aria-invalid"));
+  w.server.refuse = { status: 500, body: {} };
+  w.set(field, "70");
+  await w.pass(0);
+  check("a refused one goes back", field.value === "60" && pay.querySelector(".pa-note").classList.contains("bad"));
+  w.server.refuse = null;
+  check("offers and swaps have one too, in their own words", w.rule("Offer what you're good at").textContent.includes("Always yes would mean at most 10 offers in 30 days.") && w.rule("Swap something").textContent.includes("at most 5 swaps in 30 days."));
+  check("a kind without one has no box", !w.rule("Search the web").querySelector(".pa-most"));
+  w.set(w.$("#paUpTo"), "5");
+  await w.pass(0);
+  check("covered by the slider, offers show their number as well", shown(w.rule("Offer what you're good at").querySelector(".pa-most")));
+  check("what the counter lets out at most is said once", w.text("#paHoneySays").includes("at most 100 Honey Drops") && w.text("#paHoneySays").includes("500 in 30 days"));
+}
+{
+  const w = await open({ honey: false });
+  check("switched off, one plain sentence stands there instead of paying", !w.rule("Pay Honey Drops") && w.text("#paHoneySays").startsWith("Honey Drops are switched off") && !w.text("#paUpToSays").includes("Honey"));
+  w.set(w.$("#paUpTo"), "4");
+  await w.pass(0);
+  check("nor does the slider speak of paying then", !w.text("#paUpToSays").includes("Honey") && w.text("#paUpToSays").includes("never covers sharing a board"), w.text("#paUpToSays"));
 }
 // ── the safety check ─────────────────────────────────────────────────────
 {
@@ -239,6 +279,25 @@ const shown = (n) => !!n && n.getClientRects().length > 0;
 {
   const on = await open(), off = await open({ honey: false });
   check("a key can use Honey Drops, and the page says so only while that is so", on.text("#agents").includes("It can use your Honey Drops, so give it only to an agent you trust.") && !off.text("#agents").includes("Honey") && off.text("#agents").includes("Give it only to an agent you trust."), off.text("#agents"));
+}
+{
+  const w = await open();
+  w.set(w.$("#paName"), "Claude Code");
+  w.$("#paMake").dispatchEvent(new w.win.Event("submit"));
+  await w.pass(0);
+  const line = () => w.$("#paKeys > li"), field = () => line().querySelector(".pa-most input");
+  check("each key shows how much it can use", field().value === "100" && line().textContent.includes("Honey Drops in 30 days") && line().textContent.includes("0 so far"), line().textContent);
+  w.set(field(), "0");
+  await w.pass(0);
+  check("and it can be set, down to nothing", /^PUT hive\/keys\/hk_\d+ \{"most":0\}$/.test(w.puts().at(-1)) && line().querySelector(".pa-note").textContent === "Saved", w.puts());
+  w.set(field(), "9000");
+  await w.pass(0);
+  check("not above what there is", line().querySelector(".pa-note").textContent === "Choose a whole number from 0 to 500." && w.puts().length === 2);
+  const off = await open({ honey: false });
+  off.set(off.$("#paName"), "Codex");
+  off.$("#paMake").dispatchEvent(new off.win.Event("submit"));
+  await off.pass(0);
+  check("switched off, a key has no such number", !!off.$("#paKeys > li") && !off.$("#paKeys .pa-most"));
 }
 // ── the page itself ──────────────────────────────────────────────────────
 {

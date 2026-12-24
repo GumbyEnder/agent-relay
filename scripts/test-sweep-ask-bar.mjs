@@ -15,7 +15,7 @@ const ask = (id, more = {}) => ({
 const simple = ask("ask_1");
 const costly = ask("ask_2", {
   category: "spend_honey", kind: "Pay Honey Drops", risk: 5, riskWord: "some risk", riskSays: "your Honey Drops go to a stranger", honeySays: "Honey Drops are BeeZilla's own credits, not money. You have 95.", title: "Pay 40 Honey Drops for an invoice template?", why: "It fits your work.",
-  leaves: [{ label: "What I would say", text: "Yes, 40 is fine." }], honey: 40, yes: "Pay 40", remembers: false,
+  leaves: [{ label: "What I would say", text: "Yes, 40 is fine." }], honey: 40, yes: "Pay 40", remembers: false, alwaysSays: "Always yes lets BeeZilla pay up to 100 Honey Drops in 30 days without asking, this one included.",
 });
 const PAGE = `<header class="bz-chrome-head"><div id="bzChrome"><a class="bz-brand" data-bz-home href="/buzzy/talk" title="Home"><img class="bz-face"></a></div></header>
   <div id="bzAgents"><div class="bzag-item" data-agent="bzilla" title="BeeZilla"><span class="bzag-av"></span></div></div>
@@ -36,7 +36,7 @@ async function open(waiting, { url, html = PAGE, refuse, before } = {}) {
     S.waiting = S.waiting.filter((x) => x !== a);
     const yes = /yes|once|always/.test(body.answer);
     const auto = body.answer === "always" || (body.answer === "yes" && a.remembers);
-    return { status: 200, body: { ok: true, ask: { ...a, status: yes ? "done" : "declined", outcome: yes ? "Done: I had a look." : "" }, ...(auto ? { rule: { category: a.category, rule: "auto" } } : {}) } };
+    return { status: 200, body: { ok: true, ask: { ...a, status: yes ? "done" : "declined", outcome: yes ? "Done: I had a look." : "" }, ...(auto ? { rule: { category: a.category, rule: "auto", limit: a.alwaysSays ? { most: 100, says: "pay up to 100 Honey Drops in 30 days" } : null } } : {}) } };
   } });
   before?.(w);
   w.run(source, "ask-bar.js");
@@ -91,12 +91,14 @@ const says = (node, words) => !!node && node.textContent.includes(words);
   check("OK unfolds it: why, the exact words, the price, the risk", ["It fits your work.", "What others will see", "Yes, 40 is fine.", "40 Honey Drops", "some risk"].every((t) => says(bar, t)));
   check("what the risk is and what Honey Drops are, in words", says(bar, "Your Honey Drops go to a stranger.") && says(bar, "own credits, not money. You have 95."));
   check("a Yes for this one alone doesn't claim more", !says(bar, "also covers"));
+  check("how far Always yes would go stands beside it, with its number", says(bar, "Always yes lets BeeZilla pay up to 100 Honey Drops in 30 days without asking"));
   check("with every answer", ["Pay 40", "No thanks", "Always yes to this kind", "Talk about it", "Later"].every((t) => w.button(t)) && !w.button("Just this once"));
   check("Talk about it goes to Talk with the question", w.button("Talk about it").getAttribute("href") === "/buzzy/talk?ask=ask_2");
   check("the keyboard goes to the question", w.doc.activeElement.classList.contains("bzq-title"));
   w.press(w.button("Always yes to this kind"));
   await w.pass(0);
   check("Always yes sends always", w.posts().join() === "ask_2 always");
+  check("and what came of it says how far it goes", says(w.bar(), "From now on BeeZilla may pay up to 100 Honey Drops in 30 days without asking."));
 }
 {
   const w = await open([simple]);
