@@ -58,6 +58,8 @@ const SHORT = "Cut it out with the eraser, slowly, then look at it again in the 
   await MAL.hive.putGoods(t.mask, t.id, { kind: "recipe", body: odd[0]! });
   await round(IDA); await round(IDA);
   check("paid for, it goes back, and she has all her Honey Drops again", (await dealIn(t)).state === "returned" && (await all(IDA)) === 100, [(await dealIn(t)).state, await all(IDA)]);
+  const overview = async (who: string) => (await hivePersonRoute(sql, who, "GET", "", {}, new URLSearchParams())).body as { off: string | null };
+  check("somebody who asked for things themselves is on the Hive, also when nothing is going on; somebody new isn't yet", (await overview(IDA)).off === null && (await overview(await person("new_2", "New Person"))).off === "not_chosen", (await overview(IDA)).off);
   const quinn = await whoIs(sql, await person("quinn_2", "Quinn Abara"));
   const says = (title: string, body: string) => G.recipeForOthers({ name: "Choosing between drafts", graph: { nodes: [{ id: "a", kind: "skill", title: "Lay out all the drafts on one table", body: "Turn the lights off and on again, so that you see them fresh.", x: 0, y: 0 }, { id: "b", kind: "skill", title, body, x: 0, y: 0 }], links: [] } } as never, quinn);
   check("“Ask a friend”, and “Which one…” on the line below, name nobody", says("Ask a friend", "Which one stays with you after a minute?").ok && !JSON.stringify(says("Ask my friend Marta", "Which one stays?")).includes("Marta"), [says("Ask a friend", "Which one stays with you after a minute?"), says("Ask my friend Marta", "Which one stays?")]);

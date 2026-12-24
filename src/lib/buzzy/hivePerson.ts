@@ -63,8 +63,8 @@ function dealSays(d: DealView, you: TalkSide, theyFirst: boolean): string {
 
 async function overview(sql: Sql, userId: string): Promise<Reply> {
   const [a, goals, talks, purse, asks] = await Promise.all([allowanceFor(sql, userId), goalsOf(sql, userId), talksOf(sql, userId), honeyOf(sql, userId), waitingAsks(sql, userId)]);
-  const active = goals.some((g) => g.state === "on") || talks.some((t) => ["talking", "asking", "dealt"].includes(t.state));
-  let off: Off = a.status === "lockdown" ? "lockdown" : a.settings.paused ? "paused" : !a.settings.chosen && !active ? "not_chosen" : null;
+  // "Your BeeZilla isn't on the Hive yet" stood above a finished trade of somebody who had only ever asked for things themselves.
+  let off: Off = a.status === "lockdown" ? "lockdown" : a.settings.paused ? "paused" : !a.settings.chosen && !goals.length ? "not_chosen" : null;
   let hive: HiveInfo["counts"] | null = null;
   if (off !== "lockdown") {
     const door = hiveFor(sql, userId);
