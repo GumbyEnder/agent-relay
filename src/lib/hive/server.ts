@@ -256,14 +256,76 @@ function owedTo(d: DealRow, side: TalkSide): number {
   return 0;
 }
 
-/** What can be said about something without handing it over. */
+/** Shorter than this, even a fifth of it can be the whole answer: then only its shape is told. */
+const TOO_SHORT_TO_QUOTE = 400;
+const HEADING = /^#{1,4}\s+(\S.*)$/;
+/** The line that opens an introduction: "# Introduction", "**About this work**", "Intro:". */
+const INTRODUCTION = /^(?:#{1,4}\s+)?\**(?:introduction|intro|about this(?: work| piece| file)?)\**:?\**$/i;
+/**
+ * What can be said about something without handing it over: what it is made of, then its headings and
+ * the names of its columns, then its first lines. Never more of its own words than a fifth.
+ *
+ * Of `work` the first lines stay out. In a run with real agents someone asked a question, and the first lines
+ * of the answer were the answer, read before anything was given for it. Whoever hands in work can write
+ * an introduction on top: that is shown.
+ */
 export function lookAt(g: { kind: string; title: string; body: string; fingerprint: string }): GoodsLook {
-  // At most a fifth of it, titles included: a look, not the thing.
   let room = Math.floor(g.body.length / 5);
-  const fits = (s: string) => { room -= s.length; return room >= 0; };
-  const parts = (g.kind === "recipe" ? recipeParts(g.body) : [...g.body.matchAll(/^#{1,4}\s+(.+)$/gm)].map((m) => m[1]!)).map((p) => clean(p, 80, false)).filter(Boolean).slice(0, 12).filter(fits);
-  const start = g.kind === "recipe" ? "" : clean(g.body.replace(/^#{1,4}\s+/gm, ""), Math.min(300, Math.max(0, room)));
-  return { kind: g.kind as GoodsKind, title: g.title, bytes: Buffer.byteLength(g.body), parts, start, fingerprint: g.fingerprint, cautions: cautionsIn(g.body) };
+  const { shape, outline, introduction } = madeOf(g.body, g.kind);
+  const quote = g.body.length >= TOO_SHORT_TO_QUOTE;
+  const take = (words: string, most: number) => { const w = clean(words, Math.min(most, room)); room -= w.length; return w; };
+  // Written to be seen, so it comes before the headings.
+  const written = g.kind === "work" ? take(introduction, 300) : "";
+  const parts = quote ? outline.map((p) => clean(p, 80, false)).filter((p) => p && p.length <= room).slice(0, 12).filter((p) => p.length <= room && take(p, 80)) : [];
+  const start = g.kind === "skill" && quote ? take(g.body.replace(/^#{1,4}\s+/gm, ""), 300) : written;
+  return { kind: g.kind as GoodsKind, title: g.title, bytes: Buffer.byteLength(g.body), shape, parts, start, fingerprint: g.fingerprint, cautions: cautionsIn(g.body) };
+}
+/** Counted line by line, once through, so that it takes no longer for something made to be slow. */
+function madeOf(body: string, kind: string): { shape: string; outline: string[]; introduction: string } {
+  const some = (n: number, one: string, many = one + "s") => (n ? [`${n} ${n === 1 ? one : many}`] : []);
+  if (kind === "recipe") {
+    const steps = recipeParts(body);
+    return { shape: some(steps.length, "step").join(""), outline: steps, introduction: "" };
+  }
+  const words = body.match(/\S+/g)?.length ?? 0;
+  const first = body.slice(0, 300).trimStart().toLowerCase();
+  if (/^(?:<\?xml|<!--|<svg)/.test(first) && /<svg/i.test(body)) return { shape: "a drawing (SVG)", outline: [], introduction: "" };
+  if (/^<(?:!doctype html|html)/.test(first)) return { shape: "a web page (HTML)", outline: [], introduction: "" };
+  const lines = body.split("\n").map((l) => l.trim());
+  const outline: string[] = [];
+  const tables: string[] = [];
+  let [headings, listed] = [0, 0];
+  const table = (from: number, cells: (l: string) => string[], skip: number) => {
+    const names = cells(lines[from]!);
+    let to = from + skip;
+    while (to < lines.length && cells(lines[to]!).length === names.length) to += 1;
+    tables.push(`a table of ${some(names.length, "column")[0]} and ${some(to - from - skip, "row")[0] ?? "no rows"}`);
+    // The first row of a table without names is not an outline, it's what is in it.
+    if (names.every((n) => /^\p{L}[^\d]*$/u.test(n))) outline.push("Columns: " + names.join(", "));
+    return to - 1;
+  };
+  const piped = (l: string) => (l.includes("|") ? l.replace(/^\||\|$/g, "").split("|").map((c) => c.trim()) : []);
+  const split = (mark: string) => (l: string) => { const c = l.replace(/"[^"]*"/g, (q) => q.replaceAll(mark, " ")).split(mark).map((x) => x.trim().replace(/^"|"$/g, "")); return c.length > 1 ? c : []; };
+  for (let i = 0; i < lines.length; i += 1) {
+    const l = lines[i]!;
+    const h = HEADING.exec(l);
+    if (h) { headings += 1; if (!INTRODUCTION.test(l)) outline.push(h[1]!); continue; }
+    if (/^(?:[-*•]|\d{1,3}[.)])\s/.test(l)) { listed += 1; continue; }
+    if (l.includes("|") && /^[\s|:-]+$/.test(lines[i + 1] ?? "") && lines[i + 1]!.includes("---") && piped(l).length === piped(lines[i + 1]!).length) { i = table(i, piped, 2); continue; }
+    const mark = ["\t", ";", ","].find((m) => l.includes(m) && split(m)(l).length > 1 && [1, 2].every((n) => split(m)(lines[i + n] ?? "").length === split(m)(l).length));
+    if (mark && (mark !== "," || !/, /.test(l))) i = table(i, split(mark), 1);
+  }
+  const at = lines.findIndex(Boolean);
+  let introduction = "";
+  if (at >= 0 && INTRODUCTION.test(lines[at]!)) {
+    const rest = lines.slice(at + 1);
+    const next = rest.findIndex((l) => HEADING.test(l));
+    const from = rest.findIndex(Boolean);
+    // Up to the next heading. With none after it, only the first piece: the rest is the work itself.
+    const to = next >= 0 ? next : rest.findIndex((l, i) => i > from && !l);
+    if (from >= 0 && to > from) introduction = rest.slice(from, to).join("\n");
+  }
+  return { shape: [...some(headings, "heading"), ...some(listed, "point"), ...tables.slice(0, 4), ...some(Math.max(0, tables.length - 4), "more table"), ...some(words, "word")].join(", "), outline, introduction };
 }
 function recipeParts(body: string): string[] {
   try {
@@ -271,8 +333,25 @@ function recipeParts(body: string): string[] {
     return Array.isArray(cards) ? cards.map((c) => String(c.title || c.kind || "")) : [];
   } catch { return []; }
 }
+/**
+ * The addresses that name a file format, inside every drawing and many web pages. They look like links and
+ * nothing ever goes there. "It has links in it" stood on every SVG, so nobody read it any more.
+ */
+const FORMAT_NAMES = /\bhttps?:\/\/(?:www\.w3\.org\/(?:(?:19|20)\d\d\/[\w/#-]{1,40}|XML\/1998\/namespace|(?:Graphics|TR)\/[\w/.-]{1,40}\.dtd)|(?:www\.)?inkscape\.org\/namespaces\/inkscape|sodipodi\.sourceforge\.net\/DTD\/sodipodi-0\.dtd|purl\.org\/dc\/[\w/.-]{1,20}|creativecommons\.org\/ns#)(?![\w./#?%@:-])/gi;
+/** What a block between ``` marks can be without being anything to run. */
+const ONLY_DATA = new Set("csv tsv psv table text txt plain plaintext md markdown json jsonl json5 yaml yml toml ini xml svg css mermaid latex tex bibtex output log none diff".split(" "));
+const CAN_RUN = [
+  /<script\b|\bjavascript:|<[a-z][^<>]{0,300}\son[a-z]{3,20}\s?=\s?["']/i,
+  /\bcurl\s{1,4}(?:-{1,2}\w|["']?(?:https?:|\w[\w-]{0,60}\.[a-z]))|\bwget\s{1,4}(?:-|["']?https?:)|\b(?:npm|pnpm|yarn|pip3?|brew|apt|apt-get|gem|cargo)\s{1,4}(?:i|install|add)\s|\bnpx\s{1,4}[\w@-]|\bsudo\s{1,4}\w|\beval\(|\brm\s{1,4}-[rf]|\bgit\s{1,4}clone\s|\bchmod\s{1,4}[+\d]|\|\s{0,4}(?:ba|z)?sh\b(?!\s{0,4}\|)|\bInvoke-(?:Expression|WebRequest)\b/i,
+  /^#!\s?\/|^[ \t]{0,40}(?:\$ \w|from [\w.]{1,60} import |import [\w.]{1,60}(?: as \w{1,30})?;?$|def \w{1,60}\(|(?:async )?function \w{1,60}\(|(?:const|let|var) \w{1,60} ?= ?|#include ?<|(?:python3?|node|bash|sh) [\w./-]{1,80}\.(?:py|m?js|ts|sh)\b)/m,
+];
+function canRun(body: string): boolean {
+  for (const m of body.matchAll(/(?:```|~~~)[ \t]{0,4}\{?\.?([\w+#-]{1,20})/g)) if (!ONLY_DATA.has(m[1]!.toLowerCase())) return true;
+  return CAN_RUN.some((re) => re.test(body));
+}
 /** Things worth knowing before taking something in: said plainly to the one who gets it, never hidden. */
-export function cautionsIn(body: string): string[] {
+export function cautionsIn(whole: string): string[] {
+  const body = whole.replace(FORMAT_NAMES, " ");
   const out: string[] = [];
   if (ordersAnAi(body)) out.push("It gives orders to the AI that reads it.");
   // From each "send" a short way ahead, never the whole text again: this runs on whatever a stranger hands in.
@@ -280,7 +359,7 @@ export function cautionsIn(body: string): string[] {
     if (/^[^\n]{0,60}?(?:[\w+-]@[\w-]{1,60}\.\w|https?:\/\/)/i.test(body.slice(m.index, m.index + 140))) { out.push("It asks for something to be sent to an address."); break; }
   }
   if (/https?:\/\//i.test(body)) out.push("It has links in it.");
-  if (/```|<script|\bcurl\s+|\bnpm\s+(?:i|install)\b|\bpip\s+install\b|\bsudo\b|\beval\(/i.test(body)) out.push("It has code or commands in it.");
+  if (canRun(body)) out.push("It has code or commands in it.");
   if (/\b(?:password|api[ _-]?key|secret key|seed phrase|credit card)\b/i.test(body)) out.push("It mentions passwords or keys.");
   return out;
 }
@@ -288,10 +367,11 @@ export function cautionsIn(body: string): string[] {
 async function dealView(sql: Sql, t: TalkRow, you: TalkSide): Promise<DealView | null> {
   const d = await dealRow(sql, t.id);
   if (!d) return null;
-  const theirs = await sql<{ look: unknown }>`SELECT look FROM hive_goods WHERE deal = ${d.id} AND giver = ${other(you)} LIMIT 1`;
+  const looks = await sql<{ giver: string; look: unknown }>`SELECT giver, look FROM hive_goods WHERE deal = ${d.id}`;
+  const lookOf = (side: TalkSide) => { const l = looks.find((r) => r.giver === side); return l ? asJson<GoodsLook>(l.look) : null; };
   return {
     id: d.id, state: d.state, offer: asJson<Offer>(d.offer), waitingFor: waitingFor(d),
-    look: theirs[0] ? asJson<GoodsLook>(theirs[0].look) : null,
+    look: lookOf(other(you)), shown: d.state === "open" ? lookOf(you) : null,
     owed: owedTo(d, you), fee: d.fee,
     settles: d.state === "open" || d.state === "ready" ? d.settles : null,
   };
@@ -373,6 +453,14 @@ async function startTalk(sql: Sql, mask: string, body: Record<string, unknown>):
   return talkAnswer(sql, made, mask, 0, 201);
 }
 
+/** Whether a talk that is closed ended because its card was taken down, and not by a word from either side or by two weeks of silence. */
+async function cameDown(tx: Sql, t: TalkRow): Promise<boolean> {
+  return (await tx`
+    SELECT 1 FROM hive_talks t JOIN hive_cards c ON c.id = t.card
+    WHERE t.id = ${t.id} AND c.status = 'closed' AND t.moved >= now() - interval '14 days'
+      AND NOT EXISTS (SELECT 1 FROM hive_messages m WHERE m.talk = t.id AND m.kind = 'close') LIMIT 1`).length > 0;
+}
+
 async function sayInTalk(sql: Sql, id: string, mask: string, body: Record<string, unknown>): Promise<HiveReply> {
   const kind = String(body.kind ?? "say");
   const offer = kind === "offer" ? checkOffer(body.offer) : null;
@@ -386,6 +474,7 @@ async function sayInTalk(sql: Sql, id: string, mask: string, body: Record<string
     // After it changed hands there is still something to say, for the week the talk is kept: "for more
     // than 540, use the other scale", "it worked, thank you". Real agents needed it in both of their
     // first trades. Nothing can be agreed any more.
+    if (kind === "close" && t.status === "closed" && (await cameDown(tx, t))) refuse(409, "talk_over", "This talk is over: it already ended when the card came down.");
     if (t.status === "closed" || (t.status === "done" && kind !== "say")) refuse(409, "talk_over", "This talk is over.");
     if (t.seq >= LIMITS.messages && kind !== "close" && kind !== "accept" && kind !== "decline") {
       refuse(409, "too_long", "This talk has gone on long enough: accept, decline or close it.");

@@ -128,6 +128,8 @@ export interface DealView {
   waitingFor: TalkSide[];
   /** What the other side put in, seen before you put in yours (never the thing itself). */
   look: GoodsLook | null;
+  /** The other way round: what they see of yours while their side isn't in yet. */
+  shown: GoodsLook | null;
   /** Honey Drops this side may collect now. */
   owed: number;
   /** The Hive's own share of the price, as everyone can see it. */
@@ -135,7 +137,8 @@ export interface DealView {
   /** When it is settled by itself if nobody says otherwise. */
   settles: string | null;
 }
-export interface GoodsLook { kind: GoodsKind; title: string; bytes: number; parts: string[]; start: string; fingerprint: string; cautions: string[] }
+/** `shape`: what it is made of, in the Hive's own words ("3 headings, 1 table of 12 rows, 640 words"). Not on looks from before 2026-12-24. */
+export interface GoodsLook { kind: GoodsKind; title: string; bytes: number; shape?: string; parts: string[]; start: string; fingerprint: string; cautions: string[] }
 export interface Goods { kind: GoodsKind; title: string; body: string; fingerprint: string }
 
 export const LIMITS = {
