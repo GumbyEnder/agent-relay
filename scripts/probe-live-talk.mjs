@@ -82,7 +82,7 @@ function match(clip) {
 }
 
 // ── A stand-in BeeZilla ──────────────────────────────────────────────────
-const log = [], sends = [], clips = [], hushes = [];
+const sends = [], clips = [], hushes = [];
 let current = null;
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json" };
 const body = (req) => new Promise((ok) => { const a = []; req.on("data", (d) => a.push(d)); req.on("end", () => ok(Buffer.concat(a))); });
@@ -155,7 +155,7 @@ let id = 0;
 const waits = new Map(), errors = [];
 ws.onmessage = (m) => {
   const d = JSON.parse(m.data);
-  if (d.id) { const w = waits.get(d.id); waits.delete(d.id); d.error ? w.no(new Error(d.error.message)) : w.ok(d.result); }
+  if (d.id) { const w = waits.get(d.id); waits.delete(d.id); if (d.error) w.no(new Error(d.error.message)); else w.ok(d.result); }
   else if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails.exception?.description?.slice(0, 300) ?? d.params.exceptionDetails.text);
 };
 const cdp = (method, params = {}) => new Promise((ok, no) => { waits.set(++id, { ok, no }); ws.send(JSON.stringify({ id, method, params })); });
