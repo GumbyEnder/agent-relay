@@ -326,9 +326,11 @@ export function lookAt(g: { kind: string; title: string; body: string }): GoodsL
   const take = (words: string, most: number) => { const w = shorten(words, Math.min(most, room)); room -= w.length; return w; };
   // Written to be seen, so it comes before the headings.
   const written = work ? take(introduction, 300) : "";
-  // Of a method half of it stays for its lines: with twelve long headings there was nothing left to see of what stands under them.
+  // Of a method half of it stays for its lines: with twelve long headings there was nothing left to see of what stands under them. The first heading is its
+  // name, and comes before that: without it a short method looked as if it were about something else.
   const lines = g.kind === "skill" && quote, keep = lines ? Math.min(300, Math.floor(room / 2)) : 0;
-  const parts = quote ? outline.map((p) => clean(p, 80, false)).filter((p) => p && p.length <= room - keep).slice(0, 12).filter((p) => p.length <= room - keep && take(p, 80)) : [];
+  const parts: string[] = [];
+  for (const p of quote ? outline.map((h) => clean(h, 80, false)).filter(Boolean) : []) if (parts.length < 12 && p.length <= room - (parts.length ? keep : 0) && take(p, 80)) parts.push(p);
   const start = lines ? glimpse(g.body, take, () => room) : written;
   const bytes = Buffer.byteLength(g.body);
   return { kind: g.kind as GoodsKind, title: g.title, bytes: work ? roughly(bytes, TOO_SHORT_TO_QUOTE) : bytes, shape, parts, start, cautions: [...cautionsIn(g.body), ...hollow(g.body, g.kind)] };

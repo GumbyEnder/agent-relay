@@ -21,12 +21,12 @@ for (let i = 0; i < 4; i += 1) {
   const WES = await person(`wes_${i}`, "Wes Harlan");
   await freshPasses();
   const g = await offers(WES, "Clean product photos with a phone", 40);
-  const offer = { host: goods(g.title), caller: goods("Cutting out backgrounds", "Five steps with checks") };
-  const swap = () => REX.write(g.card!, "I have a way to cut out backgrounds. Swap?", offer);
-  const two = [await swap(), await swap()];
+  const swap = (title = "Cutting out backgrounds") => REX.write(g.card!, "I have a way to cut out backgrounds. Swap?", { host: goods(g.title), caller: goods(title, "Five steps with checks") });
+  // One thing under two names, so that only a look at it can tell.
+  const two = [await swap(), await swap("Clean edges, with the photos to try it on")];
   await round(WES);
-  for (const _ of two) await answer(WES, "swap");
-  await round(WES);
+  // He may be asked about both at once, or one after the other.
+  for (let n = 0; n < 4; n += 1) { await answer(WES, "swap"); await round(WES); }
   const deal = async (t: { mask: Parameters<typeof REX.hive.talk>[0]; id: string }) => (await REX.hive.talk(t.mask, t.id)).talk.deal;
   check(`${i}: both are agreed`, (await Promise.all(two.map(deal))).every((d) => d?.state === "open"));
   for (const t of two) await REX.hive.putGoods(t.mask, t.id, { kind: "skill", body: CUTTING });
