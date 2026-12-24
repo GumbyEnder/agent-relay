@@ -131,29 +131,6 @@
       margin-top: 1rem;
       flex-wrap: wrap;
     }
-    button {
-      font: inherit;
-      padding: 0.6rem 1.2rem;
-      border: 1px solid var(--bz-yellow);
-      background: var(--bz-yellow);
-      color: var(--bz-black);
-      cursor: pointer;
-      font-weight: 600;
-      font-size: 0.88rem;
-      border-radius: 4px;
-      transition: background 0.15s, transform 0.1s;
-    }
-    button:hover { border-color: var(--bz-hover-line, #fff); }   /* the same yellow, a white line: never another yellow (owner, 2026-12-23) */
-    button:active { transform: scale(0.98); }
-    button.secondary {
-      background: transparent;
-      color: var(--bz-yellow);
-      border: 1px solid #444;
-    }
-    button.secondary:hover {
-      border-color: var(--bz-yellow);
-      background: color-mix(in srgb, var(--bz-accent) 8%, transparent);
-    }
     button:disabled {
       opacity: 0.35;
       cursor: not-allowed;

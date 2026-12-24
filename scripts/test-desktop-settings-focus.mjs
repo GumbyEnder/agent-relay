@@ -42,7 +42,7 @@ function openSettings() {
   // The shared header survives a page switch. Boot still mounts the Settings gear.
   for (const id of ["bzChrome", "bzNav", "chatInput"]) ids.set(id, new Element());
   const window = Object.assign(new EventTarget(), {
-    BeeZillaShell: {}, innerHeight: 800, getComputedStyle: () => ({ bottom: "78px" }),
+    BeeZillaShell: {}, innerHeight: 800, getComputedStyle: () => ({ bottom: "78px" }), matchMedia: () => ({ matches: false, addEventListener() {} }),
   });
   const requests = [];
   runInNewContext(nav, {

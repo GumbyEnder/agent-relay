@@ -13,7 +13,8 @@ in Advocate as well as in Open.
 2. **Share, on the board, has three ways:** With my business, With the world, By link. Each says how it
    stands now. Each asks first; stopping works at once.
 3. **The world sees one board, not whose it is.** Such a board has an address of its own and no name on
-   it, also on copies people make. The people in the business see it under its owner's name.
+   it, also on copies people make. The people in the business see it under its owner's name, on the
+   Inspiration page under [From your team](inspiration-in-three-panels.md).
 4. **What shows is what a board in Open shows** (`openBoards.ts` `openStateOf`): never the conversation,
    never "Who it serves".
 5. **By link works in Advocate too.** Until now only Open could share a page. It still asks every time.

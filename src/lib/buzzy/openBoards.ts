@@ -50,7 +50,8 @@
  * The desktop app (BZ_RUNTIME=local) has no one to share with: it says so, and Open is not
  * offered there.
  *
- *   GET  /api/buzzy/open-boards                              boards shared with everyone
+ *   GET  /api/buzzy/open-boards[?before=<next>]              boards shared with everyone, a page at a time; the first
+ *                                                            page also has those shared by my team and my business
  *   GET  /api/buzzy/open-boards/business                     boards shared with my business, by name
  *   GET  /api/buzzy/open-boards/<handle>/<board>             one shared board, read only
  *   GET  /api/buzzy/open-boards/<handle>/<board>/files/<id>  a file on that board
@@ -68,6 +69,8 @@ import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { leaveOut, SORT_MAX_CHARS } from "./privacySort";
 import { cleanWhiteboard, getWhiteboard, VERSIONS_KEPT, VERSIONS_MAX_DAYS, type CleanBoard, type WhiteboardCard, type WhiteboardState } from "./whiteboards";
+import { MADE_NAME } from "./fileNames";
+import { songTitleOf } from "./songNames";
 import { CONSUMER_ORIGIN } from "@/lib/product-hosts";
 import { APP_MODE_WORDS, modeWhere } from "./appMode";
 import { PRIVATE_TITLE, workOnly } from "./privacyFirst";
@@ -79,7 +82,7 @@ export const MODE_NAMES: Record<PrivacyMode, string> = { advocate: "Advocate", l
 /** Every deployment starts on Advocate: nobody shares until they say yes. */
 export const DEFAULT_MODE: PrivacyMode = "advocate";
 
-/** How many shared boards one list shows, newest first. */
+/** How many shared boards one answer holds, newest first; `next` asks for the ones after them, without end. */
 export const LIST_MAX = 60;
 /** Boards one person may build on in all. A build is a new conversation; this is plenty. */
 export const MAX_BUILDS = 500;
@@ -356,8 +359,11 @@ const STEP_KINDS = new Set([
 const FILE_NAME = /\.(?:png|jpe?g|gif|webp|avif|mp3|m4a|aac|wav|ogg|flac|mp4|webm|mov|glb|gltf|pdf|docx?|xlsx?|pptx?|csv|txt|md)$/i;
 const plain = (c: OpenCard) => !c.title.trim() || PLAIN_NAME.test(c.title.trim());
 
-/** "kyber-1-drone.png" says "Kyber 1 drone"; a camera's or a maker's number ("IMG_2034.png") says nothing. */
+/** "falcon-1-drone.png" says "Falcon 1 drone"; a camera's or a maker's number ("IMG_2034.png") says nothing. */
 function fileInWords(name: string): string {
+  if (MADE_NAME.test(name)) return "";
+  const song = songTitleOf(name);
+  if (song) return song;
   const words = name.replace(FILE_NAME, "").replace(/[-_.\s]+/g, " ").replace(/(?<!\S)(?=\S*\d)\S{8,}/g, "").replace(/\s+/g, " ").trim();
   const left = words.replace(/(?<!\S)(?:img|image|dsc|pxl|photo|picture|screen ?shot|pasted|untitled|download|file|frame|video|audio|beezilla)(?!\S)/gi, "");
   return /\p{L}{3,}/u.test(left) ? words.charAt(0).toUpperCase() + words.slice(1) : "";
@@ -372,10 +378,28 @@ function titleFor(cards: OpenCard[]): string {
   const named = cards.filter((c) => !plain(c));
   const work = named.filter((c) => !STEP_KINDS.has(c.kind.toLowerCase()));
   const said = (list: OpenCard[]) => list.find((c) => !FILE_NAME.test(c.title.trim()))?.title;
-  return clip((said(work) || work.map((c) => fileInWords(c.title.trim())).find(Boolean) || said(named) || "Idea Board").trim(), 80);
+  return clip((said(work) || work.map((c) => fileInWords(c.title.trim())).find(Boolean) || said(named) || A_THING[kindsOf(cards)[0] ?? ""] || "Idea Board").trim(), 80);
 }
 /** The names on a board that say something, for its card in a list. */
-const namesOn = (cards: OpenCard[]) => cards.filter((c) => !plain(c)).map((c) => c.title.trim()).slice(0, 4);
+const namesOn = (cards: OpenCard[]) => cards.filter((c) => !plain(c) && !MADE_NAME.test(c.title.trim())).map((c) => c.title.trim()).slice(0, 4);
+
+/**
+ * The kinds of work on a board, in the board's own order: what Inspiration's filters (All, Pictures, Videos, Music,
+ * 3D, Documents) go by, across everything on the page (owner, 2026-12-23: "you can say all or music across all those
+ * panels"). A card that holds a file is what its file is.
+ */
+const A_THING: Record<string, string> = { photo: "A picture", video: "A video", audio: "A song", "3d": "A 3D model" };
+function kindsOf(cards: OpenCard[]): string[] {
+  const kinds = cards.map((c) => {
+    const what = c.file !== undefined && c.type ? c.type.toLowerCase() : c.kind.toLowerCase();
+    return /^(?:image\/|photo$|image$|picture$)/.test(what) ? "photo"
+      : /^(?:video\/|video$)/.test(what) ? "video"
+      : /^(?:audio\/|audio$|music$|track$)/.test(what) ? "audio"
+      : /^(?:model\/|3d$|model$)/.test(what) ? "3d"
+      : /^(?:document|doc|sheet|spreadsheet|slides|presentation|pdf)$/.test(what) ? "document" : "";
+  });
+  return [...new Set(kinds.filter(Boolean))];
+}
 /** Is there anything to see? A chat card and "How it works" hold only what stays private. */
 const hasWork = (cards: OpenCard[]) => cards.some((c) => !/^(?:chat|ask|trace)$/i.test(c.kind));
 
@@ -481,7 +505,8 @@ interface SharedRow {
   open_handle: string;
   name: string | null;
 }
-const stateOf = (v: unknown) => (typeof v === "string" ? JSON.parse(v) : v) as WhiteboardState;
+const jsonOf = (v: unknown): unknown => (typeof v === "string" ? JSON.parse(v) : v);
+const stateOf = (v: unknown) => jsonOf(v) as WhiteboardState;
 
 // ── who sees which board ─────────────────────────────────────────────────
 // Three ways to be let in, each written once as SQL about named columns, so that a list, one board,
@@ -515,29 +540,51 @@ const mayName = (owner: string, board: string, viewer: string) =>
 /** A board shared on its own is a conversation's: once that is gone, so is the sharing. */
 const ofConversation = "JOIN buzzy_sessions c ON c.id = w.session_id AND c.user_id = w.user_id";
 
+/** Where the next page starts: after this board, as `<when it changed, to the microsecond>~<its id>`. */
+const NEXT_RE = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6})~([A-Za-z0-9_-]{1,80})$/;
+
 /**
- * Boards shared with everyone right now, newest first: those of people in Open, and single ones. Not
- * the viewer's own unless asked for, and never one their own business shares with them: that is
- * listed for them with its owner's name (businessRows), and a board is shown once.
+ * A board can be a megabyte and a list holds sixty, so a list takes only what its cards show of each: what kind of
+ * thing it is, its name and its file. `state` is a column, never something a person typed.
  */
-async function sharedRows(sql: Sql, limit: number, viewerId: string, withMine = false): Promise<SharedRow[]> {
+const briefCards = (state: string) => `(SELECT jsonb_agg(jsonb_build_object('id', c.v->'id', 'kind', c.v->'kind', 'title', left(c.v->>'title', 200),
+    'url', left(c.v->>'url', 200), 'contentType', c.v->'contentType') ORDER BY c.n)
+  FROM jsonb_array_elements(CASE jsonb_typeof(${state}->'cards') WHEN 'array' THEN ${state}->'cards' ELSE '[]'::jsonb END) WITH ORDINALITY AS c(v, n))`;
+const briefState = (state: string) => `jsonb_build_object('cards', ${briefCards(state)})`;
+
+/**
+ * Boards shared with everyone right now, newest first: those of people in Open, and single ones. Never one their
+ * own business shares with the viewer: that is listed for them with its owner's name (businessRows), and a board is
+ * shown once. `except` and `only` are people in Open, by name: a single board shared with the world says nobody's
+ * name, so it is never sorted by whose team its owner is on either. `notMine` leaves out the viewer's own.
+ */
+async function sharedRows(
+  sql: Sql, limit: number, viewerId: string,
+  pick: { notMine?: boolean; except?: string[]; only?: string[]; before?: string; brief?: boolean } = {},
+): Promise<Array<SharedRow & { at: string }>> {
+  const from = NEXT_RE.exec(pick.before ?? "");
   return await sql.query(`
-    SELECT b.* FROM (
-      SELECT w.user_id, w.session_id, w.state, w.rev, w.updated_at, p.open_handle, u.name
+    SELECT b.user_id, b.session_id, b.rev, b.updated_at, b.open_handle, b.name, ${pick.brief ? briefState("b.state") : "b.state"} AS state,
+      to_char(b.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS at
+    FROM (
+      SELECT w.user_id, w.session_id, w.state, w.rev, w.updated_at, p.open_handle, u.name, false AS single
       FROM buzzy_privacy_mode p
       JOIN buzzy_whiteboards w ON w.user_id = p.user_id
       LEFT JOIN "user" u ON u.id = w.user_id
       WHERE p.mode = 'open' AND p.open_since IS NOT NULL AND p.open_handle IS NOT NULL AND w.card_count > 0
       UNION ALL
-      SELECT w.user_id, w.session_id, w.state, w.rev, w.updated_at, s.handle AS open_handle, NULL AS name
+      SELECT w.user_id, w.session_id, w.state, w.rev, w.updated_at, s.handle AS open_handle, NULL AS name, true AS single
       FROM buzzy_board_sharing s
       JOIN buzzy_whiteboards w ON w.user_id = s.user_id AND w.session_id = s.session_id ${ofConversation}
       WHERE ${inWorld("s")} AND NOT ${inOpen("s.user_id")} AND w.card_count > 0
     ) b
-    WHERE (${withMine ? "true" : "b.user_id <> $2"})
+    WHERE (NOT $3::boolean OR b.user_id <> $2)
+      AND (b.single OR b.user_id <> ALL($4::text[]))
+      AND ($5::text[] IS NULL OR (NOT b.single AND b.user_id = ANY($5::text[])))
+      AND ($6::timestamp IS NULL OR (b.updated_at, b.session_id) < ($6::timestamp AT TIME ZONE 'UTC', $7::text))
       AND NOT EXISTS (SELECT 1 FROM buzzy_board_sharing s WHERE s.user_id = b.user_id AND s.session_id = b.session_id AND ${inBusiness("s", "$2")})
-    ORDER BY b.updated_at DESC
-    LIMIT $1`, [limit, viewerId]) as unknown as SharedRow[];
+    ORDER BY b.updated_at DESC, b.session_id DESC
+    LIMIT $1`, [limit, viewerId, pick.notMine ?? false, pick.except ?? [], pick.only ?? null, from?.[1] ?? null, from?.[2] ?? ""]) as unknown as Array<SharedRow & { at: string }>;
 }
 
 /** In a business people go by their whole name. An email never stands in for one. */
@@ -546,7 +593,7 @@ const ownName = (name: unknown) => { const s = clip(name, 80).trim(); return s &
 /** Boards the people whose team this person is on share with their business, newest first, each under its owner's own name. */
 async function businessRows(sql: Sql, limit: number, viewerId: string): Promise<SharedRow[]> {
   return await sql.query(`
-    SELECT w.user_id, w.session_id, w.state, w.rev, w.updated_at, s.handle AS open_handle,
+    SELECT w.user_id, w.session_id, ${briefState("w.state")} AS state, w.rev, w.updated_at, s.handle AS open_handle,
       u.name
     FROM buzzy_team_members m
     JOIN buzzy_board_sharing s ON s.user_id = m.owner_user_id
@@ -579,8 +626,8 @@ async function sharedOne(sql: Sql, handle: string, boardId: string, viewerId: st
 
 /** Where one shared board's files are read from (readFile checks, every time, that it is still shared). */
 const filesBase = (r: SharedRow) => `/api/buzzy/open-boards/${r.open_handle}/${r.session_id}`;
-const shows = (c: OpenCard, what: "image" | "video") => c.file !== undefined &&
-  (c.type ? c.type.startsWith(what + "/") : (what === "image" ? /^(photo|image|picture)$/i : /^video$/i).test(c.kind));
+const shows = (c: OpenCard, what: "image" | "video" | "audio") => c.file !== undefined &&
+  (c.type ? c.type.startsWith(what + "/") : (what === "image" ? /^(photo|image|picture)$/i : what === "video" ? /^video$/i : /^(audio|music|track)$/i).test(c.kind));
 
 /**
  * What a shared board shows itself with: the newest picture made on it, else the first picture on
@@ -588,13 +635,15 @@ const shows = (c: OpenCard, what: "image" | "video") => c.file !== undefined &&
  * should try to find an image wherever possible. So if you made a single image in something, it
  * should use that image."
  */
-function coverOf(cards: OpenCard[], base: string): { picture?: string; video?: string } {
+function coverOf(cards: OpenCard[], base?: string): { picture?: string; video?: string } {
+  // Without a shared board's address these are my own files, on my own copy.
+  const at = (c: OpenCard) => base ? `${base}/files/${c.file}` : `/api/buzzy/assets/${c.file}`;
   const pictures = cards.filter((c) => shows(c, "image"));
   const made = pictures.filter((c) => /^(output|end)$/i.test(c.kind));
   const lead = made[made.length - 1] ?? pictures[0];
-  if (lead) return { picture: `${base}/files/${lead.file}` };
+  if (lead) return { picture: at(lead) };
   const film = cards.find((c) => shows(c, "video"));
-  return film ? { video: `${base}/files/${film.file}` } : {};
+  return film ? { video: at(film) } : {};
 }
 
 function summaryOf(r: SharedRow, viewerId: string, open: OpenState = openStateOf(stateOf(r.state))) {
@@ -606,10 +655,33 @@ function summaryOf(r: SharedRow, viewerId: string, open: OpenState = openStateOf
     cards: open.cards.length,
     files: open.cards.filter((c) => c.file !== undefined).length,
     titles: namesOn(open.cards),
+    kinds: kindsOf(open.cards),
     ...coverOf(open.cards, filesBase(r)),
+    ...songOf(open.cards, filesBase(r)),
     updatedAt: iso(r.updated_at),
     mine: r.user_id === viewerId,
   };
+}
+
+/** The first song on it, to play on its card. */
+function songOf(cards: OpenCard[], base: string): { song?: { url: string; title: string } } {
+  const c = cards.find((x) => shows(x, "audio"));
+  if (!c) return {};
+  const said = c.title.trim();
+  return { song: { url: `${base}/files/${c.file}`, title: clip((plain(c) ? "" : FILE_NAME.test(said) ? fileInWords(said) : said) || "A song", 80) } };
+}
+
+/** The people I share a team with: whoever's account I was let into or let into mine, and the others in it. */
+async function teamOf(sql: Sql, userId: string): Promise<string[]> {
+  const rows = await sql<{ who: string }>`
+    WITH mine AS (
+      SELECT ${userId}::text AS account
+      UNION SELECT owner_user_id FROM buzzy_team_members WHERE member_user_id = ${userId} AND status = 'active'
+    )
+    SELECT account AS who FROM mine WHERE account <> ${userId}
+    UNION SELECT t.member_user_id FROM buzzy_team_members t JOIN mine ON mine.account = t.owner_user_id
+      WHERE t.status = 'active' AND t.member_user_id IS NOT NULL AND t.member_user_id <> ${userId}`;
+  return rows.map((r) => r.who);
 }
 
 /** A card as a page shows it: the file by an address that checks, every time, that it is still shared. */
@@ -878,27 +950,34 @@ async function sendBack(sql: Sql, userId: string, buildId: string, body: unknown
 
 async function listBuilds(sql: Sql, userId: string): Promise<Reply> {
   const rows = await sql.query(`
-    SELECT b.id, b.board_id, b.source_title, b.created_at, n.title,
+    SELECT b.id, b.board_id, b.source_title, b.created_at, w.updated_at AS changed_at, n.title,
       CASE WHEN ${mayName("b.source_user_id", "b.source_board_id", "$1")} THEN u.name END AS owner_name,
+      ${briefCards("w.state")} AS cards,
       ${maySee("b.source_user_id", "b.source_board_id", "$1")} AS sharing,
       c.id AS change_id, c.status AS change_status, c.summary AS change_summary, c.updated_at AS change_updated_at
     FROM buzzy_board_builds b
     LEFT JOIN "user" u ON u.id = b.source_user_id
     JOIN buzzy_sessions n ON n.id = b.board_id AND n.user_id = b.user_id
+    LEFT JOIN buzzy_whiteboards w ON w.session_id = b.board_id AND w.user_id = b.user_id
     LEFT JOIN LATERAL (
       SELECT id, status, summary, updated_at FROM buzzy_board_changes
       WHERE build_id = b.id AND status <> 'replaced' ORDER BY updated_at DESC LIMIT 1
     ) c ON true
     WHERE b.user_id = $1
     ORDER BY b.created_at DESC
-    LIMIT 100`, [userId]) as unknown as Array<{ id: string; board_id: string; source_title: string; created_at: unknown;
+    LIMIT 100`, [userId]) as unknown as Array<{ id: string; board_id: string; source_title: string; created_at: unknown; changed_at: unknown; cards: unknown;
     owner_name: string | null; title: string | null; sharing: boolean;
     change_id: string | null; change_status: string | null; change_summary: string | null; change_updated_at: unknown }>;
   const out = [];
   for (const r of rows) {
+    const cards = openStateOf({ cards: jsonOf(r.cards) as WhiteboardCard[] }).cards;
     out.push({
       id: r.id,
       board: r.board_id,
+      titles: namesOn(cards),
+      kinds: kindsOf(cards),
+      ...coverOf(cards),
+      updatedAt: iso(r.changed_at ?? r.created_at),
       title: clip(r.title, 120) || "Built on: " + r.source_title,
       sourceTitle: r.source_title,
       owner: shownName(r.owner_name),
@@ -1291,7 +1370,7 @@ async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise
   }
   const built = new Set((await sql<{ source_user_id: string; source_board_id: string }>`
     SELECT source_user_id, source_board_id FROM buzzy_board_builds WHERE user_id = ${userId}`).map((b) => b.source_user_id + "\u0000" + b.source_board_id));
-  const pool = (await sharedRows(sql, OPPORTUNITY_POOL, userId)).filter((r) => !built.has(r.user_id + "\u0000" + r.session_id));
+  const pool = (await sharedRows(sql, OPPORTUNITY_POOL, userId, { notMine: true, except: await teamOf(sql, userId) })).filter((r) => !built.has(r.user_id + "\u0000" + r.session_id));
   const docs = pool.map((r) => {
     const open = openStateOf(stateOf(r.state));
     const title = titleFor(open.cards);
@@ -1323,7 +1402,9 @@ async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise
       cards: d.open.cards.length,
       files: d.open.cards.filter((c) => c.file !== undefined).length,
       titles: namesOn(d.open.cards),
+      kinds: kindsOf(d.open.cards),
       ...coverOf(d.open.cards, filesBase(d.r)),
+      ...songOf(d.open.cards, filesBase(d.r)),
       words: shared.slice(0, 5),
       why: `You both work on ${list(shared.slice(0, 3))}.`,
       score: Math.round(score * 1000) / 1000,
@@ -1348,6 +1429,7 @@ export async function openBoardsRoute(
   rest: string,
   body: unknown,
   env: Record<string, string | undefined> = process.env,
+  before = "",
 ): Promise<Reply> {
   const parts = rest.split("/").filter((p) => p !== "");
   const want = (m: string) => (method === m ? null : reply(405, { ok: false, error: `Use ${m}.`, code: "method_not_allowed" }));
@@ -1377,27 +1459,40 @@ export async function openBoardsRoute(
   if (!gate.ok) return gate.reply;
   const mode = gate.mode;
 
+  const inMyBusiness = (r: SharedRow) => {
+    const open = openStateOf(stateOf(r.state));
+    return hasWork(open.cards) ? [{ ...summaryOf(r, userId, open), owner: ownName(r.name) }] : [];
+  };
   if (parts.length === 0) {
     const bad = want("GET"); if (bad) return bad;
-    const rows = await sharedRows(sql, LIST_MAX, userId, true);
+    if (before && !NEXT_RE.test(before)) return reply(400, { ok: false, error: "There is no such page.", code: "bad_page" });
+    // My team's own shared boards are listed apart ("From your team"), once, with the first page: what is shared
+    // with the business I am in, under its owner's whole name, and the boards of teammates who are in Open.
+    const team = await teamOf(sql, userId);
+    const rows = await sharedRows(sql, LIST_MAX, userId, { except: team, before, brief: true });
+    const theirs = before || !team.length ? [] : await sharedRows(sql, LIST_MAX, userId, { only: team, brief: true });
+    const business = before ? [] : await businessRows(sql, LIST_MAX, userId);
+    const listed = (r: SharedRow) => {
+      const open = openStateOf(stateOf(r.state));
+      return hasWork(open.cards) ? [summaryOf(r, userId, open)] : [];
+    };
+    const last = rows.length === LIST_MAX ? rows[rows.length - 1]! : null;
     const myShared = mode.sharing
       ? Number((await sql<{ n: string | number }>`
           SELECT count(*) AS n FROM buzzy_whiteboards WHERE user_id = ${userId} AND card_count > 0
             AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(state->'cards') = 'array' THEN state->'cards' END) c WHERE lower(btrim(COALESCE(c->>'kind', ''))) NOT IN ('person', 'trace'))`)[0]?.n ?? 0)
       : 0;
-    return reply(200, { ok: true, mode: mode.mode, sharing: mode.sharing, myShared, boards: rows.flatMap((r) => {
-      const open = openStateOf(stateOf(r.state));
-      return hasWork(open.cards) ? [summaryOf(r, userId, open)] : [];
-    }) });
+    return reply(200, {
+      ok: true, mode: mode.mode, sharing: mode.sharing, myShared, boards: rows.flatMap(listed),
+      next: last ? `${last.at}~${last.session_id}` : null,
+      inTeam: team.length > 0, team: [...business.flatMap(inMyBusiness), ...theirs.flatMap(listed)],
+    });
   }
 
   if (parts[0] === "business" && parts.length === 1) {
     const bad = want("GET"); if (bad) return bad;
     const rows = await businessRows(sql, LIST_MAX, userId);
-    return reply(200, { ok: true, boards: rows.flatMap((r) => {
-      const open = openStateOf(stateOf(r.state));
-      return hasWork(open.cards) ? [{ ...summaryOf(r, userId, open), owner: ownName(r.name) }] : [];
-    }) });
+    return reply(200, { ok: true, boards: rows.flatMap(inMyBusiness) });
   }
 
   if (parts[0] === "opportunities" && parts.length === 1) {

@@ -205,7 +205,7 @@ const scheduledAt = nitro.indexOf('"/api/buzzy/scheduled/run"');
 const scheduledBlock = nitro.slice(scheduledAt, scheduledAt + 2500);
 const scheduledRun = readFileSync(new URL("../src/lib/buzzy/scheduledRun.ts", import.meta.url), "utf8");
 check(
-  scheduledAt > -1 && scheduledBlock.includes("runScheduledJob(sql, job, { turn: chatLoop })") &&
+  scheduledAt > -1 && scheduledBlock.includes("runScheduledJob(sql, job, { turn: chatLoop, start: startRun })") &&
     scheduledRun.includes("jobId: null") && scheduledRun.includes("sessionId: null"),
   "the scheduled run still calls chatLoop with neither id — it mints and runs straight to the draft",
 );

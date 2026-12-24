@@ -171,6 +171,9 @@ export const TOOL_ARGUMENT_SCHEMAS: Record<string, JsonSchemaObject> = {
     properties: {
       prompt: { type: "string", minLength: 1, maxLength: 4000 },
       seconds: { type: "number", minimum: 1, maximum: 600 },
+      genre: { type: "string", maxLength: 60 },
+      instrument: { type: "string", maxLength: 60 },
+      vocals: { type: "boolean" },
     },
     required: ["prompt"],
   },
@@ -325,6 +328,17 @@ export const TOOL_ARGUMENT_SCHEMAS: Record<string, JsonSchemaObject> = {
     required: ["title", "content"],
   },
   add_idea_board_card: {
+    type: "object",
+    properties: {
+      title: { type: "string", minLength: 1, maxLength: 300 },
+      body: { type: "string", maxLength: 20_000 },
+    },
+    required: ["title"],
+  },
+  // CR-40 (#594), answer (b): the chat-turn note. Same scale as the card above;
+  // the word and sentence limits are enforced in modelBoardStep (boardPilot.ts),
+  // which is where the refusal wording lives.
+  add_idea_board_note: {
     type: "object",
     properties: {
       title: { type: "string", minLength: 1, maxLength: 300 },

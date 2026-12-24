@@ -41,6 +41,13 @@ app.
    `privacy.js` keeps trying, on the next pages too, until the account has it or something else is
    chosen.
 
+9. **No mail.** A document someone approved for sending stays here, also when it would go to their own
+   address: `mailGate.ts` asks for the mode before it reads anything else, and the receipt says Lockdown
+   is why. When a teammate presses Approve, both modes count: the account's and the teammate's.
+10. **A flow on a schedule is the flow.** It starts the way the Run button starts it, on the person's own
+   AI in Lockdown; one with web steps is refused, and its row in Scheduled says so. A note the chat adds
+   to the Idea Board is put there by the page itself and goes nowhere, so Lockdown leaves it alone.
+
 ## What Lockdown does not do
 
 - **A model that is down is not replaced.** It is tried again, so more turns end with "try again".
@@ -63,7 +70,7 @@ app.
   cloud account.
 
 **In the code:** `lockdown.ts`, `theirAi.ts`, `voiceAccount.ts`, `cloudSyncLocal.ts`, `cloudSyncCloud.ts`, `sessions.ts`,
-`music.ts`, `scheduledRun.ts`, `videoBookJob.ts`, `pageAnalytics.ts` in `src/lib/buzzy`; the words in
+`music.ts`, `mailGate.ts`, `scheduledRun.ts`, `videoBookJob.ts`, `pageAnalytics.ts` in `src/lib/buzzy`; the words in
 `openBoards.ts` (`MODE_WORDS`) and `public/buzzy/privacy.js`.
 
 **Checks:** `scripts/test-sweep-lockdown-*`, `test-sweep-scheduled-lockdown.ts`,

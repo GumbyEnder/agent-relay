@@ -35,17 +35,17 @@
   var SVGNS = "http://www.w3.org/2000/svg";
   var ICONS = {
     api: "M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4",
-    browser: "M12 3a9 9 0 100 18 9 9 0 000-18zM3.6 9h16.8M3.6 15h16.8M12 3c2.3 2.5 3.5 5.5 3.5 9s-1.2 6.5-3.5 9c-2.3-2.5-3.5-5.5-3.5-9s1.2-6.5 3.5-9z",
+    browser: "M12 2.5L20.2 7.25V16.75L12 21.5L3.8 16.75V7.25ZM4 12H20M12 2.5L8 8V16L12 21.5L16 16V8Z",
     close: "M6 6l12 12M18 6L6 18",
     back: "M15 5l-7 7 7 7",
     forward: "M9 5l7 7-7 7",
-    reload: "M20 11a8 8 0 10-2.3 5.7M20 4v7h-7",
+    reload: "M20 12L16.5 18.5H7.5L4 12L7.5 5.5H16M12.5 2L16.5 5.5L12.5 9",
     stop: "M7 7h10v10H7z",
     play: "M7 4.5v15l13-7.5z",
     trash: "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13",
     plus: "M12 5v14M5 12h14",
-    server: "M4 5h16v6H4zM4 13h16v6H4zM7.5 8h.01M7.5 16h.01",
-    eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6z"
+    server: "M4 5h16v6H4zM4 13h16v6H4zM7.4 8h.2v.01h-.2zM7.4 16h.2v.01h-.2z",
+    eye: "M2.5 12L7.5 6H16.5L21.5 12L16.5 18H7.5ZM12 9.4L14.25 10.7V13.3L12 14.6L9.75 13.3V10.7Z"
   };
   function icon(name, cls) {
     var s = document.createElementNS(SVGNS, "svg");

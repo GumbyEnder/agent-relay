@@ -17,9 +17,11 @@ import { noLocalAi } from "./localAi";
 import { dueScheduledJobs, markScheduledRun, type DueJob } from "./scheduled";
 import { runScheduledJob } from "./scheduledRun";
 
-type Turn = Parameters<typeof runScheduledJob>[2]["turn"];
+type How = Parameters<typeof runScheduledJob>[2];
+/** A job that is a saved flow's schedule starts that flow, as on the website. */
+const startFlow: How["start"] = async (userId, graphId) => (await import("./runner")).startRun(userId, graphId);
 
-export async function localScheduleRound(sql: Sql, turn: Turn): Promise<{ ran: number; missed: number }> {
+export async function localScheduleRound(sql: Sql, turn: How["turn"], start = startFlow): Promise<{ ran: number; missed: number }> {
   if (noLocalAi()) return { ran: 0, missed: 0 };
   const old = await sql<DueJob>`
     SELECT id, user_id, company_id, name, prompt, cadence, day_of_week, day_of_month, at_minute, time_zone
@@ -29,7 +31,7 @@ export async function localScheduleRound(sql: Sql, turn: Turn): Promise<{ ran: n
   for (; ran < 20; ran++) {
     const [job] = await dueScheduledJobs(sql, 1);
     if (!job) break;
-    await runScheduledJob(sql, job, { turn });
+    await runScheduledJob(sql, job, { turn, start });
   }
   return { ran, missed: old.length };
 }

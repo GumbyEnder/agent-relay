@@ -76,7 +76,7 @@
     var yes = document.createElement("button");
     yes.type = "button";
     yes.className = "bz-key-anyway";
-    yes.style.cssText = "background:none;border:0;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer";
+    yes.setAttribute("data-bz-icon", "send");
     yes.textContent = "Send anyway";
     yes.addEventListener("click", function () { row.hidden = true; row.textContent = ""; send(); });
     row.appendChild(yes);

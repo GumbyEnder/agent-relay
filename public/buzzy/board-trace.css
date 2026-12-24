@@ -11,16 +11,14 @@
   background: #0d1016;
   border-color: #263044;
 }
-.wb-tr-top { display: flex; align-items: center; gap: 4px; margin-bottom: 2px; }
+/* The two arrows stand beside the box's name and the command under it, so their height is not added to the box's: a
+   taller box leaves the next card no room beside the conversation, and the board moves to show that card lower down. */
+.wb-tr-top { display: flex; align-items: flex-start; gap: 4px; height: 16px; margin-bottom: 2px; }
+.wb-tr-top > .wb-cico, .wb-tr-top > .wb-ckind { align-self: center; }
 .wb-tr-top .wb-ckind { font-size: 0.62rem; }
 .wb-tr-nav { display: inline-flex; align-items: center; gap: 2px; font-size: 0.6rem; color: var(--ob-muted); font-weight: 600; letter-spacing: 0; text-transform: none; }
-.wb-tr-nav button {
-  width: 16px; height: 16px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
-  background: transparent; border: 1px solid #2c3546; border-radius: 4px; color: var(--ob-text); font: inherit; font-size: 0.7rem; line-height: 1; cursor: pointer;
-}
-.wb-tr-nav button:hover:not([disabled]), .wb-tr-nav button:focus-visible { border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); outline: none; }
 .wb-tr-nav button[disabled] { opacity: 0.35; cursor: default; }
-.wb-tr-q { font-size: 0.5rem; line-height: 1.3; color: #9aa3b2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 0 3px; }
+.wb-tr-q { font-size: 0.5rem; line-height: 1.3; color: #9aa3b2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 calc(var(--btn-h) * 2 + 28px) calc(var(--btn-h) - 28px) 0; }
 .wb-tr-host { position: relative; }
 .wb-tr-svg { display: block; width: 100%; height: auto; overflow: visible; }
 .wb-tr-hint { position: absolute; right: 2px; bottom: -1px; font-size: 0.45rem; color: #6d7686; pointer-events: none; }
@@ -104,13 +102,14 @@
 }
 .wb-pickpic { display: grid; gap: 6px; margin-top: 6px; }
 .wb-pickpic-q { margin: 0; font-size: 0.8rem; color: #c4c9d0; }
-.wb-pickpic button, .wb-picform button.wb-picgo {
+.wb-pickpic button {
   display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; text-align: left;
   background: transparent; border: 1px solid var(--ob-card-edge); border-radius: 9px; color: var(--ob-text);
   font: inherit; font-size: 0.85rem; cursor: pointer;
 }
 .wb-pickpic button:hover, .wb-pickpic button:focus-visible { border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); outline: none; }
 .wb-pickpic button svg { width: 16px; height: 16px; flex: none; }
+.wb-picform .wb-picgo { width: 100%; }
 .wb-picform { display: grid; gap: 6px; margin-top: 6px; }
 .wb-picform textarea {
   width: 100%; min-height: 58px; resize: vertical; box-sizing: border-box; padding: 6px 8px;
@@ -125,12 +124,9 @@
   border: 1px solid var(--ob-card-edge); border-radius: 7px; font: inherit; font-size: 0.78rem; text-transform: none; letter-spacing: 0; font-weight: 500;
 }
 .wb-picnote { margin: 0; font-size: 0.68rem; color: #8b93a1; }
-.wb-picform .wb-picgo { justify-content: center; border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); font-weight: 700; }
 .wb-picform .wb-picgo[disabled] { opacity: 0.5; cursor: default; }
 .wb-pichead { display: flex; align-items: center; gap: 6px; font-size: 0.72rem; font-weight: 700; color: var(--ob-muted); text-transform: uppercase; letter-spacing: 0.05em; }
 .wb-pichead span { flex: 1 1 auto; }
-.wb-picx { width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: 1px solid var(--ob-card-edge); border-radius: 6px; color: var(--ob-text); cursor: pointer; }
-.wb-picx:hover, .wb-picx:focus-visible { border-color: var(--ob-yellow); outline: none; }
 .wb-picx svg { width: 12px; height: 12px; }
 .wb-picerr { margin: 0; font-size: 0.75rem; color: var(--ob-red, #e07a7a); }
 
@@ -138,25 +134,8 @@
 .wb-imgwrap { position: relative; }
 /* While its form is open, the picture stays a preview so the form fits on the board. */
 .wb-card.wb-k-image:has(.wb-picform) .wb-imgwrap .wb-img { max-height: 150px; object-fit: contain; }
-.wb-imgedit {
-  position: absolute; top: 6px; right: 6px; z-index: 2; display: inline-flex; align-items: center; gap: 4px;
-  padding: 3px 9px; border-radius: 999px; font: inherit; font-size: 0.74rem; font-weight: 700; cursor: pointer;
-  background: rgba(10, 12, 16, 0.55); color: rgba(255, 255, 255, 0.72); border: 1px solid rgba(255, 255, 255, 0.28);
-  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
-}
-.wb-imgedit svg { width: 12px; height: 12px; }
-.wb-card .wb-imgwrap .wb-imgedit { color: #f4f6fa !important; }
-.wb-card .wb-imgwrap .wb-imgedit svg { stroke: currentColor; fill: none; }
-/* The site draws every button as a hexagon with its colours read once (shapes.js): lit, the button
-   takes the accent through the same colours, so the change shows while the pointer is there. */
-.wb-card .wb-imgwrap:hover .wb-imgedit, .wb-card .wb-imgwrap .wb-imgedit:focus-visible {
-  background: var(--ob-yellow, #ffc107) !important; color: var(--bz-accent-ink, #141414) !important; border-color: var(--ob-yellow, #ffc107);
-  --bz-outline-fill: var(--ob-yellow, #ffc107) !important;
-  --bz-outline-stroke: var(--ob-yellow, #ffc107) !important;
-  --bz-outline-underlay: var(--ob-yellow, #ffc107) !important;
-  --bz-outline-image: none !important;
-  outline: none;
-}
+/* "Edit" on a picture: the lesser button (buttons.css), in the picture's top right corner, the one it keeps. */
+.wb-imgedit { position: absolute; top: 6px; right: 6px; z-index: 2; }
 
 /* While the picture maker works: a bright line runs round and round the card's edge */
 .wb-busyline { position: absolute; inset: -3px; width: calc(100% + 6px); height: calc(100% + 6px); pointer-events: none; overflow: visible; z-index: 3; }
@@ -173,13 +152,8 @@
 }
 .wb-card.wb-tinted.wb-r-chat .wb-chat-bar { background: color-mix(in srgb, var(--wb-tint) 30%, transparent); }
 .wb-card.wb-tinted.wb-words .wb-words-t { color: color-mix(in srgb, var(--wb-tint) 80%, #ffffff); }
-.wb-menu-colours { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 10px 8px; max-width: 216px; }
-/* Swatches: the site's hexagon (shapes.css), small, with no label room. */
-.wb-menu-colours button {
-  width: 26px; height: 20px; padding: 0 !important; padding-inline: 0 !important; border: 2px solid rgba(255, 255, 255, 0.18); cursor: pointer;
-}
-.wb-menu-colours button:hover, .wb-menu-colours button:focus-visible { border-color: #fff; outline: none; transform: scale(1.1); }
-.wb-menu-colours button.wb-on { border-color: #fff; box-shadow: 0 0 0 2px var(--ob-yellow, #ffc107); }
+.wb-menu-colours { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 10px 8px; max-width: 216px; }
+.wb-menu-colours button { cursor: pointer; outline: none; }   /* their shape and size: shapes.css */
 .wb-menu-colours button.wb-nocolour { background: repeating-linear-gradient(45deg, #2b2f36 0 3px, #1a1c20 3px 6px); }
 .wb-menu-label { padding: 6px 12px 2px; font-size: 0.66rem; font-weight: 700; color: var(--ob-muted); text-transform: uppercase; letter-spacing: 0.06em; }
 

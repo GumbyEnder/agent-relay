@@ -23,6 +23,7 @@ import type { Sql } from "@/lib/db";
 import { chatCompletionFull, sameModelNow, sameModelOnly, withSameModelOnly } from "./llm";
 import { newTurnId, withUsageTurn } from "./usageLedger";
 import { lockdownNow } from "./lockdown";
+import { fileTitleOf } from "./fileNames";
 
 export const MIN_TAGS = 45;
 const MAX_TAGS = 80;
@@ -338,6 +339,8 @@ export async function backfillTags(sql: Sql, userId: string, max = 4): Promise<n
 export interface TaggedHit {
   id: number;
   filename: string;
+  /** What to call it when its file's name says nothing (fileNames.ts), else "". */
+  title: string;
   contentType: string;
   bytes: number;
   createdAt: string;
@@ -395,6 +398,7 @@ export async function searchTagged(sql: Sql, userId: string, q: string, limit = 
     return {
       id: Number(r.id),
       filename: String(r.filename || ""),
+      title: fileTitleOf(String(r.filename || ""), { description: String(r.description || ""), tags: String(r.tags || "") }),
       contentType: String(r.content_type || ""),
       bytes: Number(r.bytes || 0),
       createdAt: r.created_at ? new Date(String(r.created_at)).toISOString() : "",

@@ -139,7 +139,8 @@
     const dialog = node("dialog");
     dialog.className = "csv-dialog";
     dialog.setAttribute("aria-label", "CSV preview: " + name);
-    const close = node("button", "Close preview");
+    const close = node("button");
+    close.textContent = "Close preview";
     close.type = "button";
     close.addEventListener("click", () => dialog.close());
     const status = node("p", "Reading CSV…");

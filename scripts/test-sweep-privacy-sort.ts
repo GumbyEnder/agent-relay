@@ -412,6 +412,7 @@ function standIn(made: Made) {
     const ids = values.filter(Array.isArray) as string[][];
     const oneOf = (v: unknown, list: string[] | undefined) => !list || list.includes(String(v));
     if (/buzzy_privacy_mode WHERE/.test(text)) return [];
+    if (/WITH mine AS/.test(text)) return [];   // who is on my team: nobody
     if (/FROM buzzy_privacy_mode p\s+JOIN buzzy_whiteboards/.test(text)) return SHARED;
     if (/FROM buzzy_board_builds/.test(text)) return [];
     if (/FROM buzzy_whiteboards/.test(text)) {
@@ -478,7 +479,7 @@ test("Advocate: a private conversation beside ordinary work changes nothing at a
       messages: [{ session_id: "s2", role: "user", content: "chart my blood sugar and insulin" }, { session_id: null, role: "user", content: "a diabetes diary with insulin" }],
     }));
     assert.deepEqual(beside.body, alone.body);
-    for (const { text } of beside.asked) assert.match(text, /^\s*SELECT\b(?![\s\S]*\b(?:INSERT|UPDATE|DELETE)\b)/, "it only reads");
+    for (const { text } of beside.asked) assert.match(text, /^\s*(?:SELECT\b|WITH mine AS \(\s*SELECT\b)(?![\s\S]*\b(?:INSERT|UPDATE|DELETE)\b)/, "it only reads");
     assert.equal(beside.asked.length, alone.asked.length, "and asks the database the same things");
     assert.deepEqual(said, []);
   } finally {

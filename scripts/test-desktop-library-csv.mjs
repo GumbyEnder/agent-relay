@@ -71,7 +71,7 @@ async function library({
 test("the Library hands its cards over, and only a CSV of theirs gets a Preview; no file is read by itself", async () => {
   assert.match(html, /<script src="\/buzzy\/library-csv\.js"><\/script>/);
   assert.match(html, /if \(globalThis\.BZLibraryCsv\) globalThis\.BZLibraryCsv\(host, shown\);/);
-  assert.match(html, /class=\\"fw-dl\\" href=/);
+  assert.match(html, /class=\\"fw-dl[ \w-]*\\" href=/);
   assert.match(html, /bytes: Number\(a\.bytes\)/);
   const items = [
     asset(), asset("x",{url:"/api/buzzy/assets/5",fileName:"image.jpg"}), asset("x",{url:"/api/buzzy/assets/6",fileName:"workbook.xlsx"}),

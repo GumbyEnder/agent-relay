@@ -13,6 +13,7 @@
   text-align: left;
   user-select: text;
   cursor: default;
+  --btn-h: 2.75rem; --btn-words: 1rem;   /* big for low vision: words 16px, buttons 44px */
 }
 .bz-pn p { margin: 0; }
 .bz-pn .bz-pn-kind { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; color: #a9b0ba; font-weight: 600; }
@@ -27,29 +28,18 @@
 /* Two notes share the height: their buttons stand side by side. */
 .bz-pn-stack .bz-pn:not(:only-child) { min-height: 168px; padding-block: 10px; }
 .bz-pn-stack .bz-pn:not(:only-child) .bz-pn-foot { display: flex; gap: 8px; }
-.bz-pn-stack .bz-pn:not(:only-child) .bz-pn-foot button { margin-top: 8px; padding-inline: 6px; }
-.bz-pn-stack .bz-pn:not(:only-child) .bz-pn-ok { flex: 0 0 auto; width: auto; padding-inline: 10px; }
+.bz-pn-stack .bz-pn:not(:only-child) .bz-pn-foot button { margin-top: 8px; }
+.bz-pn-stack .bz-pn:not(:only-child) .bz-pn-ok { flex: 0 0 auto; width: auto; }
 .bz-pn-stack .bz-pn:not(:only-child) .bz-pn-kind, .bz-pn-stack .bz-pn:not(:only-child) .bz-pn-how .bz-pn-ico { display: none; }
 
-/* Two quiet buttons: nothing here has to be pressed. (Talk's plain buttons are yellow.) */
-.bz-pn button, .bz-pn-strip button.bz-pn-bar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 44px;
-  margin: 10px 0 0;
-  padding-block: 8px;
-  background: #1d2026;
-  border: 1px solid #59616c;
-  color: #f2f2f2;
-  font: inherit;
-  font-weight: 600;
-  line-height: 1.25;
-  cursor: pointer;
+/* Two lesser buttons: nothing here has to be pressed. */
+.bz-pn button { width: 100%; margin: 10px 0 0; }
+/* The line a note folds into is a row you press, not a button (buttons.css): it opens what is under it. */
+.bz-pn-strip button.bz-pn-bar {
+  flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: 44px; margin: 0; padding: 8px 12px;
+  color: #f2f2f2; font-size: 1rem; font-weight: 600; line-height: 1.25; text-align: left; cursor: pointer;
 }
-.bz-pn button:hover, .bz-pn-strip button.bz-pn-bar:hover { background: #2a2e36; color: #fff; }
+.bz-pn-strip button.bz-pn-bar:hover { background: #2a2e36; color: #fff; }
 .bz-pn-ico-down { transition: transform 0.15s; }
 button[aria-expanded="true"] > .bz-pn-ico-down { transform: rotate(180deg); }
 .bz-pn-fix { display: grid; gap: 8px; margin-top: 10px; color: #d5dae1; }
@@ -71,7 +61,6 @@ button[aria-expanded="true"] > .bz-pn-ico-down { transform: rotate(180deg); }
 
 /* No room beside it (a phone): one line at the top of the Chat card, which opens. The red line runs down its side. */
 .bz-pn-strip { flex: 0 1 auto; min-height: 48px; max-height: 78%; display: flex; flex-direction: column; border-left: 3px solid var(--ob-red); border-bottom: 1px solid #2f343c; background: #15171b; }
-.bz-pn-strip button.bz-pn-bar { flex: 0 0 auto; justify-content: flex-start; margin: 0; border-color: transparent; background: transparent; text-align: left; }
 .bz-pn-strip .bz-pn-bar > span { flex: 1 1 auto; min-width: 0; }
 /* Closed it is one line, however wide the letters or narrow the phone; a press shows all of it. */
 .bz-pn-strip .bz-pn-bar[aria-expanded="false"] > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -88,11 +77,5 @@ button[aria-expanded="true"] > .bz-pn-ico-down { transform: rotate(180deg); }
 .key-hold { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 8px 0 0; padding: 8px 12px; border: 1px solid var(--bz-status-red, #C45B5B); background: #15171b; color: #e8ebef; }
 .key-hold[hidden] { display: none; }
 .key-hold p { flex: 1 1 18rem; margin: 0; font-size: 0.88rem; line-height: 1.45; }
-.key-hold button {
-  flex: 0 0 auto; width: auto; min-width: 0; min-height: 44px; margin: 0; padding: 0 0.9rem; box-shadow: none; border: 1px solid #4a4f57;
-  background: #232931; color: #f2f2f2; font: inherit; font-size: 0.88rem; font-weight: 700; cursor: pointer;
-}
-.key-hold button:hover { background: #2d343e; }
-.key-hold button:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
-#keyHoldX { width: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
-#keyHoldX svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; }
+.key-hold button { flex: 0 0 auto; width: auto; min-width: 0; margin: 0; }
+#keyHoldX svg { fill: none; stroke: currentColor; stroke-width: 2; }

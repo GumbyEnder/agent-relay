@@ -1,62 +1,77 @@
 /*
- * BeeZilla "Inspiration" wall for the Talk page.
+ * Inspiration, under the Talk box: always the same three panels, in the same order.
  *
- * Plain ES5, no build step, no external libraries.
+ *   From your team · From your history · From the greater community
  *
- *   var wall = BeeZillaInspiration.mount(el, { onPrompt: function (text) { ... } });
- *   wall.refresh();        // re-read assets and documents; returns a Promise
- *   wall.filter(fn);       // show only the items where fn(item) is truthy
- *   wall.filter('photo');  // or one kind: photo, video, audio, 3d, file, document
- *   wall.filter(null);     // show everything again
- *   wall.destroy();        // remove everything this mount added to the page
+ * Owner, 23 December 2026: "On the inspiration list, rather than opportunities for you, it should say from your
+ * team, from your history, from the greater community. 2 rows for each, with the greater community just going
+ * infinitely long. … And the music, all pictures, whatever filters, documents filters, those have got to be at the
+ * top no matter what. So you can say all or music across all those panels. And if there isn't like 2 rows of panels
+ * for music, it should automatically just trim that panel down to 1 … The whole way it's laid out isn't spaced
+ * properly and structured properly for understanding."
  *
- * Reads only the two same-origin endpoints:
- *   GET /api/buzzy/assets?limit=200  -> { ok, files: <a count>, items: [...] }
- *   GET /api/buzzy/documents         -> { documents: [...] }
- * Asset rows are taken from the first array the response holds (items, files, assets, rows).
+ *   var page = BeeZillaInspiration.mount(el, { onPrompt: function (text) { ... } });
+ *   page.refresh();        // read everything again; returns a Promise
+ *   page.filter('audio');  // photo, video, audio, 3d, document or book, in all three panels; null shows everything
+ *   page.destroy();        // remove everything this mount added to the page
+ *   page.panels            // team, history, community: open-boards.js puts the shared boards in them
+ *
+ * A panel is a name and full rows of cards of one size. While folded it shows two rows, or one when two can't be
+ * filled, and "Show all" unfolds it; the community's never folds and goes on as you scroll. Every card is a picture
+ * (or what stands for one), a name and one line, so nothing needs working out.
+ *
+ * This file fills From your history with the person's own finished work, and From your team with the documents of
+ * the teams they are in. It reads:
+ *   GET /api/buzzy/assets?order=newest&limit=200[&offset=][&kind=]   -> { ok, files: <a count>, items: [...] }
+ *   GET /api/buzzy/documents?owner=self                              -> { documents: [...] }
+ *   GET /api/buzzy/video-books                                       -> { books: [...] }
+ *   GET /api/buzzy/team/account                                      -> { accounts: [mine, then each team's] }
+ * Plain ES5, no build step, no libraries. Everything from a person or the server goes in through textContent.
  */
 (function (global) {
   'use strict';
 
-  var ASSETS_URL = '/api/buzzy/assets?limit=200';
-  var DOCUMENTS_URL = '/api/buzzy/documents';
+  var PAGE = 200;
+  var ASSETS_URL = '/api/buzzy/assets?order=newest&limit=' + PAGE;
+  var DOCUMENTS_URL = '/api/buzzy/documents?owner=';
+  var BOOKS_URL = '/api/buzzy/video-books';
+  var TEAMS_URL = '/api/buzzy/team/account';
   var ASSET_FILE_PREFIX = '/api/buzzy/assets/';
   var LIBRARY_PATH = '/buzzy/library?job=';
-  var SVG_NS = 'http://www.w3.org/2000/svg';
+  var BOOK_PATH = '/buzzy/video-book?id=';
   var FOCUSABLE = 'a[href], button:not([disabled]), audio[controls], .insp-playing video, input:not([disabled]), ' +
     'select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+  var ROWS = 2;        // of a folded panel
+  var MORE_ROWS = 4;   // at a time, as an unfolded one is scrolled
+  var DRY = 5;         // pages in a row with nothing to show: stop reading on, and offer a button
+
+  // What there is to ask for while nothing is finished yet.
   var IDEAS = [
-    'Design a logo for my bakery',
-    "Make a song for my shop's opening",
-    'Make a 3D model of my product',
-    'Write a price list for my services',
-    'Draft a welcome email for new customers',
-    'Plan a launch week'
+    ['Design a logo for my bakery', 'photo'],
+    ["Make a song for my shop's opening", 'audio'],
+    ['Make a 3D model of my product', '3d'],
+    ['Write a price list for my services', 'document'],
+    ['Draft a welcome email for new customers', 'document'],
+    ['Plan a launch week', 'document']
   ];
 
-  var KIND_NAMES = {
-    photo: 'Photo',
-    video: 'Video',
-    audio: 'Audio',
-    '3d': '3D model',
-    file: 'File',
-    document: 'Document',
-    idea: 'Idea'
+  var KINDS = {
+    photo: { name: 'Picture', many: 'pictures', icon: 'kind-image' },
+    video: { name: 'Video', many: 'videos', icon: 'kind-video' },
+    audio: { name: 'Song', many: 'music', icon: 'kind-audio' },
+    '3d': { name: '3D model', many: '3D models', icon: 'kind-model' },
+    file: { name: 'File', many: 'files', icon: 'kind-file' },
+    document: { name: 'Document', many: 'documents', icon: 'kind-doc' },
+    book: { name: 'Video book', many: 'books', icon: 'kind-book' },
+    idea: { name: 'Idea', many: 'ideas', icon: 'bulb' },
+    board: { name: 'Board', many: 'boards', icon: 'board' }
   };
 
   var IMAGE_EXT = { png: true, jpg: true, jpeg: true, gif: true, webp: true, avif: true, bmp: true, svg: true };
   var AUDIO_EXT = { mp3: true, wav: true, m4a: true, aac: true, ogg: true, oga: true, flac: true };
   var MODEL_EXT = { glb: true, gltf: true, obj: true, usdz: true };
   var VIDEO_EXT = { mp4: true, m4v: true, mov: true, webm: true };
-
-  // The four typographic looks. Each item keeps its look because it is picked by a hash of its id.
-  var TYPE_STYLES = [
-    { cls: 'insp-type--ink', rule: false },   // yellow on black
-    { cls: 'insp-type--paper', rule: true },  // black on off-white, with a short yellow rule
-    { cls: 'insp-type--sun', rule: false },   // black on yellow, uppercase
-    { cls: 'insp-type--plain', rule: false }  // black on off-white
-  ];
 
   var uid = 0;
 
@@ -78,58 +93,41 @@
     return v == null ? '' : String(v);
   }
 
+  function capital(s) {
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+
   function inMap(map, key) {
     return key !== '' && Object.prototype.hasOwnProperty.call(map, key);
   }
 
-  function hashString(s) {
-    var hash = 0;
-    for (var i = 0; i < s.length; i++) {
-      hash = (hash * 31 + s.charCodeAt(i)) | 0;
-    }
-    return Math.abs(hash);
+  // One of the icons every page has (icons.css): decoration, never the only thing that says what something is.
+  function icon(name, cls) {
+    var i = h('span', 'bz-i' + (cls ? ' ' + cls : ''));
+    i.setAttribute('data-bz-ico', name);
+    return decorative(i);
   }
 
-  function styleFor(seed) {
-    return TYPE_STYLES[hashString(str(seed)) % TYPE_STYLES.length];
-  }
-
-  function lengthClass(text) {
-    var n = text.length;
-    if (n <= 22) return 'insp-len-s';
-    if (n <= 56) return 'insp-len-m';
-    return 'insp-len-l';
-  }
-
-  function makeButton(cls, label, glyph) {
-    var b = h('button', cls, glyph);
+  function button(label, iconName, cls) {
+    var b = h('button', cls || '', label);
     b.type = 'button';
+    if (iconName) b.setAttribute('data-bz-icon', iconName);
+    return b;
+  }
+
+  // A button that is only its icon (buttons.css draws it as a small hexagon).
+  function iconButton(cls, label, iconName) {
+    var b = button('', iconName, cls);
     b.title = label;
     b.setAttribute('aria-label', label);
     return b;
   }
 
-  function cubeSvg(cls) {
-    var svg = document.createElementNS(SVG_NS, 'svg');
-    var path = document.createElementNS(SVG_NS, 'path');
-    svg.setAttribute('class', cls);
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('aria-hidden', 'true');
-    svg.setAttribute('focusable', 'false');
-    path.setAttribute('d', 'M12 2.5 20.5 7.25v9.5L12 21.5 3.5 16.75v-9.5L12 2.5zM3.5 7.25 12 12l8.5-4.75M12 12v9.5');
-    path.setAttribute('fill', 'none');
-    path.setAttribute('stroke', 'currentColor');
-    path.setAttribute('stroke-width', '1.6');
-    path.setAttribute('stroke-linejoin', 'round');
-    svg.appendChild(path);
-    return svg;
-  }
-
-  function makeAudio(url, cls) {
+  function makeAudio(url, cls, title) {
     // Music always shows its sound (owner, 2026-11-18): the shared waveform player
     // when it is on the page, the browser's own player otherwise.
     if (global.BeeZillaWave && global.BeeZillaWave.player) {
-      var wave = global.BeeZillaWave.player(url, {});
+      var wave = global.BeeZillaWave.player(url, { title: title });
       wave.className += ' ' + cls;
       return wave;
     }
@@ -142,11 +140,11 @@
     return audio;
   }
 
-  function downloadLink(url, name, label) {
+  function mainLink(url, label, download) {
     var a = document.createElement('a');
     a.className = 'insp-btn-link';
     a.href = url;
-    a.setAttribute('download', name);
+    if (download) a.setAttribute('download', download);
     a.textContent = label;
     return a;
   }
@@ -157,7 +155,302 @@
     return n || null;
   }
 
-  /* ---------- data normalisation (no DOM needed) ---------- */
+  /* ---------- a card, and what it is seen by ---------- */
+
+  // Every card on this page: o = { key, kind, icon, title, by, sub, more, label }. Its line is `sub`, with `by`
+  // before it ("Shared by", then the name) and `more` after it ("Song · 22 Dec") where there is room.
+  // Returns { el, face }.
+  function card(o) {
+    var el = h('article', 'insp-card bz-cut-box insp-card--' + o.kind);
+    var face = h('div', 'insp-face');
+    var name = h('p', 'insp-name', o.title);
+    el.tabIndex = 0;
+    el.setAttribute('data-kind', o.kind);
+    el.setAttribute('data-key', o.key);
+    el.setAttribute('aria-label', o.label || (o.name || KINDS[o.kind].name) + ': ' + o.title);
+    el.appendChild(face);
+    el.appendChild(name);
+    if (o.sub) {
+      var sub = h('p', 'insp-sub');
+      sub.appendChild(icon(o.icon || KINDS[o.kind].icon));
+      var said = h('span', '', o.sub);
+      if (o.by) said.insertBefore(h('span', 'insp-sub-wide', o.by + ' '), said.firstChild);
+      if (o.more) said.appendChild(h('span', 'insp-sub-wide', ' · ' + o.more));
+      sub.appendChild(said);
+      el.appendChild(sub);
+    }
+    return { el: el, face: face };
+  }
+
+  function showSign(face, name) {
+    face.textContent = '';
+    face.appendChild(icon(name, 'insp-sign'));
+  }
+
+  // A picture over the whole face; when it is gone, whatever `instead` draws.
+  function showPicture(face, url, alt, instead) {
+    var img = document.createElement('img');
+    img.className = 'insp-img';
+    img.alt = alt || '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.draggable = false;
+    img.addEventListener('error', function () {
+      if (img.parentNode) img.parentNode.removeChild(img);
+      instead();
+    });
+    img.src = url;
+    face.insertBefore(img, face.firstChild);
+  }
+
+  // The first words of a document, like the top of its page.
+  function showWords(face, text) {
+    var words = plainWords(text).slice(0, 320);
+    face.textContent = '';
+    face.classList.add('insp-face--words');
+    face.appendChild(icon('kind-doc', 'insp-sign'));   // on a phone, beside the corner's button
+    face.appendChild(decorative(h('p', 'insp-words', words)));
+  }
+
+  // An Idea Board without a picture, in small: what its cards are called.
+  function showNotes(face, titles) {
+    var box = decorative(h('div', 'insp-notes'));
+    titles.slice(0, 4).forEach(function (title) {
+      box.appendChild(h('span', 'bz-cut-box', title.length > 34 ? title.slice(0, 34).replace(/\s+\S*$/, '') + '…' : title));
+    });
+    face.textContent = '';
+    face.appendChild(box);
+  }
+
+  // A song at the foot of the face, with its waveform.
+  function showSong(face, url, title) {
+    face.classList.add('insp-face--song');
+    face.appendChild(makeAudio(url, 'insp-audio', title));
+  }
+
+  // The marks of the text format documents are kept in say nothing on a card.
+  function plainWords(text) {
+    return str(text).slice(0, 4000)
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/^\s{0,3}(?:#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
+      .replace(/^[\s|:=-]+$/gm, ' ')
+      .replace(/[*`~]+/g, '')
+      .replace(/(^|[\s(])_+|_+(?=[\s.,;:!?)]|$)/g, '$1')
+      .replace(/\|+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  /* ---------- a panel ---------- */
+
+  // o = { id, title, from: [names of what fills it], endless, none: function (kind) -> words or an element,
+  //       start: { note, items } for a panel with nothing in it at all }.
+  // An item is { key, sig, kinds: [...], ts, lead, make: function () -> its card }.
+  function makePanel(o) {
+    uid += 1;
+    var el = h('section', 'insp-panel');
+    var title = h('h2', 'insp-panel-title', o.title);
+    var fold = button('', '', 'insp-fold');
+    var line = h('p', 'insp-panel-note');
+    var grid = h('div', 'insp-grid');
+    var none = h('div', 'insp-none');
+    var foot = h('div', 'insp-foot');
+    var more = button('Show more', 'down', 'insp-more');
+    var up = button('Show less', 'shrink', 'insp-less');
+    title.id = 'insp-panel-' + uid;
+    el.setAttribute('data-panel', o.id);
+    el.setAttribute('aria-labelledby', title.id);
+    [title, fold, line, grid, none, foot].forEach(function (n) { el.appendChild(n); });
+    foot.appendChild(more);
+    foot.appendChild(up);
+    fold.hidden = line.hidden = none.hidden = more.hidden = up.hidden = true;
+
+    var sources = {};              // name -> { items, has: function (kind), more: function (kind) }
+    var waiting = o.from.slice();  // who has not answered yet
+    var cards = {};                // key -> { sig, node }, so what is playing plays on
+    var kind = null, open = !!o.endless, rows = MORE_ROWS, dry = 0, busy = false, dead = false, words = '';
+    var seen = null, sizes = null, was = 0;
+
+    function columns() {
+      var t = '';
+      try { t = str(global.getComputedStyle(grid).gridTemplateColumns); } catch (err) { t = ''; }
+      return /^[\d.]+px(\s+[\d.]+px)*$/.test(t) ? t.split(/\s+/).length : 4;
+    }
+
+    function everything() {
+      var list = [];
+      o.from.forEach(function (name) { if (sources[name]) list = list.concat(sources[name].items); });
+      return list;
+    }
+
+    function matching() {
+      var all = everything();
+      if (!all.length && !waiting.length && o.start) all = o.start.items;
+      return all.filter(function (it) { return !kind || it.kinds.indexOf(kind) >= 0; })
+        .sort(function (a, b) { return (b.lead ? 1 : 0) - (a.lead ? 1 : 0) || b.ts - a.ts; });
+    }
+
+    function unread() {
+      return o.from.filter(function (name) { var s = sources[name]; return !!(s && s.has && s.has(kind)); });
+    }
+
+    function readOn() {
+      var names = unread();
+      if (busy || dead || !names.length) return;
+      var had = matching().length;
+      busy = true;
+      Promise.all(names.map(function (name) { return sources[name].more(kind); })).then(function () {
+        dry = matching().length > had ? 0 : dry + 1;
+      }, function () {
+        dry = DRY;
+      }).then(function () {
+        busy = false;
+        draw();
+      });
+    }
+
+    // Asked for by scrolling to the end of an unfolded panel.
+    function further() {
+      if (dead || !open) return;
+      if (rows * columns() < matching().length) {
+        rows += MORE_ROWS;
+        draw();
+      } else if (dry < DRY) {
+        readOn();
+      }
+    }
+
+    function nodeOf(it) {
+      var had = cards[it.key];
+      if (!had || had.sig !== str(it.sig)) {
+        had = cards[it.key] = { sig: str(it.sig), node: it.make() };
+        had.node.setAttribute('data-key', it.key);
+      }
+      return had.node;
+    }
+
+    function takeAway(node) {
+      Array.prototype.forEach.call(node.querySelectorAll('audio, video'), function (m) { if (!m.paused) m.pause(); });
+      grid.removeChild(node);
+    }
+
+    // Put exactly these cards in the grid, in this order, without touching the ones already there.
+    function place(want) {
+      var nodes = want.map(nodeOf);
+      Array.prototype.slice.call(grid.children).forEach(function (n) { if (nodes.indexOf(n) < 0) takeAway(n); });
+      nodes.forEach(function (n, i) { if (grid.children[i] !== n) grid.insertBefore(n, grid.children[i] || null); });
+    }
+
+    function draw() {
+      if (dead) return;
+      var list = matching();
+      var cols = was = columns();
+      var full = list.length >= ROWS * cols ? ROWS : 1;
+      var rest = unread().length > 0;
+      var show = list.slice(0, (open ? rows : full) * cols);
+      var end = open && rows * cols >= list.length;
+      // More is coming: end on a full row, not on a gap.
+      if (end && rest && dry < DRY) show = list.slice(0, Math.max(cols, Math.floor(list.length / cols) * cols));
+      place(show);
+      if (waiting.length && !list.length) {
+        for (var i = 0; i < cols; i++) grid.appendChild(decorative(h('div', 'insp-skel bz-cut')));
+      }
+      el.setAttribute('aria-busy', waiting.length || busy ? 'true' : 'false');
+
+      fold.hidden = !!o.endless || (list.length <= full * cols && !rest);
+      fold.textContent = open ? 'Show less' : rest ? 'Show all' : 'Show all ' + list.length;
+      fold.setAttribute('data-bz-icon', open ? 'shrink' : 'all');
+      fold.setAttribute('aria-expanded', open ? 'true' : 'false');
+
+      var starting = !!o.start && !everything().length && !waiting.length && list.length > 0;
+      var note = starting ? o.start.note : words;
+      line.hidden = !note;
+      if (line.textContent !== note) line.textContent = note;
+
+      none.hidden = list.length > 0 || waiting.length > 0 || (rest && dry < DRY);
+      none.textContent = '';
+      if (!none.hidden) {
+        var say = o.none(kind);
+        if (typeof say === 'string') none.appendChild(h('p', '', say));
+        else none.appendChild(say);
+      }
+
+      more.hidden = !(open && rest && end && (dry >= DRY || !seen));
+      up.hidden = !(open && !o.endless && end && !rest && list.length > MORE_ROWS * cols);
+      if (seen) {
+        seen.unobserve(foot);
+        if (open && (!end || (rest && dry < DRY))) seen.observe(foot);
+      }
+      // Too few to fill a folded panel's rows, and older work not read yet: read on until it fills.
+      if (!open && !waiting.length && rest && list.length < ROWS * cols && dry < DRY) readOn();
+    }
+
+    function setOpen(on) {
+      open = on;
+      rows = MORE_ROWS;
+      dry = 0;
+      draw();
+    }
+
+    fold.addEventListener('click', function () { setOpen(!open); });
+    up.addEventListener('click', function () {
+      setOpen(false);
+      el.scrollIntoView({ block: 'start' });
+      if (!fold.hidden) fold.focus({ preventScroll: true });
+    });
+    more.addEventListener('click', function () { dry = 0; if (rows * columns() < matching().length) further(); else readOn(); });
+    if (global.IntersectionObserver) {
+      seen = new global.IntersectionObserver(function (entries) {
+        if (entries.some(function (e) { return e.isIntersecting; })) further();
+      }, { rootMargin: '900px 0px' });
+    }
+    if (global.ResizeObserver) {
+      sizes = new global.ResizeObserver(function () { if (columns() !== was) draw(); });
+      sizes.observe(grid);
+    }
+
+    return {
+      el: el,
+      // What `name` has for this panel. has(kind) says there is older work to read, more(kind) reads it and puts again.
+      put: function (name, items, has, readMore) {
+        sources[name] = { items: items, has: has, more: readMore };
+        waiting = waiting.filter(function (n) { return n !== name; });
+        draw();
+      },
+      // What it says when it has nothing to show: words, or an element.
+      none: function (say) { o.none = say; draw(); },
+      // One line under the name, or none.
+      note: function (text) { words = str(text); draw(); },
+      filter: function (k) {
+        if ((k || null) === kind) return;
+        kind = k || null;
+        if (!o.endless) open = false;
+        rows = MORE_ROWS;
+        dry = 0;
+        draw();
+      },
+      draw: draw,
+      show: function (on) { el.hidden = !on; },
+      destroy: function () {
+        dead = true;
+        if (seen) seen.disconnect();
+        if (sizes) sizes.disconnect();
+        Array.prototype.slice.call(grid.children).forEach(takeAway);
+        cards = sources = {};
+      }
+    };
+  }
+
+  // "No music yet." / "No music from your team yet."
+  function noneYet(where) {
+    return function (kind) {
+      return (kind ? 'No ' + (KINDS[kind] || KINDS.file).many : 'Nothing') + (where ? ' ' + where : '') + ' yet.';
+    };
+  }
+
+  /* ---------- the person's own work, as items (no page needed) ---------- */
 
   // Epoch seconds or milliseconds, or a date string. Anything unreadable sorts last (0).
   function toTime(v) {
@@ -176,6 +469,16 @@
     }
     if (!isFinite(n) || n <= 0) return 0;
     return n < 1e11 ? n * 1000 : n;
+  }
+
+  // "today", "22 Dec", "22 Dec 2025".
+  function dayOf(ts) {
+    if (!ts) return '';
+    var d = new Date(ts), now = new Date();
+    if (d.toDateString() === now.toDateString()) return 'today';
+    var o = { day: 'numeric', month: 'short' };
+    if (d.getFullYear() !== now.getFullYear()) o.year = 'numeric';
+    return d.toLocaleDateString(undefined, o);
   }
 
   function toBytes(v) {
@@ -231,102 +534,133 @@
     return 'file';
   }
 
-  function fileLabel(ext) {
-    if (ext === 'docx' || ext === 'doc') return 'Word document';
-    if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') return 'Spreadsheet';
-    if (ext === 'pdf') return 'PDF document';
-    if (ext === 'pptx' || ext === 'ppt') return 'Presentation';
-    return ext ? ext.toUpperCase() + ' file' : 'File';
+  // What a file is, and its icon.
+  function fileSort(ext) {
+    if (ext === 'docx' || ext === 'doc') return ['Word document', 'kind-doc'];
+    if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') return ['Spreadsheet', 'kind-sheet'];
+    if (ext === 'pdf') return ['PDF document', 'kind-doc'];
+    if (ext === 'pptx' || ext === 'ppt') return ['Presentation', 'kind-slides'];
+    if (ext === 'txt' || ext === 'md') return ['Text', 'kind-doc'];
+    return [ext ? ext.toUpperCase() + ' file' : 'File', 'kind-file'];
   }
 
-  function fileBadge(ext) {
-    if (ext === 'docx' || ext === 'doc') return { text: 'W', cls: 'insp-badge--blue' };
-    if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') return { text: 'E', cls: 'insp-badge--green' };
-    if (ext === 'pdf') return { text: 'PDF', cls: 'insp-badge--red' };
-    return { text: ext ? ext.toUpperCase().slice(0, 4) : 'FILE', cls: 'insp-badge--neutral' };
+  // A name BeeZilla gave its own file says when it was made, not what it is (src/lib/buzzy/fileNames.ts).
+  var MADE_NAME = /^(?:art|music|video|model|model3d|clip|track)-(?:\d{4}-\d\d-\d\d|[0-9a-f-]{8}\.|(?=[a-z_-]*\d)[a-z0-9_-]{8,24}\.)/i;
+  // "falcon-1-drone.png" reads as "Falcon 1 drone".
+  function inWords(filename) {
+    return capital(str(filename).replace(/\.[a-z0-9]{1,5}$/i, '').replace(/[-_]+/g, ' ').trim());
   }
 
-  function assetItem(row, order) {
+  function assetItem(row) {
     if (!row || typeof row !== 'object' || row.id == null || row.id === '') return null;
     var id = String(row.id);
-    var relPath = str(row.rel_path);
-    var title = str(row.filename).trim() || baseName(relPath) || 'Untitled file';
+    var file = str(row.filename).trim() || baseName(row.rel_path);
     var contentType = str(row.content_type).split(';')[0].trim().toLowerCase();
-    var ext = extOf(title) || extOf(relPath);
+    var ext = extOf(file) || extOf(row.rel_path);
     var kind = assetKind(contentType, ext);
     var jobTitle = str(row.job_title).trim();
-    var sub = jobTitle;
-    if (kind === 'file') sub = fileLabel(ext);
-    if (kind === '3d') sub = '3D model';
+    var sort = kind === 'file' ? fileSort(ext) : [KINDS[kind].name, KINDS[kind].icon];
+    var title = str(row.title).trim() || (MADE_NAME.test(file) ? jobTitle : inWords(file)) || sort[0];
+    var ts = toTime(row.created_at) || toTime(row.updated_at);
     return {
       key: 'asset:' + id,
       kind: kind,
+      kinds: [kind === 'file' ? 'document' : kind],
       id: id,
       title: title,
+      file: file || title,
       url: ASSET_FILE_PREFIX + encodeURIComponent(id),
-      libraryUrl: '',
       contentType: contentType,
       ext: ext,
+      icon: sort[1],
       bytes: toBytes(row.bytes),
-      ts: toTime(row.created_at) || toTime(row.updated_at),
-      order: order,
-      jobTitle: jobTitle,
+      ts: ts,
       jobId: str(row.job_id),
       talkId: str(row.session_id),
-      sub: sub
+      what: sort[0],
+      sub: jobTitle && jobTitle !== title ? jobTitle : sort[0],
+      more: dayOf(ts)
     };
   }
 
   // A made video arrives with its parts as files of the same name ("video-<job>.mp4",
   // ".jpg" its picture, ".txt" its post text). They are one piece of work: the picture
   // becomes the video's cover and neither shows as a card of its own.
-  function stemOf(title) {
-    return str(title).toLowerCase().replace(/\.[a-z0-9]{1,5}$/, '');
+  function stemOf(file) {
+    return str(file).toLowerCase().replace(/\.[a-z0-9]{1,5}$/, '');
   }
 
   function pairVideoParts(items) {
     var videos = {};
-    var i;
-    for (i = 0; i < items.length; i++) {
-      if (items[i].kind === 'video') videos[stemOf(items[i].title)] = items[i];
-    }
-    var out = [];
-    for (i = 0; i < items.length; i++) {
-      var it = items[i];
-      var owner = it.kind !== 'video' && inMap(videos, stemOf(it.title)) ? videos[stemOf(it.title)] : null;
+    items.forEach(function (it) { if (it.kind === 'video') videos[stemOf(it.file)] = it; });
+    return items.filter(function (it) {
+      var stem = stemOf(it.file);
+      var owner = it.file && it.kind !== 'video' && inMap(videos, stem) ? videos[stem] : null;
       if (owner && it.kind === 'photo') {
         if (!owner.poster) owner.poster = it.url;
-        continue;
+        return false;
       }
-      if (owner && it.kind === 'file' && (it.ext === 'txt' || it.ext === 'md')) continue;
-      out.push(it);
-    }
-    return out;
+      return !(owner && it.kind === 'file' && (it.ext === 'txt' || it.ext === 'md'));
+    });
   }
 
-  function documentItem(doc, order) {
+  // whose: '' for the person's own, else the name of the team account it is in.
+  function documentItem(doc, whose) {
     if (!doc || typeof doc !== 'object') return null;
     var id = str(doc.id);
     var jobId = str(doc.job_id);
     if (!id && !jobId) return null;
-    var key = id || jobId;
-    var libraryUrl = LIBRARY_PATH + encodeURIComponent(jobId || id);
+    var type = str(doc.type).trim().replace(/[_-]+/g, ' ');
     return {
-      key: 'doc:' + key,
+      key: 'doc:' + (id || jobId),
       kind: 'document',
-      id: key,
+      kinds: ['document'],
+      id: id || jobId,
       title: str(doc.title).trim() || 'Untitled document',
-      url: libraryUrl,
-      libraryUrl: libraryUrl,
+      url: whose ? '' : LIBRARY_PATH + encodeURIComponent(jobId || id),
       contentType: '',
-      ext: '',
+      icon: 'kind-doc',
       bytes: null,
       ts: toTime(doc.updated_at) || toTime(doc.created_at),
-      order: order,
-      jobTitle: '',
       jobId: jobId,
       talkId: str(doc.session_id),
-      sub: [str(doc.type).trim(), str(doc.status).trim()].filter(Boolean).join(' · ')
+      text: str(doc.content),
+      what: 'Document',
+      sub: whose ? 'From ' + whose : capital(type) || 'Document',
+      more: whose ? '' : str(doc.status).trim().replace(/[_-]+/g, ' ')
+    };
+  }
+
+  // A video book, or a book you only listen to. Here once there is something to play; the page of all books
+  // (video-book.html) shows the ones still being made too.
+  function playable(b) {
+    return !!b && typeof b === 'object' && !!b.id && (b.status === 'done' || Number(b.madeSeconds) > 0);
+  }
+
+  function bookItem(b) {
+    var heard = b.format === 'audiobook';
+    var mins = Math.max(1, Math.round((Number(b.madeSeconds) || 0) / 60));
+    var what = heard ? 'Audiobook' : 'Video book';
+    return {
+      key: 'book:' + b.id,
+      kind: 'book',
+      kinds: heard ? ['book'] : ['book', 'video'],
+      id: str(b.id),
+      title: str(b.title).trim() || what,
+      url: BOOK_PATH + encodeURIComponent(str(b.id)),
+      contentType: '',
+      icon: 'kind-book',
+      heard: heard,
+      picture: str(b.cover),
+      bytes: null,
+      ts: toTime(b.updatedAt),
+      jobId: '',
+      talkId: str(b.sessionId),
+      what: what,
+      made: playable(b),
+      sub: what,
+      more: b.status === 'done' ? mins + (mins === 1 ? ' minute' : ' minutes') : '',
+      why: b.status === 'done' ? '' : str(b.line) || 'Not finished yet.'
     };
   }
 
@@ -342,53 +676,23 @@
       if (it.talkId && !byTalk[it.talkId]) byTalk[it.talkId] = it.url;
     });
     items.forEach(function (it) {
-      if (it.kind === 'photo' || it.kind === 'video') return;
+      if (it.kind === 'photo' || it.kind === 'video' || it.picture) return;
       it.picture = byJob[it.jobId] || byTalk[it.talkId] || '';
     });
     return items;
   }
 
-  function ideaItems() {
-    var list = [];
-    for (var i = 0; i < IDEAS.length; i++) {
-      list.push({
-        key: 'idea:' + i,
-        kind: 'idea',
-        id: 'idea-' + i,
-        title: IDEAS[i],
-        url: '',
-        libraryUrl: '',
-        contentType: '',
-        ext: '',
-        bytes: null,
-        ts: 0,
-        order: i,
-        jobTitle: '',
-        sub: ''
-      });
-    }
-    return list;
+  function buildItems(assetRows, documentRows, bookRows) {
+    var items = pairVideoParts(assetRows.map(assetItem).filter(Boolean))
+      .concat(documentRows.map(function (d) { return documentItem(d, ''); }), bookRows.filter(playable).map(bookItem)).filter(Boolean);
+    items.sort(function (a, b) { return b.ts - a.ts; });
+    return pairPictures(items);
   }
 
-  // Newest first. Items with no usable timestamp keep their arrival order at the end.
-  function buildItems(assetRows, documentRows) {
-    var items = [];
-    var i;
-    var item;
-    for (i = 0; i < assetRows.length; i++) {
-      item = assetItem(assetRows[i], items.length);
-      if (item) items.push(item);
-    }
-    for (i = 0; i < documentRows.length; i++) {
-      item = documentItem(documentRows[i], items.length);
-      if (item) items.push(item);
-    }
-    items = pairVideoParts(items);
-    items.sort(function (a, b) {
-      if (a.ts !== b.ts) return b.ts - a.ts;
-      return a.order - b.order;
+  function ideaItems() {
+    return IDEAS.map(function (idea, i) {
+      return { key: 'idea:' + i, kind: 'idea', kinds: [idea[1]], id: 'idea-' + i, title: idea[0], url: '', contentType: '', icon: 'bulb', bytes: null, ts: -i, sub: '' };
     });
-    return pairPictures(items);
   }
 
   /* ---------- network ---------- */
@@ -399,252 +703,71 @@
     }
     var init = { credentials: 'same-origin', headers: { Accept: 'application/json' } };
     if (signal) init.signal = signal;
+    // A refusal is read to its end too: left unread, the browser can keep the request open for good.
     return global.fetch(url, init).then(function (res) {
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      return res.json();
+      return res.json().then(function (data) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return data;
+      });
     });
   }
 
   // Any failure (signed out, offline, bad JSON) reads as "nothing here yet". No error is shown.
   function loadList(url, keys, signal) {
     return getJSON(url, signal).then(function (data) {
-      return pickArray(data, keys);
+      return { rows: pickArray(data, keys), total: Number(data && data.files) || 0 };
     }, function () {
-      return [];
+      return { rows: [], total: 0 };
     });
   }
 
-  /* ---------- state ---------- */
-
-  function setItems(state, items) {
-    var index = {};
-    var i;
-    for (i = 0; i < state.ideas.length; i++) index[state.ideas[i].key] = state.ideas[i];
-    for (i = 0; i < items.length; i++) index[items[i].key] = items[i];
-    state.items = items;
-    state.index = index;
-  }
-
-  function itemByKey(state, key) {
-    return inMap(state.index, key) ? state.index[key] : null;
-  }
-
-  function passes(fn, item) {
-    try {
-      return !!fn(item);
-    } catch (err) {
-      return false;
-    }
-  }
-
-  function visibleItems(state) {
-    if (!state.filter) return state.items;
-    var out = [];
-    for (var i = 0; i < state.items.length; i++) {
-      if (passes(state.filter.fn, state.items[i])) out.push(state.items[i]);
-    }
-    return out;
-  }
-
-  function kindFilter(kind, label) {
-    return {
-      label: label,
-      fn: function (item) {
-        return item.kind === kind;
-      }
-    };
-  }
-
-  function setFilter(state, filter, focusType) {
-    if (state.destroyed) return;
-    state.filter = filter;
-    state.filterSeq += 1;
-    state.focusNext = focusType ? { type: focusType } : null;
-    render(state);
-  }
-
-  function setFilterArg(state, arg) {
-    if (typeof arg === 'function') {
-      setFilter(state, { label: 'Filtered', fn: arg }, null);
-    } else if (typeof arg === 'string' && arg !== '') {
-      setFilter(state, kindFilter(arg, 'Filtered'), null);
-    } else {
-      setFilter(state, null, null);
-    }
-  }
-
-  function refresh(state) {
-    if (state.destroyed) return Promise.resolve();
-    state.seq += 1;
-    var seq = state.seq;
-    if (state.ctrl && state.ctrl.abort) state.ctrl.abort();
-    var ctrl = typeof global.AbortController === 'function' ? new global.AbortController() : null;
-    state.ctrl = ctrl;
-    var signal = ctrl ? ctrl.signal : null;
-    state.loading = true;
-    render(state);
-    return Promise.all([
-      loadList(ASSETS_URL, ['items', 'files', 'assets', 'rows'], signal),
-      loadList(DOCUMENTS_URL, ['documents', 'rows', 'items'], signal)
-    ]).then(function (results) {
-      if (state.destroyed || seq !== state.seq) return;
-      state.loaded = true;
-      state.loading = false;
-      setItems(state, buildItems(results[0], results[1]));
-      render(state);
-    });
-  }
-
-  function destroy(state) {
-    if (state.destroyed) return;
-    state.destroyed = true;
-    if (state.ctrl && state.ctrl.abort) state.ctrl.abort();
-    closeViewer(state, false);
-    if (state.root.parentNode) state.root.parentNode.removeChild(state.root);
-    state.items = [];
-    state.index = {};
-    state.filter = null;
-  }
-
-  /* ---------- rendering ---------- */
-
-  function render(state) {
-    if (state.destroyed) return;
-    var root = state.root;
-    var showIdeas = state.loaded && state.items.length === 0;
-    var list = state.loaded && !showIdeas ? visibleItems(state) : [];
-    var sig = [
-      state.loaded ? 'loaded' : 'pending',
-      showIdeas ? 'ideas' : 'work',
-      state.filterSeq,
-      list.map(function (it) {
-        return it.key + '\u0001' + it.title + '\u0001' + it.sub;
-      }).join('\u0002')
-    ].join('|');
-
-    root.setAttribute('aria-busy', state.loading ? 'true' : 'false');
-    if (sig === state.sig && !state.focusNext) return;
-
-    var target = state.focusNext || focusTargetOf(root);
-    state.focusNext = null;
-    state.sig = sig;
-
-    root.textContent = '';
-    if (!state.loaded) {
-      root.appendChild(h('p', 'insp-sr', 'Loading finished work'));
-      root.appendChild(buildSkeleton());
-    } else if (showIdeas) {
-      root.appendChild(h('h3', 'insp-empty-title', 'Finished work shows up here.'));
-      root.appendChild(buildWall(state.ideas));
-    } else {
-      if (state.filter) root.appendChild(buildFilterBar(state));
-      if (list.length) {
-        root.appendChild(buildWall(list));
-      } else {
-        root.appendChild(h('p', 'insp-none', 'Nothing matches this filter.'));
-      }
-    }
-
-    if (target) applyFocus(root, target);
-  }
-
-  function buildFilterBar(state) {
-    var bar = h('div', 'insp-filter');
-    var pill = h('div', 'insp-filter-pill');
-    var clear = h('button', 'insp-filter-clear');
-    clear.type = 'button';
-    clear.title = 'Show all work';
-    clear.setAttribute('aria-label', 'Show all work');
-    clear.appendChild(document.createTextNode('Show all '));
-    clear.appendChild(decorative(h('span', 'insp-filter-x', '✕')));
-    pill.appendChild(h('span', 'insp-filter-label', state.filter.label));
-    pill.appendChild(decorative(h('span', 'insp-filter-sep', '·')));
-    pill.appendChild(clear);
-    bar.appendChild(pill);
-    return bar;
-  }
-
-  function buildWall(items) {
-    var wall = h('div', 'insp-wall');
-    for (var i = 0; i < items.length; i++) {
-      wall.appendChild(buildCard(items[i]));
-    }
-    return wall;
-  }
-
-  function buildSkeleton() {
-    var sizes = [
-      'insp-skel--m', 'insp-skel--l', 'insp-skel--s', 'insp-skel--s',
-      'insp-skel--l', 'insp-skel--m', 'insp-skel--s', 'insp-skel--m'
-    ];
-    var wall = decorative(h('div', 'insp-wall'));
-    for (var i = 0; i < sizes.length; i++) {
-      wall.appendChild(h('div', 'insp-skel bz-cut ' + sizes[i]));
-    }
-    return wall;
-  }
+  /* ---------- the cards of the person's own work ---------- */
 
   function buildCard(item) {
-    if (item.kind === 'idea') return buildIdeaCard(item);
-    if (item.kind === 'document') return buildDocumentCard(item);
-
-    var card = h('article', 'insp-card bz-cut-box insp-card--' + item.kind);
-    card.tabIndex = 0;
-    card.draggable = true;
-    card.setAttribute('data-kind', item.kind);
-    card.setAttribute('data-key', item.key);
-    card.setAttribute('aria-label', (KIND_NAMES[item.kind] || 'File') + ': ' + item.title);
+    var c = card({ key: item.key, kind: item.kind, icon: item.icon, title: item.title, sub: item.sub, more: item.more, name: item.what });
+    var face = c.face;
+    c.el.draggable = true;
+    function sign() { showSign(face, item.icon); }
     if (item.kind === 'photo') {
-      fillPhoto(card, item);
+      showPicture(face, item.url, '', sign);
     } else if (item.kind === 'video') {
-      fillVideo(card, item);
+      fillVideo(c.el, face, item, sign);
     } else if (item.kind === 'audio') {
-      fillAudio(card, item);
-    } else if (item.kind === '3d') {
-      fill3d(card, item);
+      if (item.picture) showPicture(face, item.picture, '', function () { face.insertBefore(icon(item.icon, 'insp-sign'), face.firstChild); });
+      else sign();
+      showSong(face, item.url, item.title);
     } else {
-      fillFile(card, item);
+      var words = item.text ? function () { showWords(face, item.text); } : sign;
+      if (item.picture) showPicture(face, item.picture, '', words);
+      else words();
     }
-    addCover(card, item);
-    appendControls(card);
-    return card;
+    if (item.kind === 'idea') {
+      c.el.appendChild(actions([button('Ask BeeZilla', 'send', 'insp-ask')]));
+    } else if (item.kind === 'book') {
+      face.classList.add('insp-face--press');
+      face.addEventListener('click', function (e) { goTo(item.url, e); });
+      var go = document.createElement('a');
+      go.className = 'btn-secondary';
+      go.href = item.url;
+      go.textContent = !item.made ? 'Open' : item.heard ? 'Listen' : 'Watch';
+      go.setAttribute('data-bz-icon', !item.made ? 'open' : item.heard ? 'speaker' : 'play');
+      if (item.why) c.el.appendChild(h('p', 'insp-why', item.why));
+      c.el.appendChild(actions([go]));
+    } else {
+      face.appendChild(iconButton('insp-expand', 'Open it big', 'expand'));
+    }
+    return c.el;
   }
 
-  // The picture from the same work, across the top of a card that has none of its own.
-  function addCover(card, item) {
-    if (!item.picture) return;
-    var img = document.createElement('img');
-    img.className = 'insp-cover';
-    img.alt = '';
-    img.loading = 'lazy';
-    img.decoding = 'async';
-    img.draggable = false;
-    img.addEventListener('error', function () {   // gone: the card shows its words, as before
-      if (img.parentNode) img.parentNode.removeChild(img);
-      card.classList.remove('insp-card--pic');
-    });
-    img.src = item.picture;
-    card.classList.add('insp-card--pic');
-    card.insertBefore(img, card.firstChild);
-  }
-
-  function fillPhoto(card, item) {
-    var img = document.createElement('img');
-    img.className = 'insp-img';
-    img.alt = item.title;
-    img.loading = 'lazy';
-    img.decoding = 'async';
-    img.draggable = false;
-    img.addEventListener('error', function () {
-      card.classList.add('insp-card--broken');
-    });
-    img.src = item.url;
-    card.appendChild(img);
+  function actions(list) {
+    var row = h('div', 'insp-actions');
+    list.forEach(function (b) { row.appendChild(b); });
+    return row;
   }
 
   // The cover is the video's own first frame (or the picture made with it). Play plays it
   // right here, with its controls; a double-click (or the corner button) opens it big.
-  function fillVideo(card, item) {
+  function fillVideo(el, face, item, sign) {
     var v = document.createElement('video');
     v.className = 'insp-video';
     v.setAttribute('data-bz-player', '');
@@ -656,156 +779,152 @@
     // "#t=0.1": the first real frame as the cover where there is no picture for it.
     v.src = item.url + (item.poster ? '' : '#t=0.1');
     v.setAttribute('aria-label', item.title);
-    v.addEventListener('error', function () {
-      card.classList.add('insp-card--broken');
-    });
+    var play = iconButton('insp-play primary', 'Play ' + item.title, 'play');
+    v.addEventListener('error', function () { sign(); });
     v.addEventListener('loadedmetadata', function () {
       var secs = Number(v.duration);
-      if (secs > 0 && isFinite(secs) && !card.querySelector('.insp-dur')) {
+      if (secs > 0 && isFinite(secs) && !face.querySelector('.insp-dur')) {
         var m = Math.floor(secs / 60);
         var r = Math.round(secs % 60);
         if (r === 60) { m += 1; r = 0; }
-        card.appendChild(decorative(h('span', 'insp-dur', m + ':' + (r < 10 ? '0' : '') + r)));
+        face.appendChild(decorative(h('span', 'insp-dur', m + ':' + (r < 10 ? '0' : '') + r)));
       }
     });
     v.addEventListener('pause', function () {
-      if (v.ended || !v.currentTime) card.classList.remove('insp-playing');
+      if (v.ended || !v.currentTime) el.classList.remove('insp-playing');
     });
     v.addEventListener('ended', function () {
-      card.classList.remove('insp-playing');
+      el.classList.remove('insp-playing');
     });
-    card.appendChild(v);
-    var play = makeButton('insp-play', 'Play ' + item.title, null);
-    play.appendChild(playSvg());
-    card.appendChild(play);
+    face.appendChild(v);
+    face.appendChild(play);
   }
 
-  function playSvg() {
-    var svg = document.createElementNS(SVG_NS, 'svg');
-    var path = document.createElementNS(SVG_NS, 'path');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('aria-hidden', 'true');
-    svg.setAttribute('focusable', 'false');
-    path.setAttribute('d', 'M8 5.5v13l10.5-6.5z');
-    path.setAttribute('fill', 'currentColor');
-    svg.appendChild(path);
-    return svg;
-  }
-
-  function playInCard(card) {
-    var v = card.querySelector('video.insp-video');
+  function playInCard(root, el) {
+    var v = el.querySelector('video.insp-video');
     if (!v) return;
-    // One video sounds at a time on the wall.
-    var others = card.parentNode ? card.parentNode.querySelectorAll('video.insp-video') : [];
-    for (var i = 0; i < others.length; i++) {
-      if (others[i] !== v && !others[i].paused) others[i].pause();
-    }
-    card.classList.add('insp-playing');
+    // One video sounds at a time on the page.
+    Array.prototype.forEach.call(root.querySelectorAll('video.insp-video'), function (other) {
+      if (other !== v && !other.paused) other.pause();
+    });
+    el.classList.add('insp-playing');
     var p = v.play();
     if (p && p.catch) p.catch(function () { /* Play can be retried using the shared controls. */ });
     try { global.BeeZillaPlayer?.mount(v)?.play.focus({ preventScroll: true }); } catch (err) { /* gone */ }
   }
 
-  function fillAudio(card, item) {
-    card.appendChild(decorative(h('div', 'insp-glyph', '♪')));
-    card.appendChild(h('div', 'insp-name', item.title));
-    if (item.sub) card.appendChild(h('div', 'insp-sub', item.sub));
-    card.appendChild(makeAudio(item.url, 'insp-audio'));
+  /* ---------- reading it all ---------- */
+
+  function pageOf(state, kind) {
+    var k = kind && kind !== 'book' ? kind : 'all';
+    return state.pages[k] || (state.pages[k] = { read: 0, done: false });
   }
 
-  function fill3d(card, item) {
-    card.appendChild(cubeSvg('insp-cube'));
-    card.appendChild(h('div', 'insp-name', item.title));
-    card.appendChild(h('div', 'insp-sub', '3D model'));
+  // Older files than the ones read so far? A filter reads its own kind, so a song from last spring is found
+  // without reading every picture made since.
+  function hasOlder(state, kind) {
+    return kind !== 'book' && !pageOf(state, null).done && !pageOf(state, kind).done;
   }
 
-  function fillFile(card, item) {
-    var badge = fileBadge(item.ext);
-    card.appendChild(decorative(h('span', 'insp-badge ' + badge.cls, badge.text)));
-    card.appendChild(h('div', 'insp-name', item.title));
-    if (item.sub) card.appendChild(h('div', 'insp-sub', item.sub));
+  function readFiles(state, kind) {
+    var page = pageOf(state, kind);
+    var seq = state.seq;
+    var url = ASSETS_URL + (page.read ? '&offset=' + page.read : '') + (kind ? '&kind=' + encodeURIComponent(kind) : '');
+    return loadList(url, ['items', 'assets', 'rows'], state.ctrl && state.ctrl.signal).then(function (got) {
+      if (state.destroyed || seq !== state.seq) return;
+      page.read += got.rows.length;
+      page.done = got.rows.length < PAGE || page.read >= got.total;
+      got.rows.forEach(function (row) { if (row && row.id != null) state.files[row.id] = row; });
+      if (state.loaded) putWork(state);
+    });
   }
 
-  function appendControls(card) {
-    card.appendChild(makeButton('insp-btn insp-btn--similar', 'Show similar work', '↗'));
-    card.appendChild(makeButton('insp-btn insp-btn--expand', 'Open it big', '⛶'));
+  function putWork(state) {
+    var rows = Object.keys(state.files).map(function (id) { return state.files[id]; });
+    rows.sort(function (a, b) { return toTime(b.created_at) - toTime(a.created_at); });
+    var items = buildItems(rows, state.documents, state.books);
+    state.panels.history.put('work', panelItems(state, items),
+      function (kind) { return hasOlder(state, kind); }, function (kind) { return readFiles(state, kind); });
   }
 
-  function buildDocumentCard(item) {
-    var style = styleFor(item.id);
-    var card = h('article', 'insp-card bz-cut-box insp-card--document insp-type ' + style.cls + ' ' + lengthClass(item.title));
-    card.tabIndex = 0;
-    card.draggable = true;
-    card.setAttribute('data-kind', 'document');
-    card.setAttribute('data-key', item.key);
-    card.setAttribute('aria-label', 'Document: ' + item.title);
-    card.appendChild(h('span', 'insp-type-text', item.title));
-    if (style.rule) card.appendChild(decorative(h('span', 'insp-rule')));
-    if (item.sub) card.appendChild(h('span', 'insp-sub', item.sub));
-    addCover(card, item);
-    appendControls(card);
-    return card;
+  // What a panel wants to know of an item. Its card is made only when it is shown.
+  function panelItems(state, items) {
+    return items.map(function (it) {
+      state.index[it.key] = it;
+      return { key: it.key, sig: [it.title, it.sub, it.more, it.why, it.picture, it.poster].join('\u0001'), kinds: it.kinds, ts: it.ts, make: function () { return buildCard(it); } };
+    });
   }
 
-  // An idea moves to the board like everything else (it was a button, and a button
-  // can't be dragged in every browser). "Ask BeeZilla" puts it in the Talk box.
-  function buildIdeaCard(item) {
-    var style = styleFor(item.title);
-    var card = h('article', 'insp-card bz-cut-box insp-card--idea insp-type ' + style.cls + ' ' + lengthClass(item.title));
-    card.tabIndex = 0;
-    card.draggable = true;
-    card.setAttribute('data-kind', 'idea');
-    card.setAttribute('data-key', item.key);
-    card.setAttribute('aria-label', 'Idea: ' + item.title);
-    card.appendChild(h('span', 'insp-tag', 'Idea'));
-    card.appendChild(h('span', 'insp-type-text', item.title));
-    card.appendChild(makeButton('insp-btn insp-btn--ask', 'Ask BeeZilla to do this', '→'));
-    return card;
+  // The documents of every team account they are in (their own account comes first in the list).
+  function readTeams(state) {
+    var seq = state.seq;
+    var signal = state.ctrl && state.ctrl.signal;
+    return loadList(TEAMS_URL, ['accounts'], signal).then(function (got) {
+      var teams = got.rows.slice(1, 7).filter(function (a) { return a && a.accountId; });
+      return Promise.all(teams.map(function (a) {
+        var who = str(a.name).trim().split(/\s+/)[0] || 'your team';
+        return loadList(DOCUMENTS_URL + encodeURIComponent(a.accountId), ['documents'], signal).then(function (docs) {
+          return docs.rows.map(function (d) { return documentItem(d, who); }).filter(Boolean);
+        });
+      }));
+    }).then(function (lists) {
+      if (state.destroyed || seq !== state.seq) return;
+      state.panels.team.put('papers', panelItems(state, [].concat.apply([], lists)));
+    });
   }
 
-  function findCard(root, key) {
-    var cards = root.querySelectorAll('.insp-card');
-    for (var i = 0; i < cards.length; i++) {
-      if (cards[i].getAttribute('data-key') === key) return cards[i];
-    }
-    return null;
+  function refresh(state) {
+    if (state.destroyed) return Promise.resolve();
+    state.seq += 1;
+    var seq = state.seq;
+    if (state.ctrl && state.ctrl.abort) state.ctrl.abort();
+    state.ctrl = typeof global.AbortController === 'function' ? new global.AbortController() : null;
+    state.pages = {};
+    state.files = {};
+    state.loaded = false;
+    var signal = state.ctrl && state.ctrl.signal;
+    function mine() { return !state.destroyed && seq === state.seq; }
+    readTeams(state);
+    // The books join the rest when they come: a slow answer about them never holds back the files.
+    loadList(BOOKS_URL, ['books'], signal).then(function (got) {
+      if (!mine()) return;
+      state.books = got.rows;
+      if (state.loaded) putWork(state);
+      if (state.onBooks) state.onBooks(state.books.some(playable));
+    });
+    return Promise.all([
+      readFiles(state, null),
+      loadList(DOCUMENTS_URL + 'self', ['documents', 'rows', 'items'], signal)
+    ]).then(function (results) {
+      if (!mine()) return;
+      state.documents = results[1].rows;
+      state.loaded = true;
+      putWork(state);
+    });
   }
 
-  // Where focus was, so a re-render (refresh, filter change) puts it back on the same control.
-  function focusTargetOf(root) {
-    var active = document.activeElement;
-    if (!active || active === root || !root.contains(active)) return null;
-    if (active.classList.contains('insp-filter-clear')) return { type: 'filter-clear' };
-    var card = active.closest ? active.closest('.insp-card') : null;
-    if (!card) return null;
-    var key = card.getAttribute('data-key');
-    if (active === card) return { type: 'card', key: key, which: 'card' };
-    if (active.classList.contains('insp-btn--similar')) return { type: 'card', key: key, which: 'similar' };
-    if (active.classList.contains('insp-btn--expand')) return { type: 'card', key: key, which: 'expand' };
-    return null;
+  function destroy(state) {
+    if (state.destroyed) return;
+    state.destroyed = true;
+    if (state.ctrl && state.ctrl.abort) state.ctrl.abort();
+    closeViewer(state, false);
+    ['team', 'history', 'community'].forEach(function (name) { state.panels[name].destroy(); });
+    if (state.root.parentNode) state.root.parentNode.removeChild(state.root);
+    state.index = {};
   }
 
-  function applyFocus(root, target) {
-    var node = null;
-    if (target.type === 'filter-clear') {
-      node = root.querySelector('.insp-filter-clear');
-    } else if (target.type === 'first-card') {
-      node = root.querySelector('.insp-card');
-    } else if (target.type === 'card') {
-      node = findCard(root, target.key);
-      if (node && target.which !== 'card') {
-        node = node.querySelector(target.which === 'similar' ? '.insp-btn--similar' : '.insp-btn--expand') || node;
-      }
-    }
-    if (node && node.focus) node.focus({ preventScroll: true });
-  }
-
-  /* ---------- events on the wall ---------- */
+  /* ---------- events on the page ---------- */
 
   function cardFromEvent(state, e) {
     var el = elementOf(e.target);
-    var card = el && el.closest ? el.closest('.insp-card') : null;
-    return card && state.root.contains(card) ? card : null;
+    var c = el && el.closest ? el.closest('.insp-card') : null;
+    return c && state.root.contains(c) ? c : null;
+  }
+
+  // The item a card stands for; a shared board's card isn't one of these (open-boards.js).
+  function itemOf(state, c) {
+    var key = c ? c.getAttribute('data-key') : '';
+    return inMap(state.index, str(key)) ? state.index[key] : null;
   }
 
   function goTo(url, e) {
@@ -816,50 +935,41 @@
     }
   }
 
+  function openItem(state, item, from, e) {
+    if (item.kind === 'book') goTo(item.url, e);
+    else openViewer(state, item, from);
+  }
+
+  var OWN_CLICKS = 'audio, video, a, input, select, textarea, button, label, .bzw, .bz-player-controls';
+
   function onRootClick(state, e) {
     var el = elementOf(e.target);
-    if (!el || !el.closest) return;
-    if (el.closest('.insp-filter-clear')) {
-      setFilter(state, null, 'first-card');
-      return;
-    }
-    var card = cardFromEvent(state, e);
-    if (!card) return;
-    var item = itemByKey(state, card.getAttribute('data-key'));
-    if (!item) return;
-    if (el.closest('.insp-btn--ask')) {
+    var c = cardFromEvent(state, e);
+    var item = itemOf(state, c);
+    if (!item || !el || !el.closest) return;
+    if (el.closest('.insp-ask')) {
       if (state.onPrompt) state.onPrompt(item.title);
       return;
     }
-    if (item.kind === 'idea') {
-      // The idea itself goes to the board (the strip is already up); without the
-      // board on this page, it goes to the Talk box as before.
-      if (!global.bzDirectToBoard && state.onPrompt) state.onPrompt(item.title);
-      return;
-    }
-    if (el.closest('.insp-btn--similar')) {
-      setFilter(state, kindFilter(item.kind, 'Showing similar'), 'filter-clear');
-      return;
-    }
-    var expand = el.closest('.insp-btn--expand');
+    var expand = el.closest('.insp-expand');
     if (expand) {
       openViewer(state, item, expand);
       return;
     }
     if (el.closest('.insp-play')) {
-      playInCard(card);
+      playInCard(state.root, c);
       return;
     }
     // Shared media controls and other interactive elements keep their own clicks.
-    if (el.closest('audio, video, a, input, select, textarea, button, label, .bzw, .bz-player-controls')) return;
+    if (el.closest(OWN_CLICKS)) return;
     // A click on the card itself points at the Idea Board (the strip came up on press).
     // Without the board on this page it opens as it always did.
     if (global.bzDirectToBoard) return;
-    if (item.kind === 'document') {
-      goTo(item.libraryUrl, e);
+    if (item.kind === 'idea') {
+      if (state.onPrompt) state.onPrompt(item.title);
       return;
     }
-    openViewer(state, item, card);
+    openItem(state, item, c, e);
   }
 
   // A double-click opens a video big and plays it (owner, 2026-12-08: "Should be able to
@@ -868,40 +978,39 @@
   function onRootDblClick(state, e) {
     var el = elementOf(e.target);
     if (!el || !el.closest || el.closest('button, a, input, select, textarea, label, .bzw, .bz-player-controls, .insp-playing video')) return;
-    var card = cardFromEvent(state, e);
-    if (!card) return;
-    var item = itemByKey(state, card.getAttribute('data-key'));
+    var c = cardFromEvent(state, e);
+    var item = itemOf(state, c);
     if (!item || item.kind !== 'video') return;
-    var playing = card.querySelector('video.insp-video');
+    var playing = c.querySelector('video.insp-video');
     if (playing && !playing.paused) playing.pause();
     e.preventDefault();
-    openViewer(state, item, card);
+    openViewer(state, item, c);
   }
 
   function onRootKeydown(state, e) {
     if (e.key !== 'Enter') return;
-    var card = cardFromEvent(state, e);
-    if (!card || elementOf(e.target) !== card) return;
-    var item = itemByKey(state, card.getAttribute('data-key'));
-    if (!item) return;
+    var c = cardFromEvent(state, e);
+    var item = itemOf(state, c);
+    if (!item || elementOf(e.target) !== c) return;
     e.preventDefault();
     if (item.kind === 'idea') {
       if (state.onPrompt) state.onPrompt(item.title);
       return;
     }
-    openViewer(state, item, card);
+    openItem(state, item, c, null);
   }
 
   function boardCard(item) {
     if (item.kind === 'idea') return { kind: 'note', title: 'Idea', body: item.title };
+    if (item.kind === 'book') return { kind: 'link', title: item.title, url: global.location.origin + item.url };
+    if (item.kind === 'document' && !item.url) return { kind: 'note', title: item.title, body: plainWords(item.text).slice(0, 600) };
     return { kind: item.kind, id: item.id, title: item.title, url: item.url, contentType: item.contentType };
   }
 
   function onRootDragStart(state, e) {
-    var card = cardFromEvent(state, e);
-    if (!card || !e.dataTransfer) return;
-    var item = itemByKey(state, card.getAttribute('data-key'));
-    if (!item) return;
+    var c = cardFromEvent(state, e);
+    var item = itemOf(state, c);
+    if (!item || !e.dataTransfer) return;
     try {
       e.dataTransfer.effectAllowed = 'copy';
       e.dataTransfer.setData('application/x-beezilla-card', JSON.stringify(boardCard(item)));
@@ -909,47 +1018,46 @@
     } catch (err) {
       // Some browsers refuse a custom type; the drag then carries whatever they accept.
     }
-    card.classList.add('insp-dragging');
+    c.classList.add('insp-dragging');
   }
 
   // Owner, 2026-11-20: "the default when you hover over something in Inspiration should
   // be the drag [hand], not the click one… It should direct you to move it to the
   // whiteboard the moment you click on it." Pressing a card shows where it goes (the
   // drop strip, voice-stage.js); letting go without dragging leaves the strip up a
-  // moment, and clicking the strip puts the card there. The corner buttons still open
-  // it big or show similar work; Enter opens it from the keyboard.
+  // moment, and clicking the strip puts the card there. The corner button still opens
+  // it big; Enter opens it from the keyboard.
   function onRootPointerDown(state, e) {
     if (e.button !== 0 || !global.bzDirectToBoard) return;
     var el = elementOf(e.target);
-    if (!el || !el.closest || el.closest('audio, video, a, input, select, textarea, button, label, .bzw, .bz-player-controls')) return;
-    var card = cardFromEvent(state, e);
-    if (!card) return;
-    var item = itemByKey(state, card.getAttribute('data-key'));
-    if (item) global.bzDirectToBoard(boardCard(item), { from: card });
+    if (!el || !el.closest || el.closest(OWN_CLICKS)) return;
+    var c = cardFromEvent(state, e);
+    var item = itemOf(state, c);
+    if (item) global.bzDirectToBoard(boardCard(item), { from: c });
   }
 
   function onRootDragEnd(state) {
-    var dragging = state.root.querySelectorAll('.insp-dragging');
-    for (var i = 0; i < dragging.length; i++) {
-      dragging[i].classList.remove('insp-dragging');
-    }
+    Array.prototype.forEach.call(state.root.querySelectorAll('.insp-dragging'), function (c) { c.classList.remove('insp-dragging'); });
   }
 
-  /* ---------- viewer (expand) ---------- */
+  /* ---------- viewer (open it big) ---------- */
 
-  function documentTypeCard(item) {
-    var style = styleFor(item.id);
-    var card = h('div', 'insp-viewer-type bz-cut insp-type ' + style.cls);
-    card.appendChild(h('span', 'insp-type-text', item.title));
-    if (style.rule) card.appendChild(decorative(h('span', 'insp-rule')));
-    if (item.sub) card.appendChild(h('span', 'insp-sub', item.sub));
-    return card;
+  // A document as a page to read: headings and paragraphs, nothing else.
+  function pageOfText(text) {
+    var page = h('div', 'insp-page bz-cut');
+    str(text).slice(0, 60000).split(/\n{2,}|\n(?=\s{0,3}(?:#{1,6}|[-*+]|\d+[.)])\s)/).forEach(function (part) {
+      var heading = /^\s{0,3}#{1,6}\s/.test(part);
+      var item = /^\s{0,3}(?:[-*+]|\d+[.)])\s/.test(part);
+      var words = plainWords(part);
+      if (words) page.appendChild(h(heading ? 'h3' : 'p', item ? 'insp-page-item' : '', words));
+    });
+    return page;
   }
 
   function viewerContent(item) {
     var wrap = h('div', 'insp-viewer');
-    var meta = [item.sub, formatBytes(item.bytes)].filter(Boolean).join(' · ');
-    var link;
+    var meta = [item.what, item.sub === item.what ? '' : item.sub, item.more, formatBytes(item.bytes)].filter(Boolean).join(' · ');
+    function about() { if (meta) wrap.appendChild(h('p', 'insp-viewer-meta', meta)); }
 
     // The picture from the same work, big; the sign for this kind of file when there is none.
     function pictureOr(sign) {
@@ -970,7 +1078,7 @@
       img.decoding = 'async';
       img.src = item.url;
       wrap.appendChild(img);
-      if (meta) wrap.appendChild(h('p', 'insp-viewer-meta', meta));
+      about();
     } else if (item.kind === 'video') {
       var vid = document.createElement('video');
       vid.className = 'insp-viewer-video';
@@ -983,35 +1091,22 @@
       vid.src = item.url;
       vid.setAttribute('aria-label', item.title);
       wrap.appendChild(vid);
-      if (meta) wrap.appendChild(h('p', 'insp-viewer-meta', meta));
-      wrap.appendChild(downloadLink(item.url, item.title, 'Download video'));
+      about();
+      wrap.appendChild(mainLink(item.url, 'Download video', item.file));
     } else if (item.kind === 'audio') {
-      wrap.appendChild(pictureOr(decorative(h('div', 'insp-glyph insp-glyph--big', '♪'))));
-      wrap.appendChild(h('p', 'insp-viewer-name', item.title));
-      wrap.appendChild(makeAudio(item.url, 'insp-audio insp-audio--big'));
-      if (meta) wrap.appendChild(h('p', 'insp-viewer-meta', meta));
-    } else if (item.kind === '3d') {
-      wrap.appendChild(pictureOr(decorative(cubeSvg('insp-cube insp-cube--big'))));
-      wrap.appendChild(h('p', 'insp-viewer-name', item.title));
-      wrap.appendChild(h('p', 'insp-viewer-meta', meta || '3D model'));
-      wrap.appendChild(downloadLink(item.url, item.title, 'Download model'));
+      wrap.appendChild(pictureOr(icon(item.icon, 'insp-sign insp-sign--big')));
+      wrap.appendChild(makeAudio(item.url, 'insp-audio insp-audio--big', item.title));
+      about();
+      wrap.appendChild(mainLink(item.url, 'Download song', item.file));
     } else if (item.kind === 'document') {
-      wrap.appendChild(pictureOr(documentTypeCard(item)));
-      if (item.picture) {
-        wrap.appendChild(h('p', 'insp-viewer-name', item.title));
-        if (meta) wrap.appendChild(h('p', 'insp-viewer-meta', meta));
-      }
-      link = document.createElement('a');
-      link.className = 'insp-btn-link';
-      link.href = item.libraryUrl;
-      link.textContent = 'Open in Library';
-      wrap.appendChild(link);
+      if (item.picture || !item.text) wrap.appendChild(pictureOr(icon(item.icon, 'insp-sign insp-sign--big')));
+      if (item.text) wrap.appendChild(pageOfText(item.text));
+      about();
+      if (item.url) wrap.appendChild(mainLink(item.url, 'Open in Library', ''));
     } else {
-      var badge = fileBadge(item.ext);
-      wrap.appendChild(pictureOr(decorative(h('span', 'insp-badge insp-badge--big ' + badge.cls, badge.text))));
-      wrap.appendChild(h('p', 'insp-viewer-name', item.title));
-      if (meta) wrap.appendChild(h('p', 'insp-viewer-meta', meta));
-      wrap.appendChild(downloadLink(item.url, item.title, 'Download file'));
+      wrap.appendChild(pictureOr(icon(item.icon, 'insp-sign insp-sign--big')));
+      about();
+      wrap.appendChild(mainLink(item.url, item.kind === '3d' ? 'Download model' : 'Download file', item.file));
     }
     return wrap;
   }
@@ -1049,8 +1144,8 @@
     var head = h('div', 'insp-dialog-head');
     var heading = h('h2', 'insp-dialog-title', item.title);
     heading.id = titleId;
-    var minimiseBtn = makeButton('insp-dlg-btn insp-dlg-min', 'Minimise', '–');
-    var closeBtn = makeButton('insp-dlg-btn insp-dlg-close', 'Close', '✕');
+    var minimiseBtn = iconButton('insp-dlg-btn insp-dlg-min', 'Minimise', 'minimise');
+    var closeBtn = iconButton('insp-dlg-btn insp-dlg-close', 'Close', 'close');
     head.appendChild(heading);
     head.appendChild(minimiseBtn);
     head.appendChild(closeBtn);
@@ -1104,11 +1199,9 @@
     v.minimised = true;
     v.overlay.hidden = true;
     unlockScroll(state);
-    var mini = h('button', 'insp-mini insp-theme');
-    mini.type = 'button';
+    var mini = button('', v.item.icon, 'insp-mini insp-theme');
     mini.title = 'Restore';
     mini.setAttribute('aria-label', 'Restore: ' + v.item.title);
-    mini.appendChild(decorative(h('span', 'insp-mini-dot')));
     mini.appendChild(h('span', 'insp-mini-title', v.item.title));
     mini.addEventListener('click', function () {
       restoreViewer(state);
@@ -1177,27 +1270,35 @@
     }
     var options = opts || {};
     var root = h('div', 'insp-root insp-theme');
+    var boards = global.BeeZillaOpenBoards ? ['boards'] : [];   // open-boards.js answers for these
     var state = {
       root: root,
       onPrompt: typeof options.onPrompt === 'function' ? options.onPrompt : null,
-      ideas: ideaItems(),
-      items: [],
+      onBooks: typeof options.onBooks === 'function' ? options.onBooks : null,
+      panels: null,
       index: {},
+      files: {},
+      pages: {},
+      documents: [],
+      books: [],
       loaded: false,
-      loading: true,
       destroyed: false,
       seq: 0,
       ctrl: null,
-      filter: null,
-      filterSeq: 0,
-      focusNext: null,
-      sig: null,
       viewer: null,
       scrollLocked: false,
       savedOverflow: '',
       handlers: null
     };
-    setItems(state, []);
+    state.panels = {
+      team: makePanel({ id: 'team', title: 'From your team', from: ['papers'].concat(boards), none: noneYet('from your team') }),
+      history: makePanel({
+        id: 'history', title: 'From your history', from: ['work'].concat(boards), none: noneYet(''),
+        start: { note: 'Finished work shows up here. Something to ask for:', items: panelItems(state, ideaItems()) }
+      }),
+      community: makePanel({ id: 'community', title: 'From the greater community', from: boards, endless: true, none: noneYet('here') })
+    };
+    ['team', 'history', 'community'].forEach(function (name) { root.appendChild(state.panels[name].el); });
     state.handlers = {
       key: function (e) {
         onDocumentKey(state, e);
@@ -1225,20 +1326,27 @@
       onRootDragEnd(state);
     });
     el.appendChild(root);
+    ['team', 'history', 'community'].forEach(function (name) { state.panels[name].draw(); });
     refresh(state);
 
     return {
+      panels: state.panels,
       refresh: function () {
         return refresh(state);
       },
       destroy: function () {
         destroy(state);
       },
-      filter: function (arg) {
-        setFilterArg(state, arg);
+      filter: function (kind) {
+        ['team', 'history', 'community'].forEach(function (name) { state.panels[name].filter(kind); });
       }
     };
   }
 
-  global.BeeZillaInspiration = { mount: mount };
+  // What open-boards.js builds its cards from, so every card on the page is made the same way.
+  global.BeeZillaInspiration = {
+    mount: mount,
+    parts: { card: card, picture: showPicture, notes: showNotes, sign: showSign, song: showSong, actions: actions, corner: iconButton,
+      book: function (b) { return buildCard(bookItem(b)); } }
+  };
 })(typeof window !== 'undefined' ? window : this);

@@ -41,7 +41,7 @@
   /* The chrome header and the shared #bzHead sit ABOVE this app, so a fixed
      `100vh - 56px` was always wrong; the app takes what is left (CR-13: the editor
      toolbar was pushed past the viewport). */
-  #app { display: grid; grid-template-rows: auto 1fr; flex: 1 1 auto; min-height: 420px; }
+  #app { display: grid; grid-template: auto 1fr / minmax(0, 1fr); flex: 1 1 auto; min-height: 420px; }
   /* nav.js moves body's children into #bzPage on the first soft hop: keep the app a
      flex child that fills what is left, as on a hard load (the Sketch page's rule). */
   #bzPage { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
@@ -56,15 +56,10 @@
   }
   .orch-bar input#orchName:hover, .orch-bar input#orchName:focus { border-color: var(--line-strong); background: var(--field); outline: none; }
   .spacer { flex: 1; }
-  button, .btn {
-    font: inherit; font-size: 13px; font-weight: 600; border: 1px solid var(--line-strong); background: #1b1e23; color: var(--ink);
-    border-radius: 8px; padding: 0 12px; min-height: 34px; cursor: pointer; white-space: nowrap;
+  #orchTools { display: contents; }
+  button, .btn { cursor: pointer; white-space: nowrap;
   }
-  button:hover { border-color: var(--honey); color: var(--honey); }
   button:focus-visible { outline: 2px solid var(--honey); outline-offset: 2px; }
-  button.primary { background: var(--honey); border-color: var(--honey); color: var(--honey-ink); }
-  button.primary:hover { border-color: var(--bz-hover-line, #fff); color: var(--honey-ink); }
-  button.ghost { background: transparent; }
   button:disabled { opacity: .45; cursor: default; }
   #status { color: var(--muted); font-size: 12px; min-width: 70px; }
   #status.bad { color: var(--bad); }
@@ -79,13 +74,14 @@
   main { display: grid; grid-template-columns: 200px minmax(0, 1fr) 300px; min-height: 0; }
   #palette { border-right: 1px solid var(--line); padding: 14px 12px; overflow: auto; background: var(--panel); }
   #palette h2, #inspector h2, #issues h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 2px 0 10px; font-weight: 700; }
+  /* A panel (shapes.css): top left and bottom right corner cut, its line following the cut. */
   .pal-item {
-    display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin-bottom: 6px;
-    border: 1px solid var(--line); border-radius: 10px; cursor: grab; background: var(--panel-2); color: var(--ink);
+    display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 14px; margin-bottom: 6px;
+    cursor: grab; background-color: var(--panel-2); color: var(--ink);
     user-select: none;
   }
-  .pal-item:hover { border-color: var(--honey); background: #22262c; }
-  .pal-item .sw { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 3px; background: var(--honey); }
+  .pal-item:hover { background-color: #22262c; }
+  .pal-item .sw { flex: 0 0 auto; width: 10px; height: 10px; background: var(--honey); }
   .pal-item small { color: var(--muted); font-size: 11px; display: block; }
   #palette .hint { color: var(--muted); font-size: 11px; margin-top: 10px; line-height: 1.5; }
 
@@ -105,14 +101,12 @@
   }
   #zoomHud { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 4px; align-items: center; padding: 4px;
     border-radius: 12px; background: rgba(18, 20, 24, .94); border: 1px solid var(--line-strong); }
-  #zoomHud button { min-height: 30px; padding: 0 10px; font-size: 14px; border: 0; background: transparent; }
-  #zoomHud button:hover { background: #262b33; color: #fff; }
 
   /* Nodes, edges and ports: drawn by the script, coloured here. */
   .o-body { fill: var(--node); stroke: var(--node-edge); stroke-width: 1.2; }
   .o-sel .o-body { stroke: var(--honey); stroke-width: 2.2; }
   .o-head { fill: var(--node-head); }
-  .o-accent { fill: var(--muted); }
+  .o-accent { fill: none; stroke: var(--muted); stroke-width: 3; }
   .o-kind { fill: var(--muted); font: 700 9.5px/1 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: .07em; }
   .o-warn { fill: var(--warn); font: 600 9px/1 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: .04em; }
   .o-name { fill: var(--ink); font: 650 13px/1 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
@@ -129,17 +123,17 @@
   .o-mini { fill: #4a505a; }
   .o-mini.o-on { fill: var(--honey); }
   #miniView { stroke: var(--honey); }
-  [data-type="start"] .o-accent, [data-type="start"] .o-kind { fill: var(--t-start); }
-  [data-type="agent"] .o-accent, [data-type="agent"] .o-kind { fill: var(--t-agent); }
-  [data-type="tool"] .o-accent, [data-type="tool"] .o-kind { fill: var(--t-tool); }
-  [data-type="decision"] .o-accent, [data-type="decision"] .o-kind { fill: var(--t-decision); }
-  [data-type="parallel"] .o-accent, [data-type="parallel"] .o-kind { fill: var(--t-parallel); }
-  [data-type="loop"] .o-accent, [data-type="loop"] .o-kind { fill: var(--t-loop); }
-  [data-type="approval"] .o-accent, [data-type="approval"] .o-kind { fill: var(--t-approval); }
-  [data-type="trigger"] .o-accent, [data-type="trigger"] .o-kind { fill: var(--t-trigger); }
-  [data-type="subflow"] .o-accent, [data-type="subflow"] .o-kind { fill: var(--t-subflow); }
-  [data-type="end"] .o-accent, [data-type="end"] .o-kind { fill: var(--t-end); }
-  [data-type="note"] .o-accent, [data-type="note"] .o-kind { fill: var(--t-note); }
+  [data-type="start"] .o-accent { stroke: var(--t-start); } [data-type="start"] .o-kind { fill: var(--t-start); }
+  [data-type="agent"] .o-accent { stroke: var(--t-agent); } [data-type="agent"] .o-kind { fill: var(--t-agent); }
+  [data-type="tool"] .o-accent { stroke: var(--t-tool); } [data-type="tool"] .o-kind { fill: var(--t-tool); }
+  [data-type="decision"] .o-accent { stroke: var(--t-decision); } [data-type="decision"] .o-kind { fill: var(--t-decision); }
+  [data-type="parallel"] .o-accent { stroke: var(--t-parallel); } [data-type="parallel"] .o-kind { fill: var(--t-parallel); }
+  [data-type="loop"] .o-accent { stroke: var(--t-loop); } [data-type="loop"] .o-kind { fill: var(--t-loop); }
+  [data-type="approval"] .o-accent { stroke: var(--t-approval); } [data-type="approval"] .o-kind { fill: var(--t-approval); }
+  [data-type="trigger"] .o-accent { stroke: var(--t-trigger); } [data-type="trigger"] .o-kind { fill: var(--t-trigger); }
+  [data-type="subflow"] .o-accent { stroke: var(--t-subflow); } [data-type="subflow"] .o-kind { fill: var(--t-subflow); }
+  [data-type="end"] .o-accent { stroke: var(--t-end); } [data-type="end"] .o-kind { fill: var(--t-end); }
+  [data-type="note"] .o-accent { stroke: var(--t-note); } [data-type="note"] .o-kind { fill: var(--t-note); }
   .pal-item[data-type="start"] .sw { background: var(--t-start); }
   .pal-item[data-type="agent"] .sw { background: var(--t-agent); }
   .pal-item[data-type="tool"] .sw { background: var(--t-tool); }
@@ -167,19 +161,16 @@
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .check { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--ink); text-transform: none; letter-spacing: 0; }
   .empty { color: var(--muted); font-size: 13px; }
-  .issue { padding: 8px 10px; border-radius: 8px; margin-bottom: 6px; border-left: 3px solid var(--warn); background: var(--panel-2); color: var(--ink); cursor: pointer; font-size: 12px; }
-  .issue.error { border-left-color: var(--bad); }
-  .issue.branch { border-left-color: var(--honey); }
-  .issue:hover { background: #22262c; }
+  .issue { --cut-line: var(--warn); padding: 8px 10px 8px 14px; margin-bottom: 6px; background-color: var(--panel-2); color: var(--ink); cursor: pointer; font-size: 12px; }
+  .issue.error { --cut-line: var(--bad); }
+  .issue.branch { --cut-line: var(--honey); }
+  .issue:hover { background-color: #22262c; }
   .issue b { font-weight: 650; }
   #inspector hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
   #inspector code, #importDlg code { color: var(--honey); }
 
   #outputPane { border-top: 1px solid var(--line); background: var(--panel); display: grid; grid-template-rows: auto minmax(0, 1fr); height: 34vh; min-height: 180px; }
   #outputHead { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-  .tab { border: 1px solid transparent; background: transparent; padding: 0 10px; min-height: 30px; border-radius: 8px; color: var(--muted); }
-  .tab:hover { color: var(--ink); border-color: var(--line-strong); }
-  .tab.on { background: var(--honey-soft); border-color: var(--honey-line); color: var(--ink); }
   #outputBody { position: relative; min-height: 0; }
   #outputText {
     width: 100%; height: 100%; border: 0; resize: none; padding: 12px 14px;
@@ -193,7 +184,7 @@
   dialog p { color: var(--muted); }
   dialog textarea { width: 100%; height: 260px; font: 12px/1.5 ui-monospace, monospace; background: var(--field); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 8px; padding: 10px; }
   dialog textarea:focus { outline: none; border-color: var(--honey); }
-  .dlg-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+  .dlg-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
   /* The empty-flow hint: a chip at the top of the canvas, out of the fitted
      nodes' way (fit() leaves the top padding clear at every canvas height) and
      never in the pointer path — a drop lands on #canvasWrap, not on this. */
@@ -223,12 +214,16 @@
     #canvasWrap { min-height: 360px; }
   }
   @media (max-width: 640px) {
-    .orch-bar { row-gap: 8px; padding: 10px 16px; }
-    .orch-bar h1 { width: 100%; margin: 0; }
-    .orch-bar input#orchName { min-width: 0; flex: 1 1 100%; }
-    /* Buttons keep their whole word and wrap; the old row shrank "Auto-layout"
-       into "Auto-layou" (CR-13). */
-    .orch-bar button, .orch-bar .btn { flex: 0 0 auto; }
+    /* Three lines, as on Sketch: what it is and how it stands; its name with Full screen beside it; the tools, a
+       row you swipe (.bz-swipe, buttons.css). The bar stays on top while you work, and wrapped the tools alone
+       took half the screen. Every button keeps its whole word (CR-13). */
+    .orch-bar { gap: 8px; padding: 10px 16px; reading-flow: flex-visual; }
+    .orch-bar > .spacer, .dlg-actions > .spacer { flex: 1 0 100%; margin-top: -8px; }   /* the end of the first line */
+    .orch-bar > h1, .orch-bar > #status, .orch-bar > #verNote, .orch-bar > #runStatus { order: -2; margin: 0; }
+    .orch-bar > .spacer { order: -1; }
+    .orch-bar input#orchName { min-width: 0; flex: 1 1 0; padding-left: 0; }
+    #verSel { max-width: 40%; }
+    #orchTools { order: 1; flex: 1 1 100%; display: flex; gap: 6px; }
     /* The settings gear is fixed in the bottom-right corner; leave its column
        clear instead of letting it sit on "Send to agent". */
     #app { padding-bottom: 64px; }
@@ -262,6 +257,7 @@
     <span id="verNote"></span>
     <span class="spacer"></span>
     <select id="verSel" title="Saved versions" style="display:none"></select>
+    <span id="orchTools" class="bz-swipe">
     <button id="btnNew" class="ghost" title="Start an empty flow">New</button>
     <button id="btnImport" class="ghost">Import…</button>
     <button id="btnLayout" class="ghost">Auto-layout</button>
@@ -272,6 +268,7 @@
     <button id="btnSend" class="primary" title="Hand the spec to Buzzy in Talk">Send to agent</button>
     <button id="btnRun" class="primary" disabled title="Run the saved version of this flow">Run</button>
     <button id="btnApprove" class="primary" title="Approve and let the run continue" style="display:none">Approve</button>
+    </span>
     <span id="runStatus"></span>
     <!-- CR-51: full screen. The class and the aria live in fullscreen.js; the label is
          "Full screen" / "Exit full screen" and Esc does the same thing. -->
@@ -377,7 +374,7 @@
   ];
   var SHORT = { start: "Start", agent: "Agent", tool: "Tool", decision: "Decision", parallel: "Parallel", loop: "Loop", approval: "Approval", trigger: "Trigger", subflow: "Sub-flow", end: "End", note: "Note" };
   var RUNNABLE = { start: true, agent: true, tool: false, decision: false, parallel: false, loop: false, approval: false, trigger: false, subflow: false, end: true, note: true };
-  var W = 176, H = 64, BODY_H = 22;
+  var W = 176, H = 64, BODY_H = 22, CUT = 12;
 
   var spec = null, issues = [], selected = [], hoverPort = null, drag = null, view = { x: 40, y: 40, k: 1 };
   var history = [], redo = [], clipboard = null, tab = "mermaid", dirty = false, saveTimer = 0;
@@ -515,13 +512,14 @@
     spec.nodes.forEach(function (n) {
       var sel = selected.indexOf(n.id) >= 0;
       // A board card in miniature: dark body, a darker head strip, the type's colour
-      // on the left edge and on its label (colours: the .o-* rules in the <style>).
+      // down the left edge and on its label (colours: the .o-* rules in the <style>).
+      // A panel like any other: its top left and bottom right corners are cut, and the
+      // line and the coloured edge follow the cut (shapes.css, "Panels").
       var g = svgEl("g", { "data-node": n.id, "data-type": n.type, "class": "o-node" + (sel ? " o-sel" : "") + (n.type === "note" ? " o-note" : ""), transform: "translate(" + n.x + "," + n.y + ")", style: "cursor:move" });
-      g.appendChild(svgEl("rect", { x: 0, y: 0, width: W, height: H, "class": "o-body" }));
-      g.appendChild(svgEl("rect", { x: 1, y: 1, width: W - 2, height: BODY_H - 1, "class": "o-head" }));
-      g.appendChild(svgEl("rect", { x: 1, y: BODY_H - 9, width: W - 2, height: 9, "class": "o-head" }));
-      g.appendChild(svgEl("rect", { x: 0, y: 8, width: 3, height: H - 16, "class": "o-accent" }));
-      var kind = svgEl("text", { x: 11, y: 15, "class": "o-kind" });
+      g.appendChild(svgEl("path", { d: "M" + CUT + " 0H" + W + "V" + (H - CUT) + "L" + (W - CUT) + " " + H + "H0V" + CUT + "Z", "class": "o-body" }));
+      g.appendChild(svgEl("path", { d: "M" + (CUT + 0.4) + " 1H" + (W - 1) + "V" + BODY_H + "H1V" + (CUT + 0.4) + "Z", "class": "o-head" }));
+      g.appendChild(svgEl("path", { d: "M1.5 " + H + "V" + (CUT + 0.6) + "L" + (CUT + 0.6) + " 1.5", "class": "o-accent" }));
+      var kind = svgEl("text", { x: 14, y: 15, "class": "o-kind" });
       kind.textContent = (SHORT[n.type] || n.type).toUpperCase();
       g.appendChild(kind);
       if (!RUNNABLE[n.type]) {

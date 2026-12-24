@@ -726,7 +726,8 @@ async function checksDeleteMore(ctx) {
   const pr = await pictureRect(page);
   await click(page, g, pr.x + pr.w / 2, pr.y + pr.h / 2);
   const xDisplay = () => page.evaluate(() => { const b = document.querySelector(".img-wrap.selected .img-del"); return b ? getComputedStyle(b).display : "missing"; });
-  check("B20 with Select in hand a selected picture shows its x", (await xDisplay()) === "block", await xDisplay());
+  const xShown = () => page.evaluate(() => { const b = document.querySelector(".img-wrap.selected .img-del"); return !!b && b.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && b.getBoundingClientRect().width > 8; });
+  check("B20 with Select in hand a selected picture shows its x", await xShown(), await xDisplay());
   const xc = await page.evaluate(() => { const r = document.querySelector(".img-wrap.selected .img-del").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
   await page.click('[data-tool="polygon"]');
   check("B21 with the polygon tool in hand the x is gone", (await xDisplay()) === "none", await xDisplay());
@@ -737,7 +738,7 @@ async function checksDeleteMore(ctx) {
   await page.click('[data-tool="pencil"]');
   check("B23 with a drawing tool in hand the x is gone too", (await xDisplay()) === "none", await xDisplay());
   await page.click('[data-tool="select"]');
-  check("B24 picking Select brings the x back", (await xDisplay()) === "block", await xDisplay());
+  check("B24 picking Select brings the x back", await xShown(), await xDisplay());
   await page.close();
 
   // 3. deleting a lifted area is one undo step of its own, even after other edits while it floated

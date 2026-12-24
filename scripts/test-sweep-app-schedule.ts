@@ -75,6 +75,16 @@ try {
   assert.equal(drafts[0]!.data.scheduled, true, "a draft that waits for approval");
   assert.deepEqual(await localScheduleRound(sql, turn), { ran: 0, missed: 0 }, "once, not again");
 
+  // A saved flow with a schedule is started as a flow, not written as a note.
+  await job("flow", "20 minutes");
+  await sql`INSERT INTO buzzy_graphs (id, user_id, title) VALUES ('graph_1', 'local_owner', 'The weekly note')`;
+  await sql`UPDATE buzzy_scheduled_jobs SET graph_id = 'graph_1' WHERE id = 'flow'`;
+  const flows: string[][] = [];
+  asked = [];
+  assert.equal((await localScheduleRound(sql, turn, async (user, graph) => { flows.push([user, graph]); return { runId: "run_1", status: "awaiting_approval" }; })).ran, 1);
+  assert.deepEqual([flows, asked.length], [[["local_owner", "graph_1"]], 0]);
+  assert.match((await read("flow")).last_result ?? "", /run_1 \(awaiting_approval\)/);
+
   await sql`INSERT INTO buzzy_privacy_mode (user_id, mode) VALUES ('local_owner', 'lockdown')`;
   asked = [];
   await job("due", "20 minutes");

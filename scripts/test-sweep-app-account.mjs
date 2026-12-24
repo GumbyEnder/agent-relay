@@ -48,7 +48,7 @@ function boot(bridge, user) {
   const location = { pathname: "/buzzy/talk", href: "/buzzy/talk" };
   const window = Object.assign(new EventTarget(), {
     BeeZillaShell: {}, innerHeight: 800, innerWidth: 1200, location, alert: (m) => calls.push("alert " + m),
-    getComputedStyle: () => ({ bottom: "78px" }),
+    getComputedStyle: () => ({ bottom: "78px" }), matchMedia: () => ({ matches: false, addEventListener() {} }),
     localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) },
   });
   if (bridge) window.beezilla = bridge(calls);
