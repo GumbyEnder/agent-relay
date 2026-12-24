@@ -180,6 +180,20 @@ for (let i = 0; i < 4; i += 1) {
   const fourth = await writes({ nothing: true });
   await round(PAM); await round(PAM);
   check("but not when that never came either", (await REX.hive.talk(fourth.mask, fourth.id)).talk.status === "closed" && !(await asks(PAM)).length, await asks(PAM));
+
+  // Whoever offered it has left without a word, and nobody can see that yet (takesAlong in src/lib/hive/server.ts; when nothing waits a talk ends at once, so it is marked here by hand).
+  const UMA = await person("uma_gone", "Uma Brandt");
+  await freshPasses();
+  await post(UMA, { side: "need", words: WISH }); await round(UMA);
+  const hers = (await A.goalsOf(sql, UMA, ["on"]))[0]!;
+  const gone = await REX.write(hers.card!, "I have what you need.", { host: { nothing: true }, caller: goods(WISH, "Five steps with checks") });
+  await round(UMA); await round(UMA);
+  await sql`UPDATE hive_talks SET offer = -offer WHERE id = ${gone.id}`;
+  const took = await answer(UMA, "take_free");
+  await round(UMA); await round(UMA);
+  const told = await sql<{ what: string; says: string }>`SELECT what, says FROM buzzy_advocate_log WHERE user_id = ${UMA} ORDER BY id`, on = (await A.goalById(sql, UMA, hers.id))!;
+  check("a yes to what has just gone: they hear it, once, and it is still looked for", !!took && told.filter((l) => l.what === "too_late" && l.says === `You said yes to “${on.title}”, but they had ended the talk by then.`).length === 1
+    && !told.some((l) => l.what === "agreed") && on.state === "on", [told.slice(-3), on.state]);
   process.env.BZ_HIVE_HONEY = "on";
 }
-await end(/Wes|Harlan|Tom\b|Avery|Ivy|Marlowe|Nedra|Falk|Winther|Aster|Pam\b|Orlow|people\.example/);
+await end(/Wes|Harlan|Tom\b|Avery|Ivy|Marlowe|Nedra|Falk|Winther|Aster|Pam\b|Orlow|Uma\b|Brandt|people\.example/);
