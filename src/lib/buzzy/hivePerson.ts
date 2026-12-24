@@ -44,6 +44,7 @@ function talkView(t: OwnTalk, title: string) {
 }
 function dealSays(d: DealView, you: TalkSide): string {
   const terms = sayOffer(d.offer, you);
+  if (d.opens) return `Agreed. ${terms} Both sides are in. ${d.opens === you ? "BeeZilla looks at theirs, and then it changes hands." : "They look at yours, and then it changes hands."}`;
   if (d.state === "open") return d.waitingFor.includes(you) ? `Agreed. ${terms} Your side goes in next.` : `Agreed. ${terms} Waiting for the other side.`;
   if (d.state === "ready") return `It changed hands. ${terms} It can be given back for three days.`;
   if (d.state === "kept") return `Done. ${terms}`;

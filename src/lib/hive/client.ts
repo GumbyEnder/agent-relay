@@ -159,6 +159,8 @@ export class HiveClient {
   }
   close(as: Mask, id: string, say = ""): Promise<{ talk: Talk; messages: Message[] }> { return this.send("POST", "/talks/" + id, { kind: "close", say }, as); }
   putGoods(as: Mask, id: string, goods: { kind: GoodsKind; body: string }): Promise<{ talk: Talk; messages: Message[] }> { return this.send("POST", `/talks/${id}/put`, { goods }, as); }
+  /** A swap, and both are in (`deal.opens`): theirs looked right, so both may be opened. */
+  openBoth(as: Mask, id: string): Promise<{ talk: Talk; messages: Message[] }> { return this.send("POST", `/talks/${id}/open`, {}, as); }
   putHoney(as: Mask, id: string, honey: Token[]): Promise<{ talk: Talk; messages: Message[] }> { return this.send("POST", `/talks/${id}/put`, { honey }, as); }
   goods(as: Mask, id: string): Promise<{ goods: Goods; cautions: string[] }> { return this.send("GET", `/talks/${id}/goods`, undefined, as); }
   keep(as: Mask, id: string, stars?: number, worked = true): Promise<{ talk: Talk; messages: Message[] }> { return this.send("POST", `/talks/${id}/keep`, { stars, worked }, as); }

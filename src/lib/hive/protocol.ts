@@ -114,7 +114,7 @@ export interface Talk {
 
 /**
  * A deal, from the yes to the end.
- *   open     — waiting for what was agreed to be put in.
+ *   open     — waiting for what was agreed to be put in; in a swap also for whoever went first to look at the other's (`opens`).
  *   ready    — both sides are in: the goods are with their new owner, and Honey Drops wait.
  *   kept     — done. Whoever is owed can collect.
  *   returned — the buyer gave it back in time; the Honey Drops go back to the buyer.
@@ -127,6 +127,11 @@ export interface DealView {
   offer: Offer;
   /** Who still has something to put in. */
   waitingFor: TalkSide[];
+  /**
+   * A swap, and both are in: this side looks at the other's now, and opens it for both (`POST /talks/<id>/open`). It put its own in
+   * without having seen anything, and in a swap nothing can be given back: without this, rubbish would do for a good method.
+   */
+  opens: TalkSide | null;
   /** What the other side put in, seen before you put in yours (never the thing itself). */
   look: GoodsLook | null;
   /** The other way round: what they see of yours while their side isn't in yet. */

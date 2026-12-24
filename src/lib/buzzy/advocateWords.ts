@@ -8,7 +8,7 @@
  *
  * Anything a stranger wrote goes in through untrustedBlock and nothing else.
  */
-import { TOPICS, clean, shorten, type Card, type GoodsKind, type Message } from "@/lib/hive/public";
+import { TOPICS, clean, shorten, type Card, type GoodsKind, type GoodsLook, type Message } from "@/lib/hive/public";
 import { UNTRUSTED_RULE, untrustedBlock } from "./untrusted";
 
 export const WHO_YOU_ARE =
@@ -171,6 +171,20 @@ ${t.moves.map((m) => `- "${m.id}": ${m.means}`).join("\n")}
 ${one ? "Write" : "Choose one, and write"} what you say with it: one to three short sentences. Ask only what matters for deciding. Don't repeat yourself.
 ${side}
 JSON: {"do":${one ? JSON.stringify(t.moves[0]!.id) : `one of ${JSON.stringify(t.moves.map((m) => m.id))}`},"say":"${opens}"}`;
+}
+
+/** Before something of the person's goes out in a swap: what can be seen of the other side's. The Hive cuts it short, so little of it is no sign of anything. */
+export function askSwap(promised: { title: string; about: string }, look: GoodsLook): string {
+  const seen = [
+    look.shape ? `Made of: ${look.shape}` : "", look.parts.length ? `Its headings: ${look.parts.join(" | ")}` : "", look.start ? `Its first lines:\n${look.start}` : "",
+  ].filter(Boolean).join("\n");
+  return `STEP: look
+Your person swaps something of theirs for something of another person's. This was promised:
+${fenced(shorten(promised.title, 100, false) + "\n" + promised.about, "what was promised")}
+The other side has handed theirs in. Only this much of it can be seen until it changes hands:
+${fenced(seen || "(nothing of it is shown: it is short)", "a look at what they handed in")}
+In a swap nothing can be given back. Could this be what was promised? It is cut short on purpose, so what isn't shown is no reason to say no. Say no when what you see is an empty shell, the same words over and over, or clearly about something else.
+JSON: {"fits":true or false,"why":"one short sentence"}`;
 }
 
 /** How much of something a model reads before BeeZilla keeps it. */

@@ -99,6 +99,29 @@ const MAL = await stranger("mal_1"), HAL = await stranger("hal_1");
   const after = (await MAL.hive.talk(t.mask, t.id)).talk.deal!;
   check("rubbish for a method: it is called off, and the method never left", after.state === "void" && (await count("hive_goods", "body LIKE '%window in the morning%'")) === 0, after.state);
 }
+{
+  // The other way round: BeeZilla offers to make something for a method, so it goes first. What comes for it is seen before anything changes hands.
+  const NIA = await person("nia_1", "Nia Vance", 10);
+  await saveSkill(sql, NIA, { title: "Slogans for a market stall", about: "Short lines that make people stop", body: METHOD.replace("Clean product photos", "Slogans for a market stall"), source: "yours", topic: "writing", words: "slogan market stall lines" });
+  const mask = S.newMask();
+  await MAL.hive.putUp(mask, await S.takePasses(sql, MAL.id, MAL.hive, 3), { side: "need", kind: "work", topic: "writing", title: "Ten slogans for a market stall", body: "For a stall that sells bread. Ten short lines.", tags: ["slogan", "market"], terms: { free: false, honey: null, swap: "Photos with soft edges, five steps", open: false } });
+  await round(NIA); await answer(NIA, "do_work"); await round(NIA);
+  const talk = (await MAL.hive.mine(mask)).talks[0]!;
+  const offered = (await MAL.hive.talk(mask, talk.id)).talk;
+  await MAL.hive.answer(mask, talk.id, "accept", offered.offer!.seq); await round(NIA);
+  const first = (await MAL.hive.talk(mask, talk.id)).talk.deal!;
+  check("BeeZilla goes first with the piece it made", first.state === "open" && first.waitingFor.join() === "host" && first.look?.kind === "work", first);
+  model.next.set("look", ["I'm not sure what you mean.", "Still not sure.", JSON.stringify({ fits: false, why: "The same words over and over." })]);
+  await MAL.hive.putGoods(mask, talk.id, { kind: "skill", body: "soft edges soft edges soft edges. ".repeat(20) });
+  await round(NIA);
+  check("an answer nobody can read is asked for again, and nothing opens meanwhile", (await MAL.hive.talk(mask, talk.id)).talk.deal!.opens === "caller");
+  await round(NIA);
+  const bad = { mask, id: talk.id, now: (await MAL.hive.talk(mask, talk.id)).talk.deal! };
+  check("rubbish that is long enough for code: a model looks, and it is called off", bad.now.state === "void" && model.asked.some((x) => x.step === "look" && /soft edges soft edges/.test(x.prompt)), bad.now);
+  let got = true;
+  try { await MAL.hive.goods(bad.mask, bad.id); } catch { got = false; }
+  check("and they never got the piece", !got);
+}
 
 // ── a stranger's words, dressed as BeeZilla's ─────────────────────────────
 {

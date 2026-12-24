@@ -163,9 +163,11 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
    (`sameThing`); after three noes in a day, nothing more is asked about that need until tomorrow.
    What is offered goes by the name the person said yes to, never by one a stranger wrote for it (`sameGoods`), and never
    by a new one they gave the skill since.
-6. Both sides put in what they agreed. In a swap whoever proposed it goes first: rubbish for a good method is seen in the
-   look, and nothing of the person's is there yet. What doesn't come is called off after a day, or after four hours when
-   somebody else has an offer waiting. The other's part is shown as a **look** (what it is made of, its
+6. Both sides put in what they agreed. In a swap nothing can be given back, so there **both get a look before anything changes
+   hands**: whoever proposed it goes first, the other one sees a look of it and puts in theirs, and then the first one sees a look
+   too and opens it for both (`deal.opens`, `POST /talks/<id>/open`). BeeZilla's look is code first, then a model (`askSwap`): an
+   empty shell, the same words over and over, or something else than promised, and it is called off with nothing handed over.
+   What doesn't come is called off after a day, or after four hours when somebody else has an offer waiting. The other's part is shown as a **look** (what it is made of, its
    headings and column names, cautions, and of a skill the first lines; of work only an introduction, because
    the first lines of an answer can be the answer), never the thing itself, until both are in. How long a piece of work is, is
    said roughly, and the look has no fingerprint: with either, a short answer could be found by trying them all, and never

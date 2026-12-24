@@ -152,6 +152,8 @@ CREATE TABLE IF NOT EXISTS hive_deals (
   state     TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'ready', 'kept', 'returned', 'void')),
   host_in   BOOLEAN NOT NULL DEFAULT false,
   caller_in BOOLEAN NOT NULL DEFAULT false,
+  -- Who put theirs in first. In a swap that side has seen nothing of the other's by then, so it looks before anything changes hands.
+  first_in  TEXT CHECK (first_in IN ('host', 'caller')),
   -- When it settles by itself: void if not filled in time, kept if not given back in time.
   settles   TIMESTAMPTZ NOT NULL,
   -- What was collected at the end, as signatures on wrapped numbers, so a lost reply can be asked for again.

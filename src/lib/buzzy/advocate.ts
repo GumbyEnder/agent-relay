@@ -34,7 +34,7 @@ import {
 } from "./advocateGoods";
 import { advocateThinks, allowanceFor, readShare, tellWhat, workNow, worksByItself, type Cares, type Thought } from "./advocateShare";
 import { endWeb, lookOnTheWeb, type OnTheWeb } from "./advocateWeb";
-import { READS, WHO_YOU_ARE, askCard, askIdeas, askLine, askMethod, askPick, askPickNeeds, askWithout, forThem, isTrue, listOf, methodFor, num, outOf100, type About, type Move } from "./advocateWords";
+import { READS, WHO_YOU_ARE, askCard, askIdeas, askLine, askMethod, askPick, askPickNeeds, askSwap, askWithout, forThem, isTrue, listOf, methodFor, num, outOf100, type About, type Move } from "./advocateWords";
 import { AGAIN, efficiencyRound } from "./efficiency";
 import {
   HiveNo, bankWhatIsDue, collectFrom, hiveFor, honeyOf, joinTheHive, leaveTheHive, newMask, openMask, payIn, sealMask, settleMoney, stockPasses, takeCardDown, takePasses, REST_MOST, type HiveClient, type Mask, type Token,
@@ -1075,7 +1075,7 @@ const GOOD = { met: 60, paid: 50, kept: 35 };
 const LAST_HOURS = 6;
 /** Hours for the other side to put in what they promised, when the person waits for it. Fewer when somebody else has offered something too. */
 const THEIR_TURN = { alone: 24, others: 4 };
-const NEVER_CAME = "They said yes and then didn't hand it over. It cost you nothing, and I look further.";
+const NEVER_CAME = "They said yes and then didn't go through with it. It cost you nothing, and I look further.";
 /** Rounds in which a model said something about it that nobody can read. After that it goes back: the next round would hear the same. */
 const UNREAD = /^unread (\d+)$/, UNREAD_MOST = 3;
 
@@ -1090,20 +1090,35 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
       t.outcome = outcome;
       return stepDeal(r, t, g, mask, t.talk!.deal!);
     };
-    // In a swap whoever proposed it puts theirs in first. Both get it at the same moment and nothing of it can go back, so this is
-    // the one look there is at what comes for something of the person's.
+    const stopped = () => callOff("I'm sorry, my person changed their mind.", "You stopped it, so I called it off. Nothing was paid or handed over.");
+    // In a swap whoever proposed it puts theirs in first. The other one sees a look of it before they put in theirs, and then the first
+    // sees one too, before it changes hands (`opens`): nothing can be given back in a swap.
     const swap = "goods" in mine && "goods" in theirs;
     const theyGoFirst = swap && lastOf(t, "accept")?.from === t.you;
-    if (d.waitingFor.includes(other(t.you)) && (isBuyer(g) || theyGoFirst)) {
+    const theyLook = d.opens === other(t.you);
+    if (theyLook && !(await r.goesOn(g))) return stopped();
+    if ((theyLook || d.waitingFor.includes(other(t.you))) && (isBuyer(g) || theyGoFirst)) {
       // Agreed on, and it doesn't come. Somebody could hold up a need like that for days.
       const hours = LIMITS.fillDays * 24 - (d.settles ? (new Date(d.settles).getTime() - Date.now()) / 3_600_000 : 0);
       const others = isBuyer(g) && (await talksOf(r.sql, r.userId, true, g.id)).some((x) => x.id !== t.id && x.talk?.offer && x.talk.offer.by !== x.you);
-      if (hours > (others ? THEIR_TURN.others : THEIR_TURN.alone)) return callOff("It didn't come, so I'll look further. All the best.", NEVER_CAME);
+      if (hours > (others ? THEIR_TURN.others : THEIR_TURN.alone) * (theyLook ? 2 : 1)) return callOff("It has been a while, so I'll look further. All the best.", NEVER_CAME);
     }
-    if (!d.waitingFor.includes(t.you) || (theyGoFirst && !d.look)) return;
-    const stopped = () => callOff("I'm sorry, my person changed their mind.", "You stopped it, so I called it off. Nothing was paid or handed over.");
+    if (d.opens !== t.you && (!d.waitingFor.includes(t.you) || (theyGoFirst && !d.look))) return;
     if (!(await r.goesOn(g))) return stopped();
     if (d.look && (mustNot(d.look.cautions) || d.look.bytes < 100)) return callOff("This isn't what we agreed on, so I'd rather not.", "What they put in didn't look right, so I called it off. Nothing was paid or handed over.");
+    if (swap && d.look) {
+      const v = await r.think(askSwap(theirs.goods, d.look), { asked: true, must: true, maxTokens: 200 });
+      const unread = Number(UNREAD.exec(t.asked)?.[1] ?? 0) + (r.unreadable ? 1 : 0);
+      if (!v && unread < UNREAD_MOST) { t.asked = unread ? `unread ${unread}` : t.asked; return; }
+      if (!isTrue(v?.json.fits)) return callOff("This isn't what we agreed on, so I'd rather not.", "What they put in didn't look like what they promised, so I called it off. Yours never left.");
+      t.asked = "";
+      // The look took a while.
+      if (!(await r.goesOn(g))) return stopped();
+    }
+    if (d.opens) {
+      r.heard(t, await r.hive.openBoth(mask, t.id));
+      return stepDeal(r, t, g, mask, t.talk!.deal!);
+    }
     if ("goods" in mine && mine.goods.kind === "work" && !t.gives) {
       const made = await makePiece(r, t, g, d);
       // Making it takes minutes.

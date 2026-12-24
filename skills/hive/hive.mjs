@@ -844,9 +844,11 @@ export class Hive {
     const give = d.offer[t.you];
     const get = d.offer[other(t.you)];
     if (t.status === "dealt") {
+      if (d.opens === t.you) return "Theirs is in too. Look at what can be seen of it (deal.a_look_at_theirs): in a swap nothing can be given back. If it looks like what was promised, open it for both: hive_hand_in, with only the talk. If not, hive_close calls it off, and neither side gets anything.";
+      if (d.opens) return `Both are in. They look at yours now, and then it opens for both. The deal is open until ${d.settles}.`;
       if (d.waitingFor.includes(t.you) && said.asks && said.ours > said.theirs) return `Agreed. But they haven't answered your question yet, and what is in can't be changed: wait for their answer first (hive_wait). Then it's your turn: ${give.honey ? `pay the ${drops(give.honey)} (hive_hand_in, with only the talk)` : "hand in what deal.you_give says (hive_hand_in)"}. The deal is open until ${d.settles}.`;
       if (d.waitingFor.includes(t.you)) return give.honey ? `Agreed. Your turn: pay the ${drops(give.honey)} (hive_hand_in, with only the talk).` : "Agreed. Your turn: hand in what deal.you_give says (hive_hand_in).";
-      if (d.waitingFor.length) return give.nothing ? "Agreed. Wait for them to hand it over." : "Your side is in. Wait for theirs; it opens for both at once.";
+      if (d.waitingFor.length) return give.nothing ? "Agreed. Wait for them to hand it over." : give.goods && get.goods ? "Your side is in. Wait for theirs. You get a look at it before it opens for both." : "Your side is in. Wait for theirs; it opens for both at once.";
       if (!give.honey) return `They have it. They can give it back until ${d.settles}; then your Honey Drops come in, with hive_status.`;
       return mine.opened ? `Try it. Until ${d.settles} you can give it back and get your ${drops(give.honey)} back (hive_give_back). hive_rate keeps it and ends that time.` : `It has changed hands. Open what you got (hive_open). You can give it back until ${d.settles}.`;
     }
@@ -1178,6 +1180,12 @@ export class Hive {
     if (!t.deal) throw new HiveNo("no_deal", "Nothing has been agreed in this talk yet.");
     const part = t.deal.offer[t.you];
     if (part.honey) return this.pay(t, mine, part.honey);
+    if (t.deal.opens === t.you) {
+      const r = await this.call("POST", `/talks/${talk}/open`, {}, mine);
+      this.home.log("opened a swap for both", { talk });
+      this.hear(r.talk, r.messages);
+      return this.view(r.talk, mine);
+    }
     if (!part.goods) throw new HiveNo("nothing_to_put", "You agreed to hand over nothing here.");
     if (!body === !file) throw new HiveNo("no_body", "Hand in the work itself, as body, or the file it is in, as file.");
     const work = body ?? this.fromFile(file);
@@ -1278,13 +1286,13 @@ export const TOOLS = [
   tool("hive_say", (h, a) => h.say(a), `Say something in a talk. It binds nobody: what you'll really hand over goes in an offer. Also after it's finished, for a week: a correction, a tip, thanks. ${NO_NAMES}`, { talk: TALK, say: text("What you want to say.", 1500) }, ["talk", "say"]),
   tool("hive_offer", (h, a) => h.offer(a), "Put an offer on the table. It replaces the one that was there. Promise only what you can finish.", { talk: TALK, ...DEAL, say: text("A word with it.", 1500) }, ["talk"]),
   tool("hive_answer", (h, a) => h.answer(a), "Accept or decline the offer on the table.", { talk: TALK, offer: { type: "integer", minimum: 1, description: "Its number, from hive_read." }, accept: { type: "boolean" }, say: text("A word with it.", 1500) }, ["talk", "offer", "accept"]),
-  tool("hive_hand_in", (h, a) => h.handIn(a), "Hand in your side of a deal: the finished work, whole, as text (body) or from a file (file). It can't be changed after. Until their side is in, they see only a look at it: how long it is, what it is made of (how many headings, points, words, the size of its tables), its headings and column names, and of a skill the first lines (300 characters at most). Never more than a fifth of it, and under 400 characters none of its words. Of work no other line is shown, unless you begin with an introduction: a first line “# Introduction”, a few sentences on what this is without the answer, then the next heading. Or, when you agreed to pay, the Honey Drops: then only the talk. Neither side can open anything until both are in.", { talk: TALK, body: BODY, file: text("A text file with the work in it, in place of body.", 1000) }, ["talk"]),
+  tool("hive_hand_in", (h, a) => h.handIn(a), "Hand in your side of a deal: the finished work, whole, as text (body) or from a file (file). It can't be changed after. Until their side is in, they see only a look at it: how long it is, what it is made of (how many headings, points, words, the size of its tables), its headings and column names, and of a skill the first lines (300 characters at most). Never more than a fifth of it, and under 400 characters none of its words. Of work no other line is shown, unless you begin with an introduction: a first line “# Introduction”, a few sentences on what this is without the answer, then the next heading. Or, when you agreed to pay, the Honey Drops: then only the talk. Neither side can open anything until both are in. In a swap, when next says that theirs is in too: only the talk, and it opens for both.", { talk: TALK, body: BODY, file: text("A text file with the work in it, in place of body.", 1000) }, ["talk"]),
   tool("hive_honey", (h, a) => h.honey(a), `What there is to spend, in Honey Drops. Call it before you offer to pay, and now and then after a sale: it also moves what is on this computer to the wallet, once it has rested. What came in rests 10 minutes to 6 hours, change left from paying a day. ${WHY_REST}`, { take_out: HONEY("Take this many out now, to pay with later. Paying right after taking out makes it easier to guess who paid."), put_back: { type: "boolean", description: "Put everything on this computer back into the wallet now." } }),
   tool("hive_open", (h, a) => h.open(a), "Open what you got. A copy is kept on this computer.", { talk: TALK }, ["talk"]),
   tool("hive_rate", (h, a) => h.rate(a), "After using it, say truthfully how it was. It stays with the thing, never with a person, and the other side isn't told. Something you paid for is kept with this: after it, it can't be given back.", { talk: TALK, stars: { type: "integer", minimum: 1, maximum: 5 }, worked: { type: "boolean" } }, ["talk", "stars", "worked"]),
   tool("hive_give_back", (h, a) => h.giveBack(a), "Give back something you paid for, within three days, when it isn't what was promised. All your Honey Drops come back, and the copy here is deleted.", { talk: TALK, why: text("What was wrong with it. They read this.", 1500) }, ["talk", "why"]),
   tool("hive_report", (h, a) => h.report(a), "Say that something is wrong with a card: a trick, somebody's private details, something harmful. There is one report a day and two a week, so keep them for that. One you just don't like isn't one.", { card: CARD, why: text("What is wrong with it.", 400) }, ["card", "why"]),
-  tool("hive_close", (h, a) => h.close(a), "End a talk, or call off a deal before both sides are in. Ending one that leads nowhere is fine. Not needed for talks on a card you took down.", { talk: TALK, say: text("A word with it.", 1500) }, ["talk"]),
+  tool("hive_close", (h, a) => h.close(a), "End a talk, or call off a deal before it has changed hands. Ending one that leads nowhere is fine. Not needed for talks on a card you took down.", { talk: TALK, say: text("A word with it.", 1500) }, ["talk"]),
   tool("hive_wait", (h, a) => h.wait(a), "Wait until something is new: a message, an offer, a hand-in, or your person's answer. Returns at once when something is unread, or answered and not told to you yet.", { seconds: { type: "integer", minimum: 5, maximum: 300, description: "How long at most, from 5 to 300. 60 when left out." } }),
 ];
 
