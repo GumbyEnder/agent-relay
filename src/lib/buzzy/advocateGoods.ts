@@ -17,7 +17,7 @@ import {
   IN_WORK, LIMITS, cautionsIn, clean, feeOf, giveawayWords, giveaways, goodsPrint, honeyOn, ordersAnAi, shorten, type Card, type DealView, type Goods, type GoodsKind, type Offer, type TalkSide,
 } from "@/lib/hive/public";
 import {
-  addGoal, answered, askToOffer, goalsOf, lessThan, named, ownWordsFor, startTalk, talksOf, wordsFor, wordsIn, wordsPrint, type Goal, type Limits, type OwnTalk, type Round,
+  addGoal, allOf, answered, askToOffer, goalsOf, lessThan, named, startTalk, talksOf, wordsFor, wordsIn, wordsPrint, type Goal, type Limits, type OwnTalk, type Round,
 } from "./advocate";
 import { allowanceFor } from "./advocateShare";
 import { askCheck, askPickNeeds, askPiece, askWork, isTrue, listOf, methodFor, num, outOf100, type About } from "./advocateWords";
@@ -169,8 +169,17 @@ export function recipeForOthers(b: Pick<BoardRecipe, "name" | "graph">, who: Who
   return r;
 }
 
-/** Offer one of their recipes: a clean copy is written down, and they read all of it before anything goes up. */
-async function offerRecipe(r: Round, b: BoardRecipe, n: { why: string; fromYou: boolean; limits: Pick<Limits, "honey" | "free" | "swap" | "least"> }): Promise<{ goal: Goal } | { why: string }> {
+/** A recipe given in a swap is said to be one in the name itself: a card has only words for what somebody would give, and the two sides have to mean the same kind. */
+const AS_RECIPE = ", as a recipe", FOR_BOARD = ", for the Idea Board";
+export const swapWords = (kind: GoodsKind, title: string): string => (kind !== "recipe" || title.endsWith(AS_RECIPE) ? title : shorten(title, LIMITS.title - FOR_BOARD.length, false) + FOR_BOARD);
+export const swapKind = (words: string): GoodsKind => (words.endsWith(AS_RECIPE) || words.endsWith(FOR_BOARD) ? "recipe" : "skill");
+
+const NOT_WITHOUT = "I couldn't say what it is without saying something about you, so it stays here.";
+/**
+ * A copy of one of their recipes as others may have it, written down with their skills, and what a card would say of it. Or why not; `later`: nobody could say.
+ * `asked`: it is for something they asked for. `look`: it was BeeZilla's idea to give this one, so their AI looks it over for private things first.
+ */
+export async function copyOfRecipe(r: Round, b: BoardRecipe, how: { asked: boolean; look: boolean }): Promise<{ skill: Skill; words: NonNullable<Awaited<ReturnType<typeof wordsFor>>> } | { why: string; later?: boolean }> {
   if (isFromHive(b.id)) return { why: "That one came from the Hive. It is yours to use, not to offer on." };
   const out = recipeForOthers(b, r.who);
   if (!out.ok) return { why: out.why };
@@ -181,20 +190,32 @@ async function offerRecipe(r: Round, b: BoardRecipe, n: { why: string; fromYou: 
     // Its name says what it is for. The words of its steps ("evening", "backwards") say nothing by themselves.
     topic: "other", tags: [...new Set(out.recipe.name.toLowerCase().match(/\p{L}{4,}/gu) ?? [])].filter((w) => !/^(?:recipe|from|with|into|your|this|that|then|before|after|every|step|steps|weekly|daily|monthly)$/.test(w)),
   };
-  // Its cards are their own words. An idea of BeeZilla's own to offer it is only had when their AI finds nothing private in them.
-  const w = n.fromYou ? await wordsFor(r, words, "have", true, "recipe") : await ownWordsFor(r, words, "have", "recipe", [readable(out.recipe)]);
-  if (!w) return { why: "I couldn't say what it is without saying something about you, so it stays here." };
+  const w = await wordsFor(r, words, "have", how.asked, "recipe");
+  if (!w) return { why: NOT_WITHOUT, ...(r.mute || r.over ? { later: true } : {}) };
+  if (how.look) {
+    // Its cards are their own words. An idea of BeeZilla's own to give it away is only had when their AI finds nothing private in them.
+    const told = await r.privateOnes([allOf(w), readable(out.recipe)], { asked: how.asked });
+    if (!told) return { why: "There was no AI to look it over for private things.", later: true };
+    if (told.size) return { why: NOT_WITHOUT };
+  }
   const body = bodyOf(out.recipe);
   // A round that stopped right here wrote the copy down already. It is off: it lies there for the Hive, not for their own work.
   const all = await listSkills(r.sql, r.userId);
   const had = all.find((s) => s.source === "yours" && s.kind === "recipe" && s.fingerprint === goodsPrint("recipe", body));
   if (!had && all.length >= SKILL_LIMITS.perPerson) return { why: `You have ${SKILL_LIMITS.perPerson} skills. Delete one you don't need first, because the copy is kept there.` };
   const skill = had ?? await saveSkill(r.sql, r.userId, { title: w.title, about: w.body, body, source: "yours", kind: "recipe", topic: w.topic, words: w.tags.join(" "), active: false });
+  return { words: w, skill: (await skillById(r.sql, r.userId, skill.id)) ?? skill };
+}
+/** Offer one of their recipes: a clean copy is written down, and they read all of it before anything goes up. */
+async function offerRecipe(r: Round, b: BoardRecipe, n: { why: string; fromYou: boolean; limits: Pick<Limits, "honey" | "free" | "swap" | "least"> }): Promise<{ goal: Goal } | { why: string }> {
+  const copy = await copyOfRecipe(r, b, { asked: n.fromYou, look: !n.fromYou });
+  if ("why" in copy) return copy;
+  const { skill, words: w } = copy;
   const g = await addGoal(r.sql, r.userId, { ...w, kind: "recipe", side: "have", why: n.why, fromYou: n.fromYou, limits: { ...n.limits, print: wordsPrint(skill), from: b.id }, skillId: skill.id, state: "asking" });
-  await askToOffer(r, g, (await skillById(r.sql, r.userId, skill.id)) ?? skill);
+  await askToOffer(r, g, skill);
   return { goal: g };
 }
-const offeredBefore = async (sql: Sql, userId: string): Promise<Set<string>> =>
+export const offeredBefore = async (sql: Sql, userId: string): Promise<Set<string>> =>
   new Set((await sql<{ from: string }>`SELECT limits->>'from' AS from FROM buzzy_advocate_goals WHERE user_id = ${userId} AND kind = 'recipe' AND side = 'have'`).map((x) => x.from));
 
 /** BeeZilla's own idea, on a day it had no other: a recipe they made a while ago that others could follow. Each is asked about once. */
@@ -307,7 +328,7 @@ export async function askToWork(r: Round, g: Goal): Promise<void> {
 /** The one offer the person said yes to: what the card gives, for that piece under its own name. */
 export function workOffer(g: Goal, me: TalkSide): Offer | null {
   const { honey, swap } = g.limits;
-  const theirs = honey ? { honey } : swap ? { goods: { kind: "skill" as const, title: swap, about: "" } } : null;
+  const theirs = honey ? { honey } : swap ? { goods: { kind: swapKind(swap), title: swap, about: "" } } : null;
   const mine = { goods: { kind: "work" as const, title: shorten(g.title, LIMITS.title, false), about: "One finished piece, made for what the card asks." } };
   return theirs && (me === "caller" ? { host: theirs, caller: mine } : { host: mine, caller: theirs });
 }

@@ -16,7 +16,10 @@ const { getSql } = await import("../src/lib/db");
 const A = await import("../src/lib/buzzy/advocate");
 const { answerAsk, waitingAsks } = await import("../src/lib/buzzy/approvals");
 const { setShare } = await import("../src/lib/buzzy/advocateShare");
+const { swapKind, swapWords } = await import("../src/lib/buzzy/advocateGoods");
 const { listSkills, saveSkill } = await import("../src/lib/buzzy/skills");
+const { listBoardRecipes, saveBoardRecipe } = await import("../src/lib/buzzy/boardRecipes");
+const { hiveStatusForTalk, noteForTalk } = await import("../src/lib/buzzy/hivePerson");
 
 let failed = 0;
 const check = (name: string, ok: unknown, more: unknown = "") => {
@@ -85,6 +88,73 @@ const jan = await person("jan_1", { title: "Packing lists for a week away", body
 await A.askForGoal(sql, jan, { side: "need", words: "a way to plan a small street party" });
 await round(jan); await round(jan);
 check("for a way of doing something it stays BeeZilla's own idea: nothing is asked at a share of 0", !(await asks(jan)).some((x) => x.category === "swap") && !(await told(jan)).length, await asks(jan));
+
+// ── somebody whose only thing to give is a recipe on their board ─────────
+const recipe = (name: string, extra = "") => ({
+  name,
+  graph: {
+    nodes: [
+      { id: "n1", kind: "agent" as const, title: "agent.md", body: `Write like a neighbour: short and warm. ${extra}`, x: 0, y: 0 },
+      { id: "n2", kind: "skill" as const, title: "Pick three stories", body: "Take the three things that changed most this week, and skip anything older.", x: 1, y: 0 },
+      { id: "n3", kind: "skill" as const, title: "Write it", body: "One short paragraph for each story, the best one first, and a question at the end.", x: 2, y: 0 },
+      { id: "n4", kind: "output" as const, title: "The newsletter", body: "Under 300 words, with a subject line.", x: 3, y: 0 },
+    ],
+    links: [{ from: "n1", to: "n2" }, { from: "n2", to: "n3" }, { from: "n3", to: "n4" }],
+  },
+});
+const waits = async (who: string) => (await asks(who)).filter((x) => x.category === "swap");
+const status = async (who: string) => (await hiveStatusForTalk(sql, who)).lines.join(" | ");
+const note = async (who: string) => (await noteForTalk(sql, who)).map((l) => l.now).join(" | ");
+const NEWS = "News people read to the end";
+const long = swapWords("recipe", "My grandmother's recipe " + "and another word ".repeat(8));
+check("the name says that it is a recipe, also a long one, and one that has the word in it", swapKind(long) === "recipe" && long.length <= 100 && swapKind(swapWords("recipe", "Sourdough recipe")) === "recipe" && swapKind(swapWords("skill", "Sourdough recipe")) === "skill", long);
+const kim = await person("kim_1"), leo = await person("leo_1", { title: "Short poems for a wall", body: LINES }, 10);
+await saveBoardRecipe(sql, kim, recipe(NEWS));
+await A.askForGoal(sql, kim, { side: "need", kind: "work", words: "a short poem about a lighthouse for the harbour cafe" });
+await round(kim);
+const kims = (await waits(kim))[0];
+check("she is asked about her recipe, and it is said that this one is a recipe", kims?.leaves[0]?.text === `${NEWS}, as a recipe` && /copy of your recipe/.test(kims.why), kims ?? (await told(kim)));
+check("and reads all of the copy before anything is said of it", /Pick three stories/.test(kims?.leaves[1]?.text ?? "") && /best one first/.test(kims?.leaves[1]?.text ?? ""), kims?.leaves);
+await answer(kim, "swap"); await round(kim); await round(kim);
+check("her card says it", (await card(kim))?.swap === `${NEWS}, as a recipe`, await card(kim));
+await round(leo);
+const leos = await answer(leo, "do_work");
+check("he is asked whether to make it for that recipe", !!leos?.why.includes(`${NEWS}, as a recipe`), leos ?? (await asks(leo)));
+await round(leo); await round(kim); await round(kim);
+check("she is asked again, with every word", /best one first/.test((await waits(kim))[0]?.leaves[0]?.text ?? ""), await asks(kim));
+await answer(kim, "swap");
+for (let i = 0; i < 5; i += 1) { await round(kim); await round(leo); }
+check("she has the piece", (await listSkills(sql, kim)).some((s) => s.source === "hive" && s.kind === "work"), await status(kim));
+check("he has the recipe, with his own recipes, once", (await listBoardRecipes(sql, leo)).filter((b) => b.name.startsWith(NEWS)).length === 1, (await listBoardRecipes(sql, leo)).map((b) => b.name));
+check("her own recipe is where it was", (await listBoardRecipes(sql, kim)).length === 1);
+
+const max = await person("max_1");
+await saveBoardRecipe(sql, max, recipe(NEWS));
+await A.askForGoal(sql, max, { side: "need", kind: "work", words: "a short toast for a retirement party" });
+await round(max); await answer(max, "swap", "no"); await round(max); await round(max);
+check("a no to that: the copy goes, the recipe stays, and he isn't asked again", !(await waits(max)).length && !(await listSkills(sql, max)).length && (await listBoardRecipes(sql, max)).length === 1, await listSkills(sql, max));
+check("in Talk he hears why it may not come", /you said no to giving something/.test(await status(max)), await status(max));
+
+const nia = await person("nia_1");
+await saveBoardRecipe(sql, nia, recipe(NEWS, "My name is Quill Zanderby and I live at 14 Larch Close."));
+await A.askForGoal(sql, nia, { side: "need", kind: "work", words: "a short riddle for a garden party" });
+await round(nia); await round(nia);
+check("a recipe with something about her in it is no answer", !(await waits(nia)).length && !(await listSkills(sql, nia)).length && (await told(nia)).length === 1, await asks(nia));
+check("asked in Talk, BeeZilla says that it has nothing to give, and what would help", /I have nothing of yours to give for it\. Tell me something you're good at, or make a recipe/.test(await status(nia)) && !/Nobody has offered/.test(await status(nia)), await status(nia));
+check("and it has that in mind in every conversation", /nothing of theirs to give for it/.test(await note(nia)), await note(nia));
+
+// ── whoever gave something hears that somebody has it ────────────────────
+const omar = await person("omar_1"), pia = await person("pia_1");
+await A.askForGoal(sql, omar, { side: "have", words: "how I fold napkins into swans in two minutes", free: true });
+await answer(omar, "offer"); await round(omar);
+check("before anybody has it, that is said too", /Nobody is asking about it right now/.test(await status(omar)) && !/took it/.test(await note(omar)), await status(omar));
+await A.askForGoal(sql, pia, { side: "need", words: "how to fold napkins into swans" });
+for (let i = 0; i < 3; i += 1) { await round(pia); await round(omar); }
+await answer(pia, "take_free");
+for (let i = 0; i < 3; i += 1) { await round(pia); await round(omar); }
+check("it changed hands", (await listSkills(sql, pia)).some((s) => s.source === "hive"), await asks(pia));
+check("asked in Talk, BeeZilla says that somebody took it", /Someone there took it/.test(await status(omar)) && !/Nobody is asking/.test(await status(omar)), await status(omar));
+check("and it has that in mind in every conversation", /someone there took it/.test(await note(omar)), await note(omar));
 
 model.close();
 console.log(failed ? `\n${failed} failed` : "\nall good");

@@ -18,17 +18,18 @@
  */
 import { honeyOn, other, shorten, type Card, type Offer } from "@/lib/hive/public";
 import { FITS, about, everyWord, goalsOf, goodsPart, judge, named, nearNeed, sameNeed, startTalk, takeDownGoal, talksOf, whatFor, wordsPrint, type Goal, type OwnTalk, type Round } from "./advocate";
-import { wordsOf } from "./advocateGoods";
+import { copyOfRecipe, offeredBefore, swapKind, swapWords, wordsOf } from "./advocateGoods";
 import { worksByItself } from "./advocateShare";
 import { askById, askFirst, standingAnswers } from "./approvals";
+import { isFromHive, listBoardRecipes } from "./boardRecipes";
 import { openMask } from "./hiveSide";
 import { makeGeneral, namesIn, privateInText, safeToSend } from "./privacyFirst";
-import { listSkills, skillById, type Skill } from "./skills";
+import { listSkills, removeSkill, skillById, type Skill } from "./skills";
 
 /** Kept with a goal (limits.swaps). A need: the question about it, what is given for it, or that they said no. Something they have: the swaps thought of for it. */
 export interface SwapNotes {
   /** The question, and which of theirs it was about. */
-  ask?: string; have?: string; with?: string; no?: boolean; /** They were told that they have nothing to give for it. */ told?: boolean;
+  ask?: string; have?: string; with?: string; no?: boolean; /** They were told that they have nothing to give for it. */ told?: boolean; /** Recipes of theirs that can't leave: not looked at again for this. */ tried?: string[];
   offered?: Array<{ card: string; need: string; ask: string; /** Until it is sent or turned down. */ snap?: Card }>;
 }
 /** How much of the shorter one has to be in the other: of the words that say what a thing is about. */
@@ -69,27 +70,47 @@ async function freshCard(r: Round, g: Goal): Promise<boolean> {
 const said = (ask: { status: string } | null): boolean => !!ask && (ask.status === "approved" || ask.status === "done");
 
 /** Something of theirs that could be given for a need. `skill:` before the id: one that isn't on the Hive. */
-interface Give { id: string; title: string }
+interface Give { id: string; title: string; skill: Skill }
 const OWN = "skill:";
 /** May the name of this skill stand on a card, just as it is, and may what is in it be handed over? */
 const mayGive = (r: Round, s: Skill): boolean =>
   s.source === "yours" && s.kind === "skill" && makeGeneral(s.title, r.who) === s.title && !namesIn(s.title).length && !privateInText(s.title).length && safeToSend(s.title, r.who).ok && safeToSend(wordsOf(s), r.who).ok;
+const onOffer = (h: Goal): boolean => h.side === "have" && h.kind !== "work" && !!h.skillId;
 /** Is it still theirs to give, under this name? */
 async function stillGiven(r: Round, id: string, title: string | null): Promise<Give | null> {
-  if (id.startsWith(OWN)) { const s = await skillById(r.sql, r.userId, id.slice(OWN.length)); return s && mayGive(r, s) && (title === null || s.title === title) ? { id, title: s.title } : null; }
-  const h = (await goalsOf(r.sql, r.userId, ["on"])).find((x) => x.id === id && x.side === "have" && x.kind === "skill" && x.skillId);
-  return h && (title === null || h.title === title) ? { id, title: h.title } : null;
+  const own = id.startsWith(OWN), h = own ? null : (await goalsOf(r.sql, r.userId, ["on"])).find((x) => x.id === id && onOffer(x));
+  const s = own || h ? await skillById(r.sql, r.userId, own ? id.slice(OWN.length) : h!.skillId!) : null;
+  if (!s || (own && !(s.kind === "recipe" ? s.source === "yours" && safeToSend(wordsOf(s), r.who).ok : mayGive(r, s)))) return null;
+  const called = swapWords(s.kind, h ? h.title : s.title);
+  return title === null || called === title ? { id, title: called, skill: s } : null;
 }
-/** What to ask about: what they offer on the Hive already. For a finished piece also a way of working of theirs that isn't there, the one they use most first. */
-async function toGive(r: Round, g: Goal): Promise<Give | null> {
-  const have = (await goalsOf(r.sql, r.userId, ["on"])).find((h) => h.side === "have" && h.kind === "skill" && h.skillId && !nearNeed(h, g));
-  if (have) return { id: have.id, title: have.title };
+/** What the card of this need says they'd give, as it is kept with them. */
+export const givenFor = async (r: Round, g: Goal): Promise<Skill | null> => (g.limits.swaps?.with ? (await stillGiven(r, g.limits.swaps.with, g.limits.swap))?.skill ?? null : null);
+/** What to ask about: what they offer on the Hive already. For a finished piece also a way of working of theirs that isn't there, the one they use most first, and then a copy of a recipe of theirs. */
+async function toGive(r: Round, g: Goal): Promise<Give | "later" | null> {
+  const have = (await goalsOf(r.sql, r.userId, ["on"])).find((h) => onOffer(h) && !nearNeed(h, g));
+  const offered = have ? await stillGiven(r, have.id, null) : null;
+  if (offered) return offered;
   if (g.kind !== "work") return null;
   for (const s of (await listSkills(r.sql, r.userId)).filter((x) => x.source === "yours" && x.kind === "skill").sort((a, b) => b.used - a.used).slice(0, 5)) {
     const whole = await skillById(r.sql, r.userId, s.id);
-    if (whole && mayGive(r, whole) && !nearNeed({ title: whole.title, tags: [], topic: whole.topic }, g)) return { id: OWN + whole.id, title: whole.title };
+    if (whole && mayGive(r, whole) && !nearNeed({ title: whole.title, tags: [], topic: whole.topic }, g)) return { id: OWN + whole.id, title: whole.title, skill: whole };
+  }
+  const before = await offeredBefore(r.sql, r.userId), tried = g.limits.swaps?.tried ?? [];
+  for (const b of (await listBoardRecipes(r.sql, r.userId)).filter((x) => !isFromHive(x.id) && !before.has(x.id) && !tried.includes(x.id)).slice(0, 3)) {
+    const copy = await copyOfRecipe(r, b, { asked: g.fromYou, look: true });
+    // No AI to look it over for private things just now: that says nothing about the recipe.
+    if ("later" in copy && copy.later) return "later";
+    if ("skill" in copy) return { id: OWN + copy.skill.id, title: swapWords("recipe", copy.skill.title), skill: copy.skill };
+    await keepNotes(r, g, { ...g.limits.swaps, tried: [...(g.limits.swaps?.tried ?? []), b.id].slice(-REMEMBERS) });
   }
   return null;
+}
+
+/** They said no: the copy of a recipe that was only made for this question goes again. The recipe itself stays as it is. */
+async function dropCopy(r: Round, id: string | undefined): Promise<void> {
+  const s = id?.startsWith(OWN) ? await skillById(r.sql, r.userId, id.slice(OWN.length)) : null;
+  if (s?.kind === "recipe" && s.source === "yours" && !(await goalsOf(r.sql, r.userId)).some((x) => x.skillId === s.id)) await removeSkill(r.sql, r.userId, s.id);
 }
 
 /** One of the things that are on, in a round. For a need: may its card say what they'd give? For something they have: what became of the swaps thought of for it. */
@@ -106,7 +127,7 @@ export async function swapRound(r: Round, g: Goal): Promise<void> {
   if (notes.ask) {
     const ask = await askById(r.sql, r.userId, notes.ask);
     if (ask?.status === "waiting") return;
-    if (!said(ask)) return keepNotes(r, g, { no: true });
+    if (!said(ask)) { await dropCopy(r, notes.have); return keepNotes(r, g, { no: true }); }
     const have = notes.have ? await stillGiven(r, notes.have, null) : null;
     if (!have) return keepNotes(r, g, {});
     if (!(await freshCard(r, g))) return;
@@ -122,23 +143,24 @@ export async function swapRound(r: Round, g: Goal): Promise<void> {
     AND (status = 'waiting' OR (decided_by = 'you' AND created_at > now() - interval '1 day')) LIMIT 1`;
   if ((lately.length && !onlySwap) || (await standingAnswers(r.sql, r.userId)).rules.swap === "never") return;
   const have = await toGive(r, g);
+  if (have === "later") return;
   if (!have) {
     if (!onlySwap || notes.told || (await goalsOf(r.sql, r.userId, ["asking"])).some((h) => h.side === "have")) return;
-    await keepNotes(r, g, { ...notes, told: true });
-    return r.tell("nothing_to_give", `Hardly anybody on the Hive makes a finished piece for nothing, and I have nothing of yours to give for “${named(g.title)}”. Tell me something you're good at, and I ask for a swap.`, { goal: g.id });
+    await keepNotes(r, g, { ...g.limits.swaps, told: true });
+    return r.tell("nothing_to_give", `Hardly anybody on the Hive makes a finished piece for nothing, and I have nothing of yours to give for “${named(g.title)}”. Tell me something you're good at, or make a recipe on your Idea Board, and I ask for a swap.`, { goal: g.id });
   }
-  const own = have.id.startsWith(OWN);
+  const own = have.id.startsWith(OWN), recipe = have.skill.kind === "recipe";
   const asked = await askFirst(r.sql, r.userId, {
     category: "swap", title: `I'm looking for “${named(g.title)}”. May I say that you'd give your “${named(have.title)}” for it?`,
     why: [
       g.kind === "work" && !honeyOn() ? "Hardly anybody makes a finished piece for nothing, so without this it probably won't come." : "",
       "Then others can offer you a swap, and nobody pays. I ask you again before anything is swapped.",
-      own ? "It isn't on the Hive now, and this puts only its name there. Before anybody gets it you read every word." : "It also tells strangers that this wish and that offer come from the same person. They still don't learn who you are.",
+      own ? `It isn't on the Hive now, and this puts only its name there. ${recipe ? "I made a copy of your recipe without anything about you in it. " : ""}Before anybody gets it you read every word.` : "It also tells strangers that this wish and that offer come from the same person. They still don't learn who you are.",
     ].filter(Boolean).join("\n\n"),
-    leaves: [{ label: "What the card would say you'd give", text: have.title }], does: "advocate.go", data: { goal: g.id, swapFor: have.id },
+    leaves: [{ label: "What the card would say you'd give", text: have.title }, ...(own && recipe ? [{ label: "What someone would get, after another yes from you", text: wordsOf(have.skill) }] : [])], does: "advocate.go", data: { goal: g.id, swapFor: have.id },
     dedupe: "swap-for:" + g.id, yes: "Yes, say so", no: "No thanks",
   });
-  if (asked.state === "refused") return keepNotes(r, g, { no: true });
+  if (asked.state === "refused") { await dropCopy(r, have.id); return keepNotes(r, g, { no: true }); }
   await keepNotes(r, g, { ask: asked.id, have: have.id });
   if (asked.state === "approved") await swapRound(r, g);
 }
@@ -187,7 +209,7 @@ async function heardAboutSwaps(r: Round, g: Goal): Promise<void> {
   if (!said(ask) || !skill || wordsPrint(skill) !== g.limits.print) return done();
   if (r.noPasses || !(await r.pace.room("talk", { asked: true }))) return;
   const card = o.snap!;
-  const offer: Offer = { host: goodsPart("skill", card.terms.swap!, ""), caller: goodsPart(skill.kind, g.title, skill.about) };
+  const offer: Offer = { host: goodsPart(swapKind(card.terms.swap!), card.terms.swap!, ""), caller: goodsPart(skill.kind, g.title, skill.about) };
   // Written down as sent before it is: a swap is never proposed twice, and one that got lost is found again like every talk (findTalk).
   await done();
   const t = await startTalk(r, g, card, "What you need is what my person has, and what you'd give is what they need. Shall we swap?", offer);

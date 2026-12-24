@@ -56,7 +56,8 @@ BeeZilla used to answer a swap and never propose one, so between two BeeZillas t
 
 1. While it looks for something its person needs, it asks whether the card may say what they'd give for it.
    For a finished piece somebody asked for it asks that at once, also at a share of 0, while Honey Drops are off: hardly anybody makes one for nothing. It names
-   something they offer, or else a way of working of theirs that isn't on the Hive. When there is nothing, it says so.
+   something they offer, or else a way of working of theirs that isn't on the Hive, or a copy of a recipe on their Idea Board, which they read first. When there is
+   nothing, it says so, in Talk too.
 2. When it finds a card that needs what its person offers and would give what its person needs, it asks whether to propose that swap.
 3. The other side's BeeZilla asks *its* person. Then both look at what the other put in, and both get it at the same moment.
 

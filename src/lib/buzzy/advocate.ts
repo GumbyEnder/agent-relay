@@ -33,10 +33,10 @@ import {
 } from "@/lib/hive/public";
 import { askById, askFirst, cameOf, takeBack, whenApproved, whenDeclined, type Ask } from "./approvals";
 import {
-  askAbout, askToWork, goodsNo, ideaOfARecipe, keptAs, lookForWork, makePiece, offerThisRecipe, offerWork, recipeIsGone, recipeMeant, roomForWork, sameGoods, sameKind, stepWork, tellsTheMethod, nextUseOf, whatItIs, whatNow, wordsOf, workOffer,
+  askAbout, askToWork, goodsNo, ideaOfARecipe, keptAs, lookForWork, makePiece, offerThisRecipe, offerWork, recipeIsGone, recipeMeant, roomForWork, sameGoods, sameKind, stepWork, tellsTheMethod, nextUseOf, whatItIs, whatNow, wordsOf, workOffer, swapKind,
 } from "./advocateGoods";
 import { advocateThinks, allowanceFor, readShare, tellWhat, workNow, worksByItself, type Cares, type Thought } from "./advocateShare";
-import { crossing, proposeSwap, sameAgreed, swapMet, swapRound, type SwapNotes } from "./advocateSwaps";
+import { crossing, givenFor, proposeSwap, sameAgreed, swapMet, swapRound, type SwapNotes } from "./advocateSwaps";
 import { endWeb, lookOnTheWeb, type OnTheWeb } from "./advocateWeb";
 import { READS, WHO_YOU_ARE, askAgain, askCard, askIdeas, askLine, askMethod, askPick, askPickNeeds, askPrivate, askSwap, askWithout, forThem, isTrue, listOf, methodFor, namedPrivate, num, outOf100, type About, type Move } from "./advocateWords";
 import { AGAIN, efficiencyRound } from "./efficiency";
@@ -613,17 +613,7 @@ export async function addGoal(sql: Sql, userId: string, n: NewGoal): Promise<Goa
 /** To a model it is "your person"; to whoever reads the card it isn't theirs. Small models mix that up. */
 const forStrangers = (s: string): string => s.replace(/\b(y)our person\b/gi, (_, y: string) => (y === "Y" ? "This person" : "this person"));
 /** Everything of a card's words that a stranger, or the web, could see: looked at as one text. */
-const allOf = (w: { title: string; body: string; tags: string[] }, search?: unknown): string => [w.title, w.body, w.tags.join(", "), typeof search === "string" ? shorten(search, 120, false) : ""].filter(Boolean).join("\n");
-/**
- * As wordsFor(), for what BeeZilla thought of by itself: their AI has said, too, that nothing private is in it. What they ask for
- * themselves doesn't wait for that. `also`: what else would go out with it.
- */
-export async function ownWordsFor(r: Round, raw: Parameters<typeof wordsFor>[1], side: "need" | "have", kind: GoodsKind = "skill", also: string[] = []) {
-  const w = await wordsFor(r, raw, side, false, kind);
-  if (!w) return null;
-  const told = await r.privateOnes([allOf(w), ...also]);
-  return told && !told.size ? w : null;
-}
+export const allOf = (w: { title: string; body: string; tags: string[] }, search?: unknown): string => [w.title, w.body, w.tags.join(", "), typeof search === "string" ? shorten(search, 120, false) : ""].filter(Boolean).join("\n");
 /** A card's words from an idea: checked, general, and something the Hive would take. Null when it can't be said safely. */
 export async function wordsFor(r: Round, raw: { title: unknown; body: unknown; topic: unknown; tags: unknown }, side: "need" | "have", asked = false, kind: GoodsKind = "skill", said = "") {
   // In small letters, or in a title, nothing looks like a name any more, so those in all of it as it came count in each part, and those in
@@ -1044,7 +1034,7 @@ async function sellersOffer(r: Round, g: Goal, card: Card, me: TalkSide): Promis
   const mine = goodsPart(skill.kind, g.title, skill.about);
   let theirs: Part;
   if (g.limits.free) theirs = { nothing: true };
-  else if (!honeyOn()) { if (!g.limits.swap) return null; theirs = goodsPart("skill", g.limits.swap, ""); }
+  else if (!honeyOn()) { if (!g.limits.swap) return null; theirs = goodsPart(swapKind(g.limits.swap), g.limits.swap, ""); }
   else if (!g.limits.honey) return null;
   else if (card.side === "have") theirs = { honey: g.limits.honey };
   else {
@@ -1398,11 +1388,13 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
     // Enough, but promised to another trade. That may still be called off, so this one isn't sent away for it.
     if (purse.wallet !== null && honey && honey > purse.wallet + purse.held - promised) { later = true; continue; }
     // They want something of the person's for it: only if there is such a thing.
-    const one = "goods" in mine ? await skillCalled(r.sql, r.userId, mine.goods.title, mine.goods.about) : null;
+    // The very thing their card says they'd give; else one with that name.
+    const meant = "goods" in mine && mine.goods.title === g.limits.swap ? await givenFor(r, g) : null;
+    const one = meant ?? ("goods" in mine ? await skillCalled(r.sql, r.userId, mine.goods.title, mine.goods.about) : null);
     // What must not leave isn't there for a stranger: another answer to "do you have…?" would say that it is.
     // Nor what is on a card of theirs, unless the need itself says they'd give it: whoever offered a swap for it to every need would find out which
     // need and which card are one person's.
-    const gives = one && (!onCards.has(one.id) || alike(g.limits.swap ?? "", one.title)) && safeToSend(wordsOf((await skillById(r.sql, r.userId, one.id))!), r.who).ok ? one.id : null;
+    const gives = one && (!!meant || !onCards.has(one.id) || alike(g.limits.swap ?? "", one.title)) && safeToSend(wordsOf((await skillById(r.sql, r.userId, one.id))!), r.who).ok ? one.id : null;
     if ("goods" in mine && !gives) continue;
     list.push({ talk: t.id, fit: outOf100(p.fit), honey, swap: "goods" in mine, record: t.card.side === "have" ? t.card.record : { taken: 0, worked: 0, returned: 0, stars: null, rated: 0 }, why: forThem(shorten(p.why, 250, false)), gives });
   }
