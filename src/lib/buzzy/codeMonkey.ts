@@ -481,7 +481,7 @@ export interface MissionBrief {
 
 /** Something already on BeeZilla that a new project can start from. */
 export interface Found {
-  source: "Your earlier project" | "Starting board" | "Your recipe" | "Your Library" | "Your document";
+  source: "Your earlier project" | "Starting board" | "Your recipe" | "Your Library" | "Your document" | "Store listing";
   title: string;
   about: string;
   /** Links an agent can open: an earlier project's previews, repository, screenshots. */

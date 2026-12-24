@@ -33,7 +33,9 @@ CREATE TABLE IF NOT EXISTS buzzy_advocate (
   checked_on  DATE,
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS buzzy_advocate_due_idx ON buzzy_advocate (next_at) WHERE share > 0 AND NOT paused;
+-- The worker asks who is due, paused people too (what is agreed is finished), and whose server stopped half way.
+CREATE INDEX IF NOT EXISTS buzzy_advocate_due_idx ON buzzy_advocate (next_at);
+CREATE INDEX IF NOT EXISTS buzzy_advocate_lease_idx ON buzzy_advocate (lease_until) WHERE lease IS NOT NULL;
 
 -- What it spent, per month, counted before each call so the share is a ceiling and not a report.
 -- `month` also holds a few counters of a day or in all ('asked:', 'answering:', 'gave:',

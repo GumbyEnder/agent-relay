@@ -68,6 +68,7 @@ When the same page has to be made every week and it takes too many tries.
 - Does somebody who sees it for five seconds know what changed?
 ## Common mistakes
 - Starting from an empty page every time.`;
+  if (step === "look") return json({ fits: true, why: "It has the parts it should have." });
   if (step === "check") return json({ good: 90, safe: true, about: "Turns a sheet into one clear page.", words: "infographic one page weekly sales", why: "It is short, and it covers what you change most." });
   if (step === "work") return `# Ten lines for a market stall
 
