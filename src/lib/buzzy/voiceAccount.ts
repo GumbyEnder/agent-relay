@@ -6,6 +6,8 @@
  * did not choose. So in Lockdown with an own key saved, voice goes to their own provider when it
  * can hear and speak the way ours does, and is off otherwise. Without an own key BeeZilla's
  * account is the one that answers, so it hears and speaks too; outside Lockdown nothing changes.
+ * A BeeZilla with no account of its own (the app on a computer, before one is connected) has only the
+ * person's, so there it is the same in every mode.
  *
  * Asked before every request and remembered nowhere: Lockdown switched on in the middle of a Live
  * conversation counts from the next request on.
@@ -20,6 +22,8 @@ import { VOICE_GONE_CODE, VOICE_GONE_SAYS, VoiceGoneError } from "./voiceModel";
 export const LOCKDOWN_VOICE_CODE = "lockdown_voice";
 export const LOCKDOWN_VOICE_SAYS =
   "Voice needs BeeZilla's own speech AI, so with your own AI key in Lockdown it is off. Typing works.";
+
+const KEY_WITHOUT_VOICE_SAYS = "The AI key you saved can't hear or speak, so voice is off. An OpenRouter key can. Typing works.";
 
 /**
  * Providers of an own key that take sound and give it back in the same request shapes as
@@ -56,7 +60,10 @@ export async function voiceInLockdown(sql: Sql, userId: string): Promise<VoiceAc
 
 /** Who hears and speaks for this person now. `locked`: the page said Lockdown, which only ever adds. */
 export async function voiceAccountFor(sql: Sql, userId: string, locked = false): Promise<VoiceAccount> {
-  return locked || (await lockdownNow(sql, userId)) ? voiceInLockdown(sql, userId) : { kind: "beezilla" };
+  if (locked || (await lockdownNow(sql, userId))) return voiceInLockdown(sql, userId);
+  if (voiceAvailable()) return { kind: "beezilla" };
+  const own = await voiceInLockdown(sql, userId);
+  return own.kind === "off" && own.code === LOCKDOWN_VOICE_CODE ? { ...own, says: KEY_WITHOUT_VOICE_SAYS } : own;
 }
 
 /** What the page shows instead of opening the microphone while Lockdown is on, or null. */
