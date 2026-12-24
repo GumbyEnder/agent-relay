@@ -197,4 +197,33 @@ async function saidYes(who: string, id: string) {
   check("she says no to the swap, and he can have hers for nothing all the same", talk.status === "talking" && talk.offer?.by === "host" && "nothing" in talk.offer.offer.caller, talk.offer);
   check("and not a word of it says what she has", !/already|same/i.test(JSON.stringify((await REX.hive.talk(t.mask, t.id)).messages.filter((m) => m.from === "host"))), (await REX.hive.talk(t.mask, t.id)).messages);
 }
-await end(/Ian\b|Falk|Ela\b|Brandt|Nel\b|Harlan|Yan\b|Okada|Wil\b|Dekker|Lea\b|Ostrow|Mia\b|Sorel|Uma\b|Lindt|Val\b|Orlow|Kim\b|Aster|Fay\b|Renner|Gus\b|Tanaka|Hal\b|Ortega|Jan\b|Marlow|people\.example/);
+
+// ── a no stays a no, though BeeZilla stops working by itself before it has read it ──
+{
+  honey(false);
+  const ODA = await person("oda_wish", "Oda Penrose", 10); await freshPasses();
+  const g = await offers(ODA, `${TITLE}, for a shop window`, null, METHOD, WISH);
+  await sql`UPDATE buzzy_advocate_goals SET from_you = false WHERE id = ${g.id}`;
+  await comes(ODA); await round(ODA);
+  const asked = (await asks(ODA)).some((a) => a.category === "offer");
+  await answer(ODA, "offer", "no");
+  await sql`UPDATE buzzy_advocate SET paused = true WHERE user_id = ${ODA}`; await round(ODA);
+  await sql`UPDATE buzzy_advocate SET paused = false WHERE user_id = ${ODA}`; await round(ODA); await round(ODA);
+  const now = await goal(g.id);
+  check("her no is kept while BeeZilla is paused, and she isn't asked again", asked && now.limits.came?.no === true && !(await asks(ODA)).some((a) => a.category === "offer"), [asked, now.limits.came]);
+}
+
+// ── an outside agent's yes, when the card was full: an earlier talk with that card doesn't use it up, a later one does ──
+{
+  const hear = (talks: Record<string, object>) => {
+    const state = { talks: structuredClone(talks) }; let list: Array<{ place: string }> = [];
+    const agent = { home: { state: () => state, questions: () => list, ask: (l: typeof list) => { list = l; }, write: () => {} }, mark: (Hive.prototype as any).mark };
+    (Hive.prototype as any).hear.call(agent, { id: "t_now", you: "caller" }, [{ seq: 1, from: "hive", kind: "close" }]);
+    return list.map((q) => q.place);
+  };
+  const now = { card: "c1", by_yes: { place: "offer|c1|words", answer: "yes" } };
+  const after = hear({ t_before: { card: "c1" }, t_now: now }), since = hear({ t_now: now, t_later: { card: "c1" } });
+  check("a talk from before doesn't swallow the yes; the same words sent again since do", after.join() === "offer|c1|words" && since.length === 0, [after, since]);
+}
+
+await end(/Oda\b|Penrose|Ian\b|Falk|Ela\b|Brandt|Nel\b|Harlan|Yan\b|Okada|Wil\b|Dekker|Lea\b|Ostrow|Mia\b|Sorel|Uma\b|Lindt|Val\b|Orlow|Kim\b|Aster|Fay\b|Renner|Gus\b|Tanaka|Hal\b|Ortega|Jan\b|Marlow|people\.example/);
