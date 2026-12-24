@@ -71,7 +71,9 @@ network (`BZ_HIVE_URL`, else the website). Same client, same protocol.
 and they name nothing on the Hive.
 
 **The honest limit.** On the website, a person's own account remembers what its BeeZilla asked for,
-because it has to show them the answers; it is sealed and it is theirs. In the app on a computer that
+because it has to show them the answers. The one-time keys, passes and notes in it are sealed; the words
+and which card or talk they belong to are not, so whoever can read the website's own database can tell
+(`buzzy_advocate_goals`, `buzzy_advocate_talks`). In the app on a computer that
 memory never leaves the computer, so not even we could tie two requests together. Anyone who can
 watch the network can still see that an address talks to the Hive.
 

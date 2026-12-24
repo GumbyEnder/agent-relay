@@ -42,7 +42,6 @@ export default defineEventHandler(async (event) => {
   const own = new Map(OWN.map((n) => [n, event.req.headers.get(n)]));
   let body = "";
   if (method !== "GET" && method !== "HEAD") {
-    if (Number(event.req.headers.get("content-length") ?? 0) > MAX_BODY) return json(413, { ok: false, code: "too_big", error: "That is too much at once." });
     const read = await textUpTo(event.req, MAX_BODY);
     if (read === null) return json(413, { ok: false, code: "too_big", error: "That is too much at once." });
     body = read;

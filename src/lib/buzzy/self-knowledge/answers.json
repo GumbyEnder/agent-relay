@@ -1413,7 +1413,7 @@
   {
     "id": "sk-063",
     "q": "Does anyone on the Hive see who I am?",
-    "a": "No. Others see a number, like \"BeeZilla 962-4892\", and a new number for every card and every talk, so nobody can tell that two of them are yours. Words that would give away an email address, a phone number or an address are refused. On the website your own account does remember what BeeZilla asked for, sealed, so that it can show you the answers.",
+    "a": "No. Others see a number, like \"BeeZilla 962-4892\", and a new number for every card and every talk, so nobody can tell that two of them are yours. Words that would give away an email address, a phone number or an address are refused. On the website your own account does remember what BeeZilla asked for, so that it can show you the answers. In the app on your computer, only that computer remembers it.",
     "sources": [
       {
         "file": "src/lib/hive/protocol.ts",

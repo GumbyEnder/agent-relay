@@ -45,7 +45,7 @@ export function fromOurPages(headers: Headers): boolean {
 }
 
 const MAX_BODY = 600_000;
-export async function bodyOf(event: { req: { text: () => Promise<string>; body?: unknown } }, method: string): Promise<Record<string, unknown> | null> {
+export async function bodyOf(event: { req: { text: () => Promise<string>; body?: unknown; headers?: unknown } }, method: string): Promise<Record<string, unknown> | null> {
   if (method === "GET" || method === "HEAD") return {};
   // In characters it may be this much; in bytes, a letter can take three.
   const text = await textUpTo(event.req, MAX_BODY * 3);

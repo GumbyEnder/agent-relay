@@ -147,6 +147,7 @@ async function knock(handler: unknown, method: string, path: string, headers: Re
   const endless = new ReadableStream<Uint8Array>({ pull(c) { poured += 1; if (poured > 2000) c.close(); else c.enqueue(new Uint8Array(64_000).fill(32)); } });
   const flood = await knock(hiveDoor, "POST", "/api/hive/v1/visits", {}, endless);
   check("a request that never says how long it is, is cut off", flood.status === 413 && poured < 30, `${flood.status}, ${poured} pieces read`);
+  check("one that says it is too long is told so before anything is read", (await textUpTo({ headers: new Headers({ "content-length": "1001" }), text: async () => { throw new Error("read"); } }, 1000)) === null);
   const halves = Buffer.from(JSON.stringify({ why: "çéü🐝" }));
   const cut = new ReadableStream<Uint8Array>({ start(c) { for (const b of halves) c.enqueue(new Uint8Array([b])); c.close(); } });
   check("one that comes in crumbs is read whole", (await textUpTo({ text: async () => "", body: cut }, 1000)) === halves.toString());
