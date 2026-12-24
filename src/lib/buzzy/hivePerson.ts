@@ -115,7 +115,9 @@ async function lookingAround(sql: Sql, userId: string, look: (visit: string) => 
     try { return remember(had, await look(had.visit)); } catch (e) { if (!(e instanceof HiveNo) || e.code !== "no_visit") throw e; }
   }
   const now = { visit: await hive.visit(await takePass(sql, userId, hive, true)), until: Date.now() + 25 * 60_000, seen: had?.seen ?? new Map<string, Card>() };
-  if (visits.size > 5000) visits.clear();
+  // What a visit showed is of no use once it is over, and a few hundred cards a person add up.
+  for (const [who, v] of visits) if (v.until < Date.now() || visits.size > 500) visits.delete(who); else break;
+  visits.delete(userId);
   visits.set(userId, now);
   return remember(now, await look(now.visit));
 }

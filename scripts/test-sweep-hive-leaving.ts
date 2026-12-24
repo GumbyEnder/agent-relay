@@ -44,7 +44,10 @@ await sql`
   INSERT INTO buzzy_advocate_talks (user_id, id, goal_id, mask, number, with_number, you, card, state)
   VALUES (${GONE}, ${talk.talk.id}, 'g_gone', ${S.sealMask(talkMask)}, '1', '2', 'caller', ${"{}"}::jsonb, 'talking')`;
 check("both cards are up, and they talk", (await isUp(theirs)) && (await isUp(other)) && talk.talk.status === "talking", talk.talk.status);
+await (await import("../src/lib/hive/public")).firstHoney(sql, GONE);
+await hive.drawHoney(10);
 const receipt = await deleteAccountData(sql, GONE);
+check("so is the list of Honey Drops it took to the Hive", receipt.hive_honey_moves === 1 && (await sql`SELECT 1 FROM hive_honey_moves WHERE account = ${GONE}`).length === 0, receipt.hive_honey_moves);
 check("the account's rows are gone", (await rowsOf(GONE)) === 0 && receipt.buzzy_advocate_goals === 1 && receipt.buzzy_advocate_talks === 1);
 check("and its card is off the Hive", !(await isUp(theirs)));
 check("whoever it talked with isn't left waiting", (await S.hiveFor(sql, STAYS).talk(other.mask, talk.talk.id)).talk.status === "closed");
