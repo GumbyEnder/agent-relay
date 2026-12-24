@@ -24,6 +24,7 @@ class Node {
   set className(v) { this.attrs.class = v; }
   get href() { return this.attrs.href; }
   set href(v) { this.attrs.href = v; }
+  get nextSibling() { return this.parentNode?.children[this.parentNode.children.indexOf(this) + 1] || null; }
   get firstChild() { return this.children[0] || null; }
   get textContent() { return this.words + this.children.map((c) => c.textContent).join(" "); }
   set textContent(v) { this.children.forEach((c) => { c.parentNode = null; }); this.children = []; this.words = String(v); }
@@ -71,13 +72,17 @@ function board(wide = 1300) {
   Object.assign(node, { offsetWidth: 360, offsetHeight: 480 });
   const bar = new Node("div"), body = new Node("div");
   node.appendChild(bar); node.appendChild(body);
+  const wires = new Node("svg");
+  wires.setAttribute("class", "wb-links");
+  world.appendChild(wires);
   world.appendChild(node);
   const b = { world, canvas, node, bar, body, card: { id: "chat", x: 100, y: 40 }, spots: [], pans: [], busy: false };
+  const view = { x: 60, y: 0, z: 1 };
   b.notes = api.mount({
-    id: "s_1", world, canvas, view: { x: 60, y: 0, z: 1 }, phone: () => wide < 760,
+    id: "s_1", world, canvas, view, phone: () => wide < 760,
     room: () => ({ x: 80, y: 16, w: wide - 100, h: 700 }),
     spot: (x, y, w, h) => { b.spots.push({ x, y, w, h }); return { x, y: y + (b.lower || 0) }; },
-    chat: () => ({ card: b.card, node }), busy: () => b.busy, pan: (dx) => b.pans.push(dx),
+    chat: () => ({ card: b.card, node }), busy: () => b.busy, pan: (dx) => { b.pans.push(dx); view.x += dx; b.notes.place(); },
   });
   return b;
 }
@@ -95,13 +100,18 @@ api.refresh();
 await later(30);
 check("the reply comes first: not asked in the same moment", asked.length === 1);
 await later(650);
-check("after a reply it asks again, and the note is there", asked.length === 2 && titles(a).join() === GOOGLE.title);
+check("after a reply it asks again, and the note is there", asked.filter((q) => q.method === "GET").length === 2 && titles(a).join() === GOOGLE.title);
 const line = a.world.one("bz-pn-line");
 check("to the left of the Chat card, with one line to it", a.spots.at(-1).x === 100 - 64 - 280 && a.world.all("bz-pn-line").length === 1 && line.getAttribute("d").startsWith("M100,"), line?.getAttribute("d"));
+await later(10);
+const shown = asked.filter((q) => /\/shown$/.test(q.url));
+check("the server is told once that it was on the screen", shown.length === 1 && shown[0].method === "POST" && decodeURIComponent(shown[0].url) === `/api/buzzy/privacy-notes/${GOOGLE.id}/shown` && JSON.parse(shown[0].body).session === "s_1", JSON.stringify(shown));
+check("over the board's own lines and under its cards", a.world.children.map((n) => n.className).join().replace("wb-links bz-pn-lines", "red") === "wb-links,red,bz-pn-stack,", a.world.children.map((n) => n.className).join());
 check("brought into sight once", a.pans.length === 1 && a.pans[0] > 0, JSON.stringify(a.pans));
 a.card.x = 400; a.lower = 200;
 a.notes.place();
-check("it goes where the Chat card goes, and steps aside for what is there", stackOf(a).style.left === "56px" && stackOf(a).style.top === "240px" && a.world.one("bz-pn-line").getAttribute("d").startsWith("M400,") && a.pans.length === 1, JSON.stringify(stackOf(a).style));
+check("it never reaches lower than the Chat card, so its last button is in sight with it", stackOf(a).style.maxHeight === "436px");
+check("it goes where the Chat card goes, and steps aside for what is there", stackOf(a).style.left === "56px" && stackOf(a).style.top === "284px" && a.world.one("bz-pn-line").getAttribute("d").startsWith("M400,") && a.pans.length === 1, JSON.stringify(stackOf(a).style));
 const reach = { x1: 400, y1: 40, x2: 760, y2: 520 };
 a.notes.reach(reach);
 check("Fit everything counts it in", reach.x1 === 56);
@@ -110,6 +120,10 @@ const how = stackOf(a).one("bz-pn-how"), fix = stackOf(a).one("bz-pn-fix");
 check("how to make it private is folded, and opens in place", fix.hidden === true && how.getAttribute("aria-expanded") === "false" && (how.fire("click"), fix.hidden === false && how.getAttribute("aria-expanded") === "true"));
 const link = stackOf(a).one("bz-pn-more");
 check("the terms open in their own tab", link.href === GOOGLE.more.href && link.target === "_blank" && /noopener/.test(link.rel));
+const scroller = stackOf(a).one("bz-pn-text");
+check("only its words scroll: the two buttons stay under them", scroller.all("bz-pn-body").length === 1 && scroller.all("bz-pn-fix").length === 1 && !scroller.all("bz-pn-how").length && !scroller.all("bz-pn-ok").length);
+scroller.scrollHeight = 300; scroller.clientHeight = 200;
+check("the wheel scrolls the words, and zooms the board when there is nothing to scroll", scroller.fire("wheel", {}).stopped && !scroller.fire("wheel", { ctrlKey: true }).stopped && ((scroller.scrollHeight = 200), !scroller.fire("wheel", {}).stopped));
 const press = stackOf(a).fire("pointerdown", { button: 0 });
 check("a press on it is not a press on the board", press.stopped && ["Delete", "Backspace", " ", "Enter"].every((k) => stackOf(a).fire("keydown", { key: k }).stopped));
 
@@ -144,6 +158,17 @@ const after = asked.length;
 api.refresh();
 await later(650);
 check("and nothing asks any more", asked.length === after);
+
+served = [GOOGLE, OPEN];
+const small = board();
+small.node.offsetHeight = 360;
+await later(10);
+check("no room for two beside a low Chat card: one, and only that one counts as said", titles(small).join() === GOOGLE.title && small.world.all("bz-pn-line").length === 1 && asked.filter((q) => /open\/shown$/.test(q.url)).length === 1, JSON.stringify(titles(small)));
+stackOf(small).one("bz-pn-ok").fire("click");
+await later(10);
+check("the second comes after the first one's Got it", titles(small).join() === OPEN.title && asked.filter((q) => /open\/shown$/.test(q.url)).length === 2, JSON.stringify(asked.slice(-3)));
+small.notes.destroy();
+served = [GOOGLE];
 
 const busy = board();
 busy.busy = true;

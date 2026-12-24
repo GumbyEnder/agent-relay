@@ -8,13 +8,17 @@
  *
  * So a note:
  *   - is worked out from what is true right now (the key, the mode, a link, the words). Nothing is
- *     written down by looking; the one thing kept is "Got it";
+ *     written down by looking; the one thing kept is that it was on the screen, and "Got it". For something
+ *     private that is kept without the conversation: a list of which ones are private would be worse than none;
  *   - never blocks, never delays a turn and never fails anything else: what can't be worked out isn't said;
- *   - comes at most two at a time, the most important first, and stays gone after Got it;
+ *   - comes at most two at a time, the most important first, and once: when it has been on the screen it
+ *     stays there until Got it or until the board closes, and doesn't come back;
  *   - never repeats what looked private and never names the subject: somebody may be looking at the screen;
  *   - says "as we read its terms" about what a company does (aiTerms.ts).
  *
- *   GET  /api/buzzy/privacy-notes?session=<id>   { notes: [{ id, title, body, fix, at, more? }] }
+ *   GET  /api/buzzy/privacy-notes?session=<id>[&showing=<id>,<id>]   { notes: [{ id, title, body, fix, at, more? }] }
+ *        `showing`: the notes on the screen now, which may stay
+ *   POST /api/buzzy/privacy-notes/<id>/shown     { session? } → it has been on the screen
  *   POST /api/buzzy/privacy-notes/<id>/gone      { session? } → it stays gone
  *
  * The note about the company behind their own AI is said once. Owner: "we would have it once, after they set
@@ -23,7 +27,7 @@
  */
 import type { Sql } from "@/lib/db";
 import { isConsumerHost } from "@/lib/product-hosts";
-import { termsFor } from "./aiTerms";
+import { plainNote, termsFor } from "./aiTerms";
 import { worldSince } from "./boardSharing";
 import { providerOf } from "./boardTrace";
 import { notFound, reply, wrongMethod, type PersonRoute } from "./door";
@@ -45,6 +49,8 @@ export interface PrivacyNote {
   more?: { label: string; href: string };
 }
 
+/** Something they wrote looks private: said once, for all their conversations. */
+const PRIVATE = "private";
 /** Never more than this at once. */
 export const MOST_NOTES = 2;
 /** The person's own latest messages looked at in one conversation. */
@@ -107,7 +113,7 @@ interface Found extends PrivacyNote {
   session?: string;
   /** True already, but its place on the board comes later (after the first conversation). */
   waits?: boolean;
-  /** Can happen again: a new link, or Open switched on again. Got it covers only the time before. */
+  /** Can happen again: a new link, or Open switched on again. Shown and Got it cover only the time before. */
   again?: boolean;
 }
 
@@ -126,11 +132,11 @@ function onThisComputer(env: Env): Pick<PrivacyNote, "fix" | "more"> {
   };
 }
 
-/** The company behind their own key may use what is sent (aiTerms.ts). */
+/** What they write goes to the company behind their own key, which may use it (aiTerms.ts). */
 async function aboutTheirAi(sql: Sql, userId: string, a: Answers | null): Promise<Found[]> {
   if (!a || !a.own || a.here) return [];
   const terms = termsFor(a.host);
-  if (!terms) return [];
+  const says = terms ?? plainNote(a.company);
   // "And it would be after the first conversation" (owner): something they wrote since they connected it.
   const talked = a.since
     ? await sql<{ at: unknown }>`
@@ -139,11 +145,11 @@ async function aboutTheirAi(sql: Sql, userId: string, a: Answers | null): Promis
     : await sql<{ at: unknown }>`SELECT created_at AS at FROM buzzy_chat_messages WHERE user_id = ${userId} AND role = 'user' ORDER BY id LIMIT 1`;
   return [{
     id: `ai:${a.host}`,
-    title: `You plugged in ${terms.name}`,
-    body: terms.believe,
-    fix: terms.makePrivate,
+    title: `You plugged in ${terms?.name ?? a.company}`,
+    body: says.believe,
+    fix: says.makePrivate,
     at: a.since || iso(talked[0]?.at),
-    more: { label: terms.source.link, href: terms.source.url },
+    ...(terms ? { more: { label: terms.source.link, href: terms.source.url } } : {}),
     waits: !talked.length,
   }];
 }
@@ -219,14 +225,14 @@ async function looksPrivate(sql: Sql, userId: string, session: string, a: Answer
     WHERE user_id = ${userId} AND session_id = ${session} AND role = 'user' ORDER BY id DESC LIMIT ${MESSAGES_READ}`;
   const hit = rows.find((r) => find(String(r.content ?? "").slice(0, 8000)).length > 0);
   if (!hit) return [];
-  // What was found stays in here: the note is the same whatever it was.
+  // What was found stays in here: the note is the same whatever it was. And it is no note about this
+  // conversation (`session`), or keeping that it was shown would keep which conversation is private.
   return [{
-    id: `private:${session}`,
+    id: PRIVATE,
     title: "This looks private",
     body: `It goes to ${gets(a)}${a.own ? "" : ","} to be answered. It stays out of what BeeZilla keeps and does on its own.`,
     ...onThisComputer(env),
     at: iso(hit.created_at),
-    session,
   }];
 }
 
@@ -252,25 +258,41 @@ async function trueNow(sql: Sql, userId: string, session: string, env: Env, find
 
 // ── what is shown, and what stays gone ───────────────────────────────────
 
-async function notGone(sql: Sql, userId: string, found: Found[]): Promise<Found[]> {
+interface Kept { note: string; session_id: string; shown_at: unknown; gone_at: unknown }
+const kept = (sql: Sql, userId: string) =>
+  sql<Kept>`SELECT note, session_id, shown_at, gone_at FROM buzzy_privacy_notes WHERE user_id = ${userId}`;
+/**
+ * For a short while Got it on something private was kept as `private:<conversation>`. Those rows become the
+ * one that names none: that it was seen stays, which conversations they were goes for good.
+ */
+async function forgetWhich(sql: Sql, userId: string): Promise<void> {
+  await sql`
+    WITH old AS (DELETE FROM buzzy_privacy_notes WHERE user_id = ${userId} AND note LIKE 'private:%' RETURNING shown_at, gone_at)
+    INSERT INTO buzzy_privacy_notes (user_id, note, session_id, shown_at, gone_at)
+    SELECT ${userId}, ${PRIVATE}, '', min(shown_at), max(gone_at) FROM old HAVING count(*) > 0
+    ON CONFLICT (user_id, note, session_id) DO NOTHING`;
+}
+/** Once means once: what has been on the screen isn't said again. `showing`: what is on it now may stay, until Got it. */
+async function notYetSaid(sql: Sql, userId: string, found: Found[], showing: string[] = []): Promise<Found[]> {
   if (!found.length) return found;
-  const rows = await sql<{ note: string; session_id: string; gone_at: unknown }>`
-    SELECT note, session_id, gone_at FROM buzzy_privacy_notes WHERE user_id = ${userId} AND gone_at IS NOT NULL`;
+  let rows = await kept(sql, userId);
+  if (rows.some((r) => r.note.startsWith(PRIVATE + ":"))) { await forgetWhich(sql, userId); rows = await kept(sql, userId); }
   return found.filter((n) => {
     const row = rows.find((r) => r.note === n.id && r.session_id === (n.session ?? ""));
-    return !row || (!!n.again && iso(row.gone_at) < n.at);
+    const before = (at: unknown) => !at || (!!n.again && iso(at) < n.at);
+    return !row || (before(row.gone_at) && (before(row.shown_at) || showing.includes(n.id)));
   });
 }
 const plain = ({ id, title, body, fix, at, more }: Found): PrivacyNote => ({ id, title, body, fix, at, ...(more ? { more } : {}) });
 
-/** The notes for this person in this conversation, at most two. `find` is what looks for private words. */
+/** The notes for this person in this conversation, at most two. `find` is what looks for private words; `showing`, what is on the screen. */
 export async function notesFor(
-  sql: Sql, userId: string, sessionId: string, env: Env = process.env, find: typeof privateIn = privateIn,
+  sql: Sql, userId: string, sessionId: string, env: Env = process.env, find: typeof privateIn = privateIn, showing: string[] = [],
 ): Promise<PrivacyNote[]> {
   try {
     const session = SESSION.test(sessionId) ? sessionId : "";
     const found = (await trueNow(sql, userId, session, env, find)).filter((n) => !n.waits);
-    return (await notGone(sql, userId, found)).slice(0, MOST_NOTES).map(plain);
+    return (await notYetSaid(sql, userId, found, showing)).slice(0, MOST_NOTES).map(plain);
   } catch {
     return [];
   }
@@ -279,36 +301,36 @@ export async function notesFor(
 /** Right after they connect an AI: the note that will wait on the board, or null. Saving a key never fails on this. */
 export async function noteForKey(sql: Sql, userId: string, env: Env = process.env): Promise<PrivacyNote | null> {
   try {
-    const found = await notGone(sql, userId, await aboutTheirAi(sql, userId, await whoAnswers(sql, userId, env)));
+    const found = await notYetSaid(sql, userId, await aboutTheirAi(sql, userId, await whoAnswers(sql, userId, env)));
     return found[0] ? plain(found[0]) : null;
   } catch {
     return null;
   }
 }
 
-/** Got it. Only for a note that is there, so somebody else's conversation reads like one that isn't. */
-export async function gotIt(
-  sql: Sql, userId: string, id: string, sessionId: string, env: Env = process.env, find: typeof privateIn = privateIn,
-): Promise<boolean> {
-  const asked = id.startsWith("private:") ? id.slice("private:".length) : sessionId;
-  const session = SESSION.test(asked) ? asked : "";
+/** It was on the screen, or Got it. Only for a note that is there, so somebody else's conversation reads like one that isn't. */
+async function keep(sql: Sql, userId: string, id: string, sessionId: string, gone: boolean, env: Env, find: typeof privateIn): Promise<boolean> {
+  const session = SESSION.test(sessionId) ? sessionId : "";
   const note = (await trueNow(sql, userId, session, env, find)).find((n) => n.id === id);
   if (!note) return false;
   await sql`
     INSERT INTO buzzy_privacy_notes (user_id, note, session_id, shown_at, gone_at)
-    VALUES (${userId}, ${id}, ${note.session ?? ""}, now(), now())
-    ON CONFLICT (user_id, note, session_id) DO UPDATE SET gone_at = now()`;
+    VALUES (${userId}, ${id}, ${note.session ?? ""}, now(), CASE WHEN ${gone}::boolean THEN now() END)
+    ON CONFLICT (user_id, note, session_id) DO UPDATE SET shown_at = now(), gone_at = COALESCE(EXCLUDED.gone_at, buzzy_privacy_notes.gone_at)`;
   return true;
 }
+export const gotIt = (sql: Sql, userId: string, id: string, sessionId: string, env: Env = process.env, find: typeof privateIn = privateIn) =>
+  keep(sql, userId, id, sessionId, true, env, find);
 
 export const privacyNotesRoute: PersonRoute = async (sql, userId, method, rest, body, query) => {
   const session = String(body.session ?? query.get("session") ?? "").trim();
   if (!rest) {
     if (method !== "GET") return wrongMethod("GET");
-    return reply(200, { ok: true, notes: await notesFor(sql, userId, session) });
+    const showing = (query.get("showing") ?? "").split(",").slice(0, MOST_NOTES);
+    return reply(200, { ok: true, notes: await notesFor(sql, userId, session, process.env, privateIn, showing) });
   }
-  const id = /^([^/]{1,300})\/gone$/.exec(rest)?.[1];
+  const [, id, what] = /^([^/]{1,300})\/(gone|shown)$/.exec(rest) ?? [];
   if (!id) return notFound();
   if (method !== "POST") return wrongMethod("POST");
-  return (await gotIt(sql, userId, id, session)) ? reply(200, { ok: true }) : notFound();
+  return (await keep(sql, userId, id, session, what === "gone", process.env, privateIn)) ? reply(200, { ok: true }) : notFound();
 };

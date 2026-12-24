@@ -13,6 +13,11 @@
  *     card and goes where the Chat card goes;
  *   - where there is no room beside the Chat card (a phone): one line at the top of the Chat card, which
  *     opens.
+ * The card starts under the "How it works" word at the Chat card's top corner and never reaches lower than
+ * the Chat card: its words scroll, its buttons stay under them, so the last one is in sight wherever the
+ * Chat card is. Where two don't fit so, the second comes after the first one's Got it.
+ * Once is once: the server is told when a note has been on the screen (shown), and doesn't send it again the
+ * next time a board opens. The one on the screen stays there until Got it or until the board closes.
  * Nowhere else: the note about an AI company "we would have once… after the first conversation" (owner), so
  * the AI key window only says that it will be here.
  * It asks when the board opens, after a reply and when the mode changes; nothing runs in between.
@@ -29,6 +34,8 @@
   var SVGNS = "http://www.w3.org/2000/svg";
   var WIDE = 280;       // the card (privacy-notes.css has the same width)
   var GAP = 64;         // between it and the Chat card: the red line's room
+  var HEAD = 44;        // under the word on How it works' line, which stands at the Chat card's top corner
+  var PAIR = 350;       // two notes at their smallest (privacy-notes.css: 168 each)
   var ICONS = {
     shield: "M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z",
     down: "M6 9l6 6 6-6",
@@ -72,7 +79,15 @@
     kind.appendChild(el("span", null, "Privacy note"));
     box.appendChild(kind);
     box.appendChild(el("p", "bz-pn-title", note.title));
-    box.appendChild(el("p", "bz-pn-body", note.body));
+    // What can be long scrolls by itself, and the buttons stay under it.
+    var text = el("div", "bz-pn-text");
+    text.appendChild(el("p", "bz-pn-body", note.body));
+    text.addEventListener("wheel", function (e) {
+      if (!e.ctrlKey && !e.metaKey && text.scrollHeight > text.clientHeight + 1) e.stopPropagation();
+    }, { passive: true });
+    box.appendChild(text);
+    var foot = el("div", "bz-pn-foot");
+    box.appendChild(foot);
     if (note.fix) {
       var how = button("bz-pn-how", "How to make it private");
       how.appendChild(icon("down"));
@@ -95,14 +110,15 @@
       how.addEventListener("click", function () {
         show(fix.hidden);
         if (on.toggled) on.toggled(!fix.hidden);
+        text.scrollTop = fix.hidden ? 0 : fix.offsetTop - text.offsetTop;
       });
-      box.appendChild(how);
-      box.appendChild(fix);
+      text.appendChild(fix);
+      foot.appendChild(how);
     }
     if (on.gotIt) {
       var ok = button("bz-pn-ok", "Got it");
       ok.addEventListener("click", on.gotIt);
-      box.appendChild(ok);
+      foot.appendChild(ok);
     }
     return box;
   }
@@ -112,10 +128,12 @@
     var opened = {};        // id → its "how" is open: kept when the note is drawn again
     var lineOpen = false;   // the one line on a phone has been opened
     var met = {};           // id → brought into sight once already
+    var told = {};          // the server knows it was on the screen
     var gone = {};          // Got it was pressed here, whatever comes back meanwhile
     var over = false;
     var asking = false, askAgain = false, timer = 0;
     var thin = false;       // no room beside the Chat card
+    var low = false;        // room beside it for one note at a time
     var at = { x: 0, y: 0 };
 
     var stack = el("div", "bz-pn-stack");
@@ -125,8 +143,10 @@
     var tip = svgEl("marker", { id: arrow, viewBox: "0 0 10 10", refX: "8.5", refY: "5", markerWidth: "9", markerHeight: "9", markerUnits: "userSpaceOnUse", orient: "auto" }, svgEl("defs", {}, lines));
     svgEl("path", { d: "M0,0 L10,5 L0,10 z", "class": "bz-pn-tip" }, tip);
     var strip = el("div", "bz-pn-strip");
-    // Under the board's cards: if something ever lands on a note, the card is what is seen.
-    board.world.insertBefore(stack, board.world.firstChild);
+    // Over the board's own lines, so none is drawn through a note's words, and under its cards: if something
+    // ever lands on a note, the card is what is seen.
+    var wires = Array.prototype.filter.call(board.world.children, function (n) { return n.getAttribute("class") === "wb-links"; })[0];
+    board.world.insertBefore(stack, (wires && wires.nextSibling) || board.world.firstChild);
     board.world.insertBefore(lines, stack);
 
     // Its presses and keys are its own: the board under it starts no box selection, picks no tool and
@@ -146,16 +166,37 @@
     // The opened line scrolls by itself, like the conversation under it (a pinch still zooms the board).
     strip.addEventListener("wheel", function (e) { if (!e.ctrlKey && !e.metaKey) e.stopPropagation(); }, { passive: true });
 
+    /** The ones there is room for now. */
+    function drawn() { return low && !thin ? notes.slice(0, 1) : notes; }
+    function tell(note, what) {
+      return fetch(API + "/" + encodeURIComponent(note.id) + "/" + what, {
+        method: "POST", credentials: "same-origin", keepalive: true,
+        headers: { "content-type": "application/json" }, body: JSON.stringify({ session: board.id }),
+      });
+    }
+    // It has been said when it was on the screen: its middle (on a phone, its line) in what is seen of the board.
+    function said() {
+      if (document.visibilityState === "hidden") return;
+      var fresh = drawn().filter(function (n) { return !told[n.id + " " + n.at]; });
+      if (!fresh.length) return;
+      if (!thin) {
+        var see = board.room(), middle = (at.x + WIDE / 2) * board.view.z + board.view.x;
+        if (middle < see.x || middle > see.x + see.w) return;
+      }
+      fresh.forEach(function (n) {
+        var one = n.id + " " + n.at;
+        told[one] = true;
+        tell(n, "shown").catch(function () { told[one] = false; });
+      });
+    }
+
     function gotIt(note) {
       gone[note.id + " " + note.at] = true;
       notes = notes.filter(function (n) { return n !== note; });
       draw();
       place();
       board.canvas.focus({ preventScroll: true });
-      fetch(API + "/" + encodeURIComponent(note.id) + "/gone", {
-        method: "POST", credentials: "same-origin", keepalive: true,
-        headers: { "content-type": "application/json" }, body: JSON.stringify({ session: board.id }),
-      }).catch(function () { /* it comes back the next time the board opens */ });
+      tell(note, "gone").catch(function () { /* the server has it as shown, so it is said no more either way */ });
     }
 
     function draw() {
@@ -163,7 +204,7 @@
       strip.textContent = "";
       Array.prototype.slice.call(lines.querySelectorAll(".bz-pn-line")).forEach(function (p) { p.remove(); });
       if (!notes.length) { strip.remove(); lineOpen = false; return; }
-      var cards = notes.map(function (n) {
+      var cards = drawn().map(function (n) {
         return noteCard(n, {
           open: opened[n.id],
           toggled: function (open) { opened[n.id] = open; place(); },
@@ -196,24 +237,28 @@
       if (!here) { strip.remove(); return; }
       var w = chat.node.offsetWidth, h = chat.node.offsetHeight;
       var narrow = board.phone() || board.canvas.clientWidth < WIDE + GAP + w + 110;
-      if (narrow !== thin) { thin = narrow; draw(); }
+      var short = h - HEAD < PAIR;
+      if (narrow !== thin || short !== low) { thin = narrow; low = short; draw(); }
       if (thin) {
         // Under the bar that moves the card, over the conversation.
         if (strip.parentNode !== chat.node) chat.node.insertBefore(strip, chat.node.children[1] || null);
+        said();
         return;
       }
       strip.remove();
-      at = board.spot(chat.card.x - GAP - WIDE, chat.card.y, WIDE, stack.offsetHeight);
+      stack.style.maxHeight = h - HEAD + "px";
+      at = board.spot(chat.card.x - GAP - WIDE, chat.card.y + HEAD, WIDE, stack.offsetHeight);
       stack.style.left = at.x + "px";
       stack.style.top = at.y + "px";
-      var drawn = lines.querySelectorAll(".bz-pn-line");
+      var paths = lines.querySelectorAll(".bz-pn-line");
       Array.prototype.forEach.call(stack.children, function (card, i) {
-        var p = drawn[i] || svgEl("path", { "class": "bz-pn-line", "marker-end": "url(#" + arrow + ")" }, lines);
+        var p = paths[i] || svgEl("path", { "class": "bz-pn-line", "marker-end": "url(#" + arrow + ")" }, lines);
         var to = { x: at.x + WIDE + 1, y: at.y + card.offsetTop + Math.min(card.offsetHeight / 2, 60) };
         var from = { x: chat.card.x, y: Math.max(chat.card.y + 20, Math.min(chat.card.y + h - 20, to.y)) };
         var bend = (from.x - to.x) / 2;
         p.setAttribute("d", "M" + from.x + "," + from.y + " C" + (from.x - bend) + "," + from.y + " " + (to.x + bend) + "," + to.y + " " + to.x + "," + to.y);
       });
+      said();
     }
 
     // What BeeZilla puts on the board is brought into sight by moving the board just enough, unless the
@@ -241,7 +286,8 @@
       if (over) return;
       if (asking) { askAgain = true; return; }
       asking = true;
-      fetch(API + "?session=" + encodeURIComponent(board.id), { credentials: "same-origin" })
+      var showing = notes.map(function (n) { return n.id; }).join(",");
+      fetch(API + "?session=" + encodeURIComponent(board.id) + (showing ? "&showing=" + encodeURIComponent(showing) : ""), { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (j) { if (!over && j && Array.isArray(j.notes)) take(j.notes); })
         .catch(function () { /* passive: nothing is said, and it is asked again at the next reply */ })
