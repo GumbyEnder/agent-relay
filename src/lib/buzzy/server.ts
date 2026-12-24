@@ -2683,15 +2683,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   }
   // What this person has going on on the Hive, in a few lines, so that "is the bowl text here?" has an answer (hiveTools.ts). Not in
   // Lockdown, not when a maker or the page has the turn, and never on an agent's or a spoken one.
-  const hiveNote = hiveAsk || req.agent || spokenLane || req.privacy === "lockdown" || orchestrating || animateAsk || continuingAsk || wants3d || wantsVideo || bookOwnsTurn || isMusicRequest(message) || isImageRequest(message, { history })
-    ? "" : await theHiveNote(sql, userId, personWordsOutsidePaste(message) ?? message);
+  const { note: hiveNote, near: hiveNear } = hiveAsk || req.agent || spokenLane || req.privacy === "lockdown" || orchestrating || animateAsk || continuingAsk || wants3d || wantsVideo || bookOwnsTurn || isMusicRequest(message) || isImageRequest(message, { history })
+    ? { note: "", near: false } : await theHiveNote(sql, userId, personWordsOutsidePaste(message) ?? message);
   // BeeZilla the orchestrator (orchestrate.ts): on her own written turn, when the person asks for a
   // new agent, she is offered make_agent and told how to use it. Decided with the asking tools, for
   // the same reason: the prompt only mentions a tool that is really offered.
   const hive = {
     ...talkOffer({ agent: req.agent, ready: talkAgents, message, spoken: spokenLane }),
     makeAgent: makeAgentOffer({ agent: req.agent, message, spoken: spokenLane }),
-    useHive: (hiveAsk && hiveTurn.offer) || !!hiveNote,
+    useHive: (hiveAsk && hiveTurn.offer) || hiveNear,
   };
   // The person's other agents an agent may ask on this turn (none when ask_agent is not offered).
   const peers = req.agent && hive.askAgent

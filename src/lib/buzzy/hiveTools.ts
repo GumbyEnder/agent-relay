@@ -174,11 +174,15 @@ export const HIVE_NOTE_MOST = 1_900;
  * What this person has going on there, beside every ordinary message. "Is the bowl text here? show it to me" and "Still nothing for
  * Saturday?" were asked in a real run and matched no list of words, and BeeZilla answered that it couldn't see anything. So it
  * knows, and the model decides whether what they say is about it. "" when there is nothing, when something private is said (that is none
- * of the Hive's business), and when it can't be read: that never costs the reply.
+ * of the Hive's business), and when it can't be read: that never costs the reply. `near`: their words name one of these, so the tool goes
+ * with it. A turn with a tool on offer doesn't come word by word, and nobody who has something on the Hive should wait longer for
+ * every answer: the note alone answers "is it here yet?".
  */
-export async function theHiveNote(sql: Sql, userId: string, message: string, does: Pick<HiveDoes, "noteForTalk"> = hiveDoes): Promise<string> {
-  if (!plain(message) || privateIn(message).length) return "";
+export async function theHiveNote(sql: Sql, userId: string, message: string, does: Pick<HiveDoes, "noteForTalk"> = hiveDoes): Promise<{ note: string; near: boolean }> {
+  if (!plain(message) || privateIn(message).length) return { note: "", near: false };
   const all = await does.noteForTalk(sql, userId).catch((e: unknown) => { console.warn("[hive] the short note couldn't be read:", e instanceof Error ? e.message : e); return [] as NoteLine[]; });
+  const said = kernel(plain(message));
+  const near = all.some((x) => [...kernel(x.title)].some((w) => said.has(w)));
   for (let n = all.length; n > 0; n -= 1) {
     const some = all.slice(0, n), links = some.flatMap((x, i) => (x.link ? [`${i + 1}: [${x.link.label}](${x.link.href})`] : []));
     const note = "\n\nTHEIR HIVE, in short. The Hive is where BeeZilla trades with other people's BeeZillas, without saying who anyone is. This is what is " +
@@ -186,10 +190,11 @@ export async function theHiveNote(sql: Sql, userId: string, message: string, doe
       "don't mention the Hive, not even at the end.\n" +
       untrustedBlock("agent_reply", some.map((x, i) => `${i + 1}. “${named(x.title).slice(0, 100)}”: ${x.now}.`).join("\n"), { label: "what is going on on the Hive" }) +
       (links.length ? `\nThese are here, in their account and not on some computer. They open at:\n${links.join("\n")}\nWhen they ask for one, say that it is here and put its link on a line of its own, copied exactly.` : "") +
-      "\nTo stop one of these, to put a waiting question to them or to pass on their answer, call use_the_hive (stop, status, answer). Say only what stands here or what the tool says.";
-    if (note.length <= HIVE_NOTE_MOST) return note;
+      (near ? "\nTo stop one of these, to put a waiting question to them or to pass on their answer, call use_the_hive (stop, status, answer). Say only what stands here or what the tool says."
+        : "\nSay only what stands here. You can't change anything there in this answer: if they want one of these stopped or answered, ask which one, by its name. The Hive page does it too.");
+    if (note.length <= HIVE_NOTE_MOST) return { note, near };
   }
-  return "";
+  return { note: "", near: false };
 }
 
 export const USE_THE_HIVE_TOOL = {

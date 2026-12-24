@@ -283,9 +283,9 @@ check("an ordinary turn knows nothing of it", t.ok && !calls.some((c) => c.tools
   };
   toolArgs = null; says = "It's here.\n\n[Read it](/buzzy/hive#skill-sk_1)";
   // Both from the run: no list of words knew them.
-  for (const m of ["is the bowl text here? show it to me", "Still nothing for Saturday?", "What should I cook tonight?"]) {
+  for (const [m, names] of [["is the bowl text here? show it to me", true], ["Still nothing for Saturday?", false], ["What should I cook tonight?", false]] as const) {
     const x = await fresh(m);
-    check(`“${m}”: the model knows what is going on, may use the tool, and nothing is forced`, x.ok && x.noted && x.tool && x.first.forced !== "use_the_hive" && x.first.system.includes(rules) && !x.first.system.includes("THE HIVE. The Hive is where"), [x.noted, x.tool, x.first.forced]);
+    check(`“${m}”: the model knows what is going on, nothing is forced, and only words that name one of them bring the tool (without it the answer comes word by word)`, x.ok && x.noted && x.tool === names && x.first.forced !== "use_the_hive" && x.first.system.includes(rules) && !x.first.system.includes("THE HIVE. The Hive is where"), [x.noted, x.tool, x.first.forced]);
   }
   const bare = (await fresh("is the bowl text here? show it to me"));
   check("and the link in the answer reaches the person", bare.reply.includes("[Read it](/buzzy/hive#skill-sk_1)"), bare.reply);
@@ -296,13 +296,13 @@ check("an ordinary turn knows nothing of it", t.ok && !calls.some((c) => c.tools
     check(`no note at “${m}”${"privacy" in more ? " in Lockdown" : ""}`, !x.noted && !x.tool);
   }
   noted = 0;
-  const text = await H.theHiveNote(sql, "u_talk", "hello", fake);
+  const { note: text } = await H.theHiveNote(sql, "u_talk", "hello", fake);
   check("it is short, and costs one look", noted === 1 && text.length < H.HIVE_NOTE_MOST, text.length);
   note = Array.from({ length: 6 }, (_, i) => ({ ...bowl, title: `${i} ` + "long ".repeat(60), link: { label: "Read it", href: `/buzzy/hive#skill-sk_${"a".repeat(24)}` } }));
-  const most = await H.theHiveNote(sql, "u_talk", "hello", fake);
+  const { note: most } = await H.theHiveNote(sql, "u_talk", "hello", fake);
   check("with a lot going on it is cut, the newest first, and never in the middle of a line", most.length > 500 && most.length <= H.HIVE_NOTE_MOST && most.includes("“0 long"), most.length);
   note = [];
-  check("nothing going on: no note", (await H.theHiveNote(sql, "u_talk", "hello", fake)) === "");
+  check("nothing going on: no note", (await H.theHiveNote(sql, "u_talk", "hello", fake)).note === "");
   noteFails = true;
   check("a note that can't be read never costs the reply", (await fresh("What should I cook tonight?")).ok);
   noteFails = false;

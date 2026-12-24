@@ -415,10 +415,10 @@ What it finds is what it can see. A key in a picture, or a password in a convers
 - **It knows what is going on** (`theHiveNote`, `noteForTalk`). "Is the bowl text here? show it to me" and "Still nothing for Saturday?" match no list
   of words. So while a person has something on there, or something came in the last seven days, every ordinary turn has a short note of
   their own state: what is looked for or offered, what came with its link, what waits for their yes. One query, six lines, 1,900 characters at most;
-  the titles stand behind the fence, and it says "only bring it up if what they say is about it". The tool is there too, and the model decides.
+  the titles stand behind the fence, and it says "only bring it up if what they say is about it". The tool is
+  there too when their words name one of these (`near`); the note alone answers the rest, because a turn with a tool on offer doesn't come word by word.
   Not in Lockdown, not when something private is said, not when a maker has the turn, not for an agent or a spoken turn. On such a turn (`unasked`)
   the tool starts nothing new on the Hive and stops only what the person's own words name, and a yes counts by the same rules as ever.
-  The price of it: a turn with a tool on offer doesn't stream word by word.
 - **Using a skill** (`skills.ts` `skillsForTurn`, `skillMatch.ts`). When the work fits, the skill is in the prompt, fenced, and
   the board says "Using your skill: …". Words only, no model, and strict: `scripts/skill-messages.mjs` is the labelled set.
   What came from the Hive is also known by what it was got for: the title, tags and words of that search (`gotFor`).
