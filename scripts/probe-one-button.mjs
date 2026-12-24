@@ -11,7 +11,7 @@
 //   - it has an icon, and its words fit in it,
 //   - it is all there: nothing around it cuts it off, but for a row you swipe (.bz-swipe, buttons.css).
 // What is no button (a menu's words, a row of a list, a colour to pick) is named in buttons.css, "Not buttons"; a
-// button that is neither drawn there nor named there fails. The parts a page keeps hidden until they are needed are
+// button that is neither drawn there nor named there fails. A colour to pick is a small regular hexagon, 24px or more. The parts a page keeps hidden until they are needed are
 // looked at too, all shown at once.
 //   usage: node scripts/probe-one-button.mjs [page,page…]
 import { chromium } from "playwright";
@@ -73,12 +73,17 @@ function looks(listed) {
       spill: el.scrollWidth - el.clientWidth, cut: cut(el, r), high: Math.max(...[getComputedStyle(document.documentElement).getPropertyValue("--btn-h")].map((v) => parseFloat(v) * parseFloat(getComputedStyle(document.documentElement).fontSize))),
     });
   }
-  return { out, odd, wide: document.documentElement.scrollWidth - innerWidth };
+  const pots = [...document.querySelectorAll(".wb-sk-ink, .wb-menu-colours button, #palette button, .bzag-sw")].filter(seen).map((el) => {
+    const r = el.getBoundingClientRect(), hexagon = /^polygon\(50% 0/.test(getComputedStyle(el).clipPath);
+    return { name: el.getAttribute("aria-label") || el.title || el.className, bad: [hexagon ? "" : "not a hexagon", r.width < 24 || Math.abs(r.width - r.height) > 1 ? `${r.width}×${r.height}px` : "", cut(el, r)].filter(Boolean).join(", ") };
+  });
+  return { out, odd, pots, wide: document.documentElement.scrollWidth - innerWidth };
 }
 
 const listed = /\):not\(:where\(([\s\S]*?)\)\) \{/.exec(fs.readFileSync(path.join(pub, "buzzy/buttons.css"), "utf8"))[1].replace(/\/\*[\s\S]*?\*\//g, "").trim();
 const browser = await chromium.launch();
 const styles = new Map();
+let colours = 0;
 async function visit(size, viewport, name) {
   const page = await browser.newPage({ viewport, reducedMotion: "reduce" });
   try {
@@ -94,9 +99,10 @@ async function visit(size, viewport, name) {
         });
         await page.waitForTimeout(300);
       }
-      const { out, odd, wide } = await page.evaluate(looks, listed);
+      const { out, odd, pots, wide } = await page.evaluate(looks, listed);
       if (!part) check(`${name} on ${size}: has buttons`, out.length > 0);
       if (!part) check(`${name} on ${size}: the page is no wider than the screen`, wide <= 1, `${wide}px wider`);
+      for (const c of pots) { colours++; check(`${name} on ${size}${part}: "${c.name}" is a hexagon to pick a colour with`, !c.bad, c.bad); }
       for (const b of odd) check(`${name} on ${size}: "${b}" is the one button, or named under "Not buttons"`, false);
       for (const b of out) {
         const at = `${name} on ${size}${part}: "${b.name}"`;
@@ -119,6 +125,7 @@ const jobs = PAGES.flatMap((name) => [["a wide screen", { width: 1280, height: 8
 await Promise.all([0, 1, 2].map(async () => { for (let j; (j = jobs.shift());) await visit(...j); }));
 await browser.close();
 server.close();
+if (PAGES.includes("sketch")) check("there were colours to pick", colours > 60, String(colours));
 const fills = [...styles.keys()].filter((k) => k !== "main");
 check("a button is filled with Talk's gradient or with the one dark, nothing else", fills.length === 1, [...styles].map((x) => x.join(" × ")).join(", "));
 console.log(failed ? `\n${failed} of ${failed + passed} checks failed` : `\none button on ${PAGES.length} pages, wide, phone and small phone: ${passed} checks passed (${[...styles].map((x) => x.join(": ")).join(", ")})`);

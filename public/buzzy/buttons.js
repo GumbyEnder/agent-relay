@@ -34,9 +34,9 @@
     [/^(save|keep it|keep this|test and save)/, "save"],
     [/^(download|export|csv|pdf|word|keep a copy|bring down|take the cloud)/, "download"],
     [/^(upload|import|choose (a )?file|attach|push|open image|read it$|put it here)/, "upload"],
-    [/^(delete|remove (?!background)|yes, remove|forget (?!g?password)|forget$|drop$|clear|discard|unlink|log ?out of|erase)/, "bin"],
+    [/^(delete|remove (?!background)|yes, remove|forget (?!g?password)|forget$|drop$|clear|discard|unlink|log ?out of|erase(?!r))/, "bin"],
     [/^(copy|duplicate)/, "copy"], [/^paste/, "copy"], [/^cut\b/, "cut"], [/^crop/, "crop"],
-    [/^(share|yes, share|publish|seal and publish|create public link|sell)/, "share"],
+    [/^(share|yes, share|list(ing)?\b(?! view)|publish|seal and publish|create public link|sell)/, "share"],
     [/^(send|resend|submit|tell|ask|post|confirm send)/, "send"],
     [/^(forgot|email|use a different email)/, "mail"],
     [/^(set|change|save) (a |your )?password/, "lock"],
@@ -79,7 +79,7 @@
     [/^(mermaid|agent)/, "flow"], [/^(json|yaml|code)/, "code"], [/^fit/, "fit"], [/^(grid)/, "grid"], [/^(rulers?|canvas)/, "panel"],
     [/^(eraser)/, "tool-eraser"], [/^(select all|selected)/, "tool-selrect"], [/^(fill)/, "tool-fill"], [/^(flip)/, "swap"],
     [/^(180|rotate)/, "turnr"], [/^(front|up$)/, "up"], [/^(down$)/, "down"], [/^(listen|cc)/, "speaker"], [/^mute/, "mute"],
-    [/^(grab a frame|take a picture|screenshot)/, "camera"], [/^(thin|medium|thick)/, "tool-line"], [/^(help|how)/, "help"], [/^(my budget)/, "check"]
+    [/^(grab a frame|take a picture|screenshot)/, "camera"], [/^thin/, "line-thin"], [/^thick/, "line-thick"], [/^small/, "size-small"], [/^medium/, "size-medium"], [/^large/, "size-large"], [/^(help|how)/, "help"], [/^(my budget)/, "check"]
   ];
 
   function fromWords(words) {

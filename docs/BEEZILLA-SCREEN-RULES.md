@@ -361,6 +361,8 @@ have hard edges… So we have the main button, the lesser button." The whole dec
    of box joins the list "Panels" in `shapes.css`.
 6. **Icons:** straight lines and sharp corners, a hexagon where others draw a circle. Add one to
    `public/buzzy/icons/bz-icons.svg` and run `node scripts/build-icons.mjs`.
+7. **A colour to pick** is a small hexagon too, `--pot` high (28px, 40px on a phone), with a white line round
+   the one that is chosen. All of them are on show: a row of colours wraps.
 
 `scripts/test-buttons.mjs`, `scripts/test-one-style.mjs` and `scripts/probe-one-button.mjs` hold it.
 

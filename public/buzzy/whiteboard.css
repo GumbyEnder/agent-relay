@@ -397,7 +397,8 @@
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
   white-space: nowrap;
 }
-.wb-selbar.wb-quiet { visibility: hidden; }
+.wb-selbar.wb-quiet,
+.wb-body:has(> .wb-sellpanel:not([hidden])) > .wb-selbar { visibility: hidden; }   /* the Sell window is about those cards: the bar never lies on it */
 /* Room 13880 (phone QA): the bar's buttons are wider than a phone's board, so on a phone the
    bar is the width of the board and the buttons wrap onto a second row instead of running
    off the right edge (whiteboard.js positionSelbar adds this class). */
@@ -726,12 +727,13 @@
 }
 .wb-sketchbar[hidden] { display: none; }
 .wb-sk-swatches { display: inline-flex; gap: 3px; padding: 0 4px; }
+.wb-sk-sizes { display: inline-flex; gap: 4px; }
 .wb-sk-ink { cursor: pointer; }
 .wb-k-person { border-left: 4px solid #6fb3d9; }
 .wb-ed-speak .wb-ico { width: 15px; height: 15px; }
 @media (max-width: 760px) {
   .wb-sketchbar { left: 8px !important; right: 8px; max-width: none; }
-  .wb-sk-swatches { display: contents; }   /* every colour is there: they wrap with the tools */
+  .wb-sk-swatches, .wb-sk-sizes { display: contents; }   /* every one is there: they wrap with the tools */
 }
 
 /* ── Orchestrations on the board (owner, 2026-11-24: "use it on the normal whiteboard
@@ -803,8 +805,6 @@
 }
 @media (max-width: 760px) {
   .wb-buildbar { top: auto; bottom: 64px; max-width: calc(100% - 24px); }
-  /* The selection bar is one line; on a phone this button keeps only its icon. */
-  .wb-orch-btn > span { display: none; }
 }
 
 /* ── Attach a file: the card beside the tools (whiteboard.js openAttach) ──────

@@ -3141,6 +3141,7 @@
     orchBtn.appendChild(el("span", null, "Open in Orchestrate"));
     orchBtn.title = "Open this flow in the Orchestrate editor: check it, export it, save it";
     orchBtn.setAttribute("aria-label", "Open in Orchestrate");
+    orchBtn.setAttribute("data-bz-short", "");
     orchBtn.hidden = true;
     orchBtn.addEventListener("click", function () {
       var r = openInOrchestrate(state.cards.filter(function (c) { return selected[c.id]; }));
@@ -4298,8 +4299,16 @@
       orchBtn.hidden = !n || !flowAround(withAreaContents(state.cards.filter(function (c) { return selected[c.id]; }))).some(function (c) { return FLOW[kindOf(c)]; });
       positionSelbar();
     }
+    // On a phone the bar says it in one word (the whole name is still read aloud): two rows, not four,
+    // so the cards it is about stay in sight.
+    var SEL_WORDS = [[recipeBtn, "Create recipe", "Recipe"], [areaBtn, "Make an area", "Area"], [selSellBtn, "Sell this orchestration", "Sell"]];
+    SEL_WORDS.forEach(function (w) { w[0].setAttribute("aria-label", w[1]); });
+    function selWords(brief) {
+      SEL_WORDS.forEach(function (w) { var s = w[0].lastChild, say = w[brief ? 2 : 1]; if (s.textContent !== say) s.textContent = say; });
+    }
     function positionSelbar() {
       if (selbar.hidden) return;
+      selWords(phone());
       var list = state.cards.filter(function (c) { return selected[c.id]; });
       var b = bounds(list);
       if (!b) return;
@@ -7274,21 +7283,22 @@
         inks.appendChild(b);
       });
       tools.appendChild(inks);
+      var sizes = el("span", "wb-sk-sizes");
       ["s", "m", "l"].forEach(function (k) {
-        var b = el("button", "wb-sk-size", k === "s" ? "Thin" : k === "m" ? "Medium" : "Thick");
-        b.type = "button";
+        var b = sizeBtn(k);
         b.setAttribute("data-size", k);
         b.addEventListener("click", function () { st.size = k; paintPad(); });
-        tools.appendChild(b);
+        sizes.appendChild(b);
       });
+      tools.appendChild(sizes);
       var undoB = el("button", "wb-sk-act", "Undo");
       undoB.type = "button";
       undoB.addEventListener("click", function () { padUndo(); });
-      tools.appendChild(undoB);
+      tools.appendChild(byIcon(undoB));
       var clearB = el("button", "wb-sk-act", "Clear");
       clearB.type = "button";
       clearB.addEventListener("click", function () { keepUndo(); g.clearRect(0, 0, cv.width, cv.height); st.dirty = true; });
-      tools.appendChild(clearB);
+      tools.appendChild(byIcon(clearB));
       if (before) {
         onionBtn = el("button", "wb-sk-act wb-fpad-onionbtn", "See the frame before");
         onionBtn.type = "button";
@@ -9679,24 +9689,25 @@
         b.addEventListener("click", function () { st.colour = col; st.erase = false; paint(); });
         tools.appendChild(b);
       });
-      [["Thin", 3], ["Medium", 7], ["Thick", 16]].forEach(function (s) {
-        var b = el("button", "wb-sk-size", s[0]);
-        b.type = "button";
-        b.addEventListener("click", function () { st.size = s[1]; paint(); });
-        tools.appendChild(b);
+      var sizes = el("span", "wb-sk-sizes");
+      ["s", "m", "l"].forEach(function (k) {
+        var b = sizeBtn(k);
+        b.addEventListener("click", function () { st.size = PEN_SIZES[k]; paint(); });
+        sizes.appendChild(b);
       });
+      tools.appendChild(sizes);
       var er = el("button", "wb-sk-act", "Eraser");
       er.type = "button";
       er.addEventListener("click", function () { st.erase = !st.erase; paint(); });
-      tools.appendChild(er);
+      tools.appendChild(byIcon(er));
       var un = el("button", "wb-sk-act", "Undo");
       un.type = "button";
       un.addEventListener("click", function () { var last = st.history.pop(); if (last) { g.putImageData(last, 0, 0); st.marks = Math.max(0, st.marks - 1); } });
-      tools.appendChild(un);
+      tools.appendChild(byIcon(un));
       var cl = el("button", "wb-sk-act", "Clear");
       cl.type = "button";
       cl.addEventListener("click", function () { keep(); g.fillStyle = "#ffffff"; g.fillRect(0, 0, cv.width, cv.height); st.marks = 0; });
-      tools.appendChild(cl);
+      tools.appendChild(byIcon(cl));
       function paint() {
         Array.prototype.forEach.call(tools.querySelectorAll(".wb-sk-ink"), function (b) { b.classList.toggle("wb-on", !st.erase && b.getAttribute("aria-label") === "Colour " + st.colour); });
         Array.prototype.forEach.call(tools.querySelectorAll(".wb-sk-size"), function (b) { b.classList.toggle("wb-on", ({ Thin: 3, Medium: 7, Thick: 16 })[b.textContent] === st.size); });
@@ -9868,13 +9879,22 @@
       swatches.appendChild(b);
     });
     sketchStrip.appendChild(swatches);
-    ["s", "m", "l"].forEach(function (k) {
+    // How thick the pen draws. On a phone these show their icon alone, so the drawing keeps the room.
+    function byIcon(b) { b.setAttribute("data-bz-short", ""); b.setAttribute("aria-label", b.textContent); return b; }
+    function sizeBtn(k) {
       var b = el("button", "wb-sk-size", k === "s" ? "Thin" : k === "m" ? "Medium" : "Thick");
       b.type = "button";
+      b.setAttribute("data-bz-icon", k === "s" ? "line-thin" : k === "m" ? "line-mid" : "line-thick");
+      return byIcon(b);
+    }
+    var skSizes = el("span", "wb-sk-sizes");
+    ["s", "m", "l"].forEach(function (k) {
+      var b = sizeBtn(k);
       b.setAttribute("data-size", k);
       b.addEventListener("click", function () { if (drawing) { drawing.size = k; paintStrip(); } });
-      sketchStrip.appendChild(b);
+      skSizes.appendChild(b);
     });
+    sketchStrip.appendChild(skSizes);
     var skUndo = el("button", "wb-sk-act", "Undo");
     skUndo.type = "button";
     skUndo.addEventListener("click", function () {
@@ -9891,8 +9911,8 @@
     var skDone = el("button", "wb-sk-act wb-primary", "Done");
     skDone.type = "button";
     skDone.addEventListener("click", function () { stopDrawing(); });
-    sketchStrip.appendChild(skUndo);
-    sketchStrip.appendChild(skClear);
+    sketchStrip.appendChild(byIcon(skUndo));
+    sketchStrip.appendChild(byIcon(skClear));
     sketchStrip.appendChild(skDone);
     body.appendChild(sketchStrip);
 
