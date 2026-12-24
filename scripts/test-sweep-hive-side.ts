@@ -78,7 +78,7 @@ async function trade(buyer: string, seller: string, price: number, end: "keep" |
   const was = loss; loss = 0;
   const host = S.newMask(); const caller = S.newMask();
   const [cardPass, talkPass] = [await freshPass(seller), await freshPass(buyer)];
-  const card = await s.putUp(host, cardPass, { side: "have", kind: "skill", topic: "other", title: "A way to do it", body: "Three steps and one check, short and clear.", tags: [], terms: { free: false, honey: price, swap: null } });
+  const card = await s.putUp(host, cardPass, { side: "have", kind: "skill", topic: "other", title: "A way to do it", body: "Three steps and one check, short and clear.", tags: [], terms: { free: false, honey: price, swap: null, open: false } });
   const t = await b.startTalk(caller, talkPass, card.id, "I'd like that one.", offer);
   await s.answer(host, t.talk.id, "accept", 1);
   loss = was;
@@ -154,7 +154,7 @@ check("and every Honey Drop is somewhere", wallets + heldNow + fees + owed === 2
 {
   const mask = S.newMask();
   const h = S.hiveFor(sql, ANA);
-  const card = await h.putUp(mask, await freshPass(ANA), { side: "need", kind: "skill", topic: "other", title: "Something I need", body: "Something I need done in a better way.", tags: [], terms: { free: true, honey: null, swap: null } });
+  const card = await h.putUp(mask, await freshPass(ANA), { side: "need", kind: "skill", topic: "other", title: "Something I need", body: "Something I need done in a better way.", tags: [], terms: { free: true, honey: null, swap: null, open: true } });
   await sql`INSERT INTO buzzy_advocate_goals (id, user_id, side, title, body, state, card, mask) VALUES ('go_1', ${ANA}, 'need', 'x', 'y', 'on', ${card.id}, ${S.sealMask(mask)})`;
   check("leaving takes the cards down", (await S.leaveTheHive(sql, ANA)) === 1 && (await h.mine(mask)).card?.status === "closed");
 }

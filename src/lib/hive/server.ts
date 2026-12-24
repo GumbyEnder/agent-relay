@@ -134,7 +134,7 @@ function cardOf(r: CardRow): Card {
   return {
     id: r.id, mask: r.mask, by: "BeeZilla " + maskNumber(r.mask),
     side: r.side, kind: r.kind, topic: r.topic as Card["topic"], title: r.title, body: r.body, tags: r.tags ?? [],
-    terms: asJson<CardTerms>(r.terms), goods: r.goods,
+    terms: { ...asJson<CardTerms>(r.terms), open: asJson<CardTerms>(r.terms).open === true }, goods: r.goods,
     status: r.status === "open" ? "open" : "closed", day: r.day, until: r.until,
     record: {
       taken: Number(r.taken ?? 0), worked: Number(r.worked ?? 0), returned: Number(r.returned ?? 0),

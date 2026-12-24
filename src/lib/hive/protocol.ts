@@ -44,6 +44,8 @@ export interface CardTerms {
   honey: number | null;
   /** What would be taken in exchange, in a few words. Null: no exchange. */
   swap: string | null;
+  /** Any offer is welcome, one with a price too: "they can get paid and non-paid offers that go to their BeeZilla." */
+  open: boolean;
 }
 
 export interface CardDraft {
@@ -259,9 +261,10 @@ export function checkCard(input: unknown): Checked<Required<Pick<CardDraft, "day
     free: t.free === true,
     honey: t.honey === null || t.honey === undefined || t.honey === "" ? null : drops(t.honey),
     swap: clean(t.swap, LIMITS.swap, false) || null,
+    open: t.open === true,
   };
   if (t.honey !== null && t.honey !== undefined && t.honey !== "" && terms.honey === null) return bad("bad_price", `Honey Drops are a whole number from 1 to ${LIMITS.honey}.`);
-  if (!terms.free && terms.honey === null && !terms.swap) return bad("no_terms", "Say how it can be paid for: free, Honey Drops, or an exchange.");
+  if (!terms.free && terms.honey === null && !terms.swap && !terms.open) return bad("no_terms", "Say how it can be paid for: free, Honey Drops, an exchange, or open to offers.");
   const found = giveaways([title, body, terms.swap ?? "", ...tags].join("\n"));
   if (found.length) return saysWho(found);
   const goods = typeof input.goods === "string" && /^[A-Za-z0-9_-]{43}$/.test(input.goods) ? input.goods : null;

@@ -80,7 +80,9 @@ CREATE INDEX IF NOT EXISTS buzzy_advocate_goals_idx ON buzzy_advocate_goals (use
 
 -- A talk its BeeZilla is having with another one, kept here for the person to read after the Hive
 -- has forgotten it. `mask` is the sealed key BeeZilla speaks with there; `number` is how it looks to
--- them and `with_number` how they look to it.
+-- them and `with_number` how they look to it. `asked`: the exact terms the person was asked about (a yes
+-- counts for those and no others). `gives`: the skill of theirs that would change hands; `skill_id`: what
+-- they got.
 CREATE TABLE IF NOT EXISTS buzzy_advocate_talks (
   user_id     TEXT NOT NULL,
   id          TEXT NOT NULL,
@@ -97,6 +99,8 @@ CREATE TABLE IF NOT EXISTS buzzy_advocate_talks (
   talk        JSONB,
   state       TEXT NOT NULL DEFAULT 'talking' CHECK (state IN ('talking', 'asking', 'dealt', 'done', 'closed')),
   approval_id TEXT,
+  asked       TEXT NOT NULL DEFAULT '',
+  gives       TEXT,
   skill_id    TEXT,
   outcome     TEXT NOT NULL DEFAULT '',
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
