@@ -8,6 +8,7 @@
  *
  * Run: npx tsx scripts/test-sweep-privacy-first.ts
  */
+import { workMs } from "./work-ms";
 import { readFileSync } from "node:fs";
 delete process.env.DATABASE_URL;
 const { getSql, getPglite } = await import("../src/lib/db");
@@ -125,9 +126,9 @@ same("text with no name in it is left as it is", makeGeneral("Two columns, blue;
   privateIn(mixed.slice(0, 9000)); safeToSend(mixed.slice(0, 9000), ana);
   let worst = { ms: 0, what: "" };
   for (const t of hostile) for (const [name, run] of [["privateIn", () => privateIn(t)], ["workOnly", () => workOnly(t)], ["safeToSend", () => safeToSend(t, ana)], ["makeGeneral", () => makeGeneral(t, ana)]] as const) {
-    // The best of three: a busy machine is not a slow pattern.
+    // The best of three.
     let ms = Infinity;
-    for (let i = 0; i < 3 && ms > 100; i++) { const at = performance.now(); run(); ms = Math.min(ms, performance.now() - at); }
+    for (let i = 0; i < 3 && ms > 100; i++) ms = Math.min(ms, workMs(run));
     if (ms > worst.ms) worst = { ms, what: `${name} on ${JSON.stringify(t.slice(0, 20))}` };
   }
   check(`200,000 letters of anything in under 200 ms (slowest: ${Math.round(worst.ms)} ms)`, worst.ms < 200, worst.what);

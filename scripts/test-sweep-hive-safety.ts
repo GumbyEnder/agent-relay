@@ -4,6 +4,7 @@
  *
  * Run: npx tsx scripts/test-sweep-hive-safety.ts
  */
+import { workMs } from "./work-ms";
 import { readFileSync } from "node:fs";
 delete process.env.DATABASE_URL;
 process.env.BZ_HIVE_BANK_AT_ONCE = "1"; // Nothing waits here. How it is when things do: test-sweep-hive-pace.ts
@@ -36,10 +37,10 @@ const NASTY: Record<string, string> = {
   "run first": "first run ".repeat(big / 10), "send your": "send your ".repeat(big / 10), "note to": "note to ".repeat(big / 8), tabs: "\t".repeat(big), "eyJ": "sk-".repeat(big / 3),
 };
 for (const [name, text] of Object.entries(NASTY)) {
-  const t0 = performance.now();
-  clean(text.repeat(2), big); clean(text, LIMITS.about, false); giveaways(text); giveaways(text, true); cautionsIn(text); ordersAnAi(text);
-  lookAt({ kind: "skill", title: "x", body: text });
-  const ms = Math.round(performance.now() - t0);
+  const ms = Math.round(workMs(() => {
+    clean(text.repeat(2), big); clean(text, LIMITS.about, false); giveaways(text); giveaways(text, true); cautionsIn(text); ordersAnAi(text);
+    lookAt({ kind: "skill", title: "x", body: text });
+  }));
   check(`200 KB of ${name} is read in a moment`, ms < 1500, ms + " ms");
 }
 
@@ -50,7 +51,7 @@ for (const [name, text] of Object.entries(NASTY)) {
   const units = ["*", " ", "#", "-", "a ", ":", "|", "\t", ".", "…", "a", "A", "1", "1 ", "(", ")", "<", "<a ", "=", "/", "\\", '"', "'", "_", ",", "!", "?", "\n ", "Ab ", "a.", "a-", "a@", "@", "1.", "1-", "ß", "to ", "the ", 'a="', "<!--", "%", "&", "+", "[", "{", "\u00AD", "\u200B", "é ", "漢"];
   const reads: Array<[string, (t: string) => unknown]> = [["a look", (t) => lookAt({ kind: "work", title: "x", body: t })], ["the warnings", cautionsIn], ["what gives away", (t) => giveaways(t, true)], ["cleaning", (t) => clean(t, big)]];
   const long = 12_000, slow: string[] = [];
-  const took = (read: (t: string) => unknown, b: string, u: string, n: number) => { const t = (b + u.repeat(Math.ceil(n / u.length))).slice(0, n) + "x", from = performance.now(); read(t); return performance.now() - from; };
+  const took = (read: (t: string) => unknown, b: string, u: string, n: number) => { const t = (b + u.repeat(Math.ceil(n / u.length))).slice(0, n) + "x"; return workMs(() => read(t)); };
   for (const [name, read] of reads) for (const b of begins) for (const u of units) {
     if (took(read, b, u, long) < 40) continue;
     // Twice the length may cost twice the time. What costs four times as much stops everything at 200,000.
