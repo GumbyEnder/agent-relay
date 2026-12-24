@@ -1741,6 +1741,7 @@
   <link rel="stylesheet" href="/buzzy/share.css" />
   <link rel="stylesheet" href="/buzzy/page-share.css" />
   <link rel="stylesheet" href="/buzzy/board-share.css" />
+  <link rel="stylesheet" href="/buzzy/places.css" />
 </head>
 <body>
   <header>
@@ -1758,6 +1759,9 @@
       <a href="/buzzy/experts" data-nav="experts">Experts</a>
       <a href="/buzzy/recipes" data-nav="recipes">Recipes</a>
       <a href="/buzzy/planner" data-nav="planner">Planner</a>
+      <a href="/buzzy/privacy" data-nav="privacy">Privacy and approvals</a>
+      <a href="/buzzy/getting-started" data-nav="getting-started">Getting started</a>
+      <a href="/buzzy/hive" data-nav="hive">Hive</a>
       <a href="/buzzy/sketch" data-nav="sketch">Sketch</a>
       <a href="/buzzy/orchestrate" data-nav="orchestrate">Orchestrate</a>
       <a href="/buzzy/studio" data-nav="studio">Music studio</a>
@@ -1986,9 +1990,11 @@
       <!-- The website's menu: one row under the search, on every page (owner,
            2026-11-20: "Inspiration, history, library, memory, experts, recipes. And then
            sketch, music studio, what BeeZilla can do, honey… and then publish. All that
-           can just be available by default."). No More menu; the row wraps when it
-           needs to and never scrolls. The first six open here, under the row; the rest
-           are their own pages, which open under the same row. -->
+           can just be available by default."), and since 2026-12-23 one line with a down
+           arrow: "It's getting very full, but I think we should set it to a down arrow for
+           more." places.js measures the row: the tabs, then Hive, then More, which holds the
+           rest and whatever does not fit. The tabs open here, under the row; the others are
+           their own pages, which open under the same row. -->
       <div class="bz-tabrow" id="bzPlaces">
         <div class="bz-tabs" id="bzTabs" role="tablist" aria-label="Places">
           <!-- No baked `on`/aria-selected="true": this row is painted onto pages
@@ -2005,6 +2011,7 @@
           <button type="button" role="tab" data-tab="recipes" aria-selected="false" tabindex="-1">Recipes</button>
         </div>
         <nav class="bz-places" aria-label="More places">
+          <a href="/buzzy/hive" data-place="hive">Hive</a>
           <a href="/buzzy/sketch" data-place="sketch">Sketch</a>
           <a href="/buzzy/orchestrate" data-place="orchestrate">Orchestrate</a>
           <a href="/buzzy/studio" data-place="studio">Music studio</a>
@@ -9992,6 +9999,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 <script src="/buzzy/board-nodes.js"></script>
 <script src="/buzzy/voice-stage.js"></script>
 <script src="/buzzy/browse.js"></script>
+<script src="/buzzy/places.js"></script>
 <script src="/buzzy/pilot.js"></script>
 </body>
 </html>

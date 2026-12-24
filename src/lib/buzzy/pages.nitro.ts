@@ -338,7 +338,11 @@ export default defineEventHandler(async (event) => {
     // an extra place (the owner's five main places are unchanged), reached from
     // the row and from a Talk reply that lists reminders.
     '<a href="/buzzy/planner" data-nav="planner">Planner</a>',
-    // The extra places, same words as #bzPlaces on Talk: Sketch, Music studio,
+    // Issue #874: what BeeZilla may do, the short start, and the Hive.
+    '<a href="/buzzy/privacy" data-nav="privacy">Privacy and approvals</a>',
+    '<a href="/buzzy/getting-started" data-nav="getting-started">Getting started</a>',
+    '<a href="/buzzy/hive" data-nav="hive">Hive</a>',
+    // The extra places, same words as #bzPlaces on Talk: Hive, Sketch, Music studio,
     // What BeeZilla can do, Download, Honey, Publish.
     '<a href="/buzzy/sketch" data-nav="sketch">Sketch</a>',
     '<a href="/buzzy/orchestrate" data-nav="orchestrate">Orchestrate</a>',

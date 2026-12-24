@@ -195,7 +195,7 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
 /* Labels start beyond the points; regular icon hexagons and tabs keep their size. */
 :where(button, [data-bz-shaped-button], input[type="button"], input[type="submit"], input[type="reset"],
   a[class*="btn"], a[class*="button"], a[class*="chip"], select):not(
-  :has(> svg:only-child), :has(> img:only-child), [aria-label*="Close"], [aria-label*="close"],
+  .bz-more-list > button, :has(> svg:only-child), :has(> img:only-child), [aria-label*="Close"], [aria-label*="close"],
   [aria-label*="Zoom"], [aria-label*="zoom"], .talk-icon, .bzcm-x, .bzap-x, .bzh-x, #bzGear,
   .wb-tool, .wb-zoom button, #toolbar .tool, .bz-hex-icon, .bz-totop, .bzb-row, .bzag-add, .bzb-ex-name, .bzb-ex-chev,
   [role="tab"], .bz-tabs > button, .bz-places > button) {
@@ -209,7 +209,7 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
 
 /* Text-only navigation stays a tab, with its existing underline and hit area; so do the rows of
    Memory's folder window, like a computer's folder tree (a name with an icon, not a button box). */
-:where([role="tab"], .bz-tabs > button, .bz-places > button, .bzb-ex-name, .bzb-ex-chev) {
+:where([role="tab"], .bz-tabs > button, .bz-places > button, .bz-more-list > button, .bzb-ex-name, .bzb-ex-chev) {
   clip-path: none !important;
 }
 

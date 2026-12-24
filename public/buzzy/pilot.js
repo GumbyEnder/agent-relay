@@ -57,11 +57,11 @@
     switch (a.do) {
       case "inspiration":
         return [
-          { sel: '[data-tab="inspiration"]', name: "the Inspiration tab", already: function (el) { return el.getAttribute("aria-selected") === "true"; } },
+          { sel: '[data-tab="inspiration"]', name: "the Inspiration tab", hiddenOk: true, already: function (el) { return el.getAttribute("aria-selected") === "true"; } },
           { sel: '.bz-insp-kinds [data-kind="' + v + '"]', name: "“" + (KIND_NAME[v] || v) + "” above the Inspiration wall" },
         ];
       case "tab":
-        return [{ sel: '[data-tab="' + v + '"]', name: "the " + cap(v) + " tab" }];
+        return [{ sel: '#bzTabs [data-tab="' + v + '"]', name: "the " + cap(v) + " tab", hiddenOk: true }];   // under More on a phone
       case "whiteboard":
         // No button for it on the page any more (it opens when you talk, and folds with
         // its own Fold away): the switch stays in the page, out of sight.
@@ -80,7 +80,7 @@
         if (v !== "open") steps.push({ sel: "#privacyClose", name: "Close", hiddenOk: true });
         return steps;
       case "history":
-        return [{ sel: '[data-tab="history"]', name: "History, under the search bar" }];
+        return [{ sel: '[data-tab="history"]', name: "History, under the search bar", hiddenOk: true }];
       case "newChat":
         // The board's New conversation button, History's, or the one kept out of sight.
         return [{ sel: ".wb-new, .bz-pane-head [data-new], #newSessionBtn", name: "New conversation", hiddenOk: true }];

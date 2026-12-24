@@ -224,11 +224,14 @@
     { id: "experts", href: "/buzzy/experts", label: "Experts" },
     { id: "recipes", href: "/buzzy/recipes", label: "Recipes" },
     // CR-48: the Planner — the scheduled jobs a person can see, pause and
-    // remove. An extra place, not one of the owner's five main ones, and the one
-    // extra that stays under "More" only: Talk's places row is a phone row and
-    // seven is what it holds (the eighth wrapped to another line at 390 — room
-    // 14002). `more` puts a link under "More"; `places` also puts it in the row.
+    // remove. An extra place, not one of the owner's five main ones. `more` puts a
+    // link under "More"; `places` also puts it in Talk's row, which is one line with
+    // a More of its own (places.js; owner, 2026-12-23: "a down arrow for more").
     { id: "planner", href: "/buzzy/planner", label: "Planner", more: true },
+    // Issue #874. Privacy and Getting started are in the gear and the account menu.
+    { id: "privacy", href: "/buzzy/privacy", label: "Privacy and approvals", more: true },
+    { id: "getting-started", href: "/buzzy/getting-started", label: "Getting started", more: true },
+    { id: "hive", href: "/buzzy/hive", label: "Hive", more: true, places: true },
     { id: "sketch", href: "/buzzy/sketch", label: "Sketch", more: true, places: true },
     { id: "orchestrate", href: "/buzzy/orchestrate", label: "Orchestrate", more: true, places: true },
     { id: "studio", href: "/buzzy/studio", label: "Music studio", more: true, places: true },
@@ -1062,6 +1065,14 @@
       planner.href = "/buzzy/planner";
       planner.textContent = "Planner — what BeeZilla repeats";
       m.appendChild(planner);
+      // The same two doors as the gear's list (issue #874).
+      [["/buzzy/privacy", "Privacy and approvals"], ["/buzzy/getting-started", "Getting started"]].forEach(function (p) {
+        var l = document.createElement("a");
+        l.className = "am-link";
+        l.href = p[0];
+        l.textContent = p[1];
+        m.appendChild(l);
+      });
       if (!window.beezilla) {
         var team = document.createElement("button");
         team.type = "button"; team.className = "am-link";
@@ -2599,9 +2610,9 @@
   // NOT talk, library, memory, experts or recipes. Those five are the main places
   // and they already have a home in #bzTabs — Talk is the talk bar, the other four
   // are its tabs. Adding them here would put eleven links beside the six tabs and
-  // crowd the phone row (the gear already overlaps the place labels there). The
-  // row is the same seven Talk ships: Sketch, Orchestrate, Music studio, What
-  // BeeZilla can do, Download, Honey, Publish.
+  // crowd the phone row. The row is the same eight Talk ships: Hive, Sketch,
+  // Orchestrate, Music studio, What BeeZilla can do, Download, Honey, Publish.
+  // Which of them are in sight and which wait under More is places.js's to say.
   //
   // Download is included by id, not by a `more` flag: #350 put it in the row on
   // purpose (a person who wants the installer should not open "More" to find it),
@@ -2619,9 +2630,8 @@
     // LINKS lives in the chrome IIFE above; read it through the one export rather
     // than re-declaring a second list here.
     var links = (window.BeeZillaChrome && window.BeeZillaChrome.links) || [];
-    // `places`, not `more`: "More" is reachability and can grow, the row is chrome
-    // and cannot (an eighth anchor wrapped to a new line at 390). Download is in by
-    // id because it belongs in the row without living under "More".
+    // `places`, not `more`: the Planner and the two settings pages have their own doors
+    // (Scheduled, the gear, the account menu). Download is in by id.
     var wanted = links.filter(function (l) { return l.places === true || l.id === "download"; });
     Array.prototype.forEach.call(list.querySelectorAll("a[data-place]"), function (a) {
       var id = a.getAttribute("data-place");
