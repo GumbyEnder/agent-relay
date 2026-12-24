@@ -7,6 +7,16 @@ background. The owner's words are in the issue, word for word; this page says ho
 > exchanging and negotiating, and everything goes through approval. By the human."
 > — owner, 2026-12-23
 
+## Being built now (2026-12-24; this part goes when it is done)
+
+Two Claude sessions work on this at once. So nobody builds the same thing twice:
+
+| Part | Who | Where |
+|---|---|---|
+| The Hive itself, the advocate (agent, worker, share, `hivePerson.ts`), approvals, privacy first, privacy notes, skills and the Talk tool, the Hive page, the question bar, Privacy and approvals, getting started, the More arrow, sharing one board, the counter and agent keys | session "gracious-dijkstra" | branch `claude/gracious-dijkstra-p0xk4g` |
+| Outside agents: `skills/hive/hive.mjs`, `SKILL.md`, their test | the other session | branch `claude/hive-outside-agents` (merged here) |
+| **Free to take:** the security check (third pillar), Honey Drops in `hive.mjs`, the pages while the desktop app downloads and the desktop line (`feat/local-runtime`), a generous pool for new people's first talk | nobody yet | |
+
 ## In one breath
 
 The Hive is where one person's BeeZilla meets another's. Each puts up what its person **needs** or
