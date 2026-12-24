@@ -41,7 +41,9 @@ export interface CheckedPart { id: PartId; name: string; level: "fix" | "look" |
 export interface Checkup { at: string; parts: CheckedPart[]; answers: Answers }
 interface Kept {
   on: boolean;
+  /** The last look, whoever wanted it, and when the last weekly one was. Looking oneself doesn't put that off. */
   last?: Checkup;
+  weekly?: string;
   /** Waiting to leave: the pass, sealed, and when. */
   waits?: { pass: string; from: string };
   /** What left last, word for word, and on which day. */
@@ -156,7 +158,7 @@ export function byLot(answers: Answers, lot: (below: number) => number = randomI
 export async function checkupIsDue(sql: Sql, userId: string): Promise<boolean> {
   const k = await kept(sql, userId);
   if (!k.on || (await readMode(sql, userId)).mode === "lockdown") return false;
-  return !k.last || Date.now() - Date.parse(k.last.at) >= EVERY_DAYS * 86_400_000 || (!!k.waits && Date.parse(k.waits.from) <= Date.now());
+  return !k.weekly || Date.now() - Date.parse(k.weekly) >= EVERY_DAYS * 86_400_000 || (!!k.waits && Date.parse(k.waits.from) <= Date.now());
 }
 
 /** In the person's round: look, fetch a pass, and in a later round send. Never both in one. */
@@ -166,7 +168,7 @@ export async function checkupRound(r: Round): Promise<void> {
   const k = await kept(sql, userId);
   if (k.waits && Date.parse(k.waits.from) <= Date.now()) return leave(r, k);
   const last = await lookAtInstall(sql, userId);
-  if (!(await change(sql, userId, { last }))) return;
+  if (!(await change(sql, userId, { last, weekly: last.at }))) return;
   await tellWhat(sql, userId, "checkup", "Did the Hive check-up. You can read it in Privacy and approvals, under Hive check-up.");
   r.did.push("Did the Hive check-up.");
   // A moment in which passes are used is no moment to fetch one: the two would point at each other. The next look is in a week, so it waits its turn.
@@ -229,9 +231,10 @@ const spoken = (a: Answers) => QUESTION_IDS.map((q) => ({ asks: QUESTIONS[q].ask
 
 /** What the switch says. The page shows it before anybody turns it on. */
 export const LEAVES = [
-  "Once a week, nine short answers leave your account, like “Is the set-up safe? Yes.” No name, no email, no words of yours, and nothing about your work.",
-  "They go out without saying who sent them, and one in five is picked by chance, so no answer proves anything about you. The Hive only counts them.",
-  "Others only hear something like “most” or “some”, and only when ten or more accounts took part. While few take part, whoever runs the Hive could guess that an answer is yours.",
+  "Once a week nine short answers leave, like “Is the set-up safe? Yes.” No name, no email, none of your words, nothing about your work.",
+  "Nobody is told who sent them. One in five is picked by chance, so no answer proves anything about you.",
+  "The totals can be shown in public, on GitHub too, but only when ten or more accounts share theirs.",
+  "While only a few do, whoever runs the Hive could guess that an answer is yours.",
 ] as const;
 
 async function view(sql: Sql, userId: string): Promise<Record<string, unknown>> {

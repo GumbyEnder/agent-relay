@@ -6,6 +6,7 @@
  *   #asks    what waits for an answer       GET     /api/buzzy/approvals      (approvals.ts; card() is ask-bar.js's)
  *   #rules   what needs no asking           PUT     /api/buzzy/approvals/rules
  *   #safety  the safety check               GET/POST /api/buzzy/advocate/safety (safetyCheck.ts)
+ *   #checkup the Hive check-up, and its switch   GET/POST/PUT /api/buzzy/advocate/checkup (hiveCheckup.ts)
  *   #did     what it did, the last answers  (the two above)
  *   #agents  keys for other agents          GET/POST/DELETE /api/buzzy/hive/keys
  *
@@ -517,7 +518,7 @@
       var a = el("a", "pa-link", to.label);
       a.href = to.href;
       // A part of this very page: go there without opening the page again.
-      var part = /^\/buzzy\/privacy#(mode|share|asks|rules|safety|did|agents)$/.exec(to.href);
+      var part = /^\/buzzy\/privacy#(mode|share|asks|rules|safety|checkup|did|agents)$/.exec(to.href);
       if (part) a.addEventListener("click", function (e) {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
@@ -548,6 +549,77 @@
       loadShare();         // it is in what BeeZilla did now
       loadAsks();          // and a question about it is over
     });
+  });
+
+  // ── the Hive check-up, and may its scores be shared ───────────────────────
+  var sharing = false;
+  function loadCheckup() {
+    return api("GET", "advocate/checkup").then(function (r) {
+      if (out(r)) return;
+      if (!r.ok) { note($("paScoreNote"), why(r), true); return; }
+      paintCheckup(r.body);
+    });
+  }
+  function paintCheckup(c) {
+    sharing = c.on === true;
+    $("paScoreSays").hidden = !c.checkedAt;
+    $("paScoreSays").querySelector("span").textContent = c.checkedAt ? "Last checked " + moment(c.checkedAt) + "." : "";
+    var ul = $("paScores");
+    ul.textContent = "";
+    (c.parts || []).forEach(function (p) { ul.appendChild(safeLine({ level: p.level, title: p.name, says: p.says, link: p.link })); });
+    var leaves = $("paLeaves");
+    leaves.textContent = "";
+    (c.leaves || []).forEach(function (l) { leaves.appendChild(el("li", "", l)); });
+    var b = $("paShareScores");
+    b.disabled = false;
+    b.textContent = sharing ? "Turn off" : "Turn on";
+    b.setAttribute("aria-pressed", sharing ? "true" : "false");
+    $("paSharing").textContent = c.says || "";
+    var qs = $("paQuestions"), left = {};
+    qs.textContent = "";
+    (c.sent ? c.sent.answers : []).forEach(function (a) { left[a.asks] = a.answer; });
+    (c.questions || []).forEach(function (q) {
+      var li = el("li");
+      li.appendChild(el("b", "", q.asks));
+      li.appendChild(el("p", "", "It can say: " + q.answers.join(" / ") + "."));
+      if (left[q.asks]) li.appendChild(el("small", "", "What left on " + day(c.sent.day) + ": " + left[q.asks] + "."));
+      qs.appendChild(li);
+    });
+  }
+  $("paScore").addEventListener("click", function () {
+    var b = $("paScore");
+    if (b.disabled) return;
+    b.disabled = true;
+    b.textContent = "Checking…";
+    note($("paScoreNote"), "");
+    api("POST", "advocate/checkup").then(function (r) {
+      b.disabled = false;
+      b.textContent = "Check now";
+      if (document.activeElement === document.body) b.focus({ preventScroll: true });
+      if (out(r)) return;
+      if (!r.ok) { note($("paScoreNote"), why(r), true); return; }
+      paintCheckup(r.body);
+    });
+  });
+  $("paShareScores").addEventListener("click", function () {
+    var b = $("paShareScores"), on = !sharing;
+    if (b.disabled) return;
+    b.disabled = true;
+    note($("paScoreNote"), "");
+    api("PUT", "advocate/checkup", { on: on }).then(function (r) {
+      b.disabled = false;
+      if (document.activeElement === document.body) b.focus({ preventScroll: true });
+      if (out(r)) return;
+      if (!r.ok) { note($("paScoreNote"), why(r), true); return; }
+      paintCheckup(r.body);
+      loadShare();         // it is in what BeeZilla did now
+    });
+  });
+  $("paQuestionsBtn").addEventListener("click", function () {
+    var open = $("paQuestions").hidden;
+    $("paQuestions").hidden = !open;
+    this.setAttribute("aria-expanded", open ? "true" : "false");
+    this.textContent = open ? "Hide the questions" : "Show every question and answer";
   });
 
   // ── 7. keys for other agents ─────────────────────────────────────────────
@@ -673,9 +745,9 @@
   ["wheel", "touchmove", "pointerdown", "keydown"].forEach(function (type) {
     window.addEventListener(type, function () { reading = true; }, { once: true, passive: true });
   });
-  Promise.all([loadMode(), loadShare(), loadAsks(), loadSafety(), loadKeys()]).then(function () {
+  Promise.all([loadMode(), loadShare(), loadAsks(), loadSafety(), loadCheckup(), loadKeys()]).then(function () {
     // The parts above it have their height now, so an address with a #part can go there.
-    var to = /^#(mode|share|asks|rules|safety|did|agents)$/.test(location.hash) ? $(location.hash.slice(1)) : null;
+    var to = /^#(mode|share|asks|rules|safety|checkup|did|agents)$/.test(location.hash) ? $(location.hash.slice(1)) : null;
     if (to && page.isConnected && !reading) to.scrollIntoView();
   });
 })();
