@@ -30,7 +30,8 @@ The puller starts with the first page the app serves (`pages.nitro.ts`), runs ev
    shows which computer → **Yes, link it** → `POST /approve` with `confirm: true`.
 3. The app polls `POST /device/key` (every 5 s while the page is open, every round of the
    puller otherwise) and gets its key once. The cloud keeps `sha256(key)` only; the app keeps the
-   key sealed (`userKeys.sealSecret`).
+   key sealed (`userKeys.sealSecret`), with the secret it made for itself (`key-seal` in
+   `BZ_DATA_DIR`). Where nothing can be sealed, linking is refused before the cloud is asked.
 
 The cloud address is `BZ_SYNC_CLOUD_URL`, else the desktop's `BZ_CLOUD_URL`, else
 `https://beezilla.net`. Only https, or plain http to the same machine (tests).
@@ -102,6 +103,15 @@ refused (`cloud_changed`) unless the person chose to replace it (`force`).
 If the person's account is on **Open**, BeeZilla's offer says that a pushed board is shared with
 everyone signed in.
 
+**In Lockdown nothing goes up.** `pushUnits` refuses (403 `lockdown`) after the yes, and a push
+already running asks again before each file and each batch, so switching Lockdown on stops it at
+what went, and its answer says that only part went. `offerPush` says so instead of asking, and the
+Cloud page's Push buttons stay in place, switched off, with the reason (`pushOff` in the status).
+The website's `receiveFile` and `receiveRows` refuse first of all when *that* account is in
+Lockdown, whatever version of the app is asking. Coming down, linking, unlinking and picking a
+version go on: they send nothing of the person's work. The app and the website each keep their own
+mode, so an app from before this rule, in Lockdown while the website is not, can still push.
+
 ## What the agents are told
 
 `whereThingsLiveNote(isLocalRuntime())` follows the persona at the start of every turn's system prompt (`server.ts`), so
@@ -111,7 +121,7 @@ BeeZilla and every Zilla agent know it. Questions about it get the verified answ
 
 - `npx tsx scripts/test-cloud-sync.ts` — two PGlite databases, a cloud and a computer, end to end.
 - `node scripts/test-cloud-sync-guard.mjs` — the push rules above, read from the code.
-- A real run: two production builds on two ports, one with `BZ_RUNTIME=local
+- A real run: two production builds on two ports, one with `BZ_RUNTIME=local BZ_DATA_DIR=<an empty folder>
   BZ_SYNC_CLOUD_URL=http://127.0.0.1:<cloud port>`; sign in on both (`LOCAL-TESTING.md`), link
   from the app's Cloud page, make a conversation on the website and watch it appear in the app.
 

@@ -61,6 +61,8 @@ const server = http.createServer((req, res) => {
   process.env.BZ_CHAT_BASE_URL = base;
   process.env.BZ_CHAT_KEY = "deployment-key";
   process.env.BZ_CHAT_MODEL = "deployment-model";
+  // A key is saved only where there is a real secret to lock it with (test-sweep-key-seal.ts).
+  process.env.BZ_KEY_SEAL_SECRET = "test-only-seal-secret-for-one-board";
 
   const tags = await import("../src/lib/buzzy/tags");
   const llm = await import("../src/lib/buzzy/llm");
