@@ -149,6 +149,12 @@ async function takeOne(sql: Sql, userId: string, period: string, limit: number):
   return rows.length > 0;
 }
 
+/** Count something BeeZilla does by itself that isn't a thought but costs something too (a web search). False: there is no room for it now. */
+export async function countOne(sql: Sql, userId: string): Promise<boolean> {
+  const a = await allowanceFor(sql, userId);
+  return a.status === "working" && takeOne(sql, userId, periodOf(new Date(), a.settings.renewsOn).start, a.used + a.left);
+}
+
 export type Thought = { ok: true; json: Record<string, unknown>; text: string } | { ok: false; code: string; says: string };
 /** One more call of this day's `what`. False when the day has had its number of them. */
 async function oneMoreToday(sql: Sql, userId: string, what: keyof typeof A_DAY): Promise<boolean> {

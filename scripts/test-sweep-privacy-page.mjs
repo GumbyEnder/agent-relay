@@ -127,7 +127,7 @@ const shown = (n) => !!n && n.getClientRects().length > 0;
 // ── what needs no asking ─────────────────────────────────────────────────
 {
   const w = await open();
-  check("every kind has a line", w.$$("#paRules > li").length === 12);
+  check("every kind has a line", w.$$("#paRules > li").length === 13);
   check("a kind says its risk, a range too", w.rule("Pay Honey Drops").querySelector(".bzq-risk").getAttribute("aria-label") === "Risk 4 to 7 of 10");
   const web = w.rule("Search the web");
   w.press(web.querySelector('[data-rule="auto"]'));

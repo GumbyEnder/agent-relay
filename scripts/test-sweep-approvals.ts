@@ -56,16 +56,16 @@ const ask = (user: string, more: Partial<NewAsk> = {}) => A.askFirst(sql, user, 
 // ── the kinds, and the numbers ───────────────────────────────────────────
 const manual = readFileSync(new URL("../docs/beezilla/HIVE.md", import.meta.url), "utf8");
 const table = [...manual.matchAll(/^\| `(\w+)` \| (.+?) \| (\d+)(.*?) \|$/gm)].map((m) => ({ id: m[1]!, risk: Number(m[3]), more: m[4]! }));
-check("twelve kinds, the same ones in the same order as the manual's table", A.CATEGORIES.length === 12 && A.CATEGORIES.map((c) => c.id).join() === table.map((t) => t.id).join(), table.map((t) => t.id));
+check("thirteen kinds, the same ones in the same order as the manual's table", A.CATEGORIES.length === 13 && A.CATEGORIES.map((c) => c.id).join() === table.map((t) => t.id).join(), table.map((t) => t.id));
 check("with the same risks", A.CATEGORIES.every((c, i) => c.risk === table[i]?.risk && A.riskOf(c.id, c.id === "spend_honey" ? { honey: 1 } : {}) === c.risk));
 const steps = [...("4" + (table.find((t) => t.id === "spend_honey")?.more ?? "")).matchAll(/(\d+) up to (\d+)/g)].map((m) => [Number(m[1]), Number(m[2])] as const);
 check("paying gets riskier by the steps the manual says", steps.length === 3 && steps.every(([risk, most]) => A.riskOf("spend_honey", { honey: most }) === risk && A.riskOf("spend_honey", { honey: most + 1 }) === risk + 1), steps);
 check("which are 4 up to 10, 5 up to 50, 6 up to 200 and 7 above", [1, 10, 11, 50, 51, 200, 201, 10_000].map((honey) => A.riskOf("spend_honey", { honey })).join() === "4,4,5,5,6,6,7,7");
 check("an amount nobody gave counts as a big one", A.riskOf("spend_honey") === 7 && A.riskOf("spend_honey", { honey: NaN }) === 7);
-check("only the security check stays home", A.CATEGORIES.filter((c) => !c.leavesHome).map((c) => c.id).join() === "security_check");
+check("only the security check and setting something up stay home", A.CATEGORIES.filter((c) => !c.leavesHome).map((c) => c.id).join() === "security_check,set_up");
 check("only private things are locked, at 10", A.CATEGORIES.filter((c) => c.locked).map((c) => `${c.id} ${c.risk}`).join() === "personal 10");
 check("every kind has a few words and a plain sentence", A.CATEGORIES.every((c) => c.label.length <= 32 && !c.label.endsWith(".") && /^[A-Z].+\.$/.test(c.says) && c.says.length <= 120));
-check("every kind says what its risk is, in one short clause that fits behind the number", A.CATEGORIES.every((c) => /^[a-z]|^(?:BeeZilla|Honey|the Hive)/.test(c.danger) && c.danger.length <= 90 && !/[.!?]$/.test(c.danger)) && new Set(A.CATEGORIES.map((c) => c.danger)).size === 12);
+check("every kind says what its risk is, in one short clause that fits behind the number", A.CATEGORIES.every((c) => /^[a-z]|^(?:BeeZilla|Honey|the Hive)/.test(c.danger) && c.danger.length <= 90 && !/[.!?]$/.test(c.danger)) && new Set(A.CATEGORIES.map((c) => c.danger)).size === 13);
 check("ten different words, from harmless to private", new Set(Object.values(A.RISK_WORDS.words)).size === 10 && A.RISK_WORDS.words[1] === "harmless" && A.RISK_WORDS.words[5] === "some risk" && A.RISK_WORDS.words[10] === "private");
 check("and a sentence that says which way they run", /^1 means .+, and 10 means it is private\.$/.test(A.RISK_WORDS.says), A.RISK_WORDS.says);
 const turned = A.riskScale(10);
@@ -358,7 +358,7 @@ const NED = someone("ned");
 const empty = await call(NED, "GET", "");
 const start = empty.body as unknown as Page;
 check("the page gets everything it shows", empty.status === 200 && Object.keys(start).join() === "ok,waiting,done,rules,upTo,scale" && start.ok && !start.waiting.length && !start.done.length && start.upTo === 0, Object.keys(start));
-check("all twelve kinds, asking about each to begin with", start.rules.length === 12 && start.rules.every((r) => r.rule === "ask" && Object.keys(r).join() === "category,label,says,risk,rule,locked") && start.rules.filter((r) => r.locked).map((r) => r.category).join() === "personal");
+check("all thirteen kinds, asking about each to begin with", start.rules.length === 13 && start.rules.every((r) => r.rule === "ask" && Object.keys(r).join() === "category,label,says,risk,rule,locked") && start.rules.filter((r) => r.locked).map((r) => r.category).join() === "personal");
 check("paying shows its range, the others their number", start.rules.find((r) => r.category === "spend_honey")!.risk === "4–7" && start.rules.find((r) => r.category === "look")!.risk === "2" && start.rules.find((r) => r.category === "personal")!.risk === "10");
 check("and what the numbers mean", start.scale.words[1] === "harmless" && start.scale.words[10] === "private" && Object.keys(start.scale.words).length === 10 && start.scale.says.length > 20 && JSON.stringify(start.scale) === JSON.stringify(JSON.parse(JSON.stringify(start.scale))));
 check("nothing to bring up", JSON.stringify((await call(NED, "GET", "next")).body) === JSON.stringify({ ok: true, ask: null, waiting: 0 }));

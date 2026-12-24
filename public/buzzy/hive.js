@@ -1119,7 +1119,7 @@
 
   // ── 6. The person's skills ──────────────────────────────────────────────────────────────
   function skillFacts(s) {
-    var out = [s.source === "hive" ? "From the Hive" : "Yours"];
+    var out = [s.source === "hive" ? "From the Hive" : s.source === "web" ? "From the web" : "Yours"];
     if (num(s.used)) out.push("used " + count(s.used, "time", "times"));
     if (num(s.paid)) out.push("cost " + drops(s.paid));
     if (num(s.earned)) out.push("earned " + drops(s.earned));

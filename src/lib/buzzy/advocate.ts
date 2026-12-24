@@ -30,7 +30,9 @@ import {
 } from "@/lib/hive/public";
 import { askById, askFirst, takeBack, whenApproved, whenDeclined, type Ask } from "./approvals";
 import { advocateThinks, allowanceFor, readShare, tellWhat, workNow, type Thought } from "./advocateShare";
+import { askedAboutWeb, offerFind, webFind, webRound, type WebLook } from "./advocateWeb";
 import { READS, WHO_YOU_ARE, askCard, askCheck, askIdeas, askLine, askMethod, askPick, askPickNeeds, askWithout, methodFor, type About, type Move } from "./advocateWords";
+import { AGAIN, efficiencyRound } from "./efficiency";
 import {
   HiveNo, bankWhatIsDue, collectFrom, hiveFor, honeyOf, joinTheHive, leaveTheHive, newMask, openMask, payIn, sealMask, settleMoney, stockPasses, takeCardDown, takePass, REST_MOST, type HiveClient, type Mask, type Token,
 } from "./hiveSide";
@@ -45,9 +47,9 @@ import { listSkills, removeSkill, saveSkill, skillById, skillCalled, updateSkill
  * A need: the most to pay, if they said. A have: the price, and the least they'd take. `onlyFree`: a need for which nothing may be paid.
  * `print`: a have's exact words when the person said yes to them (wordsPrint). Other words are another question.
  * `only`: they asked about this one card, so its title and words are a stranger's, it goes on no card of theirs, and it
- * ends with that talk. `words`: what they said about it themselves.
+ * ends with that talk. `words`: what they said about it themselves. `web`: how far a search of the web for it is (advocateWeb.ts).
  */
-export interface Limits { honey: number | null; free: boolean; swap: string | null; least?: number; onlyFree?: boolean; print?: string; only?: string; words?: string | null }
+export interface Limits { honey: number | null; free: boolean; swap: string | null; least?: number; onlyFree?: boolean; print?: string; only?: string; words?: string | null; web?: WebLook }
 export interface Goal {
   id: string; userId: string; side: "need" | "have"; kind: GoodsKind; topic: Topic; title: string; body: string; tags: string[]; why: string;
   fromYou: boolean; skillId: string | null; limits: Limits; state: "idea" | "asking" | "on" | "done" | "stopped";
@@ -326,7 +328,6 @@ async function stillAgreed(r: Round, g: Goal): Promise<boolean> {
 
 // ── the person's work, and what it shows ─────────────────────────────────
 
-const AGAIN = /^(?:again|no\b|not (?:like|that|quite)|change|make it|redo|try again|still|wrong|that'?s not|fix|another|less|more|shorter|longer|bigger|smaller|same)/i;
 /**
  * What the person has been working on, as a few lines a model can read. Private things never get in:
  * a message with something private in it is left out whole, and so is a conversation that is mostly that.
@@ -426,6 +427,12 @@ async function think(r: Round): Promise<void> {
     kept += 1;
   }
   if (!kept && t) await r.tell("thought", "Looked over your recent work. Nothing stood out that needs a better way right now.");
+}
+
+/** What the person's own numbers showed (efficiency.ts) becomes a need, asked about like every other idea. */
+async function needFromNumbers(r: Round, n: { title: string; body: string; tags: string[]; topic: Topic; why: string }): Promise<void> {
+  const w = await wordsFor(r, n, "need");
+  if (w) await askToLook(r, await addGoal(r.sql, r.userId, { ...w, side: "need", why: n.why, fromYou: false, limits: { honey: null, free: true, swap: null }, state: "asking" }));
 }
 
 /** Why something didn't go ahead, in the words the person reads: never "you said no" when they didn't. */
@@ -812,10 +819,13 @@ async function passOn(r: Round, t: OwnTalk, outcome: string): Promise<void> {
   t.state = "closed"; t.outcome = outcome;
 }
 
+/** In a comparison: the one that is from the web and in no talk. */
+const FROM_WEB = "web";
 /** The offers there are for one need, weighed, and the best one brought to the person. */
 async function chooseFor(r: Round, g: Goal): Promise<void> {
   const talks = (await talksOf(r.sql, r.userId, true)).filter((t) => t.goalId === g.id);
-  if (talks.some((t) => t.state === "asking" || t.state === "dealt")) return;
+  // One question about a need at a time: what the web had for it may be waiting for the person.
+  if (talks.some((t) => t.state === "asking" || t.state === "dealt") || askedAboutWeb(g)) return;
   const offered = talks.filter((t) => t.talk?.offer && t.talk.offer.by !== t.you && !t.approvalId);
   if (!offered.length) return;
   const waited = Date.now() - Math.min(...offered.map((x) => new Date(x.createdAt).getTime()));
@@ -824,18 +834,25 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
   const quiet = talks.every((x) => x.state !== "talking" || x.talk?.offer);
   const free = offered.some((x) => "nothing" in x.talk!.offer!.offer[x.you]);
   if (!g.limits.only && waited < patience && offered.length < TALKS_PER_GOAL && !(quiet && (free || waited > Math.min(patience, 3_600_000)))) return;
+  // What the web had for it is weighed with them, by the same rules (advocateWeb.ts).
+  const web = await webFind(r, g);
   // How well each fits is judged once, together, on their words alone: a model that sees a price is swayed by it.
   const fits = await r.think(askPick(aboutOf(g), offered.map((t) => {
     const p = t.talk!.offer!.offer[other(t.you)];
     const goods = "goods" in p ? p.goods : { title: t.card.title, about: t.card.body };
     return { ...t.card, title: goods.title, body: goods.about + "\nThey said: " + shorten(t.messages.filter((m) => m.from === other(t.you)).map((m) => m.say).join("\n"), 800) };
-  }), false), { asked: g.fromYou, maxTokens: 400 });
+  }).concat(web ? [web.card] : []), false), { asked: g.fromYou, maxTokens: 400 });
   if (!fits) return;
   const picks = (Array.isArray(fits.json.picks) ? fits.json.picks : []) as Array<Record<string, unknown>>;
   const purse = await honeyOf(r.sql, r.userId);
   const list: Array<Candidate & { why: string; gives: string | null }> = [];
   for (const p of picks) {
-    const t = offered[Math.trunc(Number(p.card)) - 1];
+    const at = Math.trunc(Number(p.card)) - 1;
+    if (web && at === offered.length && Number(p.fit) >= 50 && !list.some((c) => c.talk === FROM_WEB)) {
+      list.push({ talk: FROM_WEB, fit: Math.min(100, Number(p.fit)), honey: 0, swap: false, record: web.card.record, why: shorten(p.why, 250, false), gives: null });
+      continue;
+    }
+    const t = offered[at];
     if (!t || !(Number(p.fit) >= 50) || list.some((c) => c.talk === t.id)) continue;
     const mine = t.talk!.offer!.offer[t.you];
     const honey = "honey" in mine ? mine.honey : 0;
@@ -851,7 +868,8 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
   const freeOnes: FreeOnes = g.limits.only || !g.limits.free ? ""
     : list.some((c) => !c.honey && !c.swap) || offered.some((t) => "nothing" in t.talk!.offer!.offer[t.you]) ? "fits_less"
     : (await talksOf(r.sql, r.userId)).some((t) => t.goalId === g.id && isFree(t)) ? "" : "none";
-  const best = compareOffers(list, (purse.wallet ?? 100) + purse.held, freeOnes)[0];
+  const weighed = compareOffers(list, (purse.wallet ?? 100) + purse.held, freeOnes);
+  const best = weighed[0];
   if (!best) {
     for (const t of offered) await gently(r, "declining", async () => {
       const mask = openMask(t.mask)!;
@@ -862,16 +880,24 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
     });
     return;
   }
+  const costs = (c: Weighed) => (c.honey ? `${c.honey} Honey Drops` : c.swap ? "a swap" : "free");
+  if (best.talk === FROM_WEB) {
+    const next = weighed[1];
+    return offerFind(r, g, next ? `The best one on the Hive fits ${Math.round(next.fit)} out of 100 and is ${costs(next)}. This one fits ${Math.round(best.fit)} and is free, so I would take this one.` : "What there is on the Hive for it fits less well.");
+  }
+  const onWeb = weighed.find((c) => c.talk === FROM_WEB);
+  const besideWeb = onWeb ? `I found one on the web too, for free: “${web!.found.title}”. It fits ${Math.round(onWeb.fit)} out of 100. Weighed together, the one from the Hive comes out better.` : "";
+  const others = list.filter((c) => c.talk !== FROM_WEB).length - 1;
   const t = offered.find((x) => x.id === best.talk)!;
   const how = list.find((c) => c.talk === best.talk)!;
-  if (best.swap) { await askToSwap(r, t, g, openMask(t.mask)!, how.gives, `${how.why} ${best.because}`); return r.keepTalk(t); }
+  if (best.swap) { await askToSwap(r, t, g, openMask(t.mask)!, how.gives, [how.why, best.because, besideWeb].filter(Boolean).join(" ")); return r.keepTalk(t); }
   const offer = t.talk!.offer!.offer;
   const goods = offer[other(t.you)];
   const title = named("goods" in goods ? goods.goods.title : t.card.title);
   const asked = await askFirst(r.sql, r.userId, {
     category: best.honey ? "spend_honey" : "take_free",
     title: best.honey ? `I found “${title}” for ${best.honey} Honey Drops. Shall I get it?` : `I found “${title}”, and it's free. Shall I take it?`,
-    why: [how.why, [best.because, list.length > 1 ? `I compared it with ${list.length - 1} other${list.length > 2 ? "s" : ""}.` : ""].filter(Boolean).join(" "), best.honey ? "I check it as soon as it comes. If it isn't what they promised, it goes back and you get your Honey Drops back." : "I check it before I use it."].filter(Boolean).join("\n\n"),
+    why: [how.why, [best.because, others > 0 ? `I compared it with ${others} other${others > 1 ? "s" : ""}.` : "", besideWeb].filter(Boolean).join(" "), best.honey ? "I check it as soon as it comes. If it isn't what they promised, it goes back and you get your Honey Drops back." : "I check it before I use it."].filter(Boolean).join("\n\n"),
     honey: best.honey, does: "advocate.go", data: { goal: g.id, talk: t.id }, dedupe: "talk:" + t.id + ":" + t.talk!.offer!.seq, yes: best.honey ? "Yes, get it" : "Yes, take it", no: "No thanks",
   });
   if (asked.state === "refused") { if (asked.id) await passOn(r, t, NEVER_THIS); } else { t.approvalId = asked.id; t.asked = termsMark(offer); t.state = "asking"; }
@@ -1076,6 +1102,8 @@ export async function advocateRound(sql: Sql, userId: string, opts: { hive?: Hiv
     if (!now.card) await gently(r, "putting a card up", () => putUp(r, now));
   }
   await step([3]);
+  if (!r.over) await gently(r, "the web", async () => webRound(r, await goalsOf(sql, userId), await talksOf(sql, userId, true), byItself));
+  if (!r.over && byItself) await gently(r, "how they work", async () => { const need = await efficiencyRound(r); if (need) await needFromNumbers(r, need); });
   if (!r.over && byItself) await gently(r, "ideas", () => think(r));
   await safety();
 
@@ -1222,4 +1250,4 @@ export async function worthARound(sql: Sql, userId: string): Promise<boolean> {
     || (await sql`SELECT 1 FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind IN ('note', 'pending') LIMIT 1`).length > 0
     || (await safetyIsDue(sql, userId));
 }
-export type { Ask, Skill };
+export type { Ask, Round, Skill };

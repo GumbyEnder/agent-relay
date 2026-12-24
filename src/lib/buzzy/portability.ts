@@ -158,9 +158,9 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
     (m) => ({ time: m.created_at instanceof Date ? m.created_at.toISOString() : m.created_at, conversation: m.session_id ?? "", from: m.from_name, to: m.to_name, kind: m.kind, text: m.body }), true);
     // BeeZilla working for them (0111): their skills whole, what they were asked and answered, and
     // what it did, in the sentences they saw.
-    yield* csv("skills.csv", rows(`SELECT id, title, about, topic, kind, source, active, used, paid, earned, body, created_at FROM buzzy_skills
+    yield* csv("skills.csv", rows(`SELECT id, title, about, topic, kind, CASE WHEN fingerprint LIKE 'web:%' THEN 'web' ELSE source END AS source, active, used, paid, earned, body, created_at FROM buzzy_skills
       WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], 1, true),
-    (s) => ({ title: s.title, about: s.about, topic: s.topic, kind: s.kind, from: s.source === "hive" ? "the Hive" : "you", on: s.active ? "yes" : "no", used: s.used, honey_paid: s.paid, honey_earned: s.earned, text: s.body, created_at: s.created_at }), true);
+    (s) => ({ title: s.title, about: s.about, topic: s.topic, kind: s.kind, from: s.source === "hive" ? "the Hive" : s.source === "web" ? "the web" : "you", on: s.active ? "yes" : "no", used: s.used, honey_paid: s.paid, honey_earned: s.earned, text: s.body, created_at: s.created_at }), true);
     yield* csv("approvals.csv", rows(`SELECT id, category, risk, title, why, leaves, honey, status, decided_by, outcome, created_at, decided_at FROM buzzy_approvals
       WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], PAGE_ROWS, true),
     (a) => ({ asked: a.created_at, kind: a.category, risk: a.risk, question: a.title, why: a.why, what_would_leave: typeof a.leaves === "string" ? a.leaves : JSON.stringify(a.leaves ?? []), honey: a.honey, answer: a.status, by: a.decided_by ?? "", answered: a.decided_at ?? "", outcome: a.outcome }), true);

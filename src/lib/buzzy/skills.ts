@@ -24,7 +24,8 @@ export interface Skill {
   words: string;
   kind: "skill" | "recipe" | "work";
   body: string;
-  source: "yours" | "hive";
+  /** "web": written down by BeeZilla from pages it read (advocateWeb.ts). Strangers' words, like what comes from the Hive. */
+  source: "yours" | "hive" | "web";
   fingerprint: string;
   cautions: string[];
   paid: number;
@@ -46,9 +47,14 @@ export class SkillNo extends Error {
   constructor(readonly code: "no_title" | "no_body" | "too_long" | "full", message: string) { super(message); }
 }
 
+/**
+ * The table knows two sources, "yours" and "hive" (0111). What came from the web is kept as the second, because
+ * the same rules hold for it: it is fenced, looked over and never offered as the person's own. Its fingerprint says which it is.
+ */
+const FROM_WEB = "web:";
 const ID = /^sk_[0-9a-f]{24}$/;
 interface Row {
-  id: string; title: string; about: string; topic: string; words: string; kind: Skill["kind"]; body: string; source: Skill["source"];
+  id: string; title: string; about: string; topic: string; words: string; kind: Skill["kind"]; body: string; source: "yours" | "hive";
   fingerprint: string; cautions: unknown; paid: number; earned: number; active: boolean; used: number;
   last_used_at: unknown; created_at: unknown; updated_at: unknown;
 }
@@ -63,7 +69,7 @@ function strings(v: unknown): string[] {
   } catch { return []; }
 }
 const toSkill = (r: Row): Skill => ({
-  id: r.id, title: r.title, about: r.about, topic: r.topic, words: r.words, kind: r.kind, body: r.body, source: r.source, fingerprint: r.fingerprint,
+  id: r.id, title: r.title, about: r.about, topic: r.topic, words: r.words, kind: r.kind, body: r.body, source: r.fingerprint.startsWith(FROM_WEB) ? "web" : r.source, fingerprint: r.fingerprint,
   cautions: strings(r.cautions), paid: Number(r.paid), earned: Number(r.earned), active: r.active === true, used: Number(r.used),
   lastUsedAt: when(r.last_used_at), createdAt: when(r.created_at)!, updatedAt: when(r.updated_at)!,
 });
@@ -79,8 +85,9 @@ export async function saveSkill(sql: Sql, userId: string, skill: NewSkill): Prom
   const body = clean(skill.body, SKILL_LIMITS.body);
   if (!body) throw new SkillNo("no_body", "Write down how it goes.");
   const kind = skill.kind === "recipe" || skill.kind === "work" ? skill.kind : "skill";
-  const source = skill.source === "hive" ? "hive" : "yours";
-  const print = skill.fingerprint || goodsPrint(kind, body);
+  const source = skill.source === "yours" ? "yours" : "hive";
+  const web = skill.source === "web";
+  const print = web ? FROM_WEB + goodsPrint(kind, body) : skill.fingerprint || goodsPrint(kind, body);
   return sql.transaction!(async (tx) => {
     // One at a time per person, so two saves at once can't both take the last place.
     await tx`SELECT pg_advisory_xact_lock(hashtext(${"buzzy_skills:" + userId}))`;
@@ -91,7 +98,7 @@ export async function saveSkill(sql: Sql, userId: string, skill: NewSkill): Prom
     }
     const n = await tx<{ n: number }>`SELECT count(*) AS n FROM buzzy_skills WHERE user_id = ${userId}`;
     // Something from the Hive may have been paid for already: the cap never throws that away.
-    if (Number(n[0]?.n ?? 0) >= SKILL_LIMITS.perPerson && source !== "hive") throw new SkillNo("full", `You have ${SKILL_LIMITS.perPerson} skills. Delete one you don't need first.`);
+    if (Number(n[0]?.n ?? 0) >= SKILL_LIMITS.perPerson && (source !== "hive" || web)) throw new SkillNo("full", `You have ${SKILL_LIMITS.perPerson} skills. Delete one you don't need first.`);
     const rows = await tx.query<Row>(
       `INSERT INTO buzzy_skills (id, user_id, title, about, topic, words, kind, body, source, fingerprint, cautions, paid, active)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13) RETURNING ${COLUMNS}`,
@@ -133,8 +140,8 @@ export async function updateSkill(sql: Sql, userId: string, id: string, change: 
     if (!v) throw new SkillNo("no_body", "Write down how it goes.");
     put("body", v);
     if (v !== had.body) {
-      put("fingerprint", goodsPrint(had.kind, v));
-      if (had.source === "hive") put("cautions", JSON.stringify(cautionsIn(v)));
+      put("fingerprint", (had.source === "web" ? FROM_WEB : "") + goodsPrint(had.kind, v));
+      if (had.source !== "yours") put("cautions", JSON.stringify(cautionsIn(v)));
     }
   }
   if (change.active !== undefined) put("active", change.active === true);
@@ -217,7 +224,7 @@ export async function skillsForTurn(sql: Sql, userId: string, turn: { message: s
   for (const s of await whole(sql, userId, fitting(words, list, IN_A_TURN.skills).map((x) => x.id))) {
     const text = s.kind === "recipe" ? recipeLines(s.body) : s.body;
     if (!text) continue;
-    blocks.push(skillBlock(s.title, cut(text, IN_A_TURN.chars), s.source === "hive"));
+    blocks.push(skillBlock(s.title, cut(text, IN_A_TURN.chars), s.source !== "yours", s.source === "web" ? "the web" : "the Hive"));
     used.push(s);
   }
   if (!used.length) return none;

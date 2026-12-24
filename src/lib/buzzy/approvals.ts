@@ -30,7 +30,7 @@ import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
 import { readMode } from "./openBoards";
 
 export type CategoryId =
-  | "look" | "security_check" | "look_web" | "ask_hive" | "take_free" | "offer" | "do_work" | "spend_honey" | "swap"
+  | "look" | "security_check" | "set_up" | "look_web" | "ask_hive" | "take_free" | "offer" | "do_work" | "spend_honey" | "swap"
   | "share_board" | "send_file" | "personal";
 export type Rule = "ask" | "auto" | "never";
 export type AskStatus = "waiting" | "approved" | "declined" | "expired" | "done" | "failed";
@@ -100,9 +100,10 @@ export interface Category {
 export const CATEGORIES: readonly Category[] = [
   { id: "look", label: "Look on the Hive", risk: 2, leavesHome: true, locked: false, says: "BeeZilla looks on the Hive for a better way to do something, without saying who is asking.", danger: "the Hive sees what BeeZilla looks for, but not who is asking" },
   { id: "security_check", label: "Check your set-up for safety", risk: 2, leavesHome: false, locked: false, says: "BeeZilla checks that your set-up is safe and up to date, without sending anything to the Hive or the web.", danger: "nothing leaves your account" },
+  { id: "set_up", label: "Set something up for you", risk: 4, leavesHome: false, locked: false, says: "BeeZilla sets up or turns off something in your account, like a scheduled job.", danger: "it changes your set-up, and a scheduled job uses some of your AI" },
   { id: "look_web", label: "Search the web", risk: 3, leavesHome: true, locked: false, says: "BeeZilla searches the web for a better way to do something, so a search engine sees the words it looks for.", danger: "a search engine sees the words BeeZilla looks for" },
   { id: "ask_hive", label: "Say on the Hive what you need", risk: 3, leavesHome: true, locked: false, says: "BeeZilla puts up a card that says what you need, with a number on it instead of your name.", danger: "strangers read what you need, without your name" },
-  { id: "take_free", label: "Take in something free", risk: 3, leavesHome: true, locked: false, says: "BeeZilla brings in something free from the Hive, and checks it before using it.", danger: "something a stranger made comes in, and BeeZilla checks it before using it" },
+  { id: "take_free", label: "Take in something free", risk: 3, leavesHome: true, locked: false, says: "BeeZilla brings in something free from the Hive or the web, and checks it before using it.", danger: "something a stranger made comes in, and BeeZilla checks it before using it" },
   { id: "offer", label: "Offer what you're good at", risk: 5, leavesHome: true, locked: false, says: "BeeZilla says on the Hive what you're good at, and hands it over for the price you set.", danger: "your words go to strangers, without your name" },
   { id: "do_work", label: "Do a piece of work for someone", risk: 5, leavesHome: true, locked: false, says: "BeeZilla does a piece of work for someone on the Hive, with your AI.", danger: "a stranger gets the work, without your name, and it uses some of your AI" },
   { id: "spend_honey", label: "Pay Honey Drops", risk: 4, leavesHome: true, locked: false, says: "BeeZilla pays for something with your Honey Drops. The more it costs, the higher the risk.", danger: "your Honey Drops go to a stranger, for something you haven't tried yet" },
