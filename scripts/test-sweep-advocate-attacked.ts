@@ -180,7 +180,7 @@ const MAL = await stranger("mal_1"), HAL = await stranger("hal_1");
   check("after that yes they are up", (await cards()) === before + 1);
   const { namesIn } = await import("../src/lib/buzzy/privacyFirst");
   const NAMES = ["invoices from Baxter & Sons", "Emails to Tomasz in the Gdansk office", "Priya Raman wants a page that fits on one screen", "I work nights at a warehouse in Tilbury", "a sign for our gate in Gernsbach"];
-  const NONE = ["I need a better way to turn a table in Excel into a chart for Instagram.", "Newsletter Writing Guide", "Simple Newsletter Template For Clubs And Shops", "I need a German version of my Christmas menu by Friday.", "Start with a small moment: One thing that happened. Then a question.", "Eine einfache Anleitung für den Wochenmarkt mit Tabelle und Checkliste", "Works in Canva and Photoshop, and exports a PDF or SVG."];
+  const NONE = ["I need a better way to turn a table in Excel into a chart for Instagram.", "Newsletter Writing Guide", "Simple Newsletter Template For Clubs And Shops", "I need a German version of my Christmas menu by Friday.", "Start with a small moment: One thing that happened. Then a question.", "Eine einfache Anleitung für den Wochenmarkt mit Tabelle und Checkliste", "Works in Canva and Photoshop, and exports a PDF or SVG.", 'End with one question the reader can answer in a line, for example "What do you have planned for the weekend?"', "Then ask “Which of these would your friends like best?” and wait."];
   check("a name nobody told BeeZilla about is noticed", NAMES.every((s) => namesIn(s).length), NAMES.filter((s) => !namesIn(s).length));
   check("and a month, a program, a title or a German noun isn't one", NONE.every((s) => !namesIn(s).length), NONE.map((s) => namesIn(s)));
 }

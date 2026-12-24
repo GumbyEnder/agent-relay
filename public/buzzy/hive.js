@@ -1154,7 +1154,9 @@
       return;
     }
     match(box, S.skills, function (s) { return s.id; }, function (s) {
-      var n = el("div", "hv-skill"), open = el("div", "hv-skill-open"), sw = button("", "alt hv-onoff", function (b) { turn(S.skills.filter(function (x) { return x.id === s.id; })[0] || s, b); });
+      // A finished piece is there to be read. On or off means nothing for it: BeeZilla never works by it.
+      var n = el("div", "hv-skill"), open = el("div", "hv-skill-open"), sw = s.kind === "work" ? button("Read it", "alt hv-onoff", function (b) { openSkill(s.id, b); })
+        : button("", "alt hv-onoff", function (b) { turn(S.skills.filter(function (x) { return x.id === s.id; })[0] || s, b); });
       add(open, el("b"), el("span", "hv-skill-about"), el("span", "hv-skill-facts"));
       open.setAttribute("aria-haspopup", "dialog");
       pressable(open, function () { openSkill(s.id, open); });
@@ -1164,8 +1166,9 @@
       put(o.children[0], str(s.title));
       put(o.children[1], str(s.about));
       put(o.children[2], skillFacts(s));
-      n.classList.toggle("is-off", !s.active);
-      if (!sw.disabled) paintSwitch(sw, s);
+      n.classList.toggle("is-off", !s.active && s.kind !== "work");
+      if (s.kind === "work") sw.setAttribute("aria-label", "Read “" + str(s.title) + "”");
+      else if (!sw.disabled) paintSwitch(sw, s);
       drag(n, s.title, str(s.about) + "\n\n" + skillFacts(s));
     });
   }
@@ -1204,7 +1207,7 @@
         b.body.appendChild(reading(str(k.body), str(k.title)));
         b.foot.hidden = false;
         clear(b.foot).appendChild(button("Remove this skill", "alt", function () {
-          askTwice(b.foot, "Remove “" + str(k.title) + "” for good? Turning it off keeps it.", "Remove it", "Keep it", function () {
+          askTwice(b.foot, "Remove “" + str(k.title) + "” for good?" + (k.kind === "work" ? "" : " Turning it off keeps it."), "Remove it", "Keep it", function () {
             return call("DELETE", "skills/" + enc(id)).then(function (x) {
               if (x.ok && alive()) { S.skills = list(S.skills).filter(function (y) { return y.id !== id; }); if (BOX === b) closeBox(); paintSkills(); load().then(plan); }
               return x;

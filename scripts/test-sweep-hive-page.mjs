@@ -404,6 +404,15 @@ for (const [kind, [says, more, act, sections]] of Object.entries(SAYS)) {
   ok(p.all(".hv-skill").length === 3 && p.text(".hv-skill").includes("From the Hive, used 4 times.") && p.text("#hvSkillList").includes("Yours, used 14 times, earned 36 Honey Drops."), "each skill says where it came from", p.text(".hv-skill"));
   await p.press("On", p.$(".hv-skill"));
   ok(p.asked("PUT", "skills/s_voice")[0].body.active === false && p.$(".hv-skill .hv-onoff").textContent === "Off" && p.$(".hv-skill").classList.contains("is-off"), "one press turns it off");
+  {
+    // A finished piece is read, not switched: BeeZilla never works by it, so "Off" beside it said something that isn't so.
+    const w = await page("busy", { change: (x) => { x.skills = [{ ...x.skills[0], id: "s_piece", title: "Spring newsletter", kind: "work", active: false, body: "Hello friends,\nour open day is on 14 March." }, ...x.skills]; } });
+    const piece = w.$(".hv-skill"), press = piece.querySelector(".hv-onoff");
+    ok(press.textContent === "Read it" && !piece.classList.contains("is-off") && press.attrs["aria-pressed"] === undefined, "a finished piece has Read it in place of On and Off", press.textContent);
+    await w.press("Read it", piece);
+    ok(/our open day is on 14 March/.test(w.text(".hv-box")) && w.asked("PUT", "skills/s_piece").length === 0, "and opens", w.text(".hv-box"));
+    w.root.remove();
+  }
   p.now.world.broken.skills = true; await p.press("Off", p.$(".hv-skill"));
   ok(p.$(".hv-skill .hv-onoff").textContent === "Off" && p.$(".hv-skill .hv-msg").textContent.length > 0, "a switch that didn't take stays as it was and says why");
   p.now.world.broken = {};

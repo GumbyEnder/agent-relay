@@ -665,6 +665,8 @@ const KNOWN_NAMES = new Set((
   "quickbooks xero freshbooks sage datev lexware calendly typeform eventbrite booking airbnb uber tripadvisor yelp maps earth analytics ads search " +
   "openai chatgpt gpt claude anthropic gemini mistral llama deepseek qwen ollama copilot perplexity midjourney codex cursor hermes " +
   "python javascript typescript java kotlin swift rust ruby php perl scala react vue angular svelte django flask rails laravel node docker kubernetes postgres mysql sqlite mongo redis arduino raspberry pi lego " +
+  // Words a sentence begins with, when one stands inside another: for example "What do you have planned?" was held to name somebody called What.
+  "what when where who whom whose why how which do does did is are was were can could would will should shall may might must have has had let lets please thanks thank hello hi hey dear here there this that these those it its he she we you they i me my your our their his her and but or so if then because as at by for from in of on to with without after before now today tomorrow yesterday not no yes maybe every each all some any more most less least both either neither only just even also still never always often sometimes once twice again " +
   "full half free next last total part step steps guide method recipe skill template checklist sheet newsletter report poster menu card " +
   "comic sans times roman helvetica arial garamond georgia futura calibri verdana roboto montserrat inter kraft pantone letter legal god bible"
 ).split(/\s+/));
@@ -686,7 +688,9 @@ export function namesIn(text: string): string[] {
     words.forEach((x, i) => {
       if (!x.big || known(x.w)) return;
       const before = t.slice(p.from, p.from + x.at);
-      const starts = i === 0 || /(?:[:;–—•*#\n]|^\s*\d+[.)])\s*["'“(]*$/.test(before);
+      const starts = i === 0 || /(?:[:;–—•*#\n]|^\s*\d+[.)])\s*["'“(]*$/.test(before)
+        // A whole sentence in quotes begins with a capital like any other.
+        || (/["“„«]\s*$/.test(before) && /^[^"”“»]*\s[^"”“»]*\s[^"”“»]*["”“»]/.test(t.slice(p.from + x.at, p.to)));
       // At the start of a sentence every word has a capital. Two in a row are a name all the same: "Priya Raman wants…".
       const next = words[i + 1];
       if (!starts || (next?.big && !known(next.w) && next.at - x.at - x.w.length <= 3)) out.add(x.w.replace(/'s$/, ""));

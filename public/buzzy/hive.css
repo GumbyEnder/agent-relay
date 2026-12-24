@@ -96,8 +96,8 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 .hv-leaf b { display: block; font-size: 1rem; font-weight: 600; color: #AFAFAF; }
 .hv-leaf p { font-size: 1.1rem; color: #fff; white-space: pre-wrap; overflow-wrap: anywhere; }
 .hv-ask-do { display: flex; flex-direction: column; justify-content: center; gap: 12px; }
-.hv-price { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
-.hv-price svg { width: 34px; height: 34px; color: var(--hv-act-text); }
+.hv-price { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 6px; }
+.hv-price svg { flex: none; width: 34px; height: 34px; color: var(--hv-act-text); }
 .hv-price b { display: block; font-size: 1.35rem; line-height: 1.2; font-weight: 800; }
 .hv-price span { display: block; color: var(--hv-soft); font-size: 1rem; text-wrap: pretty; }
 .hv-ask .btn.yes { min-height: 64px; font-size: 1.3rem; font-weight: 800; }
@@ -220,7 +220,7 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 .hv-did li { padding-left: 16px; border-left: 4px solid #4A4A4A; cursor: grab; }
 .hv-did li p { font-size: 1.1rem; color: #fff; overflow-wrap: anywhere; }
 .hv-open { margin-top: 10px; }
-.hv-did li .hv-open { display: inline-flex; width: fit-content; }
+.hv-did li .hv-open { display: inline-flex; width: fit-content; margin-left: 14px; }
 .hv-did li span { font-size: 1rem; color: var(--hv-soft); }
 .hv-lately > .btn.link { margin-top: 10px; }
 .hv-share { margin-top: 26px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; font-size: 1.1rem; }

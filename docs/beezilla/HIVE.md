@@ -308,6 +308,10 @@ something harmless is a yes to the next one like it: at risk 3 or lower, **Yes**
 Always yes, and *Just this once* does not. Above 3 only *Always yes* does. `personal` can never be
 Always yes.
 
+**A standing yes to paying is good for 50 Honey Drops at once and 100 in 30 days** (`STANDING_HONEY`), however it was given. Above that
+BeeZilla asks again and says why. It is checked where every question goes through, not in a prompt. The two numbers are ours until the
+owner names some.
+
 Only the kinds that something in BeeZilla really asks about are listed on Privacy and approvals (`live` in `CATEGORIES`): a
 setting that does nothing is a promise. Not asked about by anything yet: `look`, `share_board`, `send_file` and `personal`. A
 standing answer somebody gave to one of those is kept, still counts, and is listed again with it.

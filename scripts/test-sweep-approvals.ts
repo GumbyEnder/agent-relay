@@ -168,6 +168,20 @@ check("something else of that kind is written down on its own", (await ask(CAT, 
 await settings(CAT, { upTo: 4 });
 check("'fine up to 4' pays 10 Honey Drops without asking", (await ask(CAT, { category: "spend_honey", honey: 10 })).state === "approved");
 check("and asks about 11", (await ask(CAT, { category: "spend_honey", honey: 11 })).state === "waiting");
+{
+  // A standing yes to paying has an end. Without one, something that fits and is dear could empty a wallet in a minute.
+  const PAM = someone("pam");
+  await settings(PAM, { category: "spend_honey", rule: "auto" });
+  const pays = async (honey: number) => { const a = await ask(PAM, { category: "spend_honey", honey }); return { state: a.state, why: (await A.askById(sql, PAM, a.id))!.why, id: a.id }; };
+  const big = await pays(51);
+  check("Always yes pays 50 Honey Drops at once, and asks about 51, saying why", (await pays(50)).state === "approved" && big.state === "waiting" && /by myself up to 50 Honey Drops at once and 100 in 30 days.*goes over it/.test(big.why), big);
+  check("and no more than 100 in 30 days, however small the pieces", (await pays(40)).state === "approved" && (await pays(11)).state === "waiting" && (await pays(10)).state === "approved" && (await pays(1)).state === "waiting");
+  await sql`UPDATE buzzy_approvals SET created_at = created_at - interval '31 days' WHERE user_id = ${PAM} AND decided_by = 'rule'`;
+  check("a month later it is good again", (await pays(20)).state === "approved");
+  await call(PAM, "POST", big.id, { answer: "once" });
+  check("what they said yes to themselves isn't counted against it", (await pays(50)).state === "approved" && (await pays(30)).state === "approved");
+  check("the manual and the settings name the same numbers", new RegExp(`good for ${A.STANDING_HONEY.once} Honey Drops at once and ${A.STANDING_HONEY.month} in 30 days`).test(manual) && A.CATEGORIES.find((c) => c.id === "spend_honey")!.says.includes(`${A.STANDING_HONEY.once} at once and ${A.STANDING_HONEY.month} in 30 days`));
+}
 await settings(CAT, { upTo: 9 });
 check("private things are asked about even with everything on", (await ask(CAT, { category: "personal" })).state === "waiting" && (await ask(CAT, { category: "send_file" })).state === "approved");
 await sql`INSERT INTO buzzy_approval_rules (user_id, category, rule) VALUES (${CAT}, 'personal', 'auto')`;

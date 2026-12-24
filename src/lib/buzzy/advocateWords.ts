@@ -115,7 +115,7 @@ ${text}
 >>>
 It can't go to strangers yet, because of this:
 ${wrong.slice(0, 20).map((w) => `- ${w.words ? `${JSON.stringify(shorten(w.words, 300))}: ` : ""}${w.why}.`).join("\n")}
-Write the whole method down again, with every step and every check it has now, in the same order. Say only those parts differently: the same meaning in quite other words, and an example you make up. Leave no step out.`;
+Write the whole method down again, with every step and every check it has now, in the same order. Change only the parts named above: say them in quite other words with the same meaning, or with an example you make up. Everything else can stay as it is. Leave no step out.`;
 
 const cardLines = (cards: Card[], price = true) =>
   cards.map((c, i) => fenced([c.title, c.body, c.terms.swap ? `In exchange for: ${c.terms.swap}` : ""].filter(Boolean).join("\n"), `card ${i + 1}`) + `\nCard ${i + 1}: ${[c.kind, price ? terms(c) : "", record(c)].filter(Boolean).join("; ")}.`).join("\n\n");
