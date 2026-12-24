@@ -18,6 +18,7 @@ process.env.BZ_CHAT_KEY = "local-test";
 process.env.BZ_CHAT_MODEL = "answers";
 process.env.BZ_EXTRACT_MODEL = "answers";
 process.env.BZ_SUMMARY_MODEL = "answers";
+process.env.BZ_VB_MODE_RETRY_MS = "1500";
 
 interface Body { stream?: boolean; messages: Array<{ role: string; content?: string }>; tools?: unknown[] }
 let modelCalls: Body[] = [];
@@ -165,6 +166,7 @@ try {
     const held = (await books.getBook(sql, "vb_lockdown1"))!;
     assert.equal(held.data.inbox.length, 0, "what the step did is kept");
     assert.match(books.statusLine(held), /paused while Lockdown is on/);
+    assert.equal(held.resume_at, null, "Lockdown has no end time");
 
     await books.resumeBooks(sql, u);
     await books.settled("vb_lockdown1");
@@ -193,6 +195,29 @@ try {
     books.kick("vb_lockdown3");
     await books.settled("vb_lockdown3");
     assert.deepEqual([await state("vb_lockdown3"), modelCalls.length], [["done", null], 1]);
+  });
+
+  await ok("a mode that can't be read holds a book for a moment only: it looks again by itself", async () => {
+    const u = await person("book4", "advocate");
+    await book("vb_lockdown4", u);
+    answer = async () => { await sql.query("ALTER TABLE buzzy_privacy_mode RENAME COLUMN mode TO mode_away"); return '{"say":"calmer"}'; };
+    let away = true;
+    try {
+      books.kick("vb_lockdown4");
+      await books.settled("vb_lockdown4");
+      const held = (await books.getBook(sql, "vb_lockdown4"))!;
+      assert.deepEqual([held.status, held.held_for, modelCalls.length], ["held", "lockdown", 1], "nothing new starts meanwhile");
+      assert.ok(held.resume_at, "it has a time to look again");
+      assert.match(books.statusLine(held), /couldn't check your privacy mode/);
+      assert.doesNotMatch(books.statusLine(held), /Lockdown/);
+      await sql.query("ALTER TABLE buzzy_privacy_mode RENAME COLUMN mode_away TO mode");
+      away = false;
+      for (let i = 0; i < 100 && (await state("vb_lockdown4"))[0] !== "done"; i++) await new Promise((r) => setTimeout(r, 100));
+      await books.settled("vb_lockdown4");
+      assert.deepEqual(await state("vb_lockdown4"), ["done", null], "nobody opened the book, and it went on");
+    } finally {
+      if (away) await sql.query("ALTER TABLE buzzy_privacy_mode RENAME COLUMN mode_away TO mode");
+    }
   });
 
   await ok("a tool that reaches out, asked for after Lockdown came on, is refused; before, it runs", async () => {

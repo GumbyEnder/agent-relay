@@ -38,7 +38,7 @@ import { chatCompletion, transportKind } from "./llm";
 import { generateImage, artConfigured, imageModel } from "./art";
 import { pictureDataUrl } from "./pictureChange";
 import { voiceCompletion, voiceAvailable } from "./voice";
-import { lockdownNow } from "./lockdown";
+import { lockdownNow, lockdownState } from "./lockdown";
 import { gatedMusic, musicAvailable } from "./music";
 import { checkQuota, recordUsage, getEntitlement, PLANS } from "./entitlements";
 import { lookAtPicture } from "./vision";
@@ -95,6 +95,8 @@ const STARTER_SEARCHES = 8;
 const PICTURE_TRIES = 2;
 const VOICE_TRIES = 2;
 const PROVIDER_RETRY_MS = 5 * 60_000;
+/** How soon a book looks again after the privacy mode could not be read. */
+const MODE_RETRY_MS = Number(env("BZ_VB_MODE_RETRY_MS")) || 60_000;
 const PROVIDER_FAILURE_LIMIT = 6;
 
 export function newBookId(): string {
@@ -396,6 +398,9 @@ export function bookProgress(row: BookRow): { done: number; total: number; madeS
   return { done, total: d.scenes.length, madeSeconds: Math.round(madeSeconds), stage: row.stage };
 }
 
+/** Held because the mode could not be read, not because Lockdown is on: only that hold has a time to look again. */
+const modeUnread = (row: BookRow) => row.held_for === "lockdown" && row.resume_at != null;
+
 /** One line for a person: where it stands, what it cost. */
 export function statusLine(row: BookRow): string {
   const d = row.data;
@@ -409,6 +414,7 @@ export function statusLine(row: BookRow): string {
   if (row.status === "held") {
     const why = row.held_for === "budget"
       ? `waiting for your budget (the rest costs about ${dollars(restCost(row))})`
+      : modeUnread(row) ? "I couldn't check your privacy mode; I'll look again in a minute"
       : row.held_for === "lockdown" ? "paused while Lockdown is on; I'll carry on when it is off"
       : row.held_for === "quota" ? "today's picture or music limit is used up; I'll carry on when it resets"
       : row.held_for === "provider" ? (d.pictureFailures ?? 0) >= 2 ? PICTURE_PAUSE : `${makerWords(d.providerFailure?.maker)} isn't answering; I'll try again soon`
@@ -588,18 +594,19 @@ async function dropLease(sql: Sql, id: string): Promise<void> {
 }
 
 /**
- * Pick up books that should be running: held for a quota whose reset time has passed, held for a
- * Lockdown that is over, and running ones whose worker died with a restart. Called when the server
- * starts its first video-book request and whenever a person's book list or status is read.
+ * Pick up books that should be running: held until a time that has passed (a quota, a maker that
+ * didn't answer, a privacy mode that couldn't be read), held for a Lockdown that is over, and
+ * running ones whose worker died with a restart. Called when the server starts its first video-book
+ * request, whenever a person's book list or status is read, and by lookAgain below.
  */
 export async function resumeBooks(sql: Sql, userId?: string): Promise<number> {
   await sql`
     UPDATE buzzy_video_books SET status = 'running', held_for = NULL, resume_at = NULL
-    WHERE status = 'held' AND held_for IN ('quota', 'provider') AND resume_at IS NOT NULL AND resume_at < now()
+    WHERE status = 'held' AND held_for IN ('quota', 'provider', 'lockdown') AND resume_at IS NOT NULL AND resume_at < now()
       AND (${userId ?? null}::text IS NULL OR user_id = ${userId ?? null})`;
   // updated_at moves so that a long Lockdown does not age the book out of the list below.
   await sql`
-    UPDATE buzzy_video_books b SET status = 'running', held_for = NULL, updated_at = now()
+    UPDATE buzzy_video_books b SET status = 'running', held_for = NULL, resume_at = NULL, updated_at = now()
     WHERE b.status = 'held' AND b.held_for = 'lockdown'
       AND (${userId ?? null}::text IS NULL OR b.user_id = ${userId ?? null})
       AND NOT EXISTS (SELECT 1 FROM buzzy_privacy_mode p WHERE p.user_id = b.user_id AND p.mode = 'lockdown')`
@@ -686,6 +693,19 @@ function applyHold(row: BookRow, hold: Hold, now = Date.now()): void {
   if (hold.message && hold.message !== hold.why) log(row.data, hold.message);
 }
 
+/** Why nothing new may start under this account's privacy mode, or null. Lockdown holds until it is off. */
+async function modeHold(sql: Sql, userId: string): Promise<Hold | null> {
+  const mode = await lockdownState(sql, userId);
+  return mode === "off" ? null : new Hold("lockdown", mode === "unread" ? MODE_RETRY_MS : 0);
+}
+
+/** Look again when the mode could not be read: nobody has to open the book for it to go on. */
+function lookAgain(sql: Sql, row: BookRow): void {
+  if (row.status !== "held" || !modeUnread(row)) return;
+  // The row keeps whole seconds, so a second later its time has surely passed.
+  setTimeout(() => void resumeBooks(sql, row.user_id).catch(() => lookAgain(sql, row)), MODE_RETRY_MS + 1000).unref?.();
+}
+
 async function attemptStep(sql: Sql, row: BookRow, step = oneStep): Promise<boolean> {
   try {
     const drawn = await step(sql, row);
@@ -712,8 +732,9 @@ async function runBook(id: string): Promise<void> {
       let drawn = false;
       try {
         // Lockdown switched on: the step that was running has finished, and nothing new starts.
-        if (await lockdownNow(sql, row.user_id)) {
-          applyHold(row, new Hold("lockdown"));
+        const hold = await modeHold(sql, row.user_id);
+        if (hold) {
+          applyHold(row, hold);
           drawn = true;
         } else drawn = await attemptStep(sql, row);
       } catch (e) {
@@ -730,7 +751,7 @@ async function runBook(id: string): Promise<void> {
         await mergeAndSave(sql, row);
         lastBoard = Date.now();
       }
-      if (row.status !== "running") return;
+      if (row.status !== "running") { lookAgain(sql, row); return; }
       await renewLease(sql, id);
     }
   } finally {
@@ -1761,7 +1782,8 @@ async function sceneMusic(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
     // reservation was given back, the music's price when the provider charged for an unusable result.
     await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "failed", code: "music", costUsd: made.uncharged ? 0 : (seconds / 60) * prices.musicPerMinute });
     if (made.code === "lockdown") {
-      if (await lockdownNow(sql, row.user_id)) throw new Hold("lockdown");
+      const hold = await modeHold(sql, row.user_id);
+      if (hold) throw hold;
       // In the app the music comes through the BeeZilla account, which keeps a mode of its own.
       log(d, `Scene ${sc.n} has no music: your BeeZilla account is in Lockdown.`);
     } else if (made.code === "quota_exhausted") log(d, `Scene ${sc.n} has no music: today's music is used up.`);
@@ -2009,7 +2031,7 @@ export async function drawBoard(sql: Sql, row: BookRow): Promise<void> {
       // The book's raw status, not the player card's display text: an unstarted sheet waits when
       // the book is held/stopped/failed/done and only spins while it truly runs (QA bug E).
       bookState: row.status,
-      heldFor: row.held_for,
+      heldFor: modeUnread(row) ? "unread" : row.held_for,
     });
     const removed = new Set(d.removed ?? []);
     const cards = state.cards.filter((c) => !String(c.id).startsWith(prefix));

@@ -2,7 +2,8 @@
  * One AI in Lockdown: the one that answers.
  *
  * Work done outside a chat turn (a saved flow, building on the board, a browser job) asks here
- * how its model calls may go. Outside Lockdown nothing changes. In Lockdown every call goes to
+ * how its model calls may go. Outside Lockdown nothing changes, but if Lockdown comes on before the
+ * work ends, a model that fails is no longer replaced by another. In Lockdown every call goes to
  * the person's own AI when they saved a key, else to the model BeeZilla answers with, and never
  * moves on to another model. A saved key that can't be used stops the work: falling back to
  * BeeZilla's account would send their words to a company they did not pick.
@@ -30,15 +31,18 @@ export class OwnKeyUnusable extends Error {
 export type AiRunner = <T>(fn: () => Promise<T>) => Promise<T>;
 
 /**
- * The runner for this person's work, decided now. `outside` is what the caller does when Lockdown
- * is off. Throws OwnKeyUnusable before anything has started.
+ * The runner for this person's work, decided now: work with several steps asks again for each step
+ * (runner.ts). `outside` is what the caller does when Lockdown is off. Throws OwnKeyUnusable
+ * before anything has started.
  */
 export async function theirAiRunner(
   sql: Sql,
   userId: string,
   outside: AiRunner = (fn) => fn(),
 ): Promise<AiRunner> {
-  if (!(await lockdownNow(sql, userId))) return outside;
+  if (!(await lockdownNow(sql, userId))) {
+    return (fn) => withSameModelOnly(() => lockdownNow(sql, userId), () => outside(fn));
+  }
   const own = await ownKeyFor(sql, userId);
   if (own.kind === "unusable") throw new OwnKeyUnusable();
   const override = own.kind === "ready" ? own.override : null;

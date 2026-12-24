@@ -2487,7 +2487,7 @@ export default defineEventHandler(async (event) => {
       /** The "How it works" box: each step the turn takes and each model call (boardTrace.ts). */
       onTrace?: TraceSink;
     }) =>
-      withLlmOverride(ownKey, () => withSameModelOnly(privacy === "lockdown", () => withBoardTrace(opts?.onTrace, { message, surface }, async () => {
+      withLlmOverride(ownKey, () => withSameModelOnly(privacy === "lockdown" || (() => lockdownNow(sql, userId)), () => withBoardTrace(opts?.onTrace, { message, surface }, async () => {
         const done = await chatLoop({
         userId,
         jobId,
