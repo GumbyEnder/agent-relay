@@ -35,6 +35,7 @@ function fake(o: { mode?: string | Error; session?: Session; messages?: Array<{ 
     const q = strings.join("?").replace(/\s+/g, " ");
     if (q.includes("FROM buzzy_privacy_mode")) { if (o.mode instanceof Error) throw o.mode; return o.mode ? [{ mode: o.mode }] : []; }
     if (q.includes("FROM buzzy_user_ai_keys")) { if (o.key instanceof Error) throw o.key; return o.key ? [o.key] : []; }
+    if (q.includes("s.summary_messages > 0")) return s && !s.summary && !s.category && s.summary_messages > 0 && s.summary_messages >= (o.messages?.length ?? 0) ? [{ one: 1 }] : [];   // called private already
     if (q.includes("count(*)")) return [{ n: o.messages?.length ?? 0 }];
     if (q.includes("SELECT role, content")) return [...(o.messages ?? [])].reverse();
     if (q.includes("FROM buzzy_sessions")) return s ? [{ ...s }] : [];

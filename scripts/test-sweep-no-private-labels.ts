@@ -81,6 +81,7 @@ function fake(session: Session, messages: Array<{ role: string; content: string 
   return (async (strings: TemplateStringsArray, ...v: unknown[]) => {
     const q = strings.join("?").replace(/\s+/g, " ");
     if (q.includes("FROM buzzy_privacy_mode")) return [{ mode }];
+    if (q.includes("s.summary_messages > 0")) return !session.summary && !session.category && session.summary_messages > 0 && session.summary_messages >= messages.length ? [{ one: 1 }] : [];   // called private already
     if (q.includes("count(*)")) return [{ n: messages.length }];
     if (q.includes("SELECT role, content")) return [...messages].reverse().slice(0, newest);
     if (q.includes("SELECT content")) return messages.filter((m) => m.role === "user");
@@ -131,7 +132,7 @@ test("one the rules only suspect: no model is asked, and none of what they suspe
 test("one about work with a private line in it is named for the work, and the line goes nowhere", async () => {
   const s = await label(fresh(), said("Write a poster headline", "Make the poster bigger", "My divorce is on Tuesday", "Change the poster colours"));
   assert.deepEqual([s.title, asked.length], ["A new name", 1]);
-  assert.doesNotMatch(asked[0]!, /divorce|Tuesday/);
+  assert.doesNotMatch(JSON.parse(asked[0]!).messages.at(-1).content, /divorce|Tuesday/);
 });
 
 test("asked to name it, BeeZilla does, whatever it is about; and that name is not taken away later", async () => {

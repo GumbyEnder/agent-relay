@@ -446,7 +446,7 @@ async function onlyWork(sql: Sql, userId: string, sessions: ReadonlyArray<{ id: 
   const kept = new Set<string>();
   for (const s of read) {
     const parts = [s.title, ...said.filter((m) => m.session_id === s.id).map((m) => m.content), ...papers.filter((p) => (p.session_id ? p.session_id === s.id : p.job_id === s.job_id)).flatMap((p) => [p.filename, p.body])];
-    if (!parts.some((p) => privateIn(p).length || toldPrivate(p)) && !leaveOut(parts)) kept.add(s.id);
+    if (!parts.some((p) => privateIn(p).length || toldPrivate(p)) && !leaveOut(parts, false)) kept.add(s.id);
     await new Promise<void>((next) => setImmediate(next)); // forty long ones must not hold up everybody else
   }
   return kept;

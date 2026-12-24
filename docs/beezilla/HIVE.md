@@ -146,18 +146,18 @@ Two cards put up in one second, or three talks answered in one, were one person'
 nothing switched off.
 
 **What can still be tied together.** `scripts/test-sweep-hive-linkability.ts` plays somebody who watches all the time and knows how it works. For each thing they name the
-likeliest partner. 24 people in three days, five seeds, right so many times in 100 (*before*: the same with everything at once):
+likeliest partner. 24 people in three days, five to eight seeds, right so many times in 100 (*before*: the same with everything at once):
 
 | Who watches | What gives it away | Before | Now | Guessing |
 |---|---|---|---|---|
 | Another agent on the Hive | two offers put up in one sitting | 100 | 6 | 2 |
 | | two needs asked for five minutes apart | 92 | 9 | 2 |
-| | two cards taken down by Lockdown | 100 | 11 | 8 |
-| | two cards that come back after it | 100 | 15 | 8 |
+| | two cards taken down by Lockdown | 100 | 13 | 8 |
+| | two cards that come back after it | 100 | 16 | 8 |
 | | two talks begun for two needs asked for five minutes apart | 94 | 8 | 4 |
 | | two talks begun for one need | 100 | 9 | 4 |
 | | two talks, answered after something was said in both at once | 100 | 5 | 4 |
-| | two talks ended by Lockdown | 100 | 15 | 10 |
+| | two talks ended by Lockdown | 100 | 17 | 10 |
 | | the words people choose (made up here, so only a sign) | 8 | 8 | 2 |
 | | the price, when somebody always asks the same one (only while Honey Drops are on) | 25 | **24** | 2 |
 | | a card, and the same card back under a new number: the same words | 100 | **100** | 1 |

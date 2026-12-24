@@ -517,8 +517,10 @@ export function mayBePrivate(text: unknown): boolean {
  * Should this whole conversation stay out? Give it every part there is: the title, each message,
  * the words on its board, the text of any paper in it. One part that a rule finds private leaves all
  * of it out, and so does one that the rules can't place. They can miss something, see the top.
+ * `mustSayWork`: also when no part of it names any work. Only where nobody looks again: BeeZilla's ideas for the Hive
+ * are looked at by the person's own AI before anybody sees one (privacyAsk.ts), so there "the same for March" may stay.
  */
-export function leaveOut(parts: readonly unknown[]): boolean {
+export function leaveOut(parts: readonly unknown[], mustSayWork = true): boolean {
   let total = 0;
   let work = false;
   for (const p of parts) {
@@ -536,5 +538,5 @@ export function leaveOut(parts: readonly unknown[]): boolean {
     if (aboutALife(tokens) || !readsAsEnglish(rest, tokens)) return true;
     work ||= WORK.test(t.replace(HEADING, ""));
   }
-  return !work;
+  return mustSayWork && !work;
 }
