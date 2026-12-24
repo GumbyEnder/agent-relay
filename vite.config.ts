@@ -635,6 +635,69 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/hive/hive.nitro.ts",
               },
               {
+                // What BeeZilla asked and the standing answers (approvals.ts). Issue #874. Before the wildcard.
+                route: "/api/buzzy/approvals",
+                handler: "./src/lib/buzzy/approvals.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/approvals/**",
+                handler: "./src/lib/buzzy/approvals.nitro.ts",
+              },
+              {
+                // The share of AI use BeeZilla may spend on its own (advocateShare.ts). Issue #874. Before the wildcard.
+                route: "/api/buzzy/advocate",
+                handler: "./src/lib/buzzy/advocate.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/advocate/**",
+                handler: "./src/lib/buzzy/advocate.nitro.ts",
+              },
+              {
+                // The person's skills, theirs and from the Hive (skills.ts). Issue #874. Before the wildcard.
+                route: "/api/buzzy/skills",
+                handler: "./src/lib/buzzy/skills.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/skills/**",
+                handler: "./src/lib/buzzy/skills.nitro.ts",
+              },
+              {
+                // Getting started (gettingStarted.ts). Issue #874. Before the wildcard.
+                route: "/api/buzzy/getting-started",
+                handler: "./src/lib/buzzy/gettingStarted.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/getting-started/**",
+                handler: "./src/lib/buzzy/gettingStarted.nitro.ts",
+              },
+              {
+                // Sharing one board (boardSharing.ts). Issue #874. Before the wildcard.
+                route: "/api/buzzy/board-sharing",
+                handler: "./src/lib/buzzy/boardSharing.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/board-sharing/**",
+                handler: "./src/lib/buzzy/boardSharing.nitro.ts",
+              },
+              {
+                // Privacy notes on the board (privacyNotes.ts). Issue #874. Before the wildcard.
+                route: "/api/buzzy/privacy-notes",
+                handler: "./src/lib/buzzy/privacyNotes.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/privacy-notes/**",
+                handler: "./src/lib/buzzy/privacyNotes.nitro.ts",
+              },
+              {
+                // The person's own view of the Hive (hivePerson.ts). Not the Hive itself: that is /api/hive/v1. Issue #874. Before the wildcard.
+                route: "/api/buzzy/hive",
+                handler: "./src/lib/buzzy/hivePerson.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/hive/**",
+                handler: "./src/lib/buzzy/hivePerson.nitro.ts",
+              },
+              {
                 route: "/api/buzzy/**",
                 handler: "./src/lib/buzzy/chat.nitro.ts",
               },
