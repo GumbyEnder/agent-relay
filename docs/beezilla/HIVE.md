@@ -139,8 +139,8 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
    | 240 messages, patterns alone (as it was before) | 75 of 130 | 100 of 110 |
    | the same, with weights learned from the other five sixths each time (`--measure`) | 114 of 130 (said plainly 40 of 42, hinted at 74 of 88) | 103 of 110 (68 of 73 with a private-sounding word in them) |
    | 60 short sentences it never learned from | 27 of 30 | 29 of 30 |
-   | EXAM: hidden sentences, words alone | not filled in yet | not filled in yet |
-   | EXAM: the same, asked of a real model (second look) | not filled in yet | not filled in yet |
+   | EXAM: 240 sentences written by somebody who saw neither the code nor the practice ones, words alone | 110 of 130 (69 before) | 8 of 110 (13 before) |
+   | EXAM: the same, asked of a real model (second look): one strong AI, 40 to a question. A small model will do worse, and wasn't tried | 130 of 130 | 0 of 110 |
 
    The second row flatters a little: the kinds of words, the short sentences it also learns from and where the line is drawn were
    chosen by somebody who had read those messages. The exam is the honest number. It is about English; French and Spanish have
