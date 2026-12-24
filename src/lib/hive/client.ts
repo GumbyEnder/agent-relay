@@ -12,7 +12,7 @@
 import { randomBytes } from "node:crypto";
 import { tokenText, unwrap, wrap, type Wrapped } from "./blind";
 import { signAs, type Mask } from "./mask";
-import { notesFor, type Card, type CardDraft, type Goods, type GoodsKind, type Message, type Offer, type PublicKey, type Talk, type Token } from "./protocol";
+import { notesFor, notesToPayWith, type Card, type CardDraft, type Goods, type GoodsKind, type Message, type Offer, type PublicKey, type Talk, type Token } from "./protocol";
 
 export interface Answer { status: number; body: Record<string, unknown> }
 /** Sends one request to the Hive's front door and gives back what it said. */
@@ -59,6 +59,7 @@ export interface HiveInfo { keys: Array<PublicKey & { signs: boolean }>; counts:
 type Notes = Array<{ key: PublicKey; w: Wrapped }>;
 /** Everything needed to finish a request for signatures that was sent, or to send it again. */
 export interface Resumable { id: string; notes: Notes }
+export interface Change extends Resumable { pass: Token; honey: Token[] }
 const wrapAll = (keys: PublicKey[]): Notes => keys.map((key) => ({ key, w: wrap(key.key, tokenText(key.id, randomBytes(24).toString("base64url"))) }));
 /** The part of it the Hive is shown. */
 const sentOf = (r: Resumable) => r.notes.map((n) => ({ key: n.key.id, blinded: n.w.blinded }));
@@ -101,7 +102,7 @@ export class HiveClient {
     const r: Resumable = { id: "report", notes: wrapAll([key]) };
     return finish(r, (await this.count<{ signed: string[] }>("passes", { for: "report", blinded: sentOf(r) })).signed)[0]!;
   }
-  /** The keys that make up an amount, in the fewest notes. */
+  /** The key for each of these amounts. */
   private async noteKeys(amounts: number[]): Promise<PublicKey[]> {
     const keys = (await this.info()).keys.filter((k) => k.for === "honey" && k.signs);
     return amounts.map((worth) => {
@@ -111,12 +112,13 @@ export class HiveClient {
     });
   }
   /**
-   * Take Honey Drops out of the wallet. `remember` is called with everything needed to finish
-   * BEFORE the request is sent, so a reply lost on the way can be asked for again (resume).
+   * Take Honey Drops out of the wallet, in notes with which anything up to that can be paid exactly. `remember` is
+   * called with everything needed to finish BEFORE the request is sent, so a reply lost on the way can be asked for
+   * again (resume).
    */
   async drawHoney(drops: number, remember?: (r: Resumable) => Promise<void>): Promise<Token[]> {
     const id = randomBytes(18).toString("base64url");
-    const keys = await this.noteKeys(notesFor(drops));
+    const keys = await this.noteKeys(notesToPayWith(drops));
     const r: Resumable = { id, notes: wrapAll(keys) };
     if (remember) await remember(r);
     return this.resumeDraw(r);
@@ -137,7 +139,8 @@ export class HiveClient {
   async card(id: string, by: { visit: string } | { as: Mask }): Promise<Card> {
     return (await this.send<{ card: Card }>("GET", "/cards/" + id, undefined, "as" in by ? by.as : undefined, "visit" in by ? { "x-hive-visit": by.visit } : {})).card;
   }
-  async putUp(as: Mask, pass: Token, card: CardDraft): Promise<Card> { return (await this.send<{ card: Card }>("POST", "/cards", { pass, card }, as)).card; }
+  /** `passes`: as many as a card costs (LIMITS.passesPerCard). */
+  async putUp(as: Mask, passes: Token[], card: CardDraft): Promise<Card> { return (await this.send<{ card: Card }>("POST", "/cards", { pass: passes, card }, as)).card; }
   async takeDown(as: Mask, card: string): Promise<void> { await this.send("DELETE", "/cards/" + card, undefined, as); }
   /** `pass` is a report pass (getReportPass). An ordinary one is refused. */
   async report(pass: Token, card: string, why: string): Promise<void> { await this.send("POST", `/cards/${card}/report`, { pass, why }); }
@@ -172,15 +175,15 @@ export class HiveClient {
     const got = await this.send<{ signed: string[] }>("POST", `/talks/${r.id}/collect`, { blinded: sentOf(r) }, as);
     return finish(r, got.signed);
   }
-  /** Notes for other notes, so an exact price can be paid. */
-  async change(honey: Token[], into: number[], remember?: (r: Resumable & { honey: Token[] }) => Promise<void>): Promise<Token[]> {
+  /** Notes for other notes, so an exact price can be paid. Costs a pass. */
+  async change(pass: Token, honey: Token[], into: number[], remember?: (r: Change) => Promise<void>): Promise<Token[]> {
     const keys = await this.noteKeys(into);
-    const r = { id: "change", honey, notes: wrapAll(keys) };
+    const r: Change = { id: "change", pass, honey, notes: wrapAll(keys) };
     if (remember) await remember(r);
     return this.resumeChange(r);
   }
-  async resumeChange(r: Resumable & { honey: Token[] }): Promise<Token[]> {
-    const got = await this.send<{ signed: string[] }>("POST", "/honey/change", { honey: r.honey, blinded: sentOf(r) });
+  async resumeChange(r: Change): Promise<Token[]> {
+    const got = await this.send<{ signed: string[] }>("POST", "/honey/change", { pass: r.pass, honey: r.honey, blinded: sentOf(r) });
     return finish(r, got.signed);
   }
 }

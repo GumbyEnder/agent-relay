@@ -114,10 +114,13 @@ export async function ledger(q: Q, userId: string, limit = 25): Promise<LedgerEn
 /**
  * Grant Drops. Idempotent when a key is supplied, so a retried admin request or a
  * re-run script cannot pay twice.
+ *
+ * `toTheHour`: the ledger says the hour and not the second. For the Hive, where a
+ * second would be enough to find whose payment it was (docs/beezilla/HIVE.md).
  */
 export async function grant(
   q: Q,
-  args: { userId: string; amount: number; reason?: LedgerReason; ref?: string; idempotencyKey?: string },
+  args: { userId: string; amount: number; reason?: LedgerReason; ref?: string; idempotencyKey?: string; toTheHour?: boolean },
 ): Promise<{ applied: boolean; balance: number }> {
   const amount = Math.trunc(args.amount);
   if (!Number.isSafeInteger(amount) || amount === 0) throw new Error("amount must be a non-zero integer");
@@ -125,20 +128,20 @@ export async function grant(
 
   const rows = await q<{ balance: number }>(
     `WITH entry AS (
-       INSERT INTO ar_wallet_entry (user_id, delta, balance_after, reason, ref, idempotency_key)
-       SELECT $1, $2, w.balance + $2, COALESCE($3, 'grant'), $4, $5
+       INSERT INTO ar_wallet_entry (user_id, delta, balance_after, reason, ref, idempotency_key, created_at)
+       SELECT $1, $2, w.balance + $2, COALESCE($3, 'grant'), $4, $5, CASE WHEN $6 THEN date_trunc('hour', now()) ELSE now() END
          FROM ar_wallet w
         WHERE w.user_id = $1
           AND ($5::text IS NULL OR NOT EXISTS (
                 SELECT 1 FROM ar_wallet_entry WHERE idempotency_key = $5))
-       RETURNING user_id, delta
+       RETURNING user_id, delta, created_at
      ), upd AS (
-       UPDATE ar_wallet w SET balance = w.balance + e.delta, updated_at = now()
+       UPDATE ar_wallet w SET balance = w.balance + e.delta, updated_at = e.created_at
          FROM entry e WHERE w.user_id = e.user_id
        RETURNING w.balance
      )
      SELECT balance FROM upd`,
-    [args.userId, amount, args.reason ?? null, args.ref ?? null, args.idempotencyKey ?? null],
+    [args.userId, amount, args.reason ?? null, args.ref ?? null, args.idempotencyKey ?? null, args.toTheHour === true],
   );
   if (!rows[0]) {
     const cur = await q<{ balance: number }>(`SELECT balance FROM ar_wallet WHERE user_id = $1`, [args.userId]);

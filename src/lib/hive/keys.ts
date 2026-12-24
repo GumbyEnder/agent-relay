@@ -102,6 +102,18 @@ export async function publicKeys(sql: Sql): Promise<Array<PublicKey & { signs: b
   }));
 }
 
+/** What wrapped numbers would be worth, before any is signed: signing is the heavy part, and an amount can be refused without it. */
+export async function worthAsked(sql: Sql, purpose: TokenKind, asked: Array<{ key: string }>): Promise<number | null> {
+  const rows = (await keysNow(sql)).filter((k) => k.purpose === purpose && canSign(k));
+  let worth = 0;
+  for (const a of asked) {
+    const r = rows.find((k) => k.id === a.key);
+    if (!r) return null;
+    worth += Number(r.worth);
+  }
+  return worth;
+}
+
 /** Sign wrapped numbers. Null when a key is unknown, of the other kind, or a number is not one it can sign. */
 export async function signAll(sql: Sql, purpose: TokenKind, asked: Array<{ key: string; blinded: string }>): Promise<{ signed: string[]; worth: number } | null> {
   const rows = await keysNow(sql);

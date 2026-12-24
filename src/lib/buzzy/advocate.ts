@@ -37,7 +37,7 @@ import { endWeb, lookOnTheWeb, type OnTheWeb } from "./advocateWeb";
 import { READS, WHO_YOU_ARE, askCard, askIdeas, askLine, askMethod, askPick, askPickNeeds, askWithout, methodFor, type About, type Move } from "./advocateWords";
 import { AGAIN, efficiencyRound } from "./efficiency";
 import {
-  HiveNo, bankWhatIsDue, collectFrom, hiveFor, honeyOf, joinTheHive, leaveTheHive, newMask, openMask, payIn, sealMask, settleMoney, stockPasses, takeCardDown, takePass, REST_MOST, type HiveClient, type Mask, type Token,
+  HiveNo, bankWhatIsDue, collectFrom, hiveFor, honeyOf, joinTheHive, leaveTheHive, newMask, openMask, payIn, sealMask, settleMoney, stockPasses, takeCardDown, takePasses, REST_MOST, type HiveClient, type Mask, type Token,
 } from "./hiveSide";
 import { readMode } from "./openBoards";
 import { leavesNonsense, makeGeneral, privateIn, safeToSend, whoIs, workOnly, type Who } from "./privacyFirst";
@@ -209,11 +209,12 @@ export class Round {
     else this.mute = t.says;
     return null;
   }
-  /** A pass, for one thing on the Hive. A round that used none is a good moment to fetch new ones (hiveSide.ts says why). */
-  pass(): Promise<Token> {
+  /** Passes for one thing on the Hive. A round that used none is a good moment to fetch new ones (hiveSide.ts says why). */
+  passes(many: number): Promise<Token[]> {
     this.usedPass = true;
-    return takePass(this.sql, this.userId, this.hive, this.present);
+    return takePasses(this.sql, this.userId, this.hive, many, this.present);
   }
+  pass = async (): Promise<Token> => (await this.passes(1))[0]!;
   async tell(what: string, says: string, at: { goal?: string | null; talk?: string | null } = {}): Promise<void> {
     this.did.push(says);
     await tellWhat(this.sql, this.userId, what, says, at);
@@ -316,7 +317,7 @@ async function putUp(r: Round, g: Goal): Promise<void> {
     const mask = newMask();
     g.mask = sealMask(mask);
     await r.setGoal(g.id, { mask: g.mask });
-    try { card = await r.hive.putUp(mask, await r.pass(), draftOf(g, print)); } catch (e) {
+    try { card = await r.hive.putUp(mask, await r.passes(LIMITS.passesPerCard), draftOf(g, print)); } catch (e) {
       if (!refusedFor(e)) throw e;
       await r.setGoal(g.id, { state: "stopped", mask: null, outcome: `The Hive didn't take it. ${e.message}` });
       return;
@@ -1084,7 +1085,7 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
       const ask = t.approvalId ? await askById(r.sql, r.userId, t.approvalId) : null;
       if (!saidYes(ask) || ask!.honey < mine.honey) return callOff("I'm sorry, my person didn't agree to that.", "It cost more than you said yes to, so I called it off. Nothing was paid.");
       if (!d.look) return;
-      try { r.heard(t, await payIn(r.sql, r.userId, r.hive, mask, t.id, mine.honey)); } catch (e) {
+      try { r.heard(t, await payIn(r.sql, r.userId, r.hive, mask, t.id, mine.honey, r.pass)); } catch (e) {
         if (!(e instanceof HiveNo) || e.code !== "not_enough_honey") throw e;
         return callOff("I'm sorry, I can't pay for it after all.", "There weren't enough Honey Drops left, so I called it off. Nothing was paid.");
       }

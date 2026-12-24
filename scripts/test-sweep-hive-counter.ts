@@ -23,7 +23,7 @@ const SECRET = process.env.BETTER_AUTH_SECRET = "counter-test-counter-test-count
 const { durableBoard, ensureBoardReady } = await import("../src/lib/board-store.server");
 const { getSql, getPglite } = await import("../src/lib/db");
 const { getSessionUserFromHeaders } = await import("../src/lib/auth/verify.server");
-const { HiveClient, HiveNo, doorHere } = await import("../src/lib/hive/public");
+const { HiveClient, HiveNo, doorHere, oneEach } = await import("../src/lib/hive/public");
 const { approveLinkCode, collectDeviceKey, deviceOf, startLinkCode, unlinkDevice } = await import("../src/lib/buzzy/cloudSyncCloud");
 const { HIVE_KEYS_MOST, accountOfKey } = await import("../src/lib/buzzy/hiveAgentKeys");
 const { hiveFor } = await import("../src/lib/buzzy/hiveSide");
@@ -166,6 +166,22 @@ check("only these four things are here", (await ask("GET", COUNTER + "passes", k
 check("a slash at the end is the same place", (await ask("GET", COUNTER + "wallet/", k)).status === 200);
 check("what can't be read is said to be so", (await ask("POST", COUNTER + "passes", k, "{nope")).body.code === "bad_body" && (await ask("POST", COUNTER + "passes", k, {})).body.code === "bad_request");
 check("a request is one number and one key, not a list of anything", (await ask("POST", COUNTER + "draw", k, { id: "draw-0123456789abcd", blinded: [{ key: honeyKey.id, blinded: "AAAA" }] })).body.code === "bad_request");
+
+// ── one account that asks a hundred things at once ───────────────────────
+{
+  const each = oneEach(2);
+  let letGo = (_: number) => {};
+  const slow = new Promise<number>((r) => { letGo = r; });
+  const lane = [each("a", () => slow), each("a", async () => 2), each("a", async () => 3), each("a", async () => 4)];
+  check("one at a time for each account, two behind it, and the next is turned away at once", (await lane[3]) === null);
+  check("another account doesn't stand in that line", (await each("b", async () => "b")) === "b");
+  letGo(1);
+  check("the ones in line are all served, in turn", (await Promise.all(lane)).join() === "1,2,3," && (await each("a", async () => 5)) === 5);
+  const [flood, other] = await Promise.all([Promise.all(Array.from({ length: 40 }, (_, i) => ask("POST", COUNTER + "draw", k, { id: "flood-0123456789-" + i, blinded: [{ key: honeyKey.id, blinded: "AAAA" }] }))), wallet(ben.session)]);
+  const busy = flood.filter((r) => r.status === 503 && r.body.code === "busy").length;
+  check("so a flood is told that it is busy, and somebody else is served", busy >= 20 && busy < 40 && other.status === 200, [busy, other.status]);
+  check("and afterwards it's as before", (await wallet(k)).status === 200);
+}
 
 // ── the keys themselves ──────────────────────────────────────────────────
 check("a key is long, random and shown when it is made", /^hk1\.[A-Za-z0-9_-]{43}$/.test(made.key) && made.key !== second.key && made.name === "Claude Code" && made.lastUsedOn === null, { ...made, key: "…" });
