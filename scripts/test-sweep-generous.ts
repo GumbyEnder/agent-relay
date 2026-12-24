@@ -5,6 +5,7 @@
  * Run: npx tsx scripts/test-sweep-generous.ts
  */
 delete process.env.DATABASE_URL;
+process.env.BZ_KEY_SEAL_SECRET = "only-for-this-test-0123456789abcdef"; // what is kept is sealed with it. Without one: test-sweep-hive-no-secret.ts
 Object.assign(process.env, { BZ_DEFAULT_PLAN: "free", BZ_CHAT_KEY: "k", BZ_ALLOW_LOCAL_AI_KEY_URL: "1" });
 const { getSql, getPglite } = await import("../src/lib/db");
 const S = await import("../src/lib/buzzy/advocateShare");

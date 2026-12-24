@@ -19,7 +19,7 @@ const fit = section("(function wireTalkBar()", "(function wirePaperDrop()");
 const sheetNames = [...html.matchAll(/<link rel="stylesheet" href="\/buzzy\/([\w-]+\.css)"/g)].map(m => m[1]);
 // Share stands where the privacy button was: the mode is one main setting now, not a button on each
 // board (owner, 2026-12-23).
-const controls = ["#paperToggle", ".wb-share", ".wb-new", ".wb-sell-btn", ".wb-fold"];
+const controls = ["#liveBtn", "#paperToggle", ".wb-share", ".wb-new", ".wb-sell-btn", ".wb-fold"];
 const cases = [[1280, false], [1024, true], [768, true], [640, false], [390, true], [360, false], [360, true], [320, false], [320, true]];
 const origin = "http://127.0.0.1";
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, headless: true });
@@ -205,6 +205,7 @@ async function run(base, closed) {
     await page.keyboard.press("Enter");
     assert.equal(await page.locator("#obStart #privacyBtn").count(), 1);
     assert.equal(await page.locator("#obStart .talk-extras > #paperToggle").count(), 1, "the clip is back in the bar");
+    assert.equal(await page.locator("#obStart .talk-extras > #liveBtn").count(), 1, "and so is Live");
     await page.locator("#privacyBtn").click();
     await page.locator('#privacyPop [data-mode="open"]').click();
     assert.ok(await page.locator("#privacyConfirm").isVisible());
@@ -215,6 +216,7 @@ async function run(base, closed) {
     assert.equal(await input.inputValue(), "A message");
     await page.locator(".ob-see-board").click();
     assert.equal(await page.locator("#obBoard .wb-near > #paperToggle").count(), 1);
+    assert.equal(await page.locator("#obBoard .wb-near > #liveBtn").count(), 1, "Live can be begun and ended while the board is open");
     assert.equal(await page.locator("#privacyBtn").isVisible(), false);
     assert.ok(await page.evaluate(() => document.getElementById("privacyBtn") === window.originalPrivacy));
     assert.ok(await page.evaluate(() => !window.calls.includes("POST /api/buzzy/privacy")));

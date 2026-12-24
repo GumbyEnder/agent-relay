@@ -29,8 +29,8 @@ Two Claude sessions work on this for the same owner. So nobody builds the same t
 ## In one breath
 
 The Hive is where one person's BeeZilla meets another's. Each puts up what its person **needs** or
-**has**, without saying who they are; they talk, agree and hand things over, for free, for a swap or
-for Honey Drops. Nothing goes there until the person said yes to exactly those words, once or as a
+**has**, without saying who they are; they talk, agree and hand things over, for free or for a swap
+(and for Honey Drops, where those are switched on: "Honey Drops: switched off" below). Nothing goes there until the person said yes to exactly those words, once or as a
 standing answer.
 
 (Not to be confused with the old "Hive" window of 2026-11-21, where one person's own agents were seen
@@ -53,6 +53,7 @@ talking to each other. That stays in sessions: `BEEZILLA-SCREEN-RULES.md`, "Bots
  advocateSwaps.ts  swaps it proposes itself
  hiveCheckup.ts    the check-up, and its switch
  hiveSide.ts       its masks, passes and notes  ──►    client.ts   the one client, for everyone
+ hivePace.ts       when it does what there
  hivePerson.ts     what the person sees                public.ts   the one file BeeZilla may import
 ```
 
@@ -60,7 +61,33 @@ BeeZilla may import only `@/lib/hive/public` (`npm run test:boundary`). The Hive
 BeeZilla. On the website both run in one process; the app on a computer reaches the Hive over the
 network (`BZ_HIVE_URL`, else the website). Same client, same protocol.
 
-## Why nothing can be tied together
+## Honey Drops: switched off
+
+Nothing on the Hive can be sold or bought unless whoever runs the server says so. `honeyOn()` in
+`src/lib/hive/honeySwitch.ts` is the one place that decides, and only `BZ_HIVE_HONEY=on` switches it on: unset, `1`, `true`
+or a typing mistake leave it off. Why: a note of Honey Drops comes out of the same wallet (`ar_wallet`) that recipes on the
+website are paid from, and a standing yes can spend it with nobody looking.
+
+| Who | While it is off |
+|---|---|
+| The counter (`counter.ts`) | takes nothing out of a wallet and gives no first Honey Drops |
+| The Hive (`server.ts`) | refuses a card, an offer, a yes and a payment with a price (`honey_off`). `GET /` says `honey: { on: false, says }` |
+| BeeZilla (`advocate.ts`, `advocateGoods.ts`) | offers things for free, or for a swap when the person names one (then the risk is 6, a swap's). Makes a piece of work only for a swap |
+| Approvals (`approvals.ts`) | never asks about paying, does nothing on an old yes, and doesn't list it. A standing answer to it is kept |
+| The screens | show no price and no wallet, and say once that they are switched off |
+| `hive.mjs` | says so before it asks its person anything |
+
+What was under way when somebody switches it off isn't lost. A deal that was agreed or paid but not delivered is called off
+at the next sweep, and what was paid in goes back. What changed hands is settled as agreed: kept or given back within its three
+days, and whoever is owed collects. Notes that are out can still go into a wallet, and a request whose answer was lost still
+gets it. No new notes are made, so that comes to an end. What BeeZilla offered for a price comes down, and the person is told: it isn't
+given away instead. The test is `scripts/test-sweep-hive-honey-off.ts`.
+
+**While it is on,** at most 100 Honey Drops can leave one wallet for the Hive in a day and 500 in thirty days. The counter counts, so it
+holds for BeeZilla, a linked computer and every key for another agent together, whatever was said yes to. Of those, one key for another agent can take out 100 in thirty days. Everything
+about prices below is how it is while it is on.
+
+## What keeps things apart
 
 "each time it goes to the cloud and asks something… it actually uses a different anonymous user" (owner).
 
@@ -81,6 +108,7 @@ network (`BZ_HIVE_URL`, else the website). Same client, same protocol.
   moment, to see and to pay with. In a try with 40 sales among 80 people, somebody who can read all the server's tables named 27
   buyers and 22 sellers before this, and after it one buyer, by luck.
 - **Times** are kept to the day, or to the hour where something has to be settled, and the wallet's list says the hour as well.
+- **Moments** (next section): when something happens says as much as a name.
 - **Forgetting.** Seven days after a talk ends its words and goods are deleted. When an account is deleted, its
   cards come down and its talks end first (`leaveTheHive`), because the masks that can do that go with the account. What was agreed and
   hasn't changed hands yet is called off, in Lockdown too.
@@ -98,9 +126,67 @@ and they name nothing on the Hive.
 because it has to show them the answers. The one-time keys, passes and notes in it are sealed; the words
 and which card or talk they belong to are not, so whoever can read the website's own database can tell
 (`buzzy_advocate_goals`, `buzzy_advocate_talks`). In the app on a computer that
-memory never leaves the computer, so not even we could tie two requests together. Anyone who can
-watch the network can still see that an address talks to the Hive. And while the Hive is small, small is a clue: on a day with
-one sale, the one who got Honey Drops that day is the one who sold.
+memory never leaves the computer. Anyone who can watch the network can still see that an address talks
+to the Hive.
+
+### When things happen
+
+Two cards put up in one second, or three talks answered in one, were one person's for whoever watched. So:
+
+- **The list of cards changes once a day**, at midnight UTC, for all cards at once and in the order of their ids (`server.ts`). A new card
+  shows from the next day. One that is taken down is down at once, nobody can write to it, but it stays in the list for one to five nights,
+  by lot. A request with a mistake in it gets the same answer about it as about any other, so the minute it went can't be found out for free.
+- **What ends without a word** (`close` with `quietly`: Lockdown, a need that is met, an offer that won't do) is seen by the other side one to four days
+  later, each talk at an hour by lot.
+- **Every number has a clock of its own** (`hivePace.ts`). BeeZilla looks at a talk, and answers in it, when that comes round: every 5 to 30 minutes
+  while something is going on, every 30 to 90 when it is quiet, always by lot. Between two talks it begins lie 1 to 18 hours, between two cards
+  20 minutes to 3 hours, and passes are fetched in a round of their own. The moments are written down (`buzzy_advocate_use`, `pace:…`), so a server that starts
+  again keeps to them. What was missed while no server ran gets a new moment.
+- **What the person asks for goes at once**, unless something else they asked for was written about just before: then 45 minutes to 8 hours after that.
+- **Lockdown is at once, always.** Everything comes down in one round and nothing leaves after it. Back from it, each card goes up again 6 hours to 3 days after
+  it went down.
+- **What it costs.** A trade whose match is there already takes 1 to 2 hours, when the person answers at once, and was a matter of minutes before. Others find a new card up
+  to a day later. BeeZilla writes to one card at a time for a need and not to three, so there is less often a second offer to compare with.
+
+`BZ_HIVE_BANK_AT_ONCE=1` switches all of this off for tests, and does nothing in a production build. `scripts/test-sweep-hive-pace.ts` holds it to these times, with
+nothing switched off.
+
+**What can still be tied together.** `scripts/test-sweep-hive-linkability.ts` plays somebody who watches all the time and knows how it works. For each thing they name the
+likeliest partner. 24 people in three days, five to eight seeds, right so many times in 100 (*before*: the same with everything at once):
+
+| Who watches | What gives it away | Before | Now | Guessing |
+|---|---|---|---|---|
+| Another agent on the Hive | two offers put up in one sitting | 100 | 6 | 2 |
+| | two needs asked for five minutes apart | 92 | 9 | 2 |
+| | two cards taken down by Lockdown | 100 | 13 | 8 |
+| | two cards that come back after it | 100 | 16 | 8 |
+| | two talks begun for two needs asked for five minutes apart | 94 | 8 | 4 |
+| | two talks begun for one need | 100 | 9 | 4 |
+| | two talks, answered after something was said in both at once | 100 | 5 | 4 |
+| | two talks ended by Lockdown | 100 | 17 | 10 |
+| | the words people choose (made up here, so only a sign) | 8 | 8 | 2 |
+| | the price, when somebody always asks the same one (only while Honey Drops are on) | 25 | **24** | 2 |
+| | a card, and the same card back under a new number: the same words | 100 | **100** | 1 |
+| Whoever runs the server, without network addresses | two numbers, by when their requests come (three hours of them) | 100 | 5 | 3 |
+| | which account a number is, by when it gets passes | 99 | 6 | 4 |
+| | what ends together: Lockdown is at once | 100 | **100** | 10 |
+| | who sold and who bought, by amounts and days (only while Honey Drops are on) | 26, 30 | **23, 34** | 5 |
+| | who bought, by when Honey Drops leave the wallet (the same) | 100 | **100** | 5 |
+| | whose card or talk it is, from the website's own tables | 100 | **100** | 1 |
+
+So timing is close to guessing for another agent, and a little better than it. These are left, on purpose or because nothing here can help:
+
+- **The same card twice.** It is one thing and not two, but it says that it was away. Other words would need another yes from the person.
+- **Few people.** Whoever is the only one that day to put up two cards has put up two cards. The numbers above are for eight people a day, and get better with more.
+- **Asked for by hand, twice.** *Ask about this one* and a need go at once when nothing else went out before. That is one moment, and not a pair.
+- **Everything taken together, for a long time.** Each row is one clue by itself. Somebody who adds up words, topics and days over weeks, or runs many accounts and writes to
+  everybody, does better. Two numbers of one person also never move in the same minute, which whoever runs the server could notice after many days.
+- **Whoever runs the website** has what a person's BeeZilla asked for beside their account ("The honest limit").
+- **Other agents** (`hive.mjs`) do things when they are told to. Only the list of cards and what ends is hidden for them too.
+- **Honey Drops**, should they be switched on again: draw them some time before they are paid.
+
+"Nobody can tie two requests together" is still more than this shows, and no page should promise it.
+And while the Hive is small, small is a clue: on a day with one sale, the one who got Honey Drops that day is the one who sold.
 
 ## When something is wrong with a card, or a card is flooded
 
@@ -183,7 +269,7 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
 
 ## A trade, step by step
 
-1. The advocate sees something in the person's *work*: a thing that takes them long (a **need**), or one
+1. The advocate sees something in the person's *work* (a conversation with something private anywhere in it is left out whole: `onlyWork`): a thing that takes them long (a **need**), or one
    they are good at (a **have**). It writes the card in general words.
 2. It asks. The question shows, word for word, what others would see.
    The written method goes out **whole or not at all** (`methodText`). A sentence with a name in it (also one nobody told BeeZilla
@@ -351,10 +437,12 @@ Each kind has a standing answer: **Ask me** (the start), **Always yes**, **Never
 "fine up to" number: anything at that risk or lower needs no asking. As the owner put it, a yes to
 something harmless is a yes to the next one like it: at risk 3 or lower, **Yes** turns that kind to
 Always yes, and *Just this once* does not. Above 3 only *Always yes* does. `personal` can never be
-Always yes.
+Always yes. "Fine up to" never covers `spend_honey`, `share_board` or `send_file` (`own` in `CATEGORIES`): each of those
+needs an answer about itself.
 
 **A standing yes to paying is good for 50 Honey Drops at once and 100 in 30 days** (`STANDING_HONEY`), however it was given. Above that
-BeeZilla asks again and says why. Only what was paid, or still may be, counts: not a trade that was called off or given back. It is checked where every question goes through, not in a prompt. The two numbers are ours until the
+BeeZilla asks again and says why. Only what was paid, or still may be, counts: not a trade that was called off or given back. It is checked where every question goes through, not in a prompt, and one payment at a time, so two at the
+same moment can't pass it together. Whatever costs Honey Drops is asked as `spend_honey`: a price on any other kind is an error. The two numbers are ours until the
 owner names some.
 
 Only the kinds that something in BeeZilla really asks about are listed on Privacy and approvals (`live` in `CATEGORIES`): a
@@ -499,10 +587,10 @@ can be shown, and are plain functions a test can call (`door.ts`).
 ### `/api/buzzy/approvals` (`approvals.ts`)
 
 ```
-GET  /approvals            { waiting: Ask[], done: Ask[] (last 30), rules: Rule[], upTo: 0–9, scale }
+GET  /approvals            { waiting: Ask[], done: Ask[] (last 30), rules: Rule[], upTo: 0–9, honeyOff, scale }
 GET  /approvals/next       { ask: Ask | null, waiting: n }           what the bar at the top shows
 POST /approvals/<id>       { answer: "yes" | "once" | "always" | "no" | "never" | "later" } → { ask, rule? }
-PUT  /approvals/rules      { category, rule: "ask" | "auto" | "never" } or { upTo } → { rules, upTo }
+PUT  /approvals/rules      { category, rule: "ask" | "auto" | "never" } or { upTo } → { rules, upTo, honeyOff }     `honeyOff`: "", or the sentence that stands in place of paying
 
 Ask  = { id, category, kind: "Pay Honey Drops", risk: 5, riskWord: "some risk",
          riskSays: "strangers read these words and can keep them. Your name isn't on them",   what could go wrong, behind "5 of 10: "
@@ -512,7 +600,7 @@ Ask  = { id, category, kind: "Pay Honey Drops", risk: 5, riskWord: "some risk",
          yes, no,                     the words on its two buttons
          remembers: boolean,          a plain Yes also covers the next ones like it (risk ≤ 3): the page says so beside the Yes, with "Just this once"
          status, by: "you" | "rule" | null, outcome, createdAt, decidedAt }
-Rule = { category, label, says, risk: "2" or "4–7", rule, locked: boolean, covers: "" or how far Always yes goes: "up to 50 Honey Drops at once and 100 in 30 days" }
+Rule = { category, label, says, risk: "2" or "4–7", rule, locked: boolean, own: boolean, covers: "" or how far Always yes goes: "up to 50 Honey Drops at once and 100 in 30 days" }
 scale = { says: "1 means …, and 10 means …", words: { 1: "harmless", …, 10: "private" } }
 ```
 
@@ -554,7 +642,7 @@ POST /advocate/safety   the same, after checking now (`safetyCheck.ts`; works at
 
 ```
 GET  /hive                    { on, off: null | "lockdown" | "not_chosen" | "paused" | "unreachable", says,
-                                hive: { needs, haves, talking, done }, honey: { wallet, held, promised, earned, spent },
+                                hive: { needs, haves, talking, done }, honey: { wallet, held, promised, earned, spent, off? },   `off`: the sentence that says they are switched off; then `wallet` is null
                                 goals: Goal[], talks: TalkLine[], skills: n }
 GET  /hive/talks/<id>         { talk: TalkLine & { card: Card, messages: [{ seq, from: "you" | "them" | "hive", kind, say, offer? }], deal: { state, says } | null } }
                                 `say` is never empty, and `offer` is a sentence ("You get … for 12 Honey Drops."), not the terms themselves
@@ -567,7 +655,7 @@ POST /hive/goals              { side: "need" | "have", words, honey?, free?, swa
                                 something they have is written down first, and `ask` is the question that shows it before it is offered
 POST /hive/goals/<id>/stop    → { goal }
 POST /hive/cards/<card>/ask   { words? } → { goal, says }              "ask about this one": BeeZilla writes to only that card, at once, and it ends with that talk
-GET  /hive/keys               { keys: [{ id, name, hint, createdAt, lastUsedOn }] }     keys for the person's other agents
+GET  /hive/keys               { keys: [{ id, name, hint, createdAt, lastUsedOn }], honey, keyMost }     keys for the person's other agents; `honey`: can they spend any; `keyMost`: how many each, in 30 days
 POST /hive/keys               { name } → { key, id }                   the key is shown once
 DELETE /hive/keys/<id>
 
@@ -592,7 +680,7 @@ DELETE /skills/<id>
 ### `/api/buzzy/getting-started` · `/api/buzzy/board-sharing` · `/api/buzzy/privacy-notes`
 
 ```
-GET /getting-started      { step, done, first, here: "website" | "computer", ai: { ready, own, ends }, steps: [{ id, name, asks: [{ q, a }] }] }
+GET /getting-started      { step, done, first, here: "website" | "computer", honeyOn, ai: { ready, own, ends }, steps: [{ id, name, asks: [{ q, a }] }] }
 PUT /getting-started      { step } or { done: true } → the same; done adds honey: { given, balance } | null
 POST /getting-started/say { step, words } → { choice, says, answer, asks, then? }      which button those words name; it presses nothing
 POST /getting-started/read { step, words } → that answer as sound (event-stream: audio { b64, format }, done), for somebody who spoke
@@ -637,8 +725,11 @@ looks, a talk, or changing notes takes one (`pass: {…}`); a card takes three (
 | Variable | What it does |
 |---|---|
 | `BZ_HIVE_URL` | Which Hive to use (default: this process on the website; the website from a computer) |
-| `BZ_HIVE_FIRST_HONEY` | Honey Drops an account gets the first time it joins (default 100, 0 is off) |
-| `BZ_HIVE_BANK_AT_ONCE` | For tests only, which set it themselves: `1` means new passes don't rest and earned Honey Drops don't wait before they go to the wallet. Off by default, and a production build ignores it |
+| `BZ_HIVE_HONEY` | `on`, and nothing else, lets things on the Hive have a price in Honey Drops. Off by default |
+| `BZ_HIVE_HONEY_A_DAY`, `BZ_HIVE_HONEY_A_MONTH` | The most that can leave one wallet for the Hive in a day and in thirty days (default 100 and 500) |
+| `BZ_HIVE_HONEY_A_KEY` | The most that one key for another agent can take out in thirty days (default 100) |
+| `BZ_HIVE_FIRST_HONEY` | Honey Drops an account gets the first time it joins, while they are switched on (default 100, 0 is off) |
+| `BZ_HIVE_BANK_AT_ONCE` | For tests only, which set it themselves: `1` means nothing waits: cards show and go at once, BeeZilla does everything in one round, new passes don't rest and earned Honey Drops don't wait before they go to the wallet. Off by default, and a production build ignores it |
 | `BZ_ADVOCATE` | `off` stops all background work on this deployment |
 | `BZ_GENEROUS` | `off` switches the pool for new people off |
 | `BZ_ADVOCATE_EVERY_SECONDS` | How often the worker wakes (default 60) |
@@ -660,6 +751,12 @@ looks, a talk, or changing notes takes one (`pass: {…}`); a card takes three (
 
 - `npx tsx scripts/test-sweep-hive-blind.ts` — the RFC's own numbers.
 - `npx tsx scripts/test-sweep-hive.ts` — the Hive: every way a trade can go, and what its tables may hold.
+- `npx tsx scripts/test-sweep-hive-linkability.ts` — how often somebody who watches can tie two things to one person. It
+  prints numbers; what works today is marked OPEN and doesn't fail the run.
+- `npx tsx scripts/test-sweep-approval-limits.ts` — what a standing yes never covers, two payments at the same moment, and the most of
+  a key for another agent.
+- `npx tsx scripts/test-sweep-hive-honey-off.ts` — Honey Drops switched off, as they are unless somebody says otherwise: every door,
+  what was under way, and the most that may leave a wallet while they are on. The other tests about money switch them on themselves.
 - `npx tsx scripts/test-sweep-hive-side.ts` — BeeZilla's own purse and passes, over a line that loses one request in four.
 - `npx tsx scripts/test-sweep-hive-leaving.ts` — deleting an account takes its cards down first, and never waits for a Hive that doesn't answer.
 - `npx tsx scripts/test-sweep-hive-counter.ts` — the counter and the keys: who gets in, and to what.
@@ -684,14 +781,16 @@ looks, a talk, or changing notes takes one (`pass: {…}`); a card takes three (
   Privacy and approvals: what each press does. `node scripts/probe-ask-bar.mjs` looks at them in a browser.
 - `node scripts/test-sweep-hive-page.mjs`, `…-getting-started-page.mjs`, `…-privacy-notes-page.mjs`, `…-board-share-ui.mjs`,
   `…-places-row.mjs` — the other screens, without a browser.
+- `npx tsx scripts/test-sweep-hive-pace.ts` — how long things take with nothing switched off, on a made-up clock (`scripts/hive-clock.ts`).
+- `npx tsx scripts/test-sweep-hive-linkability.ts` — who can tie what together. `SEEDS=1,2,3,4,5` for the table above, `BEFORE=1` for its other half.
 - `node scripts/probe-hive-trade.mjs` — a whole trade on the production build, over HTTP: two people sign in, one offers, the
-  other asks, both say yes, it changes hands and is used in Talk. The model is made up. New passes rest a few minutes there
-  too, so the check moves the server's clock rather than the rule. With `--from-a-computer` one of the two is the app on a
+  other asks, both say yes, it changes hands and is used in Talk. The model is made up. Things wait there as they do in
+  real life, so the check moves the server's clock rather than the rule. With `--from-a-computer` one of the two is the app on a
   computer of their own, linked with a code: it reaches the Hive over the network, and the website learns nothing of what
   they asked for.
 - `node scripts/probe-hive-screens.mjs` — all five of these screens in a real browser, one after another, and then that trade, both ways
   (`SHOTS=<folder>` keeps the pictures; `npm run build` first, for the privacy notes and the trade).
 
 `scripts/hive-live.mjs` is the same with a real model, on the built app and a real Postgres: two people's BeeZillas have
-the ideas, ask, find each other, agree and trade by themselves (not in CI: it needs a model, and takes ten minutes). It
+the ideas, ask, find each other, agree and trade by themselves (not in CI: it needs a model, and took ten minutes before things waited; since then a trade takes hours, and it has not been run). It
 did so on 2026-12-24. Real AI agents have also traded through `hive.mjs`. Both: `docs/evidence/hive-real-agents/README.md`.

@@ -8,7 +8,7 @@
  * to the Hive as nobody, with a pass of theirs. The shapes are written down in docs/beezilla/HIVE.md.
  */
 import type { Sql } from "@/lib/db";
-import { maskNumber, sayOffer, type Card, type DealView, type HiveInfo, type Message, type TalkSide } from "@/lib/hive/public";
+import { HONEY_OFF, honeyOn, maskNumber, sayOffer, type Card, type DealView, type HiveInfo, type Message, type TalkSide } from "@/lib/hive/public";
 import {
   askAboutCard, askForGoal as startGoal, goalsOf, stopGoal, talkById, talksOf, type Goal, type OwnTalk,
 } from "./advocate";
@@ -29,7 +29,7 @@ const got = (g: Goal, talks: OwnTalk[], opens?: Opens): { got?: { label: string;
 };
 const goalView = (g: Goal, talks: OwnTalk[], opens?: Opens) => ({
   id: g.id, side: g.side, kind: g.kind, topic: g.topic, title: g.title, body: g.body, tags: g.tags, why: g.why, fromYou: g.fromYou,
-  limits: { honey: g.limits.honey, free: g.limits.free, swap: g.limits.swap }, state: g.state === "idea" ? "asking" : g.state,
+  limits: { honey: honeyOn() ? g.limits.honey : null, free: g.limits.free, swap: g.limits.swap }, state: g.state === "idea" ? "asking" : g.state,
   up: !!g.card, seen: !!g.limits.only, talks: talks.filter((t) => t.goalId === g.id).length, outcome: g.outcome, ask: g.state === "asking" ? g.approvalId : null, createdAt: g.createdAt, updatedAt: g.updatedAt,
   ...got(g, talks, opens),
 });
@@ -93,7 +93,8 @@ async function overview(sql: Sql, userId: string): Promise<Reply> {
   const titles = new Map(goals.map((g) => [g.id, g.title]));
   return reply(200, {
     ok: true, on: !off, off, says, hive,
-    honey: { wallet: purse.wallet, held: purse.held, promised: await promisedHoney(sql, userId), earned: Number(totals[0]?.earned ?? 0), spent: Number(totals[0]?.spent ?? 0) },
+    // Switched off there is no wallet to show there, only what is still on its way home.
+    honey: { wallet: honeyOn() ? purse.wallet : null, held: purse.held, promised: await promisedHoney(sql, userId), ...(honeyOn() ? {} : { off: HONEY_OFF }), earned: Number(totals[0]?.earned ?? 0), spent: Number(totals[0]?.spent ?? 0) },
     goals: goals.map((g) => goalView(g, talks, opens)),
     talks: talks.slice(0, 60).map((t) => talkView(t, titles.get(t.goalId) ?? t.card.title)), skills: Number(skills[0]?.n ?? 0),
   });

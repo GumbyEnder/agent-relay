@@ -13,10 +13,11 @@
 // disk (BZ_RUNTIME=local), linked to her account on the first one the way people do it, with a code and her yes. It
 // goes to the Hive over the network, and at the end the website must know nothing of what she asked for.
 //
-// The one thing that can't be waited for: new passes rest 2 to 6 minutes before the first is used, so that
-// nobody can tell whose they are (hiveSide.ts). BZ_HIVE_BANK_AT_ONCE does nothing in a production build, and
-// no other switch is needed here: this check moves the server's clock instead. The program it starts it with
-// answers "what time is it" with eight minutes more after a signal, for the server and the database inside it.
+// What can't be waited for: new passes rest 2 to 6 minutes, everything BeeZilla does there has a moment of its own
+// (hivePace.ts), and a card shows from the next day (hive/server.ts), so that nobody can tell whose things are.
+// BZ_HIVE_BANK_AT_ONCE does nothing in a production build, and no other switch is needed here: this check moves the
+// server's clock instead. The program it starts it with answers "what time is it" with some minutes more after a
+// signal, for the server and the database inside it.
 // The build, and what it does on a real server, stay as they are.
 //
 // No network and no browser. The database is the build's own, in memory, and gone afterwards.
@@ -128,12 +129,15 @@ await new Promise((r) => model.listen(0, "127.0.0.1", r));
 const AHEAD_MINUTES = 8;
 const clock = join(TMP, "clock.mjs");
 writeFileSync(clock, `
+import { readFileSync } from "node:fs";
 const Real = Date, now = Real.now.bind(Real);
 let ahead = 0;
 Real.now = () => now() + ahead;
 globalThis.Date = new Proxy(Real, { construct: (t, args, as) => Reflect.construct(t, args.length ? args : [Real.now()], as) });
-process.on("SIGUSR2", () => { ahead += ${AHEAD_MINUTES} * 60_000; });
+process.on("SIGUSR2", () => { ahead += Number(readFileSync(${JSON.stringify(join(TMP, "minutes"))}, "utf8")) * 60_000; });
 `);
+/** So many minutes go by, for every server at once. */
+const goBy = async (minutes) => { writeFileSync(join(TMP, "minutes"), String(minutes)); for (const a of apps) a.kill("SIGUSR2"); await nap(60); };
 if (!existsSync(join(ROOT, ".output/server/index.mjs"))) { console.log("FAIL no .output/server/index.mjs: run `npm run build` first"); await finish(1); }
 // PGlite's engine is not in the bundle, and a build makes .output new: without it the first question to the database fails.
 mkdirSync(join(ROOT, ".output/server/_libs"), { recursive: true });
@@ -157,6 +161,8 @@ async function start(what, more = {}) {
       BZ_CHAT_BASE_URL: `http://127.0.0.1:${model.address().port}/v1`, BZ_CHAT_KEY: "stand-in", BZ_CHAT_MODEL: "stand-in", BZ_EXTRACT_MODEL: "stand-in",
       // One offer is enough to bring to her, and the worker wakes every second. Both may be set on any deployment.
       BZ_ADVOCATE_PATIENCE_MINUTES: "0", BZ_ADVOCATE_EVERY_SECONDS: "1",
+      // A trade with a price: that is off unless it is switched on.
+      BZ_HIVE_HONEY: "on",
       // It is a production build, so this does nothing. If it ever did, "passes rest" below would fail.
       BZ_HIVE_BANK_AT_ONCE: "1",
       NODE_OPTIONS: "--import=" + pathToFileURL(clock).href,
@@ -205,11 +211,11 @@ if (home) {
   check("she says yes on the website", (await anaOnWeb.api("POST", "/sync/approve", { code, confirm: true })).http === 200);
   await until("the computer to have its key", async () => { const c = await ana.api("POST", "/sync/link/check"); return c.linked || c.state === "linked" || (await ana.api("GET", "/sync/status")).linked; });
 }
-/** "Work now", for both, again and again until something is so. */
+/** Some minutes go by and it is "work now" for both, again and again until something is so. No more than eight at a time: what is ten minutes late counts as missed. */
 const working = (what, fn, ms = 30_000) => {
   let last = 0;
   return until(what, async () => {
-    if (Date.now() - last > 1500) { last = Date.now(); await Promise.all([ana, ben].map((p) => p.api("POST", "/advocate/now"))); }
+    if (Date.now() - last > 700) { last = Date.now(); await goBy(AHEAD_MINUTES); await Promise.all([ana, ben].map((p) => p.api("POST", "/advocate/now"))); }
     return fn();
   }, ms);
 };
@@ -239,9 +245,10 @@ const mine = async (p) => (await p.api("GET", "/hive")).goals?.[0];
 await until("his yes to be read", async () => (await mine(ben))?.state === "on");
 await nap(2500);
 check("passes rest first, in a production build, whatever BZ_HIVE_BANK_AT_ONCE says", (await mine(ben)).up === false);
-for (const a of apps) a.kill("SIGUSR2");
 await working("his card", async () => (await mine(ben))?.up);
-check(`${AHEAD_MINUTES} minutes later it is up`, (await ben.api("GET", "/hive")).hive?.haves === 1);
+check("some minutes later it is up, and nobody else sees it yet", (await ben.api("GET", "/hive")).hive?.haves === 0);
+await goBy(24 * 60);
+check("the next day they do", (await until("the next day", async () => { const h = (await ben.api("GET", "/hive")).hive; return h?.haves === 1 ? h : null; })).haves === 1);
 
 // ── C. what Ana needs ────────────────────────────────────────────────────
 const need = await ana.api("POST", "/hive/goals", { side: "need", words: "a quicker way to write meeting minutes from rough notes" });
@@ -268,15 +275,17 @@ check("Ana paid 15: 85 of her 100 are left", a.wallet + a.held === 85 && a.spent
 check("Ben earned 12 and has 112; the Hive kept its 3", b.wallet + b.held === 112 && b.earned === 12, b);
 await working("the end of it", async () => [(await ana.api("GET", "/hive")), (await ben.api("GET", "/hive"))].every((h) => h.talks.every((t) => t.state === "done")));
 // Over the network the Hive's front page, with these numbers, is worked out once in ten seconds (hive.nitro.ts).
-const end = await until("the Hive's own numbers", async () => { const h = await ana.api("GET", "/hive"); return !home || h.hive?.needs === 0 ? h : null; }, 25_000);
+const end = await until("the Hive's own numbers", async () => { const h = await ana.api("GET", "/hive"); return !home || h.hive?.haves === 1 ? h : null; }, 25_000);
 if (home) {
   const web = await anaOnWeb.api("GET", "/hive");
   const did = await anaOnWeb.api("GET", "/advocate");
   check("the website knows nothing of what she asked for: no need, no talk, no skill, no question, no line in her log", web.goals?.length === 0 && web.talks?.length === 0 && (await anaOnWeb.api("GET", "/skills")).skills?.length === 0
     && (await anaOnWeb.api("GET", "/approvals")).waiting?.length === 0 && (did.lately ?? []).length === 0, { goals: web.goals, talks: web.talks, lately: did.lately });
 }
-check("her need is met and its card is down; his offer stays up for others", end.goals?.[0]?.state === "done" && end.hive?.needs === 0 && end.hive?.haves === 1, { hive: end.hive, off: end.off, goal: end.goals?.[0] });
-check("nobody asks her to buy it again", (await ana.api("GET", "/approvals")).waiting?.length === 0);
+check("her need is met and its card is down; his offer stays up for others", end.goals?.[0]?.state === "done" && end.goals[0].up === false && end.hive?.haves === 1, { hive: end.hive, off: end.off, goal: end.goals?.[0] });
+// A day has gone by for her as well, so what BeeZilla asks once in a while (a safety check) may wait there. Nothing of a trade does.
+const waits = (await ana.api("GET", "/approvals")).waiting;
+check("nobody asks her to buy it again", Array.isArray(waits) && waits.every((q) => q.category === "security_check"), waits);
 const read = await Promise.all([ana, ben].map(async (p) => (await p.api("GET", "/hive/talks/" + (await p.api("GET", "/hive")).talks[0].id)).talk));
 check("both can read the whole talk, and neither is named in it", read.every((t) => t?.messages?.length > 2) && !/quillfeather|test\.local/i.test(JSON.stringify(read)), read.map((t) => t?.messages?.length));
 check("nor in anything a model was asked for the Hive", asked.some((x) => x.step === "line") && !asked.some((x) => x.step && /quillfeather/i.test(x.prompt)));

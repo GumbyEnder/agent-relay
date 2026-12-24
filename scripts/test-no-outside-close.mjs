@@ -72,7 +72,7 @@ for (const a of ALLOWED) {
 // What this change fixed stays fixed: each of these has its X or Esc and no outside close.
 const MUST = [
   ["voice-stage.js", 'document.addEventListener("keydown", onEsc, true)', "the AI key dialog answers Esc wherever focus is"],
-  ["privacy.js", 'document.addEventListener("keydown", function (e) {\n    if (e.key !== "Escape"', "the privacy pop-up answers Esc wherever focus is"],
+  ["privacy.js", 'document.addEventListener("keydown", function (e) {\n      if (e.key !== "Escape"', "the privacy pop-up answers Esc wherever focus is"],
   ["nav.js", 'e.key === "Escape" && isOpen()', "the settings panel answers Esc"],
   ["recipes.html", 'e.key === "Escape"', "the recipe dialogs answer Esc"],
   ["share.js", 'e.key === "Escape"', "the share window answers Esc"],

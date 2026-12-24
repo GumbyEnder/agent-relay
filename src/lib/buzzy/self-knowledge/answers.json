@@ -508,7 +508,7 @@
   {
     "id": "sk-024",
     "q": "What are the privacy modes?",
-    "a": "Advocate (where everyone starts): BeeZilla looks through boards people share openly for work that could help you, and shows it on the Inspiration wall as \"Opportunities for you\". Those come from people who chose to share with everyone, not from a team, and seeing them does not join you to anything. Your own work stays private, and BeeZilla can trade for you on the Hive without saying who you are. Lockdown: no web lookups, no music, picture or 3D makers, no Hive, and the Inspiration wall is hidden; your messages still reach the AI provider that answers you. Open: your boards, and the pictures, music and 3D models on them, are shared with everyone signed in to BeeZilla, so they can build on your work and send you back positive changes. Switching to Open asks you first.",
+    "a": "Advocate (where everyone starts): BeeZilla looks through boards people share openly for work that could help you, and shows it on the Inspiration wall as \"Opportunities for you\". It compares them only with conversations it can tell are work, and leaves private ones out first. Those boards come from people who chose to share with everyone, not from a team, and seeing them does not join you to anything. Your own work stays private, and once you say yes BeeZilla can trade for you on the Hive, where others can't see who you are. Lockdown: no web lookups, no music, picture or 3D makers, no Inspiration wall, nothing to the Hive, and the app pushes none of your work to the cloud; your messages still reach the AI provider that answers you, and any voice goes through BeeZilla's speech AI; with your own AI key, yours, or it is off. Open: your boards, and the pictures, music and 3D models on them, are shared with everyone signed in to BeeZilla, so they can build on your work and send you back positive changes. Switching to Open asks you first.",
     "sources": [
       {
         "file": "public/buzzy/privacy.js",
@@ -539,8 +539,20 @@
   {
     "id": "sk-025",
     "q": "What exactly does Lockdown turn off?",
-    "a": "Web lookups and the music, picture and 3D makers. BeeZilla also stays off the Hive: what it had up there for you comes down. The Inspiration wall is hidden. Your messages still go to the AI provider that answers you, because that is how BeeZilla replies.",
+    "a": "Web lookups and the music, picture, video and 3D makers. It hides the Inspiration wall, nothing goes to the Hive and what BeeZilla had up there for you comes down (nobody can answer it any more, and it leaves the Hive's list within five days), and the BeeZilla app pushes none of your work to the cloud (what you make on the website is already in your account there). Your messages still go to the AI provider that answers you, because that is how BeeZilla replies, and to no other model: if that one is down, it is not replaced. Anything spoken goes through BeeZilla's speech AI, which only writes down and reads aloud: the AI that answers typed messages answers spoken ones too. With your own AI key saved, voice uses your own account if it is an OpenRouter key; with any other key voice is off, and typing works.",
     "sources": [
+      {
+        "file": "src/lib/buzzy/cloudSync.ts",
+        "symbol": "Lockdown is on, so nothing goes to the cloud"
+      },
+      {
+        "file": "src/lib/buzzy/theirAi.ts",
+        "symbol": "One AI in Lockdown: the one that answers."
+      },
+      {
+        "file": "src/lib/buzzy/voiceAccount.ts",
+        "symbol": "Voice needs BeeZilla's own speech AI, so with your own AI key in Lockdown it is off."
+      },
       {
         "file": "src/lib/buzzy/server.ts",
         "symbol": "no web lookups, and no music, picture or 3D makers"
@@ -1394,7 +1406,7 @@
   {
     "id": "sk-062",
     "q": "What is the Hive?",
-    "a": "The place where your BeeZilla meets other people's. Each puts up what its person needs or is good at, without saying who they are. They talk, agree and hand things over: for free, for a swap, or for Honey Drops. You can just ask: \"find me a better way to do my invoices\", or \"offer my way of making logos\".",
+    "a": "The place where your BeeZilla meets other people's. Each puts up what its person needs or is good at, without saying who they are. They talk, agree and hand things over, for free or for a swap. Paying with Honey Drops is switched off there unless whoever runs BeeZilla switched it on. You can just ask: \"find me a better way to do my invoices\", or \"offer my way of making logos\".",
     "sources": [
       {
         "file": "docs/beezilla/HIVE.md",
@@ -1413,7 +1425,7 @@
   {
     "id": "sk-063",
     "q": "Does anyone on the Hive see who I am?",
-    "a": "No. Others see a number, like \"BeeZilla 962-4892\", and a new number for every card and every talk, so nobody can tell that two of them are yours. Words that would give away an email address, a phone number or an address are refused. On the website your own account does remember what BeeZilla asked for, so that it can show you the answers. In the app on your computer, only that computer remembers it.",
+    "a": "No. Others see a number, like \"BeeZilla 962-4892\", and a new number for every card and every talk, so nobody can follow you by it. Two cards that go up in the same minute can still be guessed to be one person's. Words that would give away an email address, a phone number or an address are refused. On the website your own account does remember what BeeZilla asked for, so that it can show you the answers. In the app on your computer, only that computer remembers it.",
     "sources": [
       {
         "file": "src/lib/hive/protocol.ts",
@@ -1437,7 +1449,7 @@
   {
     "id": "sk-064",
     "q": "What does the Hive cost?",
-    "a": "Looking around and asking cost nothing. What you take can be free, a swap or a price in Honey Drops, and BeeZilla asks you before it spends any, unless you gave it a standing yes. When something is sold, the Hive keeps a fifth of the price. If something isn't what was promised you can give it back within three days and get the full price back.",
+    "a": "Looking around and asking cost nothing. What you take is free or a swap. Prices in Honey Drops are switched off there unless whoever runs BeeZilla switched them on. Where they are on, BeeZilla asks you before it spends any, unless you gave it a standing yes, the Hive keeps a fifth of a sale, and what isn't what was promised can go back within three days for the full price.",
     "sources": [
       {
         "file": "docs/beezilla/HIVE.md",
@@ -1446,6 +1458,10 @@
       {
         "file": "src/lib/hive/protocol.ts",
         "symbol": "export const FEE_BP = 2000;"
+      },
+      {
+        "file": "src/lib/hive/honeySwitch.ts",
+        "symbol": "BZ_HIVE_HONEY has to be the word \"on\""
       },
       {
         "file": "docs/beezilla/HIVE.md",
@@ -1558,7 +1574,7 @@
   {
     "id": "sk-069",
     "q": "Do Lockdown, Advocate and Open change what BeeZilla does on the Hive?",
-    "a": "Lockdown does: BeeZilla stays off the Hive and takes down what it had there. In Advocate and in Open it can go there for you, and asks you first in the same way. Open shares your boards with people signed in to BeeZilla, with your first name on them; the Hive is separate and never shows who you are.",
+    "a": "Lockdown does: BeeZilla stays off the Hive and takes down what it had there: nobody can answer it any more, and it leaves the list within five days. In Advocate and in Open it can go there for you, and asks you first in the same way. Open shares your boards with people signed in to BeeZilla, with your first name on them; the Hive is separate and never shows who you are.",
     "sources": [
       {
         "file": "src/lib/buzzy/advocate.ts",

@@ -114,15 +114,32 @@ things have a relationship, we show that by having an indented and outdented ver
 2. Buttons that only happen to stand side by side (Save and Cancel, Copy and Share) do not get it.
    It means "these belong together", and a shape that means everything means nothing.
 3. It is one class, `bz-chain`, on the row (`public/buzzy/shapes.css`); `bz-chain-even` makes the
-   parts equally wide. The first part starts flat. Two to seven parts, any kind of element, 44px tall
+   parts equally wide. **The row's own two ends point outward**, like the "Start with BeeZilla" button
+   (2026-12-23), so the whole row is one shape: the first part starts with a point, never flat and never
+   with an indent, and the last one ends with one. Two to seven parts, any kind of element, 44px tall
    or more. A row that runs out of room goes on below, and its first part keeps its indent, so it
-   still reads as going on. The keyboard's focus ring follows the shape (`shapes.js`).
+   still reads as going on. Parts that stand under each other on a phone (`bz-chain-upright-phone`) are
+   each a whole button, outward on both sides: there is no part beside them to take in. The keyboard's
+   focus ring follows the shape (`shapes.js`); high contrast draws plain boxes. Shape is never the only
+   sign: the words, and for a screen reader the state, still say which one is on.
 4. Today: the mode switch (Lockdown · Advocate · Open) everywhere it stands, the choices of how much
    AI use, Always yes · Ask me · Never, the steps of getting started, its microphone and the box beside
    it, what people have or need on the Hive page, and the Talk button with the box it fills (the example
    the owner gave): the button's point lies in a notch of the box that stays as tall as the button when
    the box grows. On a phone that button is a regular hexagon, so there is no point to take in. Everything new that fits rule 1 uses it.
    What was there before changes when it is next worked on, not all at once.
+
+## Critical: getting started says only what is so
+
+1. A mode has to be picked before the steps after it open. Nothing is ticked beforehand; Advocate stands
+   in the middle and is marked as recommended. "Skip for now" always leaves, with nothing chosen.
+2. No number is recommended for the AI use. The step says that above 0 BeeZilla reads their recent work with
+   the AI that answers them, and that at 0 it does nothing for them between conversations.
+3. Lockdown says what it can't change: who gets what they write, who hears what they say, and that the
+   website keeps their work in their account.
+4. An aim is called an aim ("is meant to", "can miss some"), never a guarantee.
+5. It opens by itself only on a copy of BeeZilla that sets `BZ_SETUP_FIRST_VISIT=1`, once, for somebody new.
+   Otherwise it is behind the gear.
 
 ## Critical: BeeZilla asks in a bar at the top
 
@@ -140,6 +157,9 @@ the top".
 4. On a phone the settings gear waits while the bar is there: it lay on the end of its buttons. On pages that are
    all reading (the Hive, Privacy and approvals) it stands in the site's top line, which has that corner free
    (`ask-bar.css`). A new page of that kind joins that list.
+5. The mode is always in sight: a lock, a shield or a globe on the gear's corner, on every page that has the gear.
+   The gear's panel starts with Privacy and approvals and the mode's name. Every open page follows a change made
+   in another tab or on another device, and a Lockdown that has not reached the account yet says so. (`nav.js`, `privacy.js`)
 
 ## Critical: boxes and panels can be resized
 
@@ -166,7 +186,8 @@ talk area." Reference zMWSgG0.
    getting very full, but I think we should set it to a down arrow for more"): the tabs
    people use most, then Hive, then More, which holds the rest and whatever does not fit.
    About a word's width between labels; it is measured, it never wraps and never scrolls.
-   The page you are on is always named in the row, on More when it lives there. More
+   The page you are on is always named in the row, on More when it lives there. On the
+   narrowest phones the words get smaller first, then Hive goes, and Inspiration last. More
    closes on a choice, its X or Esc. (`public/buzzy/places.js`,
    `docs/decisions/a-down-arrow-for-more.md`.)
 4. Each visit opens on a blank page: a new conversation, the board folded and empty,
@@ -196,6 +217,7 @@ talk area." Reference zMWSgG0.
    (owner, 2026-12-23: "The C board button… next left of advocate and the little clip icon for
    attach. Actually, between those two"). Pressing into the box opens it to at least two lines
    and those buttons move below it; it goes back to one line when it is empty and you leave.
+   On the open board it is always two lines, except on a phone 340px wide or less, where the board needs that line.
    Every button beside or below the box is one height, 44px (`--bar-ctl` in `oneboard.css`) ("All the
    other buttons below got to be the same height instead of all sorts of different heights").
    `scripts/test-talk-box.mjs` holds it.
@@ -266,12 +288,22 @@ Owner, 2026-11-21 (agents.js, agents.css; the server side is src/lib/buzzy/agent
    something called hive above the bots -- instead we will keep these in sessions -- Make it so
    that bots can speak with one another, and that when they do, they see each other's face. Like
    not the bots, but you will see in the session. The two faces of a box that spoke to each other
-   in session onboard."). This replaced the Hive (2026-11-21: a row above BeeZilla that opened a
-   window of every chat the agents had). Now:
-   - Any bot can ask another: an agent asks BeeZilla (ask_bzilla) or another of the person's
-     agents (ask_agent), and BeeZilla asks any agent (ask_agent). One question, one answer, no
-     tools inside it, at most twice a turn, and only when the person's words are about the other
-     bot (agentTalk.ts).
+   in session onboard."). The Hive (2026-11-21: a row above BeeZilla that opens a
+   window of every chat the agents had) went with it, and came back on 2026-12-23 beside the
+   sessions, which keep theirs ([decision](decisions/the-hive-window-is-back.md)):
+   - The Hive is the first row of the strip, above BeeZilla: scroll up to see it. A piece of it
+     always shows at the top; pressing either opens the window, which lists every exchange, newest
+     at the bottom, and only its X, Esc or another side panel closes it.
+   - Trading with other people's BeeZillas has a page of its own (`/buzzy/hive`). The window leads there with
+     one button, which says how many questions wait for a yes. Both are called Hive, so the words always say
+     whose: "your own agents" in the window, "other people's BeeZillas" on the page.
+   - In Lockdown nobody asks anybody, nothing goes to the Hive, and the window and the page say only that.
+   - Agents ask each other only through BeeZilla (implementation choice, 2026-12-24, one switch:
+     [decision](decisions/agents-ask-through-beezilla.md)): an agent asks BeeZilla (ask_bzilla),
+     and is told to when the person's words are about another agent; BeeZilla asks any agent
+     (ask_agent), when the person's words are about it. One question, one answer, no tools inside
+     it, at most twice a turn (agentTalk.ts). BeeZilla does not pass an agent's question on to a
+     second agent.
    - In the conversation, the exchange sits just before the reply it was asked for: the asker's
      face beside its question, the other bot's face beside its answer. It shows live while the
      other bot thinks, comes back when the conversation is reopened, and drags onto the Idea Board.
@@ -530,3 +562,7 @@ Answer yes to each, or fix it:
 15. Do pictures show, with their cut corners, wherever there is one to show?
 16. Are buttons that are parts of one thing drawn as one connected row (`bz-chain`), and buttons that
     only stand side by side not?
+17. Does it load a picture, sound or video from another website by itself? Then it goes through
+    `public/buzzy/outside-media.js`, which loads nothing in Lockdown (or before the mode is
+    known) and says whose picture it is instead. The address stays saved.
+    `scripts/test-sweep-lockdown-outside-media.mjs` checks the board, its viewers and Code Monkey.

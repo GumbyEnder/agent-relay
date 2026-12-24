@@ -90,10 +90,14 @@ const faults = (page, box) => page.evaluate((sel) => {
   for (const row of root.querySelectorAll(".bz-chain")) {
     const cs = getComputedStyle(row), tip = parseFloat(cs.getPropertyValue("--bz-chain-tip")), gap = parseFloat(cs.getPropertyValue("--bz-chain-gap"));
     const parts = [...row.children].map((n) => ({ n, r: n.getBoundingClientRect() }));
-    if (getComputedStyle(row.firstElementChild).clipPath.split(",").length !== 5) out.push(`${row.className}: the first part doesn't start flat`);
+    // The last corner is the middle of the left side: at the edge it points outward, further in it is an indent.
+    const outward = (n) => /,\s*0(px|%)? 50%\)$/.test(getComputedStyle(n).clipPath), upright = parts.length > 1 && getComputedStyle(row).flexDirection === "column";
+    if (!outward(row.firstElementChild)) out.push(`${row.className}: the row doesn't start with a point outward`);
+    if (Math.abs(parts[0].r.left - row.getBoundingClientRect().left) > 1) out.push(`${row.className}: the row's point isn't at its edge`);
     parts.forEach((p, i) => {
       if (!i) return;
-      if (getComputedStyle(p.n).clipPath.split(",").length !== 6) out.push(`${row.className}: part ${i + 1} has no indent`);
+      if (outward(p.n) !== upright) out.push(`${row.className}: part ${i + 1} ${upright ? "stands alone and has an indent" : "has no indent"}`);
+      if (upright && Math.abs(p.r.left - parts[0].r.left) > 1) out.push(`${row.className}: part ${i + 1} is out of line`);
       const was = parts[i - 1].r;
       if (Math.abs(was.top - p.r.top) < 2 && Math.abs(was.right - p.r.left - (tip - gap)) > 1.5) out.push(`${row.className}: parts ${i} and ${i + 1} overlap by ${Math.round(was.right - p.r.left)}, not ${tip - gap}`);
     });
@@ -102,7 +106,7 @@ const faults = (page, box) => page.evaluate((sel) => {
 }, box);
 const shot = async (page, name) => { if (shots) await page.screenshot({ path: path.join(shots, name + ".png"), fullPage: true }); };
 
-for (const [w, h] of [[360, 780], [390, 844], [430, 932], [1100, 800], [1366, 900]]) {
+for (const [w, h] of [[320, 640], [360, 780], [390, 844], [430, 932], [1100, 800], [1280, 800], [1366, 900]]) {
   fresh();
   const context = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: "reduce" });
   const page = await context.newPage();
@@ -122,7 +126,10 @@ for (const [w, h] of [[360, 780], [390, 844], [430, 932], [1100, 800], [1366, 90
   await page.click("text=My own AI account"); await page.waitForSelector(".gs-key select");
   await look("4b-own-key"); await page.click(".gs-key .gs-side"); await next();
   await look("5-mode");
-  check(`${w}: the big button says what going on comes to`, (await page.innerText("#bzStart .gs-step > .gs-foot .gs-go")) === "Keep Advocate");
+  check(`${w}: the big button says that one has to be picked`, (await page.innerText("#bzStart .gs-step > .gs-foot .gs-go")) === "Pick one");
+  await next();
+  await look("5a-mode-first");
+  check(`${w}: and going on without one stays, with the reminder in sight`, await page.evaluate(() => { const r = document.querySelector(".gs-modes").getBoundingClientRect(); return !!document.querySelector(".gs-bad") && r.top < innerHeight && r.bottom > 0; }));
   if (w > 760) check(`${w}: no mode's name reaches into the point beside it`, await page.evaluate(() => [...document.querySelectorAll(".gs-modes > button")].every((b) => { const r = document.createRange(); r.selectNodeContents(b.querySelector("b")); return r.getBoundingClientRect().right <= b.getBoundingClientRect().right - 26; })));
   check(`${w}: the steps are one row`, await page.evaluate(() => new Set([...document.querySelectorAll(".gs-steps > *")].map((n) => Math.round(n.getBoundingClientRect().top))).size === 1));
   await page.click('.gs-modes [data-mode="open"]');
@@ -132,6 +139,7 @@ for (const [w, h] of [[360, 780], [390, 844], [430, 932], [1100, 800], [1366, 90
   await page.fill(".gs-field input", "put me on lockdown"); await page.press(".gs-field input", "Enter");
   await page.waitForSelector('.gs-modes [data-mode="lockdown"][aria-pressed="true"]');
   await look("5c-lockdown-said");
+  check(`${w}: the tick doesn't lie on the mode's name`, await page.evaluate(() => { const b = document.querySelector('.gs-modes [aria-pressed="true"]'), r = document.createRange(); r.selectNodeContents(b.querySelector("b")); const n = r.getBoundingClientRect(), t = b.querySelector(".gs-tick").getBoundingClientRect(); return t.left >= n.right || t.bottom <= n.top || t.top >= n.bottom; }));
   await page.focus('.gs-modes [data-mode="advocate"]'); await page.keyboard.press("Enter");
   await next();
   await look("6-ai-use");

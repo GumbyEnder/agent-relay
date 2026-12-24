@@ -11,7 +11,7 @@ delete process.env.DATABASE_URL;
 delete process.env.BZ_ADMIN_EMAILS;
 delete process.env.BZ_HIVE_URL;
 delete process.env.BZ_RUNTIME;
-Object.assign(process.env, { BZ_CHAT_BASE_URL: "http://127.0.0.1:9/v1", BZ_CHAT_KEY: "k", BZ_CHAT_MODEL: "none", BZ_HIVE_BANK_AT_ONCE: "1" });
+Object.assign(process.env, { BZ_CHAT_BASE_URL: "http://127.0.0.1:9/v1", BZ_CHAT_KEY: "k", BZ_CHAT_MODEL: "none", BZ_HIVE_BANK_AT_ONCE: "1", BZ_KEY_SEAL_SECRET: "hive-checkup-test-secret" });
 const { getSql } = await import("../src/lib/db");
 const A = await import("../src/lib/buzzy/advocate");
 const C = await import("../src/lib/buzzy/hiveCheckup");
@@ -39,6 +39,8 @@ const counted = async () => Number((await sql<{ n: number }>`SELECT COALESCE(sum
 const route = (id: string, method: string, body: Record<string, unknown> = {}) => C.checkupRoute(sql, id, method, "checkup", body, new URLSearchParams());
 const row = async (id: string) => (await sql<{ checkup: { on?: boolean; waits?: unknown; sent?: { answers: Record<string, string> } } | null }>`SELECT checkup FROM buzzy_advocate WHERE user_id = ${id}`)[0]?.checkup;
 const round = (id: string) => A.advocateRound(sql, id);
+/** Look, fetch a pass, send: a round for each. */
+const rounds = async (id: string, n = 3) => { for (let i = 0; i < n; i += 1) await round(id); };
 const GOOD = Object.fromEntries(K.QUESTION_IDS.map((q) => [q, K.QUESTIONS[q].answers[0]])) as import("../src/lib/hive/checkup").Answers;
 
 // ── off until somebody turns it on ───────────────────────────────────────
@@ -46,32 +48,35 @@ const vera = await person();
 check("it is off, and says what would leave", (await route(vera, "GET")).body.on === false && ((await route(vera, "GET")).body.leaves as string[]).length >= 3);
 const own = (await route(vera, "POST")).body as { on: boolean; parts: Array<{ id: string }> };
 check("somebody can see their own four scores with it off", own.on === false && own.parts.map((p) => p.id).join() === "security,efficiency,opportunity,trade", own);
-await round(vera); await round(vera);
+await rounds(vera);
 check("and nothing leaves, not even a pass is fetched", (await counted()) === 0 && (await sql`SELECT 1 FROM hive_passes_given WHERE kind = 'checkup'`).length === 0);
 
 // ── on ───────────────────────────────────────────────────────────────────
 await route(vera, "PUT", { on: true });
 await round(vera);
+check("first it only looks", !(await row(vera))?.waits && (await sql`SELECT 1 FROM hive_passes_given WHERE kind = 'checkup'`).length === 0);
+await round(vera);
 check("the pass is fetched in one round and used in another", !!(await row(vera))?.waits && (await counted()) === 0, await row(vera));
 await round(vera);
 const sent = (await route(vera, "GET")).body as { sent: { answers: Array<{ asks: string }> } };
 check("then it counts once, and what left can be read", (await counted()) === 1 && sent.sent.answers.length === K.QUESTION_IDS.length && !(await row(vera))?.waits, sent);
-await round(vera); await round(vera);
+await rounds(vera);
 check("once a week, not more", (await counted()) === 1);
 await sql`UPDATE buzzy_advocate SET checkup = jsonb_set(checkup, '{weekly}', '"2026-01-01T00:00:00Z"') WHERE user_id = ${vera}`;
-await round(vera); await round(vera);
+await rounds(vera);
 check("nor by looking again: one account has one pass a week", (await counted()) === 1);
 
 // ── off again, and Lockdown ──────────────────────────────────────────────
 const omar = await person();
-await route(omar, "PUT", { on: true }); await round(omar);
+await route(omar, "PUT", { on: true }); await rounds(omar, 2);
+const ready = !!(await row(omar))?.waits;
 await route(omar, "PUT", { on: false });
-await round(omar); await round(omar);
-check("turned off, what hadn't left never does", (await counted()) === 1 && !(await row(omar))?.waits);
+await rounds(omar);
+check("turned off, what hadn't left never does", ready && (await counted()) === 1 && !(await row(omar))?.waits);
 const lock = await person();
-await route(lock, "PUT", { on: true }); await round(lock);
+await route(lock, "PUT", { on: true }); await rounds(lock, 2);
 await setMode(sql, lock, { mode: "lockdown" });
-await round(lock); await round(lock);
+await rounds(lock);
 check("Lockdown stops it, also between the pass and the sending", (await counted()) === 1);
 
 // ── the site owner's own account ─────────────────────────────────────────

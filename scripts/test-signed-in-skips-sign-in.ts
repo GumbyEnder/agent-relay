@@ -75,7 +75,11 @@ console.log("✓ signed out: welcome and sign-in pages served, no-store");
 // Owner, 2026-12-23: "this is a step by step flow. We're moving you through it". Somebody who has made
 // nothing yet is taken there; a page they were on their way to comes first; once it has been shown
 // (the page writes that down) it never comes by itself again.
+// Only where this copy of BeeZilla sets BZ_SETUP_FIRST_VISIT=1; without it everybody goes to Talk.
 {
+  delete process.env.BZ_SETUP_FIRST_VISIT;
+  assert.equal((await ask("/buzzy/landing", { cookie })).location, "/buzzy/talk", "switched off, a new account goes to Talk");
+  process.env.BZ_SETUP_FIRST_VISIT = "1";
   const first = await ask("/buzzy/landing", { cookie });
   assert.equal(first.status, 302, `a new account on the welcome page → 302, got ${first.status}`);
   assert.equal(first.location, "/buzzy/getting-started", `a new account starts with getting started, got ${first.location}`);

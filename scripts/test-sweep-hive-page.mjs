@@ -474,6 +474,12 @@ for (const [kind, [says, more, act, sections]] of Object.entries(SAYS)) {
   ok(p.asked("POST", "advocate/now").length === 1 && p.text("#hvMore") === "BeeZilla is having a look.", "Look now says what happens");
   const none = await page("not_chosen", { change: (w) => { w.wallet = w.held = 0; } });
   ok(none.$("#hvHoney").hidden, "and isn't there for someone who has no Honey Drops yet");
+  ok(p.$("#hvHoneyOff").hidden, "nothing says that they are switched off when they aren't");
+  const OFF = "Honey Drops are switched off on the Hive for now. Everything there is free or a swap.";
+  const off = await page("empty", { change: (w) => { w.honeyOff = OFF; w.held = 0; } });
+  ok(off.$("#hvHoney").hidden && !off.$("#hvHoneyOff").hidden && off.text("#hvHoneyOff") === OFF, "switched off: no wallet, and one plain sentence", off.text("#hvHoneyOff"));
+  const back = await page("empty", { change: (w) => { w.honeyOff = OFF; w.held = 12; } });
+  ok(back.$("#hvHoney").hidden && back.text("#hvHoneyOff") === OFF + " 12 Honey Drops of yours are still on the way to your wallet.", "and what is still coming home", back.text("#hvHoneyOff"));
   const calm = await page("empty");
   ok([...calm.timers.values()].some((t) => t.ms === 60000) && [...p.timers.values()].some((t) => t.ms === 20000), "it looks again every 20 seconds while something goes on, every 60 otherwise");
   const n = p.asked("GET", "hive").length;

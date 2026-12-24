@@ -13,6 +13,7 @@
 import { createHash } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { ensureWallet, grant, type Q } from "@/lib/wallet/wallet";
+import { HONEY_OFF_NO, honeyMost, honeyOn } from "./honeySwitch";
 import { publicKeys, signAll, worthAsked } from "./keys";
 import { LIMITS, notesFor, type Token } from "./protocol";
 import { Refused, checkBlinded, inOne, refuse, spend, type HiveReply } from "./server";
@@ -106,9 +107,10 @@ async function roomForAMove(tx: Sql, account: string): Promise<void> {
 
 /**
  * Take Honey Drops out of an account's wallet as notes. `id` is made by the one asking: the same
- * request sent twice gets the same answer and pays once.
+ * request sent twice gets the same answer and pays once. `key`: which key for another agent asks, when one does. It
+ * is kept with the answer, which is there for as long as it is counted (hiveSweep).
  */
-export async function drawHoney(sql: Sql, account: string, body: Record<string, unknown>): Promise<HiveReply> {
+export async function drawHoney(sql: Sql, account: string, body: Record<string, unknown>, key: string | null = null): Promise<HiveReply> {
   return answered(async () => {
     const id = String(body.id ?? "");
     const asked = checkBlinded(body.blinded, 60);
@@ -124,19 +126,31 @@ export async function drawHoney(sql: Sql, account: string, body: Record<string, 
       const had = await tx<{ account: string; way: string; answer: unknown }>`SELECT account, way, answer FROM hive_honey_moves WHERE id = ${id}`;
       if (had[0]) {
         if (had[0].account !== account || had[0].way !== "out" || !had[0].answer) refuse(409, "used_before", "That id was used before.");
-        return reply(200, { ok: true, again: true, ...asJson<Record<string, unknown>>(had[0]!.answer) });
+        const { signed, drops } = asJson<{ signed: string[]; drops: number }>(had[0]!.answer);
+        return reply(200, { ok: true, again: true, signed, drops });
       }
+      // After the look at what was done before: Honey Drops that did leave the wallet are still answered for.
+      if (!honeyOn()) refuse(403, "honey_off", HONEY_OFF_NO);
       await roomForAMove(tx, account);
       const drops = await worthAsked(tx, "honey", asked) ?? refuse(400, "bad_request", "One of those can't be signed. Ask for the keys again.");
       if (drops > LIMITS.honey) refuse(400, "too_much", `At most ${LIMITS.honey} Honey Drops at once.`);
       const balance = Number(wallet[0]?.balance ?? 0);
       if (balance < drops) refuse(402, "not_enough_honey", `You have ${balance} Honey Drops. This needs ${drops}.`, { balance });
+      // The wallet's row is held, so two at the same moment can't get past this together.
+      const most = honeyMost();
+      const [out] = await tx<{ today: number; month: number; key: number }>`
+        SELECT COALESCE(sum(drops) FILTER (WHERE day = CURRENT_DATE), 0) AS today, COALESCE(sum(drops), 0) AS month,
+          COALESCE(sum(drops) FILTER (WHERE answer->>'key' = ${key}::text), 0) AS key
+        FROM hive_honey_moves WHERE account = ${account} AND way = 'out' AND day > CURRENT_DATE - 30`;
+      if (key && Number(out!.key) + drops > most.key) refuse(429, "honey_month_over", `This key can take out at most ${most.key} Honey Drops in 30 days. It was ${Number(out!.key)}, and this needs ${drops}.`);
+      if (Number(out!.today) + drops > most.day) refuse(429, "honey_day_over", `At most ${most.day} Honey Drops can go to the Hive in a day. Today it was ${Number(out!.today)}, and this needs ${drops}.`);
+      if (Number(out!.month) + drops > most.month) refuse(429, "honey_month_over", `At most ${most.month} Honey Drops can go to the Hive in 30 days. It was ${Number(out!.month)}, and this needs ${drops}.`);
       const made = await signAll(tx, "honey", asked);
       if (!made) refuse(400, "bad_request", "One of those can't be signed. Ask for the keys again.");
       const paid = await grant(q, { userId: account, amount: -drops, reason: "purchase", ref: "hive", idempotencyKey: "hive-out:" + id, toTheHour: true });
       if (!paid.applied) refuse(409, "used_before", "That id was used before.");
       const answer = { signed: made!.signed, drops };
-      await tx`INSERT INTO hive_honey_moves (id, account, way, drops, answer) VALUES (${id}, ${account}, 'out', ${drops}, ${JSON.stringify(answer)}::jsonb)`;
+      await tx`INSERT INTO hive_honey_moves (id, account, way, drops, answer) VALUES (${id}, ${account}, 'out', ${drops}, ${JSON.stringify(key ? { ...answer, key } : answer)}::jsonb)`;
       return reply(200, { ok: true, ...answer, balance: paid.balance });
     });
   });
@@ -146,6 +160,10 @@ export async function drawHoney(sql: Sql, account: string, body: Record<string, 
  * Put notes back into an account's wallet. `why` is what the person's own list says: they sold
  * something, or got their own Honey Drops back. The counter cannot check it and does not need to:
  * it changes nobody's amount.
+ *
+ * Switched off, this door stays open for notes that are out already: they left somebody's wallet or were earned
+ * before, and refusing them would throw them away. No new ones are made then (drawHoney), so it runs dry. Where
+ * none ever left a wallet there is nothing to put back.
  */
 export async function bankHoney(sql: Sql, account: string, body: Record<string, unknown>): Promise<HiveReply> {
   return answered(async () => {
@@ -162,6 +180,7 @@ export async function bankHoney(sql: Sql, account: string, body: Record<string, 
         const now = await tx.query<{ balance: number }>(`SELECT balance FROM ar_wallet WHERE user_id = $1`, [account]);
         return reply(200, { ok: true, again: true, drops: Number(had[0]!.drops), balance: Number(now[0]?.balance ?? 0) });
       }
+      if (!honeyOn() && !(await tx`SELECT 1 FROM hive_honey_moves WHERE way = 'out' LIMIT 1`).length) refuse(403, "honey_off", HONEY_OFF_NO);
       await roomForAMove(tx, account);
       const drops = await spend(tx, "honey", body.honey as Token[]);
       const got = await grant(q, {
@@ -176,12 +195,13 @@ export async function bankHoney(sql: Sql, account: string, body: Record<string, 
 
 /**
  * The first Honey Drops: with none in anyone's wallet nobody can buy and nobody can sell. Given once
- * per account, the first time it joins the Hive. BZ_HIVE_FIRST_HONEY sets the amount (0 turns it off).
+ * per account, the first time it joins the Hive. BZ_HIVE_FIRST_HONEY sets the amount (0 turns it off). While Honey
+ * Drops are switched off nobody gets any; whoever joined in that time gets them the first time after.
  */
 export const FIRST_HONEY = 100;
 export async function firstHoney(sql: Sql, account: string, env: Record<string, string | undefined> = process.env): Promise<{ given: number; balance: number }> {
   const raw = (env.BZ_HIVE_FIRST_HONEY ?? "").trim();
-  const amount = raw === "" ? FIRST_HONEY : Math.min(LIMITS.honey, Math.max(0, Math.trunc(Number(raw)) || 0));
+  const amount = !honeyOn(env) ? 0 : raw === "" ? FIRST_HONEY : Math.min(LIMITS.honey, Math.max(0, Math.trunc(Number(raw)) || 0));
   const q: Q = (text, params) => sql.query(text, params ?? []);
   if (!amount) return { given: 0, balance: await ensureWallet(q, account) };
   const give = () => grant(q, { userId: account, amount, reason: "grant", ref: "hive-welcome", idempotencyKey: "hive-first:" + account });

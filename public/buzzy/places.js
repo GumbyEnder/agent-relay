@@ -6,7 +6,8 @@
  *   - The row (#bzPlaces, talk.html) shows the tabs people use most, then Hive, then More with a down
  *     arrow. Sketch, Music studio and the rest are always under More.
  *   - It is one line at every width. The row is measured, never guessed: tabs that don't fit go under
- *     More one by one, from the right, and come back when there is room.
+ *     More one by one, from the right, and come back when there is room. Inspiration, where everybody
+ *     starts, goes last: before it the words get a little smaller, and then Hive goes.
  *   - The page you are on is always there to see: when it lives under More, the button carries its
  *     name and is lit.
  *   - The menu closes on a choice, its X, or Esc. A press beside it does nothing (owner, 2026-11-21).
@@ -53,11 +54,12 @@
     more.classList.toggle("on", !!here);
     more.setAttribute("aria-label", here ? name + ", you are here. More places" : "More places");
   }
-  function fits() {
+  function over() {
     var box = row.getBoundingClientRect();
     var room = box.right - (parseFloat(getComputedStyle(row).paddingRight) || 0);
-    return more.getBoundingClientRect().right <= room + 0.5;
+    return more.getBoundingClientRect().right - room;
   }
+  function fits() { return over() <= 0.5; }
 
   function layout() {
     if (!row.isConnected || !row.getClientRects().length) return;   // put away while you search or type
@@ -70,9 +72,16 @@
       put(a, !here);
     });
     all.forEach(function (b) { put(b, false); });
+    row.removeAttribute("data-tight");
+    word.style.maxWidth = "";
     labelMore();
-    for (var i = all.length - 1; i >= 0 && !fits(); i--) { put(all[i], true); labelMore(); }
-    if (hive && !fits()) { put(hive, true); labelMore(); }
+    for (var i = all.length - 1; i > 0 && !fits(); i--) { put(all[i], true); labelMore(); }
+    if (!fits()) row.setAttribute("data-tight", "1");
+    (hive && isHere(hive) ? [all[0], hive] : [hive, all[0]]).forEach(function (n) {
+      if (n && !fits()) { put(n, true); labelMore(); }
+    });
+    // A long name alone on a very narrow phone: its end is cut, and the button's label says it whole.
+    if (!fits()) word.style.maxWidth = Math.max(40, Math.floor(word.getBoundingClientRect().width - over())) + "px";
     row.setAttribute("data-fit", "1");
     // The row takes the Tab key once: on the open tab, or on the first one in sight.
     var seen = all.filter(function (b) { return !b.hidden; });

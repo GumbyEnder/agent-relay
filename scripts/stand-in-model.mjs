@@ -397,6 +397,11 @@ function replyTo(messages, tools, toolChoice) {
     const question = ask.replace(/^.*?\bask\s+beezilla\b[\s,:—-]*/i, "").trim() || ask;
     return { toolCalls: [{ name: "ask_bzilla", args: { question } }] };
   }
+  // An agent whose person's words are about another agent is told to ask BeeZilla (agents.ts
+  // askThroughBeezillaBlock), and does.
+  if (names.includes("ask_bzilla") && list.some((m) => m?.role === "system" && /You can't ask that agent yourself: ask BeeZilla/.test(contentOf(m)))) {
+    return { toolCalls: [{ name: "ask_bzilla", args: { question: ask } }] };
+  }
   if (names.includes("ask_agent")) {
     const named = ask.match(/^.*?\bask\s+(.+?)\s+(?:what|which|if|about|how|to)\b/i);
     if (named) return { toolCalls: [{ name: "ask_agent", args: { agent: named[1].trim(), question: ask } }] };

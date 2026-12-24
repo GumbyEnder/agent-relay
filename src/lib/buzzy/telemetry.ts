@@ -142,5 +142,6 @@ export const TELEMETRY_DISCLOSURE = {
   neverCollects: "Chat messages, briefs, document drafts or any file contents. The recorder drops content-shaped fields at write time.",
   purpose: "Measure whether outputs are accepted, retrievable and reused — not how many chats or tokens were spent.",
   retentionDays: 540,
-  control: "Deleting your account removes telemetry with everything else; no third-party analytics or advertising trackers are used.",
+  control: "Deleting your account removes this telemetry with everything else.",
+  pageViews: "Separately, BeeZilla's web pages count visits with an outside service, OpenPanel. It gets the page's address and title and the page you came from. This is off while you are signed in with Lockdown on, and off in the BeeZilla app on a computer. There are no advertising trackers.",
 };

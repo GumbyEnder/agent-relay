@@ -178,8 +178,10 @@ check("without what was said in private, or the answer to it", r.sent[0]!.includ
 const { noteTurn } = await import("../src/lib/buzzy/brain");
 same("a private message leaves no touch", await noteTurn(sql, ANA, { message: "My doctor says my diabetes is getting worse" }), null);
 same("a work message does", await noteTurn(sql, ANA, { message: "The deploy fails with a TypeScript error" }), "knowledge/programming");
-check("and so does a private one they asked to keep", String(await noteTurn(sql, ANA, { message: "Remember that my doctor changed my diabetes medicine" })).startsWith("knowledge/"));
-same("so only two are written down", Number((await sql<{ n: number }>`SELECT count(*) AS n FROM buzzy_brain_touches WHERE user_id = ${ANA}`)[0]!.n), 2);
+// What they ask to keep is remembered (mayNote, below). Which folder it was about is BeeZilla's own note, and there
+// is no folder for such a subject any more (sessionCategories.ts, brainMap.ts): it is filed under none.
+same("one they asked to keep is kept, and filed under no private subject", [mayNote("Remember that my doctor changed my diabetes medicine"), await noteTurn(sql, ANA, { message: "Remember that my doctor changed my diabetes medicine" })], [true, null]);
+same("so only one is written down", Number((await sql<{ n: number }>`SELECT count(*) AS n FROM buzzy_brain_touches WHERE user_id = ${ANA}`)[0]!.n), 1);
 
 // What others share that could help them
 const { openBoardsRoute, setMode } = await import("../src/lib/buzzy/openBoards");
@@ -192,8 +194,11 @@ const { openBoardsRoute, setMode } = await import("../src/lib/buzzy/openBoards")
   await setMode(sql, BEN, { mode: "open", confirm: true } as never);
   const about = async (u: string) => ((await openBoardsRoute(sql, u, "GET", "opportunities", undefined, {})).body as { opportunities?: Array<{ title: string }> }).opportunities;
   await sql`INSERT INTO buzzy_chat_messages (user_id, role, content, session_id) VALUES (${ANA}, 'user', 'My insulin dosage is wrong and my diabetes and glucose are worse', 's_priv')`;
+  // A conversation about work with something private in it is left out whole, their sourdough too (privacySort.ts).
+  check("what they said about their life matches nothing, nor what stands beside it", !(await about(ANA))?.length, JSON.stringify(await about(ANA)));
+  await talk("s_plain", ["Make a price list for a bakery in two columns", "Add the sourdough at the top of the price list"], "Bakery price list");
   const found = await about(ANA);
-  check("what they said about their life matches nothing; their work does", !!found && found.some((o) => /sourdough/i.test(o.title)) && !found.some((o) => /insulin/i.test(o.title)), JSON.stringify(found));
+  check("their work does match", !!found && found.some((o) => /sourdough/i.test(o.title)) && !found.some((o) => /insulin/i.test(o.title)), JSON.stringify(found));
 }
 
 // The brief BeeZilla fills in by itself

@@ -12,13 +12,19 @@
  *   maybeSummarizeSession()   — keep a one-line summary fresh. Cheap model, run
  *                               off the critical path, refresh every N messages,
  *                               and fall back to the owner's own opening line so
- *                               a row is never blank.
+ *                               a row is never blank. In Lockdown no model is asked:
+ *                               the labels come from the person's own words. The same
+ *                               in every mode when those words may be private, and then
+ *                               only from those that are not. A conversation that is mostly
+ *                               private is called PRIVATE_TITLE, unless they had it named.
  */
 
-import { chatCompletion } from "./llm";
+import { chatCompletion, sameModelOnly } from "./llm";
+import { lockdownNow } from "./lockdown";
 import { mayNote, PRIVATE_TITLE, privateIn, asksToName, workOnly } from "./privacyFirst";
+import { mayBePrivate } from "./privacySort";
 import { PRIVATE_TALK, saidYes, toldPrivate } from "./privacyAsk";
-import { SESSION_CATEGORIES, categorize, parseSummaryReply } from "./sessionCategories";
+import { CATEGORIES_IN_USE, categorize, categoryOf, parseSummaryReply } from "./sessionCategories";
 
 const SUMMARY_MODEL = process.env.BZ_SUMMARY_MODEL?.trim() || "google/gemini-3.1-flash-lite";
 const MAX_WORDS = 30;
@@ -27,18 +33,26 @@ const MAX_WORDS = 30;
  *  answer. Each refresh is one call to a cheap, fast model (SUMMARY_MODEL), run off the reply's
  *  critical path. */
 const REFRESH_EVERY = 2;
+/** How many of its newest messages are read for it. */
+const NEWEST = 40;
 /** How much transcript the summariser sees (tail-weighted). */
 const TRANSCRIPT_CHARS = 8000;
 
-/** Mark the conversation as active. Cheap single-row write. */
-export async function touchSession(sql: any, sessionId: string, userId: string): Promise<void> {
+/**
+ * Mark the conversation as active. Cheap single-row write. False: it is not there (deleted while
+ * the turn ran). A write that failed says nothing about that, so it counts as there.
+ */
+export async function touchSession(sql: any, sessionId: string, userId: string): Promise<boolean> {
   try {
-    await sql`
+    const rows = await sql`
       UPDATE buzzy_sessions SET updated_at = now()
       WHERE id = ${sessionId} AND user_id = ${userId}
+      RETURNING id
     `;
+    return rows.length > 0;
   } catch (err) {
     console.warn("[buzzy/sessions] touch failed:", err instanceof Error ? err.message : err);
+    return true;
   }
 }
 
@@ -74,7 +88,7 @@ export async function summarizeSessionNow(
   const msgs = (await sql`
     SELECT role, content FROM buzzy_chat_messages
     WHERE session_id = ${sessionId} AND user_id = ${userId}
-    ORDER BY created_at DESC LIMIT 40
+    ORDER BY created_at DESC LIMIT ${NEWEST}
   `) as Array<{ role: string; content: string }>;
   if (!msgs.length) return null;
   const spoken = [...msgs].reverse();
@@ -88,6 +102,11 @@ export async function summarizeSessionNow(
   // A "thanks" says nothing about what a conversation is about.
   const tells = mine.filter((m, i) => secret[i] || m.trim().split(/\s+/).length > 3).length;
   if (!named && secret.some(Boolean) && secret.filter(Boolean).length * 2 >= tells) {
+    // They may have asked for a name before the newest messages: then it keeps the one it got.
+    if (msgs.length === NEWEST && (await sql`
+      SELECT content FROM buzzy_chat_messages
+      WHERE session_id = ${sessionId} AND user_id = ${userId} AND role = 'user' AND content ~* '(chat|conversation|session|talk|thread)'
+    ` as Array<{ content: string }>).some((m) => asksToName(String(m.content)))) return null;
     await sql`
       UPDATE buzzy_sessions
       SET title = CASE WHEN title_custom THEN title ELSE ${PRIVATE_TITLE} END,
@@ -110,8 +129,11 @@ export async function summarizeSessionNow(
     return content.trim() ? [{ ...m, content }] : [];
   });
 
-  // The owner's own opening line is the honest fallback if the model fails.
-  const firstUser = chronological.find((m) => m.role === "user")?.content ?? "";
+  // The owner's own opening line is the honest fallback if the model fails: the first one that no rule
+  // finds private, or suspects (privacySort.ts).
+  const said = chronological.filter((m) => m.role === "user").map((m) => String(m.content));
+  let firstUser = "";
+  for (const t of said) if (!mayBePrivate(t) && !privateIn(t).length) { firstUser = t; break; }
   const fallback = clipWords(firstUser, MAX_WORDS);
 
   const transcript = chronological
@@ -122,19 +144,29 @@ export async function summarizeSessionNow(
   // The name the row shows now. The model keeps it unless the talk has clearly moved on, so a
   // person who finds a conversation by its name is not met with a reworded one after every reply.
   let currentTitle = "";
+  let kept: { summary: string | null; category: string | null } = { summary: null, category: null };
   try {
     const cur = (await sql`
-      SELECT title FROM buzzy_sessions WHERE id = ${sessionId} AND user_id = ${userId}
-    `) as Array<{ title: string | null }>;
+      SELECT title, summary, category FROM buzzy_sessions WHERE id = ${sessionId} AND user_id = ${userId}
+    `) as Array<{ title: string | null; summary: string | null; category: string | null }>;
     currentTitle = String(cur[0]?.title ?? "");
+    kept = { summary: cur[0]?.summary ?? null, category: cur[0]?.category ?? null };
   } catch {
     currentTitle = "";
   }
   const keepTitle = keepTitleLine(currentTitle);
 
-  const keys = SESSION_CATEGORIES.map((c) => `${c.key} (${c.label})`).join(", ");
+  const keys = CATEGORIES_IN_USE.map((c) => `${c.key} (${c.label})`).join(", ");
   let parsed: ReturnType<typeof parseSummaryReply> = { title: null, summary: null, category: null };
-  try {
+  // Asked right before the call, not when the turn began: Lockdown switched on during a long answer
+  // counts here. Then the labels a conversation already has stay, and a missing one is filled from
+  // the person's own words below. The message count still moves, or this would run on every message.
+  const wordsOnly = sameModelOnly() || (await lockdownNow(sql, userId));
+  // Perhaps private: no model writes a line about it, in any mode, and its topic is plain Chat.
+  // Its name counts too, because the model is shown it. Unless they asked for it to be named.
+  if (!named && [currentTitle, ...said].some((t) => mayBePrivate(t))) parsed = { title: null, summary: kept.summary, category: kept.category ?? categoryOf(null).key };
+  else if (wordsOnly) parsed = { title: null, ...kept };
+  else try {
     const raw = await chatCompletion(
       [
         {
@@ -170,14 +202,19 @@ export async function summarizeSessionNow(
   const summary = clipWords(parsed.summary ?? "");
 
   const value = summary || fallback;
-  if (!value) return null;
+  if (!value) {
+    // Nothing in it that could be its name: unclear counts as private. A name it already has stays.
+    if (said.length) await sql`
+      UPDATE buzzy_sessions SET title = ${PRIVATE_TITLE}, meta_changed_at = now()
+      WHERE id = ${sessionId} AND user_id = ${userId} AND NOT title_custom AND (title IS NULL OR btrim(title) = '' OR title = 'New session')
+    `;
+    return null;
+  }
 
   // The category: the model's pick, else the keywords in what the person said plus the summary.
-  const category =
-    parsed.category ||
-    categorize(
-      chronological.filter((m) => m.role === "user").map((m) => String(m.content)).join("\n") + "\n" + value,
-    );
+  // One given before it was retired stays: nothing already labelled is changed.
+  const before = categoryOf(kept.category);
+  const category = before.retired ? before.key : parsed.category || categorize(said.join("\n") + "\n" + value);
 
   // The title follows the conversation: the model's short name for it as it stands now. Without
   // one, an unnamed conversation gets the owner's opening words (a row called "New session" is

@@ -10,7 +10,8 @@ The owner's words and the decisions: `docs/decisions/see-how-it-works.md` (2026-
 
 ## 1. The "How it works" box
 
-Every command draws what the turn really did, live, in one small box beside the Chat card.
+Every command draws what the turn really did, live, in one small box outside the bounding box
+(`docs/decisions/the-bounding-box.md`), joined to the Chat card by a yellow line.
 
 - **Server.** `src/lib/buzzy/boardTrace.ts` keeps a tracer in an AsyncLocalStorage for the length of
   one turn (`withBoardTrace`, started in `chat.nitro.ts` `runTurn`). Code inside the turn calls
@@ -32,8 +33,10 @@ Every command draws what the turn really did, live, in one small box beside the 
   cloud|local, purpose, tokensIn, tokensOut }`. `providerOf(url)` names the provider from the host
   only (never the key); localhost and private networks are "this computer".
 - **Page.** `talk.html` passes `trace` to `voice-stage.js` `window.__bzTrace`, then the board's
-  `trace()` (`whiteboard.js` `handleTrace`): one card, id `howitworks`, kind `trace`, beside the
-  Chat card, with a line to it that says "This is the output" (drawn between their facing sides).
+  `trace()` (`whiteboard.js` `handleTrace`): one card, id `howitworks`, kind `trace`,
+  outside the bounding box at the top left (`howSpot`, side `HOW_SIDE`), with a line that says "This is
+  the output" and plugs into the Chat card's side (`.wb-plug`). Where the line leaves the screen,
+  `.wb-how-tag` says "How it works" and goes there, and "Back to chat" from there.
   `public/buzzy/board-trace.js` keeps the data (the card's `trace` field: last 12 commands, ≤46 kB,
   short keys) and draws the SVG: models along the top, a blue striped line per model and step
   (`.wb-tr-inf`, fast while running), steps in rows with their tools under them, pointing shows the

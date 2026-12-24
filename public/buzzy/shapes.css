@@ -235,11 +235,13 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
 /* Things that belong together fold into each other (owner, 2026-12-23: "they should be like the side of a
    that arrow key that's next to your period, like that… and the next one should have an indent of that same
    size… When they have connection with each other. That indicates connection."). Put bz-chain on the row
-   that holds them: the first part starts flat, every next one is cut in exactly as deep as the point before
-   it, and they lie in each other with a thin gap between. It works for two to seven parts of any kind (a
+   that holds them: every part after the first is cut in exactly as deep as the point before it, and they lie
+   in each other with a thin gap between. The row's own two ends point outward, like a button on its own
+   ("Start with BeeZilla"), so the whole row is one shape (owner, 2026-12-23). It works for two to seven parts of any kind (a
    button, a link, a box round a field). A row with no room left goes on below, and its first part keeps its
    indent, so it still reads as going on. bz-chain-even gives every part the same width; --bz-chain-tip on
-   the row is how deep the points are. The rule for when to use it: docs/BEEZILLA-SCREEN-RULES.md. */
+   the row is how deep the points are. Parts that stand under each other on a phone
+   (bz-chain-upright-phone) are each a whole button, outward on both sides. The rule for when to use it: docs/BEEZILLA-SCREEN-RULES.md. */
 /* How deep, how far apart and whether it may wrap is the row's own to say: zero specificity, because this
    sheet is loaded after a page's own. */
 :where(.bz-chain) { --bz-chain-tip: 14px; --bz-chain-gap: 4px; flex-wrap: wrap; row-gap: 6px; }
@@ -254,12 +256,18 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   padding: .4em calc(var(--bz-tip) + .5em);
   clip-path: polygon(0 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, 0 100%, var(--bz-tip) 50%) !important;
 }
-.bz-chain > :first-child { clip-path: polygon(0 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, 0 100%) !important; }
+.bz-chain > :first-child { clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important; }
 .bz-chain-even > * { flex: 1 1 0; min-width: 0; }
+@media (max-width: 760px) {
+  .bz-chain-upright-phone { flex-direction: column; flex-wrap: nowrap; }
+  .bz-chain-upright-phone > * + * {
+    clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important;
+  }
+}
 /* High-contrast mode repaints every fill the same, and an indent drawn by its fill is gone: plain boxes. */
 @media (forced-colors: active) {
   .bz-chain { padding-inline-start: 0; column-gap: 4px; }
-  .bz-chain > * { clip-path: none !important; margin-inline-start: 0; }
+  .bz-chain > *, .bz-chain > :first-child, .bz-chain > * + * { clip-path: none !important; margin-inline-start: 0; }
 }
 
 /* Labels start beyond the points; regular icon hexagons and tabs keep their size. */

@@ -15,11 +15,11 @@
  *     why, so the reply can say "not yet, because …" instead of "can't".
  *   - Adding a tool means adding ONE entry here plus its executor branch.
  *   - The two tools one bot asks another with (ask_bzilla, ask_agent, agentTalk.ts) are never
- *     in the always-on list. They have their own gate, "hive" (named for the Hive window that
- *     once showed these exchanges; they are kept in their conversation now), and are offered
+ *     in the always-on list. They have their own gate, "hive" (named for the Hive window
+ *     that lists these exchanges; each is kept in its conversation too), and are offered
  *     only when the turn says so (ToolContext.hive): an agent's turn is offered the first, and
- *     the second on any turn, BeeZilla's or an agent's, that is about another of the person's
- *     agents.
+ *     BeeZilla's own turn the second, when it is about one of the person's agents. (An agent's
+ *     turn gets the second too only if AGENT_TALK.onlyThroughBeezilla is switched off.)
  */
 
 import { CALCULATE_TOOL } from "./calc";
@@ -46,7 +46,7 @@ import { GENERATE_MUSIC_TOOL } from "./music";
 import { GENERATE_VIDEO_TOOL } from "./video";
 import { START_CODE_PROJECT_TOOL } from "./codeMonkey";
 import { USE_BROWSER_TOOL } from "./browserRun";
-import { ASK_AGENT_TOOL, ASK_BZILLA_TOOL } from "./agentTalk";
+import { AGENT_TALK, ASK_AGENT_TOOL, ASK_BZILLA_TOOL } from "./agentTalk";
 import { MAKE_AGENT_TOOL } from "./orchestrate";
 import { USE_THE_HIVE_TOOL } from "./hiveTools";
 import { SAVE_DRAFT_TOOL, ADD_IDEA_BOARD_CARD_TOOL } from "./orchWriteTools";
@@ -102,6 +102,11 @@ export interface ToolPolicy {
    * Lockdown privacy mode withholds every such tool.
    */
   egress?: boolean;
+  /**
+   * Withheld in Lockdown though nothing leaves BeeZilla by it, and why, in plain words: the asking
+   * tools (owner, 2026-12-23: in Lockdown nothing goes to the Hive).
+   */
+  lockdownReason?: string;
   /** For a `hive` tool: the flag in ToolContext.hive that offers it. */
   hiveFlag?: keyof HiveFlags;
 }
@@ -110,13 +115,16 @@ export interface ToolPolicy {
 export interface HiveFlags {
   /** An agent's turn may ask BeeZilla. */
   askBzilla?: boolean;
-  /** The turn (BeeZilla's, or an agent's) may ask another of the person's agents. */
+  /** The turn (BeeZilla's; an agent's only while AGENT_TALK allows it) may ask one of the person's agents. */
   askAgent?: boolean;
   /** BeeZilla's turn may make the person a new agent (orchestrate.ts): the message asks for one. */
   makeAgent?: boolean;
   /** BeeZilla's turn is about the Hive, where people's BeeZillas trade (hiveTools.ts): the person's words say so. */
   useHive?: boolean;
 }
+
+const NO_HIVE_IN_LOCKDOWN =
+  "the person's agents and BeeZilla do not ask each other in that mode, and nothing goes to the Hive. The privacy control on the Talk bar switches it back.";
 
 export const TOOL_POLICIES: ToolPolicy[] = [
   // ── Read-only, always offered ────────────────────────────────────────
@@ -539,14 +547,15 @@ export const TOOL_POLICIES: ToolPolicy[] = [
   // so that bots can speak with one another". Each call is ONE model completion with no tools
   // (so depth is one, nothing can chain) and keeps the question and its answer in the
   // conversation it was asked in. It spends model tokens, but it is NOT egress: it is the
-  // turn's own model call, and Lockdown already says messages still reach the AI provider —
-  // so Lockdown leaves it on. They write only the person's own rows.
+  // turn's own model call. Lockdown withholds it all the same (owner, 2026-12-23: in Lockdown
+  // nothing goes to the Hive, where these exchanges show). They write only the person's own rows.
   // (The flags below are the product decision; these comments must keep saying the same thing.)
   {
     name: "ask_bzilla",
     schema: ASK_BZILLA_TOOL,
     gate: "hive",
     hiveFlag: "askBzilla",
+    lockdownReason: NO_HIVE_IN_LOCKDOWN,
     offered: true,
     timeoutMs: 45_000,
     maxResultBytes: 4_000,
@@ -561,14 +570,19 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     schema: ASK_AGENT_TOOL,
     gate: "hive",
     hiveFlag: "askAgent",
+    lockdownReason: NO_HIVE_IN_LOCKDOWN,
     offered: true,
     timeoutMs: 45_000,
     maxResultBytes: 4_000,
     cost: "metered",
     sideEffects: "read-only",
     egress: false,
-    withheldReason:
-      "BeeZilla or one of the person's agents that has a job can ask another of their agents, but only when what the person said is about that other agent (it names it, or is about its job), which this message is not.",
+    // Read when it is needed, because it says who may ask whom, and AGENT_TALK decides that.
+    get withheldReason() {
+      return AGENT_TALK.onlyThroughBeezilla
+        ? "BeeZilla can ask one of the person's agents, but only when what the person said is about that agent (it names it, or is about its job), which this message is not. The agents never ask each other themselves: in an agent's conversation, ask BeeZilla (ask_bzilla) instead."
+        : "BeeZilla or one of the person's agents that has a job can ask another of their agents, but only when what the person said is about that other agent (it names it, or is about its job), which this message is not.";
+    },
   },
   // ── BeeZilla the orchestrator: she makes new agents (orchestrate.ts) ──
   // Owner, 2026-11-23: "Bzilla is an orchestrator agent that can create new sub-agents itself,
@@ -717,7 +731,7 @@ function allowed(p: ToolPolicy, ctx: ToolContext): boolean {
   return (
     p.offered &&
     gateOpen(p, ctx) &&
-    !(ctx.lockdown && p.egress) &&
+    !(ctx.lockdown && (p.egress || p.lockdownReason)) &&
     !(ctx.documentsOnly && p.gate === "draft" && p.egress)
   );
 }
@@ -770,6 +784,7 @@ export function refusalFor(name: string, ctx: ToolContext): string | null {
   if (ctx.lockdown && policy.egress) {
     return `${name} is off in Lockdown — nothing leaves BeeZilla in that mode. The privacy control on the Talk bar switches it back.`;
   }
+  if (ctx.lockdown && policy.lockdownReason) return `${name} is off in Lockdown — ${policy.lockdownReason}`;
   if (policy.gate === "hive" && !allowed(policy, ctx)) {
     return `${name} is not available in this conversation — ${policy.withheldReason ?? "this conversation is not one that may ask."}`;
   }

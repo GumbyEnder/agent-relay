@@ -29,7 +29,10 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | Term | Means | Avoid |
 |---|---|---|
 | **Talk** | The header of every `/buzzy` page: the face, Talk to BeeZilla, the search bar, the places row | "chat bar", "chat page" |
+| **dictation** | Talk to BeeZilla: your words collect in the box and you send them (`docs/beezilla/LIVE-VOICE.md`) | "voice mode" |
+| **Live voice** | The spoken conversation the wave button starts: the microphone stays open while BeeZilla talks, a pause sends, and you can talk over it. **Live** on the button | "full duplex" in UI copy, "voice mode" |
 | **Idea Board** | Where BeeZilla's work is drawn as it happens; anything can be dragged onto it | "whiteboard", "canvas" (old names) |
+| **bounding box** | The middle of the Idea Board's endless canvas: the part on screen when a board opens, with the Chat card in focus. The canvas goes on in every direction from it; the How it works box waits outside it, at the top left (`boundingBoxOf` in `whiteboard.js`, `docs/decisions/the-bounding-box.md`) | "viewport", "home area", "start area", "frame" |
 | **places row** | Inspiration, History, Library, Memory, Experts, Recipes, Planner, Sketch, Music studio, What BeeZilla can do, Download, Honey, Publish | "menu", "nav" in UI copy |
 | **Planner** | The page (`/buzzy/planner`) that lists the person's scheduled jobs and lets them turn one off or delete it; one view over `buzzy_scheduled_jobs`, not a second scheduler | "scheduler", "automations" |
 | **scheduled job** | A repeating instruction BeeZilla runs for one person (daily, weekly or monthly); every run lands as a draft for approval, never a sent thing | "reminder" for the stored thing (a reminder is what the person asks for), "cron job" |
@@ -38,13 +41,15 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **Team account** | The account chosen in the account menu or Share → Selected team: My account or an active team. The browser remembers it for team management, document review and outbound approvals. Joining a team never changes the choice; profile, billing and other personal settings remain yours | "company", "colony" for an account |
 | **recipe** | A saved, re-runnable chain of steps made on the Idea Board | "workflow", "template" in UI copy |
 | **Honey Drops** | BeeZilla's credits; the place where they live is called **Honey** | "credits", "tokens" in UI copy |
-| **modes** | Open (green), Advocate (yellow), Lockdown (red): what may leave BeeZilla and be shared. Everyone starts on Advocate; Open asks first (`docs/decisions/the-modes-do-what-they-say.md`) | "privacy setting" alone |
+| **modes** | Open (green), Advocate (yellow), Lockdown (red): what may leave BeeZilla and be shared. Everyone starts on Advocate; Open asks first (`docs/decisions/the-modes-do-what-they-say.md`). What Lockdown still sends: `docs/decisions/lockdown-reaches-only-the-ai-that-answers.md`. The app on a computer and the website each keep their own mode | "privacy setting" alone |
+| **sorting** | Leaving private conversations out before Advocate compares anything, by fixed rules on BeeZilla's own server (`privacySort.ts`). What the rules find private, or can't place, leaves the whole conversation out; the answer is never kept or shown. They are rules and can miss something private, so never say that everything private is left out | "scanning", "classifying", "profiling" |
+| **speech AI** | The model that writes down what a person says and reads answers out loud (`asr.ts`, `voice.ts`). It runs on BeeZilla's own AI account, also when the person saved their own AI key. In Lockdown it never writes the answer, and with an own key it runs on that key's account or voice is off (`voiceAccount.ts`) | "the AI that answers", "transcriber" in UI copy |
 | **build on** | Copy a board someone shares in Open into your own account, as a new conversation | "fork", "remix" in UI copy |
 | **send back** | Offer a board's owner what you added or improved on your copy; they accept or decline. Removals are never sent | "pull request", "merge" in UI copy |
 | **the cloud** | The person's BeeZilla account on the website (beezilla.net), as seen from the BeeZilla app on a computer | "server", "remote", "sync server" in UI copy |
 | **this computer** | The BeeZilla app on the person's computer (`BZ_RUNTIME=local`) and what it keeps | "local version", "client", "device" in UI copy |
 | **Chat card** | The card on the Idea Board that holds the chat with BeeZilla (id `chat`) | "conversation card", "Conversation" in UI copy |
-| **How it works box** | The small card beside the Chat card that draws each command's real steps and model calls (`boardTrace.ts`, `board-trace.js`) | "trace", "orchestration view" in UI copy |
+| **How it works box** | The small card outside the bounding box, joined to the Chat card by a yellow line, that draws each command's real steps and model calls (`boardTrace.ts`, `board-trace.js`) | "trace", "orchestration view" in UI copy |
 | **inference** | One call to an AI model: drawn as a blue striped line from the model into the step it answered | "LLM call", "completion" in UI copy |
 | **the BeeZilla folder** | Documents › BeeZilla in the BeeZilla app on a computer: everything BeeZilla keeps, as files laid out like Memory (`localFolder.ts`) | "export", "mirror", "cache" in UI copy |
 | **comes down** | What happens by itself to everything in the cloud: it arrives on every linked computer (`docs/beezilla/CLOUD-SYNC.md`) | "sync" alone, "download" |

@@ -15,7 +15,7 @@
  */
 import type { Sql } from "@/lib/db";
 import {
-  IN_WORK, LIMITS, cautionsIn, clean, feeOf, giveawayWords, giveaways, goodsPrint, ordersAnAi, shorten, type Card, type DealView, type Goods, type GoodsKind, type Offer, type TalkSide,
+  IN_WORK, LIMITS, cautionsIn, clean, feeOf, giveawayWords, giveaways, goodsPrint, honeyOn, ordersAnAi, shorten, type Card, type DealView, type Goods, type GoodsKind, type Offer, type TalkSide,
 } from "@/lib/hive/public";
 import {
   addGoal, answered, askToOffer, goalsOf, lessThan, named, ownWordsFor, startTalk, talksOf, wordsFor, wordsIn, wordsPrint, type Goal, type Limits, type OwnTalk, type Round,
@@ -243,6 +243,7 @@ export function sameKind(g: Pick<Goal, "side" | "kind">, c: Pick<Card, "kind">):
 
 // ── work: somebody needs one piece, and the person is good at that ───────
 
+/** With Honey Drops switched off a card that is open to any offer has nothing to give for a piece, so only swaps are left. */
 const PRICE_OF_WORK = 15;
 /** Pieces asked about or being made at once, and new ones in a day: this is their AI, and their attention. */
 const AT_ONCE = 2, A_DAY = 3;
@@ -267,7 +268,7 @@ export async function roomForWork(r: Round): Promise<((c: Card) => boolean) | nu
 }
 /** What they would give for it, as their card says. Null: nothing the person would have their AI work for. */
 function given(c: Card): Pick<Limits, "honey" | "swap" | "least"> | null {
-  const honey = c.terms.honey ?? (c.terms.open && !c.terms.swap ? PRICE_OF_WORK : null);
+  const honey = honeyOn() ? c.terms.honey ?? (c.terms.open && !c.terms.swap ? PRICE_OF_WORK : null) : null;
   if (honey) return { honey, swap: null, least: Math.ceil(honey * 0.6) };
   return c.terms.swap && c.terms.swap.length >= 4 ? { honey: null, swap: named(c.terms.swap) } : null;
 }
@@ -337,6 +338,7 @@ export async function stepWork(r: Round, g: Goal): Promise<void> {
     if (Date.now() - new Date(g.createdAt).getTime() > 3 * 86_400_000) await r.setGoal(g.id, { state: "stopped", outcome: "There was no AI use left for it, so I didn't start." });
     return;
   }
+  if (!(await r.pace.room("talk"))) return;
   try { await startTalk(r, g, g.limits.card); } catch (e) {
     if (!(e instanceof HiveNo) || e.code !== "no_card") throw e;
     await r.setGoal(g.id, { state: "stopped", outcome: "They don't need it any more. Nothing was made." });

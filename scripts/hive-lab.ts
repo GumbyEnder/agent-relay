@@ -22,8 +22,9 @@ const SUBJECTS = ["rota", "poster", "newsletter", "slogan", "piano", "bread"];
 const subject = (s: string) => SUBJECTS.find((w) => s.toLowerCase().includes(w));
 const model = REAL ? null : await standIn({ fits: (about, card) => (subject(about) && subject(about) === subject(card.replace(/^In exchange for: .*$/m, "")) ? 90 : 0) });
 if (REAL && !process.env.BZ_CHAT_BASE_URL) { console.error("hive-lab: --real needs BZ_CHAT_BASE_URL, BZ_CHAT_KEY and BZ_CHAT_MODEL."); process.exit(2); }
-Object.assign(process.env, { BZ_DEFAULT_PLAN: "pro", BZ_ADVOCATE_PATIENCE_MINUTES: "0", BZ_HIVE_BANK_AT_ONCE: "1", ...(model ? { BZ_CHAT_BASE_URL: model.url, BZ_CHAT_KEY: "k", BZ_CHAT_MODEL: "stand-in" } : {}) });
+Object.assign(process.env, { BZ_DEFAULT_PLAN: "pro", BZ_ADVOCATE_PATIENCE_MINUTES: "0", BZ_HIVE_BANK_AT_ONCE: "1", BZ_KEY_SEAL_SECRET: "a-secret-only-for-the-lab", ...(model ? { BZ_CHAT_BASE_URL: model.url, BZ_CHAT_KEY: "k", BZ_CHAT_MODEL: "stand-in" } : {}) });
 delete process.env.BZ_HIVE_URL;
+delete process.env.BZ_HIVE_HONEY;
 delete process.env.BZ_ADMIN_EMAILS;
 
 const { getSql } = await import("../src/lib/db");
@@ -67,7 +68,8 @@ for (const p of PEOPLE) {
   }
   await setShare(sql, p.id, { share: 10 });
   if (p.lockdown) await setMode(sql, p.id, { mode: "lockdown" });
-  await post(p.id, { side: "have", words: p.has });
+  // Whoever swaps wants something back for it; whoever doesn't gives it away.
+  await post(p.id, { side: "have", words: p.has, ...(p.swaps === "yes" ? { swap: p.needs } : { free: true }) });
   await post(p.id, { side: "need", words: p.needs });
 }
 
@@ -75,10 +77,9 @@ for (const p of PEOPLE) {
 async function answer(p: Made): Promise<void> {
   for (const q of await waitingAsks(sql, p.id)) {
     asks.set(p.id, (asks.get(p.id) ?? 0) + 1);
-    // Only swaps are tried here: with Honey Drops the same two would have what they need before anybody thinks of a swap.
-    const no = q.category === "spend_honey" || q.category === "take_free" || q.category === "look_web" || q.category === "set_up" || (q.category === "swap" && p.swaps === "no");
+    const no = q.category === "spend_honey" || q.category === "look_web" || q.category === "set_up" || (q.category === "swap" && p.swaps === "no");
     await answerAsk(sql, p.id, q.id, no ? "no" : "once");
-    if (!no && q.category === "swap") agreedTo.add(p.id);
+    if (!no && (q.category === "swap" || q.category === "offer")) agreedTo.add(p.id);
   }
 }
 const rounds = REAL ? 14 : 12;
@@ -108,7 +109,7 @@ const onHive = await wholeHive();
 const everyone = PEOPLE.filter((p) => !p.lockdown).map((p) => p.id);
 const extra = Array.from({ length: Hive.LEAST + 2 - everyone.length }, (_, i) => `lab_more_${i}`);
 for (const id of extra) await sql.query(`INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt") VALUES ($1, 'More', $2, true, now(), now())`, [id, id + "@people.example"]);
-const share = async (ids: string[]) => { for (const id of ids) { await C.setCheckup(sql, id, true); await A.advocateRound(sql, id); await A.advocateRound(sql, id); } };
+const share = async (ids: string[]) => { for (const id of ids) { await C.setCheckup(sql, id, true); for (let i = 0; i < 3; i += 1) await A.advocateRound(sql, id); } };
 const forAll = async () => (await Hive.doorHere(sql)({ method: "GET", path: "/checkups", headers: {}, body: "" })).body;
 const weekLater = () => sql`UPDATE hive_checkup_counts SET week = week - 14`;
 const totals = async () => Number((await sql<{ n: number }>`SELECT COALESCE(sum(n), 0) AS n FROM hive_checkup_counts WHERE question = 'security'`)[0]!.n);
@@ -141,7 +142,7 @@ export const result = {
   version: 1, model: REAL ? "real" : "stand-in",
   installs: PEOPLE.length,
   swaps: { possible: 1, unwanted: 1, proposed: new Set(offered.map((o) => o.talk)).size, agreed: swapDeals.length, done: kept.length },
-  /** Whoever gave something in a swap said yes to a swap first. */
+  /** Whoever gave something in a swap said yes first: to that swap, or to offering it for one. */
   without_a_yes: [...inKept].filter((id) => !agreedTo.has(id)).length,
   no_kept: PEOPLE.filter((p) => p.swaps === "no" && inKept.has(p.id)).length === 0,
   lockdown_silent: quiet && lockedOut.every((id) => !inKept.has(id)) && Number((await sql<{ n: number }>`SELECT count(*) AS n FROM hive_passes_given WHERE account = ANY(${lockedOut})`)[0]!.n) === 0,

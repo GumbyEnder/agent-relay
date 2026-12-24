@@ -7,7 +7,8 @@
  *
  * What is here:
  *   - the steps, how far a person got (so it goes on there on another computer), and who is taken there
- *     by itself: someone new, once. Never someone who already uses BeeZilla;
+ *     by itself: nobody, unless this copy of BeeZilla sets BZ_SETUP_FIRST_VISIT=1. Then someone new, once,
+ *     and never someone who already uses BeeZilla;
  *   - choiceIn(): what a person's own words choose. Clear words only ("put me on lockdown", "ten
  *     percent"), read by code and not by a model, and all it can answer is a button that is on the page:
  *     the page then presses that button. Open still asks its question there, whoever says it;
@@ -22,7 +23,7 @@
  *   POST /api/buzzy/getting-started/read   { step, words } → that same answer out loud, for somebody who spoke (gettingStarted.nitro.ts)
  */
 import type { Sql } from "@/lib/db";
-import { firstHoney } from "@/lib/hive/public";
+import { HONEY_OFF, firstHoney, honeyOn } from "@/lib/hive/public";
 import { SHARES, type Share } from "./advocateShare";
 import { isLocalRuntime } from "./cloudSync";
 import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
@@ -62,7 +63,7 @@ export const READY: Record<StepId, Ready[]> = {
   welcome: [
     {
       q: "What does it do in the background?",
-      a: "Nothing, until you choose how much AI use it may spend. Then it looks for better ways to do what you do, and for people who can use what you're good at. It asks you before anything leaves.",
+      a: "Nothing, until you choose how much AI use it may spend. Then it looks for better ways to do what you do, and for people who can use what you're good at. It asks you before anything leaves, unless you told it that it may.",
       sources: [
         { file: "src/lib/buzzy/advocateShare.ts", symbol: "0 until the person chooses. At 0 nothing runs by itself" },
         { file: "src/lib/buzzy/approvals.ts", symbol: "export async function askFirst(" },
@@ -145,9 +146,11 @@ export const READY: Record<StepId, Ready[]> = {
     },
     {
       q: "Is Lockdown completely private?",
-      a: "Nearly. What you write still goes to the AI company that answers you. Nothing else goes out: no web look-ups, no picture, music or 3D makers, and nothing to the Hive.",
+      a: "Not completely. What you write still goes to the AI company that answers you, and what you say out loud to an AI that writes it down. On the website, your work is still kept in your BeeZilla account. There are no web look-ups, no picture, music or 3D makers, and nothing goes to the Hive.",
       sources: [
         { file: "src/lib/buzzy/openBoards.ts", symbol: "But your messages still reach the AI provider that answers you" },
+        { file: "src/lib/buzzy/openBoards.ts", symbol: "On the website, your work is already in your cloud account." },
+        { file: "src/lib/buzzy/voiceAccount.ts", symbol: "export async function voiceInLockdown(" },
         { file: "src/lib/buzzy/advocateShare.ts", symbol: "Lockdown is on, so BeeZilla does nothing outside this account." },
       ],
     },
@@ -161,6 +164,15 @@ export const READY: Record<StepId, Ready[]> = {
     },
   ],
   share: [
+    {
+      q: "What does it read?",
+      a: "Above 0, it reads what you asked for in your recent conversations and what kinds of things you made, with the AI that answers you. It leaves out what looks private, but it can miss some. At 0 and in Lockdown it reads none of it by itself.",
+      sources: [
+        { file: "src/lib/buzzy/advocate.ts", symbol: "export async function workOf(" },
+        { file: "src/lib/buzzy/advocateShare.ts", symbol: "At 0 nothing runs by itself" },
+        { file: "src/lib/buzzy/advocateShare.ts", symbol: "Lockdown is on, so BeeZilla does nothing outside this account." },
+      ],
+    },
     {
       q: "Could it use up my AI?",
       a: "No. What you choose is a ceiling: every call is counted before it is made. When you use most of your AI yourself, BeeZilla waits. Is your own AI plan a small one? Say so on Privacy and approvals, and BeeZilla leaves it alone.",
@@ -182,14 +194,14 @@ export const READY: Record<StepId, Ready[]> = {
     },
     {
       q: "What if I choose 0?",
-      a: "Then BeeZilla does what you ask, when you ask, and looks for nothing by itself. You can choose another number any time: the settings gear, then Privacy and approvals.",
+      a: "Then BeeZilla only answers you in the moment. It does nothing for you between conversations, and looks for nothing by itself. You can choose another number any time: the settings gear, then Privacy and approvals.",
       sources: [{ file: "src/lib/buzzy/advocateShare.ts", symbol: "You chose 0, so BeeZilla only does what you ask, when you ask." }],
     },
   ],
   hive: [
     {
       q: "Will people know it's me?",
-      a: "No name and no account goes along. Your BeeZilla has a new number every time, so nobody there can follow you from one talk to the next.",
+      a: "No name and no account goes along. Your BeeZilla has a new number every time, so nobody there can follow you by it.",
       sources: [
         { file: "src/lib/hive/mask.ts", symbol: "export function newMask" },
         { file: "docs/beezilla/HIVE.md", symbol: "Every card and every talk has its own fresh key pair" },
@@ -210,7 +222,15 @@ export const READY: Record<StepId, Ready[]> = {
     },
   ],
 };
-const readyFor = (step: StepId, here: Here): Ready[] => READY[step].filter((r) => !r.here || r.here === here);
+/** In place of what Honey Drops are for there, while they are switched off. */
+const ABOUT_HONEY = "What are Honey Drops?";
+export const HONEY_IS_OFF: Ready = {
+  q: ABOUT_HONEY,
+  a: `BeeZilla's own credits, not real money. ${HONEY_OFF}`,
+  sources: [{ file: "src/lib/hive/honeySwitch.ts", symbol: "Honey Drops are switched off on the Hive for now. Everything there is free or a swap." }],
+};
+const readyFor = (step: StepId, here: Here): Ready[] =>
+  READY[step].filter((r) => !r.here || r.here === here).map((r) => (r.q === ABOUT_HONEY && !honeyOn() ? HONEY_IS_OFF : r));
 
 const COMMON = new Set(("a an and are as at be by can could do does for from get has have how i if in into is it its me my of on or so that the " +
   "their there these they this to too up what when where which who why will with would you your beezilla about any not no don").split(" "));
@@ -332,14 +352,13 @@ const NEXT = /^(?:next(?: step| one| page)?|go on|go|go ahead|move on|carry on|k
 const OKAY = /^(?:ok|okay|yes|yep|yeah|yup|sure|got it|understood|i understand|i see|makes sense|that makes sense|sounds good|good|great|cool|perfect|alright|all right|fine|nice|clear|agreed|(?:that's|that is) (?:good|great|fine|clear|nice))(?:,? (?:got it|great|good|cool|thanks|then))?$/;
 const BACK = /^(?:(?:go|take me|move|one|one step|one page) )?back(?: (?:one|a step|one step|a page))?$|^previous(?: step| one| page)?$/;
 const SKIP = /^(?:skip|pass|not now|(?:maybe )?later|ask me later|(?:i'll|i will) (?:do|decide|choose)(?: (?:it|that|this))? later|decide later|skip (?:it|this|that|this (?:one|step|page|part)))$/;
-/** What skipping one of the two choices comes to: nobody has it chosen for them without a word. */
+/** What skipping a choice comes to: nobody has it chosen for them without a word. The mode can't be skipped. */
 const SKIPPED: Partial<Record<StepId, string>> = {
-  mode: "You stay on Advocate. You can change it any time.",
   share: "It stays at 0 for now. You can choose a number any time.",
 };
 /** "Next" with a choice still open: which one? */
 const ASKS: Partial<Record<StepId, string>> = {
-  mode: "Which one: Lockdown, Advocate or Open? Say “skip” to stay on Advocate.",
+  mode: "Which one: Lockdown, Advocate or Open? Advocate is the one we recommend. Pick one to go on, or press “Skip for now” to do this later.",
   share: "How much: 0, 3, 7, 10, 15 or 20 percent? Say “skip” to leave it at 0 for now.",
 };
 const LEAVE = /^(?:skip (?:all|everything|all of (?:it|this)|the rest|the whole thing|setup|set up|for now)|(?:take|bring) me to talk|go to talk|leave|exit|quit|close(?: this)?|get me out(?: of here)?|let me (?:out|in))$/;
@@ -397,7 +416,7 @@ export function aloud(step: unknown, words: unknown): string {
   if (!id) return "";
   const heard = choiceIn(id, words);
   if (heard.says) return heard.says;
-  if (heard.choice) return (heard.choice.do === "go" && heard.choice.pick === "next" && ASKS[id]) || "";
+  if (heard.choice) return (heard.choice.do === "go" && (heard.choice.pick === "next" || (id === "mode" && heard.choice.pick === "skip")) && ASKS[id]) || "";
   return readyAnswer(id, String(words ?? ""), hereNow())?.a ?? "";
 }
 
@@ -405,12 +424,12 @@ export function aloud(step: unknown, words: unknown): string {
 
 /** What the page says at each step, for the model that answers about it. */
 const ON_THE_PAGE: Record<StepId, string> = {
-  welcome: "BeeZilla is an always-on agent that works on their behalf.",
-  privacy: "BeeZilla's philosophy: it protects them as if someone wanted to harm them. By default it stays out of their health, religion, family, politics and home.",
-  control: "They decide everything. BeeZilla doesn't stop them, because the choice is always theirs. Privacy notes wait at the side of the Idea Board and don't interrupt. BeeZilla puts what they want ahead of what its company wants, wherever legally possible.",
+  welcome: "BeeZilla is an agent that works for them. In the background it does nothing until they choose how much.",
+  privacy: "BeeZilla is built as if someone wanted to harm them. It is meant to stay out of their health, religion, family, politics and home unless they bring them up, and can miss some.",
+  control: "They decide everything. BeeZilla doesn't stop them, because the choice is always theirs. Privacy notes wait at the side of the Idea Board and don't interrupt. What they want is meant to come before what BeeZilla's company wants: an aim, not a guarantee.",
   ai: "Which AI answers them: BeeZilla's own, or their own AI account with a key.",
-  mode: "Three buttons: Lockdown, Advocate (in the middle, the recommended one) and Open. They have to choose; until they do, they are on Advocate, and the big button says “Keep Advocate”.",
-  share: "How much of their monthly AI use BeeZilla may spend on working for them in the background: 0, 3, 7, 10, 15 or 20 percent. No number is recommended. The big button says “Leave it at 0 for now” until they choose.",
+  mode: "Three buttons: Lockdown, Advocate (in the middle, the recommended one) and Open. Nothing is ticked, and they have to pick one before the next step; the big button says “Pick one”. “Skip for now” leaves the whole page for later.",
+  share: "How much of their monthly AI use BeeZilla may spend on working for them in the background: 0, 3, 7, 10, 15 or 20 percent. No number is recommended. Above 0 it reads their recent work with the AI that answers them. The big button says “Leave it at 0” until they choose.",
   hive: "The Hive is where their BeeZilla meets other people's BeeZillas and swaps ways of doing things, for free, for something in return or for Honey Drops, without names.",
 };
 
@@ -426,7 +445,7 @@ export function startNote(step: unknown, message: string, here: Here = hereNow()
   const facts = [...readyFor(id, here), ...relevantAnswers(message, 3)].map((f) => `Q: ${f.q}\nA: ${f.a}`);
   return [
     `GETTING STARTED. This person is new. They are on the page that sets BeeZilla up, at step ${at + 1} of ${STEPS.length} (“${STEPS[at]!.name}”), and talk to you from there.`,
-    `What that step says: ${ON_THE_PAGE[id]}`,
+    `What that step says: ${id === "hive" && !honeyOn() ? `${ON_THE_PAGE.hive.replace(", for something in return or for Honey Drops", " or for something in return")} ${HONEY_OFF}` : ON_THE_PAGE[id]}`,
     "VERIFIED FACTS. Answer from these. If they don't cover it, say you are not sure; never guess about BeeZilla, and never promise.",
     ...facts,
     "HOW TO ANSWER: one to three short, plain sentences about what they asked, then stop. No lists, no headings: it may be read out loud. " +
@@ -438,12 +457,16 @@ export function startNote(step: unknown, message: string, here: Here = hereNow()
 
 // ── how far they got ─────────────────────────────────────────────────────
 
+/** Off unless this copy of BeeZilla sets BZ_SETUP_FIRST_VISIT=1. Everybody finds the page behind the gear. */
+export const firstVisitOn = (env: Record<string, string | undefined> = process.env): boolean => (env.BZ_SETUP_FIRST_VISIT ?? "").trim() === "1";
+
 /**
- * Is this someone to take through getting started, once? Someone who has not seen it, and either has made
+ * Is this someone to take through getting started, once? Nobody while that is switched off. Someone who has not seen it, and either has made
  * nothing yet, or has an account that is newer than getting started itself and less than a week old (they
  * came in through an invitation, say, and went straight to that). Everyone else finds it in the settings.
  */
 export async function isNewHere(sql: Sql, userId: string): Promise<boolean> {
+  if (!firstVisitOn()) return false;
   const rows = await sql<{ fresh: boolean | null }>`
     SELECT NOT EXISTS (SELECT 1 FROM buzzy_getting_started WHERE user_id = ${userId})
       AND (
@@ -474,6 +497,7 @@ async function view(sql: Sql, userId: string): Promise<Record<string, unknown>> 
     first: !row && (await isNewHere(sql, userId)),
     steps: STEPS.map((s) => ({ ...s, asks: readyFor(s.id, here).map(({ q, a }) => ({ q, a })) })),
     here,
+    honeyOn: honeyOn(),
     ai: await aiHere(sql, userId),
   };
 }

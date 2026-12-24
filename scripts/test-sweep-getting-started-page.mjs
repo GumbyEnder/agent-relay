@@ -142,24 +142,30 @@ const START = "/api/buzzy/getting-started", MODE = "/api/buzzy/privacy", SHARE =
 // ── from the first step to the last, with a finger ───────────────────────
 {
   const p = await open({ first: true });
-  check("it opens on the first step, with seven connected arrows", p.title() === "BeeZilla is always on, and works on your behalf." && p.q(".gs-steps.bz-chain").children.length === 7);
+  check("it opens on the first step, with seven connected arrows", p.title() === "BeeZilla is an agent that works for you." && !/always on/.test(p.root.textContent) && p.q(".gs-steps.bz-chain").children.length === 7);
   check("somebody new is written down at once, so they are never sent here again", JSON.stringify(p.sent("PUT", START)) === '[{"step":"welcome"}]');
   check("the arrows say where you are", p.q('[aria-current="step"]').getAttribute("aria-label") === "Step 1 of 7: Welcome");
   await p.press(".gs-go");
-  check("Next goes on, and the title takes the focus", /protects you/.test(p.title()) && p.doc.activeElement === p.q(".gs-title"));
+  check("Next goes on, and the title takes the focus", /as if someone wanted to harm you/.test(p.title()) && /is meant to stay out of/.test(p.root.textContent) && /can miss some/.test(p.root.textContent) && p.doc.activeElement === p.q(".gs-title"));
   await p.press(".gs-go");
   const control = p.root.textContent;
-  check("the owner's sentence, and no promise to warn", control.includes("It won’t stop you, because the choice is always yours.") && !/will (?:tell|warn)/i.test(control));
+  check("the owner's sentence, and no promise to warn", control.includes("It won’t stop you, because the choice is always yours.") && !/will (?:tell|warn)|wherever legally/i.test(control) && /not a guarantee/.test(control));
   await p.press(".gs-go");
   check("the AI step can be passed at once on the website", p.title().includes("Which AI") && p.root.textContent.includes("already works here. You can skip this step.") && p.go() === "Next");
   await p.press(".gs-go");
-  check("the mode has to be chosen: the big button says what going on comes to", p.go() === "Keep Advocate" && p.q(".gs-go").classList.contains("is-skip") && !p.q('[aria-pressed="true"]'));
+  check("the mode has to be chosen: the big button says so, and nothing is ticked", p.go() === "Pick one" && p.q(".gs-go").classList.contains("is-skip") && !p.q('[aria-pressed="true"]'));
   check("Lockdown, Advocate, Open, with Advocate in the middle and recommended", p.root.querySelectorAll(".gs-modes button").map((b) => b.getAttribute("data-mode")).join() === "lockdown,advocate,open" && p.q('[data-mode="advocate"]').textContent.includes("Recommended"));
+  await p.press(".gs-go");
+  check("going on without one says what is missing, and stays", /How private/.test(p.title()) && /Pick one of these first/.test(p.q(".gs-bad").textContent) && p.sent("PUT", MODE).length === 0);
+  await p.press(p.root.querySelectorAll(".gs-steps button")[6]);
+  check("so do the arrows across the top", /How private/.test(p.title()) && p.sent("PUT", START).every((b) => b.step !== "hive"));
   await p.press('[data-mode="advocate"]');
+  check("and once one is picked the reminder is gone", !p.q(".gs-bad"));
   check("choosing the one it already was still counts as choosing", p.sent("PUT", MODE)[0].mode === "advocate" && p.go() === "Next" && p.q('[data-mode="advocate"]').getAttribute("aria-pressed") === "true");
   check("Talk's privacy button hears of it", p.calls.some((c) => c[0] === "event" && c[1] === "bz:privacy" && c[2].mode === "advocate"));
   await p.press(".gs-go");
-  check("the six shares, none of them recommended", p.root.querySelectorAll(".gs-shares button").map((b) => b.textContent).join() === "0%,3%,7%,10%,15%,20%" && !/recommend/i.test(p.q(".gs-step").textContent) && p.go() === "Leave it at 0 for now");
+  check("the six shares, none of them recommended", p.root.querySelectorAll(".gs-shares button").map((b) => b.textContent).join() === "0%,3%,7%,10%,15%,20%" && !/recommend/i.test(p.q(".gs-step").textContent) && p.go() === "Leave it at 0");
+  check("it says that above 0 it reads their work, and what 0 comes to, before anything is pressed", /Above 0, it reads your recent work with the AI that answers you/.test(p.root.textContent) && /only|in the moment/.test(p.q(".gs-means").textContent) && /nothing for you between conversations/.test(p.q(".gs-means").textContent));
   await p.press(p.button("0%"));
   check("0 brings its warning", p.sent("PUT", SHARE)[0].share === 0 && p.q(".gs-warning").textContent === "Warned at 0" && p.go() === "Next");
   await p.press(p.button("10%"));
@@ -170,12 +176,20 @@ const START = "/api/buzzy/getting-started", MODE = "/api/buzzy/privacy", SHARE =
   check("done: what they chose, and only the Honey Drops that were given", p.sent("PUT", START).at(-1).done === true && p.root.textContent.includes("100 Honey Drops to start with") && p.q("a.gs-go").getAttribute("href") === "/buzzy/talk");
 }
 {
-  const p = await open({ step: "hive", over: { ["PUT " + START]: () => ({ ok: true, honey: { given: 0, balance: 40 } }) } });
+  const p = await open({ step: "hive", saved: true, over: { ["PUT " + START]: () => ({ ok: true, honey: { given: 0, balance: 40 } }) } });
   await p.press(".gs-go");
   check("the second time no gift is mentioned", p.title() === "You’re ready." && !/Honey Drops/.test(p.root.textContent));
 }
 {
-  const p = await open({ step: "share" });
+  const plain = await open({ step: "hive", saved: true });
+  check("Honey Drops are named only where the server says they are on", !/for Honey Drops/.test(plain.root.textContent));
+  const on = await open({ step: "hive", saved: true, over: { "GET /api/buzzy/getting-started": () => ({ ok: true, step: "hive", done: false, first: false, here: "website", honeyOn: true, ai: { ready: true, own: false, ends: null }, steps: STEPS.map(([id, name]) => ({ id, name, asks: [] })) }) } });
+  check("the Hive's step says what is given for something", /or for Honey Drops\./.test(on.root.textContent));
+  const off = await open({ step: "hive", saved: true, over: { "GET /api/buzzy/getting-started": () => ({ ok: true, step: "hive", done: false, first: false, here: "website", honeyOn: false, ai: { ready: true, own: false, ends: null }, steps: STEPS.map(([id, name]) => ({ id, name, asks: [] })) }) } });
+  check("switched off, it names no Honey Drops, in words or in the picture", /for free or for something back\./.test(off.root.textContent) && !/honey/i.test(off.root.textContent.replace(/honeycomb/gi, "")) && !/honey between/.test(off.q(".gs-comb").getAttribute("aria-label")) && off.root.querySelectorAll(".gs-cell").length === 9, off.root.textContent);
+}
+{
+  const p = await open({ step: "share", saved: true });
   check("it goes on where they stopped", p.title().includes("How much AI use") && p.sent("PUT", START).length === 0);
   await p.press(".gs-go");
   check("skipping a choice chooses nothing", p.title().includes("help each other") && p.sent("PUT", SHARE).length === 0);
@@ -184,25 +198,44 @@ const START = "/api/buzzy/getting-started", MODE = "/api/buzzy/privacy", SHARE =
 }
 
 {
-  const p = await open({ step: "mode" });
-  await p.press(".gs-go");
-  check("“Keep Advocate” is a choice: it is saved, and goes on", JSON.stringify(p.sent("PUT", MODE)) === '[{"mode":"advocate"}]' && p.title().includes("How much AI use"));
+  // Whoever stopped further on without a mode comes back to it; an arrow leads there too.
+  const back = await open({ step: "share" });
+  check("nothing after the mode opens before one is picked", back.title().includes("How private") && back.sent("PUT", MODE).length === 0);
+  const early = await open({ step: "welcome" });
+  await early.press(early.root.querySelectorAll(".gs-steps button")[5]);
+  check("an arrow past it stops at it", early.title().includes("How private") && JSON.stringify(early.sent("PUT", START)) === '[{"step":"mode"}]');
+  await early.press(early.button("Skip for now"));
+  check("and the page can still be left for later, with nothing chosen", early.doc.went.at(-1) === "/buzzy/talk" && early.sent("PUT", MODE).length === 0);
   const off = await open({ step: "mode", over: { ["PUT " + MODE]: () => [500, { ok: false }] } });
+  await off.press('[data-mode="lockdown"]');
+  check("a mode that can't be saved is not shown as chosen", !off.q('.gs-modes [aria-pressed="true"]') && off.log().length === 1);
   await off.press(".gs-go");
-  check("and nobody is held when that can't be saved", off.title().includes("How much AI use"));
+  check("and nobody is held for it", off.title().includes("How much AI use"));
   const blind = await open({ step: "mode", over: { ["GET " + MODE]: () => [500, { ok: false }] } });
   check("a mode the page doesn't know isn't named", blind.go() === "Skip this");
   await blind.press(".gs-go");
   check("nor saved", blind.sent("PUT", MODE).length === 0 && blind.title().includes("How much AI use"));
 }
 {
-  const skip = { ok: true, choice: { do: "go", pick: "skip" }, says: "You stay on Advocate." };
+  const skip = { ok: true, choice: { do: "go", pick: "skip" }, says: "", asks: "Which one?" };
   const p = await open({ step: "mode", heard: { skip } });
   await p.say("skip");
-  check("“skip” on the mode says what that comes to", p.title().includes("How much AI use") && p.log().at(-1) === "You stay on Advocate.");
+  check("“skip” is no way past the mode: it asks which one", p.title().includes("How private") && p.log().at(-1) === "Which one?");
   const set = await open({ step: "mode", saved: true, mode: "lockdown", heard: { skip } });
   await set.say("skip");
-  check("but not to somebody who chose already", set.log().length === 0 && set.sent("PUT", MODE).length === 0);
+  check("but it goes on for somebody who chose already", set.log().length === 0 && set.sent("PUT", MODE).length === 0 && set.title().includes("How much AI use"));
+}
+{
+  const web = await open({ step: "mode", saved: true, mode: "lockdown" });
+  check("Lockdown says who hears them and where their work stays, on the website", /speech AI/.test(web.q(".gs-note").textContent) && /still kept in your BeeZilla account/.test(web.q(".gs-note").textContent));
+  const own = await open({ step: "mode", saved: true, mode: "lockdown", here: "computer", ai: { ready: true, own: true, ends: null } });
+  check("and on a computer with a key of their own", /that company too when BeeZilla can use it for voice/.test(own.q(".gs-note").textContent) && /Nothing you make here goes up/.test(own.q(".gs-note").textContent));
+  // The browser's own listening sends the sound to the browser's maker.
+  for (const [name, more] of [["in Lockdown", { saved: true, mode: "lockdown" }], ["with the mode unknown", { over: { ["GET " + MODE]: () => [500, { ok: false }] } }]]) {
+    const q = await open({ step: "mode", ears: true, ...more });
+    await q.press(".gs-mic");
+    check(`${name} the browser's own listening is never used`, !q.heard.on && q.heard.rec === null);
+  }
 }
 
 // ── who speaks is spoken to ──────────────────────────────────────────────
@@ -210,14 +243,14 @@ const START = "/api/buzzy/getting-started", MODE = "/api/buzzy/privacy", SHARE =
   const b64 = Buffer.from(new Int16Array([0, 16384, -32768, 32767]).buffer).toString("base64");
   const frames = (...list) => list.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join("");
   const READ = START + "/read", CHAT = "/api/buzzy/chat";
-  const spoken = (more = {}) => open({ step: "mode", ears: true, heard: { "put me on lockdown": { ok: true, choice: { do: "mode", pick: "lockdown" }, says: "Lockdown it is." } },
+  const spoken = (more = {}) => open({ step: "mode", saved: true, ears: true, heard: { "put me on advocate": { ok: true, choice: { do: "mode", pick: "advocate" }, says: "Advocate it is." } },
     streams: { [READ]: frames(["audio", { b64, format: "pcm16" }], ["done", { ok: true }]), [CHAT]: frames(["text", { t: "**Bees** " }], ["text", { t: "are good" }], ["audio", { b64, format: "pcm16" }], ["done", { reply: "Bees are good." }]) }, ...more });
   const p = await spoken();
   const mic = () => p.q(".gs-mic").textContent + " " + p.q(".gs-mic").getAttribute("aria-pressed");
   await p.press(".gs-mic");
   check("Speak listens, and becomes Stop", mic() === "Stop true" && p.heard.on);
-  await p.hears("put me on lockdown");
-  check("said out loud, the answer is read out as well as written", p.log().at(-1) === "Lockdown it is." && JSON.stringify(p.sent("POST", READ)) === '[{"step":"mode","words":"put me on lockdown"}]' && p.played.length === 1);
+  await p.hears("put me on advocate");
+  check("said out loud, the answer is read out as well as written", p.log().at(-1) === "Advocate it is." && JSON.stringify(p.sent("POST", READ)) === '[{"step":"mode","words":"put me on advocate"}]' && p.played.length === 1);
   check("the sound is what was sent", p.played[0].data.join() === "0,0.5,-1,0.999969482421875" && p.played[0].rate === 24000, p.played[0].data.join());
   check("while it talks the button is Stop", mic() === "Stop true" && /Press Stop/.test(p.q(".gs-hint").textContent));
   await p.press(".gs-mic");
@@ -231,12 +264,12 @@ const START = "/api/buzzy/getting-started", MODE = "/api/buzzy/privacy", SHARE =
   await p.press(".gs-go");
   check("going on stops it", p.played[2].stopped);
   const typed = await spoken();
-  await typed.press(".gs-mic"); await typed.hears("put me on lockdown"); typed.played[0].end();
-  await typed.say("put me on lockdown"); await typed.say("what is a bee");
+  await typed.press(".gs-mic"); await typed.hears("put me on advocate"); typed.played[0].end();
+  await typed.say("put me on advocate"); await typed.say("what is a bee");
   check("who types reads: no sound, even after having spoken", typed.sent("POST", READ).length === 1 && typed.played.length === 1 && !typed.sent("POST", CHAT)[0].voice);
   const mute = await spoken({ streams: {}, over: { ["POST " + READ]: () => [503, { ok: false, error: "No voice." }], ["POST " + CHAT]: () => [200, { reply: "Hi." }] } });
-  await mute.press(".gs-mic"); await mute.hears("put me on lockdown");
-  check("with no voice here the words are there, and nothing is said about it", mute.log().join() === "put me on lockdown,Lockdown it is." && mute.q(".gs-mic").textContent === "Speak");
+  await mute.press(".gs-mic"); await mute.hears("put me on advocate");
+  check("with no voice here the words are there, and nothing is said about it", mute.log().join() === "put me on advocate,Advocate it is." && mute.q(".gs-mic").textContent === "Speak");
 }
 
 // ── Open always asks ─────────────────────────────────────────────────────
@@ -328,14 +361,15 @@ const START = "/api/buzzy/getting-started", MODE = "/api/buzzy/privacy", SHARE =
 {
   const file = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8");
   const css = file("public/buzzy/shapes.css");
-  check("one class draws them: a flat start, then an indent as deep as the point before it",
-    /\.bz-chain > :first-child \{ clip-path: polygon\(0 0, calc\(100% - var\(--bz-tip\)\) 0, 100% 50%, calc\(100% - var\(--bz-tip\)\) 100%, 0 100%\) !important; \}/.test(css) &&
+  check("one class draws them: a row that starts with a point outward, then an indent as deep as the point before it",
+    /\.bz-chain > :first-child \{ clip-path: polygon\(var\(--bz-tip\) 0, calc\(100% - var\(--bz-tip\)\) 0, 100% 50%, calc\(100% - var\(--bz-tip\)\) 100%, var\(--bz-tip\) 100%, 0 50%\) !important; \}/.test(css) &&
     /0 100%, var\(--bz-tip\) 50%\) !important;/.test(css) && /:where\(\.bz-chain\) \{ --bz-chain-tip/.test(css));
   // The focus ring: every corner stays inside the part, and each slanted line keeps `pad` from its edge.
   const points = vm.runInNewContext(`(${/function chainPoints\([\s\S]*?\n {2}\}/.exec(file("public/buzzy/shapes.js"))[0]})`);
-  const w = 120, h = 48, tip = 14, pad = 3, ring = points(w, h, tip, pad, false);
+  const w = 120, h = 48, tip = 14, pad = 3, ring = points(w, h, tip, pad, false), first = points(w, h, tip, pad, true);
   const away = ([x, y], [ax, ay], [bx, by]) => Math.abs((bx - ax) * (ay - y) - (ax - x) * (by - ay)) / Math.hypot(bx - ax, by - ay);
-  check("and the keyboard's ring follows the shape", ring.length === 6 && points(w, h, tip, pad, true).length === 5 &&
+  check("and the keyboard's ring follows the shape", ring.length === 6 && first.length === 6 &&
+    Math.abs(away(first[0], [tip, 0], [0, h / 2]) - pad) < 0.01 && Math.abs(away(first[5], [tip, 0], [0, h / 2]) - pad) < 0.01 && first[5][0] > 0 &&
     Math.abs(away(ring[1], [w - tip, 0], [w, h / 2]) - pad) < 0.01 && Math.abs(away(ring[2], [w - tip, 0], [w, h / 2]) - pad) < 0.01 &&
     Math.abs(away(ring[0], [0, 0], [tip, h / 2]) - pad) < 0.01 && Math.abs(away(ring[5], [0, 0], [tip, h / 2]) - pad) < 0.01, JSON.stringify(ring));
   const sw = /<div class="pp-slider bz-chain bz-chain-even"[\s\S]*?<\/div>/.exec(file("public/buzzy/talk.html"))?.[0] ?? "";

@@ -15,6 +15,7 @@ export { HiveClient, HiveNo, doorTo, type Answer, type Change, type CounterDoor,
 export { FIRST_HONEY, bankHoney, drawHoney, firstHoney, givePasses, honeyIn, passesLeft } from "./counter";
 export { fingerprint } from "./blind";
 export { CHANCE, LEAST, QUESTIONS, QUESTION_IDS, type Answers, type Question } from "./checkup";
+export { HONEY_OFF, HONEY_OFF_NO, honeyMost, honeyOn } from "./honeySwitch";
 export { maskName, maskNumber, newMask, type Mask } from "./mask";
 export { cautionsIn, goodsPrint, hiveRoute, hiveSweep, lookAt, type HiveReply, type HiveRequest } from "./server";
 export { oneEach, onlySoMany, textUpTo } from "./web";
@@ -27,7 +28,7 @@ export function doorHere(sql: Sql): HiveDoor {
     return hiveRoute(sql, { method, path, body, header: (n) => h.get(n.toLowerCase()) ?? null });
   };
 }
-/** The counter in this very process, for an account whose identity is already settled. */
-export function counterHere(sql: Sql, account: string): CounterDoor {
-  return (what, body) => (what === "passes" ? givePasses(sql, account, body) : what === "draw" ? drawHoney(sql, account, body) : bankHoney(sql, account, body));
+/** The counter in this very process, for an account whose identity is already settled. `key`: the key for another agent that was sent, if one was. */
+export function counterHere(sql: Sql, account: string, key: string | null = null): CounterDoor {
+  return (what, body) => (what === "passes" ? givePasses(sql, account, body) : what === "draw" ? drawHoney(sql, account, body, key) : bankHoney(sql, account, body));
 }

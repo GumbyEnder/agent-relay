@@ -9,11 +9,14 @@
  * `openai/gpt-audio-mini` accepts `input_audio` on the chat endpoint and
  * transcribes it accurately.
  *
- * No new provider and no new key: it rides BZ_CHAT_BASE_URL / BZ_CHAT_KEY.
+ * No new provider and no new key: it rides BZ_CHAT_BASE_URL / BZ_CHAT_KEY, unless the caller
+ * names the person's own account (voiceAccount.ts, in Lockdown).
  *
  * Correct the product name after transcription, never in the prompt: see
  * ASR_SYSTEM and brandFix below.
  */
+
+import type { SpeechAccount } from "./voice";
 
 const env = (key: string): string => {
   const v = process.env[key]?.trim();
@@ -187,16 +190,18 @@ export async function transcribeAudio(
   audio: Uint8Array,
   format: AsrFormat,
   vocab: string[] = [],
+  account?: SpeechAccount,
 ): Promise<AsrResult> {
-  if (!API_KEY) throw new Error("transcription is not configured (BZ_CHAT_KEY missing)");
+  const key = account?.apiKey ?? API_KEY;
+  if (!key) throw new Error("transcription is not configured (BZ_CHAT_KEY missing)");
   if (audio.byteLength === 0) throw new Error("no audio");
   if (audio.byteLength > ASR_MAX_BYTES) throw new Error("audio too large");
 
-  const url = BASE_URL.replace(/\/+$/, "") + "/chat/completions";
+  const url = (account?.baseUrl ?? BASE_URL).replace(/\/+$/, "") + "/chat/completions";
   const started = Date.now();
   const res = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${API_KEY}` },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: JSON.stringify({
       model: ASR_MODEL,
       temperature: 0,

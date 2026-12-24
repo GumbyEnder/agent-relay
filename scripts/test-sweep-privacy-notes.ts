@@ -14,7 +14,7 @@ import type { PrivateFind } from "../src/lib/buzzy/privacyFirst";
 delete process.env.DATABASE_URL;
 delete process.env.BZ_RUNTIME;
 const { getSql, getPglite } = await import("../src/lib/db");
-const { AI_TERMS, termsFor } = await import("../src/lib/buzzy/aiTerms");
+const { AI_TERMS, plainNote, termsFor } = await import("../src/lib/buzzy/aiTerms");
 const { gotIt, MOST_NOTES, noteForKey, notesFor, privacyNotesRoute } = await import("../src/lib/buzzy/privacyNotes");
 const { setMode } = await import("../src/lib/buzzy/openBoards");
 const { boardSharingRoute } = await import("../src/lib/buzzy/boardSharing");
@@ -58,9 +58,9 @@ for (const t of AI_TERMS) {
   check(`${t.name}: the terms are named, with where and when they were read`, t.source.name && /^https:\/\//.test(t.source.url) && /^2026-/.test(t.source.read) && t.source.link);
 }
 check("Google: the date of its terms is said", /effective March 23, 2026/.test(termsFor("generativelanguage.googleapis.com")!.believe));
-check("another address of Google's counts too", termsFor("europe-west1.GOOGLEAPIS.com")?.name === "Google");
+check("only the Gemini API's own address: Google's paid cloud has other terms", termsFor("GenerativeLanguage.googleapis.com")?.name === "Google" && !termsFor("europe-west1-aiplatform.googleapis.com") && !termsFor("googleapis.com"));
 check("a name that only looks like it does not", !termsFor("googleapis.com.example.org") && !termsFor("notgoogleapis.com") && !termsFor("myopenrouter.ai"));
-check("a company nobody read the terms of: nothing is said", !termsFor("api.openai.com") && !termsFor("api.groq.com") && !termsFor(""));
+check("a company nobody read the terms of: no words of ours about them", !termsFor("api.openai.com") && !termsFor("api.groq.com") && !termsFor(""));
 
 // ── nothing to say ───────────────────────────────────────────────────────
 await conversation("ana", "s_ana");
@@ -82,7 +82,11 @@ check("after it: on the board, once", board.length === 1 && board[0].id === AI &
 check("a note is plain: nothing of the workings goes out", board.every((n) => Object.keys(n).every((k) => ["id", "title", "body", "fix", "at", "more"].includes(k))));
 check("somebody else sees nothing of it", (await ids("ben", "s_ana")).length === 0 && (await noteForKey(sql, "ben", WEB)) === null);
 await key("ora", "https://api.openai.com/v1");
-check("a key at a company nobody read the terms of: no note", (await noteForKey(sql, "ora", WEB)) === null);
+const ora = await noteForKey(sql, "ora", WEB);
+check("a key at a company nobody read the terms of: a plain note that it goes there, under its terms", ora?.id === "ai:api.openai.com" && ora.title === "You plugged in OpenAI" && /goes to OpenAI/.test(ora.body) && /under OpenAI's own terms/.test(ora.body) && !ora.more, JSON.stringify(ora));
+check("and it claims nothing about them", !/as we read|train|improve|sells?|keeps?|private/i.test(ora!.body + plainNote("Any AI").believe) && !/billing|opt out/i.test(ora!.fix), JSON.stringify(ora));
+await key("ora", "https://europe-west1-aiplatform.googleapis.com/v1");
+check("Google's paid cloud: that plain note, not the Gemini API's terms", /under Google's own terms/.test((await noteForKey(sql, "ora", WEB))?.body ?? ""));
 await key("lou", "http://localhost:11434/v1");
 check("an AI on the person's own computer: no note", (await noteForKey(sql, "lou", APP)) === null);
 await key("rou", "https://openrouter.ai/api/v1");
@@ -102,6 +106,19 @@ check("pressed twice is fine", (await call("ana", "POST", AI + "/gone", { sessio
 await key("ana", GOOGLE);
 await wrote("ana", "s_ana", "One more");
 check("it stays gone, also when the same key is saved again", (await ids("ana", "s_ana")).length === 0 && (await noteForKey(sql, "ana", WEB)) === null);
+
+// ── once means once ──────────────────────────────────────────────────────
+await conversation("uma", "s_uma");
+await key("uma", GOOGLE);
+await wrote("uma", "s_uma", "A plan for my shop");
+const seesNow = async (q: string) => ((await call("uma", "GET", "", {}, q)).body.notes as { id: string }[]).map((n) => n.id).join();
+check("(it is there)", (await seesNow("session=s_uma")) === AI);
+check("the page says that it was on the screen", (await call("uma", "POST", AI + "/shown", { session: "s_uma" })).status === 200);
+check("while it is on the screen it stays there", (await seesNow("session=s_uma&showing=" + encodeURIComponent(AI))) === AI);
+check("the board opened again: it isn't said a second time, without a Got it", (await seesNow("session=s_uma")) === "" && (await noteForKey(sql, "uma", WEB)) === null);
+await call("uma", "POST", AI + "/gone", { session: "s_uma" });
+check("after Got it the page can't hold on to it", (await seesNow("session=s_uma&showing=" + encodeURIComponent(AI))) === "");
+check("a note that isn't there can't be shown, and showing has one way in", (await call("ben", "POST", AI + "/shown", { session: "s_uma" })).status === 404 && (await call("uma", "GET", AI + "/shown")).status === 405);
 
 // ── 2. Lockdown with an outside AI ───────────────────────────────────────
 await setMode(sql, "ana", { mode: "lockdown" }, WEB);
@@ -123,6 +140,8 @@ check("(a page is shared)", share.status === 201, JSON.stringify(share.body));
 const linked = await notesFor(sql, "ana", "s_ana", WEB, nothing);
 check("a link says anyone with it can read, and that searches find it", linked.map((n) => n.id).join() === "open,link" && /Anyone with the link can read/.test(linked[1].body) && /web searches/.test(linked[1].body), JSON.stringify(linked));
 check("only on the board that is shared", (await ids("ana", "s_other")).join() === "open");
+await call("ana", "POST", "open/shown", { session: "s_ana" });
+check("Open was on the screen: not said again while it stays on", !(await ids("ana", "s_ana")).includes("open"));
 await gotIt(sql, "ana", "link", "s_ana", WEB, nothing);
 await gotIt(sql, "ana", "open", "s_ana", WEB, nothing);
 check("Got it for both", (await ids("ana", "s_ana")).length === 0);
@@ -162,7 +181,7 @@ await wrote("eva", "s_eva", `Remind me what to ask about ${SECRET}`);
 await wrote("eva", "s_eva2", "A price list, please");
 const priv = await notesFor(sql, "eva", "s_eva", WEB, find);
 const whole = JSON.stringify(priv);
-check("it looks private: said, in that conversation only", priv.map((n) => n.id).join() === "private:s_eva" && (await ids("eva", "s_eva2", WEB, find)).length === 0, whole);
+check("it looks private: said, in that conversation only", priv.map((n) => n.id).join() === "private" && (await ids("eva", "s_eva2", WEB, find)).length === 0, whole);
 check("it never repeats the detail or names the subject", !/hip|operation|health|medical|doctor/i.test(whole), whole);
 check("it says where it goes and what stays out", /It goes to .+ to be answered\. It stays out of what BeeZilla keeps and does on its own\./.test(priv[0].body), priv[0].body);
 check("the website's own words are true: BeeZilla's AI company is named", /Nous/i.test(priv[0].body), priv[0].body);
@@ -171,20 +190,31 @@ check("the note is the same whatever was found", JSON.stringify(other) === whole
 await wrote("lou", "s_lou", SECRET);
 check("answered on their own computer: nothing to say", (await ids("lou", "s_lou", APP, find)).length === 0);
 check("what BeeZilla wrote is not what they wrote", (await wrote("eva", "s_eva2", `About ${SECRET}`, "assistant"), (await ids("eva", "s_eva2", WEB, find)).length === 0));
-check("somebody else's conversation is like none", (await ids("ben", "s_eva", WEB, find)).length === 0 && !(await gotIt(sql, "ben", "private:s_eva", "", WEB, find)));
-check("Got it needs only the note's id", await gotIt(sql, "eva", "private:s_eva", "", WEB, find) && (await ids("eva", "s_eva", WEB, find)).length === 0);
+check("somebody else's conversation is like none", (await ids("ben", "s_eva", WEB, find)).length === 0 && !(await gotIt(sql, "ben", "private", "s_eva", WEB, find)));
 await wrote("eva", "s_eva2", SECRET);
-check("another conversation is said on its own", (await ids("eva", "s_eva2", WEB, find)).join() === "private:s_eva2");
+check("until it was said, it can come in any conversation", (await ids("eva", "s_eva2", WEB, find)).join() === "private");
+check("Got it", (await gotIt(sql, "eva", "private", "s_eva", WEB, find)) && (await ids("eva", "s_eva", WEB, find)).length === 0);
+const about = async (who: string) => JSON.stringify(await sql`SELECT note, session_id FROM buzzy_privacy_notes WHERE user_id = ${who} ORDER BY note`);
+check("what is kept says that this kind was seen, and not in which conversation", (await about("eva")) === '[{"note":"private","session_id":""}]', await about("eva"));
+check("so it is said once, and not again in each private conversation", (await ids("eva", "s_eva2", WEB, find)).length === 0);
+// Rows an earlier version of this feature kept named the conversation: they become the one row that doesn't.
+await conversation("old", "s_old"); await conversation("old", "s_old2");
+await wrote("old", "s_old2", SECRET);
+await sql`INSERT INTO buzzy_privacy_notes (user_id, note, session_id, shown_at, gone_at) VALUES ('old', 'private:s_old', 's_old', now(), now()), ('old', 'private:s_x', 's_x', now(), now()), ('ira', 'private:s_ira', 's_ira', now(), now())`;
+check("rows that named a conversation: the note stays gone, and the names go", (await ids("old", "s_old2", WEB, find)).length === 0 && (await about("old")) === '[{"note":"private","session_id":""}]', await about("old"));
+check("only their own", /private:s_ira/.test(await about("ira")));
+await conversation("pia", "s_pia");
+await wrote("pia", "s_pia", SECRET);
 
 // ── at most two, and never in the way ────────────────────────────────────
-await key("eva", GOOGLE);
-await wrote("eva", "s_eva2", "Thanks");
-await setMode(sql, "eva", { mode: "open", confirm: true }, WEB);
-await pageShareRoute(sql, "eva", "POST", "", new URLSearchParams(), { board: "s_eva2", confirm: true }, WEB);
-check("four are true: two are shown, the most important first", MOST_NOTES === 2 && (await ids("eva", "s_eva2", WEB, find)).join() === "private:s_eva2,open");
-await gotIt(sql, "eva", "private:s_eva2", "s_eva2", WEB, find);
-check("Got it makes room for the next", (await ids("eva", "s_eva2", WEB, find)).join() === "open,link");
-const broken = await ids("eva", "s_eva2", WEB, () => { throw new Error("no"); });
+await key("pia", GOOGLE);
+await wrote("pia", "s_pia", "Thanks");
+await setMode(sql, "pia", { mode: "open", confirm: true }, WEB);
+await pageShareRoute(sql, "pia", "POST", "", new URLSearchParams(), { board: "s_pia", confirm: true }, WEB);
+check("four are true: two are shown, the most important first", MOST_NOTES === 2 && (await ids("pia", "s_pia", WEB, find)).join() === "private,open");
+await gotIt(sql, "pia", "private", "s_pia", WEB, find);
+check("Got it makes room for the next", (await ids("pia", "s_pia", WEB, find)).join() === "open,link");
+const broken = await ids("pia", "s_pia", WEB, () => { throw new Error("no"); });
 check("one that can't be worked out takes nothing else with it", broken.join() === "open,link", broken.join());
 const dead = Object.assign(async () => { throw new Error("down"); }, { query: async () => { throw new Error("down"); } }) as unknown as typeof sql;
 check("no database: no notes and no error", (await notesFor(dead, "eva", "s_eva2", WEB, find)).length === 0 && (await noteForKey(dead, "eva", WEB)) === null);

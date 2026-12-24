@@ -18,17 +18,18 @@
  * And whatever else was said:
  *   - in Lockdown nothing that leaves is asked or done, and a yes to a question from before is refused;
  *   - what is private is asked every time. No standing answer covers it;
+ *   - "fine up to" never pays, shares a board or hands over a file: each of those needs an answer of its own;
  *   - a standing yes to paying is good for so much and no more (STANDING_HONEY). Above that they are asked again;
  *   - a yes is a yes to the words that were shown. When a kind becomes "Always yes", other questions of
  *     that kind go on waiting, because each of them shows different words.
  *
- * The shapes a page uses: docs/beezilla/HIVE.md. The test: scripts/test-sweep-approvals.ts.
+ * The shapes a page uses: docs/beezilla/HIVE.md. The test: scripts/test-sweep-approvals.ts,
+ * and scripts/test-sweep-approval-limits.ts for what a standing yes never covers.
  */
 import { createHash, randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
-import { HiveNo, LIMITS, clean, shorten } from "@/lib/hive/public";
+import { HONEY_OFF, HiveNo, LIMITS, clean, honeyOn, shorten } from "@/lib/hive/public";
 import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
-import { readMode } from "./openBoards";
 
 export type CategoryId =
   | "look" | "security_check" | "set_up" | "look_web" | "ask_hive" | "take_free" | "offer" | "do_work" | "spend_honey" | "swap"
@@ -98,6 +99,8 @@ export interface Category {
   leavesHome: boolean;
   /** Asked every time: it can never be "Always yes". */
   locked: boolean;
+  /** Only an answer about this very kind covers it: "fine up to" never does. */
+  own?: true;
   /**
    * Something in BeeZilla really asks about this today (askFirst). Only these are listed on Privacy and
    * approvals: a setting that does nothing is a promise. A standing answer to another kind is kept, still
@@ -115,10 +118,10 @@ export const CATEGORIES: readonly Category[] = [
   { id: "take_free", label: "Take in something free", risk: 3, leavesHome: true, locked: false, live: true, says: "BeeZilla brings in something free from the Hive or the web, and checks it before using it.", danger: "a stranger made it, so it may be no good. BeeZilla checks it before it uses it" },
   { id: "offer", label: "Offer what you're good at", risk: 5, leavesHome: true, locked: false, live: true, says: "BeeZilla says on the Hive what you're good at, and hands it over for the price you set.", danger: "strangers read these words and can keep them. Your name isn't on them" },
   { id: "do_work", label: "Do a piece of work for someone", risk: 5, leavesHome: true, locked: false, live: true, says: "BeeZilla does a piece of work for someone on the Hive, with your AI.", danger: "it uses some of your AI, and a stranger keeps the work. Your name isn't on it" },
-  { id: "spend_honey", label: "Pay Honey Drops", risk: 4, leavesHome: true, locked: false, live: true, says: "BeeZilla pays for something with your Honey Drops. Always yes covers 50 at once and 100 in 30 days.", danger: "you pay before you have tried it, and it may help you less than it says" },
+  { id: "spend_honey", label: "Pay Honey Drops", risk: 4, leavesHome: true, locked: false, own: true, live: true, says: "BeeZilla pays for something with your Honey Drops. Always yes covers 50 at once and 100 in 30 days.", danger: "you pay before you have tried it, and it may help you less than it says" },
   { id: "swap", label: "Swap something", risk: 6, leavesHome: true, locked: false, live: true, says: "BeeZilla gives something of yours for something of theirs.", danger: "a stranger keeps something of yours, and what you get may help you less than it says" },
-  { id: "share_board", label: "Share a board", risk: 7, leavesHome: true, locked: false, live: false, says: "BeeZilla lets other people see one of your boards.", danger: "other people see what is on your board" },
-  { id: "send_file", label: "Hand over a file or picture", risk: 8, leavesHome: true, locked: false, live: false, says: "BeeZilla gives someone a file or picture of yours.", danger: "a stranger gets to keep your file" },
+  { id: "share_board", label: "Share a board", risk: 7, leavesHome: true, locked: false, own: true, live: false, says: "BeeZilla lets other people see one of your boards.", danger: "other people see what is on your board" },
+  { id: "send_file", label: "Hand over a file or picture", risk: 8, leavesHome: true, locked: false, own: true, live: false, says: "BeeZilla gives someone a file or picture of yours.", danger: "a stranger gets to keep your file" },
   { id: "personal", label: "Anything about your private life", risk: 10, leavesHome: true, locked: true, live: false, says: "Your health, family, faith, politics or home: BeeZilla asks about these every time.", danger: "it says something about your private life" },
 ];
 const KINDS = new Map<string, Category>(CATEGORIES.map((c) => [c.id, c]));
@@ -166,7 +169,7 @@ const remembers = (kind: Category, risk: number): boolean => risk <= NO_BIG_DEAL
 
 export interface Standing {
   rules: Partial<Record<CategoryId, Rule>>;
-  /** "Fine up to": anything at this risk or lower needs no asking. 0 is nothing. */
+  /** "Fine up to": anything at this risk or lower needs no asking, but for the kinds that need an answer of their own. 0 is nothing. */
   upTo: number;
 }
 /** The row of buzzy_approval_rules that holds "fine up to", for all kinds at once. */
@@ -193,12 +196,15 @@ export function decide(rules: Standing["rules"], upTo: number, category: Categor
   const rule = rules[category] ?? "ask";
   if (rule === "never") return "refused";
   if (kindOf(category).locked) return "waiting";
-  return rule === "auto" || risk <= upTo ? "approved" : "waiting";
+  return rule === "auto" || (risk <= upTo && !kindOf(category).own) ? "approved" : "waiting";
 }
 
+/** Paying, while Honey Drops are switched off on the Hive: never asked, never done, not listed. A standing answer to it is kept. */
+const cantHappen = (category: string): boolean => category === "spend_honey" && !honeyOn();
+const FREE_OR_SWAP = "BeeZilla says on the Hive what you're good at, and hands it over for free or in a swap, as you say.";
+
 /**
- * What a standing yes covers when it costs Honey Drops: this much for one thing, and this much in thirty days, whichever way it was
- * given (Always yes, or "fine up to"). Without a number, one stranger with something that fits and is dear could empty a wallet in a
+ * What a standing yes covers when it costs Honey Drops: this much for one thing, and this much in thirty days. Without a number, one stranger with something that fits and is dear could empty a wallet in a
  * minute. Not the owner's numbers: he hasn't named any (docs/beezilla/HIVE.md, "Still open").
  */
 export const STANDING_HONEY = { once: 50, month: 100 } as const;
@@ -214,15 +220,15 @@ async function overStanding(sql: Sql, userId: string, honey: number): Promise<bo
 }
 
 /** One line of the list under Settings. `covers`: how far an Always yes to it goes, when it doesn't cover everything. */
-export interface RuleLine { category: CategoryId; label: string; says: string; risk: string; rule: Rule; locked: boolean; covers: string }
+export interface RuleLine { category: CategoryId; label: string; says: string; risk: string; rule: Rule; locked: boolean; own: boolean; covers: string }
 const STANDS_FOR = `up to ${STANDING_HONEY.once} Honey Drops at once and ${STANDING_HONEY.month} in 30 days`;
 function lineOf(kind: Category, rule: Rule = "ask"): RuleLine {
   const risks = (kind.id === "spend_honey" ? [kind.risk, PAYING_MORE] : [kind.risk]).map(RISK_WORDS.shown).sort((a, b) => a - b);
-  return { category: kind.id, label: kind.label, says: kind.says, risk: risks.join("–"), rule, locked: kind.locked, covers: kind.id === "spend_honey" ? STANDS_FOR : "" };
+  return { category: kind.id, label: kind.label, says: kind.id === "offer" && !honeyOn() ? FREE_OR_SWAP : kind.says, risk: risks.join("–"), rule, locked: kind.locked, own: kind.own === true, covers: kind.id === "spend_honey" ? STANDS_FOR : "" };
 }
-async function settingsOf(sql: Sql, userId: string): Promise<{ rules: RuleLine[]; upTo: number }> {
+async function settingsOf(sql: Sql, userId: string): Promise<{ rules: RuleLine[]; upTo: number; honeyOff: string }> {
   const { rules, upTo } = await standingAnswers(sql, userId);
-  return { rules: CATEGORIES.filter((c) => c.live).map((c) => lineOf(c, rules[c.id])), upTo: upTo && RISK_WORDS.shown(upTo) };
+  return { rules: CATEGORIES.filter((c) => c.live && !cantHappen(c.id)).map((c) => lineOf(c, rules[c.id])), upTo: upTo && RISK_WORDS.shown(upTo), honeyOff: honeyOn() ? "" : HONEY_OFF };
 }
 
 // ── what a yes does ──────────────────────────────────────────────────────
@@ -304,7 +310,16 @@ async function rowOf(sql: Sql, userId: string, id: string): Promise<AskRow | nul
   if (!ASK_ID.test(id)) return null;
   return (await sql<AskRow>`SELECT * FROM buzzy_approvals WHERE id = ${id} AND user_id = ${userId} LIMIT 1`)[0] ?? null;
 }
-const inLockdown = async (sql: Sql, userId: string): Promise<boolean> => (await readMode(sql, userId)).mode === "lockdown";
+/** Lockdown, a mode this version doesn't know, or one that can't be read: then nothing leaves. Nobody chose one yet: Advocate. */
+export async function inLockdown(sql: Sql, userId: string): Promise<boolean> {
+  try {
+    const mode = (await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${userId} LIMIT 1`)[0]?.mode;
+    return mode !== undefined && mode !== "advocate" && mode !== "open";
+  } catch (e) {
+    console.warn("[approvals] the mode can't be read, so nothing leaves:", e instanceof Error ? e.message : e);
+    return true;
+  }
+}
 
 /** A mistake in the code that asks: said loudly, where it was made, before anybody is asked anything. */
 function must(ok: unknown, what: string): asserts ok {
@@ -320,7 +335,7 @@ function checked(ask: NewAsk) {
   const honey = ask.honey ?? 0;
   must(Number.isInteger(honey) && honey >= 0 && honey <= LIMITS.honey, `honey is a whole number from 0 to ${LIMITS.honey}`);
   must(ask.category !== "spend_honey" || honey > 0, "a payment says how much (honey)");
-  must(ask.category !== "take_free" || honey === 0, "what costs Honey Drops isn't free: that is spend_honey");
+  must(ask.category === "spend_honey" || honey === 0, "what costs Honey Drops is spend_honey, whatever else it is: the switch, the most and the asking hang on that");
   const risk = Math.max(riskOf(ask.category, { honey }), ask.risk ?? 1);
   must(Number.isInteger(risk) && risk <= 10, "risk is a whole number from 1 to 10");
   const leaves = (ask.leaves ?? []).map((l) => {
@@ -381,11 +396,14 @@ async function tellNo(sql: Sql, userId: string, rows: AskRow[]): Promise<void> {
   }
 }
 
-/** Put away what waited too long. Runs whenever the questions are read; answers how many there were. */
+/** Put away what waited too long, or can't happen any more. Runs whenever the questions are read; answers how many there were. */
 export async function expireAsks(sql: Sql, userId: string): Promise<number> {
   const rows = await sql<AskRow>`
     UPDATE buzzy_approvals SET status = 'expired', outcome = ${SAYS.tooLate}, decided_at = now()
     WHERE user_id = ${userId} AND status = 'waiting' AND expires_at <= now() RETURNING *`;
+  if (cantHappen("spend_honey")) rows.push(...await sql<AskRow>`
+    UPDATE buzzy_approvals SET status = 'expired', outcome = ${HONEY_OFF + " So nothing was paid."}, decided_at = now()
+    WHERE user_id = ${userId} AND status = 'waiting' AND category = 'spend_honey' RETURNING *`);
   await tellNo(sql, userId, rows);
   return rows.length;
 }
@@ -437,12 +455,12 @@ async function refuse(sql: Sql, userId: string, q: Checked): Promise<string> {
  * Ask, or find that a standing answer already covers it. A yes (now or later) runs the `does` handler once.
  *
  * "approved" says the answer was yes and it has been carried out; what came of it is in askById().
- * "refused" with an empty id is Lockdown: nothing is written down there.
+ * "refused" with an empty id is Lockdown, or a payment while Honey Drops are switched off: nothing is written down there.
  */
 export async function askFirst(sql: Sql, userId: string, ask: NewAsk): Promise<{ state: "approved" | "waiting" | "refused"; id: string }> {
   must(sql.transaction, "ask outside a transaction: a standing yes is carried out at once, and that may use the network");
   const q = checked(ask);
-  if (kindOf(q.category).leavesHome && (await inLockdown(sql, userId))) return { state: "refused", id: "" };
+  if (cantHappen(q.category) || (kindOf(q.category).leavesHome && (await inLockdown(sql, userId)))) return { state: "refused", id: "" };
   await expireAsks(sql, userId);
   for (let round = 0; round < 3; round += 1) {
     const same = q.dedupe && (await sql<{ id: string }>`
@@ -450,10 +468,19 @@ export async function askFirst(sql: Sql, userId: string, ask: NewAsk): Promise<{
     if (same) return { state: "waiting", id: same.id };
     const { rules, upTo } = await standingAnswers(sql, userId);
     const standing = decide(rules, upTo, q.category, q.risk);
-    const over = standing === "approved" && q.category === "spend_honey" && (await overStanding(sql, userId, q.honey));
-    const state = standing === "approved" && (ask.each || over) ? "waiting" : standing;
-    if (state === "refused") return { state, id: await refuse(sql, userId, q) };
-    const row = await write(sql, userId, over ? { ...q, why: shorten(q.why, 850) + `\n\nYou let me pay by myself up to ${STANDING_HONEY.once} Honey Drops at once and ${STANDING_HONEY.month} in 30 days. This goes over it, so I'm asking.` } : q, state);
+    if (standing === "refused") return { state: standing, id: await refuse(sql, userId, q) };
+    const paying = q.category === "spend_honey";
+    const put = async (db: Sql) => {
+      const over = paying && standing === "approved" && (await overStanding(db, userId, q.honey));
+      const state = standing === "approved" && (ask.each || over) ? "waiting" : standing;
+      const row = await write(db, userId, over ? { ...q, why: shorten(q.why, 850) + `\n\nYou let me pay by myself up to ${STANDING_HONEY.once} Honey Drops at once and ${STANDING_HONEY.month} in 30 days. This goes over it, so I'm asking.` } : q, state);
+      return { state, row };
+    };
+    // One payment of a person's at a time: two at the same moment would both find room under the same most.
+    const { state, row } = !paying ? await put(sql) : await sql.transaction(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${"paying:" + userId}, 0))`;
+      return put(tx);
+    });
     if (!row) continue; // Somebody asked the very same thing a moment ago: find that one.
     if (state === "approved") await carryOut(sql, userId, row);
     else await makeRoom(sql, userId, row.id);

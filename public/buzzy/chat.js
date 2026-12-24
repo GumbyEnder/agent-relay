@@ -115,8 +115,13 @@
     row.appendChild(sendBtn);
     root.appendChild(head);
     root.appendChild(log);
+    // What was typed looks like a key: it isn't sent, and this asks (key-check.js).
+    var keyHold = el("div", "bzc-note");
+    keyHold.hidden = true;
+    input.addEventListener("input", function () { keyHold.hidden = true; });
     root.appendChild(stage);
     root.appendChild(row);
+    root.appendChild(keyHold);
     host.appendChild(root);
 
     function bubble(kind, text) {
@@ -257,6 +262,8 @@
       if (sendBtn.disabled) return;
       var text = (typeof said === "string" ? said : input.value || "").trim();
       if (!text) return;
+      var K = window.BeeZillaKeyCheck;
+      if (typeof said !== "string" && K && K.hold(text, keyHold, function () { input.value = ""; send(text); })) return;
       if (typeof said !== "string") input.value = "";
       log.querySelectorAll(".bzc-choice button").forEach(function (x) { x.disabled = true; });
       bubble("bzc-u", text);

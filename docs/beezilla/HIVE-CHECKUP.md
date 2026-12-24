@@ -37,7 +37,7 @@ owner is a guess, so nobody starts with it on and the owner presses the switch. 
 | | |
 |---|---|
 | Names, addresses, words, files, cards | There is no place for them: only the answers in `QUESTIONS` are taken, and one unknown word has the whole thing refused |
-| Whose answers they are | They come with a pass the counter signed without seeing (`HIVE.md`, "Why nothing can be tied together"), in another round than it was fetched, hours or days later |
+| Whose answers they are | They come with a pass the counter signed without seeing (`HIVE.md`, "Why nothing can be tied together"), fetched and used hours or days apart, each in a round in which nothing else of theirs is done there |
 | One account's answers | They are added to the week's totals and never written down. One in five was drawn by lot before it left, so no single one proves anything |
 | How few take part | Below ten a week isn't told and is deleted when it is over. Nobody hears how many there were |
 | One account, by looking twice | A week is told only when its last pass has run out, so its totals can't change between two looks |
@@ -60,8 +60,8 @@ BeeZilla used to answer a swap and never propose one, so between two BeeZillas t
 
 This has nothing to do with the switch. It follows the mode, the share and the approvals like everything on the Hive: at a share of 0 BeeZilla has no ideas of
 its own, and in Lockdown there is no Hive. A no is a no. Two that propose the same swap to each other do it once (`crossing`).
-Whoever talks to BeeZilla on three or more days of a week looks around every two hours instead of every six, so the most active meet most. Their own
-BeeZilla works that out from their own rows; nobody keeps a list of active people.
+An account that is used a lot has more to offer and to ask for, so the most active meet the most by themselves. Nobody keeps a list of who is active.
+How fast it goes is up to `hivePace.ts`: the list of cards changes once a day, and each talk has a clock of its own, so that nobody can be told by when things happen.
 
 ## The job on GitHub
 

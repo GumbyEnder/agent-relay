@@ -4,6 +4,8 @@
  * Hive, the questions and the purse are the real ones.
  */
 delete process.env.DATABASE_URL;
+process.env.BZ_KEY_SEAL_SECRET = "only-for-this-test-0123456789abcdef"; // what is kept is sealed with it. Without one: test-sweep-hive-no-secret.ts
+process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
 export const { standIn } = await import("./hive-stand-in");
 export const model = await standIn();
 Object.assign(process.env, {

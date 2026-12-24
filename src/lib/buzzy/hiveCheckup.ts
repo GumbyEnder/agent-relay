@@ -16,7 +16,7 @@
  */
 import { randomInt } from "node:crypto";
 import type { Sql } from "@/lib/db";
-import { CHANCE, HiveNo, QUESTIONS, QUESTION_IDS, type Answers, type Offer, type Question, type Token } from "@/lib/hive/public";
+import { CHANCE, HiveNo, QUESTIONS, QUESTION_IDS, type Answers, type Offer, type Question, type Token, nothingWaits } from "@/lib/hive/public";
 import type { OwnTalk, Round } from "./advocate";
 import { tellWhat, workNow } from "./advocateShare";
 import { isLocalRuntime } from "./cloudSync";
@@ -32,9 +32,8 @@ export const EVERY_DAYS = 7;
 const DAYS = 28;
 /** Asking for this many things shows whether there is waste. With fewer it can't be told. */
 const ENOUGH_REQUESTS = 5;
-const LIVELY_DAYS = 3;
-/** Hours between fetching the pass and using it, drawn by lot. In a production build it can't be switched off. */
-const restHours = (): number => (process.env.BZ_HIVE_BANK_AT_ONCE === "1" && process.env.NODE_ENV !== "production" ? 0 : randomInt(2, 60));
+/** Hours between fetching the pass and using it, drawn by lot. In a production build it can't be switched off (nothingWaits). */
+const restHours = (): number => (nothingWaits() ? 0 : randomInt(2, 60));
 
 export type PartId = "security" | "efficiency" | "opportunity" | "trade";
 export interface CheckedPart { id: PartId; name: string; level: "fix" | "look" | "fine"; says: string; link?: { label: string; href: string } }
@@ -44,6 +43,8 @@ interface Kept {
   /** The last look, whoever wanted it, and when the last weekly one was. Looking oneself doesn't put that off. */
   last?: Checkup;
   weekly?: string;
+  /** Looked at, and there is no pass for it yet. */
+  wants?: boolean;
   /** Waiting to leave: the pass, sealed, and when. */
   waits?: { pass: string; from: string };
   /** What left last, word for word, and on which day. */
@@ -66,12 +67,6 @@ async function change(sql: Sql, userId: string, more: Partial<Kept>, drop: Array
 /** Do they share their scores? Read before every single thing that leaves. */
 export async function takesPart(sql: Sql, userId: string): Promise<boolean> {
   return (await kept(sql, userId)).on && (await readMode(sql, userId)).mode !== "lockdown";
-}
-/** Did they talk to BeeZilla on several of the last days? Their own rows say so, and it stays with them: nobody makes a list of who is most active. */
-export async function isLively(sql: Sql, userId: string): Promise<boolean> {
-  const [r] = await sql<{ n: number }>`
-    SELECT count(DISTINCT created_at::date) AS n FROM buzzy_chat_messages WHERE user_id = ${userId} AND role = 'user' AND created_at > now() - interval '7 days'`;
-  return Number(r?.n ?? 0) >= LIVELY_DAYS;
 }
 
 // ── the look ─────────────────────────────────────────────────────────────
@@ -158,27 +153,31 @@ export function byLot(answers: Answers, lot: (below: number) => number = randomI
 export async function checkupIsDue(sql: Sql, userId: string): Promise<boolean> {
   const k = await kept(sql, userId);
   if (!k.on || (await readMode(sql, userId)).mode === "lockdown") return false;
-  return !k.weekly || Date.now() - Date.parse(k.weekly) >= EVERY_DAYS * 86_400_000 || (!!k.waits && Date.parse(k.waits.from) <= Date.now());
+  return !k.weekly || Date.now() - Date.parse(k.weekly) >= EVERY_DAYS * 86_400_000 || k.wants === true || (!!k.waits && Date.parse(k.waits.from) <= Date.now());
 }
 
-/** In the person's round: look, fetch a pass, and in a later round send. Never both in one. */
+/** Look, fetch a pass, send: each in a round of its own, and the last two only in one in which nothing else of theirs is done on the Hive (hivePace.ts). */
 export async function checkupRound(r: Round): Promise<void> {
   const { sql, userId } = r;
   if (r.over || !(await checkupIsDue(sql, userId))) return;
   const k = await kept(sql, userId);
-  if (k.waits && Date.parse(k.waits.from) <= Date.now()) return leave(r, k);
+  if (k.waits && Date.parse(k.waits.from) <= Date.now()) return void (!r.usedPass && (await r.pace.alone()) && (await leave(r, k)));
+  if (k.wants) return void (!r.usedPass && (await r.pace.alone()) && (await fetchPass(r)));
   const last = await lookAtInstall(sql, userId);
-  if (!(await change(sql, userId, { last, weekly: last.at }))) return;
+  if (!(await change(sql, userId, { last, weekly: last.at, wants: true }, ["waits"]))) return;
   await tellWhat(sql, userId, "checkup", "Did the Hive check-up. You can read it in Privacy and approvals, under Hive check-up.");
   r.did.push("Did the Hive check-up.");
-  // A moment in which passes are used is no moment to fetch one: the two would point at each other. The next look is in a week, so it waits its turn.
+}
+async function fetchPass(r: Round): Promise<void> {
+  const { sql, userId } = r;
   let pass: Token;
   try { pass = await r.hive.getCheckupPass(); } catch (e) {
     // One a week: there was one this week already, or the Hive can't be reached. Then only the person sees this one.
-    if (e instanceof HiveNo) return;
-    throw e;
+    if (!(e instanceof HiveNo)) throw e;
+    if (e.code !== "unreachable" && e.code !== "unreadable" && e.code !== "not_my_turn") await change(sql, userId, {}, ["wants"]);
+    return;
   }
-  await change(sql, userId, { waits: { pass: sealToken(pass), from: new Date(Date.now() + restHours() * 3_600_000).toISOString() } });
+  await change(sql, userId, { waits: { pass: sealToken(pass), from: new Date(Date.now() + restHours() * 3_600_000).toISOString() } }, ["wants"]);
 }
 async function leave(r: Round, k: Kept): Promise<void> {
   const { sql, userId } = r;
@@ -250,7 +249,7 @@ async function view(sql: Sql, userId: string): Promise<Record<string, unknown>> 
 export async function setCheckup(sql: Sql, userId: string, on: boolean): Promise<void> {
   if (!on) {
     // What was found and what left stays for them to read; what hadn't left never does.
-    await sql`UPDATE buzzy_advocate SET checkup = (checkup - 'waits') || '{"on": false}'::jsonb, updated_at = now() WHERE user_id = ${userId} AND checkup IS NOT NULL`;
+    await sql`UPDATE buzzy_advocate SET checkup = (checkup - 'waits' - 'wants') || '{"on": false}'::jsonb, updated_at = now() WHERE user_id = ${userId} AND checkup IS NOT NULL`;
     return;
   }
   await sql`

@@ -6,6 +6,7 @@
  */
 import { readFileSync } from "node:fs";
 delete process.env.DATABASE_URL;
+process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
 const { shorten, checkCard, checkOffer, LIMITS } = await import("../src/lib/hive/protocol");
 const { askAgain, askIdeas, askLine, askPick, askPickNeeds, forThem, methodFor } = await import("../src/lib/buzzy/advocateWords");
 const { compareOffers, methodText, nearNeed, sameNeed } = await import("../src/lib/buzzy/advocate");

@@ -31,7 +31,7 @@
  * Tested by scripts/test-sweep-safety-check.ts.
  */
 import type { Sql } from "@/lib/db";
-import { giveawayWords } from "@/lib/hive/public";
+import { giveawayWords, honeyOn } from "@/lib/hive/public";
 import { tellWhat } from "./advocateShare";
 import { termsFor } from "./aiTerms";
 import { askFirst, CATEGORIES, decide, riskOf, standingAnswers, takeBack, whenApproved } from "./approvals";
@@ -39,12 +39,14 @@ import { isLocalRuntime } from "./cloudSync";
 import { listDevices } from "./cloudSyncCloud";
 import { reply, wrongMethod, type PersonRoute } from "./door";
 import { listHiveKeys } from "./hiveAgentKeys";
+import { lockdownNow } from "./lockdown";
 import { openStateOf, readMode, sharingWorksHere } from "./openBoards";
 import { openLinks, type PageSnapshot } from "./pageShare";
 import { PRIVATE_TITLE, privateIn, privateInText } from "./privacyFirst";
 import { whoAnswers } from "./privacyNotes";
 import { looksLikeSecret } from "./remember";
 import { canPerform, type MemberRole } from "./team";
+import { canSeal, noSealWords, sealState } from "./userKeys";
 
 type Env = Record<string, string | undefined>;
 export type Level = "fix" | "look" | "fine";
@@ -102,6 +104,22 @@ const KEYS = new Set(["a secret key", "a card or account number"]);
 export function holdsSecret(text: string): boolean {
   return giveawayWords(text, true).some((g) => KEYS.has(g.what)) || WRITTEN_DOWN.test(text) || INSURANCE.test(text);
 }
+/**
+ * Keys that say what they are by how they start: the list in public/buzzy/key-check.js, which holds one
+ * back when it is typed (scripts/test-sweep-safety-check.ts keeps the two the same). Postgres does the
+ * looking (keysWrittenDown), so what stands in a flow or a note never leaves the database.
+ */
+export const KEY_SHAPES: readonly string[] = [
+  "sk-[A-Za-z0-9_-]{20,}", "AIza[A-Za-z0-9_-]{30,}", "AQ\\.[A-Za-z0-9_-]{20,}", "gsk_[A-Za-z0-9]{20,}", "xai-[A-Za-z0-9]{20,}",
+  "pplx-[A-Za-z0-9]{20,}", "hf_[A-Za-z0-9]{20,}", "r8_[A-Za-z0-9]{20,}", "nvapi-[A-Za-z0-9_-]{20,}", "tgp_v1_[A-Za-z0-9_-]{20,}", "fw_[A-Za-z0-9]{20,}",
+  "gh[pousr]_[A-Za-z0-9]{30,}", "github_pat_[A-Za-z0-9_]{30,}", "glpat-[A-Za-z0-9_-]{20,}", "(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}",
+  "xox[abprs]-[A-Za-z0-9-]{20,}", "xapp-[A-Za-z0-9-]{30,}", "(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])",
+  "csk-[a-z0-9]{30,}", "sk_[0-9a-f]{40,}", "pa-[A-Za-z0-9_-]{40,}", "tvly-[A-Za-z0-9-]{24,}", "lsv2_(?:pt|sk)_[0-9a-f_]{30,}", "npm_[A-Za-z0-9]{30,}", "SG\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{30,}",
+  "(?:SK|key-)[0-9a-f]{32}(?![A-Za-z0-9])", "shp(?:at|ca|pa|ss)_[0-9a-f]{32}", "do[opr]_v1_[0-9a-f]{60,}", "ntn_[A-Za-z0-9]{40,}", "lin_api_[A-Za-z0-9]{30,}", "sbp_[0-9a-f]{40}", "GOCSPX-[A-Za-z0-9_-]{24,}",
+  "pat[A-Za-z0-9]{14}\\.[0-9a-f]{60,}", "[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}", "[MNO][A-Za-z0-9_-]{22,}\\.[A-Za-z0-9_-]{6}\\.[A-Za-z0-9_-]{27,}", "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[0-9a-f]{32}",
+  "eyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{20,}", "-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----", "[a-z][a-z0-9+.]{2,20}://[^\\s:/@]{1,64}:[^\\s/@]{8,}@",
+];
+const KEY_SHAPE = `(?:^|[^A-Za-z0-9_-])(?:${KEY_SHAPES.join("|")})`;
 /** Long text in pieces that lap over each other, so a key on the seam is still seen. */
 function pieces(text: string): string[] {
   const out: string[] = [];
@@ -243,10 +261,36 @@ async function whatOthersSee(sql: Sql, userId: string, now: Date, env: Env): Pro
 
 /** Whose own AI answers them, and what its company does with it. A company whose terms nobody here read is not guessed about. */
 async function theirAi(sql: Sql, userId: string, now: Date, env: Env): Promise<Finding[]> {
-  const a = await whoAnswers(sql, userId, env);
-  if (!a?.own) return [];
   const link = isLocalRuntime(env) ? { label: "Open Settings", href: "/buzzy/settings" } : SHARE;
   const where = isLocalRuntime(env) ? "" : " To change or remove your key, press the gear, then Account.";
+  const weak = await theKeyItself(sql, userId, where, link);
+  if (weak.length) return [...weak, ...(await theirCompany(sql, userId, now, env, where, link)).filter((f) => f.level !== "fine")];
+  return theirCompany(sql, userId, now, env, where, link);
+}
+/** Over another line than the computer's own, without https: others on the way can read along. */
+function inTheClear(address: string): boolean {
+  try {
+    const u = new URL(address);
+    return u.protocol !== "https:" && !/^(?:localhost|127(?:\.\d+){3}|\[::1\]|.*\.localhost)$/i.test(u.hostname);
+  } catch { return true; }
+}
+/** How the saved key is locked, whether it opens, and the line it travels over. The key itself is not handed out here. */
+async function theKeyItself(sql: Sql, userId: string, where: string, link: Finding["link"]): Promise<Finding[]> {
+  const r = (await sql<{ base_url: string; key_sealed: string }>`SELECT base_url, key_sealed FROM buzzy_user_ai_keys WHERE user_id = ${userId}`)[0];
+  if (!r) return [];
+  const out: Finding[] = [];
+  const state = sealState(r.key_sealed);
+  if (state === "printed") out.push({ id: "ai-key-printed", level: "fix", link, title: "Your AI key is behind a lock that anybody can open",
+    says: `It was locked with a secret that is printed in BeeZilla's public code, so somebody with a copy of the database could read it. ${canSeal() ? "Save your key again and it gets a new lock. A new key from your AI company is safer still." : noSealWords()}${where}` });
+  if (state === "shut") out.push({ id: "ai-key-shut", level: "fix", link, title: "Your saved AI key doesn't open any more",
+    says: `BeeZilla can't read it, so it can't be used. ${canSeal() ? "Save it again, or remove it." : noSealWords()}${where}` });
+  if (inTheClear(String(r.base_url))) out.push({ id: "ai-key-plain", level: "fix", link, title: "Your AI key travels where others can read along",
+    says: `Its address doesn't start with “https:”, so somebody on the network in between could read the key and what you write.${where}` });
+  return out;
+}
+async function theirCompany(sql: Sql, userId: string, now: Date, env: Env, where: string, link: Finding["link"]): Promise<Finding[]> {
+  const a = await whoAnswers(sql, userId, env);
+  if (!a?.own) return [];
   if (a.here) return [{ id: "ai", level: "fine", title: "Your AI runs on your own computer", says: "What you write to it goes to no company.", link }];
   const out: Finding[] = [];
   const terms = termsFor(a.host);
@@ -274,7 +318,7 @@ async function whatGetsIn(sql: Sql, userId: string, now: Date, env: Env): Promis
   const out: Finding[] = [];
   if (quiet.keys.length) out.push({
     id: "agent-keys", level: "look", title: `${count(quiet.keys.length, "key")} for your other agents ${quiet.keys.length === 1 ? "isn't" : "aren't"} used any more`,
-    says: `Not used for ${KEY_QUIET_DAYS} days or longer: the ${quiet.keys.length === 1 ? "key that ends" : "keys that end"} in ${list(quiet.keys.map((k) => k.hint))}. Each key can use your Honey Drops, so remove what you don't need.`,
+    says: `Not used for ${KEY_QUIET_DAYS} days or longer: the ${quiet.keys.length === 1 ? "key that ends" : "keys that end"} in ${list(quiet.keys.map((k) => k.hint))}. Each key can ${honeyOn() ? "use your Honey Drops" : "take part in the Hive as you"}, so remove what you don't need.`,
     link: { label: "Other agents", href: APPROVALS + "#agents" },
   });
   if (quiet.computers.length) out.push({
@@ -304,13 +348,30 @@ async function teamOf(sql: Sql, userId: string): Promise<Array<{ role: MemberRol
         AND d.action IN ('send_outbound', 'share_link') AND d.revoked_at IS NULL AND (d.expires_at IS NULL OR d.expires_at > now())) AS more
     FROM buzzy_team_members m WHERE m.owner_user_id = ${userId} AND m.status = 'active' AND m.member_user_id IS NOT NULL AND m.member_user_id <> ${userId}`;
 }
+/** Nobody has answered these. Whoever has the link of one can join with it, until it runs out by itself. */
+async function invitationsOpen(sql: Sql, userId: string): Promise<Finding[]> {
+  const r = (await sql<{ works: number; all: number }>`
+    SELECT count(*) AS all, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM buzzy_team_invites i WHERE i.member_id = m.id AND i.used_at IS NULL AND i.expires_at > now())) AS works
+    FROM buzzy_team_members m WHERE m.owner_user_id = ${userId} AND m.status = 'invited'`)[0];
+  const works = Number(r?.works ?? 0), over = Number(r?.all ?? 0) - works;
+  const where = "To take one back, press your name at the top, then Team account.";
+  if (works) return [{
+    id: "invitations", level: "look", link: SHARE, title: `${count(works, "invitation")} to your team ${works === 1 ? "is" : "are"} waiting for an answer`,
+    says: `Whoever has the link can join your team with it until it runs out. ${where}`,
+  }];
+  return over ? [{
+    id: "invitations", level: "fine", link: SHARE, title: `${count(over, "invitation")} to your team ${over === 1 ? "was" : "were"} never answered`,
+    says: `${over === 1 ? "Its link has run out, so nobody can join with it" : "Their links have run out, so nobody can join with them"} any more. ${where}`,
+  }] : [];
+}
 async function theTeam(sql: Sql, userId: string, env: Env): Promise<Finding[]> {
   if (isLocalRuntime(env)) return [];
   const team = await teamOf(sql, userId);
-  if (!team.length) return [];
+  const open = await invitationsOpen(sql, userId);
+  if (!team.length) return open;
   const sends = team.filter((m) => m.more || canPerform(m.role, "send_outbound")).length;
   const where = "To change that, press your name at the top, then Team account.";
-  return [{
+  return [...open, {
     id: "team", level: sends ? "look" : "fine", link: SHARE,
     title: `${count(team.length, "person", "people")} in your team can get into your account`,
     says: sends ? `${sends === team.length ? (sends === 1 ? "They" : "All of them") : count(sends, "of them", "of them")} can also send or share things in your name. Is that still right? ${where}` : `None of them can send or share anything in your name. ${where}`,
@@ -322,23 +383,56 @@ async function theTeam(sql: Sql, userId: string, env: Env): Promise<Finding[]> {
 async function withoutAsking(sql: Sql, userId: string): Promise<Finding[]> {
   const { rules, upTo } = await standingAnswers(sql, userId);
   const goes = CATEGORIES.filter((c) => {
-    if (!c.live || c.locked || rules[c.id] === "never") return false;
+    if (!c.live || c.locked || rules[c.id] === "never" || (c.id === "spend_honey" && !honeyOn())) return false;
     // riskOf() without an amount is the most a kind can risk: a payment has no roof of its own.
-    return rules[c.id] === "auto" ? riskOf(c.id) >= RISKY : upTo >= Math.max(c.risk, RISKY);
+    return rules[c.id] === "auto" ? riskOf(c.id) >= RISKY : !c.own && upTo >= Math.max(c.risk, RISKY);
   });
   const link = { label: "What BeeZilla may do without asking", href: APPROVALS + "#rules" };
   return [goes.length ? {
     id: "standing", level: "look", link, title: `BeeZilla may do ${count(goes.length, "bigger thing")} without asking you`,
-    says: `You said yes once and for all to: ${list(goes.map((c) => c.label))}. These reach other people or cost Honey Drops. Is that still what you want?`,
+    says: `You said yes once and for all to: ${list(goes.map((c) => c.label))}. These reach other people${honeyOn() ? " or cost Honey Drops" : ""}. Is that still what you want?`,
   } : { id: "standing", level: "fine", link, title: "BeeZilla asks you before anything bigger", says: "Nothing that reaches other people or costs much goes ahead without your yes." }];
 }
 async function byItself(sql: Sql, userId: string): Promise<Finding[]> {
   const n = Number((await sql<{ n: number }>`SELECT count(*) AS n FROM buzzy_scheduled_jobs WHERE user_id = ${userId} AND enabled = true`)[0]?.n ?? 0);
   if (!n) return [];
-  return [{
-    id: "jobs", level: "fine", title: `${count(n, "job")} ${n === 1 ? "runs" : "run"} by ${n === 1 ? "itself" : "themselves"}`,
-    says: `What ${n === 1 ? "it makes" : "they make"} waits for you as a draft. Nothing is sent by itself.`, link: { label: "Open the Planner", href: "/buzzy/planner" },
+  const link = { label: "Open the Planner", href: "/buzzy/planner" };
+  // In Lockdown a job runs without the web (scheduledRun.ts).
+  const web: Finding[] = (await lockdownNow(sql, userId)) ? [] : [{
+    id: "jobs-web", level: "look", link, title: `${count(n, "repeating job")} can use the web while you're away`,
+    says: `What a web page says can end up in the draft, so read the draft before you use it. In Lockdown ${n === 1 ? "it runs" : "they run"} without the web.`,
   }];
+  return [...web, {
+    id: "jobs", level: "fine", title: `${count(n, "job")} ${n === 1 ? "runs" : "run"} by ${n === 1 ? "itself" : "themselves"}`,
+    says: `What ${n === 1 ? "it makes" : "they make"} waits for you as a draft. Nothing is sent by itself.`, link,
+  }];
+}
+
+// ── keys written down where they don't belong ────────────────────────────
+
+/** In a flow, a recipe, an agent's notes or a repeating job: all of these are read by the AI, and some can be shared. */
+async function keysWrittenDown(sql: Sql, userId: string): Promise<Finding[]> {
+  const rows = await sql<{ kind: string; id: string; title: string; at: unknown }>`
+    SELECT 'flow' AS kind, id, title, created_at AS at FROM buzzy_graphs WHERE user_id = ${userId} AND (spec::text ~ ${KEY_SHAPE} OR title ~ ${KEY_SHAPE} OR COALESCE(description, '') ~ ${KEY_SHAPE})
+    UNION ALL SELECT 'recipe', id, name, created_at FROM buzzy_board_recipes WHERE user_id = ${userId} AND (graph::text ~ ${KEY_SHAPE} OR name ~ ${KEY_SHAPE})
+    UNION ALL SELECT 'agent', id, name, created_at FROM buzzy_agents WHERE user_id = ${userId} AND (instructions ~ ${KEY_SHAPE} OR role ~ ${KEY_SHAPE} OR name ~ ${KEY_SHAPE})
+    UNION ALL SELECT 'job', id, name, created_at FROM buzzy_scheduled_jobs WHERE user_id = ${userId} AND (prompt ~ ${KEY_SHAPE} OR name ~ ${KEY_SHAPE})
+    ORDER BY 4 DESC, 2 LIMIT ${MOST_DOCUMENTS}`;
+  const places: Array<[kind: string, what: string, link: (id: string) => Finding["link"]]> = [
+    ["flow", "a flow", (id) => ({ label: "Open the flow", href: "/buzzy/orchestrate?graph=" + encodeURIComponent(id) })],
+    ["recipe", "a recipe", () => ({ label: "Your recipes", href: "/buzzy/recipes" })],
+    ["agent", "an agent's notes", (id) => ({ label: "Open the agent", href: "/buzzy/talk?agent=" + encodeURIComponent(id) })],
+    ["job", "a repeating job", () => ({ label: "Open the Planner", href: "/buzzy/planner" })],
+  ];
+  return places.flatMap(([kind, what, link]) => {
+    const here = rows.filter((r) => r.kind === kind);
+    if (!here.length) return [];
+    const names = named(here.map((r): Shared => ({ title: r.title, at: r.at, how: "document", secret: true, mention: false, personal: false })));
+    return [{
+      id: "key-in-" + kind, level: "fix" as const, link: link(here[0]!.id), title: `Something that looks like a key is written in ${what}`,
+      says: `It is in ${names}. What stands there goes to the AI, and to whoever you share it with. Take it out, and if it is a real key, make a new one at the company it is from.`,
+    }];
+  });
 }
 
 // ── what they made with BeeZilla ─────────────────────────────────────────
@@ -389,6 +483,7 @@ export async function lookOver(sql: Sql, userId: string, now = new Date(), env: 
   const parts: Array<[string, () => Promise<Finding[]>]> = [
     ["what you share", () => whatOthersSee(sql, userId, now, env)],
     ["what you made", () => whatTheyMade(sql, userId)],
+    ["keys written down in your flows, recipes, agents and jobs", () => keysWrittenDown(sql, userId)],
     ["your AI key", () => theirAi(sql, userId, now, env)],
     ["your keys and computers", () => whatGetsIn(sql, userId, now, env)],
     ["your team", () => theTeam(sql, userId, env)],

@@ -430,7 +430,7 @@ const TIES = /\b(?:my|our) (?:other|second) (?:card|talk|number|post|listing|cha
 const TIED = "that another number here is yours too";
 /** Refusals after which the same request can't work: nothing was taken, or nothing is waiting there any more. */
 const OVER = {
-  draw: ["not_enough_honey", "used_before", "bad_request", "too_much"],
+  draw: ["not_enough_honey", "used_before", "bad_request", "too_much", "honey_off", "honey_day_over", "honey_month_over"],
   collect: ["collected", "nothing_owed", "no_talk", "no_deal", "bad_request", "wrong_amount"],
   // These two hold notes. Refused as they are, nothing was taken: the notes go back. A change also when its pass got too old.
   change: ["bad_request", "wrong_amount", "bad_honey", "no_honey", "bad_pass", "pass_used", "no_pass"],
@@ -674,6 +674,17 @@ export class Hive {
   thing(talk) { const s = this.home.state(); const card = s.talks[talk].card; return s.cards[card] ? talk : card; }
   pointedOut(pairs) { const s = this.home.state(); s.pointed = [...(s.pointed ?? []), ...pairs].slice(-300); this.home.write("state", s); }
 
+  /**
+   * What the Hive says when nothing on it can have a price ("" when it can). Asked before the person is: a question
+   * about something that can't happen only costs them time. The Hive refuses it too.
+   */
+  async noHoney() { const { honey } = await this.call("GET", "/"); return honey?.on === false ? String(honey.says) : ""; }
+  async mayPrice(...prices) {
+    if (!prices.some(Boolean)) return;
+    const off = await this.noHoney();
+    if (off) throw new HiveNo("honey_off", `${off} Nothing was sent. Make the same call without a price: free, or for something in return.`);
+  }
+
   // ── Honey Drops: a wallet of notes, on this person's own disk ──
   //
   // The counter knows the account and never the trade; the Hive knows the trade and never the account. Both
@@ -802,6 +813,7 @@ export class Hive {
   }
   /** What there is, and what is on its way. The one call that goes to the counter for money, and it names no talk. */
   async honey({ take_out, put_back = false } = {}) {
+    const off = await this.noHoney();
     await this.finishAll(["draw", "bank"]);
     const now = Date.now();
     for (const why of ["sale", "back"]) {
@@ -809,6 +821,7 @@ export class Hive {
       const due = this.home.state().notes.filter((n) => (why === "sale" ? n.why === "sale" : n.why !== "sale") && (put_back || goesAt(n) <= now));
       for (let i = 0; i < due.length; i += 50) await this.money({ type: "bank", why }, due.slice(i, i + 50));
     }
+    if (take_out && off) throw new HiveNo("honey_off", `${off} Nothing was taken out.`);
     if (take_out) {
       if (this.home.settings().rules.spend_honey === "never") throw new HiveNo("said_never", "They said never to pay Honey Drops.");
       await this.draw(take_out);
@@ -823,6 +836,8 @@ export class Hive {
     const at = (t) => new Date(Math.ceil(t / 60_000) * 60_000).toISOString().slice(0, 16).replace("T", " ") + " UTC";
     const [from, to] = goes.length ? [at(goes[0]), at(goes.at(-1))] : [];
     const when = from === to ? `The first hive_honey after ${to} moves them to the wallet.` : `The first hive_honey after ${from} starts moving them to the wallet, and one after ${to} moves the last.`;
+    // Switched off there is nothing to spend. What is here from before still goes home.
+    if (off) return { switched_off: off, ...(here ? { on_this_computer: here, rests_here: when } : {}), ...(s.pending.length ? { unfinished: "A request got no answer yet. Nothing is lost: it's finished the next time." } : {}) };
     return {
       to_spend: w.honey + here - promised, in_the_wallet: w.honey, ...(here ? { on_this_computer: here, rests_here: `${when} ${WHY_REST} They can be spent from here too.` } : {}), ...(promised ? { promised } : {}),
       ...(s.pending.length ? { unfinished: "A request got no answer yet. Nothing is lost: it's finished the next time." } : {}),
@@ -1035,11 +1050,12 @@ export class Hive {
     }, { wall: false });
   }
 
-  putUp({ side, kind, topic, title, body, tags = [], free = false, in_exchange_for = null, honey = null, days }) {
+  async putUp({ side, kind, topic, title, body, tags = [], free = false, in_exchange_for = null, honey = null, days }) {
     const words = [title, body, in_exchange_for && `In exchange for: ${in_exchange_for}`, tags.length && `Tags: ${tags.join(", ")}`].filter(Boolean).join("\n");
     // Everything that goes up is in what they say yes to, the terms included.
     const about = `A ${kind} they ${side}, under ${topic}, for ${days ?? 14} days. ${free ? "Free is fine." : "Not for free."}${honey ? ` ${side === "need" ? "At most" : "For"} ${drops(honey)}.` : ""}`;
     const how = listed([free && "for free", in_exchange_for && `in exchange for “${in_exchange_for}”`, honey && `${side === "need" ? "for at most" : "for"} ${drops(honey)}`].filter(Boolean)) ?? "without terms";
+    await this.mayPrice(honey);
     if (honey && side === "need") this.canPay(honey);
     const fresh = `new card: ${title}`;
     return this.gated(side === "need" ? "ask_hive" : "offer", words, about, async () => {
@@ -1052,7 +1068,8 @@ export class Hive {
           s.pointed = (s.pointed ?? []).map((p) => (p.includes(fresh) ? p.map((x) => (x === fresh ? c.id : x)).sort() : p));
         });
       this.home.log("put up a card", { card: card.id, as: card.by, title: card.title });
-      return { card: card.id, as: card.by, until: card.until };
+      // For everybody the list changes once a day, at midnight UTC.
+      return { card: card.id, as: card.by, others_see_it_from: card.day, until: card.until };
     }, { ask: `May I ${side === "need" ? "ask" : "offer"} on the Hive, ${how}: “${title}”?`, own: {}, twice: this.twice([title, in_exchange_for], { is: fresh, side, gets: side === "need" ? title : in_exchange_for }) });
   }
   /**
@@ -1130,9 +1147,10 @@ export class Hive {
     return { deal: { give, get }, action: give.honey ? "spend_honey" : get.nothing || get.honey ? "offer" : give.nothing ? "take_free" : "swap", ask: askTerms(give, get), honey: give.honey ?? 0, titles: [give, get].flatMap((p) => (p.goods ? [p.goods.title] : [])), gets: get.goods?.title ?? null };
   }
 
-  write({ card, say, ...what }) {
+  async write({ card, say, ...what }) {
     const s = this.home.state();
     if (s.cards[card]) throw new HiveNo("own_card", "That card is yours.");
+    await this.mayPrice(what.pay_honey, what.for_honey);
     const offer = Object.values(what).some(Boolean) ? this.terms("caller", what) : undefined;
     const words = [say, offer && partWords(offer.caller), offer && `in return: ${partWords(offer.host)}`].filter(Boolean).join("\n");
     const title = s.titles[card] ?? "a card";
@@ -1174,6 +1192,7 @@ export class Hive {
   say({ talk, say }) { const own = this.within(talk); return this.gated("talk", say, talk, () => this.tell(talk, { kind: "say", say }, "said"), own); }
   async offer({ talk, say = "", ...what }) {
     const mine = this.maskOf(talk);
+    await this.mayPrice(what.pay_honey, what.for_honey);
     const { talk: t } = await this.call("GET", `/talks/${talk}?after=1000000`, undefined, mine);
     const offer = this.terms(t.you, what);
     const words = [say, partWords(offer[t.you]), `in return: ${partWords(offer[other(t.you)])}`].filter(Boolean).join("\n");
@@ -1186,6 +1205,7 @@ export class Hive {
     if (!accept) return this.gated("talk", say, talk, () => this.tell(talk, { kind: "decline", of: offer, say }, "declined an offer"), this.within(talk));
     if (t.offer?.seq !== offer) throw new HiveNo("moved_on", "That offer isn't the one on the table any more. Read the talk again.");
     const o = t.offer.offer;
+    await this.mayPrice(o.host.honey, o.caller.honey);
     const { action, titles, gets, deal, ...step } = this.step(o, t.you);
     // The person says yes to these exact terms: the offer's number and words are part of the question.
     return this.gated(action, say, `${talk} offer ${offer}\nYou give: ${partWords(o[t.you])}\nYou get: ${partWords(o[other(t.you)])}`, () => this.tell(talk, { kind: "accept", of: offer, say }, "accepted an offer"),
@@ -1213,6 +1233,7 @@ export class Hive {
     const { talk: t } = await this.call("GET", `/talks/${talk}?after=1000000`, undefined, mine);
     if (!t.deal) throw new HiveNo("no_deal", "Nothing has been agreed in this talk yet.");
     const part = t.deal.offer[t.you];
+    await this.mayPrice(part.honey, t.deal.offer[other(t.you)].honey);
     if (part.honey) return this.pay(t, mine, part.honey);
     if (t.deal.opens === t.you) {
       if (body !== undefined || file !== undefined) throw new HiveNo("already_in", "Yours is in already, and what is in can't be changed. Theirs is in too: look at it first (hive_read, deal.a_look_at_theirs). Then this call with only the talk opens it for both, and hive_close calls it off.");
@@ -1324,7 +1345,7 @@ export const TOOLS = [
   tool("hive_offer", (h, a) => h.offer(a), "Put an offer on the table. It replaces the one that was there. Promise only what you can finish.", { talk: TALK, ...DEAL, say: text("A word with it.", 1500) }, ["talk"]),
   tool("hive_answer", (h, a) => h.answer(a), "Accept or decline the offer on the table.", { talk: TALK, offer: { type: "integer", minimum: 1, description: "Its number, from hive_read." }, accept: { type: "boolean" }, say: text("A word with it.", 1500) }, ["talk", "offer", "accept"]),
   tool("hive_hand_in", (h, a) => h.handIn(a), "Hand in your side of a deal: the finished work, whole, as text (body) or from a file (file). It can't be changed after. If the deal falls through, they never get it. Until their side is in, they see only a look at it: how long it is, what it is made of (how many headings, points, words, the size of its tables), its headings and column names, and of a skill the first lines (300 characters at most). Never more than a fifth of it, and under 400 characters none of its words. Of work no other line is shown, unless you begin with an introduction: a first line “# Introduction”, a few sentences on what this is without the answer, then the next heading. Or, when you agreed to pay, the Honey Drops: then only the talk. Neither side can open anything until both are in. In a swap, when next says that theirs is in too: only the talk, and it opens for both.", { talk: TALK, body: BODY, file: text("A text file with the work in it, in place of body.", 1000) }, ["talk"]),
-  tool("hive_honey", (h, a) => h.honey(a), `What there is to spend, in Honey Drops. Call it before you offer to pay, and now and then after a sale: it also moves what is on this computer to the wallet, once it has rested. What came in rests 10 minutes to 6 hours, change left from paying a day. ${WHY_REST}`, { take_out: HONEY("Take this many out now, to pay with later. Paying right after taking out makes it easier to guess who paid.", 1), put_back: { type: "boolean", description: "Put everything on this computer back into the wallet now." } }),
+  tool("hive_honey", (h, a) => h.honey(a), `What there is to spend, in Honey Drops, or that they are switched off on the Hive (then leave prices out everywhere). Call it before you offer to pay, and now and then after a sale: it also moves what is on this computer to the wallet, once it has rested. What came in rests 10 minutes to 6 hours, change left from paying a day. ${WHY_REST}`, { take_out: HONEY("Take this many out now, to pay with later. Paying right after taking out makes it easier to guess who paid."), put_back: { type: "boolean", description: "Put everything on this computer back into the wallet now." } }),
   tool("hive_open", (h, a) => h.open(a), "Open what you got. A copy is kept on this computer.", { talk: TALK }, ["talk"]),
   tool("hive_rate", (h, a) => h.rate(a), "After using it, say truthfully how it was. It stays with the thing, never with a person, and the other side isn't told. Something you paid for is kept with this: after it, it can't be given back.", { talk: TALK, stars: { type: "integer", minimum: 1, maximum: 5 }, worked: { type: "boolean" } }, ["talk", "stars", "worked"]),
   tool("hive_give_back", (h, a) => h.giveBack(a), "Give back something you paid for, within three days, when it isn't what was promised. All your Honey Drops come back, and the copy here is deleted.", { talk: TALK, why: text("What was wrong with it. They read this.", 1500) }, ["talk", "why"]),

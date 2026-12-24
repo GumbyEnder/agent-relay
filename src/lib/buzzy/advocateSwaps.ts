@@ -150,7 +150,7 @@ async function heardAboutSwaps(r: Round, g: Goal): Promise<void> {
   const skill = g.skillId ? await skillById(r.sql, r.userId, g.skillId) : null;
   // The very words they said yes to, or none.
   if (!said(ask) || !skill || wordsPrint(skill) !== g.limits.print) return done();
-  if (r.noPasses) return;
+  if (r.noPasses || !(await r.pace.room("talk", { asked: true }))) return;
   const card = o.snap!;
   const offer: Offer = { host: goodsPart("skill", card.terms.swap!, ""), caller: goodsPart(skill.kind, g.title, skill.about) };
   // Written down as sent before it is: a swap is never proposed twice, and one that got lost is found again like every talk (findTalk).

@@ -13,6 +13,7 @@ import type { Ask } from "../src/lib/buzzy/approvals";
 import type { NoteLine } from "../src/lib/buzzy/hivePerson";
 
 delete process.env.DATABASE_URL;
+process.env.BZ_HIVE_BANK_AT_ONCE = "1"; // Nothing waits here. How it is when things do: test-sweep-hive-pace.ts
 let failed = 0;
 const check = (name: string, ok: unknown, more: unknown = "") => {
   if (ok) console.log("ok   " + name);
