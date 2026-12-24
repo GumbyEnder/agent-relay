@@ -19,7 +19,8 @@ const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 
 const root = path.resolve(import.meta.dirname, "..");
-const css = readFileSync(path.join(root, "public/buzzy/privacy.css"), "utf8");
+const css = readFileSync(path.join(root, "public/buzzy/privacy.css"), "utf8") +
+  readFileSync(path.join(root, "public/buzzy/shapes.css"), "utf8"); // the switch's parts fold into each other there
 
 // The markup is talk.html's (the button, its picker, the pill), so a rule that only matches
 // the real thing is tested against the real thing.
@@ -30,10 +31,9 @@ const markup = `
     <button type="button" id="privacyBtn" class="privacy-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="privacyPop" aria-label="Privacy"><span class="pv-icons"></span></button>
     <div class="privacy-pop hidden" id="privacyPop" role="dialog" aria-label="Privacy">
       <div class="pp-head"><strong>Privacy</strong></div>
-      <div class="pp-slider" role="radiogroup" aria-label="Privacy mode">
-        <span class="pp-thumb" aria-hidden="true"></span>
-        <button type="button" role="radio" data-mode="advocate" aria-checked="false">Advocate</button>
+      <div class="pp-slider bz-chain bz-chain-even" role="radiogroup" aria-label="Privacy mode">
         <button type="button" role="radio" data-mode="lockdown" aria-checked="false">Lockdown</button>
+        <button type="button" role="radio" data-mode="advocate" aria-checked="false">Advocate</button>
         <button type="button" role="radio" data-mode="open" aria-checked="false">Open</button>
       </div>
       <p class="pp-desc" id="privacyDesc">Your boards and work are shared with everyone, so they can build on your work and send you back positive changes.</p>
@@ -90,13 +90,13 @@ for (const theme of ["dark", "light"]) {
     const cs = (el, p) => getComputedStyle(el)[p];
     const btn = document.getElementById("privacyBtn");
     const chip = document.getElementById("privacyChip");
-    const thumb = document.querySelector(".pp-thumb");
     const sel = document.querySelector('.pp-slider button[data-mode="' + m + '"]');
+    const others = [...document.querySelectorAll('.pp-slider button:not([data-mode="' + m + '"])')];
     return {
       btnColor: cs(btn, "color"), btnBorder: cs(btn, "borderTopColor"), btnIcon: cs(btn.querySelector(".pv-icons svg") || btn, "stroke"),
       btnOutline: cs(btn, "outlineColor"), btnOutlineStyle: cs(btn, "outlineStyle"),
       chipBorder: cs(chip, "borderTopColor"), chipBg: cs(chip, "backgroundColor"), chipText: cs(chip, "color"),
-      thumbBg: cs(thumb, "backgroundColor"), selectedText: cs(sel, "color"),
+      chosenBg: cs(sel, "backgroundColor"), otherBgs: others.map((b) => cs(b, "backgroundColor")),
     };
   }, mode);
 
@@ -136,7 +136,8 @@ for (const theme of ["dark", "light"]) {
     });
     c = await colors(mode);
     note(theme, mode, "button with the picker open", family(c.btnColor), want);
-    note(theme, mode, "picker's thumb", family(c.thumbBg), want);
+    note(theme, mode, "the chosen part of the switch", family(c.chosenBg), want);
+    note(theme, mode, "the other two parts", c.otherBgs.map((b) => family(b)).join("+"), "grey+grey");
     if (process.env.BZ_SHOT && mode === "open") {
       mkdirSync(process.env.BZ_SHOT, { recursive: true });
       await page.screenshot({ path: path.join(process.env.BZ_SHOT, `modes-${theme}-open-picker.png`) });
@@ -223,7 +224,7 @@ if (ORIGIN) {
         // choose the mode the way a person does: open the picker, press the mode
         await lp.mouse.move(5, 5);
         if (await lp.locator("#privacyPop.hidden").count()) await lp.locator("#privacyBtn").click();
-        // the button, not the slider (it carries the chosen mode too, so Advocate, everyone's
+        // the button, not the switch (it carries the chosen mode too, so Advocate, everyone's
         // starting mode, would match both)
         await lp.locator(`#privacyPop button[data-mode="${mode}"]`).click();
         // Open asks first: answer the confirm panel the way a person does.

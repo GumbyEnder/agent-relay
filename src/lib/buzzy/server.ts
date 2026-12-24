@@ -617,6 +617,11 @@ export interface ChatRequest {
   /** The expert they came from (Experts page), e.g. "model3d": brings that know-how. */
   expert?: string | null;
   /**
+   * What the page they ask from is about, in the server's own words (gettingStarted.ts startNote): the
+   * request names a step of getting started, never the words. null: any other conversation.
+   */
+  pageNote?: string | null;
+  /**
    * CR-65 (#743): the person's request. It fires when their browser closes or
    * cancels the request, and every model call and tool below stops on it — a
    * turn nobody is waiting for must not keep spending or writing.
@@ -2785,7 +2790,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // wheel"), and "yes" to BeeZilla's own offer ("…zoom out and show you the whole
   // board?", "…a simple starting board for “Logo for a small business”…") does it.
   const lastReply = [...history].reverse().find((h) => h.role === "assistant")?.content ?? null;
-  let appPlan: AppAction[] | null = planAppActions(message, req.privacy ?? null, {
+  // (Getting started has buttons of its own and presses those itself: no page actions there.)
+  let appPlan: AppAction[] | null = req.pageNote ? null : planAppActions(message, req.privacy ?? null, {
     lastReply,
     startingBoards: STARTING_BOARDS.map((b) => b.title),
     boardHasFlow: flowOnBoard,
@@ -3522,8 +3528,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // Lost on the board: BeeZilla offers to show the whole board, and waits for a yes.
   if (!appPlan && soundsLost(message)) messages[0]!.content += lostNote();
   // A first hello, or "what can you do?": answer, then ask what they're struggling with.
-  if (!appPlan && wantsOpener(message, history.length)) messages[0]!.content += OPENER_NOTE;
-  const selfNote = appPlan ? null : selfKnowledgeNote(message);
+  if (!appPlan && !req.pageNote && wantsOpener(message, history.length)) messages[0]!.content += OPENER_NOTE;
+  // Asked on the getting-started page: that step's own facts, which already hold the closest of these.
+  const selfNote = appPlan ? null : (req.pageNote ?? selfKnowledgeNote(message));
   if (selfNote) messages[0]!.content += "\n\n" + selfNote;
 
   // Research pre-pass. Two reasons, one mechanism:
