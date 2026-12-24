@@ -959,10 +959,25 @@ async function keepJudged(r: Round, g: Goal, said: Record<string, number>): Prom
   await r.sql`UPDATE buzzy_advocate_goals SET limits = jsonb_set(limits, '{judged}', ${JSON.stringify(judged)}::jsonb) WHERE id = ${g.id} AND user_id = ${r.userId}`;
 }
 
+/**
+ * A card holds forty talks. When more come than its side can answer, the Hive ends some that nobody has read yet, by lot, and says that the card
+ * can be written to again (makeRoom in hive/server.ts). With a hundred agents at one free thing (scripts/hive-crowd.mjs) sixty were sent away like that,
+ * and a person's BeeZilla never came back. It does now: some hours later, and not for ever.
+ */
+export const WAS_FULL = "So many wrote to that one at the same time that the Hive ended this before anybody had read it. I write to it again later.";
+const FULL_AGAIN = { times: 5, minutes: 3 * 60 };
+/** The cards that aren't written to now: there was a talk about them already, unless it only ended because the card was full. */
+function metAlready(all: OwnTalk[]): Set<string> {
+  const met = new Set<string>(), full = new Map<string, OwnTalk[]>();
+  for (const t of all) if (t.state === "closed" && t.outcome === WAS_FULL) full.set(t.card.id, [...(full.get(t.card.id) ?? []), t]); else met.add(t.card.id);
+  for (const [card, tries] of full) if (tries.length >= FULL_AGAIN.times || tries.some((t) => minutesSince(t.updatedAt) < FULL_AGAIN.minutes)) met.add(card);
+  return met;
+}
+
 async function lookFor(r: Round, g: Goal): Promise<void> {
   const { sql, userId, hive } = r;
   const all = await talksOf(sql, userId);
-  const met = new Set(all.map((t) => t.card.id));
+  const met = metAlready(all);
   const busy = all.filter((t) => t.goalId === g.id && ["talking", "asking", "dealt"].includes(t.state)).length;
   if (busy >= TALKS_PER_GOAL) { await r.setGoal(g.id, { looked: true }); return; }
   const asked = g.fromYou && !all.some((t) => t.goalId === g.id);
@@ -1140,7 +1155,7 @@ async function stepTalk(r: Round, t: OwnTalk, g: Goal): Promise<void> {
   try {
     if (v.deal) await stepDeal(r, t, g, mask, v.deal);
     else if (v.status === "closed") {
-      t.outcome ||= t.state === "asking" ? "They ended it before it was agreed." : "It ended without a deal.";
+      t.outcome ||= t.state === "asking" ? "They ended it before it was agreed." : lastOf(t, "close")?.from === "hive" ? WAS_FULL : "It ended without a deal.";
       if (t.state === "asking" && saidYes(t.approvalId ? await askById(r.sql, r.userId, t.approvalId) : null)) await r.tell("too_late", `You said yes to “${named(t.card.title)}”, but they had ended the talk by then.`, { goal: g.id, talk: t.id });
       t.state = "closed";
     } else if (g.state !== "on") {
