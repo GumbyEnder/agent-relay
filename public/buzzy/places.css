@@ -46,6 +46,14 @@
   /* The agents' strip and the gear take 90px of the 360: the tab you are on, Hive and More still fit. */
   .bz-tabrow { gap: 2px 11px; margin-inline: 0.25rem; }
 }
+@media (min-width: 761px) {
+  /* A computer: the gear's column stays free here too, so the row never ends above or beside it. */
+  .bz-tabrow { padding-right: 42px; }
+}
+@media (min-width: 761px) and (max-width: 1400px) {
+  /* A picture stands in front of each word now (buttons.css). A little closer, and all seven tabs still fit at 1280. */
+  .bz-tabrow, .bz-tabrow .bz-tabs, .bz-tabrow .bz-places { column-gap: 30px; }
+}
 /* Not even the first tab, Hive and More fit (a 320px phone): smaller words, before one of them goes (places.js). */
 .bz-tabrow[data-tight] { gap: 2px 8px; }
 .bz-tabrow[data-tight] .bz-tabs > *, .bz-tabrow[data-tight] .bz-places > a, .bz-tabrow[data-tight] .bz-places > .bz-places-more { font-size: 0.875rem; }
