@@ -21,6 +21,12 @@ const ALLOWED = [
   { file: "nav.js", has: "!more.contains(e.target)", why: "the More menu (no longer shown: the places row replaced it)" },
   { file: "nav.js", has: "a.contains(e.target) || menu.contains(e.target)", why: "the account menu: a plain menu, nothing typed in it" },
   { file: "talk.html", has: "menu.contains(e.target)", why: "Talk's More menu (hidden since the places row)" },
+  // #888: the pointerdown/touchstart listeners below only record that a real user
+  // action happened, so bzTip stays silent on phantom focus (load-time focus
+  // restoration). They close nothing and hold nothing; the contains(e.target) the
+  // scanner sees in their window belongs to the adjacent pointerover tooltip
+  // handler, not to them.
+  { file: "nav.js", has: "markActed", why: "pointerdown/touchstart only set userActed=true for bzTip; they close nothing" },
 ];
 
 function walk(dir, out = []) {
