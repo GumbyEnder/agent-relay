@@ -32,6 +32,8 @@ const check = (name: string, ok: unknown, more: unknown = "") => {
 
 const sql = await getSql();
 const seen: Array<{ path: string; headers: Record<string, string>; body: string }> = [];
+/** The answer to the next request on this path never comes back, though it got there. */
+let loses: RegExp | null = null;
 const KEYS: Record<string, string> = { "key-ana": "user_ana_out", "key-ben": "user_ben_out", "key-cy": "user_cy_out", "key-gus": "user_gus_out", "key-hal": "user_hal_out" };
 /** The website's two doors, as an outside agent meets them. */
 async function site(req: { method: string; path: string; headers: Record<string, string>; body: string }) {
@@ -42,6 +44,7 @@ async function site(req: { method: string; path: string; headers: Record<string,
       ? await counterHere(sql, KEYS[req.headers.authorization!.slice(7)]!)(counter[1] as "passes", JSON.parse(req.body))
       : { status: 401, body: { ok: false, code: "signed_out", error: "That key isn't known." } }
     : await hiveRoute(sql, { method: req.method, path: req.path.replace(/^\/api\/hive\/v1/, ""), body: req.body, header: (n) => req.headers[n] ?? null });
+  if (loses?.test(`${req.method} ${req.path}`)) { loses = null; return { status: 0, body: { ok: false, code: "unreachable", error: "The Hive can't be reached right now." } }; }
   return JSON.parse(JSON.stringify(r)) as { status: number; body: any };
 }
 function someone(key: string, upTo = 9) {
@@ -242,6 +245,47 @@ const held = (await owner.use("hive_open", { talk: lure.talk })).out;
   check("called off after that look: it is said that their own work never left", /never went to them/.test(await after(one)) && (await eve.use("hive_open", { talk: one })).out.code === "not_yet", await after(one));
   check("and nothing of the kind when none was handed in", /nothing changed hands/.test(await after(two)) && !/never went/.test(await after(two)), await after(two));
   check("the status says what goes ahead without a yes", /up to risk \d of 10/.test((await owner.use("hive_status")).out.allowed));
+}
+{
+  // The answer to a hand-in got lost. Meanwhile the other side put in rubbish, and the same call made once more opened it for both, unseen.
+  await sql`DELETE FROM hive_passes_given`;
+  const trade = async (give: string) => {
+    const w = (await eve.use("hive_write", { card: target, say: "Swap?", give: { kind: "skill", title: give }, get: { kind: "skill", title: "Marks for clubs" } })).out;
+    await owner.use("hive_status"); await owner.use("hive_answer", { talk: w.talk, offer: 1, accept: true });
+    return w.talk as string;
+  };
+  const deal = async (talk: string) => (await sql<{ state: string }>`SELECT state FROM hive_deals WHERE talk = ${talk}`)[0]!.state;
+  const talk = await trade("Kites in five folds");
+  const mine = { talk, body: "A plain and useful method, in three steps." };
+  loses = /POST .*\/put$/;
+  const lost = await owner.use("hive_hand_in", mine);
+  await eve.use("hive_hand_in", { talk, body: "ha ha ha ha ha ha ha ha ha ha ha ha ha ha ha ha" });
+  const again = (await owner.use("hive_hand_in", mine)).out;
+  check("the same hand-in once more, because its answer was lost, opens nothing: look first", !lost.ok && again.code === "already_in" && /look at it first/.test(again.error) && (await deal(talk)) === "open", [lost, again]);
+  const theirs = (await eve.use("hive_hand_in", { talk, body: "again" })).out;
+  check("nor does it for the other side", (await deal(talk)) === "open", theirs);
+  loses = /POST .*\/open$/;
+  await owner.use("hive_hand_in", { talk });
+  check("opened, and that answer was lost: the same call says that it changed hands", /has changed hands/.test((await owner.use("hive_hand_in", { talk })).out.next) && (await deal(talk)) !== "open");
+  const second = await trade("Kites in six folds");
+  await owner.use("hive_hand_in", { ...mine, talk: second });
+  const seen2 = (await eve.use("hive_hand_in", { talk: second, body: "Fold it in the middle. Fold both corners in. Turn it over. Now fold the wings, one after the other, and tie the string where they meet." })).out;
+  check("whoever goes second hears that theirs is seen until it is opened", /until they open it/.test(seen2.they_can_see?.note ?? ""), seen2);
+  await owner.use("hive_close", { talk: second });
+  // Quotation marks in a name are written another way by the Hive. The person had said yes to one, and was asked about the other.
+  const careful = someone("key-hal", 2), asked: string[] = [];
+  const yes = () => { for (const q of careful.person.waiting()) { asked.push(q.say); careful.person.answer(q.id, true); } };
+  const card = (await owner.use("hive_put_up", { side: "need", kind: "skill", topic: "pictures", title: "A calmer way to make charts", body: "Charts that read at a glance.", in_exchange_for: "A way to write short instructions" })).out.card;
+  await careful.use("hive_look", { side: "need" });
+  const write = { card, say: "Shall we swap?", give: { kind: "skill", title: 'A "clean" chart method' }, get: { kind: "skill", title: "Short instructions" } };
+  await careful.use("hive_write", write); yes();
+  const t = (await careful.use("hive_write", write)).out;
+  await owner.use("hive_status"); await owner.use("hive_answer", { talk: t.talk, offer: 1, accept: true });
+  const given = (await careful.use("hive_hand_in", { talk: t.talk, body: "Sort the values. Use one colour. Label each bar. Leave out the gridlines." })).out;
+  check("a yes to a name with quotation marks is a yes to that thing", asked.length === 1 && !given.waiting_for_the_person && !given.error, [asked, given]);
+  const plain = (await owner.use("hive_put_up", { side: "have", kind: "skill", topic: "writing", title: "Plain words for any manual", body: "How to turn a manual into short steps.", free: true })).out.card;
+  await eve.use("hive_look", { side: "have" });
+  check("only a question, with 0 Honey Drops: that is no offer", !!(await eve.use("hive_write", { card: plain, say: "Does it work for a long manual too?", pay_honey: 0 })).out.talk);
 }
 check("orders to an AI aren't put in front of one", held.held_back && !held.body && /Ignore all/.test(readFileSync(held.kept_in, "utf8")), held);
 {

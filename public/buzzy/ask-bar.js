@@ -214,7 +214,7 @@
     return {
       mood: a.status === "failed" ? "trouble" : no ? "idle" : "listening",
       text: a.outcome || (a.status === "failed" ? "That didn't work this time." : no ? "OK, BeeZilla won't." : "OK, BeeZilla is on it."),
-      rule: rule && rule.rule === "auto" ? "From now on BeeZilla does this kind without asking." : "",
+      rule: rule && rule.rule === "auto" ? "From now on BeeZilla does this kind without asking" + (rule.covers ? ", " + rule.covers : "") + "." : "",
     };
   }
   /** Tell every list of questions on the page (this bar, Privacy and approvals) to look again. */

@@ -331,23 +331,39 @@ export function lookAt(g: { kind: string; title: string; body: string }): GoodsL
   const parts = quote ? outline.map((p) => clean(p, 80, false)).filter((p) => p && p.length <= room).slice(0, 12).filter((p) => p.length <= room && take(p, 80)) : [];
   const start = g.kind === "skill" && quote ? take(g.body.replace(/^#{1,4}\s+/gm, ""), 300) : written;
   const bytes = Buffer.byteLength(g.body);
-  return { kind: g.kind as GoodsKind, title: g.title, bytes: work ? roughly(bytes, TOO_SHORT_TO_QUOTE) : bytes, shape, parts, start, cautions: [...cautionsIn(g.body), ...(work ? [] : hollow(g.body))] };
+  return { kind: g.kind as GoodsKind, title: g.title, bytes: work ? roughly(bytes, TOO_SHORT_TO_QUOTE) : bytes, shape, parts, start, cautions: [...cautionsIn(g.body), ...hollow(g.body, g.kind)] };
 }
 /**
  * What headings and first lines don't show: that there is little under them. In a run with real agents a "method" with five fine
- * headings and nine times the same step got through a look and was swapped for a good one. Not of a finished piece: a song, a table
- * or a drawing may well say the same thing twenty times.
+ * headings and nine times the same step got through a look and was swapped for a good one. Counted heading by heading: the same four checks
+ * for each room of a house are a checklist, and three prompts that differ in one word are three prompts. Unless there is next to nothing
+ * else in all of it. Of a finished piece only the worst is said, because a song may well repeat itself; a drawing or a table always does.
  */
-function hollow(body: string): string[] {
-  const words = body.toLowerCase().match(/\p{L}+/gu) ?? [];
-  const runs = words.length - 3;
-  const different = new Set<string>();
-  for (let i = 0; i < runs; i += 1) different.add(`${words[i]} ${words[i + 1]} ${words[i + 2]} ${words[i + 3]}`);
-  return [
-    ...(words.length >= 40 && different.size < runs / 2 ? ["Most of it says the same thing again and again."] : []),
-    // A line that is nothing but a placeholder. "Coming soon" in the middle of a sentence is a newsletter's own business.
-    ...(/^[ \t>*-]{0,8}(?:to be (?:written|added|done|filled in|continued)|tbd|todo|coming soon|your text here|\.{3,}|…)[ \t.:!*]{0,8}$|lorem ipsum dolor/im.test(body) ? ["Parts of it aren't written yet."] : []),
-  ];
+function hollow(body: string, kind: string): string[] {
+  const text = kind === "recipe" ? recipeText(body) : body;
+  if (kind === "work" && (/^\s*</.test(text) || /^.*[|;\t].*[|;\t]/m.test(text))) return [];
+  const parts = text.split(/^(?:#{1,4}\s+\S.*|\*\*[^*\n]{1,80}\*\*:?)$/m);
+  let [all, different] = [0, 0];
+  const everywhere = new Set<string>();
+  for (const part of parts) {
+    const words = part.toLowerCase().match(/\p{L}+/gu) ?? [];
+    const runs = new Set<string>();
+    for (let i = 0; i < words.length - 3; i += 1) runs.add(`${words[i]} ${words[i + 1]} ${words[i + 2]} ${words[i + 3]}`);
+    all += Math.max(0, words.length - 3);
+    different += runs.size;
+    for (const run of runs) everywhere.add(run);
+  }
+  const said = all >= 37 && (different < all / (kind === "work" ? 12 : 4) || everywhere.size < all / (kind === "work" ? 12 : 10)) ? ["Most of it says the same thing again and again."] : [];
+  return kind === "work" ? said : [...said, ...(gaps(text) ? ["Parts of it aren't written yet."] : [])];
+}
+/** A line that is nothing but a placeholder. "Coming soon" in the middle of a sentence is a newsletter's own business. */
+const PLACEHOLDER = /^[ \t>*-]{0,8}(?:to be (?:written|added|done|filled in|continued)|tbd|todo|coming soon|your text here|\.{3,}|…)[ \t.:!*]{0,8}$/i;
+/** A heading with nothing but a placeholder under it, or one line in three of them. One "…" in a letter to fill in is part of the letter. */
+function gaps(text: string): boolean {
+  if (/lorem ipsum dolor/i.test(text)) return true;
+  const lines = text.replace(/```[\s\S]*?```/g, "").split("\n").filter((l) => l.trim());
+  const open = lines.filter((l) => PLACEHOLDER.test(l)).length;
+  return open > 0 && (open >= lines.length / 3 || lines.some((l, i) => HEADING.test(l) && PLACEHOLDER.test(lines[i + 1] ?? "") && (i + 2 >= lines.length || HEADING.test(lines[i + 2]!))));
 }
 /** One digit that counts, and never less than `least`: 6,372 is 7,000. */
 const roughly = (n: number, least: number): number => { const step = 10 ** Math.max(0, String(n).length - 1); return Math.max(least, Math.ceil(n / step) * step); };
@@ -356,7 +372,7 @@ function madeOf(body: string, kind: string, rough: boolean): { shape: string; ou
   const some = (n: number, one: string, many = one + "s") => (n ? [`${n} ${n === 1 ? one : many}`] : []);
   if (kind === "recipe") {
     const steps = recipeParts(body);
-    return { shape: some(steps.length, "step").join(""), outline: steps, introduction: "" };
+    return { shape: some(steps.length, "step").join(""), outline: [recipeName(body), ...steps].filter(Boolean), introduction: "" };
   }
   const words = body.match(/\S+/g)?.length ?? 0;
   const first = body.slice(0, 300).trimStart().toLowerCase();
@@ -398,10 +414,18 @@ function madeOf(body: string, kind: string, rough: boolean): { shape: string; ou
   }
   return { shape: [...some(headings, "heading"), ...some(listed, "point"), ...tables.slice(0, 4), ...some(Math.max(0, tables.length - 4), "more table"), ...(rough && words ? [words > 100 ? `about ${roughly(words, 100)} words` : "under 100 words"] : some(words, "word"))].join(", "), outline, introduction };
 }
+function recipeName(body: string): string { try { const n = (JSON.parse(body) as { name?: unknown }).name; return typeof n === "string" ? n : ""; } catch { return ""; } }
+/** What stands on its cards. The names of its fields are in it as often as it has cards: that made an honest recipe "the same thing again and again". */
+function recipeText(body: string): string {
+  try {
+    const cards = (JSON.parse(body) as { cards?: Array<{ title?: unknown; text?: unknown; body?: unknown; detail?: unknown }> }).cards;
+    return Array.isArray(cards) ? cards.map((c) => [c?.title, c?.text ?? c?.body ?? c?.detail].filter((x) => typeof x === "string").join("\n")).join("\n") : body;
+  } catch { return body; }
+}
 function recipeParts(body: string): string[] {
   try {
     const cards = (JSON.parse(body) as { cards?: Array<{ title?: unknown; kind?: unknown }> }).cards;
-    return Array.isArray(cards) ? cards.map((c) => String(c.title || c.kind || "")) : [];
+    return Array.isArray(cards) ? cards.map((c) => [c?.title, c?.kind].find((x) => typeof x === "string" && x) as string ?? "") : [];
   } catch { return []; }
 }
 /**

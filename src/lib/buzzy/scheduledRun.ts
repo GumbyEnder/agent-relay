@@ -25,6 +25,7 @@ export async function runScheduledJob(
       jobId: null,
       sessionId: null,
       message: job.prompt + "\n\n(This is a scheduled run — produce the draft; it will wait for approval.)",
+      unattended: true,   // nobody is there to be asked
       jobContext: undefined,
       companyName: null,
       companyFacts: [],

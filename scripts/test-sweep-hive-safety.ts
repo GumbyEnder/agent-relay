@@ -14,6 +14,7 @@ const {
 } = await import("../src/lib/hive/public");
 const { onlySoMany, textUpTo } = await import("../src/lib/hive/web");
 const { signAs } = await import("../src/lib/hive/mask");
+const { giveawayWords: theHelpers } = (await import("../skills/hive/hive.mjs" as string)) as { giveawayWords: (text: string) => Array<{ what: string }> };
 import type { CardDraft, Mask, Offer, Resumable, Token } from "../src/lib/hive/public";
 
 let failed = 0;
@@ -102,7 +103,37 @@ const peek = lookAt({ kind: "skill", title: "Three slogans", body: slogans });
     "# A fair rota\n\n1. List the shifts and mark the ones nobody likes.\n2. Give each shift points, more for the unloved ones.\n3. Whoever has the fewest points chooses first.\n4. Two swaps a month are free, without asking.\n5. The list hangs where everybody sees it, with the points.\n6. On the first of the month the highest score loses ten points.",
     "Write one thing that is coming soon, with its day and its hour. Then one question that can be answered in a line. The summer market is coming soon.",
   ].every((b) => said(b).length === 0));
-  check("nor of a finished piece: a song may repeat itself", said("La la la la, the candle glows. ".repeat(20), "work").length === 0);
+  check("nor of a finished piece: a song may repeat itself, and a table or a drawing always does", said("Row, row, row your boat,\nGently down the stream.\nMerrily, merrily, merrily, merrily,\nLife is but a dream.\n\n".repeat(4), "work").length === 0
+    && said("| Day | Who |\n|---|---|\n" + "| Monday | Ana |\n".repeat(30), "work").length === 0 && said("<svg>" + '<rect x="1" y="2" width="3" height="4"/>'.repeat(60) + "</svg>", "work").length === 0);
+  check("unless it is one line forty times", said("Buy fresh bread today, it is good for you.\n".repeat(40), "work").includes(again) && said("no ".repeat(300), "work").includes(again));
+  // Honest ones that were called hollow: the same checks for each room, prompts that differ in a word, a letter with a gap to fill in, and the names of a recipe's fields.
+  const room = (r: string) => `## ${r}\n- Open the window.\n- Empty the bin and put in a new bag.\n- Wipe every surface from top to bottom.\n- Take a photo when you are done.\n`;
+  const honest: Array<[string, string]> = [
+    ["skill", "# Cleaning a rental between guests\n\n" + ["Kitchen", "Bath", "Bedroom", "Hall"].map(room).join("\n")],
+    ["skill", "# Three product pictures from one prompt\n\n" + ["front", "side", "top"].map((s) => `Write this for the ${s}: "A ${s} view of the product on a plain white table, soft light from the left, no text, no people."\n`).join("")],
+    ["skill", "# A letter that gets paid\n\nCopy this:\n\nDear customer,\n\n…\n\nThank you for the last order. The invoice from last month is still open."],
+    ["recipe", JSON.stringify({ name: "A logo in one afternoon", cards: ["Read the brief", "Pick a mood", "Three rough sketches", "Draw the first", "Look from afar", "Choose one", "Clean it up"].map((title, i) => ({ id: "c" + i, kind: "skill", title, text: "" })), links: Array.from({ length: 6 }, (_, i) => ({ from: "c" + i, to: "c" + (i + 1) })) })],
+  ];
+  check("and none of these honest ones", honest.every(([kind, body]) => said(body, kind).length === 0), JSON.stringify(honest.map(([kind, body]) => said(body, kind))));
+  const steps = ["What you need", "Before you start", "The steps", "Checks", "Common mistakes"];
+  check("but the same filler under each of five headings, a recipe with one step nine times, and headings to be written", said(steps.map((h) => `## ${h}\n` + "Look at it well and think about what it needs before you go on.\n".repeat(3)).join("\n")).includes(again)
+    && said(JSON.stringify({ name: "x", cards: Array.from({ length: 9 }, () => ({ kind: "skill", title: "Step", text: "Look at it well and think about what it needs before you go on." })) }), "recipe").includes(again)
+    && said(steps.map((h) => `## ${h}\nTo be written.\n`).join("\n")).includes(open));
+  check("a recipe's own name is in the look at it", lookAt({ kind: "recipe", title: "x", body: honest[3]![1] }).parts[0] === "A logo in one afternoon", lookAt({ kind: "recipe", title: "x", body: honest[3]![1] }).parts.join());
+}
+{
+  // The wall, both ways. A wider one of the same morning took a day for a phone number, "sign in at gmail.com" for an address, and a heading for a street.
+  const GIVES = ["+33 6 12 34 56 78", "+49 170 1234567", "0170/1234567", "030 12345678", "(030) 1234 5678", "06 12 34 56 78", "0612345678", "07700 900123", "020 7946 0958", "91 234 56 78", "612 345 679", "306 555 0142", "(306) 555-0142", "306.555.0142", "3065550142", "+1 306 555 0142", "8 (912) 345-67-89", "+86 138 0013 8000", "phone 98765 43210", "my number is 5550142 33",
+    "電話：０９０－１２３４－５６７８", "اتصل بي: ٠٥٠ ١٢٣ ٤٥٦٧", "मुझे फ़ोन करें: ९८७६५४३२१०", "555–014–2234", "306‑555‑0142", "write to anna＠bakery.example", "anna (at) bakery (dot) example", "anna.miller at gmail.com", "write me at anna at gmail.com",
+    "Come to 14 Rose Gardens, Regina", "Bahnhofstr. 2", "12 rue Verte", "Calle Mayor 12, Madrid", "Marktplatz 12, 80331", "My password is hunter22x", "PIN 4821.", "my NI number is AB 12 34 56 C", "4111 1111 1111 1111"];
+  const FINE = ["Our open day on 05.12.2026 18:00.", "Call by 05.12.2026 18:00", "Tickets 01.03.2027 1 pm", "Sign in at gmail.com and open the settings.", "Set up a rule: log in at outlook.com, then Settings, Rules.", "Sort the mail that arrives at web.de first.", "10 Instagram Square Posts from one photo", "12 Canva Square Templates for shops", "20 Excel Row Tricks nobody told you", "2026 Community Garden Calendar", "8 Yoga Circle Warm-ups",
+    "Via Zoom 45 minutes, or by mail.", "Via Email 2 reminders, then a call.", "Plaza Mayor 3 posters", "Der Heimweg 20 Minuten", "Ein Arbeitsplatz 2 Bildschirme", "Order number 1234567890", "Order number 4829104857", "ISBN 0306406152", "A timestamp like 1700000000 is seconds.", "Sizes 100 200 50 40", "Sizes 1080 1350 1920", "A budget of 10 000 000", "Posts 3 pw 20minutes each", "Password: at least 8characters",
+    "PIN 1000 cards on a board", "Colours AB 12 34 56 C", "RGB 255 128 000", "Rooms 101 102 103", "Phone photos in 5 steps", "A phone photo, 1080 x 1920", "2 Rose Garden photos"];
+  const both = [["the Hive's", giveaways], ["the helper's", (l: string) => theHelpers(l).map((g) => g.what)]] as const;
+  for (const [whose, wall] of both) {
+    check(`${whose} wall sees numbers and addresses however they are written`, GIVES.every((l) => wall(l).length), GIVES.filter((l) => !wall(l).length).join(" | "));
+    check(`${whose} wall lets days, sizes and headings through`, FINE.every((l) => !wall(l).length), FINE.filter((l) => wall(l).length).map((l) => l + " → " + wall(l).join()).join(" | "));
+  }
 }
 check("a short thing isn't given away by the look at it", (peek.parts.join("") + peek.start).length <= slogans.length / 5, JSON.stringify(peek));
 

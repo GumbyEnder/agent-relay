@@ -210,17 +210,21 @@ const FREE_OR_SWAP = "BeeZilla says on the Hive what you're good at, and hands i
 export const STANDING_HONEY = { once: 50, month: 100 } as const;
 async function overStanding(sql: Sql, userId: string, honey: number): Promise<boolean> {
   if (honey > STANDING_HONEY.once) return true;
+  // What was called off, or given back, or agreed anew at another price, was never paid with this yes.
   const [paid] = await sql<{ n: number }>`
-    SELECT COALESCE(sum(honey), 0) AS n FROM buzzy_approvals
-    WHERE user_id = ${userId} AND category = 'spend_honey' AND decided_by = 'rule' AND status IN ('approved', 'done') AND created_at > now() - interval '30 days'`;
+    SELECT COALESCE(sum(a.honey), 0) AS n FROM buzzy_approvals a
+    WHERE a.user_id = ${userId} AND a.category = 'spend_honey' AND a.decided_by = 'rule' AND a.status IN ('approved', 'done') AND a.created_at > now() - interval '30 days'
+      AND NOT EXISTS (SELECT 1 FROM buzzy_advocate_talks t WHERE t.user_id = a.user_id AND t.id = a.data->>'talk' AND (t.approval_id IS DISTINCT FROM a.id
+        OR (t.state IN ('closed', 'done') AND COALESCE(t.talk->'deal'->>'state', 'void') IN ('void', 'returned'))))`;
   return Number(paid!.n) + honey > STANDING_HONEY.month;
 }
 
-/** One line of the list under Settings. */
-export interface RuleLine { category: CategoryId; label: string; says: string; risk: string; rule: Rule; locked: boolean; own: boolean }
+/** One line of the list under Settings. `covers`: how far an Always yes to it goes, when it doesn't cover everything. */
+export interface RuleLine { category: CategoryId; label: string; says: string; risk: string; rule: Rule; locked: boolean; own: boolean; covers: string }
+const STANDS_FOR = `up to ${STANDING_HONEY.once} Honey Drops at once and ${STANDING_HONEY.month} in 30 days`;
 function lineOf(kind: Category, rule: Rule = "ask"): RuleLine {
   const risks = (kind.id === "spend_honey" ? [kind.risk, PAYING_MORE] : [kind.risk]).map(RISK_WORDS.shown).sort((a, b) => a - b);
-  return { category: kind.id, label: kind.label, says: kind.id === "offer" && !honeyOn() ? FREE_OR_SWAP : kind.says, risk: risks.join("–"), rule, locked: kind.locked, own: kind.own === true };
+  return { category: kind.id, label: kind.label, says: kind.id === "offer" && !honeyOn() ? FREE_OR_SWAP : kind.says, risk: risks.join("–"), rule, locked: kind.locked, own: kind.own === true, covers: kind.id === "spend_honey" ? STANDS_FOR : "" };
 }
 async function settingsOf(sql: Sql, userId: string): Promise<{ rules: RuleLine[]; upTo: number; honeyOff: string }> {
   const { rules, upTo } = await standingAnswers(sql, userId);
@@ -585,7 +589,7 @@ export function askAnswerSentence(ask: Ask, rule?: RuleLine): string {
     expired: ended(ask.outcome || SAYS.tooLate),
   }[ask.status];
   if (!rule || rule.rule === "ask") return line;
-  return `${line} ${rule.rule === "auto" ? "From now on I won't ask first about this kind of thing" : "I won't ask about this kind of thing again"}: ${rule.label}.`;
+  return `${line} ${rule.rule === "auto" ? "From now on I won't ask first about this kind of thing" : "I won't ask about this kind of thing again"}: ${rule.label}${rule.rule === "auto" && rule.covers ? `, ${rule.covers}` : ""}.`;
 }
 
 // ── the page's door ──────────────────────────────────────────────────────
