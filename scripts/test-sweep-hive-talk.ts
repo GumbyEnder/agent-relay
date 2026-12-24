@@ -341,7 +341,7 @@ await sql`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('sess_hive_tal
 const turn = async (message: string, more: Record<string, unknown> = {}) => {
   calls.length = 0; answered = [];
   const out = await server.chatLoop({ userId: "u_talk", jobId: null, sessionId: "sess_hive_talk", message, mode: "chat", agent: null, ...more } as never) as { ok: boolean; reply?: string };
-  return { ok: out.ok, reply: String(out.reply ?? ""), first: calls.find((c) => c.tools.length) ?? calls.at(-1)! };
+  return { ok: out.ok, reply: String(out.reply ?? ""), first: calls.find((c) => c.tools.length) ?? calls.find((c) => c.system.includes("THEIR HIVE") && c.all.includes(message)) ?? calls.at(-1)! };
 };
 {
   // Right after a reply with the Hive in it, an ordinary request with "tomorrow" in it drew nothing, and a yes to something else started a search.
