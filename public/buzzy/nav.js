@@ -2262,6 +2262,11 @@
       '<div class="bzs-h" role="heading" aria-level="3">Planner</div>',
       '<div class="bzs-row"><span class="bzs-muted">What BeeZilla repeats, and when</span><a class="bzs-link" href="/buzzy/planner">Open</a></div>',
       "</div>",
+      // The main privacy setting, and what BeeZilla may do without asking (issue #874).
+      '<div class="bzs-sec" data-bzs="privacy">',
+      '<div class="bzs-h" role="heading" aria-level="3">Privacy and approvals</div>',
+      '<div class="bzs-row"><span class="bzs-muted">What stays private, and what BeeZilla asks first</span><a class="bzs-link" href="/buzzy/privacy">Open</a></div>',
+      "</div>",
       // Every option and setting on one page, with a search, for when one isn't where you looked.
       '<div class="bzs-sec" data-bzs="all">',
       '<div class="bzs-row"><span class="bzs-muted">Can’t find a setting?</span><a class="bzs-link" href="/buzzy/options">All options</a></div>',
@@ -3215,6 +3220,9 @@
     // /buzzy/talk?agent=<id>: Talk as one of the person's Zilla agents (agents.js).
     var agent = params && params.get ? params.get("agent") : null;
     if (agent && window.BeeZillaAgents && window.BeeZillaAgents.open) window.BeeZillaAgents.open(agent);
+    // /buzzy/talk?ask=<id>: "Talk about it", from a question BeeZilla asked (ask-bar.js).
+    var ask = params && params.get ? params.get("ask") : null;
+    if (ask && window.BeeZillaAsk) window.BeeZillaAsk.talk(ask);
   }
 
   function go(href, opts) {
@@ -3246,7 +3254,8 @@
     stashCurrent();
     currentKey = key;
     // Default is to push; only popstate passes push:false (history already moved).
-    if (opts.push !== false) history.pushState({ bzShell: key }, "", url.pathname + url.search);
+    // With its #part, so a page that is filled in later can go to the part that was asked for (privacy-page.js).
+    if (opts.push !== false) history.pushState({ bzShell: key }, "", url.pathname + url.search + url.hash);
 
     function show() {
       if (cache[key]) { restore(key); handTalk(talkAsk); return Promise.resolve(); }
@@ -3584,6 +3593,26 @@
   var js = document.createElement("script");
   js.id = "bzAgentsJs";
   js.src = "/buzzy/agents.js";
+  js.defer = true;
+  (document.head || document.documentElement).appendChild(js);
+})();
+
+/**
+ * BeeZilla asks (ask-bar.js + ask-bar.css, issue #874): one question at a time, in a bar at the very top of
+ * every page with the website's header. It waits for that header and decides itself when a page is no place
+ * for a question.
+ */
+(function () {
+  "use strict";
+  if (window.BeeZillaAsk || document.getElementById("bzAskJs")) return;
+  var css = document.createElement("link");
+  css.rel = "stylesheet";
+  css.href = "/buzzy/ask-bar.css";
+  css.id = "bzAskCss";
+  (document.head || document.documentElement).appendChild(css);
+  var js = document.createElement("script");
+  js.id = "bzAskJs";
+  js.src = "/buzzy/ask-bar.js";
   js.defer = true;
   (document.head || document.documentElement).appendChild(js);
 })();
