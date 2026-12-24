@@ -29,7 +29,7 @@ const ORIGIN = (process.argv[2] || "http://127.0.0.1:8080").replace(/\/+$/, "");
 const MAIL_LOG = process.env.BZ_MAIL_LOG || ".data/outbound-mail.jsonl";
 const PAGES = (process.env.BZ_PROBE_PAGES || "talk,sketch,library,capabilities,options,recipes").split(",");
 // Real phone sizes, bars shown: 360x640, 390x664, 430x745. 1280 is the desktop guard:
-// the reserve is phone-only, and must not be needed there.
+// the row keeps the gear's column free there as well (places.css).
 const SIZES = [[360, 640], [390, 664], [430, 745], [1280, 900]];
 
 async function devSignIn() {
