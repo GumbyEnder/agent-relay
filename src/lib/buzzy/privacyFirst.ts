@@ -683,9 +683,9 @@ function hitsIn(text: string, who: Who): Hit[] {
   return hits;
 }
 
-/** A name right after a word for a person: "my client Anna Petrov", "Mrs. Lee", "my name is Ana". */
+/** A name right after a word for a person, on the same line: "my client Anna Petrov", "Mrs. Lee", "my name is Ana". "Ask a friend" and "Which one…" below it name nobody. */
 const ROLE = "client|customer|boss|colleague|coworker|co-worker|friend|supplier|contractor|assistant|employee|manager|neighbou?r|tenant|landlord|patient|student|partner|wife|husband|son|daughter|brother|sister|mother|father|mom|mum|dad|uncle|aunt|cousin|girlfriend|boyfriend";
-const CUE = new RegExp(`(?<![\\p{L}\\d])((?:[Mm]y|[Oo]ur|[Aa]|[Tt]he|[Hh]is|[Hh]er)\\s(?:${ROLE}),?\\s|(?:[Mm]y\\sname\\sis|[Nn]amed|[Ss]igned,?|[Rr]egards,?|[Tt]his\\sis)\\s|(?:Mr|Mrs|Ms|Miss|Dr|Mme|Sr|Sra)\\.?\\s)(\\p{Lu}[\\p{Ll}'’]+(?:[ -]\\p{Lu}[\\p{L}'’]+){0,2})`, "gu");
+const CUE = new RegExp(`(?<![\\p{L}\\d])((?:[Mm]y|[Oo]ur|[Aa]|[Tt]he|[Hh]is|[Hh]er)[ \\t\\u00A0](?:${ROLE}),?[ \\t\\u00A0]|(?:[Mm]y\\sname\\sis|[Nn]amed|[Ss]igned,?|[Rr]egards,?|[Tt]his\\sis)\\s|(?:Mr|Mrs|Ms|Miss|Dr|Mme|Sr|Sra)\\.?[ \\t\\u00A0])(\\p{Lu}[\\p{Ll}'’]+(?:[ -]\\p{Lu}[\\p{L}'’]+){0,2})`, "gu");
 const cued = (name: string) => tokensOf(name).some((w) => !isEveryday(w)) || tokensOf(name).length > 1 && !tokensOf(name).every(isEveryday);
 const BORN = new RegExp(`\\b(?:born|dob|d\\.o\\.b|date of birth|birthda(?:y|te)|nee? le|naci)\\b[^.!?\\n]{0,20}?${DATE}`);
 
@@ -712,14 +712,46 @@ const KNOWN_NAMES = new Set((
   "shopify etsy ebay amazon paypal stripe square klarna woocommerce wordpress squarespace wix webflow weebly magento prestashop mailchimp hubspot salesforce zapier make airtable notion trello asana monday jira confluence basecamp clickup todoist evernote obsidian dropbox github gitlab bitbucket " +
   "quickbooks xero freshbooks sage datev lexware calendly typeform eventbrite booking airbnb uber tripadvisor yelp maps earth analytics ads search " +
   "openai chatgpt gpt claude anthropic gemini mistral llama deepseek qwen ollama copilot perplexity midjourney codex cursor hermes " +
+  // What people own and make things with: "cut vinyl on my Cricut" lost the one word others would find it by.
+  "cricut silhouette cameo glowforge prusa bambu ender dremel makita bosch dewalt ryobi festool singer janome bernina overlock kindle kobo wacom gopro dji garmin fitbit strava nintendo switch playstation xbox minecraft roblox fortnite pokemon steam unity unreal godot scratch " +
+  "alexa siri sonos roomba thermomix kitchenaid nespresso crockpot ikea playmobil duplo macbook imac chromebook thinkpad airpods duolingo anki quizlet kahoot classroom moodle blackboard udemy coursera patreon substack gumroad kickstarter vinted depop poshmark craigslist kleinanzeigen aliexpress netflix audible ravelry " +
   "python javascript typescript java kotlin swift rust ruby php perl scala react vue angular svelte django flask rails laravel node docker kubernetes postgres mysql sqlite mongo redis arduino raspberry pi lego " +
   // Words a sentence begins with, when one stands inside another: for example "What do you have planned?" was held to name somebody called What.
   "what when where who whom whose why how which do does did is are was were can could would will should shall may might must have has had let lets please thanks thank hello hi hey dear here there this that these those it its he she we you they i me my your our their his her and but or so if then because as at by for from in of on to with without after before now today tomorrow yesterday not no yes maybe every each all some any more most less least both either neither only just even also still never always often sometimes once twice again " +
   "full half free next last total part step steps guide method recipe skill template checklist sheet newsletter report poster menu card " +
+  // What stands on a button or a key: "press Save, then choose Export" named two people.
+  "save export import file edit insert format view tool tools window print undo redo copy paste cut delete cancel apply done back finish settings preferences options share download upload layer layers crop resize filter brush text texts shape align group background canvas select close exit menu tab enter return shift ctrl control alt command option escape backspace lock function send reply forward search find replace zoom fit fill stroke merge center centre bold italic underline heading title subtitle column columns row rows cell cells chart insert duplicate rename publish post draft schedule preview " +
+  "hour hours sale deco nouveau pepper regards sincerely sir madam attention warning tip tips example examples question questions answer answers summary introduction conclusion overview appendix contents deadline goal goals budget subject date time name address phone price amount quantity number notes note " +
   "comic sans times roman helvetica arial garamond georgia futura calibri verdana roboto montserrat inter kraft pantone letter legal god bible"
 ).split(/\s+/));
 const GERMAN = /(?<!\p{L})(?:der|die|das|den|dem|des|und|für|mit|ein|eine|einen|einer|ist|nicht|auf|von|zum|zur|ich|wir|sie)(?!\p{L})/giu;
 const known = (w: string): boolean => { const f = fold(w).replace(/'s$|'$/, ""); return KNOWN_NAMES.has(f) || KNOWN_NAMES.has(f.replace(/s$/, "")) || isEveryday(f); };
+/**
+ * First names and family names that are everyday words too. One of each side by side is somebody all the same: "Leave out what Jack Miller
+ * still hasn't paid for" went up in a recipe, word for word, because "jack" and "miller" are in the dictionary.
+ */
+const FIRST = new Set("will mark art bill may june april august grant frank jack grace joy hope faith dawn ray gene chase chance miles pat drew sue rob bob max rose lily iris ivy ruby pearl crystal amber summer autumn sandy rusty rocky buddy angel sonny reed glen dale cliff brook heath christian jean martin robin holly hazel ginger jay roy dean carol penny tony terry jerry harry daisy violet olive".split(" "));
+const NAMED_FOR_WORK = "smith miller taylor cooper turner walker fisher hunter mason potter baker cook carpenter gardener bishop knight parker porter harper butler carter weaver archer barber farmer foster marshall shepherd";
+const BY_WORK = new Set(NAMED_FOR_WORK.split(" "));
+const FAMILY = new Set((NAMED_FOR_WORK + " pope king young long short white brown green black gray grey wood woods field fields stone rivers banks bell ball love power sharp strong wise noble major sage lane reed brook forest martin price page hill rich rose frost fox wolf church cross bush").split(" "));
+const COLOUR = new Set("white brown green black gray grey".split(" "));
+/** With a capital in the middle of a sentence these are hardly ever anything else: "late invoices from Miller". */
+const SURELY = new Set("smith miller taylor cooper turner walker fisher hunter potter jack frank grace martin jean bob".split(" "));
+interface Word { w: string; at: number; big: boolean }
+const wordsWithPlace = (s: string): Word[] => [...s.matchAll(/(?<![\p{L}\p{N}@#/_.-])[\p{L}\p{N}][\p{L}\p{N}'-]*/gu)].map((m) => ({ w: m[0], at: m.index, big: /^\p{Lu}(?=[\p{L}'-]*\p{Ll})/u.test(m[0]) }));
+/** Every word has a capital: a title, or German. There a capital says nothing. */
+function allCapitals(s: string, words: readonly Word[]): boolean {
+  const long = words.slice(1).filter((x) => /^\p{L}{4,}/u.test(x.w)), big = long.filter((x) => x.big).length;
+  return (big >= 2 && big >= long.length * 0.8) || (s.match(GERMAN)?.length ?? 0) >= 2;
+}
+/** Is this word and the next one somebody? "Jack Miller", "Miller & Cook". */
+function twoTogether(s: string, x: Word, next: Word | undefined, title: boolean): boolean {
+  if (!x.big || !next?.big || next.at - x.at - x.w.length > 3) return false;
+  const [a, b] = [x.w, next.w].map((w) => fold(w).replace(/'s$/, "")) as [string, string];
+  const and = s.slice(x.at + x.w.length, next.at).includes("&");
+  if (and) return (FAMILY.has(a) || FAMILY.has(b)) && !(COLOUR.has(a) || COLOUR.has(b)) && !title;
+  return FIRST.has(a) && (title || KNOWN_NAMES.has(a) ? BY_WORK.has(b) : FAMILY.has(b));
+}
 /**
  * Names nobody told BeeZilla about: "a better way to chase late invoices from Baxter & Sons". A capital in the middle of a
  * sentence, on a word that is neither an everyday one nor a month, a language or a well-known program, is somebody, a company
@@ -730,21 +762,31 @@ export function namesIn(text: string): string[] {
   const t = String(text ?? "").normalize("NFC").replace(/[’‘]/g, "'");
   const out = new Set<string>();
   for (const p of pieces(t)) {
-    const words = [...t.slice(p.from, p.to).matchAll(/(?<![\p{L}\p{N}@#/_.-])[\p{L}\p{N}][\p{L}\p{N}'-]*/gu)].map((m) => ({ w: m[0], at: m.index, big: /^\p{Lu}(?=[\p{L}'-]*\p{Ll})/u.test(m[0]) }));
-    const long = words.slice(1).filter((x) => /^\p{L}{4,}/u.test(x.w)), big = long.filter((x) => x.big).length;
-    if ((big >= 2 && big >= long.length * 0.8) || (t.slice(p.from, p.to).match(GERMAN)?.length ?? 0) >= 2) continue;
+    const s = t.slice(p.from, p.to), words = wordsWithPlace(s), title = allCapitals(s, words);
+    words.forEach((x, i) => { if (twoTogether(s, x, words[i + 1], title)) for (const y of [x, words[i + 1]!]) out.add(y.w.replace(/'s$/, "")); });
+    if (title) continue;
     words.forEach((x, i) => {
-      if (!x.big || known(x.w)) return;
+      const sure = x.big && SURELY.has(fold(x.w).replace(/'s$/, ""));
+      if (!x.big || (known(x.w) && !sure)) return;
       const before = t.slice(p.from, p.from + x.at);
       const starts = i === 0 || /(?:[:;–—•*#\n]|^\s*\d+[.)])\s*["'“(]*$/.test(before)
         // A whole sentence in quotes begins with a capital like any other.
         || (/["“„«]\s*$/.test(before) && /^[^"”“»]*\s[^"”“»]*\s[^"”“»]*["”“»]/.test(t.slice(p.from + x.at, p.to)));
       // At the start of a sentence every word has a capital. Two in a row are a name all the same: "Priya Raman wants…".
       const next = words[i + 1];
-      if (!starts || (next?.big && !known(next.w) && next.at - x.at - x.w.length <= 3)) out.add(x.w.replace(/'s$/, ""));
+      if (!starts || (!sure && next?.big && !known(next.w) && next.at - x.at - x.w.length <= 3)) out.add(x.w.replace(/'s$/, ""));
     });
   }
   return [...out];
+}
+/** Words that may be a name in a line where every word has a capital, so that nobody can tell: "Compare Baxter Prices". The person can. */
+export function maybeNames(text: string): string[] {
+  const t = String(text ?? "").normalize("NFC").replace(/[’‘]/g, "'");
+  return [...new Set([...namesIn(t), ...pieces(t).flatMap((p) => {
+    const s = t.slice(p.from, p.to), words = wordsWithPlace(s);
+    // In a line of two or three words there is no telling either.
+    return allCapitals(s, words) || (words.length <= 3 && words.filter((x) => x.big).length > 1) ? words.filter((x) => x.big && !known(x.w)).map((x) => x.w.replace(/'s$/, "")) : [];
+  })])];
 }
 
 /** May these words leave? `found` says what has to come out, in words a person understands ("your business's name"). */

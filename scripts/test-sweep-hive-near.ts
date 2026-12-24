@@ -80,6 +80,13 @@ check("both came", (await listSkills(sql, BEA)).filter((s) => s.source === "hive
 // ── and it is used for what it was got for ───────────────────────────────
 const used = async (message: string, earlier: string[] = []) => (await skillsForTurn(sql, BEA, { message, earlier })).used.map((s) => s.title);
 const mug = "that one is good, I can use it. now do the mug for the shop too. stoneware, dishwasher safe, customers keep asking that";
+{
+  const got = (await used(mug)).length;
+  const asks = ["Do the plates and mugs go in the dishwasher?", "Do the mugs and bowls match?", "Do handmade mugs sell well online?"];
+  const taken: string[] = [];
+  for (const m of asks) if ((await used(m)).length) taken.push(m);
+  check("and a question that begins with “do” isn't answered by it", got === 1 && !taken.length, [got, taken]);
+}
 check("the mug's text is made with the method that was got for such texts", (await used(mug)).length === 1 && (await used("just go for it", [mug])).length === 1, [await used(mug)]);
 check("a picture of a mug isn't", (await used("Draw a picture of a mug for the shop")).length === 0 && (await used("How do I clean a mug?")).length === 0);
 

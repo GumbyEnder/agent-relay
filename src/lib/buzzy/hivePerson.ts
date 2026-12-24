@@ -50,10 +50,11 @@ function talkView(t: OwnTalk, title: string) {
     last: last ? { from: who(last.from, t.you), say: sayLine(last, t.you) } : null, outcome: t.outcome, updatedAt: t.updatedAt,
   };
 }
-function dealSays(d: DealView, you: TalkSide): string {
+/** `theyFirst`: in a swap whoever proposed it puts theirs in first, and BeeZilla waits for that when it said yes. */
+function dealSays(d: DealView, you: TalkSide, theyFirst: boolean): string {
   const terms = sayOffer(d.offer, you);
   if (d.opens) return `Agreed. ${terms} Both sides are in. ${d.opens === you ? "BeeZilla looks at theirs, and then it changes hands." : "They look at yours, and then it changes hands."}`;
-  if (d.state === "open") return d.waitingFor.includes(you) ? `Agreed. ${terms} Your side goes in next.` : `Agreed. ${terms} Waiting for the other side.`;
+  if (d.state === "open") return d.waitingFor.includes(you) && !(theyFirst && d.waitingFor.length > 1) ? `Agreed. ${terms} Your side goes in next.` : `Agreed. ${terms} Waiting for the other side.`;
   if (d.state === "ready") return `It changed hands. ${terms} It can be given back for three days.`;
   if (d.state === "kept") return `Done. ${terms}`;
   if (d.state === "returned") return "It was given back.";
@@ -107,7 +108,7 @@ async function oneTalk(sql: Sql, userId: string, id: string): Promise<Reply> {
     talk: {
       ...talkView(t, t.card.title), card,
       messages: t.messages.map((m) => ({ seq: m.seq, from: who(m.from, t.you), kind: m.kind, say: sayLine(m, t.you), ...(m.offer ? { offer: sayOffer(m.offer, t.you) } : {}) })),
-      deal: t.talk?.deal ? { state: t.talk.deal.state, says: dealSays(t.talk.deal, t.you) } : null,
+      deal: t.talk?.deal ? { state: t.talk.deal.state, says: dealSays(t.talk.deal, t.you, "goods" in t.talk.deal.offer.host && "goods" in t.talk.deal.offer.caller && [...t.messages].reverse().find((m) => m.kind === "accept")?.from === t.you) } : null,
     },
   });
 }
@@ -256,15 +257,16 @@ export async function goingOnForTalk(sql: Sql, userId: string): Promise<string[]
  * One line for the short note BeeZilla has beside every ordinary message (hiveTools.ts, theHiveNote). `title` can be a stranger's, so it
  * goes behind the fence; `now` and `link` are ours.
  */
-export interface NoteLine { title: string; now: string; link?: { label: string; href: string } }
+export interface NoteLine { title: string; now: string; link?: { label: string; href: string }; /** The question about it that waits, by its title. */ asks?: string }
 /** This long after something came, BeeZilla still has it in mind by itself. Asked in so many words it knows for longer (NEWS_DAYS). */
 const NOTE_DAYS = 7;
 const NOTE_LINES = 6;
 /** What they look for and offer, what waits for them and what came lately: one query on their own rows, and none of them for somebody who does nothing there. */
 export async function noteForTalk(sql: Sql, userId: string): Promise<NoteLine[]> {
-  const rows = await sql<{ side: string; kind: string; title: string; state: string; seen: boolean; asks: boolean; dealt: boolean; sid: string | null; stitle: string; skind: string; print: string | null }>`
+  const rows = await sql<{ side: string; kind: string; title: string; state: string; seen: boolean; asks: string | null; dealt: boolean; paused: boolean; sid: string | null; stitle: string; skind: string; print: string | null }>`
     SELECT g.side, g.kind, g.title, g.state, g.limits->>'only' IS NOT NULL AS seen, s.id AS sid, s.title AS stitle, s.kind AS skind, s.fingerprint AS print,
-      EXISTS (SELECT 1 FROM buzzy_approvals a WHERE a.user_id = g.user_id AND a.status = 'waiting' AND a.data->>'goal' = g.id) AS asks,
+      (SELECT a.title FROM buzzy_approvals a WHERE a.user_id = g.user_id AND a.status = 'waiting' AND a.data->>'goal' = g.id ORDER BY a.created_at LIMIT 1) AS asks,
+      EXISTS (SELECT 1 FROM buzzy_advocate p WHERE p.user_id = g.user_id AND p.paused) AS paused,
       EXISTS (SELECT 1 FROM buzzy_advocate_talks t WHERE t.user_id = g.user_id AND t.goal_id = g.id AND t.state = 'dealt') AS dealt
     FROM buzzy_advocate_goals g LEFT JOIN LATERAL (
       SELECT k.id, k.title, k.kind, k.fingerprint FROM buzzy_advocate_talks t JOIN buzzy_skills k ON k.id = t.skill_id AND k.user_id = t.user_id
@@ -278,9 +280,13 @@ export async function noteForTalk(sql: Sql, userId: string): Promise<NoteLine[]>
     // A recipe they have deleted since opens nowhere.
     if (link && (x.skind !== "recipe" || own!.has(link.href.split("=")[1]!))) lines.push({ title: x.stitle, now: `came from the Hive and is theirs now${x.skind === "work" ? ", one finished piece" : ""}`, link });
     if (x.state !== "asking" && x.state !== "on") return lines;
+    // An idea nobody has answered isn't being offered, and paused means that nothing is looked for. Both were said in a test.
+    const may = x.side === "need" ? "look for this" : x.kind === "work" ? "make this for somebody there" : "offer this";
+    if (x.state === "asking") return [...lines, { title: x.title, now: `nothing has gone out for this: BeeZilla would like to ${may}, and waits for their yes or no`, ...(x.asks ? { asks: x.asks } : {}) }];
+    if (x.paused && !x.dealt && !x.asks) return [...lines, { title: x.title, now: `BeeZilla would ${may} for them, but it is paused, so nothing happens with it now` }];
     const what = x.side === "need" ? (x.seen ? "BeeZilla asks about this card for them" : x.kind === "work" ? "BeeZilla looks for somebody who makes this for them" : "BeeZilla looks for this for them")
       : x.kind === "work" ? "somebody on the Hive asks for this piece, and their BeeZilla would make it" : "BeeZilla offers this for them";
-    lines.push({ title: x.title, now: what + (x.asks ? "; a question about it waits for their yes or no" : x.dealt ? "; agreed, and being handed over now" : x.side === "need" ? "; nothing has come yet" : "") });
+    lines.push({ title: x.title, ...(x.asks ? { asks: x.asks } : {}), now: what + (x.asks ? "; a question about it waits for their yes or no" : x.dealt ? "; agreed, and being handed over now" : x.side === "need" ? "; nothing has come yet" : "") });
     return lines;
   }).slice(0, NOTE_LINES);
 }
@@ -289,7 +295,7 @@ export async function stopForTalk(sql: Sql, userId: string, id: string): Promise
 }
 /** What it is doing on the Hive, in sentences BeeZilla can say. Words of strangers are only in `got`: a card the person asked about is only named as that. */
 export async function hiveStatusForTalk(sql: Sql, userId: string): Promise<{ says: string; lines: string[]; got: GotIt[] }> {
-  const o = (await overview(sql, userId)).body as { says: string; goals: ReturnType<typeof goalView>[]; talks: ReturnType<typeof talkView>[]; honey: { wallet: number | null; earned: number } };
+  const o = (await overview(sql, userId)).body as { says: string; off: Off; goals: ReturnType<typeof goalView>[]; talks: ReturnType<typeof talkView>[]; honey: { wallet: number | null; earned: number } };
   const called = (g: ReturnType<typeof goalView>) => (g.side === "have" && g.kind === "work" ? "a piece of work for someone on the Hive" : g.seen ? "something you saw on the Hive" : `“${g.title}”`);
   // The card is a stranger's here, and the person never saw it "on the Hive": they were asked if they want to make a piece for it.
   const piece = (g: ReturnType<typeof goalView>, talks: Array<{ state: string }>): string => (g.state === "asking" ? "Someone on the Hive asks for a piece of work you're good at. I make it once you say yes."
@@ -302,6 +308,7 @@ export async function hiveStatusForTalk(sql: Sql, userId: string): Promise<{ say
     const now = g.state === "asking" ? " I start once you say yes."
       : talks.some((t) => t.state === "dealt") ? (g.side === "need" ? " You said yes to one, and it is being handed over now. That can take a few minutes." : " Someone is taking it right now.")
       : talks.some((t) => t.state === "asking") ? (g.side === "need" ? " I found something, and my question about it waits for you." : " Someone offers a swap, and my question about it waits for you.")
+      : o.off === "paused" ? " I'm paused, so nothing happens with it now."
       : n ? ` I'm talking about it with ${n === 1 ? "one other BeeZilla" : `${n} other BeeZillas`}.`
       : g.side === "need" ? " Nobody has offered the right thing yet." : " Nobody is asking about it right now.";
     return `${g.side === "need" ? (g.kind === "work" ? "Looking for someone to make" : "Looking for") : "Offering"} ${called(g)}.${now}`;

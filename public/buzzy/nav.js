@@ -3331,7 +3331,16 @@
     // address has already changed, and comparing with it swapped the address but never
     // the page.
     if (busy) { pendingNavigation = { href: href, opts: opts }; return Promise.resolve(); }
-    if (key === currentKey) { handTalk(talkAsk); return Promise.resolve(); }
+    if (key === currentKey) {
+      // Its #part may be another one: "Read it" in Talk's bar on the Hive page itself did nothing at all.
+      if (url.hash && opts.push !== false) {
+        // The browser goes there, and says so ("hashchange") to a page that fills the part in itself.
+        if (url.hash !== location.hash) location.hash = url.hash;
+        else try { window.dispatchEvent(new Event("hashchange")); } catch (_) { /* it is there already */ }
+      }
+      handTalk(talkAsk);
+      return Promise.resolve();
+    }
     busy = true;
 
     ensurePageWrapper();

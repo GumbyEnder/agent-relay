@@ -582,6 +582,8 @@ export interface ChatRequest {
    * looks through shared ones for the person) is in openBoards.ts.
    */
   privacy?: "advocate" | "lockdown" | "open";
+  /** Nobody is there: a scheduled job. Then nothing is asked, answered, started or stopped on the Hive (hiveTools.ts). */
+  unattended?: boolean;
   /**
    * The live whiteboard (owner, 2026-11-18): "the moment it reads the agent.md, it puts
    * the agent.md on the whiteboard. And then the moment it goes to your first skill, it
@@ -1396,7 +1398,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // Is this about the Hive (hiveTools.ts)? "Find a better way to make my infographics" asks for a way, not
   // for an infographic, so no maker, question or draft takes the turn. Read outside anything pasted.
   const hiveTurn = await theHiveTurn(sql, userId, {
-    agent: req.agent, message: personWordsOutsidePaste(message) ?? message, lockdown: req.privacy === "lockdown",
+    agent: req.agent || req.unattended, message: personWordsOutsidePaste(message) ?? message, lockdown: req.privacy === "lockdown",
     lastReply: String([...history].reverse().find((h) => h.role === "assistant")?.content ?? ""),
     spoken: surface === "voice" && !!req.speech && voiceAvailable(),
   });
@@ -2695,8 +2697,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   }
   // What this person has going on on the Hive, in a few lines, so that "is the bowl text here?" has an answer (hiveTools.ts). Not in
   // Lockdown, not when a maker or the page has the turn, and never on an agent's or a spoken one.
-  const { note: hiveNote, near: hiveNear } = hiveAsk || req.agent || spokenLane || req.privacy === "lockdown" || orchestrating || animateAsk || continuingAsk || wants3d || wantsVideo || bookOwnsTurn || isMusicRequest(message) || isImageRequest(message, { history })
-    ? { note: "", near: false } : await theHiveNote(sql, userId, personWordsOutsidePaste(message) ?? message);
+  const { note: hiveNote, near: hiveNear } = hiveAsk || req.agent || req.unattended || spokenLane || req.privacy === "lockdown" || orchestrating || animateAsk || continuingAsk || wants3d || wantsVideo || bookOwnsTurn || isMusicRequest(message) || isImageRequest(message, { history })
+    ? { note: "", near: false } : await theHiveNote(sql, userId, personWordsOutsidePaste(message) ?? message, undefined, lastReplyText);
   // BeeZilla the orchestrator (orchestrate.ts): on her own written turn, when the person asks for a
   // new agent, she is offered make_agent and told how to use it. Decided with the asking tools, for
   // the same reason: the prompt only mentions a tool that is really offered.
@@ -5508,7 +5510,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           }
           if (tc.name === "use_the_hive") {
             // The person's own words decide (hiveTools.ts): what the model says they said is not an answer.
-            const done = await doTheHive(sql, userId, content, { message, lastReply: lastReplyText, lockdown, unasked: !hiveAsk });
+            const done = await doTheHive(sql, userId, content, { message: personWordsOutsidePaste(message) ?? message, lastReply: lastReplyText, lockdown, starts: hiveTurn.starts });
             const text = clampResult("use_the_hive", done.message);
             return { message: text, bytes: text.length, ...(done.errorCode ? { errorCode: done.errorCode } : {}) };
           }

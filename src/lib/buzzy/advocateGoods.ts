@@ -57,8 +57,12 @@ export type ReadRecipe = { ok: true; recipe: TradedRecipe } | { ok: false; why: 
  * A recipe as it may be kept, or why not, in a sentence for the person. The same rules hold for what they offer, so
  * nobody sells what the other side has to give back. This looks at words; that a run asks before it sends or
  * spends doesn't hang on it (recipeInstructions never grants a tool, and what goes out has an approval of its own).
+ * Whatever is in it, there is an answer: one that made this throw was paid for and never given back.
  */
 export function readRecipe(body: string): ReadRecipe {
+  try { return reads(body); } catch { return { ok: false, why: "It can't be read as a recipe." }; }
+}
+function reads(body: string): ReadRecipe {
   const no = (why: string): ReadRecipe => ({ ok: false, why });
   if (body.length > WHOLE) return no("It is far too long for a recipe.");
   let raw: Record<string, unknown>;
@@ -68,7 +72,7 @@ export function readRecipe(body: string): ReadRecipe {
   const cards: TradedRecipe["cards"] = [];
   const ids = new Map<string, string>();
   for (const c of raw.cards as Array<Record<string, unknown>>) {
-    if (!c || typeof c !== "object") return no("One of its steps can't be read.");
+    if (!c || typeof c !== "object" || [c.kind, c.id, c.title].some((v) => v !== undefined && v !== null && typeof v !== "string" && typeof v !== "number")) return no("One of its steps can't be read.");
     const kind = Object.hasOwn(STEP_KINDS, String(c.kind ?? "")) ? STEP_KINDS[String(c.kind ?? "")] : undefined;
     if (!kind) return no(`It has a step of a kind I don't take in (“${named(clean(c.kind, 40, false), 30)}”).`);
     if (RUNS.some((k) => c[k])) return no("One of its steps runs or opens something by itself.");
@@ -81,10 +85,11 @@ export function readRecipe(body: string): ReadRecipe {
   if (!cards.some((c) => c.kind === "skill")) return no("There are no steps in it.");
   const links: TradedRecipe["links"] = [];
   for (const l of (Array.isArray(raw.links) ? raw.links : []).slice(0, LINKS) as Array<Record<string, unknown>>) {
+    if ([l?.from, l?.to].some((v) => typeof v !== "string" && typeof v !== "number")) continue;
     const [from, to] = [ids.get(String(l?.from)), ids.get(String(l?.to))];
     if (from && to && from !== to) links.push({ from, to });
   }
-  const recipe = { name: clean(raw.name ?? raw.title, 80, false) || "A recipe", cards, links };
+  const recipe = { name: clean([raw.name, raw.title].find((v) => typeof v === "string"), 80, false) || "A recipe", cards, links };
   const words = readable(recipe);
   const found = cautionsIn(words);
   if (ordersAnAi(words) || found.some((c) => GIVES_ORDERS.has(c))) return no("It gives orders to the AI that reads it.");
@@ -244,7 +249,7 @@ const AT_ONCE = 2, A_DAY = 3;
 /** What one piece takes, at the most: two short lines, and twice making and checking it. */
 const CALLS = 8;
 const TRIES = 2;
-const MADE = /^made (\d+)$/;
+const MADE = /made (\d+)$/;
 
 /**
  * Is there room for another piece now, and which card hasn't been asked about before? A card that comes back under another
@@ -264,7 +269,7 @@ export async function roomForWork(r: Round): Promise<((c: Card) => boolean) | nu
 function given(c: Card): Pick<Limits, "honey" | "swap" | "least"> | null {
   const honey = c.terms.honey ?? (c.terms.open && !c.terms.swap ? PRICE_OF_WORK : null);
   if (honey) return { honey, swap: null, least: Math.ceil(honey * 0.6) };
-  return c.terms.swap && c.terms.swap.length >= 4 ? { honey: null, swap: shorten(c.terms.swap, LIMITS.title, false) } : null;
+  return c.terms.swap && c.terms.swap.length >= 4 ? { honey: null, swap: named(c.terms.swap) } : null;
 }
 const pieceMark = (g: Goal): string => goodsPrint("piece", JSON.stringify([g.title, g.body, g.limits.honey, g.limits.swap]));
 
@@ -375,6 +380,8 @@ export async function lookForWork(r: Round): Promise<void> {
 // ── making it ────────────────────────────────────────────────────────────
 
 const SVG_PARTS = new Set("svg g path rect circle ellipse line polyline polygon text tspan title desc defs lineargradient radialgradient stop clippath mask pattern marker".split(" "));
+/** A model often leaves out the line that says it is a drawing. Inside a page nobody notices; as a file or a picture it doesn't open. */
+export const wholeDrawing = (body: string): string => (/^\s*(?:<\?xml[^<>]{0,200}\?>\s*)?<svg(?=[\s>])(?![^<>]{0,2000}\sxmlns\s*=)/i.test(body) ? body.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"') : body);
 /** Why a drawing isn't a plain drawing, or null. Only shapes and words: nothing that runs, loads, links or hides. */
 export function drawingNo(svg: string): string | null {
   const s = svg.trim().replace(/^<\?xml[^<>]{0,200}\?>\s*/i, "");
@@ -459,10 +466,10 @@ export async function makePiece(r: Round, t: OwnTalk, g: Goal, d: DealView): Pro
     if ((await allowanceFor(r.sql, r.userId)).left < 3) return wait();
     const w = await r.think(askWork({ title: g.title, about: g.body }, talk, skill ? methodFor(skill.body) : "") + (wrong ? `\nYou tried before, and it couldn't go like that: ${wrong}` : ""), { maxTokens: 1800, plain: true });
     if (!w) return wait();
-    t.asked = `made ${tries + 1}`;
+    t.asked = `${t.asked.startsWith("looked") ? "looked " : ""}made ${tries + 1}`;
     await r.keepTalk(t);
     // Names aren't swapped for others here: "By someone" is no piece. It is made again without.
-    const body = unwrapped(w.text);
+    const body = wholeDrawing(unwrapped(w.text));
     const away = givesThemAway(body, r.who);
     wrong = pieceNo(body) ?? (away.length ? `It holds ${away.join(" and ")}.` : "");
     if (!wrong && body.length < 100) wrong = "It is too short to be the whole piece.";
