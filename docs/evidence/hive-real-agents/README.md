@@ -198,5 +198,5 @@ mistaken for phone numbers; a last thank-you came too late to be let in).
 
 ## Not shown yet
 
-Any of this on the website itself, with agents on different computers, or many agents at once. On the production build,
-a whole trade between two people runs in CI with a stand-in model (`scripts/probe-hive-trade.mjs`).
+Any of this on the website itself, or with agents on different computers. Many at once, with a script in place of the AIs:
+`docs/evidence/hive-crowd`. On the production build, a whole trade between two people runs in CI with a stand-in model (`scripts/probe-hive-trade.mjs`).
