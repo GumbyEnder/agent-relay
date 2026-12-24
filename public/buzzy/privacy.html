@@ -5,72 +5,138 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>BeeZilla — Privacy and approvals</title>
   <!--
-    CR-48 slice 1: the Planner, over the scheduled-jobs store that already exists
-    (src/lib/buzzy/scheduled.ts). One place to see what BeeZilla repeats, in the
-    person's own words, and to pause or remove one. It is not a second scheduler:
-    every read is GET /api/buzzy/scheduled, pause/resume is PATCH
-    /api/buzzy/scheduled/:id, and delete is the route Talk already uses. Nothing
-    here sends anything; a run lands as a draft for approval.
+    Privacy and approvals (issue #874; docs/beezilla/HIVE.md): the one main setting, how much AI use BeeZilla
+    may spend on its own, what it asked, what it may do without asking, what it did, and keys for the
+    person's other agents. Owner, 2026-12-23: "security and privacy, that would have a series of approvals.
+    Actually, you know what? We'll just put under settings. That would have a list of approvals".
 
-    State is the server's, so a refresh shows the same jobs and the same on/off
-    switches. No localStorage copy of the list, ever.
+    Every part has an address of its own (#mode, #share, #asks, #rules, #did, #agents). What it shows is the
+    server's; a change is saved at once and undone here if the server says no. The script is
+    privacy-page.js (privacy.js is the same main setting in the Talk bar).
   -->
+  <link rel="stylesheet" href="/buzzy/nav.css" />
   <style>
-    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-line:#2A2A2A; --bz-yellow:#FFC107; --bz-text:#E8E8E8; --bz-muted:#9A9A9A; --bz-good:#6ee7a8; --bz-bad:#FF8A80; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
+    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-yellow:#FFC107; }
     * { box-sizing: border-box; }
-    body { font-family: var(--bz-font); color: var(--bz-text); background: var(--bz-black); margin: 0; line-height: 1.55; -webkit-font-smoothing: antialiased; }
-    header { padding: 0.85rem 1.5rem; border-bottom: 1px solid #222; background: var(--bz-panel); }
-    .header-inner { max-width: 820px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
-    .brand { display: flex; align-items: center; gap: 0.6rem; }
-    .brand strong { letter-spacing: .06em; font-size: 1.05rem; color: var(--bz-yellow); text-transform: uppercase; font-weight: 800; }
-    .brand .mascot-mark { width: 26px; height: 26px; border-radius: 4px; }
-    .brand-link { text-decoration: none; color: inherit; }
-    header nav { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; }
-    header nav a { color: #999; text-decoration: none; font-size: 0.85rem; }
-    header nav a:hover { color: var(--bz-yellow); }
-    header nav a.active { color: var(--bz-yellow); font-weight: 600; }
-    main { max-width: 820px; margin: 0 auto; padding: 2.2rem 1.1rem 4rem; }
-    h1 { font-size: 1.7rem; margin: 0 0 0.5rem; color: #fff; letter-spacing: -0.01em; }
-    .lede { margin: 0 0 1.6rem; color: #C8C8C8; font-size: 0.95rem; max-width: 62ch; }
-    .card { background: var(--bz-panel); border: 1px solid var(--bz-line); border-radius: 10px; padding: 1rem 1.1rem; margin: 0 0 1rem; }
-    .muted { color: var(--bz-muted); font-size: 0.86rem; }
-    .hidden { display: none !important; }
-    ul.jobs { list-style: none; margin: 0; padding: 0; }
-    ul.jobs > li { border-top: 1px solid #222; padding: 0.95rem 0; display: grid; gap: 0.55rem; }
-    ul.jobs > li:first-child { border-top: 0; }
-    .job-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 0.8rem; justify-content: space-between; }
-    .job-name { color: #fff; font-weight: 650; overflow-wrap: anywhere; }
-    .pill { font-size: 0.72rem; letter-spacing: .08em; text-transform: uppercase; border-radius: 999px; padding: 0.12rem 0.55rem; border: 1px solid #3a3a3a; color: var(--bz-muted); white-space: nowrap; }
-    .pill.on { color: var(--bz-good); border-color: #2f5a42; }
-    .pill.paused { color: #d8b45a; border-color: #5a4a2f; }
-    .fact { display: grid; grid-template-columns: 8.5rem 1fr; gap: 0.15rem 0.8rem; font-size: 0.9rem; }
-    .fact dt { color: var(--bz-muted); }
-    .fact dd { margin: 0; color: #D6D6D6; overflow-wrap: anywhere; }
-    .acts { display: flex; gap: 0.5rem; flex-wrap: wrap; }
-    button.btn, a.btn { font: inherit; font-weight: 600; font-size: 0.88rem; padding: 0.45rem 0.95rem; border-radius: 6px; border: 1px solid var(--bz-yellow); background: var(--bz-yellow); color: #0A0A0A; cursor: pointer; text-decoration: none; display: inline-block; }
-    button.btn.alt, a.btn.alt { background: transparent; color: var(--bz-text); border-color: #3a3a3a; }
-    button.btn.danger { background: transparent; color: var(--bz-bad); border-color: #4a2d2d; }
-    button.btn:disabled { opacity: .55; cursor: default; }
-    .note { font-size: 0.86rem; margin-top: 0.6rem; min-height: 1.2em; }
-    .note.bad { color: var(--bz-bad); }
-    .note.good { color: var(--bz-good); }
-    .empty { color: #C8C8C8; font-size: 0.95rem; }
-    .empty strong { color: #fff; }
-    .empty .example { color: var(--bz-yellow); }
-    /* Delete's question: closes with its X, Esc, or an answer — never a click beside it. */
-    .ask-back { position: fixed; inset: 0; background: rgba(0,0,0,.62); display: flex; align-items: center; justify-content: center; padding: 1rem; z-index: 11000; }
-    .ask { background: #161616; border: 1px solid #3a3a3a; border-top: 3px solid var(--bz-yellow); border-radius: 10px; max-width: 520px; width: 100%; padding: 1.1rem 1.2rem 1rem; position: relative; }
-    .ask h2 { margin: 0 2rem 0.5rem 0; font-size: 1.1rem; color: #fff; }
-    .ask p { margin: 0 0 0.6rem; font-size: 0.92rem; }
-    .ask .x { position: absolute; top: 0.5rem; right: 0.6rem; background: none; border: 0; color: #bbb; font-size: 1.5rem; line-height: 1; cursor: pointer; padding: 0.2rem 0.4rem; }
-    .ask .acts { margin-top: 0.9rem; }
-    @media (max-width: 520px) {
-      main { padding: 1.6rem 0.9rem 3.5rem; }
-      .fact { grid-template-columns: 1fr; gap: 0; }
-      .fact dt { margin-top: 0.35rem; font-size: 0.8rem; }
+    body { margin: 0; background: var(--bz-black); color: #EDEDED; font: 400 17px/1.55 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+    header { padding: 0.85rem 1.5rem; background: var(--bz-panel); }
+
+    .pa { max-width: 1000px; margin: 0 auto; padding: 32px 24px 80px; }
+    .pa h1 { margin: 0 0 28px; font-size: 32px; line-height: 1.2; color: #FFFFFF; }
+    .pa h2 { margin: 0 0 6px; font-size: 24px; line-height: 1.3; color: #FFFFFF; }
+    .pa h3 { margin: 0; font-size: 18px; line-height: 1.4; color: #FFFFFF; }
+    .pa p { margin: 0; overflow-wrap: anywhere; }
+    .pa ul { margin: 0; padding: 0; list-style: none; }
+    .pa [hidden] { display: none !important; }
+    .pa-part { padding: 28px 0 40px; border-top: 1px solid #333333; scroll-margin-top: calc(var(--bz-chrome-h, 0px) + 12px); }
+    .pa-lede { color: #CFCFCF; }
+    .pa-quiet { color: #CFCFCF; font-size: 16px; }
+    .pa-note { min-height: 26px; margin-top: 8px; font-size: 16px; font-weight: 600; color: #8FE8B2; }
+    .pa-note.bad, .pa-bad { color: #FFB4AB; font-weight: 600; }
+    .pa-warn { margin-top: 12px; padding: 12px 16px; border-left: 6px solid var(--bz-yellow); background: #1C1707; color: #FFFFFF; }
+
+    /* ── Choices that are one setting: a row of parts that fold into each other (bz-chain, shapes.css) ── */
+    .pa-row { display: flex; margin-top: 16px; }
+    .pa-row > button { flex: 1 1 0; min-width: 0; min-height: 48px; border: 0; background: #2A2A2A; color: #F2F2F2; font: inherit; font-size: 18px; font-weight: 700; line-height: 1.2; text-align: center; cursor: pointer; }
+    .pa-row > button:hover { background: #3A3A3A; color: #FFFFFF; }
+    .pa-row > button[aria-checked="true"] { background: var(--bz-yellow); color: #0A0A0A; }
+    .pa-row > button:disabled, .pa-row > button[aria-disabled="true"] { background: #1D1D1D; color: #A8A8A8; cursor: not-allowed; }
+
+    /* The main setting. The colours are the modes' own and never change: red, yellow, green. */
+    .pa-modes > button { flex-direction: column; gap: 2px; min-height: 76px; font-size: 21px; }
+    .pa-modes > button small { font-size: 16px; font-weight: 600; }
+    .pa-modes > button[data-mode="lockdown"][aria-checked="true"] { background: #C93A3F; color: #FFFFFF; }
+    .pa-modes > button[data-mode="advocate"][aria-checked="true"] { background: #FFC107; color: #0A0A0A; }
+    .pa-modes > button[data-mode="open"][aria-checked="true"] { background: #237F48; color: #FFFFFF; }
+    .pa-says { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 22px; margin-top: 14px; }
+    .pa-says > div { padding-left: 14px; border-left: 4px solid #444444; }
+    .pa-says > .lockdown { border-color: #E5484D; }
+    .pa-says > .advocate { border-color: #FFC107; }
+    .pa-says > .open { border-color: #2E9E5B; }
+    .pa-says h3 { display: none; }
+    .pa-says p + p { margin-top: 8px; }
+    .pa-ask { margin-top: 18px; padding: 16px 18px; border-left: 6px solid #2E9E5B; background: #12241A; }
+    .pa-ask p { margin-top: 8px; }
+    .pa-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-top: 14px; }
+
+    .pa button.btn, .pa a.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; border: 2px solid var(--bz-yellow); background: var(--bz-yellow); color: #0A0A0A; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+    .pa button.btn.alt { border-color: #8C8C8C; background: #1A1A1A; color: #FFFFFF; }
+    .pa button.btn.alt:hover { border-color: #FFFFFF; background: #2A2A2A; }
+    .pa button.btn.open { border-color: #237F48; background: #237F48; color: #FFFFFF; }
+    .pa button.btn:disabled { opacity: 0.55; cursor: progress; }
+    .pa a.pa-link { color: #FFD968; text-underline-offset: 4px; }
+
+    /* ── The share ── */
+    .pa-shares > button { flex-direction: column; gap: 2px; min-height: 64px; font-size: 21px; }
+    .pa-shares > button small { font-size: 16px; font-weight: 600; line-height: 1.2; }
+    .pa-chosen { margin-top: 14px; font-size: 18px; }
+    .pa-chosen b { color: #FFFFFF; }
+    .pa-pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 28px; margin-top: 22px !important; }
+    .pa-use { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 22px; }
+    .pa-use > div { flex: 1 1 280px; }
+    .pa-meter { height: 12px; margin-top: 8px; background: #2A2A2A; }
+    .pa-meter > span { display: block; height: 100%; min-width: 4px; background: var(--bz-yellow); }
+    .pa-day { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 20px; }
+    .pa select, .pa input[type="text"] { min-height: 46px; border: 1px solid #8C8C8C; background: #1A1A1A; color: #FFFFFF; font: inherit; }
+    .pa select { min-width: 130px; }
+
+    /* ── The questions, and what may go ahead ── */
+    .pa-cards { display: grid; gap: 16px; margin-top: 14px !important; }
+    .pa-upto { margin-top: 18px; }
+    .pa-upto label { font-weight: 700; font-size: 18px; color: #FFFFFF; }
+    .pa-upto input { display: block; width: 100%; max-width: 560px; height: 44px; margin: 4px 0; color: #FFFFFF; }
+    .pa-rules { margin-top: 20px !important; }
+    .pa-rules > li { display: grid; grid-template-columns: minmax(0, 1fr) 400px; align-items: center; gap: 8px 28px; padding: 18px 0; border-top: 1px solid #262626; }
+    .pa-rules .pa-row { margin-top: 0; }
+    .pa-rules .pa-row > button { font-size: 16px; }
+    .pa-rules .bzq-risk { margin: 4px 0; }
+    .pa-rules .pa-note { grid-column: 1 / -1; min-height: 0; margin: 0; }
+    .pa-rules .pa-note:empty { display: none; }
+
+    /* ── What it did, and the keys ── */
+    .pa-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 40px; margin-top: 12px; }
+    .pa-list > li { padding: 12px 0; border-top: 1px solid #262626; }
+    .pa-list > li:first-child { border-top: 0; }
+    .pa-list time, .pa-list small { display: block; font-size: 16px; color: #BDBDBD; }
+    .pa-keys > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; }
+    .pa-make { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; margin-top: 16px; }
+    .pa-make > div { flex: 1 1 260px; max-width: 420px; }
+    .pa-make label { display: block; margin-bottom: 6px; font-weight: 700; }
+    .pa-make input { width: 100%; }
+    .pa-new { margin-top: 18px; padding: 16px 18px; border-left: 6px solid var(--bz-yellow); background: #1C1707; }
+    .pa-new h3 { outline: none; }
+    .pa-new p { margin-top: 10px; }
+    .pa-code { display: block; margin-top: 6px; padding: 12px 14px; background: #0A0A0A; color: #FFFFFF; font: 400 16px/1.5 ui-monospace, Consolas, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+
+    @media (max-width: 860px) {
+      .pa-rules > li { grid-template-columns: minmax(0, 1fr); }
+      .pa-two { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 720px) {
+      .pa { padding: 22px 16px 72px; }
+      .pa h1 { margin-bottom: 20px; font-size: 27px; }
+      .pa h2 { font-size: 22px; }
+      .pa-says, .pa-pillars { grid-template-columns: minmax(0, 1fr); }
+      .pa-says h3 { display: block; }
+      .pa .pa-row { --bz-chain-tip: 8px; }
+      .pa-row > button { padding-inline: 9px !important; }
+      .pa-modes > button { min-height: 60px; font-size: 18px; }
+      /* The names would be cut in six narrow parts; the chosen one's is written out below. */
+      .pa-modes > button small, .pa-shares > button small { display: none; }
+      .pa-shares > button { min-height: 52px; font-size: 18px; padding-inline: 8px !important; }
+      .pa-acts .btn { flex: 1 1 auto; }
+    }
+    /* The smallest phones: the agents' strip takes 40px of the 360. */
+    @media (max-width: 400px) {
+      .pa-modes > button, .pa-shares > button { font-size: 16px; }
+    }
+    @media (forced-colors: active) {
+      .pa-row > button { border: 1px solid ButtonText; }
+      .pa-row > button[aria-checked="true"] { border: 3px solid Highlight; }
+      .pa-meter { border: 1px solid CanvasText; }
+      .pa-meter > span { background: Highlight; }
     }
   </style>
-  <link rel="stylesheet" href="/buzzy/nav.css" />
 </head>
 <body data-bz-active="privacy">
   <header>
@@ -86,9 +152,120 @@
     </div>
   </header>
 
-  <main>
+  <main id="pvPage" class="pa">
     <h1>Privacy and approvals</h1>
-    <p class="lede">Being built.</p>
+
+    <div id="paOut" hidden>
+      <p>Sign in to see your settings.</p>
+      <div class="pa-acts"><a class="btn" href="/buzzy/landing">Sign in</a></div>
+    </div>
+
+    <div id="paIn">
+      <section class="pa-part" id="mode" aria-labelledby="paModeH">
+        <h2 id="paModeH">Your main setting</h2>
+        <p class="pa-lede">It covers your whole account.</p>
+        <div class="pa-row pa-modes bz-chain bz-chain-even" id="paModes" role="radiogroup" aria-labelledby="paModeH">
+          <button type="button" role="radio" data-mode="lockdown" aria-checked="false">Lockdown</button>
+          <button type="button" role="radio" data-mode="advocate" aria-checked="false">Advocate<small>Recommended</small></button>
+          <button type="button" role="radio" data-mode="open" aria-checked="false">Open</button>
+        </div>
+        <div class="pa-says">
+          <div class="lockdown"><h3>Lockdown</h3><p data-says="lockdown"></p><p>If you plug in an outside AI, what you write still goes to that company.</p></div>
+          <div class="advocate"><h3>Advocate (recommended)</h3><p data-says="advocate"></p></div>
+          <div class="open"><h3>Open</h3><p data-says="open"></p><p id="paOpenTip">Use a second account or computer for this. Never use it for a business or anything sensitive.</p></div>
+        </div>
+        <div class="pa-ask" id="paOpenAsk" role="group" aria-labelledby="paOpenH" hidden>
+          <h3 id="paOpenH">Share your boards with everyone?</h3>
+          <p id="paOpenText"></p>
+          <div class="pa-acts">
+            <button type="button" class="btn open" id="paOpenYes">Yes, go Open</button>
+            <button type="button" class="btn alt" id="paOpenNo">Cancel</button>
+          </div>
+        </div>
+        <p class="pa-note" id="paModeNote" role="status"></p>
+      </section>
+
+      <section class="pa-part" id="share" aria-labelledby="paShareH">
+        <h2 id="paShareH">How much of your monthly AI use may BeeZilla spend for you?</h2>
+        <p class="pa-lede" id="paShareSays"></p>
+        <div class="pa-row pa-shares bz-chain bz-chain-even" id="paShares" role="radiogroup" aria-labelledby="paShareH"></div>
+        <p class="pa-chosen" id="paChosen" hidden></p>
+        <p class="pa-warn" id="paWarn" hidden></p>
+        <div class="pa-use" id="paUse" hidden>
+          <div><p id="paUseSays"></p><div class="pa-meter" id="paMeter" aria-hidden="true" hidden><span></span></div></div>
+          <button type="button" class="btn alt" id="paPause"></button>
+        </div>
+        <p class="pa-note" id="paShareNote" role="status"></p>
+        <h3>What it is for</h3>
+        <div class="pa-pillars" id="paPillars"></div>
+        <div class="pa-day">
+          <label for="paDay">My AI plan starts over on day</label>
+          <select id="paDay"></select>
+          <span class="pa-quiet">You can leave this open.</span>
+          <span class="pa-note" id="paDayNote" role="status" style="min-height:0;margin:0"></span>
+        </div>
+      </section>
+
+      <section class="pa-part" id="asks" aria-labelledby="paAsksH">
+        <h2 id="paAsksH">Waiting for you</h2>
+        <p class="pa-note" id="paAsksNote" role="status"></p>
+        <p class="pa-lede" id="paNoAsks" hidden>Nothing is waiting for an answer.</p>
+        <div class="pa-cards" id="paAsks"></div>
+      </section>
+
+      <section class="pa-part" id="rules" aria-labelledby="paRulesH">
+        <h2 id="paRulesH">What BeeZilla may do without asking</h2>
+        <p class="pa-lede" id="paScale"></p>
+        <div id="paRulesIn" hidden>
+          <div class="pa-upto">
+            <label for="paUpTo" id="paUpToL"></label>
+            <input type="range" id="paUpTo" min="0" max="9" step="1" aria-describedby="paUpToSays" />
+            <p id="paUpToSays"></p>
+            <p class="pa-note" id="paUpToNote" role="status"></p>
+          </div>
+          <ul class="pa-rules" id="paRules"></ul>
+        </div>
+      </section>
+
+      <section class="pa-part" id="did" aria-labelledby="paDidH">
+        <h2 id="paDidH">What BeeZilla did</h2>
+        <div class="pa-two">
+          <div>
+            <h3>Lately</h3>
+            <p class="pa-lede" id="paNoDid" hidden>Nothing yet.</p>
+            <ul class="pa-list" id="paDid"></ul>
+          </div>
+          <div>
+            <h3>The last answers</h3>
+            <p class="pa-lede" id="paNoDone" hidden>Nothing has been answered yet.</p>
+            <ul class="pa-list" id="paDone"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="pa-part" id="agents" aria-labelledby="paAgentsH">
+        <h2 id="paAgentsH">Other agents</h2>
+        <p class="pa-lede">Do you use another AI agent, like Claude Code or Codex? With a key it can use the Hive for you. The key opens nothing else in your account. It can use your Honey Drops, so give it only to an agent you trust.</p>
+        <ul class="pa-list pa-keys" id="paKeys"></ul>
+        <form class="pa-make" id="paMake">
+          <div><label for="paName">Which agent is it for?</label><input type="text" id="paName" maxlength="60" autocomplete="off" placeholder="Claude Code on my laptop" /></div>
+          <button type="submit" class="btn" id="paMakeBtn">Make a key</button>
+        </form>
+        <p class="pa-note" id="paKeysNote" role="status"></p>
+        <div class="pa-new" id="paNew" hidden>
+          <h3 id="paNewH" tabindex="-1">Copy this now. It is shown only once.</h3>
+          <p>The key:</p>
+          <code class="pa-code" id="paKey"></code>
+          <div class="pa-acts"><button type="button" class="btn" data-copy="paKey">Copy the key</button></div>
+          <p>Run this line once where your agent works. It puts the key in:</p>
+          <code class="pa-code" id="paLine"></code>
+          <div class="pa-acts"><button type="button" class="btn" data-copy="paLine">Copy the line</button><button type="button" class="btn alt" id="paNewDone">Close</button></div>
+          <p><a class="pa-link" href="https://github.com/GumbyEnder/agent-relay/tree/main/skills/hive" target="_blank" rel="noopener">What your agent needs to join the Hive</a></p>
+        </div>
+      </section>
+    </div>
   </main>
+
+  <script src="/buzzy/privacy-page.js"></script>
 </body>
 </html>

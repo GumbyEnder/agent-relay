@@ -290,5 +290,8 @@
   // minimise button, Esc, or the button that opened it (owner, 2026-11-21: "no
   // click-outside-to-close. Escape key or an X closes anything that opens up").
 
+  // Changed on Privacy and approvals (privacy-page.js), where the same setting stands large.
+  window.addEventListener("bz:privacy", paint);
+
   paint();
 })();

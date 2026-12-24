@@ -6884,6 +6884,22 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           if (box && !box.disabled) { try { box.focus(); } catch (_) {} }
           return true;
         },
+        // "Talk about it" on a question BeeZilla asked (ask-bar.js): a new conversation with BeeZilla that
+        // opens with that question, on screen, and the first words of the person's own ready to go on from.
+        about: function (opening, words) {
+          if (bzAgent) window.BeeZillaTalk.talkAs(null);
+          newChatNow();
+          chatState.messages = [{ role: "assistant", content: opening }];
+          renderChatMessages();
+          showConversation();
+          var box = document.getElementById("chatInput");
+          if (box && !box.disabled) {
+            if (!box.value.trim()) { box.value = words || ""; box.dispatchEvent(new Event("input", { bubbles: true })); }
+            box.focus();
+            try { box.setSelectionRange(box.value.length, box.value.length); } catch (_) { /* some fields can't */ }
+          }
+          return true;
+        },
       };
       // ── Listen survives soft navigation, NOT a hard reload ─────────────
       // The recogniser lives in this document. The page shell keeps this
