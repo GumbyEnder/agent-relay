@@ -158,8 +158,13 @@ pin(
   /beezilla:update:install[\s\S]{0,400}quitAndInstall/.test(mainSource) && /updater\.autoInstallOnAppQuit\s*=\s*true/.test(mainSource),
 );
 pin(
-  "main.mjs offers prereleases only when the feed says so (allowPrerelease = false on the fixed feed)",
-  /updater\.allowPrerelease\s*=\s*false/.test(mainSource),
+  "main.mjs gates the prerelease channel on BZ_UPDATE_PRERELEASE, off by default (issue #289)",
+  /updater\.allowPrerelease\s*=\s*process\.env\.BZ_UPDATE_PRERELEASE\s*===\s*"1"/.test(mainSource),
+);
+pin(
+  "main.mjs keeps the update payload under the app data root, never the install dir (#289)",
+  /Object\.defineProperty\(updater\.app,\s*"baseCachePath"/.test(mainSource) &&
+    /const payloadRoot = dirname\(supervisor\.dataDir\)/.test(mainSource),
 );
 const preloadSource = readFileSync(new URL("../desktop/preload.cjs", import.meta.url), "utf8");
 pin(
