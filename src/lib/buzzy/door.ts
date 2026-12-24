@@ -9,6 +9,7 @@
 import { defineEventHandler, getMethod } from "h3";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql, type Sql } from "@/lib/db";
+import { textUpTo } from "@/lib/hive/public";
 
 export interface Reply { status: number; body: Record<string, unknown> }
 export const reply = (status: number, body: Record<string, unknown>): Reply => ({ status, body });
@@ -30,12 +31,26 @@ export function headersOf(event: { req?: { headers?: unknown }; node?: { req?: {
   return new Headers(Object.entries(raw).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : (v ?? "")] as [string, string]));
 }
 
+/**
+ * Did our own page send this? The session goes along with a request that a page on a neighbouring address
+ * makes (another program on this computer, with the desktop app), and these routes say yes to questions, pay
+ * and share. A browser names the page it came from; whatever isn't a browser sends no such thing, and no
+ * session either. boardNodes.nitro.ts asks the same.
+ */
+export function fromOurPages(headers: Headers): boolean {
+  const origin = headers.get("origin");
+  if (!origin) return true;
+  const host = (headers.get("x-forwarded-host") || headers.get("host") || "").split(",")[0]!.trim().toLowerCase();
+  try { return new URL(origin).host.toLowerCase() === host; } catch { return false; }
+}
+
 const MAX_BODY = 600_000;
-export async function bodyOf(event: { req: { text: () => Promise<string> } }, method: string): Promise<Record<string, unknown> | null> {
+export async function bodyOf(event: { req: { text: () => Promise<string>; body?: unknown } }, method: string): Promise<Record<string, unknown> | null> {
   if (method === "GET" || method === "HEAD") return {};
-  const text = await event.req.text();
-  if (!text) return {};
-  if (text.length > MAX_BODY) return null;
+  // In characters it may be this much; in bytes, a letter can take three.
+  const text = await textUpTo(event.req, MAX_BODY * 3);
+  if (text === "") return {};
+  if (text === null || text.length > MAX_BODY) return null;
   try {
     const v: unknown = JSON.parse(text);
     return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
@@ -51,7 +66,9 @@ export function personDoor(base: string, route: PersonRoute) {
     try { path = decodeURIComponent(path); } catch { return answerJson(notFound()); }
     path = path.replace(/\/+$/, "");
     if (path !== base && !path.startsWith(base + "/")) return answerJson(notFound());
-    const user = await getSessionUserFromHeaders(headersOf(event as never));
+    const headers = headersOf(event as never);
+    if (method !== "GET" && method !== "HEAD" && !fromOurPages(headers)) return answerJson(said(403, "bad_origin", "That request came from another site."));
+    const user = await getSessionUserFromHeaders(headers);
     if (!user) return answerJson(said(401, "signed_out", "Sign in first."));
     const body = await bodyOf(event as never, method);
     if (!body) return answerJson(said(400, "bad_body", "That couldn't be read."));

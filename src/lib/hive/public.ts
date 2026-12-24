@@ -16,6 +16,7 @@ export { FIRST_HONEY, bankHoney, drawHoney, firstHoney, givePasses, honeyIn, pas
 export { fingerprint } from "./blind";
 export { maskName, maskNumber, newMask, type Mask } from "./mask";
 export { cautionsIn, goodsPrint, hiveRoute, hiveSweep, lookAt, type HiveReply, type HiveRequest } from "./server";
+export { textUpTo } from "./web";
 export * from "./protocol";
 
 /** The Hive in this very process (the website). The same requests, without a network in between. */

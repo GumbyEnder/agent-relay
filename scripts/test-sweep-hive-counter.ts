@@ -223,6 +223,17 @@ check("and puts Honey Drops back", (await app.bankHoney("bank-from-the-app-01", 
 await unlinkDevice(sql, ana.id, laptop.id);
 check("until it is unlinked", (await codeOf(() => app.getPasses(1))) === "unlinked");
 
+// A session goes along by itself, also with what a page on a neighbouring address sends; a key is sent on purpose.
+{
+  const other = { host: "bz.test", origin: "https://other.test" };
+  const before = (await ask("GET", COUNTER + "wallet", ana.session)).body.honey;
+  check("another site can't use the person's session at the counter, or make a key with it",
+    (await ask("POST", COUNTER + "draw", { ...ana.session, ...other }, {})).status === 401 && (await ask("POST", KEYS, { ...ana.session, ...other }, { name: "x" })).body.code === "bad_origin");
+  check("our own page can, and a key works from anywhere",
+    (await ask("POST", COUNTER + "draw", { ...ana.session, host: "bz.test", origin: "https://bz.test" }, {})).body.code === "bad_request" && (await ask("POST", COUNTER + "draw", { authorization: "Bearer " + made.key, ...other }, {})).body.code === "bad_request");
+  check("and nothing was taken out", (await ask("GET", COUNTER + "wallet", ana.session)).body.honey === before);
+}
+
 // The helper outside agents run, exactly as it is: its key goes in, and it looks around.
 const { Hive, Person, runTool } = (await import(fileURLToPath(new URL("../skills/hive/hive.mjs", import.meta.url)))) as any;
 const home = mkdtempSync(join(tmpdir(), "hive-counter-"));

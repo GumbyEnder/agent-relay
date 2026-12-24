@@ -6,7 +6,7 @@
 import { defineEventHandler, getMethod } from "h3";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
-import { answerJson, bodyOf, headersOf, said } from "./door";
+import { answerJson, bodyOf, fromOurPages, headersOf, said } from "./door";
 import { hiveCounter } from "./hiveCounter";
 
 const BASE = "/api/buzzy/hive/counter";
@@ -19,7 +19,8 @@ export default defineEventHandler(async (event) => {
       method,
       what: new URL(event.path ?? "/", "http://bz.invalid").pathname.slice(BASE.length).replace(/^\/+|\/+$/g, ""),
       authorization: headers.get("authorization"),
-      signedIn: async () => (await getSessionUserFromHeaders(headers))?.id ?? null,
+      // A key is sent on purpose; a session goes along by itself, so it counts only from our own pages.
+      signedIn: async () => (method !== "GET" && !fromOurPages(headers) ? null : (await getSessionUserFromHeaders(headers))?.id ?? null),
       body: () => bodyOf(event as never, method),
     }));
   } catch (e) {

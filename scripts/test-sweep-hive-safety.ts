@@ -10,6 +10,7 @@ const { getSql } = await import("../src/lib/db");
 const {
   HiveClient, HiveNo, cautionsIn, clean, counterHere, doorHere, firstHoney, giveaways, goodsPrint, hiveRoute, hiveSweep, lookAt, newMask, ordersAnAi, LIMITS,
 } = await import("../src/lib/hive/public");
+const { onlySoMany, textUpTo } = await import("../src/lib/hive/web");
 import type { CardDraft, Mask, Offer, Resumable, Token } from "../src/lib/hive/public";
 
 let failed = 0;
@@ -131,6 +132,44 @@ check("keys are told apart by themselves, not by their name", before.length === 
 const freeze = await hiveRoute(sql, { method: "POST", path: "/cards/x/report", header: () => null, body: JSON.stringify({ why: " ".repeat(390_000) }) });
 check("a huge report is answered at once", freeze.status === 400);
 void ({} as Mask);
+
+// ── the doors on the internet ─────────────────────────────────────────────
+type Said = { status: number; body: { ok?: boolean; code?: string } };
+async function knock(handler: unknown, method: string, path: string, headers: Record<string, string>, body?: ReadableStream<Uint8Array> | string): Promise<Said> {
+  const h = new Headers(headers);
+  const req = { method, headers: h, text: async () => (typeof body === "string" ? body : ""), ...(typeof body === "object" ? { body } : {}) };
+  const res = (await (handler as (e: unknown) => Promise<Response>)({ method, path, request: { method, headers: h }, node: { req: { method, headers: h, url: path } }, req })) as Response;
+  return { status: res.status, body: await res.json() };
+}
+{
+  const hiveDoor = (await import("../src/lib/hive/hive.nitro")).default;
+  let poured = 0;
+  const endless = new ReadableStream<Uint8Array>({ pull(c) { poured += 1; if (poured > 2000) c.close(); else c.enqueue(new Uint8Array(64_000).fill(32)); } });
+  const flood = await knock(hiveDoor, "POST", "/api/hive/v1/visits", {}, endless);
+  check("a request that never says how long it is, is cut off", flood.status === 413 && poured < 30, `${flood.status}, ${poured} pieces read`);
+  const halves = Buffer.from(JSON.stringify({ why: "çéü🐝" }));
+  const cut = new ReadableStream<Uint8Array>({ start(c) { for (const b of halves) c.enqueue(new Uint8Array([b])); c.close(); } });
+  check("one that comes in crumbs is read whole", (await textUpTo({ text: async () => "", body: cut }, 1000)) === halves.toString());
+
+  const front = async () => JSON.stringify((await knock(hiveDoor, "GET", "/api/hive/v1", {})).body);
+  const first = await front();
+  await sql`INSERT INTO hive_cards (id, mask, side, kind, topic, title, body, terms, until) VALUES (${"hc_" + "f".repeat(24)}, 'front page', 'need', 'skill', 'other', 'T', 'B', '{"free":true}'::jsonb, CURRENT_DATE + 1)`;
+  const fifty = await Promise.all(Array.from({ length: 50 }, front));
+  check("fifty strangers at the front page don't have every card counted fifty times", /"needs":\d/.test(first) && fifty.every((x) => x === first), first.slice(-120));
+
+  let now = 0; let most = 0;
+  const few = onlySoMany(2, 3);
+  const some = await Promise.all(Array.from({ length: 9 }, (_, i) => few(async () => { now += 1; most = Math.max(most, now); await new Promise((d) => setTimeout(d, 5)); now -= 1; if (i === 0) throw new Error("x"); return i; }).catch(() => -1)));
+  check("so many at a time, so many in line, and the rest hear that it is busy", most === 2 && some.filter((x) => x === null).length === 4 && (await few(async () => "free again")) === "free again", JSON.stringify(some));
+
+  // The session goes along by itself, so what says yes, pays or shares listens to our own pages only.
+  const { personDoor, fromOurPages, reply } = await import("../src/lib/buzzy/door");
+  const mine = personDoor("/api/buzzy/approvals", async () => reply(200, { ok: true }));
+  const from = (origin: string, more: Record<string, string> = {}) => knock(mine, "POST", "/api/buzzy/approvals/ask_1", { host: "localhost:8090", origin, ...more }, "{}");
+  check("another program on the same computer can't say yes for a person", (await from("http://localhost:3000")).body.code === "bad_origin" && (await from("null")).body.code === "bad_origin");
+  check("our own page can (and is asked who it is)", (await from("http://localhost:8090")).body.code === "signed_out");
+  check("also behind the website's front server", fromOurPages(new Headers({ host: "10.0.0.7:3000", "x-forwarded-host": "app.beezilla.net", origin: "https://app.beezilla.net" })));
+}
 
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);
