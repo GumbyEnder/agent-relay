@@ -9484,7 +9484,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     window.bzTurnSettings = function () {
       var zone;
       try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (_) { zone = undefined; }
-      return { model: selectedModel(), privacy: window.bzPrivacy ? window.bzPrivacy() : undefined, companyId: activeCompanyId(), timeZone: zone };
+      return { model: selectedModel(), privacy: window.bzPrivacy ? window.bzPrivacy() : undefined, companyId: activeCompanyId(), jobId: chatState.jobId || null, timeZone: zone };
     };
     window.bzNote = function (text) {
       chatState.messages.push({ role: "assistant", content: String(text || "") });

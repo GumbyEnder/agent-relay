@@ -556,6 +556,12 @@ export interface ChatRequest {
    */
   cloudChoice?: string | null;
   /**
+   * A job passed down from another board (passDown.ts). It goes without "questions first, or
+   * just go?", unless it would send, post, buy or otherwise press a door; and it never passes
+   * work on again.
+   */
+  passedDown?: boolean;
+  /**
    * The owner's privacy mode from the Talk bar. "lockdown": nothing leaves
    * BeeZilla this turn except the call to the model that answers — no web
    * lookups, no music, picture or 3D providers. "advocate" and "open" change
@@ -1111,7 +1117,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // so a lesser board's own job cannot pass itself on), and only with a page watching, which
   // shows the card and runs the job there.
   const ownWords = personWordsOutsidePaste(message) ?? message;
-  if (turnSessionId && !req.choice && !req.execute && typeof req.onFlow === "function") {
+  if (turnSessionId && !req.choice && !req.execute && !req.passedDown && typeof req.onFlow === "function") {
     const children = mentionsBoard(ownWords) ? await subBoardsOf(sql, userId, turnSessionId).catch(() => []) : [];
     if (asksToPassDown(ownWords, children.map((c) => c.title))) {
       const kids = children.length ? children : await subBoardsOf(sql, userId, turnSessionId).catch(() => []);
@@ -1120,7 +1126,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       const picked = (view?.items ?? []).filter((i) => (view?.selected ?? []).includes(i.id)).map((i) => `${i.kind} “${i.title}”`);
       const worded = await chatCompletionFull(
         passDownMessages({ said: ownWords, history, boardText: String(req.boardInstructions ?? ""), selected: picked, children: kids }),
-        { model: resolvedModel, tools: [PASS_DOWN_TOOL], toolChoice: { type: "function", function: { name: "pass_to_board" } }, maxTokens: 1800, signal, onLedger: noteSideLedger },
+        { model: resolvedModel, tools: [PASS_DOWN_TOOL], toolChoice: { type: "function", function: { name: "pass_to_board" } }, maxTokens: 1800, signal },
       ).catch(() => null);
       const passed: PassedDown[] = [];
       for (const plan of readPassDownCalls(worded?.toolCalls ?? [], ownWords, history)) {
@@ -1139,10 +1145,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       req.onText?.(replyText);
       if (surface === "voice") req.speech?.onText?.(replyText);
       const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
-      const readCost = read ? await priceReadout(read) : null;
+      // No price on this row: it did not come through the turn's ledgers, and unknown is NULL, never a
+      // part of the cost. The model call itself is counted by the usage ledger as every call is.
       await sql`
-        INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, cost_usd, attempt_id)
-        VALUES (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${replyText}, ${Date.now() - turnStart}, ${worded?.model || "sub-board"}, ${readCost}, ${req.attemptId ?? null})
+        INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, attempt_id)
+        VALUES (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${replyText}, ${Date.now() - turnStart}, ${worded?.model || "sub-board"}, ${req.attemptId ?? null})
       `;
       return {
         ok: true,
@@ -2088,7 +2095,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const decided = nextStep(savedStep, {
     message,
     execute: req.execute === true,
-    choice: req.choice ?? null,
+    // A passed-down job was already asked for, so it just goes; anything that would send, post,
+    // buy or can't be undone still stops for their yes, as when they type it themselves.
+    choice: req.choice ?? (req.passedDown && !savedStep && !assessment.performsDoor && !(assessment.stakes === "critical" && assessment.irreversible) ? "go" : null),
     fresh: verdict,
     assessment,
     remembered: remembered[assessment.stakes] ?? null,
@@ -2101,7 +2110,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   });
   // A schedule ask overrides the choice below, so the choice it never showed is not
   // remembered either (a stored "ask" would steer the next ordinary request).
-  if (decided.remember && !scheduleAsk && !runFlowAsk) {
+  // A passed-down job going without a question is not the person choosing "just go" from now on.
+  if (decided.remember && !scheduleAsk && !runFlowAsk && !req.passedDown) {
     try { await saveAskPreference(sql, userId, decided.remember); } catch (_) { /* next time it simply asks again */ }
   }
   const oneModeWhy =

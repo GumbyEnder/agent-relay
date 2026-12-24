@@ -15,9 +15,11 @@
   if (window.BeeZillaSubBoards) return;
 
   var SESSION = /^sess_[A-Za-z0-9]{6,40}$/;
-  var LOST_AFTER = 4 * 60 * 1000;   // a job with no answer this long after its page went away is over
+  var LOST_AFTER = 20 * 60 * 1000;  // a job with no answer this long after its page went away is over
+  var LOST_WORDS = "It stopped when the page closed. Open it and say go.";
   var running = {};                 // conversation id → true while this page runs its job
-  var tabs = [];                    // [{ id, title }]: the first is the board you started from
+  var queued = {};                  // conversation id → more jobs for it, run one after another
+  var tabs = [];                    // [{ id, title, jobId, companyId }]: the first is where you started
   var opening = null;               // the tab being opened, until its conversation is on screen
 
   function W() { return window.BeeZillaWhiteboard; }
@@ -101,9 +103,10 @@
 
   function run(parent, sub) {
     var child = sub.sessionId;
-    if (running[child]) return;
+    // Still on an earlier job: this one waits its turn, never dropped.
+    if (running[child]) { (queued[child] = queued[child] || []).push({ parent: parent, sub: sub }); return; }
     running[child] = true;
-    mark(parent, child, { state: "running", at: Date.now() });
+    mark(parent, child, { state: "running", body: String(sub.brief || "").slice(0, 600), at: Date.now() });
     paint();
     var s = settings();
     var ready = W() && !sub.created ? W().sync(child) : Promise.resolve();
@@ -112,10 +115,9 @@
         sessionId: child,
         message: "From the main board, please do this now: " + sub.brief,
         stream: true,
-        choice: "go",
+        passedDown: true,   // it goes without asking first, except before sending, posting or buying
         model: s.model || undefined,
         privacy: s.privacy,
-        companyId: s.companyId || undefined,
         timeZone: s.timeZone,
         attemptId: "att_" + (window.crypto && crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "").slice(0, 20) : String(Date.now())),
       };
@@ -143,7 +145,9 @@
       note(parent, sub.title + " didn't finish: " + why);
     }).then(function () {
       delete running[child];
-      refreshIfOnScreen(child, sub.title);
+      var next = queued[child] && queued[child].shift();
+      if (next) run(next.parent, next.sub);
+      else refreshIfOnScreen(child, sub.title);
       if (window.bzRefreshPlan) window.bzRefreshPlan();
       paint();
     });
@@ -162,9 +166,12 @@
       var had = W().subCards(parent).some(function (c) { return c.session === sub.sessionId; });
       var state = sub.start ? "running" : "waiting";
       var ready = had
-        ? Promise.resolve(mark(parent, sub.sessionId, { state: state, body: String(sub.brief || "").slice(0, 600) }))
+        ? Promise.resolve(mark(parent, sub.sessionId, { state: state, body: String(sub.brief || "").slice(0, 600) })).then(function () { return 1; })
         : putCard(parent, sub, state);
-      ready.then(function () { if (sub.start) run(parent, sub); });
+      ready.then(function (placed) {
+        if (!placed) note(parent, "This board is full, so “" + sub.title + "” has no card here. You'll find it in History.");
+        if (sub.start) run(parent, sub);
+      });
     });
   }
 
@@ -187,18 +194,25 @@
     }).catch(function () { note(parent, "I couldn't make that board just now."); });
   }
 
-  // A card still saying "Working" whose page went away: the answer is there, or it stopped.
+  // A card still saying "Working" whose page went away: its job's answer is there, or it stopped.
   function checkLost(board) {
     if (!W() || !board) return;
     W().subCards(board).forEach(function (c) {
-      if (c.style === "from" || c.state !== "running" || running[c.session]) return;
+      var lost = c.state === "failed" && c.body === LOST_WORDS;
+      if (c.style === "from" || (c.state !== "running" && !lost) || running[c.session]) return;
       fetch("/api/buzzy/transcript?sessionId=" + encodeURIComponent(c.session), { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (j) {
           if (!j || running[c.session]) return;
-          var m = (j.messages || [])[(j.messages || []).length - 1];
-          if (m && m.role === "assistant") W().setCard(board, c.id, { state: "done", body: firstLine(m.content) });
-          else if (Date.now() - (Number(c.at) || 0) > LOST_AFTER) W().setCard(board, c.id, { state: "failed", body: "It stopped when the page closed. Open it and say go." });
+          // The answer to THIS job: the reply after the message that carried it, never an older one.
+          var list = j.messages || [], words = lost ? "From the main board" : String(c.body || "").slice(0, 80), answer = null;
+          for (var i = list.length - 1; i >= 0; i--) {
+            if (list[i].role !== "user" || String(list[i].content || "").indexOf(words) < 0) continue;
+            for (var k = i + 1; k < list.length; k++) if (list[k].role === "assistant") { answer = list[k]; break; }
+            break;
+          }
+          if (answer) W().setCard(board, c.id, { state: "done", body: firstLine(answer.content) });
+          else if (!lost && Date.now() - (Number(c.at) || 0) > LOST_AFTER) W().setCard(board, c.id, { state: "failed", body: LOST_WORDS });
         }).catch(function () { /* next look */ });
     });
   }
@@ -217,13 +231,13 @@
     board.parentNode.insertBefore(el, board);
     return el;
   }
-  function has(id) { return tabs.some(function (t) { return t.id === id; }); }
+  function tabOf(id) { return tabs.filter(function (t) { return t.id === id; })[0] || null; }
   var painted = "";
   function paint() {
     var el = bar();
     if (!el) return;
     var here = opening || now();
-    var show = tabs.length > 1 && has(here);
+    var show = tabs.length > 1 && !!tabOf(here);
     var sig = show ? JSON.stringify([here, tabs, Object.keys(running)]) : "";
     if (sig === painted && el.childNodes.length) return;
     painted = sig;
@@ -258,12 +272,22 @@
     var lit = el.querySelector(".ob-tab.primary");
     if (lit && el.scrollWidth > el.clientWidth) el.scrollLeft = Math.max(0, lit.offsetLeft - el.offsetLeft - 12);
   }
+  // The job and company a tab's conversation is in, kept while you are on it, so coming back
+  // puts them back (as opening it from History would).
+  function remember() {
+    var t = tabOf(now());
+    if (!t) return;
+    var s = settings();
+    t.jobId = s.jobId || null;
+    t.companyId = s.companyId || null;
+  }
   function show_(id) {
-    var t = tabs.filter(function (k) { return k.id === id; })[0];
+    var t = tabOf(id);
     if (!t || !window.bzOpenSession) return;
     if (now() !== id) {
+      remember();
       opening = id;
-      window.bzOpenSession({ id: id, title: t.title, companyId: null });
+      window.bzOpenSession({ id: id, title: t.title, jobId: t.jobId || null, companyId: t.companyId || null });
       setTimeout(function () { if (opening === id) { opening = null; paint(); } }, 8000);
     }
     if (window.bzOpenBoard) window.bzOpenBoard(true);
@@ -274,8 +298,8 @@
     var here = now();
     if (!SESSION.test(String(id)) || id === here) return;
     // The board you start from keeps your own view of it; only a newly opened one is framed.
-    if (!has(here) && here) tabs = [{ id: here, title: "Main board", framed: true }];
-    if (!has(id)) {
+    if (!tabOf(here) && here) tabs = [{ id: here, title: back ? "This board" : "Main board", framed: true }];
+    if (!tabOf(id)) {
       var tab = { id: id, title: (back ? title || "Main board" : title) || "Board" };
       if (back) tabs = [tab].concat(tabs);
       else tabs.push(tab);
@@ -285,7 +309,7 @@
 
   // The first time a tab is opened, its whole board is brought into view.
   function frame(id) {
-    var t = tabs.filter(function (k) { return k.id === id; })[0];
+    var t = tabOf(id);
     if (!t || t.framed) return;
     t.framed = true;
     setTimeout(function () {
@@ -300,7 +324,7 @@
     if (here !== last) {
       last = here;
       // Another conversation altogether (New conversation, History): its tabs are not these.
-      if (!opening && here && tabs.length && !has(here)) tabs = [];
+      if (!opening && here && tabs.length && !tabOf(here)) tabs = [];
       if (here) setTimeout(function () { checkLost(here); }, 2500);
     }
     paint();

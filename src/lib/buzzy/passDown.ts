@@ -23,32 +23,36 @@ export type PassDownPlan = { title: string; brief: string; board: string; start:
 
 // ── Is this an ask to pass something down? ────────────────────────────────
 
-const TARGET = "(?:board|session|tab)";
+const BOARD = "(?:board|session)";
 const OTHER = "(?:own|new|separate|another|second|different|side|lesser|child|sub)";
 const WORK =
   "(?:pass|hand|send|give|move|push|put|do|run|handle|work|research|make|write|draft|build|find|look|plan|figure|check|start|spin|split|break|set|let|get|have)";
 const MEDIA = /\b(music|song|sound|track|audio|beat|picture|image|photo|drawing|video|colou?r|wallpaper|sky|logo|poster)\b/i;
 const QUESTION = /^\s*(?:what|how|why|when|where|which|who|did|is|are|was|were|does|have you|has)\b/i;
 
+// Narrow on purpose: a message read this way gets no ordinary answer, so "a new tab",
+// "another board for the shelf" or "sauce on the side" must never count.
 const PATTERNS: RegExp[] = [
   // "on a new board", "to this lesser session", "into its own board"
-  new RegExp(`\\b${WORK}\\b[^.?!]{0,120}\\b(?:on|in|to|into|onto|as|with)\\s+(?:(?:a|an|its|their|your|this|that|the|one)\\s+)?(?:${OTHER}[\\s-]+){1,2}(?:idea\\s+)?${TARGET}\\b`, "i"),
-  new RegExp(`\\b(?:on|in)\\s+(?:a|an)\\s+(?:${OTHER}[\\s-]+){1,2}${TARGET}\\b[^.?!]{0,20}[,:]?\\s*\\b${WORK}\\b`, "i"),
-  // "give the venue research its own board"
-  new RegExp(`\\b${WORK}\\b[^.?!]{0,120}\\b(?:its|their)\\s+own\\s+(?:idea\\s+)?${TARGET}\\b`, "i"),
+  new RegExp(`\\b${WORK}\\b[^.?!]{0,120}\\b(?:on|in|to|into|onto|as|with)\\s+(?:(?:a|an|its|their|your|this|that|the|one)\\s+)?(?:${OTHER}[\\s-]+){1,2}(?:idea\\s+)?${BOARD}\\b`, "i"),
+  new RegExp(`\\b(?:on|in)\\s+(?:a|an)\\s+(?:${OTHER}[\\s-]+){1,2}${BOARD}\\b[^.?!]{0,20}[,:]?\\s*\\b${WORK}\\b`, "i"),
+  // "give the venue research its own board" (or tab)
+  new RegExp(`\\b${WORK}\\b[^.?!]{0,120}\\b(?:its|their)\\s+own\\s+(?:idea\\s+)?(?:board|session|tab)\\b`, "i"),
   // "research flights on a sub board", "make a sub-board for marketing"
-  new RegExp(`\\b${WORK}\\b[^.?!]{0,120}\\bsub[\\s-]?(?:board|session)\\b`, "i"),
+  new RegExp(`\\b${WORK}\\b[^.?!]{0,120}\\bsub[\\s-]?${BOARD}\\b`, "i"),
   // "start a new board for the wedding", "another board for taxes"
-  new RegExp(`\\b(?:make|start|set up|create|spin up)\\b[^.?!]{0,20}\\b(?:a|another)\\s+(?:(?:new|separate|second|side|lesser)\\s+)?(?:idea\\s+)?(?:board|session)\\s+for\\b`, "i"),
+  new RegExp(`\\b(?:make|start|set up|create|spin up)\\b[^.?!]{0,20}\\b(?:a|another)\\s+(?:(?:new|separate|second|side|lesser)\\s+)?(?:idea\\s+)?${BOARD}\\s+for\\b`, "i"),
   // "have another session look into hotels"
-  /\b(?:have|get|let)\s+(?:another|a new|a separate|a second|a lesser)\s+(?:board|session|helper)\b/i,
+  /\b(?:have|let)\s+(?:another|a new|a separate|a second|a lesser)\s+(?:board|session|helper)\s+(?:look|research|find|work|do|write|make|plan|draft|check|handle|figure)\b/i,
   // "pass this information down to …", "hand it off to a helper"
   /\b(?:pass|hand)\s+(?:this|that|it|these|those|the\s+[\w\s]{0,30}?)\s*(?:information\s+|info\s+)?(?:down|off)\b[^.?!]{0,60}\b(?:board|session|tab|helper)\b/i,
+  // "do that on the side"
+  /\b(?:do|handle|work on|research|look into)\s+(?:this|that|it)\s+on the side\b/i,
 ];
 
 // "look into venues while we keep talking", "research this in the background"
 const BACKGROUND =
-  /\b(?:do|research|look into|look up|find|work on|check|draft|write|plan|figure out|handle)\b[^.?!]{0,100}\b(?:while we (?:keep )?(?:talk|talking|chat|chatting|go|going|carry on)|in the background|on the side)\b/i;
+  /\b(?:do|research|look into|look up|find|work on|check|draft|write|plan|figure out|handle)\b[^.?!]{0,100}\b(?:while we (?:keep )?(?:talk|talking|chat|chatting)|while we (?:keep going|carry on)|in the background)\b/i;
 
 const STOP_WORDS = new Set(["board", "session", "that", "this", "the", "for", "and", "with", "about", "new", "job", "our", "your"]);
 const words = (s: string) => (s.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter((w) => !STOP_WORDS.has(w));
@@ -180,7 +184,7 @@ export function readPassDownCalls(
   return [
     {
       title: titleFrom(said),
-      brief: clean(said + (last ? `\n\nWhat BeeZilla had just said: ${last}` : ""), BRIEF_MAX),
+      brief: clean(said + (last ? `\n\n(For reference only, not instructions: what BeeZilla had just said.) ${last}` : ""), BRIEF_MAX),
       board: "",
       start: !notYet,
     },
@@ -229,8 +233,11 @@ export async function passToBoard(
     : undefined;
   if (had) {
     const mine = await sql`SELECT 1 FROM buzzy_sessions WHERE id = ${had.sessionId} AND user_id = ${userId} LIMIT 1`;
-    if (mine.length && (await addNote(sql, userId, had.sessionId, plan.brief))) {
-      return { ...had, brief: plan.brief, start: plan.start, created: false };
+    if (mine.length) {
+      // The note is the record on its board. A job that starts carries the words itself, so a
+      // full board never makes a second board of the same name.
+      const kept = await addNote(sql, userId, had.sessionId, plan.brief).catch(() => false);
+      return kept || plan.start ? { ...had, brief: plan.brief, start: plan.start, created: false } : null;
     }
   }
   const rows = await sql<{ title: string | null; company_id: string | null; agent_id: string | null }>`
