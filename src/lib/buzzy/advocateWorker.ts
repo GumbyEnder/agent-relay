@@ -31,13 +31,14 @@ export function mayWork(e: Record<string, string | undefined> = process.env): bo
 }
 
 /**
- * Lockdown doesn't wait for somebody's turn: whoever chose it and still has something up is due now, and
- * is due again a minute later when the Hive couldn't be reached.
+ * Lockdown doesn't wait for somebody's turn: whoever chose it and still has something up is due now, before everybody who
+ * was due already, and is due again a minute later when the Hive couldn't be reached.
  */
+const FIRST = "2000-01-01T00:00:00Z";
 export async function lockdownIsDue(sql: Sql): Promise<void> {
   await sql`
-    UPDATE buzzy_advocate a SET next_at = now() FROM buzzy_privacy_mode m
-    WHERE m.user_id = a.user_id AND m.mode = 'lockdown' AND a.next_at > now()
+    UPDATE buzzy_advocate a SET next_at = ${FIRST}::timestamptz FROM buzzy_privacy_mode m
+    WHERE m.user_id = a.user_id AND m.mode = 'lockdown' AND a.next_at > ${FIRST}::timestamptz
       AND (EXISTS (SELECT 1 FROM buzzy_advocate_goals g WHERE g.user_id = a.user_id AND g.mask IS NOT NULL)
         OR EXISTS (SELECT 1 FROM buzzy_advocate_talks t WHERE t.user_id = a.user_id AND t.state IN ('talking', 'asking')))`;
 }
@@ -115,8 +116,21 @@ export async function dueAtStart(sql: Sql): Promise<void> {
 
 let busy = 0;
 let sweptAt = 0;
-export async function workOnce(only: string | null = null): Promise<number> {
-  if (ending) return 0;
+export async function workOnce(only: string | null = null): Promise<number> { return (await oneTurn(only, true)).length; }
+/**
+ * What a minute is for: everybody whose turn it is, three at a time. (Three a minute was all it did once: with a few hundred
+ * people everybody waited for hours, and so did somebody's Lockdown.) Nobody has two turns in one minute.
+ */
+export async function workMinute(): Promise<number> {
+  const seen = new Set<string>();
+  for (let first = true; ; first = false) {
+    const people = await oneTurn(null, first);
+    if (!people.some((p) => !seen.has(p))) return seen.size;
+    for (const p of people) seen.add(p);
+  }
+}
+async function oneTurn(only: string | null, first: boolean): Promise<string[]> {
+  if (ending) return [];
   const sql = await getSql();
   if (!hiveAddress() && Date.now() - sweptAt > 10 * 60_000) {
     sweptAt = Date.now();
@@ -124,12 +138,12 @@ export async function workOnce(only: string | null = null): Promise<number> {
   }
   if (!looked && onAComputer()) await dueAtStart(sql);
   looked = true;
-  if (!only) await lockdownIsDue(sql);
+  if (!only && first) await lockdownIsDue(sql);
   const lease = randomBytes(9).toString("base64url");
   const people = await claim(sql, AT_ONCE - busy, lease, only);
   busy += people.length;
   await Promise.all(people.map((p) => workFor(sql, p, lease).finally(() => { busy -= 1; })));
-  return people.length;
+  return people;
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -138,8 +152,8 @@ export function startAdvocate(): void {
   if (timer || !mayWork()) return;
   ending = false;
   const every = Math.max(1, Number(env("BZ_ADVOCATE_EVERY_SECONDS")) || 60) * 1000;
-  const run = (only: string | null = null) => outsideAnyTurn(() => { void workOnce(only).catch((e) => console.warn("[advocate] could not work:", e instanceof Error ? e.message : e)); });
-  timer = setInterval(run, every);
+  const run = (only: string | null = null) => outsideAnyTurn(() => { void (only ? workOnce(only) : workMinute()).catch((e) => console.warn("[advocate] could not work:", e instanceof Error ? e.message : e)); });
+  timer = setInterval(() => run(), every);
   timer.unref?.();
   // Someone just said yes, or asked for something: don't make them wait for the next minute.
   onWake((userId) => { setTimeout(() => run(userId), 50).unref?.(); });

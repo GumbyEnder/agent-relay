@@ -10,15 +10,14 @@
  * so when a computer goes to sleep half way the same request is sent again and gets the same answer
  * (settleMoney), instead of the Honey Drops being gone.
  *
- * And quietly: notes earned on the Hive go to the wallet at a random later moment, together with
- * whatever else is there, because "12 Honey Drops were paid" and "12 Honey Drops came in" a second
- * later would say who sold.
+ * And quietly: what comes back from the Hive goes to the wallet later, note by note, and only in round ones at
+ * first, because "12 Honey Drops were paid" and "12 Honey Drops came in" would say who sold (bankWhatIsDue).
  */
 import { randomBytes, randomInt } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import {
-  HIVE_BASE, HiveClient, HiveNo, NOTE_VALUES, counterHere, doorHere, doorTo, firstHoney, honeyIn, newMask, notesFor,
-  type Answer, type CounterDoor, type Mask, type PublicKey, type Resumable, type Token,
+  HIVE_BASE, HiveClient, HiveNo, LIMITS, NOTE_VALUES, counterHere, doorHere, doorTo, firstHoney, honeyIn, newMask, notesFor, notesToPayWith,
+  type Answer, type Change, type CounterDoor, type Mask, type PublicKey, type Resumable, type Token,
 } from "@/lib/hive/public";
 import { takeBack } from "./approvals";
 import { cloudUrl, isLocalRuntime } from "./cloudSync";
@@ -104,14 +103,14 @@ async function takeOut(tx: Sql, userId: string, ids: string[]): Promise<void> {
   const gone = await tx`DELETE FROM buzzy_advocate_purse WHERE id = ANY(${ids}) AND user_id = ${userId} AND kind = 'note' RETURNING 1`;
   if (gone.length !== ids.length) throw new HiveNo("purse_changed", "Something else is using those Honey Drops right now. BeeZilla tries again by itself.", 0);
 }
-async function swapIn(sql: Sql, userId: string, gone: string, notes: Array<{ token: Token; worth: number }>, why: NoteWhy, waitMinutes = 0): Promise<void> {
+async function swapIn(sql: Sql, userId: string, gone: string, notes: Array<{ token: Token; worth: number }>, why: NoteWhy, wait: () => number = () => 0): Promise<void> {
   // The request is done and what it brought is kept in one step: never both, never neither.
   // Two answers to one request (it was sent again while the first was still under way) are the same notes:
   // whoever finds the request still written down keeps them, and the other has nothing to add. The same note
   // twice in one payment is refused whole.
   await sql.transaction!(async (tx) => {
     if (!(await tx`DELETE FROM buzzy_advocate_purse WHERE id = ${gone} AND user_id = ${userId} RETURNING 1`).length) return;
-    for (const n of notes) await put(tx, userId, "note", n.token, { worth: n.worth, why, waitMinutes });
+    for (const n of notes) await put(tx, userId, "note", n.token, { worth: n.worth, why, waitMinutes: wait() });
   });
 }
 
@@ -145,33 +144,35 @@ export async function stockPasses(sql: Sql, userId: string, hive: HiveClient): P
 }
 
 /**
- * One pass, taken out of the purse. When there is none that has rested, BeeZilla working by itself waits
- * (`passes_resting`, a few minutes) rather than using one the moment it was given out. `present`: the
- * person is there and waits for the answer, so then a new one will do.
+ * So many passes, taken out of the purse: all of them, or none. When there aren't enough that have rested,
+ * BeeZilla working by itself waits (`passes_resting`, a few minutes) rather than using one the moment it was
+ * given out. `present`: the person is there and waits for the answer, so then a new one will do.
  */
-export async function takePass(sql: Sql, userId: string, hive: HiveClient, present = false): Promise<Token> {
+export async function takePasses(sql: Sql, userId: string, hive: HiveClient, many: number, present = false): Promise<Token[]> {
   for (let round = 0; round < 2; round += 1) {
     const got = await sql<{ sealed: string }>`
-      DELETE FROM buzzy_advocate_purse WHERE id = (
+      WITH some_passes AS (
         SELECT id FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind = 'pass' AND created_at > now() - interval '25 days'
           AND (${present} OR not_before <= now())
-        ORDER BY (not_before <= now()) DESC, random() LIMIT 1 FOR UPDATE SKIP LOCKED)
+        ORDER BY (not_before <= now()) DESC, random() LIMIT ${many} FOR UPDATE SKIP LOCKED)
+      DELETE FROM buzzy_advocate_purse WHERE id IN (SELECT id FROM some_passes) AND (SELECT count(*) FROM some_passes) = ${many}
       RETURNING sealed`;
-    const token = open<Token>(got[0]?.sealed);
-    if (token) return token;
+    const tokens = got.flatMap((r) => open<Token>(r.sealed) ?? []);
+    if (tokens.length === many) return tokens;
     if (round === 0) await stockPasses(sql, userId, hive);
   }
   const resting = await sql`SELECT 1 FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind = 'pass' AND not_before > now() LIMIT 1`;
   if (resting.length) throw new HiveNo("passes_resting", "New passes just came in. They wait a few minutes, so that nobody can tell whose they are.", 429);
   throw new HiveNo("no_passes_left", "There are no passes left for today.", 429);
 }
+export const takePass = async (sql: Sql, userId: string, hive: HiveClient, present = false): Promise<Token> => (await takePasses(sql, userId, hive, 1, present))[0]!;
 
 // ── Honey Drops ──────────────────────────────────────────────────────────
 
 type Pending =
   | { type: "draw"; r: Resumable }
   | { type: "collect"; talk: string; mask: Mask; r: Resumable; why: NoteWhy }
-  | { type: "change"; r: Resumable & { honey: Token[] } }
+  | { type: "change"; r: Change }
   | { type: "bank"; id: string; honey: Token[]; why: "sale" | "back" }
   | { type: "pay"; talk: string; mask: Mask; honey: Array<{ token: Token; worth: number }> };
 
@@ -202,7 +203,7 @@ async function paidIn(hive: HiveClient, p: Pending & { type: "pay" }): Promise<"
 async function finish(sql: Sql, userId: string, hive: HiveClient, id: string, p: Pending): Promise<boolean> {
   if (p.type === "draw") await swapIn(sql, userId, id, worths(p.r, await hive.resumeDraw(p.r)), "float");
   else if (p.type === "change") await swapIn(sql, userId, id, worths(p.r, await hive.resumeChange(p.r)), "float");
-  else if (p.type === "collect") await swapIn(sql, userId, id, worths(p.r, await hive.resumeCollect(p.mask, p.r)), p.why, minutesLater());
+  else if (p.type === "collect") await swapIn(sql, userId, id, worths(p.r, await hive.resumeCollect(p.mask, p.r)), p.why, minutesLater);
   else if (p.type === "bank") { await hive.bankHoney(p.id, p.honey, p.why); await drop(sql, userId, id); }
   else {
     const paid = await paidIn(hive, p);
@@ -217,6 +218,8 @@ async function finish(sql: Sql, userId: string, hive: HiveClient, id: string, p:
 const OVER = new Set(["used_before", "collected", "nothing_owed", "honey_used", "bad_honey", "no_talk", "not_enough_honey"]);
 /** One of the notes is no good: the others still are. */
 const BAD_NOTE = new Set(["honey_used", "bad_honey"]);
+/** A change that waited until its pass was no good any more: the notes still are. */
+const BAD_PASS = new Set(["bad_pass", "pass_used", "no_pass"]);
 /** Finish every money request that was sent and never answered. */
 export async function settleMoney(sql: Sql, userId: string, hive = hiveFor(sql, userId)): Promise<number> {
   const rows = await sql<{ id: string; sealed: string }>`
@@ -228,7 +231,7 @@ export async function settleMoney(sql: Sql, userId: string, hive = hiveFor(sql, 
     try { if (await finish(sql, userId, hive, r.id, p)) done += 1; } catch (e) {
       if (!(e instanceof HiveNo)) throw e;
       const sent = p.type === "change" ? p.r.honey : p.type === "bank" ? p.honey : [];
-      if (BAD_NOTE.has(e.code) && (sent.length > 1 || (p.type === "change" && sent.length))) await sendHome(sql, userId, r.id, sent);
+      if ((BAD_NOTE.has(e.code) && (sent.length > 1 || (p.type === "change" && sent.length))) || (p.type === "change" && BAD_PASS.has(e.code))) await sendHome(sql, userId, r.id, sent);
       else if (OVER.has(e.code) && p.type !== "pay") await drop(sql, userId, r.id);
     }
   }
@@ -264,18 +267,20 @@ export async function honeyOf(sql: Sql, userId: string): Promise<{ wallet: numbe
   return { wallet: hiveAddress() ? null : await honeyIn(sql, userId), held: Number(h[0]?.n ?? 0) };
 }
 
-/** Get exactly `amount` in notes ready: from the purse, else out of the wallet (in a round amount, so the price isn't what was taken out). */
-async function gather(sql: Sql, userId: string, hive: HiveClient, amount: number): Promise<Array<{ id: string; worth: number; token: Token }>> {
+/** What is taken out of the wallet for an amount: round ones, the roundest first, so that the wallet's own list doesn't say what the price was. */
+const outOfTheWallet = (need: number): number[] =>
+  [...new Set([NOTE_VALUES.find((v) => v >= Math.max(10, need)) ?? Math.ceil(need / 1000) * 1000, Math.ceil(need / 10) * 10, need])];
+/** Get exactly `amount` in notes ready: from the purse, else out of the wallet. `pass`: for changing notes, when nothing there adds up to it. */
+async function gather(sql: Sql, userId: string, hive: HiveClient, amount: number, pass: () => Promise<Token>): Promise<Array<{ id: string; worth: number; token: Token }>> {
   const total = (n: Array<{ worth: number }>) => n.reduce((s, x) => s + x.worth, 0);
   let notes = await held(sql, userId);
   if (total(notes) < amount) {
     const need = amount - total(notes);
-    const round = Math.ceil(need / 10) * 10;
-    for (const drops of round === need ? [need] : [round, need]) {
+    for (const drops of outOfTheWallet(need)) {
       let pending = "";
       try {
         const got = await hive.drawHoney(drops, async (r) => { pending = await put(sql, userId, "pending", { type: "draw", r } satisfies Pending); });
-        await swapIn(sql, userId, pending, got.map((token, i) => ({ token, worth: notesFor(drops)[i]! })), "float");
+        await swapIn(sql, userId, pending, got.map((token, i) => ({ token, worth: notesToPayWith(drops)[i]! })), "float");
         break;
       } catch (e) {
         if (!(e instanceof HiveNo && e.code === "not_enough_honey")) throw e;
@@ -292,7 +297,7 @@ async function gather(sql: Sql, userId: string, hive: HiveClient, amount: number
   const from = big ? [big] : notes;
   let pending = "";
   const into = [...notesFor(amount), ...notesFor(total(from) - amount)];
-  const got = await hive.change(from.map((n) => n.token), into, async (r) => {
+  const got = await hive.change(await pass(), from.map((n) => n.token), into, async (r) => {
     pending = await sql.transaction!(async (tx) => {
       await takeOut(tx, userId, from.map((n) => n.id));
       return put(tx, userId, "pending", { type: "change", r } satisfies Pending);
@@ -315,12 +320,12 @@ async function onItsWay(sql: Sql, userId: string, talk: string): Promise<{ id: s
  * the Hive has them. When an earlier try got no answer, exactly those notes are sent again: the Hive
  * takes them once, so however often this runs, it is paid once.
  */
-export async function payIn(sql: Sql, userId: string, hive: HiveClient, mask: Mask, talk: string, amount: number) {
+export async function payIn(sql: Sql, userId: string, hive: HiveClient, mask: Mask, talk: string, amount: number, pass = () => takePass(sql, userId, hive)) {
   const before = await onItsWay(sql, userId, talk);
   let id = before?.id ?? "";
   let honey = before?.p.honey ?? [];
   if (!before) {
-    const notes = await gather(sql, userId, hive, amount);
+    const notes = await gather(sql, userId, hive, amount, pass);
     honey = notes.map(({ token, worth }) => ({ token, worth }));
     id = await sql.transaction!(async (tx) => {
       await takeOut(tx, userId, notes.map((n) => n.id));
@@ -340,23 +345,32 @@ export async function payIn(sql: Sql, userId: string, hive: HiveClient, mask: Ma
   }
 }
 
-/** Collect what a talk owes: earned, or given back. It goes to the wallet later (bankWhatIsDue). */
+/** Collect what a talk owes: earned, or given back. It goes to the wallet later (bankWhatIsDue), each note at a moment of its own. */
 export async function collectFrom(sql: Sql, userId: string, hive: HiveClient, mask: Mask, talk: string, owed: number, why: "sale" | "back"): Promise<void> {
   let pending = "";
   const amounts = notesFor(owed);
   const got = await hive.collect(mask, talk, owed, async (r) => { pending = await put(sql, userId, "pending", { type: "collect", talk, mask, r, why } satisfies Pending); });
-  await swapIn(sql, userId, pending, got.map((token, i) => ({ token, worth: amounts[i]! })), why, minutesLater());
+  await swapIn(sql, userId, pending, got.map((token, i) => ({ token, worth: amounts[i]! })), why, minutesLater);
 }
 
-/** Put the notes whose moment has come into the wallet, all together. Answers how many Honey Drops went in. */
-export async function bankWhatIsDue(sql: Sql, userId: string, hive: HiveClient, all = false): Promise<number> {
+/** A note smaller than this isn't round. */
+const ROUND = 10;
+/**
+ * Put notes whose moment has come into the wallet, a few at a time: one, or a quarter of them when there are many. All
+ * notes of one sale together are its price, and so is what was taken out for one less what came back of it. So the
+ * small ones wait until the Hive has forgotten what they came from, and until then the wallet's own list speaks in tens.
+ * Before its turn a note is theirs just the same, to pay with too. Answers how many Honey Drops went in.
+ */
+export async function bankWhatIsDue(sql: Sql, userId: string, hive: HiveClient, all = nothingWaits()): Promise<number> {
   let banked = 0;
   for (const why of ["sale", "back"] as const) {
     // Change that has been lying around for a day goes home too, as what it is: the person's own.
-    const rows = await sql<{ id: string; worth: number; sealed: string }>`
+    const due = await sql<{ id: string; worth: number; sealed: string }>`
       SELECT id, worth, sealed FROM buzzy_advocate_purse
-      WHERE user_id = ${userId} AND kind = 'note' AND (${all} OR not_before <= now())
-        AND (why = ${why} OR (${why} = 'back' AND why = 'float' AND (${all} OR created_at < now() - interval '1 day'))) LIMIT 50`;
+      WHERE user_id = ${userId} AND kind = 'note'
+        AND (${all} OR (not_before <= now() AND (worth >= ${ROUND} OR created_at < now() - ${LIMITS.forgetDays + 1}::int * interval '1 day')))
+        AND (why = ${why} OR (${why} = 'back' AND why = 'float' AND (${all} OR created_at < now() - interval '1 day'))) ORDER BY random() LIMIT 50`;
+    const rows = all ? due : due.slice(0, Math.max(1, Math.floor(due.length / 4)));
     const honey = rows.flatMap((r) => { const t = open<Token>(r.sealed); return t ? [t] : []; });
     if (!honey.length) continue;
     const id = randomBytes(18).toString("base64url");

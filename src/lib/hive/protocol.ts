@@ -138,8 +138,11 @@ export interface DealView {
   /** When it is settled by itself if nobody says otherwise. */
   settles: string | null;
 }
-/** `shape`: what it is made of, in the Hive's own words ("3 headings, 1 table of 12 rows, 640 words"). Not on looks from before 2026-12-24. */
-export interface GoodsLook { kind: GoodsKind; title: string; bytes: number; shape?: string; parts: string[]; start: string; fingerprint: string; cautions: string[] }
+/**
+ * `shape`: what it is made of, in the Hive's own words ("3 headings, 1 table of 12 rows, 640 words"). Not on looks from before 2026-12-24.
+ * Its fingerprint isn't here: with that, a short answer could be found by trying every answer there is, and never paid for.
+ */
+export interface GoodsLook { kind: GoodsKind; title: string; bytes: number; shape?: string; parts: string[]; start: string; cautions: string[] }
 export interface Goods { kind: GoodsKind; title: string; body: string; fingerprint: string }
 
 export const LIMITS = {
@@ -169,6 +172,12 @@ export const LIMITS = {
   /** Passes one account gets a day. */
   passesPerDay: 60,
   passesAtOnce: 30,
+  /** What a card costs. It stays up for weeks, and one account's cards must not be all that everyone else finds. */
+  passesPerCard: 3,
+  /** Times one visit may look: a search is real work, and a visit costs one pass. */
+  looksPerVisit: 60,
+  /** Times one account may take Honey Drops out or put some back in a day: every time leaves used numbers that are remembered for years. */
+  movesPerDay: 200,
   /**
    * Reports cost a pass of their own. One account can have at most four that count at the same time (two of
    * this week, two of the week before), so nobody can hide a card alone: that takes `reportsToHide`.
@@ -190,6 +199,18 @@ export function notesFor(amount: number): number[] {
   const out: number[] = [];
   let left = Math.max(0, Math.trunc(amount));
   for (const v of [...NOTE_VALUES].reverse()) while (left >= v) { out.push(v); left -= v; }
+  return out;
+}
+
+/**
+ * Notes for an amount with which every smaller price can be paid exactly too: 20 is 1, 2, 2, 5 and 10. Each one is at
+ * most one more than all before it together. So a payment out of the wallet needs nobody to change a note.
+ */
+export function notesToPayWith(amount: number): number[] {
+  const out: number[] = [];
+  for (let have = 0, all = Math.max(0, Math.trunc(amount)); have < all; have += out.at(-1)!) {
+    out.push([...NOTE_VALUES].reverse().find((v) => v <= Math.min(have + 1, all - have))!);
+  }
   return out;
 }
 

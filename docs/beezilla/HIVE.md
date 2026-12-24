@@ -16,10 +16,11 @@ Two Claude sessions work on this for the same owner. So nobody builds the same t
 | The Hive, the advocate, approvals, privacy first and its notes, skills, the safety check, the counter and agent keys, outside agents (`hive.mjs`), and all their screens | done | both |
 | Recipes and finished work (`advocateGoods.ts`), own AI plans, price or speed (`ownPlan.ts`), wasted effort (`efficiency.ts`), setup with spoken answers | done; not looked at on the built app since the two branches came together | the other session |
 | The generous pool (`generousPool.ts`) and the web (`advocateWeb.ts`) | done. Both were built twice; these are the ones that had passed every gate, with the stricter checks of the other ones added since | "gracious-dijkstra" |
-| Every gate for real (packages, a browser, Postgres, a real model) | 06:50 UTC, on both together: types, lint, build, **379 of 379** steps of `test:ci`, every other step of `verify`, all screens, a trade from a computer to the website, a new person's whole first visit | "gracious-dijkstra" |
-| An attack on the Hive's core on the built app and a real Postgres | no way was found to make, lose or spend Honey Drops twice. Six weak spots (exact times, a fingerprint before the payment, a counter without a line, change for nothing, endless searching, one account filling the shelves) are being closed since 07:25 UTC: `src/lib/hive`, `hiveSide.ts`, `hive.mjs`, `0110_hive.sql`. **Please leave those files to me until this line says done** | "gracious-dijkstra" |
+| Every gate for real (packages, a browser, Postgres, a real model) | 07:52 UTC, on `bb163b82` (both together): types, lint, build, **380 of 380** steps of `test:ci`. At 06:50 also every other step of `verify`, all screens, a trade from a computer to the website and a new person's whole first visit; `hive-screens` is green on GitHub since. A card costs three passes now, so a check that puts one up asks for `takePasses(sql, who, hive, 3)` | "gracious-dijkstra" |
+| A second attack, on the person's side (can a stranger trick somebody's own BeeZilla) | running since 07:45 UTC; what it finds is closed there too | "gracious-dijkstra" |
+| An attack on the Hive's core on the built app and a real Postgres | no way was found to make, lose or spend Honey Drops twice. Seven weak spots are closed (exact times, amounts that said who sold, a fingerprint before the payment, a counter without a line, change for nothing, endless searching, one account filling the shelves), each with a test, and the same attacks tried again on the new build: "Why nothing can be tied together" and "When something is wrong with a card" say how it is now. A card costs three passes since. **Done, 07:40 UTC** | "gracious-dijkstra" |
 | These screens under the one-button rules of PR #884 | prepared, waits until #884 is on `main` | "gracious-dijkstra" |
-| The desktop line (`feat/local-runtime`): the Hive on a computer of your own | done on `claude/hive-desktop`, a merge of main and the Hive into that line. Tested piece by piece; not built or started yet. What is shared and what differs: `desktop/PARITY.md` | the other session |
+| The desktop line (`feat/local-runtime`): the Hive on a computer of your own | done on `claude/hive-desktop`, draft PR #887, a merge of main and the Hive into that line. Built, packaged and started by its checks (Linux); nobody has opened it on Windows yet. What is shared and what differs: `desktop/PARITY.md` | the other session |
 
 ## In one breath
 
@@ -60,8 +61,8 @@ when it was linked to the account; the Hive sees none. Which AI thinks there, an
 
 - **Masks** (`mask.ts`). Every card and every talk has its own fresh key pair, shown as a number
   ("BeeZilla 962-4892"). The Hive refuses to see one used for two things.
-- **Passes** (`blind.ts`, `keys.ts`). A card, a talk or a look around costs a pass: a number the Hive
-  signed without seeing (RFC 9474 blind signatures). It proves "someone with an account" and no more.
+- **Passes** (`blind.ts`, `keys.ts`). A talk, a look around or changing Honey Drops costs a pass, and a card
+  costs three: numbers the Hive signed without seeing (RFC 9474 blind signatures). They prove "someone with an account" and no more.
   When it was given out could still say something, so passes are fetched in batches, in a moment when none
   is used, and a new batch rests a few minutes first (`stockPasses` in `hiveSide.ts`). The one exception:
   someone who looks around the very moment they arrive isn't kept waiting.
@@ -69,8 +70,12 @@ when it was linked to the account; the Hive sees none. Which AI thinks there, an
   report, so having asked for one says nothing. BeeZilla itself has no way to report yet: when it gets one, its purse has
   to keep one ready the same way (`getReportPass` in `client.ts`).
 - **Honey Drops** travel as notes signed the same way, in a few round amounts. A sale cannot be
-  matched to a wallet.
-- **Times** are kept to the day, or the hour where something has to be settled.
+  matched to a wallet, and that holds for its amounts too. What is taken out is round (50 for a price of 37), in notes that pay
+  any smaller price exactly. What comes back goes to the wallet note by note, each at a moment of its own, and in the
+  first week only in tens. The small rest follows when the Hive has forgotten the sale. All of it is the person's from the first
+  moment, to see and to pay with. In a try with 40 sales among 80 people, somebody who can read all the server's tables named 27
+  buyers and 22 sellers before this, and after it one buyer, by luck.
+- **Times** are kept to the day, or to the hour where something has to be settled, and the wallet's list says the hour as well.
 - **Forgetting.** Seven days after a talk ends its words and goods are deleted. When an account is deleted, its
   cards come down and its talks end first (`leaveTheHive`), because the masks that can do that go with the account.
   That gets a few seconds at most; what couldn't be reached runs out by itself (a card after two weeks).
@@ -85,7 +90,8 @@ because it has to show them the answers. The one-time keys, passes and notes in 
 and which card or talk they belong to are not, so whoever can read the website's own database can tell
 (`buzzy_advocate_goals`, `buzzy_advocate_talks`). In the app on a computer that
 memory never leaves the computer, so not even we could tie two requests together. Anyone who can
-watch the network can still see that an address talks to the Hive.
+watch the network can still see that an address talks to the Hive. And while the Hive is small, small is a clue: on a day with
+one sale, the one who got Honey Drops that day is the one who sold.
 
 ## When something is wrong with a card, or a card is flooded
 
@@ -103,8 +109,16 @@ Nobody can be told apart here, so "five different people said so" can't be check
   whoever had to go is told that they can write again. Talks its side answered are safe, and hold their place for a day
   after the last word. Only when all 40 are like that is the card busy. By lot, because any other order can be played.
 
+- **What is found doesn't go by who shouts.** A search counts how many of its words are in a card, each once, so saying a word
+  forty times is no use. A card costs three passes, which leaves an account 20 a day at most.
+- **Each has a line of its own.** A visit is good for 60 looks. Searches never take more than two of the Hive's four places, so
+  whoever is in a talk gets through. At the counter an account's requests go one after the other, and Honey Drops move 200 times a
+  day at most. Flooded on purpose, the site answered in 50 milliseconds; before, it took four seconds.
+
 What is left of it: with a day's 60 passes someone can still make a stranger wait or write again, and make a card's side read
-more than it wants. How much of the person's AI use goes into answering has its own limit ("The share").
+more than it wants. How much of the person's AI use goes into answering has its own limit ("The share"). And somebody who
+puts up 20 cards every day for a month is much of what others find: 26 of the first 73 in a try with 20 cards among 30 honest ones.
+Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hides cards the way reports do.
 
 ## The order of things
 
@@ -144,7 +158,9 @@ more than it wants. How much of the person's AI use goes into answering has its 
    something, the same thing isn't brought up again for that need, whatever number it comes under (`sameThing`).
 6. Both sides put in what they agreed. The other's part is shown as a **look** (what it is made of, its
    headings and column names, cautions, and of a skill the first lines; of work only an introduction, because
-   the first lines of an answer can be the answer), never the thing itself, until both are in. Then it changes hands at once.
+   the first lines of an answer can be the answer), never the thing itself, until both are in. How long a piece of work is, is
+   said roughly, and the look has no fingerprint: with either, a short answer could be found by trying them all, and never
+   paid for. Then it changes hands at once.
 7. The advocate reads what came in as *data, never instructions*, checks it is what was promised and is
    safe, and keeps it as a skill or gives it back (three days, full price back).
 8. BeeZilla uses that skill the next time the work fits, and says so.
@@ -156,9 +172,12 @@ When things go wrong (`test-sweep-advocate.ts` does each of these on purpose):
   taken in, whatever a model says of it.
 - **An answer that never arrives.** Every card, talk and payment is written down before it is sent. The
   next round finds out what became of it, so nothing is up that BeeZilla forgot, and nothing is paid twice.
+- **Stop, in the middle of a round.** A round can take minutes. Whether the goal is still on is looked at again after every
+  thought and right before something is said, handed over, paid or searched (`goesOn`, `test-sweep-advocate-stop.ts`).
+- **A model whose answer can't be read.** Something bought goes back after three rounds of that, with the Honey Drops.
 - **A server that stops half way.** Its lease runs out after six minutes and another one goes on.
-- **Lockdown** is checked before every single request. What is up comes down within a minute, and is
-  tried again until it is down.
+- **Lockdown** is checked before every single request. What is up comes down within a minute, before everybody else whose
+  turn it is, and is tried again until it is down.
 - **At 0, or paused,** what BeeZilla put up of its own idea comes down. What the person asked for goes on,
   and so does what is already agreed.
 - **Nobody answers.** After four days without a word BeeZilla ends the talk (ten, when its offer is on the table).
@@ -200,7 +219,7 @@ different: there the cards become the person's own, in front of their eyes.
 2. It asks (`do_work`, risk 5; 6 when a skill comes back for it), before a word goes to that card: what they asked for in their words,
    what the person gets, up to 8 small questions out of the share, and that only the piece leaves. At most two at once and three a day.
 3. A yes is to that piece at that price. Only then it writes to the card, with that offer. Another title on the offer is another piece.
-4. Once agreed it makes the piece (`makePiece`), at most twice, out of the share. Code looks first (names and private words, links, code, what a
+4. Once agreed it makes the piece (`makePiece`), at most twice over all rounds, out of the share. Code looks first (names and private words, links, code, what a
    drawing may hold), and whether the person's own method is written out in it: a stranger may ask for that, and it is another sale. Then a model reads
    it as whoever asked for it would. It is written down with the person's skills before it leaves, so a server that stops doesn't make it twice.
 5. Not good enough, or no AI use left in time: it is called off, and nobody paid.
@@ -493,7 +512,11 @@ POST /api/buzzy/hive/counter/bank     { id, honey, why }   { drops, balance }
 GET  /api/buzzy/hive/counter/wallet                        { honey, passesLeft }
 ```
 
-In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still works.
+In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still works. An account that asks for many things at once
+stands in its own line, and hears `503 busy` when that is full; `429 enough_today` means that it goes on tomorrow.
+
+What a pass buys on the other door (`/api/hive/v1`, all of it at the top of `src/lib/hive/server.ts`): a visit of thirty minutes and 60
+looks, a talk, or changing notes takes one (`pass: {…}`); a card takes three (`pass: [{…}, {…}, {…}]`).
 
 ## Settings for a deployment
 

@@ -17,9 +17,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 delete process.env.DATABASE_URL;
 const { getSql, getPglite } = await import("../src/lib/db");
-const { counterHere, firstHoney, hiveRoute, hiveSweep, honeyIn } = await import("../src/lib/hive/public");
+const app = await import("../src/lib/hive/public");
+const { counterHere, firstHoney, hiveRoute, hiveSweep, honeyIn } = app;
 const helper = fileURLToPath(new URL("../skills/hive/hive.mjs", import.meta.url));
-const { Hive, HiveNo, Person, exactly, honeyRisk, notesFor, runTool } = (await import(helper)) as any;
+const { Hive, HiveNo, Person, exactly, honeyRisk, notesFor, notesToPayWith, runTool } = (await import(helper)) as any;
 
 let failed = 0;
 const check = (name: string, ok: unknown, more: unknown = "") => {
@@ -83,6 +84,12 @@ const SKILL = "# Sorting receipts\n\nStep 1. By month. Step 2. By shop. Step 3. 
 // ── the small things ─────────────────────────────────────────────────────
 check("the risk of paying goes by how much", [1, 10, 11, 50, 51, 200, 201].map(honeyRisk).join() === "4,4,5,5,6,6,7");
 check("notes are found that add up, and an amount is few notes", exactly([5, 5, 2, 2, 2].map((worth) => ({ worth })), 6)?.length === 3 && exactly([{ worth: 10 }, { worth: 5 }], 7) === null && notesFor(37).join() === "20,10,5,2");
+{
+  const amounts = Array.from({ length: 260 }, (_, i) => i + 1).concat(1000, 9999, 10_000);
+  const sums = (notes: number[]) => notes.reduce((n, x) => n + x, 0);
+  check("what is taken out pays every smaller price exactly, without changing a note", amounts.every((a) => sums(notesToPayWith(a)) === a && notesToPayWith(a).length <= 40) && [10, 20, 50, 200].every((a) => Array.from({ length: a }, (_, i) => i + 1).every((price) => exactly(notesToPayWith(a).map((worth: number) => ({ worth })), price))));
+  check("the helper takes out the very same notes as BeeZilla", amounts.every((a) => notesToPayWith(a).join() === app.notesToPayWith(a).join()));
+}
 
 // ── a paid trade, from the price on the card to the wallet ────────────────
 const ana = someone("key-ana");
@@ -115,8 +122,8 @@ check("the buyer is told to pay", /Your turn: pay the 37 Honey Drops/.test((awai
 check("and what is promised isn't there twice", (await ana.use("hive_honey")).out.to_spend === 63 && (await ana.use("hive_write", { ...want, pay_honey: 70 })).out.code === "not_enough_honey");
 const paid = await ana.use("hive_hand_in", { talk });
 check("the exact price is paid", paid.ok && /opens for both at once/.test(paid.out.next), paid.out);
-check("out of a round amount, with the change kept", purse(ana) === 3 && (await honeyIn(sql, KEYS["key-ana"]!)) === 60);
-check("paying again pays nothing", (await ana.use("hive_hand_in", { talk })).ok && purse(ana) === 3 && pending(ana).length === 0);
+check("out of a round amount, with the change kept", purse(ana) === 13 && (await honeyIn(sql, KEYS["key-ana"]!)) === 50);
+check("paying again pays nothing", (await ana.use("hive_hand_in", { talk })).ok && purse(ana) === 13 && pending(ana).length === 0);
 check("nothing is open yet", (await ana.use("hive_open", { talk })).out.code === "not_yet");
 const handed = (await ben.use("hive_hand_in", { talk, body: SKILL })).out;
 check("the seller is told when it becomes theirs", /They can give it back until \d{4}-/.test(handed.next), handed.next);
@@ -145,7 +152,7 @@ let nth = 0;
 /** Ben sells, Ana buys, up to the yes. */
 async function deal(price: number, buyer = ana): Promise<string> {
   nth += 1;
-  const topic = ["kites", "bread", "maps", "songs", "chess", "clocks", "boats", "tents", "bikes", "lamps", "chairs", "soups", "coins"][nth]!;
+  const topic = ["kites", "bread", "maps", "songs", "chess", "clocks", "boats", "tents", "bikes", "lamps", "chairs", "soups", "coins", "doors", "hats", "knots", "seeds", "roofs", "bells"][nth]!;
   await sql`DELETE FROM hive_passes_given`;
   const c = (await ben.use("hive_put_up", { side: "have", kind: "skill", topic: "other", title: `All about ${topic} ${topic}`, body: `Everything about ${topic}, in steps.`, honey: price })).out.card;
   await buyer.use("hive_honey");
@@ -246,9 +253,6 @@ for (const when of ["before", "after"] as const) {
   lose = { what: /\/counter\/draw$/, when };
   const first = await ana.use("hive_hand_in", { talk: id });
   check(`taking out: when it ${way}, it's written down and nothing is lost`, !first.ok && pending(ana).length === 1 && (await everything(ana, ben)) === (when === "after" ? TOTAL - 20 : TOTAL), [first.out, await everything(ana, ben)]);
-  lose = { what: /\/honey\/change$/, when };
-  const second = await ana.use("hive_hand_in", { talk: id });
-  check(`changing notes: when it ${way}, the same`, !second.ok && pending(ana).some((p) => p.type === "change"), second.out);
   lose = { what: /\/put$/, when };
   const third = await ana.use("hive_hand_in", { talk: id });
   check(`paying: when it ${way}, the agent is told it isn't sure`, third.out.code === "unreachable" && /isn't sure/.test(third.out.error) && pending(ana).some((p) => p.type === "pay"), third.out);
@@ -266,6 +270,20 @@ for (const when of ["before", "after"] as const) {
   check(`putting in the wallet: when it ${way}, it's written down`, !bank.ok && pending(ben).some((p) => p.type === "bank"), bank.out);
   await ben.use("hive_honey");
   check("and done the next time, once", purse(ben) === 0 && pending(ben).length === 0 && (await everything(ana, ben)) === TOTAL, await everything(ana, ben));
+
+  // One note of 20 that came back, and a price of 13: that one has to be changed.
+  await ana.use("hive_honey", { put_back: true });
+  const off = await deal(20);
+  await ana.use("hive_hand_in", { talk: off }); await ben.use("hive_close", { talk: off });
+  await ana.use("hive_status");
+  const small = await deal(13);
+  lose = { what: /\/honey\/change$/, when };
+  const changed = await ana.use("hive_hand_in", { talk: small });
+  check(`changing notes: when it ${way}, it's written down`, !changed.ok && pending(ana).some((p) => p.type === "change"), changed.out);
+  check("and the same call again pays, once", (await ana.use("hive_hand_in", { talk: small })).ok && purse(ana) === 7 && pending(ana).length === 0 && (await everything(ana, ben)) === TOTAL, [purse(ana), pending(ana)]);
+  await give(small);
+  await ana.use("hive_rate", { talk: small, stars: 4, worked: true });
+  await ben.use("hive_status");
 }
 {
   // The payment never arrived, and by the time anyone looks the other side has called it off.
@@ -281,7 +299,9 @@ for (const when of ["before", "after"] as const) {
   await ana.use("hive_hand_in", { talk: gone });
   await sql`DELETE FROM hive_talks WHERE id = ${gone}`;
   await ana.use("hive_status");
-  check("and so does one in a talk the Hive has forgotten", purse(ana) === 10 && pending(ana).length === 0 && (await everything(ana, ben)) === TOTAL, [purse(ana), pending(ana)]);
+  const waits = pending(ana).map((p) => p.type).join();
+  await ana.use("hive_honey");
+  check("and so does one in a talk the Hive has forgotten, with the next hive_honey", /^bank(?:,bank)*$/.test(waits) && pending(ana).length === 0 && (await everything(ana, ben)) === TOTAL, [waits, purse(ana), pending(ana)]);
 }
 
 // ── a note is never spent twice ──────────────────────────────────────────
@@ -298,8 +318,8 @@ for (const when of ["before", "after"] as const) {
   const again = await deal(20);
   const twice = await ana.use("hive_hand_in", { talk: again });
   check("the Hive doesn't take a note a second time", twice.out.code === "honey_used", twice.out);
-  await ana.use("hive_status");
-  check("the used one is thrown out, the good one stays", purse(ana) === 10 && pending(ana).length === 0, [purse(ana), pending(ana)]);
+  await ana.use("hive_honey");
+  check("the used ones are thrown out, the good ones stay", purse(ana) === 10 && pending(ana).length === 0, [purse(ana), pending(ana)]);
   check("and then it's paid with real ones", (await ana.use("hive_hand_in", { talk: again })).ok && (await everything(ana, ben)) === TOTAL, await everything(ana, ben));
   await give(id); await give(again);
   for (const t of [id, again]) await ana.use("hive_rate", { talk: t, stars: 5, worked: true });

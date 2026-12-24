@@ -241,6 +241,7 @@ const AT_ONCE = 2, A_DAY = 3;
 /** What one piece takes, at the most: two short lines, and twice making and checking it. */
 const CALLS = 8;
 const TRIES = 2;
+const MADE = /^made (\d+)$/;
 
 /**
  * Is there room for another piece now, and which card hasn't been asked about before? A card that comes back under another
@@ -365,8 +366,15 @@ export function pieceNo(body: string): string | null {
   if (/!\[[^\]]{0,300}\]\(/.test(body)) return "It loads a picture from somewhere else.";
   return null;
 }
-/** The words without the marks around them when all of it stands between ``` marks. */
-const unwrapped = (text: string): string => clean(/^```[\w-]*\n([\s\S]*?)\n```$/.exec(text.trim())?.[1] ?? text, WHOLE);
+/** The piece without what a model wrapped it in: ``` marks around all of it, or {"newsletter": "…"}, because it answers everything else in JSON. */
+export function unwrapped(text: string): string {
+  const inner = /^```[\w-]*\n([\s\S]*?)\n```$/.exec(text.trim())?.[1] ?? text;
+  try {
+    const only = Object.values(JSON.parse(inner) as Record<string, unknown>);
+    if (inner.trim().startsWith("{") && only.length === 1 && typeof only[0] === "string") return clean(only[0], WHOLE);
+  } catch { /* it isn't wrapped like that */ }
+  return clean(inner, WHOLE);
+}
 
 const eights = (text: string): string[] => { const w = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []; return w.length < 8 ? [] : w.slice(7).map((_, i) => w.slice(i, i + 8).join(" ")); };
 /** Is the person's own method in there? A stranger may ask for "a text, with the full way you make it": that is another sale. */
@@ -379,7 +387,9 @@ export function givesTheMethodAway(method: string, piece: string): boolean {
 function givesThemAway(piece: string, who: Who): string[] {
   const words = piece.replace(/<[^<>]*>/g, " ");
   const real = new Set(giveaways(piece, true));
-  return safeToSend(words, who).found.filter((f) => !IN_WORK[f] || real.has(f));
+  // In a drawing a name can also stand where nobody sees it: id="ana-petrova".
+  const unseen = [...piece.matchAll(/=\s{0,20}(?:"([^"<>]*)"|'([^'<>]*)')/g)].map((m) => (m[1] ?? m[2] ?? "").replace(/[-_]+/g, " ")).filter((s) => /\p{L}{3}/u.test(s) && !/^http:\/\/www\.w3\.org\//.test(s)).join("\n");
+  return [...new Set([...safeToSend(words, who).found.filter((f) => !IN_WORK[f] || real.has(f)), ...safeToSend(unseen, who).found.filter((f) => !IN_WORK[f])])];
 }
 
 export type Made = { gives: string } | { no: string; say: string } | null;
@@ -405,9 +415,14 @@ export async function makePiece(r: Round, t: OwnTalk, g: Goal, d: DealView): Pro
   const skill = g.skillId ? await skillById(r.sql, r.userId, g.skillId) : null;
   const talk = shorten(t.messages.filter((m) => m.from !== "hive" && m.say).slice(-10).map((m) => `${m.from === t.you ? "You" : "They"}: ${m.say}`).join("\n"), 3000);
   let wrong = "";
-  for (let tries = 0; tries < TRIES; tries += 1) {
+  // Counted with the talk (its `asked` is free once there is a deal), so that two is two over all rounds: that is what they said yes to.
+  for (let tries = Number(MADE.exec(t.asked)?.[1] ?? 0); tries < TRIES; tries += 1) {
+    // Making it without the room to look it over would be for nothing.
+    if ((await allowanceFor(r.sql, r.userId)).left < 2) return wait();
     const w = await r.think(askWork({ title: g.title, about: g.body }, talk, skill ? methodFor(skill.body) : "") + (wrong ? `\nYou tried before, and it couldn't go like that: ${wrong}` : ""), { maxTokens: 1800, plain: true });
     if (!w) return wait();
+    t.asked = `made ${tries + 1}`;
+    await r.keepTalk(t);
     // Names aren't swapped for others here: "By someone" is no piece. It is made again without.
     const body = unwrapped(w.text);
     const away = givesThemAway(body, r.who);
@@ -417,8 +432,14 @@ export async function makePiece(r: Round, t: OwnTalk, g: Goal, d: DealView): Pro
     if (!wrong && cautionsIn(body).some((c) => HAS_LINK.has(c) || HAS_CODE.has(c))) wrong = "It has links or code in it.";
     if (wrong) continue;
     const c = await r.think(askPiece({ title: g.title, body: g.body, theirs: true }, { title: g.title, body }, [], true), { maxTokens: 400 });
+    if (!c && r.unreadable) { wrong = "Nobody could say whether it is right."; continue; }
     if (!c) return wait();
-    if (c.json.safe !== true || !(Number(c.json.good) >= 60)) { wrong = shorten(c.json.why, 300, false) || "It isn't what they asked for."; continue; }
+    // Something they asked for isn't in it: then it goes in, for as long as there is a try left.
+    const missing = (Array.isArray(c.json.missing) ? c.json.missing : []).map((m) => shorten(m, 80, false)).filter(Boolean).slice(0, 8);
+    if (c.json.safe !== true || !(Number(c.json.good) >= 60) || (missing.length && tries < TRIES - 1)) {
+      wrong = [missing.length ? `This is missing: ${missing.join("; ")}.` : "", shorten(c.json.why, 300, false)].filter(Boolean).join(" ") || "It isn't what they asked for.";
+      continue;
+    }
     // Off, and never in a turn: it is something they made, not a way of working.
     const saved = await saveSkill(r.sql, r.userId, { title: g.title, about: "Made for someone on the Hive.", body, source: "yours", kind: "work", topic: g.topic, fingerprint: mark, active: false });
     await r.tell("made", "Made the piece you said yes to. You can read it with your skills.", { goal: g.id, talk: t.id });
