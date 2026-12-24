@@ -59,6 +59,10 @@ const status = await cli(["status"]);
 check("status reports the running runtime", /running/.test(status.stdout), status.stdout.split("\n")[0]);
 check("runtime.json carries a token", Boolean(JSON.parse(readFileSync(join(dataDir, "runtime.json"), "utf8")).token));
 
+// It stays when the command that started it is long gone (the launcher looks every two seconds).
+await new Promise((r) => setTimeout(r, 4500));
+check("the runtime outlives the command that started it", /running/.test((await cli(["status"])).stdout.split("\n")[0]) && existsSync(join(dataDir, "runtime.json")));
+
 // 4. export is a real, complete archive (ZIP — not JSON text)
 const out = join(dataDir, "export.zip");
 const exp = await cli(["export", out]);

@@ -201,10 +201,12 @@ const child = spawn(process.execPath, [entry], {
 
 // Same contract one level up: if whatever spawned this launcher disappears
 // (electron crash, `timeout`, a test harness that gave up), stop cleanly instead
-// of lingering as an orphan holding the port.
+// of lingering as an orphan holding the port. Not when `beezilla run` started it to stay (BZ_STAYS): that
+// command is gone a second later, and the runtime went with it, in the middle of the next one.
 const launcherParent = process.ppid;
 if (process.env.BZ_DEBUG) console.log(`[beezilla] launcher pid=${process.pid} ppid=${launcherParent}`);
 const parentTimer = setInterval(() => {
+  if (process.env.BZ_STAYS === "1") return;
   try {
     process.kill(launcherParent, 0);
   } catch {

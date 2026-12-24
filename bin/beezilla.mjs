@@ -94,7 +94,8 @@ async function ensureServer() {
     cwd: ROOT,
     detached: true,
     stdio: "ignore",
-    env: { ...process.env, BZ_DATA_DIR: DATA },
+    // This command ends in a moment and the runtime goes on, until `beezilla stop`: it must not end with its parent.
+    env: { ...process.env, BZ_DATA_DIR: DATA, BZ_STAYS: "1" },
   });
   child.unref();
 
