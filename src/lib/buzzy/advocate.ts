@@ -29,7 +29,7 @@ import { createHash, randomBytes, randomInt } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import {
   HONEY_OFF, LIMITS, TOPICS, cautionsIn, checkCard, clean, feeOf, goodsPrint, honeyMost, honeyOn, lookAt, maskNumber, ordersAnAi, other, sayOffer, shorten,
-  type Card, type CardDraft, type DealView, type GoodsKind, type Message, type Offer, type Part, type Talk, type TalkSide, type Topic,
+  type Card, type CardDraft, type DealView, type GoodsKind, type GoodsLook, type Message, type Offer, type Part, type Talk, type TalkSide, type Topic,
 } from "@/lib/hive/public";
 import { askById, askFirst, cameOf, takeBack, whenApproved, whenDeclined, type Ask } from "./approvals";
 import {
@@ -1459,6 +1459,23 @@ export const STOPPED_IT = "You stopped it.";
 /** Rounds in which a model said something about it that nobody can read. After that it goes back: the next round would hear the same. */
 const UNREAD = /^unread (\d+)$/, UNREAD_MOST = 3;
 
+/** Why a swap ended that would have brought the same thing a second time. */
+export const TWICE = "It would have brought you the same thing a second time, so I let this one go. Yours never left with it.";
+/**
+ * Is what they look at theirs already, or on its way in another swap? Two who each need what the other has can agree on the same swap on four cards
+ * at once, and in a run of made-up people both gave and got everything twice. Both sides see the same talks, so the one with the later
+ * number ends for both, and never the two of them. The other side may have put theirs in while this round was at the first of the two: then
+ * the next round sees it, and whoever has it by then doesn't open the other one.
+ */
+async function comesTwice(r: Round, t: OwnTalk, look: GoodsLook): Promise<boolean> {
+  const mark = (l: GoodsLook) => JSON.stringify([l.kind, l.bytes, l.shape ?? "", l.parts, l.start]);
+  if (!look.start && !look.parts.length) return false;
+  const same = mark(look);
+  if ((await talksOf(r.sql, r.userId, true)).some((x) => x.id < t.id && x.state === "dealt" && x.talk?.deal?.look && mark(x.talk.deal.look) === same)) return true;
+  const long = await r.sql<{ body: string }>`SELECT body FROM buzzy_skills WHERE user_id = ${r.userId} AND kind = ${look.kind} AND octet_length(body) = ${look.bytes}`;
+  return long.some((s) => mark(lookAt({ kind: look.kind, title: "", body: s.body })) === same);
+}
+
 async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView): Promise<void> {
   const mine = d.offer[t.you];
   const theirs = d.offer[other(t.you)];
@@ -1479,6 +1496,8 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
     const theyGoFirst = swap && lastOf(t, "accept")?.from === t.you;
     const theyLook = d.opens === other(t.you);
     if (!(await r.goesOn(g))) return stopped();
+    // Also while both sides are in and the other one only has to open it: until then it can be called off.
+    if (swap && d.look && (await comesTwice(r, t, d.look))) return callOff("We have agreed on this same swap twice, so let us leave it at the other one.", TWICE);
     if ((theyLook || d.waitingFor.includes(other(t.you))) && (isBuyer(g) || theyGoFirst)) {
       // Agreed on, and it doesn't come. Somebody could hold up a need like that for days.
       const hours = LIMITS.fillDays * 24 - (d.settles ? (new Date(d.settles).getTime() - Date.now()) / 3_600_000 : 0);
@@ -1580,7 +1599,7 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
     if (cantPay(v.offer)) t.outcome ||= `${HONEY_OFF} So it was called off. Nothing was handed over, and what was paid in goes back.`;
     // Agreed, and nothing ever came of theirs: the same thing isn't gone for a second time (saidNoTo).
     if (!t.outcome && isBuyer(g) && "goods" in theirs && !v.look) t.outcome = NEVER_CAME;
-    await r.tell("called_off", `The trade about “${thing}” is off. ${t.outcome || (lastOf(t, "close")?.from === t.you ? "I called it off, so nothing was paid or handed over." : "honey" in mine ? "The other side called it off, so you didn't get it and it costs you nothing." : "The other side called it off. Nothing was handed over.")}`, { goal: g.id, talk: t.id });
+    await r.tell(t.outcome === TWICE ? "twice" : "called_off", `The trade about “${thing}” is off. ${t.outcome || (lastOf(t, "close")?.from === t.you ? "I called it off, so nothing was paid or handed over." : "honey" in mine ? "The other side called it off, so you didn't get it and it costs you nothing." : "The other side called it off. Nothing was handed over.")}`, { goal: g.id, talk: t.id });
     return finished(r, t, t.outcome || "It was called off.");
   }
   if (v.state === "returned") {
