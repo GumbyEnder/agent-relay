@@ -6050,8 +6050,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           paintVoice();
         })
         .catch(function (e) {
-          micLog("getUserMedia failed " + ((e && e.name) || "") + ": " + ((e && e.message) || ""));
           listenFailed(micErrorText(e));
+          micLog("getUserMedia failed " + ((e && e.name) || "") + ": " + ((e && e.message) || ""));
         });
     }
 
