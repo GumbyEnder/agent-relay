@@ -37,6 +37,10 @@ export const VOICE_FORMAT = env("BZ_VOICE_FORMAT") || "pcm16";
 export interface VoiceHandlers {
   /** End a settled readback when its response stream disconnects. */
   signal?: AbortSignal;
+  /** Live talk: they talked over it. Stop speaking and keep what was said so far (voiceHush.ts). */
+  hushed?: AbortSignal;
+  /** Which stretch of a settled reply is about to be read, so a moment in the sound has a place in the words. */
+  onPart?: (part: { at: number; len: number }) => void;
   /** Text as it arrives — render it live, never wait for the full reply. */
   onText?: (text: string) => void;
   /** Base64 audio chunk + its container format. */
@@ -167,6 +171,9 @@ async function voiceCompletionOnce(
     for (;;) {
       const { value, done } = await reader.read();
       signal?.throwIfAborted();
+      // Talked over: the reply ends here, as a person's would. Not before it has said anything,
+      // because an empty reply reads as a failed turn.
+      if (handlers.hushed?.aborted && text.trim()) { finishReason = "hushed"; break; }
       // Some streams use CRLF or close immediately after the last finish
       // frame. Flush it once, including any multibyte text split across reads.
       buffer += done ? decoder.decode() + "\n\n" : decoder.decode(value, { stream: true });

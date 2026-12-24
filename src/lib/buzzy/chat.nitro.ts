@@ -73,6 +73,7 @@ import { agentsRoute, agentForSession, ownsAgent, AGENT_BODY_MAX_BYTES, type Age
 import { attachTalks, facesFor, talkersIn, talksIn, BEEZILLA, type TalkEvent } from "./agentTalk";
 import { brainRoute, noteTurn } from "./brain";
 import type { VoiceHandlers } from "./voice";
+import { cleanHeard, hush, speakingTurn } from "./voiceHush";
 import { summarizeSessionNow } from "./sessions";
 import { AGENT_PARAM, listSessions, patchSession, pinFields } from "./sessionList";
 import { publicCategories } from "./sessionCategories";
@@ -2294,6 +2295,8 @@ export default defineEventHandler(async (event) => {
     const voice = body.voice === true;
     const voiceName = typeof body.voiceName === "string" ? body.voiceName.trim().slice(0, 24) : undefined;
     const surface: "text" | "voice" = voice ? "voice" : "text";
+    // Live talk: how far they had listened when they talked over the last reply (voiceHush.ts).
+    const heard = voice ? cleanHeard(body.heard) : null;
 
     const sql = await getSql();
 
@@ -2473,6 +2476,7 @@ export default defineEventHandler(async (event) => {
         surface,
         speech: opts?.speech,
         voiceName,
+        heard,
         onText: opts?.onText,
         // Drop this and the SSE sink above is dead code: the loop fires, nothing
         // reaches the client, and the voice lane stays silent mid-tool.
@@ -2527,6 +2531,8 @@ export default defineEventHandler(async (event) => {
     if (voice) {
       const encoder = new TextEncoder();
       const readout = new AbortController();
+      const hushed = new AbortController();
+      const spokenTurnOver = speakingTurn(userId, attemptId, { reading: readout, talking: hushed });
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           let closed = false;
@@ -2555,6 +2561,9 @@ export default defineEventHandler(async (event) => {
             const result = await runTurn({
               speech: {
                 signal: readout.signal,
+                hushed: hushed.signal,
+                // say {at,len}: the stretch of the reply whose sound comes next.
+                onPart: (p) => send("say", p),
                 onText: (t) => send("text", { t }),
                 onAudio: (b64, format) => send("audio", { b64, format }),
               },
@@ -2596,6 +2605,7 @@ export default defineEventHandler(async (event) => {
             send("error", { error: "The voice turn failed. Try again — the text chat still works." });
           } finally {
             clearInterval(beat);
+            spokenTurnOver();
             signal.removeEventListener("abort", disconnected);
             closed = true;
             try {
@@ -2713,6 +2723,19 @@ export default defineEventHandler(async (event) => {
     await recordTelemetry(sql, { userId, jobId, event: "draft_shown",
       props: { surface: "chat", ms: Date.now() - turnStarted, count: replyText.length > 0 ? 1 : 0 } });
     return result;
+  }
+
+  // ── POST /api/buzzy/voice/hush — Live talk: stop speaking this turn, keep the turn ──
+  // Their own turn only (voiceHush.ts keys on the account), and nothing is stored or charged.
+  if (method === "POST" && path === "/api/buzzy/voice/hush") {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    const body = (await event.req.json().catch(() => null)) as { attemptId?: unknown; keep?: unknown } | null;
+    const id = typeof body?.attemptId === "string" ? body.attemptId.slice(0, 80) : "";
+    return { ok: true, stopped: !!id && hush(user.id, id, body?.keep === true) };
   }
 
   // ── Voice + turn latency metrics ───────────────────────────────────

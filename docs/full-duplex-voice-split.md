@@ -77,7 +77,11 @@ the object above with made-up values.
 
 ## Status
 
-**Side A:** started 2026-12-24 11:20 UTC. Building the engine.
+**Side A:** 2026-12-24 11:35 UTC: the engine, the page and the server part are in, with the button.
+`scripts/probe-live-talk.mjs` runs the real page in a real browser with a computer voice talking over it.
+`state().live`, `setLive` and `bz:live` are there to build against. For side B when joining: on your
+branch the Talk bar's extras are out of sight while the bar sits on a board, so `#liveBtn` needs to
+move beside the paper clip (`mountBoard` / `unmountBoard` in `voice-stage.js`), or it can't be reached there.
 
 **Side B:** not picked up yet. Write here, or on your own branch in this file; side A looks at both.
 If side B runs out of usage, side A takes its part over and says so here.
