@@ -16,6 +16,7 @@ const model = createServer(async (req, res) => {
   if (!req.url?.endsWith("/chat/completions")) { res.statusCode = 404; return res.end("{}"); }
   seen.push({ auth: String(req.headers.authorization ?? ""), body: JSON.parse(text) });
   const content = answers.shift() ?? '{"ok": true}';
+  if (content === "LIMIT") { res.statusCode = 429; return res.end('{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","code":"insufficient_quota"}}'); }
   if (content === "FAIL") { res.statusCode = 400; return res.end('{"error":{"message":"no"}}'); }
   res.setHeader("content-type", "application/json");
   res.end(JSON.stringify({ id: "x", model: JSON.parse(text).model, choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content } }], usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } }));
@@ -141,6 +142,84 @@ S.onWake((u) => { woken = u; });
 check("'Look now' wakes it", (await S.advocateRoute(sql, BEN, "POST", "now", {}, new URLSearchParams())).status === 200 && woken === BEN);
 check("but not when it may not work", (await S.advocateRoute(sql, "user_new", "POST", "now", {}, new URLSearchParams())).status === 409);
 check("a wrong address or method is said", (await S.advocateRoute(sql, BEN, "DELETE", "", {}, new URLSearchParams())).status === 405 && (await S.advocateRoute(sql, BEN, "GET", "x", {}, new URLSearchParams())).status === 404);
+
+// ── an AI plan of their own: what it can spare ───────────────────────────
+const { limitReached } = await import("../src/lib/buzzy/llm");
+const err = (status: number, words: string) => Object.assign(new Error(words), { status });
+check("a plan that is used up is told from a limit that passes",
+  limitReached(err(402, "Payment required")) === "plan" && limitReached(err(429, "You exceeded your current quota, please check your plan and billing details. insufficient_quota")) === "plan"
+  && limitReached(err(429, "You exceeded your current quota. Please retry in 20s. RequestsPerMinute")) === "moment" && limitReached(err(429, "you've reached your weekly usage limit")) === "moment" && limitReached(err(429, "Too many requests")) === "moment"
+  && limitReached(err(500, "quota")) === null && limitReached(err(401, "bad key")) === null);
+
+const at = (s: string) => new Date(s + "T12:00:00Z");
+check("their day known: little at first, most of it near the end, all of it in the last three days",
+  S.pacedBy(300, at("2026-12-20"), 15, true) === 22 && S.pacedBy(300, at("2027-01-04"), 15, true) < 90 && S.pacedBy(300, at("2027-01-10"), 15, true) > 200 && S.pacedBy(300, at("2027-01-12"), 15, true) === 300);
+
+const person = async (name: string, more: Record<string, unknown> = {}) => {
+  await put(name, { share: 10, renewsOn: 1, ...more });
+  await saveKey(sql, name, { provider: "custom", baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "own-key-of-" + name, model: "theirs" });
+  return name;
+};
+/** `n` turns of their own, a day, for the `days` before `end`. */
+const used = (name: string, n: number, days: number, end: Date) => sql`
+  INSERT INTO bz_usage (user_id, scope, units, ms, status, created_at) SELECT ${name}, 'inference', 1, 0, 'ok', ${end.toISOString()}::timestamptz - (d || ' days')::interval - interval '30 hours'
+  FROM generate_series(0, ${days - 1}::int) d, generate_series(1, ${n}::int)`;
+const mid = at("2026-12-16");
+const cal = await person("user_cal"), dot = await person("user_dot", { planSize: "medium" });
+await used(cal, 5, 28, mid); await used(dot, 5, 28, mid);
+const [c1, d1] = [await S.allowanceFor(sql, cal, mid), await S.allowanceFor(sql, dot, mid)];
+check("somebody with room left: BeeZilla works, on a share of the plan and not of what they used", c1.status === "working" && c1.allowed === 60 && d1.allowed === 100, JSON.stringify([c1.status, c1.allowed, d1.allowed]));
+await used(cal, 40, 28, mid);
+const c2 = await S.allowanceFor(sql, cal, mid);
+check("using much more doesn't give it more: it stays away and says why", c2.allowed === 60 && c2.status === "resting" && /leaves it to you/.test(c2.says) && /about how much you pay/.test(c2.says), JSON.stringify(c2));
+await put(cal, { planSize: "huge" });
+check("a big plan has room for the same use", (await S.allowanceFor(sql, cal, mid)).status === "working");
+await put(cal, { planSize: "medium" });
+check("a middling one hasn't", /about all of your AI plan/.test((await S.allowanceFor(sql, cal, mid)).says));
+await sql`INSERT INTO bz_usage_ledger (user_id, turn_id, kind, model, prompt_tokens, completion_tokens, cost_usd, status, attempt, call_index, occurred_at)
+  SELECT ${cal}, 'c' || n, 'model_call', 'm', 1, 1, 0.002, 'ok', 0, 0, ${mid.toISOString()}::timestamptz - (n % 28 || ' days')::interval FROM generate_series(1, 100) n`;
+check("when their calls have a price it goes by the money: many small ones are not a full plan", (await S.allowanceFor(sql, cal, mid)).status === "working");
+await sql`UPDATE bz_usage_ledger SET cost_usd = 0.3 WHERE user_id = ${cal}`;
+check("and few dear ones are", (await S.allowanceFor(sql, cal, mid)).status === "resting");
+
+const eve = await person("user_eve", { planSize: "small" });
+seen.length = 0;
+t = await think(eve);
+check("a plan of up to $20 is left alone, and it says so in a sentence", !t.ok && seen.length === 0 && /small one/.test(t.says) && !(await S.worksByItself(sql, eve)));
+check("what they ask for still happens", (await think(eve, true)).ok && seen.length === 1);
+v = await get(eve);
+check("and no number of calls is promised", v.use.allowed === 0 && v.use.says === "" && v.planSize === "small" && v.own === true);
+
+const fay = await person("user_fay", { planSize: "large", renewsOn: null });
+answers = Array(4).fill("LIMIT");
+t = await think(fay, true);
+check("their provider says the plan is used up: it is kept", !t.ok && (await sql`SELECT 1 FROM buzzy_advocate WHERE user_id = ${fay} AND limited_at IS NOT NULL AND limited_whole`).length === 1);
+seen.length = 0; answers = [];
+t = await think(fay);
+check("then BeeZilla makes no call by itself", !t.ok && seen.length === 0 && /limit was reached/.test(t.says), JSON.stringify(t));
+t = await S.advocateThinks(sql, fay, { system: "s", user: "u", asked: true, byItself: true });
+check("nor for what they asked for while they aren't there", !t.ok && seen.length === 0);
+const day = new Date(Date.now() + 25 * 3_600_000);
+check("without a day it is over after a day", (await S.allowanceFor(sql, fay, day)).status === "working");
+await put(fay, { renewsOn: new Date(Date.now() + 5 * 86_400_000).getUTCDate() });
+check("with one, when the plan starts over, and it names the day", /starts over on \d+ [A-Z]/.test((await S.allowanceFor(sql, fay, day)).says) && (await S.allowanceFor(sql, fay, new Date(Date.now() + 5.9 * 86_400_000))).status === "working", (await S.allowanceFor(sql, fay, day)).says);
+await saveKey(sql, fay, { provider: "custom", baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "another-key-of-fay", model: "theirs" });
+check("another key is another plan", (await S.allowanceFor(sql, fay)).status === "working");
+await put(ANA, { share: 3 });
+answers = Array(4).fill("LIMIT");
+await think(ANA, true);
+answers = [];
+check("a limit on BeeZilla's own key is not theirs", (await sql`SELECT 1 FROM buzzy_advocate WHERE user_id = ${ANA} AND limited_at IS NOT NULL`).length === 0);
+
+// ── what they may say, and needn't ───────────────────────────────────────
+v = await get(ANA);
+check("nothing said is where everybody starts", v.planSize === null && v.cares === null && v.sizes.length === 4 && v.caresAbout.length === 2);
+check("what matters more is kept, and can be taken back", ((await put(ANA, { cares: "price" })).body as any).cares === "price" && ((await put(ANA, { cares: null })).body as any).cares === null);
+check("anything else is refused", (await put(ANA, { cares: "both" })).status === 400 && (await put(ANA, { planSize: "tiny" })).status === 400);
+const g = async (who: string) => { await put(who, { share: 20 }); return get(who); };
+const [mine, theirs] = [await g(ANA), await g(BEN)];
+const saysAt20 = (x: Record<string, any>) => x.choices.find((c: any) => c.share === 20).says as string;
+check("Generous says that a quarter helps new people only where it does", /helps new people/.test(saysAt20(mine)) && !!mine.gives && mine.pillars.length === 4 && /nothing goes to other people/.test(saysAt20(theirs)) && theirs.gives === null && theirs.pillars.length === 3);
 
 model.close();
 await (await getPglite()).close();

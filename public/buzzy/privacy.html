@@ -214,6 +214,7 @@
         <div class="pa-row pa-shares bz-chain bz-chain-even" id="paShares" role="radiogroup" aria-labelledby="paShareH"></div>
         <p class="pa-chosen" id="paChosen" hidden></p>
         <p class="pa-warn" id="paWarn" hidden></p>
+        <p class="pa-chosen" id="paGives" hidden></p>
         <div class="pa-use" id="paUse" hidden>
           <div><p id="paUseSays"></p><div class="pa-meter" id="paMeter" aria-hidden="true" hidden><span></span></div></div>
           <button type="button" class="btn alt" id="paPause"></button>
@@ -226,6 +227,18 @@
           <select id="paDay"></select>
           <span class="pa-quiet">You can leave this open.</span>
           <span class="pa-note" id="paDayNote" role="status" style="min-height:0;margin:0"></span>
+        </div>
+        <div class="pa-day" id="paSizeRow" hidden>
+          <label for="paSize">For my own AI I pay a month, about</label>
+          <select id="paSize"></select>
+          <span class="pa-quiet">You can leave this open. A small plan is left alone: up to $20, BeeZilla does nothing by itself. What you ask for, it still does.</span>
+          <span class="pa-note" id="paSizeNote" role="status" style="min-height:0;margin:0"></span>
+        </div>
+        <div class="pa-day">
+          <label for="paCares">When BeeZilla compares offers for me</label>
+          <select id="paCares"></select>
+          <span class="pa-quiet">You can leave this open. Then it weighs everything together.</span>
+          <span class="pa-note" id="paCaresNote" role="status" style="min-height:0;margin:0"></span>
         </div>
       </section>
 

@@ -162,10 +162,21 @@ export const READY: Record<StepId, Ready[]> = {
   share: [
     {
       q: "Could it use up my AI?",
-      a: "No. What you choose is a ceiling: every call is counted before it is made. And on a day when you use most of your AI yourself, BeeZilla waits.",
+      a: "No. What you choose is a ceiling: every call is counted before it is made. When you use most of your AI yourself, BeeZilla waits. Is your own AI plan a small one? Say so on Privacy and approvals, and BeeZilla leaves it alone.",
       sources: [
         { file: "src/lib/buzzy/advocateShare.ts", symbol: "the share is a ceiling, not a report" },
         { file: "src/lib/buzzy/advocateShare.ts", symbol: "It steps aside" },
+        { file: "src/lib/buzzy/advocateShare.ts", symbol: "Your AI plan is a small one, so BeeZilla leaves all of it to you" },
+        { file: "public/buzzy/privacy.html", symbol: "For my own AI I pay a month, about" },
+      ],
+    },
+    {
+      q: "What does Generous do?",
+      a: "At 20, BeeZilla works for you as much as at 15. The other quarter pays for the first steps of people who are new here. Nobody learns who gave or who got it. That is only with BeeZilla's own AI: with a key of your own, nothing goes to other people.",
+      here: "website",
+      sources: [
+        { file: "src/lib/buzzy/advocateShare.ts", symbol: "export async function giveForToday" },
+        { file: "src/lib/buzzy/generous.ts", symbol: "export async function poolPays" },
       ],
     },
     {

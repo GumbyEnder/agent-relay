@@ -235,8 +235,12 @@
     $("paWarn").hidden = !(on && on.warning);
     $("paWarn").textContent = (on && on.warning) || "";
 
+    // Generous: what it really gave, in the server's own counted words.
+    $("paGives").hidden = !(A.gives && A.gives.says);
+    $("paGives").textContent = (A.gives && A.gives.says) || "";
+
     var use = A.use || {};
-    $("paUse").hidden = !A.share;
+    $("paUse").hidden = !A.share;                 // Pause belongs there too, also when there is nothing to count
     $("paUseSays").textContent = use.says || "";
     $("paMeter").hidden = !(use.calls > 0 && use.allowed > 0);
     if (use.allowed > 0) $("paMeter").firstElementChild.style.width = Math.min(100, (100 * use.calls) / use.allowed) + "%";
@@ -251,12 +255,23 @@
       pillars.appendChild(d);
     });
     $("paDay").value = A.renewsOn ? String(A.renewsOn) : "";
+    options($("paSize"), "Not said", A.sizes);
+    $("paSize").value = A.planSize || "";
+    $("paSizeRow").hidden = !A.own;               // BeeZilla's own plan it knows; only theirs it has to be told
+    options($("paCares"), "No preference", A.caresAbout);
+    $("paCares").value = A.cares || "";
     fill($("paDid"), $("paNoDid"), A.lately || [], function (l) {
       var li = el("li", "", l.says);
       li.appendChild(el("time", "", moment(l.at)));
       draggable(li, "BeeZilla did this", l.says);
       return li;
     });
+  }
+  /** The server's own list, once. The first one is no answer. */
+  function options(s, none, list) {
+    if (s.children.length || !list) return;
+    s.appendChild(new Option(none, ""));
+    list.forEach(function (o) { s.appendChild(new Option(o.name, o.id)); });
   }
   /** `change` is what to send; it shows at once, and goes back if the server says no. */
   function putShare(change, at, saved) {
@@ -288,6 +303,9 @@
     for (var d = 1; d <= 31; d++) s.appendChild(new Option(String(d), String(d)));
     s.addEventListener("change", function () { putShare({ renewsOn: s.value ? Number(s.value) : null }, $("paDayNote"), "Saved"); });
   })();
+
+  $("paSize").addEventListener("change", function () { putShare({ planSize: this.value || null }, $("paSizeNote"), "Saved"); });
+  $("paCares").addEventListener("change", function () { putShare({ cares: this.value || null }, $("paCaresNote"), "Saved"); });
 
   // ── 3 and 4. the questions, and what needs no asking ─────────────────────
   var P = null;

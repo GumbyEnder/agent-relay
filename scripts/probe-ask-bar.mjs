@@ -184,6 +184,11 @@ for (const width of [360, 390, 430, 1366]) {
     return Math.abs(a.top - b.top) < 2 && Math.abs(b.top - c.top) < 2 && a.right <= b.left + 20 && b.right <= c.left + 20 && a.left < b.left && b.left < c.left;
   }));
   check(tag + "the six shares are one row", await page.evaluate(() => new Set([...document.querySelectorAll("#paShares > button")].map((n) => Math.round(n.getBoundingClientRect().top))).size === 1));
+  // Generous, on BeeZilla's own AI: what it gave, and the fourth thing it is for.
+  await page.locator('#paShares [data-share="20"]').click();
+  await page.waitForSelector("#paGives:visible");
+  await shot("page-generous");
+  check(tag + "Generous is drawn whole, with what it gave", !(await faults(page, "#share")).length && (await page.locator("#paPillars > div").count()) === 4, await faults(page, "#share"));
   await page.locator('#paShares [data-share="0"]').click();
   await page.locator('#paModes [data-mode="open"]').click();
   await page.waitForTimeout(400);
@@ -194,6 +199,14 @@ for (const width of [360, 390, 430, 1366]) {
   check(tag + "a press beside the question leaves it open", await page.locator("#paOpenAsk").isVisible());
   await page.keyboard.press("Escape");
   check(tag + "Esc closes it, and nothing was shared", !(await page.locator("#paOpenAsk").isVisible()) && made.state.mode === "advocate");
+  // With an AI key of their own there is one more thing to say, or not.
+  await fresh({ own: true, share: 10 }, "/buzzy/privacy");
+  await page.waitForSelector("#paSizeRow:visible");
+  await page.locator("#paSize").selectOption("small");
+  await page.waitForTimeout(400);
+  await shot("page-own-plan");
+  check(tag + "the three things they may say about their AI are drawn whole", !(await faults(page, "#share")).length && !(await hittable(page, "#share select")).length, await faults(page, "#share"));
+  check(tag + "a small plan is left alone, and it says so", (await page.locator("#paShareSays").textContent()).includes("leaves all of it to you"));
   await page.locator("#paName").fill("Claude Code on my laptop");
   await page.locator("#paMakeBtn").click();
   await page.waitForSelector("#paNew:visible");

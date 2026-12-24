@@ -29,7 +29,7 @@ import {
   type Card, type CardDraft, type DealView, type GoodsKind, type Message, type Offer, type Part, type Talk, type TalkSide, type Topic,
 } from "@/lib/hive/public";
 import { askById, askFirst, takeBack, whenApproved, whenDeclined, type Ask } from "./approvals";
-import { advocateThinks, allowanceFor, readShare, tellWhat, workNow, type Thought } from "./advocateShare";
+import { advocateThinks, allowanceFor, readShare, tellWhat, workNow, worksByItself, type Cares, type Thought } from "./advocateShare";
 import { READS, WHO_YOU_ARE, askCard, askCheck, askIdeas, askLine, askMethod, askPick, askPickNeeds, askWithout, methodFor, type About, type Move } from "./advocateWords";
 import {
   HiveNo, bankWhatIsDue, collectFrom, hiveFor, honeyOf, joinTheHive, leaveTheHive, newMask, openMask, payIn, sealMask, settleMoney, stockPasses, takeCardDown, takePass, REST_MOST, type HiveClient, type Mask, type Token,
@@ -120,26 +120,30 @@ export type FreeOnes = "none" | "fits_less" | "";
 /**
  * Which offer is best for the person. `wallet` is what they have, which says how much a Honey Drop is to
  * them. A free one that is nearly as good comes first: "BeeZilla… compare them honestly… whatever's
- * best for their user."
+ * best for their user." `cares` is what the person said matters more to them, if they did: how much a price
+ * weighs, and how much better something has to be than a cheaper one. When free is as good as paid, free wins, whatever they said.
  */
-export function compareOffers(list: Candidate[], wallet: number, free: FreeOnes = ""): Weighed[] {
+const WEIGHS: Record<Cares | "both", { price: number; asGood: number }> = { price: { price: 2, asGood: 15 }, both: { price: 1, asGood: 5 }, speed: { price: 0.4, asGood: 2 } };
+export function compareOffers(list: Candidate[], wallet: number, free: FreeOnes = "", cares: Cares | null = null): Weighed[] {
+  const how = WEIGHS[cares ?? "both"];
+  const said = !cares || list.length < 2 ? "" : cares === "price" ? " You said that free or cheap comes first." : " You said that the best comes first.";
   const weigh = (c: Candidate): Weighed => {
     // Three imagined people who were neither pleased nor not, so one happy taker isn't "100% of people".
     const trust = ((c.record.worked + 1.5) / (Math.max(c.record.taken, c.record.worked) + c.record.returned + 3)) * 20 - 10;
     const price = c.honey ? Math.min(45, 5 + (60 * c.honey) / Math.max(20, wallet)) : c.swap ? 8 : 0;
-    const worth = Math.round((c.fit + trust - price) * 10) / 10;
+    const worth = Math.round((c.fit + trust - price * how.price) * 10) / 10;
     const cost = c.honey ? `${c.honey} Honey Drops` : c.swap ? "a swap" : "free";
     const went = c.record.taken ? `, and ${c.record.worked} of ${c.record.taken} who took it said it worked` : "";
     const nothing = !c.honey ? "" : free === "none" ? " Nobody offered it for free yet." : free === "fits_less" ? " There is a free one too, but it fits less well." : "";
-    return { ...c, worth, because: `It fits ${Math.round(c.fit)} out of 100 and it's ${cost}${went}.${nothing}` };
+    return { ...c, worth, because: `It fits ${Math.round(c.fit)} out of 100 and it's ${cost}${went}.${nothing}${said}` };
   };
   const rank = (c: Weighed) => (c.honey ? 2 : c.swap ? 1 : 0);
-  // Within five points of the best two offers are as good as each other: then the cheaper one. Then the same for those that are left.
+  // Within a few points of the best (five, when they said nothing) two offers are as good as each other: then the cheaper one. Then the same for those that are left.
   let left = list.map(weigh).sort((a, b) => b.worth - a.worth);
   const out: Weighed[] = [];
   while (left.length) {
     const top = left[0]!.worth;
-    const next = left.filter((c) => top - c.worth <= 5).sort((a, b) => rank(a) - rank(b) || a.honey - b.honey || b.worth - a.worth)[0]!;
+    const next = left.filter((c) => top - c.worth <= how.asGood).sort((a, b) => rank(a) - rank(b) || a.honey - b.honey || b.worth - a.worth)[0]!;
     out.push(next);
     left = left.filter((c) => c !== next);
   }
@@ -819,7 +823,9 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
   const offered = talks.filter((t) => t.talk?.offer && t.talk.offer.by !== t.you && !t.approvalId);
   if (!offered.length) return;
   const waited = Date.now() - Math.min(...offered.map((x) => new Date(x.createdAt).getTime()));
-  const patience = patienceMinutes() * 60_000;
+  // Somebody for whom time matters more doesn't wait half a day for one more offer.
+  const { cares } = await readShare(r.sql, r.userId);
+  const patience = patienceMinutes() * 60_000 * (cares === "speed" ? 0.25 : 1);
   // Nobody else is still talking: then a free one need not wait, and a paid one waits an hour at most.
   const quiet = talks.every((x) => x.state !== "talking" || x.talk?.offer);
   const free = offered.some((x) => "nothing" in x.talk!.offer!.offer[x.you]);
@@ -851,7 +857,7 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
   const freeOnes: FreeOnes = g.limits.only || !g.limits.free ? ""
     : list.some((c) => !c.honey && !c.swap) || offered.some((t) => "nothing" in t.talk!.offer!.offer[t.you]) ? "fits_less"
     : (await talksOf(r.sql, r.userId)).some((t) => t.goalId === g.id && isFree(t)) ? "" : "none";
-  const best = compareOffers(list, (purse.wallet ?? 100) + purse.held, freeOnes)[0];
+  const best = compareOffers(list, (purse.wallet ?? 100) + purse.held, freeOnes, cares)[0];
   if (!best) {
     for (const t of offered) await gently(r, "declining", async () => {
       const mask = openMask(t.mask)!;
@@ -1029,11 +1035,10 @@ export async function advocateRound(sql: Sql, userId: string, opts: { hive?: Hiv
   r.who = await whoIs(sql, userId);
   await gently(r, "the purse", async () => { await settleMoney(sql, userId, r.hive); await bankWhatIsDue(sql, userId, r.hive); });
 
-  // At 0, or paused, BeeZilla does nothing by itself: what it had up of its own idea comes down, so
+  // At 0, paused, or with a small AI plan of their own, BeeZilla does nothing by itself: what it had up of its own idea comes down, so
   // nobody writes to a card that isn't being read. What the person asked for goes on, and so does
   // anything already agreed.
-  const share = await readShare(sql, userId);
-  const byItself = share.share > 0 && !share.paused;
+  const byItself = await worksByItself(sql, userId);
 
   // What the person said yes or no to since the last round.
   for (const g of await goalsOf(sql, userId, ["asking"])) await gently(r, "a question", () => heardBack(r, g, byItself));

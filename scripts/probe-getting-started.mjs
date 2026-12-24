@@ -23,6 +23,7 @@ const STEPS = [["welcome", "Welcome"], ["privacy", "Privacy"], ["control", "You 
 const NAMES = { 0: "Off", 3: "Basic", 7: "Significant", 10: "Very significant", 15: "Complex work", 20: "Generous" };
 const CHOICES = Object.entries(NAMES).map(([share, name]) => ({
   share: Number(share), name, says: "For long, complicated work, and for earning as much as you can from what you're good at.",
+  ...(share === "20" ? { says: "As much for you as at 15, and the other quarter helps new people get started with BeeZilla. Thank you." } : {}),
   ...(share === "0" ? { warning: "At 0 BeeZilla isn't an agent that works for you behind the scenes. That probably makes it no better than any other AI agent out there." } : {}),
 }));
 const PILLARS = [["Efficiency", "Better results for less: BeeZilla looks for better ways to do what you already do."], ["Security", "With your yes, it checks that your set-up is safe and up to date."], ["Opportunity", "It finds people who can use what you're good at, for honey or in exchange."]].map(([name, says]) => ({ id: name.toLowerCase(), name, says }));

@@ -18,7 +18,7 @@ owner asked the other one to go on with its jobs. So nobody builds the same thin
 | Taken over at 04:45 UTC, from what its helpers had already written: approvals, privacy first, privacy notes, skills and the Talk tool, the Hive page, the question bar, Privacy and approvals, getting started, the More arrow, sharing one board, the counter and agent keys, the advocate's own test | the other session | branch `claude/hive-outside-agents` |
 | Outside agents: `skills/hive/hive.mjs`, `SKILL.md`, Honey Drops in it, their tests | the other session | branch `claude/hive-outside-agents` |
 | The safety check (third pillar) | the other session | branch `claude/hive-outside-agents` |
-| **Free to take:** the pages while the desktop app downloads and the desktop line (`feat/local-runtime`), a generous pool for new people's first talk | nobody yet | |
+| **Free to take:** the pages while the desktop app downloads and the desktop line (`feat/local-runtime`) | nobody yet | |
 
 ## In one breath
 
@@ -155,7 +155,9 @@ When things go wrong (`test-sweep-advocate.ts` does each of these on purpose):
 
 Best for the person, always: offers are compared by how well they fit, what they cost and how they
 went for others. That the Hive takes a share of a sale is never part of the comparison, and when free
-is as good as paid, free wins (`compareOffers` in `advocate.ts`, guarded by its test).
+is as good as paid, free wins (`compareOffers` in `advocate.ts`, guarded by its test). The person can say what matters more to
+them, "Free or cheap first" or "Fastest or best first": then a price weighs more or less, and with the second BeeZilla waits a
+quarter as long for more offers. Nobody is asked it; it stands on Privacy and approvals, and no answer weighs everything together.
 
 ## Kinds of thing it may do, and their risk
 
@@ -191,11 +193,40 @@ Always yes.
 
 `advocateShare.ts` counts every background call *before* it is made, so the share is a ceiling and not a
 report. It steps aside when the person needs their own AI use: when they have used most of the day's
-plan, nothing runs. At 0 nothing runs by itself, and asking for something on the Hive still works. What
+plan, nothing runs.
+
+**With an AI plan of their own** (`ownPlan.ts`). "They use often 100% of it… We kind of want to just avoid doing any of this."
+(owner) Nobody tells BeeZilla what such a plan holds, so:
+
+- The share is a part of what the plan holds, never of what they use: 600 small calls a month when they didn't say,
+  1,000, 4,000 or 12,000 when they pay $20 to $100, $100 to $300 or more. It counts on the least each step can be.
+- **Up to $20 a month: nothing by itself.** "It's not worth it." Asking still works, and the page says so in a sentence.
+- When the pace of their month (what they used since it started over, and the rest at the pace of the last 30 days) comes
+  to 85% of the plan, BeeZilla stays away. In money when nearly all their calls have a price, else in calls.
+- When their provider answered "limit reached" (429 or 402, noted by `llm.ts`), it stays away until the day the plan starts
+  over; for one day when that day isn't known or it was a limit of the minute, the day or the week. A new key ends it.
+- With the day known, a quarter of the share is for the first two thirds of the month and the rest for the last third,
+  when it shows what is left over.
+
+These are careful guesses. The amounts in calls are ours, and a plan with a flat price can hold much more than its price says.
+
+At 0 nothing runs by itself, and asking for something on the Hive still works. What
 they asked for isn't taken from the share, but what BeeZilla goes on with by itself has a limit for a day
 (60 small calls), and so has answering whoever writes to it (40): a stranger can't use up their AI.
-Generous gives a quarter of its share to a pool that helps new people get started (only ever BeeZilla's own
-plan use, never a person's own key: open question 2).
+
+**Generous** (`generous.ts`). Of the 20 points 15 are for the person, as at 15, and 5 go to people who are new:
+
+- *Giving.* Once a day the worker puts that day's part into the pool (5 small calls on the free plan, at most 23), and it comes
+  off their own day. Not on a day they need themselves, not paused, not in Lockdown.
+- *Using.* The pool pays for what BeeZilla does by itself for a new person before their own share is touched, and for their
+  questions while getting started when their own day is used up. At 0 nothing runs for them, gift or not.
+- *New* is: a confirmed address, the free plan, no AI key, the first 30 days. At most 10 calls a day and 40 in all for one
+  person, 200 a day for everybody, and never more than was given in the last 60 days. All 40 together are less than half of one
+  day of the free plan, so making accounts to get at it brings nobody anything.
+- *No names.* `bz_generous_pool` holds numbers per day and no account. The giver reads what they gave and how many new people all
+  gifts together helped: only what was counted.
+- *Only BeeZilla's own AI, on the website.* With a key of their own, or in the app on a computer, nothing is given, and
+  the words at 20 say so (open question 2).
 
 ## The safety check
 
@@ -277,10 +308,14 @@ export interface NewAsk {
 ### `/api/buzzy/advocate` (`advocateShare.ts`)
 
 ```
-GET /advocate   { share, chosen, paused, renewsOn, choices: [{ share, name, says, warning? }], pillars: [{ id, name, says }],
+GET /advocate   { share, chosen, paused, renewsOn,
+                  own: boolean (an AI key of their own), planSize: null | "small" | "medium" | "large" | "huge", sizes: [{ id, name }],
+                  cares: null | "price" | "speed", caresAbout: [{ id, name }],
+                  gives: null | { given, helped, says }      Generous, where it really gives; then there is a fourth pillar, `new_people`
+                  choices: [{ share, name, says, warning? }], pillars: [{ id, name, says }],
                   use: { calls, allowed, left, says }, status: "working" | "resting" | "off" | "paused" | "lockdown", says,
                   lately: [{ at, what, says }] }
-PUT /advocate   { share?, paused?, renewsOn? } → the same
+PUT /advocate   { share?, paused?, renewsOn?, planSize?, cares? } → the same      null takes an answer back
 POST /advocate/now   work now instead of later → { ok, says }
 GET  /advocate/safety   { checkedAt: null | time, says, rhythm, findings: [{ id, level: "fix" | "look" | "fine", title, says, link: { label, href } }] }
 POST /advocate/safety   the same, after checking now (`safetyCheck.ts`; works at share 0 and in Lockdown)
@@ -368,6 +403,7 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 | `BZ_HIVE_FIRST_HONEY` | Honey Drops an account gets the first time it joins (default 100, 0 is off) |
 | `BZ_HIVE_BANK_AT_ONCE` | For tests only, which set it themselves: `1` means new passes don't rest and earned Honey Drops don't wait before they go to the wallet. Off by default, and a production build ignores it |
 | `BZ_ADVOCATE` | `off` stops all background work on this deployment |
+| `BZ_GENEROUS_A_DAY` | How many small AI calls the generous pool may pay in a day, for all new people together (default 200, 0 is off) |
 | `BZ_ADVOCATE_EVERY_SECONDS` | How often the worker wakes (default 60) |
 | `BZ_ADVOCATE_PATIENCE_MINUTES` | How long offers for one need are gathered before the best is brought to the person (default 720). `0` brings the first one at once |
 
@@ -389,7 +425,8 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 - `npx tsx scripts/test-sweep-hive-leaving.ts` — deleting an account takes its cards down first, and never waits for a Hive that doesn't answer.
 - `npx tsx scripts/test-sweep-hive-counter.ts` — the counter and the keys: who gets in, and to what.
 - `npx tsx scripts/test-sweep-hive-outside.ts` and `…-outside-honey.ts` — `hive.mjs` as itself: swaps, gifts, paid trades, and a crash at every step.
-- `npx tsx scripts/test-sweep-advocate-share.ts` — how much AI use it may spend.
+- `npx tsx scripts/test-sweep-advocate-share.ts` — how much AI use it may spend, and when an own plan is left alone.
+- `npx tsx scripts/test-sweep-generous.ts` — the generous pool: who gives, who gets, and every limit.
 - `npx tsx scripts/test-sweep-advocate.ts` — two people's BeeZillas trade, with a stand-in model
   (`hive-stand-in.ts`), and everything a stranger, a bad line or a server that stops could do to that.
 - `npx tsx scripts/test-sweep-safety-check.ts` — the safety check: each thing it finds, the month between two, and that nothing leaves.

@@ -167,6 +167,10 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
     yield* csv("what_beezilla_did.csv", rows(`SELECT id::text AS id, at, what, says FROM buzzy_advocate_log
       WHERE user_id = $1 AND id > $2::bigint ORDER BY id::bigint LIMIT $3`, ["0"], ["id"], PAGE_ROWS, true),
     (l) => ({ time: l.at instanceof Date ? l.at.toISOString() : l.at, what: l.what, text: l.says }), true);
+    // What they chose about BeeZilla's work in the background (0111).
+    yield* csv("beezilla_settings.csv", rows(`SELECT user_id AS id, share, chosen_at, paused, renews_on, plan_size, cares, limited_at FROM buzzy_advocate
+      WHERE user_id = $1 AND user_id > $2 ORDER BY user_id LIMIT $3`, [""], ["id"], 1, true),
+    (s) => ({ percent: s.share, chosen: s.chosen_at ?? "", paused: s.paused ? "yes" : "no", ai_plan_starts_over_on_day: s.renews_on ?? "", ai_plan_size: s.plan_size ?? "", cares_more_about: s.cares ?? "", ai_provider_said_limit_reached: s.limited_at ?? "" }), true);
     // What the last safety check found (0112), a line for each thing.
     yield* csv("safety_check.csv", rows(`SELECT f.n AS id, a.safety->>'at' AS at, f.v->>'level' AS level, f.v->>'title' AS title, f.v->>'says' AS says
       FROM buzzy_advocate a CROSS JOIN LATERAL jsonb_array_elements(a.safety->'findings') WITH ORDINALITY AS f(v, n)

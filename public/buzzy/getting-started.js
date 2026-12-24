@@ -257,7 +257,8 @@
   }
   function readShare(b) {
     if (Array.isArray(b.choices)) S.choices = b.choices;
-    if (Array.isArray(b.pillars)) S.pillars = b.pillars;
+    // The three it is always for. Generous has a fourth (new people): that is in its own words under the numbers.
+    if (Array.isArray(b.pillars)) S.pillars = b.pillars.slice(0, 3);
     if (b.chosen === true) { S.shareChosen = true; S.share = b.share; }
   }
   // Pressing with the mouse: only what went wrong is said.

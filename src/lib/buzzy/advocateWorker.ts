@@ -15,7 +15,7 @@ import { randomBytes } from "node:crypto";
 import { getSql, type Sql } from "@/lib/db";
 import { hiveSweep } from "@/lib/hive/public";
 import { advocateRound, worthARound } from "./advocate";
-import { onWake } from "./advocateShare";
+import { giveForToday, onWake } from "./advocateShare";
 import { hiveAddress } from "./hiveSide";
 
 const env = (k: string) => (process.env[k] ?? "").trim();
@@ -77,6 +77,8 @@ export async function workFor(sql: Sql, userId: string, lease: string): Promise<
   let minutes = 60;
   let did: string[] = [];
   try {
+    // Generous: the day's part for new people, once a day. It never keeps the round from its work.
+    await giveForToday(sql, userId).catch((e) => console.warn("[advocate] giving failed:", e instanceof Error ? e.message : e));
     if (!(await worthARound(sql, userId))) { minutes = 12 * 60; return did; }
     const out = await advocateRound(sql, userId, { still: async () => Date.now() < until && (await stillMine(sql, userId, lease)) });
     minutes = out.nextMinutes;

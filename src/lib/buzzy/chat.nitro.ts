@@ -172,6 +172,7 @@ import {
 import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges, acceptedDocumentForExecution } from "./documents";
 // CR-85: the follow-through ("Your next steps") derived at the approve tap.
 import { composeFollowThrough, buildFollowThroughIcs, proposeFollowThroughSteps, type FollowThrough } from "./followThrough";
+import { poolPays } from "./generous";
 import { startNote } from "./gettingStarted";
 import { ensureExecutionBoard } from "./execution";
 import { renderInfographicPdf, renderTextPdf } from "./pdf";
@@ -2388,7 +2389,10 @@ export default defineEventHandler(async (event) => {
     // A display label is not a model id, so the allowlist applies to ids only.
     const modelId = model && model.includes("/") ? model : undefined;
     const quota = await reserveInference({ userId, model: modelId });
-    if (!quota.ok) {
+    // A new person's questions while getting started, on a day they used up: paid by what others gave (generous.ts).
+    const gift = !quota.ok && quota.code === "quota_exhausted" && !!pageNote && (await poolPays(sql, userId).catch(() => false));
+    if (gift) await recordUsage({ userId, scope: "inference", units: 0, ms: 0, status: "ok", code: "pool", model: modelId ?? null });
+    if (!quota.ok && !gift) {
       await recordUsage({
         userId,
         scope: "inference",

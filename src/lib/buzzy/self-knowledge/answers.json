@@ -1460,7 +1460,7 @@
   {
     "id": "sk-065",
     "q": "What does BeeZilla do by itself in the background, and how much of my AI use does it spend?",
-    "a": "Nothing, until you choose how much: 0, 3, 7, 10, 15 or 20 percent of a month's AI use. With a share it looks for better ways to do what you do, and for people who can use what you're good at. The share is a limit it can't go over, and it waits when you have used most of your day's AI use yourself.",
+    "a": "Nothing, until you choose how much: 0, 3, 7, 10, 15 or 20 percent of a month's AI use. With a share it looks for better ways to do what you do, and for people who can use what you're good at. The share is a limit it can't go over, and it waits when you have used most of your day's AI use yourself. With an AI plan of your own it also waits when you use about all of it, and it leaves a small plan alone.",
     "sources": [
       {
         "file": "src/lib/buzzy/advocateShare.ts",
@@ -1473,6 +1473,10 @@
       {
         "file": "src/lib/buzzy/advocateShare.ts",
         "symbol": "const STEP_ASIDE"
+      },
+      {
+        "file": "src/lib/buzzy/ownPlan.ts",
+        "symbol": "export async function usesAboutAll"
       }
     ],
     "surfaces": [

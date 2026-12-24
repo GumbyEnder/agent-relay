@@ -64,6 +64,7 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **approval** | One question BeeZilla asks before it does something for the person outside their account, with every word that would leave, and their answer (`approvals.ts`) | "permission", "consent"; signing off a document is "approve the document" |
 | **standing answer** | What the person said once for a whole kind of thing: Ask me, Always yes or Never | "rule", "policy", "setting" in UI copy |
 | **share (of AI use)** | How much of the month's AI use BeeZilla may spend on its own: 0, 3, 7, 10, 15 or 20 percent (`advocateShare.ts`). Sharing a board is another thing: say "share this board" | "budget", "quota" |
+| **Generous** | The share of 20 percent: 15 for the person, and 5 that pay for the first steps of new people (`generous.ts`). Only of BeeZilla's own AI | "donation", "credits" |
 | **advocate** (small letter, in code) | BeeZilla's own work for the person in the background (`advocate.ts`). **Advocate** is the yellow mode; on screens say "BeeZilla is working for you" | "agent", "bot", "advocate" in UI copy for anything but the mode |
 | **brain** | The one tree everything lives in: `brain/knowledge`, `brain/systems`, `brain/assets` | "drive", "files" |
 | **budget** | The most a piece of work may cost, set by the person's own words or their answer to "How much should I spend on this, at most?"; it sizes the effort and is a hard ceiling | "quota", "limit" (those are the plan's) |

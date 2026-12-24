@@ -97,6 +97,17 @@ const shown = (n) => !!n && n.getClientRects().length > 0;
   w.set(w.$("#paDay"), "");
   await w.pass(0);
   check("and can be taken back", w.puts().at(-1) === 'PUT advocate {"renewsOn":null}');
+  check("what matters more to them is offered in words, and no answer is the start", w.$$("#paCares > option").map((o) => o.textContent).join("|") === "No preference|Free or cheap first|Fastest or best first" && w.$("#paCares").value === "");
+  w.set(w.$("#paCares"), "price");
+  await w.pass(0);
+  check("choosing one saves it", w.puts().at(-1) === 'PUT advocate {"cares":"price"}' && w.text("#paCaresNote") === "Saved" && w.$("#paCares").value === "price");
+  check("on BeeZilla's own AI nobody is asked what they pay for theirs", !shown(w.$("#paSizeRow")));
+  w.press(w.$('[data-share="20"]'));
+  await w.pass(0);
+  check("Generous says what it gave, in counted words, and has a fourth thing it is for", shown(w.$("#paGives")) && w.text("#paGives").includes("helped 3 new people") && w.$$("#paPillars > div").length === 4);
+  w.press(w.$('[data-share="7"]'));
+  await w.pass(0);
+  check("the others don't", !shown(w.$("#paGives")) && w.$$("#paPillars > div").length === 3);
   w.server.refuse = { status: 400, body: { ok: false, error: "Choose one of 0, 3, 7, 10, 15, 20." } };
   w.press(w.$('[data-share="20"]'));
   check("a choice shows at once", w.on("paShares").startsWith("20%"));
@@ -107,6 +118,17 @@ const shown = (n) => !!n && n.getClientRects().length > 0;
   const w = await open({ share: 7, chosen: true, calls: 30 });
   check("what was used has a meter", shown(w.$("#paMeter")) && w.text("#paUseSays").includes("30 of"));
   check("three pillars", w.$$("#paPillars > div").length === 3);
+}
+{
+  const w = await open({ share: 20, chosen: true, own: true });
+  check("with an AI key of their own nothing says it goes to others", !shown(w.$("#paGives")) && w.text("#paChosen").includes("nothing goes to other people") && w.$$("#paPillars > div").length === 3);
+  check("then they may say about how much they pay for it, and needn't", shown(w.$("#paSizeRow")) && w.$("#paSize").value === "" && w.$$("#paSize > option").length === 5);
+  w.set(w.$("#paSize"), "small");
+  await w.pass(0);
+  check("a small plan is left alone, and it says so, without a number of calls", w.puts().join() === 'PUT advocate {"planSize":"small"}' && w.text("#paSizeNote") === "Saved" && w.text("#paShareSays").includes("leaves all of it to you") && w.text("#paUseSays") === "", w.puts());
+  w.set(w.$("#paSize"), "");
+  await w.pass(0);
+  check("and it can be taken back", w.puts().at(-1) === 'PUT advocate {"planSize":null}');
 }
 // ── the questions ────────────────────────────────────────────────────────
 {

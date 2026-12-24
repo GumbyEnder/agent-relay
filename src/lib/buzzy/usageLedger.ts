@@ -253,6 +253,23 @@ export async function recordModelCall(input: RecordModelCallInput): Promise<void
   }
 }
 
+/**
+ * The person's own AI provider said the limit was reached. Kept on their share (advocateShare.ts), so that
+ * BeeZilla doesn't go on spending by itself what they have run out of. `whole`: the plan, and not only this
+ * minute or day. Nothing happens for somebody who never chose a share. Never throws.
+ */
+export async function noteOwnLimit(whole: boolean): Promise<void> {
+  const userId = turnStore.getStore()?.turn.userId;
+  if (!userId) return;
+  try {
+    const { getSql } = await import("@/lib/db");
+    const sql = await getSql();
+    await sql`UPDATE buzzy_advocate SET limited_at = now(), limited_whole = ${whole} WHERE user_id = ${userId}`;
+  } catch (err) {
+    warnOnce("own-limit", `[buzzy/usage-ledger] could not note a provider's limit: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /** A row as the person's own screen sees it. Numbers and ids, never words. */
 export interface UsageEntry {
   id: string;

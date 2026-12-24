@@ -396,6 +396,13 @@ check("clearly better may cost something", best([{ fit: 95, honey: 5, record: re
 check("the same Honey Drops weigh more on a small wallet", best([{ fit: 95, honey: 30 }, { fit: 72 }], 1000) === "0" && best([{ fit: 95, honey: 30 }, { fit: 72 }], 40) === "1");
 check("what others gave back counts against it", best([{ record: rec(2, 0, 9) }, { record: rec(9, 9, 0) }]) === "1");
 const source = readFileSync(new URL("../src/lib/buzzy/advocate.ts", import.meta.url), "utf8");
+const caring = (cares: "price" | "speed" | null, l: Array<Partial<import("../src/lib/buzzy/advocate").Candidate>>) => A.compareOffers(l.map((x, i) => ({ talk: String(i), fit: 80, honey: 0, swap: false, record: rec(), ...x })), 100, "", cares)[0]!;
+const [okFree, goodPaid] = [{ fit: 72 }, { fit: 95, honey: 15 }];
+check("nothing said: a much better one may cost something", caring(null, [okFree, goodPaid]).talk === "1");
+check("free or cheap first: then the free one that fits well enough", caring("price", [okFree, goodPaid]).talk === "0" && /You said that free or cheap comes first/.test(caring("price", [okFree, goodPaid]).because));
+check("fastest or best first: a price weighs less", caring(null, [{ fit: 80, honey: 5 }, { fit: 92, honey: 40 }]).talk === "0" && caring("speed", [{ fit: 80, honey: 5 }, { fit: 92, honey: 40 }]).talk === "1");
+check("when free is as good as paid, free wins, whatever they said", (["price", "speed", null] as const).every((c) => caring(c, [{ honey: 1 }, {}]).talk === "1"));
+check("with one offer there is nothing to weigh, so nothing is said about it", !/You said/.test(caring("price", [okFree]).because));
 const body = source.slice(source.indexOf("export function compareOffers"), source.indexOf("// ── one round"));
 check("the Hive's share of a sale isn't in the comparison", !/fee|cut|share|commission/i.test(body.replace(/\/\/.*$/gm, "")), body.match(/fee|cut|share|commission/i)?.[0] ?? "");
 

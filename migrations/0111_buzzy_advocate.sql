@@ -11,12 +11,20 @@
 -- How much of the month's AI use BeeZilla may spend on its own, and when it works next.
 -- `share` 0 until the person chooses: nothing runs in the background before that. `chosen_at` says
 -- they chose (0 can be a choice). `renews_on`: the day of the month their AI plan starts over, if
--- they said; BeeZilla saves bigger jobs for the days before it.
+-- they said; with an AI key of their own, BeeZilla keeps most of its share for the days before it.
+-- `plan_size`: about how much they pay for that AI a month, if they said (ownPlan.ts); a small plan is
+-- left alone. `limited_at`: when their own provider last answered "limit reached" (llm.ts), and
+-- `limited_whole` whether that was the whole plan or only a limit for the moment. `cares`: what matters
+-- more to them when offers are compared, if they said.
 CREATE TABLE IF NOT EXISTS buzzy_advocate (
   user_id     TEXT PRIMARY KEY,
   share       INTEGER NOT NULL DEFAULT 0 CHECK (share IN (0, 3, 7, 10, 15, 20)),
   chosen_at   TIMESTAMPTZ,
   renews_on   INTEGER CHECK (renews_on BETWEEN 1 AND 31),
+  plan_size   TEXT CHECK (plan_size IN ('small', 'medium', 'large', 'huge')),
+  cares       TEXT CHECK (cares IN ('price', 'speed')),
+  limited_at  TIMESTAMPTZ,
+  limited_whole BOOLEAN NOT NULL DEFAULT false,
   paused      BOOLEAN NOT NULL DEFAULT false,
   next_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
   lease       TEXT,
@@ -28,6 +36,8 @@ CREATE TABLE IF NOT EXISTS buzzy_advocate (
 CREATE INDEX IF NOT EXISTS buzzy_advocate_due_idx ON buzzy_advocate (next_at) WHERE share > 0 AND NOT paused;
 
 -- What it spent, per month, counted before each call so the share is a ceiling and not a report.
+-- `month` also holds a few counters of a day or in all ('asked:', 'answering:', 'given:' and 'pool',
+-- see advocateShare.ts and generous.ts).
 CREATE TABLE IF NOT EXISTS buzzy_advocate_use (
   user_id  TEXT NOT NULL,
   month    TEXT NOT NULL,
@@ -233,9 +243,11 @@ CREATE TABLE IF NOT EXISTS buzzy_privacy_notes (
 );
 
 -- Generous (20%): what people gave of their BeeZilla plan's own AI use to help new people get
--- started, and what new people used of it, as totals per month. Nobody is named.
+-- started, what new people used of it, and how many got something for the first time, as totals of a
+-- day. Nobody is named (generous.ts).
 CREATE TABLE IF NOT EXISTS bz_generous_pool (
-  month TEXT PRIMARY KEY,
-  given INTEGER NOT NULL DEFAULT 0,
-  used  INTEGER NOT NULL DEFAULT 0
+  day    DATE PRIMARY KEY,
+  given  INTEGER NOT NULL DEFAULT 0,
+  used   INTEGER NOT NULL DEFAULT 0,
+  helped INTEGER NOT NULL DEFAULT 0
 );
