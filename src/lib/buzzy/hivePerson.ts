@@ -290,7 +290,7 @@ export async function stopForTalk(sql: Sql, userId: string, id: string): Promise
 /** What it is doing on the Hive, in sentences BeeZilla can say. Words of strangers are only in `got`: a card the person asked about is only named as that. */
 export async function hiveStatusForTalk(sql: Sql, userId: string): Promise<{ says: string; lines: string[]; got: GotIt[] }> {
   const o = (await overview(sql, userId)).body as { says: string; goals: ReturnType<typeof goalView>[]; talks: ReturnType<typeof talkView>[]; honey: { wallet: number | null; earned: number } };
-  const called = (g: ReturnType<typeof goalView>) => (g.seen ? "something you saw on the Hive" : `“${g.title}”`);
+  const called = (g: ReturnType<typeof goalView>) => (g.side === "have" && g.kind === "work" ? "a piece of work for someone on the Hive" : g.seen ? "something you saw on the Hive" : `“${g.title}”`);
   // The card is a stranger's here, and the person never saw it "on the Hive": they were asked if they want to make a piece for it.
   const piece = (g: ReturnType<typeof goalView>, talks: Array<{ state: string }>): string => (g.state === "asking" ? "Someone on the Hive asks for a piece of work you're good at. I make it once you say yes."
     : talks.some((t) => t.state === "dealt") ? "Making a piece of work for someone on the Hive. They agreed, and it is being made and handed over now."

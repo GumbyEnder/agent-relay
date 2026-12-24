@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 delete process.env.DATABASE_URL;
 const { shorten, checkCard, checkOffer, LIMITS } = await import("../src/lib/hive/protocol");
 const { askAgain, askIdeas, askLine, askPick, askPickNeeds, forThem, methodFor } = await import("../src/lib/buzzy/advocateWords");
-const { compareOffers, methodText, sameNeed } = await import("../src/lib/buzzy/advocate");
+const { compareOffers, methodText, nearNeed, sameNeed } = await import("../src/lib/buzzy/advocate");
 
 let failed = 0;
 const check = (name: string, ok: unknown, more: unknown = "") => {
@@ -115,6 +115,12 @@ for (const other of [
   { title: "Short, honest shop texts for boards and spoons", tags: ["shop", "text", "wood"] }, { title: "A price list for a market stall", tags: ["price", "list", "market", "stall"] },
   { title: "A plan for a week of newsletters", tags: ["plan", "newsletter", "week"] }, { title: "Packing parcels so nothing breaks", tags: ["packing", "parcel", "post"] },
 ]) check(`“${other.title}” is another`, !sameNeed(idea, other) && !sameNeed(asked, other));
+
+// Run 10: a finished text for one bowl and a method for such texts, asked about eight seconds apart.
+const texts = { topic: "writing", title: "Plain product descriptions for handmade tableware", tags: ["descriptions", "shop", "handmade", "ceramics", "plain"] };
+const bowlText = { topic: "writing", title: "One finished shop description for a blue stoneware serving bowl", tags: ["description", "shop", "stoneware", "bowl", "plain"] };
+check("the two of run 10 are two needs, and near", nearNeed(texts, bowlText) && nearNeed(bowlText, texts) && !sameNeed(texts, bowlText));
+for (const other of [{ topic: "writing", title: "Newsletters that sound friendlier", tags: ["newsletter", "tone", "plain"] }, { topic: "planning", title: "A plan for a day at a market stall", tags: ["market", "stall", "shop"] }, { topic: "pictures", title: "Product photos for a shop", tags: ["photo", "shop", "product", "plain"] }]) check(`“${other.title}” isn't near to either`, !nearNeed(texts, other) && !nearNeed(bowlText, other));
 
 // ── said to the person themselves ─────────────────────────────────────────
 // A strong model in a live round told Mara: "Your person has asked for the same kind of newsletter several times."
