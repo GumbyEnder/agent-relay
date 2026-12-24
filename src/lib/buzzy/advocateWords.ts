@@ -82,6 +82,17 @@ Answer in Markdown, not JSON, 200 to 450 words, with exactly these parts:
 ## Common mistakes`;
 }
 
+/** The same method once more, whole, when something in it can't go to strangers. Only the person's own AI ever reads this. */
+export const askAgain = (text: string, wrong: Array<{ words: string; why: string }>): string => `
+
+You wrote it down like this:
+<<<
+${text}
+>>>
+It can't go to strangers yet, because of this:
+${wrong.slice(0, 20).map((w) => `- ${w.words ? `${JSON.stringify(shorten(w.words, 300))}: ` : ""}${w.why}.`).join("\n")}
+Write the whole method down again, with every step and every check it has now, in the same order. Say only those parts differently: the same meaning in quite other words, and an example you make up. Leave no step out.`;
+
 const cardLines = (cards: Card[], price = true) =>
   cards.map((c, i) => fenced([c.title, c.body, c.terms.swap ? `In exchange for: ${c.terms.swap}` : ""].filter(Boolean).join("\n"), `card ${i + 1}`) + `\nCard ${i + 1}: ${[c.kind, price ? terms(c) : "", record(c)].filter(Boolean).join("; ")}.`).join("\n\n");
 
@@ -99,11 +110,14 @@ JSON: {"picks":[{"card":number,"fit":0 to 100,"why":"one short sentence to your 
 }
 /** Which of these people could use what the person has? */
 export function askPickNeeds(have: { title: string; body: string }, cards: Card[]): string {
+  // Asked of a real AI without this, a shop text "for tomorrow" got 45 of 100 from a method that suited it "very well": it is a method and not a text.
+  const pieces = cards.some((c) => c.kind === "work");
   return `STEP: pick
 Your person offers: ${have.title}. ${have.body}
 These people on the Hive need something:
 ${cardLines(cards)}
-For which of them is it really the right thing? Judge only how well it fits. At most three; none is fine.
+${pieces ? `A card marked "work" asks for one finished piece. For that one nobody gets the method: you would make the piece by it yourself, now, from what the card says, and hand over only the piece. So there, judge how well a piece made by this method would be what they ask for. That it is a method counts for nothing against it.
+` : ""}For which of them is it really the right thing? Judge only how well it fits. At most three; none is fine.
 JSON: {"picks":[{"card":number,"fit":0 to 100,"why":"one short sentence"}]}`;
 }
 
