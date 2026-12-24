@@ -4655,7 +4655,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         return false;
       }
       // A reply held while the person talks over it (liveHost.hold) stays held.
-      if (ctx.state === "suspended" && !voice.held) { try { ctx.resume(); } catch (_) {} }
+      // ("interrupted" is an iPhone's word for a sound it stopped by itself.)
+      if ((ctx.state === "suspended" || ctx.state === "interrupted") && !voice.held) { try { ctx.resume(); } catch (_) {} }
       var bytes;
       try { bytes = b64ToBytes(b64); } catch (_) { return false; }
       if (!bytes.length || bytes.length % 2) return false;
@@ -6699,6 +6700,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // A spoken conversation needs spoken answers.
       voice.replies = true;
       saveVoicePref(true);
+      hearHere();
       startListening();
       paintVoice();
     }
@@ -6851,12 +6853,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       voice.liveOpening = true;
       window.BeeZillaLive.openMic(
         function (samples, rate) { if (voice.live) voice.live.feed(samples, rate); },
-        function () { endLive("The microphone was unplugged or taken by another app. Live voice is off."); }
+        function () {
+          var why = "The microphone stopped: it was unplugged, another app took it, or the screen was locked. Live voice is off.";
+          if (voice.live) endLive(why);
+          else if (voice.liveOpening) { endLive(""); stageNote(why); }
+        }
       ).then(function (mic) {
         if (!voice.liveOpening) { mic.close(); return; }   // End was pressed while the browser was asking
         voice.liveOpening = false;
         voice.liveMic = mic;
         voice.live = window.BeeZillaLive.create(liveHost);
+        hearHere();
         if (chatSendInFlight) voice.live.busy(true);
         paintVoice();
         keepAwake();
@@ -6865,6 +6872,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         voice.liveOpening = false;
         listenFailed(micErrorText(e));
       });
+    }
+    // One tab hears at a time: a reply read aloud in one would be taken for the person in the other,
+    // and the two would go on answering each other.
+    var voiceTabs = null;
+    function hearHere() { if (voiceTabs) voiceTabs.postMessage("mic"); }
+    function otherTabHears() {
+      var why = "You are talking to " + talkWho() + " in another tab now, so voice is off here.";
+      if (voice.live) endLive(why);
+      else if (voice.liveOpening) { endLive(""); stageNote(why); }
+      if (voice.mic) { pauseVoice(); stageNote(why); }
     }
     function endLive(why) {
       voice.liveOpening = false;
@@ -6954,7 +6971,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var m = document.getElementById("micBtn");
       if (m) m.addEventListener("click", toggleMic);
       var lb = document.getElementById("liveBtn");
-      document.addEventListener("visibilitychange", keepAwake);
+      document.addEventListener("visibilitychange", function () {
+        keepAwake();
+        // A locked phone stops the reply's sound too: it goes on where it was.
+        var ctx = voice.ctx;
+        if (!document.hidden && ctx && voice.speaking && !voice.held && ctx.state !== "running" && ctx.state !== "closed") Promise.resolve(ctx.resume()).catch(function () {});
+      });
+      if (typeof BroadcastChannel !== "undefined") {
+        voiceTabs = new BroadcastChannel("bz-voice");
+        voiceTabs.onmessage = otherTabHears;
+      }
       if (lb) lb.addEventListener("click", function () { if (voice.live || voice.liveOpening) endLive(""); else startLive(); });
       var end = document.getElementById("voiceStageEnd");
       if (end) end.addEventListener("click", endVoice);

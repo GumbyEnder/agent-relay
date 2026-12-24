@@ -137,14 +137,15 @@ await test("a steady noise is learned instead of transcribed over and over", asy
 });
 
 await test("a long talker is written down in pieces, in order, as one turn", async () => {
-  const c = talk(["First part,", "second part."]);
+  // The first answer is the look at five seconds of sound with no pause: is anybody speaking at all?
+  const c = talk(["First", "First part,", "second part."]);
   await c.speak(26000); await c.quiet(320); await c.speak(2000); await c.quiet(700);
   assert.deepEqual(c.log, ["send:First part, second part."]);
-  assert.equal(c.clips.length, 2);
-  assert.ok(c.clips[1] < 4000, "the first piece is not sent twice");
+  assert.equal(c.clips.length, 3);
+  assert.ok(c.clips[2] < 4000, "the first piece is not sent twice");
   const d = talk(Array(9).fill("on"));
   await d.speak(65000);
-  assert.ok(d.clips.length <= 3, `no pause at all: ${d.clips.length} clips in 65 s`);
+  assert.ok(d.clips.length <= 4 && d.clips[0] < 6000, `no pause at all: ${d.clips.length} clips in 65 s`);
 });
 
 await test("a transcriber that fails says so, and three in a row end it", async () => {
@@ -183,6 +184,58 @@ await test("an open microphone nobody uses ends by itself", async () => {
   assert.match(c.log[0], /^say:Still listening/);
   assert.match(c.log[1], /^ended:.+five quiet minutes/);
   assert.equal(c.log.length, 2);
+});
+
+await test("a noise that never stops is given up on within seconds, and an open microphone still ends", async () => {
+  // A fan, a fridge, a road: steady, and louder than the bar a quiet room has.
+  for (const level of [0.03, 0.2]) {
+    const c = talk([]);
+    await c.quiet(400); await c.sound(8000, level);
+    const { hearing } = c.live.state();
+    if (level < 0.05) assert.ok(!hearing && c.clips.length === 1, `${level}: ${c.clips.length} clips, hearing ${hearing}`);
+    await c.sound(310_000, level);
+    assert.match(c.log.at(-1), /^ended:.+five quiet minutes/, `${level}: ${c.log}`);
+    assert.ok(c.clips.length <= 20, `${level}: ${c.clips.length} paid clips of nothing`);
+  }
+  // …and the reply is heard over it.
+  const d = talk(Array(9).fill(""), "a long story about bees");
+  await d.sound(9000, 0.03);
+  d.live.playing(true);
+  await d.sound(1000, 0.03);
+  assert.ok(!d.live.state().held, `${d.log}`);
+  // Words after five seconds without a pause are words, not noise.
+  const e = talk(["I was thinking that", "I was thinking that we need a flyer."]);
+  await e.speak(9000); await e.quiet(700);
+  assert.deepEqual(e.log, ["send:I was thinking that we need a flyer."]);
+});
+
+await test("muting right after speaking: what was said still goes, once its words are in", async () => {
+  const c = talk(["Make me a flyer."]);
+  await c.speak(1000); await c.quiet(80);
+  c.live.mute(true);
+  assert.equal(c.clips.length, 1, "it is written down at once");
+  await c.speak(1500);
+  assert.deepEqual([c.log, c.clips.length, c.painted.at(-1)[0]], [["send:Make me a flyer."], 1, "muted"], "and nothing after it");
+  // Muted in the middle of their words over a reply: a cough leaves the reply alone.
+  const d = talk([""], "a long story about bees");
+  d.live.playing(true);
+  await d.quiet(1200); await d.speak(600); d.live.mute(true); await d.quiet(200);
+  assert.deepEqual(d.log, ["volume:0.25", "hold", "resume", "volume:1"]);
+});
+
+await test("a word or two of its own voice, turned down as soon as it is heard, is not an interruption either", async () => {
+  const said = "Bees live in colonies of thousands. No bee lives alone";
+  for (const [text, echo] of [["Bees live", true], ["colonies", true], ["Bees sting?", false], ["No.", false], ["Why?", false]]) {
+    const c = talk([text], said);
+    c.live.playing(true);
+    await c.quiet(1200); await c.speak(320, 0.05); await c.quiet(1000);
+    assert.equal(c.log.includes("cut"), !echo, `${text}: ${c.log}`);
+  }
+  // Said on, louder than an echo that was turned down: theirs, though the words are the reply's.
+  const d = talk(["In colonies?"], said);
+  d.live.playing(true);
+  await d.quiet(1200); await d.speak(700); await d.quiet(1000);
+  assert.deepEqual(d.log.at(-1), "send:In colonies?|heard:Bees live in colonie");
 });
 
 await test("how long a pause may last", () => {

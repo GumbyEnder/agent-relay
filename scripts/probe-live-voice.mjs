@@ -59,7 +59,9 @@ function transcript(wav) {
 
 // ── The stand-in provider ─────────────────────────────────────────────────────
 const seen = { asr: [], voice: [], other: 0 };
+let voiceIs = "well";   // "gone": no such model; "breaking": drops the line after a few words
 const REPLY = "Bees live in colonies of thousands. Each one has a job, from nursing to guarding the door. In summer a worker lives about six weeks, and in that time she makes a twelfth of a teaspoon of honey.";
+const WRITTEN = "In writing: bees make honey.";
 const provider = createServer((req, res) => {
   let raw = "";
   req.on("data", (c) => (raw += c));
@@ -75,6 +77,10 @@ const provider = createServer((req, res) => {
       return json({ choices: [{ message: { content: text } }] });
     }
     if (body.modalities?.includes("audio")) {
+      if (voiceIs === "gone") {
+        res.writeHead(404, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ error: { message: `No endpoints found for ${body.model}.`, code: 404 } }));
+      }
       const call = { messages: body.messages, chunks: 0, stopped: false };
       seen.voice.push(call);
       res.on("close", () => { if (!res.writableFinished) call.stopped = true; });
@@ -84,6 +90,7 @@ const provider = createServer((req, res) => {
       await sleep(100);
       for (const word of REPLY.match(/\S+\s*/g)) {
         if (call.stopped) return;
+        if (voiceIs === "breaking" && call.chunks === 6) return res.destroy();
         const pcm = Buffer.alloc(24000 * 0.3 * 2);
         for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.round(6000 * Math.sin(i / 20)), i * 2);
         say({ audio: { transcript: word, data: pcm.toString("base64") } });
@@ -95,7 +102,7 @@ const provider = createServer((req, res) => {
       return res.end();
     }
     seen.other++;
-    json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] });
+    json({ choices: [{ message: { content: raw.includes("LIVE CONVERSATION") ? WRITTEN : "{}" }, finish_reason: "stop" }] });
   });
 });
 
@@ -228,7 +235,7 @@ async function page(_chrome, cookie) {
     p.errors = [];
     p.on("pageerror", (e) => p.errors.push(e.message));
     await p.route((u) => u.origin !== ORIGIN, (r) => r.abort());
-    await p.addInitScript(script + `
+    p.script = script + `
       // The microphone is a tone generator; window.__say plays a sentence into it.
       const real = window.AudioContext; let mic = null;
       delete window.SpeechRecognition; delete window.webkitSpeechRecognition;
@@ -236,11 +243,12 @@ async function page(_chrome, cookie) {
         const ctx = new real(); await ctx.resume();
         const out = ctx.createMediaStreamDestination(), osc = ctx.createOscillator(), gain = ctx.createGain();
         gain.gain.value = 0; osc.connect(gain).connect(out); osc.start();
-        mic = { ctx, osc, gain }; window.__mic = out.stream; return out.stream;
+        mic = { ctx, osc, gain }; window.__mic = out.stream; window.__tone = ctx; return out.stream;
       };
       window.__say = (list) => { let t = mic.ctx.currentTime + 0.02; for (const [pitch, ms, gap] of list) {
         mic.osc.frequency.setValueAtTime(pitch, t); mic.gain.gain.setValueAtTime(0.25, t); mic.gain.gain.setValueAtTime(0, t + ms / 1000); t += (ms + (gap || 0)) / 1000; } };
-    `);
+    `;
+    await p.addInitScript(p.script);
     await p.goto(`${ORIGIN}/buzzy/talk`);
     await p.waitForFunction(() => window.BeeZillaVoice && !document.getElementById("chatInput").disabled, null, { timeout: 20000 });
     return p;
@@ -321,6 +329,8 @@ async function page(_chrome, cookie) {
     await p.context().close();
   }
 
+  await trouble({ open, say, live, mine });
+
   // A blocked microphone says so, and nothing is left on.
   p = await open(390, 844);
   await p.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException("no", "NotAllowedError"); }; });
@@ -358,4 +368,167 @@ async function page(_chrome, cookie) {
     ok(`page: ${w} px, button ${Math.round(rest.w)}x${Math.round(rest.h)}, box ${Math.round(rest.box)} px at rest and ${Math.round(on.box)} live`);
     await p.context().close();
   }
+}
+
+/** What goes wrong in a real conversation: each is said, and leaves nothing on or half on. */
+async function trouble({ open, say, live, mine }) {
+  // The page's own sound contexts, so a phone's lock can be played out: it stops them, and hides the page.
+  const watched = `window.__ctxs = []; { const Real = window.AudioContext;
+    window.AudioContext = class extends Real { constructor(...a) { super(...a); window.__ctxs.push(this); }
+      resume() { return document.hidden ? new Promise(() => {}) : super.resume(); } }; }
+    window.__screen = async (on) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => !on });
+      if (!on) { window.__locked = window.__ctxs.filter((c) => c.state === "running"); await Promise.all(window.__locked.map((c) => c.suspend())); }
+      else window.__tone.resume();   // the person's voice is not the phone's
+      document.dispatchEvent(new Event("visibilitychange")); };`;
+  const start = async (script = "") => {
+    const p = await open(390, 844, watched + script);
+    await p.click("#liveBtn");
+    await until("Live to start", () => live(p));
+    await sleep(400);
+    return p;
+  };
+  const note = (p) => p.evaluate(() => document.getElementById("voiceStatus").textContent);
+  const speaking = (p) => until("the voice", async () => (await live(p))?.playing);
+  const micOff = async (p) => assert.equal(await p.evaluate(() => window.__mic.getTracks()[0].readyState), "ended", "the microphone is let go");
+
+  // Over its first word; then muted the moment the sentence is out; then the microphone is pulled.
+  let p = await start();
+  await say(p, ["Tell me about bees."]);
+  await speaking(p);
+  let calls = seen.voice.length;
+  await say(p, ["What about wasps?", 1000]);
+  await until("the next turn", () => seen.voice.length === calls + 1);
+  assert.equal(seen.voice[calls - 1].stopped, true, "the first answer is stopped at the provider");
+  assert.deepEqual(await mine(p), ["What about wasps?", "Tell me about bees."], "newest first");
+  ok("page: talked over at the first word, it gives way");
+  await speaking(p);
+  await sleep(1200);
+  await say(p, ["Tell me about bees.", 900]);
+  await sleep(950);
+  calls = seen.voice.length;
+  await p.click("#micBtn");
+  await until("the muted sentence", () => seen.voice.length === calls + 1, 5000);
+  assert.equal((await live(p)).muted, true);
+  await p.click("#micBtn");
+  ok("page: muted right after a sentence, the sentence still goes");
+  await speaking(p);
+  await p.evaluate(() => window.__mic.getTracks()[0].dispatchEvent(new Event("ended")));
+  assert.equal(await live(p), null);
+  assert.match(await note(p), /microphone stopped/i);
+  await until("the voice to stop", async () => !(await p.evaluate(() => window.BeeZillaVoice.state().speaking)), 3000);
+  await until("the provider to be told", () => seen.voice.at(-1).stopped, 5000);
+  await micOff(p);
+  ok("page: the microphone pulled out while it speaks: Live ends, says why, and the voice stops");
+  assert.deepEqual(p.errors, []);
+  await p.context().close();
+
+  // The connection goes in the middle of a sentence, and comes back.
+  p = await start();
+  await p.context().setOffline(true);
+  await say(p, ["Tell me about bees."]);
+  await until("it to say so", async () => /didn't catch that/i.test(await note(p)));
+  assert.ok(await live(p), "one lost sentence does not end it");
+  await p.context().setOffline(false);
+  await sleep(300);
+  await say(p, ["What about wasps?"]);
+  await speaking(p);
+  assert.deepEqual(await mine(p), ["What about wasps?"]);
+  ok("page: the connection lost in the middle of a sentence is said, and the next sentence goes");
+
+  // Lockdown chosen elsewhere while it speaks, and it leaves no voice (privacy.js says so with this event).
+  await p.evaluate(() => { window.bzVoiceOff = () => "No voice in Lockdown."; window.dispatchEvent(new CustomEvent("bz:voice-off")); });
+  assert.equal(await live(p), null);
+  assert.equal(await note(p), "No voice in Lockdown.");
+  await until("the provider to be told", () => seen.voice.at(-1).stopped, 5000);
+  await micOff(p);
+  ok("page: Lockdown that leaves no voice, switched on while it speaks: it stops there and then");
+  await p.context().close();
+
+  // A phone locked while it speaks: the sound and the microphone stop with it, and both come back.
+  p = await start();
+  await say(p, ["Tell me about bees."]);
+  await speaking(p);
+  await sleep(600);
+  await p.evaluate(() => window.__screen(false));
+  await sleep(1500);
+  const at = await p.evaluate(() => window.__locked.map((c) => c.state));
+  assert.ok(at.length >= 3 && at.every((s) => s === "suspended"), String(at));
+  await p.evaluate(() => window.__screen(true));
+  await until("the sound and the microphone to be back", () => p.evaluate(() => window.__locked.every((c) => c.state === "running")));   // its answer runs to the end meanwhile
+  calls = seen.voice.length;
+  await sleep(300);
+  await say(p, ["What about wasps?", 1000]);
+  await until("it to hear", () => seen.voice.length === calls + 1);
+  ok("page: a phone locked and unlocked while it speaks: it goes on, and it hears");
+  // Locked, and the phone does not give the microphone back: never on and deaf.
+  await p.evaluate(() => window.__screen(false));
+  await p.evaluate(() => { for (const c of window.__ctxs) c.resume = () => new Promise(() => {}); });
+  await p.evaluate(() => window.__screen(true));
+  await until("Live to end", async () => (await live(p)) === null, 14000);
+  assert.match(await note(p), /microphone stopped/i);
+  await micOff(p);
+  ok("page: a microphone that doesn't come back after that: Live ends and says so");
+  assert.deepEqual(p.errors, []);
+
+  // Two tabs: only the last one that was asked to listen does.
+  await p.click("#liveBtn");
+  await until("Live again", () => live(p));
+  const ctx = p.context(), first = p;
+  p = await ctx.newPage();
+  p.errors = [];
+  p.on("pageerror", (e) => p.errors.push(e.message));
+  await first.context().route((u) => u.origin !== ORIGIN, (r) => r.abort());
+  await p.addInitScript(first.script);
+  await p.goto(`${ORIGIN}/buzzy/talk`);
+  await p.waitForFunction(() => window.BeeZillaVoice && !document.getElementById("chatInput").disabled, null, { timeout: 20000 });
+  await p.click("#liveBtn");
+  await until("Live in the second tab", () => live(p));
+  await until("the first tab to stop", async () => (await live(first)) === null, 3000);
+  assert.match(await note(first), /another tab/);
+  await micOff(first);
+  await first.click("#micBtn");   // dictation reads its answers aloud, so it counts as well
+  await until("the second tab to stop", async () => (await live(p)) === null, 3000);
+  assert.equal(await first.evaluate(() => window.BeeZillaVoice.state().mic), true);
+  await first.click("#micBtn");
+  ok("page: two tabs never listen at once");
+
+  // To another page of BeeZilla and back, then away for good in the middle of an answer.
+  await p.click("#liveBtn");
+  await until("Live once more", () => live(p));
+  await say(p, ["Tell me about bees."]);
+  await speaking(p);
+  await p.evaluate(() => document.querySelector('a[href^="/buzzy/library"]').click());
+  await p.waitForURL(/library/);
+  await sleep(500);
+  const elsewhere = await p.evaluate(() => (window.BeeZillaVoice ? window.BeeZillaVoice.state() : null));
+  assert.ok(elsewhere && elsewhere.mic, `the conversation goes on: ${JSON.stringify(elsewhere && { mic: elsewhere.mic, live: elsewhere.live })}`);
+  assert.match(await p.title(), /Listening/, "and the tab says the microphone is on");
+  calls = seen.voice.length;
+  await sleep(1000);
+  await say(p, ["What about wasps?", 1000]);
+  await until("the next turn from there", () => seen.voice.length === calls + 1);
+  await sleep(500);
+  await p.goto(`${ORIGIN}/buzzy/landing`);
+  await until("the provider to be told", () => seen.voice.at(-1).stopped, 5000);
+  ok("page: another page of BeeZilla keeps Live on, and says so; leaving altogether stops the answer");
+  assert.deepEqual(p.errors, []);
+  await ctx.close();
+
+  // The voice breaks off, and the voice is gone: the answer is on screen and Live goes on.
+  // Last, because the server then leaves that voice alone for ten minutes (voiceModel.ts).
+  p = await start();
+  voiceIs = "breaking";
+  await say(p, ["Tell me about bees."]);
+  const theirs = () => p.locator("#chatMessages").innerText();
+  await until("the written answer", async () => (await theirs()).includes(WRITTEN));
+  assert.match(await theirs(), /Voice may have missed part/);
+  voiceIs = "gone";
+  await until("it to be free", async () => { const v = await live(p); return v && !v.busy && !v.playing; });
+  await say(p, ["What about wasps?"]);
+  await until("the second written answer", async () => (await theirs()).split(WRITTEN).length === 3);
+  await until("the reason", async () => /can't speak right now/.test(await note(p)));
+  assert.ok(await live(p), "it still hears");
+  ok("page: a voice that breaks off or is gone: the answer is on screen, with why, and Live goes on");
+  assert.deepEqual(p.errors, []);
+  await p.context().close();
 }

@@ -27,6 +27,7 @@
     done: 600,             // quiet that ends a finished sentence
     normal: 900,           // quiet that ends anything else
     unfinished: 1700,      // quiet allowed after "and", "um" or a comma
+    noWords: 5000,         // sound this long with no pause and no words yet: ask whether it is words at all
     longClip: 25000,       // a turn longer than this is transcribed in pieces
     nudge: 120000,         // nobody has spoken: say the microphone is still on
     end: 300000,           // nobody has spoken for five minutes: end by itself
@@ -70,6 +71,15 @@
     return hits / (w.length - 1) >= 0.7;
   }
 
+  // Turned down as soon as it is heard, that voice comes back as a word or two. Only words of the
+  // reply, in its order, and never one a person cuts in with.
+  var CUTS_IN = /^(?:no|nope|nah|yes|yeah|yep|why|what|when|where|who|how|really|stop|wait|hey|beezilla)$/;
+  function isEchoBit(text, said) {
+    var w = words(text), bit = w.join(" ");
+    if (!w.length || w.length > 2 || CUTS_IN.test(bit)) return false;
+    return (" " + words(said).join(" ") + " ").indexOf(" " + bit + " ") >= 0;
+  }
+
   /**
    * host:
    *   transcribe(samples, rate) → Promise<string>   "" when nothing was said; rejects on failure
@@ -92,6 +102,7 @@
     var waiting = "";        // said while a turn was running; sent when it ends
     var heard = "";          // where BeeZilla was cut off, for the next turn
     var idle = 0, nudged = false, failures = 0, seq = 0;
+    var noWords = T.noWords;   // doubled each time a noise turns out to be one, so a loud room costs little
     var painted = "";
 
     function threshold() {
@@ -118,10 +129,14 @@
     // pieces already cut off, `now` is the clip still growing.
     function open() {
       u = { id: ++seq, chunks: ring, ms: ringMs, rate: 0, speech: run, quiet: 0, loudest: 0, over: playing,
-            parts: [], now: "", text: "", version: 0, asked: -1, answered: -1, nowAt: -1 };
+            parts: [], now: "", text: "", version: 0, asked: -1, answered: -1, nowAt: -1, probed: false };
       host.began();
       ring = []; ringMs = 0;
-      idle = 0; nudged = false;
+    }
+    // Sound with no words in it: a fan, a cough, a door. Learn it, so it stops opening turns.
+    function noise() {
+      floor = Math.min(FLOOR_MAX / 3, Math.max(floor, u.loudest / 3));
+      drop();
     }
 
     function ask() {
@@ -130,6 +145,7 @@
       for (i = 0; i < u.chunks.length; i++) n += u.chunks[i].length;
       var clip = new Float32Array(n), at = 0;
       for (i = 0; i < u.chunks.length; i++) { clip.set(u.chunks[i], at); at += u.chunks[i].length; }
+      var long = u.speech >= noWords;
       u.asked = version;
       if (u.ms > T.longClip) {
         part = { text: null };
@@ -141,6 +157,8 @@
         failures = 0;
         if (!on || u !== mine) return;
         var text = String(t || "").trim();
+        if (text) { idle = 0; nudged = false; noWords = T.noWords; }
+        else if (long && !u.text) { noWords = Math.min(noWords * 2, T.longClip); noise(); return; }
         if (part) part.text = text;
         else if (version > u.nowAt) { u.now = text; u.nowAt = version; if (u.version === version) u.answered = version; }
         answered();
@@ -158,13 +176,8 @@
     function answered() {
       u.text = u.parts.map(function (p) { return p.text; }).concat(u.now).filter(Boolean).join(" ");
       if (!allIn()) { paint(); return; }   // still talking: a caption, not the turn yet
-      if (!u.text) {
-        // Sound with no words in it: a fan, a cough, a door. Learn it, so it stops opening turns.
-        floor = Math.min(FLOOR_MAX / 3, Math.max(floor, u.loudest / 3));
-        drop();
-        return;
-      }
-      if (u.over && isEcho(u.text, host.said())) { overMin = Math.min(OVER_REPLY_MAX, overMin * 1.6); drop(); return; }
+      if (!u.text) { noise(); return; }
+      if (u.over && (isEcho(u.text, host.said()) || (u.speech < T.hold && isEchoBit(u.text, host.said())))) { overMin = Math.min(OVER_REPLY_MAX, overMin * 1.6); drop(); return; }
       if ((playing || busy) && isGoOn(u.text) && !(playing && host.asking())) { drop(); return; }
       if (u.over && (playing || held)) {
         // Words, and not listening noises: the person has the floor.
@@ -246,8 +259,11 @@
       if (u.speech < T.speech) { if (u.quiet >= T.ask) drop(); return; }
       paint();
       // A long talker is written down a piece at a time, at a pause if there is one.
-      if (u.asked !== u.version && (u.quiet >= T.ask || u.ms > T.longClip + 5000)) ask();
+      var unsure = !u.probed && !u.text && u.speech >= noWords;
+      if (u.asked !== u.version && (u.quiet >= T.ask || u.ms > T.longClip + 5000 || unsure)) { if (unsure) u.probed = true; ask(); }
       else settle();
+      // A noise is not somebody using the microphone; words are, once they are in.
+      if (u && !u.text && !playing && !busy) quiet(ms);
     }
 
     function quiet(ms) {
@@ -289,7 +305,10 @@
         if (!on || muted === yes) return;
         muted = yes;
         // What was already said stands: the words so far go when they are in.
-        if (muted && u) { if (u.speech >= T.speech && u.text) { u.quiet = T.unfinished; settle(); } if (u) drop(); }
+        if (muted && u) {
+          if (u.speech < T.speech) drop();
+          else { u.quiet = T.unfinished; if (u.asked !== u.version) ask(); settle(); }
+        }
         ring = []; ringMs = 0; run = 0; idle = 0;
         paint();
       },
@@ -308,15 +327,39 @@
    * The open microphone. Echo cancelling is what lets it stay open while BeeZilla talks.
    * Frames come from an audio worklet, off the page's own thread, so a busy Idea Board
    * cannot drop words; a browser without one uses the older script node.
+   *
+   * A locked phone, a call or another app can take the microphone without ending it: the sound just
+   * stops coming, and Live would look on and hear nothing. So the sound is watched. On screen it gets
+   * STILL to come back; away for AWAY or longer, it stays off, like an open microphone nobody uses.
    */
+  var STILL = 8, AWAY = 300000;   // looks, a second apart; ms
   function openMic(onFrame, onLost) {
     var md = navigator.mediaDevices;
     if (!md || !md.getUserMedia) return Promise.reject(new Error("no microphone support"));
     return md.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (stream) {
       var AC = root.AudioContext || root.webkitAudioContext;
       var ctx = new AC(), closed = false, node = null;
+      var track = stream.getAudioTracks()[0], came = Date.now(), still = 0;
+      function wake() {
+        if (closed || root.document.hidden || ctx.state === "running") return;
+        Promise.resolve(ctx.resume()).catch(function () { /* the watch below decides */ });
+      }
+      function lost() { if (!closed) { close(); onLost(); } }
+      function look() {
+        // Counted in looks, not on the clock: a computer that slept gets its seconds too.
+        var gone = Date.now() - came;
+        if (root.document.hidden || gone < 2000) { still = 0; return; }
+        if (gone >= AWAY || ++still >= STILL) { lost(); return; }
+        wake();
+      }
+      var watch = setInterval(look, 1000);
+      root.document.addEventListener("visibilitychange", wake);
       var src = ctx.createMediaStreamSource(stream);
-      function frame(samples) { if (!closed) onFrame(samples, ctx.sampleRate); }
+      function frame(samples) {
+        if (closed) return;
+        if (!track || !track.muted) came = Date.now();   // a muted track is silence made up by the browser
+        onFrame(samples, ctx.sampleRate);
+      }
       function script() {
         node = ctx.createScriptProcessor(2048, 1, 1);
         node.onaudioprocess = function (ev) { frame(new Float32Array(ev.inputBuffer.getChannelData(0))); };
@@ -325,11 +368,13 @@
       function close() {
         if (closed) return;
         closed = true;
+        clearInterval(watch);
+        root.document.removeEventListener("visibilitychange", wake);
         try { src.disconnect(); if (node) node.disconnect(); } catch (_) { /* already gone */ }
         stream.getTracks().forEach(function (t) { t.onended = null; t.stop(); });
         try { ctx.close(); } catch (_) { /* already closed */ }
       }
-      stream.getTracks().forEach(function (t) { t.onended = function () { if (!closed) { close(); onLost(); } }; });
+      stream.getTracks().forEach(function (t) { t.onended = lost; });
       if (ctx.state === "suspended") ctx.resume();
       var ready = ctx.audioWorklet && root.AudioWorkletNode
         ? ctx.audioWorklet.addModule("/buzzy/live-voice-worklet.js").then(function () {

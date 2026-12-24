@@ -28,9 +28,18 @@ Live runs stays there too.
 - **You carry on before it answers:** that answer is dropped. Work already started (a document,
   a picture) goes on, and your words are the next message.
 - **It hears itself** (no echo cancelling): three or more words that match what it is saying are
-  not an interruption, and the bar goes up for the rest of the session.
-- Two quiet minutes: it says it is still listening. Five: it ends. Quiet costs nothing; only
-  speech is transcribed.
+  not an interruption, and the bar goes up for the rest of the session. So is a word or two of it that
+  dies away as soon as it is turned down.
+- **A noise that never stops** (a fan, a road): after five seconds without a pause it is transcribed
+  once. No words in it, and it is learned; each time that happens again the next look waits twice as long.
+- **You press Mute right after a sentence:** the sentence still goes.
+- **One tab listens at a time.** Starting either voice in a tab ends it in the others, or two BeeZillas
+  would answer each other.
+- **A phone is locked, a call comes in:** the sound and the microphone stop with it and go on when the
+  screen is back. A microphone that stays silent for eight seconds with the page on screen, or that was
+  away for five minutes, ends Live and says so.
+- Two minutes without words: it says it is still listening. Five: it ends. Quiet costs nothing; only
+  sound is transcribed.
 
 ## Is it full duplex?
 
@@ -121,7 +130,8 @@ stop on 2027-05-07.
 | Which model speaks, and what when it is gone | `src/lib/buzzy/voiceModel.ts` |
 
 Tests: `node scripts/test-live-voice.mjs` (the rules, on made-up sound) and `node
-scripts/probe-live-voice.mjs` (both modes against the built server; the page half needs Chrome).
+scripts/probe-live-voice.mjs` (both modes against the built server, and what goes wrong in a real
+conversation; the page half needs Chrome).
 They use stand-ins, so they do not show how well a real room's echo is cancelled or how long a
 real reply takes. Before it goes live: one conversation on laptop speakers, one on a phone, and
 one with a Bluetooth headset.
