@@ -62,6 +62,7 @@ import { normalizeTimeZone } from "./scheduleJob";
 import { jobAccess } from "./jobAccess";
 import { cleanBoardView } from "./boardView";
 import { withLlmOverride } from "./llm";
+import { onAComputer } from "./thisComputer";
 import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
 import { noteForKey } from "./privacyNotes";
 import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags";
@@ -2771,6 +2772,8 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 401);
       return { ok: false, error: "Sign in required", code: "signed_out" };
     }
+    // The app on a computer doesn't know the account's plan (entitlements.ts), so it shows none rather than a wrong one.
+    if (onAComputer()) return { ok: true, here: "computer" };
     return { ok: true, ...(await describeEntitlement(user.id)) };
   }
 

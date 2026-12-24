@@ -225,6 +225,7 @@
     signed_out: { says: "Sign in to see your BeeZilla on the Hive.", more: "", act: "Sign in", href: "/buzzy/landing" },
     trouble: { says: "This page can't reach BeeZilla right now.", more: "Nothing is lost. It tries again by itself.", act: "Try again now", does: again },
     unreachable: { says: "The Hive can't be reached right now.", more: "BeeZilla tries again by itself.", act: "Try again now", does: again },
+    not_linked: { says: "Link this computer to your BeeZilla account first.", more: "The Hive needs to know there is an account. It never learns whose.", act: "Link this computer", href: "/buzzy/cloud" },
     lockdown: { says: "The Hive is off in Lockdown.", more: "Nothing of yours goes there, and BeeZilla talks to nobody.", act: "Change the mode", href: "/buzzy/privacy#mode" },
     not_chosen: { says: "Your BeeZilla isn't on the Hive yet.", more: "One choice first: how much of your AI use may it spend?", act: "Choose how much", href: "/buzzy/privacy#share" },
     paused: { says: "Your BeeZilla is paused.", more: "It does nothing by itself until you start it again.", act: "Start again", does: startAgain },
@@ -988,7 +989,7 @@
   var A = { open: false, side: "have", topic: "", q: "", page: 0, cards: [], more: false, state: "", error: "", n: 0, topics: { have: {}, need: {} }, asked: {} };
   function paintAround() {
     var sec = $("hvAround"), at = where();
-    sec.hidden = !S.hive || S.signedOut || at === "lockdown" || (at === "unreachable" && !A.open);
+    sec.hidden = !S.hive || S.signedOut || at === "lockdown" || at === "not_linked" || (at === "unreachable" && !A.open);
     if (sec.hidden) return;
     if (!sec.firstChild) buildAround(sec);
     var h = S.hive.hive || {}, needs = num(h.needs), haves = num(h.haves);

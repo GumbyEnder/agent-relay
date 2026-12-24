@@ -15,6 +15,8 @@
  * How much they used never makes the share bigger. scripts/test-sweep-advocate-share.ts.
  */
 import type { Sql } from "@/lib/db";
+import { computerAi } from "./thisComputer";
+import { overrideFor } from "./userKeys";
 
 export type PlanSize = "small" | "medium" | "large" | "huge";
 /** `dollars`: the least that step can be. `calls`: about what that buys in a month of ordinary use, on the careful side. */
@@ -31,6 +33,9 @@ const ABOUT_ALL = 0.85;
 
 export const isPlanSize = (v: unknown): v is PlanSize => PLAN_SIZES.some((s) => s.id === v);
 export const baseOf = (size: PlanSize | null): number => (size ? PLAN_SIZES.find((s) => s.id === size)!.calls : NOT_SAID.base);
+
+/** Does this person pay for their AI themselves: a key saved in their account, or in the app on their computer its own key? */
+export const onOwnPlan = async (sql: Sql, userId: string): Promise<boolean> => computerAi() === "own" || !!(await overrideFor(sql, userId));
 
 const DAY = 86_400_000;
 /** What they will have used when the plan starts over, if they go on as in the last 30 days. */

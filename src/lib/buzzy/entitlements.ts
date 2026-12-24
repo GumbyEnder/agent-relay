@@ -27,6 +27,7 @@ export function __setEntitlementSqlForTests(f: (() => Promise<Sql>) | null): voi
   sqlImpl = f ?? getSql;
 }
 import type { CompletionUsage } from "./llm";
+import { computerAi } from "./thisComputer";
 
 export type PlanName = "free" | "starter" | "pro";
 
@@ -185,6 +186,9 @@ export async function unitsInWindow(userId: string, scope: string, hours = 24): 
   return used;
 }
 
+/** A limit that is somebody else's to keep, as the number the reservations need. */
+const NOT_KEPT_HERE = 1_000_000_000;
+
 export interface QuotaVerdict {
   ok: boolean;
   code?: "plan_required" | "quota_exhausted" | "model_not_allowed" | "usage_unknown";
@@ -207,6 +211,15 @@ export async function checkQuota(opts: {
 }): Promise<QuotaVerdict> {
   const ent = await getEntitlement(opts.userId);
   const rules = PLANS[ent.plan] ?? PLANS.free;
+
+  // The app on a person's own computer doesn't know their plan: its database has only the owner of that
+  // computer, who would be "free" for ever. The account's plan is kept at the gateway, which every call
+  // with its pass goes through (inference-gateway.nitro.ts), and an AI of their own has its own limits.
+  // Pictures on the account go through the gateway as an ordinary call, so their limit stays here too.
+  const here = computerAi();
+  if (here && (opts.scope === "inference" || opts.scope === "music" || (opts.scope === "image" && here === "own"))) {
+    return { ok: true, plan: ent.plan, limit: NOT_KEPT_HERE };
+  }
 
   // A ledger we cannot read is not a ledger that says "nothing used yet". Every
   // scope below refuses rather than passing with used = 0.

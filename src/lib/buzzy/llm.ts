@@ -14,6 +14,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { noteOwnLimit, recordModelCall } from "./usageLedger";
+import { computerAi } from "./thisComputer";
 import { turnSignal } from "./turnCancellation";
 import { traceModel, type TraceSpan } from "./boardTrace";
 
@@ -103,7 +104,9 @@ export interface CatalogModel {
 const LOCAL_BASE = /^(https?:\/\/)?(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|host\.docker\.internal)\b/i;
 
 /** True when BASE_URL points at operator-controlled infrastructure. */
-export const CATALOG_IS_LOCAL = LOCAL_BASE.test(BASE_URL);
+export const CATALOG_IS_LOCAL = LOCAL_BASE.test(BASE_URL) &&
+  // On a Linux server the BeeZilla account's AI is behind an address on this computer (linux/gateway/relay.mjs). It isn't on it.
+  !["account", "expired"].includes(computerAi() ?? "");
 
 /** Provider inferred from BASE_URL when an entry does not declare one. */
 export const CATALOG_DEFAULT_PROVIDER = CATALOG_IS_LOCAL
@@ -639,7 +642,7 @@ async function countedModelCall<T extends { usageLedger: CallUsage[]; unreported
       model: err instanceof EmptyCompletionError ? err.model : requestedModel,
       status: aborted ? "aborted" : "error",
     });
-    const limit = usingOwnKey() ? limitReached(err) : null;
+    const limit = usingOwnKey() || computerAi() === "own" ? limitReached(err) : null;
     if (limit) await noteOwnLimit(limit === "plan");
     throw err;
   }

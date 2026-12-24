@@ -30,6 +30,7 @@ import { notFound, reply, wrongMethod, type PersonRoute } from "./door";
 import { readMode } from "./openBoards";
 import { readPublicPage } from "./pageShare";
 import { privateIn } from "./privacyFirst";
+import { computerAi } from "./thisComputer";
 import { keySummary } from "./userKeys";
 
 export interface PrivacyNote {
@@ -83,13 +84,14 @@ export async function whoAnswers(sql: Sql, userId: string, env: Env): Promise<An
   let host = "";
   try { host = new URL(url).hostname.toLowerCase(); } catch { return null; }
   const { provider, where } = providerOf(url);
-  const ours = isConsumerHost(host);
+  // In the app the BeeZilla account's AI can have an address on this very computer (thisComputer.ts): it is still BeeZilla's.
+  const ours = !key.saved && ["account", "expired"].includes(computerAi(env) ?? "") || isConsumerHost(host);
   return {
     host,
     company: ours ? "BeeZilla" : provider,
     // In the app, the key typed in its Settings reaches us as BZ_CHAT_BASE_URL (desktop/main.mjs).
     own: key.saved || (inTheApp(env) && !ours),
-    here: where === "local",
+    here: !ours && where === "local",
     since: key.updatedAt ?? "",
   };
 }

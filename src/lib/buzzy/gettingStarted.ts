@@ -29,6 +29,7 @@ import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
 import { CATALOG_IS_LOCAL } from "./llm";
 import { readMode, type PrivacyMode } from "./openBoards";
 import { relevantAnswers } from "./self-knowledge";
+import { computerAi } from "./thisComputer";
 import { keySummary } from "./userKeys";
 
 export const STEPS = [
@@ -460,7 +461,7 @@ export async function isNewHere(sql: Sql, userId: string): Promise<boolean> {
 /** Can BeeZilla answer in its own words here: an AI of the deployment's, or a key of the person's. */
 async function aiHere(sql: Sql, userId: string): Promise<{ ready: boolean; own: boolean; ends: string | null }> {
   const own = await keySummary(sql, userId);
-  return { ready: own.saved || CATALOG_IS_LOCAL || !!(process.env.BZ_CHAT_KEY ?? "").trim(), own: own.saved, ends: own.hint ?? null };
+  return { ready: own.saved || CATALOG_IS_LOCAL || !!(process.env.BZ_CHAT_KEY ?? "").trim() || computerAi() === "expired", own: own.saved, ends: own.hint ?? null };
 }
 
 async function view(sql: Sql, userId: string): Promise<Record<string, unknown>> {

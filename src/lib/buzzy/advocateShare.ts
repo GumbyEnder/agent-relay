@@ -35,8 +35,9 @@ import { chatCompletionFull, onlyOnKey } from "./llm";
 import { selectModel } from "./modelPolicy";
 import { readModelPrefs } from "./modelPrefs";
 import { readMode } from "./openBoards";
-import { PLAN_SIZES, baseOf, isPlanSize, limitedUntil, usesAboutAll, type PlanSize } from "./ownPlan";
+import { PLAN_SIZES, baseOf, isPlanSize, limitedUntil, onOwnPlan, usesAboutAll, type PlanSize } from "./ownPlan";
 import { costOf } from "./pricing";
+import { computerAi } from "./thisComputer";
 import { asOwnTurn, newTurnId } from "./usageLedger";
 import { overrideFor } from "./userKeys";
 import { firstJson } from "./videoBook";
@@ -95,10 +96,13 @@ const plans = () => import("./entitlements");
 export interface Month { base: number; own: boolean; dayLimit: number; dayUsed: number | null }
 export async function monthFor(sql: Sql, userId: string): Promise<Month> {
   const { PLANS, getEntitlement, unitsInWindow } = await plans();
-  const own = !!(await overrideFor(sql, userId));
+  const own = await onOwnPlan(sql, userId);
   const plan = PLANS[(await getEntitlement(userId)).plan];
   const dayUsed = await unitsInWindow(userId, "inference").catch(() => null);
-  return { base: own ? baseOf((await readShare(sql, userId)).planSize) : plan.inferencePerDay * 30, own, dayLimit: plan.inferencePerDay, dayUsed };
+  // In the app on a computer: with a key of its own nothing of BeeZilla's plan is used, so its day has no end here. With
+  // the BeeZilla account the plan is only known at the gateway: this counts on the least it can be, the free one.
+  const dayLimit = computerAi() === "own" ? Number.MAX_SAFE_INTEGER : plan.inferencePerDay;
+  return { base: own ? baseOf((await readShare(sql, userId)).planSize) : plan.inferencePerDay * 30, own, dayLimit, dayUsed };
 }
 
 /** A month's share in calls. Generous gives 5 of its 20 points to new people (generousPool.ts). `keeps`: nothing can be passed on (an AI key of their own, or no pool), so all of it stays. */
@@ -147,6 +151,8 @@ export async function allowanceFor(sql: Sql, userId: string, at = new Date()): P
   if ((await readMode(sql, userId)).mode === "lockdown") return is("lockdown", "Lockdown is on, so BeeZilla does nothing outside this account.");
   if (!settings.share) return is("off", settings.chosen ? "You chose 0, so BeeZilla only does what you ask, when you ask." : "BeeZilla does nothing by itself until you choose how much AI use it may spend.");
   if (settings.paused) return is("paused", "Paused. BeeZilla does nothing by itself until you start it again.");
+  const silent = nobodyAnswers();
+  if (silent) return is("resting", silent);
   if (tooSmall(settings, month.own)) return is("resting", "Your AI plan is a small one, so BeeZilla leaves all of it to you and does nothing by itself. What you ask for, it still does.");
   if (month.dayUsed === null) return is("resting", "BeeZilla can't read how much AI use is left today, so it waits.");
   if (month.own) {
@@ -162,6 +168,12 @@ export async function allowanceFor(sql: Sql, userId: string, at = new Date()): P
   if (!left) return is("resting", "BeeZilla has used what it planned for now. It goes on in a while.");
   return is("working", "BeeZilla is working for you.");
 }
+/** In the app on a computer: is there an AI to think with right now? Why not, in a sentence, or null. Asked before a call is counted. */
+function nobodyAnswers(): string | null {
+  const ai = computerAi();
+  if (ai === "expired") return "The connection to your BeeZilla account ran out on this computer. It comes back when you write to BeeZilla.";
+  return ai === "none" ? "No AI is connected on this computer yet, so BeeZilla can't work for you. Connect your BeeZilla account or a key of your own in Settings." : null;
+}
 /** "If they have $20 of inference per month, then we're probably going to do nothing. It's not worth it." */
 const tooSmall = (s: Settings, own: boolean): boolean => own && s.planSize === "small";
 /** Their provider said the limit was reached: until when BeeZilla waits, in a sentence. Null when it didn't. */
@@ -174,7 +186,7 @@ async function atTheirLimit(sql: Sql, userId: string, s: Settings, at = new Date
 /** Does BeeZilla work by itself for this person at all? What it put up of its own idea stays up only then. */
 export async function worksByItself(sql: Sql, userId: string): Promise<boolean> {
   const s = await readShare(sql, userId);
-  return s.share > 0 && !s.paused && !(s.planSize === "small" && !!(await overrideFor(sql, userId)));
+  return s.share > 0 && !s.paused && !(s.planSize === "small" && (await onOwnPlan(sql, userId)));
 }
 
 // ── thinking: the one way to a model ─────────────────────────────────────
@@ -223,6 +235,8 @@ export async function advocateThinks(
   });
   if (picked.refused) return { ok: false, code: picked.refusedReason ?? "model_refused", says: "Your AI settings don't allow a model for this: " + picked.reason };
 
+  const silent = own ? null : nobodyAnswers();
+  if (silent) return { ok: false, code: "model_failed", says: silent };
   const messages = [{ role: "system" as const, content: q.system }, { role: "user" as const, content: q.user }];
   const period = periodOf(new Date(), (await readShare(sql, userId)).renewsOn).start;
   for (let tries = 0; tries < 2; tries += 1) {

@@ -15,7 +15,7 @@
  */
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync, rmSync, copyFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, rmSync, readFileSync, copyFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { homedir, platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -150,6 +150,24 @@ console.log(
 // useless. The window receives it via preload; the CLI reads runtime.json.
 const localToken = randomBytes(32).toString("base64url");
 
+// What the runtime locks away in its database (the Hive's one-time keys and Honey Drops, the key of a
+// linked computer) is sealed with a secret (src/lib/buzzy/userKeys.ts). Without one of its own it would
+// be the same well-known word on every computer, so this computer makes one, once, and keeps it beside its data.
+function sealSecret() {
+  const set = (process.env.BZ_KEY_SEAL_SECRET ?? "").trim();
+  if (set) return set;
+  const file = join(dir, "seal.key");
+  try {
+    const kept = readFileSync(file, "utf8").trim();
+    if (kept) return kept;
+  } catch {
+    /* the first start: there is none yet */
+  }
+  const made = randomBytes(32).toString("base64url");
+  writeFileSync(file, made + "\n", { mode: 0o600 });
+  return made;
+}
+
 const child = spawn(process.execPath, [entry], {
   cwd: ROOT,
   env: {
@@ -157,6 +175,7 @@ const child = spawn(process.execPath, [entry], {
     BZ_RUNTIME: "local",
     BZ_DATA_DIR: dir,
     BZ_LOCAL_TOKEN: localToken,
+    BZ_KEY_SEAL_SECRET: sealSecret(),
     ...(search && search.provider === "beezilla"
       ? { BZ_SEARCH_TOKEN: search.token, BZ_SEARCH_GATEWAY_URL: search.gateway }
       : search

@@ -74,9 +74,13 @@ await account("newkey", 1); await saveKey(sql, "newkey", { provider: "custom", b
 check("nor somebody with an AI key of their own: that isn't BeeZilla's AI", !(await reserveInference({ userId: "newkey" })).ok && (await pool()).used === before);
 await account("here", 90);
 process.env.BZ_RUNTIME = "local";
+// On their BeeZilla account, as the app hands it over (thisComputer.ts). A key of their own is in test-sweep-this-computer.ts.
+const [keyWas, passHere] = [process.env.BZ_CHAT_KEY, `bz1.${Buffer.from(JSON.stringify({ exp: 4_000_000_000 })).toString("base64url")}.x`];
+process.env.BZ_CHAT_KEY = passHere;
 v = (await S.setShare(sql, "here", { share: 20 })).body as Record<string, any>;
 check("in the app on a computer there is nobody to give to, so all 20 are theirs and nothing says otherwise", v.use.gave === 0 && v.use.allowed === 600 && !/new people/.test(JSON.stringify(v)), JSON.stringify(v.use));
 delete process.env.BZ_RUNTIME;
+if (keyWas === undefined) delete process.env.BZ_CHAT_KEY; else process.env.BZ_CHAT_KEY = keyWas;
 await sql`UPDATE bz_generous_pool SET given = given - 10`;
 
 // ── off, and gone ────────────────────────────────────────────────────────

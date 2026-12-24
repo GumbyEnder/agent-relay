@@ -17,6 +17,7 @@ import { hiveSweep } from "@/lib/hive/public";
 import { advocateRound, worthARound } from "./advocate";
 import { giveIfGenerous, onWake } from "./advocateShare";
 import { hiveAddress } from "./hiveSide";
+import { onAComputer } from "./thisComputer";
 
 const env = (k: string) => (process.env[k] ?? "").trim();
 const AT_ONCE = 3;
@@ -102,6 +103,16 @@ export async function workFor(sql: Sql, userId: string, lease: string): Promise<
  */
 const outsideAnyTurn = AsyncLocalStorage.snapshot();
 
+/**
+ * The app on a computer is started and stopped all day, and again each time its BeeZilla account gets a new
+ * pass, which lasts 15 minutes. Whoever was only due hours later would never get a turn, so starting counts
+ * as one. One process works on that database, so a lease that is still on it is from before.
+ */
+let looked = false;
+export async function dueAtStart(sql: Sql): Promise<void> {
+  await sql`UPDATE buzzy_advocate SET lease = NULL, lease_until = NULL, next_at = LEAST(next_at, now())`;
+}
+
 let busy = 0;
 let sweptAt = 0;
 export async function workOnce(only: string | null = null): Promise<number> {
@@ -111,6 +122,8 @@ export async function workOnce(only: string | null = null): Promise<number> {
     sweptAt = Date.now();
     await hiveSweep(sql).catch((e) => console.warn("[advocate] the Hive's sweep failed:", e instanceof Error ? e.message : e));
   }
+  if (!looked && onAComputer()) await dueAtStart(sql);
+  looked = true;
   if (!only) await lockdownIsDue(sql);
   const lease = randomBytes(9).toString("base64url");
   const people = await claim(sql, AT_ONCE - busy, lease, only);

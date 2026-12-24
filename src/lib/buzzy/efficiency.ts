@@ -29,8 +29,8 @@ import type { Round } from "./advocate";
 import { askFirst, standingAnswers, whenApproved } from "./approvals";
 import { PRIVATE_TITLE, makeGeneral, privateIn } from "./privacyFirst";
 import { createScheduledJob, setScheduledEnabled } from "./scheduled";
+import { onOwnPlan } from "./ownPlan";
 import { askedOf, topicOf, unitsOf } from "./skillMatch";
-import { overrideFor } from "./userKeys";
 
 /** Asking for a change to what was just made. */
 export const AGAIN = /^(?:again|no\b|not (?:like|that|quite)|change|make it|redo|try again|still|wrong|that'?s not|fix|another|less|more|shorter|longer|bigger|smaller|same)/i;
@@ -220,7 +220,7 @@ async function again(sql: Sql, userId: string, work: Work): Promise<{ scheduled:
 const cents = (usd: number): string => (usd >= 0.995 ? `$${usd.toFixed(2)}` : `${(usd * 100).toFixed(usd >= 0.0995 ? 0 : 1)} cents`);
 /** Only with their own key: then these are their own costs, and which AI answers is their own choice. Only what was measured, on both sides. */
 async function dearAi(sql: Sql, userId: string, work: Work): Promise<Suggestion[]> {
-  if (!(await overrideFor(sql, userId))) return [];
+  if (!(await onOwnPlan(sql, userId))) return [];
   const by = new Map<string, Answer[]>();
   for (const a of work.answers) by.set(a.model, [...(by.get(a.model) ?? []), a]);
   const all = [...by].filter(([, a]) => a.length >= ENOUGH.short)

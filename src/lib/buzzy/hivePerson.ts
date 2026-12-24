@@ -18,7 +18,7 @@ import { notFound, reply, said, wrongMethod, type PersonRoute, type Reply } from
 import { hiveKeysRoute } from "./hiveAgentKeys";
 import { HiveNo, hiveFor, honeyOf, stockPasses, takePass } from "./hiveSide";
 
-type Off = null | "lockdown" | "not_chosen" | "paused" | "unreachable";
+type Off = null | "lockdown" | "not_chosen" | "paused" | "unreachable" | "not_linked";
 
 const goalView = (g: Goal, talks: OwnTalk[]) => ({
   id: g.id, side: g.side, kind: g.kind, topic: g.topic, title: g.title, body: g.body, tags: g.tags, why: g.why, fromYou: g.fromYou,
@@ -61,7 +61,9 @@ async function overview(sql: Sql, userId: string): Promise<Reply> {
     try {
       hive = (await door.info()).counts;
       // Now, while they only look at the page, and not when they press something that needs one.
-      if (off !== "paused") await stockPasses(sql, userId, door).catch((e) => { if (!(e instanceof HiveNo)) throw e; });
+      const no = off === "paused" ? null : await stockPasses(sql, userId, door).then(() => null, (e) => { if (!(e instanceof HiveNo)) throw e; return e.code; });
+      // In the app on a computer: the counter has to know an account, and this computer isn't linked to one yet.
+      if (no === "not_linked" && !off) off = "not_linked";
     } catch (e) {
       if (!(e instanceof HiveNo)) throw e;
       off = "unreachable";
@@ -69,6 +71,7 @@ async function overview(sql: Sql, userId: string): Promise<Reply> {
   }
   const busy = talks.filter((t) => t.state === "talking" || t.state === "dealt").length;
   const says = off === "lockdown" ? "Lockdown is on, so BeeZilla isn't on the Hive."
+    : off === "not_linked" ? "Link this computer to your BeeZilla account first. The Hive needs to know there is an account, and never learns whose."
     : off === "unreachable" ? "The Hive can't be reached right now. BeeZilla tries again by itself."
     : off === "paused" ? "BeeZilla is paused."
     : asks.length ? (asks.length === 1 ? "BeeZilla has a question for you." : `BeeZilla has ${asks.length} questions for you.`)
