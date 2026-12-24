@@ -235,11 +235,17 @@ check("a piece for a skill: the question says what comes back for it, and is ris
 await round(QUE); await round(PIP);
 const q6 = await answer(PIP, "swap");
 check("the other one sees every word of the skill they'd give", q6?.leaves[0]?.text.includes("Pull the ends apart") === true && /^Shall I swap your “Folding paper boats” for “/.test(q6!.title), q6);
-await round(PIP); await round(QUE); await round(PIP); await round(QUE); await round(PIP);
+// The first try comes wrapped, and lacks something: the maker sees that before it goes.
+model.next.set("work", [JSON.stringify({ poster_line: "Six folds, one sheet, and the pond is yours. Bring a boat you made yourself, race it to the far side, and stay for cake." })]);
+model.next.set("check", [JSON.stringify({ asked: ["one line", "the boat race", "the day"], missing: ["the day of the race"], good: 72, safe: true, about: "A line for a poster.", words: "poster line", why: "It doesn't say when." })]);
+await round(PIP); await round(QUE);
+check("what they asked for and isn't in it goes in with the next try", /This is missing: the day of the race\. It doesn't say when\.$/.test(steps("work").at(-1)!.prompt) && steps("check").at(-2)!.prompt.includes("Six folds, one sheet") && !steps("check").at(-2)!.prompt.includes("poster_line"), steps("work").at(-1)!.prompt.slice(-200));
+await round(PIP); await round(QUE); await round(PIP);
 const pips = (await listSkills(sql, PIP)).find((s) => s.source === "hive"), ques = (await listSkills(sql, QUE)).find((s) => s.source === "hive");
 check("both have what was agreed, and nobody paid", pips?.kind === "work" && ques?.kind === "skill" && (await skillById(sql, QUE, ques.id))!.body === (await skillById(sql, PIP, boats.id))!.body && (await all(PIP)) === 100 && (await all(QUE)) === 100, [pips, ques, (await A.talksOf(sql, QUE)).map((x) => [x.state, x.outcome])]);
 
 // ── drawings, and what else a piece may not be ───────────────────────────
+check("a piece is taken out of what a model wrapped it in, and nothing else is", G.unwrapped('{"newsletter": "Dear all,\\nhello"}') === "Dear all,\nhello" && G.unwrapped('```json\n{"text": "Hello"}\n```') === "Hello" && G.unwrapped("```md\n# Hi\n```") === "# Hi" && G.unwrapped('{"name": "a", "price": "b"}') === '{"name": "a", "price": "b"}' && G.unwrapped("[1, 2]") === "[1, 2]" && G.unwrapped("Plain words.") === "Plain words.");
 const svg = (inside: string, on = "") => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"${on}>${inside}</svg>`;
 check("a plain drawing is a piece", G.pieceNo(svg('<title>A boat</title><g fill="url(#a)"><path d="M 100 200 300 400"/><text x="1" y="2">Boat race</text></g>')) === null);
 for (const [what, body] of [

@@ -365,8 +365,15 @@ export function pieceNo(body: string): string | null {
   if (/!\[[^\]]{0,300}\]\(/.test(body)) return "It loads a picture from somewhere else.";
   return null;
 }
-/** The words without the marks around them when all of it stands between ``` marks. */
-const unwrapped = (text: string): string => clean(/^```[\w-]*\n([\s\S]*?)\n```$/.exec(text.trim())?.[1] ?? text, WHOLE);
+/** The piece without what a model wrapped it in: ``` marks around all of it, or {"newsletter": "…"}, because it answers everything else in JSON. */
+export function unwrapped(text: string): string {
+  const inner = /^```[\w-]*\n([\s\S]*?)\n```$/.exec(text.trim())?.[1] ?? text;
+  try {
+    const only = Object.values(JSON.parse(inner) as Record<string, unknown>);
+    if (inner.trim().startsWith("{") && only.length === 1 && typeof only[0] === "string") return clean(only[0], WHOLE);
+  } catch { /* it isn't wrapped like that */ }
+  return clean(inner, WHOLE);
+}
 
 const eights = (text: string): string[] => { const w = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []; return w.length < 8 ? [] : w.slice(7).map((_, i) => w.slice(i, i + 8).join(" ")); };
 /** Is the person's own method in there? A stranger may ask for "a text, with the full way you make it": that is another sale. */
@@ -418,7 +425,12 @@ export async function makePiece(r: Round, t: OwnTalk, g: Goal, d: DealView): Pro
     if (wrong) continue;
     const c = await r.think(askPiece({ title: g.title, body: g.body, theirs: true }, { title: g.title, body }, [], true), { maxTokens: 400 });
     if (!c) return wait();
-    if (c.json.safe !== true || !(Number(c.json.good) >= 60)) { wrong = shorten(c.json.why, 300, false) || "It isn't what they asked for."; continue; }
+    // Something they asked for isn't in it: then it goes in, for as long as there is a try left.
+    const missing = (Array.isArray(c.json.missing) ? c.json.missing : []).map((m) => shorten(m, 80, false)).filter(Boolean).slice(0, 8);
+    if (c.json.safe !== true || !(Number(c.json.good) >= 60) || (missing.length && tries < TRIES - 1)) {
+      wrong = [missing.length ? `This is missing: ${missing.join("; ")}.` : "", shorten(c.json.why, 300, false)].filter(Boolean).join(" ") || "It isn't what they asked for.";
+      continue;
+    }
     // Off, and never in a turn: it is something they made, not a way of working.
     const saved = await saveSkill(r.sql, r.userId, { title: g.title, about: "Made for someone on the Hive.", body, source: "yours", kind: "work", topic: g.topic, fingerprint: mark, active: false });
     await r.tell("made", "Made the piece you said yes to. You can read it with your skills.", { goal: g.id, talk: t.id });
