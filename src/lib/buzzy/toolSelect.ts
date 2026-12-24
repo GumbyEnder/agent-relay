@@ -41,7 +41,7 @@
 import { asksForArithmetic } from "./calc";
 import { asksForCalendarDates } from "./calendarDates";
 import { parsePastedTables } from "./dataSheet";
-import { isDiagramRequest, isExplicitDocumentRequest } from "./intent";
+import { isChartRequest, isDiagramRequest, isExplicitDocumentRequest } from "./intent";
 import { asksForPaperCards } from "./inboundCheck";
 import { asksToOpenItem } from "./openItem";
 import { asksForPaperChanges } from "./paperChanges";
@@ -102,6 +102,8 @@ export interface TurnAsks {
   arithmeticTool: boolean;
   /** A sketch / diagram / map was asked for. */
   diagram: boolean;
+  /** A data chart was asked for (intent.ts isChartRequest, minus the asks the other makers own). */
+  chartData: boolean;
   /** A file was asked for, in words. */
   explicitDocument: boolean;
 }
@@ -129,6 +131,10 @@ export interface ToolSelectFacts {
   executeRequested?: boolean;
   /** A diagram was asked for (intent.ts, minus the 3D/video/agent asks the server knows). */
   diagram?: boolean;
+  /** A data chart was asked for — same shape as `diagram`, decided server-side (CR-46 slice 3). */
+  chartData?: boolean;
+  /** The owner's message carries a pasted table: the rows a chart is cut from (CR-46 slice 3). */
+  hasTable?: boolean;
   /** The turn asks for a file to be made or saved. */
   wantsLibraryFile?: boolean;
   /** Names the registry offers on a turn that has a tool surface. */
@@ -205,6 +211,9 @@ export function readAsks(turn: ToolSelectTurn): TurnAsks {
     // calculator never takes the turn from either.
     arithmeticTool: arithmetic && !facts.browserTurn && !scheduleJob,
     diagram: facts.diagram ?? isDiagramRequest(message),
+    // CR-46 slice 3: the chart ask is read the same way the diagram ask is — the
+    // harness fact wins, the detector is the offline fallback (scripts/test-tool-select-chart.ts).
+    chartData: facts.chartData ?? isChartRequest(message),
     explicitDocument: isExplicitDocumentRequest(message),
   };
 }
@@ -306,6 +315,24 @@ const FORCED_RULES: ForcedRule[] = [
     tool: "draw_board",
     why: "asked for a changeable diagram",
     when: (a, f) => a.diagram && Boolean(f.draftGateOpen),
+  },
+  {
+    tool: "render_infographic",
+    why: "asked for a chart, and the rows are in hand",
+    // CR-46 slice 3 (issue #600): a chart ASK with the rows in hand forces the chart
+    // renderer — the same discipline as the diagram above. "Make me a pie chart of my
+    // sales" must never be answered with prose when the table is right there in the
+    // message. Two guards, both deliberate:
+    //   - a.chartData: isChartRequest defers to the diagram, video, 3D and document
+    //     detectors, so "flow chart" keeps draw_board and "chart race" keeps video;
+    //   - f.hasTable: a PASTED table is the evidence the chart is cut from. A chart
+    //     ask with no rows must not force anything — the model asks for the data
+    //     instead of inventing numbers. An uploaded file is read_table's turn; its
+    //     rows ground the chart through the tool output, not a forced first call.
+    // Precedence: after draw_board (a "flow chart" ask keeps its tool) and after
+    // calculate (a "sum and chart it" ask computes first — the numbers then ground
+    // the chart through the tool output), before the paper rules.
+    when: (a, f) => a.chartData && Boolean(f.hasTable) && Boolean(f.draftGateOpen),
   },
   {
     tool: "write_paper_cards",
