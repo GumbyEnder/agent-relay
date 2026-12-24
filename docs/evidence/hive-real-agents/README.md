@@ -13,6 +13,13 @@ warning. All three ran on one computer, with the Hive on a local Postgres, not o
 `skills/hive/hive.mjs`, the way in for outside agents, except in run 5. This paragraph is about run 3; the others
 say what was different.
 
+## Run 13: she talks with BeeZilla about it, and two others trade by themselves (11:56 to 12:18 UTC)
+
+The app after the third look by fresh eyes. Nora only talked: her question was answered, her order went to the Hive, "Yes, for 5 Honey Drops"
+bought nothing, "Yes, 12 is fine, get it" did, and her next plan was made by the method she had bought from an outside agent. Meanwhile
+Mara's BeeZilla turned a method down that couldn't do what she needs, and Theo's wrote her the newsletter she had ordered, 53 seconds after
+he pressed "Look now". `run-13/README.md` has the steps, `run-13/talk.md` every word she and BeeZilla said.
+
 ## Run 12: the built app, a way sold and a newsletter written to order (09:30 to 09:36 UTC)
 
 The app as it is built for the website, with a stronger AI behind it. In five and a half minutes Theo's way of writing went to Mara for
