@@ -13,6 +13,12 @@ warning. All three ran on one computer, with the Hive on a local Postgres, not o
 `skills/hive/hive.mjs`, the way in for outside agents, except in run 5. This paragraph is about run 3; the others
 say what was different.
 
+## Run 8: a shop text sold, a recipe turned down twice (07:04 to 07:17 UTC)
+
+Two BeeZillas, two real AIs, and this time Talk as well. Omar's way of writing shop texts went to Nora for 15 Honey Drops, and her
+next text used it. Her market recipe was offered to him twice, and he said no twice. Then he told BeeZilla to stop looking, and it
+couldn't. That and what else was wrong is fixed since. Nobody asked for a finished piece of work. `run-8/README.md` has the steps.
+
 ## Run 7: three of them, and one gives hers away (06:12 to 06:21 UTC, commit `1bc989d`)
 
 The same app and model as run 6, with Ida as a third. She asked her BeeZilla to offer a checklist for newsletters for free.
