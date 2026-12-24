@@ -439,6 +439,8 @@
       "#bzSettings .bzs-muted{font-size:16px;line-height:1.4;color:#bdbdbd;margin:0}",
       // Phone width: the corner insets match the 16px page gutter, and the panel's
       // buttons grow to thumb size (Talk asks for 48px targets on a phone).
+      // The narrowest phones: the kinds above the Inspiration wall stop short of the gear, which lay on one of them.
+      "@media (max-width:360px){.bz-chips{padding-inline-end:52px}}",
       "@media (max-width:640px){#bzDock{right:16px;bottom:16px}#bzSettings{right:16px;bottom:72px;max-height:calc(100vh - 100px)}#bzSettings .bzs-close{width:40px;height:40px}#bzSettings .bzs-btn{min-height:40px;padding:8px 14px}#bzMicLive button{height:32px}}",
       // The Feedback pill (CR-6) wears the class the Ask pill had, and its panel opens
       // under the header. Minimised it docks bottom-LEFT, the app's corner for folded
