@@ -22,6 +22,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 
 const { summarizeSessionNow } = await import("../src/lib/buzzy/sessions");
 const { onTheirAi, theirAiRunner, OwnKeyUnusable } = await import("../src/lib/buzzy/theirAi");
+// Keys are only sealed with a real secret.
+process.env.BZ_KEY_SEAL_SECRET = "test-only-seal-secret-for-lockdown-labels";
 const { ownKeyFor, overrideFor, sealSecret } = await import("../src/lib/buzzy/userKeys");
 const { chatCompletion, withSameModelOnly } = await import("../src/lib/buzzy/llm");
 

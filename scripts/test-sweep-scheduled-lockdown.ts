@@ -10,6 +10,8 @@ process.env.BZ_CHAT_KEY = "local-test";
 globalThis.fetch = (async () => { throw new Error("no network in this test"); }) as typeof fetch;
 
 const { runScheduledJob } = await import("../src/lib/buzzy/scheduledRun");
+// Keys are only sealed with a real secret.
+process.env.BZ_KEY_SEAL_SECRET = "test-only-seal-secret-for-scheduled-lockdown";
 const { sealSecret } = await import("../src/lib/buzzy/userKeys");
 const { sameModelOnly, usingOwnKey } = await import("../src/lib/buzzy/llm");
 type Turn = Parameters<typeof runScheduledJob>[2]["turn"];
