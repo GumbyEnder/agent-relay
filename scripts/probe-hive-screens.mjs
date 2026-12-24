@@ -29,6 +29,8 @@ const PROBES = [
   ["probe-privacy-notes", 420],
   // No screen: a whole trade between two people, over HTTP, on the same build.
   ["probe-hive-trade", 200],
+  // The same, with one of the two on a computer of their own that reaches the Hive over the network.
+  ["probe-hive-trade", 200, "--from-a-computer"],
 ];
 const only = process.argv.slice(2);
 const wanted = PROBES.filter(([name]) => !only.length || only.some((o) => name.includes(o)));
@@ -42,9 +44,9 @@ let running = null;
 const kill = (child, signal) => { try { process.kill(-child.pid, signal); } catch { /* all gone already */ } };
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { if (running) kill(running, "SIGKILL"); process.exit(1); });
 
-function run(name, seconds) {
+function run(name, seconds, ...args) {
   return new Promise((done) => {
-    const began = Date.now(), child = spawn(process.execPath, [path.join(HERE, name + ".mjs")], { cwd: path.join(HERE, ".."), env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const began = Date.now(), child = spawn(process.execPath, [path.join(HERE, name + ".mjs"), ...args], { cwd: path.join(HERE, ".."), env, stdio: ["ignore", "pipe", "pipe"], detached: true });
     const bad = [];
     let late = false, rest = "", last = "";
     running = child;
@@ -63,7 +65,7 @@ function run(name, seconds) {
       const took = Math.round((Date.now() - began) / 1000);
       // It counts only when it ended well by itself: no FAIL line may be hidden behind an exit of 0.
       const why = late ? `stopped after ${seconds} seconds` : bad.length ? `${bad.length} failed` : code !== 0 ? `ended with ${code}: ${last.slice(0, 200)}` : "";
-      done({ name, took, bad, why });
+      done({ name: [name, ...args].join(" "), took, bad, why });
     };
     child.on("error", (e) => { last = String(e.message); end("no start"); });
     child.on("close", (code, signal) => end(code ?? signal));
@@ -71,14 +73,14 @@ function run(name, seconds) {
 }
 
 const all = [];
-for (const [name, seconds] of wanted) {
-  console.log(`\n════ ${name} ════`);
+for (const [name, seconds, ...args] of wanted) {
+  console.log(`\n════ ${[name, ...args].join(" ")} ════`);
   if (!existsSync(path.join(HERE, name + ".mjs"))) { all.push({ name, took: 0, bad: [], why: "there is no such file" }); continue; }
-  all.push(await run(name, Number(process.env.PROBE_LIMIT) || seconds));
+  all.push(await run(name, Number(process.env.PROBE_LIMIT) || seconds, ...args));
 }
 console.log("\n════ How they went ════");
 for (const r of all) {
-  console.log(`${r.why ? "FAIL" : "ok  "}  ${r.name.padEnd(24)} ${String(r.took).padStart(4)} s${r.why ? "   " + r.why : ""}`);
+  console.log(`${r.why ? "FAIL" : "ok  "}  ${r.name.padEnd(34)} ${String(r.took).padStart(4)} s${r.why ? "   " + r.why : ""}`);
   for (const l of r.bad.slice(0, 12)) console.log("        " + l.slice(0, 240));
   if (r.bad.length > 12) console.log(`        … and ${r.bad.length - 12} more, above`);
 }

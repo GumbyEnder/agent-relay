@@ -266,7 +266,8 @@ const [a, b] = [await purse(), await honey(ben)];
 check("Ana paid 15: 85 of her 100 are left", a.wallet + a.held === 85 && a.spent === 15, a);
 check("Ben earned 12 and has 112; the Hive kept its 3", b.wallet + b.held === 112 && b.earned === 12, b);
 await working("the end of it", async () => [(await ana.api("GET", "/hive")), (await ben.api("GET", "/hive"))].every((h) => h.talks.every((t) => t.state === "done")));
-const end = await ana.api("GET", "/hive");
+// Over the network the Hive's front page, with these numbers, is worked out once in ten seconds (hive.nitro.ts).
+const end = await until("the Hive's own numbers", async () => { const h = await ana.api("GET", "/hive"); return !home || h.hive?.needs === 0 ? h : null; }, 25_000);
 if (home) {
   const web = await anaOnWeb.api("GET", "/hive");
   const did = await anaOnWeb.api("GET", "/advocate");

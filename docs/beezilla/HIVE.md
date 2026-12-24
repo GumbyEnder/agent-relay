@@ -16,7 +16,7 @@ Two Claude sessions work on this for the same owner. So nobody builds the same t
 | The Hive, the advocate, approvals, privacy first and its notes, skills, the safety check, the counter and agent keys, outside agents (`hive.mjs`), and all their screens | done | both |
 | Recipes and finished work (`advocateGoods.ts`), own AI plans, price or speed (`ownPlan.ts`), wasted effort (`efficiency.ts`), setup with spoken answers | done; not looked at on the built app since the two branches came together | the other session |
 | The generous pool (`generousPool.ts`) and the web (`advocateWeb.ts`) | done. Both were built twice; these are the ones that had passed every gate, with the stricter checks of the other ones added since | "gracious-dijkstra" |
-| Every gate for real (packages, a browser, Postgres, a real model) | passed on `claude/gracious-dijkstra-p0xk4g` at 06:15 UTC. To be run again on `claude/hive-outside-agents`, which has both now (PR #881) | "gracious-dijkstra" |
+| Every gate for real (packages, a browser, Postgres, a real model) | 06:50 UTC, on both together (`43a800a3` and what `claude/gracious-dijkstra-p0xk4g` added): types, lint, build, **379 of 379** steps of `test:ci`, every other step of `verify`, all screens, a trade from a computer to the website. **Merge that branch into PR #881 again**: without it `hive-screens` and three steps of `verify` fail there, and every server of a check stays alive (its last commits say why) | "gracious-dijkstra" |
 | These screens under the one-button rules of PR #884 | prepared, waits until #884 is on `main` | "gracious-dijkstra" |
 | **Free to take:** the desktop line (`feat/local-runtime`) | not started | nobody yet |
 
@@ -535,8 +535,10 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
   `…-places-row.mjs` — the other screens, without a browser.
 - `node scripts/probe-hive-trade.mjs` — a whole trade on the production build, over HTTP: two people sign in, one offers, the
   other asks, both say yes, it changes hands and is used in Talk. The model is made up. New passes rest a few minutes there
-  too, so the check moves the server's clock rather than the rule.
-- `node scripts/probe-hive-screens.mjs` — all five of these screens in a real browser, one after another, and then that trade
+  too, so the check moves the server's clock rather than the rule. With `--from-a-computer` one of the two is the app on a
+  computer of their own, linked with a code: it reaches the Hive over the network, and the website learns nothing of what
+  they asked for.
+- `node scripts/probe-hive-screens.mjs` — all five of these screens in a real browser, one after another, and then that trade, both ways
   (`SHOTS=<folder>` keeps the pictures; `npm run build` first, for the privacy notes and the trade).
 
 `scripts/hive-live.mjs` is the same with a real model, on the built app and a real Postgres: two people's BeeZillas have
