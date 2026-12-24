@@ -217,7 +217,7 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
 :where(.bubble, .bz-digest, .draft-warning, .bzb-msg, .wb-hist-row) { --bz-cut: 10px; }
 /* A line that says something keeps its colour. */
 :where(.bubble.me, .session-card.active, .file-card, .follow-through-card, .bz-digest) { --cut-line: color-mix(in srgb, var(--bz-accent) 45%, #242424); }
-:where(.outward-confirm, .wb-sell-opt.wb-picked) { --cut-line: var(--bz-accent); }
+:where(.outward-confirm, .ask, .wb-sell-opt.wb-picked) { --cut-line: var(--bz-accent); }
 :where(.sh-warning, .sh-card-on, .sh-card:focus-within) { --cut-line: var(--sh-accent, var(--bz-accent)); }
 :where(.draft-ready-banner, .pp-confirm, .wb-nw-files) { --cut-line: var(--bz-status-green, #2e9e5b); }
 :where(.draft-warning) { --cut-line: #b8860b; }

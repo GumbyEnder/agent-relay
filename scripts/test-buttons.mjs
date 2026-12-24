@@ -143,9 +143,11 @@ const cut = /\.bz-cut, \.bz-cut-box \{\s*clip-path: polygon\(([^;]*)\);/.exec(sh
 check("a panel loses its top left and bottom right corners, and only those", !!cut &&
   cut[1].replace(/\s+/g, " ").replace(/var\(--bz-cut, 18px\)/g, "C") === "C 0, 100% 0, 100% calc(100% - C), calc(100% - C) 100%, 0 100%, 0 C");
 check("the line round it follows the cut", /\.bz-cut-box::after \{[\s\S]*?polygon\(evenodd,/.test(shapes));
+const panels = (/:where\(([^{}]*)\) \{\s*--c: var\(--bz-cut, 14px\);/.exec(shapes) || ["", ""])[1].split(",").map((s) => s.trim());
+check("one list says which boxes are panels", panels.length > 90, String(panels.length));
 for (const [what, sel] of Object.entries({ "Inspiration's cards": ".insp-card", "Orchestrate's nodes": ".pal-item", "the Library's cards": ".fw-card", "the board's floating bars": ".wb-toolbar", "the bar over chosen cards": ".wb-selbar",
   "what is said in Talk": ".bubble", "a finished file in Talk": ".file-card", "Code Monkey's steps": ".bzcm-slice", "the search window": ".bz-results", "the window you buy a recipe in": ".bz-modal" }))
-  check(`${what} are panels`, new RegExp(sel.replace(/[.]/g, "\\.") + "(?![\\w-])").test(shapes) || new RegExp(`${sel.slice(1)} bz-cut-box`).test(files.filter((f) => /\.(js|html)$/.test(f)).map(read).join("\n")), sel);
+  check(`${what} are panels`, panels.includes(sel) || new RegExp(`${sel.slice(1)} bz-cut-box`).test(files.filter((f) => /\.(js|html)$/.test(f)).map(read).join("\n")), sel);
 
 console.log(failed ? `\n${failed} of ${failed + passed} checks failed` : `buttons: ${passed} checks passed`);
 process.exit(failed ? 1 : 0);
