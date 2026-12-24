@@ -201,7 +201,7 @@ import {
   type TalkEvent,
 } from "./agentTalk";
 import { makeAgent, makeAgentOffer, madeMessage, MAKE_AGENT_MAX_PER_TURN, MAKE_AGENT_SENTENCE } from "./orchestrate";
-import { HIVE_LOCKDOWN_SENTENCE, HIVE_SENTENCE, HIVE_TOOL_MAX_PER_TURN, useTheHive, useTheHiveOffer } from "./hiveTools";
+import { HIVE_LOCKDOWN_SENTENCE, HIVE_SENTENCE, HIVE_TOOL_MAX_PER_TURN, doTheHive, theHiveOffer } from "./hiveTools";
 import { skillsForTurn } from "./skills";
 import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, isChartRequest, videoAsk, videoSourceReference, producesDeliverable, conversationAsksForWrittenMessage, spokenLengthSeconds } from "./intent";
 import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoard";
@@ -1385,7 +1385,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const wantsLibraryFile = isFileRequest(message);
   // Is this about the Hive (hiveTools.ts)? "Find a better way to make my infographics" asks for a way, not
   // for an infographic, so no maker, question or draft takes the turn. Read outside anything pasted.
-  const hiveTurn = useTheHiveOffer({
+  const hiveTurn = theHiveOffer({
     agent: req.agent, message: personWordsOutsidePaste(message) ?? message, lockdown: req.privacy === "lockdown",
     lastReply: String([...history].reverse().find((h) => h.role === "assistant")?.content ?? ""),
     spoken: surface === "voice" && !!req.speech && voiceAvailable(),
@@ -5471,7 +5471,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           }
           if (tc.name === "use_the_hive") {
             // The person's own words decide (hiveTools.ts): what the model says they said is not an answer.
-            const done = await useTheHive(sql, userId, content, { message, lastReply: lastReplyText, lockdown });
+            const done = await doTheHive(sql, userId, content, { message, lastReply: lastReplyText, lockdown });
             const text = clampResult("use_the_hive", done.message);
             return { message: text, bytes: text.length, ...(done.errorCode ? { errorCode: done.errorCode } : {}) };
           }

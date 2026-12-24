@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-this-alias -- a stand-in for the DOM: a node keeps itself for the getters of the objects it hands out */
 // The Hive page (public/buzzy/hive.{html,css,js}) without a browser. Two parts:
 //   1. The honeycomb's sums: no two cells over each other, what belongs together touching, nothing outside
 //      its box at any width, and every line of words narrower than the hexagon is at that height.
@@ -444,7 +445,7 @@ for (const [kind, [says, more, act, sections]] of Object.entries(SAYS)) {
 { // strangers' words
   const evil = '<img src=x onerror=alert(1)><b>hi</b>';
   const p = await page("busy", { change: (w) => { w.talks[1].last.say = evil; w.messages.t_free = { ...w.messages.t_free, messages: [{ seq: 1, from: "them", kind: "say", say: evil }] }; w.asks[0].riskWord = evil; w.asks[0].id = 'x"><script>'; w.around = [{ ...w.around[0], title: evil }]; } });
-  p.$('[data-talk="t_free"]').click(); await p.settle(); p.$(".hv-x").click; await p.press("Look around the Hive");
+  p.$('[data-talk="t_free"]').click(); await p.settle(); await p.press("Look around the Hive");
   ok(p.text(".hv-bubble").includes(evil) && p.all("img").every((i) => !i.attrs.onerror) && !p.all("b").some((b) => b.textContent === "hi"), "words from a stranger stay words");
   const things = [".hv-cell", ".hv-ask", ".hv-line", ".hv-card", ".hv-skill", "#hvDid li"].filter((s) => !p.all(s).length || !p.all(s).every((n) => n.classList.contains("hv-more") || (n.draggable && JSON.parse(n.attrs["data-bz-card"]).title)));
   ok(!things.length, "every thing on the page can be dragged to the Idea Board", things);

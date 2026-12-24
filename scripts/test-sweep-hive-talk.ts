@@ -58,7 +58,7 @@ const H = await import("../src/lib/buzzy/hiveTools");
 const sql = await getSql();
 
 // ── when it is there ─────────────────────────────────────────────────────
-const why = (message: string, more: Record<string, unknown> = {}) => H.useTheHiveOffer({ message, ...more }).why;
+const why = (message: string, more: Record<string, unknown> = {}) => H.theHiveOffer({ message, ...more }).why;
 const reads: Array<[string, string | null]> = [
   ["Find a better way to do my invoices", "find"], ["is there a faster way to make our weekly report?", "find"], ["Can you find me a skill for product videos?", "find"],
   ["I want you to look into a quicker way to make infographics", "find"], ["Look for an easier way to write job ads", "find"],
@@ -71,7 +71,7 @@ const reads: Array<[string, string | null]> = [
 for (const [m, want] of reads) check(`“${m}” → ${want ?? "not about it"}`, why(m) === want, String(why(m)));
 check("a yes is about the Hive only right after a question from it", why("yes please", { lastReply: "On the Hive someone offers “X”. Shall I take it?" }) === "answer" && why("yes please", { lastReply: "Shall I write the letter?" }) === null);
 check("only BeeZilla's own written turn", why("Find a better way to do my invoices", { agent: { id: "x" } }) === null && why("Find a better way to do my invoices", { spoken: true }) === null);
-const locked = H.useTheHiveOffer({ message: "Find a better way to do my invoices", lockdown: true });
+const locked = H.theHiveOffer({ message: "Find a better way to do my invoices", lockdown: true });
 check("never in Lockdown, and it is said", !locked.offer && locked.lockdown);
 
 // ── a yes, a no, and everything in between ───────────────────────────────
@@ -89,7 +89,7 @@ const shownOne = `On the Hive I found something. **${one.title}**: shall I?`;
 const shownTwo = `One question from the Hive: ${two.title}. Others would see: “Looking for a better way to make a logo from one sentence.” Is that all right?`;
 
 let answered: Array<[string, string]> = [];
-let asked: Array<{ side: string; words: string }> = [];
+const asked: Array<{ side: string; words: string }> = [];
 const waiting = [one, two];
 const fake: typeof H.hiveDoes = {
   askForGoal: async (_s, _u, q) => { asked.push(q); return q.words.includes("secret") ? { ok: false, code: "gives_away", error: "I can't put that on the Hive." } : { ok: true, says: "I'm on it." }; },
@@ -99,7 +99,7 @@ const fake: typeof H.hiveDoes = {
 };
 const say = async (message: string, lastReply: string, args: Record<string, unknown> = { action: "answer", yes_or_no: "yes", which: one.title }, lockdown = false) => {
   answered = [];
-  return H.useTheHive(sql, "u_talk", args, { message, lastReply, lockdown }, fake);
+  return H.doTheHive(sql, "u_talk", args, { message, lastReply, lockdown }, fake);
 };
 let r = await say("yes", shownOne);
 check("a yes to the question just asked goes through, once", answered.join() === "ap_1,yes" && !r.errorCode);

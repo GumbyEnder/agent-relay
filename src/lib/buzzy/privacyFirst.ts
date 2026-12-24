@@ -37,8 +37,8 @@ export interface PrivateFind { topic: PrivateTopic; /** The words that gave it a
 function fold(text: string): string {
   // Most text is plain: only the letters that need it are looked at one by one.
   return text.toLowerCase().length === text.length
-    ? text.toLowerCase().replace(/[^\x00-\x7f]/g, plainLetter)
-    : text.replace(/[^\x00-\x7f]|[A-Z]/g, plainLetter);
+    ? text.toLowerCase().replace(/[\u0080-\uffff]/g, plainLetter)
+    : text.replace(/[\u0080-\uffffA-Z]/g, plainLetter);
 }
 const LETTERS = new Map<string, string>();
 function plainLetter(c: string): string {

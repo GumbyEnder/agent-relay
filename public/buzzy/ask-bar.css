@@ -64,6 +64,7 @@ html.bz-ask-loose header.bz-chrome-head:has(#bzChrome) { top: calc(-1 * var(--bz
   align-items: center;
   justify-content: center;
   width: auto;
+  max-width: 100%;
   min-width: 100px;
   min-height: 48px;
   margin: 0;
@@ -103,7 +104,7 @@ html.bz-ask-loose header.bz-chrome-head:has(#bzChrome) { top: calc(-1 * var(--bz
 .bzq .bzq-x svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: square; }
 
 /* ── The details: why, exactly what others would see, the price, the risk ── */
-.bzq .bzq-more { display: grid; gap: 14px; }
+.bzq .bzq-more { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .bzq .bzq-why { font-size: 18px; color: #EFEFEF; overflow-wrap: anywhere; }
 .bzq .bzq-h { margin-bottom: 6px; font-weight: 700; color: #FFFFFF; }
 /* What would leave is on paper, like a page about to be sent. */
@@ -113,13 +114,13 @@ html.bz-ask-loose header.bz-chrome-head:has(#bzChrome) { top: calc(-1 * var(--bz
 .bzq .bzq-sheet dd:last-child { margin-bottom: 0; }
 .bzq .bzq-small { margin-top: 6px; font-size: 16px; color: #CFCFCF; }
 .bzq .bzq-facts { display: flex; flex-wrap: wrap; gap: 8px 32px; }
-.bzq .bzq-facts li { display: flex; align-items: center; gap: 10px; }
+.bzq .bzq-facts li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .bzq .bzq-facts span.k { color: #CFCFCF; }
 .bzq .bzq-facts b { font-weight: 700; color: #FFFFFF; }
 .bzq .bzq-bad { font-weight: 600; color: #FFB4AB; }
 
 /* The risk: the number, ten ticks and a word. Yellow, never a mode's green or red. */
-.bzq-risk { display: inline-flex; align-items: center; gap: 9px; white-space: nowrap; }
+.bzq-risk { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 9px; white-space: nowrap; }
 .bzq-risk b { min-width: 1.1em; font-size: 20px; font-weight: 800; line-height: 1; color: #FFFFFF; }
 .bzq-risk em { font-style: normal; color: #EFEFEF; }
 .bzq-ticks { display: inline-flex; gap: 2px; }

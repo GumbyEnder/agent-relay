@@ -137,7 +137,7 @@ export interface ToolSelectFacts {
   hasTable?: boolean;
   /** The turn asks for a file to be made or saved. */
   wantsLibraryFile?: boolean;
-  /** Their words are about the Hive beyond a doubt (hiveTools.ts useTheHiveOffer). */
+  /** Their words are about the Hive beyond a doubt (hiveTools.ts theHiveOffer). */
   hiveSure?: boolean;
   /** Names the registry offers on a turn that has a tool surface. */
   candidates?: string[];

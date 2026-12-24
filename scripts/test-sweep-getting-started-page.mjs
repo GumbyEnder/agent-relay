@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-this-alias -- a stand-in for the DOM: a node keeps itself for the getters of the objects it hands out */
 /**
  * The getting-started page itself (public/buzzy/getting-started.js), run on a small stand-in for the
  * browser's document: that every step draws, that talking presses the same buttons as a finger, that Open

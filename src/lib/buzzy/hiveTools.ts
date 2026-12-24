@@ -2,7 +2,7 @@
  * The Hive in a conversation: "find a better way to…", "sell my way of…", "what are you waiting for me on?"
  *
  * One tool, use_the_hive, offered on BeeZilla's own written turn when the person's words are about it
- * (useTheHiveOffer), never otherwise. Asking for it is itself the go-ahead (owner, 2026-12-23: "if they
+ * (theHiveOffer), never otherwise. Asking for it is itself the go-ahead (owner, 2026-12-23: "if they
  * say, 'I want you to look into…' We're just going to immediately say, I'm on it."), so `find` starts at
  * once. What leaves the account still goes through approvals.ts like everything else.
  *
@@ -65,7 +65,7 @@ export interface HiveTurn {
  * spoken turn on the voice lane has no tools. `lastReply` is what BeeZilla said just before: "yes, do that"
  * is about the Hive only when that was. In Lockdown it is never offered and `lockdown` says to explain.
  */
-export function useTheHiveOffer(input: { agent?: unknown; message: string; lastReply?: string | null; spoken?: boolean; lockdown?: boolean }): HiveTurn {
+export function theHiveOffer(input: { agent?: unknown; message: string; lastReply?: string | null; spoken?: boolean; lockdown?: boolean }): HiveTurn {
   const no: HiveTurn = { offer: false, lockdown: false, why: null, sure: false };
   if (input.agent || input.spoken) return no;
   const m = plain(input.message).slice(0, 2000);
@@ -176,7 +176,7 @@ function questionBlock(asks: readonly Ask[]): string {
   ].filter(Boolean).join("\n")).join("\n\n"), { label: "questions waiting for the person" });
 }
 
-export async function useTheHive(
+export async function doTheHive(
   sql: Sql, userId: string,
   args: { action?: unknown; what?: unknown; which?: unknown; yes_or_no?: unknown },
   turn: { message: string; lastReply?: string | null; lockdown?: boolean },

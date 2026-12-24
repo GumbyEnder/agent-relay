@@ -43,3 +43,7 @@
     display: inline-flex; align-items: center; min-height: 44px; padding: 0 0.1rem; font-size: 1rem;
   }
 }
+@media (max-width: 400px) {
+  /* The agents' strip and the gear take 90px of the 360: the tab you are on, Hive and More still fit. */
+  .bz-tabrow { gap: 2px 11px; margin-inline: 0.25rem; }
+}

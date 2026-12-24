@@ -38,7 +38,7 @@ function el(tag, text = "", attrs = {}) {
   const n = {
     tagName: tag.toUpperCase(), children: [], parentNode: null, attrs: { ...attrs }, own: text, on: {}, hidden: false, tabIndex: -1, style: {}, cls: new Set((attrs.class || "").split(" ").filter(Boolean)),
     get className() { return [...n.cls].join(" "); }, set className(v) { n.cls = new Set(v.split(" ").filter(Boolean)); },
-    classList: { contains: (c) => n.cls.has(c), toggle: (c, on) => { on ? n.cls.add(c) : n.cls.delete(c); } },
+    classList: { contains: (c) => n.cls.has(c), toggle: (c, on) => { if (on) n.cls.add(c); else n.cls.delete(c); } },
     get textContent() { return n.own + n.children.map((c) => c.textContent).join(""); }, set textContent(v) { n.children = []; n.own = String(v); },
     set innerHTML(_v) { /* the arrow */ },
     get firstChild() { return n.children[0] || null; }, get lastElementChild() { return n.children[n.children.length - 1] || null; },

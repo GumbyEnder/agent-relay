@@ -263,13 +263,14 @@ await page.evaluate(() => window.BeeZillaWhiteboard.current().addCard({ kind: "n
 await page.waitForTimeout(500);
 const mine = (await look(page)).cards.find((c) => !["chat", "howitworks"].includes(c.id) && !moved.cards.some((m) => m.id === c.id));
 await page.mouse.move(mine.l + 40, mine.t + 14);
+const held = await page.evaluate(([x, y]) => { const n = document.elementFromPoint(x, y); return n && n.tagName + "." + n.className; }, [mine.l + 40, mine.t + 14]);
 await page.mouse.down();
 await page.mouse.move(moved.notes[0].l + 60, moved.notes[0].t + 30, { steps: 10 });
 await page.mouse.up();
 await page.waitForTimeout(200);
 v = await look(page);
 await shot(page, "5-steps-aside-1366");
-check("a card put where the note is: the note steps aside", v.cards.find((c) => c.id === mine.id).l < moved.notes[0].r && !v.cards.some((c) => over(c, v.notes[0])), JSON.stringify({ card: v.cards.find((c) => c.id === mine.id), note: v.notes[0] }));
+check("a card put where the note is: the note steps aside", v.cards.find((c) => c.id === mine.id).l < moved.notes[0].r && !v.cards.some((c) => over(c, v.notes[0])), JSON.stringify({ was: mine, held, card: v.cards.find((c) => c.id === mine.id), note: v.notes[0] }));
 await page.evaluate(() => window.BeeZillaWhiteboard.current().fit());
 await page.waitForTimeout(500);
 v = await look(page);

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-this-alias -- a stand-in for the DOM: a node keeps itself for the getters of the objects it hands out */
 /**
  * A page small enough to read: just the parts of the DOM that BeeZilla's own scripts use, and a clock a test
  * can turn. It draws nothing, so it can't say how something looks (that is what the probe-*.mjs browser
