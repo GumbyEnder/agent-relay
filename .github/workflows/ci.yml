@@ -875,6 +875,18 @@ jobs:
         env:
           SHOTS: ${{ github.workspace }}/hive-shots
         run: node scripts/probe-hive-screens.mjs
+      # For whoever builds this without a browser or a way to fetch artifacts. Goes when the screens are settled.
+      - name: Small copies of the pictures, in the log
+        if: always()
+        run: |
+          node --input-type=module -e '
+          import { chromium } from "playwright"; import fs from "node:fs"; import path from "node:path";
+          const all = []; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) e.isDirectory() ? walk(path.join(d, e.name)) : /png$/.test(e.name) && all.push(path.join(d, e.name)); }; walk("hive-shots");
+          const b = await chromium.launch(); const p = await b.newPage();
+          for (const f of all.sort()) { const data = "data:image/png;base64," + fs.readFileSync(f).toString("base64");
+            const out = await p.evaluate(async (src) => { const i = new Image(); i.src = src; await i.decode(); const w = Math.min(i.width, 900), h = Math.min(Math.round(i.height * w / i.width), 2600), c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d").drawImage(i, 0, 0, w, Math.round(i.height * w / i.width)); return c.toDataURL("image/webp", 0.55); }, data);
+            console.log("PIC " + path.relative("hive-shots", f) + " " + out.split(",")[1]); }
+          await b.close();'
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@v7
