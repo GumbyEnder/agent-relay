@@ -417,6 +417,7 @@
       "#bzSettings .bzs-name + .bzs-row,#bzSettings .bzs-email + .bzs-row,#bzSettings .bzs-row + .bzs-row{margin-top:12px}",
       "#bzSettings .bzs-row > .bzs-btn,#bzSettings .bzs-row > a.bzs-link{flex:0 0 auto;white-space:nowrap}",
       "#bzSettings .bzs-row > .bzs-muted{flex:1 1 auto;min-width:0}",
+      "@media (max-width:360px){#bzSettings .bzs-row{flex-wrap:wrap}#bzSettings .bzs-row > .bzs-muted{flex:1 1 9em}}",   // a wide font pushed Log out over the edge
       "#bzSettings a.bzs-link{display:inline-flex;align-items:center;min-height:44px;color:var(--bzag-text, var(--bz-accent));text-decoration:none;font-size:16px;font-weight:600;white-space:nowrap}",
       "#bzSettings a.bzs-link:hover{text-decoration:underline}",
       "#bzSettings .bzs-btn{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:0;min-width:0;margin:0;box-shadow:none;padding:6px 12px;border-radius:8px;border:1px solid #333;background:#1b1b1b;color:#e8e8e8;font:inherit;font-size:13px;font-weight:600;text-decoration:none;cursor:pointer}",
@@ -440,7 +441,7 @@
       // Phone width: the corner insets match the 16px page gutter, and the panel's
       // buttons grow to thumb size (Talk asks for 48px targets on a phone).
       // The narrowest phones: the kinds above the Inspiration wall stop short of the gear, which lay on one of them.
-      "@media (max-width:360px){.bz-chips{padding-inline-end:52px}}",
+      "@media (max-width:360px){.bz-insp-kinds{padding-inline-end:52px!important}}",
       "@media (max-width:640px){#bzDock{right:16px;bottom:16px}#bzSettings{right:16px;bottom:72px;max-height:calc(100vh - 100px)}#bzSettings .bzs-close{width:40px;height:40px}#bzSettings .bzs-btn{min-height:40px;padding:8px 14px}#bzMicLive button{height:32px}}",
       // The Feedback pill (CR-6) wears the class the Ask pill had, and its panel opens
       // under the header. Minimised it docks bottom-LEFT, the app's corner for folded
