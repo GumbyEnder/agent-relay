@@ -82,7 +82,8 @@ export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks =
       lately: Array.from({ length: lately }, (_, i) => ({ at: at(i * 7 + 1), what: "look", says: i % 2 ? "Looked at how you write quotes, and found nothing better." : "Found two people on the Hive who plan delivery rounds the way you do." })),
     });
   };
-  const rules = () => ({ rules: [...KINDS, ...(personal ? [PERSONAL] : [])].map(([category, label, risk, says]) => ({ category, label, says, risk, rule: S.rules[category] ?? "ask", locked: category === "personal" })), upTo: S.upTo });
+  const rules = () => ({ rules: [...KINDS, ...(personal ? [PERSONAL] : [])].filter(([category]) => S.honey || category !== "spend_honey").map(([category, label, risk, says]) => ({ category, label, says, risk, rule: S.rules[category] ?? "ask", locked: category === "personal", own: category === "spend_honey" })), upTo: S.upTo,
+    honeyOff: S.honey ? "" : "Honey Drops are switched off on the Hive for now. Everything there is free or a swap." });
   const FOUND = [
     { id: "shared-secret", level: "fix", title: "Something you share may hold a password or a key", says: "It is on “Van wrap”. Take it off, and then change that password or key: somebody may have seen it already. To stop sharing, open that conversation in Talk and press Share on its board.", link: { label: "Open Talk", href: "/buzzy/talk" } },
     { id: "standing", level: "look", title: "BeeZilla may do 2 bigger things without asking you", says: "You said yes once and for all to: Pay Honey Drops and Swap something. These reach other people or cost Honey Drops. Is that still what you want?", link: { label: "What BeeZilla may do without asking", href: "/buzzy/privacy#rules" } },
@@ -133,7 +134,7 @@ export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks =
       }
       if (p.startsWith("hive/keys")) {
         if (local) return no(409, "not_here", "Keys for your other agents are made on app.example, signed in to your account.");
-        if (method === "GET") return ok({ keys: S.keys, most: 20, honey: S.honey });
+        if (method === "GET") return ok({ keys: S.keys, most: 20, honey: S.honey, keyMost: 100 });
         if (method === "DELETE") { S.keys = S.keys.filter((k) => !p.endsWith(k.id)); return ok({}); }
         const key = "hk1." + "made-up-key-for-the-tests-only-0000000".padEnd(39, "0") + "wxyz";
         const made = { id: "hk_" + String(S.keys.length + 1).padStart(24, "0"), name: body.name, hint: "wxyz", createdAt: at(0), lastUsedOn: null };

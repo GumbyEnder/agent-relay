@@ -324,7 +324,7 @@ async function withoutAsking(sql: Sql, userId: string): Promise<Finding[]> {
   const goes = CATEGORIES.filter((c) => {
     if (!c.live || c.locked || rules[c.id] === "never" || (c.id === "spend_honey" && !honeyOn())) return false;
     // riskOf() without an amount is the most a kind can risk: a payment has no roof of its own.
-    return rules[c.id] === "auto" ? riskOf(c.id) >= RISKY : upTo >= Math.max(c.risk, RISKY);
+    return rules[c.id] === "auto" ? riskOf(c.id) >= RISKY : !c.own && upTo >= Math.max(c.risk, RISKY);
   });
   const link = { label: "What BeeZilla may do without asking", href: APPROVALS + "#rules" };
   return [goes.length ? {
