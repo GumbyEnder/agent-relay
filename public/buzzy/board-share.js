@@ -212,6 +212,7 @@
       if (res.ok) {
         s.now = res.data;
         list(s, way.id);
+        if (window.BeeZillaPrivacyNotes) window.BeeZillaPrivacyNotes.refresh();   // the note beside the board says the same
         s.say(on ? "Shared " + way.name.toLowerCase() + "." : "Stopped. Nobody new can see it that way.");
         return;
       }

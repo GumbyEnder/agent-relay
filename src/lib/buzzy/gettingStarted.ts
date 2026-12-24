@@ -152,7 +152,7 @@ export const READY: Record<StepId, Ready[]> = {
     },
     {
       q: "Can I change it later?",
-      a: "Yes, any time: press the privacy button in the Talk bar. If you leave Open, the sharing stops at once.",
+      a: "Yes, any time: press the privacy button in the Talk bar, or the settings gear and then Privacy and approvals. If you leave Open, the sharing stops at once.",
       sources: [
         { file: "public/buzzy/talk.html", symbol: "id=\"privacyBtn\"" },
         { file: "src/lib/buzzy/openBoards.ts", symbol: "Leave Open any time and sharing stops at once." },
@@ -170,7 +170,7 @@ export const READY: Record<StepId, Ready[]> = {
     },
     {
       q: "What if I choose 0?",
-      a: "Then BeeZilla does what you ask, when you ask, and looks for nothing by itself. You can come back here and choose another number any time.",
+      a: "Then BeeZilla does what you ask, when you ask, and looks for nothing by itself. You can choose another number any time: the settings gear, then Privacy and approvals.",
       sources: [{ file: "src/lib/buzzy/advocateShare.ts", symbol: "You chose 0, so BeeZilla only does what you ask, when you ask." }],
     },
   ],
@@ -193,7 +193,7 @@ export const READY: Record<StepId, Ready[]> = {
     },
     {
       q: "What leaves my account?",
-      a: "Only what you said yes to. BeeZilla shows you the exact words first.",
+      a: "Only what you asked for or said yes to. When BeeZilla thinks of something by itself, it shows you the exact words first.",
       sources: [{ file: "src/lib/buzzy/approvals.ts", symbol: "Every word that would leave, exactly." }],
     },
   ],

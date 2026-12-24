@@ -559,7 +559,7 @@
     setTimeout(function () { if (page.isConnected && !saving) { loadMode(); loadShare(); } }, 1500);
   });
   here("bz:asks", loadAsks);
-  // Esc is "Cancel" on the question before Open.
+  // Esc is "Not now" on the question before Open.
   page.addEventListener("keydown", function (e) {
     if (e.key !== "Escape" || openAsk.hidden) return;
     e.preventDefault();

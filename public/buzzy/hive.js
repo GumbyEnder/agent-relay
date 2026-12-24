@@ -191,7 +191,7 @@
       S.trouble = !S.signedOut && !r[0].ok;
       if (r[0].ok) S.hive = r[0].data;
       S.asksBad = !r[1].ok;
-      if (r[1].ok) { S.asks = list(r[1].data.waiting); S.scale = str(r[1].data.scale); }
+      if (r[1].ok) { S.asks = list(r[1].data.waiting); S.scale = str((r[1].data.scale || {}).says); }
       if (r[2].ok) S.adv = r[2].data;
       paint();
       if (BOX && BOX.refresh) BOX.refresh();
@@ -385,6 +385,7 @@
           S.said[a.id] = { at: Date.now(), yes: what !== "no" && what !== "never", ask: r.data.ask || {}, rule: r.data.rule || null };
           Array.prototype.forEach.call(root.querySelectorAll('[data-ask="' + String(a.id).replace(/["\\]/g, "") + '"]'), function (n) { settled(n, a, n === c); });
           paintTop(); paintAsks();
+          tellAsks();
           load().then(plan);
         });
       };
@@ -407,7 +408,7 @@
     add(head, icon(said.yes ? "check" : "end"), el("span", "", said.yes ? "You said yes" : "You said no"));
     add(out, head, el("p", "", str(said.ask.outcome) || (said.yes ? "BeeZilla goes on with it." : "BeeZilla leaves it.")));
     if (said.rule && said.rule.rule === "auto") {
-      var p = el("p", "", "It won't ask about this kind again. "), l = el("a", "", "Change that");
+      var p = el("p", "", "It won't ask about this kind again. "), l = el("a", "", "Change this");
       l.href = "/buzzy/privacy#rules";
       p.appendChild(l);
       out.appendChild(p);
@@ -430,7 +431,7 @@
     Object.keys(byId).forEach(function (id) { S.known[id] = byId[id]; });
     var left = ids.filter(function (id) { return !S.said[id]; }).length;
     sec.hidden = !ids.length;
-    put($("hvAsksH"), left ? "Waiting for your yes" : "Your answer");
+    put($("hvAsksH"), left ? "Waiting for you" : "Your answer");
     var shown = S.allAsks ? ids : ids.slice(0, ASKS_SHOWN), rest = ids.length - shown.length;
     var items = shown.map(function (id) { return { id: id, ask: S.known[id] }; });
     if (rest > 0) items.push({ id: "+", rest: rest });
@@ -829,7 +830,7 @@
     box.className = "hv-came is-" + (TALK_WORDS[t.state] ? t.state : "talking");
     add(box, add(el("b"), icon(w[1]), el("span", "", w[0])));
     if (words) box.appendChild(el("p", "", words));
-    else if (t.state === "talking") box.appendChild(el("p", "", "They are still talking. Nothing is agreed without your yes."));
+    else if (t.state === "talking") box.appendChild(el("p", "", "They are still talking. Nothing is agreed beyond what you said yes to."));
     if (t.state === "asking" && waiting().length) box.appendChild(button("Go to the question", "", function () {
       closeBox(true);
       var q = $("hvAsks");
@@ -899,8 +900,8 @@
 
   // ── 4. Ask for something yourself ───────────────────────────────────────────────────────
   var ACTS = [
-    { side: "need", cls: "need", says: "Find me a better way to…", hint: "make infographics from a table", small: "BeeZilla asks in general words, without your name.", act: "Find it" },
-    { side: "have", cls: "have", says: "Offer something I'm good at…", hint: "logos from one sentence", small: "BeeZilla writes down how you do it, without your name.", act: "Offer it" },
+    { side: "need", cls: "need", says: "Find me a better way to…", hint: "make infographics from a table", small: "BeeZilla asks right away, in general words, without your name.", act: "Find it" },
+    { side: "have", cls: "have", says: "Offer something I'm good at…", hint: "logos from one sentence", small: "BeeZilla writes it down, without your name. You read it before anybody else does.", act: "Offer it" },
   ];
   function paintActs() {
     var sec = $("hvActs"), at = where();
@@ -982,7 +983,7 @@
     box.setAttribute("aria-label", "Search the Hive");
     go.type = "submit";
     form.addEventListener("submit", function (e) { e.preventDefault(); A.q = box.value.trim(); look(0); });
-    A.sides = el("div", "hv-switch");
+    A.sides = el("div", "hv-switch bz-chain");
     A.sides.setAttribute("role", "group");
     A.sides.setAttribute("aria-label", "What to look at");
     [["have", "What people have"], ["need", "What people need"]].forEach(function (s) {
@@ -1234,6 +1235,10 @@
     }, every());
   }
   function seen() { if (!alive()) stop(); else if (!document.hidden && Date.now() - S.at > every() - 1000) load().then(plan); }
+  /** The bar at the top and the dot on BeeZilla's face (ask-bar.js) count the same questions. */
+  var telling = false;
+  function tellAsks() { telling = true; try { window.dispatchEvent(new CustomEvent("bz:asks")); } catch { /* old browsers */ } telling = false; }
+  function asksChanged() { if (!alive()) stop(); else if (!telling) load().then(plan); }
   function modeChanged() { if (!alive()) stop(); else load().then(plan); }
   function left() { if (!alive()) stop(); }
   function stop() {
@@ -1243,6 +1248,7 @@
     document.removeEventListener("visibilitychange", seen);
     document.removeEventListener("keydown", keys);
     window.removeEventListener("bz:privacy", modeChanged);
+    window.removeEventListener("bz:asks", asksChanged);
     window.removeEventListener("bz:page", left);
   }
   // The room changes with the window and with the agents' panel beside the page.
@@ -1251,6 +1257,7 @@
   document.addEventListener("visibilitychange", seen);
   document.addEventListener("keydown", keys);
   window.addEventListener("bz:privacy", modeChanged);
+  window.addEventListener("bz:asks", asksChanged);
   window.addEventListener("bz:page", left);
   load().then(plan);
 })();

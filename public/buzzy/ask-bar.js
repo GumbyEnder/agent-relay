@@ -77,8 +77,8 @@
   }
   /** Pages with one job of their own (signing in, being welcomed, saying yes to a computer) are left alone. */
   function here() { return !/^(landing|login|join|shared|getting-started|device)$/.test(pageName()); }
-  /** Privacy and approvals lists every question itself. */
-  function listed() { return document.querySelector("#pvPage #asks"); }
+  /** Privacy and approvals and the Hive page list every question themselves (the Hive's list is hidden while it is empty). */
+  function listed() { return document.querySelector("#pvPage #asks, #hive #hvAsks"); }
 
   // ── one question, drawn the same wherever it is ──────────────────────────
   /** Does a yes need a look first? Words that leave, a price, or risk 4 and up. A plain Yes covers the next
@@ -437,9 +437,9 @@
   function fromFace() {
     if (S.view || !S.waiting || !here()) return false;
     var list = listed();
-    if (list) {
+    if (list && !list.hidden) {
       list.scrollIntoView({ behavior: still.matches ? "auto" : "smooth" });
-      var first = list.querySelector(".bzq-title");
+      var first = list.querySelector(".bzq-title, .hv-ask .btn");
       if (first) first.focus({ preventScroll: true });
       return true;
     }

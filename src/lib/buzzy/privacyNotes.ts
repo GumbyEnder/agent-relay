@@ -22,6 +22,7 @@
 import type { Sql } from "@/lib/db";
 import { isConsumerHost } from "@/lib/product-hosts";
 import { termsFor } from "./aiTerms";
+import { worldSince } from "./boardSharing";
 import { providerOf } from "./boardTrace";
 import { notFound, reply, wrongMethod, type PersonRoute } from "./door";
 import { readMode } from "./openBoards";
@@ -170,6 +171,21 @@ function everyoneSees(mode: { sharing: boolean; openSince: string }): Found[] {
   }];
 }
 
+/** This one board is shared with everyone. (In Open they all are, and that note says it.) */
+async function sharedWithWorld(sql: Sql, userId: string, session: string, env: Env): Promise<Found[]> {
+  const at = session ? await worldSince(sql, userId, session, env) : "";
+  if (!at) return [];
+  return [{
+    id: "world",
+    title: "Shared with the world",
+    body: "Everyone signed in to BeeZilla can see this board, and what you add to it later. Your name is not shown.",
+    fix: "Press Share on the board. Under With the world, press Stop sharing.\nA copy that somebody already made stays with them.",
+    at,
+    session,
+    again: true,
+  }];
+}
+
 /** This board, or the page in front of it, is shared by link. */
 async function sharedByLink(sql: Sql, userId: string, session: string): Promise<Found[]> {
   if (!session) return [];
@@ -185,7 +201,7 @@ async function sharedByLink(sql: Sql, userId: string, session: string): Promise<
     title: "Shared by link",
     body: "Anyone with the link can read this board and this conversation, as they were when you shared them." +
       (page.searchBlocked ? "" : " It can show up in web searches too."),
-    fix: "Press Copy page link, then Stop sharing. The link stops working and the copy is deleted.",
+    fix: "Press Share on the board. Under By link, press See the link, then Stop sharing. The link stops working and the copy is deleted.",
     at: iso(rows[0].created_at),
     session,
     again: true,
@@ -223,6 +239,7 @@ async function trueNow(sql: Sql, userId: string, session: string, env: Env, find
   const all = await Promise.all([
     calm(looksPrivate(sql, userId, session, a, env, find), []),
     everyoneSees(mode),
+    calm(sharedWithWorld(sql, userId, session, env), []),
     calm(sharedByLink(sql, userId, session), []),
     calm(aboutTheirAi(sql, userId, a), []),
     calm(lockdownStops(a, { mode: mode.mode, at: iso(modeAt[0]?.at) }, env), []),

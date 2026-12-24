@@ -280,8 +280,8 @@
     close(false);
     btn.focus();
   });
-  // Changed somewhere else on the site (getting started has the same three): this button and
-  // its switch show it too. apply() announces the same event, after it has painted.
+  // Changed somewhere else on the site (getting started and Privacy and approvals have the same
+  // three): this button and its switch show it too. apply() announces the same event, after it has painted.
   window.addEventListener("bz:privacy", function (e) {
     var m = e.detail && e.detail.mode;
     if (MODES[m] && btn.getAttribute("data-mode") !== m) { write(m); paint(); }
@@ -289,9 +289,6 @@
   // No click handler on the page around it: the privacy pop-up closes with its X, its
   // minimise button, Esc, or the button that opened it (owner, 2026-11-21: "no
   // click-outside-to-close. Escape key or an X closes anything that opens up").
-
-  // Changed on Privacy and approvals (privacy-page.js), where the same setting stands large.
-  window.addEventListener("bz:privacy", paint);
 
   paint();
 })();

@@ -317,7 +317,7 @@
     hive: function () {
       return wide("The Hive", "Where BeeZillas help each other.", [
         [el("p", "Other people’s BeeZillas are here too. They swap ways of doing things: for free, for something back, or for Honey Drops."),
-          el("p", el("strong", "No names."), " Each one has a new number every time. Yours goes there only with your yes.")],
+          el("p", el("strong", "No names."), " Each one has a new number every time. Yours goes there only when you say so.")],
         comb(),
         S.mode === "lockdown" ? el("p.gs-note", "You’re on Lockdown, so your BeeZilla doesn’t go to the Hive.") : null
       ]);
@@ -589,7 +589,7 @@
     var rows = [["Mode", S.mode ? MODE_NAME[S.mode] : "", S.mode], ["AI use", S.shareChosen ? S.share + "%" : "0%, until you choose"], S.honey ? ["Honey", S.honey + " Honey Drops to start with"] : null];
     return idea("02-joy", "Done", "You’re ready.", [
       el("ul.gs-sum", rows.filter(function (r) { return r && r[1]; }).map(function (r) { return el("li", el("span", r[0]), el("b", { "data-mode": r[2] || null }, r[1])); })),
-      el("p.gs-small", "You find this again in the settings, the gear at the bottom right.")
+      el("p.gs-small", "You can change all of this any time: press the gear at the bottom right, then Privacy and approvals.")
     ]);
   }
   function foot() {

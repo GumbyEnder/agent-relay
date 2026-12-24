@@ -639,8 +639,8 @@
       "html.bz-on-video-book .bz-head{position:static}",
       // Getting started (issue #874) shows one thing at a time and has its own box to talk in, so the
       // rest of the site waits while it is on: Talk's header, the row of places, the helpers down the
-      // side and the gear. The name row stays, and so does the live-mic pill when a microphone is on.
-      "html.bz-on-getting-started :is(#bzHead,#bzNav,#bzAgents,#bzGear,#bzSettings){display:none!important}",
+      // side, the gear and the bar with a question from BeeZilla. The name row stays, and so does the live-mic pill when a microphone is on.
+      "html.bz-on-getting-started :is(#bzHead,#bzNav,#bzAgents,#bzGear,#bzSettings,#bzAskBar){display:none!important}",
       "html.bz-on-getting-started{padding-left:0!important}",
       // Memory, on a phone: the head is 441px of a 664px screen (the composer's wrapped
       // second row, See board, the search's status line, the twelve-link places row), and
@@ -2382,6 +2382,7 @@
       // broken promise (QA of 8a81b5ec, room 14107 §1 nit a — the other personal
       // sections were hidden here and this one was missed).
       sec("planner").hidden = !on;
+      sec("privacy").hidden = !on;
       sec("start").hidden = !on;
       sec("all").hidden = !on;
     }

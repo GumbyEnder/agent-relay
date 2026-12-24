@@ -67,6 +67,13 @@ async function now(sql: Sql, userId: string, board: string): Promise<Now> {
   };
 }
 
+/** Since when everyone signed in can really see this one board, or "": the mode closes it or says it already, or there is nothing on it. */
+export async function worldSince(sql: Sql, userId: string, board: string, env: Record<string, string | undefined> = process.env): Promise<string> {
+  if (!sharingWorksHere(env) || board === SCRATCH_BOARD || !(await ownsBoard(sql, userId, board))) return "";
+  const n = await now(sql, userId, board);
+  return n.sharing || n.mode === "lockdown" || !n.cards ? "" : n.world;
+}
+
 /** What would show, in numbers: the same cards openStateOf lets out. */
 const whatShows = (n: Now) => count(n.cards, "card") + (n.files ? ` and ${count(n.files, "file")} (pictures, music, videos, 3D models)` : "");
 const stays = "Your conversation stays private.";
