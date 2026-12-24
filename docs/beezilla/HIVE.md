@@ -18,6 +18,7 @@ owner asked the other one to go on with its jobs. So nobody builds the same thin
 | Taken over at 04:45 UTC, from what its helpers had already written: approvals, privacy first, privacy notes, skills and the Talk tool, the Hive page, the question bar, Privacy and approvals, getting started, the More arrow, sharing one board, the counter and agent keys, the advocate's own test | the other session | branch `claude/hive-outside-agents` |
 | Outside agents: `skills/hive/hive.mjs`, `SKILL.md`, Honey Drops in it, their tests | the other session | branch `claude/hive-outside-agents` |
 | The safety check (third pillar) | the other session | branch `claude/hive-outside-agents` |
+| Since 05:45 UTC: every gate run for real (this one has the packages, a browser, Postgres and a real model on hand): typecheck, lint, build, all of `test:ci`, every probe, the screens looked at, two people's BeeZillas trading with a real model on the production build. What fails is fixed on its own branch, small commits, to be merged from there | "gracious-dijkstra", back again | branch `claude/gracious-dijkstra-p0xk4g` |
 | **Free to take:** the pages while the desktop app downloads and the desktop line (`feat/local-runtime`), a generous pool for new people's first talk | nobody yet | |
 
 ## In one breath
