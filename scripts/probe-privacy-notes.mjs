@@ -161,6 +161,7 @@ const look = (page) => page.evaluate(() => {
     lines: document.querySelectorAll(".bz-pn-line").length,
     chat: box(document.querySelector(".wb-card.wb-k-chat")),
     trace: box(document.querySelector(".wb-card.wb-k-trace")),
+    how: box(document.querySelector(".wb-how-tag:not([hidden])")),
     cards: all.map((n) => ({ ...box(n), id: n.dataset.id })),
     rail: box(document.querySelector(".wb-toolbar")),
     canvas: box(document.querySelector(".wb-canvas")),
@@ -210,6 +211,7 @@ check("it sits to the left of the Chat card", note.r < v.chat.l && note.t < v.ch
 check("a red line joins the two", v.lines === 1 && v.line.stroke === "rgb(224, 122, 122)" && Math.abs(v.line.r - v.chat.l) < 3 && Math.abs(v.line.l - note.r) < 12, JSON.stringify(v.line));
 check("it is wholly in sight, clear of the tools", note.l >= v.rail.r && note.t >= v.canvas.t && note.b <= v.canvas.b, JSON.stringify({ note, rail: v.rail, canvas: v.canvas }));
 check("the Chat card and How it works are still in sight, and nothing is covered", !!v.trace && v.trace.r <= v.canvas.r && v.chat.r <= v.canvas.r && !v.cards.some((c) => over(c, note)), JSON.stringify({ trace: v.trace, cards: v.cards }));
+check("the button to How it works doesn't stand on it, whole and in sight", !!v.how && !over(v.how, note) && v.how.t >= v.canvas.t && v.how.b <= v.canvas.b && v.how.l >= v.rail.r, JSON.stringify({ how: v.how, note, rail: v.rail }));
 check("its words are 16px or more and its buttons 44px or more, nothing cut off", v.smallest >= 16 && v.lowest >= 44 && v.cut === 0, JSON.stringify({ smallest: v.smallest, lowest: v.lowest, cut: v.cut }));
 
 // ── C. not a card of the board ───────────────────────────────────────────

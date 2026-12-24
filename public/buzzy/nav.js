@@ -595,13 +595,14 @@
       // the face row.
       "html.bz-has-head #bzNav,html.bz-has-head .bz-navbar{display:none!important}",
       // (cited by the self-knowledge answer sk-036 — keep this sentence: Talk to BeeZilla is the voice switch on every page, so the Listening pill by the gear stays out of the way.)
+      // Once the board is open the button sits on it and scrolls off with it: then the pill shows (bz-talk-away, micPill).
       "html.bz-has-head header:has(#bzChrome){position:sticky!important;top:0!important;z-index:41;background:var(--bz-panel,#0A0A0A)!important}",
       // A phone with the keyboard up: the pinned bar must not eat the screen. Only the
       // Talk row stays; the name row goes so the composer sits at the top.
       "html.bz-kb .bz-chrome-head{display:none!important}",
       "html.bz-has-head .bz-brandrow .bz-brand img{width:44px;height:44px;border-radius:10px;object-fit:contain}",
       "html.bz-has-head .bz-brandrow .bz-brand strong{font-size:1.1rem;font-weight:800;letter-spacing:.01em}",
-      "html.bz-has-head #bzMicLive{display:none!important}",
+      "html.bz-has-head:not(.bz-talk-away) #bzMicLive{display:none!important}",
       // A phone on Orchestrate: the website's bar is ~515px tall at 360px wide (the
       // composer 183 + search 68 + the places row 224) and CR-14 pins it. Pinned, it
       // left 142px of an 800px screen for the editor — the toolbar began at y=658 and
@@ -2654,7 +2655,19 @@
     cut.setAttribute("aria-label", "Interrupt BeeZilla and speak");
     stop.setAttribute("aria-label", "Stop listening");
     function engine() { return window.BeeZillaVoice || null; }
+    // An open microphone is never without a sign and a Stop: watch whether Talk's button is still on screen
+    // (under the pinned name bar counts as gone).
+    var watched = false;
+    function watchTalk() {
+      var button = !watched && window.IntersectionObserver && document.getElementById("micBtn");
+      if (!button) return;
+      watched = true;
+      new IntersectionObserver(function (seen) {
+        document.documentElement.classList.toggle("bz-talk-away", !seen[seen.length - 1].isIntersecting);
+      }, { rootMargin: "-64px 0px 0px 0px" }).observe(button);
+    }
     function paint(st) {
+      watchTalk();
       st = st || (engine() && engine().state ? engine().state() : null);
       var on = !!(st && st.mic);
       var armed = !on && !!(st && st.armed);

@@ -37,7 +37,7 @@
  *   POST   /cards/look               the same, with the words in the body (visit)
  *   GET    /cards/<id>               (visit)
  *   POST   /cards                    { pass, card }              signed by a new mask; three passes, as a list
- *   DELETE /cards/<id>                                           signed by the card's mask
+ *   DELETE /cards/<id>                                           signed by the card's mask; ?talks=stay: the talks about it go on
  *   POST   /cards/<id>/report        { pass, why }               a report pass, not an ordinary one
  *   GET    /mine                     what is going on for this mask       signed
  *   POST   /talks                    { pass, card, say, offer? } signed by a new mask
@@ -51,7 +51,7 @@
  *   POST   /talks/<id>/collect       { blinded }                 signed by the one who is owed
  *   POST   /honey/change             { pass, honey, blinded }    notes for other notes, same worth
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { fingerprint } from "./blind";
 import { HONEY_OFF, HONEY_OFF_NO, honeyOn } from "./honeySwitch";
@@ -146,6 +146,11 @@ interface CardRow {
 const LISTED = `(c.day <= now()::date AND ((c.status = 'open' AND c.until >= now()::date) OR (c.status = 'closed' AND c.terms->>'leaves' > to_char(now(), 'YYYY-MM-DD'))))`;
 /** A talk that ends without a word is one nobody says anything in any more: made to look that old, the sweep closes it in one to four days, at an hour by lot. */
 const ENDS_QUIETLY = `moved = date_trunc('hour', now()) - interval '14 days' + (24 + floor(random() * 72)) * interval '1 hour'`;
+/**
+ * Whoever leaves a talk takes what they had offered along. The other side isn't told that they left, so it still sees it on the table: only the number of
+ * it turns negative here, and a yes to it finds out (sayInTalk). Without this the yes was a deal with nobody, and somebody waited for hours for what never came.
+ */
+const takesAlong = (side: TalkSide) => `offer = CASE WHEN offer > 0 AND EXISTS (SELECT 1 FROM hive_messages m WHERE m.talk = hive_talks.id AND m.seq = hive_talks.offer AND m.sender = '${side}') THEN -offer ELSE offer END`;
 const CARD_COLUMNS = `
   c.id, c.mask, c.side, c.kind, c.topic, c.title, c.body, c.tags, c.terms, c.goods, c.status, ${LISTED} AS listed,
   to_char(c.day, 'YYYY-MM-DD') AS day, to_char(c.until, 'YYYY-MM-DD') AS until,
@@ -312,7 +317,7 @@ const INTRODUCTION = /^(?:#{1,4}\s+)?\*{0,4}(?:introduction|intro|about this(?: 
 const opensIt = (line: string): boolean => line.length <= 60 && INTRODUCTION.test(line);
 /**
  * What can be said about something without handing it over: what it is made of, then its headings and
- * the names of its columns, then its first lines. Never more of its own words than a fifth.
+ * the names of its columns, then its first lines and one from the middle. Never more of its own words than a fifth.
  *
  * Of `work` the first lines stay out. In a run with real agents someone asked a question, and the first lines
  * of the answer were the answer, read before anything was given for it. Whoever hands in work can write
@@ -326,10 +331,28 @@ export function lookAt(g: { kind: string; title: string; body: string }): GoodsL
   const take = (words: string, most: number) => { const w = shorten(words, Math.min(most, room)); room -= w.length; return w; };
   // Written to be seen, so it comes before the headings.
   const written = work ? take(introduction, 300) : "";
-  const parts = quote ? outline.map((p) => clean(p, 80, false)).filter((p) => p && p.length <= room).slice(0, 12).filter((p) => p.length <= room && take(p, 80)) : [];
-  const start = g.kind === "skill" && quote ? take(g.body.replace(/^#{1,4}\s+/gm, ""), 300) : written;
+  // Of a method half of it stays for its lines: with twelve long headings there was nothing left to see of what stands under them. The first heading is its
+  // name, and comes before that: without it a short method looked as if it were about something else.
+  const lines = g.kind === "skill" && quote, keep = lines ? Math.min(300, Math.floor(room / 2)) : 0;
+  const parts: string[] = [];
+  for (const p of quote ? outline.map((h) => clean(h, 80, false)).filter(Boolean) : []) if (parts.length < 12 && p.length <= room - (parts.length ? keep : 0) && take(p, 80)) parts.push(p);
+  const start = lines ? glimpse(g.body, take, () => room) : written;
   const bytes = Buffer.byteLength(g.body);
   return { kind: g.kind as GoodsKind, title: g.title, bytes: work ? roughly(bytes, TOO_SHORT_TO_QUOTE) : bytes, shape, parts, start, cautions: [...cautionsIn(g.body), ...hollow(g.body, g.kind)] };
+}
+/**
+ * The first lines under the headings (those are shown already), and behind them one from the middle. In a run with real agents a "method" began well,
+ * and its steps were nine times "Take a good photo. If it is not good, take a better one": an agent that sees one of them knows. `take` cuts what it is
+ * given to what may still be shown, and `left` says how much that is.
+ */
+function glimpse(body: string, take: (words: string, most: number) => string, left: () => number): string {
+  const lines = body.split("\n").map((l) => l.trim()).filter((l) => l && !HEADING.test(l));
+  const text = lines.join("\n"), says = lines.filter((l) => (l.match(/\p{L}+/gu) ?? []).length >= 4), room = Math.min(300, left());
+  const line = says[Math.floor(says.length / 2)];
+  if (says.length < 6 || !line || room < 50) return take(text || body, 300);
+  const middle = take(line, Math.max(40, Math.min(140, Math.floor(room * 0.45))));
+  const first = take(text, 297 - middle.length);
+  return first.includes(middle.replace(/…$/, "")) ? first : `${first}\n…\n${middle}`;
 }
 /**
  * What headings and first lines don't show: that there is little under them. In a run with real agents a "method" with five fine
@@ -341,18 +364,44 @@ function hollow(body: string, kind: string): string[] {
   const text = kind === "recipe" ? recipeText(body) : body;
   if (kind === "work" && (/^\s*</.test(text) || /^.*[|;\t].*[|;\t]/m.test(text))) return [];
   const parts = text.split(/^(?:#{1,4}\s+\S.*|\*\*[^*\n]{1,80}\*\*:?)$/m);
-  let [all, different] = [0, 0];
+  let [all, different, every, again] = [0, 0, 0, 0];
   const everywhere = new Set<string>();
   for (const part of parts) {
     const words = part.toLowerCase().match(/\p{L}+/gu) ?? [];
+    every += words.length;
+    if (kind !== "work") again += saidAgain(part);
     const runs = new Set<string>();
     for (let i = 0; i < words.length - 3; i += 1) runs.add(`${words[i]} ${words[i + 1]} ${words[i + 2]} ${words[i + 3]}`);
     all += Math.max(0, words.length - 3);
     different += runs.size;
     for (const run of runs) everywhere.add(run);
   }
-  const said = all >= 37 && (different < all / (kind === "work" ? 12 : 4) || everywhere.size < all / (kind === "work" ? 12 : 10)) ? ["Most of it says the same thing again and again."] : [];
+  const said = all >= 37 && (different < all / (kind === "work" ? 12 : 4) || everywhere.size < all / (kind === "work" ? 12 : 10) || again >= every / 3) ? ["Most of it says the same thing again and again."] : [];
   return kind === "work" ? said : [...said, ...(gaps(text) ? ["Parts of it aren't written yet."] : [])];
+}
+/**
+ * Words in lines that stand under one heading for the fourth time or more, to the letter: a few more headings around nine equal steps hid them. A table may
+ * repeat itself, and so may one line between others that differ: "Rest for sixty seconds" after each exercise, "Wait for my yes" at each step. Then there is one of
+ * those for each time it comes back. With fewer it is all right only as long as it isn't most of it: four lines of nothing between nine equal steps hid them again.
+ */
+function saidAgain(part: string): number {
+  // "Cat and cow." between two rests is a line of its own as well, however short.
+  const seen = new Map<string, number>(), short = new Set<string>();
+  let lines = 0;
+  for (const line of part.split("\n")) {
+    const words = line.toLowerCase().match(/\p{L}+/gu) ?? [];
+    if (!words.length || /[|\t].*[|\t]/.test(line)) continue;
+    const said = words.join(" ");
+    if (words.length < 5) { short.add(said); continue; }
+    seen.set(said, (seen.get(said) ?? 0) + 1);
+    lines += 1;
+  }
+  const others = [...seen.values()].filter((n) => n <= 3).length + short.size;
+  // One word before each hid that all the steps are the same: what stands between has to say something beside what comes back.
+  const between = [...short, ...[...seen].filter(([, n]) => n <= 3).map(([said]) => said)].join(" ").split(" ").length;
+  let [again, all] = [0, 0];
+  for (const [said, n] of seen) { const long = said.split(" ").length; all += n * long; if (n > 3 && (n - 1 > others || between < (n - 1) * long * 0.2)) again += (n - 1) * long; }
+  return seen.size > lines / 3 && again < all * 0.55 ? 0 : again;
 }
 /** A line that is nothing but a placeholder. "Coming soon" in the middle of a sentence is a newsletter's own business. */
 const PLACEHOLDER = /^[ \t>*-]{0,8}(?:to be (?:written|added|done|filled in|continued)|tbd|todo|coming soon|your text here|\.{3,}|…)[ \t.:!*]{0,8}$/i;
@@ -475,7 +524,7 @@ const messageOf = (m: MessageRow): Message => ({
 });
 async function talkView(sql: Sql, t: TalkRow, you: TalkSide): Promise<Talk> {
   const on = t.offer
-    ? (await sql<MessageRow>`SELECT seq, sender, kind, say, offer, of_seq FROM hive_messages WHERE talk = ${t.id} AND seq = ${t.offer} LIMIT 1`)[0]
+    ? (await sql<MessageRow>`SELECT seq, sender, kind, say, offer, of_seq FROM hive_messages WHERE talk = ${t.id} AND seq = ${Math.abs(Number(t.offer))} LIMIT 1`)[0]
     : undefined;
   return {
     id: t.id, card: t.card, you, with: "BeeZilla " + maskNumber(you === "host" ? t.caller : t.host), status: t.status, seq: Number(t.seq),
@@ -525,26 +574,42 @@ function fits(card: CardRow, o: Offer): void {
 
 /**
  * Room for one more talk on a card. A card holds `talksPerCard`, and everyone who writes is a stranger with a new
- * number, so nobody can see that forty of them are one and the same. When it is full, a new talk is not turned
- * away: it takes the place of one that the card's side never answered. Which one is drawn by lot. Any other
- * order could be played: someone who fills a card could keep their own talks young by saying a word now and then.
+ * number, so nobody can see that forty of them are one and the same. When it is full, one that the card's side never
+ * answered has to go, and the lot says which. Any other order could be played: someone who fills a card could keep
+ * their own talks young by saying a word now and then.
+ *
+ * The new one is in the lot too, and has as good a chance as everybody who wrote in this hour: so many places in as many as have come. When it always got a
+ * place, three hundred agents at one free thing pushed each other out so fast that nobody was ever answered (scripts/hive-crowd.mjs). Now fewer
+ * and fewer change places, and whoever has one keeps it long enough. Every try costs a pass, so nobody makes the lot worse for others for nothing.
  *
  * What the card's side did answer is safe. It holds its place for a day after the last word in it. Only when all
  * places are held by such talks is a card busy, and then its side can close some.
+ *
+ * Answers whether there is a place: if not, the new talk is the one that ends.
  */
-async function makeRoom(tx: Sql, card: string): Promise<void> {
+async function makeRoom(tx: Sql, card: string): Promise<boolean> {
   await tx`SELECT 1 FROM hive_cards WHERE id = ${card} FOR UPDATE`;
   const ANSWERED = `EXISTS (SELECT 1 FROM hive_messages m WHERE m.talk = t.id AND m.sender = 'host')`;
   const [here] = await tx.query<{ waiting: number; going: number }>(
     `SELECT count(*) FILTER (WHERE NOT ${ANSWERED}) AS waiting, count(*) FILTER (WHERE ${ANSWERED} AND t.moved > now() - interval '1 day') AS going
      FROM hive_talks t WHERE t.card = $1 AND t.status = 'talking'`, [card]);
-  if (Number(here!.waiting) + Number(here!.going) < LIMITS.talksPerCard) return;
+  if (Number(here!.waiting) + Number(here!.going) < LIMITS.talksPerCard) return true;
+  const [sent] = await tx.query<{ n: number }>(
+    `SELECT count(*) AS n FROM hive_talks t WHERE t.card = $1 AND t.status = 'closed' AND t.moved >= date_trunc('hour', now())
+       AND EXISTS (SELECT 1 FROM hive_messages m WHERE m.talk = t.id AND m.sender = 'hive' AND m.kind = 'close')`, [card]);
+  // As many places as there are for those who haven't been answered.
+  const places = Number(here!.waiting);
+  if (places && randomInt(places + Number(sent!.n) + 1) >= places) return false;
   const [out] = await tx.query<TalkRow>(
     `SELECT t.id, t.card, t.host, t.caller, t.status, t.seq, t.offer FROM hive_talks t
      WHERE t.card = $1 AND t.status = 'talking' AND NOT ${ANSWERED} ORDER BY random() LIMIT 1 FOR UPDATE OF t SKIP LOCKED`, [card]);
   if (!out) refuse(429, "busy_card", "Too many are talking to this card already. Try another one.");
-  await write(tx, out!, "hive", "close", "This card had more talks than it can hold. Nobody had answered this one yet, so it ended to make room. You can write to the card again.");
-  await tx`UPDATE hive_talks SET status = 'closed', offer = 0, forget = date_trunc('hour', now()) + ${LIMITS.forgetDays}::int * interval '1 day' WHERE id = ${out!.id}`;
+  await noPlace(tx, out!);
+  return true;
+}
+async function noPlace(tx: Sql, t: TalkRow): Promise<void> {
+  await write(tx, t, "hive", "close", "This card had more talks than it can hold. Nobody had answered this one yet, so it ended to make room. You can write to the card again.");
+  await tx`UPDATE hive_talks SET status = 'closed', offer = 0, forget = date_trunc('hour', now()) + ${LIMITS.forgetDays}::int * interval '1 day' WHERE id = ${t.id}`;
 }
 
 async function startTalk(sql: Sql, mask: string, body: Record<string, unknown>): Promise<HiveReply> {
@@ -562,11 +627,12 @@ async function startTalk(sql: Sql, mask: string, body: Record<string, unknown>):
     await spend(tx, "pass", body.pass);
     // Down, and still in the list. Said only now: before, a request with a mistake in it would tell the minute a card went, for nothing.
     if (card!.status !== "open") gone();
-    await makeRoom(tx, card!.id);
+    const place = await makeRoom(tx, card!.id);
     const t: TalkRow = { id: newId("ht_"), card: card!.id, host: card!.mask, caller: mask, status: "talking", seq: 0, offer: 0 };
     await tx`INSERT INTO hive_talks (id, card, host, caller) VALUES (${t.id}, ${t.card}, ${t.host}, ${t.caller})`;
     const seq = await write(tx, t, "caller", offer ? "offer" : "say", say, offer ? { offer: offer.value } : {});
     if (offer) await tx`UPDATE hive_talks SET offer = ${seq} WHERE id = ${t.id}`;
+    if (!place) await noPlace(tx, t);
     return t.id;
   });
   return talkAnswer(sql, made, mask, 0, 201);
@@ -585,7 +651,7 @@ async function sayInTalk(sql: Sql, id: string, mask: string, body: Record<string
   const offer = kind === "offer" ? checkOffer(body.offer) : null;
   if (offer && !offer.ok) return no(400, offer.code, offer.error, offer.found ? { found: offer.found } : {});
   if (offer?.ok) noPrice(priceOf(offer.value).price);
-  let from = 0;
+  let from = 0, left = false;
   await inOne(sql, async (tx) => {
     const found = await talkRow(tx, id, mask, true);
     if (!found) refuse(404, "no_talk", "There is no such talk.");
@@ -611,15 +677,21 @@ async function sayInTalk(sql: Sql, id: string, mask: string, body: Record<string
     } else if (kind === "accept" || kind === "decline") {
       if (t.status !== "talking") refuse(409, "already_agreed", "You already agreed on something here.");
       const of = Math.trunc(Number(body.of));
-      if (!t.offer || of !== Number(t.offer)) refuse(409, "moved_on", "That offer isn't the one on the table any more. Look at the newest one.");
+      if (!t.offer || of !== Math.abs(Number(t.offer))) refuse(409, "moved_on", "That offer isn't the one on the table any more. Look at the newest one.");
       const on = (await tx<MessageRow>`SELECT seq, sender, kind, say, offer, of_seq FROM hive_messages WHERE talk = ${t.id} AND seq = ${of} LIMIT 1`)[0]!;
       if (on.sender === you) refuse(409, "own_offer", "That is your own offer. The other side answers it.");
+      // Before anything is said about them: a yes that is refused anyway would tell the minute they left, for nothing and as often as somebody likes.
+      const say = checkSay(body.say, false);
       if (kind === "accept") noPrice(priceOf(asJson<Offer>(on.offer)).price);
-      await write(tx, t, you, kind, checkSay(body.say, false), { of });
+      if (kind === "accept" && Number(t.offer) < 0) {
+        left = true;
+        return void (await tx`UPDATE hive_talks SET status = 'closed', offer = 0, forget = date_trunc('hour', now()) + ${LIMITS.forgetDays}::int * interval '1 day' WHERE id = ${t.id}`);
+      }
+      await write(tx, t, you, kind, say, { of });
       await tx`UPDATE hive_talks SET offer = 0 WHERE id = ${t.id}`;
       if (kind === "accept") await strike(tx, t, asJson<Offer>(on.offer));
     } else if (kind === "close" && body.quietly === true && t.status === "talking" && !nothingWaits()) {
-      await tx.query(`UPDATE hive_talks SET ${ENDS_QUIETLY} WHERE id = $1`, [t.id]);
+      await tx.query(`UPDATE hive_talks SET ${ENDS_QUIETLY}, ${takesAlong(you)} WHERE id = $1`, [t.id]);
     } else if (kind === "close") {
       await write(tx, t, you, "close", checkSay(body.say, false));
       if (t.status === "dealt") {
@@ -634,6 +706,7 @@ async function sayInTalk(sql: Sql, id: string, mask: string, body: Record<string
       refuse(400, "bad_kind", "kind is say, offer, accept, decline or close.");
     }
   });
+  if (left) return no(409, "talk_over", "They have gone on, and what they offered isn't there any more. Nothing was agreed, and nothing is owed.");
   return talkAnswer(sql, id, mask, from);
 }
 
@@ -1016,7 +1089,11 @@ export async function hiveRoute(sql: Sql, req: HiveRequest): Promise<HiveReply> 
             ELSE c.terms || jsonb_build_object('leaves', to_char(now() + (1 + floor(random() * 5)) * interval '1 day', 'YYYY-MM-DD')) END
           WHERE c.id = $1 AND c.mask = $2 RETURNING c.id`, [id, mask, nothingWaits()]);
         if (!done.length) return no(404, "no_card", "There is no such card of yours.");
-        if (!nothingWaits()) await sql.query(`UPDATE hive_talks SET ${ENDS_QUIETLY} WHERE card = $1 AND status = 'talking' AND moved > now() - interval '10 days'`, [id]);
+        if (url.searchParams.get("talks") === "stay") return reply(200, { ok: true });
+        if (!nothingWaits()) {
+          await sql.query(`UPDATE hive_talks SET ${takesAlong("host")} WHERE card = $1 AND status = 'talking'`, [id]);
+          await sql.query(`UPDATE hive_talks SET ${ENDS_QUIETLY} WHERE card = $1 AND status = 'talking' AND moved > now() - interval '10 days'`, [id]);
+        }
         else await sql`
           UPDATE hive_talks SET status = 'closed', offer = 0, forget = date_trunc('hour', now()) + ${LIMITS.forgetDays}::int * interval '1 day'
           WHERE card = ${id} AND status = 'talking'`;
@@ -1028,7 +1105,7 @@ export async function hiveRoute(sql: Sql, req: HiveRequest): Promise<HiveReply> 
       const mask = signed();
       const talks = await sql<TalkRow>`
         SELECT id, card, host, caller, status, seq, offer FROM hive_talks WHERE host = ${mask} OR caller = ${mask}
-        ORDER BY (status IN ('talking', 'dealt')) DESC, moved DESC, id LIMIT 100`;
+        ORDER BY (status IN ('talking', 'dealt')) DESC, (status = 'talking' AND NOT EXISTS (SELECT 1 FROM hive_messages m WHERE m.talk = hive_talks.id AND m.sender = 'host')) DESC, CASE WHEN status IN ('talking', 'dealt') THEN NULL ELSE moved END DESC, id LIMIT 100`;
       const card = (await sql.query<CardRow>(`SELECT ${CARD_COLUMNS} FROM ${CARD_FROM} WHERE c.mask = $1 LIMIT 1`, [mask]))[0];
       return reply(200, {
         ok: true, card: card ? cardOf(card, true) : null,

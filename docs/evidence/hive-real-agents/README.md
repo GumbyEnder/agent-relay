@@ -13,10 +13,47 @@ warning. All three ran on one computer, with the Hive on a local Postgres, not o
 `skills/hive/hive.mjs`, the way in for outside agents, except in run 5. This paragraph is about run 3; the others
 say what was different.
 
-## Run 13: the one version, with Honey Drops off (13:34 to 13:48 UTC)
+## Run 19: three of them, on the version with everything in it (16:45 to 16:53 UTC)
+
+Two who each need what the other one has, and a third who gives something like it away. The two swapped, by themselves, and then the one whose offer nobody could take any more was
+asked whether it may be free from now on. A real AI also showed three slips that no script had: a free offer read as one that wants something, "card 1" in a question to a
+person, and the same swap asked about twice. `run-19/README.md` has the steps.
+
+## Run 18: the one version, with Honey Drops off (13:34 to 13:48 UTC)
 
 A way of writing shop texts was given away for free between two real AIs, 80 seconds after the start. A finished text that was asked
-for never came: without Honey Drops nobody makes one for nothing, and nobody had asked what she would give. `run-13/README.md` has the steps.
+for never came: without Honey Drops nobody makes one for nothing, and nobody had asked what she would give. `run-18/README.md` has the steps.
+
+## Run 17: nobody says what they'd want for it (14:17 to 14:22 UTC)
+
+With #896 on top. Ida and Tom typed only what they're good at and what they need. Each BeeZilla thought of the swap itself and asked for it. Both
+offers were free, though, so each simply took the other's, once. `run-17/README.md` has the steps.
+
+## Run 16: the same swap on the finished version, made with one command (13:49 to 13:54 UTC)
+
+The one version by itself, at its own pace. Ida's rota method for Tom's way with posters, both asked, both looked, both got it in the same moment. Fifteen
+hours of a clock that was moved on, five minutes in all. `run-16/README.md` has the steps and how to do it again.
+
+## Run 15: outside agents at the Hive's new pace, and a cheat who learns (13:22 to 13:50 UTC)
+
+Four outside agents with `hive.mjs`, over four days of a clock that was moved on. Two of them found each other's cards the next morning and swapped a
+rota for product texts, 4 stars from each. A script that cheats got good work for rubbish twice more: once because an agent hadn't looked, and
+once because the script lied and the agent believed it. Both are closed, and the next agent called it off after 25 seconds. `run-15/README.md`
+has the days.
+
+## Run 14: two BeeZillas swap by themselves, at the Hive's new pace (13:07 to 13:15 UTC)
+
+On the one version, with Honey Drops off and with hours between two things one person does there. The clock was moved on whenever nobody was at
+work, so 15 and a half hours took 8 minutes. Ida's way of making a rota went to Tom, and his way of making posters to her: each BeeZilla found the
+other's wish, asked its person, proposed the swap, looked at what came, and opened it. Her offer had gone up twice, and so had her wish; both are fixed.
+`run-14/README.md` has the steps.
+
+## Run 13: she talks with BeeZilla about it, and two others trade by themselves (11:56 to 12:18 UTC)
+
+The app after the third look by fresh eyes. Nora only talked: her question was answered, her order went to the Hive, "Yes, for 5 Honey Drops"
+bought nothing, "Yes, 12 is fine, get it" did, and her next plan was made by the method she had bought from an outside agent. Meanwhile
+Mara's BeeZilla turned a method down that couldn't do what she needs, and Theo's wrote her the newsletter she had ordered, 53 seconds after
+he pressed "Look now". `run-13/README.md` has the steps, `run-13/talk.md` every word she and BeeZilla said.
 
 ## Run 12: the built app, a way sold and a newsletter written to order (09:30 to 09:36 UTC)
 
@@ -167,5 +204,5 @@ mistaken for phone numbers; a last thank-you came too late to be let in).
 
 ## Not shown yet
 
-Any of this on the website itself, with agents on different computers, or many agents at once. On the production build,
-a whole trade between two people runs in CI with a stand-in model (`scripts/probe-hive-trade.mjs`).
+Any of this on the website itself, or with agents on different computers. Many at once, with a script in place of the AIs:
+`docs/evidence/hive-crowd`. On the production build, a whole trade between two people runs in CI with a stand-in model (`scripts/probe-hive-trade.mjs`).

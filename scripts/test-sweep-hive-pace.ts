@@ -191,6 +191,36 @@ check("though nobody can write to one any more", no === "no_card", no);
   await clock.set(a + 98 * HOUR); const later = await looks();
   check("who leaves a talk quietly isn't seen to for a day, and in four days it is over", now === "talking,1" && nextDay === "talking,1" && later === "closed,1", [now, nextDay, later]);
 }
+// What they had offered goes with them. With sixty people on one Hive somebody said yes to an offer whose owner had left, and waited four hours for nothing.
+{
+  const goods = { goods: { kind: "skill" as const, title: "Clean product photos", about: "Five steps" } }, gives = { host: goods, caller: { nothing: true as const } };
+  const talkOn = async (offerer: "host" | "caller") => {
+    const host = newMask(), caller = newMask();
+    const card = await c.putUp(host, passes.splice(0, 3), { side: "have", kind: "skill", topic: "other", title: "Clean product photos", body: "Five steps, and what to check.", tags: [], terms: { free: true, honey: null, swap: null, open: false } });
+    await sql`UPDATE hive_cards SET day = day - 1 WHERE id = ${card.id}`;
+    const { talk } = await c.startTalk(caller, passes.pop()!, card.id, "Hello there.");
+    await c.offer(offerer === "host" ? host : caller, talk.id, gives, "Here it is.");
+    return { host, caller, card, id: talk.id };
+  };
+  const yes = async (as: ReturnType<typeof newMask>, id: string) => { try { return (await c.answer(as, id, "accept", (await c.talk(as, id)).talk.offer!.seq, "Yes, gladly.")).talk.status; } catch (e) { return (e as { code?: string }).code ?? String(e); } };
+  const deals = async (id: string) => Number((await sql<{ n: number }>`SELECT count(*) AS n FROM hive_deals WHERE talk = ${id}`)[0]!.n);
+  for (const [how, go] of [["left the talk", (x: Awaited<ReturnType<typeof talkOn>>) => c.leave(x.host, x.id)], ["took the card down", (x: Awaited<ReturnType<typeof talkOn>>) => c.takeDown(x.host, x.card.id)]] as const) {
+    const x = await talkOn("host"), before = JSON.stringify(await c.talk(x.caller, x.id));
+    await go(x);
+    check(`whoever made the offer ${how}: the other side sees no difference`, JSON.stringify(await c.talk(x.caller, x.id)) === before, await c.talk(x.caller, x.id));
+    const said = await yes(x.caller, x.id), after = await c.talk(x.caller, x.id);
+    check(`whoever made the offer ${how}: a yes to it hears at once that it is gone, and nothing was agreed`, said === "talk_over" && after.talk.status === "closed" && !after.talk.offer && !after.talk.deal && (await deals(x.id)) === 0, [said, after.talk]);
+  }
+  // Their own card is down, because they have found the right one: they can still say yes to what lies on the table from the other side.
+  const x = await talkOn("caller");
+  await c.takeDown(x.host, x.card.id);
+  check("what the other side has offered is still there after a card came down", (await yes(x.host, x.id)) === "dealt" && (await deals(x.id)) === 1);
+  // And nobody's offer is touched by the other one leaving.
+  const y = await talkOn("host");
+  await c.leave(y.caller, y.id);
+  const still = await sql<{ offer: number }>`SELECT offer FROM hive_talks WHERE id = ${y.id}`;
+  check("the other one leaves: an offer isn't theirs to take along", Number(still[0]!.offer) > 0, still);
+}
 {
   process.env.BZ_HIVE_BANK_AT_ONCE = "1";
   const was = process.env.NODE_ENV;
@@ -215,6 +245,61 @@ const back = sent.length, backAt = clock.now();
 await until(upOf(BEN), 80);
 const again = sent.slice(back).filter((s) => s.who === BEN && s.what === "POST /cards").map((s) => (s.at - backAt) / HOUR);
 check("back from it, what comes up again waits hours or days, each its own", again.length === 3 && again.every((h) => h >= 0) && again[2]! - again[0]! > 0.3, again);
+
+// Somebody offers two things for the same wish, and it comes from somebody else (wishCame in advocate.ts). Whoever gave it to them can watch which cards change after
+// that: so nothing does before their yes, and then not right away, and not both together.
+{
+  const { saveSkill, skillById } = await import("../src/lib/buzzy/skills");
+  nextAt.clear();
+  const LEA = await moveIn("lea_pace"), WISH = "Cutting out backgrounds", ids = ["go_lea_1", "go_lea_2"];
+  const method = (title: string) => `# ${title}\n\n## Steps\n1. Lay everything out on a table and count it.\n2. Do the slow half first, while it is light.\n3. Look at the first one from two metres away.\n4. Do the others the same way.\n\n## Check\n- Do two in a row look the same?\n`;
+  for (const [i, title] of ["Labels for jam jars", "Boxes folded from one sheet"].entries()) {
+    const skill = await saveSkill(sql, LEA, { title, about: "Four steps with a check", body: method(title), source: "yours", topic: "other", words: "" });
+    const print = A.wordsPrint((await skillById(sql, LEA, skill.id))!);
+    await sql`INSERT INTO buzzy_advocate_goals (id, user_id, side, topic, title, body, tags, skill_id, limits, state, from_you)
+      VALUES (${ids[i]!}, ${LEA}, 'have', 'other', ${title}, 'A short method, in a few steps.', '[]'::jsonb, ${skill.id}, ${JSON.stringify({ honey: null, free: false, swap: WISH, least: 1, print })}::jsonb, 'on', true)`;
+  }
+  nextAt.set(LEA, clock.now());
+  const both = async () => Promise.all(ids.map(async (id) => (await A.goalById(sql, LEA, id))!));
+  await until(async () => (await both()).every((g) => g.card), 60);
+  const cards = (await both()).map((g) => g.card), asked = async () => (await waitingAsks(sql, LEA)).filter((a) => a.title.startsWith("May I offer this for free from now on"));
+  await clock.set(clock.now() + 5 * HOUR);
+  await saveSkill(sql, LEA, { title: WISH, about: "Five steps with checks", body: method(WISH), source: "hive", topic: "pictures", words: "" });
+  await until(async () => (await asked()).length === 2, 12);
+  check("their wish has come: they are asked about both, and nothing has changed on the Hive", (await asked()).length === 2 && (await both()).every((g, i) => g.card === cards[i]), [(await asked()).length, cards, (await both()).map((g) => g.card)]);
+  // Two write to the first card meanwhile: one proposes the swap that it asks for, and one only says hello.
+  await clock.set(midnight() + HOUR); await sql`DELETE FROM hive_passes_given`;
+  const wrote = async (say: string, offer?: Parameters<HiveClient["startTalk"]>[4]) => { const mask = newMask(), { talk } = await c.startTalk(mask, passes.pop()!, cards[0]!, say, offer); return { mask, id: talk.id }; };
+  const goods = (title: string) => ({ goods: { kind: "skill" as const, title, about: "Four steps with a check" } });
+  const [swaps, hello] = [await wrote("Shall we swap?", { host: goods("Labels for jam jars"), caller: goods(WISH) }), await wrote("Hello! Does it work for small jars, too?")];
+  const heard = async (x: { mask: ReturnType<typeof newMask>; id: string }) => (await c.talk(x.mask, x.id)).messages.filter((m) => m.from === "host").map((m) => [m.kind, m.say]);
+  await until(async () => (await heard(swaps)).length > 0 && (await heard(hello)).length > 0, 6);
+  await until(async () => false, 6);
+  const old = (await c.talk(hello.mask, hello.id)).talk.offer?.offer;
+  check("while they think, whoever proposes the swap for what they have already hears the one word that everybody hears then", JSON.stringify(await heard(swaps)) === JSON.stringify([["say", "Thank you. I'm asking my person, and I come back to you."]])
+    && !(await waitingAsks(sql, LEA)).some((a) => a.category === "swap"), await heard(swaps));
+  check("and a hello is answered as ever, with what the card asks for: silence would tell whose wish has come", (await heard(hello)).some(([kind]) => kind === "offer") && !!old && "goods" in old.caller && old.caller.goods.title === WISH, [await heard(hello), old]);
+  for (const a of await asked()) await answerAsk(sql, LEA, a.id, "once");
+  nextAt.set(LEA, clock.now());
+  const yes = clock.now(), changed = new Map<string, number>();
+  const free = async (x: { mask: ReturnType<typeof newMask>; id: string }) => { const o = (await c.talk(x.mask, x.id)).talk.offer; return o?.by === "host" && "nothing" in o.offer.caller; };
+  await until(async () => (await free(swaps)) && (await free(hello)), 5);
+  check("from their yes on it is free for whoever is in a talk about it, hours before the card says so", (await free(swaps)) && (await free(hello)) && (await both()).every((g, i) => g.card === cards[i]), [await heard(swaps), await heard(hello), (clock.now() - yes) / HOUR]);
+  // Somebody writes to the first card right before its moment.
+  await until(async () => (await both())[0]!.limits.came?.at, 6);
+  const moment = Date.parse((await both())[0]!.limits.came!.at!);
+  let late: Awaited<ReturnType<typeof wrote>> | null = null;
+  const lastMinute = async () => { if (late || clock.now() < moment - 20 * MINUTE || (await both())[0]!.card !== cards[0]) return; await sql`DELETE FROM hive_passes_given`; late = await wrote("Hello, is it still there?"); };
+  await until(async () => clock.now() >= moment - 20 * MINUTE, 90, async () => { for (const [i, g] of (await both()).entries()) if (g.card !== cards[i] && !changed.has(g.id)) changed.set(g.id, (clock.now() - yes) / HOUR); });
+  await lastMinute();
+  await until(async () => changed.size === 2, 90, async () => { for (const [i, g] of (await both()).entries()) if (g.card !== cards[i] && !changed.has(g.id)) changed.set(g.id, (clock.now() - yes) / HOUR); });
+  const took = [...changed.values()].sort((a, b) => a - b);
+  check("whoever was in a talk about it still has it on the table for nothing, though the card is another one now", (await free(hello)) && (await c.answer(hello.mask, hello.id, "accept", (await c.talk(hello.mask, hello.id)).talk.offer!.seq, "Then yes, gladly.")).talk.status === "dealt", (await c.talk(hello.mask, hello.id)).talk);
+  check("after their yes each changes hours or days later, at a moment of its own", took.length === 2 && took[0]! >= 6 && took[1]! <= 74 && took[1]! - took[0]! > 0, took);
+  check("and so has whoever wrote in the last minutes before it changed", !!late && (await until(async () => free(late!), 6)), late && (await c.talk(late.mask, late.id)));
+  await until(async () => (await both()).every((g) => g.card && g.limits.free), 24);
+  check("and then both are there for free", (await both()).every((g) => g.card && g.limits.free && !g.limits.swap && !g.limits.came), (await both()).map((g) => [g.card, g.limits]));
+}
 
 model.close();
 await (await getPglite()).close();

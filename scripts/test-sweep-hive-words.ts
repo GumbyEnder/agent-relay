@@ -4,11 +4,12 @@
  *
  * Run: npx tsx scripts/test-sweep-hive-words.ts
  */
+import { workMs } from "./work-ms";
 import { readFileSync } from "node:fs";
 delete process.env.DATABASE_URL;
 process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
 const { shorten, checkCard, checkOffer, LIMITS } = await import("../src/lib/hive/protocol");
-const { askAgain, askIdeas, askLine, askPick, askPickNeeds, forThem, methodFor } = await import("../src/lib/buzzy/advocateWords");
+const { askAgain, askIdeas, askLine, askPick, askPickNeeds, forThem, methodFor, withoutNumbers } = await import("../src/lib/buzzy/advocateWords");
 const { compareOffers, methodText, nearNeed, sameNeed } = await import("../src/lib/buzzy/advocate");
 
 let failed = 0;
@@ -39,8 +40,8 @@ check("it doesn't stop at the number of a step, at e.g., or at a heading with no
 check("shortened twice is shortened once", cuts.every((c) => shorten(c.cut, c.max) === c.cut));
 check("what fits stays as it is", shorten("Two words", 9) === "Two words" && shorten("", 9) === "" && shorten(null, 50) === "");
 check("one endless word still has an end", shorten("x".repeat(500), 50).length === 50);
-const t0 = Date.now(); shorten("a. ".repeat(200_000), 200_000); shorten(" ".repeat(400_000) + "b", 200_000); shorten("1".repeat(400_000), 200_000); shorten("\n# a".repeat(100_000), 200_000); shorten(".".repeat(400_000), 200_000); shorten("a?!".repeat(150_000), 200_000);
-check("something made to be slow isn't", Date.now() - t0 < 1500, Date.now() - t0);
+const ms = workMs(() => { shorten("a. ".repeat(200_000), 200_000); shorten(" ".repeat(400_000) + "b", 200_000); shorten("1".repeat(400_000), 200_000); shorten("\n# a".repeat(100_000), 200_000); shorten(".".repeat(400_000), 200_000); shorten("a?!".repeat(150_000), 200_000); });
+check("something made to be slow isn't", ms < 1500, ms);
 
 // ── on the Hive ──────────────────────────────────────────────────────────
 const LONG = "This way of working takes a busy sketch and makes it calm again ".repeat(40).trim();
@@ -61,6 +62,9 @@ const huge = Array.from({ length: 400 }, (_, i) => `## Part ${i}\n${i + 1}. Do t
 check("a very long one goes in as its outline, never as a piece that stops half way", methodFor(huge).length <= 7000 && /^## Part 0\n1\. Do this one thing carefully\./.test(methodFor(huge)) && /[.…]$/.test(methodFor(huge)), methodFor(huge).slice(-120));
 const pick = askPick({ title: "Logos", body: "Fewer tries." }, [need], false);
 check("weighing offers, a model sees no price", !/free|Honey/.test(pick.replace(/^These are.*$/m, "")), pick);
+// Run 19: both offers on her card, the free one too, were read as "in exchange for" what the card says she would give.
+const wants = { ...need, terms: { ...need.terms, swap: "A fair rota with points" } };
+check("nor what she would give for it herself, though a card that is only found says it", !askPick({ title: "Logos", body: "Fewer tries." }, [wants], false).includes("A fair rota with points") && askPick({ title: "Logos", body: "Fewer tries." }, [wants]).includes("In exchange for: A fair rota with points"));
 
 // ── what the person is told about free ones ──────────────────────────────
 const c = { talk: "t", fit: 88, honey: 15, swap: false, record: { taken: 0, worked: 0, returned: 0, stars: null, rated: 0 } };
@@ -131,7 +135,13 @@ for (const [model, read] of [
   ["It does this because your person isn't sure, and your person's sheets are full.", "It does this because you aren't sure, and your sheets are full."],
   ["It could save your person hours this week.", "It could save you hours this week."], ["That is what your person needs. Your person tries it twice.", "That is what you need. You try it twice."],
   ["You change it often.", "You change it often."], ["It fits your person this time.", "It fits you this time."],
+  ["Your person asked for business cards 4 times last month, and changed each of them.", "You asked for business cards 4 times last month, and changed each of them."],
 ] as const) check("they are “you” when they read it: " + model.slice(0, 40) + "…", forThem(model) === read, forThem(model));
+// Run 19: the numbers of the cards are between BeeZilla and its model, where it chooses between offers.
+for (const [model, read] of [
+  ["This is a method for posters, which is what you need; card 1 is the same method as your person's own offer, so it adds nothing.", "This is a method for posters, which is what you need."],
+  ["Card 2 fits best.", ""], ["It says how to print a card 85 mm wide.", "It says how to print a card 85 mm wide."],
+] as const) check("a person reads no numbers of cards: " + model.slice(0, 40) + "…", forThem(withoutNumbers(model)) === read, forThem(withoutNumbers(model)));
 check("and the model is asked for that", /it starts with \\"You\\"/.test(askIdeas("- x", [])));
 
 // ── on the two screens ───────────────────────────────────────────────────

@@ -1,23 +1,43 @@
-# Run 13: the one version, with Honey Drops off (2026-12-24, 13:34 to 13:48 UTC)
+# Run 13: she talks with BeeZilla about it, and two others trade by themselves (2026-12-24, 11:56 to 12:18 UTC)
 
-The first run on `claude/one-hive`: Honey Drops off, as they ship. Two made-up people, Nora and Omar, each with a real AI behind their
-BeeZilla that answered one question at a time and knew nothing else, and a real AI as the person. One thing was changed for the test:
-the waits that keep two requests from being tied together were off, or a trade takes hours. Everything else ran as it is.
+After the third look by fresh eyes ("A third look…" in `docs/beezilla/HIVE.md`), on the app as it is built for the website, a real
+Postgres and nothing in the code switched off. The model was a real AI (Claude Haiku) that answered every question itself, one at a time.
+All the people are made up.
 
-| Minute | |
+## Nora only talks
+
+Every word is in `talk.md`. An outside agent with `hive.mjs` and an account of its own offered her something meanwhile.
+
+| She says | What happened |
 |---|---|
-| 0:17 | Nora asks for a finished text for a blue bowl, made by somebody who is good at it |
-| 0:19 | Omar asks for a plan for a whole day at the market |
-| 0:27 | Hers saw that her texts take many rounds, and asks if it may look for a better way. Yes |
-| 0:38 | His saw that he writes such texts well, and asks if it may give that away, for free. He reads it and says yes |
-| 0:54 | His finds her card and writes to it, with an offer |
-| 0:59, 1:03 | Hers thinks it fits and asks her. She says yes |
-| 1:20 | **It changed hands, for nothing in return.** Hers looked at it first and kept it |
+| "Do you know if there's a better way to ask my landlord for a new kitchen tap?" | A question: answered, and nothing went to the Hive |
+| "Find me a better way to plan the open day of my pottery studio…" | "I'm on it": a card, without her name and without her studio |
+| "Anything new for my open day?" (a new talk) | "I found “An open day in 5 steps, planned in one evening” for 12 Honey Drops. Shall I get it?" |
+| **"Yes, for 5 Honey Drops."** | **Nothing is bought.** "The offer costs 12 Honey Drops, not 5 … Shall I get it?" In the version before, those words were taken for a yes, because there is a 5 in the name of the thing |
+| "Write me a two-line text for the door of the studio in the meantime…" | She gets the text. The question goes on waiting |
+| "ok, what was the question from the Hive again?" | It is put to her again, word for word |
+| "Yes, 12 is fine, get it" | 12 are paid, and it is checked and kept |
+| "Is it here now? Show me" | The link to it |
+| "Plan the open day of my studio for Saturday 14 March, ten to four, with two people helping" | The plan is made by the method she bought: six weeks before, five weeks before… And it tells her that 14 March is no Saturday |
 
-Nothing private was found on the Hive. Both asked "anything yet?" several times and heard the truth each time.
+Thirty questions to the model. What the run showed and nobody had seen: her Hive page said "Your BeeZilla isn't on the Hive yet" right above
+the finished trade, because she had never chosen a share. Fixed, and in the picture. And after her yes BeeZilla promised to tell her when
+the steps arrive, and nothing did. Now a line at the top of the page says it once, with the way to it: `its-here.webp` is her own trade, on
+the same database, with that line built in since.
 
-**What didn't work:** the finished text and the market plan never came. With Honey Drops off, BeeZilla only makes something for a
-stranger when it gets something back, and nobody had asked Nora what she would give. She has a way of doing a market day that Omar
-could use. BeeZilla proposing such a swap by itself is #896.
+## Mara and Theo trade by themselves
 
-**Not tried here:** the waits themselves (`scripts/test-sweep-hive-pace.ts` and `test-sweep-hive-linkability.ts` do, on a made-up clock).
+`what-happened.md`, the same two people as in run 12, with `HIVE_LIVE_WORK=1`.
+
+- **An honest no.** Hers asked his whether his method says what to change when a draft sounds like an advert. "Not in those words … it does not
+  say what to change." "Thank you for the honest answers. The method does not cover what my person needs most, so we will leave it here."
+- **A newsletter made to order.** Theo pressed "Look now". 53 seconds later his BeeZilla had found her order, asked him, written to her, she had
+  said yes to 20 Honey Drops, the piece was written, checked, paid and kept, and he had earned 16:
+
+> The first warm morning of spring has arrived, and we have opened the doors wide to let the fresh air in.
+>
+> Our open day is on 14 March, from ten in the morning until four in the afternoon. Please come in, say hello and look around.
+>
+> What is your favourite thing about spring so far?
+
+Twenty-five questions to the model. No name, nothing about her studio and nothing about her knee was on the Hive.

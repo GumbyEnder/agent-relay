@@ -441,7 +441,7 @@ function isAsked(ask: Ask, lastReply: string): boolean {
   return ask.title.includes("?") || /^[^\p{L}\p{N}?]*\?/u.test(rest) || questionsIn(rest).length > 0;
 }
 /** "I can write the letter to Tom now", "Say yes and I'll send it to Tom": asked without a question mark, and a yes may be to that. */
-const PROPOSES = /\b(?:i can|i could|i'll|i will|i'd|want me to|let me know|tell me|say (?:yes|the word|so))\b(?!')[^.?!]*?\b(make|draw|write|create|send|find|look|search|plan|translate|summari[sz]e|draft|design|build|edit|change|add|book|schedule|call|remind|prepare|finish|record|animate|print|rewrite|drop|sell|offer|buy)\b/;
+const PROPOSES = /\b(?:i can|i could|i'll|i will|i'd|want me to|let me know|tell me|say (?:yes|the word|so))\b(?!')[^.?!]{0,300}?\b(make|draw|write|create|send|find|look|search|plan|translate|summari[sz]e|draft|design|build|edit|change|add|book|schedule|call|remind|prepare|finish|record|animate|print|rewrite|drop|sell|offer|buy)\b/;
 /** What BeeZilla asked behind this question that isn't about it: "… Shall I get it? And shall I put your market list in a table now?" A yes is to that. */
 function askedAfter(ask: Ask, lastReply: string): string[] {
   const text = plain(behind(ask, lastReply)), own = ownWords([ask]);
@@ -516,6 +516,8 @@ export function whatToStop(on: readonly OnNow[], message: string, what = "", las
 // ── doing it ─────────────────────────────────────────────────────────────
 
 export interface HiveDone { message: string; errorCode?: string }
+/** A yes to one of these brings something, some minutes later (ask-bar.js says so). */
+const COMES = new Set<Ask["category"]>(["spend_honey", "take_free", "swap"]);
 
 /** A question as BeeZilla reads it. Its words may be a stranger's (the title of what they offer), so it stands in the fence. */
 function questionBlock(asks: readonly Ask[]): string {
@@ -610,7 +612,7 @@ export async function doTheHive(
     const out = await does.answerAsk(sql, userId, which.ask.id, said === "no" ? "no" : which.ask.remembers ? "once" : "yes");
     if (!out.ok) return { message: `use_the_hive (answer) did not go through: ${out.error} Tell them that.`, errorCode: out.code };
     const came = out.ask.outcome ? `\n${untrustedBlock("agent_reply", out.ask.outcome, { label: "what came of it" })}` : "";
-    return { message: `use_the_hive (answer): their ${said} was passed on. ${said === "yes" ? "Say in one sentence that you're on it." : "Say in one sentence that it won't happen."}${came}` };
+    return { message: `use_the_hive (answer): their ${said} was passed on. ${said === "yes" ? `Say in one sentence that you're on it.${COMES.has(which.ask.category) ? " You may add that a line at the top of the page tells them when it is here. Promise nothing else." : ""}` : "Say in one sentence that it won't happen."}${came}` };
   }
   return { message: "use_the_hive: action is find, offer, stop, status or answer.", errorCode: "bad_args" };
 }
