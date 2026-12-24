@@ -8,6 +8,7 @@
  * Run: npx tsx scripts/test-sweep-hive-side.ts
  */
 delete process.env.DATABASE_URL;
+process.env.BZ_KEY_SEAL_SECRET = "only-for-this-test-0123456789abcdef"; // what is kept is sealed with it. Without one: test-sweep-hive-no-secret.ts
 process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
 // Months of trades in one minute. The most that may leave a wallet is checked there too.
 Object.assign(process.env, { BZ_HIVE_HONEY_A_DAY: "100000", BZ_HIVE_HONEY_A_MONTH: "100000" });

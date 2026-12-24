@@ -23,7 +23,7 @@ import { takeBack } from "./approvals";
 import { cloudUrl, isLocalRuntime } from "./cloudSync";
 import { restAgain } from "./hivePace";
 import { readMode } from "./openBoards";
-import { openSecret, sealSecret } from "./userKeys";
+import { canSeal, openSecret, sealSecret } from "./userKeys";
 
 // ── which Hive ───────────────────────────────────────────────────────────
 
@@ -33,6 +33,26 @@ export function hiveAddress(env: Env = process.env): string | null {
   const set = (env.BZ_HIVE_URL ?? "").trim().replace(/\/+$/, "");
   if (/^https:\/\//.test(set) || /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(set)) return set;
   return isLocalRuntime(env) ? cloudUrl(env) : null;
+}
+
+/**
+ * Why the Hive is closed here, or null when it is open. Everything that has to be remembered for it is kept
+ * sealed (userKeys.ts), so where nothing can be sealed nothing is fetched, asked or put up either.
+ */
+export function hiveClosed(): string | null {
+  if (canSeal()) return null;
+  return isLocalRuntime()
+    ? "The Hive is closed on this computer: BeeZilla couldn't make or read the file it locks your side of it with, so check that it may write in its own folder."
+    : "The Hive is closed on this server: it has no secret of its own to lock your side of it with, so whoever runs it has to set BZ_KEY_SEAL_SECRET and start it again.";
+}
+let toldWhy = false;
+/** As "unreachable", which everything here already waits for quietly; the words say what it really is, and the log says them once. */
+function closedNo(): HiveNo | null {
+  const why = hiveClosed();
+  if (!why) return null;
+  if (!toldWhy) console.warn("[advocate] " + why);
+  toldWhy = true;
+  return new HiveNo("unreachable", why, 0);
 }
 
 /** The counter, over the network: as this linked computer, or with a Hive key a person put in the settings. */
@@ -60,8 +80,8 @@ async function computerKey(sql: Sql, userId: string): Promise<string | null> {
 
 /**
  * The Hive, for one person. Every single request is checked before it leaves: in Lockdown none does,
- * however far something had got when Lockdown was chosen. `leaving` is the one exception, for taking
- * down what is up. `still` is for a round of the worker: once its turn is over it may not act any more.
+ * however far something had got when Lockdown was chosen, and none does where nothing can be sealed.
+ * `leaving` is the one exception, for taking down what is up. `still` is for a round of the worker: once its turn is over it may not act any more.
  */
 export function hiveFor(sql: Sql, userId: string, how: { leaving?: boolean; still?: () => Promise<boolean> } = {}): HiveClient {
   const at = hiveAddress();
@@ -69,6 +89,8 @@ export function hiveFor(sql: Sql, userId: string, how: { leaving?: boolean; stil
   const counter = at ? counterAt(at, () => computerKey(sql, userId)) : counterHere(sql, userId);
   const stop = async (): Promise<Answer | null> => {
     if (!how.leaving && (await readMode(sql, userId)).mode === "lockdown") return { status: 0, body: { ok: false, code: "lockdown", error: "Lockdown is on, so nothing goes to the Hive." } };
+    const closed = how.leaving ? null : closedNo();
+    if (closed) return { status: 0, body: { ok: false, code: closed.code, error: closed.message } };
     if (how.still && !(await how.still())) return { status: 0, body: { ok: false, code: "not_my_turn", error: "Another round took over." } };
     return null;
   };
@@ -78,7 +100,11 @@ export function hiveFor(sql: Sql, userId: string, how: { leaving?: boolean; stil
 // ── sealed things ────────────────────────────────────────────────────────
 
 const newId = (p: string) => p + randomBytes(12).toString("hex");
-const seal = (v: unknown) => sealSecret(JSON.stringify(v));
+function seal(v: unknown): string {
+  const closed = closedNo();
+  if (closed) throw closed;
+  return sealSecret(JSON.stringify(v));
+}
 function open<T>(sealed: string | null | undefined): T | null {
   const s = openSecret(sealed);
   if (!s) return null;
@@ -223,8 +249,10 @@ export const NOT_DRAWN = new Set(["honey_off", ...OVER_THE_MOST]);
 const BAD_NOTE = new Set(["honey_used", "bad_honey"]);
 /** A change that waited until its pass was no good any more: the notes still are. */
 const BAD_PASS = new Set(["bad_pass", "pass_used", "no_pass"]);
-/** Finish every money request that was sent and never answered. */
+/** Finish every money request that was sent and never answered. It is the first thing of a round, so a closed Hive ends the round here. */
 export async function settleMoney(sql: Sql, userId: string, hive = hiveFor(sql, userId)): Promise<number> {
+  const closed = closedNo();
+  if (closed) throw closed;
   const rows = await sql<{ id: string; sealed: string }>`
     SELECT id, sealed FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind = 'pending' ORDER BY created_at LIMIT 60`;
   let done = 0;

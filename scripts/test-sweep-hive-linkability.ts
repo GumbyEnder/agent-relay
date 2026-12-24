@@ -27,6 +27,7 @@
  */
 delete process.env.DATABASE_URL;
 const BEFORE = process.env.BEFORE === "1";
+process.env.BZ_KEY_SEAL_SECRET = "only-for-this-test-0123456789abcdef"; // what is kept is sealed with it. Without one: test-sweep-hive-no-secret.ts
 const { standIn } = await import("./hive-stand-in");
 const model = await standIn();
 Object.assign(process.env, {

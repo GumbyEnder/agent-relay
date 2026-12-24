@@ -1905,6 +1905,13 @@
         </span>
         <p class="talk-drop-hint" aria-hidden="true">Drop it here — BeeZilla reads it</p>
       </div>
+      <!-- A key typed into the chat is held here before it goes anywhere (holdsKey). -->
+      <div id="keyHold" class="key-hold" role="group" aria-label="This looks like a key" hidden>
+        <p id="keyHoldText" role="alert"></p>
+        <button type="button" id="keyHoldOpen">Open the key box</button>
+        <button type="button" id="keyHoldSend">Send anyway</button>
+        <button type="button" id="keyHoldX" aria-label="Close, and go on writing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l16 16M20 4L4 20"/></svg></button>
+      </div>
       <div class="talk-sub">
         <!-- No Music or 3D buttons: asking for a song or a 3D model in the box above
              is enough — the chat makes it (isMusicRequest / is3dRequest). Files are
@@ -4204,6 +4211,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (paperBusy) return Promise.resolve();
       paperBusy = true;
       if (note) note.textContent = "Reading…";
+      // A key in a paper isn't sent along with it.
+      var words = payload.text || "", kept = window.BeeZillaKeyCheck ? window.BeeZillaKeyCheck.hide(words) : words;
       var userLine = payload.filename ? "Read this — " + payload.filename : "Read this.";
       chatState.messages.push({ role: "user", content: userLine });
       renderChatMessages();
@@ -4217,7 +4226,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             jobId: chatState.jobId || undefined,
             sessionId: chatState.sessionId || undefined,
             filename: payload.filename || "",
-            text: payload.text || "",
+            text: kept,
             fileKind: payload.fileKind || "paste",
             dataBase64: payload.dataBase64 || undefined,
           }),
@@ -4244,7 +4253,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (paste) paste.value = "";
         var file = document.getElementById("paperFile");
         if (file) file.value = "";
-        if (note) note.textContent = "These lines are proposed. Nothing is confirmed until you accept one.";
+        if (note) note.textContent = "These lines are proposed. Nothing is confirmed until you accept one." + (kept === words ? "" : " It holds what looks like a key, and that was left out.");
         // An open Idea Board covers the chat column, so a paper read from the card would paint
         // its sheet behind the board (CR-30). Fold it first, then measure the page the person
         // is actually looking at. Read is the only place that reveals: a restored sheet on
@@ -6655,9 +6664,35 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
       sendNow();
     }
+    // A key typed or pasted into the chat isn't sent: it would go to the AI and stay in the
+    // conversation. Talk keeps the words in the box, says where a key belongs, and asks. The look at
+    // it happens in this page (key-check.js); "Send anyway" sends these very words, once.
+    var keyAnyway = null;
+    function keyHoldShow(on) {
+      var row = document.getElementById("keyHold");
+      if (!row || row.hidden === !on) return;
+      row.hidden = !on;
+      // Written as it opens, so a screen reader says it; the focus stays in the box.
+      document.getElementById("keyHoldText").textContent = on
+        ? "This looks like a key, so it wasn't sent. An AI key belongs in its own box, where BeeZilla locks it away. Leave any other key out of the chat." : "";
+    }
+    function holdsKey(text) {
+      var K = window.BeeZillaKeyCheck, sure = keyAnyway !== null && keyAnyway === text;
+      keyAnyway = null;
+      var hold = !sure && !!K && K.looksLikeKey(text);
+      keyHoldShow(hold);
+      return hold;
+    }
+    function keyHoldAnswer(how) {
+      var box = document.getElementById("chatInput");
+      keyHoldShow(false);
+      if (how === "send") { keyAnyway = box.value; sendFromBox(); }
+      else if (how === "open" && window.bzOpenKeyDialog) window.bzOpenKeyDialog();
+      else box.focus();
+    }
     function sendNow() {
       var box = document.getElementById("chatInput");
-      if (!box || !box.value.trim()) {
+      if (!box || !box.value.trim() || holdsKey(box.value)) {
         if (voice.mic && voice.sending && !document.getElementById("thinkingIndicator")) {
           voice.sending = false;
           rearmListening();
@@ -9064,6 +9099,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // The expert they came from (Experts page): brings that know-how to every turn.
           expert: chatState.expert || undefined,
         };
+        // A key on the board stays on the board: the AI gets the notes without it (key-check.js).
+        if (window.BeeZillaKeyCheck) ["boardInstructions", "boardView"].forEach(function (k) { sendBody[k] = window.BeeZillaKeyCheck.hide(sendBody[k]); });
         chatState.pendingPictureIds = [];
         // Abort after 60s so a slow LLM turn fails cleanly instead of reading
         // as a dead connection (dogfood 10018).
@@ -9818,6 +9855,19 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       paperQueue = run.catch(function () { /* the next one still runs */ });
       return run;
     };
+    document.getElementById("keyHoldOpen").onclick = function () { keyHoldAnswer("open"); };
+    document.getElementById("keyHoldSend").onclick = function () { keyHoldAnswer("send"); };
+    document.getElementById("keyHoldX").onclick = function () { keyHoldAnswer("back"); };
+    document.getElementById("composerCard").onkeydown = function (e) {
+      if (e.key !== "Escape" || document.getElementById("keyHold").hidden) return;
+      e.preventDefault();
+      e.stopPropagation();
+      keyHoldAnswer("back");
+    };
+    // The key taken out again: the question goes with it.
+    document.getElementById("chatInput").addEventListener("input", function (e) {
+      if (!window.BeeZillaKeyCheck || !window.BeeZillaKeyCheck.looksLikeKey(e.target.value)) keyHoldShow(false);
+    });
     // The person cleared the box: the board view kept for what they had said goes too.
     document.getElementById("chatInput").addEventListener("input", function (e) {
       var W = bzBoard();
@@ -10324,6 +10374,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 <script src="/buzzy/experts-data.js"></script>
 <script src="/buzzy/privacy.js"></script>
 <script src="/buzzy/outside-media.js"></script>
+<script src="/buzzy/key-check.js"></script>
 <script src="/buzzy/inspiration.js"></script>
 <script src="/buzzy/open-boards.js"></script>
 <script src="/buzzy/qr.js"></script>

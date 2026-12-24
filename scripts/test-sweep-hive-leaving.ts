@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 delete process.env.DATABASE_URL;
 process.env.BZ_HIVE_BANK_AT_ONCE = "1"; // Nothing waits here. How it is when things do: test-sweep-hive-pace.ts
+process.env.BZ_KEY_SEAL_SECRET = "only-for-this-test-0123456789abcdef"; // what is kept is sealed with it. Without one: test-sweep-hive-no-secret.ts
 process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
 for (const k of ["BZ_RUNTIME", "BZ_HIVE_URL", "BZ_HIVE_KEY"]) delete process.env[k];
 const { getSql, getPglite } = await import("../src/lib/db");

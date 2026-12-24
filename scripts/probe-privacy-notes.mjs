@@ -301,7 +301,7 @@ check("back in Advocate it is gone at once", (await look(page)).notes.length ===
 // ── F. two at once ───────────────────────────────────────────────────────
 console.log("F. Two at once");
 const two = [
-  { id: "private:" + session, title: "This looks private", body: "It goes to Google to be answered. It stays out of what BeeZilla keeps and does on its own.", fix: "Use the BeeZilla app on your computer, with an AI that runs there, such as Ollama. Then what you write is answered on your own computer.", more: { label: "Get the BeeZilla app", href: "/buzzy/download" }, at: "2026-12-24T00:00:00.000Z" },
+  { id: "private", title: "This looks private", body: "It goes to Google to be answered. It stays out of what BeeZilla keeps and does on its own.", fix: "Use the BeeZilla app on your computer, with an AI that runs there, such as Ollama. Then what you write is answered on your own computer.", more: { label: "Get the BeeZilla app", href: "/buzzy/download" }, at: "2026-12-24T00:00:00.000Z" },
   { id: "link", title: "Shared by link", body: "Anyone with the link can read this board and this conversation, as they were when you shared them.", fix: "Press Share on the board. Under By link, press See the link, then Stop sharing. The link stops working and the copy is deleted.", at: "2026-12-24T00:00:00.000Z" },
 ];
 const pretend = (p) => p.route(/\/api\/buzzy\/privacy-notes\?/, (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, notes: two }) }));

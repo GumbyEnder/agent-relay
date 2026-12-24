@@ -124,11 +124,8 @@ export function sealSecret(secret: string): string {
   return ["v1", iv.toString("base64url"), tag.toString("base64url"), ct.toString("base64url")].join(".");
 }
 
-/**
- * Open a sealed secret, or null when it is missing, tampered with or sealed elsewhere. Tries
- * every secret this install has or had by default, so setting a new one locks nobody out.
- */
-export function openSecret(sealed: string | null | undefined): string | null {
+/** Opens a sealed secret and says what it was sealed with: this install's own secret, or one that is printed in this repo. */
+function unseal(sealed: string | null | undefined): { secret: string; how: "own" | "printed" } | null {
   if (!sealed || !sealed.startsWith("v1.")) return null;
   const parts = sealed.split(".");
   if (parts.length !== 4) return null;
@@ -137,10 +134,24 @@ export function openSecret(sealed: string | null | undefined): string | null {
     try {
       const decipher = createDecipheriv("aes-256-gcm", sealKey(raw), Buffer.from(parts[1]!, "base64url"));
       decipher.setAuthTag(Buffer.from(parts[2]!, "base64url"));
-      return Buffer.concat([decipher.update(Buffer.from(parts[3]!, "base64url")), decipher.final()]).toString("utf8");
+      const secret = Buffer.concat([decipher.update(Buffer.from(parts[3]!, "base64url")), decipher.final()]).toString("utf8");
+      return { secret, how: PRINTED_SECRETS.includes(raw) ? "printed" : "own" };
     } catch { /* not sealed with this one */ }
   }
   return null;
+}
+
+/**
+ * Open a sealed secret, or null when it is missing, tampered with or sealed elsewhere. Tries
+ * every secret this install has or had by default, so setting a new one locks nobody out.
+ */
+export function openSecret(sealed: string | null | undefined): string | null {
+  return unseal(sealed)?.secret ?? null;
+}
+
+/** How well a saved secret is locked, without handing it out: "shut" when it doesn't open here (safetyCheck.ts). */
+export function sealState(sealed: string | null | undefined): "own" | "printed" | "shut" {
+  return unseal(sealed)?.how ?? "shut";
 }
 
 /**

@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 delete process.env.DATABASE_URL;
+process.env.BZ_KEY_SEAL_SECRET = "only-for-this-test-0123456789abcdef"; // what is kept is sealed with it. Without one: test-sweep-hive-no-secret.ts
 for (const k of ["BZ_RUNTIME", "BZ_HIVE_URL", "BZ_HIVE_KEY", "BZ_HIVE_FIRST_HONEY", "BZ_HIVE_HONEY", "BZ_HIVE_HONEY_A_DAY", "BZ_HIVE_HONEY_A_MONTH"]) delete process.env[k];
 const { standIn } = await import("./hive-stand-in");
 const model = await standIn();

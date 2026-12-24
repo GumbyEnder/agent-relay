@@ -166,7 +166,7 @@ try {
       assert.deepEqual([run.status, run.json.code], [409, "own_key_unusable"], run.text);
       const build = await call(locked, "POST", "/api/buzzy/board-orchestrate", { request: "Make a start and an end", map: "", known: [] });
       assert.deepEqual([build.status, build.json.code], [409, "own_key_unusable"], build.text);
-      assert.deepEqual(asked, []);
+      assert.equal(asked.length, 0);
       assert.equal(await unitsInWindow(locked, "inference"), 0, "a turn that never ran costs nothing");
       assert.equal((await sql`SELECT 1 FROM buzzy_graph_runs WHERE user_id = ${locked}`).length, 0);
 
