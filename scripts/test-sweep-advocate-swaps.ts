@@ -15,6 +15,8 @@ const CUTTING = METHOD.replace("Clean product photos", "Cutting out backgrounds"
 // As long to the letter, and nearly the same: another thing all the same.
 const OTHER = CUTTING.replace("Cutting out backgrounds", "Cutting out foregrounds");
 const REX = await stranger("rex_twice");
+// A name that says nothing about what it is. BeeZilla can only see that two of these are the same when it looks at them, or once both are agreed.
+const PLAIN = "A better way, step by step";
 
 // Which of the two began first is drawn by lot (their numbers), so a few people live through it.
 for (let i = 0; i < 4; i += 1) {
@@ -47,7 +49,7 @@ for (let i = 0; i < 4; i += 1) {
   await hivePersonRoute(sql, WES, "GET", "", {}, none);
   await sql`DELETE FROM buzzy_approvals WHERE user_id = ${WES}`;
   await freshPasses();
-  const again = await swap();
+  const again = await swap("Zooming in to the width of a finger");
   await round(WES); await answer(WES, "swap"); await round(WES);
   await REX.hive.putGoods(again.mask, again.id, { kind: "skill", body: i % 2 ? OTHER : CUTTING });
   await round(WES);
@@ -65,17 +67,17 @@ for (let i = 0; i < 4; i += 1) {
   const IVY = await person("ivy_1", "Ivy Marlowe");
   await freshPasses();
   const g = await offers(IVY, "Clean product photos with a phone", 40);
-  const offer = { host: goods(g.title), caller: goods("Cutting out backgrounds", "Five steps with checks") };
+  const offer = { host: goods(g.title), caller: goods(PLAIN, "Five steps with checks") };
   const two = [await REX.write(g.card!, "Swap?", offer), await REX.write(g.card!, "Swap?", offer)].sort((a, b) => (a.id < b.id ? 1 : -1));
   await round(IVY); for (const _ of two) await answer(IVY, "swap"); await round(IVY);
   for (const t of two) { await REX.hive.putGoods(t.mask, t.id, { kind: "skill", body: CUTTING }); await round(IVY); await REX.hive.openBoth(t.mask, t.id).catch(() => {}); }
   await round(IVY); await round(IVY);
   const came = await news(IVY);
-  check("whatever the order, it is one thing, and told as one", (await got(IVY)).length === 1 && came?.says === "It's here: “Cutting out backgrounds”.", came);
+  check("whatever the order, it is one thing, and told as one", (await got(IVY)).length === 1 && came?.says === `It's here: “${PLAIN}”.`, came);
 }
 {
   // The other side saw it first and let one of the two go.
-  const TOM = await person("tom_twice", "Tom Avery"), offer = (title: string) => ({ host: goods(title), caller: goods("Cutting out backgrounds", "Five steps with checks") });
+  const TOM = await person("tom_twice", "Tom Avery"), offer = (title: string) => ({ host: goods(title), caller: goods(PLAIN, "Five steps with checks") });
   const last = async () => (await sql<{ what: string; says: string }>`SELECT what, says FROM buzzy_advocate_log WHERE user_id = ${TOM} ORDER BY id DESC LIMIT 1`)[0];
   await freshPasses();
   const g = await offers(TOM, "Clean product photos with a phone", 40);
