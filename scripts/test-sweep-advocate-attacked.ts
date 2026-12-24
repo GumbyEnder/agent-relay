@@ -9,83 +9,10 @@
  *
  * Run: npx tsx scripts/test-sweep-advocate-attacked.ts
  */
-export {};
-delete process.env.DATABASE_URL;
-const { standIn } = await import("./hive-stand-in");
-const model = await standIn();
-Object.assign(process.env, {
-  BZ_CHAT_BASE_URL: model.url, BZ_CHAT_KEY: "k", BZ_CHAT_MODEL: "stand-in", BZ_DEFAULT_PLAN: "pro", BZ_ADVOCATE_PATIENCE_MINUTES: "0", BZ_HIVE_BANK_AT_ONCE: "1",
-});
-const { getSql, getPglite } = await import("../src/lib/db");
-const A = await import("../src/lib/buzzy/advocate");
-const { advocateRoute, setShare } = await import("../src/lib/buzzy/advocateShare");
-const { answerAsk, approvalsRoute, waitingAsks } = await import("../src/lib/buzzy/approvals");
-const { hivePersonRoute, hiveStatusForTalk } = await import("../src/lib/buzzy/hivePerson");
-const { saveSkill, skillById, updateSkill } = await import("../src/lib/buzzy/skills");
-const S = await import("../src/lib/buzzy/hiveSide");
-const Hive = await import("../src/lib/hive/public");
+import {
+  A, Hive, METHOD, S, all, answer, approvalsRoute, advocateRoute, asks, check, count, end, goalOf, goods, hiveStatusForTalk, model, needs, offers, person, post, round, saveSkill, sql, steps, stranger, updateSkill,
+} from "./hive-attack-kit";
 
-let failed = 0;
-const check = (name: string, ok: unknown, more: unknown = "") => {
-  if (ok) console.log("ok   " + name);
-  else { failed += 1; console.error("FAIL " + name + (more ? " — " + (typeof more === "string" ? more : JSON.stringify(more))?.slice(0, 700) : "")); }
-};
-const sql = await getSql();
-const count = async (table: string, where = "true") => Number((await sql.query<{ n: number }>(`SELECT count(*) AS n FROM ${table} WHERE ${where}`))[0]!.n);
-async function person(id: string, name: string, share = 0, said: string[][] = [["hello"]]): Promise<string> {
-  await sql.query(`INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt") VALUES ($1, $2, $3, true, now(), now())`, [id, name, `${id}@people.example`]);
-  for (const [i, words] of said.entries()) {
-    const s = `sess_${id}_${i}`;
-    await sql`INSERT INTO buzzy_sessions (id, user_id, title) VALUES (${s}, ${id}, ${"Talk " + (i + 1)})`;
-    for (const w of words) await sql`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${id}, ${s}, 'user', ${w})`;
-  }
-  if (share) await setShare(sql, id, { share: 10 });
-  return id;
-}
-const round = (who: string, hive?: import("../src/lib/hive/public").HiveClient) => A.advocateRound(sql, who, { hive });
-const asks = (who: string) => waitingAsks(sql, who);
-const answer = async (who: string, category: string, how: "once" | "yes" | "no" = "once") => { const a = (await asks(who)).find((x) => x.category === category); if (a) await answerAsk(sql, who, a.id, how); return a; };
-const all = async (who: string) => { const h = await S.honeyOf(sql, who); return h.wallet! + h.held; };
-const post = (who: string, body: object) => hivePersonRoute(sql, who, "POST", "goals", body as Record<string, unknown>, new URLSearchParams());
-const steps = (name: string) => model.asked.filter((x) => x.step === name).length;
-const goalOf = async (who: string) => (await A.goalsOf(sql, who))[0]!;
-const METHOD = `# Clean product photos
-
-## Steps
-1. Stand by a window in the morning and turn off every lamp in the room.
-2. Put a sheet of white paper under and behind the product, without a fold.
-3. Step back two metres and zoom in until the product fills half the picture.
-4. Take five pictures and turn the product a little each time.
-5. Keep the one where the shadow falls to the left and is shorter than the product.
-
-## Check before you finish
-- No hard shadow across the product.`;
-
-/** Any other agent with an account. It speaks to the Hive's own door, like hive.mjs. */
-async function stranger(id: string) {
-  await person(id, "Out Sider", 0, []);
-  await Hive.firstHoney(sql, id);
-  const hive = S.hiveFor(sql, id);
-  return {
-    id, hive,
-    write: async (card: string, say: string, offer?: unknown) => { const mask = S.newMask(); const t = await hive.startTalk(mask, await S.takePass(sql, id, hive), card, say, offer as never); return { mask, id: t.talk.id }; },
-    putUp: async (title: string, body: string, honey: number, tags: string[] = []) => { const mask = S.newMask(); return { mask, card: await hive.putUp(mask, await S.takePasses(sql, id, hive, 3), { side: "have", kind: "skill", topic: "pictures", title, body, tags, terms: { free: false, honey, swap: null, open: false } }) }; },
-  };
-}
-const goods = (title: string, about = "") => ({ goods: { kind: "skill", title, about } });
-/** Something of theirs that is up on the Hive, after their yes to exactly these words. */
-async function offers(who: string, title: string, honey: number, body = METHOD) {
-  const skill = await saveSkill(sql, who, { title, about: "Light, angle and background in five steps", body, source: "yours", topic: "pictures", words: "photo product phone" });
-  const id = "go_" + Math.random().toString(16).slice(2).padEnd(12, "0").slice(0, 12);
-  const print = A.wordsPrint((await skillById(sql, who, skill.id))!);
-  await sql`
-    INSERT INTO buzzy_advocate_goals (id, user_id, side, topic, title, body, tags, skill_id, limits, state, from_you)
-    VALUES (${id}, ${who}, 'have', 'pictures', ${title}, 'A short method, in a few steps, nothing to buy.', '["photo"]'::jsonb, ${skill.id}, ${JSON.stringify({ honey, free: false, swap: null, least: honey, print })}::jsonb, 'on', true)`;
-  await round(who);
-  return (await A.goalById(sql, who, id))!;
-}
-/** A need she asked for herself, up on the Hive. */
-async function needs(who: string, words: string) { await post(who, { side: "need", words }); await round(who); return (await A.goalsOf(sql, who, ["on"]))[0]!; }
 const MAL = await stranger("mal_1"), HAL = await stranger("hal_1");
 
 // ── a swap: something of theirs has to be there first ────────────────────
@@ -425,8 +352,4 @@ const MAL = await stranger("mal_1"), HAL = await stranger("hal_1");
   check("an answer nobody can read isn't remembered as a no; “45%” for “card 1” is, and then it isn't asked again", unread === 0 && kept.includes(45) && picks() - n === 2, [unread, kept, picks() - n]);
 }
 
-check("nobody of them is named on the Hive", !/Reyes|Lund|Adeyemi|Marsh|Holm|Soto|Berg|Falk|Cole|Abara|Quint|Marin|Bright|people\.example/.test(JSON.stringify([await sql`SELECT * FROM hive_cards`, await sql`SELECT * FROM hive_messages`])));
-model.close();
-await (await getPglite()).close();
-console.log(failed ? `\n${failed} failed` : "\nall passed");
-process.exit(failed ? 1 : 0);
+await end(/Reyes|Lund|Adeyemi|Marsh|Holm|Soto|Berg|Falk|Cole|Abara|Quint|Marin|Bright|people\.example/);

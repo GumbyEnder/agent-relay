@@ -40,7 +40,7 @@ import {
   HiveNo, bankWhatIsDue, collectFrom, hiveFor, honeyOf, joinTheHive, leaveTheHive, newMask, openMask, payIn, promisedHoney, sealMask, settleMoney, stockPasses, takeCardDown, takePasses, REST_MOST, type HiveClient, type Mask, type Token,
 } from "./hiveSide";
 import { readMode } from "./openBoards";
-import { leavesNonsense, makeGeneral, mayBePersonal, namesIn, privateIn, safeToSend, whoIs, workOnly, type Who } from "./privacyFirst";
+import { leavesNonsense, makeGeneral, mayBePersonal, maybeNames, namesIn, privateIn, safeToSend, whoIs, workOnly, type Who } from "./privacyFirst";
 import { toldPrivate } from "./privacyAsk";
 import { safetyIsDue, safetyRound } from "./safetyCheck";
 import { listSkills, removeSkill, saveSkill, skillById, skillCalled, updateSkill, type Skill } from "./skills";
@@ -57,6 +57,7 @@ import { listSkills, removeSkill, saveSkill, skillById, skillCalled, updateSkill
  */
 export interface Limits { honey: number | null; free: boolean; swap: string | null; least?: number; onlyFree?: boolean; print?: string; only?: string; words?: string | null; search?: string; web?: OnTheWeb; judged?: Record<string, number>; /** How often offers for it were judged today, and when last (chooseFor). */ offers?: { day: string; times: number; at: string };
   card?: Card; /** The recipe of theirs an offer is a copy of. */ from?: string; /** The person's own words, as they typed them: no model was there to make them general. */ raw?: boolean;
+  /** They only asked a question. So they read these words first, whatever they said yes to before. */ read?: boolean;
   /** The searches for the same this one took the place of. What the person said no to there counts here too. */ instead?: string[] }
 export interface Goal {
   id: string; userId: string; side: "need" | "have"; kind: GoodsKind; topic: Topic; title: string; body: string; tags: string[]; why: string;
@@ -229,14 +230,16 @@ export class Round {
   }
   /**
    * Words that may leave, or null. Names are swapped for general words first; what is still in there
-   * gets one try at saying it without; and if that fails it stays home.
+   * gets one try at saying it without; and if that fails it stays home. `names`: seen in what this was made from, in small letters. Where
+   * every word has a capital, as in a title, a name doesn't look like one: “Late Invoice Reminders For Baxter” went up like that.
    */
-  async sayable(text: string, max: number, how: { asked?: boolean; answering?: boolean } = {}): Promise<string | null> {
+  async sayable(text: string, max: number, { names, ...how }: { asked?: boolean; answering?: boolean; names?: ReadonlySet<string> } = {}): Promise<string | null> {
     let t = shorten(makeGeneral(text, this.who), max);
     // The Hive refuses words that give an AI orders. A model that was talked into some doesn't get to try again and again.
     if (!t || ordersAnAi(t)) return null;
     // What gives them away, and names nobody told BeeZilla about: who "Baxter & Sons" is, it can't know, only that it is somebody.
-    const inIt = (s: string): string[] => [...safeToSend(s, this.who).found, ...(namesIn(s).length ? ["a name (of somebody, a company or a place)"] : [])];
+    const named = (s: string): boolean => namesIn(s).length > 0 || (!!names?.size && (s.match(/\p{Lu}[\p{L}-]+/gu) ?? []).some((w) => names.has(w.toLowerCase())));
+    const inIt = (s: string): string[] => [...safeToSend(s, this.who).found, ...(named(s) ? ["a name (of somebody, a company or a place)"] : [])];
     const found = inIt(t);
     if (!found.length) return t;
     const again = await this.think(askWithout(t, found), { ...how, maxTokens: 400 });
@@ -286,8 +289,8 @@ export class Round {
    * anything is said, handed over, paid or searched for it: Stop means stop, also in the middle.
    */
   async goesOn(g: Goal): Promise<boolean> {
-    const now = (await this.sql<{ state: Goal["state"] }>`SELECT state FROM buzzy_advocate_goals WHERE id = ${g.id} AND user_id = ${this.userId} LIMIT 1`)[0]?.state;
-    if (!now || now === "stopped") g.state = "stopped";
+    const [now] = await this.sql<{ state: Goal["state"]; outcome: string }>`SELECT state, outcome FROM buzzy_advocate_goals WHERE id = ${g.id} AND user_id = ${this.userId} LIMIT 1`;
+    if (!now || now.state === "stopped") { g.state = "stopped"; g.outcome = now?.outcome ?? ""; }
     return g.state !== "stopped";
   }
   /** False when nothing was changed: what the person stopped is never asked about or on again. */
@@ -365,10 +368,22 @@ async function putUp(r: Round, g: Goal): Promise<void> {
     g.mask = sealMask(mask);
     await r.setGoal(g.id, { mask: g.mask });
     try { card = await r.hive.putUp(mask, await r.passes(LIMITS.passesPerCard), draftOf(g, print)); } catch (e) {
-      if (!refusedFor(e)) throw e;
+      if (!refusedFor(e)) {
+        // It may be up all the same. Stop found no card and forgot the number: with it written down again, the next round looks.
+        await r.sql`UPDATE buzzy_advocate_goals SET mask = ${g.mask} WHERE id = ${g.id} AND user_id = ${r.userId} AND mask IS NULL AND card IS NULL`;
+        throw e;
+      }
       await r.setGoal(g.id, { state: "stopped", mask: null, outcome: `The Hive didn't take it. ${e.message}` });
       return;
     }
+  }
+  // Stopped, or Lockdown came on, while it went up: whoever did that found no card yet, and only this round still has the number it went up under.
+  const [now] = await r.sql<{ state: string; mask: string | null }>`SELECT state, mask FROM buzzy_advocate_goals WHERE id = ${g.id} AND user_id = ${r.userId} LIMIT 1`;
+  if (!now || now.state === "stopped" || now.mask !== g.mask) {
+    g.state = "stopped";
+    // Not reached: then the number is written down again, and the next round takes it down (sweepCards, leaveTheHive).
+    if (!(await takeCardDown(hiveFor(r.sql, r.userId, { leaving: true }), openMask(g.mask)!, card.id)) && now) await r.setGoal(g.id, { card: card.id, mask: g.mask });
+    return;
   }
   g.card = card.id;
   await r.setGoal(g.id, { card: g.card });
@@ -378,7 +393,7 @@ async function putUp(r: Round, g: Goal): Promise<void> {
 export async function takeDownGoal(sql: Sql, userId: string, g: Goal, hive = hiveFor(sql, userId, { leaving: true })): Promise<boolean> {
   const mask = openMask(g.mask);
   if (mask && !(await takeCardDown(hive, mask, g.card))) return false;
-  await sql`UPDATE buzzy_advocate_goals SET card = NULL, mask = NULL, updated_at = now() WHERE id = ${g.id} AND user_id = ${userId}`;
+  await sql`UPDATE buzzy_advocate_goals SET card = NULL, mask = NULL, updated_at = now() WHERE id = ${g.id} AND user_id = ${userId} AND mask IS NOT DISTINCT FROM ${g.mask}`;
   g.card = g.mask = null;
   return true;
 }
@@ -459,14 +474,23 @@ export function alike(a: string, b: string, least = 1): boolean {
 /** Words that say how somebody wants something, not what it is. */
 const HOW = /^(?:that|this|with|from|into|your|their|need|want|work|working|make|making|easier|easy|better|faster|quick|quicker|quickly|simple|simpler|ready|follow|method|recipe|every|less|more|time|some|somebody|someone|good)$/;
 type Named = { title: string; tags: string[] };
+const SAYS_NO_THING = /^(?:an?|the|my|our|your|their|for|of|to|in|on|at|and|or|is|are|be|me|it|its|do|does|doing|get|getting|way|ways|with|by|as|from|into|up|out|that|this|how)$/;
+/** Every word that says something, the short ones too: gym, bar, dog, cat, 10. */
+const everyWord = (s: string): Set<string> => new Set((s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => !SAYS_NO_THING.test(w) && !HOW.test(w)).map((w) => (w.length > 3 ? w.replace(/s$/, "") : w)));
+/** The front of a title, that names what is wanted: “A weekly menu” of “A weekly menu for a small bakery”. */
+const whatFor = (title: string): string => title.replace(/^(?:how to|(?:an? |the |some )?(?:[\w-]+ )?ways? (?:to|of|for)|help (?:with|to)|tips (?:for|on))\s+/i, "").split(/\s(?:for|to|of|in|on|at|with|from|by|that|which|who|when|where|so|without)\s|[,:;(–—]/i)[0]!;
+/** Is all of one in the other? Nothing said is in anything. */
+const within = (x: Set<string>, y: Set<string>): boolean => inBoth(x, y) === Math.min(x.size, y.size);
 const about = (...words: string[]): Set<string> => new Set([...wordsIn(words.join(" "))].filter((w) => !HOW.test(w)));
 const inBoth = (x: Set<string>, y: Set<string>): number => [...x].filter((w) => y.has(w)).length;
 /**
  * Is this one need, said twice? In a real run "A market stall day plan that works, from packing to closing up" (BeeZilla's
  * idea) and "A ready-to-follow plan for a day selling at a market stall" (the person, twenty seconds later) were looked for
- * side by side, and the person was asked twice to pay for the same recipe.
+ * side by side, and the person was asked twice to pay for the same recipe. But "Product descriptions for an online shop" and "Product
+ * photos for an online shop" are two: what is asked for has to be the same, not only what it is for.
  */
 export function sameNeed(a: Named, b: Named): boolean {
+  if (!within(everyWord(whatFor(a.title)), everyWord(whatFor(b.title)))) return false;
   const [x, y, s, t] = [about(a.title), about(b.title), about(a.title, ...a.tags), about(b.title, ...b.tags)];
   if (x.size && x.size === y.size && inBoth(x, y) === x.size) return true;
   return inBoth(x, y) >= 2 && inBoth(x, y) / Math.min(x.size, y.size) >= 0.5 && inBoth(s, t) >= 3 && inBoth(s, t) / Math.min(s.size, t.size) >= 0.5;
@@ -476,10 +500,10 @@ export function nearNeed(a: Named & { topic: string }, b: Named & { topic: strin
   const [s, t] = [about(a.title, ...a.tags), about(b.title, ...b.tags)];
   return sameNeed(a, b) || (a.topic === b.topic && inBoth(s, t) >= 3 && inBoth(s, t) / Math.min(s.size, t.size) >= 0.4);
 }
-/** Two things the person asked for themselves are one only when they are said nearly the same: what they ask for is never dropped on a guess. */
+/** Two things the person asked for themselves are one only when they are said with the same words: "for the gym" and "for the bar" are two, and what they ask for is never dropped on a guess. */
 function saidTwice(a: Named, b: Named): boolean {
-  const [x, y] = [about(a.title), about(b.title)];
-  return x.size > 0 && y.size > 0 && inBoth(x, y) / Math.max(x.size, y.size) >= 0.8;
+  const [x, y] = [everyWord(a.title), everyWord(b.title)];
+  return x.size > 0 && x.size === y.size && inBoth(x, y) === x.size;
 }
 /** The searches this one stands for: its own, and the ones it took the place of. */
 const insteadOf = (...goals: Goal[]): string[] => [...new Set(goals.flatMap((g) => [g.id, ...(g.limits.instead ?? [])]))].slice(0, 20);
@@ -498,7 +522,7 @@ async function oneSearchEach(r: Round): Promise<void> {
   const open = (await goalsOf(r.sql, r.userId, ["asking", "on"])).filter(isSearch)
     .sort((a, b) => Number(b.fromYou) - Number(a.fromYou) || a.createdAt.localeCompare(b.createdAt));
   for (const [i, a] of open.entries()) for (const b of open.slice(i + 1)) {
-    if (gone.has(a.id) || gone.has(b.id) || a.kind !== b.kind || (a.fromYou && b.fromYou) || !sameNeed(a, b)) continue;
+    if (gone.has(a.id) || gone.has(b.id) || a.kind !== b.kind || (a.fromYou && b.fromYou ? !saidTwice(a, b) : !sameNeed(a, b))) continue;
     // Theirs waits until they have read the words. Until then what they said yes to before goes on.
     if (a.state === "asking" && a.fromYou && b.state === "on") continue;
     const [busyA, busyB] = [await inTheMiddle(r.sql, r.userId, a), await inTheMiddle(r.sql, r.userId, b)];
@@ -538,13 +562,14 @@ export async function ownWordsFor(r: Round, raw: Parameters<typeof wordsFor>[1],
   return told && !told.size ? w : null;
 }
 /** A card's words from an idea: checked, general, and something the Hive would take. Null when it can't be said safely. */
-export async function wordsFor(r: Round, raw: { title: unknown; body: unknown; topic: unknown; tags: unknown }, side: "need" | "have", asked = false, kind: GoodsKind = "skill") {
-  const title = await r.sayable(forStrangers(shorten(raw.title, LIMITS.title, false)), LIMITS.title, { asked });
-  const body = await r.sayable(forStrangers(shorten(raw.body, 700)), 700, { asked });
+export async function wordsFor(r: Round, raw: { title: unknown; body: unknown; topic: unknown; tags: unknown }, side: "need" | "have", asked = false, kind: GoodsKind = "skill", said = "") {
+  // In small letters, or in a title, nothing looks like a name any more, so those in all of it as it came count in each part, and those in
+  // the person's own words (`said`).
+  const names = new Set([raw.title, raw.body, said].flatMap((v) => namesIn(String(v ?? ""))).map((n) => n.toLowerCase()));
+  const title = await r.sayable(forStrangers(shorten(raw.title, LIMITS.title, false)), LIMITS.title, { asked, names });
+  const body = await r.sayable(forStrangers(shorten(raw.body, 700)), 700, { asked, names });
   if (!title || !body) return null;
   // One by one, and side by side: a name can be two harmless words.
-  // In small letters nothing looks like a name any more, so those in the title and the text as they came count here too.
-  const names = new Set([raw.title, raw.body].flatMap((v) => namesIn(String(v ?? ""))).map((n) => n.toLowerCase()));
   let tags = asTags(raw.tags).filter((t) => safeToSend(t, r.who).ok && !t.split(/[\s-]+/).some((w) => names.has(w)));
   if (!safeToSend(tags.join(" "), r.who).ok) tags = [];
   const card = checkCard({ side, kind, topic: asTopic(raw.topic), title, body, tags, terms: { free: true, honey: null, swap: null } });
@@ -625,7 +650,7 @@ const NEVER_THIS = "You said never to things like this.";
 const IDEA = "I thought of this myself, from what you worked on lately. It isn't something you asked me for.";
 async function askToLook(r: Round, g: Goal): Promise<void> {
   const asked = await askFirst(r.sql, r.userId, {
-    category: "ask_hive", title: `May I look for this on the Hive: “${g.title}”?`, each: g.limits.raw === true,
+    category: "ask_hive", title: `May I look for this on the Hive: “${g.title}”?`, each: g.limits.raw === true || g.limits.read === true,
     why: g.limits.raw ? "These are your own words, just as you wrote them. Look for names and places in them." : [g.why, g.fromYou ? "" : IDEA].filter(Boolean).join("\n\n"),
     leaves: [{ label: "What others would see", text: cardWords(g) }],
     does: "advocate.go", data: { goal: g.id }, dedupe: "goal:" + g.id, yes: "Yes, look", no: "No thanks",
@@ -646,8 +671,8 @@ async function stopIdea(r: Round, g: Goal, outcome: string): Promise<void> {
   if (skill && !skill.used && g.limits.print === wordsPrint(skill)) await removeSkill(r.sql, r.userId, skill.id);
 }
 
-/** Write down how the person does something, and ask if it may be offered: they see every word of it first. */
-async function offerSkill(r: Round, n: { topic: Topic; title: string; body: string; tags: string[]; why: string; fromYou: boolean; limits?: Partial<Limits> }): Promise<Goal | null> {
+/** Write down how the person does something, and ask if it may be offered: they see every word of it first. `why`: what kept it here. */
+async function offerSkill(r: Round, n: { topic: Topic; title: string; body: string; tags: string[]; why: string; fromYou: boolean; limits?: Partial<Limits> }): Promise<{ goal: Goal } | { why: string } | null> {
   const { sql, userId } = r;
   const work = await workOf(sql, userId, r.who, n.title + " " + n.body + " " + n.tags.join(" "));
   const ask = askMethod(n.title, n.body, work.text || "(no examples; use good practice)");
@@ -665,8 +690,24 @@ async function offerSkill(r: Round, n: { topic: Topic; title: string; body: stri
   };
   let m = await look();
   // Once more, told what to say differently. It is their own AI that hears it. Still not right: then it isn't offered this time.
-  if (m && !m.ok && m.wrong.length) m = await look(askAgain(m.text, m.wrong));
-  if (!m?.ok) { if (m) await r.tell("kept_back", `Wrote down how you do “${n.title}”, but part of it was about you, or in your own words, and without that part it would have a gap. So I don't offer it this time.`); return null; }
+  if (m && !m.ok && m.wrong.length) {
+    const first = partsOf(m.text);
+    m = await look(askAgain(m.text, m.wrong));
+    // Told to say one step differently, a model left it out, and four of five steps went up for sale.
+    const now = m?.ok ? partsOf(m.text) : first;
+    if (m?.ok && (now.steps < first.steps || now.headings < first.headings)) m = { ok: false, text: m.text, wrong: [{ words: "", why: LEFT_OUT }] };
+  }
+  if (!m) return null;
+  if (!m.ok) {
+    const names = [...new Set(m.wrong.flatMap((x) => namesIn(x.words)))].slice(0, 3).map((x) => `“${x}”`).join(" and ");
+    const about = names ? `about somebody (${names})` : "about you, or in your own words";
+    const why = !m.wrong.length ? "I wrote it down, but there was no AI just now to look it over for private things. So I don't offer it yet. Ask me again in a while."
+      : m.wrong.every((x) => x.why === TOO_SHORT) ? "I know too little about how you do it. Tell me a bit more about how you do it, step by step."
+      : `I wrote it down, but part of it was ${about}, and without that part it would have a gap. So I don't offer it. Tell me again how you do it, without that.`;
+    await r.tell("kept_back", m.wrong.length ? `Wrote down how you do “${n.title}”, but part of it was ${about}, and without that part it would have a gap. So I don't offer it this time.`
+      : `Wrote down how you do “${n.title}”, but there was no AI to look it over for private things. So I don't offer it this time.`);
+    return { why };
+  }
   const text = m.text;
   const saved = await saveSkill(sql, userId, { title: n.title, about: n.body, body: text, source: "yours", topic: n.topic, words: n.tags.join(" ") });
   // As it is kept, to the letter: those are the words the person says yes to.
@@ -676,7 +717,20 @@ async function offerSkill(r: Round, n: { topic: Topic; title: string; body: stri
   const limits: Limits = { honey: PRICE, free: false, swap: null, ...n.limits, least: n.limits?.free ? 1 : price ?? Math.ceil(PRICE * 0.6), print: wordsPrint(skill) };
   const g = await addGoal(sql, userId, { ...n, side: "have", limits, skillId: skill.id, state: "asking" });
   await askToOffer(r, g, skill);
-  return goalById(sql, userId, g.id);
+  return { goal: (await goalById(sql, userId, g.id))! };
+}
+const LEFT_OUT = "a step was left out", TOO_SHORT = "it is too short to work by";
+/** How much there is of a method: a version with fewer headings or steps than the one before lost something. */
+const partsOf = (text: string): { headings: number; steps: number } => ({ headings: (text.match(/^\s{0,3}#{1,6}\s+\S/gm) ?? []).length, steps: (text.match(/^\s{0,6}(?:\d{1,3}[.)]|[-*•])\s+\S/gm) ?? []).length });
+/** Do the numbers of its steps begin in the middle, or jump? Then one is missing. They may begin again under another heading. */
+export function jumps(text: string): boolean {
+  let last = 0;
+  for (const m of text.matchAll(/^(\d{1,2})[.)]\s+\S/gm)) {
+    const n = Number(m[1]);
+    if (n > last + 1) return true;
+    last = n;
+  }
+  return false;
 }
 /** What saying yes to an offer sets going, and what it doesn't: people asked who BeeZilla would be talking to. */
 const OFFER_TALKS = "Everyone on the Hive has a BeeZilla, like you have me. If someone wants this, their BeeZilla writes to me and I answer. I never say who you are. Nothing else of yours goes out without your yes.";
@@ -702,7 +756,7 @@ export async function askToOffer(r: Round, g: Goal, skill: Skill, again = ""): P
     why: [again, g.why || "Others could use it.", pay, OFFER_TALKS].filter(Boolean).join("\n\n"),
     leaves: [{ label: "What everyone on the Hive would see", text: cardWords(g) }, { label: "What someone gets when they take it", text: whole }],
     // A recipe's cards are the person's own words. With what may be a name in them, a yes to things like this isn't one to these.
-    each: skill.kind === "recipe" && words.split("\n").some((l) => namesIn(l).length > 0),
+    each: skill.kind === "recipe" && [skill.title, ...words.split("\n")].some((l) => maybeNames(l).length > 0),
     does: "advocate.go", data: { goal: g.id }, dedupe: "goal:" + g.id, yes: "Yes, offer it", no: "No thanks",
   });
   await answered(r, g, asked);
@@ -752,7 +806,8 @@ export function methodText(r: Pick<Round, "who">, raw: string, theirs: string[] 
   // Side by side two harmless words can be a name.
   const safe = safeToSend(text, r.who);
   if (!wrong.length && !safe.ok) wrong.push({ words: "", why: `somewhere it holds ${safe.found.join(" and ")}` });
-  if (!wrong.length && text.length < 120) wrong.push({ words: "", why: "it is too short to work by" });
+  if (!wrong.length && text.length < 120) wrong.push({ words: "", why: TOO_SHORT });
+  if (!wrong.length && jumps(text)) wrong.push({ words: "", why: "a step is missing: the numbers of its steps don't follow each other" });
   return wrong.length ? { ok: false, text, wrong } : { ok: true, text };
 }
 
@@ -1013,7 +1068,7 @@ async function stepSeller(r: Round, t: OwnTalk, g: Goal, mask: Mask): Promise<vo
   if (t.approvalId && (await answeredByPerson(r, t, g, mask))) return;
   if (v.offer && v.offer.by !== t.you && "goods" in v.offer.offer[other(t.you)] && "goods" in v.offer.offer[t.you]) {
     // One no is enough: whoever writes can't put the same question to the person again and again.
-    if (t.asked === NO_SWAP) { r.heard(t, await r.hive.answer(mask, t.id, "decline", v.offer.seq, "Thank you, but no swap.")); t.turns += 1; answeredAll(t); return; }
+    if (t.asked === NO_SWAP || (await noesToday(r, g)) >= NOES_A_DAY) { t.asked = NO_SWAP; r.heard(t, await r.hive.answer(mask, t.id, "decline", v.offer.seq, "Thank you, but no swap.")); t.turns += 1; answeredAll(t); return; }
     const waiting = (await talksOf(r.sql, r.userId, true)).filter((x) => x.goalId === g.id && x.state === "asking" && x.id !== t.id);
     if (waiting.length >= SWAPS_ASKED) return;
     return askToSwap(r, t, g, mask, g.skillId, "");
@@ -1130,7 +1185,8 @@ async function askToSwap(r: Round, t: OwnTalk, g: Goal, mask: Mask, skillId: str
   }
   const asked = await askFirst(r.sql, r.userId, {
     category: "swap", title: `Shall I swap your “${skill.title}” for “${named(theirs.goods.title)}”?`,
-    why: [why, theirs.goods.about ? `They say it is: “${named(theirs.goods.about, 300)}”.` : "", "Both sides get it at the same moment."].filter(Boolean).join("\n\n"),
+    why: [why, theirs.goods.about ? `They say it is: “${named(theirs.goods.about, 300)}”.` : "",
+      theirs.goods.kind === "work" ? "It is one finished piece. Before you swap I can see how long it is, but not read it." : "", "Both sides get it at the same moment."].filter(Boolean).join("\n\n"),
     leaves: [{ label: "What they would get", text: wordsOf(skill) }], does: "advocate.go", data: { goal: g.id, talk: t.id }, dedupe: "talk:" + t.id + ":" + t.talk!.offer!.seq, yes: "Yes, swap", no: "No thanks",
   });
   if (asked.state === "refused") return asked.id ? passOn(r, t, NEVER_THIS) : undefined;
@@ -1214,11 +1270,14 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
   if (fits) await r.sql`UPDATE buzzy_advocate_goals SET limits = jsonb_set(limits, '{offers}', ${JSON.stringify({ day: today, times: before.times + 1, at: new Date().toISOString() })}::jsonb) WHERE id = ${g.id} AND user_id = ${r.userId}`;
   if (!fits || !(await r.goesOn(g))) return;
   const picks = listOf(fits.json.picks);
+  // Not said in a way that can be read. That is no judgement: good offers were sent away for it.
+  if (!fits.json.picks || typeof fits.json.picks !== "object" || (picks.length > 0 && picks.every((p) => Number.isNaN(num(p.card)) || Number.isNaN(num(p.fit))))) return;
   const [purse, promised] = [await honeyOf(r.sql, r.userId), await promisedHoney(r.sql, r.userId)];
   // Two needs can lead to the same thing, offered under two numbers. What they have from the Hive already isn't got a second time.
   const had = new Set((await listSkills(r.sql, r.userId)).filter((s) => s.source === "hive" && s.kind !== "work").map((s) => s.kind + ":" + s.title));
   const list: Array<Candidate & { why: string; gives: string | null }> = [];
   let later = false;
+  const onCards = new Set((await goalsOf(r.sql, r.userId)).filter((x) => x.side === "have" && x.kind !== "work").map((x) => x.skillId));
   for (const p of picks) {
     const t = offered[Math.trunc(num(p.card)) - 1];
     if (!t || outOf100(p.fit) < 50 || list.some((c) => c.talk === t.id)) continue;
@@ -1233,7 +1292,9 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
     // They want something of the person's for it: only if there is such a thing.
     const one = "goods" in mine ? await skillCalled(r.sql, r.userId, mine.goods.title, mine.goods.about) : null;
     // What must not leave isn't there for a stranger: another answer to "do you have…?" would say that it is.
-    const gives = one && safeToSend(wordsOf((await skillById(r.sql, r.userId, one.id))!), r.who).ok ? one.id : null;
+    // Nor what is on a card of theirs, unless the need itself says they'd give it: whoever offered a swap for it to every need would find out which
+    // need and which card are one person's.
+    const gives = one && (!onCards.has(one.id) || alike(g.limits.swap ?? "", one.title)) && safeToSend(wordsOf((await skillById(r.sql, r.userId, one.id))!), r.who).ok ? one.id : null;
     if ("goods" in mine && !gives) continue;
     list.push({ talk: t.id, fit: outOf100(p.fit), honey, swap: "goods" in mine, record: t.card.side === "have" ? t.card.record : { taken: 0, worked: 0, returned: 0, stars: null, rated: 0 }, why: forThem(shorten(p.why, 250, false)), gives });
   }
@@ -1277,10 +1338,11 @@ const SHOWS_NOTHING = 400;
 const ON_ANY = /^(?:step|steps|check|checks|checked|checklist|guide|written|write|complete|short|long|plain|nine|three|four|five|seven|eight|when|what|about|under|over|they|them|then|than|have|will|each|only|just|must|should|before|after|finish|common|mistake|mistakes|start|first|last|thing|things|page|skill|template|system|process|never|always|also|very|most|used|using|uses|works|kind|help|helps|here|there|where|which|while|once|twice|minute|minutes|person|people)$/;
 /**
  * Is what can be seen of it about what was promised? One word of the promised name or of what was said about it has to be there, in any
- * form ("photo", "photos"). A small model said yes to a rota in place of a logo. Not asked of writing without spaces, where words can't be told apart.
+ * form ("photo", "photos"). A small model said yes to a rota in place of a logo. Not asked of a promise in writing without spaces, where words
+ * can't be told apart. Of what was promised only: one such letter in a rota switched the whole question off.
  */
 export function sameSubject(promised: string, seen: string): boolean {
-  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}]/u.test(promised + seen)) return true;
+  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}]/u.test(promised)) return true;
   const of = (s: string) => [...wordsIn(s)].filter((w) => !HOW.test(w) && !ON_ANY.test(w));
   const [named, there] = [of(promised), of(seen)];
   return !named.length || named.some((w) => there.some((x) => x.startsWith(w) || w.startsWith(x)));
@@ -1296,6 +1358,7 @@ const LAST_HOURS = 6;
 /** Hours for the other side to put in what they promised, when the person waits for it. Fewer when somebody else has offered something too. */
 const THEIR_TURN = { alone: 24, others: 4 };
 const NEVER_CAME = "They said yes and then didn't go through with it. It cost you nothing, and I look further.";
+const STOPPED_IT = "You stopped it.";
 /** Rounds in which a model said something about it that nobody can read. After that it goes back: the next round would hear the same. */
 const UNREAD = /^unread (\d+)$/, UNREAD_MOST = 3;
 
@@ -1310,31 +1373,39 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
       t.outcome = outcome;
       return stepDeal(r, t, g, mask, t.talk!.deal!);
     };
-    const stopped = () => callOff("I'm sorry, my person changed their mind.", "You stopped it, so I called it off. Nothing was paid or handed over.");
+    // Stop means stop, for what is agreed too: what they had put in would go to a stranger the moment that one pays.
+    const stopped = () => callOff("I'm sorry, my person changed their mind.", `${!g.outcome || g.outcome === STOPPED_IT ? "You stopped it, so I" : `${g.outcome} So I`} called it off. Nothing was paid or handed over.`);
     // In a swap whoever proposed it puts theirs in first. The other one sees a look of it before they put in theirs, and then the first
     // sees one too, before it changes hands (`opens`): nothing can be given back in a swap.
     const swap = "goods" in mine && "goods" in theirs;
     const theyGoFirst = swap && lastOf(t, "accept")?.from === t.you;
     const theyLook = d.opens === other(t.you);
-    if (theyLook && !(await r.goesOn(g))) return stopped();
+    if (!(await r.goesOn(g))) return stopped();
     if ((theyLook || d.waitingFor.includes(other(t.you))) && (isBuyer(g) || theyGoFirst)) {
       // Agreed on, and it doesn't come. Somebody could hold up a need like that for days.
       const hours = LIMITS.fillDays * 24 - (d.settles ? (new Date(d.settles).getTime() - Date.now()) / 3_600_000 : 0);
       const others = isBuyer(g) && (await talksOf(r.sql, r.userId, true, g.id)).some((x) => x.id !== t.id && x.talk?.offer && x.talk.offer.by !== x.you);
-      if (hours > (others ? THEIR_TURN.others : THEIR_TURN.alone) * (theyLook ? 2 : 1)) return callOff("It has been a while, so I'll look further. All the best.", NEVER_CAME);
+      if (theyLook ? hours > THEIR_TURN.alone * 2 : hours > (others ? THEIR_TURN.others : THEIR_TURN.alone)) return callOff("It has been a while, so I'll leave it here. All the best.", theyLook ? "Both sides were in, but they never opened it, so I called it off. Yours never left." : isBuyer(g) ? NEVER_CAME : "They said yes and then didn't go through with it. Yours never left.");
+    }
+    // Asked after the yes, whoever asks waits for an answer before they hand in, and hive.mjs tells them to.
+    const asks = lastFrom(t, other(t.you));
+    if (d.waitingFor.includes(other(t.you)) && asks?.kind === "say" && asks.seq > t.answered && t.turns < 2 * TURNS) {
+      await speak(r, t, mask, "honey" in theirs ? "I can't add anything to what we agreed. You get it as soon as you have paid." : "I can't add anything to what we agreed. Please do it the way you think fits best.");
+      answeredAll(t);
     }
     if (d.opens !== t.you && (!d.waitingFor.includes(t.you) || (theyGoFirst && !d.look))) return;
     if (!(await r.goesOn(g))) return stopped();
     if (d.look && (mustNot(d.look.cautions) || d.look.bytes < 100)) return callOff("This isn't what we agreed on, so I'd rather not.", "What they put in didn't look right, so I called it off. Nothing was paid or handed over.");
     const seen = !!d.look && (d.look.start !== "" || d.look.parts.length > 0);
-    if (swap && theirs.goods.kind !== "work" && d.look) {
+    if (swap && d.look) {
       // What code finds under the headings by itself needs no model.
       if (d.look.cautions.some((c) => HOLLOW.includes(c))) return callOff("There is little in it, so I'd rather not.", "What they put in had little in it, so I called it off. Yours never left.");
-      // Under 400 characters nothing of it is shown. A short one for a short one is fair; something long of the person's isn't given for what nobody can see.
-      const ours = d.shown?.bytes ?? (mine.goods.kind === "work" ? 0 : (await skillById(r.sql, r.userId, g.skillId ?? ""))?.body.length ?? 0);
-      if (!seen && ours > SHOWS_NOTHING) return callOff("It is so short that I can't see any of it before we swap, so I'd rather not.", "What they put in was too short to see any of it first, so I called it off. Yours never left.");
+      // Under 400 characters nothing of it is shown. A short one for a short one is fair; something long of the person's isn't given for what nobody
+      // can see, whatever it calls itself. Only when she asked for a finished piece herself is that the way it is, and she was told (askToSwap).
+      const ours = d.shown?.bytes ?? (mine.goods.kind === "work" ? 0 : (await skillById(r.sql, r.userId, t.gives?.split(":")[0] ?? g.skillId ?? ""))?.body.length ?? 0);
+      if (!seen && ours > SHOWS_NOTHING && (theirs.goods.kind !== "work" || g.kind !== "work")) return callOff("It is so short that I can't see any of it before we swap, so I'd rather not.", "What they put in was too short to see any of it first, so I called it off. Yours never left.");
     }
-    if (swap && d.look && seen) {
+    if (swap && d.look && seen && !t.asked.startsWith("looked")) {
       if (theirs.goods.kind !== "work" && !sameSubject(`${theirs.goods.title} ${theirs.goods.about}`, [...d.look.parts, d.look.start].join(" "))) {
         return callOff("This isn't what we agreed on, so I'd rather not.", "What they put in is about something else than they promised, so I called it off. Yours never left.");
       }
@@ -1342,7 +1413,7 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
       const unread = Number(UNREAD.exec(t.asked)?.[1] ?? 0) + (r.unreadable ? 1 : 0);
       if (!v && unread < UNREAD_MOST) { t.asked = unread ? `unread ${unread}` : t.asked; return; }
       if (!isTrue(v?.json.fits)) return callOff("This isn't what we agreed on, so I'd rather not.", "What they put in didn't look like what they promised, so I called it off. Yours never left.");
-      t.asked = "";
+      t.asked = "looked";
       // The look took a while.
       if (!(await r.goesOn(g))) return stopped();
     }
@@ -1406,7 +1477,7 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
   if (v.state === "void") {
     // Agreed, and nothing ever came of theirs: the same thing isn't gone for a second time (saidNoTo).
     if (!t.outcome && isBuyer(g) && "goods" in theirs && !v.look) t.outcome = NEVER_CAME;
-    await r.tell("called_off", `The trade about “${thing}” is off. ${t.outcome || ("honey" in mine ? "The other side called it off, so you didn't get it and it costs you nothing." : "The other side called it off. Nothing was handed over.")}`, { goal: g.id, talk: t.id });
+    await r.tell("called_off", `The trade about “${thing}” is off. ${t.outcome || (lastOf(t, "close")?.from === t.you ? "I called it off, so nothing was paid or handed over." : "honey" in mine ? "The other side called it off, so you didn't get it and it costs you nothing." : "The other side called it off. Nothing was handed over.")}`, { goal: g.id, talk: t.id });
     return finished(r, t, t.outcome || "It was called off.");
   }
   if (v.state === "returned") {
@@ -1639,29 +1710,30 @@ export async function askForGoal(
   if (theirRecipe) {
     const out = await offerThisRecipe(r, theirRecipe, { honey: q.free ? null : honey ?? PRICE, free: q.free === true, swap: q.swap ? await r.sayable(q.swap, LIMITS.swap, { asked: true }) : null, least: q.free ? 1 : honey ?? USUAL.least });
     if ("why" in out) return { ok: false, code: "not_offered", error: out.why };
-    await workNow(sql, userId);
-    const fresh = (await goalById(sql, userId, out.goal.id))!;
-    return { ok: true, goal: fresh, ask: fresh.approvalId, says: `I made a copy of your recipe “${fresh.title}” without anything about you in it. Read it, and say yes if I may offer it.` };
+    return nowOffered(sql, userId, out.goal.id, (title) => `I made a copy of your recipe “${title}” without anything about you in it.`);
   }
   if (q.side === "have" && (q.recipe || q.kind === "recipe")) return { ok: false, code: "no_recipe", error: "I can't find that recipe with yours." };
   const kind: GoodsKind = q.side === "need" ? q.kind ?? "skill" : "skill";
   const t = await r.think(askCard(q.side, makeGeneral(words, r.who), kind), { asked: true, maxTokens: 400 });
   // Without a model these are their own words, and code can't tell that "Baxter & Sons" is somebody. So then they read them first.
   const raw = t ? { title: t.json.title, body: t.json.body, topic: t.json.topic, tags: t.json.tags } : { title: words.split(/[.\n]/)[0], body: words, topic: "other", tags: [] };
-  const w = await wordsFor(r, raw as { title: unknown; body: unknown; topic: unknown; tags: unknown }, q.side, true, kind);
-  if (!w) return { ok: false, code: "gives_away", error: "I can't put that on the Hive without saying something about you. Try it in more general words." };
+  const w = await wordsFor(r, raw as { title: unknown; body: unknown; topic: unknown; tags: unknown }, q.side, true, kind, words);
+  if (!w) {
+    // Only a word that looks like a name, and it isn't theirs: then that is said, and not that it is about them.
+    const names = safeToSend(words, r.who).ok ? namesIn(words) : [];
+    return { ok: false, code: "gives_away", error: names.length ? `${names.slice(0, 3).map((n) => `“${n}”`).join(" and ")} looks like the name of somebody or of a company, so I don't put it on the Hive. Try it without that name.` : "I can't put that on the Hive without saying something about you. Try it in more general words." };
+  }
   const swap = q.swap ? await r.sayable(q.swap, LIMITS.swap, { asked: true }) : null;
   if (q.side === "have") {
-    let g: Goal | null;
-    try { g = await offerSkill(r, { ...w, why: "You asked me to offer it.", fromYou: true, limits: { honey: q.free ? null : honey ?? PRICE, free: q.free === true, swap } }); } catch (e) {
+    let out: Awaited<ReturnType<typeof offerSkill>>;
+    try { out = await offerSkill(r, { ...w, why: "You asked me to offer it.", fromYou: true, limits: { honey: q.free ? null : honey ?? PRICE, free: q.free === true, swap } }); } catch (e) {
       // They have as many skills as fit (skills.ts), and that is for them to know, in its words.
       if ((e as { code?: unknown }).code === "full") return { ok: false, code: "full", error: (e as Error).message };
       throw e;
     }
-    if (!g) return { ok: false, code: "not_written", error: r.mute || "I couldn't write that down well enough to offer it. Tell me a bit more about how you do it." };
-    const fresh = (await goalById(sql, userId, g.id))!;
-    await workNow(sql, userId);
-    return { ok: true, goal: fresh, ask: fresh.approvalId, says: `I wrote down how you do “${g.title}”. Read it, and say yes if I may offer it.` };
+    if (!out) return { ok: false, code: "not_written", error: r.mute || "I couldn't write that down well enough to offer it. Tell me a bit more about how you do it." };
+    if ("why" in out) return { ok: false, code: "not_written", error: out.why };
+    return nowOffered(sql, userId, out.goal.id, (title) => `I wrote down how you do “${title}”.`);
   }
   const read = q.ask === true || !t;
   const open = (await goalsOf(sql, userId, ["asking", "on"])).filter((x) => isSearch(x) && x.kind === kind);
@@ -1681,8 +1753,10 @@ export async function askForGoal(
   const instead = already ? [already, ...ideas] : ideas;
   const g = await addGoal(sql, userId, {
     ...w, kind, side: "need", why: "You asked me to.", fromYou: true, state: read ? "asking" : "on",
-    limits: { honey, free: true, swap, ...(q.free === true && !honey ? { onlyFree: true } : {}), ...searchWords(t?.json.search), ...(t ? {} : { raw: true }), ...(instead.length ? { instead: insteadOf(...instead) } : {}) },
+    limits: { honey, free: true, swap, ...(q.free === true && !honey ? { onlyFree: true } : {}), ...searchWords(t?.json.search), ...(t ? {} : { raw: true }), ...(q.ask ? { read: true } : {}), ...(instead.length ? { instead: insteadOf(...instead) } : {}) },
   });
+  // Those BeeZilla wrote to for it already go on under the new one. Ended with the old one, the only seller there was could never be written to again.
+  for (const x of instead) await sql`UPDATE buzzy_advocate_talks SET goal_id = ${g.id} WHERE user_id = ${userId} AND goal_id = ${x.id} AND you = 'caller' AND state = 'talking'`;
   for (const x of instead) await endGoal(sql, userId, x, `You asked for the same thing yourself, so I look for that instead: “${g.title}”.`, "You asked for this yourself, so I'm on it already.", hive);
   if (g.state === "asking") {
     await askToLook(r, g);
@@ -1700,6 +1774,14 @@ export async function askForGoal(
   await tellWhat(sql, userId, "asked", `You asked for: “${g.title}”.`, { goal: g.id });
   await workNow(sql, userId);
   return { ok: true, goal: g, ask: null, says: `I'm on it. On the Hive I'm asking, without your name: “${g.title}”.` };
+}
+/** What became of something they asked to have offered: it waits for them to read it, a standing yes has it on its way up already, or it can't go. */
+async function nowOffered(sql: Sql, userId: string, id: string, did: (title: string) => string): Promise<{ ok: true; goal: Goal; ask: string | null; says: string } | { ok: false; code: string; error: string }> {
+  await workNow(sql, userId);
+  const g = (await goalById(sql, userId, id))!;
+  if (g.state === "stopped") return { ok: false, code: "not_offered", error: g.outcome || NEVER_THIS };
+  const waits = !!g.approvalId && (await askById(sql, userId, g.approvalId))?.status === "waiting";
+  return { ok: true, goal: g, ask: waits ? g.approvalId : null, says: `${did(g.title)} ${waits ? "Read it, and say yes if I may offer it." : "You let me offer things like this without asking, so it goes up on the Hive now. You can read it on the Hive page, under Your skills."}` };
 }
 /** The answer to somebody who asks for what is on already. When it waits for them to read its words, that is said, with the question. */
 async function stillOn(sql: Sql, userId: string, x: Goal, says: string): Promise<{ ok: true; goal: Goal; ask: string | null; says: string }> {
@@ -1741,7 +1823,7 @@ export async function askAboutCard(
 export async function stopGoal(sql: Sql, userId: string, id: string): Promise<Goal | null> {
   const g = await goalById(sql, userId, id);
   if (g?.state !== "asking" && g?.state !== "on") return g;
-  await endGoal(sql, userId, g, "You stopped it.", "You stopped this, so nothing was done.");
+  await endGoal(sql, userId, g, STOPPED_IT, "You stopped this, so nothing was done.");
   await workNow(sql, userId);
   return goalById(sql, userId, id);
 }

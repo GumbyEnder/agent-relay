@@ -196,7 +196,7 @@ function parse(doc, html, into) {
 }
 const live = [];
 async function page(kind, { room = 1240, change } = {}) {
-  const doc = { on: {}, hidden: false, room, createElement: (t) => new El(doc, t), createElementNS: (_, t) => new El(doc, t), addEventListener: El.prototype.addEventListener, removeEventListener: El.prototype.removeEventListener };
+  const doc = { on: {}, hidden: false, room, createElement: (t) => new El(doc, t), createElementNS: (_, t) => new El(doc, t), createTextNode: (t) => new Text(String(t)), addEventListener: El.prototype.addEventListener, removeEventListener: El.prototype.removeEventListener };
   doc.top = new El(doc, "#document");
   parse(doc, HTML, doc.top);
   doc.body = doc.top.querySelector("body");
@@ -212,7 +212,8 @@ async function page(kind, { room = 1240, change } = {}) {
     const body = structuredClone(status === 200 && !out.body ? out : out.body);
     return { ok: status < 400, status, json: async () => body };
   };
-  const ctx = { document: doc, window: p.win, fetch, AbortController, console, Date, Promise, Object, Array, JSON, Math, setTimeout: (f, ms) => { p.timers.set(++id, { f, ms }); return id; }, clearTimeout: (n) => p.timers.delete(n) };
+  p.nav = {};
+  const ctx = { document: doc, window: p.win, navigator: p.nav, fetch, AbortController, console, Date, Promise, Object, Array, JSON, Math, setTimeout: (f, ms) => { p.timers.set(++id, { f, ms }); return id; }, clearTimeout: (n) => p.timers.delete(n) };
   p.root = doc.getElementById("hive");
   p.$ = (sel) => p.root.querySelector(sel);
   p.all = (sel) => p.root.querySelectorAll(sel);
@@ -420,6 +421,31 @@ for (const [kind, [says, more, act, sections]] of Object.entries(SAYS)) {
     ok(img && img.src.startsWith("data:image/svg+xml") && img.alt === "A boat: drawn, flat" && !/<svg|<path/.test(d.text(".hv-box")), "a drawing is shown as a picture and not as its code", d.text(".hv-box"));
     ok(save && save.textContent === "Save it" && save.attrs.download === "A boat drawn flat.svg", "and can be saved under its name", save && save.attrs.download);
     d.root.remove();
+    // A model often leaves out the line that says it is a drawing: the page showed its code, and "Save it" gave a file that didn't open.
+    const e = await page("busy", { change: (x) => { x.skills = [{ ...x.skills[0], id: "s_bare", title: "A loaf", kind: "work", active: false, body: '<svg viewBox="0 0 10 10"><path d="M1 1h8"/></svg>' }]; } });
+    await e.press("Read it", e.$(".hv-skill"));
+    const bare = e.$(".hv-read").querySelector("img"), file = e.$(".hv-box-foot").querySelector("a");
+    ok(bare && [bare.src, file.href].every((u) => decodeURIComponent(u).includes('<svg xmlns="http://www.w3.org/2000/svg" viewBox=')), "a drawing without the line that says it is one gets it, on the page and in the file", bare && bare.src);
+    e.root.remove();
+    // A table is read, and copied, as a table: "| Rye | **4.50** |" went into her price list like that.
+    const t = await page("busy", { change: (x) => { x.skills = [{ ...x.skills[0], id: "s_table", title: "Prices for the stall", kind: "work", active: false, body: "# Prices for the stall\n\n| Bread | Price |\n|---|---|\n| Rye | **4.50** |\n| Spelt | 5.20 |\n\nWrite the prices **large**, 3 * 4 cm.\n- one <b>sign</b>\n- two" }]; } });
+    const copied = [];
+    t.nav.clipboard = { writeText: async (w) => { copied.push(w); } };
+    await t.press("Read it", t.$(".hv-skill"));
+    ok(t.$(".hv-read").querySelectorAll("tr").length === 3 && t.$(".hv-read").querySelectorAll("th").length === 2 && t.$(".hv-read").querySelector("strong").textContent === "4.50" && !/[|]|\*\*|---/.test(t.text(".hv-read")), "a table is shown as one", t.text(".hv-read"));
+    ok(t.text(".hv-read").includes("3 * 4 cm.") && t.text(".hv-read").includes("<b>sign</b>") && !t.$(".hv-read b"), "a star that is no mark stays, and nothing in it becomes part of the page");
+    await t.press("Copy it", t.$(".hv-box"));
+    ok(copied[0] === "Prices for the stall\n\nBread\tPrice\nRye\t4.50\nSpelt\t5.20\n\nWrite the prices large, 3 * 4 cm.\n\n• one <b>sign</b>\n• two", "and copied without bars and stars, a tab between the cells", copied);
+    t.root.remove();
+  }
+  {
+    // "Read it" in BeeZilla's answer, pressed on the Hive page itself.
+    const h = await page("busy", { change: (x) => { x.skills = [{ ...x.skills[0], id: "s_piece", title: "Spring newsletter", kind: "work", active: false, body: "Hello friends." }]; } });
+    h.win.location = { pathname: "/buzzy/hive", hash: "#skill-s_piece" };
+    for (const f of h.win.on.hashchange ?? []) f({ type: "hashchange" });
+    await h.settle();
+    ok(/Hello friends/.test(h.text(".hv-box")), "a link to a piece opens it on this very page too", h.text(".hv-box"));
+    h.root.remove();
   }
   p.now.world.broken.skills = true; await p.press("Off", p.$(".hv-skill"));
   ok(p.$(".hv-skill .hv-onoff").textContent === "Off" && p.$(".hv-skill .hv-msg").textContent.length > 0, "a switch that didn't take stays as it was and says why");

@@ -437,7 +437,7 @@
     add(head, icon(said.yes ? "check" : "end"), el("span", "", said.yes ? "You said yes" : "You said no"));
     add(out, head, el("p", "", str(said.ask.outcome) || (said.yes ? "BeeZilla goes on with it." : "BeeZilla leaves it.")));
     if (said.rule && said.rule.rule === "auto") {
-      var p = el("p", "", "It won't ask about this kind again. "), l = el("a", "", "Change this");
+      var p = el("p", "", "It won't ask about this kind again" + (str(said.rule.covers) ? ", " + str(said.rule.covers) : "") + ". "), l = el("a", "", "Change this");
       l.href = "/buzzy/privacy#rules";
       p.appendChild(l);
       out.appendChild(p);
@@ -1205,7 +1205,7 @@
         if (str(k.about)) b.body.appendChild(el("p", "hv-lead", str(k.about)));
         b.body.appendChild(el("p", "hv-small", skillFacts(k)));
         if (care.length) add(b.body, add(el("div", "hv-care"), el("b", "", "Good to know"), el("p", "", care.join(" "))));
-        var piece = k.kind === "work", drawing = piece && DRAWING.test(str(k.body)) ? "data:image/svg+xml;charset=utf-8," + encodeURIComponent(str(k.body)) : "";
+        var piece = k.kind === "work", drawing = piece && DRAWING.test(str(k.body)) ? "data:image/svg+xml;charset=utf-8," + encodeURIComponent(wholeDrawing(str(k.body))) : "";
         b.body.appendChild(drawing ? picture(drawing, k) : reading(str(k.body), str(k.title)));
         b.foot.hidden = false;
         clear(b.foot);
@@ -1225,6 +1225,8 @@
     read();
   }
   var DRAWING = /^\s*(?:<\?xml[^>]{0,200}>\s*)?(?:<!--[^>]{0,400}>\s*)?<svg[\s>]/i;
+  /** Without the line that says it is one, a drawing opens neither as a picture nor as a file, and models often leave it out. */
+  function wholeDrawing(s) { return /<svg(?=[\s>])(?![^<>]*\sxmlns\s*=)/i.test(s) ? s.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"') : s; }
   /** A drawing somebody made, as a picture. In an img nothing in it can run or load anything. When it can't be shown, its words are. */
   function picture(src, k) {
     var box = el("div", "hv-read is-picture"), img = el("img");
@@ -1239,28 +1241,74 @@
     a.setAttribute("download", (title.replace(/[^\p{L}\p{N} ._-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60) || "Drawing") + ".svg");
     return a;
   }
-  /** Where the browser has no clipboard, or doesn't let the page use it, the words are marked, so that copying them is one step. */
+  /**
+   * The words as they are read here: headings, a table with its cells, no stars or bars, for a letter, a mail or a spreadsheet alike. Where the
+   * browser has no clipboard, or doesn't let the page use it, they are marked, so that copying them is one step.
+   */
   function copyWords(words, b, box) {
+    var whole = reading(words, ""), plain = plainOf(whole);
     function said(t, ms) { put(b, t); setTimeout(function () { if (b.isConnected) put(b, "Copy it"); }, ms); }
     function byHand() {
       var all = box && document.createRange && window.getSelection ? document.createRange() : null;
       if (all) { all.selectNodeContents(box); window.getSelection().removeAllRanges(); window.getSelection().addRange(all); }
       said(all ? "Marked: copy it now" : "Mark the words and copy them", 6000);
     }
+    function done() { said("Copied", 2500); }
     if (!navigator.clipboard || !navigator.clipboard.writeText) return byHand();
-    navigator.clipboard.writeText(words).then(function () { said("Copied", 2500); }, byHand);
+    function asText() { navigator.clipboard.writeText(plain).then(done, byHand); }
+    if (!navigator.clipboard.write || !window.ClipboardItem) return asText();
+    try {
+      navigator.clipboard.write([new window.ClipboardItem({ "text/plain": new Blob([plain], { type: "text/plain" }), "text/html": new Blob([whole.innerHTML], { type: "text/html" }) })]).then(done, asText);
+    } catch (_) { asText(); }
   }
-  /** A skill's own words, with its headings and lists as such. Text goes in as text: links stay words, nothing in it can run. */
-  function reading(words, title) {
-    var box = el("div", "hv-read"), ul = null, p = null;
-    words.split(/\r?\n/).forEach(function (line, i) {
-      var h = /^\s*#{1,6}\s+(.*)$/.exec(line), li = /^\s*(?:[-*]|\d{1,3}[.)])\s+(.*)$/.exec(line);
-      if (h) { ul = p = null; if (i || h[1].trim() !== title) box.appendChild(el("h3", "", h[1])); return; }
-      if (li) { p = null; if (!ul) { ul = el("ul"); box.appendChild(ul); } ul.appendChild(el("li", "", line.trim().replace(/^[-*]\s+/, "• "))); return; }
-      ul = null;
-      if (!line.trim()) { p = null; return; }
-      if (p) p.textContent += "\n" + line; else { p = el("p", "", line); box.appendChild(p); }
+  /** What reading() shows, in lines: a table with a tab between its cells, which a spreadsheet takes apart again. */
+  function plainOf(box) {
+    return Array.prototype.map.call(box.children, function (n) {
+      var rows = n.querySelectorAll("tr"), items = n.querySelectorAll("li");
+      if (rows.length) return Array.prototype.map.call(rows, function (r) { return Array.prototype.map.call(r.children, function (c) { return c.textContent; }).join("\t"); }).join("\n");
+      return items.length ? Array.prototype.map.call(items, function (x) { return x.textContent; }).join("\n") : n.textContent;
+    }).join("\n\n");
+  }
+  /** Words with **these** and *these* as they are meant. */
+  function inline(n, words) {
+    var at = 0, r = /\*\*([^*\n]+)\*\*|(?<![*\w])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?![*\w])|`([^`\n]+)`/g, m;
+    while ((m = r.exec(words))) {
+      if (m.index > at) n.appendChild(document.createTextNode(words.slice(at, m.index)));
+      n.appendChild(m[1] ? el("strong", "", m[1]) : m[2] ? el("em", "", m[2]) : document.createTextNode(m[3]));
+      at = m.index + m[0].length;
+    }
+    n.appendChild(document.createTextNode(words.slice(at)));
+    return n;
+  }
+  function cells(line) { return line.trim().replace(/^\||\|$/g, "").split("|").map(function (c) { return c.trim(); }); }
+  /** The table that begins on this line, or null: its names, a line of dashes, and its rows. */
+  function tableAt(lines, i) {
+    if (lines[i].indexOf("|") < 0 || !/^[\s|:-]*-{2,}[\s|:-]*$/.test(lines[i + 1] || "") || lines[i + 1].indexOf("|") < 0) return null;
+    var to = i + 2;
+    while (to < lines.length && lines[to].indexOf("|") >= 0) to += 1;
+    var t = el("table"), many = cells(lines[i]).length;
+    [i].concat(Array.apply(null, Array(to - i - 2)).map(function (_, k) { return i + 2 + k; })).forEach(function (at, k) {
+      var row = el("tr"), c = cells(lines[at]);
+      for (var j = 0; j < many; j += 1) row.appendChild(inline(el(k ? "td" : "th"), c[j] || ""));
+      t.appendChild(row);
     });
+    return { node: add(el("div", "hv-table"), t), to: to };
+  }
+  /** A skill's own words, with its headings, lists and tables as such. Text goes in as text: links stay words, nothing in it can run. */
+  function reading(words, title) {
+    var box = el("div", "hv-read"), ul = null, p = null, lines = words.split(/\r?\n/);
+    for (var i = 0; i < lines.length; i += 1) {
+      var line = lines[i], h = /^\s*#{1,6}\s+(.*)$/.exec(line), li = /^\s*(?:[-*]|\d{1,3}[.)])\s+(.*)$/.exec(line), table = h || li ? null : tableAt(lines, i);
+      if (h) { ul = p = null; if (i || h[1].trim() !== title) box.appendChild(inline(el("h3"), h[1])); }
+      else if (li) { p = null; if (!ul) { ul = el("ul"); box.appendChild(ul); } ul.appendChild(inline(el("li"), line.trim().replace(/^[-*]\s+/, "• "))); }
+      else if (table) { ul = p = null; box.appendChild(table.node); i = table.to - 1; }
+      else if (!line.trim()) ul = p = null;
+      else {
+        ul = null;
+        if (p) p.appendChild(document.createTextNode("\n")); else { p = el("p"); box.appendChild(p); }
+        inline(p, line);
+      }
+    }
     return box;
   }
 
@@ -1327,6 +1375,7 @@
     window.removeEventListener("bz:privacy", modeChanged);
     window.removeEventListener("bz:asks", asksChanged);
     window.removeEventListener("bz:page", left);
+    window.removeEventListener("hashchange", left);
   }
   // The room changes with the window and with the agents' panel beside the page.
   var roomy = window.ResizeObserver ? new ResizeObserver(function () { if (alive()) arrange(); else stop(); }) : null;
@@ -1336,5 +1385,7 @@
   window.addEventListener("bz:privacy", modeChanged);
   window.addEventListener("bz:asks", asksChanged);
   window.addEventListener("bz:page", left);
+  // "Read it" in BeeZilla's answer, pressed on this very page.
+  window.addEventListener("hashchange", left);
   load().then(plan).then(fromAddress);
 })();

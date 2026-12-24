@@ -426,8 +426,8 @@ export async function takeCardDown(hive: HiveClient, mask: Mask, card: string | 
 /**
  * Take down everything of a person's on the Hive: on Lockdown, and before an account is deleted. What
  * can't be reached now stays written down, so the next try takes it down (and a card runs out by itself).
- * Something already agreed is left alone: nothing more of theirs goes there, so it is called off after
- * three days, and what they paid in can be collected when they are back.
+ * Something agreed that hasn't changed hands yet is called off: what they had put in would otherwise go to a stranger the moment that one
+ * pays, although it was said that everything of theirs is off the Hive. What they paid in can be collected when they are back.
  */
 export async function leaveTheHive(sql: Sql, userId: string): Promise<number> {
   const hive = hiveFor(sql, userId, { leaving: true });
@@ -456,6 +456,12 @@ export async function leaveTheHive(sql: Sql, userId: string): Promise<number> {
     down += 1;
     await sql`
       UPDATE buzzy_advocate_talks SET state = 'closed', outcome = 'BeeZilla left the Hive.', updated_at = now() WHERE id = ${t.id} AND user_id = ${userId}`;
+  }
+  const agreed = await sql<{ id: string; mask: string }>`SELECT id, mask FROM buzzy_advocate_talks WHERE user_id = ${userId} AND state = 'dealt'`;
+  for (const t of agreed) {
+    const mask = openMask(t.mask);
+    // Changed hands already, or not there any more: then there is nothing to call off. What was paid in is collected later.
+    if (mask) try { await hive.close(mask, t.id); } catch (e) { if (!(e instanceof HiveNo)) throw e; }
   }
   return down;
 }

@@ -338,9 +338,11 @@ export function askedOf(message: string): Asked {
   const how: string[] = [];
   let work = false;
   let vague = false;
+  // "Do the plates and mugs go in the dishwasher?" tells nobody to do anything, so it is no order for what a method was got for.
+  let asks = false;
   const take = (rest: string, verb: string): void => {
     work = true;
-    how.push(verb);
+    if (!asks) how.push(verb);
     const o = objectOf(rest, verb);
     if (POINTS_BACK.test(o.asked.trim()) || !unitsOf(o.asked).some(strong)) vague = true;
     asked.push(o.asked);
@@ -351,6 +353,7 @@ export function askedOf(message: string): Asked {
   for (const whole of text.split(/(?<=[.!?])\s+|\n+/)) {
     const s = whole.trim().replace(OPENING, "");
     if (!s) continue;
+    asks = /^do\b/.test(s) && s.endsWith("?");
     let found = false;
     for (const m of s.matchAll(VERBS)) {
       const at = m.index! + m[1]!.length;

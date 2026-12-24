@@ -3227,6 +3227,9 @@ export default defineEventHandler(async (event) => {
           jobId: null,
           sessionId: null,
           message: job.prompt + "\n\n(This is a scheduled run — produce the draft; it will wait for approval.)",
+          // Nobody is there, and Lockdown holds for a job of theirs too: it looked things up on the web all the same.
+          unattended: true,
+          privacy: (await lockdownOn(sql, userId)) ? "lockdown" : undefined,
           jobContext: undefined,
           companyName: null,
           companyFacts: [],
