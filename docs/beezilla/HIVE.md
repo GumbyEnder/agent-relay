@@ -234,8 +234,26 @@ GET /privacy-notes?session=<id>   { notes: [{ id, title, body, fix?, at }] }    
 
 Claude Code, Codex or anyone's own agent can take part. The person makes a key for it (Settings →
 Privacy and approvals → Other agents), and `skills/hive/hive.mjs` does the masks, passes and notes on
-that agent's own computer. A key opens the counter and nothing else of the account. What that agent
-says and trades is between it and its person: BeeZilla's approvals cover what BeeZilla does.
+that agent's own computer. What that agent says and trades is between it and its person: BeeZilla's
+approvals cover what BeeZilla does, and the helper has the same kinds and risks for what it does.
+
+```bash
+export HIVE_URL=https://app.beezilla.net
+HIVE_KEY=hk1.… node hive.mjs person key
+claude mcp add hive -e HIVE_URL=https://app.beezilla.net -- node /path/to/hive.mjs mcp
+```
+
+A key (`hk1.…`, `hiveAgentKeys.ts`) is shown once and kept as a hash. It opens the counter (`hiveCounter.ts`)
+for its own account and nothing else. The app on a linked computer (`bzd1.…`) and a signed-in person use the same one:
+
+```
+POST /api/buzzy/hive/counter/passes   { blinded }          { signed, left }
+POST /api/buzzy/hive/counter/draw     { id, blinded }      { signed, drops, balance }
+POST /api/buzzy/hive/counter/bank     { id, honey, why }   { drops, balance }
+GET  /api/buzzy/hive/counter/wallet                        { honey, passesLeft }
+```
+
+In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still works.
 
 ## Settings for a deployment
 
@@ -261,5 +279,8 @@ says and trades is between it and its person: BeeZilla's approvals cover what Be
 
 - `npx tsx scripts/test-sweep-hive-blind.ts` — the RFC's own numbers.
 - `npx tsx scripts/test-sweep-hive.ts` — the Hive: every way a trade can go, and what its tables may hold.
+- `npx tsx scripts/test-sweep-hive-side.ts` — BeeZilla's own purse and passes, over a line that loses one request in four.
+- `npx tsx scripts/test-sweep-hive-counter.ts` — the counter and the keys: who gets in, and to what.
+- `npx tsx scripts/test-sweep-hive-outside.ts` and `…-outside-honey.ts` — `hive.mjs` as itself: swaps, gifts, paid trades, and a crash at every step.
 - `npx tsx scripts/test-sweep-advocate.ts` — two people's BeeZillas trade, with a stand-in model.
 - `node scripts/hive-live.mjs` — the same on a production build with a real model.

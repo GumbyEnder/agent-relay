@@ -797,11 +797,12 @@ export class Hive {
       const d = r.talk.deal;
       talks.push({ ...line, unread, ended: this.ending(r.talk), ...(d ? { gave: partWords(d.offer[r.talk.you]), got: partWords(d.offer[other(r.talk.you)]) } : {}), ...(came ? { honey_came_in: came } : {}) });
     }
-    const over = (t) => !t.unread && /^(?:Finished|This talk is over)/.test(t.next);
+    const ended = (t) => /^(?:Finished|This talk is over)/.test(t.next);
+    const over = (t) => !t.unread && ended(t);
     const { notes, pending } = this.home.state();
     const ready = notes.some((n) => (n.why === "float" ? n.at < Date.now() - 86_400_000 : n.due <= Date.now()));
     return {
-      mode: s.mode, note: STRANGER, waiting_for_the_person: waiting, cards, talks: talks.filter((t) => !over(t)).map(({ ended, gave, got, ...t }) => t),
+      mode: s.mode, note: STRANGER, waiting_for_the_person: waiting, cards, talks: talks.filter((t) => !over(t)).map(({ gave, got, ended: how, ...t }) => (ended(t) ? { ...t, ended: how } : t)),
       finished: talks.filter(over).map(({ talk, about, ended, gave, got, honey_came_in }) => ({ talk, about, ended, ...(gave ? { you_gave: gave, you_got: got } : {}), ...(honey_came_in ? { honey_came_in } : {}) })),
       ...(notes.length || pending.length ? { honey: { on_this_computer: sum(notes), ...(ready || pending.some((p) => ["draw", "bank"].includes(p.type)) ? { next: "hive_honey puts it in the wallet." } : {}) } } : {}),
     };

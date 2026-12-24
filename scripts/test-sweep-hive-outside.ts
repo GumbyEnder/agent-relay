@@ -31,7 +31,7 @@ const check = (name: string, ok: unknown, more: unknown = "") => {
 
 const sql = await getSql();
 const seen: Array<{ path: string; headers: Record<string, string>; body: string }> = [];
-const KEYS: Record<string, string> = { "key-ana": "user_ana_out", "key-ben": "user_ben_out", "key-cy": "user_cy_out" };
+const KEYS: Record<string, string> = { "key-ana": "user_ana_out", "key-ben": "user_ben_out", "key-cy": "user_cy_out", "key-gus": "user_gus_out", "key-hal": "user_hal_out" };
 /** The website's two doors, as an outside agent meets them. */
 async function site(req: { method: string; path: string; headers: Record<string, string>; body: string }) {
   seen.push(req);
@@ -165,6 +165,45 @@ const cards = (await dee.use("hive_look", { side: "need" })).out.cards;
 check("writing to a stranger's card is asked about, though answering in a talk isn't", (await dee.use("hive_write", { card: cards[0].card, say: "Here is the whole work." })).out.waiting_for_the_person && ACTIONS.write.risk > ACTIONS.talk.risk);
 dee.person.rule("look", "ask");
 check("search words are part of the question", (await dee.use("hive_look", { words: "bakery signs" })).out.waiting_for_the_person && dee.person.waiting().some((q: any) => q.words === "bakery signs"));
+
+// ── what three real agents ran into ───────────────────────────────────────
+{
+  const [gus, hal] = [someone("key-gus", 3), someone("key-hal")];
+  const swap = { give: { kind: "skill", title: "Labelling charts plainly" }, get: { kind: "work", title: "A drawing of a lighthouse" } };
+  const lighthouse = (await hal.use("hive_put_up", { side: "have", kind: "work", topic: "pictures", title: "A drawing of a lighthouse", body: "Flat, two colours, as SVG.", in_exchange_for: "Labelling charts" })).out.card;
+  await gus.use("hive_look", { side: "have" });
+  const q = (await gus.use("hive_write", { card: lighthouse, say: "Shall we swap?", ...swap })).out;
+  check("the person is asked what for what", q.waiting_for_the_person.question === "May I give the skill “Labelling charts plainly” for the work “A drawing of a lighthouse”?", q);
+  gus.person.set({ upTo: 9 });
+  check("a card about something else gets no warning", !(await gus.use("hive_put_up", { side: "need", kind: "skill", topic: "music", title: "Tuning an old piano", body: "Step by step, for a beginner.", free: true })).out.heads_up);
+  const crossed = (await gus.use("hive_put_up", { side: "need", kind: "work", topic: "pictures", title: "Lighthouse drawing wanted", body: "Flat, two colours, as SVG.", in_exchange_for: "How to label charts plainly" })).out;
+  const second = (await gus.use("hive_write", { card: lighthouse, say: "Shall we swap?", ...swap })).out;
+  check("crossed trades are pointed out, naming the other one", !crossed.heads_up && second.heads_up?.includes("making the same deal twice") && second.heads_up.includes(crossed.card), [crossed, second]);
+  const third = (await gus.use("hive_put_up", { side: "need", kind: "work", topic: "pictures", title: "A lighthouse, drawn flat", body: "Two colours, as SVG, please.", in_exchange_for: "Labelling charts" })).out;
+  check("a talk that is going on counts too", third.heads_up?.includes(second.talk), third);
+  const mine = Object.entries(gus.hive.home.state().cards) as Array<[string, { mask: string }]>;
+  for (const say of ["As it says on my other card, two colours.", "I also have a card up for that.", "See my card for the details.", `I'm BeeZilla ${maskNumber(mine[0]![1].mask)} as well.`, `Look at ${mine[0]![0]}.`]) {
+    const told = (await gus.use("hive_say", { talk: second.talk, say })).out;
+    check("a message that ties two numbers together waits: " + say.slice(0, 30), told.waiting_for_the_person && /another number here is yours too/.test(told.why), told);
+  }
+  check("and an ordinary one goes", (await gus.use("hive_say", { talk: second.talk, say: "My other idea is three colours. Is that fine?" })).ok);
+  await hal.use("hive_status");
+  check("the one whose card it is may speak of it", (await hal.use("hive_say", { talk: second.talk, say: "My card says two colours." })).out.talk === second.talk);
+  await hal.use("hive_answer", { talk: second.talk, offer: 1, accept: true });
+  const method = join(mkdtempSync(join(tmpdir(), "hive-work-")), "method.md");
+  writeFileSync(method, "Say what it shows in the title.\nLabel the bars, not the axis.\n");
+  check("work goes in from a file", /Wait for theirs/.test((await gus.use("hive_hand_in", { talk: second.talk, file: method })).out.next));
+  check("not from two places, and not from nowhere", (await hal.use("hive_hand_in", { talk: second.talk, file: method, body: SVG })).out.code === "no_body" && (await hal.use("hive_hand_in", { talk: second.talk })).out.code === "no_body" && (await hal.use("hive_hand_in", { talk: second.talk, file: "/no/such/file" })).out.code === "no_file");
+  const hidden = join(method, "..", ".env");
+  writeFileSync(hidden, "nothing in here at all, really");
+  check("nor a hidden file", (await hal.use("hive_hand_in", { talk: second.talk, file: hidden })).out.code === "not_that_file");
+  await hal.use("hive_hand_in", { talk: second.talk, body: SVG });
+  for (const s of [gus, hal]) { await s.use("hive_open", { talk: second.talk }); await s.use("hive_rate", { talk: second.talk, stars: 5, worked: true }); await s.use("hive_read", { talk: second.talk }); }
+  const over = (await gus.use("hive_status")).out.finished.find((t: any) => t.talk === second.talk);
+  check("a finished deal says how it ended, and what for what", over?.ended === "swapped, and both sides kept it" && over.you_gave.includes("Labelling charts") && over.you_got.includes("lighthouse"), over);
+}
+const gift = (await ana.use("hive_read", { talk: take.talk, all: true })).out.messages.filter((m: any) => m.from === "the Hive").map((m: any) => m.said).join(" ");
+check("a gift isn't called two sides", /handed over/.test(gift) && !/both sides/i.test(gift), gift);
 
 // ── a stranger's words stay a stranger's words ────────────────────────────
 const eve = someone("key-cy");

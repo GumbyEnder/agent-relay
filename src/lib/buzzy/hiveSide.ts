@@ -18,7 +18,7 @@ import { randomBytes, randomInt } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import {
   HIVE_BASE, HiveClient, HiveNo, NOTE_VALUES, counterHere, doorHere, doorTo, firstHoney, honeyIn, newMask, notesFor,
-  type Answer, type CounterDoor, type Mask, type PublicKey, type Resumable, type Token,
+  type Answer, type CounterDoor, type Mask, type PublicKey, type Resumable, type Talk, type Token,
 } from "@/lib/hive/public";
 import { cloudUrl, isLocalRuntime } from "./cloudSync";
 import { openSecret, sealSecret } from "./userKeys";
@@ -157,9 +157,19 @@ async function finish(sql: Sql, userId: string, hive: HiveClient, id: string, p:
   if (p.type === "change") return swapIn(sql, userId, id, worths(p.r, await hive.resumeChange(p.r)), "float");
   if (p.type === "collect") return swapIn(sql, userId, id, worths(p.r, await hive.resumeCollect(p.mask, p.r)), p.why, minutesLater());
   if (p.type === "bank") { await hive.bankHoney(p.id, p.honey, p.why); await drop(sql, userId, id); return; }
-  // A payment that may or may not have gone through: the talk knows.
-  const { talk } = await hive.talk(p.mask, p.talk, 1_000_000);
-  const paid = talk.deal && !(talk.deal.state === "open" && talk.deal.waitingFor.includes(talk.you));
+  // A payment that may or may not have gone through: the talk knows. In a deal that was called off before the
+  // payment got there, nothing is waiting for it and nothing is owed back, so the notes were never taken.
+  let talk: Talk;
+  try { ({ talk } = await hive.talk(p.mask, p.talk, 1_000_000)); } catch (e) {
+    if (!(e instanceof HiveNo) || e.code !== "no_talk") throw e;
+    // Forgotten there. Changing the notes for new ones shows whether they were used: used ones are refused.
+    await hive.change(p.honey.map((n) => n.token), p.honey.map((n) => n.worth), async (r) => {
+      await sql.transaction!(async (tx) => { await put(tx, userId, "pending", { type: "change", r } satisfies Pending); await drop(tx, userId, id); });
+    }).catch((x) => { if (!(x instanceof HiveNo)) throw x; });
+    return;
+  }
+  const d = talk.deal;
+  const paid = d && (d.state === "void" ? d.owed > 0 : !(d.state === "open" && d.waitingFor.includes(talk.you)));
   if (paid) await drop(sql, userId, id);
   else await swapIn(sql, userId, id, p.honey, "float");
 }

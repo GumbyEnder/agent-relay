@@ -147,6 +147,26 @@ let refused = "";
 try { await trade(ANA, BEN, 500, "keep"); } catch (e) { refused = e instanceof S.HiveNo ? e.code : String(e); }
 check("more than the wallet holds is refused, and nothing is lost", refused === "not_enough_honey" && (await H.honeyIn(sql, ANA)) + (await S.honeyOf(sql, ANA)).held === 60);
 
+{
+  // The payment never got there, and the seller called it off before anyone looked again.
+  const before = (await H.honeyIn(sql, ANA)) + (await S.honeyOf(sql, ANA)).held;
+  for (const how of ["called off", "forgotten"]) {
+    const [host, caller] = [S.newMask(), S.newMask()];
+    const s = side(BEN);
+    const good = side(ANA);
+    const card = await s.putUp(host, await freshPass(BEN), { side: "have", kind: "skill", topic: "other", title: "A way to do it", body: "Three steps and one check, short and clear.", tags: [], terms: { free: false, honey: 10, swap: null, open: false } });
+    const { talk } = await good.startTalk(caller, await freshPass(ANA), card.id, "I'd like that one.", { host: { goods: { kind: "skill", title: "A way to do it", about: "" } }, caller: { honey: 10 } });
+    await s.answer(host, talk.id, "accept", 1);
+    const cut = new H.HiveClient(async (r) => (r.path.endsWith("/put") ? lost() : H.doorHere(sql)(r)), H.counterHere(sql, ANA));
+    await S.payIn(sql, ANA, cut, caller, talk.id, 10).catch(() => {});
+    if (how === "called off") await s.close(host, talk.id); else await sql`DELETE FROM hive_talks WHERE id = ${talk.id}`;
+    // Twice: a talk that is gone is found out by changing the notes, which is finished the next time.
+    await S.settleMoney(sql, ANA, good); await S.settleMoney(sql, ANA, good);
+    const now = (await H.honeyIn(sql, ANA)) + (await S.honeyOf(sql, ANA)).held;
+    check(`a payment that never arrived in a deal that was ${how} comes home`, now === before, `${before} before, ${now} now`);
+  }
+}
+
 loss = 0.25;
 const ends = ["keep", "keep", "return", "void"] as const;
 let done = 0;

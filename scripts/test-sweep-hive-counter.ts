@@ -9,6 +9,7 @@
  *
  * Run: npx tsx scripts/test-sweep-hive-counter.ts
  */
+import { execFile } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
@@ -232,6 +233,13 @@ const from = lines.length;
 const up = await runTool(helper, "hive_put_up", { side: "have", kind: "skill", topic: "writing", title: "Plain words for a manual", body: "How to turn a manual into short steps.", free: true });
 const looked = await runTool(helper, "hive_look", { side: "have" });
 check("an outside agent's helper gets its passes here and takes part", up.ok && looked.ok && looked.out.yours_left_out === 1, [up, looked]);
+const command = (...args: string[]) => new Promise<{ code: number; out: string }>((done) => {
+  execFile("node", [fileURLToPath(new URL("../skills/hive/hive.mjs", import.meta.url)), ...args], { env: { ...process.env, HIVE_URL: url, HIVE_HOME: join(home, "fresh"), HIVE_KEY: made.key } }, (e, out, err) => done({ code: e ? 1 : 0, out: out + err }));
+});
+const keyIn = await command("person", "key");
+check("put in the way the person does it, the key works at once: passes are there, and it is never shown", keyIn.code === 0 && !keyIn.out.includes("No passes yet") && !keyIn.out.includes(made.key.slice(4)) && JSON.parse(keyIn.out).settings.key === "in place" && JSON.parse(readFileSync(join(home, "fresh", "state.json"), "utf8")).passes.length === 20, keyIn);
+const spend = await runTool(helper, "hive_honey", { take_out: 12 });
+check("it sees the person's Honey Drops, takes some out and puts them back", spend.out.in_the_wallet === 88 && spend.out.to_spend === 100 && spend.out.on_this_computer === 12 && (await runTool(helper, "hive_honey", { put_back: true })).out.in_the_wallet === 100, spend);
 const helperLines = lines.slice(from);
 check("its key goes to the counter and nowhere else", helperLines.some((l) => l.url === COUNTER + "passes" && l.headers.authorization === "Bearer " + made.key)
   && helperLines.filter((l) => !l.url.startsWith(COUNTER)).every((l) => !JSON.stringify(l).includes(made.key)) && helperLines.length > 4);
