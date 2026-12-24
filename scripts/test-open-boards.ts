@@ -820,8 +820,9 @@ await ok("a shared board shows itself with a picture that is on it, and only whi
   assert.equal(Buffer.from((await readFile(sql, "hal", rel(file("s_joy", poster)), {})).body!).toString(), "PNGDATA-joy-poster");
 
   await person("kim", "Kim");
-  await session("s_kim", "kim", "Jazz festival");
-  await saveBoard("kim", "s_kim", [card("k1", { title: "Jazz festival", body: "Saxophone solo, stage lights, tickets" })]);
+  // Plainly work: one that the rules can't place is left out of what is compared (privacySort.ts).
+  await session("s_kim", "kim", "Jazz festival tickets page");
+  await saveBoard("kim", "s_kim", [card("k1", { title: "Jazz festival tickets page", body: "Saxophone solo, stage lights, tickets" })]);
   const opp = ((await route("kim", "GET", "opportunities")).body.opportunities as Shown[]).find((o) => o.board === "s_joy")!;
   assert.equal(opp.picture, file("s_joy", poster), "an opportunity shows it too");
 
