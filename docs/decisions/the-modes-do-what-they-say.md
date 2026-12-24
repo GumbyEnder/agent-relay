@@ -17,12 +17,15 @@ the slider and when hovering each choice, and each mode does what its sentence s
 - **Advocate** — the person's own work stays private. BeeZilla compares it, on the server, with
   the boards people share in Open and shows the ones that could help ("Opportunities for you",
   with the words they have in common and Build on it). Nothing of the person's is sent anywhere
-  or shown to anyone to do this.
+  or shown to anyone to do this. Since 2026-12-24 private conversations are sorted out first
+  (below).
 - **Lockdown** — unchanged: no web lookups, no music, picture or 3D makers, the Inspiration wall
   hidden; messages still reach the AI provider. Changes already sent to the person can still be
   read and answered (that sends nothing). Since 2026-12-23 the person's agents and BeeZilla do not
   ask each other in Lockdown either, and nothing goes to the Hive
-  ([decision](the-hive-window-is-back.md)).
+  ([decision](the-hive-window-is-back.md)). Since 2026-12-24 the app pushes nothing up, one AI reads
+  what is typed, and the sentence says so
+  ([decision](lockdown-reaches-only-the-ai-that-answers.md)).
 - **Open** — the person's boards, and the work on them (the pictures, music, videos and 3D
   models their cards hold), can be seen by everyone signed in to BeeZilla, live (never a
   drawing, node setting, a file that is not on a shared board, an id or email, or the
@@ -44,6 +47,28 @@ Because Open now shares, two things follow:
    they do that").
 2. **Nobody was moved into sharing.** A saved Open from before (when it meant "nothing is
    published automatically") became Advocate in migration 0065.
+
+## Sorting before Advocate compares (2026-12-24, implementation choice)
+
+Advocate used to compare open boards with every board, conversation name and question of a person.
+Now each conversation is judged whole first: its name, summary, board, both sides' messages and its
+papers. One private thing leaves all of it out, and so does doubt: somebody's life rather than a job,
+another language, nothing recognisable as work, more than 120,000 characters.
+
+- **Private** is health, faith, family and private life, who someone is, politics, trouble with the
+  law, papers and money, home addresses, and identity and account numbers.
+- **By fixed rules, on this server** (`privacySort.ts`): no AI model, no network, and the module
+  imports nothing.
+- **Nothing is kept of it.** It answers yes or no and never which topic. The answer is used once and
+  not stored, logged, counted or shown, and the person is not told that something was left out: that
+  would itself be a record.
+- **It errs towards leaving out,** so some ordinary work is left out too. That costs a suggestion; the
+  other mistake would study somebody's private life.
+- **Limits:** the newest 60 conversations and 40 boards, 1.5 million characters in all. Rules can miss
+  something private that is said in words they don't know. Messages that belong to no conversation are
+  no longer compared.
+
+Guarded by `scripts/test-sweep-privacy-sort.ts` and `scripts/test-open-boards.ts`.
 
 **In the code:** `src/lib/buzzy/openBoards.ts` (`MODE_WORDS`, `CONFIRM_OPEN`, `DEFAULT_MODE`,
 `setMode`, `positiveChanges`, the open-boards routes), `openBoards.nitro.ts`,

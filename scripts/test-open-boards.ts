@@ -227,7 +227,7 @@ await ok("everyone starts on Advocate, and the words are the owner's", async () 
   assert.equal(r.body.defaultMode, "advocate");
   assert.equal(r.body.sharing, false);
   assert.match(MODE_WORDS.advocate, /looks for opportunities for collaboration between your account and others, to your benefit/);
-  assert.match(MODE_WORDS.lockdown, /extra mile to protect your data: no web lookups, and no music, picture or 3D makers\. The Inspiration wall is hidden\. But your messages still reach the AI provider that answers you; that is how the website works\./);
+  assert.match(MODE_WORDS.lockdown, /extra mile to protect your data: no web lookups, and no music, picture or 3D makers\. The Inspiration wall is hidden, nothing goes to the Hive, and the app sends none of your work up to your cloud account\. But your messages still reach the AI provider that answers you, and anything spoken, by you or by BeeZilla, goes through BeeZilla's speech AI\. On the website, your work is already in your cloud account\./);
   assert.match(MODE_WORDS.open, /Your boards and work are shared with everyone, so they can build on your work and send you back positive changes\./);
   assert.deepEqual(r.body.words, MODE_WORDS);
 });
