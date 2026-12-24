@@ -1594,6 +1594,7 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
     // Called off by the Hive itself, a moment after they were switched off.
     if (cantPay(v.offer)) t.outcome ||= `${HONEY_OFF} So it was called off. Nothing was handed over, and what was paid in goes back.`;
     // Agreed, and nothing ever came of theirs: the same thing isn't gone for a second time (saidNoTo).
+    if (!t.outcome && (await sameAgreed(r, t))) t.outcome = "The same swap was agreed twice, so it goes on under another number.";
     if (!t.outcome && isBuyer(g) && "goods" in theirs && !v.look) t.outcome = NEVER_CAME;
     await r.tell("called_off", `The trade about “${thing}” is off. ${t.outcome || (lastOf(t, "close")?.from === t.you ? "I called it off, so nothing was paid or handed over." : "honey" in mine ? "The other side called it off, so you didn't get it and it costs you nothing." : "The other side called it off. Nothing was handed over.")}`, { goal: g.id, talk: t.id });
     return finished(r, t, t.outcome || "It was called off.");

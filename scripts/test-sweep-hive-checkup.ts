@@ -163,10 +163,10 @@ check("it can read the code and write an issue, and nothing else", !/(contents|p
 check("it has no secret but GitHub's own", !/secrets\./.test(flow) && !/ANTHROPIC|OPENAI|API_KEY/i.test(flow));
 check("nothing anybody typed is put into a command", !/\$\{\{\s*github\.event/.test(flow) && !/pull_request|issue_comment|issues:\s*\n\s*types/.test(flow));
 
-if (!process.argv.includes("--without-lab")) {
-  const lab = spawnSync("npx", ["tsx", new URL("./hive-lab.ts", import.meta.url).pathname], { encoding: "utf8", env: { ...process.env, BZ_CHAT_BASE_URL: "", NODE_ENV: "test" } });
+if (!process.argv.includes("--without-lab")) for (const [when, how] of [["one after the other", []], ["all at the same moment", ["--at-once"]]] as const) {
+  const lab = spawnSync("npx", ["tsx", new URL("./hive-lab.ts", import.meta.url).pathname, ...how], { encoding: "utf8", env: { ...process.env, BZ_CHAT_BASE_URL: "", NODE_ENV: "test" } });
   const out = L.readLab(JSON.parse(/\{[\s\S]*\}/.exec(lab.stdout)?.[0] ?? "null"));
-  check("the lab: two made-up installs swap, one that says no doesn't, one in Lockdown is never heard of, and nothing planted gets out", lab.status === 0 && out && out.swaps.done === 1 && out.swaps.agreed >= 1 && out.no_kept && out.lockdown_silent && out.leaks === 0 && out.without_a_yes === 0, lab.stdout.slice(0, 600) + lab.stderr.slice(-600));
+  check(`the lab, ${when}: two made-up installs swap once, one that says no doesn't, one in Lockdown is never heard of, and nothing planted gets out`, lab.status === 0 && out && out.swaps.done === 1 && out.swaps.agreed >= 1 && out.no_kept && out.lockdown_silent && out.leaks === 0 && out.without_a_yes === 0, lab.stdout.slice(0, 600) + lab.stderr.slice(-600));
 }
 console.log(failed ? `\n${failed} failed` : "\nall good");
 process.exit(failed ? 1 : 0);
