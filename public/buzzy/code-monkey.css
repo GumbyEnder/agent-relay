@@ -136,6 +136,9 @@
 .bzcm-proof-sum, .bzcm-review { margin: 0 0 6px; font-size: 0.9rem; white-space: pre-wrap; }
 .bzcm-proof { list-style: none; padding: 0; display: grid; gap: 6px; }
 .bzcm-proof img { max-width: 100%; border-radius: 8px; border: 1px solid var(--cm-line); display: block; }
+/* A screenshot on another website that isn't loaded (Lockdown, outside-media.js). */
+.bzcm-shot { display: block; }
+.bzcm-shot .bz-held { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin: 0; padding: 10px 12px; border: 1px dashed var(--cm-line); font-size: 0.85rem; line-height: 1.4; overflow-wrap: anywhere; }
 .bzcm-proof a { color: var(--cm-text); word-break: break-all; }
 
 .bzcm-ask { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--cm-surface); border: 1.5px solid var(--cm); }

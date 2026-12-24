@@ -16,8 +16,11 @@
  *   Advocate  — the default for every account (website and desktop app). Your own work stays
  *               private; BeeZilla looks through boards people share openly for work that
  *               could help you.
- *   Lockdown  — no web lookups, no music, picture or 3D makers, the Inspiration wall hidden.
- *               Messages still reach the AI provider that answers.
+ *   Lockdown  — no web lookups, no music, picture or 3D makers, the Inspiration wall hidden,
+ *               nothing to the Hive, nothing pushed up from the app. Messages still reach the AI
+ *               that answers, and speech the AI that writes it down and reads out; with an own
+ *               AI key that is their own provider's, or voice is off
+ *               (docs/decisions/lockdown-reaches-only-the-ai-that-answers.md).
  *   Open      — your boards are shared with everyone signed in to BeeZilla. Choosing it ASKS
  *               FIRST (a confirm panel in this pop-up); the server also refuses Open without
  *               an explicit yes (HTTP 409 confirm_needed). Nothing changes until you say yes.
@@ -26,7 +29,14 @@
  * account's Lockdown on every chat turn), mirrored in this browser
  * (localStorage "bz.privacy") so the page knows it before the network answers, and
  * sent with every chat turn as `privacy`. window.bzPrivacy() reads it; a
- * "bz:privacy" event announces changes.
+ * "bz:privacy" event announces changes. window.bzPrivacySure() says whether the account
+ * itself has answered: until then the mode is this browser's memory, and another device may
+ * have chosen Lockdown since. window.bzVoiceOff() is the sentence that says why there is no voice in
+ * Lockdown with an own AI key, or "" (event "bz:voice-off" when it is learned).
+ *
+ * Lockdown that could not be saved is on in this browser only. The pop-up says so, and this file
+ * goes on trying, on the next pages too ("bz.privacy.owed"), until the account has it or the
+ * person chooses something else.
  */
 (function () {
   "use strict";
@@ -42,7 +52,10 @@
       label: "Lockdown",
       long: "Lockdown",
       desc: "BeeZilla goes the extra mile to protect your data: no web lookups, and no music, picture or 3D makers. " +
-        "The Inspiration wall is hidden. But your messages still reach the AI provider that answers you; that is how the website works.",
+        "The Inspiration wall is hidden, nothing goes to the Hive, and the app sends none of your work up to your cloud account. " +
+        "But your messages still reach the AI provider that answers you, and any voice goes through BeeZilla's " +
+        "speech AI; with your own AI key, yours, or it is off. " +
+        "On the website, your work is already in your cloud account.",
     },
     open: {
       label: "Open",
@@ -61,7 +74,27 @@
   function write(v) {
     try { localStorage.setItem(KEY, v); } catch (_) { /* best effort */ }
   }
+  // Lockdown chosen here that the account does not have yet.
+  var OWED = "bz.privacy.owed";
+  function owed() {
+    try { return localStorage.getItem(OWED) === "1" && read() === "lockdown"; } catch (_) { return false; }
+  }
+  function owe(yes) {
+    try { if (yes) localStorage.setItem(OWED, "1"); else localStorage.removeItem(OWED); } catch (_) { /* best effort */ }
+  }
   window.bzPrivacy = read;
+  var sure = false;
+  window.bzPrivacySure = function () { return sure; };
+  // With an own AI key saved, Lockdown can leave no voice they chose (voiceAccount.ts). The account
+  // tells which sentence says so in any mode, so it counts the moment Lockdown is chosen here.
+  var lockdownVoice = "";
+  window.bzVoiceOff = function () { return read() === "lockdown" ? lockdownVoice : ""; };
+  function hearVoice(j) {
+    if (!j || !j.ok || j.lockdownVoice === undefined) return;
+    lockdownVoice = String(j.lockdownVoice || "");
+    if (!window.bzVoiceOff()) return;
+    try { window.dispatchEvent(new CustomEvent("bz:voice-off", { detail: { says: lockdownVoice } })); } catch (_) { /* old browsers */ }
+  }
 
   var ICONS = {
     globe: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg>',
@@ -94,6 +127,8 @@
   // refuses Open there; the question then says why instead of offering a Yes.
   var openSays = "";
 
+  var NOT_SAVED = "Lockdown is on in this browser only so far: it has not reached your account yet. BeeZilla keeps trying. ";
+  var notSaved = false; // a try has failed, so the pop-up says so
   function paint() {
     var mode = read();
     var m = MODES[mode];
@@ -102,7 +137,7 @@
     btn.setAttribute("aria-label", "Privacy: " + m.long + " — change");
     btn.title = "Privacy: " + m.long + " — tap to change";
     btn.setAttribute("data-mode", mode);
-    if (desc) desc.textContent = m.desc;
+    if (desc) desc.textContent = (notSaved && owed() ? NOT_SAVED : "") + m.desc;
     if (slider) slider.setAttribute("data-mode", mode);
     radios.forEach(function (r) {
       var on = r.getAttribute("data-mode") === mode;
@@ -130,12 +165,37 @@
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     }).then(function (r) {
-      if (r.ok) return { ok: true, status: r.status };
+      if (r.ok) { sure = true; return { ok: true, status: r.status }; }
       return r.json().catch(function () { return {}; }).then(function (j) {
         return { ok: false, status: r.status, confirmNeeded: r.status === 409 && !!j && j.code === "confirm_needed", confirm: j && j.confirm,
           code: j && j.code, error: j && typeof j.error === "string" ? j.error : "" };
       });
     }).catch(function () { return { ok: false, status: 0 }; });
+  }
+
+  // Try again until the account has the Lockdown chosen here, or something else is chosen.
+  var trying = false;
+  function keepTrying(wait) {
+    if (trying) return;
+    trying = true;
+    setTimeout(function () {
+      trying = false;
+      if (!owed()) { paint(); return; }
+      save({ mode: "lockdown" }).then(function (res) {
+        if (!owed()) {
+          // Advocate was chosen while this was on its way: the newer choice is the one that stands.
+          if (res.ok && read() === "advocate") save({ mode: "advocate" });
+          paint();
+          return;
+        }
+        if (res.ok) owe(false);
+        else {
+          notSaved = true;
+          if (res.status !== 401) keepTrying(Math.min((wait || 5000) * 2, 60000)); // signed out: the next page tries
+        }
+        paint();
+      });
+    }, wait);
   }
 
   function apply(mode) {
@@ -172,17 +232,21 @@
     if (mode === "open") { showConfirm(); return; } // Open always asks first
     hideConfirm();
     var was = read();
+    notSaved = false;
+    owe(mode === "lockdown");
     apply(mode);
     save({ mode: mode }).then(function (res) {
       if (res.confirmNeeded) { showConfirm(res.confirm); return; }
-      if (res.ok) return;
+      if (res.ok) { if (mode === "lockdown") owe(false); return; }
       if (was === "open") {
         // Leaving Open did not reach the account, so the boards are still shared: say so
         // plainly and show Open again rather than a mode that isn't true.
+        owe(false);
         apply("open");
         if (desc) desc.textContent = "That did not save, so your boards are still shared. Please try again.";
         return;
       }
+      if (owed()) { notSaved = true; paint(); keepTrying(5000); return; }
       if (desc) desc.textContent = MODES[mode].desc + " (Saved in this browser only — couldn't reach your account.)";
     });
   }
@@ -193,6 +257,7 @@
       if (yesBtn) yesBtn.disabled = false;
       if (res.ok) {
         hideConfirm();
+        owe(false);
         apply("open");
         var on = pop.querySelector('[aria-checked="true"]');
         if (on) on.focus();
@@ -216,24 +281,48 @@
 
   // The account is the source of truth. A choice made in this browser before it
   // was saved to the account is carried up once.
-  fetch("/api/buzzy/privacy", { credentials: "same-origin" })
-    .then(function (r) { return r.ok ? r.json() : null; })
-    .then(function (j) {
-      if (!j || !j.ok || !MODES[j.mode]) return;
+  function ask() {
+    return fetch("/api/buzzy/privacy", { credentials: "same-origin" })
+      .then(function (r) {
+        if (r.status === 401) sure = true; // signed out: there is no account to be in Lockdown
+        return r.ok ? r.json() : null;
+      })
+      .then(function (j) { hearVoice(j); return j && j.ok && MODES[j.mode] ? j : null; });
+  }
+  // The first ask failed. Ask a few times more, but only to be sure, and only ever towards
+  // Lockdown: a late answer must not undo what the person chose here meanwhile.
+  function askAgain(left) {
+    if (sure || left <= 0) return;
+    setTimeout(function () {
+      ask().then(function (j) {
+        if (!j) { askAgain(left - 1); return; }
+        if (j.mode === "lockdown" && read() !== "lockdown") apply("lockdown");
+        sure = true;
+      }).catch(function () { askAgain(left - 1); });
+    }, 5000);
+  }
+  ask().then(function (j) {
+      if (!j) { askAgain(5); if (owed()) keepTrying(5000); return; }
       if (j.confirm) confirmSaid = j.confirm;
       if (j.openAvailable === false && j.openSays) openSays = String(j.openSays);
       // Open without sharing cannot happen any more; if it does, this page treats it as Advocate.
       if (j.mode === "open" && j.sharing === false) j.mode = "advocate";
       var local = null;
       try { local = localStorage.getItem(KEY); } catch (_) { /* best effort */ }
-      if (j.saved) { if (j.mode !== read()) apply(j.mode); }
+      if (j.mode === "lockdown") owe(false);
+      if (owed()) keepTrying(0); // chosen here and not saved yet: it stays, and goes up now
+      else if (j.saved) { if (j.mode !== read()) apply(j.mode); }
       else if (local === "open") { apply(j.mode); } // an Open kept only in this browser is not a yes
       else if (MODES[local]) { if (local !== j.mode) save({ mode: local }); }
       // A browser-only "open" is never carried up: Open needs a yes on the confirm panel.
       // Nothing chosen yet: show the default (Advocate), without saving it as a choice.
       else if (j.mode !== read()) paintDefault(j.mode);
+      sure = true;
     })
-    .catch(function () {});
+    .catch(function () { askAgain(5); if (owed()) keepTrying(5000); });
+
+  // A key saved or removed on this page (voice-stage.js) can change that sentence.
+  window.addEventListener("bz:ai-key", function () { ask().catch(function () { /* the server still refuses */ }); });
 
   function open() {
     pop.classList.remove("hidden");

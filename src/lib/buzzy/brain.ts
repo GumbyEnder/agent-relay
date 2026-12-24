@@ -33,7 +33,8 @@
  * the next tidy, so nothing moves while the person is looking. The tidy runs once a day, or
  * sooner once TIDY_AFTER_NEW new things are waiting, when the brain is next opened (the panel
  * or the Memory tab); "Tidy now" runs it at once. Whatever the person moved, or a folder they
- * made, the tidy never touches.
+ * made, the tidy never touches. What it filed itself before a subject was retired stays too, and
+ * what the rules find private gets no folder named after it (brainMap.ts, privacySort.ts).
  *
  * Everything here is the person's own, scoped by user_id on every query; another account's
  * agent or folder is answered like one that does not exist.
@@ -53,12 +54,15 @@ import {
   assetKindOf,
   branchOf,
   cleanPath,
+  inRetiredPlace,
   mapLabel,
   slug,
   subjectOf,
+  subjectOfAny,
   within,
   words,
 } from "./brainMap";
+import { namesPrivate } from "./privacySort";
 
 // ── The tidy's numbers ──────────────────────────────────────────────────────
 
@@ -215,8 +219,7 @@ async function readLoose(sql: Sql, userId: string): Promise<{ loose: Loose[]; co
     const topic = one(f.topic, 80);
     const label = keyWords(f.key);
     // Filed by the job it belongs to first: a kitchen remodel's budget is about the home.
-    let subject = subjectOf(topic);
-    if (subject === GENERAL.id) subject = subjectOf(`${label} ${f.value}`);
+    const subject = subjectOfAny(topic, `${label} ${f.value}`);
     out.push({
       item: {
         id: `fact:${f.job_id ?? ""}:${f.key}`,
@@ -236,9 +239,7 @@ async function readLoose(sql: Sql, userId: string): Promise<{ loose: Loose[]; co
   for (const c of chats) {
     const title = one(c.title, 120) || "Conversation";
     const summary = one(c.summary, 400);
-    let subject = subjectOf(c.job_title ?? "");
-    if (subject === GENERAL.id) subject = subjectOf(title);
-    if (subject === GENERAL.id) subject = subjectOf(summary);
+    const subject = subjectOfAny(c.job_title, title, summary);
     out.push({
       item: {
         id: `chat:${c.id}`,
@@ -422,7 +423,18 @@ export function planTidy(loose: Array<Pick<Loose, "base" | "topic"> & { id: stri
 /** Where something new goes between tidies: its topic's folder if the tree already has one, else its base. */
 function arrival(l: Loose, folders: Set<string>): string {
   const sub = l.topic ? cleanPath(`${l.base}/${l.topic}`) : null;
+  if (namesPrivate(l.topicLabel)) return l.base;
   return sub && folders.has(sub) ? sub : l.base;
+}
+
+/**
+ * Does the tidy leave this where it filed it before? Yes in a retired place, and yes when all it
+ * knows now is "general": that is no reason to take something out of the folder it is known in.
+ */
+function staysPut(l: Loose, was: string | undefined): boolean {
+  if (was === undefined) return false;
+  const general = `knowledge/${GENERAL.id}`;
+  return inRetiredPlace(was) || (l.base === general && !within(was, general));
 }
 
 /** Is a move into this folder allowed for this kind of thing? Knowledge stays knowledge, files stay assets. */
@@ -500,12 +512,16 @@ async function buildAll(sql: Sql, userId: string, opts: BuildOptions = {}): Prom
   let moved = 0;
   let ran = false;
   if (due) {
-    const auto = loose.filter((l) => placed.get(l.item.id)?.placed_by !== "person");
+    const auto = loose.filter((l) => {
+      const p = placed.get(l.item.id);
+      return p?.placed_by !== "person" && !staysPut(l, p?.path);
+    });
     const plan = planTidy(auto.map((l) => ({ id: l.item.id, base: l.base, topic: l.topic })));
     const writes: Array<{ item: string; path: string }> = [];
     for (const l of auto) {
-      const to = plan.get(l.item.id)!;
       const was = placed.get(l.item.id)?.path;
+      let to = plan.get(l.item.id)!;
+      if (to !== l.base && to !== was && namesPrivate(l.topicLabel)) to = l.base;
       if (was !== to) {
         writes.push({ item: l.item.id, path: to });
         if (was !== undefined) moved++;

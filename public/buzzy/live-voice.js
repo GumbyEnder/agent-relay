@@ -1,0 +1,349 @@
+/**
+ * Live voice: the full duplex way to talk to BeeZilla (docs/beezilla/LIVE-VOICE.md).
+ *
+ * Owner, 2026-12-23: "there's a dictation version and there's a full duplex version of
+ * voice. See if you can get both those versions running."
+ *
+ * Dictation (talk.html) fills the box and waits for Send. Live voice never closes the
+ * microphone: it hears you while BeeZilla is talking, so you can talk over it, say
+ * "mm-hm" without stopping it, or carry on a sentence it answered too early. A pause
+ * sends what you said; there is no Send.
+ *
+ * This file only decides. It is handed microphone frames and a `host` that can
+ * transcribe, send a turn and turn the reply down, hold it, or stop it (talk.html
+ * liveHost). All times are counted in audio, not on a clock, so a test can run a whole
+ * conversation in milliseconds (scripts/test-live-voice.mjs).
+ */
+(function (root) {
+  "use strict";
+
+  var T = {
+    preRoll: 500,          // kept from before the voice was noticed, so no first word is lost
+    onset: 80,             // this much sound in a row opens an utterance
+    speech: 200,           // less sound than this is a click or a knock, never words
+    duck: 160,             // over BeeZilla's voice: turn it down…
+    hold: 500,             // …then hold it
+    ask: 300,              // quiet before the words so far are transcribed
+    done: 600,             // quiet that ends a finished sentence
+    normal: 900,           // quiet that ends anything else
+    unfinished: 1700,      // quiet allowed after "and", "um" or a comma
+    longClip: 25000,       // a turn longer than this is transcribed in pieces
+    nudge: 120000,         // nobody has spoken: say the microphone is still on
+    end: 300000,           // nobody has spoken for five minutes: end by itself
+  };
+  var FLOOR_MIN = 0.012, FLOOR_MAX = 0.05, OVER_REPLY_MIN = 0.02, OVER_REPLY_MAX = 0.08;
+
+  function words(text) {
+    return String(text || "").toLowerCase().replace(/[’]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, " ").split(/\s+/).filter(Boolean);
+  }
+
+  // Listening noises: said while someone else talks, they mean "go on". Only the whole
+  // utterance counts ("okay, stop" is not one), and only over BeeZilla's voice: with
+  // nothing playing, "yes" is an answer.
+  var GO_ON = "(?:m+h*m+|m+|hm+|uh huh|u+h+|a+h+|oh|yeah|yep|yes|yup|ok|okay|right|sure|cool|nice|great|good|wow|got it|i see|makes sense|go on|true|exactly)";
+  var ONLY_GO_ON = new RegExp("^" + GO_ON + "(?: " + GO_ON + "){0,2}$");
+  function isGoOn(text) {
+    var t = words(text).join(" ");
+    return ONLY_GO_ON.test(t) && !/^(?:uh uh|m+ m+)$/.test(t);   // "uh-uh" is a no
+  }
+
+  // "Stop" over BeeZilla's voice is done by stopping. It is not a message to answer.
+  var HUSH = /^(?:(?:okay |ok |please )?(?:stop(?: talking| it)?|wait(?: wait)?|hold on|hang on|quiet|shh+|shush|pause|enough|that's enough|one (?:sec|second|moment|minute))(?: please| beezilla)?)$/;
+  function isHush(text) { return HUSH.test(words(text).join(" ")); }
+
+  // How long a pause has to last before it ends the turn. A transcriber puts a full stop
+  // after nearly anything, so the last word decides first.
+  var TRAILING = /(?:^|\s)(?:and|or|but|so|because|cause|if|when|then|that|which|with|for|to|of|the|a|an|my|your|our|in|on|at|from|like|um+|uh+|er+|hmm+|well|i|is|are|was)$/;
+  function pauseFor(text) {
+    var t = String(text || "").trim();
+    if (TRAILING.test(words(t).join(" ")) || /(?:,|…|\.\.\.|-|:)$/.test(t)) return T.unfinished;
+    return /[.!?。！？]["'”’)]*$/.test(t) ? T.done : T.normal;
+  }
+
+  // BeeZilla's own voice coming back through the speakers (a room or browser that does not
+  // cancel it): three words or more, and nearly all of them in what it has just said.
+  function isEcho(text, said) {
+    var w = words(text);
+    if (w.length < 3) return false;
+    var pool = " " + words(said).join(" ") + " ", hits = 0;
+    for (var i = 0; i + 1 < w.length; i++) if (pool.indexOf(" " + w[i] + " " + w[i + 1] + " ") >= 0) hits++;
+    return hits / (w.length - 1) >= 0.7;
+  }
+
+  /**
+   * host:
+   *   transcribe(samples, rate) → Promise<string>   "" when nothing was said; rejects on failure
+   *   send(text, heard)         → a turn starts; `heard` is where the last reply was cut off, or ""
+   *   began(), dropped()        they started to speak; it came to nothing (a cough, a mm-hm)
+   *   volume(0..1), hold(), resume()                the reply's sound
+   *   cut() → string            stop the reply and its turn; answers what was heard of it
+   *   said() → string           the words of the reply now playing
+   *   asking() → bool           the reply is on its last words, and they are a question
+   *   paint(state, caption)     listening | hearing | thinking | speaking | held | muted | off
+   *   say(message)              one line for the person
+   *   ended(why)
+   */
+  function create(host) {
+    var on = true, muted = false;
+    var playing = false, busy = false, held = false, ducked = false;
+    var floor = 0.004, overMin = OVER_REPLY_MIN, playedMs = 0;
+    var ring = [], ringMs = 0, run = 0;
+    var u = null;            // the utterance being said now
+    var waiting = "";        // said while a turn was running; sent when it ends
+    var heard = "";          // where BeeZilla was cut off, for the next turn
+    var idle = 0, nudged = false, failures = 0, seq = 0;
+    var painted = "";
+
+    function threshold() {
+      var base = Math.max(FLOOR_MIN, Math.min(FLOOR_MAX, floor * 3));
+      if (!playing || held) return base;
+      // The canceller needs a moment to learn a new reply: ask for a little more at first.
+      return Math.max(base, overMin * (playedMs < 1000 ? 1.5 : 1));
+    }
+    function paint(caption) {
+      var state = !on ? "off" : muted ? "muted" : u && u.speech >= T.speech ? (held ? "held" : "hearing")
+        : playing ? "speaking" : busy ? "thinking" : "listening";
+      var key = state + "|" + (caption || (u && u.text) || waiting);
+      if (key === painted) return;
+      painted = key;
+      host.paint(state, caption || (u && u.text) || waiting);
+    }
+    function letGo() {
+      if (held) { held = false; host.resume(); }
+      if (ducked) { ducked = false; host.volume(1); }
+    }
+    function drop() { u = null; run = 0; if (!waiting) host.dropped(); letGo(); paint(); }
+
+    // The words of an utterance come in pieces only when it is very long: `parts` are the
+    // pieces already cut off, `now` is the clip still growing.
+    function open() {
+      u = { id: ++seq, chunks: ring, ms: ringMs, rate: 0, speech: run, quiet: 0, loudest: 0, over: playing,
+            parts: [], now: "", text: "", version: 0, asked: -1, answered: -1, nowAt: -1 };
+      host.began();
+      ring = []; ringMs = 0;
+      idle = 0; nudged = false;
+    }
+
+    function ask() {
+      var mine = u, version = u.version, part = null;
+      var n = 0, i;
+      for (i = 0; i < u.chunks.length; i++) n += u.chunks[i].length;
+      var clip = new Float32Array(n), at = 0;
+      for (i = 0; i < u.chunks.length; i++) { clip.set(u.chunks[i], at); at += u.chunks[i].length; }
+      u.asked = version;
+      if (u.ms > T.longClip) {
+        part = { text: null };
+        u.parts.push(part);
+        u.chunks = []; u.ms = 0; u.now = ""; u.nowAt = version;
+        u.asked = u.answered = ++u.version;
+      }
+      host.transcribe(clip, u.rate).then(function (t) {
+        failures = 0;
+        if (!on || u !== mine) return;
+        var text = String(t || "").trim();
+        if (part) part.text = text;
+        else if (version > u.nowAt) { u.now = text; u.nowAt = version; if (u.version === version) u.answered = version; }
+        answered();
+      }, function () {
+        if (!on || u !== mine) return;
+        failures++;
+        drop();
+        if (failures >= 3) end("BeeZilla can't hear you right now. Live voice is off; typing still works.");
+        else host.say("I didn't catch that. Say it again?");
+      });
+    }
+    // Every word said so far is in.
+    function allIn() { return u.answered === u.version && u.parts.every(function (p) { return p.text !== null; }); }
+
+    function answered() {
+      u.text = u.parts.map(function (p) { return p.text; }).concat(u.now).filter(Boolean).join(" ");
+      if (!allIn()) { paint(); return; }   // still talking: a caption, not the turn yet
+      if (!u.text) {
+        // Sound with no words in it: a fan, a cough, a door. Learn it, so it stops opening turns.
+        floor = Math.min(FLOOR_MAX / 3, Math.max(floor, u.loudest / 3));
+        drop();
+        return;
+      }
+      if (u.over && isEcho(u.text, host.said())) { overMin = Math.min(OVER_REPLY_MAX, overMin * 1.6); drop(); return; }
+      if ((playing || busy) && isGoOn(u.text) && !(playing && host.asking())) { drop(); return; }
+      if (u.over && (playing || held)) {
+        // Words, and not listening noises: the person has the floor.
+        u.over = false;
+        stopReply();
+        if (isHush(u.text)) { drop(); return; }
+      }
+      paint();
+      settle();
+    }
+
+    function stopReply() {
+      var h = host.cut();
+      if (h) heard = h;
+      held = ducked = playing = false;
+      playedMs = 0;
+    }
+
+    // The words are in and the pause has lasted: this is a turn.
+    function settle() {
+      if (!u || !u.text || !allIn() || u.quiet < pauseFor(u.text)) return;
+      var text = u.text;
+      u = null; run = 0;
+      letGo();
+      waiting = waiting ? waiting + " " + text : text;
+      if (!busy) flush();
+      else {
+        // They carried on before the answer came: the answer to half a sentence is not
+        // wanted. The host stops what can be stopped; work already under way (a document,
+        // a picture) goes on, and these words are the next message.
+        stopReply();
+        paint();
+      }
+    }
+    function flush() {
+      if (!on || busy || !waiting) return;
+      var text = waiting, h = heard;
+      waiting = heard = "";
+      busy = true;
+      paint();
+      host.send(text, h);
+    }
+
+    function feed(samples, rate) {
+      if (!on || muted || !samples.length) return;
+      var ms = (samples.length / rate) * 1000, sum = 0;
+      for (var i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+      var rms = Math.sqrt(sum / samples.length);
+      var bar = threshold();
+      var loud = rms > (u ? bar * 0.7 : bar);
+      if (playing && !held) playedMs += ms;
+
+      if (!u) {
+        ring.push(samples); ringMs += ms;
+        while (ring.length > 1 && ringMs > T.preRoll) ringMs -= (ring.shift().length / rate) * 1000;
+        run = loud ? run + ms : 0;
+        if (!loud && !playing) floor += (rms - floor) * 0.05;
+        if (run < T.onset) {
+          if (!playing && !busy) quiet(ms);
+          return;
+        }
+        open();
+        u.rate = rate;
+        return;
+      }
+
+      u.chunks.push(samples); u.ms += ms;
+      if (loud) {
+        u.speech += ms;
+        u.loudest = Math.max(u.loudest, rms);
+        if (u.asked === u.version) u.version++;   // carried on: the words asked for are not all of them
+        u.quiet = 0;
+      } else u.quiet += ms;
+
+      if (u.over && playing) {
+        if (u.speech >= T.duck && !ducked) { ducked = true; host.volume(0.25); }
+        if (u.speech >= T.hold && !held) { held = true; host.hold(); }
+      }
+      if (u.speech < T.speech) { if (u.quiet >= T.ask) drop(); return; }
+      paint();
+      // A long talker is written down a piece at a time, at a pause if there is one.
+      if (u.asked !== u.version && (u.quiet >= T.ask || u.ms > T.longClip + 5000)) ask();
+      else settle();
+    }
+
+    function quiet(ms) {
+      idle += ms;
+      if (idle >= T.end) end("Live voice ended after five quiet minutes.");
+      else if (idle >= T.nudge && !nudged) { nudged = true; host.say("Still listening. Press End when you're done."); }
+    }
+
+    function end(why) {
+      if (!on) return;
+      on = false; u = null; waiting = "";
+      letGo();
+      paint();
+      host.ended(why || "");
+    }
+
+    paint();
+    return {
+      feed: feed,
+      /** The reply's sound started or stopped (its last sample played). */
+      playing: function (yes) {
+        if (!on || playing === yes) return;
+        playing = yes;
+        if (yes) {
+          playedMs = 0; idle = 0;
+          // The answer arrived while they are still talking: it waits for them to finish.
+          if (u) { u.over = true; if (u.speech >= T.speech) { held = true; host.hold(); } }
+        } else { held = false; if (ducked) { ducked = false; host.volume(1); } }
+        paint();
+      },
+      /** A turn started somewhere (a typed message counts) or ended. */
+      busy: function (yes) {
+        if (!on) return;
+        busy = yes; idle = 0;
+        if (!yes) flush();
+        paint();
+      },
+      mute: function (yes) {
+        if (!on || muted === yes) return;
+        muted = yes;
+        // What was already said stands: the words so far go when they are in.
+        if (muted && u) { if (u.speech >= T.speech && u.text) { u.quiet = T.unfinished; settle(); } if (u) drop(); }
+        ring = []; ringMs = 0; run = 0; idle = 0;
+        paint();
+      },
+      muted: function () { return muted; },
+      /** Another conversation is on screen now: nothing said for the old one goes into it. */
+      reset: function () { waiting = heard = ""; u = null; run = 0; host.dropped(); playing = false; held = false; ducked = false; paint(); },
+      end: end,
+      state: function () {
+        return { on: on, muted: muted, playing: playing, busy: busy, held: held, ducked: ducked, waiting: waiting,
+                 hearing: !!u, words: u ? u.text : "", floor: floor, threshold: threshold() };
+      },
+    };
+  }
+
+  /**
+   * The open microphone. Echo cancelling is what lets it stay open while BeeZilla talks.
+   * Frames come from an audio worklet, off the page's own thread, so a busy Idea Board
+   * cannot drop words; a browser without one uses the older script node.
+   */
+  function openMic(onFrame, onLost) {
+    var md = navigator.mediaDevices;
+    if (!md || !md.getUserMedia) return Promise.reject(new Error("no microphone support"));
+    return md.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (stream) {
+      var AC = root.AudioContext || root.webkitAudioContext;
+      var ctx = new AC(), closed = false, node = null;
+      var src = ctx.createMediaStreamSource(stream);
+      function frame(samples) { if (!closed) onFrame(samples, ctx.sampleRate); }
+      function script() {
+        node = ctx.createScriptProcessor(2048, 1, 1);
+        node.onaudioprocess = function (ev) { frame(new Float32Array(ev.inputBuffer.getChannelData(0))); };
+        src.connect(node); node.connect(ctx.destination);   // it plays nothing; it only runs when connected
+      }
+      function close() {
+        if (closed) return;
+        closed = true;
+        try { src.disconnect(); if (node) node.disconnect(); } catch (_) { /* already gone */ }
+        stream.getTracks().forEach(function (t) { t.onended = null; t.stop(); });
+        try { ctx.close(); } catch (_) { /* already closed */ }
+      }
+      stream.getTracks().forEach(function (t) { t.onended = function () { if (!closed) { close(); onLost(); } }; });
+      if (ctx.state === "suspended") ctx.resume();
+      var ready = ctx.audioWorklet && root.AudioWorkletNode
+        ? ctx.audioWorklet.addModule("/buzzy/live-voice-worklet.js").then(function () {
+            if (closed) return;
+            node = new root.AudioWorkletNode(ctx, "bz-live-mic", { numberOfInputs: 1, numberOfOutputs: 0 });
+            node.port.onmessage = function (ev) { frame(ev.data); };
+            src.connect(node);
+          }).catch(script)
+        : Promise.resolve(script());
+      return ready.then(function () {
+        return { stream: stream, close: close, enable: function (yes) { stream.getTracks().forEach(function (t) { t.enabled = yes; }); } };
+      });
+    });
+  }
+
+  root.BeeZillaLive = { create: create, openMic: openMic, isGoOn: isGoOn, isHush: isHush, isEcho: isEcho, pauseFor: pauseFor, T: T };
+})(typeof window !== "undefined" ? window : globalThis);

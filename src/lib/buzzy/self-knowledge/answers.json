@@ -508,7 +508,7 @@
   {
     "id": "sk-024",
     "q": "What are the privacy modes?",
-    "a": "Advocate (where everyone starts): BeeZilla looks through boards people share openly for work that could help you, and shows it on the Inspiration wall as \"Opportunities for you\". Those come from people who chose to share with everyone, not from a team, and seeing them does not join you to anything. Your own work stays private, and BeeZilla can trade for you on the Hive without saying who you are. Lockdown: no web lookups, no music, picture or 3D makers, no Hive, and the Inspiration wall is hidden; your messages still reach the AI provider that answers you. Open: your boards, and the pictures, music and 3D models on them, are shared with everyone signed in to BeeZilla, so they can build on your work and send you back positive changes. Switching to Open asks you first.",
+    "a": "Advocate (where everyone starts): BeeZilla looks through boards people share openly for work that could help you, and shows it on the Inspiration wall as \"Opportunities for you\". It compares them only with conversations it can tell are work, and leaves private ones out first. Those boards come from people who chose to share with everyone, not from a team, and seeing them does not join you to anything. Your own work stays private, and once you say yes BeeZilla can trade for you on the Hive, where others can't see who you are. Lockdown: no web lookups, no music, picture or 3D makers, no Inspiration wall, nothing to the Hive, and the app pushes none of your work to the cloud; your messages still reach the AI provider that answers you, and any voice goes through BeeZilla's speech AI; with your own AI key, yours, or it is off. Open: your boards, and the pictures, music and 3D models on them, are shared with everyone signed in to BeeZilla, so they can build on your work and send you back positive changes. Switching to Open asks you first.",
     "sources": [
       {
         "file": "public/buzzy/privacy.js",
@@ -539,8 +539,20 @@
   {
     "id": "sk-025",
     "q": "What exactly does Lockdown turn off?",
-    "a": "Web lookups and the music, picture and 3D makers. BeeZilla also stays off the Hive: what it had up there for you comes down. The Inspiration wall is hidden. Your messages still go to the AI provider that answers you, because that is how BeeZilla replies.",
+    "a": "Web lookups and the music, picture, video and 3D makers. It hides the Inspiration wall, nothing goes to the Hive and what BeeZilla had up there for you comes down, and the BeeZilla app pushes none of your work to the cloud (what you make on the website is already in your account there). Your messages still go to the AI provider that answers you, because that is how BeeZilla replies, and to no other model: if that one is down, it is not replaced. Anything spoken goes through BeeZilla's speech AI, which only writes down and reads aloud: the AI that answers typed messages answers spoken ones too. With your own AI key saved, voice uses your own account if it is an OpenRouter key; with any other key voice is off, and typing works.",
     "sources": [
+      {
+        "file": "src/lib/buzzy/cloudSync.ts",
+        "symbol": "Lockdown is on, so nothing goes to the cloud"
+      },
+      {
+        "file": "src/lib/buzzy/theirAi.ts",
+        "symbol": "One AI in Lockdown: the one that answers."
+      },
+      {
+        "file": "src/lib/buzzy/voiceAccount.ts",
+        "symbol": "Voice needs BeeZilla's own speech AI, so with your own AI key in Lockdown it is off."
+      },
       {
         "file": "src/lib/buzzy/server.ts",
         "symbol": "no web lookups, and no music, picture or 3D makers"

@@ -47,6 +47,7 @@ import { recordToolCall } from "./toolTelemetry";
 import { lastRunFor, openMeteredBrowser, runForCard, runNode } from "./browserRun";
 import { withLlmOverride } from "./llm";
 import { overrideFor } from "./userKeys";
+import { OwnKeyUnusable, theirAiRunner, type AiRunner } from "./theirAi";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -350,7 +351,12 @@ async function browserCall(event: any, method: string, userId: string, id: strin
     if (!node || typeof node !== "object") return json(400, { ok: false, error: "Which job? The node didn't come with it.", code: "bad_request" });
     // On the person's own AI key when they saved one, like their conversations.
     const own = await getSql().then((sql) => overrideFor(sql, userId)).catch(() => null);
-    const job = withLlmOverride(own, () => runNode({
+    let onAi: AiRunner = (fn) => withLlmOverride(own, fn);
+    try { onAi = await theirAiRunner(await getSql(), userId, onAi); } catch (err) {
+      if (err instanceof OwnKeyUnusable) return json(409, { ok: false, error: err.message, code: err.code });
+      throw err;
+    }
+    const job = onAi(() => runNode({
       userId, spec: node, by: "you", session,
       details: typeof b.details === "string" ? b.details : undefined,
       fill: b.fill && typeof b.fill === "object" ? (b.fill as Record<string, string>) : undefined,

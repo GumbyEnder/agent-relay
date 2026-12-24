@@ -112,6 +112,10 @@ const CARD_FIELDS: Record<string, Field> = {
   // The "How it works" box (kind "trace", owner 2026-12-08): what the last commands really did,
   // step by step, with the models they called. Re-checked by checkBoardJson.
   trace: { kind: "text", max: TRACE_TEXT_MAX },
+  // Where BeeZilla put that box, outside the bounding box (owner 2026-12-23): anywhere else, the
+  // person moved it, and it stays where they put it.
+  autoX: { kind: "number" },
+  autoY: { kind: "number" },
   // A card's own colour (owner 2026-12-08: "You should be able to change the card color on each
   // card"). Only a #rrggbb colour is kept.
   color: { kind: "text", max: 7 },
@@ -239,6 +243,7 @@ export function checkBoardJson(card: WhiteboardCard): WhiteboardCard {
     if (kept) card.trace = kept;
     else delete card.trace;
   }
+  if (card.kind !== "trace") { delete card.autoX; delete card.autoY; }
   for (const key of ["chat", "frames"] as const) {
     if (!own(card, key)) continue;
     let j: Record<string, unknown> | null = null;

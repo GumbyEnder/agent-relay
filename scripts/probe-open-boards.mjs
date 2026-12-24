@@ -75,7 +75,7 @@ const card = (id, title, body = "", extra = {}) => ({ id, kind: "note", title, b
 const board = (cards, links = []) => ({ v: 2, cards, links, view: { x: 0, y: 0, z: 1 } });
 const WORDS = {
   advocate: "BeeZilla looks for opportunities for collaboration between your account and others, to your benefit.",
-  lockdown: "BeeZilla goes the extra mile to protect your data: no web lookups, and no music, picture or 3D makers. The Inspiration wall is hidden. But your messages still reach the AI provider that answers you; that is how the website works.",
+  lockdown: "BeeZilla goes the extra mile to protect your data: no web lookups, and no music, picture or 3D makers. The Inspiration wall is hidden, nothing goes to the Hive, and the app sends none of your work up to your cloud account. But your messages still reach the AI provider that answers you, and any voice goes through BeeZilla's speech AI; with your own AI key, yours, or it is off. On the website, your work is already in your cloud account.",
   open: "Your boards and work are shared with everyone, so they can build on your work and send you back positive changes.",
 };
 

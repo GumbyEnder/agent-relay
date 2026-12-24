@@ -57,8 +57,8 @@ function fixture(reply = long, change = () => ({})) {
   }
   const read = () => readAloud(speech, reply, complete, "test-voice");
   const turn = (deliversThisTurn, spokeThisTurn = false, surface = "voice") =>
-    new Function("readAloud", "voiceCompletion", "req", "cleanReply", "deliversThisTurn", "spokeThisTurn", "surface",
-      "return (async () => { const voiceAvailable = () => true; const turnMainLedger = []; " +
+    new Function("readAloud", "say", "req", "cleanReply", "deliversThisTurn", "spokeThisTurn", "surface",
+      "return (async () => { const theirVoice = { ready: async () => true, say }; const turnMainLedger = []; " +
       "const renderedDocText = 'PRIVATE_FIXTURE:doc', previousDraft = 'PRIVATE_FIXTURE:draft', slots = {id:'PRIVATE_FIXTURE'}; " +
       "let turnUnreportedCalls = 0, voiceIncomplete = false; " + strip(main) +
       "return {voiceIncomplete, turnMainLedger, turnUnreportedCalls, reply: cleanReply}; })()")(
@@ -103,8 +103,8 @@ test("already-streamed audio and typed turns never enter the reader; quick paths
   await f.turn(false, false, "text");
   assert.deepEqual(f.events, []);
   assert.deepEqual(f.requested, []);
-  assert.equal((server.match(/await readAloud\(req\.speech, replyText, voiceCompletion, req\.voiceName\)/g) || []).length, 2);
-  assert.equal((server.match(/reply: replyText,\s+\.\.\.\(read && !read\.spoken/g) || []).length, 2);
+  assert.equal((server.match(/await readAloud\(req\.speech, replyText, theirVoice\.say, req\.voiceName\)/g) || []).length, 3);
+  assert.equal((server.match(/reply: replyText,\s+\.\.\.\(read && !read\.spoken/g) || []).length, 3);
   assert.match(server, /reply: cleanReply,\s+\.\.\.\(voiceIncomplete/);
 });
 
@@ -113,8 +113,8 @@ test("cloud sync and one-mode quick replies read their own text before the row i
   assert.equal(blocks.length, 2);
   for (const [block] of blocks) {
     const f = fixture();
-    const run = new Function("readAloud", "voiceCompletion", "req", "replyText",
-      "const voiceAvailable=()=>true, surface='voice', costOf=async () => 1;" +
+    const run = new Function("readAloud", "say", "req", "replyText",
+      "const theirVoice={ready:async()=>true,say}, surface='voice', costOf=async () => 1;" +
       strip(pricing) + "return (async()=>{" + strip(block) + "return {readUsage, readCost, spoke}; })()");
     const r = await run(readAloud, f.complete, { speech: f.speech, voiceName: "test-voice" }, long);
     assert.equal(r.spoke, true);
@@ -264,9 +264,9 @@ test("real provider parser handles CRLF, split Unicode and an unterminated last 
     for (const byte of new TextEncoder().encode(payload)) controller.enqueue(Uint8Array.of(byte));
     controller.close();
   } }));
-  const complete = new Function("fetch", "sendLateSystemSafely",
+  const complete = new Function("fetch", "sendLateSystemSafely", "turnSignal", "traceModel",
     "const BASE_URL='https://example.invalid', API_KEY='fake', VOICE_MODEL='fake', VOICE_FORMAT='pcm16', VOICE_NAME='fake';" +
-    strip(voiceFn) + "\nreturn voiceCompletion;")(fakeFetch, (_, messages, send) => send(messages));
+    strip(voiceFn) + "\nreturn voiceCompletion;")(fakeFetch, (_, messages, send) => send(messages), (signal) => signal, () => ({ done() {}, fail() {} }));
   const frames = [];
   const r = await readAloud({ onAudio: x => frames.push(x), onText: () => assert.fail("duplicate text") }, phrase, complete);
   assert.equal(r.spoken, true);
@@ -278,7 +278,7 @@ test("SSE metrics distinguish full, missing and partial audio without logging te
   for (const [audio, incomplete, expected] of [[true, false, true], [false, false, false], [true, true, false]]) {
     const metrics = [];
     const run = new Function("runTurn", "recordVoiceMetrics",
-      "const voice=true, sql=null, userId=1, jobId=2, sessionId=3;" +
+      "const voice=true, sql=null, userId=1, jobId=2, sessionId=3, attemptId=null, speakingNow=()=>()=>{}, signal=new AbortController().signal, cancelTurn=()=>{};" +
       strip("function voiceRoute() {" + stream + "}") + "\nreturn voiceRoute();");
     const response = run(async ({ speech }) => {
       if (audio) speech.onAudio(frame(1), "pcm16");

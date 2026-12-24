@@ -146,6 +146,33 @@ grabbing a side or a corner. A panel that sits beside the page is pulled by its 
 a dialog by its corner (a native `resize: both`, or a handle). Nothing is capped so small,
 or so large, that it can no longer be used.
 
+## Critical: things that belong together fold into each other
+
+Asked for by the owner on 2026-12-23. When two controls are related, their shape shows it: the first
+ends in a point, like the ">" on the period key, and the next one starts with a dent of the same size,
+so the point sits in the dent. No connection, no fold: a point that runs into a dent always means "these
+belong together", and is never used as decoration.
+
+1. **The point and the dent match**: the same depth and the same angle, on controls of the same height.
+   The gap between them is a thin, even line that follows the slant.
+2. **A row reads in one direction.** The first control has a point at its end, the ones between have a
+   dent at the start and a point at the end, and the last has a dent at its start.
+3. **Where it belongs:**
+   - the privacy control: Advocate, Lockdown and Open;
+   - the Talk button ("Talk to BeeZilla") and the state beside it ("Paused, press to continue");
+   - step-by-step flows, such as setting up BeeZilla for the first time: the steps overlap like arrows,
+     the one you are on shows whole, and the ones to come show less, tucked behind it.
+4. **It is square-cornered.** Points and dents are straight cuts, which fits the rule that nothing in
+   BeeZilla has rounded edges (`public/buzzy/shapes.css`). A control on its own keeps the shape it has
+   there.
+5. **Shape is never the only sign.** The words still say what each control does, which choice is on and
+   which step you are at, for someone using a screen reader, a keyboard or high contrast. The keyboard's
+   focus line follows the shape, and on a phone the label and the whole touch area stay clear of the
+   point and the dent.
+
+Not built yet: on 2026-12-23 these controls still have the shape every button has, with a point at both
+ends.
+
 ## The website's header, on every page
 
 Owner, 2026-11-20: "Bezilla's talk button should always be at the top. There isn't any
@@ -264,12 +291,19 @@ Owner, 2026-11-21 (agents.js, agents.css; the server side is src/lib/buzzy/agent
    something called hive above the bots -- instead we will keep these in sessions -- Make it so
    that bots can speak with one another, and that when they do, they see each other's face. Like
    not the bots, but you will see in the session. The two faces of a box that spoke to each other
-   in session onboard."). This replaced the Hive (2026-11-21: a row above BeeZilla that opened a
-   window of every chat the agents had). Now:
-   - Any bot can ask another: an agent asks BeeZilla (ask_bzilla) or another of the person's
-     agents (ask_agent), and BeeZilla asks any agent (ask_agent). One question, one answer, no
-     tools inside it, at most twice a turn, and only when the person's words are about the other
-     bot (agentTalk.ts).
+   in session onboard."). The Hive (2026-11-21: a row above BeeZilla that opens a
+   window of every chat the agents had) went with it, and came back on 2026-12-23 beside the
+   sessions, which keep theirs ([decision](decisions/the-hive-window-is-back.md)):
+   - The Hive is the first row of the strip, above BeeZilla: scroll up to see it. A piece of it
+     always shows at the top; pressing either opens the window, which lists every exchange, newest
+     at the bottom, and only its X, Esc or another side panel closes it.
+   - In Lockdown nobody asks anybody, nothing goes to the Hive, and its window says only that.
+   - Agents ask each other only through BeeZilla (implementation choice, 2026-12-24, one switch:
+     [decision](decisions/agents-ask-through-beezilla.md)): an agent asks BeeZilla (ask_bzilla),
+     and is told to when the person's words are about another agent; BeeZilla asks any agent
+     (ask_agent), when the person's words are about it. One question, one answer, no tools inside
+     it, at most twice a turn (agentTalk.ts). BeeZilla does not pass an agent's question on to a
+     second agent.
    - In the conversation, the exchange sits just before the reply it was asked for: the asker's
      face beside its question, the other bot's face beside its answer. It shows live while the
      other bot thinks, comes back when the conversation is reopened, and drags onto the Idea Board.
@@ -528,3 +562,7 @@ Answer yes to each, or fix it:
 15. Do pictures show, with their cut corners, wherever there is one to show?
 16. Are buttons that are parts of one thing drawn as one connected row (`bz-chain`), and buttons that
     only stand side by side not?
+17. Does it load a picture, sound or video from another website by itself? Then it goes through
+    `public/buzzy/outside-media.js`, which loads nothing in Lockdown (or before the mode is
+    known) and says whose picture it is instead. The address stays saved.
+    `scripts/test-sweep-lockdown-outside-media.mjs` checks the board, its viewers and Code Monkey.

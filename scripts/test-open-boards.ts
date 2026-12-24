@@ -21,7 +21,8 @@
  *   - send back: only what was added or improved; a removal never travels; nothing until the
  *     owner accepts; Accept adds it and keeps the board as it was in its history;
  *   - Advocate: finds open boards that match the person's own work, says why, never their own
- *     and never one they already built on; off in the other modes;
+ *     and never one they already built on; off in the other modes; a conversation with something
+ *     private in it is left out whole, and looking writes nothing down;
  *   - Lockdown: none of it, except answering changes already sent to you;
  *   - the desktop app says sharing works on beezilla.net;
  *   - the work on a board (its pictures, music, 3D) is shown while shared and copied by a build;
@@ -153,11 +154,11 @@ await ok("a second press keeps the card where it was left, through the store", a
 });
 
 // BZ002: a shared board may name only what is on it, never its private conversation.
-const privateTitle = "Confidential orchid diagnosis";
+const privateTitle = "Confidential orchid supplier";
 await person("title-owner", "Title Owner");
 await person("title-viewer", "Title Viewer");
 await session("s_title_owner", "title-owner", privateTitle);
-await session("s_title_viewer", "title-viewer", "Bakery logo confidential orchid diagnosis");
+await session("s_title_viewer", "title-viewer", "Bakery logo confidential orchid supplier");
 await saveBoard("title-owner", "s_title_owner", [
   card("blank-title", { title: "   " }),
   card("public-title", { title: "  Bakery logo  ", body: "Warm yellow, a wheat sheaf" }),
@@ -282,7 +283,7 @@ await ok("everyone starts on Advocate, and the words are the owner's", async () 
   assert.equal(r.body.defaultMode, "advocate");
   assert.equal(r.body.sharing, false);
   assert.match(MODE_WORDS.advocate, /looks for opportunities for collaboration between your account and others, to your benefit/);
-  assert.match(MODE_WORDS.lockdown, /extra mile to protect your data: no web lookups, and no music, picture or 3D makers\. The Inspiration wall is hidden\. But your messages still reach the AI provider that answers you; that is how the website works\./);
+  assert.match(MODE_WORDS.lockdown, /extra mile to protect your data: no web lookups, and no music, picture or 3D makers\. The Inspiration wall is hidden, nothing goes to the Hive, and the app sends none of your work up to your cloud account\. But your messages still reach the AI provider that answers you, and any voice goes through BeeZilla's speech AI; with your own AI key, yours, or it is off\. On the website, your work is already in your cloud account\./);
   assert.match(MODE_WORDS.open, /Your boards and work are shared with everyone, so they can build on your work and send you back positive changes\./);
   assert.deepEqual(r.body.words, MODE_WORDS);
 });
@@ -639,6 +640,42 @@ await ok("Advocate finds open boards that match my work, says why, and never sho
   assert.ok(!list.some((o) => o.board === "s_eve"), "a garden shed has nothing to do with a cafe");
   assert.ok(!list.some((o) => o.board === "s_ann"), "a board Cat already built on is not offered again");
   assert.ok(!list.some((o) => o.board === "s_cat"), "never her own");
+});
+
+await ok("Advocate leaves out a whole conversation that has something private in it, and writes nothing down", async () => {
+  await person("wren", "Wren");
+  await session("s_wren", "wren", "Cafe logo");
+  await saveBoard("wren", "s_wren", [card("i1", { title: "Cafe logo", body: "Coffee cups with the logo" })]);
+  const boards = async () => ((await route("wren", "GET", "opportunities")).body.opportunities as Array<{ board: string }>).map((o) => o.board);
+  assert.ok((await boards()).includes("s_fay"), "a logo for a cafe finds the cafe board");
+
+  const tables = (await db.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1")).rows as Array<{ table_name: string }>;
+  const everything = async () => {
+    const all: Record<string, string> = {};
+    for (const { table_name: t } of tables) {
+      const rows = await db.query(`SELECT md5(coalesce(string_agg(r::text, '|' ORDER BY r::text), '')) AS sum FROM "${t}" r`);
+      all[t] = (rows.rows[0] as { sum: string }).sum;
+    }
+    return all;
+  };
+  const say = (text: string, role = "user", at: string | null = "s_wren") =>
+    db.query("INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES ('wren', $1, $2, $3)", [at, role, text]);
+
+  await say("Make the logo for the cafe bigger");
+  assert.ok((await boards()).includes("s_fay"), "talk about the logo changes nothing");
+  await say("I was diagnosed with diabetes last week");
+  const before = await everything();
+  const r = await route("wren", "GET", "opportunities");
+  assert.deepEqual(r.body.opportunities, [], "one message about their health: its board, name and questions are all out");
+  assert.doesNotMatch(JSON.stringify(r.body), /private|left out|health|diabetes/i, "and the answer does not say that anything was");
+  assert.deepEqual(await everything(), before, "nothing in any table changed");
+
+  await session("s_wren2", "wren", "Coffee cups for the cafe");
+  await db.query("INSERT INTO buzzy_papers (id, user_id, company_id, session_id, filename, body) VALUES ('pp_wren', 'wren', 'co', 's_wren2', 'scan.pdf', 'Blood test results')");
+  await say("a logo for the cafe with coffee cups", "user", null);
+  assert.deepEqual(await boards(), [], "a private paper leaves its conversation out, and a message of no conversation is not looked at");
+  await db.query("DELETE FROM buzzy_papers WHERE id = 'pp_wren'");
+  assert.ok((await boards()).includes("s_fay"), "the other conversation is work");
 });
 
 await ok("Advocate's search is only Advocate's", async () => {

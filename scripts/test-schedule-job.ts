@@ -701,7 +701,7 @@ async function main() {
   check("the route no longer carries its own INSERT", !/INSERT INTO buzzy_scheduled_jobs/.test(routeSrc));
   check("the route no longer carries its own list SQL", !/FROM buzzy_scheduled_jobs WHERE user_id/.test(routeSrc));
   check("the route keeps its historical cadence default", /normalizeCadence\(body\.cadence\) \?\? "weekly"/.test(routeSrc));
-  check("a due run still saves a DRAFT", /saveScheduledDraft\(sql, job, result\.reply\)/.test(routeSrc) && /'Draft ready'/.test(src("src/lib/buzzy/scheduled.ts")));
+  check("a due run still saves a DRAFT", /runScheduledJob\(sql, job, \{ turn: chatLoop \}\)/.test(routeSrc) && /saveScheduledDraft\(sql, job, result\.reply\)/.test(src("src/lib/buzzy/scheduledRun.ts")) && /'Draft ready'/.test(src("src/lib/buzzy/scheduled.ts")));
 
   // ── 5. the module's own promises ──────────────────────────────────────
   const moduleSrc = src("src/lib/buzzy/scheduleJob.ts");

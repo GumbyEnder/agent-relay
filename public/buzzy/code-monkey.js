@@ -268,6 +268,7 @@
     html += '<div class="bzcm-counts">' + summary + "</div>";
     html += '<p class="bzcm-sub-h">Steps</p><ol class="bzcm-slices">' + (p.slices || []).map(sliceHtml).join("") + "</ol>";
     body.innerHTML = html;
+    showShots();
   }
 
   function dollars(cents) {
@@ -328,6 +329,17 @@
       items.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul></div>";
   }
 
+  function short(url) { return url.replace(/^https?:\/\//, "").slice(0, 70); }
+  // The screenshots are on other websites: outside-media.js puts each one in its place, or says why it
+  // isn't loaded (Lockdown). Without it the address stays there as words, and nothing loads.
+  var shotsHeard = false;
+  function showShots() {
+    if (!body || !window.BeeZillaMedia) return;
+    if (!shotsHeard) { shotsHeard = true; window.BeeZillaMedia.onChange(showShots); }
+    window.BeeZillaMedia.release(body);
+    window.BeeZillaMedia.fill(body);
+  }
+
   function proofHtml(s) {
     var links = (s.proof && s.proof.links) || [];
     var out = "";
@@ -338,8 +350,8 @@
         if (!safe) return "";
         var img = /\.(png|jpe?g|gif|webp)(\?|$)/i.test(safe);
         return "<li>" + (img
-          ? '<a href="' + esc(safe) + '" target="_blank" rel="noopener"><img src="' + esc(safe) + '" alt="Screenshot from the work" loading="lazy"></a>'
-          : '<a href="' + esc(safe) + '" target="_blank" rel="noopener">' + esc(safe.replace(/^https?:\/\//, "").slice(0, 70)) + "</a>") + "</li>";
+          ? '<a href="' + esc(safe) + '" target="_blank" rel="noopener"><span class="bzcm-shot" data-bz-src="' + esc(safe) + '" data-bz-alt="Screenshot from the work">' + esc(short(safe)) + "</span></a>"
+          : '<a href="' + esc(safe) + '" target="_blank" rel="noopener">' + esc(short(safe)) + "</a>") + "</li>";
       }).join("") + "</ul>";
     }
     if (s.reviewed === "pass") out += '<p class="bzcm-review ok">' + icon("check") + " Checked by a second AI from another company.</p>";
