@@ -19,8 +19,9 @@ owner said on 2026-12-23 that it may be public.
 - **The Hive window** was out of the code from 2026-11-30, when exchanges moved into the session they
   happened in, until 2026-12-23, when the owner had it put back. The sessions keep theirs
   ([decision](../../decisions/the-hive-window-is-back.md)).
-- **An agent can ask another agent**, though the page says every exchange goes through BeeZilla: since
-  2026-11-30 an agent that has a job may ask another one directly (`ask_agent`, `talkOffer`).
+- **Every exchange goes through BeeZilla**, as the page says, since 2026-12-24
+  ([decision](../../decisions/agents-ask-through-beezilla.md)). From 2026-11-30 until then an agent
+  that has a job could also ask another one directly.
 
 | The page's limit | In the code |
 |---|---|

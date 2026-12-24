@@ -26,6 +26,7 @@ and the memo is deleted or marked superseded.
 | [BeeZilla runs on Linux servers, feature for feature with the Windows app](beezilla-runs-on-linux-servers.md) | 2026-12-10 |
 | [The bounding box: where a board opens, and "How it works" outside it](the-bounding-box.md) | 2026-12-23 |
 | [The Hive window is back, above the Zillas](the-hive-window-is-back.md) | 2026-12-23 |
+| [The agents ask each other through BeeZilla](agents-ask-through-beezilla.md) (implementation choice) | 2026-12-24 |
 | [Revoked sessions stop on the next request](revoked-sessions-stop-on-the-next-request.md) (BZ027 implementation choice) | 2026-12-10 |
 | [Music reserves its allowance before generation](music-reserves-its-allowance-before-generation.md) (BZ021 implementation choice) | 2026-12-10 |
 | [Scheduled is a tab, per bot, with the bots switchable right there](scheduled-tab.md) | 2026-12-08 |

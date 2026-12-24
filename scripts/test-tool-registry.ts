@@ -15,6 +15,7 @@ import {
   withToolBudget,
   clampResult,
 } from "../src/lib/buzzy/toolRegistry";
+import { AGENT_TALK } from "../src/lib/buzzy/agentTalk";
 
 let failures = 0;
 function check(label: string, condition: boolean, detail?: string) {
@@ -130,7 +131,13 @@ check("they declare 45 seconds, 4000 bytes, nothing outside BeeZilla, read-only"
 }), JSON.stringify(hiveNames.map((n) => policyFor(n))));
 const askRefusal = refusalFor("ask_bzilla", { draftGateOpen: false });
 check("ask_bzilla withheld says why, in words: only an agent that has a job can ask", !!askRefusal && /not available in this conversation/.test(askRefusal) && /agents? that has a job can ask BeeZilla/.test(askRefusal), String(askRefusal));
+// Who may ask an agent follows one switch (agentTalk.ts AGENT_TALK), and the refusal says it for both its values.
+AGENT_TALK.onlyThroughBeezilla = true;
+const throughRefusal = refusalFor("ask_agent", { draftGateOpen: true });
+check("ask_agent withheld says why, in words: BeeZilla asks an agent when the message is about it, and agents ask her", !!throughRefusal && /not available in this conversation/.test(throughRefusal) && /BeeZilla can ask one of the person's agents/.test(throughRefusal) && /about that agent/.test(throughRefusal) && /ask BeeZilla \(ask_bzilla\) instead/.test(throughRefusal), String(throughRefusal));
+AGENT_TALK.onlyThroughBeezilla = false;
 const agentRefusal = refusalFor("ask_agent", { draftGateOpen: true });
+AGENT_TALK.onlyThroughBeezilla = true;
 check("ask_agent withheld says why, in words: BeeZilla or an agent with a job, only when the message is about the other agent", !!agentRefusal && /not available in this conversation/.test(agentRefusal) && /BeeZilla or one of the person's agents that has a job/.test(agentRefusal) && /about that other agent/.test(agentRefusal), String(agentRefusal));
 check("a tool offered to the other speaker is still withheld from this one", refusalFor("ask_agent", { draftGateOpen: false, hive: { askBzilla: true } }) !== null && refusalFor("ask_bzilla", { draftGateOpen: false, hive: { askAgent: true } }) !== null);
 check("an offered one has no refusal", refusalFor("ask_bzilla", { draftGateOpen: false, hive: { askBzilla: true } }) === null && refusalFor("ask_agent", { draftGateOpen: false, hive: { askAgent: true } }) === null);

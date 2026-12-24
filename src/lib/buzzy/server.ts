@@ -189,6 +189,7 @@ import { touchSession, maybeSummarizeSession } from "./sessions";
 import { lockdownNow } from "./lockdown";
 import { agentPromptParts, readyAgents, ROSTER_LINES, type AgentTurn, type ReadyAgent } from "./agents";
 import {
+  aboutAgents,
   askAgent,
   askBzilla,
   readyNames,
@@ -2646,9 +2647,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     try { readyForRoster = await readyAgents(sql, userId); } catch { readyForRoster = []; }
   }
   // Bots asking each other (agentTalk.ts). An agent's turn may ask BeeZilla for what is outside its
-  // job; any turn, BeeZilla's or an agent's, may ask another of the person's agents, but only when
-  // the message is about one of them (owner, 2026-11-30: "Make it so that bots can speak with one
-  // another"). It is decided here, before the prompt is written, because the prompt only mentions a
+  // job, and is told to when the message is about another agent; BeeZilla's own turn may ask one of
+  // the person's agents, but only when the message is about one of them (AGENT_TALK: agents ask each
+  // other only through her). It is decided here, before the prompt is written, because the prompt only mentions a
   // tool that is really offered (a sentence that says "call ask_bzilla" over a tool list that does
   // not have it is how a model ends up saying it asked when it did not). A spoken turn on the voice
   // lane has no tools at all, and sending it to the text lane for a possible question would slow
@@ -2672,8 +2673,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const peers = req.agent && hive.askAgent
     ? talkAgents.filter((a) => a.role && (a.id ? a.id !== req.agent!.id : a.name !== req.agent!.name))
     : [];
+  // …or the ones the message is about, which it is told to ask BeeZilla about instead (AGENT_TALK).
+  const through = req.agent && hive.askBzilla && !hive.askAgent ? aboutAgents({ agent: req.agent, ready: talkAgents, message }) : [];
   // One mode, one persona: ONE_PERSONA (oneMode.ts) — the per-mode persona switch is gone.
-  const agentParts = agentPromptParts(req.agent, ONE_PERSONA, readyForRoster, req.agent ? hive.askBzilla : hive.askAgent, peers);
+  const agentParts = agentPromptParts(req.agent, ONE_PERSONA, readyForRoster, req.agent ? hive.askBzilla : hive.askAgent, peers, through);
   // (agentParts.section rides with the persona, so the system prompt below is built as before.)
   const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") + audioRule + scheduleRule + scheduleJobRule + runFlowRule + playbookBlock + resumeRecap;
   // Freshness: without a date the model cannot tell a superseded price from the

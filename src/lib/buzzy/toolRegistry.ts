@@ -18,8 +18,8 @@
  *     in the always-on list. They have their own gate, "hive" (named for the Hive window
  *     that lists these exchanges; each is kept in its conversation too), and are offered
  *     only when the turn says so (ToolContext.hive): an agent's turn is offered the first, and
- *     the second on any turn, BeeZilla's or an agent's, that is about another of the person's
- *     agents.
+ *     BeeZilla's own turn the second, when it is about one of the person's agents. (An agent's
+ *     turn gets the second too only if AGENT_TALK.onlyThroughBeezilla is switched off.)
  */
 
 import { CALCULATE_TOOL } from "./calc";
@@ -46,7 +46,7 @@ import { GENERATE_MUSIC_TOOL } from "./music";
 import { GENERATE_VIDEO_TOOL } from "./video";
 import { START_CODE_PROJECT_TOOL } from "./codeMonkey";
 import { USE_BROWSER_TOOL } from "./browserRun";
-import { ASK_AGENT_TOOL, ASK_BZILLA_TOOL } from "./agentTalk";
+import { AGENT_TALK, ASK_AGENT_TOOL, ASK_BZILLA_TOOL } from "./agentTalk";
 import { MAKE_AGENT_TOOL } from "./orchestrate";
 import { SAVE_DRAFT_TOOL, ADD_IDEA_BOARD_CARD_TOOL } from "./orchWriteTools";
 
@@ -114,7 +114,7 @@ export interface ToolPolicy {
 export interface HiveFlags {
   /** An agent's turn may ask BeeZilla. */
   askBzilla?: boolean;
-  /** The turn (BeeZilla's, or an agent's) may ask another of the person's agents. */
+  /** The turn (BeeZilla's; an agent's only while AGENT_TALK allows it) may ask one of the person's agents. */
   askAgent?: boolean;
   /** BeeZilla's turn may make the person a new agent (orchestrate.ts): the message asks for one. */
   makeAgent?: boolean;
@@ -574,8 +574,12 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     cost: "metered",
     sideEffects: "read-only",
     egress: false,
-    withheldReason:
-      "BeeZilla or one of the person's agents that has a job can ask another of their agents, but only when what the person said is about that other agent (it names it, or is about its job), which this message is not.",
+    // Read when it is needed, because it says who may ask whom, and AGENT_TALK decides that.
+    get withheldReason() {
+      return AGENT_TALK.onlyThroughBeezilla
+        ? "BeeZilla can ask one of the person's agents, but only when what the person said is about that agent (it names it, or is about its job), which this message is not. The agents never ask each other themselves: in an agent's conversation, ask BeeZilla (ask_bzilla) instead."
+        : "BeeZilla or one of the person's agents that has a job can ask another of their agents, but only when what the person said is about that other agent (it names it, or is about its job), which this message is not.";
+    },
   },
   // ── BeeZilla the orchestrator: she makes new agents (orchestrate.ts) ──
   // Owner, 2026-11-23: "Bzilla is an orchestrator agent that can create new sub-agents itself,

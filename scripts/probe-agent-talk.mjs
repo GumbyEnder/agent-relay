@@ -17,7 +17,8 @@
 //     drags onto the Idea Board, and the board has a card that says who asked whom
 //   - the session lists show that conversation with both faces: the agent's panel, BeeZilla's panel
 //     (she spoke in it), and the History tab; reopened, the conversation shows the exchange again
-//   - BeeZilla asks an agent by name (ask_agent), and one agent asks another directly
+//   - BeeZilla asks an agent by name (ask_agent); an agent whose person names another agent asks
+//     BeeZilla (or, with AGENT_TALK in agentTalk.ts switched back, that agent directly)
 //   - on a phone the exchange fits the screen
 //
 // usage: BZ_FAKE_LLM=<stand-in model's address> node scripts/probe-agent-talk.mjs [origin]
@@ -33,6 +34,11 @@ const ORIGIN = (process.argv[2] || "http://127.0.0.1:8080").replace(/\/+$/, "");
 const MAIL_LOG = process.env.BZ_MAIL_LOG || ".data/outbound-mail.jsonl";
 const SHOTS = process.env.BZ_PROBE_SHOTS || "";
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+// Who an agent asks about another agent is one switch in the source the server was built from
+// (agentTalk.ts AGENT_TALK): this probe checks whichever way it is set.
+const setting = readFileSync(new URL("../src/lib/buzzy/agentTalk.ts", import.meta.url), "utf8").match(/onlyThroughBeezilla: (true|false)/);
+if (!setting) throw new Error("agentTalk.ts no longer has onlyThroughBeezilla: tell this probe where the switch is");
+const THROUGH = setting[1] === "true";
 
 async function devSignIn() {
   const email = `probe-talk-${Date.now().toString(36)}@test.local`;
@@ -298,13 +304,16 @@ check("BeeZilla asking an agent by name shows her face with the question and the
   new RegExp(`BeeZilla asked ${bunnyName}`).test(t.rows[0].text) && new RegExp(`${bunnyName} answered`).test(t.rows[1].text), t);
 await shot("talk-4-beezilla-asked-agent");
 
-// ── One agent asks another ────────────────────────────────────────────────────
+// ── One agent and another ─────────────────────────────────────────────────────
 await talkAs(bunny.id);
 n = await replyCount();
 await send(`Please ask ${otherName} what receipts are missing`);
 await waitForReply(n);
 t = await newestTalk();
-check("one agent asks another directly: both agents' faces, no BeeZilla in between",
+if (THROUGH) check("an agent asked about another agent asks BeeZilla, never that agent itself",
+  !!t && t.rows[0].pics.some((p) => /^bunny/.test(p)) && t.rows[1].pics.some((p) => p === "bzilla") &&
+  new RegExp(`${bunnyName} asked BeeZilla`).test(t.rows[0].text) && t.rows[0].text.includes(otherName) && /BeeZilla answered/.test(t.rows[1].text), t);
+else check("one agent asks another directly: both agents' faces, no BeeZilla in between",
   !!t && t.rows[0].pics.some((p) => /^bunny/.test(p)) && t.rows[1].ring && !t.rows[1].pics.some((p) => p === "bzilla") &&
   new RegExp(`${bunnyName} asked ${otherName}`).test(t.rows[0].text) && new RegExp(`${otherName} answered`).test(t.rows[1].text), t);
 await shot("talk-5-agent-asked-agent");
@@ -314,7 +323,7 @@ await page.click("#bzAgents .bzag-peek");
 await page.waitForFunction(() => document.querySelectorAll("#bzHive .bzh-msg").length >= 6, null, { timeout: 8000 }).catch(() => {});
 h = await hiveNow();
 check("the Hive lists who asked whom from every conversation, newest at the bottom, each line with a face",
-  h.lines.length === 6 && h.faces === 6 && h.lines[0] === `${bunnyName} asked BeeZilla` && h.lines[2] === `BeeZilla asked ${bunnyName}` && h.lines[5] === `${otherName} answered ${bunnyName}`, h);
+  h.lines.length === 6 && h.faces === 6 && h.lines[0] === `${bunnyName} asked BeeZilla` && h.lines[2] === `BeeZilla asked ${bunnyName}` && h.lines[5] === `${THROUGH ? "BeeZilla" : otherName} answered ${bunnyName}`, h);
 await shot("hive-3-open");
 // Lockdown: nothing goes to the Hive, and the open window says so in one line. Then it is as it was.
 await api("PUT", "/api/buzzy/privacy", { mode: "lockdown" });

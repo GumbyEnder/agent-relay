@@ -179,6 +179,13 @@ const model = http.createServer((req, res) => {
   const sql = await getSql();
   const server = await import("../src/lib/buzzy/server");
   const hv = await import("../src/lib/buzzy/agentTalk");
+  // The agents ask each other only through BeeZilla (AGENT_TALK). What a direct ask does is still checked,
+  // with the switch at its other value. (Set here, so these checks hold whichever way it is shipped.)
+  hv.AGENT_TALK.onlyThroughBeezilla = true;
+  const directly = (fn: () => Promise<void> | void) => async () => {
+    hv.AGENT_TALK.onlyThroughBeezilla = false;
+    try { await fn(); } finally { hv.AGENT_TALK.onlyThroughBeezilla = true; }
+  };
   const reg = await import("../src/lib/buzzy/toolRegistry");
 
   const route = (user: string, method: string, rest: string, body?: unknown) => ag.agentsRoute(sql, user, method, rest, body);
@@ -342,10 +349,10 @@ const model = http.createServer((req, res) => {
     for (const agent of [null, frog]) {
       const said = { agent, ready, message: "Ask Bunnyzilla about my calendar" };
       eq(hv.talkOffer({ ...said, lockdown: true }), { askBzilla: false, askAgent: false });
-      eq(hv.talkOffer({ ...said, lockdown: false }), { askBzilla: Boolean(agent), askAgent: true });
+      eq(hv.talkOffer({ ...said, lockdown: false }), { askBzilla: Boolean(agent), askAgent: !agent });
     }
   });
-  await ok("in Lockdown no bot asks another, no model is called, and nothing is kept; Advocate and Open ask as before", async () => {
+  await ok("in Lockdown no bot asks another, no model is called, and nothing is kept; Advocate and Open ask as before", directly(async () => {
     const [bunny, bull] = await team("lock", ["calendars", "trips"]);
     const asks = () => [
       () => hv.askBzilla(sql, "lock", { agent: bunny!, question: "Free on Friday?", sessionId: "sess_lock" }),
@@ -369,7 +376,7 @@ const model = http.createServer((req, res) => {
       for (const ask of asks()) { const r = await ask(); truthy(r.ok && r.talk, `${m}: ${JSON.stringify(r)}`); }
       eq(await count("buzzy_hive_messages", "lock"), before + 6);
     }
-  });
+  }));
   await ok("Lockdown switched on while a bot is answering: the answer is dropped and nothing is kept", async () => {
     const [bunny] = await team("lock2", ["calendars"]);
     const states: string[] = [];
@@ -637,7 +644,7 @@ const model = http.createServer((req, res) => {
     eq(Array.from(asked.body).length, hv.TALK_QUESTION_MAX, "cut at the most a question may be");
   });
 
-  await ok("an agent asks another agent with its own identity, and cannot ask itself", async () => {
+  await ok("an agent asks another agent with its own identity, and cannot ask itself", directly(async () => {
     rules = [{when:nested,reply:say("A trip.")}]; calls.length = 0;
     const asker = {...dTeam[0]!, creature:"bunny"};
     const r = await hv.askAgent(sql,"hd",{asker,agentRef:"Bullzilla",question:"Which trip?",sessionId:"sess_peer"});
@@ -648,7 +655,7 @@ const model = http.createServer((req, res) => {
     const [only] = await team("hsolo",["calendars"]);
     const alone = await hv.askAgent(sql,"hsolo",{asker:only!,agentRef:only!.name,question:"Me?"});
     truthy(!alone.ok && alone.code === "no_agents",JSON.stringify(alone));
-  });
+  }));
   await ok("talk events carry faces and a throwing listener never changes the result", async () => {
     const events: Array<import("../src/lib/buzzy/agentTalk").TalkEvent> = [];
     rules = [{when:nested,reply:say("Yes.")}];
@@ -670,10 +677,11 @@ const model = http.createServer((req, res) => {
 
   const bunny: ag.ReadyAgent = { name: "Bunnyzilla", role: "calendars" };
   const frog: ag.ReadyAgent = { name: "Blue Frogzilla", role: "planning our trips" };
-  const grid: Array<[string, Parameters<typeof hv.talkOffer>[0], hv.TalkOffer]> = [
+  // "directly": only with the switch at its other value; as BeeZilla comes, the agent asks her instead.
+  const grid: Array<[string, Parameters<typeof hv.talkOffer>[0], { askBzilla: boolean; askAgent: boolean | "directly" }]> = [
     ["an agent with a job speaks", { agent: { id: "speaker", name: "Speaker", role: "calendars" }, ready: [], message: "anything at all" }, { askBzilla: true, askAgent: false }],
-    ["an agent with a job speaks, and the message names another agent", { agent: { id: "speaker", name: "Speaker", role: "calendars" }, ready: [frog], message: "ask Blue Frogzilla about my trip" }, { askBzilla: true, askAgent: true }],
-    ["an agent message sharing another job word", { agent: { id:"speaker", name:"Speaker", role:"calendars" }, ready:[frog], message:"plan a trip" }, {askBzilla:true,askAgent:true}],
+    ["an agent with a job speaks, and the message names another agent", { agent: { id: "speaker", name: "Speaker", role: "calendars" }, ready: [frog], message: "ask Blue Frogzilla about my trip" }, { askBzilla: true, askAgent: "directly" }],
+    ["an agent message sharing another job word", { agent: { id:"speaker", name:"Speaker", role:"calendars" }, ready:[frog], message:"plan a trip" }, {askBzilla:true,askAgent:"directly"}],
     ["an agent naming only itself", { agent: { id:"self", name:"Bunnyzilla", role:"calendars" }, ready:[{...bunny,id:"self"},frog], message:"ask Bunnyzilla" }, {askBzilla:true,askAgent:false}],
     ["an agent with no job yet speaks", { agent: { id: "speaker", name: "Speaker", role: "" }, ready: [bunny], message: "calendars" }, { askBzilla: false, askAgent: false }],
     ["BeeZilla, message names an agent", { agent: null, ready: [bunny], message: "Please ask Bunnyzilla what is on its list this week" }, { askBzilla: false, askAgent: true }],
@@ -693,15 +701,17 @@ const model = http.createServer((req, res) => {
     ["a spoken turn on the voice lane is offered nothing (that lane has no tools)", { agent: { id: "speaker", name: "Speaker", role: "calendars" }, ready: [], message: "anything", spoken: true }, { askBzilla: false, askAgent: false }],
     ["a spoken turn on the voice lane, BeeZilla's, naming an agent", { agent: null, ready: [bunny], message: "ask Bunnyzilla", spoken: true }, { askBzilla: false, askAgent: false }],
   ];
-  await ok("the gating table: who is offered what", () => {
+  const gating = (on: boolean) => () => {
     if (SHOW) console.log("\n  turn                                                                    ask_bzilla  ask_agent");
     for (const [label, input, want] of grid) {
       const got = hv.talkOffer(input);
-      eq(got, want, label);
+      eq(got, { ...want, askAgent: want.askAgent === "directly" ? on : want.askAgent }, label);
       if (SHOW) console.log(`  ${label.padEnd(72)}${String(got.askBzilla).padEnd(12)}${got.askAgent}`);
     }
     if (SHOW) console.log("");
-  });
+  };
+  await ok("the gating table: who is offered what", gating(false));
+  await ok("the gating table with the switch at its other value: agents may ask each other", directly(gating(true)));
   await ok("a person with many agents can name the thirtieth: the list the gate reads is every agent that has a job", async () => {
     await team("hbig", ["calendars"]);
     await sql.query(
@@ -789,7 +799,27 @@ const model = http.createServer((req, res) => {
     const stored = await sql.query<{ role: string; content: string }>("SELECT role, content FROM buzzy_chat_messages WHERE session_id = 'sess_l1' AND user_id = 'hd' ORDER BY created_at, id");
     eq(stored.map((m) => m.role), ["user", "assistant"], "the conversation holds the person's words and the agent's reply, not the tool traffic");
   });
-  await ok("an agent conversation can ask another agent and lists only its peers", async () => {
+  await ok("an agent whose person names another agent is told to ask BeeZilla, asks her, and no agent asks an agent", async () => {
+    await session("sess_through", "hd", dTeam[0]!.id);
+    rules = [
+      { when: nested, reply: say(BZ_ANSWER) },
+      { when: offers("ask_bzilla"), reply: { toolCalls: [
+        { name: "ask_agent", args: { agent: "Bullzilla", question: "Which trip?" } },
+        { name: "ask_bzilla", args: { question: "What does Bullzilla look after?" } },
+      ] } },
+      { when: followUp("ask_bzilla answered"), reply: say("BeeZilla says trips.") },
+    ];
+    const r = await turn("hd", "sess_through", "Please ask Bullzilla about the trip");
+    truthy(r.ok, r.error || "");
+    const c = mainCall();
+    eq(c.tools.filter((n) => n.startsWith("ask_")), ["ask_bzilla"], "only BeeZilla can be asked");
+    truthy(c.system.includes("You can't ask that agent yourself: ask BeeZilla.") && c.system.includes("- Bullzilla: helps with trips") && !/ask_agent/.test(c.system), c.system.slice(-900));
+    eq(calls.filter(nested).length, 1, "the direct ask was refused before any model call");
+    truthy(!/\bcall ask_agent\b/.test(calls.find(nested)!.system) && calls.find(nested)!.tools.length === 0, "and she cannot ask a second agent on the way");
+    eq(r.talks?.map((t) => [t.from.id, t.to.id]), [[dTeam[0]!.id, "bzilla"]]);
+    truthy(calls.some((x) => x.messages.some((m) => String(m.content).startsWith("tool_refused (ask_agent)"))), "in words");
+  });
+  await ok("switched to direct asks, an agent conversation can ask another agent and lists only its peers", directly(async () => {
     await session("sess_peerloop","hd",dTeam[0]!.id);
     rules = [{when:nested,reply:say(AGENT_ANSWER)},{when:offers("ask_agent"),reply:tool("ask_agent",{agent:"Bullzilla",question:"Which trip?"})},{when:followUp("ask_agent answered"),reply:say("Bullzilla answered.")}];
     const r = await turn("hd","sess_peerloop","Please ask Bullzilla about the trip");
@@ -797,7 +827,7 @@ const model = http.createServer((req, res) => {
     const c = mainCall(); eq(c.tools.filter(n => n.startsWith("ask_")),["ask_bzilla","ask_agent"]);
     truthy(c.system.includes("- Bullzilla: helps with trips") && !c.system.includes("- Bunnyzilla: helps with calendars"), c.system);
     eq(r.talks?.map(t=>[t.from.id,t.to.id]),[[dTeam[0]!.id,dTeam[1]!.id]]);
-  });
+  }));
   await ok("BeeZilla's conversation: a message about an agent offers ask_agent; she calls it, the agent answers, and she says who answered", async () => {
     await session("sess_l2", "hd");
     const before = await count("buzzy_hive_messages", "hd");
@@ -890,7 +920,7 @@ const model = http.createServer((req, res) => {
     ]);
     eq((r.tools ?? []).length, 2, "two tool runs on the strip");
   });
-  await ok("the two-exchange limit is shared across both asking tools", async () => {
+  await ok("the two-exchange limit is shared across both asking tools", directly(async () => {
     await session("sess_mixed", "hd", dTeam[0]!.id);
     const usageBefore = await count("bz_usage", "hd");
     rules = [
@@ -906,7 +936,7 @@ const model = http.createServer((req, res) => {
     truthy(r.ok); eq(calls.filter(nested).length,2); eq(r.talks?.length,2);
     eq(await count("bz_usage", "hd") - usageBefore, 2, "each executed nested call is metered once; the refused third call is not");
     truthy(calls.some(c=>c.messages.some(m=>String(m.content).includes("one turn may ask at most 2 times"))));
-  });
+  }));
   await ok("the cap is per tool as well: an agent's turn may not ask BeeZilla a third time either", async () => {
     await session("sess_l8", "hd", dTeam[0]!.id);
     const before = await count("buzzy_hive_messages", "hd");
@@ -967,7 +997,7 @@ const model = http.createServer((req, res) => {
     const r = await turn("hd", "sess_l11", "What should I make for dinner on Friday?");
     truthy(r.ok, r.error || "");
     const msg = calls.find(followUp("tool_refused"))!.messages.map((m) => String(m.content)).find((m) => m.startsWith("tool_refused"))!;
-    truthy(msg.startsWith("tool_refused (ask_agent): ask_agent is not available in this conversation — BeeZilla or one of the person's agents that has a job can ask another of their agents, but only when what the person said is about that other agent"), msg);
+    truthy(msg.startsWith("tool_refused (ask_agent): ask_agent is not available in this conversation — BeeZilla can ask one of the person's agents, but only when what the person said is about that agent"), msg);
     // An agent's turn: ask_agent was never offered either.
     await session("sess_l12", "hd", dTeam[0]!.id);
     rules = [
@@ -978,6 +1008,7 @@ const model = http.createServer((req, res) => {
     truthy(r2.ok, r2.error || "");
     const msg2 = calls.find(followUp("tool_refused"))!.messages.map((m) => String(m.content)).find((m) => m.startsWith("tool_refused"))!;
     truthy(msg2.startsWith("tool_refused (ask_agent): ask_agent is not available in this conversation"), msg2);
+    truthy(msg2.includes("in an agent's conversation, ask BeeZilla (ask_bzilla) instead"), msg2);
     eq(calls.filter(nested).length, 0, "no delegation happened");
     eq(await count("buzzy_hive_messages", "hd"), before, "nothing kept");
     // And the same for BeeZilla calling ask_bzilla.
