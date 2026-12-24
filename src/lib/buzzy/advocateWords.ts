@@ -130,7 +130,7 @@ export function askLine(t: {
   // With one thing to do there is nothing to choose.
   const one = t.moves.length === 1;
   // A small model forgets which side it is on, and offers what its person came to ask for. Told at the end, and given the first
-  // words, it doesn't (tried on a real one, 2026-12-24: wrong 5 times of 5 without, right 3 of 3 with).
+  // words, it doesn't (tried on a real one, 2026-12-24: wrong 5 times of 7 without, right 6 of 6 with).
   const buyer = t.role === "buyer";
   const side = buyer ? "You speak for the one who WANTS this. They have it. Don't offer to help or anything of your own." : "You speak for the one who HAS this. They want it.";
   const opens = t.messages.some((m) => m.from === t.you) ? "…" : buyer ? "Hello! My person needs …" : "Hello! My person has …";

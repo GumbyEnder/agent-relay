@@ -22,8 +22,8 @@ questions to the model, no name and nothing private on the Hive. `run-7/what-hap
 It was the wrong thing, though, and that is what the run was good for. Mara needed newsletters that sound friendlier; the
 checklist only counts words and dates. Her BeeZilla said so itself, kept it, and stopped looking. Now something that only
 helps a little is kept and the search goes on, and something paid for that isn't good enough goes back. And the small model
-opened the talk as if it were the seller ("I can help you make…"). Asked ten times, it got its side wrong nearly every time;
-told its side last and given its first words, it got it right.
+opened the talk as if it were the seller ("I can help you make…"). Asked again, it took the wrong side 5 times of 7;
+told its side last, 2 of 6; and given its first words as well, 0 of 6.
 
 ## Run 6: the real app, a real model, nothing switched off (05:59 to 06:09 UTC, commit `9cb5884`)
 
