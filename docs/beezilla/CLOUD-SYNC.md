@@ -102,6 +102,15 @@ refused (`cloud_changed`) unless the person chose to replace it (`force`).
 If the person's account is on **Open**, BeeZilla's offer says that a pushed board is shared with
 everyone signed in.
 
+**In Lockdown nothing goes up.** `pushUnits` refuses (403 `lockdown`) after the yes, and a push
+already running asks again before each file and each batch, so switching Lockdown on stops it at
+what went, and its answer says that only part went. `offerPush` says so instead of asking, and the
+Cloud page's Push buttons stay in place, switched off, with the reason (`pushOff` in the status).
+The website's `receiveFile` and `receiveRows` refuse first of all when *that* account is in
+Lockdown, whatever version of the app is asking. Coming down, linking, unlinking and picking a
+version go on: they send nothing of the person's work. The app and the website each keep their own
+mode, so an app from before this rule, in Lockdown while the website is not, can still push.
+
 ## What the agents are told
 
 `whereThingsLiveNote(isLocalRuntime())` follows the persona at the start of every turn's system prompt (`server.ts`), so
