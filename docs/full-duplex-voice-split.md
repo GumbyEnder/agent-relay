@@ -75,6 +75,11 @@ the object above with made-up values.
 4. The repo's own checks.
 5. **Needs a person:** real speakers and a real microphone in a room, and the paid voice service.
 
+What the browser run measures, with a computer voice, a made-up AI and no echo cancelling: a sentence is
+sent about 1.4 s after its last word; over a reply BeeZilla is silent about 1 s after you start; no sound
+at the head or the tail of a sentence is lost; up to an eighth of its own voice coming back does not stop
+it. With a third coming back, sentences still get through but a lone "stop" may not.
+
 ## Status
 
 **Side A:** 2026-12-24 11:35 UTC: the engine, the page and the server part are in, with the button.
