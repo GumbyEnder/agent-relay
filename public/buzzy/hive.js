@@ -323,7 +323,7 @@
     g.innerHTML = '<clipPath id="' + id + '"><rect x="0" y="' + top.toFixed(1) + '" width="30" height="34"/></clipPath><path d="' + hex + '" fill="#111" stroke="none"/><path d="' + hex + '" fill="#5E5E5E" stroke="none" clip-path="url(#' + id + ')"/><path d="' + hex + '" fill="none" stroke="#B5B5B5" stroke-width="2"/><text x="15" y="22.2" text-anchor="middle">' + n + "</text>";
     add(s, g, el("span", "", str(a.riskWord) || "risk " + n + " of 10"));
     s.title = S.scale || "1 means nobody could learn anything about you from it. 10 means private.";
-    s.setAttribute("aria-label", "Risk " + n + " of 10, " + str(a.riskWord));
+    s.setAttribute("aria-label", "Risk " + n + " of 10, " + str(a.riskWord) + (a.riskSays ? ": " + str(a.riskSays) : ""));
     s.setAttribute("role", "img");
     return s;
   }
@@ -332,7 +332,7 @@
     c.setAttribute("data-ask", a.id);
     c.setAttribute("aria-label", str(a.title));
     var left = el("div", "hv-ask-what"), right = el("div", "hv-ask-do");
-    add(left, add(el("p", "hv-ask-kind"), el("span", "", str(a.kind)), riskMark(a)), el("h3", "", str(a.title)));
+    add(left, add(el("p", "hv-ask-kind"), el("span", "", str(a.kind)), riskMark(a)), a.riskSays ? el("p", "hv-danger", "The risk: " + str(a.riskSays) + ".") : null, el("h3", "", str(a.title)));
     if (a.why) left.appendChild(el("p", "hv-ask-why", str(a.why)));
     var words = list(a.leaves).filter(function (l) { return l && str(l.text); });
     var box = el("div", "hv-leaves");
@@ -340,32 +340,57 @@
       add(box, el("h4", "", "What others will see"));
       words.forEach(function (l) { box.appendChild(leaf(l)); });
     } else add(box, el("h4", "", "Nothing of yours leaves."));
+    if (a.honeySays && !num(a.honey)) left.appendChild(el("p", "hv-ask-why", str(a.honeySays)));
     left.appendChild(box);
     add(c, left, right);
     drag(c, a.title, [str(a.why)].concat(words.map(function (l) { return (l.label ? l.label + ": " : "") + l.text; })).join("\n\n"));
     if (S.said[a.id]) settled(c, a); else askable(c, a, right);
     return c;
   }
-  var LONG = 420;
+  /**
+   * The first lines of something long, whole: they end with a line or a sentence, never in the middle of a word.
+   * "" when it is short enough to show as it is. (ask-bar.js has the same.)
+   */
+  function firstLines(text, long) {
+    var lines = text.split("\n"), most = Math.round(long * 0.6), first = "";
+    if (text.length <= long && lines.length <= 14) return "";
+    for (var i = 0; i < lines.length && i < 9 && (first.length < 80 || first.length + lines[i].length < most); i++) first += (i ? "\n" : "") + lines[i];
+    if (first.length > most) {
+      var part = first.slice(0, most), whole = /^[\s\S]*[.!?…]["'”’)]*(?=\s)/.exec(part);
+      first = whole ? whole[0] : part.replace(/\s+\S*$/, "") + "…";
+    }
+    return first.replace(/\n\s*\d{1,3}\.$/, "").replace(/(?:\n+#{1,6} [^\n]*)+\s*$/, "").replace(/\s+$/, "");
+  }
+  /** `text` in p. When it is long: its first lines, and a button in `box` for the rest. */
+  function folded(p, text, long, box) {
+    var first = firstLines(text, long), b;
+    p.textContent = first || text;
+    if (!first) return;
+    b = button("Read all of it", "link", function () {
+      var all = b.getAttribute("aria-expanded") !== "true";
+      p.textContent = all ? text : first;
+      put(b, all ? "Show less" : "Read all of it");
+      b.setAttribute("aria-expanded", String(all));
+    });
+    b.setAttribute("aria-expanded", "false");
+    box.appendChild(b);
+  }
   function leaf(l) {
-    var d = el("div", "hv-leaf"), p = el("p", "", str(l.text));
+    var d = el("div", "hv-leaf"), p = el("p");
     if (l.label) d.appendChild(el("b", "", str(l.label)));
     d.appendChild(p);
-    if (l.text.length > LONG || l.text.split("\n").length > 8) {
-      p.classList.add("is-cut");
-      d.appendChild(button("Show every word", "link", function (b) { var cut = p.classList.toggle("is-cut"); put(b, cut ? "Show every word" : "Show less"); }));
-    }
+    folded(p, str(l.text), 700, d);
     return d;
   }
   function askable(c, a, right) {
     clear(right);
     if (num(a.honey)) {
       var has = S.hive && S.hive.honey ? num(S.hive.honey.wallet) : null;
-      add(right, add(el("div", "hv-price"), icon("drop"), add(el("div"), el("b", "", drops(a.honey)), has === null ? null : el("span", "", "You have " + has.toLocaleString() + "."))));
+      add(right, add(el("div", "hv-price"), icon("drop"), add(el("div"), el("b", "", drops(a.honey)), a.honeySays ? el("span", "", str(a.honeySays)) : has === null ? null : el("span", "", "You have " + has.toLocaleString() + "."))));
     }
     var yes = button(str(a.yes) || "Yes", "yes"), no = button(str(a.no) || "No thanks", "alt no"), more = null, msg = el("p", "hv-msg");
     msg.setAttribute("role", "alert");
-    if (a.remembers) more = button("Just this once", "link");
+    if (a.remembers) more = button("Just this once", "alt");
     else if (a.category !== "personal") more = button("Always yes to this kind", "link");
     var all = [yes, no].concat(more ? [more] : []);
     function send(what, b, busyWords) {
@@ -393,8 +418,9 @@
     yes.addEventListener("click", send("yes", yes, "One moment…"));
     no.addEventListener("click", send("no", no, "One moment…"));
     if (more) more.addEventListener("click", send(a.remembers ? "once" : "always", more, "One moment…"));
-    add(right, yes, no, more, msg);
-    if (a.remembers) yes.title = "Yes also covers the next ones like it. You can change that under Privacy and approvals.";
+    // What a plain Yes settles besides this one is said in words beside it: nobody should find out afterwards.
+    if (a.remembers) add(right, yes, el("p", "hv-also", "Yes also covers the next ones like this. You can change that in Privacy and approvals."), more, no, msg);
+    else add(right, yes, no, more, msg);
   }
   /** The answer and what came of it, where the buttons were. The card keeps its size, so nothing jumps under the pointer. */
   function settled(c, a, focus) {
@@ -1050,17 +1076,13 @@
     if (!taken) return "";
     return (worked ? worked + " of " + taken + " said it worked" : count(taken, "person", "people") + " took it") + (back ? ", " + back + " gave it back" : "") + ".";
   }
-  var CUT = 240;
   function aroundCard(c) {
     var have = c.side === "have", n = el("article", "hv-card " + (have ? "is-have" : "is-need")), price = el("ul", "hv-terms"), body = el("p", "hv-card-body", str(c.body)), out = el("div", "hv-card-do");
     out.setAttribute("aria-live", "polite");
     n.setAttribute("aria-label", str(c.title));
     priceWords(c).forEach(function (w) { price.appendChild(el("li", "", w)); });
     add(n, add(el("p", "hv-card-by"), face("them"), el("span", "", str(c.by) + (have ? " has" : " needs"))), el("h3", "", str(c.title)), body);
-    if (str(c.body).length > CUT) {
-      body.classList.add("is-cut");
-      n.appendChild(button("Read all of it", "link", function (b) { put(b, body.classList.toggle("is-cut") ? "Read all of it" : "Show less"); }));
-    }
+    folded(body, str(c.body), 320, n);
     n.appendChild(price);
     var went = have ? recordWords(c.record) : "";
     if (went) n.appendChild(el("p", "hv-went", went));

@@ -204,6 +204,25 @@ export function clean(v: unknown, max: number, lines = true): string {
   s = lines ? s.replace(/(?<![ \t])[ \t]+\n/g, "\n").replace(/\n{4,}/g, "\n\n\n") : s.replace(/\s+/g, " ");
   return s.trim().slice(0, max).replace(LONE_SURROGATE, "").trim();
 }
+/** Where a sentence ends: not after the number of a step ("3."), and not after one letter ("e.g."). */
+const SENTENCE_END = /(?<!(?:^|\s)\d{1,3})(?<![.\s]\p{L})[.!?…]+["'”’»)\]]*(?=\s)|\S(?=\n\s*(?:\n|#|[-*•]\s|\d{1,3}[.)]\s))/gu;
+/**
+ * clean(), for words somebody is going to read: what is too long ends where a sentence does, or else between two
+ * words with "…" behind it. In a run with real agents a method was offered to people as "…checking it at 16 pixels, a".
+ */
+export function shorten(v: unknown, max: number, lines = true): string {
+  const s = clean(v, max * 2 + 200, lines);
+  if (s.length <= max) return s;
+  if (max < 12) return "";
+  let end = 0;
+  for (const m of s.slice(0, max + 1).matchAll(SENTENCE_END)) if (m.index + m[0].length <= max) end = m.index + m[0].length;
+  // A heading with nothing under it any more says nothing.
+  if (end >= max * 0.4) return s.slice(0, end).replace(/(?:\n+#{1,6} [^\n]*)+$/, "").trimEnd();
+  let at = max - 1;
+  while (at > 0 && !/\s/.test(s[at]!)) at -= 1;
+  // Something without spaces has to stop somewhere.
+  return clean(s.slice(0, at > max * 0.4 ? at : max - 1), max).replace(/[\s,;:(“"–-]+$/, "") + "…";
+}
 
 /**
  * The last wall before something is public: things that name or place a person. BeeZilla's own
@@ -300,8 +319,8 @@ export function checkCard(input: unknown): Checked<Required<Pick<CardDraft, "day
   if (NOT_TRADED[kind]) return bad("not_traded", NOT_TRADED[kind]!);
   if (!(GOODS_KINDS as readonly string[]).includes(kind)) return bad("bad_kind", `kind is one of ${GOODS_KINDS.join(", ")}.`);
   const topic = (TOPICS as readonly string[]).includes(String(input.topic)) ? (input.topic as Topic) : "other";
-  const title = clean(input.title, LIMITS.title, false);
-  const body = clean(input.body, LIMITS.body);
+  const title = shorten(input.title, LIMITS.title, false);
+  const body = shorten(input.body, LIMITS.body);
   if (title.length < 4) return bad("no_title", "Say what it is in a few words (title).");
   if (body.length < 10) return bad("no_body", "Say a little more about it (body).");
   const tags = [...new Set((Array.isArray(input.tags) ? input.tags : []).map((t) => clean(t, LIMITS.tag, false).toLowerCase()).filter((t) => /^[\p{L}\p{N}][\p{L}\p{N} +#.-]*$/u.test(t)))].slice(0, LIMITS.tags);
@@ -309,7 +328,7 @@ export function checkCard(input: unknown): Checked<Required<Pick<CardDraft, "day
   const terms: CardTerms = {
     free: t.free === true,
     honey: t.honey === null || t.honey === undefined || t.honey === "" ? null : drops(t.honey),
-    swap: clean(t.swap, LIMITS.swap, false) || null,
+    swap: shorten(t.swap, LIMITS.swap, false) || null,
     open: t.open === true,
   };
   if (t.honey !== null && t.honey !== undefined && t.honey !== "" && terms.honey === null) return bad("bad_price", `Honey Drops are a whole number from 1 to ${LIMITS.honey}.`);
@@ -334,8 +353,8 @@ function checkPart(v: unknown, who: string): Checked<Part> {
     const kind = String(v.goods.kind ?? "");
     if (NOT_TRADED[kind]) return bad("not_traded", NOT_TRADED[kind]!);
     if (!(GOODS_KINDS as readonly string[]).includes(kind)) return bad("bad_kind", `kind is one of ${GOODS_KINDS.join(", ")}.`);
-    const title = clean(v.goods.title, LIMITS.title, false);
-    const about = clean(v.goods.about, LIMITS.about);
+    const title = shorten(v.goods.title, LIMITS.title, false);
+    const about = shorten(v.goods.about, LIMITS.about);
     if (title.length < 4) return bad("no_title", "Name what is handed over (title).");
     return { ok: true, value: { goods: { kind: kind as GoodsKind, title, about } } };
   }

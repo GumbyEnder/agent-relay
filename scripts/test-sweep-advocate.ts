@@ -72,6 +72,9 @@ const q2 = (await asks(BEN))[0];
 check("what Ben is good at is written down, and shown to him whole", q2?.category === "offer" && q2.leaves.length === 2 && q2.leaves[1]!.text.includes("## Steps"), JSON.stringify(q2)?.slice(0, 300));
 check("the one answer that is a piece of writing isn't asked for as JSON and as Markdown at once", /unless you are asked for Markdown/.test(model.asked.find((x) => x.step === "method")!.system) && /Answer in Markdown, not JSON/.test(model.asked.find((x) => x.step === "method")!.prompt));
 check("with what he would get for it", /12 Honey Drops/.test(q2?.why ?? ""));
+check("what Honey Drops are is said once", q2!.honeySays === "Honey Drops are BeeZilla's own credits, not money." && !/credits/.test(q2!.why));
+check("that BeeZilla will talk to whoever is interested, and what it won't do", /I talk with their BeeZilla/.test(q2!.why) && /never say who you are/.test(q2!.why) && /without asking you/.test(q2!.why));
+check("its name and what it is about stand there once", q2!.leaves.map((l) => l.text).join("\n").split("One-page infographics from a spreadsheet").length === 2 && q2!.leaves.map((l) => l.text).join("\n").split("turns a sheet of numbers").length === 2 && q2!.leaves[1]!.text.startsWith("## When to use it"), JSON.stringify(q2!.leaves));
 check("still nothing is on the Hive", (await count("hive_cards")) === 0);
 
 // ── they find each other ─────────────────────────────────────────────────
@@ -90,6 +93,12 @@ await round(ANA);
 const q3 = (await asks(ANA))[0];
 check("hers brings it to her: what it is, what it costs, that she gets her Honey Drops back if it is not right", q3?.category === "spend_honey" && q3.honey === 15 && /get your Honey Drops back/.test(q3.why), JSON.stringify(q3));
 check("and has not said yes for her", (await A.talkById(sql, ANA, talk.id))!.talk?.status === "talking");
+check("that nobody offered it for free, because that is true and she would have liked it", /Nobody offered it for free yet\./.test(q3!.why), q3!.why);
+check("what Honey Drops are, and what she has today", q3!.honeySays === "Honey Drops are BeeZilla's own credits, not money. You have 100.", q3!.honeySays);
+const sold = model.asked.filter((x) => x.step === "line" && /Your person offers/.test(x.prompt)).at(-1)!.prompt;
+check("the seller's model has the whole method, whose card it is, and what is asked for it", sold.includes("- Too many numbers. Three is enough.") && /They wrote to your person's own card, which offers this/.test(sold) && /What the card asks for it: 15 Honey Drops\./.test(sold), sold);
+const weighed = model.asked.filter((x) => x.step === "pick").at(-1)!.prompt;
+check("a model that weighs offers sees no price, and isn't told a wrong one", /They said:/.test(weighed) && !/Honey Drops|free/.test(weighed), weighed);
 const wallet = async (who: string) => (await honeyOf(sql, who)).wallet;
 check("both got their first Honey Drops", (await wallet(ANA)) === 100 && (await wallet(BEN)) === 100);
 
@@ -110,6 +119,12 @@ check("her need is met: its card is down", (await A.goalsOf(sql, ANA))[0]?.state
 check("his offer stays up for the next one", (await count("hive_cards", "side = 'have' AND status = 'open'")) === 1);
 const said = (await sql<{ says: string }>`SELECT says FROM buzzy_advocate_log ORDER BY id`).map((x) => x.says);
 check("both can read what happened, in sentences", said.some((s) => /^Got “/.test(s)) && said.some((s) => /You earned 12 Honey Drops/.test(s)));
+check("and what it cost", said.some((s) => /^Got “.*for 15 Honey Drops\./.test(s)), said.join(" | "));
+{
+  const { hiveStatusForTalk } = await import("../src/lib/buzzy/hivePerson");
+  const [hers, seller] = [await hiveStatusForTalk(sql, ANA), await hiveStatusForTalk(sql, BEN)];
+  check("in a conversation BeeZilla can say how it ended, to both", hers.lines.some((l) => /^The last trade: you got something for “.+”, for 15 Honey Drops\./.test(l)) && seller.lines.some((l) => /^The last trade: You earned 12 Honey Drops: someone took your “/.test(l)), JSON.stringify([hers.lines, seller.lines]));
+}
 const everything = JSON.stringify([await sql`SELECT * FROM hive_cards`, await sql`SELECT * FROM hive_messages`, await sql`SELECT * FROM hive_goods`]);
 check("no name of either is anywhere on the Hive", !/Ana|Petrova|Ben\b|Okafor|people\.example|ana_4417|ben_9083/.test(everything));
 
@@ -261,8 +276,26 @@ await A.stopGoal(sql, FAY, f.goalId);
 await HAL.hive.putGoods(trap3.mask, f.id, { kind: "skill", body: GOOD });
 await round(FAY);
 f = (await A.talkById(sql, FAY, f.id))!;
+check("and she is told so in a sentence that stands by itself", (await count("buzzy_advocate_log", `user_id = '${FAY}' AND what = 'called_off' AND says = 'The trade about “Third photos” is off. You stopped it, so I called it off. Nothing was paid or handed over.'`)) === 1, JSON.stringify((await sql`SELECT what, says FROM buzzy_advocate_log WHERE user_id = ${FAY} ORDER BY id DESC LIMIT 3`)));
 check("stopped after the yes and before the payment: nothing is paid", f.talk?.deal?.state === "void" && (await all(FAY)) === 100, f.outcome);
 
+// Someone buys from Dan and gives it back: he hears that too, not only when he earns.
+{
+  const PAM = "pam_1";
+  await person(PAM, "Pam Quist", []);
+  await Hive.firstHoney(sql, PAM);
+  await round(DAN);
+  const hive = S.hiveFor(sql, PAM), mask = S.newMask();
+  const his = (await sql<{ card: string }>`SELECT card FROM buzzy_advocate_goals WHERE user_id = ${DAN} AND state = 'on' AND card IS NOT NULL LIMIT 1`)[0]!.card;
+  const t = await hive.startTalk(mask, await S.takePass(sql, PAM, hive), his, "I'd like it.", { host: { goods: { kind: "skill", title: "Clean product photos with a phone", about: "" } }, caller: { honey: 10 } });
+  await round(DAN);
+  await round(DAN);
+  await S.payIn(sql, PAM, hive, mask, t.talk.id, 10);
+  await hive.giveBack(mask, t.talk.id, "Not for me.");
+  await round(DAN);
+  const heard = await sql<{ what: string; says: string }>`SELECT what, says FROM buzzy_advocate_log WHERE user_id = ${DAN} ORDER BY id DESC LIMIT 5`;
+  check("a sale that is given back is told as that, once", heard.filter((x) => x.what === "given_back" && x.says === "Someone gave back your “Clean product photos with a phone”, so you earned nothing with it this time.").length === 1, JSON.stringify(heard));
+}
 // More than she has is not even brought to her.
 const dear = await HAL.offer("Photos for the very rich", "A lot of light, and a lot of Honey Drops.", { honey: 900 });
 await ask(FAY, dear.card.id);
@@ -510,6 +543,17 @@ const leak = outside.find((t) => t.includes(MARK));
 check("no model ever saw a stranger's words outside the fence", model.asked.some((x) => x.prompt.includes(MARK)) && !leak, leak?.slice(0, 900));
 
 check("it doesn't work on the console, or when told not to", !W.mayWork({ BZ_SURFACE: "console" }) && !W.mayWork({ BZ_ADVOCATE: "off" }) && W.mayWork({ BZ_SURFACE: "buzzy" }) && W.mayWork({}));
+
+// ── every question and every line anybody was shown ──────────────────────
+{
+  const asked = await sql<{ title: string; why: string }>`SELECT title, why FROM buzzy_approvals WHERE does = 'advocate.go'`;
+  const told = await sql<{ says: string }>`SELECT says FROM buzzy_advocate_log`;
+  const ends = (s: string) => /[.!?…][”"')]?$/.test(s);
+  const long = [...asked.filter((a) => a.title.length > 260 || a.why.length > 800).map((a) => a.title + " " + a.why), ...told.filter((x) => x.says.length > 500).map((x) => x.says)];
+  const open = [...asked.flatMap((a) => [a.title, ...a.why.split("\n\n")]), ...told.map((x) => x.says)].filter((s) => s && !ends(s));
+  check("no question and no line is longer than somebody reads", asked.length > 10 && told.length > 20 && !long.length, JSON.stringify(long[0]));
+  check("and each ends where a sentence does", !open.length, JSON.stringify(open.slice(0, 3)));
+}
 
 model.close();
 await (await getPglite()).close();

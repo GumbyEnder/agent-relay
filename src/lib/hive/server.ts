@@ -53,7 +53,7 @@ import { fingerprint } from "./blind";
 import { publicKeys, signAll, worthOf } from "./keys";
 import { maskNumber, signedBy } from "./mask";
 import {
-  GOODS_KINDS, HIVE_VERSION, LIMITS, TOPICS, checkCard, checkOffer, clean, feeOf, giveaways, ordersAnAi, other, priceOf,
+  GOODS_KINDS, HIVE_VERSION, LIMITS, TOPICS, checkCard, checkOffer, clean, feeOf, giveaways, ordersAnAi, other, priceOf, shorten,
   type Card, type CardTerms, type DealState, type DealView, type GoodsKind, type GoodsLook, type Message, type Offer, type Part,
   type Talk, type TalkSide, type TalkStatus, type Token,
 } from "./protocol";
@@ -273,7 +273,7 @@ export function lookAt(g: { kind: string; title: string; body: string; fingerpri
   let room = Math.floor(g.body.length / 5);
   const { shape, outline, introduction } = madeOf(g.body, g.kind);
   const quote = g.body.length >= TOO_SHORT_TO_QUOTE;
-  const take = (words: string, most: number) => { const w = clean(words, Math.min(most, room)); room -= w.length; return w; };
+  const take = (words: string, most: number) => { const w = shorten(words, Math.min(most, room)); room -= w.length; return w; };
   // Written to be seen, so it comes before the headings.
   const written = g.kind === "work" ? take(introduction, 300) : "";
   const parts = quote ? outline.map((p) => clean(p, 80, false)).filter((p) => p && p.length <= room).slice(0, 12).filter((p) => p.length <= room && take(p, 80)) : [];
@@ -412,7 +412,7 @@ async function write(tx: Sql, t: TalkRow, from: TalkSide | "hive", kind: Message
 }
 
 function checkSay(v: unknown, needed: boolean): string {
-  const say = clean(v, LIMITS.say);
+  const say = shorten(v, LIMITS.say);
   if (needed && !say) refuse(400, "nothing_said", "Say something.");
   const found = giveaways(say);
   if (found.length) refuse(400, "gives_someone_away", `This can't go on the Hive: it holds ${found.join(" and ")}. Say it without that.`, { found });

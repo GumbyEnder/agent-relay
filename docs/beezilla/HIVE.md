@@ -223,10 +223,13 @@ GET  /approvals/next       { ask: Ask | null, waiting: n }           what the ba
 POST /approvals/<id>       { answer: "yes" | "once" | "always" | "no" | "never" | "later" } → { ask, rule? }
 PUT  /approvals/rules      { category, rule: "ask" | "auto" | "never" } or { upTo } → { rules, upTo }
 
-Ask  = { id, category, kind: "Pay Honey Drops", risk: 5, riskWord: "some risk", title, why,
+Ask  = { id, category, kind: "Pay Honey Drops", risk: 5, riskWord: "some risk",
+         riskSays: "your words go to strangers, without your name",   what the risk is, behind "5 of 10: "
+         title, why,
          leaves: [{ label, text }],   every word that would leave, exactly
-         honey, yes, no,              the words on its two buttons
-         remembers: boolean,          a plain Yes also covers the next ones like it (risk ≤ 3)
+         honey, honeySays,            for Honey Drops: what they are and, when it costs some, what the person has today ("" otherwise)
+         yes, no,                     the words on its two buttons
+         remembers: boolean,          a plain Yes also covers the next ones like it (risk ≤ 3): the page says so beside the Yes, with "Just this once"
          status, by: "you" | "rule" | null, outcome, createdAt, decidedAt }
 Rule = { category, label, says, risk: "2" or "4–7", rule, locked: boolean }
 scale = { says: "1 means …, and 10 means …", words: { 1: "harmless", …, 10: "private" } }

@@ -14,7 +14,7 @@ const ask = (id, more = {}) => ({
 });
 const simple = ask("ask_1");
 const costly = ask("ask_2", {
-  category: "spend_honey", kind: "Pay Honey Drops", risk: 5, riskWord: "some risk", title: "Pay 40 Honey Drops for an invoice template?", why: "It fits your work.",
+  category: "spend_honey", kind: "Pay Honey Drops", risk: 5, riskWord: "some risk", riskSays: "your Honey Drops go to a stranger", honeySays: "Honey Drops are BeeZilla's own credits, not money. You have 95.", title: "Pay 40 Honey Drops for an invoice template?", why: "It fits your work.",
   leaves: [{ label: "What I would say", text: "Yes, 40 is fine." }], honey: 40, yes: "Pay 40", remembers: false,
 });
 const PAGE = `<header class="bz-chrome-head"><div id="bzChrome"><a class="bz-brand" data-bz-home href="/buzzy/talk" title="Home"><img class="bz-face"></a></div></header>
@@ -69,6 +69,7 @@ const says = (node, words) => !!node && node.textContent.includes(words);
   check("a simple question shows with Yes and No in the bar", says(w.bar(), "BeeZilla would like to ask you:") && says(w.bar(), simple.title) && w.button("Yes") && w.button("No thanks") && !w.button("OK"));
   check("the bar is the first thing in the header", w.$("header").firstElementChild === w.$("#bzAskBar"));
   check("it is said politely to a screen reader", w.$("#bzAskSay").getAttribute("aria-live") === "polite" && says(w.$("#bzAskSay"), simple.title));
+  check("a Yes that settles the next ones too says so in the bar itself, with a way to say yes just this once", says(w.bar(), "Yes also covers the next ones like this. You can change that in Privacy and approvals.") && w.button("Just this once"));
   w.press(w.button("Yes"));
   await w.pass(0);
   check("Yes sends yes, once", w.posts().join() === "ask_1 yes", w.posts());
@@ -88,6 +89,8 @@ const says = (node, words) => !!node && node.textContent.includes(words);
   w.press(w.button("OK"));
   const bar = w.bar();
   check("OK unfolds it: why, the exact words, the price, the risk", ["It fits your work.", "What others will see", "Yes, 40 is fine.", "40 Honey Drops", "some risk"].every((t) => says(bar, t)));
+  check("what the risk is and what Honey Drops are, in words", says(bar, "Your Honey Drops go to a stranger.") && says(bar, "own credits, not money. You have 95."));
+  check("a Yes for this one alone doesn't claim more", !says(bar, "also covers"));
   check("with every answer", ["Pay 40", "No thanks", "Always yes to this kind", "Talk about it", "Later"].every((t) => w.button(t)) && !w.button("Just this once"));
   check("Talk about it goes to Talk with the question", w.button("Talk about it").getAttribute("href") === "/buzzy/talk?ask=ask_2");
   check("the keyboard goes to the question", w.doc.activeElement.classList.contains("bzq-title"));
@@ -98,10 +101,24 @@ const says = (node, words) => !!node && node.textContent.includes(words);
 {
   const w = await open([simple]);
   w.press(w.button("Why?"));
+  check("unfolded it says that Yes covers the next ones too", says(w.bar(), "Yes also covers the next ones like this."));
   check("a harmless one can be a yes for just this once", w.button("Just this once") && !w.button("Always yes to this kind"));
   const p = await open([ask("ask_3", { category: "personal", risk: 10, remembers: false })]);
   p.press(p.button("OK"));
   check("something private never offers Always yes", !p.button("Always yes to this kind") && !p.button("Just this once"));
+}
+{
+  const w = await open([simple]);
+  w.press(w.button("Just this once"));
+  await w.pass(0);
+  check("Just this once sends once, from the bar", w.posts().join() === "ask_1 once", w.posts());
+  const method = "## Steps\n" + Array.from({ length: 40 }, (_, i) => `${i + 1}. Do this one thing with care.`).join("\n") + "\nThe very last words.";
+  const long = await open([ask("ask_4", { category: "offer", risk: 5, remembers: false, leaves: [{ label: "What someone gets", text: method }] })]);
+  long.press(long.button("OK"));
+  const dd = () => long.$("#bzAskBar dd").querySelector("p").textContent;
+  check("a long method shows its first lines, whole", /^## Steps\n1\. Do this/.test(dd()) && dd().endsWith("care.") && dd().length < 500 && method.startsWith(dd()), dd());
+  long.press(long.button("Read all of it"));
+  check("and all of it, to the last word, on one press", dd() === method && long.button("Show less"));
 }
 // ── put off: it goes into BeeZilla ───────────────────────────────────────
 for (const [how, put] of [["its X", (w) => w.press(w.$("#bzAskBar .bzq-x"))], ["Later", (w) => { w.press(w.button("OK")); w.press(w.button("Later")); }], ["Esc", (w) => { w.press(w.button("OK")); w.key("Escape"); }]]) {
