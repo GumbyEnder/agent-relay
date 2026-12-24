@@ -312,6 +312,7 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 | `BZ_HIVE_BANK_AT_ONCE` | For tests only, which set it themselves: `1` means new passes don't rest and earned Honey Drops don't wait before they go to the wallet. Off by default, and a production build ignores it |
 | `BZ_ADVOCATE` | `off` stops all background work on this deployment |
 | `BZ_ADVOCATE_EVERY_SECONDS` | How often the worker wakes (default 60) |
+| `BZ_ADVOCATE_PATIENCE_MINUTES` | How long offers for one need are gathered before the best is brought to the person (default 720). `0` brings the first one at once |
 
 ## Still open (issue #874)
 
@@ -342,8 +343,11 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
   Privacy and approvals: what each press does. `node scripts/probe-ask-bar.mjs` looks at them in a browser.
 - `node scripts/test-sweep-hive-page.mjs`, `…-getting-started-page.mjs`, `…-privacy-notes-page.mjs`, `…-board-share-ui.mjs`,
   `…-places-row.mjs` — the other screens, without a browser.
-- `node scripts/probe-hive-screens.mjs` — all five of these screens in a real browser, one after another (`SHOTS=<folder>` keeps
-  the pictures; `npm run build` first, for the privacy notes).
+- `node scripts/probe-hive-trade.mjs` — a whole trade on the production build, over HTTP: two people sign in, one offers, the
+  other asks, both say yes, it changes hands and is used in Talk. The model is made up. New passes rest a few minutes there
+  too, so the check moves the server's clock rather than the rule.
+- `node scripts/probe-hive-screens.mjs` — all five of these screens in a real browser, one after another, and then that trade
+  (`SHOTS=<folder>` keeps the pictures; `npm run build` first, for the privacy notes and the trade).
 
 Not there yet: the same trade between two BeeZillas on a production build with a real model. Real AI agents have
 traded on it through `hive.mjs`: `docs/evidence/hive-real-agents/README.md`.

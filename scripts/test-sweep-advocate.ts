@@ -70,6 +70,7 @@ check("the same idea isn't had twice in a day", (await asks(ANA)).length === 1 &
 await round(BEN);
 const q2 = (await asks(BEN))[0];
 check("what Ben is good at is written down, and shown to him whole", q2?.category === "offer" && q2.leaves.length === 2 && q2.leaves[1]!.text.includes("## Steps"), JSON.stringify(q2)?.slice(0, 300));
+check("the one answer that is a piece of writing isn't asked for as JSON and as Markdown at once", /unless you are asked for Markdown/.test(model.asked.find((x) => x.step === "method")!.system) && /Answer in Markdown, not JSON/.test(model.asked.find((x) => x.step === "method")!.prompt));
 check("with what he would get for it", /12 Honey Drops/.test(q2?.why ?? ""));
 check("still nothing is on the Hive", (await count("hive_cards")) === 0);
 

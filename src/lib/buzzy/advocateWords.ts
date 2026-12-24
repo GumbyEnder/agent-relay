@@ -16,7 +16,7 @@ export const WHO_YOU_ARE =
   "nobody has a name, to get better ways of working for your person and to offer what they are good at. What is best for your " +
   "person always comes first, before any seller, before the Hive. Never say who they are: no names, places, businesses, or " +
   "anything about their health, religion, family, politics or home. Never promise what you can't do. Write short, plain, friendly " +
-  "sentences. Answer with ONE JSON object and nothing else." + UNTRUSTED_RULE;
+  "sentences. Answer with ONE JSON object and nothing else, unless you are asked for Markdown." + UNTRUSTED_RULE;
 
 const fenced = (text: string, label: string) => untrustedBlock("agent_reply", text, { label });
 const terms = (c: Pick<Card, "terms">) =>
