@@ -17,9 +17,8 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
 const { getSql, getPglite } = await import("../src/lib/db");
 const handlers = {
   chat: (await import("../src/lib/buzzy/chat.nitro")).default, conversations: (await import("../src/lib/buzzy/conversations.nitro")).default,
-  shares: (await import("../src/lib/buzzy/boardShare.nitro")).default, pages: (await import("../src/lib/buzzy/pageShare.nitro")).default,
-  hive: (await import("../src/lib/buzzy/hiveTrading.nitro")).default, notes: (await import("../src/lib/buzzy/privacyNotes.nitro")).default,
-  setup: (await import("../src/lib/buzzy/setup.nitro")).default,
+  shares: (await import("../src/lib/buzzy/boardSharing.nitro")).default, pages: (await import("../src/lib/buzzy/pageShare.nitro")).default,
+  hive: (await import("../src/lib/buzzy/hivePerson.nitro")).default, notes: (await import("../src/lib/buzzy/privacyNotes.nitro")).default,
 };
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
@@ -53,10 +52,13 @@ const MAY_STAY: Record<string, string> = {
   "buzzy_turns.session_id": "usage numbers",
   "buzzy_voice_metrics.session_id": "usage numbers",
   "bz_usage_ledger.session_id": "usage numbers",
+  "buzzy_advocate_goals.title": "what they asked BeeZilla to look for on the Hive: it says no conversation, and stays until they stop it",
+  "buzzy_advocate_goals.body": "the same",
+  "buzzy_advocate_log.says": "the same: what BeeZilla did about it",
   "buzzy_feedback.body": "feedback they sent to the people who make BeeZilla",
 };
 /** …and what is left once they also delete those projects and files. */
-const MAY_STAY_THEN = ["buzzy_feedback.body", "buzzy_job_events.job_id", "buzzy_page_shares.board_id", "buzzy_turns.session_id", "buzzy_user_memory.key", "buzzy_user_memory.value", "buzzy_voice_metrics.session_id", "bz_usage_ledger.session_id"];
+const MAY_STAY_THEN = [...Object.keys(MAY_STAY).filter((x) => /^buzzy_(?:advocate_goals|advocate_log)\./.test(x)), "buzzy_feedback.body", "buzzy_job_events.job_id", "buzzy_page_shares.board_id", "buzzy_turns.session_id", "buzzy_user_memory.key", "buzzy_user_memory.value", "buzzy_voice_metrics.session_id", "bz_usage_ledger.session_id"];
 let pass = 0, fail = 0;
 const ok = async (name: string, fn: () => void | Promise<void>) => {
   try { await fn(); pass++; console.log(`  ok   ${name}`); }
@@ -96,10 +98,10 @@ try {
   await log("board", call("chat", "PUT", `/api/buzzy/whiteboards/${ID}`, { state: board, baseRev: 0 }));
   await sql`INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt") VALUES ('blind-mate', 'Mate', 'mate@example.test', true, now(), now())`;
   await sql`INSERT INTO buzzy_team_members (id, owner_user_id, member_user_id, email, role, status) VALUES ('tm_blind0000', ${ME}, 'blind-mate', 'mate@example.test', 'member', 'active')`;
-  await log("share", call("shares", "POST", "/api/buzzy/board-shares", { board: ID, audience: "business", confirm: true }));
+  await log("share", call("shares", "PUT", `/api/buzzy/board-sharing/${ID}`, { business: true, world: true, confirm: true }));
   await log("page", call("pages", "POST", "/api/buzzy/page-shares", { board: ID, confirm: true }));
-  await log("need", call("hive", "POST", "/api/buzzy/hive/needs", { text: `Somebody to draw a logo for the ${WORD} party`, sessionId: ID }));
-  await log("note", call("notes", "POST", "/api/buzzy/privacy-notes", {}));
+  await log("need", call("hive", "POST", "/api/buzzy/hive/goals", { side: "need", words: `A quicker way to draw a logo for the ${WORD} party` }));
+  await log("note", call("notes", "POST", `/api/buzzy/privacy-notes/${(await call("notes", "GET", `/api/buzzy/privacy-notes?session=${ID}`)).json.notes?.find((n: { id: string }) => /world|link/.test(n.id))?.id}/gone`, { session: ID }));
   await log("feedback", call("chat", "POST", "/api/buzzy/feedback", { body: `The ${WORD} board is slow`, sessionId: ID, page: "/buzzy/talk" }));
   await new Promise((r) => setTimeout(r, 400)); // labels and search words are written after the answer
 
@@ -123,19 +125,22 @@ try {
   const known = (found: string[], list: string[]) => found.filter((x) => !list.includes(x));
   await ok("the conversation had left its word in many places, and is gone", () => {
     assert.equal(r.status, 200, r.text);
-    for (const t of ["buzzy_chat_messages.content", "buzzy_whiteboards.state", "buzzy_sessions.title", "buzzy_board_shares.snapshot", "buzzy_page_shares.snapshot", "buzzy_user_memory.value", "buzzy_documents.title", "buzzy_asset_tags.tags"]) {
+    for (const t of ["buzzy_chat_messages.content", "buzzy_whiteboards.state", "buzzy_sessions.title", "buzzy_page_shares.snapshot", "buzzy_user_memory.value", "buzzy_documents.title", "buzzy_asset_tags.tags"]) {
       assert.ok(before.word.includes(t), `${t} was never filled: ${before.word}`);
     }
+  });
+  await ok("its board was shared, and a note beside it was read: both named it", () => {
+    for (const t of ["buzzy_board_sharing.session_id", "buzzy_privacy_notes.session_id"]) assert.ok(before.id.includes(t), `${t} was never filled: ${before.id}`);
   });
   await ok("its word and its id are nowhere but where the question said something stays", () => {
     assert.deepEqual(known([...after.word, ...after.id], Object.keys(MAY_STAY)), []);
     assert.deepEqual(Object.keys(MAY_STAY).filter((x) => ![...before.word, ...before.id].includes(x)), [], "on the list, but nothing was there");
     const stays = (question.json.stays as string[]).join("\n");
-    for (const said of [/2 files made or added in it/, /projects, with their documents/, /remembers about you for every conversation/, /Usage numbers/]) assert.match(stays, said);
+    for (const said of [/2 files made or added in it/, /projects, with their documents/, /remembers about you for every conversation/, /looks for or offers on the Hive for you.*stop or remove each on the Hive page/, /Usage numbers/]) assert.match(stays, said);
   });
-  await ok("what it asked of the Hive never held its words", async () => {
-    assert.equal((await sql`SELECT 1 FROM buzzy_hive_posts WHERE user_id = ${ME}`).length, 1, "the need was made");
-    assert.deepEqual([...before.word, ...before.id].filter((x) => /^buzzy_hive_(?!messages)|^buzzy_approvals|^buzzy_setup|^buzzy_privacy_notes/.test(x)), []);
+  await ok("nothing BeeZilla did for them on the Hive names the conversation", async () => {
+    assert.equal((await sql`SELECT 1 FROM buzzy_advocate_goals WHERE user_id = ${ME}`).length, 1, "it was asked to look");
+    assert.deepEqual(before.id.filter((x) => /^(?:buzzy_(?:advocate|approvals|skills|hive_agent)|hive_)/.test(x)), []);
   });
   await ok("with its projects and files deleted too, only the promised rows are left", async () => {
     for (const j of await sql<{ id: string }>`SELECT id FROM buzzy_jobs WHERE user_id = ${ME}`) assert.equal((await call("chat", "DELETE", `/api/buzzy/jobs/${j.id}`)).status, 200);

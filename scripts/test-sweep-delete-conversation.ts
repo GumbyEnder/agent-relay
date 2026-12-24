@@ -94,6 +94,15 @@ try {
     for (const [kind, key] of [["conversation", [id]], ["board", [id]], ["chat_picture", [id, String(file)]], ["brain_place", [`chat:${id}`]], ["brain_place", [`fact:${id}:budget`]]] as const) {
       await q("INSERT INTO buzzy_sync_map (user_id, kind, local_key, cloud_key, origin, state, cloud_row) VALUES ($1, $2, $3, $3, 'cloud', 'both_changed', '{\"title\":\"private\"}')", [user, kind, JSON.stringify(key)]);
     }
+    await q("INSERT INTO buzzy_board_sharing (user_id, session_id, world_at, handle) VALUES ($1, $2, now(), $3)", [user, id, `oh_${k}`]);
+    // The note about a private conversation has its id in its own name too (privacyNotes.ts).
+    await q("INSERT INTO buzzy_privacy_notes (user_id, note, session_id, gone_at) VALUES ($1, 'private:' || $2::text, $2, now()), ($1, 'shared-world', $2, now())", [user, id]);
+    // "Shall I do it every week by myself?", with a request of theirs word for word (efficiency.ts).
+    await q("INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES ($1, $2, 'user', $3)", [user, id, ` Write the private list of ${id}\n`]);
+    for (const status of ["waiting", "declined"]) {
+      await q("INSERT INTO buzzy_approvals (id, user_id, category, risk, title, why, does, data, status) VALUES ($1, $2, 'set_up', 3, 'Shall I?', $3, 'efficiency.schedule', $4::jsonb, $5)",
+        [`ask_${k}_${status}`, user, `In your words: Write the private list of ${id}`, JSON.stringify({ name: "Weekly list", prompt: `Write the private list of ${id}`, cadence: "weekly" }), status]);
+    }
     await q("INSERT INTO buzzy_turns (turn_id, user_id, session_id) VALUES ($1, $2, $3)", [`t_${k}`, user, id]);
     await q("INSERT INTO buzzy_tool_calls (user_id, session_id, tool) VALUES ($1, $2, 'web_search')", [user, id]);
     await q("INSERT INTO buzzy_voice_metrics (user_id, session_id) VALUES ($1, $2)", [user, id]);
@@ -123,6 +132,13 @@ try {
   await fill(THEM, C, ME, null);
   const p = await fill(ME, P, THEM, "job_kitchen");
   await sql`INSERT INTO buzzy_user_memory (user_id, job_id, key, value) VALUES (${ME}, NULL, 'remember:tea', 'likes tea')`;
+  // Asked in both A and B: the question about it stays while B is there.
+  const SAME = "Write the weekly newsletter";
+  for (const id of [A, B]) await sql`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${ME}, ${id}, 'user', ${SAME})`;
+  await sql`INSERT INTO buzzy_approvals (id, user_id, category, risk, title, does, data) VALUES ('ask_both', ${ME}, 'set_up', 3, 'Shall I?', 'efficiency.schedule', ${JSON.stringify({ prompt: SAME })}::jsonb)`;
+  // What it is after on the Hive, and a skill: neither says where the idea came from.
+  await sql`INSERT INTO buzzy_advocate_goals (id, user_id, side, title, body) VALUES ('go_1', ${ME}, 'need', 'A better way to make flyers', 'With fewer rounds')`;
+  await sql`INSERT INTO buzzy_skills (id, user_id, title, body, source) VALUES ('sk_1', ${ME}, 'Flyers', 'Start with the date.', 'yours')`;
   // An id is not a pattern: one that only looks alike (a _ matches anything in LIKE) stays.
   await sql`INSERT INTO buzzy_brain_places (user_id, item, path) VALUES (${ME}, ${"fact:" + A.replace("_", "x") + ":budget"}, 'knowledge/home')`;
 
@@ -132,14 +148,16 @@ try {
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.title, "Private title");
     assert.deepEqual(r.body.goes, [
-      "The conversation and its 2 messages", "Its Idea Board, with the board's earlier versions", "1 thing BeeZilla remembered from it",
+      "The conversation and its 4 messages", "Its Idea Board, with the board's earlier versions", "1 thing BeeZilla remembered from it",
       "What your agents asked each other in it", "1 paper read in it, with what was taken from it",
       "The video book “The fox”: the story and the player, even if it is still being made",
-      "Its public page: the link stops working", "2 changes sent to its board or from it",
+      "Its public page: the link stops working", "Sharing its board with your business or with everyone", "2 questions BeeZilla asked you with your words from it", "2 changes sent to its board or from it",
     ]);
     assert.deepEqual(r.body.stays, [
       "1 file made or added in it, in your Library", "What BeeZilla remembers about you for every conversation",
-      "Recipes, agents and scheduled work you set up in it", "1 copy other people built from its board",
+      "Recipes, agents and scheduled work you set up in it",
+      "What BeeZilla looks for or offers on the Hive for you, and your skills: none of it says which conversation it came from. You can stop or remove each on the Hive page",
+      "1 copy other people built from its board",
       "Encrypted backups, until they age out", "Usage numbers, which hold none of your words",
     ]);
     assert.deepEqual(await everythingOf(A), before);
@@ -216,6 +234,12 @@ try {
     assert.equal(await count("buzzy_user_memory", "user_id = $1 AND job_id IS NULL", [ME]), 1);
     assert.equal(await count("buzzy_brain_places", "user_id = $1 AND item = $2", [ME, "fact:" + A.replace("_", "x") + ":budget"]), 1);
   });
+  await ok("what BeeZilla is after on the Hive and the skills stay, and so does a question that another conversation has the words of", async () => {
+    assert.equal(await count("buzzy_advocate_goals", "id = 'go_1'", []), 1);
+    assert.equal(await count("buzzy_skills", "id = 'sk_1'", []), 1);
+    assert.equal(await count("buzzy_approvals", "id = 'ask_both'", []), 1);
+    assert.equal(await count("buzzy_approvals", "user_id = $1 AND position($2 in data::text) > 0", [ME, B]), 2, "B's own are untouched");
+  });
   await ok("the public link answers that the page is gone", async () => {
     await sql`INSERT INTO buzzy_privacy_mode (user_id, mode) VALUES (${ME}, 'open')`;
     const { readPublicPage } = await import("../src/lib/buzzy/pageShare");
@@ -255,6 +279,7 @@ try {
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(await count("buzzy_sessions", "id = $1 AND user_id = $2", [A, ME]), 1);
     assert.equal(await count("buzzy_chat_messages", "session_id = $1", [A]), 2);
+    assert.equal(await count("buzzy_board_sharing", "session_id = $1", [A]), 0, "and it isn't shared again by itself");
     assert.ok((await call(ME, "GET", "/api/buzzy/sessions")).body.sessions.some((s: { id: string }) => s.id === A), "and History lists it");
   });
   await ok("a turn never takes anything away by itself: not another person's id, not an id that was never here", async () => {
