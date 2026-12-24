@@ -172,7 +172,7 @@ for (const width of [360, 390, 430, 1366]) {
 
   // ── Privacy and approvals ──
   await fresh({ asks: 2, calls: 12, lately: 8, checked: true }, "/buzzy/privacy");
-  await page.waitForSelector("#paRules > li:nth-child(8)", { timeout: 20_000 });
+  await page.waitForSelector("#paRules > li:nth-child(9)", { timeout: 20_000 });
   await page.waitForSelector("#paAsks .bzq-card");
   await page.locator("#paSafe button").click();   // what is fine unfolds, so that it is looked at too
   await page.waitForTimeout(600);
@@ -219,7 +219,7 @@ for (const width of [360, 390, 430, 1366]) {
   // ── an address with a #part, and the row in the gear ──
   await page.goto("about:blank");
   await page.goto(origin + "/buzzy/privacy#rules", { waitUntil: "load" });
-  await page.waitForSelector("#paRules > li:nth-child(8)");
+  await page.waitForSelector("#paRules > li:nth-child(9)");
   await page.waitForTimeout(1_500);
   const where = await page.evaluate(() => { const r = document.querySelector("#paRulesH").getBoundingClientRect(); return { top: r.top, under: document.querySelector("header.bz-chrome-head").getBoundingClientRect().bottom }; });
   check(tag + "#rules goes to that part, clear of the header", where.top >= where.under - 1 && where.top < height * 0.6, where);

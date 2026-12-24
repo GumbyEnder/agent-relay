@@ -40,6 +40,8 @@ talking to each other. That stays in sessions: `BEEZILLA-SCREEN-RULES.md`, "Bots
  advocateShare.ts  how much AI use it may spend        counter.ts  passes and Honey Drops: the only door
  advocate.ts       the agent itself: thinks, talks                  that knows an account, and it never
  advocateWorker.ts when it works                                    sees a card, a talk or a deal
+ advocateWeb.ts    the same needs, on the web
+ efficiency.ts     what the person's own numbers say is wasted
  safetyCheck.ts    is the set-up still safe
  hiveSide.ts       its masks, passes and notes  ──►    client.ts   the one client, for everyone
  hivePerson.ts     what the person sees                public.ts   the one file BeeZilla may import
@@ -170,9 +172,10 @@ The scale: **1 = nobody could learn anything about you from it. 10 = private.** 
 |---|---|---|
 | `look` | Look on the Hive for a better way to do something | 2 |
 | `security_check` | Check your set-up for safety (nothing leaves) | 2 |
+| `set_up` | Set up or turn off something in your account, like a scheduled job (nothing goes to strangers) | 4 |
 | `look_web` | Search the web for a better way | 3 |
 | `ask_hive` | Say on the Hive what you need | 3 |
-| `take_free` | Take in something free from the Hive | 3 |
+| `take_free` | Take in something free from the Hive or the web | 3 |
 | `offer` | Say on the Hive what you're good at, and hand it over for the price you set | 5 |
 | `do_work` | Do a piece of work for someone with your AI | 5 |
 | `spend_honey` | Pay Honey Drops | 4 up to 10, 5 up to 50, 6 up to 200, 7 above |
@@ -233,6 +236,50 @@ they asked for isn't taken from the share, but what BeeZilla goes on with by its
   gifts together helped: only what was counted.
 - *Only BeeZilla's own AI, on the website.* With a key of their own, or in the app on a computer, nothing is given, and
   the words at 20 say so (open question 2).
+
+## A better way from the web
+
+"it cannot check online without asking the user, so… BeeZilla can ask at the top… I'd like to search the web on your behalf…
+it'll just give you a quick yes or no." (owner) `advocateWeb.ts` does that, in the same round, for a need that is on the Hive already.
+
+1. **It asks** (`look_web`, risk 3), with the exact words the search engine would see: the need's title, once more through `makeGeneral`
+   and `safeToSend`, without the signs a search engine takes as commands. A plain yes covers the next ones.
+2. **It searches** with those words and no others (`search.ts`, the search Talk uses) and reads three pages at most, one of each site,
+   through `fetchPageText`, which refuses private addresses at every hop. Lockdown is looked at before every single request.
+3. **One way of working, or none.** The pages are fenced, and one that gives an AI orders is left out whole. The model fills in lines;
+   code builds the text and writes down the titles and addresses it comes from. A way with a link, an address, a command or an
+   order in it isn't kept, and neither is one that names no page.
+4. **It is a draft**: a skill "from the web", switched off. The question ("I think I found a better way on the web: …") has "Talk about
+   it", like every question. Yes (`take_free`) switches it on and ends the need. No throws it away.
+
+Such a skill is kept in the table as `hive`, with a fingerprint that starts with `web:` (`skills.ts` reads that as `source: "web"`). The
+same rules hold for it: it is fenced in a turn, and never offered as the person's own.
+
+**The Hive and the web together.** When an offer is on the table, `chooseFor` puts what the web had beside the others. One model judges
+how well each fits, without knowing what it costs or that one is from the web; `compareOffers` weighs them; and the question says why.
+While somebody is still talking about the same need, the web's waits for them, up to twelve hours.
+
+The search counts as one call of the share, and the thought as another. The same need is searched for once in thirty days at most. At 0,
+paused, or without a search key (`BZ_BRAVE_KEY`) it doesn't ask either.
+
+## Less waste
+
+The first pillar, from the person's own numbers. `efficiency.ts` looks about once a month, in code: no model, no network, nothing of
+the share. It says at most one thing, in one sentence with the numbers in it, and nothing when they don't really show it (`ENOUGH`).
+It never says what would be saved, because that isn't in the numbers.
+
+| What it sees | What comes of it |
+|---|---|
+| A scheduled job with 4 or more drafts that nobody changed, accepted or talked about | "Shall I turn it off?" (`set_up`). Nothing records whether a draft was opened, and the question says so |
+| 8 or more changes on one kind of work, in 3 or more conversations | A need, asked about like every idea for the Hive |
+| The same request on 4 or more days, with a rhythm, and nothing put in with it | "Shall I do it every week by myself?" (`set_up`), with their own words shown |
+| 20 or more short answers from an AI that costs three times what their other one does for the same | A sentence. Only with their own key: else the price isn't theirs |
+| The same request on 5 or more days, without a rhythm | A sentence about recipes |
+
+It reads `buzzy_chat_messages` (the words, and `model` and `cost_usd` of each answer), `buzzy_scheduled_jobs` and `buzzy_jobs`. Private
+messages don't count, and a conversation that is mostly private is left out. A look that showed nothing is done again after a week, and
+the same suggestion doesn't come back within a year: `buzzy_advocate_use` keeps when and what (`efficiency:<day>:<kind of thing>`),
+never words of theirs. Which kind of work something is, `skillMatch.ts` says, so this is English only.
 
 ## The safety check
 
@@ -356,7 +403,7 @@ Card     = { id, by: "BeeZilla 962-4892", side, kind, topic, title, body, tags, 
 ### `/api/buzzy/skills` (`skills.ts`)
 
 ```
-GET    /skills            { skills: [{ id, title, about, topic, words, kind, source: "yours" | "hive", active, used, paid, earned, cautions, updatedAt }] }
+GET    /skills            { skills: [{ id, title, about, topic, words, kind, source: "yours" | "hive" | "web", active, used, paid, earned, cautions, updatedAt }] }
 GET    /skills/<id>       { skill: { …, body } }
 POST   /skills            { title, about, body, words?, topic? } → { skill }
 PUT    /skills/<id>       { active?, title?, about?, body?, words?, topic? } → { skill }
@@ -436,6 +483,7 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 - `npx tsx scripts/test-sweep-generous.ts` — the generous pool: who gives, who gets, and every limit.
 - `npx tsx scripts/test-sweep-advocate.ts` — two people's BeeZillas trade, with a stand-in model
   (`hive-stand-in.ts`), and everything a stranger, a bad line or a server that stops could do to that.
+- `npx tsx scripts/test-sweep-advocate-better.ts` — a better way from the web (made-up search and pages, poisoned ones too), and less waste from made-up numbers.
 - `npx tsx scripts/test-sweep-safety-check.ts` — the safety check: each thing it finds, the month between two, and that nothing leaves.
 - `npx tsx scripts/test-sweep-privacy-first.ts` — what is private, on labelled sentences, and what BeeZilla no longer notes by itself.
 - `npx tsx scripts/test-sweep-approvals.ts` and `…-approvals-advocate.ts` — asking, standing answers, and what an answer does to a round.
