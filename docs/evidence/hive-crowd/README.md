@@ -52,7 +52,8 @@ The people only answer the questions. In place of the AI a script says which car
 
 **`for-896.patch`** is the repair of the last two, and of one more: two finished pieces with names that are alike were taken for the same swap. They are in files that only
 #896 has. Once this branch is joined there: `git apply docs/evidence/hive-crowd/for-896.patch`, and then this file can go. Tried on 7b20930b joined with this branch: it fits, and the tests of both pass
-(`scripts/test-sweep-hive-both-propose.ts` comes with it). Where both changed `Thing` and `saidNoTo` in `advocate.ts`, keep both marks, `paying` and `inSwap`.
+(`scripts/test-sweep-hive-both-propose.ts` comes with it). Where both changed `Thing` and `saidNoTo` in `advocate.ts`, keep both marks, `paying` and `inSwap`
+(for what the person said no to: `inSwap: !!t.gives`).
 
 ## Do it again
 
