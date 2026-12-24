@@ -441,7 +441,7 @@ function isAsked(ask: Ask, lastReply: string): boolean {
   return ask.title.includes("?") || /^[^\p{L}\p{N}?]*\?/u.test(rest) || questionsIn(rest).length > 0;
 }
 /** "I can write the letter to Tom now", "Say yes and I'll send it to Tom": asked without a question mark, and a yes may be to that. */
-const PROPOSES = /\b(?:i can|i could|i'll|i will|i'd|want me to|let me know|tell me|say (?:yes|the word|so))\b(?!')[^.?!]*?\b(make|draw|write|create|send|find|look|search|plan|translate|summari[sz]e|draft|design|build|edit|change|add|book|schedule|call|remind|prepare|finish|record|animate|print|rewrite|drop|sell|offer|buy)\b/;
+const PROPOSES = /\b(?:i can|i could|i'll|i will|i'd|want me to|let me know|tell me|say (?:yes|the word|so))\b(?!')[^.?!]{0,300}?\b(make|draw|write|create|send|find|look|search|plan|translate|summari[sz]e|draft|design|build|edit|change|add|book|schedule|call|remind|prepare|finish|record|animate|print|rewrite|drop|sell|offer|buy)\b/;
 /** What BeeZilla asked behind this question that isn't about it: "… Shall I get it? And shall I put your market list in a table now?" A yes is to that. */
 function askedAfter(ask: Ask, lastReply: string): string[] {
   const text = plain(behind(ask, lastReply)), own = ownWords([ask]);
