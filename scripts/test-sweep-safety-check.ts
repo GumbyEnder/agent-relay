@@ -250,7 +250,7 @@ for (const [text, want] of [
   check("never the key, not even when it is in the name", !JSON.stringify(f).includes("abcdEFGH") && says("key-in-agent").says.includes("the one of "), says("key-in-agent"));
   check("nobody else's", !(await ids("nobody")).some((i) => i.startsWith("key-in-")));
   const page = readFileSync(new URL("../public/buzzy/key-check.js", import.meta.url), "utf8");
-  const shapes = page.slice(page.indexOf("var KNOWN = "), page.indexOf('].join("|")')).match(/"(?:[^"\\]|\\.)*"/g)!.slice(1).map((x) => JSON.parse(x) as string);
+  const shapes = page.slice(page.indexOf("var STARTS = "), page.indexOf('].join("|")')).match(/"(?:[^"\\]|\\.)*"/g)!.slice(1).map((x) => JSON.parse(x) as string);
   check("the same shapes as in the page that holds a typed key back", shapes.length > 30 && JSON.stringify(shapes) === JSON.stringify(S.KEY_SHAPES), [shapes.length, S.KEY_SHAPES?.length]);
 }
 {
