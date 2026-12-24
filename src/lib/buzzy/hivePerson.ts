@@ -208,6 +208,14 @@ async function lastTrade(sql: Sql, userId: string, called: (goal: string | null)
   if (last.what === "called_off") return `The last trade, about ${about}, was called off. Nothing was paid or handed over.`;
   return `The last trade, about ${about}: what came in wasn't right, so BeeZilla didn't keep it.${deal?.state === "returned" ? ` It went back, and you get your ${paid} Honey Drops back.` : ""}`;
 }
+/** One thing BeeZilla looks for or offers now, for a conversation. `title` is only for finding the one they mean: it can be a stranger's. */
+export interface OnNow { id: string; side: "need" | "have"; title: string; called: string }
+export async function onNowForTalk(sql: Sql, userId: string): Promise<OnNow[]> {
+  return (await goalsOf(sql, userId, ["asking", "on"])).map((g) => ({ id: g.id, side: g.side, title: g.title, called: g.limits.only ? "something you saw on the Hive" : `“${g.title}”` }));
+}
+export async function stopForTalk(sql: Sql, userId: string, id: string): Promise<boolean> {
+  return (await stopGoal(sql, userId, id))?.state === "stopped";
+}
 /** What it is doing on the Hive, in sentences BeeZilla can say. Words of strangers are not in here: a card the person asked about is only named as that. */
 export async function hiveStatusForTalk(sql: Sql, userId: string): Promise<{ says: string; lines: string[] }> {
   const o = (await overview(sql, userId)).body as { says: string; goals: ReturnType<typeof goalView>[]; honey: { wallet: number | null; earned: number } };
