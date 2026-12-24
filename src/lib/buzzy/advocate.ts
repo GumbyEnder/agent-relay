@@ -686,7 +686,7 @@ const judgedAs = (g: Goal, c: Card): string => createHash("sha256").update(JSON.
 const FITS = 60, JUDGED_MOST = 80;
 /**
  * How well each of these cards fits, in the same order. A model is asked only about those it hasn't judged for this need yet: in
- * a real run the same card was put to it every six hours, thirty times, and thirty times it gave the same answer.
+ * a real run the same card was put to it every six hours, 23 times, and 23 times it gave the same answer.
  */
 async function judge(r: Round, g: Goal, cards: Card[]): Promise<Array<{ card: Card; fit: number }>> {
   const fresh = cards.filter((c) => g.limits.judged?.[judgedAs(g, c)] === undefined).slice(0, 8);

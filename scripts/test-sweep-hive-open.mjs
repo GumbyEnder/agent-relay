@@ -1,6 +1,6 @@
 // What somebody got on the Hive can really be opened: the address BeeZilla gives (boardRecipes.ts opensAt) is one that Talk
 // and the Hive page act on, a reply shows it as a link, and a recipe unfolds with every step in its order. In a real run a
-// person paid for a recipe, was told that it is "with your recipes", asked for it four times and never saw it.
+// person paid for a recipe, was told that it is "with your recipes", asked for it again and again and never saw it.
 // No browser: the page's own functions on a small stand-in. How it looks is for a browser to say.
 //
 // Run: node scripts/test-sweep-hive-open.mjs

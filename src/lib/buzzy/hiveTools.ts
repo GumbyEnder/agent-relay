@@ -120,7 +120,7 @@ export function theHiveOffer(input: { agent?: unknown; message: string; lastRepl
 const ASKING = new Set("anything something nothing new news word luck update updates progress result results answer answers answered reply replies offer offers offered ready done finished written wrote write found find arrived arrive came come comes coming back happened happening became become going along getting asked asking said told tell show read open today tomorrow yesterday already still waiting waited looking anybody anyone somebody someone nobody made make making gotten bought buying take took taken where when what whats will would does could there here were been being since time soon right please honey drops drop beezilla know whether okay thanks hello".split(" "));
 /**
  * The same, for somebody who doesn't name the Hive: "anything yet for my market day?", in a new talk, the day after. In a real run
- * two people asked that four times, and BeeZilla answered that it couldn't see anything, or that it may be on their computer, while
+ * two people asked that three times, and BeeZilla answered that it couldn't see anything, or that it may be on their computer, while
  * the thing lay with their recipes. So when the words ask for news, what is going on there is looked up: their own rows, nothing
  * leaves. It is about that when most of what they name is in it, or when they name nothing and no other talk is going on.
  */

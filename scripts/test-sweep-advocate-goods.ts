@@ -119,7 +119,7 @@ check("run by him, its words are a stranger's: behind the fence, under a rule", 
 check("paid once, and she got what she was told", (await all(TOM)) === 85 && (await all(RIA)) === 112, [await all(TOM), await all(RIA)]);
 check("he is told where it is, and that nothing runs", (await count("buzzy_advocate_log", `user_id = '${TOM}' AND what = 'got' AND says LIKE '%I don''t run it%'`)) >= 1 && /You find it in Talk, under Recipes/.test((await hiveStatusForTalk(sql, TOM)).lines.join()), (await hiveStatusForTalk(sql, TOM)).lines);
 {
-  // In a real run he was told that it is with his recipes, asked for it four times, and never saw it.
+  // In a real run he was told that it is with his recipes, asked for it again and again, and never saw it.
   const { got, lines } = await hiveStatusForTalk(sql, TOM), link = `/buzzy/talk?recipe=${his[0]!.id}`;
   check("Talk gets its name, what it was for and a link that opens that very recipe", got.length === 1 && got[0]!.link.href === link && /newsletter/i.test(got[0]!.title) && /it's here\. You got something for “/.test(lines.join()) && !lines.join().includes(got[0]!.title), [got, lines]);
   const page = (await hivePersonRoute(sql, TOM, "GET", "", {}, new URLSearchParams())).body as { goals: Array<{ state: string; got?: { href: string } }> };

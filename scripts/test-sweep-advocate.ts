@@ -537,7 +537,7 @@ check("a card speaks about its own person, not about the reader's", noa.body ===
   check("no ideas once is no ideas until there is new work", same === 1 && ideas() - n0 === 2, JSON.stringify([same, ideas() - n0]));
 }
 
-// The same card for the same need is judged once. In a real run it was asked thirty times, and thirty times the answer was the same.
+// The same card for the same need is judged once. In a real run it was asked 23 times, and the answer was the same 23 times.
 {
   const IVY = "ivy_1";
   await person(IVY, "Ivy Lang", [["hello"], ["again"]]);
