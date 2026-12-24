@@ -323,7 +323,7 @@
     mode: function () {
       return wide("Your mode", "How private should BeeZilla be?", [
         el("p", S.modeChosen ? "You can change this any time." : "This one is yours to choose. You can change it any time."),
-        el("div.gs-modes.bz-chain.bz-chain-even", { role: "group", "aria-label": "Mode" }, MODES.filter(function (m) { return m.id !== "open" || S.openHere; }).map(function (m) {
+        el("div.gs-modes.bz-chain.bz-chain-even.bz-chain-upright-phone", { role: "group", "aria-label": "Mode" }, MODES.filter(function (m) { return m.id !== "open" || S.openHere; }).map(function (m) {
           return el("button", { "data-mode": m.id, "aria-pressed": String(S.modeChosen && S.mode === m.id), on: function () { told(chooseMode(m.id)); } },
             el("span.gs-mode-top", face(m.pic), el("span", el("b", m.name), el("i", m.tag))), el("span", m.says), icon("tick", "gs-tick"));
         })),

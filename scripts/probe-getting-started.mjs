@@ -90,10 +90,14 @@ const faults = (page, box) => page.evaluate((sel) => {
   for (const row of root.querySelectorAll(".bz-chain")) {
     const cs = getComputedStyle(row), tip = parseFloat(cs.getPropertyValue("--bz-chain-tip")), gap = parseFloat(cs.getPropertyValue("--bz-chain-gap"));
     const parts = [...row.children].map((n) => ({ n, r: n.getBoundingClientRect() }));
-    if (getComputedStyle(row.firstElementChild).clipPath.split(",").length !== 5) out.push(`${row.className}: the first part doesn't start flat`);
+    // The last corner is the middle of the left side: at the edge it points outward, further in it is an indent.
+    const outward = (n) => /,\s*0(px|%)? 50%\)$/.test(getComputedStyle(n).clipPath), upright = parts.length > 1 && getComputedStyle(row).flexDirection === "column";
+    if (!outward(row.firstElementChild)) out.push(`${row.className}: the row doesn't start with a point outward`);
+    if (Math.abs(parts[0].r.left - row.getBoundingClientRect().left) > 1) out.push(`${row.className}: the row's point isn't at its edge`);
     parts.forEach((p, i) => {
       if (!i) return;
-      if (getComputedStyle(p.n).clipPath.split(",").length !== 6) out.push(`${row.className}: part ${i + 1} has no indent`);
+      if (outward(p.n) !== upright) out.push(`${row.className}: part ${i + 1} ${upright ? "stands alone and has an indent" : "has no indent"}`);
+      if (upright && Math.abs(p.r.left - parts[0].r.left) > 1) out.push(`${row.className}: part ${i + 1} is out of line`);
       const was = parts[i - 1].r;
       if (Math.abs(was.top - p.r.top) < 2 && Math.abs(was.right - p.r.left - (tip - gap)) > 1.5) out.push(`${row.className}: parts ${i} and ${i + 1} overlap by ${Math.round(was.right - p.r.left)}, not ${tip - gap}`);
     });
@@ -102,7 +106,7 @@ const faults = (page, box) => page.evaluate((sel) => {
 }, box);
 const shot = async (page, name) => { if (shots) await page.screenshot({ path: path.join(shots, name + ".png"), fullPage: true }); };
 
-for (const [w, h] of [[360, 780], [390, 844], [430, 932], [1100, 800], [1366, 900]]) {
+for (const [w, h] of [[320, 640], [360, 780], [390, 844], [430, 932], [1100, 800], [1280, 800], [1366, 900]]) {
   fresh();
   const context = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: "reduce" });
   const page = await context.newPage();

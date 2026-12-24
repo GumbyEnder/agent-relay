@@ -239,7 +239,7 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
   .gs-face { max-width: 7.5rem; }
   .gs-words { font-size: 1.1875rem; margin-top: .8rem; }
   .gs-modes { --bz-chain-tip: 14px; row-gap: 8px; }
-  .gs-modes > button { flex: 1 1 100%; padding-block: .9rem 1rem; }
+  .gs-modes > button { flex: 0 0 auto; padding-block: .9rem 1rem; }
   .gs-modes .gs-tick { right: 1.6rem; }
   .gs-pillars { grid-template-columns: minmax(0, 1fr); gap: .7rem; }
   .gs-shares { --bz-chain-tip: 10px; --bz-chain-gap: 3px; flex-wrap: nowrap; }

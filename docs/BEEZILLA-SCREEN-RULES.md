@@ -114,9 +114,14 @@ things have a relationship, we show that by having an indented and outdented ver
 2. Buttons that only happen to stand side by side (Save and Cancel, Copy and Share) do not get it.
    It means "these belong together", and a shape that means everything means nothing.
 3. It is one class, `bz-chain`, on the row (`public/buzzy/shapes.css`); `bz-chain-even` makes the
-   parts equally wide. The first part starts flat. Two to seven parts, any kind of element, 44px tall
+   parts equally wide. **The row's own two ends point outward**, like the "Start with BeeZilla" button
+   (2026-12-23), so the whole row is one shape: the first part starts with a point, never flat and never
+   with an indent, and the last one ends with one. Two to seven parts, any kind of element, 44px tall
    or more. A row that runs out of room goes on below, and its first part keeps its indent, so it
-   still reads as going on. The keyboard's focus ring follows the shape (`shapes.js`).
+   still reads as going on. Parts that stand under each other on a phone (`bz-chain-upright-phone`) are
+   each a whole button, outward on both sides: there is no part beside them to take in. The keyboard's
+   focus ring follows the shape (`shapes.js`); high contrast draws plain boxes. Shape is never the only
+   sign: the words, and for a screen reader the state, still say which one is on.
 4. Today: the mode switch (Lockdown · Advocate · Open) everywhere it stands, the choices of how much
    AI use, Always yes · Ask me · Never, the steps of getting started, its microphone and the box beside
    it, what people have or need on the Hive page, and the Talk button with the box it fills (the example
@@ -147,33 +152,6 @@ Owner, 2026-11-22: boxes and panels (conversation history and the like) can be r
 grabbing a side or a corner. A panel that sits beside the page is pulled by its inner edge;
 a dialog by its corner (a native `resize: both`, or a handle). Nothing is capped so small,
 or so large, that it can no longer be used.
-
-## Critical: things that belong together fold into each other
-
-Asked for by the owner on 2026-12-23. When two controls are related, their shape shows it: the first
-ends in a point, like the ">" on the period key, and the next one starts with a dent of the same size,
-so the point sits in the dent. No connection, no fold: a point that runs into a dent always means "these
-belong together", and is never used as decoration.
-
-1. **The point and the dent match**: the same depth and the same angle, on controls of the same height.
-   The gap between them is a thin, even line that follows the slant.
-2. **A row reads in one direction.** The first control has a point at its end, the ones between have a
-   dent at the start and a point at the end, and the last has a dent at its start.
-3. **Where it belongs:**
-   - the privacy control: Advocate, Lockdown and Open;
-   - the Talk button ("Talk to BeeZilla") and the state beside it ("Paused, press to continue");
-   - step-by-step flows, such as setting up BeeZilla for the first time: the steps overlap like arrows,
-     the one you are on shows whole, and the ones to come show less, tucked behind it.
-4. **It is square-cornered.** Points and dents are straight cuts, which fits the rule that nothing in
-   BeeZilla has rounded edges (`public/buzzy/shapes.css`). A control on its own keeps the shape it has
-   there.
-5. **Shape is never the only sign.** The words still say what each control does, which choice is on and
-   which step you are at, for someone using a screen reader, a keyboard or high contrast. The keyboard's
-   focus line follows the shape, and on a phone the label and the whole touch area stay clear of the
-   point and the dent.
-
-Not built yet: on 2026-12-23 these controls still have the shape every button has, with a point at both
-ends.
 
 ## The website's header, on every page
 

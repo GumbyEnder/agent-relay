@@ -334,14 +334,15 @@ const START = "/api/buzzy/getting-started", MODE = "/api/buzzy/privacy", SHARE =
 {
   const file = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8");
   const css = file("public/buzzy/shapes.css");
-  check("one class draws them: a flat start, then an indent as deep as the point before it",
-    /\.bz-chain > :first-child \{ clip-path: polygon\(0 0, calc\(100% - var\(--bz-tip\)\) 0, 100% 50%, calc\(100% - var\(--bz-tip\)\) 100%, 0 100%\) !important; \}/.test(css) &&
+  check("one class draws them: a row that starts with a point outward, then an indent as deep as the point before it",
+    /\.bz-chain > :first-child \{ clip-path: polygon\(var\(--bz-tip\) 0, calc\(100% - var\(--bz-tip\)\) 0, 100% 50%, calc\(100% - var\(--bz-tip\)\) 100%, var\(--bz-tip\) 100%, 0 50%\) !important; \}/.test(css) &&
     /0 100%, var\(--bz-tip\) 50%\) !important;/.test(css) && /:where\(\.bz-chain\) \{ --bz-chain-tip/.test(css));
   // The focus ring: every corner stays inside the part, and each slanted line keeps `pad` from its edge.
   const points = vm.runInNewContext(`(${/function chainPoints\([\s\S]*?\n {2}\}/.exec(file("public/buzzy/shapes.js"))[0]})`);
-  const w = 120, h = 48, tip = 14, pad = 3, ring = points(w, h, tip, pad, false);
+  const w = 120, h = 48, tip = 14, pad = 3, ring = points(w, h, tip, pad, false), first = points(w, h, tip, pad, true);
   const away = ([x, y], [ax, ay], [bx, by]) => Math.abs((bx - ax) * (ay - y) - (ax - x) * (by - ay)) / Math.hypot(bx - ax, by - ay);
-  check("and the keyboard's ring follows the shape", ring.length === 6 && points(w, h, tip, pad, true).length === 5 &&
+  check("and the keyboard's ring follows the shape", ring.length === 6 && first.length === 6 &&
+    Math.abs(away(first[0], [tip, 0], [0, h / 2]) - pad) < 0.01 && Math.abs(away(first[5], [tip, 0], [0, h / 2]) - pad) < 0.01 && first[5][0] > 0 &&
     Math.abs(away(ring[1], [w - tip, 0], [w, h / 2]) - pad) < 0.01 && Math.abs(away(ring[2], [w - tip, 0], [w, h / 2]) - pad) < 0.01 &&
     Math.abs(away(ring[0], [0, 0], [tip, h / 2]) - pad) < 0.01 && Math.abs(away(ring[5], [0, 0], [tip, h / 2]) - pad) < 0.01, JSON.stringify(ring));
   const sw = /<div class="pp-slider bz-chain bz-chain-even"[\s\S]*?<\/div>/.exec(file("public/buzzy/talk.html"))?.[0] ?? "";
