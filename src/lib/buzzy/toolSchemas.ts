@@ -321,6 +321,17 @@ export const TOOL_ARGUMENT_SCHEMAS: Record<string, JsonSchemaObject> = {
     },
     required: ["title"],
   },
+  // CR-40 (#594), answer (b): the chat-turn note. Same scale as the card above;
+  // the word and sentence limits are enforced in modelBoardStep (boardPilot.ts),
+  // which is where the refusal wording lives.
+  add_idea_board_note: {
+    type: "object",
+    properties: {
+      title: { type: "string", minLength: 1, maxLength: 300 },
+      body: { type: "string", maxLength: 20_000 },
+    },
+    required: ["title"],
+  },
 };
 
 /** The schema for a tool, or null when this file does not declare one. */
