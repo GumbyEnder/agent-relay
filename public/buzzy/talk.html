@@ -5960,7 +5960,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // says: turn down, pause, go on, stop, send. Nothing is recorded by the browser's own recogniser
     // here: it opens a microphone of its own, which hears BeeZilla.
     var LIVE_IDLE_MS = 5 * 60000;
-    var liveEngine = null, liveWave = null, liveLast = "";
+    var liveEngine = null, liveWave = null, liveLast = "", liveHeard = false;
     function livePhase() { return voice.speaking ? "speaking" : voice.sending || chatSendInFlight ? "thinking" : "listening"; }
     function liveState() {
       var on = !!voice.live, e = on && liveEngine ? liveEngine.state() : null;
@@ -6046,12 +6046,19 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           cut: liveCut,
           send: function (text) {
             voice.sending = true;
+            bzFreezeView();
             var turn = voice.turnSeq;
             var after = function () { if (voice.turnSeq === turn) voice.sending = false; paintVoice(); };
             Promise.resolve(sendChatMessage(text)).then(after, after);
           },
           missed: function () { stageNote("I couldn't make that out. Say it once more."); },
-          changed: function () { if (liveEngine.state().hearing) clearVoiceNote(); paintVoice(); },
+          changed: function () {
+            var h = liveEngine.state().hearing;
+            // What they are looking at on the board, as their words begin ("what do I do with this?").
+            if (h && !liveHeard) bzSpeechHeard();
+            liveHeard = h;
+            paintVoice();
+          },
         });
       }
       liveEngine.feed(chunk);

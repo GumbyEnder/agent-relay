@@ -1,4 +1,4 @@
-// node scripts/test-voice-duplex.mjs. Live talk's judgement (public/buzzy/voice-duplex.js) on made-up
+// node scripts/test-sweep-live-duplex.mjs. Live talk's judgement (public/buzzy/voice-duplex.js) on made-up
 // sound: no browser, no microphone, no model. What a real page does with it: scripts/probe-live-talk.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";

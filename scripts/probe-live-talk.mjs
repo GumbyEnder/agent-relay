@@ -6,7 +6,8 @@
 // Real here: talk.html and voice-duplex.js as shipped, the microphone path (stream, ring, frames), the
 // playing, turning down, pausing and stopping of the reply, and the reply leaking back into the
 // microphone (--echo, 0.12 of it by default, 60 ms late) with NO echo cancelling at all, which is
-// harder than a real room behind Chrome's canceller.
+// harder than a real room behind Chrome's canceller. At --echo 0.3 the leak is as loud as the person:
+// a sentence still gets through, a lone "stop" does not. That is the limit, and the run says so.
 // Made up here: the person (espeak-ng speech played into the microphone stream), the server and the
 // AI (this file). "Transcribing" is matching the clip against the person's own recordings, which also
 // measures how much of each sentence arrived. It needs no key and no packages: it drives the

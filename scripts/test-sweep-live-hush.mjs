@@ -1,4 +1,4 @@
-// node scripts/test-voice-hush.mjs. Live talk on the server (voiceHush.ts, voiceReadout.ts, voice.ts): being
+// node scripts/test-sweep-live-hush.mjs. Live talk on the server (voiceHush.ts, voiceReadout.ts, voice.ts): being
 // talked over stops the reading and the paid calls behind it, never the turn. No network, no key.
 import { test } from "node:test";
 import assert from "node:assert/strict";

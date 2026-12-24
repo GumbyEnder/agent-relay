@@ -13,7 +13,7 @@
  * Pausing before stopping is the point: a wrong guess costs half a second, never the reply.
  *
  * This file knows nothing about the page or the network. talk.html feeds it every microphone frame
- * and hands it the few things it may do (`io`), so scripts/test-voice-duplex.mjs can run it on
+ * and hands it the few things it may do (`io`), so scripts/test-sweep-live-duplex.mjs can run it on
  * made-up sound. All its clocks count audio, not wall time: the same sound always gives the same
  * decisions. Split and meeting point: docs/full-duplex-voice-split.md.
  */
