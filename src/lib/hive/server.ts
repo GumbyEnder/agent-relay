@@ -146,6 +146,11 @@ interface CardRow {
 const LISTED = `(c.day <= now()::date AND ((c.status = 'open' AND c.until >= now()::date) OR (c.status = 'closed' AND c.terms->>'leaves' > to_char(now(), 'YYYY-MM-DD'))))`;
 /** A talk that ends without a word is one nobody says anything in any more: made to look that old, the sweep closes it in one to four days, at an hour by lot. */
 const ENDS_QUIETLY = `moved = date_trunc('hour', now()) - interval '14 days' + (24 + floor(random() * 72)) * interval '1 hour'`;
+/**
+ * Whoever leaves a talk takes what they had offered along. The other side isn't told that they left, so it still sees it on the table: only the number of
+ * it turns negative here, and a yes to it finds out (sayInTalk). Without this the yes was a deal with nobody, and somebody waited for hours for what never came.
+ */
+const takesAlong = (side: TalkSide) => `offer = CASE WHEN offer > 0 AND EXISTS (SELECT 1 FROM hive_messages m WHERE m.talk = hive_talks.id AND m.seq = hive_talks.offer AND m.sender = '${side}') THEN -offer ELSE offer END`;
 const CARD_COLUMNS = `
   c.id, c.mask, c.side, c.kind, c.topic, c.title, c.body, c.tags, c.terms, c.goods, c.status, ${LISTED} AS listed,
   to_char(c.day, 'YYYY-MM-DD') AS day, to_char(c.until, 'YYYY-MM-DD') AS until,
@@ -514,7 +519,7 @@ const messageOf = (m: MessageRow): Message => ({
 });
 async function talkView(sql: Sql, t: TalkRow, you: TalkSide): Promise<Talk> {
   const on = t.offer
-    ? (await sql<MessageRow>`SELECT seq, sender, kind, say, offer, of_seq FROM hive_messages WHERE talk = ${t.id} AND seq = ${t.offer} LIMIT 1`)[0]
+    ? (await sql<MessageRow>`SELECT seq, sender, kind, say, offer, of_seq FROM hive_messages WHERE talk = ${t.id} AND seq = ${Math.abs(Number(t.offer))} LIMIT 1`)[0]
     : undefined;
   return {
     id: t.id, card: t.card, you, with: "BeeZilla " + maskNumber(you === "host" ? t.caller : t.host), status: t.status, seq: Number(t.seq),
@@ -641,7 +646,7 @@ async function sayInTalk(sql: Sql, id: string, mask: string, body: Record<string
   const offer = kind === "offer" ? checkOffer(body.offer) : null;
   if (offer && !offer.ok) return no(400, offer.code, offer.error, offer.found ? { found: offer.found } : {});
   if (offer?.ok) noPrice(priceOf(offer.value).price);
-  let from = 0;
+  let from = 0, left = false;
   await inOne(sql, async (tx) => {
     const found = await talkRow(tx, id, mask, true);
     if (!found) refuse(404, "no_talk", "There is no such talk.");
@@ -667,15 +672,19 @@ async function sayInTalk(sql: Sql, id: string, mask: string, body: Record<string
     } else if (kind === "accept" || kind === "decline") {
       if (t.status !== "talking") refuse(409, "already_agreed", "You already agreed on something here.");
       const of = Math.trunc(Number(body.of));
-      if (!t.offer || of !== Number(t.offer)) refuse(409, "moved_on", "That offer isn't the one on the table any more. Look at the newest one.");
+      if (!t.offer || of !== Math.abs(Number(t.offer))) refuse(409, "moved_on", "That offer isn't the one on the table any more. Look at the newest one.");
       const on = (await tx<MessageRow>`SELECT seq, sender, kind, say, offer, of_seq FROM hive_messages WHERE talk = ${t.id} AND seq = ${of} LIMIT 1`)[0]!;
       if (on.sender === you) refuse(409, "own_offer", "That is your own offer. The other side answers it.");
+      if (kind === "accept" && Number(t.offer) < 0) {
+        left = true;
+        return void (await tx`UPDATE hive_talks SET status = 'closed', offer = 0, forget = date_trunc('hour', now()) + ${LIMITS.forgetDays}::int * interval '1 day' WHERE id = ${t.id}`);
+      }
       if (kind === "accept") noPrice(priceOf(asJson<Offer>(on.offer)).price);
       await write(tx, t, you, kind, checkSay(body.say, false), { of });
       await tx`UPDATE hive_talks SET offer = 0 WHERE id = ${t.id}`;
       if (kind === "accept") await strike(tx, t, asJson<Offer>(on.offer));
     } else if (kind === "close" && body.quietly === true && t.status === "talking" && !nothingWaits()) {
-      await tx.query(`UPDATE hive_talks SET ${ENDS_QUIETLY} WHERE id = $1`, [t.id]);
+      await tx.query(`UPDATE hive_talks SET ${ENDS_QUIETLY}, ${takesAlong(you)} WHERE id = $1`, [t.id]);
     } else if (kind === "close") {
       await write(tx, t, you, "close", checkSay(body.say, false));
       if (t.status === "dealt") {
@@ -690,6 +699,7 @@ async function sayInTalk(sql: Sql, id: string, mask: string, body: Record<string
       refuse(400, "bad_kind", "kind is say, offer, accept, decline or close.");
     }
   });
+  if (left) return no(409, "talk_over", "They have gone on, and what they offered isn't there any more. Nothing was agreed, and nothing is owed.");
   return talkAnswer(sql, id, mask, from);
 }
 
@@ -1072,7 +1082,10 @@ export async function hiveRoute(sql: Sql, req: HiveRequest): Promise<HiveReply> 
             ELSE c.terms || jsonb_build_object('leaves', to_char(now() + (1 + floor(random() * 5)) * interval '1 day', 'YYYY-MM-DD')) END
           WHERE c.id = $1 AND c.mask = $2 RETURNING c.id`, [id, mask, nothingWaits()]);
         if (!done.length) return no(404, "no_card", "There is no such card of yours.");
-        if (!nothingWaits()) await sql.query(`UPDATE hive_talks SET ${ENDS_QUIETLY} WHERE card = $1 AND status = 'talking' AND moved > now() - interval '10 days'`, [id]);
+        if (!nothingWaits()) {
+          await sql.query(`UPDATE hive_talks SET ${takesAlong("host")} WHERE card = $1 AND status = 'talking'`, [id]);
+          await sql.query(`UPDATE hive_talks SET ${ENDS_QUIETLY} WHERE card = $1 AND status = 'talking' AND moved > now() - interval '10 days'`, [id]);
+        }
         else await sql`
           UPDATE hive_talks SET status = 'closed', offer = 0, forget = date_trunc('hour', now()) + ${LIMITS.forgetDays}::int * interval '1 day'
           WHERE card = ${id} AND status = 'talking'`;

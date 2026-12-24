@@ -931,7 +931,7 @@ export function methodText(r: Pick<Round, "who">, raw: string, theirs: string[] 
 // ── looking around ───────────────────────────────────────────────────────
 
 /** What a card or an offer is about, to know the same thing again when it comes under another number. */
-interface Thing { kind: string; title: string; about: string; print: string | null }
+interface Thing { kind: string; title: string; about: string; print: string | null; /** It never came in a swap. For free it costs nothing to try again. */ inSwap?: boolean }
 const thingOnCard = (c: Card): Thing => ({ kind: c.kind, title: c.title, about: c.body, print: c.goods ?? null });
 /** What the other side of this talk has: as its card says, and as it was offered. The two may be worded differently. */
 function thingsIn(t: OwnTalk): Thing[] {
@@ -948,14 +948,21 @@ function sameThing(a: Thing, b: Thing): boolean {
   const name = (s: string) => flat(s).replace(/\d+/g, "#");
   return name(a.title) === name(b.title) && (x.startsWith(y) || y.startsWith(x) || alike(x, y));
 }
-/** What the person said no to for this need: in a real run the same recipe came back an hour later under another number, and they were asked again. What was promised and never came is no better. */
+/**
+ * What the person said no to for this need: in a real run the same recipe came back an hour later under another number, and they were asked again. What was promised and
+ * never came is no better. When that was a swap, the same thing for free is another matter: the other side may just have got what they wanted from somebody else.
+ */
 async function saidNoTo(r: Round, g: Goal): Promise<Thing[]> {
   const over = (await Promise.all(insteadOf(g).map((id) => talksOf(r.sql, r.userId, false, id)))).flat();
   const closed = over.filter((t) => t.approvalId && t.state === "closed");
   const declined = new Set((closed.length ? await r.sql<{ id: string }>`
     SELECT id FROM buzzy_approvals WHERE user_id = ${r.userId} AND status = 'declined' AND id = ANY(${closed.map((t) => t.approvalId!)})` : []).map((x) => x.id));
-  return [...closed.filter((t) => declined.has(t.approvalId!)), ...over.filter((t) => t.outcome === NEVER_CAME)].flatMap(thingsIn);
+  const never = over.filter((t) => t.outcome === NEVER_CAME && !declined.has(t.approvalId ?? ""));
+  return [...closed.filter((t) => declined.has(t.approvalId!)).flatMap(thingsIn),
+    ...never.flatMap((t) => thingsIn(t).map((x) => ({ ...x, inSwap: !!t.talk?.deal && "goods" in t.talk.deal.offer[t.you] })))];
 }
+/** Is this one of those things? `free`: nothing is wanted for it. */
+const isOneOf = (no: Thing[], thing: Thing, free: boolean): boolean => no.some((x) => !(x.inSwap && free) && sameThing(x, thing));
 /** This many noes about one need in a day are enough. What else comes in for it waits until tomorrow, whoever sends it. */
 const NOES_A_DAY = 3;
 const noesToday = async (r: Round, g: Goal): Promise<number> => Number((await r.sql<{ n: number }>`
@@ -1035,7 +1042,7 @@ async function lookFor(r: Round, g: Goal): Promise<void> {
   const pieces = g.side === "have" && g.kind === "skill" && r.byItself && found.cards.some((c) => c.kind === "work") ? await roomForWork(r) : null;
   const fits = (c: Card) => sameKind(g, c) || (c.kind === "work" && !!pieces?.(c));
   const no = g.side === "need" ? await saidNoTo(r, g) : [];
-  const cards = found.cards.filter((c) => !own.has(c.id) && !met.has(c.id) && fits(c) && !no.some((x) => sameThing(x, thingOnCard(c))));
+  const cards = found.cards.filter((c) => !own.has(c.id) && !met.has(c.id) && fits(c) && !isOneOf(no, thingOnCard(c), c.terms.free));
   if (!cards.length) return;
   const picks = (await judge(r, g, cards)).filter((p) => p.fit >= FITS).sort((a, b) => b.fit - a.fit).slice(0, TALKS_PER_GOAL - busy);
   if (!(await r.goesOn(g))) return;
@@ -1419,7 +1426,7 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
   // One no to a thing is enough for this need, whatever number it comes under.
   const no = await saidNoTo(r, g);
   for (const t of offered) {
-    if (no.length && thingsIn(t).some((thing) => no.some((x) => sameThing(x, thing)))) await gently(r, "a second time", () => notThatOne(r, t));
+    if (no.length && thingsIn(t).some((thing) => isOneOf(no, thing, "nothing" in t.talk!.offer!.offer[t.you]))) await gently(r, "a second time", () => notThatOne(r, t));
   }
   offered = offered.filter((t) => t.state !== "closed");
   if (!offered.length) return;

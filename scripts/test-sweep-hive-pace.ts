@@ -191,6 +191,36 @@ check("though nobody can write to one any more", no === "no_card", no);
   await clock.set(a + 98 * HOUR); const later = await looks();
   check("who leaves a talk quietly isn't seen to for a day, and in four days it is over", now === "talking,1" && nextDay === "talking,1" && later === "closed,1", [now, nextDay, later]);
 }
+// What they had offered goes with them. With sixty people on one Hive somebody said yes to an offer whose owner had left, and waited four hours for nothing.
+{
+  const goods = { goods: { kind: "skill" as const, title: "Clean product photos", about: "Five steps" } }, gives = { host: goods, caller: { nothing: true as const } };
+  const talkOn = async (offerer: "host" | "caller") => {
+    const host = newMask(), caller = newMask();
+    const card = await c.putUp(host, passes.splice(0, 3), { side: "have", kind: "skill", topic: "other", title: "Clean product photos", body: "Five steps, and what to check.", tags: [], terms: { free: true, honey: null, swap: null, open: false } });
+    await sql`UPDATE hive_cards SET day = day - 1 WHERE id = ${card.id}`;
+    const { talk } = await c.startTalk(caller, passes.pop()!, card.id, "Hello there.");
+    await c.offer(offerer === "host" ? host : caller, talk.id, gives, "Here it is.");
+    return { host, caller, card, id: talk.id };
+  };
+  const yes = async (as: ReturnType<typeof newMask>, id: string) => { try { return (await c.answer(as, id, "accept", (await c.talk(as, id)).talk.offer!.seq, "Yes, gladly.")).talk.status; } catch (e) { return (e as { code?: string }).code ?? String(e); } };
+  const deals = async (id: string) => Number((await sql<{ n: number }>`SELECT count(*) AS n FROM hive_deals WHERE talk = ${id}`)[0]!.n);
+  for (const [how, go] of [["left the talk", (x: Awaited<ReturnType<typeof talkOn>>) => c.leave(x.host, x.id)], ["took the card down", (x: Awaited<ReturnType<typeof talkOn>>) => c.takeDown(x.host, x.card.id)]] as const) {
+    const x = await talkOn("host"), before = JSON.stringify(await c.talk(x.caller, x.id));
+    await go(x);
+    check(`whoever made the offer ${how}: the other side sees no difference`, JSON.stringify(await c.talk(x.caller, x.id)) === before, await c.talk(x.caller, x.id));
+    const said = await yes(x.caller, x.id), after = await c.talk(x.caller, x.id);
+    check(`whoever made the offer ${how}: a yes to it hears at once that it is gone, and nothing was agreed`, said === "talk_over" && after.talk.status === "closed" && !after.talk.offer && !after.talk.deal && (await deals(x.id)) === 0, [said, after.talk]);
+  }
+  // Their own card is down, because they have found the right one: they can still say yes to what lies on the table from the other side.
+  const x = await talkOn("caller");
+  await c.takeDown(x.host, x.card.id);
+  check("what the other side has offered is still there after a card came down", (await yes(x.host, x.id)) === "dealt" && (await deals(x.id)) === 1);
+  // And nobody's offer is touched by the other one leaving.
+  const y = await talkOn("host");
+  await c.leave(y.caller, y.id);
+  const still = await sql<{ offer: number }>`SELECT offer FROM hive_talks WHERE id = ${y.id}`;
+  check("the other one leaves: an offer isn't theirs to take along", Number(still[0]!.offer) > 0, still);
+}
 {
   process.env.BZ_HIVE_BANK_AT_ONCE = "1";
   const was = process.env.NODE_ENV;

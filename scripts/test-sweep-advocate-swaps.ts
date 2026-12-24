@@ -153,6 +153,31 @@ for (let i = 0; i < 4; i += 1) {
   await round(LIV); await comes(LIV);
   const looks = await now(LIV, half);
   check("while they still look for it, it stays as it is", looks.up && looks.state === "on" && !looks.asks.some((x) => x.category === "offer"), looks);
+
+  // They agreed on a swap and the other side never put anything in. The same swap isn't gone for again. The same thing for free is: it may only be that they had got what they wanted elsewhere.
+  const PAM = await person("pam_never", "Pam Orlow");
+  await freshPasses();
+  const mine = await offers(PAM, "Clean product photos with a phone", null);
+  await post(PAM, { side: "need", words: WISH, swap: mine.title }); await round(PAM);
+  const need = (await A.goalsOf(sql, PAM, ["on"])).find((x) => x.side === "need")!;
+  const writes = (back: { nothing: true } | ReturnType<typeof goods>) => REX.write(need.card!, "I have what you need.", { host: back, caller: goods(WISH, "Five steps with checks") });
+  const first = await writes(goods(mine.title));
+  await round(PAM); await answer(PAM, "swap"); await round(PAM);
+  const agreed = (await REX.hive.talk(first.mask, first.id)).talk.status;
+  await REX.hive.close(first.mask, first.id);
+  await round(PAM);
+  const second = await writes(goods(mine.title));
+  await round(PAM);
+  check("a swap that never came isn't gone for a second time", agreed === "dealt" && (await REX.hive.talk(second.mask, second.id)).talk.status === "closed" && !(await asks(PAM)).length, [agreed, await asks(PAM)]);
+  const third = await writes({ nothing: true });
+  await round(PAM); await round(PAM);
+  check("the same thing for free is", (await REX.hive.talk(third.mask, third.id)).talk.status === "talking" && (await asks(PAM)).some((x) => x.category === "take_free"), [(await REX.hive.talk(third.mask, third.id)).messages.at(-1), await asks(PAM)]);
+  await answer(PAM, "take_free"); await round(PAM);
+  await REX.hive.close(third.mask, third.id);
+  await round(PAM);
+  const fourth = await writes({ nothing: true });
+  await round(PAM); await round(PAM);
+  check("but not when that never came either", (await REX.hive.talk(fourth.mask, fourth.id)).talk.status === "closed" && !(await asks(PAM)).length, await asks(PAM));
   process.env.BZ_HIVE_HONEY = "on";
 }
-await end(/Wes|Harlan|Tom\b|Avery|Ivy|Marlowe|Nedra|Falk|Winther|Aster|people\.example/);
+await end(/Wes|Harlan|Tom\b|Avery|Ivy|Marlowe|Nedra|Falk|Winther|Aster|Pam\b|Orlow|people\.example/);

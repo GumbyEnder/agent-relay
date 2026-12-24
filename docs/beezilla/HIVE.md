@@ -120,7 +120,8 @@ Two cards put up in one second, or three talks answered in one, were one person'
   shows from the next day. One that is taken down is down at once, nobody can write to it, but it stays in the list for one to five nights,
   by lot. A request with a mistake in it gets the same answer about it as about any other, so the minute it went can't be found out for free.
 - **What ends without a word** (`close` with `quietly`: Lockdown, a need that is met, an offer that won't do) is seen by the other side one to four days
-  later, each talk at an hour by lot.
+  later, each talk at an hour by lot. What the one who left had offered goes with them: the other side still sees it on the table, and a yes to it hears at once that it
+  is gone (`takesAlong`), and not after hours of waiting for somebody who isn't there. That says no more than the waiting would have.
 - **Every number has a clock of its own** (`hivePace.ts`). BeeZilla looks at a talk, and answers in it, when that comes round: every 5 to 30 minutes
   while something is going on, every 30 to 90 when it is quiet, always by lot. Between two talks it begins lie 1 to 18 hours, between two cards
   20 minutes to 3 hours, and passes are fetched in a round of their own. The moments are written down (`buzzy_advocate_use`, `pace:…`), so a server that starts
