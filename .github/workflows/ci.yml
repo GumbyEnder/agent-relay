@@ -178,6 +178,13 @@ jobs:
       - name: Probe — relocated toolbar nav links stay styled (Bug B)
         run: node scripts/test-toolbar-nav-links.mjs
 
+      # QA (room 18811, live QA on 3c17d596): on phones #bzTip auto-popped over the nav on
+      # load — the pointerover path had no narrow/hover/pre-interaction guard. This probe
+      # serves public/ itself and pins the guard at the QA widths. Same rule as the probes
+      # above — a probe wired to nothing only fails when a person runs it.
+      - name: Probe — the nav tooltip never auto-pops on phones (#888 follow-up)
+        run: node scripts/test-bztip-no-autoload.mjs
+
       # Owner, 23 Dec 2026: "We've got to have like one way of having a button … And that
       # one way has got to be the only way." There were 88 different looks over 25 pages.
       # scripts/test-buttons.mjs (in test:ci) reads the sheets; this one opens 23 pages at

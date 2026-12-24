@@ -13,6 +13,16 @@
 //   3. desktop-1280, keyboard: Tab away then Shift+Tab back → the tip DOES show (a11y kept).
 //   4. desktop-1280, hover: unchanged (regression guard on the pointer path).
 //
+// QA (room 18811, live QA on 3c17d596) found the pointer path had the same class of bug:
+// on a signed-in load at 360/390/430 the tip popped over the nav with zero taps. Chrome
+// fires a phantom pointerover at load — the page rendering under a stationary cursor,
+// movement 0, no pointermove behind it (scripts/probe-bztip-phantom.mjs) — and on the
+// signed-in nav that phantom landed on a titled link. Tests 5–7 pin the guard:
+//
+//   5. phone-390, phantom pointerover on load → no tip (narrow-viewport guard).
+//   6. desktop-1280, phantom pointerover, zero interaction → no tip (pre-interaction gate).
+//   7. wide touch screen (hover: none), phantom pointerover → no tip (hover-capability guard).
+//
 // Serve public/ over http with the same serve-time chrome injection production does, the
 // way scripts/test-toolbar-nav-links.mjs does. API calls 404 on a static server; nav.js
 // tolerates that.
@@ -42,6 +52,16 @@ check(
   "nav.js focusin tooltip is gated on a prior user action",
   /if \(!userActed \|\| narrow\.matches\) return;/.test(navSrc),
   "the focusin handler has no userActed/narrow guard",
+);
+check(
+  "nav.js pointerover tooltip is gated on viewport width and hover capability",
+  /if \(narrow\.matches \|\| !hoverCapable\.matches\) return;/.test(navSrc),
+  "the pointerover handler has no narrow/hover-capability guard",
+);
+check(
+  "nav.js tip show is gated on real pointer movement or a prior user action",
+  /if \(!userActed && !pointerMoved\) \{ hide\(\); return; \}/.test(navSrc),
+  "start() has no phantom-pointer show-time gate",
 );
 
 // ── static server over public/ (same injection seam as the toolbar test) ──────
@@ -106,6 +126,17 @@ const INJECT = `(() => {
   b.title = "Your Zilla agents";
   b.textContent = "tip target";
   document.body.appendChild(b);
+  return true;
+})()`;
+
+// The load-time phantom, verbatim (probe-bztip-phantom.mjs): the pointerover Chrome fires
+// when the page renders under a stationary cursor — pointerType "mouse", movement 0, and
+// no pointermove behind it. movementX/Y are read-only, so a synthetic PointerEvent carries
+// 0/0: exactly the phantom profile, and exactly what a real hover's pointermove is not.
+const PHANTOM_OVER = `(() => {
+  document.getElementById("testTipTarget").dispatchEvent(
+    new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })
+  );
   return true;
 })()`;
 
@@ -181,6 +212,59 @@ try {
       `tip state after=${after}`,
     );
     await page.close();
+  }
+
+  // ── 5. phone-390, phantom pointerover on load: the QA 18811 bug itself ─────
+  {
+    const page = await newPage({ width: 390, height: 844 });
+    await page.evaluate(PHANTOM_OVER);
+    await page.waitForTimeout(700); // hover delay is 380ms; 700ms is generous
+    const after = await page.evaluate(TIP_STATE);
+    check(
+      "phone-390: phantom pointerover on load shows no tooltip",
+      after === "absent" || after === "hidden",
+      `tip state after=${after}`,
+    );
+    await page.close();
+  }
+
+  // ── 6. desktop-1280, phantom pointerover, zero interaction ─────────────────
+  {
+    const page = await newPage({ width: 1280, height: 800 });
+    await page.evaluate(PHANTOM_OVER);
+    await page.waitForTimeout(700);
+    const after = await page.evaluate(TIP_STATE);
+    check(
+      "desktop-1280: phantom pointerover with no pointer movement shows no tooltip",
+      after === "absent" || after === "hidden",
+      `tip state after=${after}`,
+    );
+    await page.close();
+  }
+
+  // ── 7. wide touch screen (hover: none): the hover-capability guard ─────────
+  {
+    const ctx = await browser.newContext({ viewport: { width: 900, height: 800 }, hasTouch: true });
+    const page = await ctx.newPage();
+    await page.goto(`${base}/buzzy/video-book.html`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction("!!window.BeeZillaTips", null, { timeout: 15000 });
+    await page.waitForTimeout(800);
+    const hoverCapable = await page.evaluate(`matchMedia("(hover: hover)").matches`);
+    check(
+      "wide touch context emulates (hover: hover) === false",
+      hoverCapable === false,
+      `matchMedia("(hover: hover)").matches said ${hoverCapable}`,
+    );
+    await page.evaluate(INJECT);
+    await page.evaluate(PHANTOM_OVER);
+    await page.waitForTimeout(700);
+    const after = await page.evaluate(TIP_STATE);
+    check(
+      "wide touch screen: phantom pointerover shows no tooltip (hover guard)",
+      after === "absent" || after === "hidden",
+      `tip state after=${after}`,
+    );
+    await ctx.close();
   }
 
   await browser.close();
