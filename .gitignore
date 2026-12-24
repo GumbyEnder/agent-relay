@@ -17,14 +17,34 @@ playwright-report/
 test-results/
 brand-assets/
 
-# desktop release staging (generated; see desktop/dist.mjs)
-desktop/stage/
-dist-desktop/
+# Private modules (github.com:GumbyEnder/beezilla-recipes) — populated by
+# scripts/sync-private.mjs before every build. Never track these.
+src/lib/private/
+scripts/private/
+.private/
 
-# test outputs
+# A worktree may symlink node_modules (e.g. to the primary checkout). The
+# directory rule above does not match a symlink named node_modules, and one was
+# committed by accident — a self-referential link that breaks every checkout.
+node_modules
+
+# Desktop build outputs: `npm run stage` and `npm run dist` inside desktop/ write
+# these, and neither is source. Signing/packaging checks land in #293.
+dist-desktop/
+desktop/stage/
+
+# CR-60: eval runs are artifacts, not source. The runner writes one JSON per
+# run here and the 7-day baseline reads them where they were written; 13 cases
+# × 5 runs per night would bloat the repo. evals/baseline.json IS committed.
+evals/history/*.json
+
+# Linux packages and test outputs (linux/dist.mjs, scripts/test-*.mjs).
 fixtures/results/
 /linux/stage/
 /dist-linux/
 /linux/.cache/
 # fail2ban jail example shipped in the Linux packages (named .local by fail2ban convention)
 !linux/packaging/fail2ban/beezilla.local
+
+# Pictures a probe leaves behind (scripts/probe-fullscreen.mjs). They were committed by mistake once.
+/.probe-*/

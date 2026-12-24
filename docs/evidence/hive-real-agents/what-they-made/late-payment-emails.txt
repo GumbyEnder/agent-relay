@@ -1,0 +1,77 @@
+Three late-payment emails to use by hand. (late-payments.xlsx fills them in for you.)
+
+--- EMAIL 1: a few days late ---
+Subject: Invoice [number], due [due date]
+
+Hi [name],
+
+I keep the books for [shop]. A quick nudge about invoice [number]: [amount] is still to pay. It was due on [due date] and I can't see it in yet. These things slip by easily.
+
+Could you pay it by [pay by]?
+
+[how to pay]
+
+If you've already sent it, thank you, and please ignore this. If it's a tight month and you can't pay it all right now, just reply "can we split it?" and we'll work something out.
+
+I've attached the invoice again so you don't have to hunt for it.
+
+Thank you,
+[your name], for [shop]
+
+--- EMAIL 2: two weeks late ---
+Subject: Invoice [number]: can you let me know this week?
+
+Hi [name],
+
+Invoice [number] is now [how many] days past its due date, [due date], with [amount] still to pay, and I haven't heard back from you.
+
+Please do one of these by [pay by]:
+
+1. Pay [amount]: [how to pay]
+2. Reply with the date you'll pay it
+3. Reply with what you can pay now, if you can't pay it all right now
+
+Any of the three is fine. What I need is to know which one.
+
+If something was wrong with the order or the invoice, tell me that instead and I'll look into it straight away.
+
+Thank you,
+[your name], for [shop]
+
+--- EMAIL 3: a month late ---
+Subject: Last email about invoice [number]: please reply by [pay by]
+
+Hi [name],
+
+This is my third email about invoice [number]. It was due on [due date], [how many] days ago, with [amount] still to pay, and for a small shop that's a hard gap to carry.
+
+Please pay it by [pay by]: [how to pay]
+
+If you can't pay it all right now, I'd much rather know than guess. Reply with an amount you can manage and a day you can start, even a small one, and I'll write back with a plan.
+
+I won't keep sending reminders after this one. If I haven't heard by [pay by], [I'll / the owner will] ring you so we can sort it out together.
+
+Thank you,
+[your name], for [shop]
+
+--- EXTRA: WHEN SOMEBODY SAYS "I CAN'T PAY IT ALL"
+When: the same day they write, if possible. They've done the hard part.
+
+Subject: Re: Invoice [number]
+
+Hi [name],
+
+Thank you for telling me. That helps a lot.
+
+Here's what I suggest for the [amount]:
+
+- [part 1] on [date]
+- [part 2] on [date]
+- [part 3] on [date]
+
+Does that work for you? A "yes" is all I need. If it doesn't, change the numbers or dates to what you can really manage and send it back.
+
+[How to pay]
+
+Thank you,
+[your name], for [shop]

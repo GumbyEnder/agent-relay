@@ -1,0 +1,26 @@
+[
+  {
+    "family": "Oxanium",
+    "file": "Oxanium-OFL.txt",
+    "source_url": "https://raw.githubusercontent.com/google/fonts/main/ofl/oxanium/OFL.txt",
+    "bytes": 4384,
+    "sha256": "fe17c0f2581d71b4e1ea7e636e7f4877c29223e11bb1dd1a871e8c3f2a86336b",
+    "retrieved_at": "2026-09-29T06:59:38.670569+00:00"
+  },
+  {
+    "family": "Geist",
+    "file": "Geist-OFL.txt",
+    "source_url": "https://raw.githubusercontent.com/google/fonts/main/ofl/geist/OFL.txt",
+    "bytes": 4387,
+    "sha256": "1781d2806a07d91c4edf4740b88449fab7d0eadad53f7c351b94cd4d4eb8c00f",
+    "retrieved_at": "2026-09-29T06:59:38.987239+00:00"
+  },
+  {
+    "family": "GeistMono",
+    "file": "GeistMono-OFL.txt",
+    "source_url": "https://raw.githubusercontent.com/google/fonts/main/ofl/geistmono/OFL.txt",
+    "bytes": 4387,
+    "sha256": "1781d2806a07d91c4edf4740b88449fab7d0eadad53f7c351b94cd4d4eb8c00f",
+    "retrieved_at": "2026-09-29T06:59:39.262444+00:00"
+  }
+]

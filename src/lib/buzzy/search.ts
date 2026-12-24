@@ -20,16 +20,12 @@ const ENDPOINT = "https://api.search.brave.com/res/v1/web/search";
  * deployment can point at its own gateway later.
  */
 function endpoint(): string {
-  const override = (process.env.BZ_BRAVE_URL ?? "").trim();
-  return override || ENDPOINT;
+  return env("BZ_BRAVE_URL") || ENDPOINT;
 }
 
 /**
- * Read at CALL time, not module load.
- *
- * Capturing the key at import meant a credential resolved after boot (a BYOK key
- * saved by the user, a desktop store) never took effect until a restart, and a
- * key cleared in the store kept working for the life of the process.
+ * Read at CALL time, not module load: a key saved or cleared in the desktop app must
+ * take effect, not wait for the life of the process.
  */
 function braveKey(): string {
   return env("BZ_BRAVE_KEY");
@@ -39,7 +35,7 @@ function braveKey(): string {
  * OUR search. The Brave key never leaves the server: a desktop install gets a
  * short-lived, search-scoped token instead and calls our gateway, which is the only
  * thing that holds the real key. BYOK always wins — a user who brought their own key
- * goes straight to Brave and never touches our quota.
+ * goes straight to Brave and never touches our quota. The website sets neither.
  */
 function gatewayUrl(): string {
   return env("BZ_SEARCH_GATEWAY_URL").replace(/\/+$/, "");
@@ -59,7 +55,7 @@ export function searchNeedsReconnect(): boolean {
 }
 
 export function searchAvailable(): boolean {
-  return braveKey() !== "" || (gatewayUrl() !== "" && managedToken() !== "");
+  return searchProvider() !== null;
 }
 
 /** Which provider would serve a search right now. */
@@ -104,38 +100,35 @@ function plain(html: string): string {
  */
 export async function webSearch(
   query: string,
-  opts?: { count?: number; freshness?: string },
+  opts?: { count?: number; freshness?: string; signal?: AbortSignal },
 ): Promise<SearchResult> {
   const q = String(query || "").trim().slice(0, 400);
   if (!q) return { ok: false, query: q, results: [], error: "empty query" };
-  const key = braveKey();
-  const managed = key === "" ? managedToken() : "";
-  if (!key && !(managed && gatewayUrl())) {
-    return { ok: false, query: q, results: [], error: "search is not configured" };
-  }
+  const provider = searchProvider();
+  if (!provider) return { ok: false, query: q, results: [], error: "search is not configured" };
 
   const count = Math.max(1, Math.min(10, Math.round(opts?.count ?? 5)));
-  // Two routes to the same payload: our own key direct, or our gateway with a
-  // short-lived token when the user is on BeeZilla search.
-  const url = new URL(managed ? gatewayUrl() : endpoint());
+  // Two routes to the same payload: a Brave key direct, or our gateway with a
+  // short-lived token when the person is on BeeZilla search.
+  const url = new URL(provider === "beezilla" ? gatewayUrl() : endpoint());
   url.searchParams.set("q", q);
   url.searchParams.set("count", String(count));
   url.searchParams.set("safesearch", "moderate");
   url.searchParams.set("text_decorations", "false");
   if (opts?.freshness) url.searchParams.set("freshness", opts.freshness);
 
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-    "Accept-Encoding": "gzip",
-  };
-  if (managed) headers.Authorization = `Bearer ${managed}`;
-  else headers["X-Subscription-Token"] = key;
-
   try {
+    // CR-65 (#743): the search is dropped when the person leaves, and still
+    // gives up on its own after 8 s when they have not.
+    const signal = opts?.signal ? AbortSignal.any([AbortSignal.timeout(8000), opts.signal]) : AbortSignal.timeout(8000);
     const res = await fetch(url.toString(), {
       method: "GET",
-      headers,
-      signal: AbortSignal.timeout(8000),
+      headers: {
+        Accept: "application/json",
+        "Accept-Encoding": "gzip",
+        ...(provider === "beezilla" ? { Authorization: `Bearer ${managedToken()}` } : { "X-Subscription-Token": braveKey() }),
+      },
+      signal,
     });
     if (!res.ok) {
       const body = await res.text().catch(() => "");
@@ -165,7 +158,12 @@ export async function webSearch(
       ok: false,
       query: q,
       results: [],
-      error: err instanceof Error && err.name === "TimeoutError" ? "search timed out" : "search failed",
+      error:
+        err instanceof Error && err.name === "AbortError"
+          ? "search stopped"
+          : err instanceof Error && err.name === "TimeoutError"
+            ? "search timed out"
+            : "search failed",
     };
   }
 }

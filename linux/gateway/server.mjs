@@ -108,6 +108,7 @@ const readSessionId = (req, secure) => readCookie(req, SESSION_COOKIES[Number(se
 
 function requestPath(req, origin) {
   const raw = req.url;
+  // eslint-disable-next-line no-control-regex -- deliberate: an address with control bytes is turned down
   if (!raw?.startsWith("/") || raw.startsWith("//") || /[\\\x00-\x20\x7f]/.test(raw)) return null;
   try { return new URL(raw, origin); } catch { return null; }
 }

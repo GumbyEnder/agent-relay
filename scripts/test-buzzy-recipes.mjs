@@ -7,7 +7,7 @@
  *     statements + discovery + output/audience/success checklist + permitted
  *     sources/tools + output contract + domain checks + boundary)
  *  2. No permitted tool can send/submit/file (boundary is structural)
- *  3. POST /recipes/:id/start creates a Discovering job carrying the recipe,
+ *  3. POST /recipes/:id/start creates a Not started job carrying the recipe,
  *     output contract and boundary
  *  4. Boundary-check BLOCKS a draft that crosses the recipe's line, and passes
  *     a clean draft — the boundary is enforced, not merely documented
@@ -81,10 +81,24 @@ console.log(`base=${BASE} run=${run}`);
 // ── catalogue ───────────────────────────────────────────────────────────
 let r = await api(cookieA, "GET", "/api/buzzy/recipes");
 const recipes = r.json?.recipes ?? [];
+// The catalogue ships twelve configured recipes now; BZ-J04..J11 named eight.
+// Assert the eight this harness actually exercises are present, and leave room
+// for the catalogue to grow — an exact count here fails on every new recipe and
+// hides the checks that matter.
+const BZ_J_RECIPES = [
+  "quote-comparison",
+  "complaint-resolution",
+  "meeting-action-pack",
+  "bookkeeping-prep",
+  "campaign-brief",
+  "people-ops-paperwork",
+  "grants-rfp",
+  "dispute-paperwork",
+];
 check(
-  "BZ-J04..J11 eight recipes are exposed",
-  r.status === 200 && recipes.length === 8,
-  `got ${recipes.length}`,
+  "BZ-J04..J11 the eight recipes under test are exposed",
+  r.status === 200 && BZ_J_RECIPES.every((id) => recipes.some((x) => x.id === id)),
+  `got ${recipes.length}: ${recipes.map((x) => x.id).join(",")}`,
 );
 check(
   "BZ-J04..J11 four universal statements are declared once, up front",
@@ -158,8 +172,8 @@ for (const rec of recipes) {
   const jobId = r.json?.job?.id;
   started.push({ id: rec.id, jobId });
   check(
-    `${rec.id}: start creates a Discovering job with its recipe + contract + boundary`,
-    r.status === 201 && r.json?.job?.recipe === rec.id && r.json?.job?.status === "Discovering" &&
+    `${rec.id}: start creates a Not started job with its recipe + contract + boundary`,
+    r.status === 201 && r.json?.job?.recipe === rec.id && r.json?.job?.status === "Not started" &&
       (r.json?.outputContract ?? []).length > 0 && typeof r.json?.boundary === "string" && r.json?.firstQuestion,
     JSON.stringify(r.json).slice(0, 250),
   );

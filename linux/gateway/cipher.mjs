@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 import { closeSync, constants, fchmodSync, fstatSync, linkSync, lstatSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const VERSION = 1;
@@ -33,6 +33,8 @@ export function loadCipher({ keyFile }) {
 
   return {
     encrypted: true,
+    // A secret of its own for one use, made from the key and not the key itself.
+    secretFor(use) { return createHmac("sha256", key).update("beezilla:" + use).digest("base64url"); },
     encrypt(value) {
       // Reusing a GCM nonce with the same key can expose both saved credentials.
       const iv = randomBytes(IV_BYTES);

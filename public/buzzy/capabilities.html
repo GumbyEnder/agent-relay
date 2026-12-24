@@ -10,7 +10,7 @@
     --bz-bg: #0d0d0d;
     --bz-card: #151515;
     --bz-line: #242424;
-    --bz-yellow: #ffd40d;
+    --bz-yellow: var(--bz-accent);
     --bz-text: #f2f2f2;
     --bz-muted: #8d8d8d;
     --bz-bad: #ff6b6b;
@@ -39,8 +39,11 @@
   .cap-label { font-weight: 600; font-size: 0.95rem; }
   .cap-detail { color: var(--bz-muted); font-size: 0.83rem; margin-top: 0.15rem; font-variant-numeric: tabular-nums; }
   h2 { font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--bz-muted); margin: 1.7rem 0 0.6rem; }
-  table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
-  th, td { text-align: left; padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--bz-line); }
+  /* A phone: five columns of tool/gate/cost/budget/state have a wider min-content
+     than a 360px screen, so the table pushed 121px past the right edge (CR-13).
+     Fixed layout + anywhere-wrapping keeps every cell inside the card. */
+  table { width: 100%; border-collapse: collapse; font-size: 0.84rem; table-layout: fixed; }
+  th, td { text-align: left; padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--bz-line); overflow-wrap: anywhere; word-break: break-word; }
   th { color: var(--bz-muted); font-weight: 500; }
   td.num { font-variant-numeric: tabular-nums; color: var(--bz-muted); }
   .stamp { color: var(--bz-muted); font-size: 0.75rem; margin-top: 1.4rem; }
@@ -51,9 +54,10 @@
 <header class="top">
   <nav id="bzNav">
     <a href="/buzzy/talk" data-nav="talk">Talk</a>
-    <a href="/buzzy/library" data-nav="library" target="_blank" rel="noopener">Library</a>
+    <a href="/buzzy/sketch" data-nav="sketch">Sketch</a>
+    <a href="/buzzy/studio" data-nav="studio">Studio</a>
+    <a href="/buzzy/library" data-nav="library">Library</a>
     <a href="/buzzy/capabilities" data-nav="capabilities">Capabilities</a>
-      <a href="/buzzy/sketch" data-nav="sketch">Sketch</a>
     <a href="/buzzy/memory" data-nav="memory">Memory</a>
     <a href="/buzzy/experts" data-nav="experts">Experts</a>
     <a href="/buzzy/recipes" data-nav="recipes">Recipes</a>
@@ -102,25 +106,12 @@
     });
 </script>
 <script id="caps-account">
-  /* The header ships a Sign in link as the no-JS fallback. Every other page
-   * replaces it with the signed-in name; this page never did, so a signed-in
-   * owner read "Sign in" next to their own capabilities. Deliberately not
-   * common.js: that script also gates signed-out visitors off the page, and this
-   * page answers "what does this build do" for anyone — it just must not lie
-   * about who is looking at it. */
-  (function () {
-    fetch("/api/auth/get-session", { credentials: "same-origin" })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (s) {
-        var u = s && s.user;
-        var link = document.getElementById("accountLink");
-        if (!u || !u.name || !link) return;
-        link.textContent = u.name;
-        link.removeAttribute("href");
-        link.style.cursor = "default";
-      })
-      .catch(function () { /* stay as the fallback */ });
-  })();
+  /* Retired: the chrome owns identity now. This block used to replace the header's
+   * "Sign in" with the signed-in name after /api/auth/get-session, but the chrome
+   * paints the name from its cached identity first and this page's link is the
+   * chrome's link — this script removed its href and set cursor:default, which
+   * killed the link to /buzzy/profile. The served nav link ships EMPTY (a skeleton)
+   * and nav.js paints it, so there is nothing left for this page to do. */
 </script>
 </body>
 </html>

@@ -1,0 +1,22 @@
+{
+  "title": "Board fold — FINAL; future character likeness and laptop head-up refinement",
+  "status": "user-approved final for current task",
+  "approved_on": "2026-09-07",
+  "file": "Board-fold-FINAL--character-refinement-deferred.png",
+  "source": "~/.codex/generated_images/01a0695e-0a0d-7370-b679-95a167f25588/exec-520881c7-17f9-42a8-8d70-f6125953fb31.png",
+  "sha256": "58b45a79f8105cc68e93c114374193b9db891f42e9adddb663a6987af1140590",
+  "bytes": 1601465,
+  "dimensions": [
+    1672,
+    941
+  ],
+  "original_bytes_identical": true,
+  "approved_materials": "Chrome-silver task cards on carbon-black backboard",
+  "deferred_changes": [
+    "Match the original character sheet more closely: enlarge the black face screen relative to the head; reduce excessive white head/shell mass.",
+    "Bottom-left character should face the silver/chrome laptop with head raised, not bowed excessively downward. Preserve attention toward the laptop.",
+    "Preserve the original character except remove the small chest bee/B emblem; a small residual mark is visible in this accepted image."
+  ],
+  "instruction": "Do not regenerate or modify this approved image now. Character corrections are deferred until the user resumes them.",
+  "review": "Main viewed native image AND saved final copy. Byte-for-byte comparison, dimensions and SHA-256 verified. Finder metadata comment independently read back; adding metadata did not change image bytes."
+}

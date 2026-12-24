@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>BeeZilla desktop checks</title>
+<style>
+  :root {
+    --bg: #f7f6f2;
+    --surface: #ffffff;
+    --text: #1d1d1f;
+    --muted: #66666c;
+    --line: #e4e2dc;
+    --accent: #2563d6;
+    --accent-soft: #e9f0fc;
+    --warn: #b45f06;
+    --warn-soft: #fdf1e1;
+    --ok: #1f7a4d;
+    --bad: #b42318;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151517;
+      --surface: #1e1e21;
+      --text: #f1f1f3;
+      --muted: #a3a3aa;
+      --line: #303035;
+      --accent: #7ba6ff;
+      --accent-soft: #1b2740;
+      --warn: #ffb24d;
+      --warn-soft: #33260f;
+      --ok: #6fd39a;
+      --bad: #ff8a80;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 18px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 56px 20px 72px; }
+  header { margin-bottom: 36px; }
+  h1 { font-size: 2.3rem; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 12px; }
+  .lede { font-size: 1.2rem; color: var(--muted); margin: 0; }
+  .updated { font-size: 0.85rem; color: var(--muted); margin: 14px 0 0; }
+  h2 { font-size: 1.35rem; margin: 0 0 14px; }
+  section { margin: 0 0 44px; }
+  .key { background: var(--accent-soft); border-radius: 16px; padding: 22px 26px; }
+  .key ul { margin: 0; padding-left: 1.2em; }
+  .key li + li { margin-top: 10px; }
+  .rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .row {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 14px 18px;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 2px 16px;
+    align-items: baseline;
+  }
+  .row strong { font-size: 1.02rem; }
+  .row .when { color: var(--muted); font-size: 0.9rem; white-space: nowrap; }
+  .row .note { grid-column: 1 / -1; color: var(--muted); font-size: 0.95rem; }
+  .pass { color: var(--ok); font-weight: 600; }
+  .fix { color: var(--warn); font-weight: 600; }
+  .stop { color: var(--bad); font-weight: 600; }
+  .ask { counter-reset: ask; list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .ask li {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-left: 4px solid var(--warn);
+    border-radius: 10px;
+    padding: 14px 18px;
+  }
+  .ask li span { color: var(--muted); display: block; font-size: 0.95rem; margin-top: 2px; }
+  details { border-top: 1px solid var(--line); padding: 18px 0 4px; }
+  details + details { margin-top: 0; }
+  summary { cursor: pointer; font-weight: 600; }
+  details > * + * { margin-top: 12px; }
+  details ul { margin: 0; padding-left: 1.2em; }
+  details li + li { margin-top: 8px; }
+  pre {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px 14px;
+    font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  code { font: 0.92em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .note-box { background: var(--warn-soft); border-left: 4px solid var(--warn); border-radius: 8px; padding: 12px 16px; }
+  a { color: var(--accent); }
+  @media (max-width: 600px) {
+    body { font-size: 17px; }
+    main { padding-top: 32px; }
+    h1 { font-size: 1.85rem; }
+    .row { grid-template-columns: 1fr; }
+    .row .when { white-space: normal; }
+  }
+  @media print {
+    body { background: #fff; color: #000; }
+    .key, .row, .ask li { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>BeeZilla desktop checks</h1>
+    <p class="lede">Full checks of the desktop app branch, run on this Mac. Typecheck and build pass. The test suite passes after one small fix that is not committed yet. The desktop app is not ready to release.</p>
+    <p class="updated">Updated 13 November 2026</p>
+  </header>
+
+  <section class="key">
+    <h2>What matters</h2>
+    <ul>
+      <li>The desktop app's dependency lock file was out of sync, so the install refused to run. I repaired it by adding 32 entries. No existing package version changed. It needs your review before it is committed.</li>
+      <li>The desktop app still uses Electron 32, which runs Node 20. The web app needs Node 22 or newer. Electron should be upgraded. The newest release is 45.3.2.</li>
+      <li>Electron's program does not install with a normal install here. npm 11 blocks its install script, and running it by hand stalls on this Mac's Node 26. Node 22 is the likely fix, but I have not confirmed it.</li>
+      <li>The release installer refuses to build without the production publisher keys. That is by design, and it cannot run on this Mac.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Results</h2>
+    <ul class="rows">
+      <li class="row"><strong>Install web app dependencies</strong><span class="pass">Pass</span><span class="when">9 s</span></li>
+      <li class="row"><strong>Typecheck</strong><span class="pass">Pass</span><span class="when">13 s</span></li>
+      <li class="row"><strong>Build</strong><span class="pass">Pass</span><span class="when">13 s</span></li>
+      <li class="row"><strong>Full test suite</strong><span class="fix">Pass after one fix</span><span class="when">128 s</span><span class="note">The fix is not committed. Before it, the suite failed on timing in the desktop lifecycle tests.</span></li>
+      <li class="row"><strong>Install desktop app dependencies</strong><span class="fix">Fixed, then pass</span><span class="when">18 s</span><span class="note">The first try failed in 2 seconds because the lock file was out of sync.</span></li>
+      <li class="row"><strong>Electron program in the desktop app</strong><span class="stop">Not installed by a normal install</span><span class="when">Version checked separately</span><span class="note">The official download is intact. The version check came from that same download, unpacked in a scratch folder.</span></li>
+      <li class="row"><strong>Build the desktop runtime</strong><span class="pass">Pass, 426 MB</span><span class="when">13 s</span></li>
+      <li class="row"><strong>Build the release installer</strong><span class="stop">Stops by design</span><span class="when">6 s</span><span class="note">It needs the production publisher keys, which this Mac does not have.</span></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Decisions for you</h2>
+    <ol class="ask">
+      <li>Review the lock file change, which adds 32 packages. Nothing is committed yet.<span>I would commit it on its own, together with the size-report fix.</span></li>
+      <li>Approve the Electron upgrade. Electron 32 runs Node 20, and the web app needs Node 22. Electron 45.3.2 is the newest.<span>Upgrading means regenerating the lock file under Node 22 and retesting the packaged app.</span></li>
+      <li>Decide whether the desktop install may run Electron's install script. npm 11 blocks it by default.<span>Allowing it is a policy change, so it is your call.</span></li>
+      <li>Decide whether to loosen two timing limits in the desktop lifecycle test.<span>I left them as they are, because changing them changes what the test checks.</span></li>
+    </ol>
+  </section>
+
+  <details>
+    <summary>What failed and why</summary>
+    <ul>
+      <li><strong>Test suite, first run.</strong> One desktop lifecycle test waited 3 seconds for a server to report ready. On this overloaded machine, it did not. A rerun failed a different lifecycle test on a 1.5 second timing check. The same file passed three times when run alone. The fix runs the four desktop test files one at a time (<code>package.json</code>, line 73). No limits were loosened.
+        <pre>✖ separate server stays owned through cancellation before runtime.json exists
+  AssertionError [ERR_ASSERTION]: server installs its flush handler before cancellation
+
+✖ startup failure is prompt, cleans up and can be retried (2506ms)
+  assert.ok(Date.now() - started &lt; 1500)   at scripts/test-desktop-lifecycle.mjs:232</pre>
+        Also, a cancel handler at <code>scripts/test-desktop-lifecycle.mjs</code> lines 164, 187 and 205 is not handled when a test fails, so its error spills into another test. This is a test-hygiene issue and I did not change it.
+      </li>
+      <li><strong>Desktop install.</strong> The lock file did not list the packages that the installer tool needs.
+        <pre>npm error code EUSAGE
+npm error Missing: electron-builder-squirrel-windows@25.1.8 from lock file
+npm error Missing: archiver@5.3.2 from lock file   (32 lines in total)</pre>
+        I regenerated the lock with npm. It added 32 entries and removed none. The only existing entry that changed is <code>core-util-is</code>, which lost its optional flag because the new packages need it.
+      </li>
+      <li><strong>Electron program.</strong> npm 11 skipped Electron's install script.
+        <pre>npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn install-scripts   electron@32.3.3 (postinstall: node install.js)</pre>
+        Running that script by hand also failed. On this Mac's Node 26.7.0, the unpacking step stops after the first file and exits without an error. The download itself is fine. Its checksum matches the package's list. I have not tested Node 22.
+      </li>
+      <li><strong>Size report.</strong> The desktop build reported 0 MB. macOS's <code>du</code> rejects the flag it used, and the error was hidden. Fixed. The real size is 426 MB.</li>
+      <li><strong>Release installer.</strong> It refuses to build because the publisher key list is empty. A real release needs the production keys through <code>BZ_RECIPE_PUBLISHER_FILE</code>. A Windows installer built from this Mac was not attempted.</li>
+    </ul>
+  </details>
+
+  <details>
+    <summary>What I changed (not committed)</summary>
+    <ul>
+      <li><code>desktop/package-lock.json</code>: regenerated to include the 32 missing entries.</li>
+      <li><code>desktop/dist.mjs</code>: the size report now works on macOS.</li>
+      <li><code>package.json</code>: the four desktop test files run one at a time.</li>
+    </ul>
+    <pre>3 files changed, 412 insertions(+), 6 deletions(-)</pre>
+    <p>Generated folders that git ignores were also created: <code>node_modules</code>, <code>desktop/node_modules</code>, <code>desktop/stage</code>, <code>.output</code>, <code>.data</code> and <code>src/lib/private</code>.</p>
+  </details>
+
+  <details>
+    <summary>Versions</summary>
+    <ul>
+      <li>Desktop app Electron: 32.3.3, which runs Node 20.18.1 and Chrome 128.</li>
+      <li>Electron installer tool (electron-builder): 25.1.8.</li>
+      <li>Newest Electron on npm: 45.3.2, published 13 November 2026. The newest older lines are 44.11.3 and 43.8.10.</li>
+      <li>The repo's own note in <code>docs/DESKTOP-PARITY-2026-11-13.md</code> says the same: Electron 32 embeds Node 20, is end-of-support, and needs upgrading.</li>
+      <li>My understanding is that Electron 35 was the first release to bundle Node 22. I could not confirm that offline.</li>
+    </ul>
+  </details>
+
+  <details>
+    <summary>Next steps</summary>
+    <ul>
+      <li>Review and commit the lock file change and the size-report fix together.</li>
+      <li>Upgrade Electron to a current major. Check the bundled Node version and the installer tool version, then regenerate the lock under Node 22.</li>
+      <li>Set the install-script policy for Electron, or document that a plain install does not produce a working Electron.</li>
+      <li>Check whether the unpacking stall is specific to Node 26 by running the same install under Node 22.</li>
+      <li>Fix the test hygiene in the lifecycle test: handle the cancel promise on failure. Then decide on the two timing limits.</li>
+      <li>Run the release installer only with the production publisher keys, and test the Windows installer on Windows or a CI runner.</li>
+      <li>Run the full suite again on a quiet machine to confirm a clean run.</li>
+    </ul>
+  </details>
+
+  <details>
+    <summary>Full findings file</summary>
+    <p>The complete write-up, with every step's log and command output, is saved here:</p>
+    <pre>(a temporary folder)</pre>
+  </details>
+</main>
+</body>
+</html>

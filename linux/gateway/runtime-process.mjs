@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 
 export function redactRuntimeLine(value) {
+  // eslint-disable-next-line no-control-regex -- deliberate: matches control bytes so they can be stripped
   let line = String(value).replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, " ");
   const secrets = Object.entries(process.env)
     .filter(([name, secret]) => /^(?:BZ_.*KEY|.*TOKEN|BZ_PROXY_SECRET$)/i.test(name)

@@ -72,6 +72,7 @@ export function createBridge({
 
     // Diagnostics sometimes include a provider error or transcript. Do not
     // persist credential-bearing messages, transcript text, or forged log lines.
+    // eslint-disable-next-line no-control-regex -- deliberate: matches control bytes so they can be stripped
     let line = message.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, " ");
     if (/\b(?:authorization|cookie|password|secret|api[-_ ]?key|access[-_ ]?token|session[-_ ]?id)\b|\b(?:token|key|code)\s*[:=]|\bBearer\s|\bbz1\.[\w.-]+|\b(?:sk[-_]|BSA|bzd_)[A-Za-z0-9_-]{5,}|\b[A-Z0-9]{4,5}-[A-Z0-9]{4,5}\b|(?<![\w-])[\w-]{43}(?![\w-])|\b[0-9a-f]{64}\b/i.test(line)) {
       line = "Credential details omitted.";

@@ -65,7 +65,10 @@ function tcpReachable(port) {
   return new Promise((done) => {
     const sock = connect(port, HOST);
     const finish = (ok) => {
-      try { sock.destroy(); } catch {}
+      // The socket may already be closed by the failing connect; destroying twice is harmless.
+      try { sock.destroy(); } catch {
+        /* already gone */
+      }
       done({ ok });
     };
     sock.setTimeout(1200);
@@ -147,6 +150,24 @@ console.log(
 // useless. The window receives it via preload; the CLI reads runtime.json.
 const localToken = randomBytes(32).toString("base64url");
 
+// What the runtime locks away in its database (the Hive's one-time keys and Honey Drops, the key of a
+// linked computer) is sealed with a secret (src/lib/buzzy/userKeys.ts). Without one of its own it would
+// be the same well-known word on every computer, so this computer makes one, once, and keeps it beside its data.
+function sealSecret() {
+  const set = (process.env.BZ_KEY_SEAL_SECRET ?? "").trim();
+  if (set) return set;
+  const file = join(dir, "seal.key");
+  try {
+    const kept = readFileSync(file, "utf8").trim();
+    if (kept) return kept;
+  } catch {
+    /* the first start: there is none yet */
+  }
+  const made = randomBytes(32).toString("base64url");
+  writeFileSync(file, made + "\n", { mode: 0o600 });
+  return made;
+}
+
 const child = spawn(process.execPath, [entry], {
   cwd: ROOT,
   env: {
@@ -154,6 +175,7 @@ const child = spawn(process.execPath, [entry], {
     BZ_RUNTIME: "local",
     BZ_DATA_DIR: dir,
     BZ_LOCAL_TOKEN: localToken,
+    BZ_KEY_SEAL_SECRET: sealSecret(),
     ...(search && search.provider === "beezilla"
       ? { BZ_SEARCH_TOKEN: search.token, BZ_SEARCH_GATEWAY_URL: search.gateway }
       : search
@@ -212,7 +234,9 @@ function stop(signal) {
   stopping = true;
   try {
     rmSync(runtimeFile, { force: true });
-  } catch {}
+  } catch {
+    /* the runtime file is best-effort: a stale one only makes the next start wait */
+  }
   child.kill(signal === "SIGINT" ? "SIGINT" : "SIGTERM");
   // PGLite needs a moment to flush; do not SIGKILL on a normal stop.
   setTimeout(() => process.exit(0), 3000).unref();
@@ -225,7 +249,9 @@ for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
 child.on("exit", (code) => {
   try {
     rmSync(runtimeFile, { force: true });
-  } catch {}
+  } catch {
+    /* same as shutdown: best-effort, the path is rebuilt on next boot */
+  }
   process.exit(code ?? 0);
 });
 

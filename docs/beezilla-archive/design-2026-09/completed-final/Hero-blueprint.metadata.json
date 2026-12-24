@@ -1,0 +1,23 @@
+{
+  "title": "Approved hero blueprint — robot excluded; latest written priorities win",
+  "layout_copy_cables_header": "~/Documents/ChatGPT/BeeZilla/hero-oxanium-character-refinements-2026-09-07-work/references/07-approved-layout-cables.png",
+  "macro_split_authority": "~/Documents/ChatGPT/BeeZilla/hero-oxanium-character-refinements-2026-09-07-work/references/09-approved-split-shape.png",
+  "stance_only_not_identity": "~/Documents/ChatGPT/BeeZilla/hero-oxanium-character-refinements-2026-09-07-work/references/08-stance-only.png",
+  "effects_waveform_headline_scale_only": "~/Documents/ChatGPT/BeeZilla/hero-oxanium-character-refinements-2026-09-07-work/references/10-old-effects-waveform-only.png",
+  "character_identity": "~/Documents/ChatGPT/BeeZilla/hero-oxanium-character-refinements-2026-09-07-work/references/01-original-character-sheet.png",
+  "font": "Oxanium only",
+  "required_changes": [
+    "Original-sheet robot without chest emblem",
+    "Confident extended arm directing attention toward single glowing CTA",
+    "Exactly six-sided point-up icon holders",
+    "Large waveform and headline scale",
+    "Gold/grey technical detail near divide and in unused area beneath hand; white reading field remains clean"
+  ],
+  "excluded_from_approval": [
+    "Robot likeness in layout/stance references",
+    "Older obsolete copy, older logo and font",
+    "Older small-tile-chain macro split",
+    "Older textured CTA"
+  ],
+  "website_changed": false
+}

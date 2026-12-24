@@ -1,0 +1,349 @@
+/* The Hive page (hive.html, hive.js; issue #874).
+ *
+ * Two colours carry the page, and they say it in shape and in words as well, never in colour alone:
+ *   a NEED is blue and an empty cell: something is missing ("You need")
+ *   a HAVE is violet and a full cell: there is something to give ("You have")
+ * They are the brain's blue and violet. Green, yellow and red stay the three privacy modes'
+ * (docs/BEEZILLA-SCREEN-RULES.md); the page's accent marks only what the person can press or is
+ * being waited for: every button is that one colour or an outline, never a blue or violet one
+ * ("why are you using blue in the first place for this button?", owner).
+ *
+ * Things that belong together fold into each other (owner, 2026-12-23): a talk's cell touches the
+ * need or have it is about, and on a phone its top takes in the point of the cell above it.
+ *
+ * Big for low vision: nothing to read is under 16px, nothing to press is under 44px.
+ * Sizes follow the room the page has (@container), not the window: the agents' panel can take 300px.
+ */
+
+.hv {
+  --hv-need: #4DA3FF; --hv-need-soft: #A5D0FF; --hv-need-fill: #0A1a2C;
+  --hv-have: #A78BFA; --hv-have-soft: #E2D9FF; --hv-have-fill: #4A35A0;
+  --hv-panel: #141414; --hv-deep: #0C0C0C; --hv-line: #2E2E2E; --hv-text: #F5F5F5; --hv-soft: #C8C8C8;
+  --hv-act: var(--bz-accent, #ffc107); --hv-act-ink: var(--bz-accent-ink, #141414); --hv-act-text: var(--bzag-text, var(--bz-accent, #ffc107));
+  --hv-hex: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #E8E8E8; background: #0A0A0A; margin: 0; -webkit-font-smoothing: antialiased; }
+.hv, .hv * { box-sizing: border-box; }
+.hv { display: block; padding: 26px 24px 8rem; color: var(--hv-text); font-size: 17px; line-height: 1.5; }
+.hv-in { container: hv / inline-size; max-width: 1240px; margin: 0 auto; }
+.hv [hidden] { display: none !important; }
+:where(.hv) :where(h1, h2, h3, p, ul) { margin: 0; padding: 0; }
+.hv h2 { font-size: 1.45rem; line-height: 1.25; font-weight: 750; letter-spacing: -0.01em; color: #fff; }
+.hv ul { list-style: none; }
+.hv svg { display: block; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: square; stroke-linejoin: miter; }
+.hv-sec { margin-top: 56px; }
+.hv-sec > h2 { margin-bottom: 18px; }
+
+/* ── Buttons (their stretched hexagon comes from shapes.css) ── */
+.hv .btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 8px 18px;
+  font: inherit; font-size: 1.05rem; font-weight: 700; line-height: 1.25; text-align: center; text-decoration: none; cursor: pointer;
+  border: 2px solid var(--hv-act); background: var(--hv-act); color: var(--hv-act-ink);
+}
+.hv .btn:hover:not(:disabled) { border-color: var(--bz-hover-line, #fff); }
+.hv .btn.alt { border-color: #5A5A5A; background: transparent; color: var(--hv-text); }
+.hv .btn.alt:hover:not(:disabled) { border-color: #9A9A9A; background: #1E1E1E; }
+.hv .btn.link { min-height: 44px; border: 0; background: transparent; color: var(--hv-soft); font-weight: 600; font-size: 1rem; text-decoration: underline; text-underline-offset: 4px; }
+.hv .btn.link:hover:not(:disabled) { color: #fff; background: #1E1E1E; }
+.hv .btn:disabled { opacity: .6; cursor: default; }
+.hv .btn svg { width: 20px; height: 20px; flex: 0 0 auto; }
+
+/* ── Faces: the real art, cropped to the head so two of them are the same size ── */
+.hv-face { position: relative; display: block; flex: 0 0 auto; width: var(--s, 44px); height: var(--s, 44px); }
+.hv-face img { position: absolute; max-width: none; pointer-events: none; user-select: none; }
+.hv-face.is-me img { width: 142%; height: 142%; left: -21%; top: -20%; }
+.hv-face.is-them img { width: 122%; height: 122%; left: -11%; top: -21%; filter: grayscale(1) brightness(.86); }
+
+/* ── 1. What is going on ── */
+.hv-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "scene say honey" "scene say fix"; column-gap: 28px; row-gap: 12px; align-items: center; }
+.hv-scene { grid-area: scene; display: flex; flex-wrap: wrap; gap: 2px; --s: 84px; }
+.hv-scene:empty { display: none; }
+.hv-hex { position: relative; flex: 0 0 auto; display: grid; place-items: center; width: var(--s); height: calc(var(--s) * 1.1547); clip-path: var(--hv-hex); background: var(--edge, #3C3C3C); }
+.hv-hex::before { content: ""; position: absolute; inset: 3px; clip-path: inherit; background: var(--fill, #131313); }
+.hv-hex > * { position: relative; }
+.hv-hex.is-me { --edge: var(--hv-act); }
+.hv-hex .hv-face { --s: 50px; }
+.hv-hex.is-lock { --edge: #FF8A80; color: #FF8A80; }
+.hv-hex.is-lock svg { width: 34px; height: 34px; }
+.hv-hex.is-more { font-weight: 800; font-size: 1.15rem; color: var(--hv-soft); }
+.hv-say { grid-area: say; min-width: 0; }
+.hv-say h1 { font-size: 2.2rem; line-height: 1.18; font-weight: 800; letter-spacing: -0.02em; color: #fff; text-wrap: balance; }
+.hv-say p { margin-top: 6px; font-size: 1.2rem; color: var(--hv-soft); }
+.hv-say p:empty { display: none; }
+.hv-fix { grid-area: fix; justify-self: end; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.hv-fix:empty { display: none; }
+.hv-top.is-off { grid-template-areas: "scene say honey" "scene fix fix"; }
+.hv-top.is-off .hv-fix { justify-self: start; align-items: flex-start; }
+.hv-top.is-off .hv-fix .btn { min-height: 60px; font-size: 1.15rem; }
+.hv-honey { grid-area: honey; justify-self: end; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--hv-text); text-decoration: none; font-size: 1.05rem; font-weight: 700; }
+.hv-honey:hover { text-decoration: underline; text-underline-offset: 4px; }
+.hv-honey svg { width: 20px; height: 20px; color: var(--hv-act-text); }
+
+/* ── 2. A question ── */
+.hv-asks { display: grid; gap: 18px; }
+.hv-ask { display: grid; grid-template-columns: minmax(0, 1fr) 296px; column-gap: 36px; padding: 24px 26px; background: var(--hv-panel); border: 1px solid var(--hv-line); border-left: 6px solid var(--hv-act); }
+.hv-ask-kind { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 1rem; color: var(--hv-soft); }
+.hv-risk { display: inline-flex; align-items: center; gap: 8px; }
+.hv-risk svg { width: 30px; height: 34px; }
+.hv-risk text { fill: #fff; stroke: none; font: 800 15px Inter, system-ui, sans-serif; }
+.hv-ask h3 { margin-top: 8px; font-size: 1.5rem; line-height: 1.28; font-weight: 750; letter-spacing: -0.01em; color: #fff; overflow-wrap: anywhere; }
+.hv-danger { margin-top: 4px; font-size: 1rem; color: #DADADA; max-width: 62ch; text-wrap: pretty; }
+.hv-ask-why { margin-top: 10px; font-size: 1.1rem; color: #DADADA; max-width: 62ch; white-space: pre-line; overflow-wrap: anywhere; }
+.hv-also { font-size: 1rem; line-height: 1.4; color: #DADADA; }
+.hv-leaves { margin-top: 18px; padding: 14px 18px; background: var(--hv-deep); border-left: 3px solid #777; }
+.hv-leaves h4 { margin: 0; font-size: 1rem; font-weight: 700; color: var(--hv-soft); }
+.hv-leaf { margin-top: 10px; }
+.hv-leaf b { display: block; font-size: 1rem; font-weight: 600; color: #AFAFAF; }
+.hv-leaf p { font-size: 1.1rem; color: #fff; white-space: pre-wrap; overflow-wrap: anywhere; }
+.hv-ask-do { display: flex; flex-direction: column; justify-content: center; gap: 12px; }
+.hv-price { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 6px; }
+.hv-price svg { flex: none; width: 34px; height: 34px; color: var(--hv-act-text); }
+.hv-price b { display: block; font-size: 1.35rem; line-height: 1.2; font-weight: 800; }
+.hv-price span { display: block; color: var(--hv-soft); font-size: 1rem; text-wrap: pretty; }
+.hv-ask .btn.yes { min-height: 64px; font-size: 1.3rem; font-weight: 800; }
+.hv-ask .btn.no { min-height: 56px; font-size: 1.15rem; }
+.hv-said { padding: 2px 0; }
+.hv-said b { display: flex; align-items: center; gap: 10px; font-size: 1.25rem; }
+.hv-said b svg { width: 26px; height: 26px; }
+.hv-said p { margin-top: 8px; color: #E2E2E2; overflow-wrap: anywhere; }
+.hv-said a { display: inline-flex; align-items: center; min-height: 44px; color: #fff; font-weight: 700; text-underline-offset: 4px; }
+
+/* ── 3. The honeycomb ──
+   hive.js packs the cells and says where each one goes (--x, --y) and how high it all is (--tall), in
+   units of --A, the width of a big cell. The words stand a little above the middle: a hexagon is
+   as wide as it gets in its middle half, and the state at the end needs that width.
+   scripts/test-sweep-hive-page.mjs reads these numbers and checks that the words fit. */
+.hv-comb { --A: 300px; position: relative; height: calc(var(--tall, 1.2) * var(--A)); }
+.hv .hv-empties { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.hv-empties path { stroke: #1D1D1D; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.hv-cell {
+  --w: calc(var(--A) * .8);
+  position: absolute; left: calc(var(--x, 0) * var(--A)); top: calc(var(--y, 0) * var(--A));
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  width: var(--w); height: calc(var(--w) * 1.1547); padding: 0 16px 22px;
+  clip-path: var(--hv-hex); background: var(--edge); color: var(--hv-text); text-align: center; cursor: grab;
+}
+.hv-cell:active { cursor: grabbing; }
+.hv-cell::before { content: ""; position: absolute; inset: var(--e, 3px); clip-path: inherit; background: var(--fill); }
+.hv-cell:hover::before { background: color-mix(in srgb, var(--fill) 88%, white); }
+.hv .hv-cell:focus-visible { outline: 0; --edge: #fff; }
+.hv-cell > * { position: relative; }
+.hv-mid { display: flex; flex-direction: column; align-items: center; min-width: 0; max-width: 100%; }
+.hv-goal { --w: var(--A); --e: 5px; padding: 0 20px 6px; }
+.is-need { --edge: var(--hv-need); --fill: var(--hv-need-fill); --tint: var(--hv-need-soft); }
+.is-have { --edge: var(--hv-have); --fill: var(--hv-have-fill); --tint: var(--hv-have-soft); }
+.hv-goal-kind { font-size: 1.05rem; line-height: 1.3; font-weight: 700; color: var(--tint); }
+.hv-goal-name { margin-top: 4px; font-size: 1.3rem; line-height: 1.24; font-weight: 700; color: #fff; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; overflow-wrap: anywhere; }
+.hv-goal-name[data-long="1"] { font-size: 1.15rem; }
+.hv-goal-name[data-long="2"] { font-size: 1.05rem; -webkit-line-clamp: 6; }
+.hv-state { margin-top: 8px; display: inline-flex; align-items: center; gap: 7px; font-size: 1rem; line-height: 1.3; font-weight: 700; color: var(--tint); }
+.hv-state svg { width: 18px; height: 18px; flex: 0 0 auto; }
+.is-you > .hv-state { padding: 3px 10px; background: var(--hv-act); color: var(--hv-act-ink); }
+.hv-talk { --fill: #151515; }
+.hv-talk.is-need { --edge: color-mix(in srgb, var(--hv-need) 62%, #0A0A0A); --fill: #151515; }
+.hv-talk.is-have { --edge: color-mix(in srgb, var(--hv-have) 62%, #0A0A0A); --fill: #151515; }
+.hv-two { display: flex; gap: 6px; --s: 38px; }
+.hv-talk-who { margin-top: 2px; font-size: 1rem; line-height: 1.3; font-weight: 700; color: var(--hv-soft); }
+.hv-talk-last { font-size: 1rem; line-height: 1.32; color: #fff; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.hv-talk .hv-state { margin-top: 5px; }
+.hv-more { padding-bottom: 0; }
+.hv-more b { font-size: 1.7rem; line-height: 1.2; }
+.hv-more span { font-size: 1.05rem; }
+/* It is over: the colour goes, the words stay as bright as they were. */
+.hv-cell.is-over { --edge: #5A5A5A; --tint: #D0D0D0; }
+.hv-goal.is-over { --fill: #1B1B1B; }
+.hv-comb + .btn { margin-top: 22px; }
+@media (prefers-reduced-motion: no-preference) {
+  .hv-cell.is-new { animation: hv-come .9s ease-out both; }
+  .hv-cell.is-moved::before { animation: hv-stir 2.4s ease-out; }
+}
+@keyframes hv-come { from { opacity: 0; transform: translateY(10px); } }
+@keyframes hv-stir { 25% { background: color-mix(in srgb, var(--edge) 55%, var(--fill)); } }
+
+/* ── 4. Ask for something yourself ── */
+.hv-acts { margin-top: 56px; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.hv-act { display: flex; flex-direction: column; gap: 14px; padding: 24px 26px 22px; background: var(--hv-panel); border: 1px solid var(--hv-line); border-top: 6px solid var(--edge); }
+.hv-act textarea { width: 100%; min-height: 84px; padding: 12px 14px; font: inherit; font-size: 1.15rem; line-height: 1.45; color: #fff; background: #0A0A0A; border: 2px solid #4A4A4A; resize: vertical; }
+.hv-act textarea::placeholder { color: #9A9A9A; }
+.hv-act .btn { align-self: flex-start; min-height: 54px; font-size: 1.15rem; }
+
+.hv-act h2 { font-size: 1.4rem; }
+.hv-small { font-size: 1rem; color: var(--hv-soft); }
+.hv-act-out:empty { display: none; }
+.hv-act-out .hv-ask { margin-top: 14px; grid-template-columns: minmax(0, 1fr); row-gap: 18px; padding: 18px; background: var(--hv-deep); }
+.hv-did-it { font-size: 1.1rem; font-weight: 600; color: #fff; overflow-wrap: anywhere; }
+.hv-msg { font-size: 1.05rem; color: #FFB4AB; overflow-wrap: anywhere; }
+.hv-msg:empty { display: none; }
+.hv-wait { font-size: 1.1rem; color: var(--hv-soft); }
+.hv-trouble { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; }
+.hv-trouble p { font-size: 1.1rem; }
+
+/* ── 5. Look around ── */
+.hv .hv-bar { width: 100%; min-height: 72px; justify-content: space-between; flex-wrap: wrap; gap: 2px 18px; font-size: 1.25rem; text-align: left; }
+.hv-counts { font-size: 1rem; font-weight: 600; color: var(--hv-soft); }
+.hv-counts:empty { display: none; }
+.hv-look { margin-top: 22px; display: grid; gap: 18px; }
+/* Two parts of one choice, so they fold into each other (bz-chain, shapes.css). */
+.hv-switch { margin-inline-end: auto; }
+.hv-chips { display: flex; flex-wrap: wrap; gap: 10px; }
+.hv-chips .btn { min-height: 44px; padding-block: 6px; font-size: 1rem; }
+.hv-find { display: flex; gap: 10px; }
+.hv-find input { flex: 1 1 auto; min-width: 0; min-height: 52px; padding: 8px 14px; font: inherit; font-size: 1.1rem; color: #fff; background: #0A0A0A; border: 2px solid #4A4A4A; }
+.hv-find input::placeholder { color: #9A9A9A; }
+.hv-find .btn { flex: 0 0 auto; }
+.hv-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 18px; }
+.hv-cards:empty { display: none; }
+.hv-card { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 18px 20px 20px; background: var(--hv-panel); border: 1px solid var(--hv-line); border-top: 5px solid var(--edge); cursor: grab; }
+.hv-card:active { cursor: grabbing; }
+.hv-card-by { display: flex; align-items: center; gap: 10px; --s: 34px; font-size: 1rem; font-weight: 600; color: var(--tint); }
+.hv-card h3 { font-size: 1.25rem; line-height: 1.28; font-weight: 700; color: #fff; overflow-wrap: anywhere; }
+.hv-card-body { color: #E2E2E2; white-space: pre-wrap; overflow-wrap: anywhere; }
+.hv .hv-terms { display: grid; gap: 2px; font-size: 1.1rem; font-weight: 700; color: #fff; overflow-wrap: anywhere; }
+.hv-went { color: var(--hv-soft); }
+.hv-card-do { margin-top: auto; padding-top: 6px; display: grid; gap: 10px; justify-items: start; }
+
+/* ── 6. Skills ── */
+.hv-skills { display: grid; gap: 12px; }
+.hv-skill { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; padding-right: 18px; background: var(--hv-panel); border: 1px solid var(--hv-line); }
+.hv-skill-open { padding: 16px 8px 16px 20px; min-height: 64px; cursor: grab; }
+.hv-skill-open:active { cursor: grabbing; }
+.hv-skill-open:hover b { text-decoration: underline; text-underline-offset: 4px; }
+.hv-skill-open b { display: block; font-size: 1.2rem; line-height: 1.3; color: #fff; overflow-wrap: anywhere; }
+.hv-skill-about { display: block; margin-top: 3px; color: #E2E2E2; overflow-wrap: anywhere; }
+.hv-skill-facts { display: block; margin-top: 3px; font-size: 1rem; color: var(--hv-soft); }
+.hv-skill.is-off .hv-skill-open b { color: var(--hv-soft); }
+.hv .btn.hv-onoff { min-width: 92px; }
+.hv-skill .hv-msg { grid-column: 1 / -1; padding: 0 20px 14px; }
+
+/* ── 7. Lately ── */
+.hv-did { display: grid; gap: 14px; }
+.hv-did li { padding-left: 16px; border-left: 4px solid #4A4A4A; cursor: grab; }
+.hv-did li p { font-size: 1.1rem; color: #fff; overflow-wrap: anywhere; }
+.hv-open { margin-top: 10px; }
+.hv-did li .hv-open { display: inline-flex; width: fit-content; margin-left: 14px; }
+.hv-did li span { font-size: 1rem; color: var(--hv-soft); }
+.hv-lately > .btn.link { margin-top: 10px; }
+.hv-share { margin-top: 26px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; font-size: 1.1rem; }
+
+/* ── A window over the page ── */
+.hv-back { position: fixed; inset: 0; z-index: 11000; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, .74); }
+.hv-box { position: relative; display: flex; flex-direction: column; width: min(760px, 100%); height: min(780px, 100%); min-height: 0; background: var(--hv-panel); border: 1px solid #4A4A4A; }
+.hv-box:focus { outline: 0; }
+.hv-box.is-goal, .hv-box.is-skill { height: auto; max-height: 100%; }
+.hv-box-head { flex: 0 0 auto; display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 18px 18px 14px 24px; border-bottom: 1px solid var(--hv-line); }
+.hv-box-head h2 { min-width: 0; padding-top: 6px; overflow-wrap: anywhere; }
+.hv .hv-x { flex: 0 0 auto; display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; background: #2A2A2A; color: #fff; cursor: pointer; }
+.hv .hv-x:hover { background: #444; }
+.hv-x svg { width: 24px; height: 24px; }
+.hv-box-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 24px 26px; }
+.hv-box-foot { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 24px 20px; border-top: 1px solid var(--hv-line); }
+.hv-sure { flex: 1 1 100%; font-size: 1.1rem; font-weight: 600; }
+.hv-new-number { font-size: 1.05rem; color: var(--hv-soft); }
+.hv-sides { display: flex; justify-content: space-between; gap: 14px; margin-top: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--hv-line); --s: 52px; }
+.hv-side { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.hv-side.is-me { flex-direction: row-reverse; text-align: right; }
+.hv-side b { display: block; font-size: 1.05rem; line-height: 1.25; }
+.hv-side span { font-size: 1.05rem; color: var(--hv-soft); }
+.hv-chat { display: grid; gap: 14px; margin-top: 18px; }
+.hv-line { display: flex; align-items: flex-end; gap: 8px; max-width: 88%; --s: 34px; cursor: grab; }
+.hv-line.is-me { justify-self: end; flex-direction: row-reverse; }
+.hv-bubble { min-width: 0; padding: 12px 16px; background: #262626; font-size: 1.1rem; color: #fff; overflow-wrap: anywhere; }
+.hv-line.is-me .hv-bubble { background: #123050; }
+.hv-bubble p { white-space: pre-wrap; }
+.hv-offer { margin-top: 10px; padding: 10px 14px; background: #0A0A0A; border-left: 4px solid var(--hv-act); }
+.hv-offer:nth-child(2) { margin-top: 0; }
+.hv-offer b { font-size: 1rem; color: var(--hv-soft); }
+.hv-offer p { font-weight: 700; }
+.hv-answer { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-weight: 700; }
+.hv-answer svg { width: 20px; height: 20px; }
+.hv-note { justify-self: center; max-width: 46ch; text-align: center; font-size: 1rem; color: var(--hv-soft); overflow-wrap: anywhere; }
+.hv-came { margin-top: 22px; padding: 16px 18px; background: var(--hv-deep); border: 1px solid var(--hv-line); }
+.hv-came b { display: flex; align-items: center; gap: 10px; font-size: 1.2rem; }
+.hv-came b svg { width: 22px; height: 22px; }
+.hv-came p { margin-top: 6px; font-size: 1.1rem; overflow-wrap: anywhere; }
+.hv-came .btn { margin-top: 14px; }
+.hv-kind { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; }
+.hv-kind b { font-size: 1.15rem; color: var(--tint); }
+.hv-kind .hv-state { margin-top: 0; }
+.hv-part { margin-top: 20px; }
+.hv-part h3 { font-size: 1rem; font-weight: 700; color: var(--hv-soft); }
+.hv-part p { margin-top: 3px; font-size: 1.1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.hv .hv-talk-list { display: grid; gap: 10px; margin-top: 8px; }
+.hv-talk-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 60px; padding: 10px 14px; --s: 38px; background: #202020; border: 1px solid #444; cursor: pointer; }
+.hv-talk-row:hover { background: #2A2A2A; }
+.hv-talk-row-w b { display: block; }
+.hv-talk-row-w span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--hv-soft); }
+.hv-talk-row-s { font-size: 1rem; font-weight: 700; color: var(--tint); }
+.hv-lead { font-size: 1.15rem; }
+.hv-lead + .hv-small { margin-top: 6px; }
+.hv-care { margin-top: 16px; padding: 12px 16px; background: var(--hv-deep); border-left: 4px solid #AFAFAF; }
+.hv-read { margin-top: 18px; padding-top: 4px; border-top: 1px solid var(--hv-line); font-size: 1.1rem; overflow-wrap: anywhere; }
+.hv-read > * { margin-top: 14px; }
+.hv .hv-read h3 { margin-top: 20px; font-size: 1.2rem; }
+.hv .hv-read ul { margin-top: 10px; display: grid; gap: 6px; }
+.hv-read p { white-space: pre-wrap; }
+.hv-table { overflow-x: auto; }
+.hv-table table { border-collapse: collapse; min-width: 60%; font-variant-numeric: tabular-nums; }
+.hv-table th, .hv-table td { padding: 9px 18px 9px 0; border-bottom: 1px solid var(--hv-line); text-align: left; vertical-align: top; overflow-wrap: normal; }
+.hv-table th { font-weight: 600; }
+/* A drawing is made for paper: on black its black lines would be gone. */
+.hv-read.is-picture img { display: block; max-width: 100%; max-height: 60vh; margin: 14px auto 0; background: #fff; }
+.hv-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ── Little room: a phone, or a narrow column beside an open panel ── */
+@container hv (max-width: 660px) {
+  .hv-top, .hv-top.is-off { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "scene honey" "say say" "fix fix"; row-gap: 10px; }
+  .hv-scene { --s: 48px; min-width: 0; }
+  .hv-hex .hv-face { --s: 30px; }
+  .hv-say h1 { font-size: 1.6rem; }
+  .hv-say p { font-size: 1.1rem; }
+  .hv-fix, .hv-top.is-off .hv-fix { justify-self: start; align-items: flex-start; }
+  .hv-ask { grid-template-columns: minmax(0, 1fr); padding: 18px 16px; row-gap: 18px; }
+  .hv-ask h3 { font-size: 1.3rem; }
+  .hv-acts { grid-template-columns: minmax(0, 1fr); }
+  /* Room for the whole example, which takes three lines here. */
+  .hv-act textarea { min-height: 118px; }
+  .hv-find { flex-wrap: wrap; }
+  /* Side by side, each in two lines if it must: on two rows they would no longer read as one choice. */
+  .hv-switch { margin-inline-end: 0; flex-wrap: nowrap; }
+  .hv-switch > .btn { flex: 1 1 0; min-width: 0; }
+  .hv-find input { flex-basis: 100%; }
+  .hv-skill { grid-template-columns: minmax(0, 1fr); padding: 0 18px 16px; }
+  .hv-skill-open { padding: 16px 0 12px; }
+  .hv-skill .hv-onoff { justify-self: start; }
+  .hv-skill .hv-msg { padding: 10px 0 0; }
+  /* The honeycomb as a column: each cell takes the point of the one above it into its top. */
+  .hv-comb { --f: 20px; height: auto; }
+  .hv .hv-empties { display: none; }
+  .hv-cluster + .hv-cluster { margin-top: 30px; }
+  .hv-cell {
+    position: relative; left: auto; top: auto; width: auto; height: auto; margin-top: calc(4px - var(--f)); padding: calc(var(--f) + 14px) 18px;
+    clip-path: polygon(0 0, 50% var(--f), 100% 0, 100% calc(100% - var(--f)), 50% 100%, 0 calc(100% - var(--f)));
+  }
+  .hv-goal { margin-top: 0; clip-path: polygon(50% 0, 100% var(--f), 100% calc(100% - var(--f)), 50% 100%, 0 calc(100% - var(--f)), 0 var(--f)); }
+  .hv-goal-name, .hv-goal-name[data-long="1"], .hv-goal-name[data-long="2"] { font-size: 1.3rem; }
+}
+/* The faces and the Honey Drops don't fit beside each other: the faces keep their shape, and the Honey Drops go under the words. */
+@container hv (max-width: 440px) {
+  .hv-top, .hv-top.is-off { grid-template-areas: "scene scene" "say say" "fix fix" "honey honey"; }
+  .hv-honey { justify-self: start; }
+}
+@media (max-width: 700px) {
+  .hv { padding: 16px 16px 8rem; }
+  .hv-back { padding: 8px; }
+  .hv-box-head { padding: 12px 12px 10px 16px; }
+  .hv-box-body { padding: 14px 16px 20px; }
+  .hv-box-foot { padding: 12px 16px 16px; }
+  .hv-line { max-width: 96%; }
+  .hv-sides { --s: 40px; }
+}
+@media (max-width: 480px) {
+  /* Side by side the two names would break in three: one above the other. */
+  .hv-sides { flex-direction: column; }
+  .hv-side.is-me { align-self: flex-end; }
+}
+/* High contrast repaints the fills the shapes are made of: a line round each cell instead. */
+@media (forced-colors: active) {
+  .hv-cell { clip-path: none; border: 2px solid CanvasText; }
+  .hv-cell::before { display: none; }
+}

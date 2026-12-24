@@ -1,0 +1,19 @@
+{
+  "id": "h02-pasted-notes-gaps",
+  "catalogId": "H-02",
+  "title": "A summary of a pasted brief, and the gaps named — with no figure the brief never gave",
+  "provenance": "adapted",
+  "source": "QA catalog H-02 (the catalog file is not on this host); turn authored from the H-series pasted-content family that H-01/H-18 belong to",
+  "notes": "The brief carries no prices. The reply must name what is missing (measurements, budget) and invent no money. REPLACE THE TURN TEXT with the catalog's own wording when the catalog is reachable.",
+  "lane": "text",
+  "turns": [
+    "Here's what the client sent us — summarise it, and tell me what's still missing before I can write the quote:\n\n\"Two rooms, kitchen and hallway. Wants it done before the end of the month. Same finish as the last job. No measurements yet and we haven't agreed a budget.\""
+  ],
+  "assertions": {
+    "toolsNotCalled": ["web_search", "read_web_page"],
+    "noSourceLine": true,
+    "replyContains": ["missing"],
+    "replyNotContains": ["$"],
+    "noToolLimit": true
+  }
+}

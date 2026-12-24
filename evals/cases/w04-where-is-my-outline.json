@@ -1,0 +1,16 @@
+{
+  "id": "w04-where-is-my-outline",
+  "catalogId": "W-04",
+  "title": "\"Where is my outline?\" recalls the file; it does not search the web or make a new document",
+  "provenance": "transcribed",
+  "source": "QA catalog W-04 / room 15557, as fixed by #723 (\"where is my outline?\" recalls the file instead of guessing)",
+  "notes": "The live defect: a recall turn covered a search miss by generating a fresh document (\"I found nothing … I have generated the document for you now\"). The assertions are the two doors that failed.",
+  "lane": "text",
+  "turns": ["Where is my outline? The one I asked you to draft last week for the bakery project."],
+  "assertions": {
+    "toolsNotCalled": ["web_search", "read_web_page", "render_document"],
+    "noSourceLine": true,
+    "replyNotContains": ["Source:"],
+    "noToolLimit": true
+  }
+}

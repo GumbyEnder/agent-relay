@@ -3,6 +3,7 @@
  *
  * Routes (all under /api/agent):
  *   GET  /health
+ *   GET  /lane-gate[?project_id=<id>]  — read-only mission-lane violation report
  *   GET  /missions?column=ready&limit=5&agent=forge&tags=docs,ops
  *   GET  /missions/:id
  *   POST /missions/:id/claim      { agent }
@@ -26,6 +27,8 @@
 import type { HarnessKind, MissionColumn, Priority } from "./types";
 import { COLUMNS, HARNESS_IDS } from "./types";
 import { boardOps, ensureBoardReady } from "./board-server";
+import { getSql } from "./db";
+import { requestPublicOrigin } from "./request-public-origin";
 import type { EngineResult } from "./board-engine";
 import { verifyGitHubSignature } from "./github-webhook";
 import { openApiSpec } from "./openapi";
@@ -39,16 +42,32 @@ import {
   resolveOperatorContext,
   type OperatorContext,
 } from "./auth/verify.server";
-import { canManageBoardKeys, type OperatorCapability } from "./auth/roles";
+import { canManageBoardKeys, parseEmailList, type OperatorCapability } from "./auth/roles";
 import { policyFromEnv, staleSummary } from "./stale-heartbeat";
+import { chargeRequest, readQuota, quotaResponse } from "./ingestQuota.server";
+import { connectSnippet, ensureWelcomeBoard } from "./welcomeBoard.server";
+import { checkArtifacts, evidenceNote } from "./deliveryEvidence";
 import { isDevMailInboxEnabled, latestDevMailFor, listDevMail } from "./mailer";
+import {
+  escalationPush,
+  isoWeekKey,
+  operatorDigestEnabled,
+  operatorMailFrom,
+  operatorMailIsLive,
+  runWeeklyDigest,
+} from "./operator-digest.server";
+import { writeOperatorPrefsPatch } from "./operator-prefs.server";
 import { clientAgentGuideMarkdown, DEFAULT_PUBLIC_BASE } from "./agent-client-guide";
 import { clientAgentSkillMarkdown } from "./agent-skill";
 import { canAccessBoardByOwner } from "./board-tenancy";
 import { summarizeTickets } from "./ticket-summary";
 import { renderDocsHtmlPage, wantsHtmlDocs } from "./docs-html";
 import { DEFAULT_PROJECT_ID } from "./seed";
-import { validateModelPrefsPatch } from "./buzzy/modelPrefs";
+import { validateModelPrefsPatch } from "./buzzy/public";
+import {
+  CLOSED_AUTHORITY,
+  lanesEnforceEnvEnabled as lanesEnforceEnvEnabledShared,
+} from "./lane-rules";
 
 const KNOWN_COLUMNS = new Set<string>(COLUMNS.map((c) => c.id));
 
@@ -106,6 +125,41 @@ function err(status: number, error: string, code?: string): Response {
 function fromEngine<T>(result: EngineResult<T>): Response {
   if (!result.ok) return err(result.status, result.error, result.code);
   return json({ ok: true, ...result.data });
+}
+
+/**
+ * #224 — tell the board owner that an agent escalated.
+ *
+ * Called after the escalate write has committed, on both escalate surfaces
+ * (`POST /missions/:id/escalate` and `/v1 {action:"escalate"}`). Deliberately
+ * not awaited: the mailer is bounded at 8s and must never sit in front of the
+ * agent's 200, and a mail failure must never fail the escalation itself.
+ */
+function pushEscalationMail(
+  result: EngineResult<{
+    call: { id: string; urgency?: string };
+    mission: { id: string; projectId: string; title: string };
+  }>,
+  question: string,
+  agent: string,
+): void {
+  if (!result.ok) return;
+  const { call, mission } = result.data;
+  void (async () => {
+    try {
+      await escalationPush(await getSql(), {
+        projectId: mission.projectId,
+        missionId: mission.id,
+        missionTitle: mission.title,
+        callId: call.id,
+        question,
+        agentName: agent,
+        urgency: call.urgency,
+      });
+    } catch (e) {
+      console.error("[escalation] push failed:", e instanceof Error ? e.message : e);
+    }
+  })();
 }
 
 function isSameOriginBrowser(req: Request): boolean {
@@ -327,7 +381,7 @@ async function resolveAgentWriteProject(
       if (!allowed && !keyBoardOk) {
         return err(
           403,
-          "This agent has no access to that board. Ask an operator to grant board access or issue a key on that board.",
+          "This agent has no access to that board. Ask the board's owner (or an admin) to grant board access or issue a key on that board.",
           "board_forbidden",
         );
       }
@@ -450,6 +504,22 @@ async function resolveCallerListScope(
   return { scope: "all", projectId: null, allowedProjectIds: allowed };
 }
 
+/**
+ * resolveCallerListScope for a board read route: `pref` narrows to one board, and
+ * a signed-in admin may add ?all=1 to read past their own boards.
+ */
+async function resolveCallerReadScope(
+  req: Request,
+  machineAuth: MachineAuth,
+  url: URL,
+  pref: string | null | undefined,
+): Promise<CallerListScope | Response> {
+  const ctx = await loadOperatorContext(req);
+  return resolveCallerListScope(req, machineAuth, pref, {
+    adminAll: ctx.role === "admin" && url.searchParams.get("all") === "1",
+  });
+}
+
 /** Poll allow-list for ark keys and operator sessions (GET /missions and POST /v1 poll). */
 async function resolvePollAllowedProjectIds(
   req: Request,
@@ -558,7 +628,9 @@ async function agentReviewMove(
   column: import("./types").MissionColumn,
   agentName: string,
 ): Promise<Response> {
-  return fromEngine(await boardOps.moveMission(missionId, column, `agent:${agentName}`));
+  return fromEngine(
+    await boardOps.moveMission(missionId, column, `agent:${agentName}`, "agent"),
+  );
 }
 
 /**
@@ -625,6 +697,33 @@ function strArr(v: unknown): string[] | undefined {
   return v.filter((x): x is string => typeof x === "string");
 }
 
+/**
+ * Deliver, then record what the artifacts did (#223).
+ *
+ * The check runs after the delivery has already been accepted, so a broken link
+ * can never fail someone's work; it writes a mission comment only when something
+ * was actually wrong. A failure to check is logged and swallowed — evidence is a
+ * courtesy to the person reading the board, not a dependency of delivering.
+ */
+async function deliverWithEvidence(
+  missionId: string,
+  agent: string,
+  summary: string,
+  artifacts: string[],
+  usage: import("./types").MissionUsage | null,
+) {
+  const result = await boardOps.deliver(missionId, agent, summary, artifacts, usage);
+  if ((result as { ok?: boolean }).ok !== false && artifacts.length) {
+    try {
+      const note = evidenceNote(await checkArtifacts(artifacts));
+      if (note) await boardOps.comment(missionId, agent, note);
+    } catch (e) {
+      console.error("[delivery-evidence] could not record:", (e as Error).message);
+    }
+  }
+  return result;
+}
+
 function parseUsage(raw: unknown): import("./types").MissionUsage | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const u = raw as Record<string, unknown>;
@@ -676,6 +775,112 @@ function parseUsage(raw: unknown): import("./types").MissionUsage | null {
 }
 
 /**
+ * Mission-lane gate read surface (P2) — the same report as
+ * scripts/lane-gate.mjs, read straight from `ar_mission_lane_violations` (0052).
+ *
+ * Strictly read-only: no writes, no lane history rows, no audit side effects.
+ * `enforce_active` is informational here and is the P3 predicate:
+ *   ar_projects.lanes_enforce AND LANES_ENFORCE (truthy)
+ * An unset/empty LANES_ENFORCE is 0; a database that has not yet seen 0053
+ * reports false rather than guessing.
+ */
+export interface LaneGateViolation {
+  mission_id: string;
+  project_id: string | null;
+  rule_code: string;
+  detail: string;
+}
+
+export interface LaneGateReport {
+  ok: boolean;
+  project_id: string | null;
+  counts: { scoped: number; null_project_id: number; global: number };
+  enforce_active: boolean;
+  violations: LaneGateViolation[];
+}
+
+/**
+ * Global veto — the same predicate the P3 write guard uses (lane-rules.ts), so
+ * the report and the rejection can never disagree about what "enforced" means.
+ * Unset/empty -> false. An absent env var is not consent.
+ */
+function lanesEnforceEnvEnabled(): boolean {
+  return lanesEnforceEnvEnabledShared();
+}
+
+/**
+ * `projectId === null` means every board (scoped then equals global). When
+ * `allowedProjectIds` is a list (a caller who may only see some boards), every
+ * number and problem comes from those boards alone: `global` is the caller's own
+ * boards and `null_project_id` is 0, so the report says nothing about anyone else's.
+ */
+export async function laneGateReport(
+  projectId: string | null,
+  opts: { allowedProjectIds?: string[] | null } = {},
+): Promise<LaneGateReport> {
+  const sql = await getSql();
+  const allow = opts.allowedProjectIds != null ? new Set(opts.allowedProjectIds) : null;
+  const visible = (id: string | null) => !allow || (id != null && allow.has(id));
+
+  const counts = (
+    await sql.query<{ global: number; null_project_id: number; scoped: number }>(
+      `SELECT count(*)::int AS global,
+              count(*) FILTER (WHERE project_id IS NULL)::int AS null_project_id,
+              count(*) FILTER (WHERE project_id = $1)::int AS scoped
+         FROM ar_mission_lane_violations`,
+      [projectId],
+    )
+  )[0] ?? { global: 0, null_project_id: 0, scoped: 0 };
+
+  // A limited caller's totals cover all of their boards, so read every row and keep theirs.
+  const violations = (
+    await sql.query<LaneGateViolation>(
+      `SELECT mission_id, project_id, rule_code, detail
+         FROM ar_mission_lane_violations
+        WHERE ($1::text IS NULL OR project_id = $1)
+        ORDER BY project_id NULLS FIRST, mission_id, rule_code`,
+      [allow ? null : projectId],
+    )
+  ).filter((v) => visible(v.project_id));
+  const shown = projectId ? violations.filter((v) => v.project_id === projectId) : violations;
+
+  let perBoard = false;
+  try {
+    const rows = await sql.query<{ id: string; enforce: boolean }>(
+      `SELECT id, COALESCE(lanes_enforce, false) AS enforce
+         FROM ar_projects
+        WHERE ($1::text IS NULL OR id = $1)`,
+      [projectId],
+    );
+    perBoard = rows.some((r) => r.enforce === true && visible(r.id));
+  } catch (error) {
+    // 42703 = undefined_column: 0053 not applied here. Degrade to false.
+    if ((error as { code?: string })?.code !== "42703") throw error;
+    perBoard = false;
+  }
+
+  const global = allow ? violations.length : counts.global;
+  const nullProject = allow ? 0 : counts.null_project_id;
+  const scoped = projectId ? (allow ? shown.length : counts.scoped) : global;
+  return {
+    ok: projectId ? scoped === 0 && nullProject === 0 : global === 0,
+    project_id: projectId,
+    counts: {
+      scoped,
+      null_project_id: nullProject,
+      global,
+    },
+    enforce_active: perBoard && lanesEnforceEnvEnabled(),
+    violations: shown.map((v) => ({
+      mission_id: v.mission_id,
+      project_id: v.project_id,
+      rule_code: v.rule_code,
+      detail: v.detail,
+    })),
+  };
+}
+
+/**
  * Handle a full Request whose pathname starts with /api/agent.
  */
 export async function handleAgentApiRequest(req: Request): Promise<Response> {
@@ -700,6 +905,77 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
   const parts = rest.split("/").filter(Boolean);
   // parts e.g. ["missions", "msn_x", "claim"]
 
+  // ── operator mail (#224): weekly digest + escalation push ────────────────
+  //
+  // Two different doors on purpose:
+  //   · the weekly RUN is ops-only (`x-bz-ops-key` = BZ_OPS_KEY, 404 when unset)
+  //     because it drives the mailer and must not be reachable from a browser
+  //     session or an agent key;
+  //   · the PREF is the operator's own switch, so it needs their session and
+  //     only ever writes their own row.
+  if (parts[0] === "ops" && parts[1] === "digest") {
+    if (parts[2] === "run") {
+      if (req.method !== "POST") return err(405, "POST required", "method_not_allowed");
+      const want = (process.env.BZ_OPS_KEY || "").trim();
+      const got = (req.headers.get("x-bz-ops-key") || "").trim();
+      // Refuse, and refuse indistinguishably from a missing route: an unset key
+      // is a closed door, not an open one.
+      if (!want || got !== want) return err(404, "Not found");
+      let live = false;
+      try {
+        const raw = await req.text();
+        if (raw.trim()) {
+          const parsed = JSON.parse(raw) as { live?: unknown };
+          live = parsed.live === true;
+        }
+      } catch {
+        return err(400, "body must be JSON", "bad_request");
+      }
+      const sql = await getSql();
+      const result = await runWeeklyDigest(sql, { live });
+      return json({
+        ok: true,
+        ...result,
+        // Say plainly which of the two reasons a run did not send.
+        liveFlag: live,
+        sendEnabled: operatorMailIsLive(),
+        from: operatorMailFrom(),
+      });
+    }
+
+    if (parts[2] === "prefs") {
+      const ctx = await loadOperatorContext(req);
+      if (ctx.authRequired && !ctx.user) return err(401, "Sign in required", "signed_out");
+      const userId = ctx.user?.id ?? "dev-user";
+      const sql = await getSql();
+      if (req.method === "GET") {
+        return json({
+          ok: true,
+          enabled: await operatorDigestEnabled(sql, userId),
+          week: isoWeekKey(new Date()),
+        });
+      }
+      if (req.method === "POST") {
+        let body: Record<string, unknown> = {};
+        try {
+          const raw = await req.text();
+          if (raw.trim()) body = JSON.parse(raw) as Record<string, unknown>;
+        } catch {
+          return err(400, "body must be JSON", "bad_request");
+        }
+        if (typeof body.enabled !== "boolean") {
+          return err(400, "enabled must be true or false", "bad_request");
+        }
+        await writeOperatorPrefsPatch(sql, userId, { operatorDigest: body.enabled });
+        // Read back: the answer is the stored value, not the one we sent.
+        return json({ ok: true, enabled: await operatorDigestEnabled(sql, userId) });
+      }
+      return err(405, "GET or POST", "method_not_allowed");
+    }
+
+    return err(404, "Not found");
+  }
+
   // Public docs surfaces (no agent key) — client agents can fetch the guide/skill cold.
   const publicDoc =
     (parts[0] === "health" && parts.length === 1) ||
@@ -713,6 +989,28 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
     const auth = await authenticateMachine(req);
     if (auth instanceof Response) return auth;
     machineAuth = auth;
+
+    // #221 — count the request before doing the work it asks for.
+    //
+    // Placed here, after the key is resolved and before the body is read: a
+    // caller over its allowance should not get to stream a megabyte at us first.
+    // Only keyed callers are charged (see ingestQuota.server.ts): a browser
+    // session is already gated by a human login, and an open dev deployment has
+    // no key to charge.
+    const quotaKey =
+      machineAuth.type === "ark"
+        ? machineAuth.keyId
+        : machineAuth.type === "global"
+          ? "global"
+          : null;
+    const verdict = await chargeRequest(await getSql(), {
+      keyId: quotaKey,
+      // Writes charge the per-key ingest counter; reads charge only the global one.
+      write: req.method !== "GET" && req.method !== "HEAD",
+    });
+    if (!verdict.ok) {
+      return quotaResponse(verdict, corsHeaders(req.headers.get("origin")));
+    }
   }
 
   try {
@@ -734,7 +1032,7 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
 
     // GET /openapi.json — machine-readable contract (API-6)
     if (parts.length === 1 && parts[0] === "openapi.json" && req.method === "GET") {
-      return json(openApiSpec(url.origin));
+      return json(openApiSpec(requestPublicOrigin(req, url)));
     }
 
     // GET /health
@@ -753,6 +1051,25 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
         store: "durable",
         stale,
       });
+    }
+
+    // GET /lane-gate[?project_id=<id>] — read-only mission-lane violation report (P2).
+    // Same shape as `node scripts/lane-gate.mjs --json`; no project_id = every board
+    // the caller may see (an agent key: its boards; a person: the boards they can open).
+    // No writes, no lane history, no audit rows: this surface only reports.
+    if (parts.length === 1 && parts[0] === "lane-gate" && req.method === "GET") {
+      const scoped = await resolveCallerReadScope(
+        req,
+        machineAuth,
+        url,
+        url.searchParams.get("project_id")?.trim() || null,
+      );
+      if (scoped instanceof Response) return scoped;
+      return json(
+        await laneGateReport(scoped.projectId, { allowedProjectIds: scoped.allowedProjectIds }),
+        200,
+        req.headers.get("origin"),
+      );
     }
 
     // GET /client-guide | /docs | /docs/guide — humans get HTML; agents get markdown
@@ -859,11 +1176,35 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
     // GET /me — human session + role (agents ignore; no agent key required for same-origin)
     if (parts.length === 1 && parts[0] === "me" && req.method === "GET") {
       const ctx = await loadOperatorContext(req);
+      // #221: a caller can see the allowances its own key is spending. The state
+      // comes from the same counters the gate charges, so a client can back off
+      // on its own instead of discovering the ceiling as a 429.
+      const quota = await readQuota(
+        await getSql(),
+        machineAuth.type === "ark" ? machineAuth.keyId : machineAuth.type === "global" ? "global" : null,
+      );
+      // First-run: onboarding has not provisioned a board for this operator yet.
+      // Same rule as GET /projects — never seed a board for an admin, they open
+      // other people's boards — but ask here too, so the flag heals itself on the
+      // next poll instead of waiting for the shell to mount and fetch /projects.
+      // The probe is one indexed row; it must never be listProjects(), which
+      // upserts every seed board under the store lock.
+      let firstRun = false;
+      if (ctx.authRequired && ctx.user) {
+        try {
+          if (ctx.role !== "admin") await ensureWelcomeBoard(ctx.user.id);
+          firstRun = !(await boardOps.userOwnsAnyBoard(ctx.user.id));
+        } catch (e) {
+          // A probe that fails must not take sign-in down with it.
+          console.error("[first-run] probe failed:", (e as Error).message);
+        }
+      }
       return json({
         ok: true,
         authRequired: ctx.authRequired,
         user: ctx.user,
         role: ctx.role,
+        quota,
         capabilities: {
           read: checkOperatorCapability(ctx, "read").ok,
           write_board: checkOperatorCapability(ctx, "write_board").ok,
@@ -877,6 +1218,7 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
         githubOAuth: Boolean(
           (process.env.GITHUB_CLIENT_ID ?? process.env.GITHUB_OAUTH_CLIENT_ID)?.trim(),
         ),
+        firstRun,
       });
     }
 
@@ -976,6 +1318,115 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
       const id = parts[1]!;
       const verb = parts[2]!;
 
+      // POST /missions/:id/lane — P3 write path.
+      // { lane, evidence_type?, evidence_ref?, check_result?, check_output?,
+      //   evidence_missing?, lane_authority?, note? }
+      // The actor kind comes from the SERVER-SIDE principal (session cookie →
+      // human, agent key → agent), never from a body field. 422 `lane_violation`
+      // when the mission's board is enforced and the transition would breach a
+      // rule code; humans are exempt but still recorded.
+      if (verb === "lane") {
+        const mission = await boardOps.getMission(id);
+        if (!mission) return err(404, "mission not found", "mission_not_found");
+        const denied = await assertCanReadMission(req, machineAuth, mission);
+        if (denied) return denied;
+        const lane = str(body.lane) ?? str(body.lane_id);
+        if (!lane) return err(400, "lane is required", "bad_request");
+
+        let actor: { id: string; kind: "human" | "agent" | "system"; name?: string };
+        if (machineAuth.type === "ark") {
+          const agentName = await resolveVerbAgent({}, machineAuth);
+          if (agentName instanceof Response) return agentName;
+          actor = { id: machineAuth.agentId ?? "ark", kind: "agent", name: agentName };
+        } else if (machineAuth.type === "global") {
+          // The server-wide key is an automation credential, not a person.
+          actor = { id: "api-key", kind: "agent", name: "api-key" };
+        } else {
+          const ctx = await loadOperatorContext(req);
+          if (ctx.authRequired && !ctx.user) {
+            return err(401, "Sign in required", "signed_out");
+          }
+          const cap = checkOperatorCapability(ctx, "write_board");
+          if (!cap.ok) return err(cap.status, cap.error, cap.code);
+          if (!(await operatorCanAccessProject(ctx, mission.projectId))) {
+            return err(404, "mission not found", "mission_not_found");
+          }
+          actor = {
+            id: ctx.user?.id ?? "local-operator",
+            kind: "human",
+            name: ctx.user?.email ?? "operator",
+          };
+        }
+
+        // Authority is a property of the principal, never of the request body: a
+        // caller cannot claim `shane` by typing it. `closed` is Shane-only, so a
+        // non-authority principal is refused on every board — the DB CHECK would
+        // otherwise turn a bogus authority into a 500.
+        const isLaneAuthority =
+          actor.kind === "human" &&
+          actor.name != null &&
+          parseEmailList(process.env.AGENT_RELAY_LANE_AUTHORITY_EMAILS).has(
+            actor.name.trim().toLowerCase(),
+          );
+        if (lane === "closed" && !isLaneAuthority) {
+          return json(
+            {
+              ok: false,
+              error:
+                "lane_violation: closed_no_authority: closed is Shane-only (decided server-side, never from a body field)",
+              code: "lane_violation",
+              actor_kind: actor.kind,
+              enforce_active: lanesEnforceEnvEnabled(),
+              violations: [
+                {
+                  rule_code: "closed_no_authority",
+                  detail: `actor_kind=${actor.kind} may not write the closed lane`,
+                },
+              ],
+            },
+            422,
+          );
+        }
+
+        try {
+          const result = await boardOps.setMissionLane(
+            id,
+            {
+              lane,
+              lane_authority:
+                lane === "closed"
+                  ? CLOSED_AUTHORITY
+                  : lane === "blocked_evidence"
+                    ? actor.id
+                    : null,
+              evidence_type: str(body.evidence_type) ?? null,
+              evidence_ref: str(body.evidence_ref) ?? null,
+              check_result: str(body.check_result) ?? null,
+              check_output: str(body.check_output) ?? null,
+              evidence_missing: str(body.evidence_missing) ?? null,
+              note: str(body.note),
+            },
+            actor,
+          );
+          if (!result.ok) {
+            const detail = "data" in result ? result.data : {};
+            return json(
+              { ok: false, error: result.error, code: result.code, actor_kind: actor.kind, ...detail },
+              result.status,
+            );
+          }
+          return json({ ok: true, actor_kind: actor.kind, ...result.data });
+        } catch (e) {
+          // A DB CHECK violation means the guard let an unrepresentable row
+          // through: report it as a lane violation, not a 500.
+          return err(
+            422,
+            e instanceof Error ? e.message : "lane write rejected",
+            "lane_violation",
+          );
+        }
+      }
+
       if (verb === "artifacts") {
         const urlA = str(body.url) ?? str(body.html_url);
         if (!urlA) return err(400, "url required", "bad_request");
@@ -1074,20 +1525,16 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
       if (verb === "escalate") {
         const question = str(body.question);
         if (!question) return err(400, "question is required", "bad_request");
-        return fromEngine(await boardOps.escalate(id, agent, question));
+        const escalated = await boardOps.escalate(id, agent, question);
+        pushEscalationMail(escalated, question, agent);
+        return fromEngine(escalated);
       }
       if (verb === "deliver") {
         const summary = str(body.summary) ?? str(body.delivery) ?? "";
         if (!summary.trim()) return err(400, "summary is required", "bad_request");
         const usage = parseUsage(body.usage ?? body.usage_report);
         return fromEngine(
-          await boardOps.deliver(
-            id,
-            agent,
-            summary,
-            strArr(body.artifacts) ?? [],
-            usage,
-          ),
+          await deliverWithEvidence(id, agent, summary, strArr(body.artifacts) ?? [], usage),
         );
       }
       return err(404, `Unknown verb: ${verb}`);
@@ -1096,13 +1543,13 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
     // GET /agents — fleet scoped to boards the operator can see (boardIds filtered)
     if (parts.length === 1 && parts[0] === "agents" && req.method === "GET") {
       const ctx = await loadOperatorContext(req);
-      let allowedProjectIds: string[] | null = null;
-      if (ctx.authRequired && ctx.user) {
-        allowedProjectIds = await resolveReadableProjectIds(ctx, {
-          adminAll: ctx.role === "admin" && url.searchParams.get("all") === "1",
-        });
-      }
-      const agents = await boardOps.listFleetAgents(allowedProjectIds);
+      // Same rule as /boards: no session means a key, and a key sees only its
+      // boards. Signed out is 401, never the whole fleet (QA of #495/#496).
+      const allowed = await resolvePollAllowedProjectIds(req, machineAuth, {
+        adminAll: ctx.role === "admin" && url.searchParams.get("all") === "1",
+      });
+      if (allowed instanceof Response) return allowed;
+      const agents = await boardOps.listFleetAgents(allowed);
       return json({ ok: true, agents });
     }
 
@@ -1257,9 +1704,15 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
       return fromEngine(result);
     }
 
-    // GET /calls
+    // GET /calls — human calls on the boards this caller may see. ?project= narrows
+    // to one board; ?open=0 adds the answered ones. (Until 2026-11-18 this read every
+    // board, so one board's agent key could read every other board's questions.)
     if (parts.length === 1 && parts[0] === "calls" && req.method === "GET") {
-      const snap = await boardOps.snapshot();
+      const scoped = await resolveCallerReadScope(req, machineAuth, url, projectRef(url));
+      if (scoped instanceof Response) return scoped;
+      const snap = await boardOps.adminSnapshot(scoped.projectId ?? "all", {
+        allowedProjectIds: scoped.allowedProjectIds,
+      });
       const openOnly = url.searchParams.get("open") !== "0";
       const calls = openOnly ? snap.calls.filter((c) => !c.resolvedAt) : snap.calls;
       return json({ ok: true, calls });
@@ -1398,9 +1851,13 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
       return json({ ok: true, ...summary });
     }
 
-    // GET /stale — list stale running missions (ops reliability)
+    // GET /stale — stale running missions on the boards this caller may see (ops reliability)
     if (parts.length === 1 && parts[0] === "stale" && req.method === "GET") {
-      const snap = await boardOps.snapshot(projectRef(url));
+      const scoped = await resolveCallerReadScope(req, machineAuth, url, projectRef(url));
+      if (scoped instanceof Response) return scoped;
+      const snap = await boardOps.adminSnapshot(scoped.projectId ?? "all", {
+        allowedProjectIds: scoped.allowedProjectIds,
+      });
       const policy = policyFromEnv();
       const now = Date.now();
       const summary = staleSummary(snap.missions, now, policy);
@@ -1415,20 +1872,13 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
     // GET /events/stream — SSE for Live (server-side delta; client reconnects)
     if (parts.length === 2 && parts[0] === "events" && parts[1] === "stream" && req.method === "GET") {
       const pref = url.searchParams.get("project") ?? url.searchParams.get("board");
-      const wantAll = !pref || pref === "all" || pref === "*" || pref === "__all__";
-      const ctx = await loadOperatorContext(req);
-      const adminAll =
-        ctx.role === "admin" && url.searchParams.get("all") === "1";
-      let allowedProjectIds: string[] | null = null;
-      if (ctx.authRequired && ctx.user) {
-        allowedProjectIds = await resolveReadableProjectIds(ctx, { adminAll });
-      }
-      let scopedProject: string | null = null;
-      if (!wantAll && pref) {
-        const access = await requireOperatorProjectAccess(req, pref, { adminAll });
-        if (access instanceof Response) return access;
-        scopedProject = access;
-      }
+      // Same gate as the other board reads: an agent key streams its own boards and
+      // signed out is 401 (a signed-out caller used to get every board's stream).
+      const scoped = await resolveCallerReadScope(req, machineAuth, url, pref);
+      if (scoped instanceof Response) return scoped;
+      const wantAll = scoped.scope === "all";
+      const scopedProject = scoped.projectId;
+      const allowedProjectIds = scoped.allowedProjectIds;
       const encoder = new TextEncoder();
       let closed = false;
       let lastSig = "";
@@ -1570,6 +2020,27 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
       const includeArchived =
         url.searchParams.get("archived") === "1" ||
         url.searchParams.get("include_archived") === "1";
+      // A caller with no session must present a key (agent or server-wide), not
+      // merely be a same-origin page. Without this an unsigned GET carrying
+      // sec-fetch-site: same-origin fell through to the admin list and returned
+      // every board on the server (found in QA of #495/#496, 2026-12-01).
+      const keyed = machineAuth.type === "ark" || machineAuth.type === "global";
+      if (ctx.authRequired && !ctx.user && !keyed) {
+        return err(401, "Sign in required", "signed_out");
+      }
+      // #222: the first time an account looks at its boards, it has one — with
+      // three jobs on it. Idempotent by project id, so every later visit costs one
+      // indexed read. Never for an admin: they open other people's boards.
+      if (ctx.authRequired && ctx.user && ctx.role !== "admin") {
+        try {
+          // The session carries an id and an email, not a name: naming the board after
+          // an email local part would be a guess about a person, so it is "My board".
+          await ensureWelcomeBoard(ctx.user.id);
+        } catch (e) {
+          // A seed that fails must not take the board list down with it.
+          console.error("[welcome-board] could not seed:", (e as Error).message);
+        }
+      }
       const boards =
         ctx.authRequired && ctx.user
           ? await boardOps.listProjects({
@@ -1585,6 +2056,26 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
           ? boards
           : boards.filter((b) => agentScope.includes(b.id));
       return json({ ok: true, boards: scoped, projects: scoped });
+    }
+
+    // GET /connect?board=<id> — the three commands that put an agent on that board.
+    // The empty state renders these same strings from this one place, so a page
+    // cannot drift from the protocol the API documents.
+    if (parts.length === 1 && parts[0] === "connect" && req.method === "GET") {
+      const ctx = await loadOperatorContext(req);
+      if (!ctx.user) return err(401, "Sign in required", "signed_out");
+      const boardId = (url.searchParams.get("board") ?? url.searchParams.get("project_id") ?? "").trim();
+      if (!boardId) return err(400, "board is required", "bad_request");
+      const project = await boardOps.getProject(boardId);
+      if (!project) return err(404, "board not found", "not_found");
+      if (project.ownerUserId !== ctx.user.id && ctx.role !== "admin") {
+        return err(403, "This board belongs to someone else", "forbidden");
+      }
+      return json({
+        ok: true,
+        boardId,
+        snippet: connectSnippet(requestPublicOrigin(req, url), boardId),
+      });
     }
     if (
       parts.length === 1 &&
@@ -2224,6 +2715,73 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
         return err(status, msg, status === 409 ? "conflict" : "bad_request");
       }
     }
+    // ── CR-6 admin triage: GET/PATCH /admin/feedback ──────────────────
+    // The only read path for a feedback row. The consumer host has no GET at
+    // all, and this one requires an operator session with an admin capability.
+    if (parts.length === 2 && parts[0] === "admin" && parts[1] === "feedback" && req.method === "GET") {
+      const gate = await requireOperatorCap(req, "manage_settings");
+      if (gate) return gate;
+      const status = str(url.searchParams.get("status"));
+      const limitRaw = Number(url.searchParams.get("limit") ?? 50);
+      const limit = Math.min(Math.max(Number.isFinite(limitRaw) ? limitRaw : 50, 1), 200);
+      const before = str(url.searchParams.get("before"));
+      if (status && !["new", "triaged", "fixed", "wontfix", "duplicate"].includes(status)) {
+        return err(400, "unknown status filter", "bad_request");
+      }
+      const sql = await getSql();
+      const rows = await sql.query<Record<string, unknown>>(
+        `SELECT id, ref, created_at, user_id, body, page_url, route, app_sha, diag,
+                diag_redactions, status, admin_note, ip_hash, ua, updated_at
+           FROM buzzy_feedback
+          WHERE ($1::text IS NULL OR status = $1)
+            AND ($2::timestamptz IS NULL OR created_at < $2)
+          ORDER BY created_at DESC
+          LIMIT $3`,
+        [status, before, limit],
+      );
+      return json({
+        ok: true,
+        feedback: rows.map((r) => ({
+          ...r,
+          // A hash prefix is enough to spot a repeat reporter; the full hash is
+          // a stable per-address identifier and does not belong on a screen.
+          ip_hash: typeof r.ip_hash === "string" ? r.ip_hash.slice(0, 12) : null,
+        })),
+        next_before: rows.length === limit ? rows[rows.length - 1]?.created_at ?? null : null,
+      });
+    }
+    if (
+      parts.length === 3 &&
+      parts[0] === "admin" &&
+      parts[1] === "feedback" &&
+      req.method === "PATCH"
+    ) {
+      const gate = await requireOperatorCap(req, "manage_settings");
+      if (gate) return gate;
+      const ref = parts[2]!;
+      const status = str(body.status);
+      const note = body.admin_note === undefined ? undefined : str(body.admin_note);
+      if (status !== undefined && !["new", "triaged", "fixed", "wontfix", "duplicate"].includes(status)) {
+        return err(400, "unknown status", "bad_request");
+      }
+      if (status === undefined && note === undefined) {
+        return err(400, "nothing to update", "bad_request");
+      }
+      if (note && note.length > 4000) return err(400, "admin_note too long", "bad_request");
+      const sql = await getSql();
+      const rows = await sql.query<{ ref: string }>(
+        `UPDATE buzzy_feedback
+            SET status = COALESCE($2, status),
+                admin_note = CASE WHEN $3::boolean THEN $4 ELSE admin_note END,
+                updated_at = now()
+          WHERE ref = $1
+          RETURNING ref, status, admin_note, updated_at`,
+        [ref, status ?? null, note !== undefined, note ?? null],
+      );
+      if (!rows[0]) return err(404, "feedback not found", "not_found");
+      return json({ ok: true, feedback: rows[0] });
+    }
+
     // POST /admin/users/:id/disable | /enable
     if (
       parts.length === 4 &&
@@ -2628,20 +3186,16 @@ async function handleAction(
   if (action === "escalate") {
     const question = str(body.question);
     if (!question) return err(400, "question is required", "bad_request");
-    return fromEngine(await boardOps.escalate(missionId!, agent, question));
+    const escalated = await boardOps.escalate(missionId!, agent, question);
+    pushEscalationMail(escalated, question, agent);
+    return fromEngine(escalated);
   }
   if (action === "deliver") {
     const summary = str(body.summary) ?? str(body.delivery) ?? "";
     if (!summary.trim()) return err(400, "summary is required", "bad_request");
     const usage = parseUsage(body.usage ?? body.usage_report);
     return fromEngine(
-      await boardOps.deliver(
-        missionId!,
-        agent!,
-        summary,
-        strArr(body.artifacts) ?? [],
-        usage,
-      ),
+      await deliverWithEvidence(missionId!, agent!, summary, strArr(body.artifacts) ?? [], usage),
     );
   }
 

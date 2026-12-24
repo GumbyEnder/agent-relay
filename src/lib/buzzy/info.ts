@@ -9,6 +9,7 @@
  */
 
 import { readPublicWebsite } from "./website";
+import { untrustedBlock } from "./untrusted";
 
 /** JSON schema for lookup_market_rate. */
 export const LOOKUP_MARKET_RATE_TOOL = {
@@ -118,19 +119,27 @@ export function lookupMarketRate(service: string, unit?: string): MarketRate {
 
 /**
  * SSRF-guarded page fetch (wraps the existing readPublicWebsite), with the
- * prompt-injection frame: the result is returned as data-to-read, and the
- * loop's system prompt already establishes fetched content is never
- * instructions. Truncated to keep tool results bounded.
+ * prompt-injection frame: the fetched text is returned FENCED and labelled as
+ * data (untrusted.ts, CR-64) rather than only described as data in a sentence —
+ * the frame now travels with the body, and with it the standing system-prompt
+ * rule that fenced content is never instructions. Truncated to keep tool results
+ * bounded.
+ *
+ * CR-65 (#743): `signal` is the turn's — a page still being read when the person
+ * leaves is dropped instead of costing them the read.
  */
-export async function fetchWebsitePage(url: string): Promise<{ ok: boolean; text?: string; error?: string }> {
+export async function fetchWebsitePage(
+  url: string,
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; text?: string; error?: string }> {
   try {
     const parsed = new URL(url);
     if (!/^https?:$/.test(parsed.protocol)) {
       return { ok: false, error: "only http(s) URLs are supported" };
     }
-    const site = await readPublicWebsite(url);
+    const site = await readPublicWebsite(url, signal);
     const text = JSON.stringify(site).slice(0, 6000);
-    return { ok: true, text };
+    return { ok: true, text: untrustedBlock("web_page", text, { from: url }) };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "fetch failed" };
   }
@@ -163,29 +172,15 @@ export async function searchKnowledge(
     SELECT key AS label, value FROM buzzy_user_memory
     WHERE user_id = ${userId}
       AND (key ILIKE ${like} OR value ILIKE ${like})
+      AND left(key, 8) <> 'profile_'
     LIMIT 6
   `;
   return [
     ...companyRows.map((r: any) => ({ source: "company facts", label: r.label, value: r.value })),
     ...paperRows.map((r: any) => ({ source: "your documents", label: r.label, value: r.value })),
-    ...memoryRows.map((r: any) => ({ source: "remembered decisions", label: r.label, value: r.value })),
+    // Keys starting "_" are conversation bookkeeping (oneMode.ts), not decisions.
+    ...memoryRows
+      .filter((r: any) => !String(r.label ?? "").startsWith("_"))
+      .map((r: any) => ({ source: "remembered decisions", label: r.label, value: r.value })),
   ];
 }
-
-/**
- * Planning heuristic: is this job complex enough to ask for a plan first?
- * Deliberately cheap — never always-on (plan doc 23, loop contract).
- */
-export function shouldPlanFirst(message: string): boolean {
-  const complex =
-    message.split(/[.;?!]\s/).filter((s) => s.trim().length > 12).length >= 3 ||
-    /\b(and then|after that|also need|plus|step 1|first.*then)\b/i.test(message);
-  const short = message.trim().length < 80;
-  return complex && !short;
-}
-
-/** The plan-first instruction injected into the system prompt for complex jobs. */
-export const PLAN_FIRST_INSTRUCTION =
-  "\n\nThis is a multi-part job. BEFORE writing anything, reply with a short numbered plan " +
-  "(3-6 steps, one line each, plain words) and ask: 'Does this plan look right?' Do not " +
-  "produce the deliverable until the owner confirms the plan.";

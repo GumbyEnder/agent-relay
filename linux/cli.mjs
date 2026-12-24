@@ -332,6 +332,7 @@ async function passwordLine(prompt) {
         else if (["return", "enter"].includes(key.name)) resolve(value.join(""));
         else if (key.name === "backspace") value.pop();
         else if (key.ctrl && key.name === "u") value = [];
+        // eslint-disable-next-line no-control-regex -- deliberate: a control key is not part of a password
         else if (text && !key.ctrl && !key.meta && !/[\x00-\x1f\x7f]/.test(text)) {
           value.push(...text);
           if (value.length > 256) reject(new Error("Use at most 256 characters for your password."));
@@ -491,6 +492,14 @@ function openBackupFile(path) {
   }
 }
 
+// Removes the file only if it is still the one that was opened; already gone is fine.
+function removeSameFile(path, opened) {
+  try {
+    const current = lstatSync(path);
+    if (opened.dev === current.dev && opened.ino === current.ino) rmSync(path);
+  } catch (err) { if (err.code !== "ENOENT") throw err; }
+}
+
 async function backup(file, includeSecrets) {
   const name = resolve(file || "beezilla-backup-" + safeName(hostname()) + "-" + archiveTimestamp() + ".tar.gz");
   if (archiveInState(name)) throw new Error("Save the backup outside BeeZilla's state directory.");
@@ -501,30 +510,27 @@ async function backup(file, includeSecrets) {
     await control("stop");
     stopped = true;
     let failure;
+    let saved;
     try {
       await worker("archive", includeSecrets ? ["secrets"] : [], { stdio: ["ignore", fd, "pipe"] });
       const sha256 = await digestFd(fd);
       const size = fstatSync(fd).size;
       complete = true;
-      return { file: name, size, sha256, includeSecrets };
+      saved = { file: name, size, sha256, includeSecrets };
     } catch (err) {
       failure = err;
-      throw err;
-    } finally {
-      try { await control("start"); } catch (err) {
-        if (failure) throw new Error(failure.message + " " + err.message);
-        throw new Error(err.message + " The backup is at " + name + ".");
-      }
     }
+    // BeeZilla starts again whether or not the backup worked.
+    try { await control("start"); } catch (err) {
+      if (failure) throw new Error(failure.message + " " + err.message);
+      throw new Error(err.message + " The backup is at " + name + ".");
+    }
+    if (failure) throw failure;
+    return saved;
   } finally {
     const stat = fstatSync(fd);
     closeSync(fd);
-    if (!complete) {
-      try {
-        const current = lstatSync(name);
-        if (stat.dev === current.dev && stat.ino === current.ino) rmSync(name);
-      } catch (err) { if (err.code !== "ENOENT") throw err; }
-    }
+    if (!complete) removeSameFile(name, stat);
     // If stop itself fails, the archive is untouched and no start was issued.
     if (stopped && !complete) process.stderr.write("The incomplete backup was discarded.\n");
   }

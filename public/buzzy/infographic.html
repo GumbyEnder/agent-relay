@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BeeZilla — Infographic</title>
+  <!--
+    CR-52: the artifact page for an infographic. The chat card and the Library
+    point here with ?job=<id> (or ?doc=<doc id>).
+
+    The picture is not drawn in this file. Every render posts the spec to
+    POST /api/buzzy/documents/:id/render and puts the SVG that comes back on the
+    page, so the browser has no second layout implementation to drift from the
+    server's. Saving is the existing POST /api/buzzy/documents/:id/edit: the spec
+    is the version's content, and a save makes a new immutable version.
+
+    PNG is made here, from the same SVG, at 2x: the production image has no
+    rasteriser and adding one is its own ticket.
+  -->
+  <style>
+    :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-line:#2A2A2A; --bz-yellow:#FFC107; --bz-text:#E8E8E8; --bz-muted:#9A9A9A; --bz-good:#6ee7a8; --bz-bad:#FF8A80; --bz-font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
+    * { box-sizing: border-box; }
+    body { font-family: var(--bz-font); color: var(--bz-text); background: var(--bz-black); margin: 0; line-height: 1.55; -webkit-font-smoothing: antialiased; }
+    header { padding: 0.85rem 1.5rem; border-bottom: 1px solid #222; background: var(--bz-panel); }
+    .header-inner { max-width: 1180px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+    .brand { display: flex; align-items: center; gap: 0.6rem; }
+    .brand strong { letter-spacing: .06em; font-size: 1.05rem; color: var(--bz-yellow); text-transform: uppercase; font-weight: 800; }
+    .brand .mascot-mark { width: 26px; height: 26px; border-radius: 4px; }
+    .brand-link { text-decoration: none; color: inherit; }
+    header nav { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; }
+    header nav a { color: #999; text-decoration: none; font-size: 0.85rem; }
+    header nav a:hover { color: var(--bz-yellow); }
+    main { max-width: 1180px; margin: 0 auto; padding: 1.6rem 1.1rem 3rem; }
+    h1 { font-size: 1.5rem; margin: 0 0 0.35rem; color: #fff; letter-spacing: -0.01em; }
+    .lede { margin: 0 0 1.2rem; color: #C8C8C8; font-size: 0.92rem; max-width: 70ch; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); gap: 1.2rem; align-items: start; }
+    @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+    .card { background: var(--bz-panel); border: 1px solid var(--bz-line); border-radius: 10px; padding: 1rem 1.1rem; margin: 0 0 1rem; }
+    .canvas { background: #fff; border: 1px solid var(--bz-line); border-radius: 10px; padding: 0.6rem; min-height: 220px; display: flex; align-items: center; justify-content: center; overflow: auto; }
+    .canvas svg { max-width: 100%; height: auto; display: block; }
+    .acts { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.8rem 0 0; }
+    button.btn, a.btn { font: inherit; font-weight: 600; font-size: 0.86rem; padding: 0.42rem 0.9rem; border-radius: 6px; border: 1px solid var(--bz-yellow); background: var(--bz-yellow); color: #0A0A0A; cursor: pointer; text-decoration: none; display: inline-block; }
+    button.btn.alt, a.btn.alt { background: transparent; color: var(--bz-text); border-color: #3a3a3a; }
+    button.btn:disabled { opacity: .55; cursor: default; }
+    label.field { display: block; margin: 0 0 0.7rem; font-size: 0.8rem; color: var(--bz-muted); letter-spacing: .04em; text-transform: uppercase; }
+    label.field input, label.field select, label.field textarea { display: block; width: 100%; margin-top: 0.2rem; font: inherit; font-size: 0.92rem; text-transform: none; letter-spacing: 0; color: var(--bz-text); background: #0F0F0F; border: 1px solid #333; border-radius: 6px; padding: 0.4rem 0.55rem; }
+    label.field textarea { min-height: 4.2rem; resize: vertical; }
+    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+    .stat { border-top: 1px solid #242424; padding: 0.7rem 0 0.2rem; margin: 0 0 0.6rem; }
+    .stat:first-of-type { border-top: 0; }
+    .chip { display: inline-block; font-size: 0.7rem; letter-spacing: .06em; text-transform: uppercase; color: #b45309; border: 1px solid #5a3d1a; background: #1d1509; border-radius: 999px; padding: 0.05rem 0.45rem; margin-left: 0.3rem; }
+    .check { display: flex; align-items: center; gap: 0.45rem; font-size: 0.8rem; color: var(--bz-muted); margin: 0.15rem 0 0.2rem; }
+    .check input { width: auto; margin: 0; }
+    .muted { color: var(--bz-muted); font-size: 0.84rem; }
+    .note { font-size: 0.86rem; margin-top: 0.6rem; min-height: 1.2em; }
+    .note.bad { color: var(--bz-bad); }
+    .note.good { color: var(--bz-good); }
+    .hidden { display: none !important; }
+    .sec { border-top: 1px solid #242424; padding: 0.7rem 0 0.2rem; margin: 0 0 0.6rem; }
+    .sec:first-of-type { border-top: 0; }
+  </style>
+  <link rel="stylesheet" href="/buzzy/nav.css" />
+</head>
+<body data-bz-active="library">
+  <header>
+    <div class="header-inner">
+      <a href="/buzzy/talk" class="brand-link"><div class="brand"><img class="mascot-mark" src="/buzzy/brand/revision6_expressions_16-smiling.png" alt="BeeZilla" /><strong>BeeZilla</strong></div></a>
+      <nav id="bzNav"></nav>
+    </div>
+  </header>
+
+  <main>
+    <h1 id="pageTitle">Infographic</h1>
+    <p class="lede">The picture BeeZilla made in your conversation. Change the words and the figures here and it redraws; Save keeps this version and the earlier one.</p>
+
+    <div class="card hidden" id="signedOut">
+      <div class="acts" style="justify-content:space-between;align-items:center;margin:0">
+        <span>Sign in to open this infographic.</span>
+        <a class="btn" href="/buzzy/landing">Sign in</a>
+      </div>
+    </div>
+
+    <div class="card hidden" id="missing">
+      <p class="muted" id="missingText">This infographic could not be found.</p>
+      <div class="acts"><a class="btn alt" href="/buzzy/library">Back to the Library</a><a class="btn" href="/buzzy/talk">Open Talk</a></div>
+    </div>
+
+    <div class="layout hidden" id="layout">
+      <div>
+        <div class="canvas" id="canvas" role="img" aria-label="Infographic preview"><div class="muted">Loading…</div></div>
+        <div class="acts" id="downloads">
+          <button type="button" class="btn" id="dlPng">Download PNG</button>
+          <a class="btn alt" id="dlSvg" href="#">Download SVG</a>
+          <a class="btn alt" id="dlPdf" href="#">Download PDF</a>
+          <button type="button" class="btn alt" id="putOnBoard" title="Put this picture on the board of the conversation that made it">Put on the board</button>
+          <button type="button" class="btn alt" id="save">Save this version</button>
+        </div>
+        <div class="note" id="note" role="status"></div>
+      </div>
+      <div>
+        <div class="card">
+          <label class="field">Headline
+            <input id="fTitle" maxlength="120" autocomplete="off" />
+          </label>
+          <label class="field">Deck (optional)
+            <input id="fSubtitle" maxlength="160" autocomplete="off" />
+          </label>
+          <label class="field">Layout
+            <select id="fLayout">
+              <option value="poster">Poster — A4 portrait</option>
+              <option value="slide">Slide — 16:9</option>
+              <option value="square">Square — 1:1 social</option>
+            </select>
+          </label>
+
+          <div id="stats"></div>
+
+          <div id="charts"></div>
+
+          <div id="sections"></div>
+          <p class="muted">Charts redraw from the numbers in the spec; to change a chart's rows, ask BeeZilla in the conversation.</p>
+        </div>
+      </div>
+    </div>
+  </main>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { docId: null, spec: null, timer: null, saving: false, lastSvg: "" };
+  var params = new URLSearchParams(location.search.replace(/^\?/, ""));
+  var job = params.get("job");
+  var docParam = params.get("doc");
+
+  function note(text, kind) {
+    var el = $("note");
+    el.textContent = text || "";
+    el.className = "note" + (kind ? " " + kind : "");
+  }
+  function show(id) { $(id).classList.remove("hidden"); }
+  function hide(id) { $(id).classList.add("hidden"); }
+
+  function call(method, path, body) {
+    return fetch(path, {
+      method: method, credentials: "same-origin",
+      headers: body ? { "content-type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    }).then(function (r) {
+      return r.text().then(function (text) {
+        var json = null;
+        try { json = JSON.parse(text); } catch (e) { /* SVG or HTML */ }
+        return { status: r.status, ok: r.ok, json: json, text: text, type: r.headers.get("content-type") || "" };
+      });
+    });
+  }
+
+  function loadDoc() {
+    if (docParam) return call("GET", "/api/buzzy/documents/" + encodeURIComponent(docParam)).then(function (r) {
+      if (r.status === 401) return { signedOut: true };
+      if (!r.ok || !r.json || !r.json.document) return null;
+      return r.json.document;
+    });
+    if (!job) return Promise.resolve(null);
+    return call("GET", "/api/buzzy/documents?jobId=" + encodeURIComponent(job)).then(function (r) {
+      if (r.status === 401) return { signedOut: true };
+      if (!r.ok || !r.json) return null;
+      var rows = r.json.documents || [];
+      var row = null;
+      for (var i = 0; i < rows.length; i++) {
+        if (String(rows[i].type || "") === "infographic") { row = rows[i]; break; }
+      }
+      if (!row) return null;
+      return call("GET", "/api/buzzy/documents/" + encodeURIComponent(row.id)).then(function (r2) {
+        if (!r2.ok || !r2.json || !r2.json.document) return null;
+        return r2.json.document;
+      });
+    });
+  }
+
+  function parseSpec(doc) {
+    try {
+      var spec = JSON.parse(String(doc.content || ""));
+      return spec && typeof spec === "object" ? spec : null;
+    } catch (e) { return null; }
+  }
+
+  function draw() {
+    if (!state.spec) return Promise.resolve();
+    return call("POST", "/api/buzzy/documents/" + encodeURIComponent(state.docId) + "/render", { spec: state.spec }).then(function (r) {
+      if (!r.ok || !r.text || r.text.indexOf("<svg") === -1) {
+        note((r.json && r.json.error) || "That spec could not be drawn. Check the fields.", "bad");
+        return;
+      }
+      state.lastSvg = r.text;
+      var canvas = $("canvas");
+      canvas.innerHTML = r.text;
+      note("");
+    });
+  }
+
+  function scheduleDraw() {
+    clearTimeout(state.timer);
+    state.timer = setTimeout(draw, 260);
+  }
+
+  function field(labelText, value, onInput, opts) {
+    opts = opts || {};
+    var wrap = document.createElement("label");
+    wrap.className = "field";
+    wrap.appendChild(document.createTextNode(labelText));
+    var input = document.createElement(opts.multiline ? "textarea" : "input");
+    input.value = value == null ? "" : String(value);
+    if (opts.maxlength) input.maxLength = opts.maxlength;
+    if (opts.placeholder) input.placeholder = opts.placeholder;
+    input.addEventListener("input", function () { onInput(input.value); scheduleDraw(); });
+    wrap.appendChild(input);
+    return wrap;
+  }
+
+  function renderForm() {
+    var spec = state.spec;
+    $("fTitle").value = spec.title || "";
+    $("fSubtitle").value = spec.subtitle || "";
+    $("fLayout").value = spec.layout || "poster";
+
+    var stats = $("stats");
+    stats.innerHTML = "";
+    (spec.stats || []).forEach(function (stat, i) {
+      var box = document.createElement("div");
+      box.className = "stat";
+      var head = document.createElement("div");
+      head.className = "muted";
+      head.textContent = "Figure " + (i + 1);
+      if (stat.example) {
+        var chip = document.createElement("span");
+        chip.className = "chip";
+        chip.textContent = "example — not sourced";
+        head.appendChild(chip);
+      }
+      box.appendChild(head);
+      box.appendChild(field("Label", stat.label, function (v) { stat.label = v; }, { maxlength: 40 }));
+      var two = document.createElement("div");
+      two.className = "row2";
+      two.appendChild(field("Value", stat.value, function (v) { stat.value = v; }, { maxlength: 24 }));
+      two.appendChild(field("Unit", stat.unit || "", function (v) {
+        if (v) stat.unit = v; else delete stat.unit;
+      }, { maxlength: 12 }));
+      box.appendChild(two);
+      box.appendChild(field("Source (kept only if this turn opened it)", stat.source || "", function (v) {
+        if (v) stat.source = v; else delete stat.source;
+      }, { maxlength: 120 }));
+      var check = document.createElement("label");
+      check.className = "check";
+      var cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = !!stat.example;
+      cb.addEventListener("change", function () {
+        if (cb.checked) stat.example = true; else delete stat.example;
+        renderForm();
+        scheduleDraw();
+      });
+      check.appendChild(cb);
+      check.appendChild(document.createTextNode("Mark as an example — no Source line"));
+      box.appendChild(check);
+      stats.appendChild(box);
+    });
+
+    var charts = $("charts");
+    charts.innerHTML = "";
+    (spec.charts || []).forEach(function (chart) {
+      var box = document.createElement("div");
+      box.className = "sec";
+      var h = document.createElement("div");
+      h.className = "muted";
+      h.textContent = (chart.kind === "column" ? "Column chart" : "Bar chart") + " — " + chart.title;
+      box.appendChild(h);
+      (chart.rows || []).forEach(function (row) {
+        var line = document.createElement("div");
+        line.className = "muted";
+        line.textContent = row.label + ": " + row.value + (row.example ? " (example — not sourced)" : "");
+        box.appendChild(line);
+      });
+      charts.appendChild(box);
+    });
+
+    var sections = $("sections");
+    sections.innerHTML = "";
+    (spec.sections || []).forEach(function (section, i) {
+      var box = document.createElement("div");
+      box.className = "sec";
+      var head = document.createElement("div");
+      head.className = "muted";
+      head.textContent = "Section " + (i + 1);
+      box.appendChild(head);
+      box.appendChild(field("Heading", section.heading, function (v) { section.heading = v; }, { maxlength: 60 }));
+      box.appendChild(field("Text", section.body, function (v) { section.body = v; }, { maxlength: 400, multiline: true }));
+      sections.appendChild(box);
+    });
+
+    var base = "/api/buzzy/documents/" + encodeURIComponent(state.docId) + "?format=";
+    $("dlSvg").href = base + "svg";
+    $("dlPdf").href = base + "pdf";
+    $("pageTitle").textContent = spec.title || "Infographic";
+    document.title = "BeeZilla — " + (spec.title || "Infographic");
+  }
+
+  $("fTitle").addEventListener("input", function () {
+    state.spec.title = $("fTitle").value;
+    document.title = "BeeZilla — " + (state.spec.title || "Infographic");
+    scheduleDraw();
+  });
+  $("fSubtitle").addEventListener("input", function () {
+    var v = $("fSubtitle").value;
+    if (v) state.spec.subtitle = v; else delete state.spec.subtitle;
+    scheduleDraw();
+  });
+  $("fLayout").addEventListener("change", function () {
+    state.spec.layout = $("fLayout").value;
+    scheduleDraw();
+  });
+
+  // Rasterising lives in this page, not on the server: the production image has
+  // no rasteriser (that is why format=png refuses with png_in_page). The PNG
+  // download and the board card draw the SAME 2x canvas, so the picture that
+  // lands on the board is the picture the owner downloaded.
+  function rasterise(done) {
+    if (!state.lastSvg) { note("Nothing has been drawn yet.", "bad"); done(null); return; }
+    var svg = new DOMParser().parseFromString(state.lastSvg, "image/svg+xml").documentElement;
+    var w = Number(svg.getAttribute("width")) || 595;
+    var h = Number(svg.getAttribute("height")) || 842;
+    var blobUrl = URL.createObjectURL(new Blob([state.lastSvg], { type: "image/svg+xml" }));
+    var img = new Image();
+    img.onload = function () {
+      var canvas = document.createElement("canvas");
+      canvas.width = Math.round(w * 2);
+      canvas.height = Math.round(h * 2);
+      var ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(blobUrl);
+      var url = "";
+      try { url = canvas.toDataURL("image/png"); } catch (e) { url = ""; }
+      if (!url) { note("The PNG could not be made in this browser.", "bad"); done(null); return; }
+      done(url);
+    };
+    img.onerror = function () { URL.revokeObjectURL(blobUrl); note("The SVG could not be drawn into a PNG.", "bad"); done(null); };
+    img.src = blobUrl;
+  }
+
+  $("dlPng").addEventListener("click", function () {
+    rasterise(function (url) {
+      if (!url) return;
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = (state.spec.title || "infographic").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) + ".png";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { a.remove(); }, 1000);
+    });
+  });
+
+  // The board card (CR-52): the picture goes onto the board of the conversation
+  // that made it. The server files the PNG and writes the card, so the board the
+  // owner opens on another computer has it too.
+  $("putOnBoard").addEventListener("click", function () {
+    var btn = $("putOnBoard");
+    if (btn.disabled) return;
+    rasterise(function (url) {
+      if (!url) return;
+      btn.disabled = true;
+      note("Putting it on the board…");
+      call("POST", "/api/buzzy/documents/" + encodeURIComponent(state.docId) + "/card", { dataUrl: url }).then(function (r) {
+        btn.disabled = false;
+        if (!r.ok || !r.json || !r.json.ok) {
+          note((r.json && r.json.error) || "That did not go on the board — nothing was lost. Try again.", "bad");
+          return;
+        }
+        note(r.json.note || "On the board.", "good");
+      }).catch(function () {
+        btn.disabled = false;
+        note("The board could not be reached. The picture is still here — try again.", "bad");
+      });
+    });
+  });
+
+  $("save").addEventListener("click", function () {
+    if (state.saving || !state.spec) return;
+    state.saving = true;
+    $("save").disabled = true;
+    note("Saving…");
+    call("POST", "/api/buzzy/documents/" + encodeURIComponent(state.docId) + "/edit", { content: JSON.stringify(state.spec) }).then(function (r) {
+      state.saving = false;
+      $("save").disabled = false;
+      if (!r.ok || !r.json) { note((r.json && r.json.error) || "That did not save. Nothing was lost — try again.", "bad"); return; }
+      note(r.json.note || "Saved.", "good");
+      draw();
+    });
+  });
+
+  loadDoc().then(function (doc) {
+    if (!doc) { hide("layout"); show("missing"); return; }
+    if (doc.signedOut) { hide("layout"); hide("missing"); show("signedOut"); return; }
+    if (String(doc.type || "") !== "infographic") {
+      hide("layout"); show("missing");
+      $("missingText").textContent = "That document is not an infographic.";
+      return;
+    }
+    var spec = parseSpec(doc);
+    if (!spec) {
+      hide("layout"); show("missing");
+      $("missingText").textContent = "This infographic's stored spec is unreadable. The version is untouched in the Library.";
+      return;
+    }
+    state.docId = String(doc.id);
+    state.spec = spec;
+    hide("missing"); hide("signedOut"); show("layout");
+    renderForm();
+    draw();
+  }).catch(function () {
+    hide("layout"); show("missing");
+    $("missingText").textContent = "BeeZilla could not be reached. Try again in a moment.";
+  });
+})();
+</script>
+</body>
+</html>

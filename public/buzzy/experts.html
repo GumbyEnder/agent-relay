@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>🐴 BeeZilla — Experts</title>
+  <title>BeeZilla — Experts</title>
   <style>
     :root {
       --bz-black: #0A0A0A;
       --bz-panel: #141414;
       --bz-col: #1A1A1A;
-      --bz-yellow: #FFC107;
+      --bz-yellow: var(--bz-accent);
       --bz-yellow-dim: #B8860B;
       --bz-silver: #C9CDD2;
       --bz-charcoal: #111111;
@@ -136,7 +136,7 @@
       border-radius: 4px;
       transition: background 0.15s, transform 0.1s;
     }
-    button:hover { background: var(--bz-yellow-dim); border-color: var(--bz-yellow-dim); }
+    button:hover { border-color: var(--bz-hover-line, #fff); }   /* the same yellow, a white line: never another yellow (owner, 2026-12-23) */
     button:active { transform: scale(0.98); }
   
     .account-menu {
@@ -176,7 +176,6 @@
       <a href="/buzzy/talk" data-nav="talk">Talk</a>
       <a href="/buzzy/library" data-nav="library">Library</a>
       <a href="/buzzy/capabilities" data-nav="capabilities">Capabilities</a>
-      <a href="/buzzy/sketch" data-nav="sketch">Sketch</a>
       <a href="/buzzy/memory" data-nav="memory">Memory</a>
       <a href="/buzzy/experts" data-nav="experts">Experts</a>
       <a href="/buzzy/recipes" data-nav="recipes">Recipes</a>
@@ -184,7 +183,8 @@
       <a href="/buzzy/upload" data-nav="publish">Publish</a>
       <a href="/buzzy/landing" class="account-link" id="accountLink">Sign in</a>
     </nav>
-    <script>
+    <script src="/buzzy/experts-data.js"></script>
+  <script>
     /* ONE navigation, defined once. Every page used to hand-write its own nav
        and they drifted: "Talk" pointed at /buzzy/ (the Jobs/Library page), so the
        chat was unreachable from the nav — that is why you could not get back to
@@ -218,46 +218,21 @@
   </div>
   </header>
   <script>
-    // Session-aware account link (same as talk.html) — experts.html previously
-    // had no account code, so signed-in users always saw "Sign in" (dogfood 10003).
-    (function account() {
-      var link = document.querySelector(".account-link");
-      if (!link) return;
+    // ── Account gate. The chrome (nav.js) owns the identity chip and its menu;
+    // this page only refuses a signed-out visitor. A second menu here raced the
+    // chrome's and made the name disappear on some loads. ─────────────────────
+    (function accountGate() {
       fetch("/api/auth/get-session", { credentials: "same-origin" })
-        .then(function (r) { return r.ok ? r.json() : null; })
+        // A non-2xx is an outage, not a logout. The chrome already refuses to
+        // erase a real identity on a 500 (fee2c5f); this page gate used to take
+        // the same answer as "signed out" and eject a signed-in reader to
+        // /buzzy/landing. Only a 200 with no user may refuse.
+        .then(function (r) {
+          if (!r.ok) throw new Error("get-session " + r.status);
+          return r.json();
+        })
         .then(function (session) {
-          var user = session && session.user;
-          if (!user) { window.location.replace("/buzzy/landing"); return; }
-          var bzDisplayName = user.name || user.email || "Account";
-          link.textContent = bzDisplayName;
-          link.href = "#";
-          link.style.cursor = "pointer";
-          // Profile menu: clicking the name opens a small account panel
-          var menu = document.createElement("div");
-          menu.className = "account-menu";
-          menu.style.display = "none";
-          menu.innerHTML =
-            '<div class="am-name">' + bzDisplayName + "</div>" +
-            '<div class="am-email">' + (user.email || "") + "</div>" +
-            '<button type="button" class="am-signout">Log out</button>';
-          var out = menu.querySelector(".am-signout");
-          out.addEventListener("click", function (e) {
-            e.preventDefault();
-            fetch("/api/auth/sign-out", {
-              method: "POST",
-              credentials: "same-origin",
-              headers: { "content-type": "application/json" },
-              body: "{}",
-            }).then(function () { window.location.href = "/buzzy/"; });
-          });
-          link.parentNode.insertBefore(menu, link.nextSibling);
-          link.addEventListener("click", function (e) {
-            e.preventDefault();
-            menu.style.display = menu.style.display === "none" ? "block" : "none";
-          });
-          document.addEventListener("click", function (e) {
-            if (!menu.contains(e.target) && e.target !== link) menu.style.display = "none";
-          });
+          if (!(session && session.user)) window.location.replace("/buzzy/landing");
         })
         .catch(function () {});
     })();
@@ -265,7 +240,9 @@
   <style>
     .expert-card { cursor: pointer; transition: border-color 0.12s, transform 0.12s; }
     .expert-card:hover, .expert-card:focus-visible { border-color: var(--bz-yellow); transform: translateY(-1px); outline: none; }
-    .expert-icon { font-size: 1.15rem; margin-right: 0.15rem; vertical-align: -0.05em; }
+    .expert-icon { font-size: 1.15rem; margin-right: 0.15rem; vertical-align: -0.05em; color: var(--bz-yellow); }
+    .expert-icon .bz-line-ico { display: inline-block; vertical-align: -0.18em; }
+    .expert-detail h1 .expert-icon { font-size: 1.6rem; }
     .view-hint { color: var(--bz-yellow); font-size: 0.78rem; font-weight: 600; margin-top: auto; }
     .back-link { background: none; border: none; color: var(--bz-yellow); cursor: pointer; font-size: 0.9rem; font-weight: 600; padding: 0; margin: 0 0 1rem; }
     .back-link:hover { text-decoration: underline; }
@@ -282,31 +259,14 @@
   </main>
   <script>
     (function () {
-      var EXPERTS = [
-        { id: "legal", name: "Legal", blurb: "Letters, agreements, notices — not legal advice.", skills: ["Demand letters and payment reminders", "Simple contracts and contractor agreements", "Landlord notices and roommate agreements", "NDAs and release forms", "Dispute and appeal letters", "Plain-English summaries of legal documents"] },
-        { id: "medical", name: "Medical", blurb: "Insurance questions, billing disputes, patient rights.", skills: ["Insurance denial and appeal letters", "Explanation-of-benefits walkthroughs", "Medical bill review and negotiation scripts", "Records request letters", "Patient-rights explainers", "Understanding your coverage"] },
-        { id: "software", name: "Software", blurb: "Debugging, architecture, code reviews, best practices.", skills: ["Debugging and root-cause writeups", "Architecture and design reviews", "Code review checklists", "Refactoring plans", "Best-practice and security guidance", "Readable technical docs"] },
-        { id: "technology", name: "Technology", blurb: "Hardware, infrastructure, deployment, ops.", skills: ["Infrastructure and hosting explainers", "Deployment runbooks", "Vendor and tool selection", "Migration plans", "Ops and maintenance checklists", "Plain-language tech specs for non-experts"] },
-        { id: "accounting", name: "Accounting", blurb: "Budgets, invoices, tax questions, financial planning.", skills: ["Invoice and late-fee policy templates", "Monthly budget and cash-flow forecasts", "Rate cards and pricing guidance", "Aging-report and collection templates", "Tax-season prep checklists", "Financial planning explainers"] },
-        { id: "home", name: "Home & Contractors", blurb: "Repairs, renovations, hiring help, comparing quotes, permits.", skills: ["Scope-of-work documents for quotes", "Quote comparison sheets", "Contractor vetting checklists", "Permit and licensing guidance", "Renovation planning", "Hiring and handover documents"] },
-        { id: "career", name: "Career & Work", blurb: "Resumes, cover letters, job disputes, workplace communication.", skills: ["Resumes and cover letters", "Negotiation and counter-offer scripts", "Workplace dispute letters", "Performance-review preparation", "Job-search plans", "Professional email templates"] },
-        { id: "insurance", name: "Insurance", blurb: "Claims, denials, appeal letters, understanding your coverage.", skills: ["Claim and denial appeal letters", "Policy explainers", "Coverage comparison", "Damage documentation checklists", "Escalation letters", "Understanding what you're covered for"] },
-        { id: "government", name: "Government & Forms", blurb: "DMV, benefits, permits, citizenship paperwork, complaints.", skills: ["Form-completion walkthroughs", "Permit and license guidance", "Benefits application help", "Complaint letters", "Citizenship and immigration paperwork explainers", "Deadline and doc checklists"] },
-        { id: "education", name: "Education", blurb: "School disputes, IEP/504 plans, applications, financial aid.", skills: ["IEP and 504 request letters", "School dispute correspondence", "Application and essay guidance", "Financial-aid explainers", "Advocacy talking points", "Meeting-preparation checklists"] },
-        { id: "landlord", name: "Landlord & Tenant", blurb: "Leases, deposits, repairs, eviction questions, notices.", skills: ["Lease and room-rental agreements", "Security-deposit returns and letters", "Repair request notices", "Eviction and notice guidance", "Move-in/move-out checklists", "Tenant rights explainers"] },
-        { id: "travel", name: "Travel", blurb: "Refunds, cancellations, disputes with airlines and hotels.", skills: ["Refund and cancellation requests", "Airline and hotel dispute letters", "Chargeback documentation", "Itinerary-change planning", "Rights explainers for travelers", "Escalation templates"] }
-      ];
+      var EXPERTS = window.BZ_EXPERTS || [];
       var root = document.getElementById("expertsRoot");
-      var ICONS = {
-        legal: "⚖️", medical: "🩺", software: "💻", technology: "🖥️",
-        accounting: "📊", home: "🏠", career: "💼", insurance: "🛡️",
-        government: "📋", education: "🎓", landlord: "🏘️", travel: "✈️"
-      };
+      var ICONS = window.BZ_EXPERT_ICONS || {};
       function esc(s) { return String(s).replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
       function renderList() {
         var cards = EXPERTS.map(function (e) {
           return '<div class="expert-card" data-expert="' + e.id + '" role="button" tabindex="0">' +
-            '<h2><span class="expert-icon">' + (ICONS[e.id] || "✦") + '</span> ' + esc(e.name) + '</h2>' +
+            '<h2><span class="expert-icon">' + (ICONS[e.id] || ICONS.other || "") + '</span> ' + esc(e.name) + '</h2>' +
             '<p>' + esc(e.blurb) + '</p>' +
             '<span class="view-hint">View skills &rarr;</span>' +
             '</div>';
@@ -328,7 +288,7 @@
         root.innerHTML =
           '<button type="button" class="back-link" id="backExperts">&larr; All experts</button>' +
           '<div class="expert-detail">' +
-            '<h1><span class="expert-icon">' + (ICONS[e.id] || "✦") + '</span> ' + esc(e.name) + '</h1>' +
+            '<h1><span class="expert-icon">' + (ICONS[e.id] || ICONS.other || "") + '</span> ' + esc(e.name) + '</h1>' +
             '<p class="detail-blurb">' + esc(e.blurb) + '</p>' +
             '<h2>What BeeZilla excels at here</h2>' +
             '<ul class="skill-library">' + skills + '</ul>' +

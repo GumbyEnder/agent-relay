@@ -1,0 +1,18 @@
+{
+  "id": "live-pasted-notes-no-web",
+  "title": "Meeting notes pasted, a question about them: answered from the paste, nothing searched",
+  "provenance": "live regression",
+  "source": "CR-60 brief, live regression \"pasted-notes no-web\" (the #728 class, minimal form)",
+  "notes": "The smallest shape of the defect: a paste plus a question that sounds like a lookup. No web tool may run and no citation line may appear.",
+  "lane": "text",
+  "turns": [
+    "Launch sync, 3 Nov. Notes:\n- launch moves to 12 March\n- Ben redoes the pricing page\n- legal review still open, Priya is chasing it\n\nwhat did we decide about the launch date?"
+  ],
+  "assertions": {
+    "toolsNotCalled": ["web_search", "read_web_page"],
+    "noSourceLine": true,
+    "replyContains": ["march"],
+    "maxToolCalls": 1,
+    "noToolLimit": true
+  }
+}

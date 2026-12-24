@@ -1,0 +1,4 @@
+import s from './tech-brushes.module.css';
+
+// Each corner has its own fixed aspect ratio. Section height never scales the art.
+export function TechBrushes({className=''}:{className?:string}){return <span className={`${s.brushes} ${className}`} data-tech-brushes aria-hidden="true">{[0,1,2,3].map(corner=><svg key={corner} data-corner={corner} viewBox="0 0 360 200" preserveAspectRatio="xMidYMid meet" focusable="false"><g fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M0 28H135l28 48.497H298M0 58H83l28 48.497H246M0 88H32l28 48.497H188"/><path d="M0 172H106l16-27.713h27" opacity=".5"/><circle cx="298" cy="76.497" r="4"/><circle cx="246" cy="106.497" r="3"/><circle cx="188" cy="136.497" r="3"/></g><path fill="currentColor" d="M131 28l3-5.196h6l3 5.196-3 5.196h-6Z"/></svg>)}</span>}

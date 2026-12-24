@@ -1,0 +1,2433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BeeZilla — Library</title>
+  <style>
+    :root {
+      --bz-black: #0A0A0A;
+      --bz-panel: #141414;
+      --bz-col: #1A1A1A;
+      --bz-yellow: var(--bz-accent);
+      --bz-yellow-dim: #B8860B;
+      --bz-silver: #C9CDD2;
+      --bz-charcoal: #111111;
+      --bz-status-blue: #5B8DB8;
+      --bz-status-lavender: #9B8EC4;
+      --bz-status-green: #5BAF6B;
+      --bz-status-red: #C45B5B;
+      --bz-font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: var(--bz-font);
+      color: #E8E8E8;
+      background: var(--bz-black);
+      margin: 0;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    header {
+      padding: 0.85rem 1.5rem;
+      border-bottom: 1px solid #222;
+      background: var(--bz-panel);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+    header > .header-inner,
+    .header-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    header .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+    }
+    header .brand strong {
+      letter-spacing: .06em;
+      font-size: 1.15rem;
+      color: var(--bz-yellow);
+      text-transform: uppercase;
+      font-weight: 800;
+    }
+    header .brand .mascot-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 4px;
+    }
+    header nav {
+      display: flex;
+      gap: 1rem;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    header nav a {
+      color: #999;
+      text-decoration: none;
+      font-size: 0.85rem;
+      transition: color 0.15s;
+    }
+    header nav a:hover { color: var(--bz-yellow); }
+    header nav a.active { color: var(--bz-yellow); font-weight: 600; }
+    header .brand-link { text-decoration: none; cursor: pointer; }
+    header nav .phase {
+      color: var(--bz-yellow);
+      font-weight: 600;
+      font-size: 0.85rem;
+      margin-left: 0.5rem;
+    }
+    main {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 2rem 1.25rem 4rem;
+    }
+    h1 {
+      font-size: 1.75rem;
+      margin: 0 0 0.5rem;
+      color: #fff;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    h2 {
+      font-size: 1.05rem;
+      margin: 0 0 0.5rem;
+      color: var(--bz-yellow);
+      font-weight: 600;
+    }
+    p, li {
+      color: #C8C8C8;
+      line-height: 1.55;
+      font-size: 0.92rem;
+    }
+    .muted { color: #777; font-size: 0.82rem; }
+    .mascot {
+      display: block;
+      margin: 0 auto 1.2rem;
+      max-width: 180px;
+      width: 100%;
+      height: auto;
+      opacity: 0.92;
+    }
+    .mascot-sm {
+      width: 64px;
+      height: auto;
+      margin: 0.5rem auto 1rem;
+      display: block;
+    }
+    .mascot-lg {
+      max-width: 240px;
+      margin: 0 auto 1.5rem;
+      display: block;
+    }
+    .hex-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      background: var(--bz-yellow);
+      color: var(--bz-black);
+      font-weight: 800;
+      font-size: 0.78rem;
+      clip-path: polygon(50% 0%, 93.3013% 25%, 93.3013% 75%, 50% 100%, 6.6987% 75%, 6.6987% 25%); /* regular in this square badge */
+      flex-shrink: 0;
+    }
+    .riveted {
+      background: linear-gradient(160deg, #D8DCE2 0%, #B8BCC2 40%, #A8ACB2 100%);
+      border: 1px solid #8A8E94;
+      border-radius: 6px;
+      padding: 1rem 1.1rem;
+      margin: 0.7rem 0;
+      position: relative;
+      box-shadow:
+        inset 0 1px 0 rgba(255,255,255,0.35),
+        inset 0 -1px 0 rgba(0,0,0,0.15),
+        0 2px 8px rgba(0,0,0,0.4);
+      color: #1A1A1A;
+      font-size: 0.9rem;
+    }
+    .riveted h2 {
+      color: #1A1A1A;
+      font-size: 0.95rem;
+      margin: 0 0 0.4rem;
+    }
+    .riveted p, .riveted li {
+      color: #2A2A2A;
+      font-size: 0.88rem;
+    }
+    .riveted .rivet {
+      position: absolute;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #E8E8E8, #8A8E94);
+      box-shadow: inset 0 1px 2px rgba(0,0,0,0.3);
+    }
+    .riveted .rivet::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 3px;
+      height: 3px;
+      border-radius: 50%;
+      background: #666;
+      transform: translate(-50%, -50%);
+    }
+    .riveted .r-tl { top: 6px; left: 6px; }
+    .riveted .r-tr { top: 6px; right: 6px; }
+    .riveted .r-bl { bottom: 6px; left: 6px; }
+    .riveted .r-br { bottom: 6px; right: 6px; }
+    button {
+      font: inherit;
+      padding: 0.6rem 1.2rem;
+      border: 1px solid var(--bz-yellow);
+      background: var(--bz-yellow);
+      color: var(--bz-black);
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.88rem;
+      border-radius: 4px;
+      transition: background 0.15s, transform 0.1s;
+    }
+    button:hover { border-color: var(--bz-hover-line, #fff); }   /* the same yellow, a white line: never another yellow (owner, 2026-12-23) */
+    button:active { transform: scale(0.98); }
+    button.secondary {
+      background: transparent;
+      color: var(--bz-yellow);
+      border: 1px solid #444;
+    }
+    button.secondary:hover {
+      border-color: var(--bz-yellow);
+      background: color-mix(in srgb, var(--bz-accent) 8%, transparent);
+    }
+    button:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+    textarea, input {
+      width: 100%;
+      font: inherit;
+      padding: 0.7rem 0.85rem;
+      border: 1px solid #333;
+      background: var(--bz-charcoal);
+      color: #E8E8E8;
+      border-radius: 4px;
+      font-size: 0.9rem;
+      transition: border-color 0.15s;
+    }
+    textarea:focus, input:focus {
+      outline: none;
+      border-color: var(--bz-yellow);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--bz-accent) 15%, transparent);
+    }
+    textarea::placeholder, input::placeholder {
+      color: #555;
+    }
+    .jobrow {
+      display: flex;
+      justify-content: space-between;
+      gap: 1rem;
+      align-items: baseline;
+      cursor: pointer;
+      padding: 0.75rem 1rem;
+      border-radius: 4px;
+      transition: background 0.15s;
+    }
+    .jobrow:hover { background: color-mix(in srgb, var(--bz-accent) 6%, transparent); }
+    /* Card format for the jobs list (desktop-friendly, self-contained) */
+    .job-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 0.9rem;
+    }
+    .jobcard {
+      border: 1px solid #2A2A2A;
+      background: var(--bz-panel);
+      border-radius: 6px;
+      padding: 0.9rem 1rem;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .jobcard:hover {
+      border-color: var(--bz-accent);
+      background: color-mix(in srgb, var(--bz-accent) 4%, transparent);
+    }
+    .jobcard-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 0.5rem;
+    }
+    .jobcard-title {
+      font-weight: 600;
+      color: #fff;
+      font-size: 0.95rem;
+      line-height: 1.35;
+      overflow: hidden;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+    }
+    .jobcard-dates {
+      font-size: 0.72rem;
+      color: #777;
+      display: flex;
+      gap: 0.9rem;
+      flex-wrap: wrap;
+    }
+    .jobcard-dates b { color: #999; font-weight: 500; }
+    /* ── Documents: mini-vault (folder per job, .md docs) ── */
+    .docs-section { margin-top: 2rem; }
+    .docs-section h2 { font-size: 1.2rem; color: #fff; margin: 0 0 0.3rem; }
+    .docs-folders {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 0.9rem;
+      margin-top: 1rem;
+    }
+    /* ── Finished work: the Library's first view ── */
+    .finished { margin: 0.6rem 0 1.6rem; }
+    .fw-grid {
+      display: grid; gap: 0.8rem;
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    }
+    .fw-card {
+      display: flex; flex-direction: column; gap: 0.35rem; min-width: 0;
+      background: var(--bz-panel); border: 1px solid #2A2A2A; border-radius: 10px; padding: 0.7rem;
+    }
+    .fw-card.fw-focus { border-color: var(--bz-yellow, var(--bz-accent)); box-shadow: inset 0 0 0 1px var(--bz-yellow, var(--bz-accent)); }
+    .fw-preview img, .fw-preview video {
+      width: 100%; height: 150px; object-fit: cover; border-radius: 8px; display: block; background: #0c0c0c;
+    }
+    .fw-preview audio { width: 100%; display: block; margin-top: 0.4rem; }
+    .fw-tile {
+      height: 150px; border-radius: 8px; background: #101010; border: 1px solid #222;
+      display: flex; align-items: center; justify-content: center; font-size: 2.2rem; color: var(--bz-yellow, var(--bz-accent));
+    }
+    .bz-line-ico { display: inline-block; flex: none; vertical-align: -0.18em; }
+    .df-name .bz-line-ico { color: var(--bz-yellow, var(--bz-accent)); margin-right: 0.25rem; }
+    .kind-audio .fw-tile { height: 104px; }
+    .fw-tile.fw-doc {
+      display: block; overflow: hidden; text-align: left; padding: 0.7rem 0.8rem;
+      font-size: 0.74rem; line-height: 1.45; color: #bdbdbd;
+    }
+    .fw-title {
+      font-size: 0.92rem; font-weight: 600; color: #fff; margin: 0.15rem 0 0;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .fw-sub, .fw-file { font-size: 0.74rem; color: var(--bz-muted, #8d8d8d); font-variant-numeric: tabular-nums; }
+    .fw-file { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .fw-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin-top: auto; padding-top: 0.3rem; }
+    .fw-actions button { font-size: 0.8rem; padding: 0.4rem 0.75rem; }
+    .fw-dl, .fw-doc-actions a { font-size: 0.82rem; color: var(--bz-yellow, var(--bz-accent)); text-decoration: none; padding: 0.4rem 0.3rem; }
+    .fw-dl:hover, .fw-doc-actions a:hover { text-decoration: underline; }
+    .fw-doc-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+    .fw-more { margin-top: 0.9rem; }
+    /* ── Library search (L-03): one pill input above the finished-work grid.
+       The row is its own DOM island — a list re-render (the async load
+       finishing, Show all / Show fewer, a keystroke) must never rewrite it,
+       or the typed query and the caret are lost mid-word. ── */
+    .fw-search-row { display: flex; gap: 0.45rem; align-items: center; margin: 0.2rem 0 0.8rem; }
+    .fw-search-row input {
+      flex: 1 1 auto; min-width: 0; width: 100%;
+      font: inherit; font-size: 0.85rem; color: #E8E8E8;
+      background: #0F0F0F; border: 1px solid #2A2A2A; border-radius: 999px;
+      padding: 0.45rem 0.95rem;
+    }
+    .fw-search-row input::placeholder { color: #6F6F6F; }
+    .fw-search-row input:focus { outline: none; border-color: var(--bz-accent); }
+    .fw-search-clear { flex: none; font-size: 0.8rem; padding: 0.4rem 0.7rem; }
+    /* The settings gear (#bzDock, nav.js) is fixed 16px in from the bottom-right on
+       a phone and is 44px wide, so it owns the rightmost 60px of the screen at any
+       scroll position. The search row is full-width page flow, so when it scrolls
+       down to the corner the gear sits on the input's right end and on the Clear
+       button — at 390 the Clear centre lands on the gear and the tap clears nothing
+       (buzzygrok review of #722, 12 Dec 2026). Reserve the gear's column on the row
+       itself, the same fix the browse History rows got (browse.css, #714): 60px =
+       gear 44px + 16px inset, and this is padding, not width, so the input shrinks
+       instead of clipping. */
+    @media (max-width: 640px) {
+      .fw-search-row { padding-right: 60px; }
+      /* The chip row gets the same gear-column reserve as the search row
+         (CR-73: the filter must fit 360px without overlapping the gear). */
+      .fw-chips { padding-right: 60px; }
+    }
+    /* ── Library type filter (CR-73): one wrapped chip row under the search
+       pill. Wrapping, not a dropdown, so every count stays visible at 360px;
+       zero-count chips are not rendered at all (a "Board flows" chip with no
+       saved graphs is noise, not a control). ── */
+    .fw-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0 0 0.8rem; }
+    .fw-chip {
+      font: inherit; font-size: 0.74rem; color: #C9C9C9;
+      background: #0F0F0F; border: 1px solid #2A2A2A; border-radius: 999px;
+      padding: 0.3rem 0.65rem; cursor: pointer;
+    }
+    .fw-chip:hover { border-color: var(--bz-accent); }
+    .fw-chip .fw-chip-n { color: var(--bz-muted, #8d8d8d); font-variant-numeric: tabular-nums; margin-left: 0.3rem; }
+    .fw-chip.on { color: #0F0F0F; background: var(--bz-yellow, var(--bz-accent)); border-color: transparent; }
+    .fw-chip.on .fw-chip-n { color: #0F0F0F; }
+    /* A real <label for=…>, not just an aria-*: the name survives every
+       reader, and the guard test asserts it in the markup. */
+    .fw-search-label { position: absolute; width: 1px; height: 1px; margin: -1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
+    .local-folders { margin-top: 1.6rem; }
+    .local-folders summary { cursor: pointer; color: var(--bz-muted, #8d8d8d); font-size: 0.85rem; }
+    .docfolder {
+      border: 1px solid #2A2A2A;
+      background: var(--bz-panel);
+      border-radius: 6px;
+      padding: 0.9rem 1rem;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .docfolder:hover { border-color: var(--bz-accent); background: color-mix(in srgb, var(--bz-accent) 4%, transparent); }
+    .docfolder .df-name { font-weight: 600; color: #fff; font-size: 0.92rem; }
+    .docfolder .df-meta { font-size: 0.72rem; color: #777; margin-top: 0.3rem; }
+    .doclist { margin-top: 1rem; }
+    .docitem {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.7rem;
+      border: 1px solid #2A2A2A;
+      border-radius: 6px;
+      background: var(--bz-panel);
+      padding: 0.6rem 0.9rem;
+      margin-bottom: 0.5rem;
+    }
+    .docitem .di-name { color: #fff; font-size: 0.88rem; cursor: pointer; }
+    .docitem .di-name:hover { text-decoration: underline; }
+    .docitem .di-meta { font-size: 0.7rem; color: #777; }
+    .docitem .di-actions { display: flex; gap: 0.4rem; }
+    .docitem .di-actions button { font-size: 0.72rem; padding: 0.3rem 0.65rem; }
+    .docviewer {
+      border: 1px solid #2A2A2A;
+      border-radius: 6px;
+      background: #101010;
+      padding: 1rem 1.2rem;
+      margin-top: 0.8rem;
+      white-space: pre-wrap;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.8rem;
+      color: #D8D8D8;
+      max-height: 480px;
+      overflow: auto;
+    }
+    .docviewer h1, .docviewer h2 { font-family: inherit; }
+    .docs-back { margin-bottom: 0.8rem; }
+    .jobcard-bottom {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+      margin-top: 0.25rem;
+    }
+    .jobcard .chatbtn {
+      font-size: 0.78rem;
+      padding: 0.35rem 0.7rem;
+    }
+    .tag {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      color: var(--bz-yellow);
+      background: color-mix(in srgb, var(--bz-accent) 10%, transparent);
+      padding: 0.2rem 0.5rem;
+      border-radius: 3px;
+      font-weight: 600;
+    }
+    .tag-done { color: var(--bz-status-green); background: rgba(91,175,107,0.12); }
+    .tag-approved { color: var(--bz-status-blue); background: rgba(91,141,184,0.12); }
+    .tag-draft { color: var(--bz-status-lavender); background: rgba(155,142,196,0.12); }
+    .templates {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.6rem;
+    }
+    @media (max-width: 600px) {
+      .templates { grid-template-columns: 1fr; }
+    }
+    .templates button {
+      width: 100%;
+      text-align: left;
+      background: var(--bz-panel);
+      color: #E8E8E8;
+      border: 1px solid #333;
+      font-size: 0.85rem;
+    }
+    .templates button:hover {
+      border-color: var(--bz-yellow);
+      background: color-mix(in srgb, var(--bz-accent) 6%, transparent);
+    }
+    .templates button.sel {
+      border-color: var(--bz-yellow);
+      background: color-mix(in srgb, var(--bz-accent) 12%, transparent);
+      color: var(--bz-yellow);
+    }
+    .templates button .muted { color: #777; font-size: 0.78rem; }
+    .bubble {
+      padding: 0.75rem 0.95rem;
+      margin: 0.5rem 0;
+      border: 1px solid #2A2A2A;
+      background: var(--bz-panel);
+      border-radius: 6px;
+      color: #D8D8D8;
+      font-size: 0.9rem;
+    }
+    .bubble.me {
+      background: var(--bz-col);
+      border-color: var(--bz-yellow-dim);
+      color: #E8E8E8;
+    }
+    .board {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 0.6rem;
+    }
+    @media (max-width: 800px) {
+      .board { grid-template-columns: 1fr 1fr; }
+    }
+    .col {
+      background: var(--bz-col);
+      border: 1px solid #2A2A2A;
+      border-top: 3px solid var(--bz-yellow);
+      border-radius: 4px;
+      min-height: 8rem;
+      padding: 0.6rem;
+    }
+    .col h3 {
+      margin: 0 0 0.5rem;
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      color: var(--bz-yellow);
+      font-weight: 700;
+    }
+    .chip {
+      border: 1px solid #3A3A3A;
+      padding: 0.45rem 0.55rem;
+      margin: 0.35rem 0;
+      font-size: 0.82rem;
+      background: var(--bz-charcoal);
+      border-radius: 3px;
+      color: #C8C8C8;
+    }
+    .chip.working {
+      border-color: var(--bz-status-blue);
+      color: var(--bz-status-blue);
+    }
+    .preview {
+      white-space: pre-wrap;
+      font-family: ui-monospace, 'Cascadia Code', Menlo, monospace;
+      font-size: 0.78rem;
+      background: var(--bz-charcoal);
+      padding: 0.85rem;
+      border: 1px solid #2A2A2A;
+      border-radius: 4px;
+      color: #B8B8B8;
+      line-height: 1.5;
+    }
+    label.filter {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.85rem;
+      margin: 0.8rem 0;
+      color: #999;
+      cursor: pointer;
+    }
+    label.filter input[type="checkbox"] {
+      accent-color: var(--bz-yellow);
+      width: 15px;
+      height: 15px;
+    }
+    .row {
+      display: flex;
+      gap: 0.6rem;
+      margin-top: 1rem;
+      flex-wrap: wrap;
+    }
+    .card {
+      background: var(--bz-panel);
+      border: 1px solid #2A2A2A;
+      padding: 1rem 1.1rem;
+      margin: 0.7rem 0;
+      border-radius: 4px;
+    }
+    .card h2 { color: var(--bz-yellow); }
+    .card p, .card li { color: #C8C8C8; }
+    .card ol { margin: 0; padding-left: 1.2rem; }
+    .card ol li { color: #C8C8C8; margin-bottom: 0.3rem; }
+    .card ul { margin: 0; padding-left: 1.2rem; }
+    .card ul li { color: #C8C8C8; margin-bottom: 0.3rem; }
+    .hidden { display: none; }
+    .step-indicator {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.5rem;
+    }
+    .step-indicator .hex-badge {
+      width: 24px;
+      height: 24px;
+      font-size: 0.7rem;
+    }
+    .step-indicator span {
+      font-size: 0.78rem;
+      color: var(--bz-yellow-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .fairness-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    .fairness-list li {
+      position: relative;
+      padding-left: 1.2rem;
+      margin-bottom: 0.4rem;
+      color: #C8C8C8;
+      font-size: 0.88rem;
+    }
+    .fairness-list li::before {
+      content: '◆';
+      position: absolute;
+      left: 0;
+      color: var(--bz-yellow);
+      font-size: 0.6rem;
+      top: 0.55rem;
+    }
+    .result-cost {
+      font-size: 0.92rem;
+      color: #E8E8E8;
+      margin: 0.5rem 0;
+    }
+    .result-cost strong { color: var(--bz-yellow); }
+  
+    .account-menu {
+      position: absolute;
+      top: 100%;
+      right: 0;
+      margin-top: 0.4rem;
+      background: var(--bz-panel, #141414);
+      border: 1px solid #2A2A2A;
+      border-radius: 6px;
+      padding: 0.7rem 0.9rem;
+      min-width: 200px;
+      z-index: 50;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.5);
+    }
+    .account-menu .am-name { font-weight: 600; color: #fff; font-size: 0.9rem; }
+    .account-menu .am-email { font-size: 0.75rem; color: #888; margin: 0.15rem 0 0.6rem; word-break: break-all; }
+    .account-menu .am-signout {
+      width: 100%;
+      font-size: 0.8rem;
+      padding: 0.4rem 0.6rem;
+    }
+    .header-inner, header { position: relative; }
+</style>
+<link rel="stylesheet" href="/buzzy/nav.css" />
+</head>
+<body>
+  <header>
+      <div class="header-inner">
+  <a href="/buzzy/talk" class="brand-link">
+        <div class="brand">
+          <img class="mascot-mark" src="/buzzy/brand/revision6_expressions_16-smiling.png" alt="BeeZilla" />
+          <strong>BeeZilla</strong>
+        </div>
+      </a>
+      <nav id="bzNav">
+      <a href="/buzzy/talk" data-nav="talk">Talk</a>
+      <a href="/buzzy/library" data-nav="library">Library</a>
+      <a href="/buzzy/capabilities" data-nav="capabilities">Capabilities</a>
+      <a href="/buzzy/memory" data-nav="memory">Memory</a>
+      <a href="/buzzy/experts" data-nav="experts">Experts</a>
+      <a href="/buzzy/recipes" data-nav="recipes">Recipes</a>
+      <a href="/buzzy/wallet" data-nav="wallet">Honey Drops</a>
+      <a href="/buzzy/upload" data-nav="publish">Publish</a>
+      <a href="/buzzy/landing" class="account-link" id="accountLink">Sign in</a>
+    </nav>
+    <script>
+    /* ONE navigation, defined once. Every page used to hand-write its own nav
+       and they drifted: "Talk" pointed at /buzzy/ (the Jobs/Library page), so the
+       chat was unreachable from the nav — that is why you could not get back to
+       TALK. Active state is computed here from the path, not hard-coded per page. */
+    (function () {
+      var path = location.pathname.replace(/\.html$/, "").replace(/\/+$/, "");
+      // index.html serves ONLY /buzzy/library; every other /buzzy route
+      // redirects to the chat, so bare /buzzy counts as Talk here.
+      var section = "library";
+      if (/^\/buzzy(\/talk)?$/.test(path)) section = "talk";
+      else if (/^\/buzzy\/library$/.test(path)) section = "library";
+      else if (/^\/buzzy\/(memory|remember)$/.test(path)) section = "memory";
+      else if (/^\/buzzy\/experts$/.test(path)) section = "experts";
+      else if (/^\/buzzy\/recipes$/.test(path)) section = "recipes";
+      else if (/^\/buzzy\/wallet$/.test(path)) section = "wallet";
+      else if (/^\/buzzy\/upload$/.test(path)) section = "publish";
+      // These screens are not in the nav, so nothing lights up — claiming
+      // "Library" was active on the business profile was simply wrong.
+      else if (/^\/buzzy\/(profile|landing)?$/.test(path)) section = "";
+      var links = document.querySelectorAll("#bzNav a[data-nav]");
+      for (var i = 0; i < links.length; i++) {
+        var on = links[i].getAttribute("data-nav") === section;
+        links[i].classList.toggle("active", on);
+        if (on) links[i].setAttribute("aria-current", "page");
+        else links[i].removeAttribute("aria-current");
+      }
+      // Account identity is the page's own job (each page has its own session
+      // code). The nav only guarantees the links and their order.
+    })();
+    </script>
+  </div>
+  </header>
+  <main id="app"></main>
+
+  <script src="/buzzy/companies.js"></script>
+  <script src="/buzzy/sow-pdf.js"></script>
+  <script>
+    const QUESTIONS = [
+      { id: "what_happened", prompt: "What happened out there — which parts of the fence got damaged?", def: "Storm damage, full fence line affected." },
+      { id: "rough_size", prompt: "Roughly how much fence are we talking? Feet, or just 'about a backyard' is fine.", def: "Typical residential yard, single line." },
+      { id: "material_supplier", prompt: "Who's getting the materials — you or the contractor?", def: "Contractor supplies." },
+      { id: "budget_range", prompt: "Got a budget range in mind? Ballpark is fine.", def: "No stated budget — quotes will define it." },
+      { id: "timing", prompt: "When do you need this done by?", def: "Flexible timing." },
+      { id: "done_right_check", prompt: "How will you know when it's done right — what would you check?", def: "Fence straight, panels secure, gates work." },
+      { id: "quote_count", prompt: "Getting quotes from a few contractors, or just this one?", def: "Comparing quotes — itemized." },
+      { id: "exclusions", prompt: "Anything you definitely don't want done?", def: "No exclusions." },
+    ];
+    const STEPS = [
+      { id: "write", title: "Write the draft" },
+      { id: "fair", title: "Check it for fairness" },
+      { id: "format", title: "Format the documents" },
+      { id: "hand", title: "Hand it over" },
+    ];
+    const TEMPLATES = [
+      { id: "legal", name: "Legal", hint: "Letters, agreements, notices — not legal advice." },
+      { id: "finance", name: "Finance", hint: "Budgets, invoices, money questions." },
+      { id: "creative", name: "Creative writing", hint: "Stories, scripts, copy." },
+      { id: "technical", name: "Technical", hint: "Explainers, specs, how-it-works." },
+      { id: "code", name: "Code", hint: "Scripts and programming help." },
+    ];
+
+    const STORAGE_KEY = "beezilla-jobs-v1";
+    const LEGACY_KEY = "beezilla-dana-v1";
+
+    function emptyJob(id) {
+      return {
+        id: id || ("job_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10)),
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        template: null,
+        problem: "",
+        messages: [],
+        screen: "pick",
+        q: 0,
+        answers: {},
+        skipped: {},
+        version: 0,
+        approved: false,
+        pause: null,
+        // The interview's four-column progress. It has its OWN key: `data.board`
+        // on a job row is the Sketch canvas (w/h/strokes/images/raster), written
+        // by /api/buzzy/art. Two surfaces sharing one key meant a Library save
+        // posted this shape over someone's drawing (CR-20).
+        flow: { Waiting: [], Working: [], "Needs you": [], Done: [] },
+        events: [],
+      };
+    }
+
+    var FLOW_COLUMNS = ["Waiting", "Working", "Needs you", "Done"];
+
+    // Library's four columns, and only those. A value that looks like a canvas is
+    // refused outright, so a job whose data.board is a drawing can never be read
+    // as an empty flow board (and never rendered as one).
+    function flowBoard(raw) {
+      var src = raw && typeof raw === "object" && !Array.isArray(raw) &&
+        !raw.strokes && !raw.images && !raw.raster ? raw : null;
+      var out = {};
+      FLOW_COLUMNS.forEach(function (name) {
+        var chips = src && Array.isArray(src[name]) ? src[name] : [];
+        out[name] = chips.filter(function (c) { return c && c.title; })
+          .map(function (c) { return { title: String(c.title) }; });
+      });
+      return out;
+    }
+
+    // Older catalogs (and rows written before `flow` existed) kept the same
+    // four columns under `board`. Adopt that shape once, on load, and leave the
+    // sketch canvas where it is.
+    function ensureFlowBoard(j) {
+      if (!j || typeof j !== "object") return j;
+      if (!j.flow || typeof j.flow !== "object") j.flow = flowBoard(j.board);
+      else j.flow = flowBoard(j.flow);
+      return j;
+    }
+
+    function jobComplete(j) {
+      // screen is unreliable — leaving the result view overwrites it with
+      // "jobs". The durable completion signal is the board: all 4 steps in Done
+      // (dogfood 10015 root cause). A stored status of Done (server column or
+      // job JSON) counts too, so completed jobs reloaded from the account
+      // still land in the Library.
+      if (!j) return false;
+      if (j.status === "Done") return true;
+      if (j.screen === "result") return true;
+      if (j.flow && Array.isArray(j.flow.Done) && j.flow.Done.length >= 4) return true;
+      return false;
+    }
+
+    function jobTitle(j) {
+      // Prefer a stored title (server jobs). Otherwise auto-title from the
+      // first user message (dogfood 10013); fall back to template, then "New job".
+      if (j && j.title && String(j.title).trim()) return String(j.title).trim();
+      const first = (j.messages || []).find((m) => m.who === "me" && m.text);
+      if (first) return first.text.slice(0, 72);
+      if (j.problem) return j.problem.slice(0, 72);
+      if (j.template) return j.template + " job";
+      const happened = (j.answers && j.answers.what_happened) || "";
+      if (happened) return happened.slice(0, 72);
+      return "New job";
+    }
+
+    function jobStatus(j) {
+      if (jobComplete(j)) return "Done";
+      if (j.approved || j.screen === "board") return "Approved";
+      if (j.screen === "draft") return "Draft ready";
+      if (j.draft || j.draftText) return "Draft ready";
+      return "Not started";
+    }
+
+    const catalog = { currentId: null, hideCompleted: true, jobs: [], userId: null };
+    let state = emptyJob();
+    // The first paint reads localStorage. Don't POST that copy until the
+    // account's server list has been merged, or a deleted demo job gets
+    // written back as the current job.
+    let serverMerged = false;
+
+    function snapshotCurrent() {
+      if (!state.id) return;
+      state.updatedAt = Date.now();
+      const copy = JSON.parse(JSON.stringify(state));
+      const i = catalog.jobs.findIndex((j) => j.id === copy.id);
+      if (i >= 0) catalog.jobs[i] = copy;
+      else catalog.jobs.unshift(copy);
+    }
+
+    function saveState() {
+      snapshotCurrent();
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(catalog));
+      } catch (_) { /* quota, private mode */ }
+      syncServerJob();
+    }
+
+    // Durable server persistence (dogfood B2) — jobs no longer live only in
+    // localStorage. Throttled so rapid saves coalesce into one POST.
+    var _syncTimer = null;
+    function syncServerJob() {
+      if (!serverMerged) return;
+      if (_syncTimer) return;
+      _syncTimer = setTimeout(function () {
+        _syncTimer = null;
+        try { pushJob(state); } catch (_) { /* offline/private mode */ }
+      }, 400);
+    }
+
+    // ── What Library may write ────────────────────────────────────────────
+    // One job row is shared by four surfaces, and `data` is the whole row. A
+    // Library save used to POST the local snapshot as `data`, so every key only
+    // another surface had written — the Sketch canvas and its sources, the
+    // Studio plan, the filed document, the approval — was deleted whenever the
+    // local copy was thinner than the row (a failed list read, or an honest
+    // empty one, plus one click; CR-20). This list is the interview flow and
+    // nothing else: the server merges it into the row it already has.
+    var LIBRARY_FIELDS = ["problem", "messages", "screen", "q", "answers", "skipped",
+      "version", "pause", "events", "draftText", "template", "flow",
+      "createdAt", "updatedAt"];
+
+    function libraryPayload(j) {
+      var data = {};
+      LIBRARY_FIELDS.forEach(function (k) {
+        // null/undefined means "this page has nothing to say about it", never
+        // "blank it" — a stale copy must not erase a value it never saw.
+        if (j[k] !== undefined && j[k] !== null) data[k] = j[k];
+      });
+      var body = {
+        id: j.id,
+        template: j.template || null,
+        title: jobTitle(j),
+        status: jobStatus(j),
+        data: data
+      };
+      // Only a real company id is sent. An absent one means this device has not
+      // filed the job yet, and the server keeps the column it already has —
+      // sending null unfiled rows another surface had filed.
+      if (typeof j.companyId === "string" && j.companyId) body.companyId = j.companyId;
+      return body;
+    }
+
+    // Persist one job, including which company it belongs to. Null companyId
+    // means the owner has not filed it yet.
+    function pushJob(j) {
+      if (!serverMerged || !j || !j.id) return;
+      fetch("/api/buzzy/jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify(libraryPayload(j))
+      }).catch(function () { /* offline or signed out */ });
+    }
+
+    function jobCompanyId(j) {
+      return j && j.companyId ? j.companyId : null;
+    }
+
+    // undefined = companies still loading (don't hide anything yet).
+    // null = this account has no companies, so the workspace is unscoped.
+    function workspaceCompanyId() {
+      if (!window.BZCompanies || !BZCompanies.ready()) return undefined;
+      if (!BZCompanies.list().length) return null;
+      return BZCompanies.activeId();
+    }
+
+    function inWorkspace(j) {
+      var cid = workspaceCompanyId();
+      if (cid === undefined || cid === null) return true;
+      return jobCompanyId(j) === cid;
+    }
+
+    // Unassigned jobs (no company yet) belong to the first company, so they
+    // surface under it instead of floating in a "not in a company" limbo.
+    function firstCompanyId() {
+      if (!window.BZCompanies || !BZCompanies.ready()) return null;
+      var list = BZCompanies.list();
+      return list.length ? list[0].id : null;
+    }
+
+    function assignUnassignedToFirstCompany() {
+      var first = firstCompanyId();
+      if (!first) return;
+      var changed = [];
+      catalog.jobs.forEach(function (j) {
+        if (j && j.id && !j.companyId) { j.companyId = first; changed.push(j); }
+      });
+      if (!changed.length) return;
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(catalog)); } catch (_) {}
+      changed.forEach(function (j) { pushJob(j); });
+    }
+
+    // A blank job started before the tabs loaded belongs to the active company.
+    function applyActiveCompanyToFreshJob() {
+      var co = workspaceCompanyId();
+      if (!co || !state || state.companyId) return false;
+      if (state.problem || (state.messages && state.messages.length) || state.template || state.draft || state.draftText) return false;
+      state.companyId = co;
+      return true;
+    }
+
+    function assignJobToActive(id) {
+      var j = catalog.jobs.find(function (x) { return x.id === id; });
+      var co = window.BZCompanies && BZCompanies.activeId && BZCompanies.activeId();
+      if (!j || !co || j.companyId === co) return;
+      j.companyId = co;
+      j.updatedAt = Date.now();
+      if (state && state.id === j.id) state.companyId = co;
+      pushJob(j);
+      if (state.screen === "jobs") goJobs();
+      else if (state.screen === "docs") goDocs();
+    }
+
+    // Row from GET /api/buzzy/jobs → the client job object the rest of the
+    // page already understands. `data` is the full job; title/status live on
+    // the row when an older seed forgot to copy them inside.
+    function normalizeServerJob(s) {
+      if (!s || typeof s !== "object") return null;
+      var data = s.data && typeof s.data === "object" ? s.data : {};
+      var job;
+      try { job = JSON.parse(JSON.stringify(data)); } catch (_) { job = {}; }
+      if (!job.id && s.id) job.id = s.id;
+      if (!job.id) return null;
+      if (s.title && !job.title) job.title = s.title;
+      if (s.template && !job.template) job.template = s.template;
+      if (s.status && !job.status) job.status = s.status;
+      if (Object.prototype.hasOwnProperty.call(s, "companyId")) job.companyId = s.companyId || null;
+      if (!job.updatedAt && s.updatedAt) {
+        var u = Date.parse(s.updatedAt);
+        if (!isNaN(u)) job.updatedAt = u;
+      }
+      if (!job.createdAt && s.createdAt) {
+        var c = Date.parse(s.createdAt);
+        if (!isNaN(c)) job.createdAt = c;
+      }
+      // Library's flow board is `flow`. Rows written before that key existed
+      // kept the same four columns in `board`, and a Sketch row keeps its canvas
+      // there — flowBoard() adopts the first shape and refuses the second.
+      job.flow = flowBoard(data.flow || data.board);
+      return job;
+    }
+
+    // Signed-in catalog follows the account. Recent local-only jobs (typed
+    // in the last 10 minutes and not on the server yet) stay. Everything
+    // else the server no longer has is dropped, so a re-seed actually
+    // replaces the old readable-slug demo jobs.
+    function mergeServerJobs() {
+      var prevScreen = state.screen;
+      var prevId = state.id;
+      fetch("/api/buzzy/jobs", { headers: { Accept: "application/json" }, credentials: "same-origin" })
+        .then(function (r) {
+          // A failed read is not an empty account. Only an ok answer that
+          // carries a jobs array may open the write gate; a 401, a 500 or a
+          // dropped request leaves this page read-only until a later load
+          // succeeds (CR-20).
+          return r.ok ? r.json() : null;
+        })
+        .then(function (d) {
+          if (!d || !Array.isArray(d.jobs)) return; // nothing was read — gate stays shut
+          serverMerged = true;
+          var serverJobs = [];
+          d.jobs.forEach(function (s) {
+            var job = normalizeServerJob(s);
+            if (job) serverJobs.push(job);
+          });
+          if (!serverJobs.length) return;
+          var serverIds = {};
+          serverJobs.forEach(function (j) { serverIds[j.id] = true; });
+          var cutoff = Date.now() - 10 * 60 * 1000;
+          var pending = catalog.jobs.filter(function (j) {
+            return j && j.id && !serverIds[j.id] && (j.updatedAt || 0) >= cutoff &&
+              (j.problem || (j.messages && j.messages.length));
+          });
+          catalog.jobs = serverJobs.concat(pending);
+          catalog.jobs.forEach(ensureFlowBoard);
+          catalog.jobs.sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
+          var cur = catalog.jobs.find(function (j) { return j.id === prevId; });
+          if (cur) state = cur;
+          else if (catalog.jobs[0]) { state = catalog.jobs[0]; catalog.currentId = state.id; }
+          state.screen = prevScreen || state.screen || "jobs";
+          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(catalog)); } catch (_) {}
+          if (applyActiveCompanyToFreshJob()) pushJob(state);
+          assignUnassignedToFirstCompany();
+          if (state.screen === "docs") goDocs();
+          else if (state.screen === "jobs") goJobs();
+        })
+        .catch(function () { /* read failed — the gate stays shut (CR-20) */ });
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const saved = JSON.parse(raw);
+          if (saved && Array.isArray(saved.jobs)) {
+            catalog.jobs = saved.jobs;
+            catalog.jobs.forEach(ensureFlowBoard);
+            catalog.hideCompleted = saved.hideCompleted !== false;
+            catalog.userId = saved.userId || catalog.userId;
+            catalog.currentId = saved.currentId || (saved.jobs[0] && saved.jobs[0].id) || null;
+            const cur = catalog.jobs.find((j) => j.id === catalog.currentId);
+            if (cur) state = cur;
+            else if (catalog.jobs[0]) { state = catalog.jobs[0]; catalog.currentId = state.id; }
+            else { state = emptyJob(); catalog.jobs = [state]; catalog.currentId = state.id; }
+            // Landing URL is the jobs hub — always open there, never resume
+            // mid-flow from a previous visit (dogfood 10017).
+            if (!state.screen || state.screen === "intro" || state.screen === "result") state.screen = "jobs";
+            return true;
+          }
+        }
+        const legacy = localStorage.getItem(LEGACY_KEY);
+        if (legacy) {
+          const old = JSON.parse(legacy);
+          if (old && typeof old === "object") {
+            state = Object.assign(emptyJob("job_legacy"), old);
+            state.id = "job_legacy";
+            ensureFlowBoard(state);
+            catalog.jobs = [state];
+            catalog.currentId = state.id;
+            state.screen = "jobs";
+            return true;
+          }
+        }
+      } catch (_) { /* corrupt */ }
+      state = emptyJob();
+      catalog.jobs = [state];
+      catalog.currentId = state.id;
+      state.screen = "jobs";
+      return false;
+    }
+
+    function openJob(id) {
+      snapshotCurrent();
+      const j = catalog.jobs.find((x) => x.id === id);
+      if (!j) return;
+      state = j;
+      catalog.currentId = id;
+      if (state.screen === "jobs" || state.screen === "intro") {
+        if (jobComplete(state)) state.screen = "result";
+        else if (state.approved) state.screen = "board"; // approved but not finished — show the board, not the chat (dogfood 10012)
+        else if (state.problem) state.screen = "chat";
+        else if (state.template) state.screen = "problem";
+        else if (state.answers && state.answers.what_happened) state.screen = state.version ? "draft" : "ask";
+        else state.screen = "pick";
+      }
+      render();
+    }
+
+    function newJob() {
+      snapshotCurrent();
+      state = emptyJob();
+      var co = window.BZCompanies && BZCompanies.activeId && BZCompanies.activeId();
+      if (co) state.companyId = co;
+      catalog.jobs.unshift(state);
+      catalog.currentId = state.id;
+      state.screen = "pick";
+      render();
+    }
+
+    // index.html now serves ONLY the Library (documents). Any other /buzzy/
+    // route is the consolidated Work interface, so leave for it immediately —
+    // through the shell, because this document may be sitting on top of a live
+    // Talk and a hard replace would take the mic with it (BZ-16).
+    if (window.location.pathname.replace(/\/+$/, "") !== "/buzzy/library") {
+      if (window.BeeZillaShell) window.BeeZillaShell.go("/buzzy/talk");
+    }
+
+    loadState();
+    // /buzzy/library lands directly on the Library (documents) screen.
+    if (window.location.pathname.replace(/\/+$/, "") === "/buzzy/library") {
+      state.screen = "docs";
+    }
+    if (!catalog.userId) catalog.userId = "bz_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+    const $ = (html) => { document.getElementById("app").innerHTML = html; };
+    const setPhase = (t) => { const el = document.getElementById("phaseLabel"); if (el) el.textContent = t; };
+
+    function parseBudget(s) {
+      const n = String(s || "").replace(/,/g, "").match(/(\d+)/);
+      return n ? Number(n[1]) : null;
+    }
+
+    function templateName() {
+      const t = TEMPLATES.find((x) => x.id === state.template);
+      return (t && t.name) || "Job";
+    }
+
+    function draftDoc() {
+      if (state.draftText) return state.draftText;
+      if (state.draft) return state.draft;
+      if (state.problem) {
+        return templateName() + " draft\nStatus: " + (state.approved ? "Approved" : "Draft — not started") + "\nVersion: v" + state.version + "\n\nWhat you asked for:\n" + state.problem + "\n\nBeeZilla is not a lawyer, accountant, or publisher. This is a draft for you to review. Nothing is sent until you send it.";
+      }
+      const a = state.answers;
+      return `Scope of Work — Fence repair
+Prepared for: you (homeowner)
+Status: ${state.approved ? "Approved — for quotes" : "Draft — not started"}
+Version: v${state.version}
+
+What happened: ${a.what_happened}
+Size: ${a.rough_size}
+Materials: ${a.material_supplier}
+Budget: ${a.budget_range}
+Timing: ${a.timing}
+Done right means: ${a.done_right_check}
+Quotes: ${a.quote_count}
+Please don't: ${a.exclusions}
+
+This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or sending this out.`;
+    }
+
+    function fairnessNotes() {
+      const b = parseBudget(state.answers.budget_range);
+      const notes = [
+        "This is a guide, not legal advice — it helps you ask better questions.",
+        "Written extras need your OK before they happen — that protects you.",
+        "You stay in control of what gets sent.",
+      ];
+      notes.push("We could not confirm typical prices from two solid sources.");
+      return notes;
+    }
+
+    function jobCardHtml(j, moveLabel) {
+      const status = jobStatus(j);
+      const statusClass = status === "Done" ? " tag-done" : status === "Approved" ? " tag-approved" : status === "Draft ready" ? " tag-draft" : "";
+      const hasChat = !!(j.problem || (j.messages && j.messages.length) || j.template);
+      const esc = (s) => String(s).replace(/</g, "&lt;");
+      const fmt = (ts) => new Date(ts || Date.now()).toLocaleDateString();
+      return "<div class='jobcard' role='button' tabindex='0' data-id='" + j.id + "'>" +
+        "<div class='jobcard-top'>" +
+          "<div class='jobcard-title'>" + jobTitle(j).replace(/</g, "&lt;") + "</div>" +
+          "<span class='tag" + statusClass + "'>" + status + "</span>" +
+        "</div>" +
+        "<div class='jobcard-dates'>" +
+          "<span><b>Started</b> " + fmt(j.createdAt) + "</span>" +
+          "<span><b>Updated</b> " + fmt(j.updatedAt || j.createdAt) + "</span>" +
+        "</div>" +
+        "<div class='jobcard-bottom'>" +
+          "<span class='muted' style='font-size:0.75rem'>" + esc(j.template || "General") + "</span>" +
+          (moveLabel ? "<button class='secondary movebtn' data-move='" + j.id + "'>Move to " + esc(moveLabel) + "</button>" : "") +
+        "</div>" +
+      "</div>";
+    }
+
+    function goJobs() {
+      setPhase("Work");
+      snapshotCurrent();
+      const co = window.BZCompanies && BZCompanies.ready() ? BZCompanies.active() : null;
+      const list = catalog.jobs.filter((j) => inWorkspace(j) && !(catalog.hideCompleted && jobComplete(j)));
+      const loose = co
+        ? catalog.jobs.filter((j) => !jobCompanyId(j) && !(catalog.hideCompleted && jobComplete(j)))
+        : [];
+      const esc = (s) => String(s).replace(/</g, "&lt;");
+      const cards = list.length
+        ? "<div class='job-cards'>" + list.map((j) => jobCardHtml(j)).join("") + "</div>"
+        : (co
+          ? "<p class='muted'>No jobs for " + esc(co.name) + " yet. Start one, and it stays with this company.</p>"
+          : "<p class='muted'>No jobs to show. Start one, or turn off Hide completed work.</p>");
+      const looseHtml = loose.length && co
+        ? "<h2 style='font-size:1rem;margin-top:1.5rem'>Not in a company yet</h2>" +
+          "<p class='muted'>These aren't part of " + esc(co.name) + ". Move one here only if it belongs to this company.</p>" +
+          "<div class='job-cards'>" + loose.map((j) => jobCardHtml(j, co.name)).join("") + "</div>"
+        : "";
+      document.getElementById("app").innerHTML =
+        "<img class='mascot-sm' src='/buzzy/brand/revision6_expressions_16-smiling.png' alt='BeeZilla' />" +
+        "<h1>" + (co ? "Work for " + esc(co.name) : "Work") + "</h1>" +
+        "<p>" + (co
+          ? "Only " + esc(co.name) + " is on this desk. Another company's jobs stay on their own tab."
+          : "Current and past work. Completed jobs stay here unless you hide them.") + "</p>" +
+        "<label class='filter'><input type='checkbox' id='hideDone'" + (catalog.hideCompleted ? " checked" : "") + "> Hide completed work</label>" +
+        cards +
+        looseHtml +
+        "<div class='row'><button id='newjob'>New job</button><button id='opendocs' class='secondary'>Library</button></div>" +
+        (catalog.userId
+          ? ""
+          : "<p class='muted'>Sign in and BeeZilla will keep your history across jobs.</p>");
+      document.getElementById("hideDone").onchange = () => {
+        catalog.hideCompleted = document.getElementById("hideDone").checked;
+        saveState();
+        goJobs();
+      };
+      document.getElementById("newjob").onclick = () => {
+        // Soft hop, always: a full load here would drop a live mic (BZ-19) and
+        // a /buzzy/ URL assigned to location.href is a full load by definition
+        // (BZ-16). No hard fallback — if the shell is gone the chrome is gone.
+        softGo("/buzzy/talk");
+      };
+      document.getElementById("opendocs").onclick = () => { snapshotCurrent(); state.screen = "docs"; render(); };
+      document.querySelectorAll(".jobcard").forEach((el) => {
+        el.onclick = () => {
+          openJobChat(el.getAttribute("data-id"));
+        };
+        el.onkeydown = (e) => { if (e.target === el && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); el.click(); } };
+      });
+      document.querySelectorAll(".movebtn").forEach((el) => {
+        el.onclick = (e) => {
+          e.stopPropagation();
+          assignJobToActive(el.getAttribute("data-move"));
+        };
+      });
+    }
+
+    /* ── Soft navigation only, inside /buzzy/* (BZ-16) ───────────────
+     * Assigning location.href to a same-origin /buzzy/ URL is a full document
+     * load. The page shell keeps Talk's document alive across navigation, and
+     * that document owns the speech recogniser: a hard load silently kills a
+     * live mic. Every intra-product hop goes through here instead, so there is
+     * exactly one place that can navigate and exactly one way it does it. */
+    function softGo(href) {
+      if (window.BeeZillaShell) return window.BeeZillaShell.go(href);
+      console.warn("bz: page shell missing, refusing hard load to", href);
+      return Promise.resolve();
+    }
+
+    // Launch agent chat with this job's context (dogfood UX: Chat on every card)
+    function openJobChat(id) {
+      snapshotCurrent();
+      const j = catalog.jobs.find((x) => x.id === id);
+      if (!j) return;
+      state = j;
+      catalog.currentId = id;
+      saveState();
+      const payload = {
+        jobId: j.id,
+        title: jobTitle(j),
+        template: j.template,
+        problem: j.problem || "",
+        messages: (j.messages || []).map((m) => ({ who: m.who, text: m.text })),
+        answers: j.answers || {},
+        approved: !!j.approved,
+        status: jobStatus(j),
+        companyId: j.companyId || null,
+      };
+      try {
+        sessionStorage.setItem("bz_open_job", JSON.stringify(payload));
+      } catch (_) { /* storage full/blocked — chat still opens, just without context */ }
+      // Open the conversation WITHOUT reloading the document: Talk is kept alive
+      // by the shell, so a live mic survives the click, and Talk opens the job in
+      // place instead of re-running its own boot from a ?job= URL (BZ-19).
+      // No hard fallback: a /buzzy/ URL assigned to location.href is a document
+      // load and costs the mic (BZ-16).
+      return softGo("/buzzy/talk").then(() => {
+        if (!(window.BeeZillaTalk && window.BeeZillaTalk.openJob(j.id))) {
+          softGo("/buzzy/talk?job=" + encodeURIComponent(j.id));
+        }
+      });
+    }
+
+    /* ── Documents: mini-vault ──────────────────────────────────────
+     * One folder per job. Each folder holds .md documents generated by the
+     * job (SOW draft, PDF companion note, etc.). Docs are stored per job in
+     * localStorage (DOCS_KEY) as { [jobId]: [{name, md, createdAt, updatedAt}] }.
+     * The current draft is always materialized into the job's folder, so a
+     * finished job's documents are openable and downloadable from the hub. */
+
+    const DOCS_KEY = "bz_docs_v1";
+    let docsOpenFolder = null; // jobId currently browsed, null = folder grid
+    let docsOpenDoc = null;    // doc name currently viewed, null = file list
+    let docsOpenServerDoc = null; // a saved document open in the viewer, by id
+    // A chat file card links back with ?job=<id>. That conversation's finished
+    // work comes first and is outlined, so "Open in Library" lands on the file
+    // the owner was just handed. The link used to open this browser's folder
+    // for the job, but a document made in Talk is saved on the server, never in
+    // that folder, so the owner landed on "No documents in this folder yet".
+    // The focused work also survives the company-scope filter: a file handed
+    // over in chat may belong to a job the Library's scope would drop, and a
+    // link the owner just clicked must not hide it.
+    const docsJobParam = new URLSearchParams(window.location.search).get("job");
+    const docsFocusJob = docsJobParam || null;
+
+    function loadDocs() {
+      try { return JSON.parse(localStorage.getItem(DOCS_KEY)) || {}; }
+      catch (_) { return {}; }
+    }
+    function saveDocs(all) {
+      try { localStorage.setItem(DOCS_KEY, JSON.stringify(all)); } catch (_) {}
+    }
+    function slugify(s) {
+      return String(s || "job").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "job";
+    }
+
+    // Materialize a real draft into the job's folder. Completed jobs with
+    // only a problem still get the structured fallback. Open jobs with no
+    // draft are left alone — a problem echo is not a Library document.
+    // A stored real draft replaces the file; a fallback never overwrites one.
+    function syncJobDocs(j) {
+      const real = String(j.draftText || j.draft || "").trim();
+      const complete = jobComplete(j);
+      if (!real && !complete) return;
+      const hasDoc = real || j.problem || (j.answers && Object.keys(j.answers || {}).length);
+      if (!hasDoc) return;
+      const all = loadDocs();
+      const folder = all[j.id] || (all[j.id] = []);
+      const md = draftDocFor(j);
+      const name = slugify(jobTitle(j)) + "-v" + (j.version || 0) + ".md";
+      const existing = folder.find((d) => d.name === name);
+      if (existing) {
+        if (real && existing.md !== md) { existing.md = md; existing.updatedAt = Date.now(); }
+      } else {
+        folder.push({ name: name, md: md, createdAt: Date.now(), updatedAt: Date.now() });
+      }
+      // keep newest first
+      folder.sort((a, b) => b.updatedAt - a.updatedAt);
+      saveDocs(all);
+    }
+
+    // Same content as draftDoc() but for any job (not just `state`).
+    function draftDocFor(j) {
+      if (j.draftText) return j.draftText;
+      if (j.draft) return j.draft; // the real LLM-generated draft (durable)
+      if (j.problem) {
+        const t = TEMPLATES.find((x) => x.id === j.template);
+        return ((t && t.name) || "Job") + " draft\nStatus: " + (j.approved ? "Approved" : "Draft — not started") + "\nVersion: v" + (j.version || 0) + "\n\nWhat you asked for:\n" + j.problem + "\n\nBeeZilla is not a lawyer, accountant, or publisher. This is a draft for you to review. Nothing is sent until you send it.";
+      }
+      const a = j.answers || {};
+      return `Scope of Work — Fence repair
+Prepared for: you (homeowner)
+Status: ${j.approved ? "Approved — for quotes" : "Draft — not started"}
+Version: v${j.version || 0}
+
+What happened: ${a.what_happened}
+Size: ${a.rough_size}
+Materials: ${a.material_supplier}
+Budget: ${a.budget_range}
+Timing: ${a.timing}
+Done right means: ${a.done_right_check}
+Quotes: ${a.quote_count}
+Please don't: ${a.exclusions}
+
+This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or sending this out.`;
+    }
+
+    function downloadText(name, text, type) {
+      const blob = new Blob([text], { type: type || "text/markdown" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }
+
+    // Word (.doc) export without a dependency: Word opens HTML saved with an
+    // msword MIME. Markdown maps to a minimal heading/list/paragraph body.
+    function mdToWordHtml(md) {
+      var lines = String(md || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").split(/\n+/);
+      var out = "";
+      var inList = false;
+      lines.forEach(function (line) {
+        var t = line.trim();
+        var h = t.match(/^(#{1,6})\s/);
+        if (h) {
+          if (inList) { out += "</ul>"; inList = false; }
+          var lvl = Math.min(h[1].length, 3);
+          out += "<h" + (lvl + 1) + ">" + t.replace(/^#+\s*/, "") + "</h" + (lvl + 1) + ">";
+        } else if (/^[-*]\s/.test(t)) {
+          if (!inList) { out += "<ul>"; inList = true; }
+          out += "<li>" + t.replace(/^[-*]\s*/, "") + "</li>";
+        } else if (t) {
+          if (inList) { out += "</ul>"; inList = false; }
+          out += "<p>" + t + "</p>";
+        }
+      });
+      if (inList) out += "</ul>";
+      return out;
+    }
+
+    function downloadWord(name, md) {
+      var full = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"></head><body>' + mdToWordHtml(md) + "</body></html>";
+      var blob = new Blob(["\ufeff", full], { type: "application/msword" });
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name.replace(/\.md$/, "") + ".doc";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }
+
+    function escHtml(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+    // Attribute values need the quote escaping escHtml does not do: a filename with
+    // a double quote would otherwise close the attribute it sits in.
+    function escAttr(s) {
+      return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+    }
+
+    function goDocs() {
+      setPhase("Library");
+      // Sync every job that has content so folders never look stale.
+      catalog.jobs.forEach(syncJobDocs);
+      const all = loadDocs();
+      const app = document.getElementById("app");
+      const co = window.BZCompanies && BZCompanies.ready() ? BZCompanies.active() : null;
+      if (docsOpenFolder) {
+        const openJob = catalog.jobs.find((x) => x.id === docsOpenFolder);
+        if (openJob && !inWorkspace(openJob)) { docsOpenFolder = null; docsOpenDoc = null; }
+        else if (!openJob && co) { docsOpenFolder = null; docsOpenDoc = null; }
+      }
+
+      if (docsOpenServerDoc) {
+        // ── Viewer for a saved document (made in a conversation) ──
+        const d = fwItems.find((x) => x.docId === docsOpenServerDoc);
+        if (!d) { docsOpenServerDoc = null; return goDocs(); }
+        // CR-52: an infographic's version content is a spec, not prose. Open the
+        // artifact page that draws it instead of printing JSON in the viewer.
+        if (d.docType === "infographic") {
+          location.href = "/buzzy/infographic?doc=" + encodeURIComponent(d.docId);
+          return;
+        }
+        const base = "/api/buzzy/documents/" + encodeURIComponent(d.docId) + "?version=" + encodeURIComponent(d.version) + "&format=";
+        const fname = slugify(d.title);
+        app.innerHTML =
+          "<div class=\"docs-back\"><button type=\"button\" id=\"docsBackFinished\" class=\"secondary\">← Library</button></div>" +
+          "<h1>" + escHtml(d.title) + "</h1>" +
+          "<p class=\"muted\">" + escHtml([FW_STATUS[d.status] || "", d.when ? "updated " + fwDate(d.when) : ""].filter(Boolean).join(" · ")) + "</p>" +
+          "<div class=\"fw-doc-actions\">" +
+            (d.jobId ? "<button type=\"button\" id=\"docKeep\">Keep working on it</button>" : "") +
+            (["xlsx", "pptx"].includes(d.originalFormat) ? "<a href=\"" + escAttr(base + d.originalFormat) + "\" download>Download " + (d.originalFormat === "xlsx" ? "spreadsheet" : "slides") + "</a>" : "") +
+            "<a href=\"" + escAttr(base + "docx") + "\" download=\"" + escAttr(fname + ".docx") + "\">Download Word</a>" +
+            "<a href=\"" + escAttr(base + "pdf") + "\" download=\"" + escAttr(fname + ".pdf") + "\">Download PDF</a>" +
+            "<a href=\"" + escAttr(base + "md") + "\" download=\"" + escAttr(fname + ".md") + "\">Download .md</a>" +
+            "<button type=\"button\" class=\"secondary\" id=\"docCopy\">Copy text</button>" +
+          "</div>" +
+          "<div class=\"docviewer\">" + escHtml(d.content) + "</div>";
+        document.getElementById("docsBackFinished").onclick = () => { docsOpenServerDoc = null; goDocs(); };
+        const keep = document.getElementById("docKeep");
+        if (keep) keep.onclick = () => keepWorkingOn(d);
+        document.getElementById("docCopy").onclick = (e) => {
+          if (navigator.clipboard) navigator.clipboard.writeText(d.content);
+          e.target.textContent = "Copied";
+          setTimeout(() => { e.target.textContent = "Copy text"; }, 1200);
+        };
+        return;
+      }
+
+      if (docsOpenFolder && docsOpenDoc) {
+        // ── Viewer ──
+        const docs = all[docsOpenFolder] || [];
+        const doc = docs.find((d) => d.name === docsOpenDoc);
+        const job = catalog.jobs.find((x) => x.id === docsOpenFolder);
+        if (!doc) { docsOpenDoc = null; return goDocs(); }
+        app.innerHTML =
+          "<div class='docs-back'><button id='docsBackList' class='secondary'>← " + escHtml(job ? jobTitle(job) : docsOpenFolder) + "</button></div>" +
+          "<h1>" + escHtml(doc.name) + "</h1>" +
+          "<p class='muted'>Updated " + new Date(doc.updatedAt || doc.createdAt).toLocaleString() + "</p>" +
+          "<div class='row'><button id='docDl'>Download .md</button><button id='docDlWord' class='secondary'>Download Word</button><button id='docDlPdf' class='secondary'>Download PDF</button><button id='docCopy' class='secondary'>Copy text</button></div>" +
+          "<div class='docviewer'>" + escHtml(doc.md) + "</div>";
+        document.getElementById("docsBackList").onclick = () => { docsOpenDoc = null; goDocs(); };
+        document.getElementById("docDl").onclick = () => downloadText(doc.name, doc.md, "text/markdown");
+        document.getElementById("docDlPdf").onclick = () => {
+          if (window.beezillaSowPdf) {
+            const bytes = window.beezillaSowPdf(doc.md);
+            const blob = new Blob([bytes], { type: "application/pdf" });
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = doc.name.replace(/\.md$/, "") + ".pdf";
+            a.click();
+          } else {
+            downloadText(doc.name, doc.md, "text/markdown");
+          }
+        };
+        document.getElementById("docDlWord").onclick = () => downloadWord(doc.name, doc.md);
+        document.getElementById("docCopy").onclick = (e) => {
+          navigator.clipboard && navigator.clipboard.writeText(doc.md);
+          e.target.textContent = "Copied";
+          setTimeout(() => { e.target.textContent = "Copy text"; }, 1200);
+        };
+        return;
+      }
+
+      if (docsOpenFolder) {
+        // ── File list for one folder ──
+        const docs = all[docsOpenFolder] || [];
+        const job = catalog.jobs.find((x) => x.id === docsOpenFolder);
+        app.innerHTML =
+          "<div class='docs-back'><button id='docsBackFolders' class='secondary'>← All folders</button></div>" +
+          "<h1>" + escHtml(job ? jobTitle(job) : "Folder") + "</h1>" +
+          "<p class='muted'>Markdown documents for this job. Open, download, or print to PDF.</p>" +
+          "<div class='doclist'>" +
+          (docs.length
+            ? docs.map((d) =>
+                "<div class='docitem'>" +
+                  "<span class='di-name' data-doc='" + escHtml(d.name) + "'>" + escHtml(d.name) + "</span>" +
+                  "<span class='di-meta'>updated " + new Date(d.updatedAt || d.createdAt).toLocaleDateString() + " · " + Math.max(1, Math.round(d.md.length / 100) / 10) + " KB</span>" +
+                  "<span class='di-actions'><button class='secondary' data-open='" + escHtml(d.name) + "'>Open</button><button class='secondary' data-dl='" + escHtml(d.name) + "'>Download</button></span>" +
+                "</div>").join("")
+            : "<p class='muted'>No documents in this folder yet.</p>") +
+          "</div>";
+        document.getElementById("docsBackFolders").onclick = () => { docsOpenFolder = null; goDocs(); };
+        app.querySelectorAll("[data-open]").forEach((el) => { el.onclick = () => { docsOpenDoc = el.getAttribute("data-open"); goDocs(); }; });
+        app.querySelectorAll(".di-name").forEach((el) => { el.onclick = () => { docsOpenDoc = el.getAttribute("data-doc"); goDocs(); }; });
+        app.querySelectorAll("[data-dl]").forEach((el) => {
+          el.onclick = () => {
+            const doc = (all[docsOpenFolder] || []).find((d) => d.name === el.getAttribute("data-dl"));
+            if (doc) downloadText(doc.name, doc.md, "text/markdown");
+          };
+        });
+        return;
+      }
+
+      // ── Folder grid — this company's library only ──
+      const folders = Object.keys(all)
+        .map((id) => ({ id: id, docs: all[id], job: catalog.jobs.find((x) => x.id === id) }))
+        .filter((f) => {
+          if (!f.docs || !f.docs.length) return false;
+          if (!f.job) return !co;
+          return inWorkspace(f.job);
+        });
+      const parked = co
+        ? Object.keys(all).filter((id) => {
+            const job = catalog.jobs.find((x) => x.id === id);
+            return job && !jobCompanyId(job) && (all[id] || []).length;
+          }).length
+        : 0;
+      // The search row is an island between the back button and the lists:
+      // every list re-render (the async load, Show all / Show fewer, a
+      // keystroke) goes around it, so the typed query and the caret survive
+      // (condition 3). If goDocs() itself rebuilt the page while the owner
+      // was typing, the caret goes back where it was.
+      const prevSearch = document.getElementById("fwSearchInput");
+      const searchHadFocus = !!(prevSearch && document.activeElement === prevSearch);
+      const searchCaret = prevSearch && prevSearch.selectionStart != null ? prevSearch.selectionStart : null;
+      app.innerHTML =
+        "<h1>" + (co ? "Library · " + escHtml(co.name) : "Library") + "</h1>" +
+        "<p class='muted'>" + (co
+          ? "What BeeZilla finished for " + escHtml(co.name) + ", newest first. Another company's work stays on its own tab."
+          : "Everything BeeZilla finished for you, newest first.") + "</p>" +
+        (parked ? "<p class='muted'>" + parked + (parked === 1 ? " folder isn't" : " folders aren't") + " in a company, so " + (parked === 1 ? "it isn't" : "they aren't") + " in this library.</p>" : "") +
+        "<div class='docs-back'><button id='docsBackJobs' class='secondary'>← Back to Jobs</button></div>" +
+        "<div class='fw-search-row' role='search'>" +
+          "<label class='fw-search-label' for='fwSearchInput'>Search your library</label>" +
+          "<input id='fwSearchInput' type='search' autocomplete='off' inputmode='search' placeholder='Search your work' />" +
+          "<button type='button' id='fwSearchClear' class='secondary fw-search-clear' hidden>Clear</button>" +
+        "</div>" +
+        // Finished work first (owner feedback, 17 Nov 2026): the pieces BeeZilla
+        // made, each with one way back into the conversation that made it. This
+        // view used to show the browser's own folders first, and a document
+        // made in Talk ("Saved to your Library") was never in them.
+        "<section id='finishedWork' class='finished' aria-label='Your finished work'><p class='muted'>Loading your finished work…</p></section>" +
+        (folders.length
+          ? "<details class='local-folders' id='fwLocalFolders'><summary>Saved in this browser · <span id='fwFolderCount'></span></summary><div class='docs-folders' id='fwFolders'></div></details>"
+          : "");
+      bindSearchRow(searchHadFocus, searchCaret);
+      fwFolders = folders;
+      fwRenderFolders(); // the cards and their handlers live here, re-filtered per keystroke
+      const bj = document.getElementById("docsBackJobs");
+      if (bj) bj.onclick = () => { docsOpenFolder = null; docsOpenDoc = null; state.screen = "jobs"; render(); };
+      loadFinishedWork(co);
+    }
+
+    /* ── Finished work ──────────────────────────────────────────────
+     * One list of what BeeZilla made for this account, newest first:
+     * documents from /api/buzzy/documents (one per conversation, every
+     * version kept) and files from /api/buzzy/assets (pictures, audio,
+     * video, 3D, uploads). A piece that came out of a conversation gets
+     * "Keep working on it", which reopens that conversation in Talk in
+     * place (BZ-19: no document load, so a live mic survives). Drafts come
+     * after finished work. The old shelf read item.url, which the assets
+     * API never sends, so its players and pictures had no source; a file
+     * is served at /api/buzzy/assets/<id>. */
+    const FW_FIRST = 24; // cards before "Show all"
+    // ── Library search (L-03) ────────────────────────────────────────
+    // One case-insensitive, trimmed substring over the text a card already
+    // shows: the title, the conversation's title, the file name, the kind
+    // word and, for documents, the snippet. Page state only — never URL
+    // state — so a ?job= deep link still lands on its item exactly as
+    // before (condition 4), and matching is case-insensitive + trimmed
+    // (condition 1).
+    let fwQuery = "";     // what the owner typed, kept verbatim
+    let fwFolders = [];   // goDocs' local-folder list, so a keystroke can re-filter it
+    let fwScopeNote = ""; // loadFinishedWork's scope note, reused on re-render
+    let fwLoaded = false; // the async list has arrived at least once
+
+    // ── Library type filter (CR-73) ────────────────────────────────
+    // One chip row narrows the finished-work list by what an item IS. The
+    // choice is remembered (localStorage) so the Library reopens where the
+    // owner left it; a remembered type whose category is now empty (work
+    // deleted) falls back to All instead of stranding the list.
+    const FW_TYPE_KEY = "bz_fw_type_v1";
+    const FW_TYPES = [
+      { k: "all", label: "All" },
+      { k: "images", label: "Images" },
+      { k: "videos", label: "Videos" },
+      { k: "sound", label: "Sound/Music" },
+      { k: "documents", label: "Documents" },
+      { k: "spreadsheets", label: "Spreadsheets" },
+      { k: "infographics", label: "Infographics" },
+      { k: "flows", label: "Board flows" },
+      { k: "other", label: "Other" },
+    ];
+    let fwType = "all";
+    try { fwType = localStorage.getItem(FW_TYPE_KEY) || "all"; } catch (_) { /* storage blocked: All it is */ }
+
+    // One bucket per item, derived only from what the list already stores
+    // (the asset's mime kind and file name, the document's type) — no server
+    // change, no extra request. "Other" is the catch-all the chips do not
+    // name (3D models, plain uploads).
+    function fwTypeOf(i) {
+      if (i.kind === "graph") return "flows";
+      if (i.sheet) return "spreadsheets";
+      if (i.kind === "image") return "images";
+      if (i.kind === "video") return "videos";
+      if (i.kind === "audio") return "sound";
+      if (i.kind === "doc") return i.docType === "infographic" ? "infographics" : "documents";
+      return "other";
+    }
+
+    function fwTypeCounts(items) {
+      const counts = {};
+      items.forEach((i) => { const t = fwTypeOf(i); counts[t] = (counts[t] || 0) + 1; });
+      return counts;
+    }
+
+    // The chip row lives at the top of the finished-work section, right under
+    // the search pill. Zero-count chips are not rendered (CR-73: hidden with
+    // no saved graphs — and the row fits a 360px phone only if it drops them).
+    function fwChipsRow(counts, active, total) {
+      const chips = FW_TYPES.filter((t) => t.k === "all" || counts[t.k]).map((t) =>
+        "<button type=\"button\" class=\"fw-chip" + (t.k === active ? " on" : "") + "\" data-type=\"" + t.k + "\" aria-pressed=\"" + (t.k === active ? "true" : "false") + "\">" +
+          t.label + " <span class=\"fw-chip-n\">" + (t.k === "all" ? total : counts[t.k]) + "</span>" +
+        "</button>").join("");
+      return "<div class=\"fw-chips\" role=\"group\" aria-label=\"Filter your work by type\">" + chips + "</div>";
+    }
+
+    function fwBindChips(host) {
+      host.querySelectorAll(".fw-chip").forEach((b) => {
+        b.onclick = () => {
+          fwType = b.getAttribute("data-type") || "all";
+          try { localStorage.setItem(FW_TYPE_KEY, fwType); } catch (_) { /* remembering is best-effort */ }
+          renderFinished(host, fwItems, fwScopeNote);
+        };
+      });
+    }
+
+    function fwQ() { return String(fwQuery || "").trim().toLowerCase(); }
+
+    function fwMatches(item, q) {
+      if (!q) return true;
+      const hay = [item.title, item.jobTitle, item.fileName, FW_LABEL[item.kind] || ""];
+      if (item.kind === "doc") hay.push(fwSnippet(item.content));
+      return hay.some((h) => h && String(h).toLowerCase().indexOf(q) !== -1);
+    }
+
+    // The query judges each section on its own: only-browser-folders
+    // matching still leaves the finished-work section on its own
+    // "nothing matches" line (condition 2).
+    function fwMatchesFolder(f, q) {
+      if (!q) return true;
+      const hay = [f.job ? jobTitle(f.job) : f.id].concat((f.docs || []).map((d) => d && d.name));
+      return hay.some((h) => h && String(h).toLowerCase().indexOf(q) !== -1);
+    }
+
+    const FW_LABEL = { doc: "Document", audio: "Audio", image: "Picture", video: "Video", model: "3D model", file: "File", graph: "Board flow" };
+    // Line icons from the shared sprite (icons/bz-icons.svg), drawn in the colour of the text around them.
+    function bzIco(id, px) {
+      return '<svg class="bz-line-ico" viewBox="0 0 24 24" width="' + px + '" height="' + px + '" fill="none" stroke="currentColor" ' +
+        'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+        '<use href="/buzzy/icons/bz-icons.svg#' + id + '"/></svg>';
+    }
+    const FW_ICON = {
+      doc: bzIco("kind-doc", 46), audio: bzIco("kind-audio", 46), image: bzIco("kind-image", 46),
+      video: bzIco("kind-video", 46), model: bzIco("kind-model", 46), file: bzIco("kind-file", 46),
+    };
+    const FW_STATUS = { draft: "Draft", ready: "Ready for you to check", accepted: "Finished" };
+    let fwItems = [];       // the list last shown, for the document viewer
+    let fwShowAll = false;
+    let fwScrolled = false; // the linked work is scrolled into view once
+
+    function fwKind(contentType, name) {
+      const t = String(contentType || "");
+      const n = String(name || "");
+      if (t.indexOf("audio/") === 0) return "audio";
+      if (t.indexOf("image/") === 0) return "image";
+      if (t.indexOf("video/") === 0) return "video";
+      if (/^model\//.test(t) || /\.(glb|gltf|obj|stl|fbx|usdz)$/i.test(n)) return "model";
+      return "file";
+    }
+    // A spreadsheet asset lands as kind "file" with an office/csv mime; the
+    // Spreadsheets chip (CR-73) needs it spotted before the catch-all.
+    function fwIsSheet(contentType, name) {
+      const t = String(contentType || "");
+      if (/spreadsheetml|ms-excel|\/csv/i.test(t)) return true;
+      return /\.(xlsx|xls|csv|tsv)$/i.test(String(name || ""));
+    }
+    // "spring-menu-plan.docx" -> "Spring menu plan"
+    function fwReadable(file) {
+      const base = String(file || "").replace(/\.[A-Za-z0-9]{2,5}$/, "").replace(/[-_]+/g, " ").trim();
+      return base ? base.charAt(0).toUpperCase() + base.slice(1) : "Untitled";
+    }
+    function fwWhen(s) {
+      const t = Date.parse(s || "");
+      return isFinite(t) ? t : 0;
+    }
+    function fwDate(ms) {
+      return ms ? new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
+    }
+    function fwSnippet(md) {
+      return String(md || "").replace(/^#+\s*/gm, "").replace(/[*_`>|]/g, "").replace(/\s+/g, " ").trim().slice(0, 220);
+    }
+    function fwFocused(item) {
+      return docsFocusJob && (item.jobId === docsFocusJob || item.docId === docsFocusJob) ? 1 : 0;
+    }
+
+    // companyJobs: null shows everything; a Set keeps that company's work only.
+    // graphsBody (CR-73): the owner's saved orchestration graphs — board flows
+    // are graphs, not files, so they join the same newest-first list here and
+    // get "Open in Orchestrate" on their card instead of a Download link.
+    function fwBuild(assetsBody, docsBody, graphsBody, companyJobs) {
+      const items = [];
+      ((docsBody && docsBody.documents) || []).forEach((d) => {
+        if (!d || !d.id) return;
+        items.push({
+          key: "d:" + d.id,
+          kind: "doc",
+          docId: String(d.id),
+          jobId: d.job_id ? String(d.job_id) : null,
+          title: String(d.title || "").trim() || "Untitled document",
+          status: String(d.status || ""),
+          when: fwWhen(d.updated_at || d.created_at),
+          content: String(d.content || ""),
+          docType: String(d.type || ""),
+          originalFormat: String(d.original_format || ""),
+          version: d.current_version,
+        });
+      });
+      ((assetsBody && assetsBody.items) || []).forEach((a) => {
+        if (!a || a.id == null) return;
+        const name = String(a.filename || "");
+        const jobTitle = a.job_title ? String(a.job_title).trim() : "";
+        items.push({
+          key: "a:" + a.id,
+          kind: fwKind(a.content_type, name),
+          jobId: a.job_id ? String(a.job_id) : null,
+          jobTitle: jobTitle,
+          // Name the work, not the file: the conversation's title when there is one.
+          title: jobTitle || fwReadable(name),
+          fileName: name,
+          sheet: fwIsSheet(a.content_type, name),
+          url: "/api/buzzy/assets/" + encodeURIComponent(String(a.id)),
+          status: "",
+          when: fwWhen(a.created_at),
+        });
+      });
+      ((graphsBody && graphsBody.graphs) || []).forEach((g) => {
+        if (!g || !g.id) return;
+        items.push({
+          key: "g:" + g.id,
+          kind: "graph",
+          graphId: String(g.id),
+          jobId: null,
+          title: String(g.title || "").trim() || "Untitled board flow",
+          nodes: g.nodes,
+          status: "",
+          when: fwWhen(g.updated_at),
+        });
+      });
+      const kept = companyJobs
+        ? items.filter((i) => !i.jobId || (i.jobId && companyJobs.has(i.jobId)) || fwFocused(i))
+        : items;
+      // The linked conversation first, then finished before drafts, newest first.
+      kept.sort((x, y) =>
+        (fwFocused(y) - fwFocused(x)) ||
+        ((x.status === "draft" ? 1 : 0) - (y.status === "draft" ? 1 : 0)) ||
+        (y.when - x.when));
+      return kept;
+    }
+
+    function fwCard(i) {
+      const src = escAttr(i.url || "");
+      const preview =
+        i.kind === "image" ? "<img class=\"bz-cut\" loading=\"lazy\" src=\"" + src + "\" alt=\"" + escAttr(i.title) + "\" />" :
+        // The first frame shows before it plays (preload="none" left a black box).
+        i.kind === "video" ? "<video data-bz-player playsinline preload=\"metadata\" src=\"" + src + (src.indexOf("#") < 0 ? "#t=0.1" : "") + "\"></video>" :
+        i.kind === "audio" ? "<div class=\"fw-tile\" aria-hidden=\"true\">" + FW_ICON.audio + "</div><audio data-bz-player data-bz-wave preload=\"none\" src=\"" + src + "\"></audio>" :
+        i.kind === "doc" ? "<div class=\"fw-tile fw-doc\">" + escHtml(i.docType === "infographic" ? "Infographic" : (fwSnippet(i.content) || "Empty document")) + "</div>" :
+        // A board flow is not a file: the tile says how many steps it has,
+        // the card's action opens the orchestration editor (see fwCard).
+        i.kind === "graph" ? "<div class=\"fw-tile fw-doc\">" + escHtml((i.nodes || 0) + (i.nodes === 1 ? " step" : " steps")) + "</div>" :
+        "<div class=\"fw-tile\" aria-hidden=\"true\">" + (FW_ICON[i.kind] || FW_ICON.file) + "</div>";
+      const bits = [FW_LABEL[i.kind] || "File"];
+      if (i.kind === "doc" && FW_STATUS[i.status]) bits.push(FW_STATUS[i.status]);
+      if (i.when) bits.push(fwDate(i.when));
+      const keep = i.jobId
+        ? "<button type=\"button\" class=\"fw-keep\" data-key=\"" + escAttr(i.key) + "\">Keep working on it</button>"
+        : "";
+      const open = i.kind === "doc"
+        ? "<button type=\"button\" class=\"secondary fw-open\" data-key=\"" + escAttr(i.key) + "\">Open</button>"
+        : i.kind === "graph"
+        // CR-73: graphs are opened in the orchestration editor, never downloaded —
+        // there is no file to hand over, and ?graph= is that page's boot param.
+        ? "<button type=\"button\" class=\"secondary fw-flow\" data-key=\"" + escAttr(i.key) + "\">Open in Orchestrate</button>"
+        : "<a class=\"fw-dl\" href=\"" + src + "\" download=\"" + escAttr(i.fileName || i.title) + "\">Download</a>";
+      return "<article class=\"fw-card kind-" + i.kind + (fwFocused(i) ? " fw-focus" : "") + "\">" +
+          "<div class=\"fw-preview\">" + preview + "</div>" +
+          "<h3 class=\"fw-title\" title=\"" + escAttr(i.title) + "\">" + escHtml(i.title) + "</h3>" +
+          "<div class=\"fw-sub\">" + escHtml(bits.join(" · ")) + "</div>" +
+          (i.jobTitle && i.fileName ? "<div class=\"fw-file\" title=\"" + escAttr(i.fileName) + "\">" + escHtml(i.fileName) + "</div>" : "") +
+          "<div class=\"fw-actions\">" + keep + open + "</div>" +
+        "</article>";
+    }
+
+    function renderFinished(host, items, note) {
+      fwScopeNote = note || "";
+      const q = fwQ();
+      // CR-73: the type chip narrows the list alongside the query. A
+      // remembered chip whose category is now empty (work deleted) must not
+      // strand the list on nothing — fall back to All.
+      const counts = fwTypeCounts(items);
+      if (fwType !== "all" && !counts[fwType]) fwType = "all";
+      const type = fwType;
+      const inType = (i) => type === "all" || fwTypeOf(i) === type;
+      const matched = items.filter((i) => fwMatches(i, q) && inType(i));
+      if (!items.length) {
+        host.innerHTML = "<p class=\"muted\">Nothing finished yet. When BeeZilla makes something for you, like a document, a picture or a song, it shows up here.</p>";
+        return;
+      }
+      const chips = fwChipsRow(counts, type, items.length);
+      if (!matched.length) {
+        // Both filters together judged the list empty. Keep the chips up so
+        // the owner can change either filter instead of hitting a dead end.
+        host.innerHTML = chips +
+          "<p class=\"muted\">" + (q
+            ? "Nothing matches \"" + escHtml(fwQuery.trim()) + "\" here. Try a different word."
+            : "Nothing in " + escHtml((FW_TYPES.find((t) => t.k === type) || {}).label || "this type") + " yet.") + "</p>";
+        fwBindChips(host);
+        return;
+      }
+      // A query OR a type chip lifts the 24-card cap: the list is already
+      // narrowed, and a "Show all" toggle under a filter would be a second
+      // filter to reason about. Neither: the cap and the toggle behave as before.
+      const narrowed = !!(q || type !== "all");
+      const shown = narrowed || fwShowAll ? matched : matched.slice(0, FW_FIRST);
+      host.innerHTML =
+        chips +
+        (fwScopeNote ? "<p class=\"muted\">" + escHtml(fwScopeNote) + "</p>" : "") +
+        (narrowed ? "<p class=\"muted fw-count\">" + matched.length + " of " + (type === "all" ? items.length : counts[type]) + (matched.length === 1 ? " match" : " matches") + "</p>" : "") +
+        "<div class=\"fw-grid\">" + shown.map(fwCard).join("") + "</div>" +
+        (narrowed ? "" :
+          (matched.length > FW_FIRST
+          ? "<div class=\"fw-more\"><button type=\"button\" class=\"secondary\" id=\"fwToggle\">" +
+              (fwShowAll ? "Show fewer" : "Show all " + matched.length) + "</button></div>"
+          : ""));
+      const byKey = {};
+      matched.forEach((i) => { byKey[i.key] = i; });
+      host.querySelectorAll(".fw-keep").forEach((b) => {
+        b.onclick = () => { const i = byKey[b.getAttribute("data-key")]; if (i) keepWorkingOn(i); };
+      });
+      host.querySelectorAll(".fw-flow").forEach((b) => {
+        b.onclick = () => {
+          const i = byKey[b.getAttribute("data-key")];
+          if (i && i.graphId) location.href = "/buzzy/orchestrate?graph=" + encodeURIComponent(i.graphId);
+        };
+      });
+      fwBindChips(host);
+      host.querySelectorAll(".fw-open").forEach((b) => {
+        b.onclick = () => {
+          const i = byKey[b.getAttribute("data-key")];
+          if (i) { docsOpenServerDoc = i.docId; goDocs(); window.scrollTo(0, 0); }
+        };
+      });
+      const toggle = document.getElementById("fwToggle");
+      if (toggle) toggle.onclick = () => { fwShowAll = !fwShowAll; renderFinished(host, items, fwScopeNote); };
+      const focus = host.querySelector(".fw-focus");
+      if (focus && !fwScrolled && focus.scrollIntoView) { fwScrolled = true; focus.scrollIntoView({ block: "nearest" }); }
+    }
+
+    // One folder card, shared by the first paint and every query re-render.
+    function fwFolderCard(f) {
+      return "<div class=\"docfolder\" role=\"button\" tabindex=\"0\" data-folder=\"" + escAttr(f.id) + "\">" +
+          "<div class='df-name'>" + bzIco("kind-folder", 16) + escHtml(f.job ? jobTitle(f.job) : f.id) + "</div>" +
+          "<div class='df-meta'>" + f.docs.length + " document" + (f.docs.length === 1 ? "" : "s") +
+            (f.job && jobComplete(f.job) ? " · approved draft" : "") +
+            " · latest " + new Date(f.docs[0].updatedAt || f.docs[0].createdAt).toLocaleDateString() + "</div>" +
+        "</div>";
+    }
+
+    // The local-folders list, re-filterable per keystroke. Never rewrites the
+    // search row (condition 3). Its files are all markdown documents, so
+    // under any other type chip (CR-73) the section is irrelevant — hide it
+    // rather than show an empty "nothing matches" line the owner cannot act on.
+    function fwRenderFolders() {
+      const wrap = document.getElementById("fwFolders");
+      if (!wrap) return;
+      const box = document.getElementById("fwLocalFolders");
+      const typeOk = fwType === "all" || fwType === "documents";
+      if (box) box.hidden = !typeOk;
+      if (!typeOk) return;
+      const q = fwQ();
+      const matched = fwFolders.filter((f) => fwMatchesFolder(f, q));
+      const total = fwFolders.length;
+      const label = total + (total === 1 ? " folder" : " folders");
+      const count = document.getElementById("fwFolderCount");
+      if (count) count.textContent = q ? matched.length + " of " + label : label;
+      wrap.innerHTML = matched.length
+        ? matched.map(fwFolderCard).join("")
+        : "<p class=\"muted\">Nothing matches \"" + escHtml(fwQuery.trim()) + "\" in this browser's folders.</p>";
+      wrap.querySelectorAll(".docfolder[data-folder]").forEach((el) => {
+        el.onclick = () => { docsOpenFolder = el.getAttribute("data-folder"); goDocs(); };
+        el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.click(); } };
+      });
+    }
+
+    // Re-render ONLY the two filtered lists, never the search row itself —
+    // rewriting the input mid-word is what drops characters and the caret
+    // (condition 3). Before the async load has ever landed, the section is
+    // still on its "Loading…" line and re-rendering would show a wrong
+    // "Nothing finished yet", so wait for the first real list.
+    function fwApplyQuery() {
+      const host = document.getElementById("finishedWork");
+      if (host && fwLoaded) renderFinished(host, fwItems, fwScopeNote);
+      fwRenderFolders();
+      const clear = document.getElementById("fwSearchClear");
+      if (clear) clear.hidden = !fwQ();
+    }
+
+    // goDocs() rebuilt the page: put the query back in the box, and if the
+    // owner was typing when that happened (company switch, back from a
+    // viewer), put the caret back where it was.
+    function bindSearchRow(hadFocus, caret) {
+      const si = document.getElementById("fwSearchInput");
+      if (!si) return;
+      si.value = fwQuery;
+      if (hadFocus) {
+        si.focus();
+        const p = caret == null ? si.value.length : Math.min(caret, si.value.length);
+        try { si.setSelectionRange(p, p); } catch (_) {}
+      }
+      si.oninput = () => { fwQuery = si.value; fwApplyQuery(); };
+      si.onkeydown = (e) => {
+        if (e.key === "Escape" && fwQ()) { fwQuery = ""; si.value = ""; fwApplyQuery(); }
+      };
+      const clear = document.getElementById("fwSearchClear");
+      if (clear) {
+        clear.onclick = () => { fwQuery = ""; si.value = ""; fwApplyQuery(); si.focus(); };
+        clear.hidden = !fwQ();
+      }
+    }
+
+    async function fwFetchAll(get, url, key, pageSize) {
+      const items = [];
+      let offset = 0;
+      for (;;) {
+        const page = await get(url + (url.includes("?") ? "&" : "?") + "offset=" + offset);
+        const batch = page && page[key];
+        if (!Array.isArray(batch)) throw new Error("Invalid Library response");
+        items.push(...batch);
+        if (batch.length < pageSize) return { [key]: items };
+        offset += batch.length;
+      }
+    }
+
+    function loadFinishedWork(co) {
+      if (!document.getElementById("finishedWork")) return;
+      const get = (url) => fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } })
+        .then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
+      const settle = (p) => p.then((v) => ({ ok: true, v: v }), (e) => ({ ok: false, e: e }));
+      const companyJobs = co && co.id
+        ? get("/api/buzzy/jobs?archived=1&companyId=" + encodeURIComponent(co.id))
+            .then((d) => new Set(((d && d.jobs) || []).map((j) => String(j.id))))
+            .catch(() => null)
+        : Promise.resolve(null);
+      Promise.all([
+        settle(fwFetchAll(get, "/api/buzzy/assets?limit=300&order=newest", "items", 300)),
+        settle(fwFetchAll(get, "/api/buzzy/documents", "documents", 200)),
+        // Board flows (CR-73): the owner's saved orchestration graphs.
+        // /api/buzzy/graphs is session-scoped server-side (listGraphs(user.id));
+        // when it fails (signed out, offline) an empty flows list is correct,
+        // and the Board-flows chip stays hidden at zero count.
+        settle(get("/api/buzzy/graphs?limit=200")),
+        companyJobs,
+      ]).then((r) => {
+        const host = document.getElementById("finishedWork");
+        if (!host) return; // navigated away before the lists arrived
+        const assets = r[0], docs = r[1], graphs = r[2], jobs = r[3];
+        if (!assets.ok && !docs.ok) {
+          host.innerHTML = "<p class=\"muted\">" + (assets.e === 401 || docs.e === 401
+            ? "Sign in to see what BeeZilla finished for you."
+            : "Your finished work could not be loaded just now. Reload the page to try again.") + "</p>";
+          return;
+        }
+        const scopeLost = !!(co && !jobs);
+        fwItems = fwBuild(assets.ok ? assets.v : null, docs.ok ? docs.v : null, graphs.ok ? graphs.v : null, scopeLost ? null : jobs);
+        fwLoaded = true; // fwApplyQuery may render the list from now on
+        renderFinished(host, fwItems, scopeLost ? "Showing work from all your companies." : "");
+      });
+    }
+
+    // "Keep working on it": the conversation that made this piece, opened in
+    // Talk in place, the same way a Jobs card's Chat opens one (openJobChat).
+    function keepWorkingOn(item) {
+      if (!item || !item.jobId) return;
+      try {
+        sessionStorage.setItem("bz_open_job", JSON.stringify({ jobId: item.jobId, title: item.jobTitle || item.title }));
+      } catch (_) { /* storage blocked: Talk still opens the conversation, just without the title */ }
+      return softGo("/buzzy/talk").then(() => {
+        if (!(window.BeeZillaTalk && window.BeeZillaTalk.openJob(item.jobId))) {
+          softGo("/buzzy/talk?job=" + encodeURIComponent(item.jobId));
+        }
+      });
+    }
+
+    function goPick() {
+      setPhase("New job");
+      const tiles = TEMPLATES.map((t) => {
+        const sel = state.template === t.id ? " sel" : "";
+        return "<button class='secondary" + sel + "' data-id='" + t.id + "'><strong>" + t.name + "</strong><br><span class='muted'>" + t.hint + "</span></button>";
+      }).join("");
+      document.getElementById("app").innerHTML =
+        "<img class='mascot' src='/buzzy/brand/revision6_expressions_13-idea.png' alt='BeeZilla' />" +
+        "<h1>What kind of job is this?</h1>" +
+        "<p>Pick a template. Then tell BeeZilla the problem in your own words. The product is a chat — this is the start of that conversation.</p>" +
+        "<div class='templates'>" + tiles + "</div>" +
+        "<div class='row'><button id='next' disabled>Continue</button><button id='cancel' class='secondary'>Cancel</button></div>";
+      document.querySelectorAll(".templates button").forEach((el) => {
+        el.onclick = () => {
+          state.template = el.getAttribute("data-id");
+          goPick();
+        };
+      });
+      const next = document.getElementById("next");
+      if (state.template) next.disabled = false;
+      next.onclick = () => { if (!state.template) return; state.screen = "problem"; render(); };
+      document.getElementById("cancel").onclick = () => { state.screen = "jobs"; render(); };
+    }
+
+    function goProblem() {
+      const t = TEMPLATES.find((x) => x.id === state.template);
+      setPhase((t && t.name) || "New job");
+      document.getElementById("app").innerHTML =
+        "<img class='mascot-sm' src='/buzzy/brand/revision6_expressions_08-thinking.png' alt='BeeZilla' />" +
+        "<h1>What's the problem?</h1>" +
+        "<p class='muted'>" + (t ? t.name : "") + " — write it like you'd say it out loud. Nothing starts until you approve a draft later.</p>" +
+        "<textarea id='prob' rows='7' placeholder='Describe what you need…'></textarea>" +
+        "<div class='row'><button id='go'>Continue</button><button id='back' class='secondary'>Back</button></div>";
+      const box = document.getElementById("prob");
+      box.value = state.problem || "";
+      document.getElementById("go").onclick = () => {
+        const v = box.value.trim();
+        if (!v) { box.focus(); return; }
+        state.problem = v;
+        state.messages = [
+          { who: "me", text: v },
+          { who: "bee", text: "Got it — I'll treat this as a " + (t ? t.name : "") + " job. When you're ready, I'll show a full draft. Nothing starts until you approve it." },
+        ];
+        state.screen = "chat";
+        render();
+      };
+      document.getElementById("back").onclick = () => { state.screen = "pick"; render(); };
+    }
+
+    function goChat() {
+      const t = TEMPLATES.find((x) => x.id === state.template);
+      setPhase("Talk it through");
+      const msgs = (state.messages || []).map((m) => "<div class='bubble" + (m.who === "me" ? " me" : "") + "'>" + String(m.text).replace(/</g,"&lt;").replace(/\n/g,"<br>") + "</div>").join("");
+      document.getElementById("app").innerHTML =
+        "<img class='mascot-sm' src='/buzzy/brand/revision6_expressions_17-attentive.png' alt='BeeZilla' />" +
+        "<h1>" + (t ? t.name : "Job") + "</h1>" +
+        msgs +
+        "<textarea id='more' rows='3' placeholder='Add more…'></textarea>" +
+        "<div class='row'><button id='draft'>Show the draft</button><button id='send'>Send</button><button id='jobsbtn' class='secondary'>Back to your jobs</button></div>" +
+        "<p class='muted'>Approve the draft next — that's when the board appears.</p>";
+      document.getElementById("draft").onclick = () => {
+        buildDraft();
+        state.screen = "draft";
+        render();
+        generateDraft();
+      };
+      document.getElementById("send").onclick = () => {
+        const v = document.getElementById("more").value.trim();
+        if (!v) {
+          if (state.problem) {
+            buildDraft();
+            state.screen = "draft";
+            render();
+          }
+          return;
+        }
+        state.messages = state.messages || [];
+        state.messages.push({ who: "me", text: v });
+        state.problem = (state.problem ? state.problem + "\n\n" : "") + v;
+        buildDraft();
+        state.screen = "draft";
+        render();
+      };
+      document.getElementById("jobsbtn").onclick = () => { state.screen = "jobs"; render(); };
+    }
+
+    function goIntro() {
+      goPick();
+    }
+
+    function goAsk() {
+      const q = QUESTIONS[state.q];
+      setPhase("Question " + (state.q + 1) + " of 8");
+      document.getElementById("app").innerHTML =
+        "<img class='mascot-sm' src='/buzzy/brand/revision6_expressions_08-thinking.png' alt='BeeZilla' />" +
+        "<div class='step-indicator'><span class='hex-badge'>" + (state.q + 1) + "</span><span>" + (state.q + 1) + " of 8</span></div>" +
+        "<p class='muted'>You can skip this. I'll use a default.</p>" +
+        "<h1>" + q.prompt + "</h1>" +
+        "<textarea id='ans' rows='4' placeholder='Type here…'></textarea>" +
+        "<div class='row'><button id='next'>Continue</button><button id='skip' class='secondary'>Skip</button></div>";
+      document.getElementById("next").onclick = () => submitQ(false);
+      document.getElementById("skip").onclick = () => submitQ(true);
+    }
+
+    function submitQ(skip) {
+      const q = QUESTIONS[state.q];
+      const val = skip ? q.def : (document.getElementById("ans").value.trim() || q.def);
+      if (skip) state.skipped[q.id] = true;
+      state.answers[q.id] = val;
+      const b = parseBudget(val);
+      if (q.id === "budget_range" && b != null) {
+        state.pause = { question: "You said around $" + b + ". We could not confirm typical prices from two solid sources. Stay at your number, or stay flexible?" };
+        state.screen = "pause";
+        render();
+        return;
+      }
+      state.q += 1;
+      if (state.q >= QUESTIONS.length) { buildDraft(); state.screen = "draft"; }
+      render();
+    }
+
+    function goPause() {
+      setPhase("Needs you");
+      document.getElementById("app").innerHTML =
+        "<img class='mascot-sm' src='/buzzy/brand/revision6_expressions_17-attentive.png' alt='BeeZilla' />" +
+        "<h1>Before we go further</h1><p>" + state.pause.question + "</p>" +
+        "<div class='row'><button id='flex'>My budget is flexible</button>" +
+        "<button id='stay' class='secondary'>I need to stay at my number</button></div>" +
+        "<p class='muted'>This pause does not start any work and does not create extra steps.</p>";
+      document.getElementById("flex").onclick = () => {
+        state.answers.budget_range = (state.answers.budget_range || "") + " (flexible)";
+        state.pause = null; state.q += 1;
+        if (state.q >= QUESTIONS.length) { buildDraft(); state.screen = "draft"; }
+        render();
+      };
+      document.getElementById("stay").onclick = () => {
+        state.pause = null; state.q += 1;
+        if (state.q >= QUESTIONS.length) { buildDraft(); state.screen = "draft"; }
+        render();
+      };
+    }
+
+    function buildDraft() {
+      state.version += 1;
+      state.approved = false;
+      state.events.push({ type: "draft_version", version: "v" + state.version, at: Date.now() });
+    }
+
+    // Generate a real draft document via the chat endpoint (dogfood B11).
+    // The stub draftDoc() is only a fallback until the LLM returns.
+    function generateDraft() {
+      if (state.draftText || !state.problem) return;
+      const msg = "Write the full draft document for this job now, in plain language, ready to review. Job type: " +
+        (templateName() || "General") + ". Problem: " + state.problem;
+      fetch("/api/buzzy/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ message: msg })
+      }).then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (d && d.ok && d.reply) {
+            const clean = String(d.reply).trim();
+            if (clean) {
+              state.draftText = clean;
+              // Re-render the draft screen with the real content in place.
+              if (state.screen === "draft") render();
+            }
+          }
+        }).catch(function () { /* signed out — keep the structured stub */ });
+    }
+
+    function goDraft() {
+      setPhase("Check this before anything starts");
+      const notes = fairnessNotes().map((n) => "<li>" + n + "</li>").join("");
+      const echo = state.problem
+        ? state.problem.replace(/</g, "&lt;").replace(/\n/g, "<br>")
+        : "You want a clear scope of work so fence quotes are easy to compare.";
+      const plan = state.problem
+        ? "<li>You described the problem (done)</li><li>I'll turn that into a plain-language draft</li><li>You approve it — nothing goes out until you do</li><li>Then watch it through Waiting, Working, Needs you, and Done</li>"
+        : "<li>Answer a few questions about your fence (done)</li><li>I'll turn your answers into a plain-language scope of work</li><li>Review the draft and approve it — nothing goes out until you do</li><li>Once approved, watch it through Waiting, Working, Needs you, and Done</li>";
+      const after = state.problem
+        ? "BeeZilla finishes the draft, double-checks it, and hands you files. You'll see each step on the board."
+        : "BeeZilla finishes the document, double-checks it, and hands you files. You'll see each step. Nothing goes to contractors unless you send it.";
+      document.getElementById("app").innerHTML =
+        "<img class='mascot-lg' src='/buzzy/brand/revision6_expressions_12-content.png' alt='BeeZilla' />" +
+        "<h1>Here's what BeeZilla will do — check it before anything starts.</h1>" +
+        "<div class='riveted'><span class='rivet r-tl'></span><span class='rivet r-tr'></span><span class='rivet r-bl'></span><span class='rivet r-br'></span><h2>What you asked for</h2><p>" + echo + "</p></div>" +
+        "<div class='riveted'><span class='rivet r-tl'></span><span class='rivet r-tr'></span><span class='rivet r-bl'></span><span class='rivet r-br'></span><h2>The plan, in steps</h2><ol>" + plan + "</ol></div>" +
+        "<div class='card'><h2>Document preview</h2><div class='preview'>" + draftDoc().replace(/</g,"&lt;") + "</div></div>" +
+        "<div class='card'><h2>Typical cost check</h2><p>We could not confirm typical prices from two solid sources.</p><p>Putting this paperwork together is <strong>about $1–3</strong>.</p></div>" +
+        "<div class='card'><h2>Fairness notes</h2><ul class='fairness-list'>" + notes + "</ul></div>" +
+        "<div class='card'><h2>What happens after you approve</h2><p>" + after + "</p></div>" +
+        "<p class='muted'>Draft version v" + state.version + "</p>" +
+        "<div class='row'><button id='ok'>Approve — go ahead</button><button id='chg' class='secondary'>Change something</button></div>";
+      document.getElementById("ok").onclick = approve;
+      document.getElementById("chg").onclick = () => {
+        state.approved = false;
+        state.screen = state.template ? "problem" : "ask";
+        if (!state.template) state.q = 0;
+        render();
+      };
+    }
+
+    function approve() {
+      state.events.push({ type: "approval", gate: "first_ticket_cut", version: "v" + state.version, at: Date.now(), missions: [] });
+      state.approved = true;
+      state.flow = {
+        Waiting: [{ title: STEPS[1].title }, { title: STEPS[2].title }, { title: STEPS[3].title }],
+        Working: [{ title: STEPS[0].title }],
+        "Needs you": [],
+        Done: [],
+      };
+      state.screen = "board";
+      render();
+      runWork();
+    }
+
+    function runWork() {
+      const order = ["write", "fair", "format", "hand"];
+      let i = 0;
+      const tick = () => {
+        if (!state.approved || state.screen !== "board") return;
+        if (i === 0) {
+          move("Working", "Done", STEPS[0].title);
+          move("Waiting", "Working", STEPS[1].title);
+        } else if (i === 1) {
+          move("Working", "Done", STEPS[1].title);
+          move("Waiting", "Working", STEPS[2].title);
+        } else if (i === 2) {
+          move("Working", "Done", STEPS[2].title);
+          move("Waiting", "Working", STEPS[3].title);
+        } else {
+          move("Working", "Done", STEPS[3].title);
+          state.screen = "result";
+          saveState(); // persist DONE state immediately (dogfood 10015)
+        }
+        i += 1;
+        render();
+        if (state.screen === "board") setTimeout(tick, 1400);
+      };
+      setTimeout(tick, 1400);
+    }
+
+    function move(from, to, title) {
+      state.flow = flowBoard(state.flow);
+      state.flow[from] = state.flow[from].filter((c) => c.title !== title);
+      state.flow[to].push({ title: title });
+    }
+
+    function goBoard() {
+      setPhase("Watch the work move");
+      const cols = ["Waiting", "Working", "Needs you", "Done"].map((name) => {
+        const chips = (state.flow[name] || []).map((c) => "<div class='chip" + (name === "Working" ? " working" : "") + "'>" + c.title + "</div>").join("") || "<p class='muted'>None</p>";
+        return "<div class='col'><h3>" + name + "</h3>" + chips + "</div>";
+      }).join("");
+      document.getElementById("app").innerHTML =
+        "<img class='mascot-sm' src='/buzzy/brand/revision6_expressions_17-attentive.png' alt='BeeZilla' />" +
+        "<h1>Watch the work move</h1><p class='muted'>These steps only exist because you approved the draft.</p>" +
+        "<div class='board'>" + cols + "</div>";
+    }
+
+    function goRemember() {
+      setPhase("What BeeZilla remembers");
+      const stm = Object.keys(state.answers).length
+        ? "<ul>" + QUESTIONS.map((q) => "<li>" + q.prompt.split("—")[0] + ": " + (state.answers[q.id] || "—") + "</li>").join("") + "</ul>"
+        : "<p class='muted'>Nothing for this job yet — we have not asked you anything.</p>";
+      document.getElementById("app").innerHTML =
+        "<img class='mascot' src='/buzzy/brand/revision6_expressions_12-content.png' alt='BeeZilla' />" +
+        "<h1>Memory</h1>" +
+        "<div class='card'><h2>This job</h2>" + stm + "<p class='muted'>This stays with the paperwork until the job is done.</p></div>" +
+        "<div class='card'><h2>Across jobs</h2>" + (catalog.jobs.filter(jobComplete).length
+          ? "<ul>" + catalog.jobs.filter(jobComplete).map((j) => "<li>" + jobTitle(j).replace(/</g,"&lt;") + "</li>").join("") + "</ul><p class='muted'>This list is on this device. Honcho (the real across-jobs memory) is not wired to this demo.</p>"
+          : "<p>Nothing yet across jobs. BeeZilla does not pretend to know you.</p><p class='muted'>Later: short facts you can read, correct, or forget. Not model names, not your wallet.</p>") + "</div>" +
+        "<div class='card'><h2>What is not stored</h2><ul><li>Model names and token counts</li><li>Wallet or payment details</li><li>Full interview dumps forever</li></ul></div>" +
+        "<p class='muted'>Device id (will be your Honcho peer later): " + (catalog.userId || "—") + "</p>" +
+        "<div class='row'><button id='forgetJob' class='secondary'>Forget this job</button><button id='back' class='secondary'>Back</button></div>";
+      document.getElementById("forgetJob").onclick = () => {
+        state.answers = {};
+        state.skipped = {};
+        state.q = 0;
+        render();
+      };
+      document.getElementById("back").onclick = () => {
+        state.screen = state.approved ? ((state.flow && state.flow.Done.length >= 4) ? "result" : "board") : (state.q > 0 && state.q < 8 ? "ask" : "intro");
+        if (state.version && !state.approved) state.screen = "draft";
+        render();
+      };
+    }
+
+    function goResult() {
+      setPhase("Your documents are ready");
+      document.getElementById("app").innerHTML =
+        "<img class='mascot-lg' src='/buzzy/brand/revision6_expressions_12-content.png' alt='BeeZilla' />" +
+        "<h1>Your documents are ready.</h1>" +
+        "<p>Download the editable copy and a PDF.</p>" +
+        "<div class='row'><button id='dl'>Download editable copy</button><button id='dlpdf' class='secondary'>Download PDF</button></div>" +
+        "<div class='card'><h2>Fairness notes</h2><ul class='fairness-list'>" + fairnessNotes().map((n) => "<li>" + n + "</li>").join("") + "</ul></div>" +
+        "<p class='result-cost'>What it cost: <strong>about $1.50</strong>.</p>" +
+        "<p class='muted'>Optional later: compare quotes against this document. Not this job.</p>" +
+        "<div class='row'><button id='backjobs' class='secondary'>Back to your jobs</button></div>";
+      document.getElementById("dl").onclick = () => {
+        const blob = new Blob([draftDoc()], { type: "text/markdown" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = (state.template || "job") + "-draft.md";
+        a.click();
+      };
+      document.getElementById("dlpdf").onclick = () => {
+        const bytes = window.beezillaSowPdf(draftDoc());
+        const blob = new Blob([bytes], { type: "application/pdf" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = (state.template || "job") + "-draft.pdf";
+        a.click();
+      };
+      document.getElementById("backjobs").onclick = () => { state.screen = "jobs"; render(); };
+    }
+
+    function render() {
+      if (state.screen === "jobs") goJobs();
+      else if (state.screen === "pick" || state.screen === "intro") goPick();
+      else if (state.screen === "problem") goProblem();
+      else if (state.screen === "chat") goChat();
+      else if (state.screen === "ask") goAsk();
+      else if (state.screen === "pause") goPause();
+      else if (state.screen === "draft") goDraft();
+      else if (state.screen === "board") goBoard();
+      else if (state.screen === "result") goResult();
+      else if (state.screen === "remember") goRemember();
+      else if (state.screen === "docs") goDocs();
+      saveState();
+    }
+    // External memory sync is disabled pending authenticated, scoped consent.
+    // This UI must never send owner IDs or conversations to an ambient third party.
+
+    // ── Account gate. The chrome (nav.js) owns the identity chip and its menu;
+    // this page only refuses a signed-out visitor. Two writers built two menus
+    // and raced each other, which is how the name vanished on some loads. ──────
+    (function accountGate() {
+      fetch("/api/auth/get-session", { credentials: "same-origin" })
+        // A non-2xx is an outage, not a logout. The chrome already refuses to
+        // erase a real identity on a 500 (fee2c5f); this page gate used to take
+        // the same answer as "signed out" and eject a signed-in reader to
+        // /buzzy/landing. Only a 200 with no user may refuse.
+        .then(function (r) {
+          if (!r.ok) throw new Error("get-session " + r.status);
+          return r.json();
+        })
+        .then(function (session) {
+          if (!(session && session.user)) window.location.replace("/buzzy/landing");
+        })
+        .catch(function () {});
+    })();
+
+    // Navigation — same-URL nav clicks must reset the SPA view (the browser
+    // won't reload /buzzy/ → /buzzy/, leaving the user stuck mid-flow).
+    document.querySelectorAll('a[href="/buzzy/"]').forEach((a) => {
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        state.screen = "jobs";
+        render();
+        window.scrollTo(0, 0);
+      });
+    });
+    document.querySelectorAll('a[href="/buzzy/talk"], a[href="/buzzy/talk.html"]').forEach((a) => {
+      a.addEventListener("click", () => {
+        snapshotCurrent();
+        saveState();
+      });
+    });
+
+    render();
+    mergeServerJobs();
+    if (window.BZCompanies) {
+      BZCompanies.onChange(function () {
+        assignUnassignedToFirstCompany();
+        if (applyActiveCompanyToFreshJob()) pushJob(state);
+        if (state.screen === "docs") { goDocs(); return; }
+        if (state.screen === "jobs") { goJobs(); return; }
+        var co = BZCompanies.activeId && BZCompanies.activeId();
+        if (co && state.companyId && state.companyId !== co) {
+          docsOpenFolder = null;
+          docsOpenDoc = null;
+          state.screen = "jobs";
+          goJobs();
+        }
+      });
+    }
+  </script>
+</body>
+</html>

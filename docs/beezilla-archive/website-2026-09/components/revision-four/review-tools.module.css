@@ -1,0 +1,97 @@
+.journeyNav {
+  --yellow: #ffc400;
+  position: fixed;
+  z-index: 1200;
+  top: 0.55rem;
+  left: 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  min-height: 2.35rem;
+  padding: 0.22rem 0.3rem;
+  border: 1px solid rgb(255 255 255 / 0.42);
+  background: #000;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+  clip-path: polygon(
+    10px 0,
+    calc(100% - 10px) 0,
+    100% 10px,
+    100% calc(100% - 10px),
+    calc(100% - 10px) 100%,
+    10px 100%,
+    0 calc(100% - 10px),
+    0 10px
+  );
+  color: #fff;
+  font: 700 0.66rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.journeyNav a {
+  display: grid;
+  min-width: 1.9rem;
+  height: 1.9rem;
+  place-items: center;
+  color: inherit;
+  text-decoration: none;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+}
+
+.journeyNav a:hover,
+.journeyNav a:focus-visible,
+.journeyNav a[aria-current='page'] {
+  background: var(--yellow);
+  color: #000;
+  outline: none;
+}
+
+.journeyNav .indexLink {
+  min-width: 2.55rem;
+  clip-path: polygon(
+    7px 0,
+    calc(100% - 7px) 0,
+    100% 7px,
+    100% calc(100% - 7px),
+    calc(100% - 7px) 100%,
+    7px 100%,
+    0 calc(100% - 7px),
+    0 7px
+  );
+}
+
+.groupLabel {
+  margin-inline: 0.28rem 0.08rem;
+  color: rgb(255 255 255 / 0.5);
+  font-size: 0.5rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.archiveShell :global([data-qa='review-top']),
+.archiveShell :global([data-qa='review-bottom']) {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .journeyNav {
+    right: 0.35rem;
+    left: 0.35rem;
+    justify-content: center;
+    gap: 0.05rem;
+  }
+
+  .journeyNav a {
+    min-width: 1.62rem;
+    height: 1.62rem;
+  }
+
+  .groupLabel {
+    margin-inline: 0.08rem;
+    font-size: 0.44rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .groupLabel {
+    display: none;
+  }
+}
