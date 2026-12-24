@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 delete process.env.DATABASE_URL;
+process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
 delete process.env.BZ_RUNTIME;
 const { getSql, getPglite } = await import("../src/lib/db");
 const S = await import("../src/lib/buzzy/safetyCheck");

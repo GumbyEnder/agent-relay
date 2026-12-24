@@ -25,7 +25,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
-import { HiveNo, LIMITS, clean, shorten } from "@/lib/hive/public";
+import { HONEY_OFF, HiveNo, LIMITS, clean, honeyOn, shorten } from "@/lib/hive/public";
 import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
 import { readMode } from "./openBoards";
 
@@ -193,15 +193,18 @@ export function decide(rules: Standing["rules"], upTo: number, category: Categor
   return rule === "auto" || risk <= upTo ? "approved" : "waiting";
 }
 
+/** Paying, while Honey Drops are switched off on the Hive: never asked, never done, not listed. A standing answer to it is kept. */
+const cantHappen = (category: string): boolean => category === "spend_honey" && !honeyOn();
+const FREE_OR_SWAP = "BeeZilla says on the Hive what you're good at, and hands it over for free or in a swap, as you say.";
 /** One line of the list under Settings. */
 export interface RuleLine { category: CategoryId; label: string; says: string; risk: string; rule: Rule; locked: boolean }
 function lineOf(kind: Category, rule: Rule = "ask"): RuleLine {
   const risks = (kind.id === "spend_honey" ? [kind.risk, PAYING_MORE] : [kind.risk]).map(RISK_WORDS.shown).sort((a, b) => a - b);
-  return { category: kind.id, label: kind.label, says: kind.says, risk: risks.join("–"), rule, locked: kind.locked };
+  return { category: kind.id, label: kind.label, says: kind.id === "offer" && !honeyOn() ? FREE_OR_SWAP : kind.says, risk: risks.join("–"), rule, locked: kind.locked };
 }
 async function settingsOf(sql: Sql, userId: string): Promise<{ rules: RuleLine[]; upTo: number }> {
   const { rules, upTo } = await standingAnswers(sql, userId);
-  return { rules: CATEGORIES.filter((c) => c.live).map((c) => lineOf(c, rules[c.id])), upTo: upTo && RISK_WORDS.shown(upTo) };
+  return { rules: CATEGORIES.filter((c) => c.live && !cantHappen(c.id)).map((c) => lineOf(c, rules[c.id])), upTo: upTo && RISK_WORDS.shown(upTo) };
 }
 
 // ── what a yes does ──────────────────────────────────────────────────────
@@ -358,11 +361,14 @@ async function tellNo(sql: Sql, userId: string, rows: AskRow[]): Promise<void> {
   }
 }
 
-/** Put away what waited too long. Runs whenever the questions are read; answers how many there were. */
+/** Put away what waited too long, or can't happen any more. Runs whenever the questions are read; answers how many there were. */
 export async function expireAsks(sql: Sql, userId: string): Promise<number> {
   const rows = await sql<AskRow>`
     UPDATE buzzy_approvals SET status = 'expired', outcome = ${SAYS.tooLate}, decided_at = now()
     WHERE user_id = ${userId} AND status = 'waiting' AND expires_at <= now() RETURNING *`;
+  if (cantHappen("spend_honey")) rows.push(...await sql<AskRow>`
+    UPDATE buzzy_approvals SET status = 'expired', outcome = ${HONEY_OFF + " So nothing was paid."}, decided_at = now()
+    WHERE user_id = ${userId} AND status = 'waiting' AND category = 'spend_honey' RETURNING *`);
   await tellNo(sql, userId, rows);
   return rows.length;
 }
@@ -410,12 +416,12 @@ async function refuse(sql: Sql, userId: string, q: Checked): Promise<string> {
  * Ask, or find that a standing answer already covers it. A yes (now or later) runs the `does` handler once.
  *
  * "approved" says the answer was yes and it has been carried out; what came of it is in askById().
- * "refused" with an empty id is Lockdown: nothing is written down there.
+ * "refused" with an empty id is Lockdown, or a payment while Honey Drops are switched off: nothing is written down there.
  */
 export async function askFirst(sql: Sql, userId: string, ask: NewAsk): Promise<{ state: "approved" | "waiting" | "refused"; id: string }> {
   must(sql.transaction, "ask outside a transaction: a standing yes is carried out at once, and that may use the network");
   const q = checked(ask);
-  if (kindOf(q.category).leavesHome && (await inLockdown(sql, userId))) return { state: "refused", id: "" };
+  if (cantHappen(q.category) || (kindOf(q.category).leavesHome && (await inLockdown(sql, userId)))) return { state: "refused", id: "" };
   await expireAsks(sql, userId);
   for (let round = 0; round < 3; round += 1) {
     const same = q.dedupe && (await sql<{ id: string }>`

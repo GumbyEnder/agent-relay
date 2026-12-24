@@ -6,6 +6,7 @@
  */
 import { readFileSync } from "node:fs";
 delete process.env.DATABASE_URL;
+process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
 const { getSql } = await import("../src/lib/db");
 const {
   HiveClient, HiveNo, cautionsIn, clean, counterHere, doorHere, firstHoney, giveaways, goodsPrint, hiveRoute, hiveSweep, lookAt, newMask, ordersAnAi, LIMITS,

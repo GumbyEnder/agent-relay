@@ -37,8 +37,9 @@ export const ASKS = {
   }),
 };
 
-export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks = 2, checked = false, own = false, local = false, signedOut = false, notBuilt = false, personal = false } = {}) {
+export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks = 2, checked = false, own = false, local = false, signedOut = false, notBuilt = false, personal = false, honey = true } = {}) {
   const S = {
+    honey,
     mode: "advocate", share, chosen, calls, paused: false, renewsOn: null, planSize: null, cares: null, upTo: 0, rules: {}, keys: [], done: [], later: [],
     waiting: [ASKS.honey, ASKS.card, ASKS.simple].slice(0, asks),
     words: {
@@ -132,7 +133,7 @@ export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks =
       }
       if (p.startsWith("hive/keys")) {
         if (local) return no(409, "not_here", "Keys for your other agents are made on app.example, signed in to your account.");
-        if (method === "GET") return ok({ keys: S.keys, most: 20 });
+        if (method === "GET") return ok({ keys: S.keys, most: 20, honey: S.honey });
         if (method === "DELETE") { S.keys = S.keys.filter((k) => !p.endsWith(k.id)); return ok({}); }
         const key = "hk1." + "made-up-key-for-the-tests-only-0000000".padEnd(39, "0") + "wxyz";
         const made = { id: "hk_" + String(S.keys.length + 1).padStart(24, "0"), name: body.name, hint: "wxyz", createdAt: at(0), lastUsedOn: null };

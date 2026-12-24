@@ -50,7 +50,7 @@ const app = spawn(process.execPath, [join(ROOT, ".output/server/index.mjs")], {
   env: {
     ...process.env, NODE_ENV: "production", PORT: String(port), NITRO_PORT: String(port), HOST: "127.0.0.1", BETTER_AUTH_TRUSTED_ORIGINS: url, BETTER_AUTH_URL: url, BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET || "hive-live-secret-hive-live-secret-1",
     BZ_CONSUMER_HOSTS: "127.0.0.1", BZ_CONSUMER_ORIGIN: url, BZ_DEFAULT_PLAN: "pro", AGENT_RELAY_DEV_MAIL: "1", BZ_CHAT_KEY: process.env.BZ_CHAT_KEY || "local",
-    BZ_ADVOCATE_EVERY_SECONDS: "2", BZ_ADVOCATE_MOST_MINUTES: "0.1", BZ_ADVOCATE_PATIENCE_MINUTES: THREE ? "3" : "0", BZ_ADVOCATE_TIMEOUT_MS: process.env.BZ_ADVOCATE_TIMEOUT_MS || "300000",
+    BZ_HIVE_HONEY: process.env.BZ_HIVE_HONEY ?? "on", BZ_ADVOCATE_EVERY_SECONDS: "2", BZ_ADVOCATE_MOST_MINUTES: "0.1", BZ_ADVOCATE_PATIENCE_MINUTES: THREE ? "3" : "0", BZ_ADVOCATE_TIMEOUT_MS: process.env.BZ_ADVOCATE_TIMEOUT_MS || "300000",
   },
 });
 for (const s of [app.stdout, app.stderr]) s.on("data", (d) => { server += d; writeFileSync(join(OUT, "server.log"), server); });

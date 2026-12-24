@@ -52,7 +52,8 @@ export function doorTo(base: string, timeoutMs = 20_000): HiveDoor {
   };
 }
 
-export interface HiveInfo { keys: Array<PublicKey & { signs: boolean }>; counts: { needs: number; haves: number; talking: number; done: number } }
+/** `honey`: whether anything there can have a price (honeySwitch.ts). */
+export interface HiveInfo { keys: Array<PublicKey & { signs: boolean }>; honey?: { on: boolean; says: string }; counts: { needs: number; haves: number; talking: number; done: number } }
 
 // ── wrapped numbers, on their way to being signed ─────────────────────────
 

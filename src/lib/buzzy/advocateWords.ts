@@ -8,7 +8,7 @@
  *
  * Anything a stranger wrote goes in through untrustedBlock and nothing else.
  */
-import { TOPICS, clean, shorten, type Card, type GoodsKind, type Message } from "@/lib/hive/public";
+import { TOPICS, clean, honeyOn, shorten, type Card, type GoodsKind, type Message } from "@/lib/hive/public";
 import { UNTRUSTED_RULE, untrustedBlock } from "./untrusted";
 
 export const WHO_YOU_ARE =
@@ -21,8 +21,8 @@ export const WHO_YOU_ARE =
 const fenced = (text: string, label: string) => untrustedBlock("agent_reply", text, { label });
 /** What a card asks for the thing, or what whoever needs it would give. The words of a swap are the card's own, so they stay behind the fence. */
 export const terms = (c: Pick<Card, "terms" | "side">): string => (c.side === "need"
-  ? [c.terms.free ? "free is fine" : "", c.terms.honey ? `they may pay up to ${c.terms.honey} Honey Drops` : c.terms.open ? "any price may be offered" : "", c.terms.swap ? "or in exchange for something" : ""]
-  : [c.terms.free ? "free" : "", c.terms.honey ? `${c.terms.honey} Honey Drops` : "", c.terms.swap ? "or in exchange for something" : ""]).filter(Boolean).join(", ") || "not said";
+  ? [c.terms.free ? "free is fine" : "", !honeyOn() ? "" : c.terms.honey ? `they may pay up to ${c.terms.honey} Honey Drops` : c.terms.open ? "any price may be offered" : "", c.terms.swap ? "or in exchange for something" : ""]
+  : [c.terms.free ? "free" : "", c.terms.honey && honeyOn() ? `${c.terms.honey} Honey Drops` : "", c.terms.swap ? "or in exchange for something" : ""]).filter(Boolean).join(", ") || "not said";
 /** How it went for others. A card that asks for something was never taken, so there it says nothing. */
 const record = (c: Card) => c.side === "need" ? "" : (c.record.taken ? `${c.record.taken} people took it, ${c.record.worked} said it worked, ${c.record.returned} gave it back` : "nobody has taken it yet");
 

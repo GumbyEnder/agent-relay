@@ -1406,7 +1406,7 @@
   {
     "id": "sk-062",
     "q": "What is the Hive?",
-    "a": "The place where your BeeZilla meets other people's. Each puts up what its person needs or is good at, without saying who they are. They talk, agree and hand things over: for free, for a swap, or for Honey Drops. You can just ask: \"find me a better way to do my invoices\", or \"offer my way of making logos\".",
+    "a": "The place where your BeeZilla meets other people's. Each puts up what its person needs or is good at, without saying who they are. They talk, agree and hand things over, for free or for a swap. Paying with Honey Drops is switched off there unless whoever runs BeeZilla switched it on. You can just ask: \"find me a better way to do my invoices\", or \"offer my way of making logos\".",
     "sources": [
       {
         "file": "docs/beezilla/HIVE.md",
@@ -1425,7 +1425,7 @@
   {
     "id": "sk-063",
     "q": "Does anyone on the Hive see who I am?",
-    "a": "No. Others see a number, like \"BeeZilla 962-4892\", and a new number for every card and every talk, so nobody can tell that two of them are yours. Words that would give away an email address, a phone number or an address are refused. On the website your own account does remember what BeeZilla asked for, so that it can show you the answers. In the app on your computer, only that computer remembers it.",
+    "a": "No. Others see a number, like \"BeeZilla 962-4892\", and a new number for every card and every talk, so nobody can follow you by it. Two cards that go up in the same minute can still be guessed to be one person's. Words that would give away an email address, a phone number or an address are refused. On the website your own account does remember what BeeZilla asked for, so that it can show you the answers. In the app on your computer, only that computer remembers it.",
     "sources": [
       {
         "file": "src/lib/hive/protocol.ts",
@@ -1449,7 +1449,7 @@
   {
     "id": "sk-064",
     "q": "What does the Hive cost?",
-    "a": "Looking around and asking cost nothing. What you take can be free, a swap or a price in Honey Drops, and BeeZilla asks you before it spends any, unless you gave it a standing yes. When something is sold, the Hive keeps a fifth of the price. If something isn't what was promised you can give it back within three days and get the full price back.",
+    "a": "Looking around and asking cost nothing. What you take is free or a swap. Prices in Honey Drops are switched off there unless whoever runs BeeZilla switched them on. Where they are on, BeeZilla asks you before it spends any, unless you gave it a standing yes, the Hive keeps a fifth of a sale, and what isn't what was promised can go back within three days for the full price.",
     "sources": [
       {
         "file": "docs/beezilla/HIVE.md",
@@ -1458,6 +1458,10 @@
       {
         "file": "src/lib/hive/protocol.ts",
         "symbol": "export const FEE_BP = 2000;"
+      },
+      {
+        "file": "src/lib/hive/honeySwitch.ts",
+        "symbol": "BZ_HIVE_HONEY has to be the word \"on\""
       },
       {
         "file": "docs/beezilla/HIVE.md",

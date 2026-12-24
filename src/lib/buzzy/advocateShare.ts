@@ -28,7 +28,7 @@
  * advocateThinks() is the only way the advocate reaches a model. scripts/test-sweep-advocate-share.ts.
  */
 import type { Sql } from "@/lib/db";
-import { shorten } from "@/lib/hive/public";
+import { honeyOn, shorten } from "@/lib/hive/public";
 import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
 import { GIVES, gaveThisMonth, giveThisMonth, givenFor, poolOn } from "./generousPool";
 import { chatCompletionFull, onlyOnKey } from "./llm";
@@ -316,7 +316,10 @@ export async function shareView(sql: Sql, userId: string): Promise<Record<string
       ...c, calls: callsFor(c.share, a.month.base, keeps),
       ...(c.share === 20 ? { says: generousSays(own), gives: keeps ? 0 : givenFor(a.month.base) } : {}),
     })),
-    pillars: a.settings.share === 20 && !keeps ? [...PILLARS, NEW_PEOPLE] : PILLARS,
+    pillars: [
+      ...PILLARS.map((p) => (p.id === "opportunity" && !honeyOn() ? { ...p, says: "It finds people who can use what you're good at, for free or in exchange." } : p)),
+      ...(a.settings.share === 20 && !keeps ? [NEW_PEOPLE] : []),
+    ],
     use: {
       calls: a.used, allowed: a.allowed, left: Math.max(0, a.allowed - a.used), gave,
       says: !a.allowed ? "" : (a.used ? `${about(a.used)} of ${about(a.allowed)} small AI calls used this month.` : `Up to ${about(a.allowed)} small AI calls a month.`)

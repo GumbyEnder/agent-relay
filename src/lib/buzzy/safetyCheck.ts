@@ -31,7 +31,7 @@
  * Tested by scripts/test-sweep-safety-check.ts.
  */
 import type { Sql } from "@/lib/db";
-import { giveawayWords } from "@/lib/hive/public";
+import { giveawayWords, honeyOn } from "@/lib/hive/public";
 import { tellWhat } from "./advocateShare";
 import { termsFor } from "./aiTerms";
 import { askFirst, CATEGORIES, decide, riskOf, standingAnswers, takeBack, whenApproved } from "./approvals";
@@ -274,7 +274,7 @@ async function whatGetsIn(sql: Sql, userId: string, now: Date, env: Env): Promis
   const out: Finding[] = [];
   if (quiet.keys.length) out.push({
     id: "agent-keys", level: "look", title: `${count(quiet.keys.length, "key")} for your other agents ${quiet.keys.length === 1 ? "isn't" : "aren't"} used any more`,
-    says: `Not used for ${KEY_QUIET_DAYS} days or longer: the ${quiet.keys.length === 1 ? "key that ends" : "keys that end"} in ${list(quiet.keys.map((k) => k.hint))}. Each key can use your Honey Drops, so remove what you don't need.`,
+    says: `Not used for ${KEY_QUIET_DAYS} days or longer: the ${quiet.keys.length === 1 ? "key that ends" : "keys that end"} in ${list(quiet.keys.map((k) => k.hint))}. Each key can ${honeyOn() ? "use your Honey Drops" : "take part in the Hive as you"}, so remove what you don't need.`,
     link: { label: "Other agents", href: APPROVALS + "#agents" },
   });
   if (quiet.computers.length) out.push({
@@ -322,14 +322,14 @@ async function theTeam(sql: Sql, userId: string, env: Env): Promise<Finding[]> {
 async function withoutAsking(sql: Sql, userId: string): Promise<Finding[]> {
   const { rules, upTo } = await standingAnswers(sql, userId);
   const goes = CATEGORIES.filter((c) => {
-    if (!c.live || c.locked || rules[c.id] === "never") return false;
+    if (!c.live || c.locked || rules[c.id] === "never" || (c.id === "spend_honey" && !honeyOn())) return false;
     // riskOf() without an amount is the most a kind can risk: a payment has no roof of its own.
     return rules[c.id] === "auto" ? riskOf(c.id) >= RISKY : upTo >= Math.max(c.risk, RISKY);
   });
   const link = { label: "What BeeZilla may do without asking", href: APPROVALS + "#rules" };
   return [goes.length ? {
     id: "standing", level: "look", link, title: `BeeZilla may do ${count(goes.length, "bigger thing")} without asking you`,
-    says: `You said yes once and for all to: ${list(goes.map((c) => c.label))}. These reach other people or cost Honey Drops. Is that still what you want?`,
+    says: `You said yes once and for all to: ${list(goes.map((c) => c.label))}. These reach other people${honeyOn() ? " or cost Honey Drops" : ""}. Is that still what you want?`,
   } : { id: "standing", level: "fine", link, title: "BeeZilla asks you before anything bigger", says: "Nothing that reaches other people or costs much goes ahead without your yes." }];
 }
 async function byItself(sql: Sql, userId: string): Promise<Finding[]> {

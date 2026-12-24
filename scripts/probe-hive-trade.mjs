@@ -145,6 +145,8 @@ app = spawn(process.execPath, [".output/server/index.mjs"], {
     BZ_CHAT_BASE_URL: `http://127.0.0.1:${model.address().port}/v1`, BZ_CHAT_KEY: "stand-in", BZ_CHAT_MODEL: "stand-in", BZ_EXTRACT_MODEL: "stand-in",
     // One offer is enough to bring to her, and the worker wakes every second. Both may be set on any deployment.
     BZ_ADVOCATE_PATIENCE_MINUTES: "0", BZ_ADVOCATE_EVERY_SECONDS: "1",
+    // A trade with a price: that is off unless it is switched on.
+    BZ_HIVE_HONEY: "on",
     // It is a production build, so this does nothing. If it ever did, "passes rest" below would fail.
     BZ_HIVE_BANK_AT_ONCE: "1",
     NODE_OPTIONS: "--import=" + pathToFileURL(clock).href,

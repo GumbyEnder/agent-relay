@@ -236,6 +236,10 @@ const shown = (n) => !!n && n.getClientRects().length > 0;
   await w.pass(0);
   check("then it is gone", w.puts().at(-1).startsWith("DELETE hive/keys/hk_") && w.$$("#paKeys > li").length === 0);
 }
+{
+  const on = await open(), off = await open({ honey: false });
+  check("a key can use Honey Drops, and the page says so only while that is so", on.text("#agents").includes("It can use your Honey Drops, so give it only to an agent you trust.") && !off.text("#agents").includes("Honey") && off.text("#agents").includes("Give it only to an agent you trust."), off.text("#agents"));
+}
 // ── the page itself ──────────────────────────────────────────────────────
 {
   const w = await open({}, "https://app.example/buzzy/privacy#rules");

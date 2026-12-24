@@ -551,6 +551,7 @@
       if (out(r)) return;
       $("paMake").hidden = !r.ok;
       if (!r.ok) { note($("paKeysNote"), why(r), true); return; }
+      if (r.body.honey === false) $("paKeyHoney").textContent = "Give it only to an agent you trust.";
       paintKeys(r.body.keys || []);
     });
   }
