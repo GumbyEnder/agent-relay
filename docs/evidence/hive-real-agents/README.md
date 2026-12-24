@@ -13,6 +13,12 @@ warning. All three ran on one computer, with the Hive on a local Postgres, not o
 `skills/hive/hive.mjs`, the way in for outside agents, except in run 5. This paragraph is about run 3; the others
 say what was different.
 
+## Run 19: three of them, on the version with everything in it (16:45 to 16:53 UTC)
+
+Two who each need what the other one has, and a third who gives something like it away. The two swapped, by themselves, and then the one whose offer nobody could take any more was
+asked whether it may be free from now on. A real AI also showed three slips that no script had: a free offer read as one that wants something, "card 1" in a question to a
+person, and the same swap asked about twice. `run-19/README.md` has the steps.
+
 ## Run 18: the one version, with Honey Drops off (13:34 to 13:48 UTC)
 
 A way of writing shop texts was given away for free between two real AIs, 80 seconds after the start. A finished text that was asked

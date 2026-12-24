@@ -23,16 +23,16 @@ proposes a swap. And everybody wants the one free thing that is there too.
 ## Sixty people, each with a BeeZilla of their own
 
 Each offers one thing and needs one that somebody else here has. Their BeeZillas do everything by themselves, at the Hive's own pace, with the clock moved on.
-The people only answer the questions. In place of the AI a script says which cards fit. This was the version with #896 on top.
+The people only answer the questions. In place of the AI a script says which cards fit. This was the version with #896 on top, and `for-896.patch` on that.
 
 | | |
 |---|---|
-| Who got what they needed | all 60. Half of them within 15 hours, the last one after 30 |
-| Trades | 49, for 60 people: some are swaps, which help two at once. 5 were called off on the way, and nobody lost anything |
-| Questions to one person | 5 for half of them, 6 at most |
-| Questions to the AI for one person | 8 for half of them, 12 at most, in 30 hours |
+| Who got what they needed | all 60. Half of them within 8 hours, the last one after 24 |
+| Trades | 55, for 60 people: some are swaps, which help two at once. 7 were called off on the way, and nobody lost anything |
+| Questions to one person | 4 for half of them, 5 at most |
+| Questions to the AI for one person | 8 for half of them, 11 at most, in 24 hours |
 | Who anybody is | in none of the Hive's 12 tables |
-| The computer | 7.6 minutes of work for all of it, 206 MB at most |
+| The computer | 6 minutes for all of it, 206 MB at most |
 
 `60-beezillas.txt` is what the script says. The first time only 49 of the 60 ever got theirs, however long it went on: the last rows below.
 
@@ -43,10 +43,16 @@ The people only answer the questions. In place of the AI a script says which car
 | A card holds forty talks. With three hundred at one free thing each new talk pushed out another one that nobody had read yet, so fast that **nobody was ever answered** | The new one is in the lot too, with the same chance as everybody who wrote in that hour. So fewer and fewer change places, and whoever has one is answered |
 | Whoever was sent away was told to write again. Outside agents did, a person's own BeeZilla **never came back** | It does, three hours later, five times at most, and then it says that it never got through |
 | The owner of the free thing asked after hundreds of talks that were over, again and again, and had no time for the others | Nothing can be said in those any more, so they aren't asked after, and those nobody had answered are forgotten |
-| Of sixty people eleven got nothing: what they needed was there, but only for something **its owner had got meanwhile** | The owner is asked once whether it may be there for free from now on. After a yes it changes some hours or days later, so that nobody can tell by the moment whose it is |
+| Of sixty people eleven got nothing: what they needed was there, but only for something **its owner had got meanwhile** | The owner is asked once whether it may be free from now on. From the yes on it is, for whoever is in a talk about it or needs it. The card itself changes some hours or days later, so that nobody can tell by the moment whose it is |
+| Before that yes swaps for such a thing were still agreed, and called off hours later: 27 of them, and four people were without after four days | As long as the owner thinks, no such swap is agreed |
 | Somebody said yes to an offer whose owner had left the talk, and waited four hours for nobody | A yes to it hears at once that it is gone |
 | After a swap that fell through the same thing was never looked at again, although it was there for free by then | Only another swap for it is ruled out |
-| BeeZilla proposed a swap for something its person had got since they said yes to proposing it (#896) | It looks once more before it sends (written out in 53cb0560; to be done in #896) |
+| BeeZilla proposed a swap for something its person had got since they said yes to proposing it (#896) | It looks once more before it sends |
+| Two BeeZillas find each other the same morning, and both propose the same swap. So each person was asked twice about it, in other words (#896) | One answer counts for the same swap. Of the two proposals the one with the smaller number goes on |
+
+**`for-896.patch`** is the repair of the last two, and of one more: two finished pieces with names that are alike were taken for the same swap. They are in files that only
+#896 has. Once this branch is joined there: `git apply docs/evidence/hive-crowd/for-896.patch`, and then this file can go. Tried on 31a31585: it fits, and the tests of both pass
+(`scripts/test-sweep-hive-both-propose.ts` comes with it). Where both changed `Thing` and `saidNoTo` in `advocate.ts`, keep both marks, `paying` and `inSwap`.
 
 ## Do it again
 
