@@ -424,6 +424,26 @@ export async function takeCardDown(hive: HiveClient, mask: Mask, card: string | 
   }
 }
 /**
+ * Take a goal's card down and forget its number. While that was asked, a round may have written down the card it had just put up: forgetting
+ * the number then left the card up for good (2 of 60 on Postgres). So the number is only forgotten with the card it was read with, else once more.
+ */
+export async function cardIsDown(sql: Sql, userId: string, g: { id: string; card: string | null; mask: string | null }, hive: HiveClient): Promise<boolean> {
+  let { card } = g;
+  for (let i = 0; i < 3; i += 1) {
+    const mask = openMask(g.mask);
+    if (mask && !(await takeCardDown(hive, mask, card))) return false;
+    const gone = await sql`
+      UPDATE buzzy_advocate_goals SET card = NULL, mask = NULL, updated_at = now()
+      WHERE id = ${g.id} AND user_id = ${userId} AND mask IS NOT DISTINCT FROM ${g.mask} AND card IS NOT DISTINCT FROM ${card} RETURNING 1`;
+    if (gone.length) return true;
+    const [now] = await sql<{ card: string | null; mask: string | null }>`SELECT card, mask FROM buzzy_advocate_goals WHERE id = ${g.id} AND user_id = ${userId}`;
+    // Under another number it is another card, and whoever wrote that down sees to it.
+    if (!now || now.mask !== g.mask) return true;
+    card = now.card;
+  }
+  return false;
+}
+/**
  * Take down everything of a person's on the Hive: on Lockdown, and before an account is deleted. What
  * can't be reached now stays written down, so the next try takes it down (and a card runs out by itself).
  * Something agreed that hasn't changed hands yet is called off: what they had put in would otherwise go to a stranger the moment that one
@@ -435,10 +455,8 @@ export async function leaveTheHive(sql: Sql, userId: string): Promise<number> {
   const goals = await sql<{ id: string; card: string | null; mask: string }>`
     SELECT id, card, mask FROM buzzy_advocate_goals WHERE user_id = ${userId} AND mask IS NOT NULL`;
   for (const g of goals) {
-    const mask = openMask(g.mask);
-    if (mask && !(await takeCardDown(hive, mask, g.card))) continue;
+    if (!(await cardIsDown(sql, userId, g, hive))) continue;
     if (g.card) down += 1;
-    await sql`UPDATE buzzy_advocate_goals SET card = NULL, mask = NULL, updated_at = now() WHERE id = ${g.id} AND user_id = ${userId}`;
   }
   const talks = await sql<{ id: string; mask: string; approval_id: string | null }>`SELECT id, mask, approval_id FROM buzzy_advocate_talks WHERE user_id = ${userId} AND state IN ('talking', 'asking')`;
   await takeBack(sql, userId, talks.map((t) => t.approval_id), "That talk is over, so there is nothing to answer any more.");
