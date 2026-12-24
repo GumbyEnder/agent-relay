@@ -117,15 +117,35 @@ input[type="range"]:not([data-bz-native])::-moz-range-progress { block-size: 4px
 input[type="range"]:not([data-bz-native])::-moz-range-thumb { inline-size: 10px; block-size: 18px; border: 0; background: var(--bz-accent); }
 input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; }
 
-/* Buttons are buttons.css: one main, one lesser. What is left here has the same points: drop-downs, the Talk
-   button (as tall as the box beside it) and the little pots of colour you pick from. */
-:where(select, .talk-btn, .wb-sk-ink, .wb-menu-colours button, #palette button, .bzag-sw) {
+/* Buttons are buttons.css: one main, one lesser. What is left here has the same points: drop-downs, and the Talk
+   button (as tall as the box beside it). */
+:where(select, .talk-btn) {
   --bz-tip: .7em;
   --bz-control-padding: .6em;
   clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important;
 }
 /* The company drop-down lies unseen over its hexagon and name: a press target, with no shape of its own. */
 #bzAgents select.bz-co-select { clip-path: none !important; }
+/* The pots of colour you pick from are the small hexagon of a button without words, --pot high, with a line inside
+   their edge: white and thicker round the one that is chosen. */
+:root { --pot: 1.75rem; }
+@media (max-width: 640px), (pointer: coarse) { :root { --pot: 2.5rem; } }
+:where(.wb-sk-ink, .wb-menu-colours button, #palette button, .bzag-sw) {
+  --w: 1.5px; --line: color-mix(in srgb, #fff 28%, transparent);
+  position: relative; flex: none; inline-size: var(--pot) !important; block-size: var(--pot) !important; min-inline-size: 0 !important; min-block-size: 0 !important;
+  padding: 0 !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important;
+  clip-path: polygon(50% 0, 93.3013% 25%, 93.3013% 75%, 50% 100%, 6.6987% 75%, 6.6987% 25%) !important;
+  &::after {
+    content: ""; position: absolute; inset: 0; background: var(--line); pointer-events: none;
+    clip-path: polygon(evenodd,
+      50% 0, 93.3013% 25%, 93.3013% 75%, 50% 100%, 6.6987% 75%, 6.6987% 25%, 50% 0,
+      50% calc(1.155 * var(--w)), calc(93.3013% - var(--w)) calc(25% + .577 * var(--w)), calc(93.3013% - var(--w)) calc(75% - .577 * var(--w)),
+      50% calc(100% - 1.155 * var(--w)), calc(6.6987% + var(--w)) calc(75% - .577 * var(--w)), calc(6.6987% + var(--w)) calc(25% + .577 * var(--w)),
+      50% calc(1.155 * var(--w)));
+  }
+  &:where(:hover, :focus-visible) { --line: #fff; }
+  &:where(.on, .wb-on, [aria-pressed="true"]) { --line: #fff; --w: 3.5px; }
+}
 
 /* Pictures, and the boxes they sit in, have two corners cut off: top left and bottom right, the way
    XGA cuts its boxes (owner, 2026-12-23: "you should be cutting off the edges on these pictures, like

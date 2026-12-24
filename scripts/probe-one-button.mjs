@@ -44,11 +44,11 @@ const base = `http://127.0.0.1:${server.address().port}/buzzy/`;
 function looks(listed) {
   const seen = (el) => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }); };
   const tip = (el) => getComputedStyle(el).getPropertyValue("--btn-fill").trim();   // only buttons.css gives this
-  // How much of it is lost at the side of the box it is in, and which box that is. A row that scrolls is there to be swiped.
+  // How much of it is lost at the side of the box it is in, and which box that is. Only .bz-swipe is there to be swiped.
   const cut = (el, r) => {
     for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
       const c = getComputedStyle(a), q = a.getBoundingClientRect(), clips = c.overflowX !== "visible";
-      if (/auto|scroll/.test(c.overflowX) && c.display.includes("flex") && c.flexWrap === "nowrap" && c.flexDirection === "row") return "";
+      if (a.classList.contains("bz-swipe") && c.overflowX === "auto") return "";
       const over = Math.round(Math.max(r.right - (clips ? q.left + a.clientLeft + a.clientWidth : q.right), q.left - r.left));
       if (q.width > 40 && over > 1 && (clips || /fixed|absolute/.test(c.position) || parseFloat(c.borderRightWidth) > 0)) return `${over}px outside ${a.id || a.className || a.localName}`;
       if (clips) return "";
@@ -56,7 +56,7 @@ function looks(listed) {
     return "";
   };
   const out = [], odd = [];
-  for (const el of document.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"]')) {
+  for (const el of document.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"], a')) {
     if (!seen(el) || el.closest('[aria-hidden="true"]')) continue;
     const s = getComputedStyle(el), r = el.getBoundingClientRect(), line = getComputedStyle(el, "::after"), mark = getComputedStyle(el, "::before");
     const name = (el.innerText || el.getAttribute("aria-label") || el.title || el.id || el.className).trim().replace(/\s+/g, " ").slice(0, 40);

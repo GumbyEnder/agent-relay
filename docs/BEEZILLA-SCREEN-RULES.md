@@ -356,7 +356,7 @@ have hard edges… So we have the main button, the lesser button." The whole dec
 4. **A page places its buttons and never styles them.** `buttons.css` overrules a page's colours, heights,
    padding and fonts. 32px high, 44px on a phone.
    A row of tools that doesn't fit a phone gets `class="bz-swipe"`: one line you swipe, its main button
-   first. Any other row wraps. A button is never cut off, down to 320px wide.
+   first (Tab goes through it in that order too). Any other row wraps. A button is never cut off, down to 320px wide.
 5. **Panel:** a box with its top left and bottom right corners cut and its line following the cut. A new kind
    of box joins the list "Panels" in `shapes.css`.
 6. **Icons:** straight lines and sharp corners, a hexagon where others draw a circle. Add one to

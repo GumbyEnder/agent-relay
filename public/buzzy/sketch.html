@@ -112,8 +112,7 @@
                   background:none; border-radius:6px; cursor:pointer; }
   #colorP { left:0; top:0; z-index:2; }
   #colorS { left:14px; top:9px; }
-  #palette { display:flex; flex-wrap:wrap; gap:2px; max-width:250px; }
-  #palette button { width:15px; height:15px; padding:0; border-radius:3px; border:1px solid #333; }
+  #palette { --pot: 24px; display:flex; flex-wrap:wrap; gap:2px; max-width:284px; }   /* two rows of eleven */
   #textbar { display:flex; visibility:hidden; align-items:center; gap:0.4rem; flex-wrap:wrap;
              padding:0.35rem 1rem; border-bottom:1px solid var(--bz-line); background:#0f0f0f; }
   #textbar.on { visibility:visible; }
@@ -205,6 +204,7 @@
   @media (max-width: 640px) {
     /* The board's own buttons are a row you swipe (.bz-swipe, buttons.css), Save first; the way to and from full
        screen stays beside the board's name. So are the selection's. */
+    .row:has(> #headStrip) { reading-flow: flex-visual; }
     #headStrip { order: 1; flex: 1 1 100%; display: flex; gap: 0.3rem; }
     #save { order: -1; }
     /* #705 follow-up (room 15244): the STRIP is the scroller and the More toggle

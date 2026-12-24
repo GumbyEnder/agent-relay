@@ -726,12 +726,12 @@
 }
 .wb-sketchbar[hidden] { display: none; }
 .wb-sk-swatches { display: inline-flex; gap: 3px; padding: 0 4px; }
-.wb-sk-ink { width: 22px; height: 22px; min-height: 0; padding: 0; border-radius: 50%; border: 2px solid #3a3f47; cursor: pointer; }
-.wb-sk-ink.on { border-color: var(--ob-yellow); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bz-accent) 40.0%, transparent); }
+.wb-sk-ink { cursor: pointer; }
 .wb-k-person { border-left: 4px solid #6fb3d9; }
 .wb-ed-speak .wb-ico { width: 15px; height: 15px; }
 @media (max-width: 760px) {
   .wb-sketchbar { left: 8px !important; right: 8px; max-width: none; }
+  .wb-sk-swatches { display: contents; }   /* every colour is there: they wrap with the tools */
 }
 
 /* ── Orchestrations on the board (owner, 2026-11-24: "use it on the normal whiteboard

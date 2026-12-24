@@ -628,8 +628,7 @@ html[data-bz-agent] .bz-brand .bz-agent-face {
 #bzAgentsModal .bzag-emo:hover { border-color: var(--bz-accent); }
 #bzAgentsModal .bzag-emo[aria-pressed="true"] { border-color: var(--bz-accent); background: #231d06; }
 #bzAgentsModal .bzag-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
-#bzAgentsModal .bzag-sw { all: unset; box-sizing: border-box; width: 30px; height: 30px; border-radius: 50%; border: 2px solid transparent; background: var(--c); cursor: pointer; box-shadow: inset 0 0 0 2px #151515; }
-#bzAgentsModal .bzag-sw[aria-pressed="true"] { border-color: #fff; }
+#bzAgentsModal .bzag-sw { background: var(--c); cursor: pointer; }   /* its shape and size: shapes.css */
 #bzAgentsModal .bzag-sw.bzag-sw-own { background: conic-gradient(from 0deg, #ffc107, #f08ca0, #8cb83a, #ffc107); }
 #bzAgentsModal .bzag-size { display: flex; gap: 8px; }
 #bzAgentsModal .bzag-size button { min-width: 64px; }

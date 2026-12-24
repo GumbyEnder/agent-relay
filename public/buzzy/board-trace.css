@@ -11,11 +11,14 @@
   background: #0d1016;
   border-color: #263044;
 }
-.wb-tr-top { display: flex; align-items: center; gap: 4px; margin-bottom: 2px; }
+/* The two arrows stand beside the box's name and the command under it, so their height is not added to the box's: a
+   taller box leaves the next card no room beside the conversation, and the board moves to show that card lower down. */
+.wb-tr-top { display: flex; align-items: flex-start; gap: 4px; height: 16px; margin-bottom: 2px; }
+.wb-tr-top > .wb-cico, .wb-tr-top > .wb-ckind { align-self: center; }
 .wb-tr-top .wb-ckind { font-size: 0.62rem; }
 .wb-tr-nav { display: inline-flex; align-items: center; gap: 2px; font-size: 0.6rem; color: var(--ob-muted); font-weight: 600; letter-spacing: 0; text-transform: none; }
 .wb-tr-nav button[disabled] { opacity: 0.35; cursor: default; }
-.wb-tr-q { font-size: 0.5rem; line-height: 1.3; color: #9aa3b2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 0 3px; }
+.wb-tr-q { font-size: 0.5rem; line-height: 1.3; color: #9aa3b2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 calc(var(--btn-h) * 2 + 28px) calc(var(--btn-h) - 28px) 0; }
 .wb-tr-host { position: relative; }
 .wb-tr-svg { display: block; width: 100%; height: auto; overflow: visible; }
 .wb-tr-hint { position: absolute; right: 2px; bottom: -1px; font-size: 0.45rem; color: #6d7686; pointer-events: none; }
@@ -149,13 +152,8 @@
 }
 .wb-card.wb-tinted.wb-r-chat .wb-chat-bar { background: color-mix(in srgb, var(--wb-tint) 30%, transparent); }
 .wb-card.wb-tinted.wb-words .wb-words-t { color: color-mix(in srgb, var(--wb-tint) 80%, #ffffff); }
-.wb-menu-colours { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 10px 8px; max-width: 216px; }
-/* Swatches: the site's hexagon (shapes.css), small, with no label room. */
-.wb-menu-colours button {
-  width: 26px; height: 20px; padding: 0 !important; padding-inline: 0 !important; border: 2px solid rgba(255, 255, 255, 0.18); cursor: pointer;
-}
-.wb-menu-colours button:hover, .wb-menu-colours button:focus-visible { border-color: #fff; outline: none; transform: scale(1.1); }
-.wb-menu-colours button.wb-on { border-color: #fff; box-shadow: 0 0 0 2px var(--ob-yellow, #ffc107); }
+.wb-menu-colours { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 10px 8px; max-width: 216px; }
+.wb-menu-colours button { cursor: pointer; outline: none; }   /* their shape and size: shapes.css */
 .wb-menu-colours button.wb-nocolour { background: repeating-linear-gradient(45deg, #2b2f36 0 3px, #1a1c20 3px 6px); }
 .wb-menu-label { padding: 6px 12px 2px; font-size: 0.66rem; font-weight: 700; color: var(--ob-muted); text-transform: uppercase; letter-spacing: 0.06em; }
 

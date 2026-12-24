@@ -51,7 +51,8 @@
 .pp-tools { display: inline-flex; gap: 0.2rem; }
 
 /* The three choices, side by side; the chosen one is filled with its colour. */
-.pp-slider { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+/* Three side by side in a small window: close in, so that the last one is whole in wide letters too. */
+.pp-slider { display: grid; grid-template-columns: repeat(3, auto); gap: 6px; --btn-room: .2em; --btn-gap: .3rem; }
 @media (max-width: 400px) { .pp-slider { grid-template-columns: 1fr; } }
 /* What the chosen mode does, in the owner's words: big enough to read without leaning in. */
 .pp-desc { margin: 0.75rem 0.15rem 0; color: #E0E0E0; font-size: 1rem; line-height: 1.5; }

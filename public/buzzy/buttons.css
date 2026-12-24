@@ -199,6 +199,7 @@
   .bz-swipe {
     display: flex; flex-wrap: nowrap; align-items: center; min-width: 0;
     overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+    reading-flow: flex-visual;   /* Tab goes through them as they stand, the main one first */
     > * { flex: none; }
     > .primary { order: -1; }
     &::-webkit-scrollbar { display: none; }

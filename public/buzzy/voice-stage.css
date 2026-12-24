@@ -45,7 +45,6 @@
 }
 .vs-mic svg { width: 1.9rem; height: 1.9rem; fill: #FFF8E1; filter: drop-shadow(0 1px 1px rgba(0,0,0,0.25)); }
 .vs-mic:hover { transform: scale(1.03); }
-.vs-mic:active { transform: scale(0.98); }
 .vs-mic:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
 .voice-stage.vs-hot .vs-mic { box-shadow: 0 0 0 10px color-mix(in srgb, var(--bz-accent) 16%, transparent), 0 0 34px color-mix(in srgb, var(--bz-accent) 75%, transparent); }
 .voice-stage .vs-wave { display: block; width: auto; flex: 1 1 auto; height: 2.2rem; max-width: 9rem; }

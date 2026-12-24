@@ -703,9 +703,12 @@
     }
     var init = { credentials: 'same-origin', headers: { Accept: 'application/json' } };
     if (signal) init.signal = signal;
+    // A refusal is read to its end too: left unread, the browser can keep the request open for good.
     return global.fetch(url, init).then(function (res) {
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      return res.json();
+      return res.json().then(function (data) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return data;
+      });
     });
   }
 
@@ -880,18 +883,23 @@
     state.files = {};
     state.loaded = false;
     var signal = state.ctrl && state.ctrl.signal;
+    function mine() { return !state.destroyed && seq === state.seq; }
+    readTeams(state);
+    // The books join the rest when they come: a slow answer about them never holds back the files.
+    loadList(BOOKS_URL, ['books'], signal).then(function (got) {
+      if (!mine()) return;
+      state.books = got.rows;
+      if (state.loaded) putWork(state);
+      if (state.onBooks) state.onBooks(state.books.some(playable));
+    });
     return Promise.all([
       readFiles(state, null),
-      loadList(DOCUMENTS_URL + 'self', ['documents', 'rows', 'items'], signal),
-      loadList(BOOKS_URL, ['books'], signal),
-      readTeams(state)
+      loadList(DOCUMENTS_URL + 'self', ['documents', 'rows', 'items'], signal)
     ]).then(function (results) {
-      if (state.destroyed || seq !== state.seq) return;
+      if (!mine()) return;
       state.documents = results[1].rows;
-      state.books = results[2].rows;
       state.loaded = true;
       putWork(state);
-      if (state.onBooks) state.onBooks(state.books.some(playable));
     });
   }
 
