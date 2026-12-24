@@ -51,7 +51,11 @@ function stage() {
   // packaged app ended up running pre-pin-file server code and reporting zero
   // publisher keys while the shipped publishers.json had one.
   log("building the runtime (vite build)…");
-  run("npx", ["vite", "build"], { env: { ...process.env, NODE_ENV: "production" } });
+  // The Windows npx launcher is a .cmd shim, not a direct executable.
+  // Use the checked-in lockfile's locally installed CLI with no shell or download.
+  run(process.execPath, [join(ROOT, "node_modules", "vite", "bin", "vite.js"), "build"], {
+    env: { ...process.env, NODE_ENV: "production" },
+  });
 
   // `migrations/` is not optional: the schema comes from those .sql files at
   // boot. A stage without them starts, listens, and fails every DB route with
@@ -360,13 +364,11 @@ if (mode === "all") {
   if (certFile && !existsSync(certFile)) throw new Error(`BZ_WIN_CERT_FILE does not exist: ${certFile}`);
 
   log("running electron-builder…");
-  const builderArgs = ["electron-builder", "--win", "nsis", "--publish", "never"];
+  const builderArgs = [join(DESKTOP, "node_modules", "electron-builder", "cli.js"), "--win", "nsis", "--publish", "never"];
   if (signConfigured) {
     builderArgs.push("-c.win.certificateFile=" + certFile, "-c.win.certificatePassword=" + certPassword);
   }
-  execFileSync("npx", builderArgs, {
-    cwd: DESKTOP, stdio: "inherit",
-  });
+  run(process.execPath, builderArgs, { cwd: DESKTOP });
   log("installer written to dist-desktop/");
   // electron-updater reads latest.yml beside the exe. It is generated only when a
   // publish provider is configured; if it is missing, auto-update silently does

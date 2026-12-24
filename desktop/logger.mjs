@@ -89,6 +89,30 @@ export function logLine(levelOrText, maybeArgs) {
   return line;
 }
 
+/**
+ * The engine's own lines, without what a person wrote.
+ *
+ * The engine prints why it corrected a reply, and a few of those lines quote it: a sum, a date, a
+ * file's name, a sentence taken out. On a server that is a diagnosis; here the log is a file the
+ * person is asked to send to support. Those lines keep their tag and lose the rest.
+ */
+const QUOTES_A_REPLY = /^\[buzzy\/(calc|dates|links|filenames|drafts|complaint|proposal|handover|quote|meeting|data-sheet|verify|print|tool-select|one-mode|folder)\]/;
+export function withoutTheirWords(chunk) {
+  let dropping = false;
+  const out = [];
+  for (const line of String(chunk ?? "").split("\n")) {
+    const tag = QUOTES_A_REPLY.exec(line);
+    if (tag) {
+      dropping = true;
+      out.push(`${tag[0]} a reply was checked (what it said is not kept here)`);
+    } else if (!dropping || /^\[[\w/ -]+\]/.test(line)) {
+      dropping = false;
+      out.push(line);
+    }
+  }
+  return out.join("\n");
+}
+
 const safeJson = (v) => {
   try {
     return JSON.stringify(v);

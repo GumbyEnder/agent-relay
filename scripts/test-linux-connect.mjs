@@ -490,7 +490,7 @@ try {
     const saved = process.env.BZ_CLOUD_URL;
     delete process.env.BZ_CLOUD_URL;
     try {
-      assert.equal(desktopCloudBaseUrl(), "https://app.devboards.ai");
+      assert.equal(desktopCloudBaseUrl(), "https://beezilla.net");
       for (const cloud of [undefined, "https://account.example.test/"]) {
         const base = cloud?.replace(/\/$/, "") ?? "https://beezilla.net";
         const requests = [];

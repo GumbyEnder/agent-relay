@@ -9,7 +9,7 @@
       --bz-black: #0A0A0A;
       --bz-panel: #141414;
       --bz-col: #1A1A1A;
-      --bz-yellow: #FFC107;
+      --bz-yellow: var(--bz-accent);
       --bz-yellow-dim: #B8860B;
       --bz-silver: #C9CDD2;
       --bz-charcoal: #111111;
@@ -59,7 +59,7 @@
       flex: 0 0 auto; font-size: 0.72rem; font-weight: 700; letter-spacing: .02em;
       border-radius: 999px; padding: 0.22rem 0.6rem; white-space: nowrap;
       border: 1px solid var(--bz-yellow-dim); color: var(--bz-yellow);
-      background: rgba(255,193,7,0.07);
+      background: color-mix(in srgb, var(--bz-accent) 7%, transparent);
     }
     .price.free { border-color: #2F6F4F; color: #67D99B; background: rgba(103,217,155,0.07); }
 
@@ -104,25 +104,10 @@
     .bz-modal .line.total { border-top: 1px solid #3A3A3A; font-weight: 700; }
     .bz-modal .warn { color: #FF8A80; font-size: 0.82rem; margin: 0.7rem 0 0; }
     .bz-modal .actions { display: flex; gap: 0.6rem; justify-content: flex-end; margin-top: 1.15rem; }
-    .bz-modal button { font: inherit; font-size: 0.85rem; border-radius: 6px; padding: 0.5rem 1rem; cursor: pointer; border: 1px solid #333; }
-    .bz-modal .cancel { background: transparent; color: #C9CDD2; }
-    .bz-modal .confirm { background: var(--bz-yellow); color: #111; border-color: var(--bz-yellow); font-weight: 700; }
     .bz-modal .confirm:disabled { opacity: 0.55; cursor: default; }
 
-    .tabs { display: flex; gap: 0.4rem; margin: 0 0 1.25rem; flex-wrap: wrap; border-bottom: 1px solid #222; }
-    .tab {
-      background: none; border: 0; border-bottom: 2px solid transparent;
-      color: #8A8A8A; font: inherit; font-size: 0.86rem; font-weight: 600;
-      padding: 0.55rem 0.85rem; cursor: pointer;
-    }
-    .tab:hover { color: #C9CDD2; }
-    .tab.active { color: #fff; border-bottom-color: var(--bz-yellow); }
-    .tab .n {
-      display: inline-block; min-width: 1.35rem; text-align: center;
-      font-size: 0.7rem; font-weight: 700; color: #8A8A8A;
-      background: #1B1B1B; border-radius: 999px; padding: 0.05rem 0.35rem; margin-left: 0.3rem;
-    }
-    .tab.active .n { color: #111; background: var(--bz-yellow); }
+    .tabs { display: flex; gap: 0.5rem; margin: 0 0 1.25rem; flex-wrap: wrap; }
+    .tab .n { opacity: 0.75; }
 
     .chip.owned { color: #67D99B; border-color: #2F6F4F; background: rgba(103,217,155,0.08); }
 
@@ -134,6 +119,15 @@
       color: #7A7A7A; font-size: 0.8rem; max-width: 820px;
     }
     @media (max-width: 700px) { .grid { grid-template-columns: 1fr; } }
+
+    /* Bug 6 (room 17452): reserve bottom space on the shelf so the last card
+       can always scroll clear of the fixed floats — the #bzDock gear pinned
+       bottom-right (44x44, z:45) and .bz-totop where a page carries it
+       (3.3rem round, z:40, up to 130.8px from the viewport bottom on desktop).
+       Same 148px reservation browse.css uses for --bz-float-clear; the floats
+       stay where they are. The footer alone already clears the gear, but this
+       makes the guarantee structural instead of accidental. */
+    #shelf { padding-bottom: 148px; }
   </style>
   <link rel="stylesheet" href="/buzzy/nav.css" />
 </head>
@@ -150,7 +144,6 @@
       <a href="/buzzy/talk" data-nav="talk">Talk</a>
       <a href="/buzzy/library" data-nav="library">Library</a>
       <a href="/buzzy/capabilities" data-nav="capabilities">Capabilities</a>
-      <a href="/buzzy/sketch" data-nav="sketch">Sketch</a>
       <a href="/buzzy/memory" data-nav="memory">Memory</a>
       <a href="/buzzy/experts" data-nav="experts">Experts</a>
       <a href="/buzzy/recipes" data-nav="recipes">Recipes</a>
@@ -201,7 +194,7 @@
         method stays sealed</strong> until you buy it.
       </p>
       <p class="lede">
-        Got a sequence of your own? <a href="/buzzy/graph">Put it on the canvas</a> — steps, models
+        Got a sequence of your own? <a href="/buzzy/orchestrate">Put it on the canvas</a> — steps, models
         and the review, in the order you want them run.
       </p>
     </div>
@@ -214,9 +207,9 @@
     </div>
 
     <div class="tabs" id="tabs" role="tablist">
-      <button class="tab" data-tab="mine" role="tab">My Recipes <span class="n" id="n-mine">0</span></button>
-      <button class="tab" data-tab="acquired" role="tab">Recipes Acquired <span class="n" id="n-acq">0</span></button>
-      <button class="tab active" data-tab="community" role="tab">Community Recipes <span class="n" id="n-all">0</span></button>
+      <button class="tab" data-tab="mine" role="tab" aria-selected="false">My Recipes <span class="n" id="n-mine">0</span></button>
+      <button class="tab" data-tab="acquired" role="tab" aria-selected="false">Recipes Acquired <span class="n" id="n-acq">0</span></button>
+      <button class="tab" data-tab="community" role="tab" aria-selected="true">Community Recipes <span class="n" id="n-all">0</span></button>
     </div>
 
     <div id="shelf" class="grid"></div>
@@ -230,7 +223,6 @@
     </footer>
   </main>
 
-  <script src="/buzzy/wallet-chip.js"></script>
   <script>
     (function () {
       var shelf = document.getElementById("shelf");
@@ -263,13 +255,9 @@
           .then(function (res) { return res.json().then(function (j) { return { s: res.status, j: j }; }); })
           .then(function (out) {
             if (out.s === 200 && out.j.ok) {
-              btn.textContent = "Opened ✓";
+              btn.textContent = out.j.free ? "Claimed ✓" : "Opened ✓";
               btn.style.background = "#2F6F4F";
               btn.style.color = "#E8F7EE";
-              if (window.BZ_HONEY) window.BZ_HONEY.refresh();
-            } else if (out.j.code === "free_recipe") {
-              btn.textContent = "Claimed ✓";
-              btn.style.background = "#2F6F4F";
             } else if (out.j.code === "already_owned") {
               btn.textContent = "Already yours";
               btn.disabled = true;
@@ -341,7 +329,7 @@
         function onKey(e) { if (e.key === "Escape") close(); }
         document.addEventListener("keydown", onKey);
         cancel.addEventListener("click", close);
-        backdrop.addEventListener("click", function (e) { if (e.target === backdrop) close(); });
+        // Cancel, or Esc: never a click on the page around it ("no click-outside-to-close").
         confirm.addEventListener("click", function () { close(); doPurchase(btn, r); });
       }
 
@@ -375,7 +363,8 @@
         function onKey(e) { if (e.key === "Escape") dismiss(); }
         document.addEventListener("keydown", onKey);
         close.addEventListener("click", dismiss);
-        backdrop.addEventListener("click", function (e) { if (e.target === backdrop) dismiss(); });
+        // Close, or Esc: never a click on the page around it. What was typed in the brief
+        // is only lost on purpose ("no click-outside-to-close").
 
         run.addEventListener("click", function () {
           var text = brief.value.trim();
@@ -396,7 +385,7 @@
               out.appendChild(h);
               res.j.artifact.sections.forEach(function (sec) {
                 var t = el("div", null, sec.title);
-                t.style.cssText = "font-weight:650;color:#FFC107;margin:0.6rem 0 0.2rem;";
+                t.style.cssText = "font-weight:650;color:var(--bzag-text, var(--bz-accent));margin:0.6rem 0 0.2rem;";
                 out.appendChild(t);
                 var b = el("div", null, sec.body);
                 b.style.cssText = "white-space:pre-wrap;color:#C9CDD2;";
@@ -467,7 +456,7 @@
                   .then(function (j) {
                     if (!j.ok) { stars.appendChild(el("span", null, " " + (j.error || "could not save"))); return; }
                     [].forEach.call(stars.querySelectorAll(".star"), function (el2, idx) {
-                      el2.style.color = idx < n ? "#FFC107" : "#4A4A4A";
+                      el2.style.color = idx < n ? "var(--bz-accent)" : "#4A4A4A";
                     });
                     var note = stars.querySelector(".thanks") || el("span", "thanks", "");
                     note.style.cssText = "margin-left:0.5rem;font-size:0.74rem;color:#67D99B;";
@@ -485,11 +474,11 @@
         var lock = el("div", "lock");
         lock.appendChild(el("span", "sealed", "Method sealed"));
         var mine = OWNED.has(r.hash);
-        var btn = el("button", "buy", mine ? "Use this recipe →" : (r.is_free ? "Claim it →" : "Buy →"));
+        var btn = el("button", "buy", mine ? "Use this recipe" : (r.is_free ? "Claim it" : "Buy"));
         if (mine) {
           btn.style.cssText = "background:#2F6F4F;color:#E8F7EE;border:0;border-radius:5px;font-weight:700;font-size:0.76rem;padding:0.35rem 0.8rem;cursor:pointer;";
         }
-        if (!mine) btn.style.cssText = "background:var(--bz-yellow);color:#111;border:0;border-radius:5px;font-weight:700;font-size:0.76rem;padding:0.35rem 0.8rem;cursor:pointer;";
+        if (!mine) btn.style.cssText = "background:var(--bz-yellow);color:var(--bz-accent-ink);border:0;border-radius:5px;font-weight:700;font-size:0.76rem;padding:0.35rem 0.8rem;cursor:pointer;";
         btn.addEventListener("click", function () {
           if (OWNED.has(r.hash)) return useRecipe(r);
           if (r.is_free) return doPurchase(btn, r);
@@ -521,7 +510,7 @@
         document.getElementById("n-acq").textContent = ALL.filter(function (r) { return OWNED.has(r.hash); }).length;
         document.getElementById("n-all").textContent = ALL.length;
         [].forEach.call(document.querySelectorAll(".tab"), function (t) {
-          t.classList.toggle("active", t.getAttribute("data-tab") === TAB);
+          t.setAttribute("aria-selected", String(t.getAttribute("data-tab") === TAB));
         });
         count.textContent = rows.length + (rows.length === 1 ? " recipe" : " recipes");
 
@@ -562,7 +551,11 @@
       var link = document.querySelector(".account-link");
       if (link) {
         fetch("/api/auth/get-session", { credentials: "same-origin" })
-          .then(function (r) { return r.ok ? r.json() : null; })
+          // A non-2xx is an outage, not a logout: only a 200 with no user may eject.
+          .then(function (r) {
+            if (!r.ok) throw new Error("get-session " + r.status);
+            return r.json();
+          })
           .then(function (session) {
             var user = session && session.user;
             if (!user) { window.location.replace("/buzzy/landing"); return; }

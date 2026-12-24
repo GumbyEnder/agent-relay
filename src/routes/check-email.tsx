@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { z } from "zod";
 import { authClient } from "@/lib/auth/client";
@@ -23,32 +23,6 @@ function CheckEmailPage() {
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [devLink, setDevLink] = useState<string | null>(null);
-
-  const loadDevMail = useCallback(async (addr: string) => {
-    if (!addr.trim()) return;
-    try {
-      const res = await fetch(
-        `/api/agent/dev/mail?email=${encodeURIComponent(addr.trim())}`,
-        { cache: "no-store" },
-      );
-      if (!res.ok) {
-        setDevLink(null);
-        return;
-      }
-      const data = (await res.json()) as {
-        ok?: boolean;
-        latest?: { actionUrl?: string } | null;
-      };
-      setDevLink(data.latest?.actionUrl ?? null);
-    } catch {
-      setDevLink(null);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (search.email) void loadDevMail(search.email);
-  }, [search.email, loadDevMail]);
 
   const resend = async () => {
     setError(null);
@@ -68,7 +42,6 @@ function CheckEmailPage() {
         return;
       }
       setStatus("Verification email sent. Check your inbox (and spam).");
-      await loadDevMail(email.trim());
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not resend");
     } finally {
@@ -136,35 +109,6 @@ function CheckEmailPage() {
             {error}
           </p>
         )}
-        {devLink && (
-          <div className="rounded-[var(--radius-sm)] border border-border bg-bg-subtle p-3 space-y-2">
-            <p className="text-[11px] font-medium text-fg-muted">
-              Dev mail inbox (no SMTP configured)
-            </p>
-            <a
-              href={devLink}
-              className="block break-all text-xs text-accent underline-offset-2 hover:underline"
-            >
-              {devLink}
-            </a>
-            <Button
-              type="button"
-              size="sm"
-              className="w-full"
-              onClick={() => {
-                window.location.assign(devLink);
-              }}
-            >
-              Open verification link
-            </Button>
-          </div>
-        )}
-        <p className="text-[11px] text-fg-subtle leading-relaxed">
-          Production: set <code className="text-fg-muted">SMTP_HOST</code> /{" "}
-          <code className="text-fg-muted">SMTP_URL</code> or{" "}
-          <code className="text-fg-muted">RESEND_API_KEY</code> so mail leaves the
-          server. Locally the link appears above when the dev inbox is enabled.
-        </p>
       </div>
     </AuthShell>
   );

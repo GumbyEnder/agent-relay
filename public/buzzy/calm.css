@@ -1,0 +1,215 @@
+/*
+ * The calm Talk page (owner, 2026-11-17): one Talk to BeeZilla, the workspace it
+ * opens, and everything else behind one More button. "There's like 900 buttons
+ * around just interacting at the top that are all fighting for attention. It should
+ * just be one." Loaded after talk.html's own styles; voice-stage.js drives it.
+ */
+
+/* ── Out of sight: the mascot and "Working for" heading, the big voice panel and
+   its labels, the status lines under the bar, the old row under it, the context
+   meter. The plan line returns only when chats are running low. ── */
+.chat-mascot,
+.chat-company-head,
+#chatCompany,
+#voiceStage,
+#voiceStatus,
+.talk-sub,
+#ctxMeter,
+#boardSolo { display: none !important; }
+#planChip:not(.plan-low) { display: none !important; }
+.chat-header-row { padding: 0; min-height: 0; }
+.chat-header-row:has(#backToRecent.hidden) { display: none; }
+
+/* ── MK-04 / M-17 / M-18: a mic failure must not be silent on the calm page ──
+   The hide above was aimed at idle chatter ("Listening — speak, then tap
+   Send."), but it is the same element every failure writes to, so a blocked
+   microphone looked exactly like voice being off. id+class outspecifies the
+   bare-id hide even under !important, so ONLY the error line (bz-err, set by
+   paintVoice while the error note itself is the text on the line) comes back,
+   in red. Idle, listening, speaking and tool-progress lines stay hidden. */
+#voiceStatus.bz-err { display: block !important; color: var(--bz-status-red, #C45B5B); }
+
+/* ── The bar: one button, one box, one More ── */
+/* Owner, 2026-12-01: "the Talk to Zilla button is lost its randomness, like the Talk to
+   Code Monkey button has a randomness still". BeeZilla's own button wears what an agent's
+   does (agents.css): a shine from top to bottom, a soft glow at rest, a stronger one under
+   the pointer, and a glow that breathes while it listens, beside the level inside. */
+.talk-btn {
+  min-height: 2.9rem;
+  padding: 0 1.25rem 0 1.05rem;
+  font-size: 1rem;
+  --bz-talk-shine: linear-gradient(180deg,
+    color-mix(in srgb, var(--bz-accent) 72%, #ffffff) 0%,
+    var(--bz-accent) 55%,
+    color-mix(in srgb, var(--bz-accent) 86%, #000000) 100%);
+  background: var(--bz-talk-shine);
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--bz-accent) 45%, transparent));
+}
+/* Under the pointer it keeps its shine (Talk's plain `button:hover` turned it a flat dim
+   yellow, which an agent's button never did). */
+.talk-btn:hover {
+  background: var(--bz-talk-shine);
+  filter: drop-shadow(0 0 16px color-mix(in srgb, var(--bz-accent) 75%, transparent));
+}
+.talk-btn.on { animation: bzTalkBreathe 1.6s ease-in-out infinite; }
+@keyframes bzTalkBreathe {
+  0%, 100% { filter: drop-shadow(0 0 8px color-mix(in srgb, var(--bz-accent) 45%, transparent)); }
+  50% { filter: drop-shadow(0 0 20px color-mix(in srgb, var(--bz-accent) 75%, transparent)); }
+}
+@media (prefers-reduced-motion: reduce) { .talk-btn.on { animation: none; } }
+.talk-btn .tb-level { display: none; width: 26px; height: 18px; flex: 0 0 auto; }
+.talk-btn[aria-pressed="true"] .tb-mic { display: none; }
+.talk-btn[aria-pressed="true"] .tb-pause { display: block; }
+.talk-btn[aria-pressed="true"] .tb-level { display: block; }
+/* A phone shows the signs only (no label), in a hexagon 41px wide at its middle: both are small enough to stand in it, apart. */
+@media (max-width: 640px) {
+  #micBtn.talk-btn[aria-pressed="true"] { gap: 0.2rem; }
+  .talk-btn .tb-pause { width: 1rem; height: 1rem; }
+  .talk-btn .tb-level { width: 16px; height: 16px; }
+}
+/* Words still arriving from the mic: the box is being written (Pause to edit it). */
+.composer-card .talk-field #chatInput[readonly] { caret-color: transparent; }
+
+.talk-more { position: relative; flex: 0 0 auto; display: flex; align-items: center; }
+.talk-more-btn {
+  width: 2.9rem;
+  height: 2.9rem;
+  border-radius: 50%;
+  border: 1px solid #2a2a2a;
+  background: #0d0d0d;
+  color: #c9cdd2;
+  font: inherit;
+  font-size: 1.35rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.talk-more-btn:hover,
+.talk-more-btn[aria-expanded="true"] { color: var(--bzag-text, var(--bz-accent)); border-color: color-mix(in srgb, var(--bz-accent) 35%, #141414); }
+.talk-more-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.tm-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.talk-more-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 10px);
+  z-index: 60;
+  width: 18rem;
+  max-width: calc(100vw - 32px);
+  padding: 0.4rem;
+  background: #161616;
+  border: 1px solid #2a2a2a;
+  border-radius: 14px;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.talk-more-panel.hidden { display: none; }
+.talk-more-panel > button { display: flex; width: 100%; margin: 0; }
+.talk-more-panel .voice-toggle .vt-icon { font-size: 0.95rem; }
+.tm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  margin-top: 2px;
+  border-top: 1px solid #222;
+}
+.tm-label { color: #9a9a9a; font-size: 0.85rem; }
+.tm-row .talk-privacy { position: static; }
+.talk-more-panel .privacy-pop {
+  position: static;
+  width: 100%;
+  margin-top: 0.4rem;
+  box-shadow: none;
+}
+
+/* ── The workspace: the conversation beside the whiteboard ── */
+.chat-layout:has(.talk-ws:not(.hidden)) {
+  max-width: 1240px;
+  grid-template-columns: minmax(0, 1200px);
+}
+.talk-ws {
+  order: 3;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 0.9rem;
+  margin-top: 0.9rem;
+  height: min(68vh, 680px);
+}
+.talk-ws.hidden { display: none; }
+.talk-ws.ws-no-board { grid-template-columns: minmax(0, 1fr); }
+.talk-ws-thread {
+  min-height: 0;
+  display: flex;
+  border: 1px solid #222;
+  border-radius: 14px;
+  background: #0f0f0f;
+  overflow: hidden;
+}
+.talk-ws-thread { flex-direction: column; }
+.talk-ws-thread .chat-messages {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  height: auto;
+  overflow-y: auto;
+  padding: 0.5rem 0.85rem;
+}
+.talk-ws-board { min-height: 0; display: flex; }
+.talk-ws-board:empty { display: none; }
+.talk-ws-board .wb-panel { flex: 1 1 auto; min-height: 0; height: 100%; }
+
+@media (max-width: 760px) {
+  .talk-ws { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .talk-ws-thread { max-height: 55vh; }
+  .talk-ws-board .wb-panel { min-height: 18rem; }
+  .talk-more-btn { width: 2.6rem; height: 2.6rem; }
+}
+
+/* ── Quiet details ── */
+/* Before the first word, the conversation column says what it is for. */
+.talk-ws-thread .chat-messages:empty::before {
+  content: "Say what you'd like to make. The conversation shows up here; the work goes on the whiteboard.";
+  display: block;
+  padding: 1rem 0.2rem;
+  color: #7a7a7a;
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+/* The numbers under a reply (model, time, tools): there when you look, quiet otherwise. */
+.talk-ws .bz-what { opacity: 0; transition: opacity 0.15s; }
+.talk-ws .bz-what:hover { opacity: 0.85; }
+.talk-ws .bz-what.bz-live { opacity: 1; }
+/* "Copy page link" is back beside the QR code (owner, 2026-11-20: "the search, or enter
+   a URL with the QR code and the copy button"). */
+
+/* Where the work stands: one line at the top of the conversation. */
+.talk-ws-status {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.6rem 0.85rem;
+  border-bottom: 1px solid #222;
+  background: #141414;
+  color: #e8e8e8;
+  font-size: 0.92rem;
+}
+.talk-ws-status:empty { display: none; }
+.ws-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; }
+.ws-busy { background: #ffc107; animation: wsPulse 1.2s ease-in-out infinite; }
+.ws-wait { background: #5baf6b; }
+.talk-ws-status button { margin-left: auto; }
+@keyframes wsPulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .ws-busy { animation: none; } }
+/* No mascot while it thinks either; the line above says it is working. */
+.thinking-mascot { display: none !important; }

@@ -1,0 +1,350 @@
+/* Talk's browse half: search, tabs, panes, back-to-top (see browse.js). */
+/* Talk's column is ordered with flex `order`: the browse half takes Recent work's
+   old place, below the conversation and the draft. */
+.bz-browse { order: 6; margin-top: 1.6rem; }
+.bz-browse .hidden, .bz-parked { display: none !important; }
+
+/* ── Search or enter a URL ─────────────────────────────────────────── */
+.bz-search {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0 0.6rem 0 1.25rem;
+  min-height: 3.6rem;
+  border-radius: 999px;
+  background: #121212;
+  border: 1px solid #2A2A2A;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.bz-search { position: relative; }
+.bz-search:focus-within {
+  border-color: var(--bz-accent);
+  box-shadow: 0 0 0 1px var(--bz-accent), 0 0 22px color-mix(in srgb, var(--bz-accent) 35%, transparent);
+}
+.bz-search-ico { width: 1.35rem; height: 1.35rem; fill: none; stroke: #D8D8D8; stroke-width: 2; flex: 0 0 auto; }
+.bz-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 3.4rem;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #F2F2F2;
+  font: inherit;
+  font-size: 1.1rem;
+}
+.bz-search input:focus { outline: none; box-shadow: none; border: none; }
+.bz-search input::placeholder { color: #8A8A8A; }
+.bz-search input::-webkit-search-cancel-button { display: none; }
+.bz-search-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding-left: 0.6rem;
+  border-left: 1px solid #2E2E2E;
+}
+
+.bz-search-note { min-height: 1.1rem; margin: 0.4rem 1.2rem 0; font-size: 0.8rem; color: var(--bzag-text, var(--bz-accent)); }
+
+/* ── Search results ────────────────────────────────────────────────── */
+.bz-results {
+  margin-top: 0.6rem;
+  padding: 1.2rem 1.3rem 1.4rem;
+  border-radius: 14px;
+  background: #141414;
+  border: 1px solid #232323;
+}
+.bz-results-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.bz-results-head h2 { margin: 0; font-size: 1.45rem; font-weight: 700; color: #F4F4F4; letter-spacing: -0.01em; }
+.bz-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin: 1rem 0 1.1rem; }
+.bz-chip-n { font-size: 0.75rem; opacity: 0.75; }
+.bz-chip-n:empty { display: none; }
+.bz-results-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 0.9rem;
+}
+
+/* ── Bug 6 (room 17452): float clearance ────────────────────────────────
+   Two fixed floats live in the bottom-right corner: the settings gear
+   (#bzDock, 44x44, bottom/right 16px on phones and 22px on desktop, z:45)
+   and the back-to-top button (.bz-totop, 44px high, bottom 72px on
+   phones / 78px on desktop, z:40). The taller footprint measured up from
+   the viewport bottom is the totop: 72 + 44 = 116px on phones,
+   78 + 44 = 122px on desktop. The results grid and the recipes-shelf
+   lists reserve that plus a ~16px breathing margin below the last row, so
+   the end of the list can always scroll clear of BOTH floats — the covered
+   card area stays tappable, not just visible. The floats themselves stay
+   where they are (17452: "Keep the floats where they are"); a card only
+   passes under them transiently mid-scroll, the same accepted behaviour as
+   the sticky nav (17431 item 5). 148px = 122 + 26. */
+:root { --bz-float-clear: 148px; }
+.bz-results-grid,
+.ob-mine,
+.ob-ready {
+  padding-bottom: var(--bz-float-clear);
+}
+.bz-result {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-height: 0;
+  padding: 1.1rem 1.1rem;
+  border-radius: 10px;
+  background: #171717;
+  border: 1px solid #272727;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.bz-result:hover, .bz-result:focus-visible { border-color: var(--bz-accent); outline: none; background: #1A1A1A; }
+.bz-result-text { display: flex; flex-direction: column; min-width: 0; }
+.bz-result-title { color: #F2F2F2; font-size: 1.02rem; font-weight: 600; line-height: 1.3; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
+.bz-result-type { color: #9A9A9A; font-size: 0.85rem; margin-top: 0.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bz-results-empty { color: #9A9A9A; margin: 0.4rem 0; }
+/* A music result: its type icon sits before its title, like every other result. */
+.bz-hit-head { display: flex; align-items: center; gap: 0.7rem; min-width: 0; }
+.bz-hit-head .bz-hit-title { min-width: 0; overflow-wrap: anywhere; }
+
+/* Type icons: one regular hexagon per kind, tinted by the place the result belongs to, holding a
+   single line glyph (drawn by iconSvg() in browse.js). The colours match the Memory explorer's
+   branches. No letters inside, because the interface gets translated. */
+.bz-ico {
+  flex: 0 0 auto;
+  /* Big enough to tell apart at a glance for someone with low vision. */
+  width: 2.8rem;
+  height: 2.8rem;
+  min-width: 44px;
+  min-height: 44px;
+  overflow: visible;
+  /* Plain colour first; the mixed one only where the browser can do it. */
+  --g: currentColor;
+}
+@supports (color: color-mix(in srgb, red 60%, blue)) {
+  .bz-ico { --g: color-mix(in srgb, var(--t) 60%, currentColor); }
+}
+.bz-ico-frame { stroke: var(--t); stroke-width: 1.5; fill: var(--t); fill-opacity: 0.14; stroke-linejoin: miter; }
+.bz-ico-glyph { fill: none; stroke: var(--g); stroke-width: 2; stroke-linecap: square; stroke-linejoin: miter; }
+.bz-ico-glyph .bz-ico-fill { fill: var(--g); stroke: none; }
+.bz-t-history { --t: #F59E0B; }
+.bz-t-library { --t: #4DA3FF; }
+.bz-t-inspiration { --t: #A78BFA; }
+.bz-t-memory { --t: #F472B6; }
+.bz-t-experts { --t: #2DD4BF; }
+.bz-t-recipes { --t: #4ADE80; }
+.bz-t-web { --t: #94A3B8; }
+/* A picture result is a photo tile: its type icon sits in the top-left corner, on a dark
+   backing with a shadow so it reads over a bright photo as well as a dark one. */
+.bz-hit-img > .bz-ico { position: absolute; top: 8px; left: 8px; color: #F2F2F2; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.85)); }
+.bz-hit-img > .bz-ico .bz-ico-frame { fill: #141414; fill-opacity: 0.88; }
+
+/* ── Tabs ───────────────────────────────────────────────────────────── */
+/* The places row wraps; it never scrolls. `.bz-tabs` used to be its own
+   `overflow-x: auto` strip with shrinkable nowrap labels, which painted tab text
+   over its neighbour at 360–430px (CR-13: "Memo" was Memory clipped).
+   oneboard.css owns the row's wrap; this side must not fight it. */
+.bz-tabs { display: flex; flex-wrap: wrap; gap: 2rem; margin: 1.1rem 0.6rem 1rem; border-bottom: 1px solid #1E1E1E; }
+.bz-tabs button {
+  position: relative;
+  flex: 0 0 auto;
+  min-height: 0;
+  padding: 0.55rem 0.1rem 0.75rem;
+  border: none;
+  background: transparent;
+  color: #B5B5B5;
+  font: inherit;
+  font-size: 1.02rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.bz-tabs button:hover { color: #F2F2F2; }
+.bz-tabs button.on { color: var(--bzag-text, var(--bz-accent)); font-weight: 700; }
+.bz-tabs button.on::after {
+  content: "";
+  position: absolute;
+  left: -0.4rem;
+  right: -0.4rem;
+  bottom: -1px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--bz-accent);
+}
+.bz-tabs button:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; }
+
+/* ── Panes ──────────────────────────────────────────────────────────── */
+.bz-pane-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.6rem 1rem; margin: 0.9rem 0.6rem 0.8rem; }
+.bz-pane-head h2 { margin: 0; font-size: 1.1rem; color: #F2F2F2; }
+/* The field or the name beside a button gives way, never the button's words. */
+.bz-pane-head > button, .bz-pane-head > a, .bz-share-btn { flex: none; white-space: nowrap; }
+.bz-pane-text { margin: 0 0.6rem; color: #B5B5B5; max-width: 60ch; line-height: 1.55; }
+.bz-pane .recent-below { margin-top: 0; }
+.bz-experts { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.8rem; }
+.bz-expert {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 0.75rem;
+  padding: 0.95rem 1rem;
+  border-radius: 10px;
+  background: #151515;
+  border: 1px solid #262626;
+  color: inherit;
+  text-decoration: none;
+}
+.bz-expert:hover, .bz-expert:focus-visible { border-color: var(--bz-accent); outline: none; }
+.bz-expert-ico { grid-row: span 2; font-size: 1.6rem; line-height: 1; align-self: center; color: var(--bzag-text, var(--bz-accent)); }
+.bz-expert-ico .bz-line-ico { display: block; }
+.bz-expert-name { color: #F2F2F2; font-weight: 700; }
+.bz-expert-blurb { color: #9A9A9A; font-size: 0.85rem; }
+
+/* ── Back to top ────────────────────────────────────────────────────── */
+/* The bottom-right corner belongs to the settings gear (nav.js: 44px, 22px in from
+   the right and bottom; 16px on a phone). This is as big and sits directly above it, in
+   line with it, so the two never overlap. */
+.bz-totop {
+  position: fixed;
+  right: 22px;
+  bottom: 78px;
+  z-index: 40;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(8px);
+  transition: opacity 0.18s, transform 0.18s;
+}
+.bz-totop.on { opacity: 1; pointer-events: auto; transform: none; }
+
+@media (max-width: 640px) {
+  .bz-search { min-height: 3.1rem; padding-left: 1rem; }
+  .bz-search input { height: 3rem; font-size: 16px; padding-inline: .3rem; }   /* the room goes to the words */
+  .bz-results { padding: 1rem; }
+  .bz-results-grid { grid-template-columns: 1fr; }
+  .bz-tabs { gap: 0.6rem 1.1rem; }
+  .bz-totop { right: 16px; bottom: 72px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bz-totop, .bz-search { transition: none; }
+}
+
+/* ── Reader: the built-in browser for a typed web address ──────────── */
+.bz-reader {
+  margin-top: 0.6rem;
+  border-radius: 14px;
+  background: #141414;
+  border: 1px solid #232323;
+  overflow: hidden;
+}
+.bz-reader-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid #222;
+  background: #121212;
+}
+.bz-crumbs { display: flex; align-items: center; gap: 0.25rem; flex: 1 1 auto; min-width: 0; overflow-x: auto; }
+.bz-crumb {
+  min-height: 0;
+  padding: 0.25rem 0.6rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: #A9A9A9;
+  font: inherit;
+  font-size: 0.82rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.bz-crumb:hover { color: #F2F2F2; }
+.bz-crumb.on { color: var(--bz-accent-ink); background: var(--bz-accent); font-weight: 700; }
+.bz-crumb-sep { color: #555; }
+.bz-reader-out { flex: 0 0 auto; color: var(--bzag-text, var(--bz-accent)); font-size: 0.82rem; text-decoration: none; white-space: nowrap; }
+.bz-reader-out:hover { text-decoration: underline; }
+.bz-reader-body { max-height: 70vh; overflow-y: auto; padding: 1.1rem 1.4rem 1.4rem; color: #DADADA; }
+.bz-reader-body h2 { margin: 0 0 0.25rem; color: #F4F4F4; font-size: 1.35rem; line-height: 1.25; }
+.bz-reader-url { margin: 0 0 1rem; color: #8A8A8A; font-size: 0.8rem; overflow-wrap: anywhere; }
+.bz-reader-text p { margin: 0 0 0.7rem; line-height: 1.6; max-width: 72ch; }
+.bz-reader-body h3 { margin: 1.4rem 0 0.5rem; font-size: 0.95rem; color: #F2F2F2; }
+.bz-reader-links { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; }
+.bz-reader-links li { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; }
+.bz-reader-links span { color: #6F6F6F; font-size: 0.78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bz-reader-msg { color: #BDBDBD; }
+@media (max-width: 640px) {
+  .bz-reader-out { display: none; }
+  .bz-reader-body { padding: 1rem; }
+}
+
+/* Inspiration's filters: over all three of its panels, and always at the top (owner, 2026-12-23: "those have got to
+   be at the top no matter what. So you can say all or music across all those panels"). They stay under the pinned
+   header as you scroll wherever the window is tall enough for both (browse.js sets .bz-pinned and --bz-head-h). */
+.bz-insp-kinds { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 1.1rem; padding: 0.55rem 0.6rem; }
+.bz-insp-kinds.bz-pinned { position: sticky; top: calc(var(--bz-chrome-h, 0px) + var(--bz-head-h, 0px)); z-index: 5; background: var(--bz-black, #0B0B0B); }
+@media (max-width: 640px) { .bz-insp-kinds { --btn-room: 0.25em; --btn-icon: 1rem; --btn-gap: 0.3rem; gap: 0.35rem; padding-inline: 0.4rem; } }
+
+/* ── Scheduled: what repeats, per bot (owner, 2026-12-08) ─────────────────────────────── */
+.bz-sched-bots { display: flex; flex-wrap: wrap; gap: 8px 10px; margin: 0 0.6rem 0.9rem; }
+.bz-sched-count { min-width: 1.4em; padding: 0 .35em; background: color-mix(in srgb, currentColor 16%, transparent); text-align: center; }
+.bz-sched-item.bz-sched-off .ob-item-title { color: #9a9a9a; }
+.bz-sched-what { color: #bdbdbd; }
+
+/* ── History: the bots, the kinds, the conversations ─────────────────── */
+/* The bots' faces alone: no box, no name (the heading says whose list it is). The chosen one is in colour with a
+   line under it, like the word you are on in the menu; the others are greyed, not faded away. */
+.bz-hist-bots { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.9rem; margin: 0 0.6rem 0.8rem; }
+#bzPane .bz-hist-bot {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 52px;
+  height: 58px;
+  padding: 0 0 8px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  color: #f2f2f2;
+  font-size: 1.6rem;
+  font-weight: 700;
+  filter: grayscale(1) brightness(1.25);
+  opacity: 0.7;
+  transition: opacity 0.15s, filter 0.15s;
+}
+#bzPane .bz-hist-bot.on { filter: none; opacity: 1; }
+#bzPane .bz-hist-bot.on::after { content: ""; position: absolute; inset: auto 2px 0; height: 3px; background: var(--c, var(--bz-accent)); }
+#bzPane .bz-hist-bot:not(.on):hover, #bzPane .bz-hist-bot:not(.on):focus-visible { filter: grayscale(0.3); opacity: 0.95; }
+#bzPane .bz-hist-bot:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.bz-hist-fallback > img { width: 44px; height: 44px; object-fit: contain; display: block; }
+.bz-hist-who { color: var(--bzag-text, var(--bz-accent)); overflow-wrap: anywhere; }
+
+.bz-hist-cats { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0 0.6rem 0.8rem; }
+.bz-hist-cats[hidden] { display: none; }
+/* The settings gear (#bzDock, nav.js) floats 16px in from the bottom-right on a phone and
+   the gear itself is 44px across, so it owns the rightmost 60px of the screen. The History
+   pane is page flow BELOW the pinned, capped #bzHead — the Places head cap does not reach
+   it — so the Zillas row and the category row can come to rest in that corner and the gear
+   sits on a button (owner QA via buzzygrok, 11 Dec 2026: at 390 the gear covered the
+   "Pictures and design" hexagon, at 360 the Zillas row; 430 and 1280 were clear). The fix
+   is the same one the places row got (#428/#491): reserve the gear's column on the rows so
+   no button can reach it sideways, at any scroll position. 60px = the gear's 44px + its
+   16px inset, less the row's 0.6rem right margin, plus a ~10px gap (measured: the widest
+   button then ends >=9.6px left of the gear's column at 360/390/430). */
+@media (max-width: 640px) {
+  .bz-hist-bots, .bz-hist-cats { padding-right: 60px; }
+}
+.bz-hist-kind { align-self: center; margin: 0 .2rem; font-size: 1.35rem; color: var(--bzag-text, var(--bz-accent)); }
+.bz-hist-note { margin: 0 0 0.5rem; padding: 0.5rem 0.8rem; border-radius: 10px; background: #2a1c1c; color: #ffb4b4; font-size: 0.95rem; }
+/* A very long word (a file name, a link) wraps inside its row instead of running under the pin
+   and Open buttons on a phone. */
+#bzPane .ob-item-title, #bzPane .ob-item-sub { overflow-wrap: anywhere; }
+.ob-item.bz-pinned { --cut-line: color-mix(in srgb, var(--bz-accent) 55%, #242424); }
+/* Delete: the row becomes the question (browse.js delQuestion). */
+@media (min-width: 641px) and (pointer: fine) { .bz-del, .bz-del-ask { --btn-h: 2.25rem; } }   /* 36px: what deletes is never small */
+.ob-item.bz-del-ask { flex-direction: column; }
+.bz-del-ask .ob-item-main { width: 100%; }
+.bz-del-ask .ob-item-tools { justify-content: flex-start; }
+.bz-del-ask .bz-del-head { margin: 0.6rem 0 0; font-size: 0.9rem; font-weight: 700; color: #f2f2f2; }
+.bz-del-ask ul { margin: 0.2rem 0 0; padding-left: 1.2rem; font-size: 0.9rem; line-height: 1.45; color: #d0d0d0; overflow-wrap: anywhere; }
+.bz-del-ask .bz-del-error { margin: 0.6rem 0 0; font-size: 0.95rem; color: #ffb4b4; }
+@media (prefers-reduced-motion: reduce) { #bzPane .bz-hist-bot { transition: none; } }

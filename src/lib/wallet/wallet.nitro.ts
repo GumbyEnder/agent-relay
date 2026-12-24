@@ -13,13 +13,16 @@
 import { defineEventHandler, getMethod, readBody, setResponseStatus } from "h3";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
-import { getBundle } from "@/lib/recipe-seal/registry";
+import { getBundle } from "@/lib/private/registry";
 import type { RecipeManifest } from "@/lib/recipe-seal/bundle";
 import { grant, ledger, ownedHashes, purchase, salesSummary, walletSummary } from "./wallet";
 
-function headersFromEvent(event: { node?: { req?: { headers?: Record<string, string | string[] | undefined> } } }): Headers {
+// As the other handlers read them: from Node's request, or from the web request when there is none.
+function headersFromEvent(event: { req: { headers: Headers }; node?: { req?: { headers?: Record<string, string | string[] | undefined> } } }): Headers {
+  const raw = event.node?.req?.headers;
+  if (!raw) return event.req.headers;
   const h = new Headers();
-  for (const [k, v] of Object.entries(event.node?.req?.headers ?? {})) {
+  for (const [k, v] of Object.entries(raw)) {
     if (typeof v === "string") h.set(k, v);
     else if (Array.isArray(v)) h.set(k, v.join(","));
   }
@@ -55,12 +58,14 @@ export default defineEventHandler(async (event) => {
 
   // ── GET /api/wallet ─────────────────────────────────────────────────────────
   if (rest.length === 0 && method === "GET") {
-    const [summary, entries, owned] = await Promise.all([
+    const [summary, entries, owned, coming] = await Promise.all([
       walletSummary(q, user.id),
       ledger(q, user.id, 25),
       ownedHashes(q, user.id),
+      // What was earned on the Hive, or came back as change, reaches the wallet a little later (docs/beezilla/HIVE.md).
+      q<{ n: number }>("SELECT COALESCE(sum(worth), 0) AS n FROM buzzy_advocate_purse WHERE user_id = $1 AND kind = 'note'", [user.id]),
     ]);
-    return { ok: true, ...summary, entries, owned_count: owned.length, currency: "honey_drops" };
+    return { ok: true, ...summary, coming: Number(coming[0]?.n ?? 0), entries, owned_count: owned.length, currency: "honey_drops" };
   }
 
   // ── GET /api/wallet/owned ───────────────────────────────────────────────────
@@ -115,12 +120,18 @@ export default defineEventHandler(async (event) => {
     if (!outcome.ok) {
       setResponseStatus(event, outcome.reason === "insufficient_funds" ? 402 : 409);
       const message =
-        outcome.reason === "free_recipe" ? "Claimed — this one is free"
-        : outcome.reason === "already_owned" ? "You already own this"
-        : "Not enough Honey Drops";
+        outcome.reason === "already_owned" ? "You already own this" : "Not enough Honey Drops";
       return { ok: false, error: message, code: outcome.reason, balance: outcome.balance };
     }
-    return { ok: true, hash, paid: outcome.price, balance: outcome.balanceAfter, currency: "honey_drops" };
+    return {
+      ok: true,
+      hash,
+      paid: outcome.price,
+      balance: outcome.balanceAfter,
+      currency: "honey_drops",
+      // A free recipe is claimed, not bought: same success, said differently.
+      ...(outcome.free ? { free: true } : {}),
+    };
   }
 
   // ── POST /api/wallet/grant (admin) ──────────────────────────────────────────

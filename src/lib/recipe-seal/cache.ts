@@ -8,7 +8,7 @@
  * is deleted, not executed.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { verifyTrustedBundle, type TrustAnchor, type TrustVerdict } from "./trust";
 

@@ -26,14 +26,17 @@ export function defaultDataDir() {
 
 export class RuntimeSupervisor {
   /**
-   * @param {{ root: string, dataDir?: string, onLog?: (line: string) => void }} opts
+   * @param {{ root: string, dataDir?: string, onLog?: (line: string) => void, runtimeEnv?: () => Record<string, string> }} opts
    */
-  constructor({ root, dataDir = defaultDataDir(), onLog = () => {} }) {
+  constructor({ root, dataDir = defaultDataDir(), onLog = () => {}, runtimeEnv = () => ({}) }) {
     this.root = root;
+    this.runtimeEnv = runtimeEnv;
     this.dataDir = dataDir;
     this.onLog = onLog;
     this.child = null;
     this.runtime = null;
+    this.starting = null;
+    this.lastPort = null;
     this.stopping = false;
   }
 
@@ -52,16 +55,27 @@ export class RuntimeSupervisor {
     return this.runtime.token;
   }
 
-  async start({ timeoutMs = 90_000 } = {}) {
-    if (this.runtime) return this.runtime;
+  /** One start at a time: two launchers would open the same database. */
+  start(opts) {
+    if (this.runtime) return Promise.resolve(this.runtime);
+    this.starting ??= this.launch(opts).finally(() => { this.starting = null; });
+    return this.starting;
+  }
 
+  async launch({ timeoutMs = 90_000 } = {}) {
     const launcher = join(this.root, "scripts", "beezilla-local.mjs");
     if (!existsSync(launcher)) throw new Error(`local runtime launcher missing: ${launcher}`);
 
-    this.child = spawn(process.execPath, [launcher], {
+    // A runtime that was killed (a crash, a power cut) leaves its handshake behind. The new one
+    // takes the same port, so the old file answers a probe while its token opens nothing: the
+    // window would come up signed out. Only a handshake written from here on counts.
+    const before = this.readRuntimeFile()?.token ?? null;
+
+    const child = spawn(process.execPath, [launcher], {
       cwd: this.root,
       env: {
         ...process.env,
+        ...this.runtimeEnv(),
         // Electron's binary IS process.execPath inside the app, so the child must
         // be told to behave as plain Node. Set explicitly: leaving it undefined
         // happens to work (Electron sees the string "undefined" and treats it as
@@ -69,13 +83,19 @@ export class RuntimeSupervisor {
         ELECTRON_RUN_AS_NODE: "1",
         BZ_DATA_DIR: this.dataDir,
         BZ_RUNTIME: "local",
+        // An open window's address holds the port, so a restart asks for the same one again.
+        ...(this.lastPort ? { PORT: String(this.lastPort) } : {}),
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
 
-    this.child.stdout?.on("data", (b) => this.onLog(String(b).trimEnd()));
-    this.child.stderr?.on("data", (b) => this.onLog(String(b).trimEnd()));
-    this.child.on("exit", (code) => {
+    this.child = child;
+
+    child.stdout?.on("data", (b) => this.onLog(String(b).trimEnd()));
+    child.stderr?.on("data", (b) => this.onLog(String(b).trimEnd()));
+    child.on("exit", (code) => {
+      // In a restart the last launcher can end after the next one began: that end isn't this one's.
+      if (this.child !== child) return;
       if (!this.stopping) this.onLog(`[supervisor] runtime exited unexpectedly (code ${code})`);
       this.runtime = null;
       this.child = null;
@@ -87,20 +107,24 @@ export class RuntimeSupervisor {
     // distinction between "dead" and "alive but unreachable" is what a firewall,
     // an antivirus, or a Wine loopback limitation all look like from here. Collect
     // the facts while waiting instead of guessing at the end.
-    const deadline = Date.now() + timeoutMs;
+    const began = Date.now();
+    const deadline = began + timeoutMs;
     let lastProbe = { ok: false, error: "not attempted", code: null, ms: 0, rt: null };
     let sawRuntimeFile = false;
     while (Date.now() < deadline) {
-      const rt = this.readRuntimeFile();
+      const rt = this.readRuntimeFile(before);
       if (rt) sawRuntimeFile = true;
       if (rt) {
         const probe = await this.probe(rt);
         if (probe.ok) {
           this.runtime = rt;
+          this.lastPort = rt.port;
           return rt;
         }
         lastProbe = probe;
       }
+      // Nobody is left to answer: say so now, not after the whole wait.
+      if (!this.child) break;
       await new Promise((r) => setTimeout(r, 400));
     }
 
@@ -114,7 +138,7 @@ export class RuntimeSupervisor {
       : "The runtime process exited before answering, so this is a start-up failure: read the lines above " +
         "it for the reason (a missing data directory, a port already in use, or a module that failed to load).";
     const message =
-      `local runtime did not answer within ${timeoutMs}ms. ` +
+      `local runtime did not answer within ${alive ? timeoutMs : Date.now() - began}ms. ` +
       `Probe: ${where} · ${lastProbe.error}${lastProbe.code ? ` (${lastProbe.code})` : ""} · ` +
       `last attempt ${lastProbe.ms}ms · runtime.json ${sawRuntimeFile ? "present" : "absent"} · ` +
       `process ${alive ? "alive" : "exited"}. ${hint}`;
@@ -124,13 +148,16 @@ export class RuntimeSupervisor {
     // and the host curls it fine, while the shell's fetch fails). Explicit, never
     // automatic, and never quiet.
     if (alive && process.env.BZ_SKIP_READY_PROBE === "1") {
-      const rt = this.readRuntimeFile();
+      const rt = this.readRuntimeFile(before);
       if (rt) {
         this.onLog(`[supervisor] BZ_SKIP_READY_PROBE=1 — opening the window without a healthy probe. ${message}`);
         this.runtime = rt;
+        this.lastPort = rt.port;
         return rt;
       }
     }
+    // Not left behind: the next start would open the database beside it.
+    if (alive) child.kill("SIGTERM");
     throw new Error(message);
   }
 
@@ -179,9 +206,11 @@ export class RuntimeSupervisor {
     }
   }
 
-  readRuntimeFile() {
+  /** The handshake on disk, or null. One whose token is `not` doesn't count (see start). */
+  readRuntimeFile(not = null) {
     try {
-      return JSON.parse(readFileSync(this.runtimeFile, "utf8"));
+      const rt = JSON.parse(readFileSync(this.runtimeFile, "utf8"));
+      return not && rt?.token === not ? null : rt;
     } catch {
       return null;
     }
@@ -201,8 +230,16 @@ export class RuntimeSupervisor {
   /** Graceful stop: the runtime flushes PGLite before exiting. */
   async stop({ timeoutMs = 20_000 } = {}) {
     this.stopping = true;
+    // One that is still starting is let come up first, then stopped like any other.
+    if (this.starting) await Promise.race([this.starting.catch(() => {}), new Promise((r) => setTimeout(r, timeoutMs).unref())]);
     const rt = this.runtime ?? this.readRuntimeFile();
     if (!rt?.pid) return;
+    // A file left by a crash or a power cut: its process is gone, and the number may be another
+    // program's by now. Only one that still answers as BeeZilla is ended.
+    if (!this.runtime && !(await this.isHealthy(rt))) {
+      rmSync(this.runtimeFile, { force: true });
+      return;
+    }
     try {
       process.kill(rt.pid, "SIGTERM");
     } catch {

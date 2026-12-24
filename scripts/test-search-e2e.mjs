@@ -13,6 +13,7 @@
  * Live search is skipped (not failed) without BZ_TEST_BRAVE.
  */
 import { execFile } from "node:child_process";
+import { searchStatus as askSearch } from "./lib/search-status.mjs";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
@@ -79,9 +80,7 @@ const rt = (() => {
   }
 })();
 const searchStatus = rt
-  ? await fetch(`http://${rt.host}:${rt.port}/api/buzzy/search-status`, {
-      headers: { authorization: `Bearer ${rt.token}` },
-    }).then((r) => r.json()).catch(() => null)
+  ? await askSearch(rt).catch(() => null)
   : null;
 check("runtime reports search available", searchStatus?.available === true, JSON.stringify(searchStatus));
 check("runtime names the provider", searchStatus?.provider === "brave", String(searchStatus?.provider));
@@ -100,9 +99,7 @@ if (realKey) {
     }
   })();
   const live = rt2
-    ? await fetch(`http://${rt2.host}:${rt2.port}/api/buzzy/search-status`, {
-        headers: { authorization: `Bearer ${rt2.token}` },
-      }).then((r) => r.json()).catch(() => null)
+    ? await askSearch(rt2).catch(() => null)
     : null;
   check("a real brave key is accepted at the gateway", live?.available === true, JSON.stringify(live));
 } else {

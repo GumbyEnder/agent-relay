@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
+import { searchStatus } from "./lib/search-status.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 let failures = 0;
@@ -70,18 +71,13 @@ async function boot(extraEnv) {
     try {
       const parsed = JSON.parse(readFileSync(join(dataDir, "runtime.json"), "utf8"));
       if (parsed?.port) rt = parsed;
-    } catch {}
+    } catch { /* best effort */ }
     if (!rt) await sleep(500);
   }
   return { child, dataDir, rt };
 }
 
-const status = async (rt) => {
-  const res = await fetch(`http://${rt.host}:${rt.port}/api/buzzy/search-status`, {
-    headers: { authorization: `Bearer ${rt.token}` },
-  });
-  return res.json();
-};
+const status = searchStatus;
 
 // ── 1. our gateway, with a token ────────────────────────────────────────────
 {

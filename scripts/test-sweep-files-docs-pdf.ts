@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import { deflateSync } from 'node:zlib';
+import { textFromPdf } from '../src/lib/buzzy/paper';
+const stream = (text: string) => Buffer.concat([Buffer.from('<< /Filter /FlateDecode >>\nstream\n'), deflateSync(Buffer.from(text)), Buffer.from('\nendstream\n')]);
+const bomb = stream('x'.repeat(2 * 1024 * 1024));
+const normal = stream('(safe) Tj');
+assert.equal(textFromPdf(Buffer.concat([bomb, normal])), '');
+assert.equal(textFromPdf(normal), 'safe');
+const many = Buffer.concat(Array.from({length: 6}, () => stream('(' + 'a'.repeat(900000) + ') Tj')));
+assert.ok(textFromPdf(many).length < 4 * 1024 * 1024);

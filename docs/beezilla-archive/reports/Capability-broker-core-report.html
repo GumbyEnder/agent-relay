@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Capability broker core report</title>
+<style>
+  :root {
+    --bg: #f7f6f2;
+    --surface: #ffffff;
+    --text: #1d1d1f;
+    --muted: #66666c;
+    --line: #e4e2dc;
+    --accent: #2563d6;
+    --accent-soft: #e9f0fc;
+    --warn: #b45f06;
+    --warn-soft: #fdf1e1;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151517;
+      --surface: #1e1e21;
+      --text: #f1f1f3;
+      --muted: #a3a3aa;
+      --line: #303035;
+      --accent: #7ba6ff;
+      --accent-soft: #1b2740;
+      --warn: #ffb24d;
+      --warn-soft: #33260f;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 18px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 56px 20px 72px; }
+  header { margin-bottom: 36px; }
+  h1 { font-size: 2.3rem; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 12px; }
+  .lede { font-size: 1.2rem; color: var(--muted); margin: 0; }
+  .updated { font-size: 0.85rem; color: var(--muted); margin: 14px 0 0; }
+  h2 { font-size: 1.35rem; margin: 0 0 14px; }
+  section { margin: 0 0 44px; }
+  .key { background: var(--accent-soft); border-radius: 16px; padding: 22px 26px; }
+  .key ul { margin: 0; padding-left: 1.2em; }
+  .key li + li { margin-top: 8px; }
+  .items { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .item { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; }
+  .item strong { display: block; font-size: 1.05rem; margin-bottom: 2px; }
+  .item span { color: var(--muted); }
+  .note { background: var(--warn-soft); border-left: 4px solid var(--warn); border-radius: 8px; padding: 12px 16px; }
+  .note + .items { margin-top: 12px; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; overflow-wrap: anywhere; font-variant-ligatures: none; }
+  details { border-top: 1px solid var(--line); padding-top: 18px; }
+  details ul { padding-left: 1.2em; margin: 14px 0 0; }
+  details li + li { margin-top: 8px; }
+  summary { cursor: pointer; font-weight: 600; }
+  a { color: var(--accent); }
+  @media (max-width: 600px) {
+    body { font-size: 17px; }
+    main { padding-top: 32px; }
+    h1 { font-size: 1.85rem; }
+  }
+  @media print {
+    body { background: #fff; color: #000; }
+    .key, .item { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Capability broker core</h1>
+    <p class="lede">The security core for BeeZilla desktop's "work on my local files" feature. Written and tested; not wired into the app yet.</p>
+    <p class="updated">Updated 13 November 2026 · commit eb440dd on beezilla/desktop-capability-broker (local only, not pushed)</p>
+  </header>
+
+  <section class="key">
+    <h2>What matters</h2>
+    <ul>
+      <li>Built, tested and committed locally as <code>eb440dd</code>. Nothing is pushed, and nothing in the app uses it yet.</li>
+      <li>33 of 33 tests pass, three runs in a row, and both files pass the syntax check.</li>
+      <li>Decide before wiring it in whether hard links and mounted volumes inside a granted folder are acceptable. The tests do not catch either one. See Known limits.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>What it does</h2>
+    <ul class="items">
+      <li class="item"><strong>Only you grant access</strong><span>grantFolder is the only way to create a grant. Nothing inside the broker can call it on its own, so the app must call it only from the native folder picker. The wiring step does that.</span></li>
+      <li class="item"><strong>Off until switched on, read only</strong><span>A new grant does nothing until it is activated for the session. The broker can list folders, search names and read text files. There is no write operation, and a test checks the full list of methods.</span></li>
+      <li class="item"><strong>Pause and revoke</strong><span>pause stops a grant at once and resume restarts it. revoke ends it for good. Work that was running when either happened returns nothing.</span></li>
+      <li class="item"><strong>Activity you can see</strong><span>Every allowed and refused action goes into an activity log of the last 500 entries. An optional listener receives each entry as it happens.</span></li>
+      <li class="item"><strong>Path and link rules</strong><span>Paths with "..", absolute paths, drive letters, network-share paths and NUL bytes are refused before anything is joined. A link that leads outside the granted folder is refused, and listings and searches never follow links. A granted folder that is moved, renamed or replaced is refused as stale.</span></li>
+      <li class="item"><strong>Size and type limits</strong><span>Files over the cap (2 MB by default) and files that are not UTF-8 text are refused.</span></li>
+      <li class="item"><strong>Some folders can never be granted</strong><span>The whole disk, your home folder, and any folder that contains your home folder, such as /Users. The brief named only the root and home. Refusing the folders above home is stricter, and it is deliberate.</span></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Interface the app would call</h2>
+    <ul class="items">
+      <li class="item"><strong><code>createBroker({ now, maxReadBytes, onActivity })</code></strong><span>Creates one broker for the session. The clock is injectable for tests. The size cap defaults to 2,000,000 bytes. onActivity receives each log entry.</span></li>
+      <li class="item"><strong><code>grantFolder(path, { label })</code></strong><span>Returns <code>{ id, label, root, createdAt }</code>. The root is the real location, so a link to a folder grants its target.</span></li>
+      <li class="item"><strong><code>activate(id)</code>, <code>pause(id)</code>, <code>resume(id)</code>, <code>revoke(id)</code></strong><span>Each returns the grant's current state.</span></li>
+      <li class="item"><strong><code>list()</code></strong><span>Every grant with its root, label and active, paused and revoked flags. Holds no secrets.</span></li>
+      <li class="item"><strong><code>listDir(id, relPath)</code></strong><span>Returns <code>{ path, entries: [{ name, path, type }] }</code>. Type is file, dir, symlink or other.</span></li>
+      <li class="item"><strong><code>readFile(id, relPath, { maxBytes })</code></strong><span>Returns <code>{ path, bytes, text }</code>.</span></li>
+      <li class="item"><strong><code>search(id, query, { limit, maxFiles })</code></strong><span>Returns <code>{ query, matches, scanned, skipped, truncated, stoppedBy }</code>. Case-insensitive name match, depth-first. stoppedBy is "limit", "maxFiles" or null.</span></li>
+      <li class="item"><strong><code>activity()</code></strong><span>The last 500 entries, each <code>{ at, grantId, op, path, ok, reason }</code>.</span></li>
+    </ul>
+    <p>Every failure throws an Error with a stable <code>code</code>. The roadmap's codes are not_granted, inactive, paused, revoked, outside_grant, bad_path, symlink_escape, not_found, too_large, not_text, changed_during_read and superseded. Six more were needed for cases the list did not name: stale_grant, not_directory, not_a_file, root_refused, bad_argument and io_error.</p>
+  </section>
+
+  <section>
+    <h2>Checks I ran</h2>
+    <ul class="items">
+      <li class="item"><strong>Syntax</strong><span><code>node --check</code> passes on both files.</span></li>
+      <li class="item"><strong>Tests</strong><span><code>node --test scripts/test-capability-broker.mjs</code>: tests 33, suites 0, pass 33, fail 0, cancelled 0, skipped 0, todo 0. The first run took 218.9 ms, and the other two runs also passed 33 of 33.</span></li>
+      <li class="item"><strong>Mutation check</strong><span>I switched off 25 guards one at a time, in scratch copies rather than the worktree. The suite failed for 24 of them. The one it missed is the explicit refusal of "/", which the home-folder rule also refuses, so nothing is lost. Three guards survived the first round: the O_NOFOLLOW flag was never asserted, a folder replaced during a listing had no test, and a listing through a link to the same folder had no test. Each now has one.</span></li>
+      <li class="item"><strong>A bug the tests caught</strong><span>An unknown grant id was written into the activity log as typed. The activity panel shows that log, so a caller-chosen string could reach the screen. Unknown ids are now logged as null.</span></li>
+      <li class="item"><strong>What the race tests prove</strong><span>They swap a file or folder for a link at the exact step where the check and the use meet, by wrapping the file-system calls. The swap is deterministic, not timing-based. They do not test a real race against another process.</span></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Known limits: not protected</h2>
+    <p class="note">These are outside what the tests prove. Read them before deciding what the app may grant.</p>
+    <ul class="items">
+      <li class="item"><strong>Hard links</strong><span>A hard link inside a granted folder that points to a file outside it is read. Node cannot tell where else a file is linked.</span></li>
+      <li class="item"><strong>Mounted volumes</strong><span>A disk image or volume mounted inside a granted folder is followed, because device IDs are not compared.</span></li>
+      <li class="item"><strong>Folder swaps during a listing</strong><span>A swap is detected and the result is thrown away, but Node cannot list a folder by handle. The system still reads the swapped folder's names before the check catches it.</span></li>
+      <li class="item"><strong>Late revokes</strong><span>A pause or revoke that lands after an operation's last check, but before the caller reads the result, does not undo that result.</span></li>
+      <li class="item"><strong>Windows</strong><span>Not tested. Junctions, reserved device names such as CON, and case-insensitive matching are not handled beyond the rules above. Windows has no O_NOFOLLOW, so the final-file check relies on the lstat and realpath checks alone.</span></li>
+      <li class="item"><strong>A pipe swapped in during the open</strong><span>Not tested, because a failing guard would make the test hang.</span></li>
+      <li class="item"><strong>Expiry</strong><span>Grants never expire by themselves. They exist only in memory, so they end when the broker is discarded.</span></li>
+      <li class="item"><strong>Search queries</strong><span>Search entries in the activity log record no query text, because the log shape was fixed. Adding a field is a small change if the panel needs it.</span></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Platform</h2>
+    <p>Tested on macOS (Darwin 25.6.0) with Node v26.7.0. O_NOFOLLOW (value 256) and O_NONBLOCK (value 4) are present. On this APFS volume, realpath keeps the typed letter case, and containment compares exact strings. Not tested on case-sensitive volumes or on Windows.</p>
+  </section>
+
+  <section>
+    <h2>Before it is wired in</h2>
+    <ul class="items">
+      <li class="item"><strong>Packaging</strong><span>When main.mjs imports the broker, add capability-broker.mjs to build.files in desktop/package.json. Otherwise the packaged app will not contain it.</span></li>
+      <li class="item"><strong>Test script</strong><span>No npm script runs test-capability-broker.mjs yet. It belongs in test:desktop-boundaries in the root package.json, which this lane was not allowed to change.</span></li>
+      <li class="item"><strong>Branch tracking</strong><span>beezilla/desktop-capability-broker tracks origin/beezilla/desktop-parity-20261113, not a branch of its own name. Check that before the first push.</span></li>
+      <li class="item"><strong>Two decisions</strong><span>Whether to keep refusing folders that contain home, and whether the activity panel should show search queries.</span></li>
+    </ul>
+  </section>
+
+  <details>
+    <summary>More detail</summary>
+    <ul>
+      <li>Commit eb440dd on beezilla/desktop-capability-broker, parent d75d581. Two new files: desktop/capability-broker.mjs (the module) and scripts/test-capability-broker.mjs (the tests). Nothing else changed.</li>
+      <li>Also exported: ERROR_CODES, the full list of codes, so the UI can match them.</li>
+      <li>The home folder is read from HOME, or USERPROFILE on Windows. If neither is set, no folder can be granted. The module imports only the four built-in modules the brief listed, so it does not use node:os.</li>
+      <li>A backslash counts as a path separator on every system, so a file name containing a backslash cannot be opened on a Mac. A path that starts with a letter and a colon, such as a:b, is refused.</li>
+      <li>Reading through a link is allowed when the link's target is inside the grant. Listing and search show it as a symlink and never enter it.</li>
+      <li>A per-call maxBytes can lower the cap but never raise it above the broker's own limit.</li>
+      <li>outside_grant is returned only when a path resolves outside the grant with no link on the way. In practice that means a race or a mount. The tests force it by stubbing realpath.</li>
+      <li>Search skips folders it cannot read and counts them in skipped. scanned counts every entry examined, including folders and links, not just files.</li>
+      <li>Errors from the activity listener are ignored, so a broken panel cannot change an outcome. list() and activity() are not logged themselves.</li>
+    </ul>
+  </details>
+</main>
+</body>
+</html>

@@ -1,0 +1,27 @@
+.continuation { --gold:#ffc400; background:#fff; color:#000; font-family:var(--font-oxanium),sans-serif; overflow:clip; }
+.continuation * { box-sizing:border-box; }
+.hiveReveal { position:relative; height:150svh; background:#000; }
+.hiveStage { position:sticky; top:0; height:100svh; overflow:hidden; }
+.hiveBlack,.hiveWhite { position:absolute; inset:0; text-align:center; }
+.hiveBlack { background:#000; color:#fff; }
+.circuit { position:absolute; inset:0; width:100%; height:100%; color:#676c70; opacity:.38; pointer-events:none; }
+.connectSentence { position:absolute; top:20%; left:5%; right:5%; margin:0; font-size:clamp(1.35rem,3vw,3.2rem); line-height:1.35; }
+.fingerButton { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); width:clamp(110px,11vw,155px); height:clamp(128px,12.7vw,179px); padding:0; border:0; background:none; color:#087fff; font:inherit; cursor:pointer; }
+.fingerButton:focus-visible { outline:2px solid #ffc400; outline-offset:6px; }
+.connectionMark { position:absolute; inset:0; display:grid; place-items:center; background:#fff; clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%); }
+.connectionMark svg { width:72%; height:72%; filter:drop-shadow(0 0 8px #168fff55); }
+.scanLine { position:absolute; top:22%; left:14%; right:14%; height:2px; background:#087fff; box-shadow:0 0 18px #087fff; animation:scan 2.4s ease-in-out infinite; }
+@keyframes scan { 0%,100% {transform:translateY(0);opacity:.25} 50% {transform:translateY(62px);opacity:1} }
+.tapLabel { position:absolute; top:calc(100% + 1.4rem); left:50%; transform:translateX(-50%); white-space:nowrap; color:#ffc400; font-size:1rem; }
+/* Six vertices expand around the viewport center; scrolling directly controls size. */
+.hiveWhite { display:flex; align-items:center; justify-content:center; color:#000; background:#fff; clip-path:polygon(calc(50% - (var(--reveal) * 120vmax)) calc(50% - (var(--reveal) * 69.28vmax)),50% calc(50% - (var(--reveal) * 138.56vmax)),calc(50% + (var(--reveal) * 120vmax)) calc(50% - (var(--reveal) * 69.28vmax)),calc(50% + (var(--reveal) * 120vmax)) calc(50% + (var(--reveal) * 69.28vmax)),50% calc(50% + (var(--reveal) * 138.56vmax)),calc(50% - (var(--reveal) * 120vmax)) calc(50% + (var(--reveal) * 69.28vmax))); pointer-events:none; }
+.hiveWhite[aria-hidden='false'] { pointer-events:auto; }
+@media (prefers-reduced-motion:reduce) {
+ .hiveReveal { height:auto; }
+ .hiveStage { position:relative; height:auto; }
+ .hiveBlack { position:relative; min-height:90svh; }
+ .hiveWhite { position:relative; clip-path:none; pointer-events:auto; }
+ .scanLine { animation:none; }
+}
+
+@media (max-width:700px) { .hiveWhite { background:#000; } }

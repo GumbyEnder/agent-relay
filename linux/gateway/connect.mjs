@@ -87,7 +87,7 @@ export function createConnect({
   const allowHttp = explicitlyHttpCloud(configuredCloud);
   function accountService() {
     let base;
-    try { base = webUrl(cloudBaseUrl(configuredCloud), allowHttp); } catch {}
+    try { base = webUrl(cloudBaseUrl(configuredCloud), allowHttp); } catch { /* best effort */ }
     if (!base || URL.parse(base).search) throw new Error(CLOUD_URL_ERROR);
     return base.replace(/\/+$/, "");
   }
@@ -200,7 +200,7 @@ export function createConnect({
       return { ok: false, needsSignIn: true, error: lastError };
     }
     let result;
-    try { result = await post("mint", { scopes: SCOPES }, active); } catch {}
+    try { result = await post("mint", { scopes: SCOPES }, active); } catch { /* best effort */ }
     if (credential !== active || closed) return { ok: false, needsSignIn: true, error: RECONNECT };
     if ([401, 403].includes(result?.status)) {
       reconnect = true;
@@ -309,7 +309,7 @@ export function createConnect({
     let result;
     try {
       result = await post("token", { device_code: flow.code }, undefined, Math.min(15_000, flow.expires - now()));
-    } catch {}
+    } catch { /* best effort */ }
     const body = result?.body;
     const issued = result?.status === 200 && deviceCredential(body.credential) ? body.credential : null;
     if (closed || pending !== flow || now() >= flow.expires) {
@@ -389,7 +389,7 @@ export function createConnect({
         result = await post("code", {
           client_name: printable(hostname), client_host: printable(publicHost || hostname), client_version: printable(version),
         });
-      } catch {}
+      } catch { /* best effort */ }
       if (started !== generation || closed) throw new Error("Device sign-in was cancelled. Start again to get a new code.");
       if (result?.status === 429) throw new Error("BeeZilla is receiving too many sign-in requests. Wait a minute and try again.");
       const body = result?.body;

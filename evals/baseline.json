@@ -1,0 +1,5 @@
+{
+  "recordedAt": null,
+  "note": "The recorded 7-day baseline for the CR-60 eval set. It is EMPTY on purpose: no real-model run has been recorded on current main yet, and a made-up rate would be worse than no rate. After the first nightly run, copy each case's rate from that run's JSON into cases here and set recordedAt \u2014 the gate then compares against it on hosts with no local history.",
+  "cases": {}
+}

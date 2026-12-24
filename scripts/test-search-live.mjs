@@ -5,7 +5,7 @@
  * There is no Brave key on this host, so a fake Brave endpoint stands in. That
  * still proves everything the product depends on, which unit tests do not:
  *
- *   1. `search-status` reports the provider without leaking the key.
+ *   1. the capability list reports the provider without leaking the key.
  *   2. A real turn with a search key reaches the search provider with OUR key in
  *      the right header, and the answer cites what came back.
  *   3. With no key, search is reported unavailable and a turn still answers —
@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
+import { searchStatus } from "./lib/search-status.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 let failures = 0;
@@ -83,7 +84,7 @@ async function boot(extraEnv) {
     try {
       const parsed = JSON.parse(readFileSync(join(dataDir, "runtime.json"), "utf8"));
       if (parsed?.port) rt = parsed;
-    } catch {}
+    } catch { /* best effort */ }
     if (!rt) await sleep(500);
   }
   return { child, dataDir, rt };
@@ -104,7 +105,7 @@ const call = async (rt, path, init) => {
   check("runtime boots with search configured", Boolean(rt), rt ? `port ${rt.port}` : "no runtime.json");
 
   if (rt) {
-    const status = await call(rt, "/api/buzzy/search-status");
+    const status = { body: await searchStatus(rt) };
     check("search-status reports brave", status.body.available === true && status.body.provider === "brave", JSON.stringify(status.body));
     check("search-status never returns the key", !JSON.stringify(status.body).includes(key), "no key in payload");
 
@@ -150,7 +151,7 @@ const call = async (rt, path, init) => {
 {
   const { child, dataDir, rt } = await boot({ BZ_BRAVE_KEY: "" });
   if (rt) {
-    const status = await call(rt, "/api/buzzy/search-status");
+    const status = { body: await searchStatus(rt) };
     check("without a key search is reported unavailable", status.body.available === false, JSON.stringify(status.body));
 
     if (process.env.BZ_TEST_KEY) {

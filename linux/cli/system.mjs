@@ -48,7 +48,7 @@ export function replaceConfig(text, values) {
   const newline = text.includes("\r\n") ? "\r\n" : "\n";
   for (const [key, value] of Object.entries(values)) {
     if (/[\x00-\x1f\x7f]/.test(value)) throw new Error("BeeZilla settings must fit on one line.");
-    const encoded = /^[A-Za-z0-9_.:/,@+\[\]-]*$/.test(value) ? value : '"' + value.replace(/["\\]/g, "\\$&") + '"';
+    const encoded = /^[A-Za-z0-9_.:/,@+[\]-]*$/.test(value) ? value : '"' + value.replace(/["\\]/g, "\\$&") + '"';
     const replacement = key + "=" + encoded;
     const index = parts.findLastIndex((line, i) => i % 2 === 0 && assignment.exec(line)?.[1] === key);
     if (index >= 0) parts[index] = replacement;
@@ -160,7 +160,7 @@ export function probeHealth({ secure, listen }, timeout = 1500) {
       response.once("error", () => resolve({ ok: false, certificate }));
       response.on("end", () => {
         let ok = false;
-        try { ok = response.statusCode === 200 && JSON.parse(body).ok === true; } catch {}
+        try { ok = response.statusCode === 200 && JSON.parse(body).ok === true; } catch { /* best effort */ }
         resolve({ ok, certificate });
       });
     });

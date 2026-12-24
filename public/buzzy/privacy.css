@@ -1,0 +1,89 @@
+/* The privacy control on the Talk bar (privacy.js), and the same three choices on Privacy and approvals. */
+.talk-privacy { position: relative; flex: 0 0 auto; align-self: flex-start; }
+/* The button, the three choices and the small pill are ordinary buttons (buttons.css). The modes keep their
+   own colours in EVERY state (owner, 2026-11-21: "open should be green, advocate should be yellow, lockdown
+   should be red. But right now, the open icon is yellow…"), whatever colour the bot you talk to has: one
+   colour for each mode here, and its words, its line, its glow under the pointer and its focus ring all come
+   from that. */
+:is(.privacy-btn, .privacy-chip, .pp-slider button, .pa-modes button)[data-mode="open"] { --btn-ink: #5FD38D; --btn-tone: #5FD38D; }
+:is(.privacy-btn, .privacy-chip, .pp-slider button, .pa-modes button)[data-mode="advocate"] { --btn-ink: #FFC107; --btn-tone: #FFC107; }
+:is(.privacy-btn, .privacy-chip, .pp-slider button, .pa-modes button)[data-mode="lockdown"] { --btn-ink: #FF8A80; --btn-tone: #FF8A80; }
+:is(.privacy-btn, .privacy-chip, .pp-slider button, .pa-modes button):focus-visible { outline: 2px solid var(--btn-ink); }
+.pp-slider button[aria-checked="true"], .pa-modes button[aria-checked="true"], .pp-yes { --btn-ink: #121212; }   /* filled with its colour, so its words are dark */
+.pp-yes { --btn-tone: #5FD38D; }
+.pv-icons { display: inline-flex; align-items: center; gap: 0.3rem; }
+.pv-icons svg { width: var(--btn-icon, 1rem); height: var(--btn-icon, 1rem); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: square; stroke-linejoin: miter; }
+
+.privacy-pop {
+  position: absolute;
+  top: calc(100% + 0.6rem);
+  right: 0;
+  /* Above page content AND the settings dock (45); a popover that lets the page
+     show through its edge reads as broken (CR-13). */
+  z-index: 1000;
+  width: min(23rem, calc(100vw - 2rem));
+  padding: 0.85rem 0.95rem 0.95rem;
+  border-radius: 14px;
+  background: #151515;
+  border: 1px solid #2C2C2C;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+/* For a finger the words are bigger: the window grows with them, or the third choice stands out of it. */
+@media (pointer: coarse) { .privacy-pop { width: min(26rem, calc(100vw - 2rem)); } }
+.privacy-pop.hidden { display: none; }
+/* A phone: anchor to the viewport, not to a control 20px from the right edge.
+   Absolutely placed, the panel measured left:-6 at 390px and worse on an iPhone
+   (CR-13: text clipped left, the Open thumb hanging off the right). From the
+   bottom it also stays clear of the composer's own buttons. */
+@media (max-width: 520px) {
+  .privacy-pop {
+    position: fixed;
+    left: 0.6rem;
+    right: 0.6rem;
+    top: auto;
+    bottom: 5.5rem;
+    width: auto;
+    max-width: none;
+    max-height: calc(100vh - 8rem);
+    overflow-y: auto;
+  }
+}
+.pp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.7rem; }
+.pp-head strong { color: #F2F2F2; font-size: 0.98rem; }
+.pp-tools { display: inline-flex; gap: 0.2rem; }
+
+/* One switch of three parts that interlock (bz-chain, shapes.css), in the order of how much they share, Advocate in
+   the middle; the chosen one is filled with its colour. Close in, so that the last one is whole in wide letters too. */
+.pp-slider { --bz-chain-tip: 10px; --btn-room: .2em; --btn-gap: .3rem; }
+/* The two long names get what the short one can spare. */
+.pp-slider button[data-mode="open"] { flex-grow: 0.75; }
+/* The smallest phones have room for the names alone; each mode's sign is on the button that opened this. */
+@media (max-width: 380px) { .pp-slider { --bz-chain-tip: 8px; --btn-icon: 0px; --btn-gap: 0px; } }
+/* What the chosen mode does: big enough to read without leaning in. */
+.pp-desc { margin: 0.75rem 0.15rem 0; color: #E0E0E0; font-size: 1rem; line-height: 1.5; }
+.pp-more { display: inline-flex; align-items: center; min-height: 44px; margin: 0.35rem 0.15rem 0; color: #F2F2F2; font-size: 1rem; text-decoration: underline; text-underline-offset: 3px; }
+.pp-more:hover, .pp-more:focus-visible { color: #fff; text-decoration-thickness: 2px; }
+
+/* Minimised, the mode stays in view as a small button under the Talk bar. */
+.privacy-chip.hidden { display: none; }
+
+/* In high contrast the system paints all three the same: the one that is on has the thick edge (as on privacy.html). */
+@media (forced-colors: active) { .pp-slider button[aria-checked="true"] { outline: 3px solid Highlight; outline-offset: -3px; } }
+
+/* ── The light theme: the same three colours, darker so they read on a light page ───────────
+   (the picker itself stays a dark card, so its switch needs no second set). */
+:root[data-theme="light"] :is(.privacy-btn, .privacy-chip)[data-mode="open"] { --btn-ink: #1E7B45; }
+:root[data-theme="light"] :is(.privacy-btn, .privacy-chip)[data-mode="advocate"] { --btn-ink: #8A6D00; }
+:root[data-theme="light"] :is(.privacy-btn, .privacy-chip)[data-mode="lockdown"] { --btn-ink: #C62828; }
+
+/* ── Choosing Open asks first: a confirm panel inside the pop-up (privacy.js). Open is green. ──
+   Big text and 44px buttons: the owner has very low vision. */
+.pp-confirm { margin-top: 0.8rem; padding: 0.85rem 0.9rem; border-radius: 12px; background: #0E0E0E; border: 1px solid #2E9E5B; color: #F2F2F2; }
+.pp-confirm.hidden, .pp-confirm-err.hidden { display: none; }
+.pp-confirm strong { display: block; font-size: 1.05rem; line-height: 1.35; }
+.pp-confirm p { margin: 0.5rem 0 0; font-size: 1rem; line-height: 1.5; color: #E6E6E6; }
+.pp-confirm .pp-confirm-err { color: #FF8A80; font-weight: 600; }
+.pp-confirm-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-top: 0.8rem; }
+.pp-confirm-btns button { flex: 1 1 8rem; }
+.pp-yes:disabled { cursor: progress; }
+/* The picker stays a dark card in the light theme, so the confirm panel inside it keeps its dark colours. */

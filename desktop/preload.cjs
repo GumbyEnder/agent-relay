@@ -54,6 +54,8 @@ contextBridge.exposeInMainWorld("beezilla", {
   },
   app: {
     version: () => call("app:version"),
+    /** the Settings window, where the account and the keys are (the AI step of getting started) */
+    openSettings: () => call("app:openSettings"),
     /** where main.log lives — so a bug report can name a file instead of a symptom */
     logs: () => call("app:logPath"),
     openLogs: () => call("app:openLogs"),

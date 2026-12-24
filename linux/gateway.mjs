@@ -41,7 +41,7 @@ function config(env) {
   let publicOrigin;
   if (env.BZ_PUBLIC_URL?.trim()) {
     let url;
-    try { url = new URL(env.BZ_PUBLIC_URL.trim()); } catch {}
+    try { url = new URL(env.BZ_PUBLIC_URL.trim()); } catch { /* best effort */ }
     if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password
       || url.pathname !== "/" || url.search || url.hash || !authority(url.host)) {
       throw new Error("Set BZ_PUBLIC_URL to an HTTP or HTTPS origin, such as https://beezilla.example.org.");
@@ -126,8 +126,8 @@ function serviceLogs(dir) {
 function appVersion() {
   // The packaged version sits next to app/. The checkout's root package has
   // the shared engine version, so use the desktop BeeZilla release version.
-  try { return readFileSync(join(ROOT, "../VERSION"), "utf8").trim(); } catch {}
-  try { return JSON.parse(readFileSync(join(ROOT, "desktop/package.json"), "utf8")).version; } catch {}
+  try { return readFileSync(join(ROOT, "../VERSION"), "utf8").trim(); } catch { /* best effort */ }
+  try { return JSON.parse(readFileSync(join(ROOT, "desktop/package.json"), "utf8")).version; } catch { /* best effort */ }
   return "unknown";
 }
 
@@ -234,6 +234,11 @@ async function main() {
   }
   const owner = createOwnerStore({ stateDir: gatewayDir, log });
   const cipher = loadGatewayCipher({ ...options, gatewayDir, log });
+  // The runtime seals the Hive's passes, a saved AI key and the key of the linked account in its database.
+  // With a secret from the server key, which is not in the data directory, so a backup without the secrets
+  // can't open them. Without that key the runtime keeps one of its own beside the data (key-seal).
+  if (cipher.encrypted) process.env.BZ_SEAL_KEY = cipher.secretFor("runtime-seal");
+  else delete process.env.BZ_SEAL_KEY;
   if (!cipher.encrypted) {
     log(options.allowPlaintextKeys ? "BeeZilla was explicitly configured to allow plaintext keys."
       : "BeeZilla disabled saving keys because " + cipher.reason + ".");
@@ -241,7 +246,11 @@ async function main() {
   if ((options.trustProxy || tls.trustProxy) && !options.proxySecret) {
     log("Trusted proxy mode has no BZ_PROXY_SECRET. Local users can spoof client addresses.", true);
   }
-  const supervisor = new RuntimeSupervisor({ root: ROOT, dataDir });
+  // This install has first steps of its own (/_bz/setup), so Talk opens as Talk; getting started
+  // is in Settings. The launcher would otherwise send a first visit there.
+  const supervisor = new RuntimeSupervisor({
+    root: ROOT, dataDir, runtimeEnv: () => ({ BZ_SETUP_FIRST_VISIT: process.env.BZ_SETUP_FIRST_VISIT || "0" }),
+  });
   const version = appVersion();
   let upstream = null;
   let launcherExit = null;

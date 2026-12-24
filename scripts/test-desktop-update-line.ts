@@ -16,7 +16,7 @@
  * app and every current install (0.3.7 is newest) read "update check
  * unavailable". The real-state cases below are pinned first, and the last
  * three checks pin the wiring itself: settings.html passes checkedAt and
- * downloaded, and main.mjs stamps checkedAt on update-not-available.
+ * downloaded, and main.mjs stamps checkedAt when a check finishes.
  *
  * Slack in Windows 0.3.7 → 0.3.8 cannot be observed from this Linux box; this
  * test proves the mapping from updater state to sentence, not an installation.
@@ -55,9 +55,9 @@ function case2(name: string, state: Parameters<typeof updateLine>[0], want: stri
 }
 
 // ── The states main.mjs actually emits (desktop/main.mjs, pinned) ─────────
-// update-not-available: { available: null, checkedAt: Date.now() }
+// a finished check with nothing newer: { available: null, checkedAt: Date.now() }
 case2(
-  "checked, up to date (main's real update-not-available state)",
+  "checked, up to date (main's real state after a check)",
   { installedVersion: "0.3.7", availableVersion: null, downloaded: null, checkedAt: 1797286279000, error: null },
   "BeeZilla 0.3.7 - up to date",
 );
@@ -67,7 +67,7 @@ case2(
   { installedVersion: "0.3.7", availableVersion: null, downloaded: null, checkedAt: null, error: null },
   "BeeZilla 0.3.7 - update check unavailable",
 );
-// update-available: { available: <v>, error: null }
+// a finished check with something newer: { available: <v>, checkedAt, error: null }
 case2(
   "update available (main's real update-available state)",
   { installedVersion: "0.3.7", availableVersion: "0.3.8", downloaded: null, checkedAt: null, error: null },
@@ -140,8 +140,8 @@ pin(
 );
 const mainSource = readFileSync(new URL("../desktop/main.mjs", import.meta.url), "utf8");
 pin(
-  "main.mjs stamps checkedAt on update-not-available (producer and consumer agree)",
-  /available:\s*null,\s*checkedAt:\s*Date\.now\(\)/.test(mainSource),
+  "main.mjs stamps checkedAt on every finished check, a newer version or not (producer and consumer agree)",
+  /updateState, available, checkedAt:\s*Date\.now\(\), error: null/.test(mainSource),
 );
 
 // ── The legs of #289 that ship beside the sentence (pinned, not re-proven) ──
@@ -154,8 +154,8 @@ pin(
   /updater\.autoDownload\s*=\s*false/.test(mainSource),
 );
 pin(
-  "install is a button action: beezilla:update:install is the only quitAndInstall caller (autoInstallOnAppQuit=true only ever fires for a download the owner already asked for)",
-  /beezilla:update:install[\s\S]{0,400}quitAndInstall/.test(mainSource) && /updater\.autoInstallOnAppQuit\s*=\s*true/.test(mainSource),
+  "install is a button action: beezilla:update:install is the only quitAndInstall caller (autoInstallOnAppQuit=false: closing the app installs nothing)",
+  /beezilla:update:install[\s\S]{0,400}quitAndInstall/.test(mainSource) && /updater\.autoInstallOnAppQuit\s*=\s*false/.test(mainSource),
 );
 pin(
   "main.mjs gates the prerelease channel on BZ_UPDATE_PRERELEASE, off by default (issue #289)",

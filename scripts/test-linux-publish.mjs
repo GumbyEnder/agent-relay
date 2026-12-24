@@ -137,8 +137,11 @@ function serveFeed(method, url, controls, readAsset) {
 // Used only when the host denies loopback sockets. Keep the real HTTP server
 // path as the default and reuse its responses in the socket-free transport.
 function fakeFetch(serve) {
+  // Runs as text in a CommonJS preload, where require is the only import there is.
+  /* eslint-disable @typescript-eslint/no-require-imports */
   const { appendFileSync, readFileSync } = require("node:fs");
   const { join } = require("node:path");
+  /* eslint-enable @typescript-eslint/no-require-imports */
   const feed = new URL(process.env.BZ_LINUX_FEED_URL);
   const controls = JSON.parse(process.env.FAKE_FEED_CONTROLS);
   globalThis.fetch = async (input, { method = "GET", redirect, signal } = {}) => {

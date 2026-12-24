@@ -1,0 +1,7 @@
+.brushes{position:absolute;inset:0;display:block;pointer-events:none;overflow:hidden}
+.brushes svg{position:absolute;display:block;width:clamp(160px,29vw,420px);height:auto;aspect-ratio:360/200}
+.brushes [data-corner='0']{top:30px;left:0}
+.brushes [data-corner='1']{top:30px;right:0;transform:scaleX(-1)}
+.brushes [data-corner='2']{bottom:30px;left:0;transform:scaleY(-1)}
+.brushes [data-corner='3']{bottom:30px;right:0;transform:scale(-1)}
+@media(max-width:720px){.brushes svg{width:150px}.brushes [data-corner='0'],.brushes [data-corner='1']{top:18px}.brushes [data-corner='2'],.brushes [data-corner='3']{bottom:18px}}

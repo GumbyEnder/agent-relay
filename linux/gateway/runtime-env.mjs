@@ -25,7 +25,7 @@ export function storeManagedAccount({ dataDir, cipher, connect, relay, writeKeys
   if (!search) {
     const path = searchStorePath(dataDir);
     let raw;
-    try { raw = JSON.parse(readRegular(path)); } catch {}
+    try { raw = JSON.parse(readRegular(path)); } catch { /* best effort */ }
     if (isRelayUrl(raw?.gateway, "/search")) {
       // Remove the dead relay credentials without decrypting or rewriting the
       // owner's separate Brave key.

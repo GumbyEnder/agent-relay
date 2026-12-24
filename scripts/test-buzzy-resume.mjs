@@ -986,7 +986,7 @@ check(
 r = await api(cookieA, "POST", "/api/buzzy/starters/overdue-reminder/start", {});
 const starterJob = r.json?.job?.id;
 check(
-  "BZ-F028 starting a journey creates a Discovering job with the first question",
+  "BZ-F028 starting a journey creates a Not started job with the first question",
   r.status === 201 && typeof starterJob === "string" && /invoice/i.test(r.json?.firstQuestion ?? ""),
   JSON.stringify(r.json).slice(0, 250),
 );
@@ -994,7 +994,7 @@ r = await api(cookieA, "GET", "/api/buzzy/jobs");
 const startedJob = (r.json?.jobs ?? []).find((j) => j.id === starterJob);
 check(
   "BZ-F028 started journey is durable with its starter marker",
-  startedJob?.data?.starter === "overdue-reminder" && startedJob?.status === "Discovering",
+  startedJob?.data?.starter === "overdue-reminder" && startedJob?.status === "Not started",
   JSON.stringify(startedJob?.data).slice(0, 200),
 );
 r = await api(cookieA, "POST", "/api/buzzy/starters/nope/start", {});
@@ -1006,7 +1006,7 @@ check("BZ-F028 starter can bind to an owned company", r.status === 201, `status 
 r = await api(cookieA, "POST", `/api/buzzy/jobs/${docJob}/repeat`, {});
 const repeatJob = r.json?.job?.id;
 check(
-  "BZ-F029 repeat creates a fresh Discovering job asking for new inputs",
+  "BZ-F029 repeat creates a fresh Not started job asking for new inputs",
   r.status === 201 && typeof repeatJob === "string" && /time period/i.test(r.json?.firstQuestion ?? ""),
   JSON.stringify(r.json).slice(0, 250),
 );
@@ -1020,7 +1020,7 @@ const repeated = (r.json?.jobs ?? []).find((j) => j.id === repeatJob);
 check(
   "BZ-F029 repeated job carries structure refs but no approval/draft",
   repeated?.data?.repeatedFrom === docJob && repeated?.data?.approved === false &&
-    repeated?.status === "Discovering" && !repeated?.data?.draft,
+    repeated?.status === "Not started" && !repeated?.data?.draft,
   JSON.stringify(repeated?.data).slice(0, 250),
 );
 r = await api(cookieA, "POST", `/api/buzzy/jobs/${repeatJob}/repeat`, {});
@@ -1080,9 +1080,13 @@ check(
 );
 r = await api(cookieA, "POST", `/api/buzzy/outbound/${outboundId}/approve`, {});
 check(
-  "BZ-F033 approval yields a TRUTHFUL receipt (nothing sent, no channel)",
+  "BZ-F033 approval yields a TRUTHFUL receipt (nothing sent, named refusal)",
   r.status === 200 && r.json?.action?.status === "blocked" &&
-    r.json?.receipt?.result === "not_sent" && /no delivery channel/i.test(r.json?.receipt?.reason ?? ""),
+    r.json?.receipt?.result === "not_sent" &&
+    ["plan_required", "not_on_allowlist", "quota_exhausted", "usage_unknown",
+      "delivery_off", "transport_not_configured", "send_failed", "no_delivery_channel",
+    ].includes(r.json?.receipt?.code) &&
+    String(r.json?.receipt?.reason ?? "").length > 0,
   JSON.stringify(r.json).slice(0, 300),
 );
 // The old action is invalidated by a material change (QA-16/20)
