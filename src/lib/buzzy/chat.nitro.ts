@@ -44,7 +44,7 @@
  *   PATCH /api/buzzy/agents/colonies/:id — change its name, purpose or whether it is open
  *   DELETE /api/buzzy/agents/colonies/:id — ungroup it (its agents stay, in its place)
  *   PUT  /api/buzzy/agents/layout   — the whole order and who is in which colony ({ items })
- *   GET  /api/buzzy/hive            — what the agents asked each other, and what came back (?after=<id>, ?limit=)
+ *   GET  /api/buzzy/agents/talk     — what the agents asked each other, and what came back (?after=<id>, ?limit=)
  *   GET  /api/buzzy/brain           — the brain: every folder and thing in it, A to Z (tidies when due)
  *   GET  /api/buzzy/brain/folder    — one folder (?path=): the bots that work there, its recent conversations
  *   GET  /api/buzzy/brain/agent/:id — an agent's folders (lit on top, grey below) and its History
@@ -4439,7 +4439,7 @@ export default defineEventHandler(async (event) => {
   // agents are grouped into: POST/PATCH/DELETE colonies, PUT layout).
   // (The Hive first: the window above BeeZilla in that strip. It reads the person's own lines and
   // has no way to write one: agentTalk.ts keepExchange does that, inside a turn.)
-  if (path === "/api/buzzy/hive") {
+  if (path === "/api/buzzy/agents/talk") {   // not /api/buzzy/hive: hivePerson.nitro.ts answers there (vite.config.ts)
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
     if (!user) {
       setResponseStatus(event, 401);

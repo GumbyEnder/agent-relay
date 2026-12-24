@@ -30,7 +30,7 @@ BeeZillas: it isn't the Hive, it happens in the Hive.
    there before shows again when Lockdown is off. BeeZilla can still make a new agent.
 
 **In the code:** `public/buzzy/agents.js` and `agents.css` (row, piece, window), `listHive` in
-`src/lib/buzzy/agentTalk.ts`, `GET /api/buzzy/hive` in `chat.nitro.ts`. No migration: the table
+`src/lib/buzzy/agentTalk.ts`, `GET /api/buzzy/agents/talk` in `chat.nitro.ts`. No migration: the table
 (`buzzy_hive_messages`, 0083) never went away.
 
 **Checks:** `scripts/test-agent-talk.ts` (what the Hive lists, to whom, and

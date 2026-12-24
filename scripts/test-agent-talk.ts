@@ -1200,7 +1200,7 @@ const model = http.createServer((req, res) => {
   const stamp = Date.now();
   const alice = await signIn(`alice-hive-${stamp}@example.com`);
   const bob = await signIn(`bob-hive-${stamp}@example.com`);
-  const H = "/api/buzzy/hive";
+  const H = "/api/buzzy/agents/talk";
   let aliceBunny = "";
   let agentSession = "";
 

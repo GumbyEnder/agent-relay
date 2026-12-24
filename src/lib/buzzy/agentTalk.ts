@@ -21,7 +21,7 @@
  *     sessions drawer, the History tab), and it is listed under each bot that spoke in it;
  *   - on the conversation's Idea Board, the exchange is a card that says who asked whom.
  * The Hive (public/buzzy/agents.js) shows every conversation's lines in one place, read-only:
- * listHive and GET /api/buzzy/hive. It lists whoever asked whom, so it does not depend on which
+ * listHive and GET /api/buzzy/agents/talk. It lists whoever asked whom, so it does not depend on which
  * bots may ask which (talkOffer decides that).
  *
  * What lives here:
