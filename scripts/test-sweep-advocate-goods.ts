@@ -91,7 +91,7 @@ const offer = await post(RIA, { side: "have", words: "offer my newsletter recipe
 const q1 = (await asks(RIA))[0]!;
 const shown = q1?.leaves.map((l) => l.text).join("\n") ?? "";
 check("a recipe is found by its name, and the question shows it step by step", offer.status === 201 && q1.category === "offer" && /Step 1: Pick three stories/.test(shown) && /Step 3: Send it/.test(shown) && /What comes out: The newsletter/.test(shown), offer.body);
-check("without names, files, links, contacts, ids or what is private", !/Ria|Solberg|Petra|Lindqvist|Larch|sales-march|https?:|555-|blood|operation|secretId|913/.test(shown + JSON.stringify(offer.body)), shown);
+check("without names, files, links, contacts, ids or what is private", !/Ria|Solberg|Petra|Lindqvist|Larch|sales-march|https?:|555-|blood|operation|secretId|913/.test(shown + JSON.stringify(offer.body, (k, v) => (k === "id" || k === "ask" || k === "createdAt" ? undefined : v))), shown); // (a random id may have a 913 in it)
 check("and with everything else", /Read your file and take the three things that changed most/.test(shown) && /Skip anything older than a week/.test(shown) && /short and warm/.test(shown));
 check("and no sentence that says nothing any more", !/name is|contact detail|email address/.test(shown) && /Then send it to someone\./.test(shown), shown);
 check("nor a heading twice, or words from the steps as words to find it by", !/How to work: How to work/.test(G.readable({ name: "x", cards: [{ id: "a", kind: "agent", title: "How to work", text: "Slowly." }], links: [] })) && /these words: newsletter\n/.test(shown) && !/How to work: /.test(shown), shown);

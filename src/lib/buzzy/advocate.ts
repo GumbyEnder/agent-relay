@@ -22,7 +22,7 @@
  * it costs them. That the Hive takes a share of a sale is not an input and must never become one
  * ("We should never allow our need to… take a cut off the sale"). scripts/test-sweep-advocate.ts holds it to that.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import {
   LIMITS, TOPICS, cautionsIn, checkCard, clean, feeOf, goodsPrint, maskNumber, ordersAnAi, other, sayOffer, shorten,
@@ -54,7 +54,7 @@ import { listSkills, removeSkill, saveSkill, skillById, skillCalled, updateSkill
  * themselves. `search`, `web`: what a need would be looked for with on the web, and how far that is (advocateWeb.ts).
  * `judged`: how well each card fits this, by the words of both (judgedAs), so a model isn't asked the same thing twice.
  */
-export interface Limits { honey: number | null; free: boolean; swap: string | null; least?: number; onlyFree?: boolean; print?: string; only?: string; words?: string | null; search?: string; web?: OnTheWeb; judged?: Record<string, number>;
+export interface Limits { honey: number | null; free: boolean; swap: string | null; least?: number; onlyFree?: boolean; print?: string; only?: string; words?: string | null; search?: string; web?: OnTheWeb; judged?: Record<string, number>; /** How often offers for it were judged today, and when last (chooseFor). */ offers?: { day: string; times: number; at: string };
   card?: Card; /** The recipe of theirs an offer is a copy of. */ from?: string; /** The person's own words, as they typed them: no model was there to make them general. */ raw?: boolean;
   /** The searches for the same this one took the place of. What the person said no to there counts here too. */ instead?: string[] }
 export interface Goal {
@@ -1073,6 +1073,12 @@ async function notThatOne(r: Round, t: OwnTalk): Promise<void> {
 }
 
 /** The offers there are for one need, weighed, and the best one brought to the person. */
+/**
+ * Offers cost whoever sends them nothing, and judging them uses the person's AI: in a test one stranger used up a day of it with
+ * sixty that never fit. The first few of a day are judged as they come. After that they wait an hour, then two, then three, and are
+ * judged together, `most` of them by lot: a dozen times a day at most, whoever sends how many.
+ */
+const JUDGING = { soon: 6, most: 8 };
 async function chooseFor(r: Round, g: Goal): Promise<void> {
   const talks = await talksOf(r.sql, r.userId, true, g.id);
   // One question about a need at a time: what the web had for it may be waiting for the person (advocateWeb.ts).
@@ -1094,12 +1100,19 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
   const quiet = talks.every((x) => x.state !== "talking" || x.talk?.offer);
   const free = offered.some((x) => "nothing" in x.talk!.offer!.offer[x.you]);
   if (!g.limits.only && waited < patience && offered.length < TALKS_PER_GOAL && !(quiet && (free || waited > Math.min(patience, 3_600_000)))) return;
+  const today = new Date().toISOString().slice(0, 10);
+  const before = g.limits.offers?.day === today ? g.limits.offers : { day: today, times: 0, at: "" };
+  if (!g.limits.only && before.times >= JUDGING.soon && minutesSince(before.at) < 60 * (before.times - JUDGING.soon + 1)) return;
+  if (offered.length > JUDGING.most) offered = offered.map((t) => ({ t, n: randomInt(1 << 30) })).sort((a, b) => a.n - b.n).slice(0, JUDGING.most).map((x) => x.t);
+  // When only strangers wrote, it counts as answering them, which has a limit of its own for a day. What is there for looking around isn't touched.
+  const answering = offered.every((t) => t.you === "host");
   // How well each fits is judged once, together, on their words alone: a model that sees a price is swayed by it.
   const fits = await r.think(askPick(aboutOf(g), offered.map((t) => {
     const p = t.talk!.offer!.offer[other(t.you)];
     const goods = "goods" in p ? p.goods : { title: t.card.title, about: t.card.body };
     return { ...t.card, title: goods.title, body: goods.about + "\nThey said: " + shorten(t.messages.filter((m) => m.from === other(t.you)).map((m) => m.say).join("\n"), 800) };
-  }), false), { asked: g.fromYou, maxTokens: 400 });
+  }), false), { asked: g.fromYou, answering, maxTokens: 400 });
+  if (fits) await r.sql`UPDATE buzzy_advocate_goals SET limits = jsonb_set(limits, '{offers}', ${JSON.stringify({ day: today, times: before.times + 1, at: new Date().toISOString() })}::jsonb) WHERE id = ${g.id} AND user_id = ${r.userId}`;
   if (!fits || !(await r.goesOn(g))) return;
   const picks = listOf(fits.json.picks);
   const purse = await honeyOf(r.sql, r.userId);

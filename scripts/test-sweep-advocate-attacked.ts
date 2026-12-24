@@ -47,6 +47,7 @@ const asks = (who: string) => waitingAsks(sql, who);
 const answer = async (who: string, category: string, how: "once" | "yes" | "no" = "once") => { const a = (await asks(who)).find((x) => x.category === category); if (a) await answerAsk(sql, who, a.id, how); return a; };
 const all = async (who: string) => { const h = await S.honeyOf(sql, who); return h.wallet! + h.held; };
 const post = (who: string, body: object) => hivePersonRoute(sql, who, "POST", "goals", body as Record<string, unknown>, new URLSearchParams());
+const steps = (name: string) => model.asked.filter((x) => x.step === name).length;
 const goalOf = async (who: string) => (await A.goalsOf(sql, who))[0]!;
 const METHOD = `# Clean product photos
 
@@ -237,6 +238,29 @@ const MAL = await stranger("mal_1"), HAL = await stranger("hal_1");
   await MAL.write(m.card!, "Just that, and free.", free(2));
   await round(MIA); await round(MIA);
   check("what was promised doesn't come: it is called off after some hours, and the other one has its turn", (await A.talkById(sql, MIA, t.id))!.state === "done" && (await HAL.hive.talk(good.mask, good.id)).talk.status === "dealt", [(await A.talksOf(sql, MIA)).map((x) => [x.state, x.outcome])]);
+}
+
+// ── offers that never fit, one after the other ───────────────────────────
+{
+  await sql`DELETE FROM hive_passes_given`;
+  const LOU = await person("lou_1", "Lou Marsh");
+  const g = await needs(LOU, "a calmer page from the weekly numbers");
+  const uses = async () => Object.fromEntries((await sql<{ month: string; calls: number }>`SELECT month, calls FROM buzzy_advocate_use WHERE user_id = ${LOU} AND calls > 0`).map((x) => [x.month.replace(/:.*/, ""), Number(x.calls)]));
+  const judged = () => steps("pick");
+  const [had, was] = [await uses(), judged()];
+  const send = async (i: number) => { await MAL.write(g.card!, "This could be it.", { host: { nothing: true }, caller: goods(`Something about pages, kind ${"abcdefghijklmnopqrstuvwxyz"[i]}`, "It is free") }); };
+  for (let i = 0; i < 10; i += 1) { await send(i); model.next.set("pick", [JSON.stringify({ picks: [] })]); await round(LOU); }
+  model.next.delete("pick");
+  const now = await uses();
+  check("ten offers that never fit: the first six are judged as they come, the others wait", judged() - was === 6, judged() - was);
+  check("and it counts as answering, which has a limit of its own: what is there for looking around isn't touched", now.answering === 6 && Object.entries(now).every(([k, n]) => k === "answering" || n === had[k]), [had, now]);
+  for (let i = 10; i < 20; i += 1) await send(i);
+  await HAL.write(g.card!, "This is just that, for free.", { host: { nothing: true }, caller: goods("One page from a sheet", "In one try") });
+  await sql`UPDATE buzzy_advocate_goals SET limits = jsonb_set(limits, '{offers,at}', to_jsonb(to_char(now() AT TIME ZONE 'UTC' - interval '61 minutes', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))) WHERE id = ${g.id}`;
+  await round(LOU);
+  const last = model.asked.filter((x) => x.step === "pick").at(-1)!;
+  await round(LOU);
+  check("an hour later the ones that wait are judged together, eight of them by lot, and then they wait longer", judged() - was === 7 && (last.prompt.match(/^Card \d+:/gm) ?? []).length === 8, [judged() - was, last.prompt.slice(0, 300)]);
 }
 
 // ── more than can be read in one round ───────────────────────────────────
