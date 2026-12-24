@@ -569,7 +569,7 @@ html.bz-agents-open #bzAgents .bzag-edge { display: block; }
   #bzAgentsTab:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: -3px; }
   html.bz-agents-drawer #bzAgentsTab { display: none; }
   /* html… in front: the plain rule below comes later and hid the X, so a phone could not close the drawer. */
-  html.bz-has-agents #bzAgents .bzag-close { display: flex; }
+  html.bz-agents-drawer #bzAgents .bzag-close { display: flex; }
 }
 #bzAgents .bzag-close {
   all: unset;
