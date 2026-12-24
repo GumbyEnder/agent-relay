@@ -10,6 +10,7 @@
  * Who the account is has been settled before this is called: the website's own session, a linked
  * computer's key or an outside agent's Hive key (buzzy/hiveCounter.nitro.ts).
  */
+import { createHash } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { ensureWallet, grant, type Q } from "@/lib/wallet/wallet";
 import { publicKeys, signAll } from "./keys";
@@ -92,9 +93,12 @@ export async function bankHoney(sql: Sql, account: string, body: Record<string, 
     if (!MOVE_RE.test(id)) return refuse(400, "bad_request", "Send an id and the notes.");
     return inOne(sql, async (tx) => {
       const q: Q = (text, params) => tx.query(text, params ?? []);
-      const had = await tx<{ account: string; way: string; drops: number }>`SELECT account, way, drops FROM hive_honey_moves WHERE id = ${id}`;
+      const same = createHash("sha256").update(JSON.stringify(body.honey ?? null)).digest("base64url");
+      const had = await tx<{ account: string; way: string; drops: number; answer: unknown }>`SELECT account, way, drops, answer FROM hive_honey_moves WHERE id = ${id}`;
       if (had[0]) {
-        if (had[0].account !== account || had[0].way !== "in") refuse(409, "used_before", "That id was used before.");
+        // "Done already" is only true for the same notes: anything else would be thrown away as banked.
+        const before = had[0].answer ? asJson<{ same?: string }>(had[0].answer).same : undefined;
+        if (had[0].account !== account || had[0].way !== "in" || (before && before !== same)) refuse(409, "used_before", "That id was used before.");
         const now = await tx.query<{ balance: number }>(`SELECT balance FROM ar_wallet WHERE user_id = $1`, [account]);
         return reply(200, { ok: true, again: true, drops: Number(had[0]!.drops), balance: Number(now[0]?.balance ?? 0) });
       }
@@ -103,7 +107,7 @@ export async function bankHoney(sql: Sql, account: string, body: Record<string, 
         userId: account, amount: drops, reason: body.why === "sale" ? "sale" : "refund", ref: "hive", idempotencyKey: "hive-in:" + id,
       });
       if (!got.applied) refuse(409, "used_before", "That id was used before.");
-      await tx`INSERT INTO hive_honey_moves (id, account, way, drops) VALUES (${id}, ${account}, 'in', ${drops})`;
+      await tx`INSERT INTO hive_honey_moves (id, account, way, drops, answer) VALUES (${id}, ${account}, 'in', ${drops}, ${JSON.stringify({ same })}::jsonb)`;
       return reply(200, { ok: true, drops, balance: got.balance });
     });
   });

@@ -122,8 +122,7 @@ export class HiveClient {
   // ── the front door: as nobody ──
   async visit(pass: Token): Promise<string> { return (await this.send<{ visit: string }>("POST", "/visits", { pass })).visit; }
   async cards(visit: string, q: { side?: string; topic?: string; kind?: string; q?: string; page?: number }): Promise<{ cards: Card[]; more: boolean }> {
-    const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));
-    return this.send("GET", "/cards" + (p.size ? "?" + p.toString() : ""), undefined, undefined, { "x-hive-visit": visit });
+    return this.send("POST", "/cards/look", Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined && v !== "")), undefined, { "x-hive-visit": visit });
   }
   async card(id: string, by: { visit: string } | { as: Mask }): Promise<Card> {
     return (await this.send<{ card: Card }>("GET", "/cards/" + id, undefined, "as" in by ? by.as : undefined, "visit" in by ? { "x-hive-visit": by.visit } : {})).card;

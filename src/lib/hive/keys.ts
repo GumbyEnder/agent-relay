@@ -39,7 +39,7 @@ export function unseal(sealed: string | null | undefined): string | null {
 }
 
 interface KeyRow { id: string; purpose: "pass" | "honey"; worth: number; public_key: string; sealed_key: string; signs: boolean; accepts: boolean; until: string }
-/** Opened keys, by id: opening one is an AES decrypt and a parse, and they never change. */
+/** Opened keys, by their public half: an id can be made again when the request that first made it was undone. */
 const opened = new Map<string, KeyObject | null>();
 
 async function rowsNow(sql: Sql): Promise<KeyRow[]> {
@@ -50,11 +50,11 @@ async function rowsNow(sql: Sql): Promise<KeyRow[]> {
 }
 function canSign(r: KeyRow): boolean {
   if (!r.signs) return false;
-  if (!opened.has(r.id)) {
+  if (!opened.has(r.public_key)) {
     const pem = unseal(r.sealed_key);
-    opened.set(r.id, pem ? openSigningKey(pem) : null);
+    opened.set(r.public_key, pem ? openSigningKey(pem) : null);
   }
-  return !!opened.get(r.id);
+  return !!opened.get(r.public_key);
 }
 
 const WANTED: Array<{ purpose: "pass" | "honey"; worth: number }> = [
@@ -105,7 +105,7 @@ export async function signAll(sql: Sql, purpose: "pass" | "honey", asked: Array<
   for (const a of asked) {
     const r = rows.find((k) => k.id === a.key && k.purpose === purpose);
     if (!r || !canSign(r)) return null;
-    const s = signUnseen(opened.get(r.id)!, r.public_key, String(a.blinded ?? ""));
+    const s = signUnseen(opened.get(r.public_key)!, r.public_key, String(a.blinded ?? ""));
     if (!s) return null;
     signed.push(s);
     worth += Number(r.worth);

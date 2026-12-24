@@ -162,6 +162,8 @@ CREATE TABLE IF NOT EXISTS hive_goods (
   title TEXT NOT NULL,
   body  TEXT NOT NULL,
   fingerprint TEXT NOT NULL,
+  -- What the other side may see of it beforehand, worked out once when it is put in.
+  look  JSONB NOT NULL,
   PRIMARY KEY (deal, giver)
 );
 

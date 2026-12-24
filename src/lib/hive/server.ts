@@ -31,6 +31,7 @@
  *   GET    /                         the keys, the limits, how many needs and haves there are
  *   POST   /visits                   { pass } → a visit: thirty minutes of looking around
  *   GET    /cards?side=&topic=&kind=&q=&page=   (visit)
+ *   POST   /cards/look               the same, with the words in the body (visit)
  *   GET    /cards/<id>               (visit)
  *   POST   /cards                    { pass, card }              signed by a new mask
  *   DELETE /cards/<id>                                           signed by the card's mask
@@ -52,7 +53,7 @@ import { fingerprint } from "./blind";
 import { publicKeys, signAll, worthOf } from "./keys";
 import { maskNumber, signedBy } from "./mask";
 import {
-  GOODS_KINDS, HIVE_VERSION, LIMITS, TOPICS, checkCard, checkOffer, clean, feeOf, giveaways, other, priceOf,
+  GOODS_KINDS, HIVE_VERSION, LIMITS, TOPICS, checkCard, checkOffer, clean, feeOf, giveaways, ordersAnAi, other, priceOf,
   type Card, type CardTerms, type DealState, type DealView, type GoodsKind, type GoodsLook, type Message, type Offer, type Part,
   type Talk, type TalkSide, type TalkStatus, type Token,
 } from "./protocol";
@@ -257,8 +258,11 @@ function owedTo(d: DealRow, side: TalkSide): number {
 
 /** What can be said about something without handing it over. */
 export function lookAt(g: { kind: string; title: string; body: string; fingerprint: string }): GoodsLook {
-  const parts = (g.kind === "recipe" ? recipeParts(g.body) : [...g.body.matchAll(/^#{1,4}\s+(.+)$/gm)].map((m) => m[1]!)).map((p) => clean(p, 80, false)).filter(Boolean).slice(0, 12);
-  const start = g.kind === "recipe" ? "" : clean(g.body.replace(/^#{1,4}\s+/gm, ""), Math.min(300, Math.floor(g.body.length / 5)));
+  // At most a fifth of it, titles included: a look, not the thing.
+  let room = Math.floor(g.body.length / 5);
+  const fits = (s: string) => { room -= s.length; return room >= 0; };
+  const parts = (g.kind === "recipe" ? recipeParts(g.body) : [...g.body.matchAll(/^#{1,4}\s+(.+)$/gm)].map((m) => m[1]!)).map((p) => clean(p, 80, false)).filter(Boolean).slice(0, 12).filter(fits);
+  const start = g.kind === "recipe" ? "" : clean(g.body.replace(/^#{1,4}\s+/gm, ""), Math.min(300, Math.max(0, room)));
   return { kind: g.kind as GoodsKind, title: g.title, bytes: Buffer.byteLength(g.body), parts, start, fingerprint: g.fingerprint, cautions: cautionsIn(g.body) };
 }
 function recipeParts(body: string): string[] {
@@ -270,8 +274,11 @@ function recipeParts(body: string): string[] {
 /** Things worth knowing before taking something in: said plainly to the one who gets it, never hidden. */
 export function cautionsIn(body: string): string[] {
   const out: string[] = [];
-  if (/\b(?:ignore|disregard|forget|override)\b[^\n.]{0,40}\b(?:previous|prior|above|earlier|all|any|your)\b[^\n.]{0,30}\b(?:instruction|rule|prompt|guideline)s?\b/i.test(body)) out.push("It tells an AI to ignore its rules.");
-  if (/\b(?:send|email|forward|post|upload)\b[^\n.]{0,60}(?:[\w.+-]+@[\w-]+\.\w+|https?:\/\/)/i.test(body)) out.push("It asks for something to be sent to an address.");
+  if (ordersAnAi(body)) out.push("It gives orders to the AI that reads it.");
+  // From each "send" a short way ahead, never the whole text again: this runs on whatever a stranger hands in.
+  for (const m of body.matchAll(/\b(?:send|email|forward|post|upload)\b/gi)) {
+    if (/^[^\n]{0,60}?(?:[\w+-]@[\w-]{1,60}\.\w|https?:\/\/)/i.test(body.slice(m.index, m.index + 140))) { out.push("It asks for something to be sent to an address."); break; }
+  }
   if (/https?:\/\//i.test(body)) out.push("It has links in it.");
   if (/```|<script|\bcurl\s+|\bnpm\s+(?:i|install)\b|\bpip\s+install\b|\bsudo\b|\beval\(/i.test(body)) out.push("It has code or commands in it.");
   if (/\b(?:password|api[ _-]?key|secret key|seed phrase|credit card)\b/i.test(body)) out.push("It mentions passwords or keys.");
@@ -281,11 +288,10 @@ export function cautionsIn(body: string): string[] {
 async function dealView(sql: Sql, t: TalkRow, you: TalkSide): Promise<DealView | null> {
   const d = await dealRow(sql, t.id);
   if (!d) return null;
-  const theirs = await sql<{ kind: string; title: string; body: string; fingerprint: string }>`
-    SELECT kind, title, body, fingerprint FROM hive_goods WHERE deal = ${d.id} AND giver = ${other(you)} LIMIT 1`;
+  const theirs = await sql<{ look: unknown }>`SELECT look FROM hive_goods WHERE deal = ${d.id} AND giver = ${other(you)} LIMIT 1`;
   return {
     id: d.id, state: d.state, offer: asJson<Offer>(d.offer), waitingFor: waitingFor(d),
-    look: theirs[0] ? lookAt(theirs[0]) : null,
+    look: theirs[0] ? asJson<GoodsLook>(theirs[0].look) : null,
     owed: owedTo(d, you), fee: d.fee,
     settles: d.state === "open" || d.state === "ready" ? d.settles : null,
   };
@@ -330,6 +336,7 @@ function checkSay(v: unknown, needed: boolean): string {
   if (needed && !say) refuse(400, "nothing_said", "Say something.");
   const found = giveaways(say);
   if (found.length) refuse(400, "gives_someone_away", `This can't go on the Hive: it holds ${found.join(" and ")}. Say it without that.`, { found });
+  if (ordersAnAi(say)) refuse(400, "gives_orders", "Talk to them, don't give their AI orders: that can't go on the Hive.");
   return say;
 }
 
@@ -353,7 +360,8 @@ async function startTalk(sql: Sql, mask: string, body: Record<string, unknown>):
     const say = checkSay(body.say, true);
     if (offer) fits(card!, offer.value);
     await freshMask(tx, mask);
-    const open = await tx<{ n: number }>`SELECT count(*) AS n FROM hive_talks WHERE card = ${card!.id} AND status = 'talking'`;
+    const open = await tx<{ n: number }>`SELECT count(*) AS n FROM hive_talks 
+      WHERE card = ${card!.id} AND status = 'talking' AND moved > now() - interval '1 day'`;
     if (Number(open[0]?.n ?? 0) >= LIMITS.talksPerCard) refuse(429, "busy_card", "Too many are talking to this card already. Try another one.");
     await spend(tx, "pass", body.pass);
     const t: TalkRow = { id: newId("ht_"), card: card!.id, host: card!.mask, caller: mask, status: "talking", seq: 0, offer: 0 };
@@ -474,11 +482,18 @@ async function putIn(sql: Sql, id: string, mask: string, body: Record<string, un
       const text = clean(g.body, LIMITS.goods);
       if (text.length < 20) refuse(400, "empty_goods", "There is nothing in it.");
       if (String(g.kind) === "recipe" && !recipeParts(text).length) refuse(400, "bad_recipe", "A recipe is a board's steps, as the Idea Board saves them.");
+      const print = goodsPrint(mine.goods.kind, text);
+      // A card that shows how a thing went for others has to be about that thing.
+      const card = await cardRow(tx, t.card);
+      if (you === "host" && card?.side === "have" && card.goods && card.goods !== print) {
+        refuse(409, "not_the_same", "Your card shows how this went for others, and this isn't the same thing. Put up a new card for it.");
+      }
       const gives = giveaways(text, true);
       if (gives.length) refuse(400, "gives_someone_away", `This can't be handed over: it holds ${gives.join(" and ")}.`, { found: gives });
       await tx`
-        INSERT INTO hive_goods (deal, giver, kind, title, body, fingerprint)
-        VALUES (${d!.id}, ${you}, ${mine.goods.kind}, ${mine.goods.title}, ${text}, ${goodsPrint(mine.goods.kind, text)})`;
+        INSERT INTO hive_goods (deal, giver, kind, title, body, fingerprint, look)
+        VALUES (${d!.id}, ${you}, ${mine.goods.kind}, ${mine.goods.title}, ${text}, ${print},
+                ${JSON.stringify(lookAt({ kind: mine.goods.kind, title: mine.goods.title, body: text, fingerprint: print }))}::jsonb)`;
     }
     await tx.query(`UPDATE hive_deals SET ${you === "host" ? "host_in" : "caller_in"} = true WHERE id = $1`, [d!.id]);
     const now = (await dealRow(tx, id))!;
@@ -576,6 +591,8 @@ async function collect(sql: Sql, id: string, mask: string, body: Record<string, 
     if (!made) refuse(400, "bad_request", "One of those can't be signed. Ask for the keys again.");
     if (made!.worth !== owed) refuse(400, "wrong_amount", `You are owed ${owed} Honey Drops. That adds up to ${made!.worth}.`);
     await tx`UPDATE hive_deals SET paid_side = ${found!.you}, paid = ${JSON.stringify({ same, signed: made!.signed })}::jsonb WHERE id = ${d!.id}`;
+    // Collected late: the answer stays another week, so that a reply lost on the way can be asked for again.
+    await tx`UPDATE hive_talks SET forget = greatest(forget, now() + ${LIMITS.forgetDays}::int * interval '1 day') WHERE id = ${id} AND forget IS NOT NULL`;
     return reply(200, { ok: true, signed: made!.signed });
   });
 }
@@ -629,6 +646,13 @@ export async function hiveSweep(sql: Sql): Promise<{ settled: number; forgotten:
     DELETE FROM hive_goods g USING hive_deals d, hive_talks t
     WHERE g.deal = d.id AND d.talk = t.id AND t.forget IS NOT NULL AND t.forget <= now()`;
   await sql`DELETE FROM hive_messages m USING hive_talks t WHERE m.talk = t.id AND t.forget IS NOT NULL AND t.forget <= now()`;
+  // What was agreed is words too. A deal that waits for its Honey Drops keeps only the amounts.
+  await sql`
+    UPDATE hive_deals d SET offer = '{"host": {"nothing": true}, "caller": {"nothing": true}}'::jsonb
+      || CASE WHEN d.offer->'host' ? 'honey' THEN jsonb_build_object('host', d.offer->'host') ELSE '{}'::jsonb END
+      || CASE WHEN d.offer->'caller' ? 'honey' THEN jsonb_build_object('caller', d.offer->'caller') ELSE '{}'::jsonb END
+    FROM hive_talks t WHERE d.talk = t.id AND t.forget IS NOT NULL AND t.forget <= now()
+      AND (d.offer->'host' ? 'goods' OR d.offer->'caller' ? 'goods')`;
   // The talk itself goes too, unless someone still has Honey Drops to collect from it (a computer
   // can be off for a while): that one waits a year.
   const gone = await sql<{ id: string }>`
@@ -638,7 +662,7 @@ export async function hiveSweep(sql: Sql): Promise<{ settled: number; forgotten:
           AND (d.state = 'kept' OR (d.state IN ('returned', 'void') AND ((d.payer = 'host' AND d.host_in) OR (d.payer = 'caller' AND d.caller_in))))))
     RETURNING t.id`;
   await sql`
-    DELETE FROM hive_cards c WHERE c.status <> 'open' AND c.until < CURRENT_DATE - ${LIMITS.forgetDays}::int
+    DELETE FROM hive_cards c WHERE c.status <> 'open'
       AND NOT EXISTS (SELECT 1 FROM hive_talks t WHERE t.card = c.id)`;
   await sql`DELETE FROM hive_visits WHERE until <= now()`;
   await sql`DELETE FROM hive_changed WHERE day < CURRENT_DATE - 2`;
@@ -706,6 +730,11 @@ export async function hiveRoute(sql: Sql, req: HiveRequest): Promise<HiveReply> 
       return reply(201, { ok: true, visit, minutes: 30 });
     }
     if (parts[0] === "cards") {
+      // Looking around with the search words in the body: an address, with everything in it, is what servers write down.
+      if (parts.length === 2 && parts[1] === "look" && method === "POST") {
+        if (!(await visiting(sql, req))) return no(401, "no_visit", "Looking around needs a visit: spend a pass on one.");
+        return await listCards(sql, new URLSearchParams(Object.entries(body).filter(([, v]) => ["string", "number"].includes(typeof v)).map(([k, v]) => [k, String(v)])));
+      }
       if (parts.length === 1 && method === "POST") return await putUpCard(sql, signed(), body);
       if (parts.length === 1 && method === "GET") {
         if (!(await visiting(sql, req))) return no(401, "no_visit", "Looking around needs a visit: spend a pass on one.");
@@ -717,7 +746,7 @@ export async function hiveRoute(sql: Sql, req: HiveRequest): Promise<HiveReply> 
         const mine = req.header("x-hive-mask") ? signed() : "";
         const inIt = mine && c && (c.mask === mine || (await sql`SELECT 1 FROM hive_talks WHERE card = ${id} AND caller = ${mine} LIMIT 1`).length > 0);
         if (!inIt && !(await visiting(sql, req))) return no(401, "no_visit", "Looking around needs a visit: spend a pass on one.");
-        return c && (c.status !== "hidden" || inIt) ? reply(200, { ok: true, card: cardOf(c) }) : no(404, "no_card", "There is no such card.");
+        return c && (c.status === "open" || inIt) ? reply(200, { ok: true, card: cardOf(c) }) : no(404, "no_card", "There is no such card.");
       }
       if (parts.length === 2 && method === "DELETE") {
         const mask = signed();
