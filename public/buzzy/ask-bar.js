@@ -562,7 +562,7 @@
     if (a.leaves && a.leaves.length) lines.push("What others would see:\n" + a.leaves.map(function (l) { return l.label + ": " + l.text; }).join("\n"));
     if (a.honey > 0) lines.push("It would cost " + a.honey + " Honey Drops." + (a.honeySays ? " " + a.honeySays : ""));
     else if (a.honeySays) lines.push(a.honeySays);
-    lines.push("The risk is " + a.risk + " of 10" + (a.riskWord ? " (" + a.riskWord + ")" : "") + (a.riskSays ? ": " + a.riskSays : "") + ". What would you like to know? You can answer it any time by pressing my face at the top.");
+    lines.push((a.riskSays ? "The risk: " + a.riskSays + ". That is " : "The risk is ") + a.risk + " of 10" + (a.riskWord ? " (" + a.riskWord + ")" : "") + ". What would you like to know? You can answer it any time by pressing my face at the top.");
     return lines.join("\n\n");
   }
   function talk(id) {

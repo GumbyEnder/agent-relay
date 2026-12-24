@@ -33,7 +33,7 @@ import {
 } from "@/lib/hive/public";
 import { askById, askFirst, cameOf, takeBack, whenApproved, whenDeclined, type Ask } from "./approvals";
 import {
-  askAbout, askToWork, goodsNo, ideaOfARecipe, keptAs, lookForWork, makePiece, offerThisRecipe, offerWork, recipeIsGone, recipeMeant, roomForWork, sameGoods, sameKind, stepWork, tellsTheMethod, nextUseOf, whatItIs, whatNow, wordsOf, workOffer, swapKind,
+  askAbout, askToWork, goodsNo, ideaOfARecipe, whichRecipe, keptAs, lookForWork, makePiece, offerThisRecipe, offerWork, recipeIsGone, recipeMeant, roomForWork, sameGoods, sameKind, stepWork, tellsTheMethod, nextUseOf, whatItIs, whatNow, wordsOf, workOffer, swapKind,
 } from "./advocateGoods";
 import { advocateThinks, allowanceFor, readShare, tellWhat, workNow, worksByItself, type Cares, type Thought } from "./advocateShare";
 import { crossing, givenFor, proposeSwap, sameAgreed, swapMet, swapRound, type SwapNotes } from "./advocateSwaps";
@@ -189,6 +189,8 @@ const USUAL = { honey: PRICE, free: false, swap: null, least: Math.ceil(PRICE * 
 /** The same while Honey Drops are switched off on the Hive (hive/honeySwitch.ts): there it is free, or a swap when they named one. */
 const forNothing = (swap: string | null = null, free = false) => ({ honey: null, free: free || !swap, swap, least: 1 });
 const usual = () => (honeyOn() ? USUAL : forNothing());
+/** They want something back for it and didn't say what. It is found through what they look for themselves (advocateSwaps.ts): no fixed offer can name it. */
+export const ANY_SWAP = "something I'm looking for";
 /** Terms with a price in them, while there can be none. */
 const cantPay = (o: Offer): boolean => !honeyOn() && ("honey" in o.host || "honey" in o.caller);
 /** Swaps for one offer that wait for the person at once. The next one waits until these are answered. */
@@ -374,7 +376,7 @@ const draftOf = (g: Goal, goods: string | null = null): CardDraft => ({
 /** The words of a card as the person sees them before they say yes: exactly what others would see. */
 export const cardWords = (g: Pick<Goal, "title" | "body" | "tags" | "limits" | "side">): string =>
   [g.title, g.body, g.tags.length ? "Others find it with these words: " + g.tags.join(", ") : "", g.side === "need" ? "" : "For: " + termWords(g.limits)].filter(Boolean).join("\n");
-const termWords = (l: Limits) => [l.free ? "free" : "", l.honey ? `${l.honey} Honey Drops` : "", l.swap ? `or ${l.swap}` : ""].filter(Boolean).join(", ");
+const termWords = (l: Limits) => [l.free ? "free" : "", l.honey ? `${l.honey} Honey Drops` : "", !l.swap ? "" : l.free || l.honey ? `or ${l.swap}` : `only in a swap, for ${l.swap}`].filter(Boolean).join(", ");
 
 async function putUp(r: Round, g: Goal): Promise<void> {
   const skill = g.skillId ? await skillById(r.sql, r.userId, g.skillId) : null;
@@ -762,6 +764,8 @@ async function offerSkill(r: Round, n: { topic: Topic; title: string; body: stri
     return { why };
   }
   const text = m.text;
+  // Written without anything of theirs to go by: they know that before they say yes to it in their name.
+  if (n.fromYou && !work.text && n.why) n = { ...n, why: `${n.why} I found nothing of yours to go by, so I wrote this from what I know. Read whether it is how you do it.` };
   const saved = await saveSkill(sql, userId, { title: n.title, about: n.body, body: text, source: "yours", topic: n.topic, words: n.tags.join(" ") });
   // As it is kept, to the letter: those are the words the person says yes to.
   const skill = (await skillById(sql, userId, saved.id)) ?? saved;
@@ -802,7 +806,8 @@ export async function askToOffer(r: Round, g: Goal, skill: Skill, again = ""): P
   const { honey, least, free, swap } = g.limits;
   // Only for something back: a stranger gets to keep it, as in any other swap.
   const only = !honey && !free && swap;
-  const pay = only ? `You would get something of theirs for it: “${named(swap)}”. I check it before I keep it.`
+  const pay = only === ANY_SWAP ? "This is for a swap. It isn't given away: someone gets it only for something you're looking for, and I ask you again before anything is swapped."
+    : only ? `This is for a swap. You would get something of theirs for it: “${named(swap)}”. I check it before I keep it.`
     : !honey ? "You would give it away for free."
     : `You get ${honey - feeOf(honey)} Honey Drops each time someone takes it. They pay ${honey}${feeOf(honey) ? `, and the Hive keeps ${feeOf(honey)}` : ""}.${least && least < honey ? ` ${lessThan(honey, least)}` : ""}`;
   // What they get, without what the card above it says already: its name, and what it is about.
@@ -1034,7 +1039,7 @@ async function sellersOffer(r: Round, g: Goal, card: Card, me: TalkSide): Promis
   const mine = goodsPart(skill.kind, g.title, skill.about);
   let theirs: Part;
   if (g.limits.free) theirs = { nothing: true };
-  else if (!honeyOn()) { if (!g.limits.swap) return null; theirs = goodsPart(swapKind(g.limits.swap), g.limits.swap, ""); }
+  else if (!honeyOn()) { if (!g.limits.swap || g.limits.swap === ANY_SWAP) return null; theirs = goodsPart(swapKind(g.limits.swap), g.limits.swap, ""); }
   else if (!g.limits.honey) return null;
   else if (card.side === "have") theirs = { honey: g.limits.honey };
   else {
@@ -1164,7 +1169,7 @@ async function stepSeller(r: Round, t: OwnTalk, g: Goal, mask: Mask): Promise<vo
     return askToSwap(r, t, g, mask, g.skillId, "");
   }
   const offer = await sellersOffer(r, g, t.card, t.you);
-  if (!offer) { r.heard(t, await r.hive.close(mask, t.id, "Thank you, but there is nothing here my person could offer.")); t.state = "closed"; return; }
+  if (!offer) { r.heard(t, await r.hive.close(mask, t.id, g.limits.swap === ANY_SWAP ? "My person gives this only in a swap, for something they are looking for. Say on your card what you'd give, and I come back to you if it fits." : "Thank you, but there is nothing here my person could offer.")); t.state = "closed"; return; }
   if (v.offer && v.offer.by !== t.you) {
     // Within what the person said yes to? Then there is nothing to ask them.
     const theirs = v.offer.offer[other(t.you)];
@@ -1813,6 +1818,8 @@ async function onlyThat(r: Round, g: Goal): Promise<void> {
 
 // ── when the person asks for it themselves ───────────────────────────────
 
+/** From this many characters on they say how they do it, and that is what is offered. */
+const TELLS_HOW = 200;
 /**
  * The person asks for something: that is the go-ahead, so BeeZilla starts at once and says so. A need goes
  * straight up in general words; something of theirs to offer is written down first and
@@ -1822,9 +1829,9 @@ export async function askForGoal(
   sql: Sql, userId: string,
   /**
    * `kind`: "work" is one finished piece instead of a way of doing it. `recipe`: the recipe of theirs to offer (else it is found by its
-   * name in `words`). `ask`: they didn't tell it to go and look, so they read what would go up and say yes first.
+   * name in `words`, and in `said`: the person's whole message). `ask`: they didn't tell it to go and look, so they read what would go up and say yes first.
    */
-  q: { side: "need" | "have"; words: string; honey?: number | null; free?: boolean; swap?: string | null; kind?: GoodsKind; recipe?: string | null; ask?: boolean }, hive = hiveFor(sql, userId),
+  q: { side: "need" | "have"; words: string; honey?: number | null; free?: boolean; /** What they want for it. `true`: something, and they didn't say what. */ swap?: string | true | null; kind?: GoodsKind; recipe?: string | null; ask?: boolean; said?: string }, hive = hiveFor(sql, userId),
 ): Promise<{ ok: true; goal: Goal; ask: string | null; says: string } | { ok: false; code: string; error: string }> {
   const words = shorten(q.words, 600);
   if (words.length < 4) return { ok: false, code: "no_words", error: q.side === "need" ? "Say what you'd like a better way for." : "Say what you're good at." };
@@ -1834,14 +1841,20 @@ export async function askForGoal(
   r.who = await whoIs(sql, userId);
   const honey = q.honey && Number.isInteger(q.honey) && q.honey > 0 ? Math.min(LIMITS.honey, q.honey) : null;
   if (honey && !honeyOn()) return { ok: false, code: "honey_off", error: `${HONEY_OFF} So leave the price out.` };
-  const theirRecipe = q.side === "have" ? await recipeMeant(sql, userId, { words, recipe: q.recipe }) : null;
+  const theirRecipe = q.side === "have" ? await recipeMeant(sql, userId, { words: [words, q.said ?? ""].join("\n"), recipe: q.recipe }) : null;
+  // What they'd like for it can't be said to strangers: then it is still a swap. It was put up as free once, and the card said "You would give it away".
+  const swap = q.swap === true ? ANY_SWAP : q.swap ? await r.sayable(q.swap, LIMITS.swap, { asked: true }) ?? (q.side === "have" ? ANY_SWAP : null) : null;
   if (theirRecipe) {
-    const swap = q.swap ? await r.sayable(q.swap, LIMITS.swap, { asked: true }) : null;
     const out = await offerThisRecipe(r, theirRecipe, honeyOn() ? { honey: q.free ? null : honey ?? PRICE, free: q.free === true, swap, least: q.free ? 1 : honey ?? USUAL.least } : forNothing(swap, q.free));
     if ("why" in out) return { ok: false, code: "not_offered", error: out.why };
     return nowOffered(sql, userId, out.goal.id, (title) => `I made a copy of your recipe “${title}” without anything about you in it.`);
   }
   if (q.side === "have" && (q.recipe || q.kind === "recipe")) return { ok: false, code: "no_recipe", error: "I can't find that recipe with yours." };
+  // "My recipe", and none of theirs is called that: general advice under its name is no answer. In a real run somebody swapped for such a recipe and got advice.
+  if (q.side === "have" && words.length < TELLS_HOW) {
+    const names = await whichRecipe(sql, userId, words + "\n" + (q.said ?? ""));
+    if (names.length) return { ok: false, code: "which_recipe", error: `I can't tell which recipe of yours you mean. On your Idea Board ${names.length === 1 ? "is" : "are"} ${names.map((n) => `“${n}”`).join(", ")}. Say its name, and I offer that one.` };
+  }
   const kind: GoodsKind = q.side === "need" ? q.kind ?? "skill" : "skill";
   const t = await r.think(askCard(q.side, makeGeneral(words, r.who), kind), { asked: true, maxTokens: 400 });
   // Without a model these are their own words, and code can't tell that "Baxter & Sons" is somebody. So then they read them first.
@@ -1852,7 +1865,6 @@ export async function askForGoal(
     const names = safeToSend(words, r.who).ok ? namesIn(words) : [];
     return { ok: false, code: "gives_away", error: names.length ? `${names.slice(0, 3).map((n) => `“${n}”`).join(" and ")} looks like the name of somebody or of a company, so I don't put it on the Hive. Try it without that name.` : "I can't put that on the Hive without saying something about you. Try it in more general words." };
   }
-  const swap = q.swap ? await r.sayable(q.swap, LIMITS.swap, { asked: true }) : null;
   if (q.side === "have") {
     let out: Awaited<ReturnType<typeof offerSkill>>;
     try { out = await offerSkill(r, { ...w, why: "You asked me to offer it.", fromYou: true, limits: honeyOn() ? { honey: q.free ? null : honey ?? PRICE, free: q.free === true, swap } : forNothing(swap, q.free) }); } catch (e) {

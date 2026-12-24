@@ -92,7 +92,9 @@ async function toGive(r: Round, g: Goal): Promise<Give | "later" | null> {
   const offered = have ? await stillGiven(r, have.id, null) : null;
   if (offered) return offered;
   if (g.kind !== "work") return null;
-  for (const s of (await listSkills(r.sql, r.userId)).filter((x) => x.source === "yours" && x.kind === "skill").sort((a, b) => b.used - a.used).slice(0, 5)) {
+  // What they were asked to offer and didn't, isn't suggested another way: not the general text BeeZilla wrote for that, either.
+  const asked = new Set((await goalsOf(r.sql, r.userId)).filter((h) => onOffer(h) && h.state !== "on").map((h) => h.skillId));
+  for (const s of (await listSkills(r.sql, r.userId)).filter((x) => x.source === "yours" && x.kind === "skill" && !asked.has(x.id)).sort((a, b) => b.used - a.used).slice(0, 5)) {
     const whole = await skillById(r.sql, r.userId, s.id);
     if (whole && mayGive(r, whole) && !nearNeed({ title: whole.title, tags: [], topic: whole.topic }, g)) return { id: OWN + whole.id, title: whole.title, skill: whole };
   }

@@ -21,7 +21,7 @@ import {
 } from "./advocate";
 import { allowanceFor } from "./advocateShare";
 import { askCheck, askPickNeeds, askPiece, askWork, isTrue, listOf, methodFor, num, outOf100, type About } from "./advocateWords";
-import { askById, askFirst, decide, standingAnswers } from "./approvals";
+import { askById, askFirst, decide, standingAnswers, takeBack } from "./approvals";
 import { isFromHive, listBoardRecipes, recipeOrder, saveHiveRecipe, type BoardRecipe, type RecipeGraph, type RecipeNodeKind } from "./boardRecipes";
 import { HiveNo } from "./hiveSide";
 import { leavesNonsense, makeGeneral, privateInText, safeToSend, type Who } from "./privacyFirst";
@@ -229,18 +229,40 @@ export async function ideaOfARecipe(r: Round, limits: Pick<Limits, "honey" | "fr
   }
   return false;
 }
+const SAYS_RECIPE = /\b(?:recipes?|orchestrations?)\b/i;
+/** Words of offering something, which are no part of its name. */
+const NAMES_NONE = new Set(("the and for with recipe recipes orchestration orchestrations hive offer offers sell share trade swap swaps exchange return back get give only just please can could would will want like you beezilla " +
+  "how way ways method methods put someone somebody something anything others other people them their there this that from idea board own mine free").split(" "));
+/** They say that it is a recipe of theirs, and recipeMeant found none: the names of those they have, to ask which. */
+export async function whichRecipe(sql: Sql, userId: string, words: string): Promise<string[]> {
+  if (!SAYS_RECIPE.test(words)) return [];
+  return (await listBoardRecipes(sql, userId)).filter((b) => !isFromHive(b.id)).slice(0, 5).map((b) => named(b.name, 80));
+}
 /** "Offer my newsletter recipe": which one they mean, by its id or by its name. Null when they don't mean a recipe of theirs. */
 export async function recipeMeant(sql: Sql, userId: string, q: { words: string; recipe?: string | null }): Promise<BoardRecipe | null> {
-  if (!q.recipe && !/\b(?:recipes?|orchestrations?)\b/i.test(q.words)) return null;
   const all = await listBoardRecipes(sql, userId);
   if (q.recipe) return all.find((b) => b.id === q.recipe) ?? null;
-  const words = (s: string) => new Set((s.toLowerCase().match(/[\p{L}\d]{3,}/gu) ?? []).filter((w) => !/^(?:the|and|for|with|recipe|recipes|orchestration|hive|offer|sell|share|trade)$/.test(w)).map((w) => w.replace(/s$/, "")));
-  const said = words(q.words);
-  const fits = all.map((b) => { const name = [...words(b.name)]; return { b, n: name.length ? name.filter((w) => said.has(w)).length / name.length : 0 }; }).sort((x, y) => y.n - x.n);
-  return fits[0] && fits[0].n >= 0.5 && fits[0].n > (fits[1]?.n ?? 0) ? fits[0].b : null;
+  const says = SAYS_RECIPE.test(q.words);
+  const words = (s: string) => new Set((s.toLowerCase().match(/[\p{L}\d]{3,}/gu) ?? []).filter((w) => !NAMES_NONE.has(w)).map((w) => w.replace(/s$/, "")));
+  const said = words(q.words), mine = all.filter((b) => !isFromHive(b.id));
+  // "Offer my recipe", and there is one.
+  if (says && !said.size && mine.length === 1) return mine[0]!;
+  const fits = all.map((b) => { const name = [...words(b.name)]; return { b, n: name.length && (says || name.length > 1) ? name.filter((w) => said.has(w)).length / name.length : 0 }; }).sort((x, y) => y.n - x.n);
+  // Without the word "recipe" it has to have the whole name of one.
+  return fits[0] && fits[0].n >= (says ? 0.5 : 1) && fits[0].n > (fits[1]?.n ?? 0) ? fits[0].b : null;
 }
 export async function offerThisRecipe(r: Round, b: BoardRecipe, limits: Pick<Limits, "honey" | "free" | "swap" | "least">): Promise<{ goal: Goal } | { why: string }> {
   const open = (await goalsOf(r.sql, r.userId, ["asking", "on"])).find((g) => g.limits.from === b.id);
+  // "Only for a swap", while the question still says that it is given away: that question goes, and one with these terms comes.
+  if (open?.state === "asking" && (open.limits.free !== limits.free || open.limits.swap !== limits.swap || open.limits.honey !== limits.honey)) {
+    const skill = open.skillId ? await skillById(r.sql, r.userId, open.skillId) : null;
+    if (skill) {
+      if (open.approvalId) await takeBack(r.sql, r.userId, [open.approvalId], "You wanted other terms, so I ask you again.");
+      open.limits = { ...open.limits, ...limits };
+      await askToOffer(r, open, skill);
+      return { goal: (await goalsOf(r.sql, r.userId)).find((g) => g.id === open.id)! };
+    }
+  }
   return open ? { why: `I'm on that one already: “${open.title}”.` } : offerRecipe(r, b, { why: "You asked me to offer it.", fromYou: true, limits });
 }
 /** They deleted the recipe the offer is a copy of. */

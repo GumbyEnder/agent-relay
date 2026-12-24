@@ -19,7 +19,8 @@ const { setShare } = await import("../src/lib/buzzy/advocateShare");
 const { swapKind, swapWords } = await import("../src/lib/buzzy/advocateGoods");
 const { listSkills, saveSkill } = await import("../src/lib/buzzy/skills");
 const { listBoardRecipes, saveBoardRecipe } = await import("../src/lib/buzzy/boardRecipes");
-const { hiveStatusForTalk, noteForTalk } = await import("../src/lib/buzzy/hivePerson");
+const { hivePersonRoute, hiveStatusForTalk, noteForTalk } = await import("../src/lib/buzzy/hivePerson");
+const { doTheHive, termsSaid } = await import("../src/lib/buzzy/hiveTools");
 
 let failed = 0;
 const check = (name: string, ok: unknown, more: unknown = "") => {
@@ -38,6 +39,9 @@ const asks = (who: string) => waitingAsks(sql, who);
 const answer = async (who: string, category: string, what: "once" | "no" = "once") => { const a = (await asks(who)).find((x) => x.category === category); if (a) await answerAsk(sql, who, a.id, what); return a; };
 const card = async (who: string) => (await sql<{ terms: unknown }>`SELECT c.terms FROM hive_cards c JOIN buzzy_advocate_goals g ON g.card = c.id WHERE g.user_id = ${who} AND g.kind = 'work' AND g.side = 'need' AND c.status = 'open'`).map((c) => (typeof c.terms === "string" ? JSON.parse(c.terms) : c.terms) as { swap: string | null })[0];
 const told = async (who: string) => (await sql<{ says: string }>`SELECT says FROM buzzy_advocate_log WHERE user_id = ${who} AND what = 'nothing_to_give'`).map((x) => x.says);
+const status = async (who: string) => (await hiveStatusForTalk(sql, who)).lines.join(" | ");
+const note = async (who: string) => (await noteForTalk(sql, who)).map((l) => l.now).join(" | ");
+const page = async (who: string) => (await hivePersonRoute(sql, who, "GET", "", {}, new URLSearchParams())).body as { says: string; goals: Array<{ state: string }>; talks: Array<{ state: string }> };
 const PLAN = "# Seating plans that work\n\n## Steps\n1. Put the ones who must sit together first.\n2. Then those who mustn't.\n3. Fill up the rest by age, and leave two chairs free at the door.\n\n## Check\n- Does everybody know somebody at the table?\n- Can the ones who serve get past every chair?\n\n## Common mistakes\n- Starting with the head table, and squeezing in the others.\n- No chair left for the one who comes late.";
 const LINES = "# Lines for a market stall\n\n## Steps\n1. Smell and warmth first.\n2. Under nine words.\n3. Read it out loud, and cut what you stumble over.\n\n## Check\n- Would somebody stop for it?";
 
@@ -62,11 +66,22 @@ check("his BeeZilla asks whether to make it, for something of hers", !!make && /
 await round(finn); await round(eva); await round(eva);
 const swap = (await asks(eva)).find((x) => x.category === "swap");
 check("she is asked again, with every word that would leave", !!swap && swap.leaves[0]!.text.includes("those who mustn't"), swap ?? (await asks(eva)));
+check("while it waits, Talk says that it waits", /my question about it waits for you/.test(await status(eva)) && /waits for their yes or no/.test(await note(eva)), [await status(eva), await note(eva)]);
 await answer(eva, "swap");
+const [then, thenNote, thenPage] = [await status(eva), await note(eva), await page(eva)];
+check("right after her yes nothing says that the question still waits", !(await asks(eva)).length && /You said yes/.test(then) && !/waits/.test(then) && /they said yes just now/.test(thenNote) && !/waits/.test(thenNote), [then, thenNote]);
+check("nor does the page", !/question/.test(thenPage.says) && ![...thenPage.goals, ...thenPage.talks].some((x) => x.state === "asking"), thenPage);
 for (let i = 0; i < 5; i += 1) { await round(eva); await round(finn); }
 const [hers, his] = [await listSkills(sql, eva), await listSkills(sql, finn)];
 check("she has the finished piece", hers.some((s) => s.source === "hive" && s.kind === "work"), hers.map((s) => [s.source, s.kind, s.title]));
 check("and he has what she gave, once", his.filter((s) => s.source === "hive" && s.title === "Seating plans that work").length === 1, his.map((s) => [s.source, s.kind, s.title]));
+
+// Both people are told, each in their own Talk, when they ask and when they don't.
+const [evas, finns] = [await hiveStatusForTalk(sql, eva), await hiveStatusForTalk(sql, finn)];
+check("she is told that the piece is here, in a swap, and where it opens", /it's here\. You got something for “.*”, in a swap\. It is one finished piece\./.test(evas.lines.join(" | ")) && evas.got.length === 1 && !!evas.got[0]!.link.href, evas);
+check("he is told what he got for making it, and where it opens", /it's here\. You got something for a piece of work for someone on the Hive, in a swap\./.test(finns.lines.join(" | ")) && finns.got[0]?.title === "Seating plans that work" && !!finns.got[0].link.href, finns);
+check("and BeeZilla has it in mind for both, in every conversation", /came from the Hive and is theirs now, one finished piece/.test(await note(eva)) && /came from the Hive and is theirs now/.test(await note(finn)), [await note(eva), await note(finn)]);
+check("for neither of them a question is left, or something still said to be on its way", !(await asks(eva)).length && !(await asks(finn)).length && !/being handed over|waits for/.test(await status(eva) + await status(finn)), [await status(eva), await status(finn)]);
 
 // ── nothing that could be given, a no, and what is nobody else's business ─
 const gus = await person("gus_1");
@@ -103,8 +118,6 @@ const recipe = (name: string, extra = "") => ({
   },
 });
 const waits = async (who: string) => (await asks(who)).filter((x) => x.category === "swap");
-const status = async (who: string) => (await hiveStatusForTalk(sql, who)).lines.join(" | ");
-const note = async (who: string) => (await noteForTalk(sql, who)).map((l) => l.now).join(" | ");
 const NEWS = "News people read to the end";
 const long = swapWords("recipe", "My grandmother's recipe " + "and another word ".repeat(8));
 check("the name says that it is a recipe, also a long one, and one that has the word in it", swapKind(long) === "recipe" && long.length <= 100 && swapKind(swapWords("recipe", "Sourdough recipe")) === "recipe" && swapKind(swapWords("skill", "Sourdough recipe")) === "skill", long);
@@ -155,6 +168,67 @@ for (let i = 0; i < 3; i += 1) { await round(pia); await round(omar); }
 check("it changed hands", (await listSkills(sql, pia)).some((s) => s.source === "hive"), await asks(pia));
 check("asked in Talk, BeeZilla says that somebody took it", /Someone there took it/.test(await status(omar)) && !/Nobody is asking/.test(await status(omar)), await status(omar));
 check("and it has that in mind in every conversation", /someone there took it/.test(await note(omar)), await note(omar));
+
+// ── a recipe of hers, only for a swap ────────────────────────────────────
+const say = (who: string, message: string, args: Record<string, unknown>, more: { lastReply?: string } = {}) => doTheHive(sql, who, args, { message, starts: true, ...more });
+const offerOf = async (who: string) => (await asks(who)).find((x) => x.category === "offer");
+const nora = await person("nora_1");
+await saveBoardRecipe(sql, nora, recipe("How to run a day at a market stall"));
+await saveBoardRecipe(sql, nora, recipe(NEWS));
+const T: Array<[string, string, unknown]> = [
+  ["Offer my logo method on the Hive for a swap", "a swap", { swap: true }], ["Offer my logo method on the Hive, but don't give it away for free, I want something back", "", { swap: true }],
+  ["Offer my logo method for free or in exchange for shop photos", "shop photos", { swap: "shop photos", free: true }], ["Offer my logo method on the Hive for free, no swap", "", {}],
+  ["Offer my logo method on the Hive", "a month of free work", {}], ["Offer my logo method on the Hive", "a logo method", {}], ["Swap my logo method for a week plan", "a week plan", { swap: "a week plan" }],
+];
+for (const [m, back, want] of T) check(`the terms are theirs: “${m}”${back ? `, and the model says “${back}”` : ""}`, JSON.stringify(termsSaid(m, back, "logo method")) === JSON.stringify(want), termsSaid(m, back, "logo method"));
+const free = await say(nora, "Offer my recipe for running a day at a market stall on the Hive", { action: "offer", what: "running a day at a market stall" });
+check("with no terms said it is for free, and Talk says so", /offered for free/.test(free.message) && /give it away for free/.test((await offerOf(nora))?.why ?? ""), [free, await offerOf(nora)]);
+const swapOnly = await say(nora, "No, offer my market stall recipe on the Hive only for a swap, not for free", { action: "offer", what: "running a day at a market stall" });
+const noras = await offerOf(nora);
+check("only for a swap: the card says that it is a swap, and nothing of giving away", !swapOnly.errorCode && /This is for a swap/.test(noras?.why ?? "") && !/for free/.test(noras?.why ?? "") && !/For: free/.test(noras?.leaves[0]?.text ?? ""), [swapOnly, noras]);
+check("that question took the place of the other one", (await asks(nora)).length === 1, await asks(nora));
+check("and what is handed over is her own recipe, not general advice", /Pick three stories/.test(noras?.leaves[1]?.text ?? "") && /best one first/.test(noras?.leaves[1]?.text ?? ""), noras?.leaves);
+check("the card on the Hive says so in plain words", /For: only in a swap, for something I'm looking for/.test(noras?.leaves[0]?.text ?? ""), noras?.leaves[0]);
+const asked = await say(nora, "What waits for me on the Hive?", { action: "status" });
+check("the risk is said in words first, and then as a number", /The risk: strangers read these words and can keep them\. Your name isn't on them \(6 of 10, a medium risk\)\./.test(asked.message) && !/fair risk/.test(asked.message), asked);
+const terms = await say(nora, "Only for a swap", { action: "answer", yes_or_no: "yes" }, { lastReply: noras!.title });
+check("“only for a swap” is no yes to a question about offering: nothing goes up, and Talk says how to ask", terms.errorCode === "other_terms" && (await asks(nora)).length === 1, terms);
+check("Talk says it too", /only for a swap/.test(swapOnly.message), swapOnly);
+const named = await person("nell_1");
+await saveBoardRecipe(sql, named, recipe("How to run a day at a market stall"));
+await say(named, "Offer my way to run a day at a market stall on the Hive, in return for a bread label", { action: "offer", what: "a method for market days", in_return: "a bread label" });
+check("its whole name is enough, without the word recipe, and what she wants for it is on the card", /Pick three stories/.test((await offerOf(named))?.leaves[1]?.text ?? "") && /for a swap\. You would get something of theirs for it: “a bread label”/.test((await offerOf(named))?.why ?? ""), await offerOf(named));
+const which = await say(nora, "Offer my sourdough recipe on the Hive", { action: "offer", what: "baking sourdough" });
+check("a recipe that isn't there: she is asked which, and nothing is written under its name", which.errorCode === "which_recipe" && which.message.includes(`“${NEWS}”`) && (await asks(nora)).length === 1 && !(await listSkills(sql, nora)).some((x) => /sourdough/i.test(x.title)), which);
+
+await answer(nora, "offer"); await round(nora);
+await A.askForGoal(sql, nora, { side: "need", kind: "work", words: "ten short lines for a stall that sells jam" });
+await round(nora); await answer(nora, "swap"); await round(nora); await round(nora);
+const omer = await person("omer_1", { title: "Lines for a jam stall", body: LINES }, 10);
+await round(omer); await answer(omer, "do_work"); await round(omer); await round(nora); await round(nora);
+await answer(nora, "swap");
+for (let i = 0; i < 5; i += 1) { await round(nora); await round(omer); }
+const omers = await listBoardRecipes(sql, omer);
+check("he gets that recipe, step by step, and she her lines", omers.length === 1 && /How to run a day/.test(omers[0]!.name) && omers[0]!.graph.nodes.some((n) => /best one first/.test(n.body)) && (await listSkills(sql, nora)).some((x) => x.source === "hive" && x.kind === "work"), [omers.map((b) => b.name), await status(nora), await asks(nora), await asks(omer)]);
+
+// She said no to offering what BeeZilla wrote down for her: then it isn't given in a swap either, before a recipe of hers.
+const una = await person("una_1");
+await A.askForGoal(sql, una, { side: "have", words: "how I run a day at a market stall", free: true });
+check("written with nothing of hers to go by, and the card says so", /wrote this from what I know/.test((await offerOf(una))?.why ?? ""), await offerOf(una));
+await answer(una, "offer", "no"); await round(una);
+await saveBoardRecipe(sql, una, recipe(NEWS));
+await A.askForGoal(sql, una, { side: "need", kind: "work", words: "a short poem about jam for a stall" });
+await round(una);
+check("what she'd give is her recipe", (await waits(una))[0]?.leaves[0]?.text === `${NEWS}, as a recipe`, await asks(una));
+
+// ── Honey Drops, while they are off ──────────────────────────────────────
+const vic = await person("vic_1");
+const sell = await say(vic, "Sell my way of folding napkins on the Hive for 10 Honey Drops", { action: "offer", what: "folding napkins" });
+check("for a price: nothing goes up, for free or otherwise, and it is said that they are switched off", sell.errorCode === "honey_off" && /switched off/.test(sell.message) && !(await asks(vic)).length, sell);
+const pays = await say(vic, "Find me a better way to iron shirts on the Hive, I'd pay 20 Honey Drops", { action: "find", what: "ironing shirts" });
+check("somebody who'd pay hears it too, and the search starts", !pays.errorCode && /switched off/.test(pays.message), pays);
+check("whatever they ask about it", /switched off/.test((await say(vic, "Could they have 20 Honey Drops for it?", { action: "status" })).message));
+check("and nobody hears it who didn't speak of them", !/switched off/.test((await say(vic, "Anything new on the Hive?", { action: "status" })).message));
 
 model.close();
 console.log(failed ? `\n${failed} failed` : "\nall good");
