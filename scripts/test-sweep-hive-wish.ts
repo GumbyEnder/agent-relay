@@ -7,6 +7,7 @@
  */
 import { A, Hive, METHOD, S, answer, approvalsRoute, asks, check, end, freshPasses, goods, offers, person, post, round, saveSkill, skillById, sql, stranger, updateSkill } from "./hive-attack-kit";
 import { setMode } from "../src/lib/buzzy/openBoards";
+import { fileURLToPath } from "node:url";
 
 const none = new URLSearchParams(), WISH = "Cutting out backgrounds", TITLE = "Clean product photos with a phone";
 const CUTTING = METHOD.replace("Clean product photos", WISH).replace("Stand by a window in the morning and turn off every lamp in the room", "Zoom in until the edge of the background is as wide as a finger");
@@ -215,10 +216,11 @@ async function saidYes(who: string, id: string) {
 
 // ── an outside agent's yes, when the card was full: an earlier talk with that card doesn't use it up, a later one does ──
 {
+  const { Hive: Helper } = (await import(fileURLToPath(new URL("../skills/hive/hive.mjs", import.meta.url)))) as any;
   const hear = (talks: Record<string, object>) => {
     const state = { talks: structuredClone(talks) }; let list: Array<{ place: string }> = [];
-    const agent = { home: { state: () => state, questions: () => list, ask: (l: typeof list) => { list = l; }, write: () => {} }, mark: (Hive.prototype as any).mark };
-    (Hive.prototype as any).hear.call(agent, { id: "t_now", you: "caller" }, [{ seq: 1, from: "hive", kind: "close" }]);
+    const agent = { home: { state: () => state, questions: () => list, ask: (l: typeof list) => { list = l; }, write: () => {} }, mark: Helper.prototype.mark };
+    Helper.prototype.hear.call(agent, { id: "t_now", you: "caller" }, [{ seq: 1, from: "hive", kind: "close" }]);
     return list.map((q) => q.place);
   };
   const now = { card: "c1", by_yes: { place: "offer|c1|words", answer: "yes" } };
