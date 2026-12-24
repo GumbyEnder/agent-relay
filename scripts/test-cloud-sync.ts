@@ -44,6 +44,9 @@ import { DELETION_STATEMENTS } from "../src/lib/buzzy/portability";
 import { patchSession } from "../src/lib/buzzy/sessionList";
 import { summarizeSessionNow } from "../src/lib/buzzy/sessions";
 
+// The computer keeps its key only where there is a real secret to lock it with (test-sweep-key-seal.ts).
+process.env.BZ_KEY_SEAL_SECRET = "test-only-seal-secret-for-cloud-sync";
+
 let pass = 0, fail = 0;
 const ok = async (name: string, fn: () => Promise<void> | void) => {
   try { await fn(); pass++; console.log(`  ok   ${name}`); }

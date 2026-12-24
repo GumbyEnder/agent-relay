@@ -17,7 +17,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { getSql, type Sql } from "@/lib/db";
-import { openSecret, sealSecret } from "./userKeys";
+import { canSeal, noSealWords, openSecret, sealSecret } from "./userKeys";
 import { cleanWhiteboard, getWhiteboard, ownsBoard, saveWhiteboard } from "./whiteboards";
 import { saveOrchestrationGraph } from "./graphs";
 import { ORCH_SCHEMA } from "./orchestration";
@@ -131,6 +131,8 @@ export async function startLink(sql: Sql, userId: string, deps: Deps = {}, name?
   if (!base) return refuse(500, "no_cloud", "This computer doesn't know where BeeZilla's cloud is (BZ_SYNC_CLOUD_URL).");
   const link = await readLink(sql, userId);
   if (linkKey(link)) return refuse(409, "already_linked", `This computer is already linked${link?.cloud_email ? " to " + link.cloud_email : ""}.`);
+  // Linking ends with a key kept here: with nothing to lock it with, the cloud is asked for nothing.
+  if (!canSeal()) return refuse(409, "no_seal_secret", noSealWords());
   const r = await call(deps, base, "/api/buzzy/sync/device/start", { json: { name: computerName(name) } });
   if (r.status !== 200 || !r.body?.ok) return refuse(r.status || 502, r.body?.code || "cloud_unreachable", r.body?.error || "The cloud couldn't be reached.");
   const { deviceCode, userCode, verifyUrl, expiresIn } = r.body as { deviceCode: string; userCode: string; verifyUrl: string; expiresIn: number };
@@ -149,6 +151,8 @@ export async function checkLink(sql: Sql, userId: string, deps: Deps = {}) {
   if (linkKey(link)) return { ok: true as const, linked: true, email: link!.cloud_email };
   const deviceCode = link?.pending_code_sealed ? openSecret(link.pending_code_sealed) : null;
   if (!link || !deviceCode) return { ok: true as const, linked: false, waiting: false };
+  // The cloud hands the key over once, so it is not asked for until it can be kept.
+  if (!canSeal()) return { ok: true as const, linked: false, waiting: false, note: noSealWords() };
   const r = await call(deps, link.cloud_url, "/api/buzzy/sync/device/key", { json: { deviceCode } });
   if (r.status === 428) return { ok: true as const, linked: false, waiting: true };
   if (r.status !== 200 || !r.body?.ok) {
