@@ -634,6 +634,11 @@
       // as the recipes shelf (15239) — static at every width; the recipes shelf is
       // long, the book list is not, but neither needs the head pinned over it.
       "html.bz-on-video-book .bz-head{position:static}",
+      // Getting started (issue #874) shows one thing at a time and has its own box to talk in, so the
+      // rest of the site waits while it is on: Talk's header, the row of places, the helpers down the
+      // side and the gear. The name row stays, and so does the live-mic pill when a microphone is on.
+      "html.bz-on-getting-started :is(#bzHead,#bzNav,#bzAgents,#bzGear,#bzSettings){display:none!important}",
+      "html.bz-on-getting-started{padding-left:0!important}",
       // Memory, on a phone: the head is 441px of a 664px screen (the composer's wrapped
       // second row, See board, the search's status line, the twelve-link places row), and
       // the tree — the whole point of the page — started at y=657 with its first row at
@@ -1898,6 +1903,8 @@
     // other page had: 441px at 390x664, leaving an 84px band — the tree could not be
     // reached, only scrolled 84px at a time (see the bz-on-memory rule in style()).
     document.documentElement.classList.toggle("bz-on-memory", section() === "memory");
+    // Getting started: nothing but the step you are on (the rule is in style() above).
+    document.documentElement.classList.toggle("bz-on-getting-started", section() === "getting-started");
     // The website's header (#bzHead: Talk to BeeZilla, the search, the row of places)
     // is on every page that has it, so the old link row up here hides there too.
     document.documentElement.classList.toggle("bz-has-head", !!document.getElementById("bzHead"));
@@ -2262,6 +2269,11 @@
       '<div class="bzs-h" role="heading" aria-level="3">Planner</div>',
       '<div class="bzs-row"><span class="bzs-muted">What BeeZilla repeats, and when</span><a class="bzs-link" href="/buzzy/planner">Open</a></div>',
       "</div>",
+      // Getting started, for whoever skipped it or wants to look again (gettingStarted.ts opens it by
+      // itself only once, and only for somebody new).
+      '<div class="bzs-sec" data-bzs="start">',
+      '<div class="bzs-row"><span class="bzs-muted">How BeeZilla works, step by step</span><a class="bzs-link" href="/buzzy/getting-started">Getting started</a></div>',
+      "</div>",
       // Every option and setting on one page, with a search, for when one isn't where you looked.
       '<div class="bzs-sec" data-bzs="all">',
       '<div class="bzs-row"><span class="bzs-muted">Can’t find a setting?</span><a class="bzs-link" href="/buzzy/options">All options</a></div>',
@@ -2354,6 +2366,7 @@
       // broken promise (QA of 8a81b5ec, room 14107 §1 nit a — the other personal
       // sections were hidden here and this one was missed).
       sec("planner").hidden = !on;
+      sec("start").hidden = !on;
       sec("all").hidden = !on;
     }
     function paintAccount(name, email) {

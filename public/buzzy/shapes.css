@@ -200,9 +200,11 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
    button, a link, a box round a field). A row with no room left goes on below, and its first part keeps its
    indent, so it still reads as going on. bz-chain-even gives every part the same width; --bz-chain-tip on
    the row is how deep the points are. The rule for when to use it: docs/BEEZILLA-SCREEN-RULES.md. */
+/* How deep, how far apart and whether it may wrap is the row's own to say: zero specificity, because this
+   sheet is loaded after a page's own. */
+:where(.bz-chain) { --bz-chain-tip: 14px; --bz-chain-gap: 4px; flex-wrap: wrap; row-gap: 6px; }
 .bz-chain {
-  --bz-chain-tip: 14px; --bz-chain-gap: 4px;
-  display: flex; flex-wrap: wrap; align-items: stretch; row-gap: 6px;
+  display: flex; align-items: stretch;
   padding-inline-start: calc(var(--bz-chain-tip) - var(--bz-chain-gap));
 }
 .bz-chain > * {

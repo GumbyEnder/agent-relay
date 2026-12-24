@@ -12,8 +12,9 @@
 body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 #bzStart { max-width: 1260px; margin: 0 auto; padding: 1.25rem 1.5rem 2rem; }
 .gs [hidden] { display: none !important; }
-.gs h1, .gs h2, .gs p { margin: 0; }
-.gs button { font: inherit; cursor: pointer; }
+.gs :is(h1, h2, h3, p) { margin: 0; }
+/* (Zero specificity for .gs, so a button's own size and weight below win.) */
+:where(.gs) button { font: inherit; cursor: pointer; }
 .gs a { color: var(--gs-yellow); }
 
 /* ── the steps, across the top ── */
@@ -27,6 +28,7 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 .gs-steps > button.is-done { background: #3A2E05; color: #FFD95A; }
 .gs-steps > button.is-done:hover { background: #4B3B06; }
 .gs-steps > button.is-now { background: var(--gs-yellow); color: #121212; font-weight: 800; }
+.gs-num { font-variant-numeric: tabular-nums; }
 .gs-steps svg { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 3; }
 .gs-count { display: none; }
 
@@ -39,8 +41,9 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 .gs-idea.is-wide { grid-template-columns: minmax(0, 1fr); margin: 0; gap: 1.1rem; }
 .gs-face { display: block; width: 100%; max-width: 13.5rem; height: auto; }
 .gs-kicker { color: var(--gs-yellow); font-weight: 700; font-size: 1.0625rem; margin-bottom: .5rem !important; }
-.gs h1 { font-size: clamp(1.9rem, 1.2rem + 2.1vw, 2.75rem); line-height: 1.12; font-weight: 800; letter-spacing: -.02em; color: #fff; text-wrap: balance; }
-.gs h1:focus { outline: none; }
+/* (The download page dresses its own h2 as a small grey heading: none of that here.) */
+.gs .gs-title { border: 0; padding: 0; text-transform: none; font-size: clamp(1.9rem, 1.2rem + 2.1vw, 2.75rem); line-height: 1.12; font-weight: 800; letter-spacing: -.02em; color: #fff; text-wrap: balance; }
+.gs .gs-title:focus, .gs-ask h3:focus { outline: none; }
 .gs-words { display: grid; gap: .9rem; margin-top: 1.1rem; font-size: 1.25rem; line-height: 1.5; max-width: 36rem; }
 .gs-idea.is-wide .gs-words { margin-top: .7rem; max-width: 46rem; }
 .gs-words strong { color: #fff; }
@@ -103,7 +106,7 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 
 /* Open's question: green, as everywhere (privacy.css). Nothing is shared before its Yes. */
 .gs-ask { padding: 1.1rem 1.3rem 1.2rem; background: #0E1A13; border: 2px solid #2E9E5B; }
-.gs-ask h2 { font-size: 1.35rem; color: #fff; line-height: 1.25; }
+.gs-ask h3 { font-size: 1.35rem; color: #fff; line-height: 1.25; }
 .gs-ask p { margin-top: .5rem; }
 .gs-ask .gs-foot { margin-top: 1rem; flex-wrap: wrap; }
 .gs-ask .gs-yes { background: #45B874; color: #121212 !important; }
@@ -125,11 +128,20 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 .gs-note { padding: .8rem 1.1rem; background: #1D1804; border-left: 4px solid var(--gs-yellow); color: #F4E6B4; font-size: 1.0625rem; }
 .gs-bad { color: #FF9C93; font-weight: 600; }
 
+/* a key of their own, in the step itself */
+.gs-key { display: grid; gap: .8rem; padding: 1.1rem 1.3rem 1.2rem; background: var(--gs-panel); border: 1px solid var(--gs-line); }
+.gs-key label { display: grid; gap: .3rem; }
+.gs-key label > span { color: #fff; font-weight: 600; font-size: 1.0625rem; }
+.gs-key :is(input, select) { width: 100%; min-width: 0; min-height: 50px; background: #1D1D1D; color: #fff; border: 1px solid #5A5A5A; font: inherit; font-size: 1.0625rem; padding-inline: 1.1rem; }
+.gs-key input::placeholder { color: #A8A8A8; }
+.gs-key .gs-foot { flex-wrap: wrap; }
+
 /* ── the Hive in one picture: other people's BeeZillas, numbers instead of names, honey between them ── */
 .gs-comb { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); max-width: 44rem; width: 100%; margin: .2rem auto; padding: 0; list-style: none; }
-.gs-cell { grid-column: span 2; aspect-ratio: .866; display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 0 4px; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); background: var(--gs-quiet); text-align: center; }
+.gs-cell { grid-column: span 2; align-self: start; aspect-ratio: .866; display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 0 4px; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); background: var(--gs-quiet); text-align: center; }
 .gs-cell:nth-child(6) { grid-column: 2 / span 2; }
-.gs-cell:nth-child(n+6) { margin-top: calc(-25% / .866 * .866); }
+/* The second row sits in the notches of the first: a quarter of a cell's height, which is 28.87% of its width. */
+.gs-cell:nth-child(n+6) { margin-top: calc(-28.87% + 4px); }
 .gs-cell img { width: 62%; height: auto; }
 .gs-cell span { font-size: 1rem; line-height: 1.2; font-weight: 650; color: #E8E8E8; font-variant-numeric: tabular-nums; }
 .gs-cell.is-you { background: var(--gs-yellow); }
@@ -162,7 +174,7 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 .gs-qs button { min-height: 44px; border: 0; background: #242424; color: #F2F2F2; font-size: 1.0625rem; line-height: 1.3; text-align: left; white-space: normal; }
 .gs-qs button:hover { background: #343434; }
 .gs-box { margin-top: auto; flex-wrap: nowrap; --bz-chain-tip: 12px; }
-.gs-box > * { min-height: 52px; border: 0; }
+.gs .gs-box > * { min-height: 52px; border: 0; }
 .gs-box .gs-mic { flex: 0 0 auto; gap: .45rem; background: #3A2E05; color: #FFD95A; font-weight: 700; font-size: 1.0625rem; }
 .gs-box .gs-mic:hover { background: #4B3B06; }
 .gs-mic svg, .gs-send svg, .gs-mic-go svg { width: 1.35rem; height: 1.35rem; fill: currentColor; }
@@ -175,21 +187,30 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 .gs-box .gs-send:hover { background: var(--gs-yellow); color: #121212; }
 .gs-hint { min-height: 1.5em; margin-top: .45rem !important; font-size: 1rem; color: var(--gs-soft); }
 
+/* ── the three pages on the download page ── */
+.gs-three .gs-steps { margin-bottom: 1.4rem; }
+.gs-three .gs-step { min-height: 0; }
+.gs-three .gs-idea { margin: 0; grid-template-columns: 9.5rem minmax(0, 1fr); gap: 1.5rem; }
+.gs-three .gs-title { font-size: clamp(1.6rem, 1.1rem + 1.6vw, 2.1rem); }
+.gs-three .gs-foot { flex-wrap: wrap; }
+.gs-three .gs-go { min-width: 10rem; }
+
 /* ── narrower: the box goes under the step ── */
 @media (max-width: 1080px) {
-  .gs-body, .gs-body.is-alone { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
-  .gs-step { min-height: 0; }
-  .gs-idea { margin: 0; }
-}
-@media (max-width: 760px) {
-  #bzStart { padding: .8rem 1rem 6.5rem; }
+  /* No room for seven names: only the step you are on says its name, the others their number. */
   .gs-top { display: grid; grid-template-columns: 1fr auto; gap: .5rem .8rem; margin-bottom: 1.2rem; }
   .gs-count { display: block; align-self: center; font-size: 1.0625rem; color: var(--gs-soft); }
   .gs-steps { grid-column: 1 / -1; grid-row: 2; --bz-chain-tip: 10px; --bz-chain-gap: 3px; flex-wrap: nowrap; }
   .gs-steps > button { flex: 1 1 0; min-width: 0; min-height: 46px; padding-inline: calc(var(--bz-tip) + 1px); }
   .gs-steps > button.is-now { flex: 1 0 auto; padding-inline: calc(var(--bz-tip) + .45rem); }
   .gs-steps > button:not(.is-now) .gs-name { display: none; }
-  .gs-idea { grid-template-columns: minmax(0, 1fr); gap: .9rem; }
+  .gs-body, .gs-body.is-alone { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+  .gs-step { min-height: 0; }
+  .gs-idea { margin: 0; }
+}
+@media (max-width: 760px) {
+  #bzStart { padding: .8rem 1rem 6.5rem; }
+  .gs-idea, .gs-three .gs-idea { grid-template-columns: minmax(0, 1fr); gap: .9rem; }
   .gs-face { max-width: 7.5rem; }
   .gs-words { font-size: 1.1875rem; margin-top: .8rem; }
   .gs-modes { --bz-chain-tip: 14px; row-gap: 8px; }
@@ -200,13 +221,18 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
   .gs-shares > button { padding-inline: calc(var(--bz-tip) + 1px); font-size: 1.125rem; min-height: 56px; }
   .gs-pick, .gs-info { gap: .8rem; }
   .gs-pick img, .gs-info img { width: 48px; height: 48px; }
-  .gs-comb { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  /* three, two, three: the ninth cell has no place in that */
+  .gs-comb { grid-template-columns: repeat(6, minmax(0, 1fr)); max-width: 25rem; }
+  .gs-cell { margin-inline: 3px; }
   .gs-cell:nth-child(6) { grid-column: span 2; }
+  .gs-cell:nth-child(4) { grid-column: 2 / span 2; }
+  .gs-cell:nth-child(n+4) { margin-top: calc(-28.87% + 4px); }
+  .gs-cell:nth-child(9) { display: none; }
   /* The way on stays under the thumb: Back, Talk and the big one. */
-  .gs-step > .gs-foot { position: fixed; z-index: 30; inset: auto 0 0; margin: 0; padding: .6rem 1rem calc(.6rem + env(safe-area-inset-bottom)); gap: .6rem; background: #0A0A0A; border-top: 1px solid var(--gs-line); }
-  .gs-step > .gs-foot .gs-go { flex: 1 1 auto; min-width: 0; min-height: 56px; font-size: 1.2rem !important; }
-  .gs-step > .gs-foot .gs-side { flex: 0 0 auto; min-height: 56px; }
-  .gs-step > .gs-foot .gs-mic-go { display: inline-flex; background: #3A2E05; color: #FFD95A !important; }
+  #bzStart .gs-step > .gs-foot { position: fixed; z-index: 30; inset: auto 0 0; margin: 0; padding: .6rem 1rem calc(.6rem + env(safe-area-inset-bottom)); gap: .6rem; background: #0A0A0A; border-top: 1px solid var(--gs-line); }
+  #bzStart .gs-step > .gs-foot .gs-go { flex: 1 1 auto; min-width: 0; min-height: 56px; font-size: 1.2rem !important; }
+  #bzStart .gs-step > .gs-foot .gs-side { flex: 0 0 auto; min-height: 56px; }
+  #bzStart .gs-step > .gs-foot .gs-mic-go { display: inline-flex; background: #3A2E05; color: #FFD95A !important; }
   .gs-log { max-height: none; }
 }
 @media (max-width: 380px) {

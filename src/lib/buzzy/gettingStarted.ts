@@ -358,7 +358,7 @@ export function choiceIn(step: StepId, words: unknown): Heard {
   }
   if (step === "ai") {
     const ai = aiIn(what);
-    if (ai) return { choice: { do: "ai", pick: ai }, says: ai === "own" ? "Put your key in the window that just opened." : "BeeZilla's own AI it is.", ...then };
+    if (ai) return { choice: { do: "ai", pick: ai }, says: ai === "own" ? "Put your key in the box that just opened." : "BeeZilla's own AI it is.", ...then };
   }
   return none;
 }
