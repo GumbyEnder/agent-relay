@@ -185,7 +185,7 @@ import {
 } from "./turnTrace";
 import { buildVoiceWebContext } from "./voiceTools";
 import { asksTheLiveWorldThisTurn, personWordsOutsidePaste } from "./webPrepass";
-import { selectTools, opensToolSurface, webToolsRanThisTurn } from "./toolSelect";
+import { selectTools, opensToolSurface, webToolsRanThisTurn, prepassToolLog } from "./toolSelect";
 import { touchSession, maybeSummarizeSession } from "./sessions";
 import { agentPromptParts, readyAgents, ROSTER_LINES, type AgentTurn, type ReadyAgent } from "./agents";
 import {
@@ -3743,6 +3743,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // The pre-pass runs before the loop, so it is round 0 of this turn.
       noteToolCall(trace, { tool: call.tool, round: 0, ok: call.ok, code: call.errorCode ?? null, ms: call.ms ?? null, gate: "always" });
     }
+    // CR-879 (#879): research the pre-pass fired is research THIS turn did.
+    // These calls used to reach only the tool_calls table and the trace, while
+    // response.tools was assembled from the model loop's log alone — so a turn
+    // the pre-pass grounded (evidence in the prompt, citations earned from
+    // pages read) still reported tools=[] and was indistinguishable from one
+    // answered from memory. Push them into the same log: a grounded answer
+    // reports what it ran, and an empty tool list then really means nothing did.
+    toolLog.push(...prepassToolLog(webCtx.calls));
     webSpan.done(webCtx.citedUrl ? `Read ${String(webCtx.citedUrl).slice(0, 140)}` : webCtx.block ? "Search results added to what the model reads" : "Nothing useful came back");
     if (webCtx.block) messages[0] = { role: "system", content: String(messages[0].content) + webCtx.block };
   }
