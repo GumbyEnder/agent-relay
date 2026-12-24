@@ -10208,6 +10208,14 @@
     // the browser can (Chrome, Edge, Safari), or a recording read by BeeZilla's own
     // transcription (Brave, Firefox, the desktop app).
     var dictation = null;
+    // The browser's speech service sends the sound to the browser's maker: only once the account has
+    // answered that it is not in Lockdown (privacy.js). Otherwise BeeZilla writes the words out.
+    function browserMayListen() {
+      return !!window.bzPrivacySure && window.bzPrivacySure() && window.bzPrivacy() !== "lockdown";
+    }
+    window.addEventListener("bz:privacy", function () {
+      if (dictation && dictation.leave && !browserMayListen()) dictation.leave();
+    });
     function stopDictation() {
       var d = dictation;
       dictation = null;
@@ -10244,7 +10252,7 @@
       // "network" at once and nothing is heard (owner, 2026-12-08: "You should be able to voice
       // dictate to the chat"). There, and wherever that service fails, the words are recorded and
       // written out by BeeZilla instead (/api/buzzy/transcribe).
-      var noService = !!navigator.brave;
+      var noService = !!navigator.brave || !browserMayListen();
       if (SR && !noService) {
         var rec;
         try { rec = new SR(); } catch (_) { rec = null; }
@@ -10270,7 +10278,16 @@
             stopDictation();
           };
           rec.onend = function () { if (dictation && dictation.rec === rec) stopDictation(); };
-          dictation = { rec: rec, btn: btn, named: named };
+          // Lockdown chosen while they speak: the words so far stay, and the rest is recorded.
+          var leave = function () {
+            var was = dictation;
+            dictation = null;
+            rec.onresult = rec.onerror = rec.onend = null;
+            try { rec.abort(); } catch (_) { /* already stopped */ }
+            base = live().value;
+            record(was.btn);
+          };
+          dictation = { rec: rec, btn: btn, named: named, leave: leave };
           try { rec.start(); return; } catch (_) { dictation = null; }
         }
       }

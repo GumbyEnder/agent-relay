@@ -38,6 +38,7 @@ import { chatCompletion, transportKind } from "./llm";
 import { generateImage, artConfigured, imageModel } from "./art";
 import { pictureDataUrl } from "./pictureChange";
 import { voiceCompletion, voiceAvailable } from "./voice";
+import { lockdownNow } from "./lockdown";
 import { gatedMusic, musicAvailable } from "./music";
 import { checkQuota, recordUsage, getEntitlement, PLANS } from "./entitlements";
 import { lookAtPicture } from "./vision";
@@ -62,7 +63,7 @@ import { originalSpeakerIds, quoteRemaining, validOriginalDialogue } from "./vid
 // ── The row ───────────────────────────────────────────────────────────────────────────────────
 
 export type BookStatus = "running" | "held" | "stopped" | "done" | "failed";
-export type HeldFor = "budget" | "quota" | "answer" | "provider";
+export type HeldFor = "budget" | "quota" | "answer" | "provider" | "lockdown";
 
 export interface BookRow {
   id: string;
@@ -408,6 +409,7 @@ export function statusLine(row: BookRow): string {
   if (row.status === "held") {
     const why = row.held_for === "budget"
       ? `waiting for your budget (the rest costs about ${dollars(restCost(row))})`
+      : row.held_for === "lockdown" ? "paused while Lockdown is on; I'll carry on when it is off"
       : row.held_for === "quota" ? "today's picture or music limit is used up; I'll carry on when it resets"
       : row.held_for === "provider" ? (d.pictureFailures ?? 0) >= 2 ? PICTURE_PAUSE : `${makerWords(d.providerFailure?.maker)} isn't answering; I'll try again soon`
       : "waiting for your answer";
@@ -586,15 +588,22 @@ async function dropLease(sql: Sql, id: string): Promise<void> {
 }
 
 /**
- * Pick up books that should be running: held for a quota whose reset time has passed, and running ones
- * whose worker died with a restart. Called when the server starts its first video-book request and
- * whenever a person's book list or status is read.
+ * Pick up books that should be running: held for a quota whose reset time has passed, held for a
+ * Lockdown that is over, and running ones whose worker died with a restart. Called when the server
+ * starts its first video-book request and whenever a person's book list or status is read.
  */
 export async function resumeBooks(sql: Sql, userId?: string): Promise<number> {
   await sql`
     UPDATE buzzy_video_books SET status = 'running', held_for = NULL, resume_at = NULL
     WHERE status = 'held' AND held_for IN ('quota', 'provider') AND resume_at IS NOT NULL AND resume_at < now()
       AND (${userId ?? null}::text IS NULL OR user_id = ${userId ?? null})`;
+  // updated_at moves so that a long Lockdown does not age the book out of the list below.
+  await sql`
+    UPDATE buzzy_video_books b SET status = 'running', held_for = NULL, updated_at = now()
+    WHERE b.status = 'held' AND b.held_for = 'lockdown'
+      AND (${userId ?? null}::text IS NULL OR b.user_id = ${userId ?? null})
+      AND NOT EXISTS (SELECT 1 FROM buzzy_privacy_mode p WHERE p.user_id = b.user_id AND p.mode = 'lockdown')`
+    .catch((e) => console.warn("[video-book] books held for Lockdown stay held:", e instanceof Error ? e.message : e));
   const rows = await sql<{ id: string }>`
     SELECT id FROM buzzy_video_books
     WHERE status = 'running' AND (lease_until IS NULL OR lease_until < now())
@@ -702,7 +711,11 @@ async function runBook(id: string): Promise<void> {
       row = { ...fresh };
       let drawn = false;
       try {
-        drawn = await attemptStep(sql, row);
+        // Lockdown switched on: the step that was running has finished, and nothing new starts.
+        if (await lockdownNow(sql, row.user_id)) {
+          applyHold(row, new Hold("lockdown"));
+          drawn = true;
+        } else drawn = await attemptStep(sql, row);
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         console.error("[video-book] step failed:", id, row.stage, msg);
@@ -739,7 +752,10 @@ export async function mergeAndSave(sql: Sql, row: BookRow): Promise<void> {
     if (now.budget_cents !== row.budget_cents) row.budget_cents = now.budget_cents;
     const known = new Set(row.data.inbox.map((n) => n.at + n.words));
     for (const n of now.data.inbox) if (!known.has(n.at + n.words) && !row.data.handled?.includes(n.at)) row.data.inbox.push(n);
-    if (now.status === "stopped" && row.status === "running") row.status = "stopped";
+    if (now.status === "stopped" && (row.status === "running" || row.held_for === "lockdown")) {
+      row.status = "stopped";
+      row.held_for = null;
+    }
   }
   await saveRow(sql, row);
   row.updated_at = new Date().toISOString();
@@ -1187,6 +1203,7 @@ async function deepResearch(sql: Sql, row: BookRow, search = webSearch): Promise
   for (let i = 0; i < queries.length; i += 4) {
     const batchSize = fixed ? Math.min(4, queries.length - i,
       Math.floor((leftInRound() - planningCallCost(prices) + 1e-9) / Math.max(0.0001, prices.search))) : 4;
+    if (await lockdownNow(sql, row.user_id)) break;   // a long round stops here, and the notes come from what it found
     if (batchSize < 1 || !canResearch(prices.search * batchSize + (fixed ? planningCallCost(prices) : prices.planningPerMinute))) break;
     const batch = await Promise.all(queries.slice(i, i + batchSize).map((q) => search(q, { count: 3 })));
     for (const r of batch) {
@@ -1743,7 +1760,11 @@ async function sceneMusic(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
     // QA bug G (room 17139): the ledger records what the meter kept for this attempt: 0 when the
     // reservation was given back, the music's price when the provider charged for an unusable result.
     await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "failed", code: "music", costUsd: made.uncharged ? 0 : (seconds / 60) * prices.musicPerMinute });
-    if (made.code === "quota_exhausted") log(d, `Scene ${sc.n} has no music: today's music is used up.`);
+    if (made.code === "lockdown") {
+      if (await lockdownNow(sql, row.user_id)) throw new Hold("lockdown");
+      // In the app the music comes through the BeeZilla account, which keeps a mode of its own.
+      log(d, `Scene ${sc.n} has no music: your BeeZilla account is in Lockdown.`);
+    } else if (made.code === "quota_exhausted") log(d, `Scene ${sc.n} has no music: today's music is used up.`);
     else if (["not_configured", "paid_plan_required", "missing_permission", "plan_required"].includes(made.code ?? "")) {
       log(d, `Scene ${sc.n} has no music: the music maker is unavailable on this plan.`);
     } else throw providerHold("music");

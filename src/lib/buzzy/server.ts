@@ -186,6 +186,7 @@ import { buildVoiceWebContext } from "./voiceTools";
 import { asksTheLiveWorldThisTurn, personWordsOutsidePaste } from "./webPrepass";
 import { selectTools, opensToolSurface, webToolsRanThisTurn } from "./toolSelect";
 import { touchSession, maybeSummarizeSession } from "./sessions";
+import { lockdownNow } from "./lockdown";
 import { agentPromptParts, readyAgents, ROSTER_LINES, type AgentTurn, type ReadyAgent } from "./agents";
 import {
   askAgent,
@@ -4255,6 +4256,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // CR-65 (#743): the person left. Stop here, before another tool starts —
       // that is what keeps a half-finished job from being written.
       if (signal?.aborted) throw new TurnAbortedError();
+      // Lockdown switched on while this answer was being made: what has started finishes, and nothing new
+      // reaches out. (read_table is not marked as reaching out, but what it reads can be a web address.)
+      if (!toolCtx.lockdown && (policyFor(tc.name)?.egress || tc.name === "read_table") && (await lockdownNow(sql, userId))) {
+        toolCtx.lockdown = true;
+      }
       // A declared-but-withheld tool gets a REASON, never the dead phrase
       // "not available" — that phrase is what made the model invent a
       // limitation the product does not have.
@@ -4688,7 +4694,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                 errorCode: "bad_ref",
               };
             }
-            const table = await readTable(sql, userId, ref, { lockdown });
+            const table = await readTable(sql, userId, ref, { lockdown: toolCtx.lockdown });
             if (!table.ok) {
               return {
                 message:

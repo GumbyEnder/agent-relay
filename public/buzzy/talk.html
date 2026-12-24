@@ -5099,9 +5099,23 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         .catch(function () { r.liveBusy = false; });
     }
 
-    function srAvailable() {
+    function srBuiltIn() {
       return !!(window.SpeechRecognition || window.webkitSpeechRecognition);
     }
+    // The browser's recogniser sends the sound to the browser's maker. So it is used only once the
+    // account has answered that it is not in Lockdown (privacy.js); until then, and in Lockdown, this
+    // page records and BeeZilla writes the words out.
+    function srAvailable() {
+      return srBuiltIn() && !!window.bzPrivacySure && window.bzPrivacySure() && window.bzPrivacy() !== "lockdown";
+    }
+    // Lockdown chosen while the browser was listening: that ends now, what was said so far stays in the
+    // box, and listening goes on with the recorder.
+    window.addEventListener("bz:privacy", function () {
+      if (!voice.rec || srAvailable()) return;
+      try { voice.rec._bzStale = true; voice.rec.abort(); } catch (_) {}
+      dictFinishWindow();
+      if (voice.mic && !voice.speaking && !voice.sending) startListening();
+    });
 
     function rearmListening() {
       if (voice.mic && !voice.speaking && !voice.sending) {
@@ -5282,7 +5296,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         path: path || null,
         speechSeen: d.speechSeen != null ? !!d.speechSeen : null,
         bytes: d.bytes != null ? d.bytes : null,
-        asr: voice.asr || null,
+        asr: (srBuiltIn() && !srAvailable() ? "recorder" : voice.asr) || null,
         // Measured at commit, then unrecoverable: the send path zeroes
         // lastSpeechEnd, which is why a late state() can only ever show a stamp.
         asrMs: voice.lastSpeechEnd ? Math.round(performance.now() - voice.lastSpeechEnd) : null,
@@ -6694,7 +6708,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // stayed "sr" forever, so the voice-metrics lane and the chrome
       // reported a recogniser that does not exist. Measured on the 654fe95
       // walk: recorder path in use, state().asr said "sr".
-      voice.asr = srAvailable() ? "sr" : "recorder";
+      // Only what the browser has: asking about Lockdown here, before the account has answered,
+      // would keep the live words off for the whole visit.
+      voice.asr = srBuiltIn() ? "sr" : "recorder";
       voice.replies = voicePref();
       mountAvatars();
       // There is no page-level "Speak replies" pill any more: Talk to BeeZilla

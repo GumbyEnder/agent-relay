@@ -63,7 +63,7 @@ import { normalizeTimeZone } from "./scheduleJob";
 import { jobAccess } from "./jobAccess";
 import { cleanBoardView } from "./boardView";
 import { withLlmOverride, withSameModelOnly } from "./llm";
-import { lockdownNow } from "./lockdown";
+import { LOCKDOWN_CODE, LOCKDOWN_WHERE, lockdownNow } from "./lockdown";
 import { OWN_KEY_UNUSABLE_CODE, OWN_KEY_UNUSABLE_SAYS, OwnKeyUnusable, onTheirAi, theirAiRunner, type AiRunner } from "./theirAi";
 import { overrideFor, ownKeyFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
 import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags";
@@ -165,12 +165,11 @@ import {
   createScheduledJob,
   dueScheduledJobs,
   listScheduledJobs,
-  markScheduledRun,
   normalizeCadence,
-  saveScheduledDraft,
   scheduleAgentId,
   setScheduledEnabled,
 } from "./scheduled";
+import { runScheduledJob, type ScheduledOutcome } from "./scheduledRun";
 import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges, acceptedDocumentForExecution } from "./documents";
 // CR-85: the follow-through ("Your next steps") derived at the approve tap.
 import { composeFollowThrough, buildFollowThroughIcs, proposeFollowThroughSteps, type FollowThrough } from "./followThrough";
@@ -677,7 +676,7 @@ export default defineEventHandler(async (event) => {
     const sql = await getSql();
     const rows = await sql`
       SELECT s.id, s.doc_id, s.version, s.expires_at, s.revoked_at,
-             d.title, (SELECT content FROM buzzy_document_versions v
+             d.user_id AS owner_id, d.title, (SELECT content FROM buzzy_document_versions v
                         WHERE v.doc_id = s.doc_id AND v.version = s.version) AS content
       FROM buzzy_share_links s
       JOIN buzzy_documents d ON d.id = s.doc_id
@@ -688,6 +687,12 @@ export default defineEventHandler(async (event) => {
     if (!link || link.revoked_at || new Date(String(link.expires_at)).getTime() < Date.now()) {
       setResponseStatus(event, 410);
       return { error: "That link has expired or been turned off. Ask the owner for a fresh one.", code: "link_gone" };
+    }
+    // A link made before Lockdown stops answering while the owner is in it, and works again afterwards:
+    // nothing is revoked. A mode that can't be read keeps the text here too.
+    if (await lockdownNow(sql, String(link.owner_id))) {
+      setResponseStatus(event, 410);
+      return { error: "The owner has paused this link. It may work again later.", code: "link_paused" };
     }
     if (link.content == null) {
       setResponseStatus(event, 410);
@@ -1638,7 +1643,9 @@ export default defineEventHandler(async (event) => {
       // 402 is the account's plan, not the caller's mistake — keep that status.
       setResponseStatus(
         event,
-        r.code === "plan_required" || r.code === "paid_plan_required"
+        r.code === LOCKDOWN_CODE
+          ? 403
+          : r.code === "plan_required" || r.code === "paid_plan_required"
           ? 402
           : r.code === "quota_exhausted"
             ? 429
@@ -3232,32 +3239,8 @@ export default defineEventHandler(async (event) => {
     }
     const sql = await getSql();
     const due = await dueScheduledJobs(sql, 3);
-    const results: Array<{ id: string; draftId?: string; error?: string }> = [];
-    for (const job of due) {
-      try {
-        const userId = job.user_id;
-        const result = await chatLoop({
-          userId,
-          jobId: null,
-          sessionId: null,
-          message: job.prompt + "\n\n(This is a scheduled run — produce the draft; it will wait for approval.)",
-          jobContext: undefined,
-          companyName: null,
-          companyFacts: [],
-        });
-        if (result.ok && result.reply) {
-          const draftId = await saveScheduledDraft(sql, job, result.reply);
-          await markScheduledRun(sql, job, "draft created: " + draftId);
-          results.push({ id: job.id, draftId });
-        } else {
-          await markScheduledRun(sql, job, "run failed: " + (result.error ?? "unknown"));
-          results.push({ id: job.id, error: result.error ?? "unknown" });
-        }
-      } catch (err) {
-        await markScheduledRun(sql, job, "run threw: " + String(err));
-        results.push({ id: job.id, error: String(err) });
-      }
-    }
+    const results: ScheduledOutcome[] = [];
+    for (const job of due) results.push(await runScheduledJob(sql, job, { turn: chatLoop }));
     return { ok: true, ran: results.length, results };
   }
 
@@ -3649,13 +3632,10 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    try {
-      const pm = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${user.id} LIMIT 1`;
-      if (pm[0]?.mode === "lockdown") {
-        setResponseStatus(event, 403);
-        return { ok: false, error: "Reading web pages is off while privacy is set to Lockdown.", code: "lockdown" };
-      }
-    } catch { /* no table yet: not in Lockdown */ }
+    if (await lockdownNow(sql, user.id)) {
+      setResponseStatus(event, 403);
+      return { ok: false, error: "Reading web pages is off while privacy is set to Lockdown.", code: "lockdown" };
+    }
     const url = (queryValue(fullPath, "url") ?? "").trim().slice(0, 2000);
     if (!url) {
       setResponseStatus(event, 400);
@@ -3908,6 +3888,11 @@ export default defineEventHandler(async (event) => {
         body = parsed as Record<string, unknown>;
       }
     } catch { /* handled below */ }
+    const sql = await getSql();
+    if (await lockdownNow(sql, user.id)) {
+      setResponseStatus(event, 403);
+      return { error: `Reading a website is off in Lockdown, so nothing was opened. ${LOCKDOWN_WHERE}`, code: LOCKDOWN_CODE };
+    }
     const read = await readPublicWebsite(body.url);
     if (!read.ok) {
       setResponseStatus(event, read.code === "bad_url" || read.code === "blocked" ? 400 : 422);
@@ -3916,7 +3901,6 @@ export default defineEventHandler(async (event) => {
     const named = read.lines.find((l) => l.key === "name");
     const name = companyName(named?.value) || fallbackCompanyName(read.page);
     const id = `co_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
-    const sql = await getSql();
     const rows = await sql<CompanyRow>`
       INSERT INTO buzzy_companies (id, user_id, name, website)
       VALUES (${id}, ${user.id}, ${name}, ${read.page})

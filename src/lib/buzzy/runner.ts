@@ -400,7 +400,8 @@ async function executeFrom(
               name: tool,
               args: resolved.args,
               upstream: context,
-              lockdown,
+              // Asked again for each step: Lockdown switched on during a long flow counts from here.
+              lockdown: lockdown || (await lockdownOn(userId)),
             });
 
       if (!outcome.ok) {
