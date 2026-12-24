@@ -171,6 +171,9 @@ export const TOOL_ARGUMENT_SCHEMAS: Record<string, JsonSchemaObject> = {
     properties: {
       prompt: { type: "string", minLength: 1, maxLength: 4000 },
       seconds: { type: "number", minimum: 1, maximum: 600 },
+      genre: { type: "string", maxLength: 60 },
+      instrument: { type: "string", maxLength: 60 },
+      vocals: { type: "boolean" },
     },
     required: ["prompt"],
   },

@@ -89,7 +89,7 @@ const GROUPS = [...new Set(OPTIONS.map((o) => o.group))];
 const privacyCss = readFileSync(join("public", "buzzy", "privacy.css"), "utf8");
 const rgbOf = (hex) => { const n = parseInt(hex.slice(1), 16); return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`; };
 const MODE_RGB = Object.fromEntries(["open", "advocate", "lockdown"].map((m) => {
-  const hex = new RegExp(`\\.privacy-btn\\[data-mode="${m}"\\]\\s*\\{\\s*color:\\s*(#[0-9a-f]{6})`, "i").exec(privacyCss)?.[1];
+  const hex = new RegExp(`\\[data-mode="${m}"\\]\\s*\\{\\s*--btn-ink:\\s*(#[0-9a-f]{6})`, "i").exec(privacyCss)?.[1];
   return [m, hex ? rgbOf(hex) : "?"];
 }));
 

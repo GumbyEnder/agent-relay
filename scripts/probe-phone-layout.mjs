@@ -262,23 +262,21 @@ function padHistory() {
     const rights = [...bots.querySelectorAll("button")].map((x) => x.getBoundingClientRect().right);
     if (rights.length && Math.max(...rights) >= gearLeft - 2) break;
   }
-  // Categories are 52px hexagons (bz-hex-icon, emoji inside) — NOT text pills:
-  // the live #714 overlap at 390 was the 5th 52px cat fitting the row once the
-  // 60px reserve was gone (right edge ~352 vs gear 330). A text pill wraps one
-  // per line and can never reach the column, which would hide the bug.
+  // Categories are ordinary buttons (an icon and a word). Short words, so the row fills up to the gear's
+  // column the way the live #714 overlap did: a long one wraps on its own line and would hide the bug.
   let addedCats = 0;
   if (cats) {
     cats.hidden = false;
     for (let i = 0; i < PAD_CATS; i++) {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "bz-hist-cat bz-hex-icon";
+      b.className = "bz-hist-cat";
       b.setAttribute("data-cat", `probe-cat-${i}`);
       b.setAttribute("aria-label", `Probe category ${String.fromCharCode(65 + i)}`);
       b.title = `Probe category ${String.fromCharCode(65 + i)}`;
       b.setAttribute("data-probe-pad", "1");
       const word = document.createElement("span");
-      word.textContent = "◈";
+      word.textContent = "Chat";
       b.appendChild(word);
       cats.appendChild(b);
       addedCats++;

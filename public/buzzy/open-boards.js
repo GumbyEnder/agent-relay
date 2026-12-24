@@ -1,26 +1,27 @@
 /* open-boards.js — boards people share openly, and what you can do with them.
  *
- *   BeeZillaOpenBoards.mount(el)  ->  { refresh(), destroy() }
+ *   BeeZillaOpenBoards.mount(el, panels)  ->  { refresh(), destroy() }
  *
  * Owner, 2026-11-28: "Advocacy mode … BZilla looks for opportunities. for collaboration between
  * your account and others to your benefit. … Open: Your boards and work are shared with everyone
  * so they can build on your work and send you back positive changes."
  *
  * The server does it (src/lib/buzzy/openBoards.ts: its header is the contract). This is where the
- * person sees and uses it, above the Inspiration wall. In order, each only when it has cards:
- *   1. Changes sent to you  (See what changes · Accept · Decline)        every mode
- *   2. Opportunities for you                                             Advocate only
- *   3. Boards you built on  (Open · Send back my changes)
- *   4. More boards people share  (Look · Build on it)
- * Lockdown: only section 1.  The desktop app has nobody to share with: it says so, nothing else.
- * No paragraphs of explanation (owner, 2026-12-02: "You can't just have large text walls in
- * anything like that. It's just not okay."): an empty section is not shown at all, and what a
- * section is for lives in its heading's tooltip. One line is said out loud, because without it these
- * were taken for a team's (owner, 2026-12-23: "I neither joined a team on beezilla, nor did I throw
- * anything to a team, but it started to send me stuff from a team, it looks like"): whose they are,
- * that it is not a team, and that yours stay private. A board is shown once, never in two sections.
+ * person sees and uses it, on the Inspiration page. `el` gets what waits for an answer:
+ *   Changes sent to you  (See what changes · Accept · Decline)     every mode; without panels, nothing else
+ * and the boards go into the page's three panels (inspiration.js), beside the person's own work:
+ *   From your team                boards the people in your team share
+ *   From your history             boards you built on  (Open · Send back)
+ *   From the greater community    everyone else's  (Look · Build on it), without end; in Advocate the
+ *                                 ones that match your own work come first and say why
+ * Owner, 2026-12-23: "rather than opportunities for you, it should say from your team, from your history, from
+ * the greater community." Before, the community's boards were taken for a team's ("I neither joined a team on
+ * beezilla … but it started to send me stuff from a team"): now each has its own name, and a person in no team is
+ * told so. The desktop app has nobody to share with: it says so, nothing else.
+ * No paragraphs of explanation (owner, 2026-12-02: "You can't just have large text walls in anything like that.
+ * It's just not okay."): one line under the community's name says that yours stay private.
  *
- * A board is its picture first (owner, the same day: "the inspiration page should try to find an
+ * A board is its picture first (owner, 2026-12-23: "the inspiration page should try to find an
  * image wherever possible… that image is what you see under inspiration"), and so is the window
  * that Look opens: the picture, then the words; the steps BeeZilla took are left out ("Skill looked
  * at a picture, blah, blah, blah"). Build on it is at the window's top left, X at its top right, and
@@ -141,8 +142,9 @@
     var head = make("div", "obd-dlg-head" + (opts.lead ? " obd-dlg-head--lead" : ""));
     var h = make("h2", "obd-dlg-title", title);
     h.id = id;
-    var x = make("button", "obd-x", "X");
+    var x = make("button", "obd-x");
     x.type = "button";
+    x.setAttribute("data-bz-icon", "close");
     x.setAttribute("aria-label", "Close");
     if (opts.lead) head.appendChild(opts.lead);
     head.appendChild(h);
@@ -270,7 +272,8 @@
     return box;
   }
 
-  function mount(el) {
+  function mount(el, panels) {
+    var parts = window.BeeZillaInspiration && window.BeeZillaInspiration.parts;
     var root = make("div", "obd-root obd-theme");
     root.setAttribute("data-open-boards", "1");
     el.appendChild(root);
@@ -367,7 +370,7 @@
           : got > 0 ? "Added to your board."
           : "Nothing was added: those cards are no longer on your board.";
         if (d) d.close();
-        load();
+        loadMine();
       }, into);
     }
 
@@ -407,7 +410,7 @@
           ? "You built on " + (str(b.sourceTitle) || "this board") + " before. Opening your copy."
           : "Built on " + (str(b.sourceTitle) || str(b.title) || "that board") + ". It is now in your own conversations, with its pictures and music.";
         if (d) d.close();
-        load();
+        loadMine();
         openConversation(b.board, b.title);
       }, into);
     }
@@ -456,83 +459,77 @@
       });
     }
 
-    // What a board is seen by: its picture, a still of its video, or (with neither) what its cards
-    // say, in a box of the same shape so the rows stay even. Pressing it is pressing Look.
-    function cover(b, titles) {
-      var box = make("div", "obd-pic bz-cut");
+    // What a board is seen by: its picture, a still of its video, or (with neither) what its cards say.
+    // Pressing it is pressing Look (or Open, on your own copy).
+    var OWN_FILE = /^\/api\/buzzy\/assets\/\d+$/;
+    function cover(face, b, title) {
+      function ours(u) { return SHARED_FILE.test(u) || OWN_FILE.test(u); }
       function words() {
-        clear(box);
-        box.classList.add("obd-pic--words");
-        titles.slice(0, 3).forEach(function (t) { box.appendChild(make("p", "", str(t))); });
+        if (b.song) { parts.sign(face, "kind-audio"); return; }
+        var said = (Array.isArray(b.titles) ? b.titles : []).filter(function (t) { return !FILE_NAME.test(str(t)) && str(t) !== title; });   // "valley.png" says nothing
+        if (said.length) parts.notes(face, said);
+        else parts.sign(face, "board");
       }
-      var picture = str(b.picture), video = str(b.video), node = null;
-      if (SHARED_FILE.test(picture)) {
-        node = make("img");
-        node.alt = "Picture from " + (str(b.title) || "this board");
-        node.loading = "lazy";
-        node.src = picture;
-      } else if (SHARED_FILE.test(video)) {
-        node = make("video");
-        node.muted = true;
-        node.preload = "metadata";
-        node.setAttribute("playsinline", "");
-        node.setAttribute("aria-hidden", "true");
-        node.src = video + "#t=0.1";
-      }
-      if (!node) { words(); return box; }
-      node.addEventListener("error", words);
-      box.appendChild(node);
-      return box;
+      var picture = str(b.picture), video = str(b.video);
+      if (ours(picture)) { parts.picture(face, picture, "Picture from " + title, words); return; }
+      if (!ours(video)) { words(); return; }
+      var v = make("video", "insp-img");
+      v.muted = true;
+      v.preload = "metadata";
+      v.setAttribute("playsinline", "");
+      v.setAttribute("aria-hidden", "true");
+      v.addEventListener("error", words);
+      v.src = video + "#t=0.1";
+      face.appendChild(v);
     }
-
-    function boardCard(b, opts) {
-      var card = make("div", "obd-card obd-card--pic bz-cut-box");
-      var titles = Array.isArray(b.titles) ? b.titles.slice(0, 4) : [];
-      var said = titles.filter(function (t) { return !FILE_NAME.test(str(t)); });   // "valley.png" says nothing
-      var pic = cover(b, said.length ? said : [str(b.title) || "Untitled board"]);
-      pic.addEventListener("click", function () { lookDialog(b); });
-      card.appendChild(pic);
-      card.appendChild(make("p", "obd-cardtitle", str(b.title) || "Untitled board"));
-      card.appendChild(make("p", "obd-by", "Shared by " + str(b.owner)));
-      if (opts && opts.why) card.appendChild(make("p", "obd-lead", opts.why));
-      draggable(card, b.title, titles.join(", "), "");
-      var row = make("div", "obd-row");
-      var msg = make("p", "obd-msg obd-msg--on");
-      msg.setAttribute("role", "status");
-      var look = button("Look", "", function () { lookDialog(b); });
-      var build = button("Build on it", "primary");
-      build.addEventListener("click", function () { buildOn(b.handle, b.board, build, msg, null); });
-      row.appendChild(look); row.appendChild(build);
-      card.appendChild(row);
-      card.appendChild(msg);
-      return card;
-    }
-
-    // Whose these are, said once, above the first of them.
-    function whose(open) {
-      return make("p", "obd-note", "Other people share these with everyone. " + (open ? "Yours are shared too." : "This is not a team, and yours stay private."));
+    // One card, made like every other on the page: what it looks like, its name, whose it is, what you can do.
+    function cardOf(b, o) {
+      var title = o.title || str(b.title) || "Untitled board";
+      var c = parts.card({ key: o.key, kind: "board", title: title, by: o.by, sub: o.sub });
+      cover(c.face, b, title);
+      if (b.song && SHARED_FILE.test(str(b.song.url))) parts.song(c.face, b.song.url, str(b.song.title));
+      c.face.classList.add("insp-face--press");
+      c.face.addEventListener("click", function (e) {
+        if (!(e.target && e.target.closest && e.target.closest(".insp-audio"))) o.press();
+      });
+      // On a phone the first button is a hexagon in the picture's corner, as on every other card.
+      var first = o.buttons[0];
+      var corner = parts.corner("insp-expand insp-expand--phone", first.textContent, o.icon);
+      corner.addEventListener("click", function (e) { e.stopPropagation(); o.press(); });
+      c.face.appendChild(corner);
+      if (o.why) c.el.appendChild(make("p", "insp-why", o.why));
+      c.el.appendChild(parts.actions(o.buttons));
+      if (o.msg) c.el.appendChild(o.msg);
+      draggable(c.el, title, (Array.isArray(b.titles) ? b.titles : []).join(", "), "");
+      return c.el;
     }
     function keyOf(b) { return str(b.handle) + "/" + str(b.board); }
-
-    // ── Section 2: opportunities (Advocate) ────────────────────────────
-    function opportunitiesSection(data) {
-      var list = Array.isArray(data.opportunities) ? data.opportunities : [];
-      if (!list.length) return null;
-      var sec = make("section", "obd-sec");
-      sec.setAttribute("aria-labelledby", "obdH2");
-      var h = make("h2", "obd-h", "Opportunities for you");
-      h.id = "obdH2";
-      h.title = "BeeZilla looked through boards people share openly for work that could help you. Yours stay private.";
-      sec.appendChild(h);
-      sec.appendChild(whose(false));
-      var grid = make("div", "obd-grid");
-      list.forEach(function (o) { grid.appendChild(boardCard(o, { why: str(o.why) })); });
-      sec.appendChild(grid);
-      return sec;
+    function itemOf(key, b, lead, makeCard) {
+      return {
+        key: key,
+        sig: JSON.stringify([b.title, b.owner, b.why, b.picture, b.video, b.song, b.canSend, b.lastSent]),
+        kinds: Array.isArray(b.kinds) ? b.kinds : [],
+        ts: Date.parse(b.updatedAt || b.createdAt) || 0,
+        lead: lead,
+        make: makeCard,
+      };
     }
 
-    // ── Section 3: boards you built on ─────────────────────────────────
-    var STATUS_WORDS = { waiting: "Waiting for them", accepted: "They accepted it", declined: "They declined it" };
+    // ── A board someone shares ─────────────────────────────────────────
+    function sharedItem(b, lead) {
+      var key = "board:" + keyOf(b);
+      return itemOf(key, b, lead, function () {
+        var msg = make("p", "obd-msg obd-msg--on");
+        msg.setAttribute("role", "status");
+        var look = button("Look", "", function () { lookDialog(b); });
+        var build = button("Build on it", "primary");
+        build.addEventListener("click", function () { buildOn(b.handle, b.board, build, msg, null); });
+        return cardOf(b, { key: key, icon: "eye", by: "Shared by", sub: str(b.owner), why: lead ? str(b.why) : "", press: function () { lookDialog(b); }, buttons: [look, build], msg: msg });
+      });
+    }
+
+    // ── A board you built on ───────────────────────────────────────────
+    var STATUS_WORDS = { waiting: "Sent back. Waiting for an answer.", accepted: "Sent back, and accepted.", declined: "Sent back, and declined." };
 
     function sendDialog(b) {
       var d = dialog("Send back my changes");
@@ -564,73 +561,61 @@
           d.foot.appendChild(done);
           done.focus();
           notice = "Sent to " + str(b.owner) + ".";
-          load();
+          loadMine();
         }, d.status);
       });
       ta.focus();
     }
 
-    function buildsSection(list) {
-      var sec = make("section", "obd-sec");
-      sec.setAttribute("aria-labelledby", "obdH3");
-      var h = make("h2", "obd-h", "Boards you built on");
-      h.id = "obdH3";
-      sec.appendChild(h);
-      var grid = make("div", "obd-grid");
-      list.forEach(function (b) {
-        var card = make("div", "obd-card");
-        card.appendChild(make("p", "obd-cardtitle", str(b.title) || "Untitled board"));
-        card.appendChild(make("p", "obd-by", "From " + str(b.owner) + "'s " + (str(b.sourceTitle) || "board")));
+    function builtItem(b) {
+      var key = "built:" + str(b.id);
+      return itemOf(key, b, false, function () {
         var last = b.lastSent && b.lastSent.status;
-        card.appendChild(make("p", "obd-lead", last ? (STATUS_WORDS[last] || "Sent") : "Not sent back yet"));
-        var row = make("div", "obd-row");
-        row.appendChild(button("Open", "", function () { openConversation(b.board, b.title); }));
-        var send = button("Send back my changes", "primary", function () { sendDialog(b); });
-        row.appendChild(send);
-        card.appendChild(row);
-        if (b.canSend === false) {
-          send.disabled = true;
-          card.appendChild(make("p", "obd-note", str(b.why) || "There is nothing new to send yet."));
+        var open = function () { openConversation(b.board, b.title); };
+        var buttons = [button("Open", "", open)];
+        if (b.canSend !== false) {
+          // Sent and not answered yet: it can be sent again, but that is no longer the thing to do.
+          var send = button("Send back", last === "waiting" ? "" : "primary", function () { sendDialog(b); });
+          send.title = "Send back my changes";
+          buttons.push(send);
         }
-        grid.appendChild(card);
+        return cardOf(b, {
+          key: key, icon: "open", title: str(b.title).replace(/^Built on: /, ""),
+          sub: "Built on " + str(b.owner) + "'s board",
+          why: last ? STATUS_WORDS[last] || "Sent." : b.canSend === false ? str(b.why) || "There is nothing new to send yet." : "",
+          press: open, buttons: buttons,
+        });
       });
-      sec.appendChild(grid);
-      return sec;
     }
 
-    // ── Section 4: the other boards people in Open share ───────────────
-    var FIRST = 8;   // so other people's boards never push your own pictures out of sight
-    function sharedSection(data, m, above) {
-      var others = (Array.isArray(data.boards) ? data.boards : []).filter(function (b) { return !b.mine && !above[keyOf(b)]; });
-      if (!others.length) return null;
-      var after = Object.keys(above).length > 0;
-      var sec = make("section", "obd-sec");
-      sec.setAttribute("aria-labelledby", "obdH4");
-      var h = make("h2", "obd-h", after ? "More boards people share" : "Boards people share");
-      h.id = "obdH4";
-      // Whether yours are shared is the privacy button's job (green Open, on the Talk bar): here it is
-      // only a tooltip, not a line of text above the boards.
-      h.title = m === "open"
-        ? "Boards people in Open share with everyone. Yours are shared too (" + plural(Number(data.myShared) || 0, "board", "boards") + ")."
-        : "Boards people in Open share with everyone. Yours are private.";
-      sec.appendChild(h);
-      if (!after) sec.appendChild(whose(m === "open"));
-      var grid = make("div", "obd-grid");
-      others.slice(0, FIRST).forEach(function (b) { grid.appendChild(boardCard(b)); });
-      sec.appendChild(grid);
-      if (others.length > FIRST) {
-        var row = make("div", "obd-row");
-        var all = button("Show all " + others.length, "", function () {
-          var from = grid.children.length;
-          others.slice(FIRST).forEach(function (b) { grid.appendChild(boardCard(b)); });
-          sec.removeChild(row);
-          var next = grid.children[from] && grid.children[from].querySelector("button");
-          if (next) next.focus({ preventScroll: true });
+    // ── Everyone else's, page after page ───────────────────────────────
+    var boards = [], first = {}, next = null;   // read so far; the ones that match your work; where the next page starts
+    function putCommunity() {
+      var rest = boards.filter(function (b) { return !first[keyOf(b)]; }).map(function (b) { return sharedItem(b, false); });
+      var leads = Object.keys(first).map(function (k) { return sharedItem(first[k], true); });
+      panels.community.put("boards", leads.concat(rest), function () { return !!next; }, function () {
+        return api("GET", BASE + "?before=" + enc(next)).then(function (res) {
+          if (dead) return;
+          if (!res.ok) throw new Error(sentence(res));
+          addBoards(res.data);
+          putCommunity();
         });
-        row.appendChild(all);
-        sec.appendChild(row);
+      });
+    }
+    function addBoards(data) {
+      var have = {};
+      boards.forEach(function (b) { have[keyOf(b)] = true; });
+      boards = boards.concat((Array.isArray(data.boards) ? data.boards : []).filter(function (b) { return !b.mine && !have[keyOf(b)]; }));
+      next = str(data.next) || null;
+    }
+    function notInTeam() {
+      var box = make("div", "insp-invite");
+      box.appendChild(make("p", "", "You're not in a team yet."));
+      if (window.BeeZillaShare) {
+        var ask = button("Invite someone", "", function () { window.BeeZillaShare.open({ title: "Team account", mode: "team", returnFocus: ask }); });
+        box.appendChild(ask);
       }
-      return sec;
+      return box;
     }
 
     // ── Load and paint ─────────────────────────────────────────────────
@@ -646,64 +631,60 @@
       return p;
     }
 
-    function load() {
+    // What waits for an answer, and the boards you built on: read again after everything you do here.
+    function loadMine() {
       var my = ++seq;
-      var m = mode();
-      var lock = m === "lockdown";
-      var jobs = [api("GET", BASE + "/changes")];
-      if (!lock) {
-        jobs.push(api("GET", BASE));
-        jobs.push(api("GET", BASE + "/builds"));
-        if (m === "advocate") jobs.push(api("GET", BASE + "/opportunities"));
-      }
-      return Promise.all(jobs).then(function (r) {
+      var ask = [api("GET", BASE + "/changes")];
+      if (panels && mode() !== "lockdown") ask.push(api("GET", BASE + "/builds"));
+      return Promise.all(ask).then(function (r) {
         if (dead || my !== seq) return;
         clear(root);
-        var changes = r[0], boards = r[1], builds = r[2], opps = r[3];
-        // The desktop app has no one to share with: say that, and nothing else.
-        if (boards && boards.status === 409) {
-          root.appendChild(make("p", "obd-note", sentence(boards)));
-          return;
-        }
-        // Mode moved to Lockdown between asking and answering: only changes are shown.
-        if (boards && boards.status === 403) { lock = true; boards = builds = opps = null; }
         paintNotice();
+        var changes = r[0], builds = r[1];
         if (changes.ok) {
           var waiting = (Array.isArray(changes.data.incoming) ? changes.data.incoming : []).filter(function (c) { return c.status === "waiting"; });
           if (waiting.length) root.appendChild(changesSection(waiting));
-        } else if (changes.status !== 403) {
+        } else if (changes.status !== 403 && changes.status !== 409) {
           root.appendChild(problem(sentence(changes)));
         }
-        if (lock) return;
-        var above = {};   // the boards already shown as opportunities
-        if (opps) {
-          if (opps.ok) {
-            var oppSec = opps.data.active !== false ? opportunitiesSection(opps.data) : null;
-            if (oppSec) {
-              root.appendChild(oppSec);
-              opps.data.opportunities.forEach(function (o) { above[keyOf(o)] = true; });
-            }
-          } else if (opps.status !== 403) {
-            root.appendChild(problem(sentence(opps)));
-          }
-        }
-        if (builds) {
-          if (builds.ok) {
-            var bl = Array.isArray(builds.data.builds) ? builds.data.builds : [];
-            if (bl.length) root.appendChild(buildsSection(bl));
-          } else if (builds.status !== 403) {
-            root.appendChild(problem(sentence(builds)));
-          }
-        }
-        if (boards) {
-          if (boards.ok) {
-            var shared = sharedSection(boards.data, boards.data.mode || m, above);
-            if (shared) root.appendChild(shared);
-          } else root.appendChild(problem(sentence(boards)));
-        }
+        if (panels) panels.history.put("boards", builds && builds.ok && Array.isArray(builds.data.builds) ? builds.data.builds.map(builtItem) : []);
+        if (builds && !builds.ok && builds.status !== 403 && builds.status !== 409) root.appendChild(problem(sentence(builds)));
         notice = "";
       });
     }
+
+    var asked = 0;
+    function loadShared() {
+      if (!panels || mode() === "lockdown") return Promise.resolve();
+      var my = ++asked;
+      return Promise.all([api("GET", BASE), mode() === "advocate" ? api("GET", BASE + "/opportunities") : null]).then(function (r) {
+        if (dead || my !== asked) return;
+        var got = r[0], match = r[1];
+        boards = []; first = {}; next = null;
+        if (!got.ok) {
+          // The desktop app has no one to share with, and says so.
+          var why = got.status === 403 ? "" : sentence(got);
+          panels.team.show(got.status !== 409);
+          panels.team.put("boards", []);
+          panels.community.none(function () { return why; });
+          panels.community.put("boards", []);
+          return;
+        }
+        addBoards(got.data);
+        if (match && match.ok && match.data.active !== false) {
+          (Array.isArray(match.data.opportunities) ? match.data.opportunities : []).forEach(function (o) { first[keyOf(o)] = o; });
+        }
+        // Whose these are, said once (owner, 2026-12-23, who took them for a team's).
+        if (boards.length || Object.keys(first).length) {
+          panels.community.note("People share these with everyone. " + ((got.data.mode || mode()) === "open" ? "Yours are shared too." : "Yours stay private."));
+        }
+        putCommunity();
+        if (!got.data.inTeam) panels.team.none(notInTeam);
+        panels.team.put("boards", (Array.isArray(got.data.team) ? got.data.team : []).map(function (b) { return sharedItem(b, false); }));
+      });
+    }
+
+    function load() { return Promise.all([loadMine(), loadShared()]); }
 
     function onPrivacy() { closeAllDialogs(owned); notice = ""; load(); }
     window.addEventListener("bz:privacy", onPrivacy);

@@ -3,8 +3,8 @@
 // lockdown is red, advocate is yellow. So be careful with that."
 //
 // Real browser, no server: the privacy control's own markup (the Talk bar's #privacyBtn, its
-// picker and the minimised pill, copied from talk.html) with the real privacy.css, in the dark
-// and the light theme. For every mode and every state a person can put the button in (rest,
+// picker and the minimised pill, copied from talk.html) with the real privacy.css and the sheets
+// every page has (shapes.css, buttons.css: they are ordinary buttons there), in the dark and the light theme. For every mode and every state a person can put the button in (rest,
 // pointer over it, picker open, keyboard focus) it reads what the browser actually draws and
 // asks: is Open green, Advocate yellow, Lockdown red?
 // usage: node scripts/probe-mode-colors.mjs            (BZ_PROBE_CDP=<DevTools URL> to reuse a browser;
@@ -19,7 +19,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 
 const root = path.resolve(import.meta.dirname, "..");
-const css = readFileSync(path.join(root, "public/buzzy/privacy.css"), "utf8");
+const css = ["privacy.css", "shapes.css", "buttons.css"].map((f) => readFileSync(path.join(root, "public/buzzy", f), "utf8")).join("\n");
 
 // The markup is talk.html's (the button, its picker, the pill), so a rule that only matches
 // the real thing is tested against the real thing.
@@ -31,7 +31,6 @@ const markup = `
     <div class="privacy-pop hidden" id="privacyPop" role="dialog" aria-label="Privacy">
       <div class="pp-head"><strong>Privacy</strong></div>
       <div class="pp-slider" role="radiogroup" aria-label="Privacy mode">
-        <span class="pp-thumb" aria-hidden="true"></span>
         <button type="button" role="radio" data-mode="advocate" aria-checked="false">Advocate</button>
         <button type="button" role="radio" data-mode="lockdown" aria-checked="false">Lockdown</button>
         <button type="button" role="radio" data-mode="open" aria-checked="false">Open</button>
@@ -45,6 +44,8 @@ const MODES = ["open", "advocate", "lockdown"];
 const WANT = { open: "green", advocate: "yellow", lockdown: "red" };
 
 function parse(c) {
+  const mixed = /color\(srgb ([^)]+)\)/.exec(c || "");   // what color-mix() computes to
+  if (mixed) { const [r, g, b, a] = mixed[1].split(/[\s/]+/).map(Number); return { r: r * 255, g: g * 255, b: b * 255, a: a == null ? 1 : a }; }
   const m = /rgba?\(([^)]+)\)/.exec(c || "");
   if (!m) return null;
   const [r, g, b, a] = m[1].split(/[,\s/]+/).filter(Boolean).map(Number);
@@ -87,16 +88,15 @@ for (const theme of ["dark", "light"]) {
       `<body style="margin:0;background:${theme === "light" ? "#ffffff" : "#0E0E0E"};font-family:system-ui">${markup}</body></html>`,
   );
   const colors = (mode) => page.evaluate((m) => {
-    const cs = (el, p) => getComputedStyle(el)[p];
-    const btn = document.getElementById("privacyBtn");
-    const chip = document.getElementById("privacyChip");
-    const thumb = document.querySelector(".pp-thumb");
+    const cs = (el, p, part) => getComputedStyle(el, part)[p];
+    const btn = document.getElementById("privacyBtn"), chip = document.getElementById("privacyChip");
     const sel = document.querySelector('.pp-slider button[data-mode="' + m + '"]');
     return {
-      btnColor: cs(btn, "color"), btnBorder: cs(btn, "borderTopColor"), btnIcon: cs(btn.querySelector(".pv-icons svg") || btn, "stroke"),
+      btnColor: cs(btn, "color"), btnLine: cs(btn, "backgroundColor", "::after"),
       btnOutline: cs(btn, "outlineColor"), btnOutlineStyle: cs(btn, "outlineStyle"),
-      chipBorder: cs(chip, "borderTopColor"), chipBg: cs(chip, "backgroundColor"), chipText: cs(chip, "color"),
-      thumbBg: cs(thumb, "backgroundColor"), selectedText: cs(sel, "color"),
+      chipLine: cs(chip, "backgroundColor", "::after"), chipText: cs(chip, "color"),
+      // A main button's gradient: its own colour is the middle stop.
+      chosenFill: (/((?:rgba?|color)\([^)]*\)) 55%/.exec(cs(sel, "backgroundImage")) || [])[1] || "",
     };
   }, mode);
 
@@ -122,6 +122,7 @@ for (const theme of ["dark", "light"]) {
     // rest
     let c = await colors(mode);
     note(theme, mode, "button at rest", family(c.btnColor), want);
+    note(theme, mode, "button's line at rest", family(c.btnLine, true), want);
 
     // pointer over it
     await page.hover("#privacyBtn");
@@ -136,7 +137,7 @@ for (const theme of ["dark", "light"]) {
     });
     c = await colors(mode);
     note(theme, mode, "button with the picker open", family(c.btnColor), want);
-    note(theme, mode, "picker's thumb", family(c.thumbBg), want);
+    note(theme, mode, "the chosen one in the picker", family(c.chosenFill), want);
     if (process.env.BZ_SHOT && mode === "open") {
       mkdirSync(process.env.BZ_SHOT, { recursive: true });
       await page.screenshot({ path: path.join(process.env.BZ_SHOT, `modes-${theme}-open-picker.png`) });
@@ -156,8 +157,8 @@ for (const theme of ["dark", "light"]) {
     // the minimised pill
     await page.evaluate(() => document.getElementById("privacyChip").classList.remove("hidden"));
     c = await colors(mode);
-    note(theme, mode, "pill's border", family(c.chipBorder), want);
-    note(theme, mode, "pill's fill", family(c.chipBg, true), want);
+    note(theme, mode, "pill's line", family(c.chipLine, true), want);
+    note(theme, mode, "pill's words", family(c.chipText), want);
     if (process.env.BZ_SHOT) {
       mkdirSync(process.env.BZ_SHOT, { recursive: true });
       await page.screenshot({ path: path.join(process.env.BZ_SHOT, `modes-${theme}-${mode}.png`) });
@@ -210,7 +211,7 @@ if (ORIGIN) {
     const cs = (el, p) => getComputedStyle(el)[p];
     const btn = document.getElementById("privacyBtn");
     const chip = document.getElementById("privacyChip");
-    return { btnColor: cs(btn, "color"), chipBorder: cs(chip, "borderTopColor"), chipBg: cs(chip, "backgroundColor"), mode: btn.getAttribute("data-mode") };
+    return { btnColor: cs(btn, "color"), chipLine: getComputedStyle(chip, "::after").backgroundColor, chipText: cs(chip, "color"), mode: btn.getAttribute("data-mode") };
   }, { theme, where });
   for (const where of ["Talk", "Library"]) {
     await lp.goto(`${ORIGIN}/buzzy/${where === "Talk" ? "talk" : "library"}`, { waitUntil: "load" });
@@ -248,8 +249,8 @@ if (ORIGIN) {
         await lp.locator("#privacyMin").click();
         await lp.waitForTimeout(200);
         c = await live(theme, where);
-        note(label, mode, "pill's border", family(c.chipBorder), want);
-        note(label, mode, "pill's fill", family(c.chipBg, true), want);
+        note(label, mode, "pill's line", family(c.chipLine, true), want);
+        note(label, mode, "pill's words", family(c.chipText), want);
         if (process.env.BZ_SHOT && theme === "dark" && where === "Talk" && mode === "open") {
           await lp.screenshot({ path: path.join(process.env.BZ_SHOT, "real-talk-open-pill.png"), clip: { x: 0, y: 0, width: 1366, height: 520 } });
         }

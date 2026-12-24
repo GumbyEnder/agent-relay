@@ -160,7 +160,7 @@
   }
   var ICON_PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
   var ICON_CHEV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
-  var ICON_MORE = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>';
+  var ICON_MORE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10h4v4H3zM10 10h4v4h-4zM17 10h4v4h-4z"/></svg>';
   function safeImage(src) { return typeof src === "string" && /^\/buzzy\/zillas\/[a-z0-9-]+\.webp$/.test(src) ? src : "/buzzy/zillas/bee.webp"; }
   function safeColor(c) { return typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c) ? c : "#ffd40d"; }
   function pathNow() { return location.pathname.replace(/\.html$/, "").replace(/\/+$/, ""); }
@@ -683,6 +683,7 @@
     var box = el("span", "bz-faces" + (who.length > 1 ? " bz-faces-many" : ""), { role: "img" });
     box.style.setProperty("--s", (px || 24) + "px");
     box.setAttribute("aria-label", who.length > 1 ? namesOf(who) + " spoke here" : namesOf(who));
+    box.title = box.getAttribute("aria-label");
     who.slice(0, 3).forEach(function (p) { box.appendChild(faceOf(p, px || 24)); });
     if (who.length > 3) box.appendChild(words("span", "bz-faces-more", "+" + (who.length - 3)));
     return box;

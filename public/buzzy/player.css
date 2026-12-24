@@ -7,7 +7,7 @@
 .bz-player:not(:fullscreen):has(>video.insp-viewer-video){width:fit-content;margin-inline:auto}
 .bz-player:not(:fullscreen)>video.insp-viewer-video{max-height:calc(100vh - 250px);max-height:calc(100dvh - 250px)}
 .bz-player-controls{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px;min-width:0;background:#121212;color:#f5f5f5}
-.bz-player-controls .bz-player-button{flex:0 0 32px;width:32px;height:32px;margin:0;padding:6px;color:var(--bz-accent);background:#252525;border:1px solid currentColor;display:inline-grid;place-items:center;border-radius:0}
+.bz-player-controls .bz-player-button { flex:0 0 32px; margin:0; }
 .bz-player-button svg{width:18px;height:18px;fill:currentColor;pointer-events:none}
 .bz-player-slider{display:grid;align-items:center;position:relative;height:32px;--fill:0%;border-radius:0}
 .bz-player-seek{flex:1 1 90px;min-width:70px}

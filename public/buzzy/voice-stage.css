@@ -82,17 +82,8 @@
   position: absolute;
   right: 1rem;
   bottom: 0.7rem;
-  min-height: 0;
-  padding: 0.2rem 0.6rem;
-  border: 1px solid #333;
-  border-radius: 999px;
-  background: transparent;
-  color: #A9A9A9;
-  font: inherit;
-  font-size: 0.72rem;
   cursor: pointer;
 }
-.vs-end:hover { color: var(--bzag-text, var(--bz-accent)); border-color: var(--bz-accent); }
 /* 'End voice' only exists while a session is live (paintVoice toggles it). */
 .vs-end.hidden { display: none; }
 .vs-board { min-width: 0; display: flex; }

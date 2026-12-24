@@ -13,8 +13,8 @@
   position: relative; color: var(--bzb-text); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   font-size: 14px; line-height: 1.45; text-align: left; margin: 0.4rem 0 2rem; }
 .bzb *, .bzb *::before, .bzb *::after { box-sizing: border-box; }
-.bzb button { all: unset; box-sizing: border-box; cursor: pointer; font: inherit; color: inherit; }
-.bzb button:focus-visible { outline: 2px solid var(--bzag-text, var(--bz-accent)); outline-offset: 2px; border-radius: 6px; }
+.bzb button:where(.bzb-row, .bzb-shortcut, .bzb-crumb, .bzb-worker, .bzb-ex-name, .bzb-ex-chev) { all: unset; box-sizing: border-box; cursor: pointer; }
+.bzb button:focus-visible { outline: 2px solid var(--bzag-text, var(--bz-accent)); outline-offset: 2px; }
 .bzb .bzb-shape { display: inline-flex; flex: 0 0 auto; color: var(--bc, #F472B6); }
 .bzb .bzb-folder-icon { display: inline-flex; flex: 0 0 auto; color: #bdbdbd; vertical-align: middle; }
 .bzb .bzb-folder-icon svg { display: block; }
@@ -33,10 +33,6 @@
 .bzb .bzb-sep { color: #5f5f5f; font-weight: 700; padding: 0 1px; }
 .bzb .bzb-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bzb .bzb-tidy-note { color: var(--bzb-muted); font-size: 12.5px; max-width: 46ch; }
-.bzb .bzb-btn { display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 999px; border: 1px solid #3a3a3a; background: #181818;
-  font-size: 13px; font-weight: 600; color: #ececec; }
-.bzb .bzb-btn:hover { border-color: var(--bzag, var(--bz-accent)); color: #fff; }
-.bzb .bzb-btn.primary { background: var(--bzag, var(--bz-accent)); border-color: var(--bzag, var(--bz-accent)); color: var(--bzag-ink, #141414); }
 .bzb .bzb-btn[disabled], .bzb .bzb-btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 
 /* ── The tree and the folder page, side by side ────────────────────────── */
@@ -50,7 +46,7 @@
 .bzb .bzb-row.is-here { background: color-mix(in srgb, var(--bc) 18%, #141414); color: #fff; box-shadow: inset 3px 0 0 var(--bc); font-weight: 600; }
 .bzb .bzb-row[draggable="true"] { cursor: grab; }
 .bzb .bzb-chev { display: inline-flex; width: 14px; height: 14px; align-items: center; justify-content: center; color: #8a8a8a; flex: 0 0 auto; }
-.bzb .bzb-chev svg { stroke: currentColor; stroke-width: 2.4; fill: none; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.12s ease; }
+.bzb .bzb-chev svg { stroke: currentColor; stroke-width: 2.4; fill: none; stroke-linecap: square; stroke-linejoin: miter; transition: transform 0.12s ease; }
 .bzb .bzb-chev.is-leaf { visibility: hidden; }
 .bzb li[aria-expanded="true"] > .bzb-row .bzb-chev svg { transform: rotate(90deg); }
 .bzb .bzb-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -93,8 +89,6 @@
 
 /* What is in it. */
 .bzb .bzb-sortbar { display: flex; gap: 4px; margin: 16px 0 6px; }
-.bzb .bzb-sort { padding: 3px 10px; border-radius: 999px; border: 1px solid #2f2f2f; font-size: 12.5px; color: #bbb; }
-.bzb .bzb-sort[aria-checked="true"] { color: #fff; border-color: var(--here); background: color-mix(in srgb, var(--here) 14%, transparent); }
 .bzb .bzb-items { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .bzb .bzb-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid #252525; background: #131313; cursor: grab; }
 .bzb .bzb-item:active { cursor: grabbing; }
@@ -110,16 +104,11 @@
 .bzb .bzb-where { display: inline-flex; align-items: center; gap: 5px; margin-top: 5px; font-size: 12px; color: #a9a9a9; }
 .bzb .bzb-where:hover { color: #fff; }
 .bzb .bzb-acts { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; max-width: 46%; }
-.bzb .bzb-act { padding: 4px 10px; border-radius: 999px; border: 1px solid #343434; font-size: 12.5px; color: #e9e9e9; background: #181818; }
-.bzb .bzb-act:hover { border-color: var(--bzag, var(--bz-accent)); color: #fff; }
-
 /* Dialogs: only Esc or the X closes them (no click outside). */
 .bzb .bzb-modal { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.55); padding: 16px; }
 .bzb .bzb-box { width: min(520px, 100%); max-height: 86vh; overflow: auto; resize: both; min-width: 280px; background: #141414; border: 1px solid #333; border-radius: 16px; padding: 16px 18px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6); }
 .bzb .bzb-box-head { display: flex; align-items: center; gap: 10px; }
 .bzb .bzb-box-title { margin: 0; flex: 1 1 auto; font-size: 1.05rem; font-weight: 800; color: #fff; text-transform: none; letter-spacing: 0; border: 0; padding: 0; }
-.bzb .bzb-x { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid #333; color: #ddd; }
-.bzb .bzb-x:hover { border-color: #888; color: #fff; }
 .bzb .bzb-box-text { color: #bdbdbd; font-size: 13.5px; margin: 10px 0; }
 .bzb .bzb-box-msg { color: #ffb4a8; font-size: 13px; min-height: 1em; margin: 8px 0 0; }
 .bzb .bzb-box-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
@@ -148,7 +137,6 @@
      564.5 first row 570.5..600.8 (3 rows in view); 360x640 tree 602.1 row 608.1..638.4. */
   html.bz-on-memory .bzb { margin: 0 0 1rem; }
   html.bz-on-memory .bzb .bzb-top { padding: 6px 10px; }
-  html.bz-on-memory .bzb .bzb-btn { padding: 4px 10px; font-size: 12px; }
   html.bz-on-memory .bzb .bzb-cols { margin-top: 8px; }
   html.bz-on-memory .bzb .bzb-tree { padding: 5px 6px; }
 }
@@ -178,7 +166,6 @@
 .bzb-full .bzb-shortcut-empty { padding: 3px 8px; color: #888; font-size: 12px; }
 .bzb-full .bzb-remembered-link { font-weight: 600; }
 .bzb-full .bzb-phone-back { display: none; }
-.bzb-full .bzb-sort[aria-checked="true"] { border-color: #777; background: #222; }
 .bzb-full .bzb-worker.is-top { border-color: #444; box-shadow: none; }
 .bzb-full .bzb-pin { color: #aaa; }
 @media (max-width: 699px) {
@@ -188,18 +175,13 @@
   .bzb-full .bzb-right { display: none; width: 100%; }
   .bzb-full.bzb-show-right .bzb-shortcuts { display: none; }
   .bzb-full.bzb-show-right .bzb-right { display: block; }
-  .bzb-full .bzb-phone-back { display: block; padding: 9px 12px; color: #ddd; }
+  .bzb-full .bzb-phone-back { display: inline-flex; margin: 9px 12px; align-self: flex-start; }
 }
 
-/* Remembered controls live inside the explorer and need to outrank its reset. */
-.bzb .mem-remembered .rf-btn { display:inline-flex; align-items:center; min-height:34px; padding:.3rem .7rem; border:1px solid #555; background:#1a1a1a; color:#f2f2f2; font-size:.8rem; cursor:pointer; }
-.bzb .mem-remembered .rf-btn:hover { border-color:var(--bzag-text, var(--bz-accent)); }
 @media (max-width:699px) {
   html.bz-on-memory .bzb.bzb-full, html.bz-on-memory .bzb-full .bzb-cols { height:auto; min-height:0; }
   html.bz-on-memory .bzb-full .bzb-shortcuts, html.bz-on-memory .bzb-full .bzb-right { height:auto; max-height:none; overflow:visible; }
 }
-
-.bzb .mem-remembered .rf-btn.rf-del:hover { border-color:#e05252; color:#ff9b9b; }
 
 /* ── The folder window (brain.js exFolder / exThing) ─────────────────────
    Owner, 2026-12-02: "the memory tree needs to be kind of like a file folder for Windows". Rows
@@ -212,7 +194,7 @@
 .bzb .bzb-ex-folder[draggable="true"], .bzb .bzb-ex-thing[draggable="true"] { cursor: grab; }
 .bzb .bzb-ex-chev { flex: 0 0 auto; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; color: #8a8a8a; border-radius: 6px; }
 .bzb .bzb-ex-chev:hover { color: #fff; background: #242424; }
-.bzb .bzb-ex-chev svg { display: block; stroke: currentColor; stroke-width: 2.4; fill: none; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.12s ease; }
+.bzb .bzb-ex-chev svg { display: block; stroke: currentColor; stroke-width: 2.4; fill: none; stroke-linecap: square; stroke-linejoin: miter; transition: transform 0.12s ease; }
 .bzb li[aria-expanded="true"] > .bzb-ex-folder .bzb-ex-chev svg { transform: rotate(90deg); }
 .bzb .bzb-ex-chev.is-leaf { visibility: hidden; }
 .bzb .bzb-ex-name { flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 8px; padding: 6px 4px; color: #e4e4e4; }

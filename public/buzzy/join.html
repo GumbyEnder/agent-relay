@@ -29,18 +29,15 @@
     p { margin: 0.5rem 0; color: #D9D9D9; }
     .muted { color: var(--muted); font-size: 0.9rem; }
     .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 1.2rem; }
-    .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 2.6rem; padding: 0.55rem 1.2rem; border-radius: 999px; border: 1px solid #333; background: transparent; color: var(--text); font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
-    .btn:hover { border-color: var(--accent); color: var(--accent); }
-    .btn-primary { background: var(--accent); border-color: var(--accent); color: #141414; }
-    .btn-primary:hover { background: var(--bz-accent); color: var(--bz-accent-ink); }
-    .btn:disabled { opacity: 0.6; cursor: default; }
-    .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     .msg { margin-top: 1rem; }
     .msg.bad { color: var(--bad); }
     .hidden { display: none !important; }
   </style>
 <link rel="stylesheet" href="/buzzy/shapes.css" />
+<link rel="stylesheet" href="/buzzy/icons.css" />
+<link rel="stylesheet" href="/buzzy/buttons.css" />
 <script src="/buzzy/shapes.js" defer></script>
+<script src="/buzzy/buttons.js" defer></script>
 </head>
 <body>
   <div class="top"><a class="brand" href="/"><span class="brand-dot" aria-hidden="true"></span>BeeZilla</a></div>
@@ -50,7 +47,7 @@
       <p id="text"></p>
       <div class="actions hidden" id="signedOut">
         <a class="btn btn-primary" id="signInLink" href="/buzzy/login">Sign in</a>
-        <a class="btn" id="registerLink" href="/buzzy/login?mode=register">Create an account</a>
+        <a class="btn alt" id="registerLink" href="/buzzy/login?mode=register">Create an account</a>
       </div>
       <div class="actions hidden" id="signedIn">
         <button type="button" class="btn btn-primary" id="joinBtn">Join the team</button>

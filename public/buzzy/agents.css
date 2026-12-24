@@ -209,22 +209,7 @@ img[data-bz-bee-face], img[data-bz-bee-still] { transform: scale(1.3); }
   text-overflow: ellipsis;
 }
 #bzAgents .is-unset .bzag-role { color: #7d7d7d; font-style: italic; }
-#bzAgents .bzag-more {
-  all: unset;
-  box-sizing: border-box;
-  display: none;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  margin-right: 8px;
-  border-radius: 8px;
-  color: #8d8d8d;
-  cursor: pointer;
-}
-#bzAgents .bzag-more svg { width: 18px; height: 18px; fill: currentColor; display: block; }
-#bzAgents .bzag-more:hover, #bzAgents .bzag-more:focus-visible { color: var(--bzag-text, var(--bz-accent)); background: #1b1b1b; }
+#bzAgents .bzag-more { display: none; flex: 0 0 auto; margin-right: 8px; }
 #bzAgents .bzag-more:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: -2px; }
 
 /* ── Colonies: folders of agents ─────────────────────────────────────────
@@ -248,7 +233,7 @@ img[data-bz-bee-face], img[data-bz-bee-still] { transform: scale(1.3); }
 #bzAgents .bzag-colony[aria-expanded="true"] .bzag-folder,
 #bzAgents .bzag-colony:hover .bzag-folder { --hex-line: var(--bz-accent); }
 #bzAgents .bzag-fold { display: none; flex: 0 0 auto; align-items: center; margin-right: 6px; color: #8d8d8d; }
-#bzAgents .bzag-fold svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2.2; fill: none; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.14s ease; }
+#bzAgents .bzag-fold svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2.2; fill: none; stroke-linecap: square; stroke-linejoin: miter; transition: transform 0.14s ease; }
 #bzAgents .bzag-colony[aria-expanded="true"] .bzag-fold svg { transform: rotate(90deg); }
 html.bz-agents-open #bzAgents .bzag-fold, html.bz-agents-drawer #bzAgents .bzag-fold { display: flex; }
 #bzAgents .bzag-row.in-colony { margin-left: 6px; border-left: 2px solid #2f2f2f; }
@@ -305,7 +290,7 @@ html.bz-agents-open #bzAgents .bzag-fold, html.bz-agents-drawer #bzAgents .bzag-
   --hex-fill: #161616;
   color: #cfcfcf;
 }
-#bzAgents .bzag-plus svg { width: 22px; height: 22px; stroke: currentColor; stroke-width: 2.4; fill: none; stroke-linecap: round; }
+#bzAgents .bzag-plus svg { width: 22px; height: 22px; stroke: currentColor; stroke-width: 2.4; fill: none; stroke-linecap: square; }
 #bzAgents .bzag-add:hover .bzag-plus, #bzAgents .bzag-add:focus-visible .bzag-plus { --hex-line: var(--bz-accent); color: var(--bzag-text, var(--bz-accent)); }
 #bzAgents .bzag-add:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 3px; border-radius: 12px; }
 #bzAgents .bzag-add-text { display: none; font-size: 13px; font-weight: 600; color: #bdbdbd; white-space: nowrap; }
@@ -339,7 +324,7 @@ html.bz-agents-open #bzAgents .bzag-fold, html.bz-agents-drawer #bzAgents .bzag-
   font-weight: 800;
   line-height: 1;
 }
-.bz-co-mark svg { width: 22px; height: 22px; stroke: currentColor; stroke-width: 1.9; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.bz-co-mark svg { width: 22px; height: 22px; stroke: currentColor; stroke-width: 1.9; fill: none; stroke-linecap: square; stroke-linejoin: miter; }
 #bzAgents .bz-co-words { display: flex; flex-direction: column; min-width: 0; max-width: 100%; }
 #bzAgents .bz-co-label { display: none; color: #9a9a9a; font-size: 12px; font-weight: 600; }
 #bzAgents .bz-co-name {
@@ -384,7 +369,7 @@ html.bz-agents-open #bzAgents .bzag-fold, html.bz-agents-drawer #bzAgents .bzag-
   font-size: 12px;
   font-weight: 650;
 }
-#bzAgents .bzag-toggle svg { width: 18px; height: 18px; stroke: currentColor; stroke-width: 2.2; fill: none; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.16s ease; }
+#bzAgents .bzag-toggle svg { width: 18px; height: 18px; stroke: currentColor; stroke-width: 2.2; fill: none; stroke-linecap: square; stroke-linejoin: miter; transition: transform 0.16s ease; }
 #bzAgents .bzag-toggle:hover, #bzAgents .bzag-toggle:focus-visible { color: var(--bzag-text, var(--bz-accent)); background: #141414; }
 #bzAgents .bzag-toggle:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: -3px; }
 #bzAgents .bzag-toggle-text { display: none; }
@@ -507,22 +492,13 @@ html.bz-agents-open #bzAgents .bzag-edge { display: block; }
 }
 #bzAgents .bzag-close {
   all: unset;
-  box-sizing: border-box;
   display: none;
-  align-items: center;
-  justify-content: center;
   position: absolute;
   top: 8px;
   right: 8px;
   z-index: 4;
   width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  border: 1px solid #333;
-  color: #ddd;
-  background: #141414;
   cursor: pointer;
-  font-size: 16px;
 }
 #bzAgents .bzag-close:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; }
 /* ── The light palette (<html data-theme="light">, as inspiration.css and share.css have it) ── */
@@ -535,8 +511,8 @@ html[data-theme="light"] #bzAgents .bzag-plus { --hex-line: #8d8d86; --hex-fill:
 html[data-theme="light"] #bzAgents .bzag-foot, html[data-theme="light"] #bzAgents .bzag-co { border-top-color: #dcdcd6; }
 html[data-theme="light"] #bzAgents .bz-co-mark { --hex-line: #8d8d86; --hex-fill: #ffffff; color: #1c1c1c; }
 html[data-theme="light"] #bzAgents .bz-co-name { color: #1c1c1c; }
-html[data-theme="light"] #bzAgents .bzag-toggle, html[data-theme="light"] #bzAgents .bzag-more { color: #5d5d58; }
-html[data-theme="light"] #bzAgents .bzag-toggle:hover, html[data-theme="light"] #bzAgents .bzag-more:hover { background: #ebebe6; color: #1c1c1c; }
+html[data-theme="light"] #bzAgents .bzag-toggle { color: #5d5d58; }
+html[data-theme="light"] #bzAgents .bzag-toggle:hover { background: #ebebe6; color: #1c1c1c; }
 html[data-theme="light"] #bzAgents .bzag-addrow { background: linear-gradient(180deg, rgba(246, 246, 244, 0), #f6f6f4 22%); }
 
 @media print { #bzAgents, #bzAgentsTab, #bzAgentsModal { display: none !important; } html.bz-has-agents { padding-left: 0 !important; } }
@@ -634,22 +610,7 @@ html[data-bz-agent] .bz-brand .bz-agent-face {
 #bzAgentsModal .bzag-head { display: flex; align-items: center; gap: 12px; }
 #bzAgentsModal .bzag-head img { width: 44px; height: 44px; object-fit: contain; flex: 0 0 auto; }
 #bzAgentsModal .bzag-head h2 { margin: 0; font-size: 1.1rem; font-weight: 700; color: #f4f4f4; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#bzAgentsModal .bzag-x {
-  all: unset;
-  box-sizing: border-box;
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  border: 1px solid #333;
-  color: #ddd;
-  cursor: pointer;
-  font-size: 16px;
-}
-#bzAgentsModal .bzag-x:hover { color: var(--bzag-text, var(--bz-accent)); border-color: var(--bz-accent); }
+#bzAgentsModal .bzag-x { flex: 0 0 auto; }
 #bzAgentsModal .bzag-x:focus-visible, #bzAgentsModal .bzag-btn:focus-visible, #bzAgentsModal .bzag-sw:focus-visible, #bzAgentsModal .bzag-emo:focus-visible, #bzAgentsModal .bzag-size button:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; }
 #bzAgentsModal .bzag-note { margin: 0; color: #a8a8a8; font-size: 0.88rem; line-height: 1.5; }
 #bzAgentsModal .bzag-field { display: flex; flex-direction: column; gap: 5px; font-size: 0.85rem; color: #bdbdbd; margin: 0; }
@@ -671,17 +632,10 @@ html[data-bz-agent] .bz-brand .bz-agent-face {
 #bzAgentsModal .bzag-sw[aria-pressed="true"] { border-color: #fff; }
 #bzAgentsModal .bzag-sw.bzag-sw-own { background: conic-gradient(from 0deg, #ffc107, #f08ca0, #8cb83a, #ffc107); }
 #bzAgentsModal .bzag-size { display: flex; gap: 8px; }
-#bzAgentsModal .bzag-size button { all: unset; box-sizing: border-box; min-width: 64px; height: 38px; padding: 0 14px; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; border: 1px solid #3a3a3a; color: #e0e0e0; cursor: pointer; font-size: 0.9rem; font-weight: 600; }
-#bzAgentsModal .bzag-size button[aria-pressed="true"] { background: var(--bz-accent); border-color: var(--bz-accent); color: var(--bz-accent-ink); }
+#bzAgentsModal .bzag-size button { min-width: 64px; }
 #bzAgentsModal .bzag-msg { margin: 0; min-height: 1.2em; font-size: 0.88rem; color: var(--bzag-text, var(--bz-accent)); }
 #bzAgentsModal .bzag-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
 #bzAgentsModal .bzag-row .bzag-gap { flex: 1 1 auto; }
-#bzAgentsModal .bzag-btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 18px; border-radius: 999px; border: 1px solid #3a3a3a; color: #e6e6e6; font-size: 0.92rem; font-weight: 600; cursor: pointer; }
-#bzAgentsModal .bzag-btn:hover { border-color: var(--bz-accent); color: var(--bzag-text, var(--bz-accent)); }
-#bzAgentsModal .bzag-btn.primary { background: var(--bz-accent); border-color: var(--bz-accent); color: var(--bz-accent-ink); font-weight: 700; }
-#bzAgentsModal .bzag-btn.primary:hover { border-color: var(--bz-hover-line, #fff); color: var(--bz-accent-ink); }
-#bzAgentsModal .bzag-btn.danger { color: #ffb4b4; border-color: #5b2a2e; }
-#bzAgentsModal .bzag-btn.danger:hover { border-color: #ff7a7a; color: #ff9a9a; }
 #bzAgentsModal .bzag-btn[disabled] { opacity: 0.55; cursor: default; }
 
 /* ── The whole interface in the colour of the agent you are talking to ────
@@ -706,10 +660,6 @@ html[data-bz-agent] .bz-talk-own {
   --bz-yellow-dim: var(--bzag-lo, var(--bzag)) !important;
   --ob-yellow: var(--bzag-text, var(--bzag)) !important;
 }
-/* The yellow written into a few sheets by hand: the pane's links, back to top, the Feedback pill. */
-html[data-bz-agent] .bz-pane-link { color: var(--bzag-text, var(--bzag)) !important; }
-html[data-bz-agent] .bz-totop { background: var(--bzag) !important; color: var(--bzag-ink, #141414) !important; }
-html[data-bz-agent] #bzChrome button.bz-ask { background: var(--bzag) !important; color: var(--bzag-ink, #141414) !important; }
 /* The row of places: the open place's word and underline. */
 html[data-bz-agent] .bz-tabs button.on,
 html[data-bz-agent] .bz-tabs > button.here,
@@ -753,15 +703,13 @@ html.bz-has-agents.bz-agent-panel #bzFeedback.min { left: calc(var(--bzag-w, 72p
 }
 #bzAgentPanel[hidden] { display: none; }
 #bzAgentPanel *, #bzAgentPanel *::before, #bzAgentPanel *::after { box-sizing: border-box; }
-#bzAgentPanel button { all: unset; box-sizing: border-box; cursor: pointer; font: inherit; color: inherit; }
-#bzAgentPanel button:focus-visible { outline: 2px solid var(--bzag-text, var(--bz-accent)); outline-offset: 2px; border-radius: 8px; }
+#bzAgentPanel button:where(.bzap-chat, .bzap-folder, .bzap-worker) { all: unset; box-sizing: border-box; cursor: pointer; }
+#bzAgentPanel button:focus-visible { outline: 2px solid var(--bzag-text, var(--bz-accent)); outline-offset: 2px; }
 #bzAgentPanel .bzap-head { display: flex; align-items: center; gap: 10px; padding: 14px 12px 12px 14px; border-bottom: 1px solid #1f1f1f; }
 #bzAgentPanel .bzap-title { flex: 1 1 auto; min-width: 0; }
 #bzAgentPanel .bzap-name { margin: 0; font-size: 1.02rem; font-weight: 800; color: #fff; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: 0; border: 0; padding: 0; }
 #bzAgentPanel .bzap-job { margin: 2px 0 0; color: #a5a5a5; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#bzAgentPanel .bzap-x, #bzAgentPanel .bzap-back { flex: 0 0 auto; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid #2f2f2f; color: #d8d8d8; }
-#bzAgentPanel .bzap-x:hover, #bzAgentPanel .bzap-back:hover { border-color: #777; color: #fff; }
-#bzAgentPanel .bzap-back svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2.4; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+#bzAgentPanel .bzap-x { flex: 0 0 auto; }
 #bzAgentPanel .bzap-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 10px 18px; }
 #bzAgentPanel .bzap-sec { margin-top: 12px; }
 #bzAgentPanel .bzap-h { margin: 0 4px; font-size: 11.5px; letter-spacing: 0.09em; text-transform: uppercase; color: #9a9a9a; font-weight: 800; border: 0; padding: 0; }
@@ -802,8 +750,6 @@ html.bz-has-agents.bz-agent-panel #bzFeedback.min { left: calc(var(--bzag-w, 72p
 #bzAgentPanel .bzap-crumb.is-here { border-color: var(--bc); background: color-mix(in srgb, var(--bc) 16%, transparent); color: #fff; font-weight: 700; }
 #bzAgentPanel .bzap-crumb-sep { color: #555; font-weight: 700; }
 #bzAgentPanel .bzap-links { display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 2px 0; }
-#bzAgentPanel .bzap-link { padding: 6px 11px; border-radius: 999px; border: 1px solid #333; font-size: 12.5px; font-weight: 600; color: #e9e9e9; }
-#bzAgentPanel .bzap-link:hover { border-color: var(--bzag-text, var(--bz-accent)); color: #fff; }
 #bzAgentPanel .bzap-edge { position: absolute; top: 0; right: -4px; bottom: 0; width: 9px; cursor: col-resize; touch-action: none; z-index: 2; }
 #bzAgentPanel .bzap-edge::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; background: transparent; transition: background 0.14s ease; }
 #bzAgentPanel .bzap-edge:hover::after, #bzAgentPanel .bzap-edge:focus-visible::after, #bzAgentPanel.bzap-sizing .bzap-edge::after { background: var(--c, var(--bz-accent)); }
@@ -834,8 +780,6 @@ html.bzag-folder-focus #bzAgents .bzag-item.bzag-works .bzag-slot {
 #bzAgentsModal .bzag-domains { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px; }
 #bzAgentsModal .bzag-domain { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 9px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--bc) 55%, #2c2c2c); background: color-mix(in srgb, var(--bc) 10%, #141414); font-size: 12.5px; color: #ececec; }
 #bzAgentsModal .bzag-domain .bzap-shape svg { display: block; fill: color-mix(in srgb, var(--bc) 28%, transparent); stroke: var(--bc); stroke-width: 2.2; }
-#bzAgentsModal .bzag-domain-x { all: unset; box-sizing: border-box; cursor: pointer; width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: #bdbdbd; font-size: 11px; }
-#bzAgentsModal .bzag-domain-x:hover { background: #2a2a2a; color: #fff; }
 #bzAgentsModal .bzag-domain-x:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 1px; }
 #bzAgentsModal .bzag-domain-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 #bzAgentsModal .bzag-domain-add .bzag-select { flex: 1 1 160px; min-width: 0; }
@@ -884,6 +828,11 @@ html[data-bz-agent] #bzSearchNote { color: var(--bzag-text, var(--bzag)) !import
 .bz-faces .bzag-initial { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-weight: 700; color: #d6d6d6; }
 .bz-faces .bzag-badge { position: absolute; right: -4px; bottom: -4px; width: calc(var(--s, 24px) * 0.5); height: calc(var(--s, 24px) * 0.5); object-fit: contain; pointer-events: none; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6)); }
 .bz-faces .bzag-gone .bzag-ring { opacity: 0.75; }   /* a bot that has since been removed */
+/* A face by itself stands free, with no plate behind it and no ring round it (owner, 23 December 2026, of the
+   Library: "have them without their outside bounding box"). */
+.bz-faces:not(.bz-faces-many) .bzag-av::before { content: none; }
+.bz-faces:not(.bz-faces-many) .bzag-ring { --hex-line: transparent; --hex-fill: transparent; }
+.bz-faces:not(.bz-faces-many) .bzag-face { font-size: calc(var(--s, 24px) * 0.72); }
 /* Two or three faces in one row: just the faces, each on a dark hexagon, overlapping a little. */
 .bz-faces-many .bzag-av + .bzag-av { margin-left: calc(var(--s, 24px) * -0.2); }
 .bz-faces-many .bzag-badge { display: none; }
@@ -891,12 +840,7 @@ html[data-bz-agent] #bzSearchNote { color: var(--bzag-text, var(--bzag)) !import
 
 #bzAgentPanel .bzap-history-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #bzAgentPanel .bzap-history-toggle { display: flex; gap: 2px; }
-#bzAgentPanel .bzap-history-choice { background: transparent; border: 1px solid transparent; color: var(--c); padding: 4px 6px; font-size: 12px; cursor: pointer; }
-#bzAgentPanel .bzap-history-choice[aria-checked="true"] { border-color: var(--c); font-weight: 700; }
 #bzAgentPanel .bzap-history-group { display: flex; align-items: center; gap: 5px; margin: 12px 0 4px; font-size: 12px; font-weight: 700; color: #cfcfcf; }
 /* Code Monkey's workshop, first in its panel: dark with the agent's colour as the line and a
    lightened tint for the words (readable on any agent colour, like the strip's names). */
-#bzAgentPanel .bzap-shop { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 36px; margin: 4px 0 14px; padding: 0 14px;
-  background: color-mix(in srgb, var(--c) 14%, #121212); color: color-mix(in srgb, var(--c) 45%, #ffffff); font-weight: 700; font-size: 13px;
-  border: 1px solid var(--c); cursor: pointer; }
-#bzAgentPanel .bzap-shop:hover, #bzAgentPanel .bzap-shop:focus-visible { background: color-mix(in srgb, var(--c) 24%, #121212); color: #fff; }
+#bzAgentPanel .bzap-shop { display: flex; width: 100%; margin: 4px 0 14px; }

@@ -1,22 +1,21 @@
 /*
- * BeeZilla "Inspiration" wall (Talk page).
- * Every selector is scoped to an insp- class so nothing here reaches the rest of the page.
- * Dark by default; the light palette applies when <html data-theme="light"> is set.
+ * Inspiration (inspiration.js): three panels of cards of one size, and the window a card opens in.
+ * Owner, 23 December 2026: "The whole way it's laid out isn't spaced properly and structured properly for
+ * understanding." So there is one grid, one card and one rhythm: a panel's name, one line, full rows.
+ * Every selector is scoped to an insp- class so nothing here reaches the rest of the page. Buttons are
+ * buttons.css, cut corners and their line shapes.css. Dark by default; light with <html data-theme="light">.
  */
 
-/* ---------- colour tokens ---------- */
+/* ---------- colours ---------- */
 
 .insp-theme {
   --insp-bg: #0B0B0B;
   --insp-panel: #141414;
-  --insp-border: #242424;
-  --insp-text: #F2F2F2;
-  --insp-muted: #8D8D8D;
+  --insp-raise: #1D1D1D;
+  --insp-border: #3A3A3A;
+  --insp-text: #F4F4F4;
+  --insp-muted: #C4C4C4;
   --insp-accent: var(--bz-accent);
-  --insp-btn-bg: rgba(11, 11, 11, 0.55);
-  --insp-btn-bg-hover: rgba(11, 11, 11, 0.85);
-  --insp-btn-text: #F2F2F2;
-  --insp-btn-border: rgba(255, 255, 255, 0.18);
   --insp-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
   color: var(--insp-text);
   color-scheme: dark;
@@ -25,677 +24,345 @@
 :root[data-theme="light"] .insp-theme {
   --insp-bg: #F6F5F1;
   --insp-panel: #FFFFFF;
-  --insp-border: #E3E0D8;
+  --insp-raise: #F3F1EC;
+  --insp-border: #8D8A82;
   --insp-text: #141414;
-  --insp-muted: #6E6E6E;
-  --insp-btn-bg: rgba(255, 255, 255, 0.9);
-  --insp-btn-bg-hover: #FFFFFF;
-  --insp-btn-text: #141414;
-  --insp-btn-border: rgba(20, 20, 20, 0.14);
+  --insp-muted: #3D3D3D;
   --insp-shadow: 0 14px 34px rgba(20, 20, 20, 0.16);
   color-scheme: light;
 }
 
-/* ---------- frame ---------- */
-
 .insp-root,
 .insp-root *,
 .insp-overlay,
-.insp-overlay *,
-.insp-mini {
+.insp-overlay * {
   box-sizing: border-box;
 }
 
 .insp-root {
   position: relative;
-  width: 100%;
-  padding: 12px 16px 40px;
-  background: var(--insp-bg);
+  padding: 0 0.6rem 2rem;
   color: var(--insp-text);
   font-family: inherit;
 }
 
-.insp-sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
-}
+/* ---------- a panel ---------- */
 
-.insp-none {
-  margin: 24px 0;
-  color: var(--insp-muted);
-  font-size: 14px;
-}
-
-.insp-empty-title {
-  margin: 6px 0 14px;
-  color: var(--insp-text);
-  font-size: 18px;
-  font-weight: 800;
-  line-height: 1.2;
-  letter-spacing: -0.01em;
-}
-
-/* ---------- filter pill, shown above the wall while a filter is on ---------- */
-
-.insp-filter {
-  margin: 0 0 12px;
-}
-
-.insp-filter-pill {
-  display: inline-flex;
+.insp-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
-  max-width: 100%;
-  padding: 5px 5px 5px 14px;
-  border: 1px solid var(--insp-border);
-  border-radius: 999px;
-  background: var(--insp-panel);
-  color: var(--insp-text);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1;
+  column-gap: 1rem;
+  margin: 0 0 2.6rem;
+  /* "Show less" at its end brings its name back under the header and the filters. */
+  scroll-margin-top: calc(var(--bz-chrome-h, 0px) + var(--bz-head-h, 0px) + 4.5rem);
 }
 
-.insp-filter-sep {
-  color: var(--insp-muted);
-}
+.insp-panel[hidden] { display: none; }
 
-.insp-filter-clear {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.insp-panel > * { grid-column: 1 / -1; }
+.insp-panel > .insp-panel-title { grid-column: 1; }
+.insp-panel > .insp-fold { grid-column: 2; }
+
+.insp-panel-title {
   margin: 0;
-  padding: 7px 12px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--insp-accent);
-  color: #0B0B0B;
-  font: inherit;
+  color: var(--insp-text);
+  font-size: 1.35rem;
   font-weight: 700;
-  cursor: pointer;
+  line-height: 1.3;
 }
 
-.insp-filter-clear:focus-visible {
-  outline: 2px solid var(--insp-text);
-  outline-offset: 2px;
+.insp-panel-note,
+.insp-none p {
+  margin: 0.2rem 0 0;
+  max-width: 70ch;
+  color: var(--insp-muted);
+  font-size: 1rem;
+  line-height: 1.5;
 }
 
-/* ---------- masonry wall (CSS columns) ---------- */
-
-/* `column-count` is a MAXIMUM and `column-width` a MINIMUM: the browser takes
- * whichever produces fewer columns. Without the floor, the wall is capped at
- * ~840px inside the browse pane while the queries below still asked for six
- * columns — 130px cards, and the headline font had to hyphenate "open-ing" and
- * split "Desig/n" to fit. The floor keeps every card wide enough for the longest
- * word in the six prompts at the size below. */
-.insp-wall {
-  column-count: 2;
-  column-width: 160px;
-  column-gap: 10px;
+.insp-invite {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1rem;
+  margin: 0.2rem 0 0;
 }
 
-@media (min-width: 560px) {
-  .insp-wall { column-count: 3; }
+.insp-invite p { margin: 0; }
+
+/* One grid for all three, so their columns line up. */
+.insp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: 14px;
+  margin: 0.8rem 0 0;
 }
 
-@media (min-width: 800px) {
-  .insp-wall { column-count: 4; }
+.insp-grid:empty { margin: 0; }
+
+.insp-foot {
+  display: flex;
+  justify-content: center;
+  margin: 1rem 0 0;
 }
 
-@media (min-width: 1100px) {
-  .insp-wall { column-count: 5; }
-}
+/* ---------- a card: what it looks like, its name, one line, its buttons ---------- */
 
-@media (min-width: 1400px) {
-  .insp-wall { column-count: 6; }
-}
-
-/* ---------- cards ---------- */
-
-/* Cut corners and their line: shapes.css .bz-cut-box. */
 .insp-card {
   --cut-line: var(--insp-border);
   position: relative;
-  display: block;
-  width: 100%;
-  margin: 0 0 10px;
-  padding: 0;
-  border: 0;
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   background: var(--insp-panel);
   color: var(--insp-text);
-  font: inherit;
-  text-align: left;
   /* The hand that grabs, not the pointing finger: everything here moves to the Idea
-     Board (owner, 2026-11-20). The corner buttons keep the pointer. */
+     Board (owner, 2026-11-20). Its buttons keep the pointer. */
   cursor: grab;
-  -webkit-column-break-inside: avoid;
-  break-inside: avoid;
-  page-break-inside: avoid;
   transition: opacity 0.18s ease;
   -webkit-tap-highlight-color: transparent;
 }
 
-.insp-card:hover {
-  --cut-line: var(--insp-accent);
+.insp-card:hover { --cut-line: var(--insp-accent); }
+.insp-card:focus { outline: none; }
+.insp-card:focus-visible { --cut-line: var(--insp-accent); --cut-w: 3px; }
+.insp-card:active { cursor: grabbing; }
+.insp-dragging { opacity: 0.5; cursor: grabbing; }
+
+.insp-face {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: var(--insp-raise);
 }
 
-.insp-card:focus {
-  outline: none;
-}
+.insp-face--press { cursor: pointer; }
 
-.insp-card:focus-visible {
-  --cut-line: var(--insp-accent);
-  --cut-w: 3px;
-}
-
-/* On a card that is the accent colour itself, the line is black. */
-.insp-card.insp-type--sun:hover,
-.insp-card.insp-type--sun:focus-visible {
-  --cut-line: #0B0B0B;
-}
-
-.insp-card:active {
-  cursor: grabbing;
-}
-
-.insp-dragging {
-  opacity: 0.5;
-  cursor: grabbing;
-}
-
-/* round translucent controls: top-left "show similar", top-right "expand" */
-
-.insp-btn {
-  position: absolute;
-  top: 10px;
-  z-index: 2;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--insp-btn-border);
-  border-radius: 50%;
-  background: var(--insp-btn-bg);
-  color: var(--insp-btn-text);
-  font: 600 15px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-variant-emoji: text;
-  cursor: pointer;
-  opacity: 0;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  transition: opacity 0.15s ease, background-color 0.15s ease;
-}
-
-.insp-btn--similar {
-  left: 10px;
-}
-
-.insp-btn--expand {
-  right: 10px;
-}
-
-.insp-btn--ask {
-  right: 10px;
-  bottom: 10px;
-  top: auto;
-}
-
-.insp-btn:hover {
-  background: var(--insp-btn-bg-hover);
-}
-
-.insp-btn:focus-visible {
-  outline: 2px solid var(--insp-accent);
-  outline-offset: 2px;
-}
-
-.insp-card:hover .insp-btn,
-.insp-card:focus-within .insp-btn,
-.insp-btn:focus-visible {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .insp-btn {
-    opacity: 1;
-  }
-}
-
-/* photos */
-
-.insp-card--photo {
-  min-height: 140px;
-  background: var(--insp-panel);
-}
-
-.insp-img {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-.insp-card--broken .insp-img {
-  display: none;
-}
-
-.insp-card--broken::before {
-  content: "Preview unavailable";
-  display: block;
-  padding: 56px 16px;
-  color: var(--insp-muted);
-  font-size: 13px;
-  text-align: center;
-}
-
-/* videos: the first frame (or the picture made with it) as the cover, a play button in the
-   middle, the length in the corner. Play plays it in the card; a double-click opens it big. */
-
-.insp-card--video {
-  min-height: 120px;
-  background: #000;
-}
-
+.insp-img,
 .insp-video {
   display: block;
   width: 100%;
-  height: auto;
-  min-height: 120px;
-  max-height: 520px;
+  height: 100%;
   object-fit: cover;
-  background: #000;
 }
+
+.insp-img { position: absolute; inset: 0; }
+
+/* What stands for a thing with no picture: its icon, big. */
+.insp-theme .insp-sign {
+  inline-size: 3.6rem;
+  block-size: 3.6rem;
+  color: var(--bzag-text, var(--insp-accent));
+}
+
+.insp-theme .insp-sign--big { inline-size: 7rem; block-size: 7rem; }
+
+/* What a document says, like the top of its page. */
+.insp-face--words { place-items: start stretch; padding: 1.1rem 1.2rem 0; }
+
+.insp-face--words > .insp-sign { display: none; }
+
+.insp-words {
+  margin: 0;
+  color: var(--insp-muted);
+  font-size: 0.98rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+}
+
+/* An Idea Board without a picture, in small: what its cards are called. */
+.insp-notes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0 1.1rem;
+}
+
+.insp-notes > span {
+  --cut-line: var(--insp-border);
+  --bz-cut: 7px;
+  padding: 0.5rem 0.65rem;
+  background: var(--insp-panel);
+  color: var(--insp-muted);
+  font-size: 0.9rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.insp-notes > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+
+.insp-name {
+  margin: 0.75rem 0.95rem 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.insp-sub {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  margin: 0.3rem 0.95rem 0;
+  color: var(--insp-muted);
+  font-size: 0.95rem;
+  line-height: 1.35;
+}
+
+.insp-sub > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.insp-why {
+  margin: 0.35rem 0.95rem 0;
+  color: var(--insp-text);
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+
+.insp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  --btn-room: 0.45em;   /* two of them side by side in the narrowest card */
+  white-space: nowrap;
+  margin: auto 0.95rem 0;
+  padding-top: 0.75rem;
+}
+
+.insp-card > .obd-msg { margin: 0.6rem 0.95rem 0; }
+
+/* The same room under the last line of every card, whatever that line is. */
+.insp-card::before { content: ""; order: 9; flex: none; height: 0.95rem; }
+
+/* Open it big: in the corner of the picture, there when you reach for it. */
+.insp-expand {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.insp-card:hover .insp-expand,
+.insp-card:focus-within .insp-expand { opacity: 1; }
+
+@media (hover: none) { .insp-expand { opacity: 1; } }
+
+/* ---------- songs and videos play in their card ---------- */
+
+.insp-face .insp-audio,
+.insp-playing .bz-player-controls {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+}
+
+.insp-face .bz-player-controls { flex-wrap: nowrap; background: rgba(18, 18, 18, 0.88); }
+/* Loudness and full screen are in the big view, where there is room for them. */
+.insp-face .bz-player-extras { display: none; }
+.insp-face .insp-audio .bz-player { background: none; }
+.insp-face--song > .insp-sign { margin-bottom: 2.4rem; }
+.insp-face > .bz-player { width: 100%; height: 100%; }
 
 /* Until it plays, a press on the cover is a press on the card (it goes to the board, or drags). */
-.insp-card--video:not(.insp-playing) .insp-video {
-  pointer-events: none;
-}
-
-.insp-card--video.insp-playing .insp-video {
-  object-fit: contain;
-}
+.insp-card--video:not(.insp-playing) .insp-video { pointer-events: none; }
+.insp-playing .insp-face { background: #000; }
+.insp-playing .insp-video { object-fit: contain; }
 
 .insp-play {
+  --btn-h: 3rem;
+  --btn-icon: 1.4rem;
   position: absolute;
-  top: 50%;
-  left: 50%;
+  inset: 0;
   z-index: 2;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 56px;
-  height: 56px;
-  margin: -28px 0 0 -28px;
-  padding: 0 0 0 3px;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  background: rgba(11, 11, 11, 0.62);
-  color: #fff;
-  cursor: pointer;
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
-  transition: background-color 0.15s ease, transform 0.15s ease;
-}
-
-.insp-play svg {
-  width: 26px;
-  height: 26px;
-}
-
-.insp-play:hover {
-  background: rgba(11, 11, 11, 0.85);
-  transform: scale(1.06);
-}
-
-.insp-play:focus-visible {
-  outline: 2px solid var(--insp-accent);
-  outline-offset: 2px;
+  margin: auto;
 }
 
 .insp-playing .insp-play,
-.insp-playing .insp-dur,
-.insp-card--broken .insp-play {
-  display: none;
-}
+.insp-playing .insp-dur { display: none; }
 
 .insp-dur {
   position: absolute;
-  right: 8px;
   bottom: 8px;
+  left: 8px;
   z-index: 1;
-  padding: 3px 7px;
-  border-radius: 6px;
-  background: rgba(11, 11, 11, 0.72);
+  padding: 0.25rem 0.45rem;
+  background: rgba(11, 11, 11, 0.8);
   color: #fff;
-  font-size: 12px;
+  font-size: 0.85rem;
   font-weight: 700;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
 
-.insp-card--video.insp-card--broken .insp-video {
-  display: none;
-}
-
-.insp-viewer-video {
-  display: block;
-  width: auto;
-  max-width: 100%;
-  max-height: calc(100vh - 170px);
-  max-height: calc(100dvh - 170px);
-  border-radius: 8px;
-  background: #000;
-}
-
-/* typographic cards: finished documents and the empty-state ideas */
-
-.insp-type {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 150px;
-  padding: 52px 18px 16px;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.insp-len-s {
-  min-height: 150px;
-}
-
-.insp-len-m {
-  min-height: 200px;
-}
-
-.insp-len-l {
-  min-height: 250px;
-}
-
-.insp-type--ink {
-  background: #0B0B0B;
-  color: var(--bzag-text, var(--bz-accent));
-  --cut-line: #242424;
-}
-
-.insp-type--paper,
-.insp-type--plain {
-  background: #E9E6DF;
-  color: #0B0B0B;
-  --cut-line: transparent;
-}
-
-.insp-type--sun {
-  background: var(--bz-accent);
-  color: #0B0B0B;
-  --cut-line: transparent;
-}
-
-.insp-type-text {
-  display: block;
-  margin: 0;
-  color: inherit;
-  font-family: inherit;
-  /* Whole words per line, always. `overflow-wrap:anywhere` + `word-break:break-word`
-   * + `hyphens:auto` split "Design" into "Desig/n" and "opening" into "open-/ing"
-   * to fill a narrow card, which reads as a typo rather than a headline. A card is
-   * sized so the longest word in the briefest line fits; only a single word wider
-   * than the card may break, and it never hyphenates. */
-  font-size: 22px;
-  font-weight: 900;
-  line-height: 1.06;
-  letter-spacing: -0.025em;
-  overflow-wrap: break-word;
-  word-break: normal;
-  hyphens: manual;
-  -webkit-hyphens: manual;
-  text-wrap: pretty;
-}
-
-.insp-len-s .insp-type-text {
-  font-size: 26px;
-}
-
-.insp-len-l .insp-type-text {
-  font-size: 17px;
-  font-weight: 800;
-  line-height: 1.15;
-}
-
-.insp-type--sun .insp-type-text {
-  text-transform: uppercase;
-}
-
-.insp-rule {
-  display: block;
-  width: 44px;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--bz-accent);
-}
-
-.insp-sub {
-  display: block;
-  margin-top: auto;
-  font-size: 12px;
-  line-height: 1.3;
-  letter-spacing: 0.02em;
-  opacity: 0.7;
-}
-
-/* empty-state idea cards: labelled, never presented as finished work */
-
-.insp-card--idea {
-  appearance: none;
-  -webkit-appearance: none;
-  padding: 18px;
-  font-family: inherit;
-}
-
-.insp-tag {
-  align-self: flex-start;
-  padding: 4px 9px;
-  border: 1px solid color-mix(in srgb, var(--bz-accent) 55%, transparent);
-  border-radius: 999px;
-  background: #0B0B0B;
-  color: var(--bzag-text, var(--bz-accent));
-  font-size: 10.5px;
-  font-weight: 800;
-  line-height: 1.2;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
-/* audio, 3D model and generic file cards */
-
-.insp-card--audio,
-.insp-card--3d,
-.insp-card--file {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 140px;
-  padding: 52px 16px 16px;
-}
-
-.insp-card--audio .insp-sub,
-.insp-card--3d .insp-sub,
-.insp-card--file .insp-sub {
-  margin-top: 0;
-  color: var(--insp-muted);
-  opacity: 1;
-}
-
-.insp-glyph {
-  color: var(--insp-accent);
-  font-size: 34px;
-  line-height: 1;
-}
-
-.insp-glyph--big {
-  font-size: 56px;
-}
-
-.insp-name {
-  color: var(--insp-text);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-
-.insp-audio {
-  display: block;
-  width: 100%;
-  color-scheme: dark;
-}
-
-:root[data-theme="light"] .insp-audio {
-  color-scheme: light;
-}
-
-.insp-audio--big {
-  max-width: 520px;
-}
-
-.insp-cube {
-  width: 44px;
-  height: 44px;
-  color: var(--insp-accent);
-}
-
-.insp-cube--big {
-  width: 96px;
-  height: 96px;
-}
-
-.insp-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  align-self: flex-start;
-  min-width: 44px;
-  height: 44px;
-  padding: 0 10px;
-  border-radius: 10px;
-  color: #FFFFFF;
-  font-size: 15px;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-}
-
-.insp-badge--blue {
-  background: #2563EB;
-}
-
-.insp-badge--green {
-  background: #15803D;
-}
-
-.insp-badge--red {
-  background: #DC2626;
-}
-
-.insp-badge--neutral {
-  background: #3F3F46;
-}
-
-.insp-badge--big {
-  min-width: 96px;
-  height: 96px;
-  border-radius: 18px;
-  font-size: 28px;
-}
-
-/* A song, a 3D model, a file or a document whose work has a picture: the picture fills the top of the
-   card from edge to edge, the words sit under it, and the card is the plain dark one. */
-
-.insp-card--pic {
-  --cut-line: var(--insp-border);
-  min-height: 0;
-  padding: 0 16px 16px;
-  background: var(--insp-panel);
-  color: var(--insp-text);
-}
-
-.insp-cover {
-  display: block;
-  flex: none;
-  width: calc(100% + 32px);
-  max-width: none;
-  height: auto;
-  aspect-ratio: 4 / 3;
-  margin: 0 -16px 2px;
-  object-fit: cover;
-}
-
-.insp-card--pic > .insp-glyph,
-.insp-card--pic > .insp-cube,
-.insp-card--pic > .insp-rule {
-  display: none;
-}
-
-.insp-card--pic .insp-type-text {
-  font-size: 17px;
-  font-weight: 800;
-  line-height: 1.2;
-  text-transform: none;
-}
-
-/* The picture, the name and the player or button under it all fit without scrolling. */
-.insp-viewer-img.insp-viewer-img--cover {
-  max-height: max(180px, calc(100vh - 340px));
-}
-
-/* loading placeholders */
+/* ---------- while it loads ---------- */
 
 .insp-skel {
-  margin: 0 0 10px;
-  -webkit-column-break-inside: avoid;
-  break-inside: avoid;
-  background: linear-gradient(90deg, var(--insp-panel) 0%, var(--insp-border) 50%, var(--insp-panel) 100%);
+  aspect-ratio: 16 / 13;
+  background: linear-gradient(90deg, var(--insp-panel) 0%, var(--insp-raise) 50%, var(--insp-panel) 100%);
   background-size: 200% 100%;
   animation: insp-shimmer 1.4s linear infinite;
 }
 
-.insp-skel--s {
-  height: 140px;
-}
-
-.insp-skel--m {
-  height: 200px;
-}
-
-.insp-skel--l {
-  height: 260px;
-}
-
 @keyframes insp-shimmer {
-  from {
-    background-position: 200% 0;
-  }
-  to {
-    background-position: -200% 0;
-  }
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
 }
 
-/* ---------- viewer overlay (expand) ---------- */
+/* ---------- on a phone ---------- */
+
+@media (max-width: 560px) {
+  .insp-root { padding-inline: 0.4rem; }
+  .insp-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr)); gap: 10px; }
+  /* The button that unfolds a panel comes after its cards, where the thumb is. */
+  .insp-panel > .insp-fold { grid-column: 1 / -1; order: 1; justify-self: center; margin-top: 1rem; }
+  .insp-panel > .insp-foot { order: 2; }
+  .insp-name { margin-inline: 0.7rem; font-size: 1rem; }
+  .insp-sub, .insp-why { margin-inline: 0.7rem; }
+  .insp-sub-wide { display: none; }
+  .insp-face { aspect-ratio: 4 / 3; }
+  .insp-theme .insp-sign { inline-size: 2.6rem; block-size: 2.6rem; }
+  .insp-face--song > .insp-sign { place-self: start; margin: 0.7rem 0 0 1.4rem; }   /* beside the corner's button */
+  .insp-face--words { padding: 0.7rem 0.8rem 0; }
+  .insp-face--words > .insp-sign { display: block; margin: 0 0 0 0.6rem; inline-size: 2.2rem; block-size: 2.2rem; }
+  .insp-words { margin-top: 0.4rem; font-size: 0.85rem; -webkit-line-clamp: 2; }
+  .insp-notes { grid-template-columns: minmax(0, 1fr); gap: 0.35rem; padding: 0 0.7rem; }
+  .insp-notes > span { padding: 0.35rem 0.5rem; }
+  .insp-notes > :nth-child(n + 3) { display: none; }
+  .insp-face .bz-player-time { display: none; }   /* the waveform needs the room */
+  /* A card this narrow has room for one button under it. The other is the corner's. */
+  .insp-actions { --btn-room: 0.2em; --btn-icon: 1rem; --btn-gap: 0.3rem; margin-inline: 0.4rem; }
+  .insp-actions > * { flex: 1 1 100%; white-space: nowrap; }
+  .insp-actions > :first-child:not(:last-child) { display: none; }
+}
+@media (min-width: 561px) { .insp-expand--phone { display: none; } }
+
+/* ---------- the window it opens big in ---------- */
 
 .insp-overlay {
   position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
+  inset: 0;
   z-index: 10000;
   display: flex;
   align-items: center;
@@ -706,14 +373,10 @@
   backdrop-filter: blur(4px);
 }
 
-:root[data-theme="light"] .insp-overlay {
-  background: rgba(246, 245, 241, 0.72);
-}
+:root[data-theme="light"] .insp-overlay { background: rgba(246, 245, 241, 0.72); }
 
 .insp-overlay[hidden],
-.insp-mini[hidden] {
-  display: none;
-}
+.insp-mini[hidden] { display: none; }
 
 .insp-dialog {
   position: relative;
@@ -724,22 +387,18 @@
   max-height: calc(100vh - 32px);
   max-height: calc(100dvh - 32px);
   overflow: hidden;
-  border: 1px solid var(--insp-border);
-  border-radius: 14px;
-  background: var(--insp-panel);
+  background-color: var(--insp-panel);
   color: var(--insp-text);
   box-shadow: var(--insp-shadow);
 }
 
-.insp-dialog:focus {
-  outline: none;
-}
+.insp-dialog:focus { outline: none; }
 
 .insp-dialog-head {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px 10px 18px;
+  padding: 10px 12px 10px 22px;
   border-bottom: 1px solid var(--insp-border);
 }
 
@@ -749,32 +408,11 @@
   margin: 0;
   overflow: hidden;
   color: var(--insp-text);
-  font-size: 15px;
+  font-size: 1.15rem;
   font-weight: 700;
   line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.insp-dlg-btn {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--insp-border);
-  border-radius: 50%;
-  background: transparent;
-  color: var(--insp-text);
-  font: 600 16px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
-  cursor: pointer;
-}
-
-.insp-dlg-btn:hover {
-  background: var(--insp-border);
 }
 
 .insp-dialog-body {
@@ -808,89 +446,50 @@
   object-fit: contain;
 }
 
-.insp-viewer-name {
-  margin: 0;
-  color: var(--insp-text);
-  font-size: 18px;
-  font-weight: 700;
-  overflow-wrap: anywhere;
+/* The picture and the player or button under it all fit without scrolling. */
+.insp-viewer-img.insp-viewer-img--cover { max-height: max(180px, calc(100vh - 340px)); }
+
+.insp-viewer-video {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: calc(100vh - 170px);
+  max-height: calc(100dvh - 170px);
+  background: #000;
 }
 
 .insp-viewer-meta {
   margin: 0;
   color: var(--insp-muted);
-  font-size: 13px;
+  font-size: 1rem;
 }
 
-.insp-viewer-type {
+.insp-audio--big { width: 100%; max-width: 620px; }
+
+.insp-page {
   width: 100%;
-  max-width: 640px;
-  min-height: 280px;
-  padding: 32px;
-  border-radius: 12px;
+  max-width: 78ch;
+  padding: 1.6rem 1.8rem;
+  background: var(--insp-raise);
+  font-size: 1.08rem;
+  line-height: 1.6;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
-.insp-viewer-type .insp-type-text {
-  font-size: clamp(28px, 4.2vw, 52px);
-}
+.insp-page > * { margin: 0 0 0.8rem; }
+.insp-page > h3 { margin-top: 1.2rem; font-size: 1.2rem; line-height: 1.3; }
+.insp-page > :first-child { margin-top: 0; }
+.insp-page-item { padding-left: 1.2rem; text-indent: -0.9rem; }
+.insp-page-item::before { content: "– "; }
 
-.insp-btn-link {
-  display: inline-flex;
-  align-items: center;
-  padding: 10px 18px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: var(--insp-accent);
-  color: #0B0B0B;
-  font-size: 14px;
-  font-weight: 700;
-  text-decoration: none;
-}
-
-.insp-btn-link:hover {
-  border-color: var(--bz-hover-line, #fff);
-}
-
-.insp-btn-link:focus-visible,
-.insp-dlg-btn:focus-visible {
-  outline: 2px solid var(--insp-accent);
-  outline-offset: 2px;
-}
-
-/* ---------- minimised viewer: a small pill, bottom right ---------- */
-
+/* Tucked away as a button. Bottom left, beside the strip of agents: the bottom right corner belongs to the gear. */
 .insp-mini {
   position: fixed;
-  /* Bottom-left: the bottom-right corner belongs to the back-to-top button. */
-  left: 16px;
+  left: calc(var(--bzag-w, 0px) + 16px);
   bottom: 16px;
   z-index: 10000;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: calc(100vw - 32px);
-  margin: 0;
-  padding: 10px 16px;
-  border: 1px solid var(--insp-border);
-  border-radius: 999px;
-  background: var(--insp-panel);
-  color: var(--insp-text);
-  box-shadow: var(--insp-shadow);
-  font: 600 13px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif;
-  cursor: pointer;
-}
-
-.insp-mini:focus-visible {
-  outline: 2px solid var(--insp-accent);
-  outline-offset: 2px;
-}
-
-.insp-mini-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--insp-accent);
+  max-width: calc(100vw - var(--bzag-w, 0px) - 32px);
 }
 
 .insp-mini-title {
@@ -901,16 +500,7 @@
   white-space: nowrap;
 }
 
-/* ---------- motion preferences ---------- */
-
 @media (prefers-reduced-motion: reduce) {
-  .insp-card,
-  .insp-btn,
-  .insp-dlg-btn {
-    transition: none;
-  }
-
-  .insp-skel {
-    animation: none;
-  }
+  .insp-card, .insp-expand { transition: none; }
+  .insp-skel { animation: none; }
 }

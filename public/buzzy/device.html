@@ -16,11 +16,9 @@
     .card { background:#141414; border:1px solid #303030; border-radius:8px; padding:1.15rem; margin:0 0 1rem; }
     .approval { border-top:3px solid var(--bz-accent, #FFC107); }
     .row { display:flex; gap:.65rem; align-items:center; flex-wrap:wrap; }
-    input, button { font:inherit; min-height:44px; border-radius:6px; padding:.45rem .8rem; }
+    input { font:inherit; min-height:44px; border-radius:6px; padding:.45rem .8rem; }
     input { max-width:100%; min-width:0; width:11rem; background:#0A0A0A; color:#fff; border:1px solid #777; }
-    button { cursor:pointer; background:#242424; color:#fff; border:1px solid #666; }
     button:disabled { opacity:.6; cursor:default; }
-    .primary { color:var(--bz-accent-ink, #111); border-color:var(--bz-accent, #FFC107); background:var(--bz-accent, #FFC107); font-weight:700; }
     .confirm { display:flex; align-items:center; gap:.5rem; min-height:44px; margin:.5rem 0; cursor:pointer; }
     .confirm input { width:1rem; height:1rem; min-height:0; }
     a, .warning { color:var(--bz-accent, #FFC107); }
@@ -63,7 +61,7 @@
         <label for="device-code">Code from your server</label>
         <div class="row">
           <input id="device-code" placeholder="XXXX-XXXX" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" required />
-          <button type="submit">Check code</button>
+          <button type="submit" class="primary">Check code</button>
         </div>
       </form>
       <section id="device-review" hidden>
