@@ -133,7 +133,7 @@
       if (!readOnly && editingId === line.id) {
         html += '<div class="bz-co-edit">' +
           '<input data-edit value="' + esc(editDraft) + '" maxlength="280">' +
-          '<button type="button" data-act="save">Save</button>' +
+          '<button type="button" class="primary" data-act="save">Save</button>' +
           '<button type="button" class="bz-co-quiet" data-act="cancel-edit">Cancel</button>' +
           "</div>";
       } else {
@@ -142,7 +142,7 @@
           (confirmed ? '<span class="bz-co-confirmed">Confirmed</span> · ' : "") +
           sourceHtml(line) + "</div>";
         if (!readOnly) {
-          if (!confirmed) html += '<button type="button" data-act="confirm">Confirm</button>';
+          if (!confirmed) html += '<button type="button" class="primary" data-act="confirm">Confirm</button>';
           html += '<button type="button" class="bz-co-quiet" data-act="change">Change</button>';
           html += '<button type="button" class="bz-co-drop" data-act="drop">Drop</button>';
         }
@@ -179,7 +179,7 @@
     } else if (adding && addMode === "name") {
       html += '<form class="bz-co-form">' +
         '<label>Company name <input name="name" maxlength="80" required placeholder="The name you use for this business" value="' + esc(draftName) + '"></label>' +
-        '<button type="submit">Add company</button>' +
+        '<button type="submit" class="primary">Add company</button>' +
         '<button type="button" class="bz-co-cancel">Cancel</button>' +
         '<button type="button" class="bz-co-byname" data-mode="website">Use a website instead</button>' +
         (err ? '<span class="bz-co-err">' + esc(err) + "</span>" : "") +
@@ -187,7 +187,7 @@
     } else if (adding) {
       html += '<form class="bz-co-form">' +
         '<label>Website <input name="url" maxlength="300" required placeholder="yourbusiness.com" value="' + esc(draftUrl) + '"></label>' +
-        '<button type="submit">Read the website</button>' +
+        '<button type="submit" class="primary">Read the website</button>' +
         '<button type="button" class="bz-co-cancel">Cancel</button>' +
         '<button type="button" class="bz-co-byname" data-mode="name">No website — use a name</button>' +
         (err ? '<span class="bz-co-err">' + esc(err) + "</span>" : "") +

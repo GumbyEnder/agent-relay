@@ -1,6 +1,7 @@
 # The modes do what they say
 
-**Date:** 2026-11-28 · **Status:** decided
+**Date:** 2026-11-28 · **Status:** decided (the names of Inspiration's sections are newer:
+[Inspiration in three panels](inspiration-in-three-panels.md), 2026-12-23)
 
 **Owner's words:** "The tooltip for advocacy mode. Should be, BZilla looks for opportunities. for
 collaboration between your account and others to your benefit.

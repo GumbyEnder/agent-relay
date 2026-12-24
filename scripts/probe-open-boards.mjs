@@ -2,8 +2,8 @@
 // two real signed-in people, against a built server.
 //   1. Hovering each mode shows the owner's sentence; everyone starts on Advocate.
 //   2. Choosing Open asks first: "Not now" changes nothing; "Yes, share my boards" shares.
-//   3. Advocate (Cat): the Inspiration wall shows "Opportunities for you" with Ann's matching
-//      board and why, and "Shared by people in Open".
+//   3. Advocate (Cat): Inspiration has its three panels (owner, 2026-12-23), and Ann's matching board
+//      stands first in "From the greater community", with why.
 //   4. Look opens the board read only; a click outside does not close it; Esc does.
 //   5. Build on it: a copy in Cat's account; she adds and improves; Send back my changes.
 //   6. Ann sees "Changes sent to you", what would change, and Accept adds it to her board.
@@ -88,7 +88,7 @@ async function openInspiration(page) {
   await page.evaluate(() => window.scrollTo(0, 0));
   const tab = page.locator('[data-tab="inspiration"]').first();
   await tab.click();
-  await page.waitForSelector(".obd-root", { timeout: 15000 });
+  await page.waitForSelector('[data-panel="community"][aria-busy="false"]', { timeout: 20000 });
   await page.waitForTimeout(1500);
 }
 
@@ -191,20 +191,27 @@ await ann.page.locator("#privacyClose").click();
 // 3. Cat (Advocate) sees the opportunity and the shared board
 await openTalk(cat.page);
 await openInspiration(cat.page);
-const catWall = await cat.page.locator(".obd-root").innerText();
-note("3: Advocate shows Opportunities for you", /Opportunities for you/.test(catWall), catWall.slice(0, 400));
-note("3: the opportunity says why", /You both work on .*(bakery|logo)/i.test(catWall), catWall.slice(0, 600));
+const names = await cat.page.locator(".insp-panel-title").allInnerTexts();
+note("3: always the same three panels, in order", names.join(" · ") === "From your team · From your history · From the greater community", names);
+const community = cat.page.locator('[data-panel="community"]');
+const catWall = await community.innerText();
+// It goes by what is on it ("Bakery logo"): what Ann called the conversation ("Bakery launch plan") stays hers.
+note("3: Ann's board stands first, and says why it is there", /^\s*Bakery logo[\s\S]*You both work on .*(bakery|logo)/i.test(await community.locator(".insp-card").first().innerText()), await community.locator(".insp-card").first().innerText());
 // Owner, 2026-12-23: "I neither joined a team on beezilla, nor did I throw anything to a team, but it
 // started to send me stuff from a team, it looks like."
-note("3: the wall says whose they are, that it is no team, and that Cat's own stay private",
-  /Shared by Ann/.test(catWall) && /Other people share these with everyone\. This is not a team, and yours stay private\./.test(catWall), catWall.slice(0, 600));
-const annCard = cat.page.locator(".obd-card").filter({ hasText: "Shared by Ann" });
+note("3: it says whose they are and that Cat's own stay private",
+  /Shared by\s+Ann/.test(catWall) && /People share these with everyone\. Yours stay private\./.test(catWall), catWall.slice(0, 600));
+note("3: what she called her conversation is not shown", !/Bakery launch plan/.test(catWall), catWall.slice(0, 600));
+const teamWall = await cat.page.locator('[data-panel="team"]').innerText();
+note("3: nothing of Ann's is under From your team, which says Cat is in none", !/Ann/.test(teamWall) && /You're not in a team yet\./.test(teamWall), teamWall.slice(0, 300));
+const annCard = cat.page.locator(".insp-card").filter({ hasText: /Shared by\s+Ann/ });
 note("3: Ann's board is there once, not in two lists", (await annCard.count()) === 1, await annCard.count());
 const cover = await annCard.first().evaluate(async (c) => {
   const img = c.querySelector("img");
   if (!img) return { found: false };
   if (!img.complete) await new Promise((r) => { img.onload = img.onerror = r; setTimeout(r, 4000); });
-  return { found: true, w: img.naturalWidth, cut: getComputedStyle(c).clipPath.startsWith("polygon"), rounded: getComputedStyle(c).borderTopLeftRadius };
+  const cut = c.closest(".bz-cut-box, .insp-card") || c;
+  return { found: true, w: img.naturalWidth, cut: getComputedStyle(cut).clipPath.startsWith("polygon"), rounded: getComputedStyle(cut).borderTopLeftRadius };
 }).catch((e) => String(e).slice(0, 200));
 note("3: its card shows the picture that is on it, with cut corners", cover.found && cover.w > 0 && cover.cut && cover.rounded === "0px", cover);
 await shot(cat.page, "3-advocate-wall");
@@ -264,9 +271,9 @@ if (copy && copy.board) {
 await cat.page.waitForTimeout(1500);
 await openTalk(cat.page);
 await openInspiration(cat.page);
-const builtSec = cat.page.locator(".obd-sec").filter({ hasText: "Boards you built on" });
-note("5: Boards you built on is listed", (await builtSec.count()) > 0);
-await builtSec.getByRole("button", { name: "Send back my changes" }).first().click();
+const builtCard = cat.page.locator('[data-panel="history"] .insp-card').filter({ hasText: "Built on Ann's board" });
+note("5: her copy is under From your history, and says whose board it was built on", (await builtCard.count()) === 1, await cat.page.locator('[data-panel="history"]').innerText());
+await builtCard.getByRole("button", { name: "Send back" }).first().click();
 await cat.page.waitForSelector(".obd-dlg", { timeout: 8000 });
 const sendText = await cat.page.locator(".obd-dlg").innerText();
 note("5: the send window says only additions and improvements go, and Ann chooses", /Only what you added or improved is sent/.test(sendText) && /Accept or Decline/.test(sendText), sendText);
@@ -278,6 +285,8 @@ const sentText = await cat.page.locator(".obd-dlg").innerText().catch(() => "");
 note("5: it says what was sent", /Added 1 card \(Loyalty card\)/.test(sentText) && /improved 1 card/.test(sentText), sentText);
 await shot(cat.page, "5-sent");
 await cat.page.locator(".obd-dlg").first().press("Escape"); // in this test's own hidden browser
+await cat.page.waitForTimeout(1200);
+note("5: the card then says it waits for an answer", /Waiting for an answer/.test(await builtCard.first().innerText()), await builtCard.first().innerText());
 
 // 6. Ann: changes sent to you → See what changes → Accept
 const annBefore = (await ann.api("GET", `/api/buzzy/whiteboards/${annBoard}`)).json.board;

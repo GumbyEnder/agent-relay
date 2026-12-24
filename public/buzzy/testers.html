@@ -27,9 +27,7 @@
     input, select { width:100%; background:#0E0E0E; border:1px solid #2C2C2C; border-radius:6px; color:#E8E8E8; font:inherit; font-size:.9rem; padding:.5rem .6rem; }
     input:focus, select:focus { outline:none; border-color:var(--bz-yellow); }
     .row { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:.75rem; margin-bottom:.9rem; }
-    button { background:var(--bz-yellow); border:0; border-radius:6px; color:var(--bz-accent-ink); font:inherit; font-weight:600; font-size:.85rem; padding:.55rem .95rem; cursor:pointer; }
     button:disabled { opacity:.55; cursor:default; }
-    button.ghost { background:none; border:1px solid #333; color:var(--bz-silver); font-weight:500; }
     .status { font-size:.82rem; color:#9B9B9B; margin-top:.6rem; min-height:1.2em; }
     .status.bad { color:#FF7A7A; }
     .status.good { color:#8BE28B; }
@@ -92,7 +90,7 @@
             <input id="until" type="date" />
           </div>
         </div>
-        <button id="grant">Set the plan</button>
+        <button class="primary" id="grant">Set the plan</button>
         <div id="grantStatus" class="status"></div>
       </div>
 

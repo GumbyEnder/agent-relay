@@ -241,9 +241,10 @@
       tree.setAttribute("data-bz-resize-max", "400 0");
       tree.setAttribute("data-bz-resize-bound", "none");
       var right = el("div", "bzb-right");
-      var back = text("button", "bzb-phone-back", "‹ Shortcuts");
+      var back = text("button", "bzb-phone-back", "Shortcuts");
       back.type = "button";
       back.setAttribute("data-act", "shortcuts-back");
+      back.setAttribute("data-bz-icon", "back");
       right.appendChild(back); right.appendChild(top); right.appendChild(main);
       if (remembered) right.appendChild(remembered);
       cols.appendChild(tree); cols.appendChild(right);

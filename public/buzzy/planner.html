@@ -47,9 +47,7 @@
     .fact dt { color: var(--bz-muted); }
     .fact dd { margin: 0; color: #D6D6D6; overflow-wrap: anywhere; }
     .acts { display: flex; gap: 0.5rem; flex-wrap: wrap; }
-    button.btn, a.btn { font: inherit; font-weight: 600; font-size: 0.88rem; padding: 0.45rem 0.95rem; border-radius: 6px; border: 1px solid var(--bz-yellow); background: var(--bz-yellow); color: #0A0A0A; cursor: pointer; text-decoration: none; display: inline-block; }
-    button.btn.alt, a.btn.alt { background: transparent; color: var(--bz-text); border-color: #3a3a3a; }
-    button.btn.danger { background: transparent; color: var(--bz-bad); border-color: #4a2d2d; }
+    button.btn, a.btn { cursor: pointer; }
     button.btn:disabled { opacity: .55; cursor: default; }
     .note { font-size: 0.86rem; margin-top: 0.6rem; min-height: 1.2em; }
     .note.bad { color: var(--bz-bad); }
@@ -62,7 +60,7 @@
     .ask { background: #161616; border: 1px solid #3a3a3a; border-top: 3px solid var(--bz-yellow); border-radius: 10px; max-width: 520px; width: 100%; padding: 1.1rem 1.2rem 1rem; position: relative; }
     .ask h2 { margin: 0 2rem 0.5rem 0; font-size: 1.1rem; color: #fff; }
     .ask p { margin: 0 0 0.6rem; font-size: 0.92rem; }
-    .ask .x { position: absolute; top: 0.5rem; right: 0.6rem; background: none; border: 0; color: #bbb; font-size: 1.5rem; line-height: 1; cursor: pointer; padding: 0.2rem 0.4rem; }
+    .ask .x { position: absolute; top: 0.5rem; right: 0.6rem; cursor: pointer; }
     .ask .acts { margin-top: 0.9rem; }
     @media (max-width: 520px) {
       main { padding: 1.6rem 0.9rem 3.5rem; }

@@ -84,7 +84,8 @@ import { honchoAvailable } from "./honcho";
 import { getModeReply as getPrivacyModeReply, setMode as setPrivacyMode } from "./openBoards";
 import { validateGraph, saveGraph, listGraphs, loadGraph, saveOrchestrationGraph, listGraphRevisions, loadGraphRevision, deleteGraph } from "./graphs";
 import { parseGraphDetailPath } from "./orchestration";
-import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
+import { generateMusic, makeSong, musicConfigured, storeAudio, storeSong } from "./music";
+import { fileTitleOf } from "./fileNames";
 import { conversationPictures } from "./chatPictures";
 import { recordPolledVideoState } from "./videoPoll";
 import { storeImage } from "./art";
@@ -1632,7 +1633,7 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 400);
       return { ok: false, error: "Send JSON: { prompt, seconds }.", code: "bad_json" };
     }
-    const r = await gatedMusic(user.id, String(body.prompt || ""), (Number(body.seconds) || 20) * 1000);
+    const r = await makeSong(user.id, String(body.prompt || ""), (Number(body.seconds) || 20) * 1000);
     if (!r.ok) {
       // 402 is the account's plan, not the caller's mistake — keep that status.
       setResponseStatus(
@@ -1647,14 +1648,14 @@ export default defineEventHandler(async (event) => {
       );
       return { ok: false, error: r.error, code: r.code };
     }
-    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-    const stored = await storeAudio(user.id, r.bytes!, `music-${stamp}.mp3`, r.contentType || "audio/mpeg");
+    const stored = await storeSong(user.id, r);
     return {
       ok: true,
       asset: {
         id: stored.id,
         url: `/api/buzzy/assets/${stored.id}`,
-        name: `music-${stamp}.mp3`,
+        name: r.file,
+        title: r.title,
         bytes: stored.bytes,
         type: "audio/mpeg",
       },
@@ -1794,26 +1795,37 @@ export default defineEventHandler(async (event) => {
     // limit the newest files must be the ones that come back. Path order stays
     // the default for the folder views that rely on it.
     const newest = qs.get("order") === "newest";
+    // ?kind=audio: Inspiration's filters reach work older than the first page of everything.
+    const kind = /^(?:photo|video|audio|3d|document)$/.test(qs.get("kind") ?? "") ? qs.get("kind")! : "";
     const sql = await getSql();
     const totals = await sql<{ files: string; total_bytes: string }>`
       SELECT COUNT(*)::text AS files, COALESCE(SUM(bytes), 0)::text AS total_bytes
-      FROM buzzy_assets WHERE user_id = ${user.id}
+      FROM buzzy_assets a WHERE user_id = ${user.id}
         AND (${prefix} = '' OR rel_path LIKE ${prefix + "%"})
+        AND (${kind} = '' OR ${kind} = CASE WHEN a.content_type LIKE 'image/%' THEN 'photo' WHEN a.content_type LIKE 'video/%' THEN 'video'
+          WHEN a.content_type LIKE 'audio/%' THEN 'audio' WHEN a.content_type LIKE 'model/%' OR a.filename ~* '\\.(glb|gltf|obj|usdz)$' THEN '3d' ELSE 'document' END)
     `;
     // The Library must name the work, not the file. A list of "music-2026-11-07-
     // 06-20-07.mp3" tells the owner nothing about which conversation produced it,
     // so join the job and carry its title alongside the row (same defect class as
-    // the desktop issue where the column itself was missing).
+    // the desktop issue where the column itself was missing). `title` is what to call a file whose
+    // own name says nothing (fileNames.ts); `agent_id` is the bot whose conversation it came from.
     const rows = await sql<{
       id: number; filename: string; rel_path: string; content_type: string | null;
-      bytes: number; created_at: string; job_id: string | null; session_id: string | null; job_title: string | null;
+      bytes: number; created_at: string; job_id: string | null; session_id: string | null; job_title: string | null; agent_id: string | null;
+      description: string | null; tags: string | null;
     }>`
       SELECT a.id, a.filename, a.rel_path, a.content_type, a.bytes, a.created_at,
-             a.job_id, a.session_id, j.title AS job_title
+             a.job_id, a.session_id, j.title AS job_title, s.agent_id,
+             t.description, CASE WHEN a.content_type LIKE 'audio/%' THEN t.tags END AS tags
       FROM buzzy_assets a
+      LEFT JOIN buzzy_asset_tags t ON t.asset_id = a.id
       LEFT JOIN buzzy_jobs j ON j.id = a.job_id
+      LEFT JOIN buzzy_sessions s ON s.id = a.session_id AND s.user_id = a.user_id
       WHERE a.user_id = ${user.id}
         AND (${prefix} = '' OR a.rel_path LIKE ${prefix + "%"})
+        AND (${kind} = '' OR ${kind} = CASE WHEN a.content_type LIKE 'image/%' THEN 'photo' WHEN a.content_type LIKE 'video/%' THEN 'video'
+          WHEN a.content_type LIKE 'audio/%' THEN 'audio' WHEN a.content_type LIKE 'model/%' OR a.filename ~* '\\.(glb|gltf|obj|usdz)$' THEN '3d' ELSE 'document' END)
       ORDER BY (CASE WHEN ${newest}::boolean THEN a.created_at END) DESC NULLS LAST,
                (CASE WHEN ${newest}::boolean THEN a.id END) DESC NULLS LAST,
                a.rel_path ASC
@@ -1825,7 +1837,7 @@ export default defineEventHandler(async (event) => {
       totalBytes: Number(totals[0]?.total_bytes ?? 0),
       limit: want,
       offset,
-      items: rows,
+      items: rows.map(({ description, tags, ...row }) => ({ ...row, title: fileTitleOf(row.filename, { description, tags }) || null })),
     };
   }
 
@@ -4961,16 +4973,19 @@ export default defineEventHandler(async (event) => {
     // The conversation each was written in, so Inspiration can show a picture made there. Only in the
     // person's own list: someone on a team is not told the account owner's conversations.
     const jobIds = acting.accountId === user.id ? [...new Set(rows.map((row) => String(row.job_id ?? "")).filter(Boolean))] : [];
-    const writtenIn = jobIds.length ? await sql<{ job_id: string; session_id: string }>`
-      SELECT DISTINCT ON (job_id) job_id, session_id FROM buzzy_chat_messages
-      WHERE user_id = ${user.id} AND job_id = ANY(${jobIds}::text[]) AND session_id <> ''
-      ORDER BY job_id, created_at DESC
+    const writtenIn = jobIds.length ? await sql<{ job_id: string; session_id: string; agent_id: string | null }>`
+      SELECT DISTINCT ON (m.job_id) m.job_id, m.session_id, s.agent_id FROM buzzy_chat_messages m
+      LEFT JOIN buzzy_sessions s ON s.id = m.session_id AND s.user_id = m.user_id
+      WHERE m.user_id = ${user.id} AND m.job_id = ANY(${jobIds}::text[]) AND m.session_id <> ''
+      ORDER BY m.job_id, m.created_at DESC
     ` : [];
-    const sessionOf = new Map(writtenIn.map((m) => [m.job_id, m.session_id]));
+    const sessionOf = new Map(writtenIn.map((m) => [m.job_id, m]));
     return {
       documents: rows.map((row) => ({
         ...row,
-        session_id: sessionOf.get(String(row.job_id ?? "")) ?? null,
+        session_id: sessionOf.get(String(row.job_id ?? ""))?.session_id ?? null,
+        // The bot whose conversation that was (null: BeeZilla's own): the Library shows its face.
+        agent_id: sessionOf.get(String(row.job_id ?? ""))?.agent_id ?? null,
         original_format: documentArtifactFormat(String(row.original_content_type ?? "")),
       })),
     };

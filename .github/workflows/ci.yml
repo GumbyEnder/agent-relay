@@ -169,14 +169,23 @@ jobs:
       # Bug B (buzzygrok's brief, room 17689/17710, Dec 2026): the header rebuild moves
       # video-book's own Places nav out of <header> into the .bz-toolbar strip, so the
       # page's `header nav a` rules stopped matching and the relocated links fell back
-      # to browser default — blue and underlined. nav.js style() now styles
-      # .bz-toolbar nav a exactly the way it styles #bzNav. This probe serves
-      # public/ itself (with the same serve-time chrome injection pages.nitro.ts does)
-      # and asserts computed color/text-decoration on all three links at 1280 and 390,
-      # plus the relocated-nav structure. Same rule as #410 and #684: a probe wired to
-      # nothing only fails when a person runs it.
+      # to browser default — blue and underlined. Since 23 Dec 2026 they are BeeZilla's
+      # one button, like every other (owner: "the talk, library, video books buttons have
+      # to be proper buttons"). This probe serves public/ itself (with the same serve-time
+      # chrome injection pages.nitro.ts does) and asserts shape, height, icon and colour on
+      # all three at 1280 and 390, plus the relocated-nav structure. Same rule as #410 and
+      # #684: a probe wired to nothing only fails when a person runs it.
       - name: Probe — relocated toolbar nav links stay styled (Bug B)
         run: node scripts/test-toolbar-nav-links.mjs
+
+      # Owner, 23 Dec 2026: "We've got to have like one way of having a button … And that
+      # one way has got to be the only way." There were 88 different looks over 25 pages.
+      # scripts/test-buttons.mjs (in test:ci) reads the sheets; this one opens 23 pages at
+      # 1280, 390 and 320 and measures every button the browser really drew: one height, one
+      # shape, the main or the lesser look, an icon, words that fit, nothing cutting it off.
+      # It serves public/ itself and needs no account.
+      - name: Probe — every button on every page is the one button
+        run: node scripts/probe-one-button.mjs
 
       # CR-85 (owner brief 17486, reviewer pins 17488): the follow-through
       # ("Your next steps") gate is deterministic by contract — a date survives
