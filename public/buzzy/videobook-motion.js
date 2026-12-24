@@ -25,6 +25,8 @@
   var MIN_ZOOM_CHANGE = 0.08;
   /** Room kept around the focus (a face) so a push never crops the head or chin. */
   var FACE_ROOM = 1.6;
+  /** The move finishes this far through the shot; the camera then rests (the owner's video guide). */
+  var MOVE_SHARE = 0.7;
 
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
   function num(v, d) { var n = Number(v); return isFinite(n) ? n : d; }
@@ -102,7 +104,7 @@
     iw = Math.max(1, num(iw, 1)); ih = Math.max(1, num(ih, 1));
     ow = Math.max(1, num(ow, 16)); oh = Math.max(1, num(oh, 9));
     var m = settle(move, iw, ih, ow, oh);
-    var k = ease(t);
+    var k = ease(num(t, 0) / MOVE_SHARE);
     var base = coverRect(iw, ih, ow, oh);
     var fx = m.focus.x * iw, fy = m.focus.y * ih;
     var bx = base.x + base.w / 2, by = base.y + base.h / 2;

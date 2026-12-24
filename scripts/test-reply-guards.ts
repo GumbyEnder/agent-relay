@@ -9,7 +9,8 @@
  * Run: npx tsx scripts/test-reply-guards.ts
  */
 import { readFileSync } from "node:fs";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact } from "../src/lib/buzzy/replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, replyNamesSearchWorkHit, nameSearchWorkHit } from "../src/lib/buzzy/replyGuards";
+import { searchWorkNameRetryMessages } from "../src/lib/buzzy/chatToolFollowup";
 import { asksForComparison } from "../src/lib/buzzy/calc";
 import { doorFieldQuestion } from "../src/lib/buzzy/oneMode";
 import { verifyReply, NO_DATE_LINE } from "../src/lib/buzzy/verifyReply";
@@ -1767,6 +1768,87 @@ expect(
   expect("report mode still logs the decision", reportMode.log.length >= 1, true);
   expect("…naming the mode, so a replay can separate the two", reportMode.log[0]?.includes("report:"), true);
 }
+
+console.log("a recall reply that found something must NAME it (#880):");
+// The exact production failure (beezilla.net, 2026-12-24): search_my_work found
+// the document (documents=1, tool ok in 17ms) and the reply still shipped
+// "You can access it directly from your documents list." — naming nothing.
+const AG04_HIT = { title: "AG04 Meridian Ledger 12240029", type: "document" };
+expect(
+  "the #880 reply names nothing",
+  replyNamesSearchWorkHit("You can access it directly from your documents list.", [AG04_HIT]),
+  false,
+);
+expect(
+  "a reply with the full title names it",
+  replyNamesSearchWorkHit('I have retrieved the document "AG04 Meridian Ledger 12240029" from your Library.', [AG04_HIT]),
+  true,
+);
+expect("one identifying word is enough", replyNamesSearchWorkHit("Found your Meridian ledger.", [AG04_HIT]), true);
+expect("an empty reply names nothing", replyNamesSearchWorkHit("", [AG04_HIT]), false);
+expect("no hits is not this guard's business", replyNamesSearchWorkHit("anything", []), false);
+// A generic title is not identified by its own generic word: "your document"
+// about a hit titled "Insurance document" is the #880 shape with a different title.
+expect(
+  "a generic title word does not count as naming",
+  replyNamesSearchWorkHit("Your document is in your documents list.", [{ title: "Insurance document", type: "document" }]),
+  false,
+);
+expect(
+  "the subject word does count",
+  replyNamesSearchWorkHit("Your insurance document is ready.", [{ title: "Insurance document", type: "document" }]),
+  true,
+);
+// The deterministic settle: when the corrected reply STILL names nothing, the
+// top hit's title goes into the reply in code.
+const settled880 = nameSearchWorkHit("You can access it directly from your documents list.", [AG04_HIT]);
+expect("the settle changes the reply", settled880.changed, true);
+expect("the settled reply names the document", replyNamesSearchWorkHit(settled880.text, [AG04_HIT]), true);
+expect(
+  "the settle keeps the model's words and adds the title",
+  settled880.text.includes("You can access it directly from your documents list."),
+  true,
+);
+expect("the settle names the kind", settled880.text.includes("your document"), true);
+expect(
+  "an empty reply becomes the naming line alone",
+  nameSearchWorkHit("", [AG04_HIT]).text,
+  'I found it: "AG04 Meridian Ledger 12240029" — your document. It\'s in your documents list.',
+);
+const untouched880 = nameSearchWorkHit("I found the Meridian ledger for you.", [AG04_HIT]);
+expect("a reply that already names it is untouched", untouched880.text, "I found the Meridian ledger for you.");
+expect("…and reports no change", untouched880.changed, false);
+const noHits880 = nameSearchWorkHit("Answer.", []);
+expect("no hits, no settle", noHits880.text, "Answer.");
+expect("…and reports no change", noHits880.changed, false);
+expect(
+  "a job hit is named as a job",
+  nameSearchWorkHit("Here you go.", [{ title: "Q3 pricing plan", type: "job" }]).text.includes("your job"),
+  true,
+);
+expect(
+  "a chat hit is named as a chat",
+  nameSearchWorkHit("Here you go.", [{ title: "Q3 pricing plan", type: "session" }]).text.includes("your chat"),
+  true,
+);
+// The corrective re-ask: quotes the answer back, lists what the search returned,
+// and asks for the title. Same shape as the #851 artifact-claim re-ask.
+const retryMsgs = searchWorkNameRetryMessages(
+  [{ role: "user", content: "find my AG04 Meridian Ledger 12240029" }],
+  "You can access it directly from your documents list.",
+  [AG04_HIT],
+);
+expect("the re-ask quotes the answer back", retryMsgs[retryMsgs.length - 2]?.content.includes("documents list"), true);
+expect(
+  "the re-ask lists what the search returned",
+  retryMsgs[retryMsgs.length - 1]?.content.includes("AG04 Meridian Ledger 12240029"),
+  true,
+);
+expect(
+  "the re-ask requires naming the title",
+  /name what was found by its title/i.test(String(retryMsgs[retryMsgs.length - 1]?.content)),
+  true,
+);
 
 console.log("");
 if (failures > 0) {
