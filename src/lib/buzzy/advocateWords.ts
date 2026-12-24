@@ -208,7 +208,7 @@ JSON: {"do":${one ? JSON.stringify(t.moves[0]!.id) : `one of ${JSON.stringify(t.
 /** Before something of the person's goes out in a swap: what can be seen of the other side's. The Hive cuts it short, so little of it is no sign of anything. */
 export function askSwap(promised: { title: string; about: string }, look: GoodsLook): string {
   const seen = [
-    look.shape ? `Made of: ${look.shape}` : "", look.parts.length ? `Its headings: ${look.parts.join(" | ")}` : "", look.start ? `Its first lines:\n${look.start}` : "",
+    look.shape ? `Made of: ${look.shape}` : "", look.parts.length ? `Its headings: ${look.parts.join(" | ")}` : "", look.start ? `Its first lines, and behind "…" one from the middle:\n${look.start}` : "",
   ].filter(Boolean).join("\n");
   return `STEP: look
 Your person swaps something of theirs for something of another person's. This was promised:

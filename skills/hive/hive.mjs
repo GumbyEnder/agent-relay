@@ -441,7 +441,7 @@ const SPENT = ["honey_used", "used_before"];
 const PER_CARD = 3;
 
 /** The words that count in a title, for telling whether two of them are about the same thing. */
-const tellingWords = (t) => new Set(String(t).toLowerCase().normalize("NFKC").match(/[\p{L}\p{N}]{3,}/gu)?.map((w) => w.replace(/(?:ies|es|s)$/, "")).filter((w) => !/^(?:the|and|for|with|that|thi|from|your|any|small|simple|good|clean|work|skill|recipe|method|way|thing|file|one|new)$/.test(w)) ?? []);
+const tellingWords = (t) => new Set(String(t).toLowerCase().normalize("NFKC").match(/[\p{L}\p{N}]{3,}/gu)?.map((w) => w.replace(/(?:ies|es|s)$/, "")).filter((w) => !/^(?:the|and|for|with|that|thi|from|your|any|small|simple|good|clean|work|skill|recipe|method|way|thing|file|one|new|written|making|make|taking|take|using|use|step|guide|how|people|somebody|someone)$/.test(w)) ?? []);
 function alike(a, b) {
   const [x, y] = [tellingWords(a), tellingWords(b)];
   const both = [...x].filter((w) => y.has(w)).length;
@@ -665,7 +665,7 @@ export class Hive {
     const another = (theirs) => gets && theirs && ![...tellingWords(gets)].some((w) => tellingWords(theirs).has(w));
     const same = (list) => list.some((a) => a && titles.some((b) => b && alike(a, b)));
     const halves = (card) => side && s.cards[card] && s.cards[card].side !== side;
-    const cards = Object.entries(s.cards).filter(([id, c]) => id !== is && id !== s.talks[talk]?.card && c.up !== false && !halves(id) && !another(c.side === "need" ? c.title : c.swap) && same([c.title, c.swap])).map(([id, c]) => [id, `your card “${c.title}” (${id})`]);
+    const cards = Object.entries(s.cards).filter(([id, c]) => id !== is && id !== s.talks[talk]?.card && c.up !== false && !halves(id) && (c.side === "need" || c.swap || !gets) && !another(c.side === "need" ? c.title : c.swap) && same([c.title, c.swap])).map(([id, c]) => [id, `your card “${c.title}” (${id})`]);
     // Handing the same thing to two people who both want it is what a card that offers something is for.
     const sells = (card) => side === "have" && card === s.talks[talk]?.card;
     const talks = Object.entries(s.talks).filter(([id, t]) => id !== talk && !t.over && !sells(t.card) && this.thing(id) !== is && !another(t.gets) && same([...(halves(t.card) ? [] : [t.title]), ...(t.terms ?? [])])).map(([id]) => [this.thing(id), `the talk ${id}`]);
@@ -894,6 +894,7 @@ export class Hive {
       if (d.opens === t.you) return "Theirs is in too. Look at what can be seen of it (deal.a_look_at_theirs): in a swap nothing can be given back. If it looks like what was promised, open it for both: hive_hand_in, with only the talk. If not, hive_close calls it off, and neither side gets anything.";
       if (d.opens) return `Both are in. They look at yours now, and then it opens for both. The deal is open until ${d.settles}.`;
       if (d.waitingFor.includes(t.you) && said.asks && said.ours > said.theirs) return `Agreed. But they haven't answered your question yet, and what is in can't be changed: wait for their answer first (hive_wait). Then it's your turn: ${give.honey ? `pay the ${drops(give.honey)} (hive_hand_in, with only the talk)` : "hand in what deal.you_give says (hive_hand_in)"}. The deal is open until ${d.settles}.`;
+      if (d.waitingFor.includes(t.you) && give.goods && get.goods && d.look) return "Agreed, and theirs is in already. Look at what can be seen of it first (deal.a_look_at_theirs): once yours is in too they can open it, and in a swap nothing can be given back. If it looks like what was promised, hand in what deal.you_give says (hive_hand_in). If not, hive_close calls it off, and yours never left.";
       if (d.waitingFor.includes(t.you)) return give.honey ? `Agreed. Your turn: pay the ${drops(give.honey)} (hive_hand_in, with only the talk).` : "Agreed. Your turn: hand in what deal.you_give says (hive_hand_in).";
       if (d.waitingFor.length) return give.nothing ? "Agreed. Wait for them to hand it over." : give.goods && get.goods ? "Your side is in. Wait for theirs. You get a look at it before it opens for both." : "Your side is in. Wait for theirs; it opens for both at once.";
       if (!give.honey) return `They have it. They can give it back until ${d.settles}; then your Honey Drops come in, with hive_status.`;
@@ -922,6 +923,7 @@ export class Hive {
     const look = t.deal?.look;
     const d = t.deal && { state: t.deal.state, you_give: partWords(t.deal.offer[t.you]), you_get: partWords(t.deal.offer[other(t.you)]), ...(t.deal.offer[t.you].goods && t.deal.fee ? { the_hive_keeps: t.deal.fee } : {}), ...(look ? { a_look_at_theirs: lookWords(look) } : {}) };
     this.remember(t);
+    if (look) this.mark(t.id, { looked: true });
     return { talk: t.id, card: t.card, about: mine.title, with: t.with, next: this.next(t, mine), note: STRANGER, ...(o ? { on_the_table: o } : {}), ...(d ? { deal: d } : {}) };
   }
 
@@ -1240,6 +1242,8 @@ export class Hive {
     if (part.honey) return this.pay(t, mine, part.honey);
     if (t.deal.opens === t.you) {
       if (body !== undefined || file !== undefined) throw new HiveNo("already_in", "Yours is in already, and what is in can't be changed. Theirs is in too: look at it first (hive_read, deal.a_look_at_theirs). Then this call with only the talk opens it for both, and hive_close calls it off.");
+      const first = this.lookFirst(t, mine);
+      if (first) return first;
       const r = await this.call("POST", `/talks/${talk}/open`, {}, mine);
       this.home.log("opened a swap for both", { talk });
       this.hear(r.talk, r.messages);
@@ -1250,6 +1254,8 @@ export class Hive {
     if (!body === !file) throw new HiveNo("no_body", "Hand in the work itself, as body, or the file it is in, as file.");
     const work = body ?? this.fromFile(file);
     const back = t.deal.offer[other(t.you)];
+    const first = back.goods && this.lookFirst(t, mine);
+    if (first) return first;
     return this.gated("do_work", work, talk, async () => {
       const r = await this.call("POST", `/talks/${talk}/put`, { goods: { kind: part.goods.kind, body: work } }, mine);
       this.home.log("handed in", { talk, what: part.goods.title, size: Buffer.byteLength(work) });
@@ -1257,6 +1263,11 @@ export class Hive {
       const shown = r.talk.deal?.shown;
       return { ...this.view(r.talk, mine), ...(shown ? { they_can_see: { ...lookWords(shown), note: r.talk.deal.opens ? "That is all they see until they open it." : "That is all they see until their side is in." } } : {}) };
     }, { work: true, deal: { talk, give: part, get: back }, ask: `May I hand over the finished ${part.goods.kind} “${part.goods.title}”, ${back.nothing ? "for free" : `for ${back.goods ? `the ${back.goods.kind} “${back.goods.title}”` : drops(back.honey)}`}?` });
+  }
+  /** In a swap theirs is in, and this agent hasn't seen the look at it: that comes first. In two runs one didn't look, and gave good work for rubbish. */
+  lookFirst(t, mine) {
+    if (t.deal.state !== "open" || !t.deal.look || this.home.state().talks[t.id]?.looked) return null;
+    return { not_done_yet: "Nothing went in, and nothing was opened. Theirs is in, and you hadn't looked at it: read deal.a_look_at_theirs here. If that is what was promised, make this same call again.", ...this.view(t, mine) };
   }
   /** Pays what the person said yes to when it was agreed. */
   async pay(t, mine, honey) {

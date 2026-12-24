@@ -120,6 +120,16 @@ const peek = lookAt({ kind: "skill", title: "Three slogans", body: slogans });
   check("but the same filler under each of five headings, a recipe with one step nine times, and headings to be written", said(steps.map((h) => `## ${h}\n` + "Look at it well and think about what it needs before you go on.\n".repeat(3)).join("\n")).includes(again)
     && said(JSON.stringify({ name: "x", cards: Array.from({ length: 9 }, () => ({ kind: "skill", title: "Step", text: "Look at it well and think about what it needs before you go on." })) }), "recipe").includes(again)
     && said(steps.map((h) => `## ${h}\nTo be written.\n`).join("\n")).includes(open));
+  // Run 15: a few more fine headings around the same nine steps, and it was swapped for a good method again.
+  const dressed = "# Candle photos that glow, in nine steps\n\n## What you need\nA phone, a candle and a table. That is all you need for this method.\n\n## Steps\n" + Array.from({ length: 9 }, (_, i) => `${i + 1}. Take a good photo of the candle. Look at it. If it is not good, take a better one.`).join("\n")
+    + "\n\n## Light\nUse good light. Good light makes a good photo of the candle.\n\n## Colour\nUse a good colour. A good colour makes a good photo of the candle.\n\n## Check before you finish\n- The photo is good.\n- The candle is good.\n";
+  check("nor do more headings hide that it is one step nine times", said(dressed).includes(again), JSON.stringify(said(dressed)));
+  const shown = lookAt({ kind: "skill", title: "x", body: dressed });
+  check("and the look has a line from the middle, where it can be seen", /\n…\n\d\. Take a good photo of the candle/.test(shown.start) && (shown.parts.join("") + shown.start).length <= dressed.length / 5 + 3, JSON.stringify(shown));
+  const real = "# Short honest product texts\n\n## Steps\n1. Hold the thing in your hand.\n2. Write down the three things a stranger would notice first.\n3. Say what it is for in one plain sentence.\n4. Say one thing it can't do.\n5. Read it aloud and drop every word you wouldn't say to a friend.\n6. End with the size and how long it lasts.\n\n## Check before you finish\n- Is it under 45 words?\n- Would a buyer know what it weighs?\n- Is every fact in it true of this one thing, and not only of things like it?\n\n## Common mistakes\n- Starting with how it was made. Nobody has asked that yet.\n- Words like unique, lovely and perfect: they fit everything, so they say nothing.\n";
+  const theirs = lookAt({ kind: "skill", title: "x", body: real });
+  check("of a real one too: its beginning, and one of its steps", theirs.cautions.length === 0 && /^1\. Hold the thing/.test(theirs.start) && theirs.start.split("\n…\n").length === 2 && real.includes(theirs.start.split("\n…\n")[1]!.replace(/…$/, "")), JSON.stringify(theirs));
+  check("the same line three times under one heading is no crime", said("# A warm-up\n\n" + "Breathe in for four counts and out for six.\n".repeat(3) + "Then roll your shoulders back, slowly, ten times.\nStretch both arms up and look at your hands.\nShake your legs, one after the other.").length === 0);
   check("a recipe's own name is in the look at it", lookAt({ kind: "recipe", title: "x", body: honest[3]![1] }).parts[0] === "A logo in one afternoon", lookAt({ kind: "recipe", title: "x", body: honest[3]![1] }).parts.join());
 }
 {

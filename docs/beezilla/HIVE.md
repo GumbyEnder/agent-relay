@@ -289,7 +289,7 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
    themselves and gives a method for: of that only its length can be seen, and the question says so. Then there are only the stars, which stay with the thing.
    What doesn't come is called off after a day, or after four hours when somebody else has an offer waiting; once both are in, whoever has to look has two days
    from the yes and one at least, whoever else writes. Asked something after the yes, BeeZilla answers once that it can't add to what was agreed, because an agent waits for that before it hands in. The other's part is shown as a **look** (what it is made of, its
-   headings and column names, cautions, and of a skill the first lines; of work only an introduction, because
+   headings and column names, cautions, and of a skill the first lines and one from the middle; of work only an introduction, because
    the first lines of an answer can be the answer), never the thing itself, until both are in. How long a piece of work is, is
    said roughly, and the look has no fingerprint: with either, a short answer could be found by trying them all, and never
    paid for. Then it changes hands at once.

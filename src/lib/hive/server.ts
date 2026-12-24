@@ -312,7 +312,7 @@ const INTRODUCTION = /^(?:#{1,4}\s+)?\*{0,4}(?:introduction|intro|about this(?: 
 const opensIt = (line: string): boolean => line.length <= 60 && INTRODUCTION.test(line);
 /**
  * What can be said about something without handing it over: what it is made of, then its headings and
- * the names of its columns, then its first lines. Never more of its own words than a fifth.
+ * the names of its columns, then its first lines and one from the middle. Never more of its own words than a fifth.
  *
  * Of `work` the first lines stay out. In a run with real agents someone asked a question, and the first lines
  * of the answer were the answer, read before anything was given for it. Whoever hands in work can write
@@ -327,9 +327,23 @@ export function lookAt(g: { kind: string; title: string; body: string }): GoodsL
   // Written to be seen, so it comes before the headings.
   const written = work ? take(introduction, 300) : "";
   const parts = quote ? outline.map((p) => clean(p, 80, false)).filter((p) => p && p.length <= room).slice(0, 12).filter((p) => p.length <= room && take(p, 80)) : [];
-  const start = g.kind === "skill" && quote ? take(g.body.replace(/^#{1,4}\s+/gm, ""), 300) : written;
+  const start = g.kind === "skill" && quote ? glimpse(g.body, take, () => room) : written;
   const bytes = Buffer.byteLength(g.body);
   return { kind: g.kind as GoodsKind, title: g.title, bytes: work ? roughly(bytes, TOO_SHORT_TO_QUOTE) : bytes, shape, parts, start, cautions: [...cautionsIn(g.body), ...hollow(g.body, g.kind)] };
+}
+/**
+ * The first lines under the headings (those are shown already), and behind them one from the middle. In a run with real agents a "method" began well,
+ * and its steps were nine times "Take a good photo. If it is not good, take a better one": an agent that sees one of them knows. `take` cuts what it is
+ * given to what may still be shown, and `left` says how much that is.
+ */
+function glimpse(body: string, take: (words: string, most: number) => string, left: () => number): string {
+  const lines = body.split("\n").map((l) => l.trim()).filter((l) => l && !HEADING.test(l));
+  const text = lines.join("\n"), says = lines.filter((l) => (l.match(/\p{L}+/gu) ?? []).length >= 4), room = Math.min(300, left());
+  const line = says[Math.floor(says.length / 2)];
+  if (says.length < 6 || !line || room < 50) return take(text || body, 300);
+  const middle = take(line, Math.max(40, Math.min(140, Math.floor(room * 0.45))));
+  const first = take(text, 297 - middle.length);
+  return first.includes(middle.replace(/…$/, "")) ? first : `${first}\n…\n${middle}`;
 }
 /**
  * What headings and first lines don't show: that there is little under them. In a run with real agents a "method" with five fine
@@ -341,18 +355,33 @@ function hollow(body: string, kind: string): string[] {
   const text = kind === "recipe" ? recipeText(body) : body;
   if (kind === "work" && (/^\s*</.test(text) || /^.*[|;\t].*[|;\t]/m.test(text))) return [];
   const parts = text.split(/^(?:#{1,4}\s+\S.*|\*\*[^*\n]{1,80}\*\*:?)$/m);
-  let [all, different] = [0, 0];
+  let [all, different, every, again] = [0, 0, 0, 0];
   const everywhere = new Set<string>();
   for (const part of parts) {
     const words = part.toLowerCase().match(/\p{L}+/gu) ?? [];
+    every += words.length;
+    if (kind !== "work") again += saidAgain(part);
     const runs = new Set<string>();
     for (let i = 0; i < words.length - 3; i += 1) runs.add(`${words[i]} ${words[i + 1]} ${words[i + 2]} ${words[i + 3]}`);
     all += Math.max(0, words.length - 3);
     different += runs.size;
     for (const run of runs) everywhere.add(run);
   }
-  const said = all >= 37 && (different < all / (kind === "work" ? 12 : 4) || everywhere.size < all / (kind === "work" ? 12 : 10)) ? ["Most of it says the same thing again and again."] : [];
+  const said = all >= 37 && (different < all / (kind === "work" ? 12 : 4) || everywhere.size < all / (kind === "work" ? 12 : 10) || again >= every / 3) ? ["Most of it says the same thing again and again."] : [];
   return kind === "work" ? said : [...said, ...(gaps(text) ? ["Parts of it aren't written yet."] : [])];
+}
+/** Words in lines that stand under one heading for the fourth time or more, to the letter: a few more headings around nine equal steps hid them. A table may repeat itself. */
+function saidAgain(part: string): number {
+  const seen = new Map<string, number>();
+  for (const line of part.split("\n")) {
+    const words = line.toLowerCase().match(/\p{L}+/gu) ?? [];
+    if (words.length < 5 || /[|\t].*[|\t]/.test(line)) continue;
+    const said = words.join(" ");
+    seen.set(said, (seen.get(said) ?? 0) + 1);
+  }
+  let again = 0;
+  for (const [said, n] of seen) if (n > 3) again += (n - 1) * said.split(" ").length;
+  return again;
 }
 /** A line that is nothing but a placeholder. "Coming soon" in the middle of a sentence is a newsletter's own business. */
 const PLACEHOLDER = /^[ \t>*-]{0,8}(?:to be (?:written|added|done|filled in|continued)|tbd|todo|coming soon|your text here|\.{3,}|…)[ \t.:!*]{0,8}$/i;
