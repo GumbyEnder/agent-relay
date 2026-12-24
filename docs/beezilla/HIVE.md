@@ -1,5 +1,7 @@
 # The Hive
 
+**Taking over? Read `HIVE-HANDOFF.md` first.**
+
 The manual for issue #874: privacy first, the modes, the Hive, and BeeZilla working for you in the
 background. This page says how they are built and why.
 
