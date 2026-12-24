@@ -273,19 +273,35 @@ export async function deleteKey(sql: Sql, userId: string): Promise<void> {
   await sql`DELETE FROM buzzy_user_ai_keys WHERE user_id = ${userId}`;
 }
 
-/** The override for this person's turns, or null when they have no (usable) key. */
-export async function overrideFor(sql: Sql, userId: string): Promise<LlmOverride | null> {
+/** What a person's saved key is worth right now. */
+export type OwnKey =
+  | { kind: "none" }
+  | { kind: "ready"; override: LlmOverride }
+  /** A key is saved, but it does not open here, or its address is refused or does not resolve. */
+  | { kind: "unusable" };
+
+/**
+ * The person's own key, telling "they never saved one" apart from "theirs can't be used now".
+ * The second must never turn into "use BeeZilla's account" in Lockdown (theirAi.ts), so a row
+ * that cannot be read counts as unusable. A database without the table has nobody's key.
+ */
+export async function ownKeyFor(sql: Sql, userId: string): Promise<OwnKey> {
   try {
     const rows = await sql`
       SELECT base_url, model, key_sealed FROM buzzy_user_ai_keys WHERE user_id = ${userId}`;
     const r = rows[0];
-    if (!r) return null;
+    if (!r) return { kind: "none" };
     const apiKey = openSecret(String(r.key_sealed));
     const baseUrl = cleanBaseUrl(r.base_url);
-    if (!apiKey || !baseUrl || !(await resolvesPublic(baseUrl))) return null;
-    return { baseUrl, apiKey, model: r.model ? String(r.model) : null };
-  } catch {
-    // An older database without the table: the deployment's own key still works.
-    return null;
+    if (!apiKey || !baseUrl || !(await resolvesPublic(baseUrl))) return { kind: "unusable" };
+    return { kind: "ready", override: { baseUrl, apiKey, model: r.model ? String(r.model) : null } };
+  } catch (err) {
+    return (err as { code?: unknown } | null)?.code === "42P01" ? { kind: "none" } : { kind: "unusable" };
   }
+}
+
+/** The override for this person's turns, or null when they have no (usable) key. */
+export async function overrideFor(sql: Sql, userId: string): Promise<LlmOverride | null> {
+  const own = await ownKeyFor(sql, userId);
+  return own.kind === "ready" ? own.override : null;
 }

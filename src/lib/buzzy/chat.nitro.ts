@@ -62,8 +62,10 @@ import { mirrorSoon } from "./localFolder";
 import { normalizeTimeZone } from "./scheduleJob";
 import { jobAccess } from "./jobAccess";
 import { cleanBoardView } from "./boardView";
-import { withLlmOverride } from "./llm";
-import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
+import { withLlmOverride, withSameModelOnly } from "./llm";
+import { LOCKDOWN_CODE, LOCKDOWN_WHERE, lockdownNow } from "./lockdown";
+import { OWN_KEY_UNUSABLE_CODE, OWN_KEY_UNUSABLE_SAYS, OwnKeyUnusable, onTheirAi, theirAiRunner, type AiRunner } from "./theirAi";
+import { overrideFor, ownKeyFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
 import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags";
 import { searchWork, validateSearchQuery } from "./searchWork";
 import { displayJobStatus, seedFirstQuestion } from "./jobLifecycle";
@@ -163,12 +165,11 @@ import {
   createScheduledJob,
   dueScheduledJobs,
   listScheduledJobs,
-  markScheduledRun,
   normalizeCadence,
-  saveScheduledDraft,
   scheduleAgentId,
   setScheduledEnabled,
 } from "./scheduled";
+import { runScheduledJob, type ScheduledOutcome } from "./scheduledRun";
 import { setDocumentAcceptance, staleApproval, materializeDraft, summarizeChanges, acceptedDocumentForExecution } from "./documents";
 // CR-85: the follow-through ("Your next steps") derived at the approve tap.
 import { composeFollowThrough, buildFollowThroughIcs, proposeFollowThroughSteps, type FollowThrough } from "./followThrough";
@@ -675,7 +676,7 @@ export default defineEventHandler(async (event) => {
     const sql = await getSql();
     const rows = await sql`
       SELECT s.id, s.doc_id, s.version, s.expires_at, s.revoked_at,
-             d.title, (SELECT content FROM buzzy_document_versions v
+             d.user_id AS owner_id, d.title, (SELECT content FROM buzzy_document_versions v
                         WHERE v.doc_id = s.doc_id AND v.version = s.version) AS content
       FROM buzzy_share_links s
       JOIN buzzy_documents d ON d.id = s.doc_id
@@ -686,6 +687,12 @@ export default defineEventHandler(async (event) => {
     if (!link || link.revoked_at || new Date(String(link.expires_at)).getTime() < Date.now()) {
       setResponseStatus(event, 410);
       return { error: "That link has expired or been turned off. Ask the owner for a fresh one.", code: "link_gone" };
+    }
+    // A link made before Lockdown stops answering while the owner is in it, and works again afterwards:
+    // nothing is revoked. A mode that can't be read keeps the text here too.
+    if (await lockdownNow(sql, String(link.owner_id))) {
+      setResponseStatus(event, 410);
+      return { error: "The owner has paused this link. It may work again later.", code: "link_paused" };
     }
     if (link.content == null) {
       setResponseStatus(event, 410);
@@ -1636,7 +1643,9 @@ export default defineEventHandler(async (event) => {
       // 402 is the account's plan, not the caller's mistake — keep that status.
       setResponseStatus(
         event,
-        r.code === "plan_required" || r.code === "paid_plan_required"
+        r.code === LOCKDOWN_CODE
+          ? 403
+          : r.code === "plan_required" || r.code === "paid_plan_required"
           ? 402
           : r.code === "quota_exhausted"
             ? 429
@@ -2058,10 +2067,14 @@ export default defineEventHandler(async (event) => {
 
     if (method === "POST" && runId && action === "approve") {
       try {
-        const r = await resumeRun(user.id, runId);
+        const r = await onTheirAi(await getSql(), user.id, () => resumeRun(user.id, runId));
         const run = await readRun(user.id, runId);
         return { ok: true, resumed: r, run };
       } catch (e) {
+        if (e instanceof OwnKeyUnusable) {
+          setResponseStatus(event, 409);
+          return { ok: false, error: e.message, code: e.code };
+        }
         setResponseStatus(event, 400);
         return { ok: false, error: (e as Error).message, code: "cannot_resume" };
       }
@@ -2079,10 +2092,14 @@ export default defineEventHandler(async (event) => {
     }
     const graphId = path.split("/")[4]!;
     try {
-      const r = await startRun(user.id, graphId);
+      const r = await onTheirAi(await getSql(), user.id, () => startRun(user.id, graphId));
       const run = await readRun(user.id, r.runId);
       return { ok: true, ...r, run };
     } catch (e) {
+      if (e instanceof OwnKeyUnusable) {
+        setResponseStatus(event, 409);
+        return { ok: false, error: e.message, code: e.code };
+      }
       setResponseStatus(event, 400);
       return { ok: false, error: (e as Error).message, code: "cannot_run" };
     }
@@ -2315,7 +2332,10 @@ export default defineEventHandler(async (event) => {
       const accountMode = pm[0]?.mode;
       if (accountMode === "lockdown") privacy = "lockdown";
       else if (!privacy && (accountMode === "advocate" || accountMode === "open")) privacy = accountMode;
-    } catch { /* no table yet: the request's own value stands */ }
+    } catch {
+      // No table yet: the request's own value stands. Any other failed read counts as Lockdown.
+      if (await lockdownNow(sql, userId)) privacy = "lockdown";
+    }
 
     // ── BZ-F024: pause/cancel stops future work (QA-15) ───────────────
     // A cancelled or paused job takes no new turns — no further model calls
@@ -2376,6 +2396,14 @@ export default defineEventHandler(async (event) => {
         }
         return { ok: true, reply: prior[0].content, reconciled: true, slots };
       }
+    }
+
+    // Their own AI key, when they saved one. In Lockdown a key that can't be used stops the turn here,
+    // before anything is counted or sent: BeeZilla's account is not a stand-in for it.
+    const own = await ownKeyFor(sql, userId);
+    if (privacy === "lockdown" && own.kind === "unusable") {
+      setResponseStatus(event, 409);
+      return { ok: false, error: OWN_KEY_UNUSABLE_SAYS, code: OWN_KEY_UNUSABLE_CODE };
     }
 
     // ── Plan + quota, before any provider call ───────────────────────────────
@@ -2440,7 +2468,7 @@ export default defineEventHandler(async (event) => {
     const turnTools: Array<{ name: string; state: string; ms?: number }> = [];
     // Their own AI key, when they saved one: every completion in this turn goes to
     // their provider instead of the deployment's (owner, 2026-11-18).
-    const ownKey = await overrideFor(sql, userId);
+    const ownKey = own.kind === "ready" ? own.override : null;
     // BZ015: a reply stream that dies stops the turn, as a closed socket does.
     const cancelTurn = () => personLeft(event);
     const runTurn = (opts?: {
@@ -2453,7 +2481,7 @@ export default defineEventHandler(async (event) => {
       /** The "How it works" box: each step the turn takes and each model call (boardTrace.ts). */
       onTrace?: TraceSink;
     }) =>
-      withLlmOverride(ownKey, () => withBoardTrace(opts?.onTrace, { message, surface }, async () => {
+      withLlmOverride(ownKey, () => withSameModelOnly(privacy === "lockdown", () => withBoardTrace(opts?.onTrace, { message, surface }, async () => {
         const done = await chatLoop({
         userId,
         jobId,
@@ -2502,7 +2530,7 @@ export default defineEventHandler(async (event) => {
           ? `Nothing to send: ${String(done.error || "the turn could not answer").slice(0, 160)}`
           : `${said.toLocaleString("en-US")} chars back to the Chat card${done.artifacts && done.artifacts.length ? ` · ${done.artifacts.length} file${done.artifacts.length === 1 ? "" : "s"}` : ""}`);
         return done;
-      })).then(async (result) => {
+      }))).then(async (result) => {
         try {
           await sql`
             INSERT INTO buzzy_turn_log (user_id, session_id, job_id, surface, model, latency_ms, stages, tools, artifacts)
@@ -3211,32 +3239,8 @@ export default defineEventHandler(async (event) => {
     }
     const sql = await getSql();
     const due = await dueScheduledJobs(sql, 3);
-    const results: Array<{ id: string; draftId?: string; error?: string }> = [];
-    for (const job of due) {
-      try {
-        const userId = job.user_id;
-        const result = await chatLoop({
-          userId,
-          jobId: null,
-          sessionId: null,
-          message: job.prompt + "\n\n(This is a scheduled run — produce the draft; it will wait for approval.)",
-          jobContext: undefined,
-          companyName: null,
-          companyFacts: [],
-        });
-        if (result.ok && result.reply) {
-          const draftId = await saveScheduledDraft(sql, job, result.reply);
-          await markScheduledRun(sql, job, "draft created: " + draftId);
-          results.push({ id: job.id, draftId });
-        } else {
-          await markScheduledRun(sql, job, "run failed: " + (result.error ?? "unknown"));
-          results.push({ id: job.id, error: result.error ?? "unknown" });
-        }
-      } catch (err) {
-        await markScheduledRun(sql, job, "run threw: " + String(err));
-        results.push({ id: job.id, error: String(err) });
-      }
-    }
+    const results: ScheduledOutcome[] = [];
+    for (const job of due) results.push(await runScheduledJob(sql, job, { turn: chatLoop }));
     return { ok: true, ran: results.length, results };
   }
 
@@ -3628,13 +3632,10 @@ export default defineEventHandler(async (event) => {
       return { error: "Sign in required", code: "signed_out" };
     }
     const sql = await getSql();
-    try {
-      const pm = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${user.id} LIMIT 1`;
-      if (pm[0]?.mode === "lockdown") {
-        setResponseStatus(event, 403);
-        return { ok: false, error: "Reading web pages is off while privacy is set to Lockdown.", code: "lockdown" };
-      }
-    } catch { /* no table yet: not in Lockdown */ }
+    if (await lockdownNow(sql, user.id)) {
+      setResponseStatus(event, 403);
+      return { ok: false, error: "Reading web pages is off while privacy is set to Lockdown.", code: "lockdown" };
+    }
     const url = (queryValue(fullPath, "url") ?? "").trim().slice(0, 2000);
     if (!url) {
       setResponseStatus(event, 400);
@@ -3887,6 +3888,11 @@ export default defineEventHandler(async (event) => {
         body = parsed as Record<string, unknown>;
       }
     } catch { /* handled below */ }
+    const sql = await getSql();
+    if (await lockdownNow(sql, user.id)) {
+      setResponseStatus(event, 403);
+      return { error: `Reading a website is off in Lockdown, so nothing was opened. ${LOCKDOWN_WHERE}`, code: LOCKDOWN_CODE };
+    }
     const read = await readPublicWebsite(body.url);
     if (!read.ok) {
       setResponseStatus(event, read.code === "bad_url" || read.code === "blocked" ? 400 : 422);
@@ -3895,7 +3901,6 @@ export default defineEventHandler(async (event) => {
     const named = read.lines.find((l) => l.key === "name");
     const name = companyName(named?.value) || fallbackCompanyName(read.page);
     const id = `co_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
-    const sql = await getSql();
     const rows = await sql<CompanyRow>`
       INSERT INTO buzzy_companies (id, user_id, name, website)
       VALUES (${id}, ${user.id}, ${name}, ${read.page})
@@ -4283,14 +4288,21 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 400);
       return { ok: false, error: input.error, code: "bad_request" };
     }
+    const sql = await getSql();
+    const ownKey = await overrideFor(sql, user.id);
+    let onAi: AiRunner = (fn) => withLlmOverride(ownKey, fn);
+    try { onAi = await theirAiRunner(sql, user.id, onAi); } catch (e) {
+      if (!(e instanceof OwnKeyUnusable)) throw e;
+      setResponseStatus(event, 409);
+      return { ok: false, error: e.message, code: e.code };
+    }
     const quota = await reserveInference({ userId: user.id });
     if (!quota.ok) {
       await recordUsage({ userId: user.id, scope: "inference", units: 0, ms: 0, status: "refused", code: quota.code ?? "quota", model: null });
       setResponseStatus(event, quota.code === "plan_required" ? 402 : 429);
       return { ok: false, error: quota.error, code: quota.code, plan: quota.plan, limit: quota.limit, used: quota.used };
     }
-    const ownKey = await overrideFor(await getSql(), user.id);
-    return boardBuildResponse(input, (fn) => withLlmOverride(ownKey, fn));
+    return boardBuildResponse(input, onAi);
   }
 
   // ── /api/buzzy/board-recipes — recipes made from a whiteboard selection ──
@@ -4747,7 +4759,8 @@ export default defineEventHandler(async (event) => {
             ftSource = accDoc ? accDoc.content : null;
           }
           if (ftSource && ftSource.trim()) {
-            const proposed = await proposeFollowThroughSteps({
+            // In Lockdown no model reads the document again: the steps come from its own words.
+            const proposed = (await lockdownNow(sql, user.id)) ? null : await proposeFollowThroughSteps({
               approvedText: ftSource,
               title: typeof rows[0].title === "string" ? String(rows[0].title) : null,
               callChat: (messages, o) =>

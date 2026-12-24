@@ -68,6 +68,7 @@
     "test:browser-globe": "npx tsx scripts/test-browser-globe.ts",
     "pretest:job-url": "node scripts/probe-bounding-box.mjs",
     "test:job-url": "node scripts/probe-cr14c-job-url.mjs",
+    "posttest:job-url": "node scripts/probe-lockdown-pages.mjs",
     "test:talk-job-address": "node scripts/test-talk-job-address.mjs",
     "test:new-conversation": "node scripts/probe-new-conversation.mjs",
     "test:agent-colonies": "node scripts/probe-agent-colonies.mjs",
