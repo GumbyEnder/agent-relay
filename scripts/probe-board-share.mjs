@@ -162,7 +162,7 @@ for (const [width, height] of [[360, 780], [390, 844], [430, 932], [1024, 768], 
     const win = await box.evaluate((n) => {
       const b = n.getBoundingClientRect();
       const parts = [...n.querySelectorAll("p, h2, h3, button, a")];
-      return { l: b.left, r: b.right, spill: n.scrollWidth - n.clientWidth, small: parts.filter((p) => parseFloat(getComputedStyle(p).fontSize) < 16).map((p) => p.textContent), low: [...n.querySelectorAll("button")].filter((x) => x.getBoundingClientRect().height < 43.5).length, ways: [...n.querySelectorAll(".bsh-name")].map((h) => h.textContent) };
+      return { l: b.left, r: b.right, spill: n.scrollWidth - n.clientWidth, small: parts.filter((p) => parseFloat(getComputedStyle(p).fontSize) < 16 && !p.matches("[data-bz-only]") /* a drawn sign: no letters to read */).map((p) => p.textContent), low: [...n.querySelectorAll("button")].filter((x) => x.getBoundingClientRect().height < 43.5).length, ways: [...n.querySelectorAll(".bsh-name")].map((h) => h.textContent) };
     });
     check(say("three ways to share"), win.ways.join() === "With my business,With the world,By link", win);
     check(say("the window fits, words 16px, buttons 44px"), win.l >= 0 && win.r <= width && win.spill <= 1 && !win.small.length && !win.low, win);
