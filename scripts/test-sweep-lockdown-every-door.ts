@@ -479,9 +479,12 @@ try {
     await setMode(p.id, "lockdown");
     // A flow is accepted and its web step is refused, so the refusal is in the run and not in the answer.
     assert.deepEqual((await each()).map((x) => x.replace(/, says Lockdown$/, "")), paths.map((x) => `${x} nothing sent`));
-    const letter = (await sql<{ status: string; receipt: unknown }>`SELECT status, receipt FROM buzzy_outbound_actions WHERE user_id = ${p.id}`)[0]!;
-    assert.equal(letter.status, "blocked");
-    assert.match(JSON.stringify(letter.receipt), /"code":"lockdown".*Lockdown is on, so BeeZilla sends no mail/, "the receipt says why it stayed here");
+    // The approved letter is neither sent nor thrown away: it still waits for its yes, and the answer says so (#899).
+    const letter = (await sql<{ status: string }>`SELECT status FROM buzzy_outbound_actions WHERE user_id = ${p.id}`)[0]!;
+    assert.equal(letter.status, "pending");
+    const kept = await call(p.token, "POST", `/api/buzzy/outbound/out_${p.n}aaaaaaaa/approve`);
+    assert.deepEqual([kept.status, kept.json.code], [403, "lockdown"], kept.text);
+    assert.match(kept.text, /Lockdown, so nothing was sent\. It still waits for your yes/, "it says why it stayed here");
     await setMode(p.id, "advocate");
     await sql.query("ALTER TABLE buzzy_privacy_mode RENAME COLUMN mode TO mode_away");
     try { assert.deepEqual((await each()).map((x) => x.replace(/, says Lockdown$/, "")), paths.map((x) => `${x} nothing sent`)); }

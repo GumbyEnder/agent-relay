@@ -3710,25 +3710,53 @@
     t.style.top = Math.round(y) + "px";
     t.style.visibility = "";
   }
-  function start(el, wait) {
-    if (owner === el) return;
-    hide();
-    owner = el;
-    take(el);
-    timer = setTimeout(function () { if (owner === el) place(el); }, wait);
-  }
-
   // Has a real user action happened this page load? Phantom focus on load (focus restoration,
   // or a script focus call) must not open a tooltip; a keypress or tap always precedes real focus.
   var userActed = false;
   function markActed() { userActed = true; }
   var narrow = window.matchMedia("(max-width: 700px)"); // the phone breakpoint agents.js uses
+  // A tooltip is a hovering-pointer affordance. A touch screen has no hover state to enter,
+  // and a narrow viewport is a phone: on either, the pointerover around a load or a tap is
+  // never a real hover (QA, msg 18811).
+  var hoverCapable = window.matchMedia("(hover: hover)");
+  // Real pointer displacement this load. Chrome also fires a phantom pointerover at load —
+  // the page rendering under a stationary cursor — with movement 0 and no pointermove behind
+  // it (probe-bztip-phantom.mjs). A real hover gesture always moves the pointer, so the
+  // show-time gate in start() tells the two apart; it runs after the delay, so a boundary
+  // pointerover that lands ahead of its own pointermove still gets its tooltip.
+  var pointerMoved = false;
+  var lastMoveX = null, lastMoveY = null;
+  document.addEventListener("pointermove", function (e) {
+    if (pointerMoved) return;
+    if (e.movementX || e.movementY) { pointerMoved = true; return; }
+    // movementX/Y is not populated everywhere; displacement between moves is.
+    if (lastMoveX !== null && (e.clientX !== lastMoveX || e.clientY !== lastMoveY)) pointerMoved = true;
+    lastMoveX = e.clientX; lastMoveY = e.clientY;
+  }, { capture: true, passive: true });
   document.addEventListener("keydown", markActed, true);
   document.addEventListener("pointerdown", markActed, true);
   document.addEventListener("touchstart", markActed, { capture: true, passive: true });
 
+  function start(el, wait) {
+    if (owner === el) return;
+    hide();
+    owner = el;
+    take(el);
+    timer = setTimeout(function () {
+      if (owner !== el) return;
+      // Phantom-pointer gate (QA, msg 18811): by show time a real hover has moved the
+      // pointer and a keyboard arrival has set userActed. A load-time phantom has
+      // neither — give the title back and show nothing.
+      if (!userActed && !pointerMoved) { hide(); return; }
+      place(el);
+    }, wait);
+  }
+
   document.addEventListener("pointerover", function (e) {
     if (e.pointerType && e.pointerType !== "mouse") return;
+    // Phones and touch screens get no pointer tooltip (QA, msg 18811): the pointerover
+    // there is a tap's pre-event or a load-time phantom, never a hover.
+    if (narrow.matches || !hoverCapable.matches) return;
     var el = holder(e.target);
     if (!el) { if (owner && !owner.contains(e.target)) hide(); return; }
     start(el, 380);
