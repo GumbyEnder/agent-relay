@@ -236,6 +236,6 @@ test("everything that starts the app on a computer tells it that, and which fold
   const read = (p: string) => readFileSync(fileURLToPath(new URL("../" + p, import.meta.url)), "utf8");
   // The window and the command line both go through the launcher, which starts the server.
   assert.match(read("desktop/supervisor.mjs"), /"beezilla-local\.mjs"[\s\S]*BZ_DATA_DIR: this\.dataDir,\s*BZ_RUNTIME: "local",/);
-  assert.equal(read("bin/beezilla.mjs").match(/env: \{ \.\.\.process\.env, BZ_DATA_DIR: DATA \}/g)?.length, 2);
+  assert.equal(read("bin/beezilla.mjs").match(/env: \{ \.\.\.process\.env, BZ_DATA_DIR: DATA(?:, BZ_STAYS: "1")? \}/g)?.length, 2);
   assert.match(read("scripts/beezilla-local.mjs"), /mkdirSync\(dir, \{ recursive: true \}\);[\s\S]*spawn\(process\.execPath, \[entry\][\s\S]*\.\.\.process\.env,\s*BZ_RUNTIME: "local",\s*BZ_DATA_DIR: dir,/);
 });
