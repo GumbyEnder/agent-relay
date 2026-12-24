@@ -54,7 +54,7 @@ const app = spawn(process.execPath, [join(ROOT, ".output/server/index.mjs")], {
   },
 });
 for (const s of [app.stdout, app.stderr]) s.on("data", (d) => { server += d; writeFileSync(join(OUT, "server.log"), server); });
-const stop = (code) => { app.kill("SIGTERM"); setTimeout(() => process.exit(code), 500); };
+const stop = (code) => { app.once("exit", () => process.exit(code)); app.kill("SIGTERM"); setTimeout(() => { app.kill("SIGKILL"); }, 8000); };
 for (let i = 0; ; i += 1) {
   try { if ((await fetch(url + "/api/agent/health")).ok) break; } catch { /* not yet */ }
   if (app.exitCode !== null || i > 300) { console.error("hive-live: the app did not start\n" + server.slice(-2000)); process.exit(1); }

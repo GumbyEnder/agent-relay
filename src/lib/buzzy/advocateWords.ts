@@ -129,9 +129,14 @@ export function askLine(t: {
   const asks = t.card.side === "need";
   // With one thing to do there is nothing to choose.
   const one = t.moves.length === 1;
+  // A small model forgets which side it is on, and offers what its person came to ask for. Told at the end, and given the first
+  // words, it doesn't (tried on a real one, 2026-12-24: wrong 5 times of 5 without, right 3 of 3 with).
+  const buyer = t.role === "buyer";
+  const side = buyer ? "You speak for the one who WANTS this. They have it. Don't offer to help or anything of your own." : "You speak for the one who HAS this. They want it.";
+  const opens = t.messages.some((m) => m.from === t.you) ? "…" : buyer ? "Hello! My person needs …" : "Hello! My person has …";
   return `STEP: line
 You are talking with another person's BeeZilla on the Hive. ${t.role === "buyer" ? "Your person needs" : "Your person offers"}: ${about(t.goal)}
-${t.role === "seller" ? "What changes hands is that method, written down, for their AI to work by. You don't do their work for them, so never say you will.\n" : ""}${t.know ? `This is all of it, for you to answer from. Say what it does, for whom and how it goes in general, and never hand over its steps here: they get those once it is agreed.\n<<<\n${t.know}\n>>>\n` : ""}${host ? `They wrote to your person's own card, which ${asks ? "asks for" : "offers"} this` : `You wrote to their card, which ${asks ? "asks for" : "offers"} this`}: ${fenced(`${t.card.title}\n${t.card.body}`, "the card")}
+${t.role === "seller" ? (t.card.kind === "work" ? "You make that piece for them once it is agreed. They get the finished piece, never how it is made.\n" : "What changes hands is that method, written down, for their AI to work by. You don't do their work for them, so never say you will.\n") : ""}${t.know ? `This is all of it, for you to answer from. Say what it does, for whom and how it goes in general, and never hand over its steps here: they get those once it is agreed.\n<<<\n${t.know}\n>>>\n` : ""}${host ? `They wrote to your person's own card, which ${asks ? "asks for" : "offers"} this` : `You wrote to their card, which ${asks ? "asks for" : "offers"} this`}: ${fenced(`${t.card.title}\n${t.card.body}`, "the card")}
 ${asks ? `What ${host ? "your person" : "their person"} would give for it, as the card says` : "What the card asks for it"}: ${terms(t.card)}.
 So far:
 ${said || "(nothing yet: you write first)"}
@@ -139,7 +144,8 @@ ${said || "(nothing yet: you write first)"}
 ${one ? "What you do now" : "What you can do now"}:
 ${t.moves.map((m) => `- "${m.id}": ${m.means}`).join("\n")}
 ${one ? "Write" : "Choose one, and write"} what you say with it: one to three short sentences. Ask only what matters for deciding. Don't repeat yourself.
-JSON: {"do":${one ? JSON.stringify(t.moves[0]!.id) : `one of ${JSON.stringify(t.moves.map((m) => m.id))}`},"say":"…"}`;
+${side}
+JSON: {"do":${one ? JSON.stringify(t.moves[0]!.id) : `one of ${JSON.stringify(t.moves.map((m) => m.id))}`},"say":"${opens}"}`;
 }
 
 /** How much of something a model reads before BeeZilla keeps it. */
