@@ -625,6 +625,16 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/videoBook.nitro.ts",
               },
               {
+                // The Hive (src/lib/hive, issue #874): where one person's BeeZilla meets another's.
+                // It reads no cookie and knows no account, so it is not under /api/buzzy.
+                route: "/api/hive/v1",
+                handler: "./src/lib/hive/hive.nitro.ts",
+              },
+              {
+                route: "/api/hive/v1/**",
+                handler: "./src/lib/hive/hive.nitro.ts",
+              },
+              {
                 route: "/api/buzzy/**",
                 handler: "./src/lib/buzzy/chat.nitro.ts",
               },
