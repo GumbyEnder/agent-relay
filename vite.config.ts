@@ -422,6 +422,8 @@ export default defineConfig(({ command }) => ({
                 "@electric-sql/pglite/*",
               ],
             },
+            // BeeZilla working for people by itself (advocateWorker.ts): starts with the server.
+            plugins: ["./src/lib/buzzy/advocate.plugin.ts"],
             // Agent REST + Better Auth on the production Node server
             handlers: [
               {

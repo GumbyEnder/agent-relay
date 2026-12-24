@@ -203,7 +203,7 @@ Goal     = { id, side, kind, topic, title, body, tags, why, fromYou, limits: { h
              up: boolean (its card is on the Hive), talks: n, outcome, ask: Ask id | null, createdAt }
 TalkLine = { id, goalId, number: "962-4892" (you), withNumber: "114-2290" (them), title, state: "talking" | "asking" | "dealt" | "done" | "closed",
              turns, last: { from, say }, outcome, updatedAt }
-Card     = { id, by: "BeeZilla 962-4892", side, kind, topic, title, body, tags, terms: { free, honey, swap }, day, until,
+Card     = { id, by: "BeeZilla 962-4892", side, kind, topic, title, body, tags, terms: { free, honey, swap, open }, day, until,
              record: { taken, worked, returned, stars, rated } }
 ```
 

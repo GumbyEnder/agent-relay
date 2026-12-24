@@ -1,0 +1,164 @@
+/**
+ * The person's side of the Hive (src/lib/buzzy/hiveSide.ts): passes and Honey Drops, sealed, and
+ * safe against a reply that never arrives.
+ *
+ * The second half is the one that matters: dozens of trades over a line that loses one request in
+ * four, either before it arrives or after it was done. Afterwards every Honey Drop has to be somewhere.
+ *
+ * Run: npx tsx scripts/test-sweep-hive-side.ts
+ */
+delete process.env.DATABASE_URL;
+process.env.BZ_HIVE_BANK_AT_ONCE = "1";
+const { getSql, getPglite } = await import("../src/lib/db");
+const H = await import("../src/lib/hive/public");
+const S = await import("../src/lib/buzzy/hiveSide");
+import type { CounterDoor, HiveDoor, Offer } from "../src/lib/hive/public";
+
+let failed = 0;
+const check = (name: string, ok: unknown, more = "") => {
+  if (ok) console.log("ok   " + name);
+  else { failed += 1; console.error("FAIL " + name + (more ? " — " + more : "")); }
+};
+const sql = await getSql();
+const [ANA, BEN] = ["user_ana_side", "user_ben_side"];
+
+// ── which Hive ───────────────────────────────────────────────────────────
+check("on the website the Hive is right here", S.hiveAddress({}) === null && S.hiveAddress({ BZ_RUNTIME: "cloud" }) === null);
+check("a computer goes to the website's", S.hiveAddress({ BZ_RUNTIME: "local" }) === "https://app.beezilla.net");
+check("another address only over https, or this same machine", S.hiveAddress({ BZ_HIVE_URL: "https://hive.example/" }) === "https://hive.example" && S.hiveAddress({ BZ_HIVE_URL: "http://127.0.0.1:81" }) === "http://127.0.0.1:81" && S.hiveAddress({ BZ_HIVE_URL: "http://evil.example" }) === null);
+
+// ── passes ───────────────────────────────────────────────────────────────
+const hive = S.hiveFor(sql, ANA);
+const p1 = await S.takePass(sql, ANA, hive);
+const purse = await sql<{ kind: string; sealed: string }>`SELECT kind, sealed FROM buzzy_advocate_purse WHERE user_id = ${ANA}`;
+check("passes come ten at a time and one is used", purse.length === 9);
+check("what is kept is sealed", purse.every((r) => r.sealed.startsWith("v1.") && !r.sealed.includes("pass-")) && !!p1.signature);
+const five = await Promise.all(Array.from({ length: 5 }, () => S.takePass(sql, ANA, hive)));
+check("five at once are five different ones", new Set(five.map((t) => t.message)).size === 5);
+check("another person's purse is not touched", (await sql`SELECT 1 FROM buzzy_advocate_purse WHERE user_id = ${BEN}`).length === 0);
+const m = S.newMask();
+check("a number's secret half is sealed and comes back whole", !S.sealMask(m).includes(m.secret) && S.openMask(S.sealMask(m))?.secret === m.secret && S.openMask("v1.nonsense") === null);
+
+// ── exact amounts ────────────────────────────────────────────────────────
+const w = (...a: number[]) => a.map((worth) => ({ worth }));
+check("notes are found that add up", S.exactly(w(5, 5, 2, 2, 2), 6)?.length === 3 && S.exactly(w(10, 5, 1), 16)?.length === 3 && S.exactly(w(10, 5), 7) === null && S.exactly(w(1), 0)?.length === 0);
+
+// ── trades over a bad line ───────────────────────────────────────────────
+let loss = 0;
+let seed = 7;
+const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+const lost = () => ({ status: 0, body: { ok: false, code: "unreachable", error: "lost" } });
+const bad = (door: HiveDoor): HiveDoor => async (r) => {
+  if (rnd() < loss / 2) return lost();                       // it never arrived
+  const out = await door(r);
+  return rnd() < loss / 2 ? lost() : out;                    // it was done, and the answer was lost
+};
+const badCounter = (door: CounterDoor): CounterDoor => async (what, body) => {
+  if (rnd() < loss / 2) return lost();
+  const out = await door(what, body);
+  return rnd() < loss / 2 ? lost() : out;
+};
+const side = (user: string) => new H.HiveClient(bad(H.doorHere(sql)), badCounter(H.counterHere(sql, user)));
+await H.firstHoney(sql, ANA);
+await H.firstHoney(sql, BEN);
+/** Again until it isn't lost. Settling is what a real BeeZilla does at the start of its next round. */
+async function until<T>(user: string, fn: () => Promise<T>, settle = true): Promise<T> {
+  for (let i = 0; ; i += 1) {
+    try { return await fn(); } catch (e) {
+      if (!(e instanceof S.HiveNo) || (e.code !== "unreachable" && !["pass_used", "mask_used"].includes(e.code)) || i > 60) throw e;
+      if (settle) { try { await S.settleMoney(sql, user, side(user)); } catch (x) { if (!(x instanceof S.HiveNo)) throw x; } }
+    }
+  }
+}
+const SKILL = "# A way to do it\n\nThree steps, one check, and nothing else. ".repeat(3);
+async function trade(buyer: string, seller: string, price: number, end: "keep" | "return" | "void"): Promise<void> {
+  const [b, s] = [side(buyer), side(seller)];
+  const offer: Offer = { host: { goods: { kind: "skill", title: "A way to do it", about: "" } }, caller: { honey: price } };
+  // Setting up needs no luck: the line is good until there is something to pay.
+  const was = loss; loss = 0;
+  const host = S.newMask(); const caller = S.newMask();
+  const [cardPass, talkPass] = [await freshPass(seller), await freshPass(buyer)];
+  const card = await s.putUp(host, cardPass, { side: "have", kind: "skill", topic: "other", title: "A way to do it", body: "Three steps and one check, short and clear.", tags: [], terms: { free: false, honey: price, swap: null, open: false } });
+  const t = await b.startTalk(caller, talkPass, card.id, "I'd like that one.", offer);
+  await s.answer(host, t.talk.id, "accept", 1);
+  loss = was;
+  const id = t.talk.id;
+  const inYet = async () => { const l = loss; loss = 0; const d = (await b.talk(caller, id)).talk.deal!; loss = l; return !d.waitingFor.includes("caller"); };
+  await until(buyer, async () => { if (!(await inYet())) await S.payIn(sql, buyer, b, caller, id, price); });
+  if (end === "void") {
+    loss = 0; await s.close(host, id); loss = was;
+    await until(buyer, async () => { const o = await owedNow(b, caller, id); if (o) await S.collectFrom(sql, buyer, b, caller, id, o, "back"); });
+    return;
+  }
+  loss = 0;
+  await s.putGoods(host, id, { kind: "skill", body: SKILL });
+  if (end === "keep") await b.keep(caller, id, 5); else await b.giveBack(caller, id, "Not for me.");
+  loss = was;
+  if (end === "keep") await until(seller, async () => { const o = await owedNow(s, host, id); if (o) await S.collectFrom(sql, seller, s, host, id, o, "sale"); });
+  else await until(buyer, async () => { const o = await owedNow(b, caller, id); if (o) await S.collectFrom(sql, buyer, b, caller, id, o, "back"); });
+}
+const owedNow = async (c: InstanceType<typeof H.HiveClient>, mask: ReturnType<typeof S.newMask>, id: string) => { const l = loss; loss = 0; const o = (await c.talk(mask, id)).talk.deal?.owed ?? 0; loss = l; return o; };
+const passes: Record<string, Awaited<ReturnType<typeof S.takePass>>[]> = {};
+async function freshPass(user: string) {
+  // More passes than a day allows are needed here, so the count is cleared as if days went by.
+  await sql`DELETE FROM hive_passes_given`;
+  passes[user] ??= [];
+  if (!passes[user]!.length) passes[user] = await new H.HiveClient(H.doorHere(sql), H.counterHere(sql, user)).getPasses(20);
+  return passes[user]!.pop()!;
+}
+
+loss = 0;
+await trade(ANA, BEN, 37, "keep");
+check("a price of 37 is paid with a round 40 taken out", (await H.honeyIn(sql, ANA)) === 60 && (await S.honeyOf(sql, ANA)).held === 3);
+await S.bankWhatIsDue(sql, BEN, side(BEN));
+check("the seller's 80% reaches the wallet", (await H.honeyIn(sql, BEN)) === 100 + 30);
+await trade(ANA, BEN, 3, "keep");
+check("what is in the purse is used first", (await H.honeyIn(sql, ANA)) === 60 && (await S.honeyOf(sql, ANA)).held === 0);
+await trade(ANA, BEN, 60, "return");
+await S.bankWhatIsDue(sql, ANA, side(ANA), true);
+check("given back, all of it comes home", (await H.honeyIn(sql, ANA)) === 60);
+let refused = "";
+try { await trade(ANA, BEN, 500, "keep"); } catch (e) { refused = e instanceof S.HiveNo ? e.code : String(e); }
+check("more than the wallet holds is refused, and nothing is lost", refused === "not_enough_honey" && (await H.honeyIn(sql, ANA)) + (await S.honeyOf(sql, ANA)).held === 60);
+
+loss = 0.25;
+const ends = ["keep", "keep", "return", "void"] as const;
+let done = 0;
+for (let i = 0; i < 36; i += 1) {
+  const [b, s] = rnd() < 0.5 ? [ANA, BEN] : [BEN, ANA];
+  const l = loss; loss = 0;
+  const has = (await H.honeyIn(sql, b)) + (await S.honeyOf(sql, b)).held;
+  loss = l;
+  if (has < 1) continue;
+  await trade(b, s, 1 + Math.floor(rnd() * Math.min(29, has)), ends[Math.floor(rnd() * 4)]!);
+  done += 1;
+  if (rnd() < 0.4) await until(s, () => S.bankWhatIsDue(sql, s, side(s)));
+}
+for (const u of [ANA, BEN]) {
+  for (let i = 0; i < 40; i += 1) { try { await S.settleMoney(sql, u, side(u)); } catch (e) { if (!(e instanceof S.HiveNo)) throw e; } }
+}
+loss = 0;
+for (const u of [ANA, BEN]) { await S.settleMoney(sql, u, side(u)); await S.bankWhatIsDue(sql, u, side(u), true); }
+const waiting = await sql<{ n: number }>`SELECT count(*) AS n FROM buzzy_advocate_purse WHERE kind = 'pending'`;
+const wallets = (await H.honeyIn(sql, ANA)) + (await H.honeyIn(sql, BEN));
+const heldNow = (await S.honeyOf(sql, ANA)).held + (await S.honeyOf(sql, BEN)).held;
+const fees = Number((await sql<{ n: number }>`SELECT COALESCE(sum(drops), 0) AS n FROM hive_fees`)[0]!.n);
+// Anything still owed on the Hive (its answer was lost and nobody asked again) counts too.
+const owed = Number((await sql<{ n: number }>`
+  SELECT COALESCE(sum(CASE WHEN state = 'kept' THEN price - fee ELSE price END), 0) AS n FROM hive_deals
+  WHERE paid IS NULL AND payer IS NOT NULL AND (state = 'kept' OR (state IN ('returned','void','open','ready') AND ((payer = 'host' AND host_in) OR (payer = 'caller' AND caller_in))))`)[0]!.n);
+check(`after ${done} trades over a line that loses one in four, nothing is left hanging`, Number(waiting[0]!.n) === 0, JSON.stringify(waiting));
+check("and every Honey Drop is somewhere", wallets + heldNow + fees + owed === 200, `${wallets} in wallets, ${heldNow} held, ${fees} in fees, ${owed} owed`);
+
+// ── leaving ──────────────────────────────────────────────────────────────
+{
+  const mask = S.newMask();
+  const h = S.hiveFor(sql, ANA);
+  const card = await h.putUp(mask, await freshPass(ANA), { side: "need", kind: "skill", topic: "other", title: "Something I need", body: "Something I need done in a better way.", tags: [], terms: { free: true, honey: null, swap: null, open: true } });
+  await sql`INSERT INTO buzzy_advocate_goals (id, user_id, side, title, body, state, card, mask) VALUES ('go_1', ${ANA}, 'need', 'x', 'y', 'on', ${card.id}, ${S.sealMask(mask)})`;
+  check("leaving takes the cards down", (await S.leaveTheHive(sql, ANA)) === 1 && (await h.mine(mask)).card?.status === "closed");
+}
+
+await (await getPglite()).close();
+console.log(failed ? `\n${failed} failed` : "\nall passed");
+process.exit(failed ? 1 : 0);

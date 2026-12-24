@@ -66,12 +66,12 @@ await no("looking around needs a visit", "no_visit", () => ana.cards("nope", {})
 const need: CardDraft = {
   side: "need", kind: "skill", topic: "pictures", title: "A faster way to make weekly sales infographics",
   body: "One page a week from a spreadsheet, for a small food business. Takes two hours now.", tags: ["infographic", "sales"],
-  terms: { free: true, honey: 40, swap: "a clean way to make logos" },
+  terms: { free: true, honey: 40, swap: "a clean way to make logos", open: false },
 };
 const have: CardDraft = {
   side: "have", kind: "skill", topic: "pictures", title: "Logos in three directions, from one sentence",
   body: "Steps and prompts that give three clean logo directions and a one-page sheet.", tags: ["logo"],
-  terms: { free: false, honey: 25, swap: null },
+  terms: { free: false, honey: 25, swap: null, open: false },
 };
 const anaNeed = newMask();
 const card = await ana.putUp(anaNeed, pass("ana"), need);
@@ -83,7 +83,7 @@ await no("someone's email can't go up", "gives_someone_away", async () => ben.pu
 await no("nor a phone number", "gives_someone_away", async () => ben.putUp(newMask(), pass("ben"), { ...have, body: "Call me at 306-555-0142 any time you like." }));
 await no("nor a street address", "gives_someone_away", async () => ben.putUp(newMask(), pass("ben"), { ...have, body: "Come by 1420 Albert Street and see how it is done." }));
 await no("AI use is not traded", "not_traded", async () => ben.putUp(newMask(), pass("ben"), { ...have, kind: "compute" as never }));
-await no("a card says how it can be paid", "no_terms", async () => ben.putUp(newMask(), pass("ben"), { ...have, terms: { free: false, honey: null, swap: null } }));
+await no("a card says how it can be paid", "no_terms", async () => ben.putUp(newMask(), pass("ben"), { ...have, terms: { free: false, honey: null, swap: null, open: false } }));
 const found = await ben.cards(await ben.visit(pass("ben")), { side: "need", q: "infographics from a spreadsheet, quicker" });
 check("the words find it, any of them", found.cards.length === 1 && found.cards[0]!.id === card.id);
 check("the other side is not in it", (await ben.cards(visit, { side: "have", q: "infographic" })).cards.length === 0);

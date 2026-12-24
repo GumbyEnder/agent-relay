@@ -147,11 +147,12 @@ export type Thought = { ok: true; json: Record<string, unknown>; text: string } 
 /**
  * One thought: a question to the model the person's settings allow, answered in JSON. Counted against
  * the share unless they asked for this themselves (`asked`): then it is their own use, like a turn.
- * An answer that is not JSON is asked for once more; after that it is a failure, said plainly.
+ * An answer that is not JSON is asked for once more; after that it is a failure, said plainly. `plain`
+ * is for the few that are a piece of writing: any words will do.
  */
 export async function advocateThinks(
   sql: Sql, userId: string,
-  q: { system: string; user: string; maxTokens?: number; temperature?: number; asked?: boolean },
+  q: { system: string; user: string; maxTokens?: number; temperature?: number; asked?: boolean; plain?: boolean },
 ): Promise<Thought> {
   const own = await overrideFor(sql, userId);
   const prefs = await readModelPrefs(sql, userId);
@@ -170,6 +171,7 @@ export async function advocateThinks(
     }
     const done = await oneCall(sql, userId, period, own, picked.model || undefined, messages, q.maxTokens ?? 700, q.temperature ?? 0.3);
     if (!done.ok) return done;
+    if (q.plain && done.text.trim()) return { ok: true, json: {}, text: done.text.trim() };
     const json = firstJson(done.text);
     if (json) return { ok: true, json, text: done.text };
     messages.push({ role: "assistant" as never, content: done.text.slice(0, 2000) }, { role: "user", content: "Answer again with only the JSON object, nothing before or after it." });
