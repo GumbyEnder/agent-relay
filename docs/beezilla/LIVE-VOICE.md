@@ -84,6 +84,9 @@ hearing and reading aloud run on that key's account when the provider takes the 
 and the server refuses a clip with `lockdown_voice` before it goes anywhere. The account is asked for
 its mode before every request, so Lockdown switched on during a conversation counts from the next one.
 
+A BeeZilla without an AI account of its own (the app on a computer before one is connected) follows the
+same rule in every mode: voice runs on the key the person saved, or is off and says so.
+
 ## Dates to know
 
 `openai/gpt-audio-mini`, the voice of both modes, **stops on 2027-01-20**, and so does
@@ -103,8 +106,8 @@ another. What happens on the day, without anyone doing anything:
 - A busy or broken voice is not a missing one: that answer is written, and read aloud if the voice
   works by then.
 
-**Why the default is still the old one:** the replacement takes the same request (chat completions,
-streamed, `alloy` and pcm16 among its voices and formats), but on 2026-12-24 neither OpenRouter's audio
+**Why the default is still the old one:** the replacement takes the same request by OpenAI's documents
+(chat completions, streamed, with `alloy`), but on 2026-12-24 neither OpenRouter's audio
 list nor what could be read of the Nous one showed it, and its sound costs about three times as much at
 OpenAI's list price ($64 against $20 a million tokens). So first look for it at the address in
 `BZ_CHAT_BASE_URL`: `curl -s "$BZ_CHAT_BASE_URL/models" | grep -o '"openai/gpt-audio[^"]*"'`. If it is
