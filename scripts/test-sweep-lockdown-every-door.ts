@@ -479,9 +479,13 @@ try {
     await setMode(p.id, "lockdown");
     // A flow is accepted and its web step is refused, so the refusal is in the run and not in the answer.
     assert.deepEqual((await each()).map((x) => x.replace(/, says Lockdown$/, "")), paths.map((x) => `${x} nothing sent`));
-    // The letter stays and waits for a yes after Lockdown (#899), and the gate behind it says no too, whoever asks it.
+    // The approved letter is neither sent nor thrown away: it still waits for its yes, and the answer says so (#899).
     const letter = (await sql<{ status: string }>`SELECT status FROM buzzy_outbound_actions WHERE user_id = ${p.id}`)[0]!;
     assert.equal(letter.status, "pending");
+    const kept = await call(p.token, "POST", `/api/buzzy/outbound/out_${p.n}aaaaaaaa/approve`);
+    assert.deepEqual([kept.status, kept.json.code], [403, "lockdown"], kept.text);
+    assert.match(kept.text, /Lockdown, so nothing was sent\. It still waits for your yes/, "it says why it stayed here");
+    // And the gate behind it says no too, whoever asks it.
     const { mailGate } = await import("../src/lib/buzzy/mailGate");
     const gate = async (o: { userId: string; by?: string }) => { const v = await mailGate(sql, { to: "client@example.com", ...o }); return v.ok ? "ok" : v.code; };
     assert.deepEqual([await gate({ userId: p.id }), await gate({ userId: "somebody_else", by: p.id })], ["lockdown", "lockdown"]);
