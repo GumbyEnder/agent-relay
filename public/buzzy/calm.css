@@ -107,27 +107,7 @@
   gap: 2px;
 }
 .talk-more-panel.hidden { display: none; }
-.talk-more-panel > button {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  width: 100%;
-  min-height: 0;
-  margin: 0;
-  padding: 0.6rem 0.7rem;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: #e8e8e8;
-  font: inherit;
-  font-size: 0.95rem;
-  font-weight: 500;
-  text-align: left;
-  cursor: pointer;
-}
-.talk-more-panel > button:hover,
-.talk-more-panel > button:focus-visible { background: #222; outline: none; }
-.talk-more-panel > button[aria-pressed="true"] { color: var(--bzag-text, var(--bz-accent)); }
+.talk-more-panel > button { display: flex; width: 100%; margin: 0; }
 .talk-more-panel .voice-toggle .vt-icon { font-size: 0.95rem; }
 .tm-row {
   display: flex;
@@ -224,17 +204,7 @@
 .ws-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; }
 .ws-busy { background: #ffc107; animation: wsPulse 1.2s ease-in-out infinite; }
 .ws-wait { background: #5baf6b; }
-.talk-ws-status button {
-  margin-left: auto;
-  padding: 0.25rem 0.85rem;
-  border: 1px solid color-mix(in srgb, var(--bz-accent) 35%, #141414);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--bzag-text, var(--bz-accent));
-  font: inherit;
-  font-size: 0.85rem;
-  cursor: pointer;
-}
+.talk-ws-status button { margin-left: auto; }
 @keyframes wsPulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .ws-busy { animation: none; } }
 /* No mascot while it thinks either; the line above says it is working. */

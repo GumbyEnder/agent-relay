@@ -87,8 +87,8 @@ Escape key or an X closes anything that opens up."
    by itself because it holds nothing. The plain menus that remain (the account menu: nothing
    can be typed in it) also close on a press away; each is listed, with its reason, in
    `scripts/test-no-outside-close.mjs`, and a new one needs a reason there.
-3. Every one has a visible way out: an X or a button named Close or Cancel (36px or more),
-   and it answers Esc wherever focus is. With more than one open, Esc closes the top-most.
+3. Every one has a visible way out: an X or a button named Close or Cancel (as tall as every
+   button: 32px, 44px on a phone), and it answers Esc wherever focus is. With more than one open, Esc closes the top-most.
 4. A new pop-up is not finished until a test presses outside it and finds it still open.
    `scripts/test-no-outside-close.mjs` reads the source for backdrop and outside-press
    closers (it runs in `test:ci`); `scripts/probe-no-outside-close.mjs` presses outside the
@@ -110,8 +110,7 @@ Decided 2026-12-23, for every BeeZilla screen: a point on one part and a matchin
 3. It is one class, `bz-chain`, on the row (`public/buzzy/shapes.css`); `bz-chain-even` makes the
    parts equally wide. **The row's own two ends point outward**, like the "Start with BeeZilla" button
    (2026-12-23), so the whole row is one shape: the first part starts with a point, never flat and never
-   with an indent, and the last one ends with one. Two to seven parts, any kind of element, 44px tall
-   or more. A row that runs out of room goes on below, and its first part keeps its indent, so it
+   with an indent, and the last one ends with one. Two to seven parts, any kind of element. A row that runs out of room goes on below, and its first part keeps its indent, so it
    still reads as going on. Parts that stand under each other on a phone (`bz-chain-upright-phone`) are
    each a whole button, outward on both sides: there is no part beside them to take in. The keyboard's
    focus ring follows the shape (`shapes.js`); high contrast draws plain boxes. Shape is never the only
@@ -121,6 +120,12 @@ Decided 2026-12-23, for every BeeZilla screen: a point on one part and a matchin
    it, what people have or need on the Hive page, and the Talk button with the box it fills: the
    button's point lies in a notch of the box that stays as tall as the button when the box grows. On a phone that button is a regular hexagon, so there is no point to take in. Everything new that fits rule 1 uses it.
    What was there before changes when it is next worked on, not all at once.
+
+5. **It fits the one button; it is not another one.** A part you press is the main or the lesser button of
+   `buttons.css` (rule 6 below): that sheet gives its height, colours, words, icon and line, and the part
+   that is on wears the main look. `bz-chain` says only how the parts lie in each other. A narrow row may
+   set `--btn-h`, `--btn-icon`, `--btn-gap` or `--btn-room` smaller (each step of getting started
+   stays 36px wide on a 320px phone), or larger where a page is made for low vision, never a colour.
 
 ## Critical: getting started says only what is so
 
@@ -211,8 +216,9 @@ talk area." Reference zMWSgG0.
    attach. Actually, between those two"). Pressing into the box opens it to at least two lines
    and those buttons move below it; it goes back to one line when it is empty and you leave.
    On the open board it is always two lines, except on a phone 340px wide or less, where the board needs that line.
-   Every button beside or below the box is one height, 44px (`--bar-ctl` in `oneboard.css`) ("All the
-   other buttons below got to be the same height instead of all sorts of different heights").
+   Every button beside or below the box is one height, the one every button has (`--btn-h` in
+   `buttons.css`) ("All the other buttons below got to be the same height instead of all sorts of
+   different heights").
    `scripts/test-talk-box.mjs` holds it.
 
 ## The owner's picture of the Talk page
@@ -386,8 +392,9 @@ Each rule is a lesson the owner taught on a game; the quote is theirs.
 6. Never hide a choice behind a key nobody knows. Every shortcut is also a button or
    a label, and the shortcut list is one click away (F1, or the keyboard button by
    the zoom).
-7. Icons must read as what they are and draw on every system: inline SVG, not emoji.
-   "emoji or symbol does not show on win 10 btw at all"
+7. Icons must read as what they are and draw on every system: SVG, not emoji.
+   "emoji or symbol does not show on win 10 btw at all" They come from one file with hard edges,
+   `public/buzzy/icons/bz-icons.svg` (see "One button, one panel" below).
 8. Art and animation look made, not drawn in code.
    "rather than properly animating, you interpolate between a couple of images"
 9. Copy talks to the customer about their work, never about our rules ("no AI slop").
@@ -401,16 +408,15 @@ Each rule is a lesson the owner taught on a game; the quote is theirs.
     should be yellow, lockdown should be red… be careful with that" (owner,
     2026-11-21). `npm run test:mode-colors` holds the stylesheet to it and
     `scripts/probe-mode-colors.mjs` draws it in a real browser.
-15. One yellow. A button is `--bz-accent`, at rest and under the pointer; the pointer adds a line
-    (`--bz-hover-line` round a filled button, the accent round an outlined one), never another
+15. One yellow. A button is the accent (`--bz-accent`), at rest and under the pointer; the pointer
+    adds a line (white round a main button, the accent round a lesser one), never another
     shade, and no button is blue (owner, 2026-12-23: "Now you're using a different yellow for the
     hover state. Never do that. And why are you using blue in the first place for this button?
     You need to have design consistency across the board here."). `scripts/test-sweep-one-yellow.mjs`
     reads every page for it.
-16. Pictures, and the boxes they sit in, have two corners cut off, top left and bottom right, the
-    way XGA cuts its boxes ("This is to make it look sci-fi for beezilla", owner, 2026-12-23): the
-    classes `.bz-cut` and `.bz-cut-box` in `shapes.css`. Not on the Idea Board, where a picture is
-    the person's own material and shows whole.
+16. Pictures, and every box that holds something, have two corners cut off, top left and bottom
+    right, the way XGA cuts its boxes ("This is to make it look sci-fi for beezilla", owner,
+    2026-12-23), with a line that follows the cut: `shapes.css` (see "One button, one panel" below).
 17. Inspiration shows a picture wherever there is one (owner, 2026-12-23: "try to find an image
     wherever possible. So if you made a single image in something, it should use that image"): a
     shared board by a picture that is on it, and your own song, file or document by a picture from
@@ -419,6 +425,47 @@ Each rule is a lesson the owner taught on a game; the quote is theirs.
     beezilla, nor did I throw anything to a team", owner, 2026-12-23). In the window that shows it,
     the work comes first, what BeeZilla did to make it is left out, the action is in the top left
     corner and the X in the top right, and nothing lies over what you are reading.
+
+## One button, one panel: the design system
+
+Owner, 2026-12-23: "We've got to have like one way of having a button… And that one way has got to be
+the only way. I think the feedback button has the right size and shape. And the talk to beezilla button
+has the right gradient… Every button is like that. And then new conversation would be the lesser button.
+And having a little emoji on the side is just going to be standard across the board. The emojis have to
+have hard edges… So we have the main button, the lesser button." The whole decision:
+[one button, hard-edged icons, panels with two corners cut](decisions/one-button-and-cut-panels.md).
+
+1. **Main button** (`class="primary"`): the Feedback button's size and shape, the Talk button's gradient.
+   One in a row at most, for what the person most likely came to press. A choice that is on wears it too.
+2. **Lesser button** (write nothing): the same button, dark, with a thin line and its words in the accent.
+3. **An icon in front of the words, on every one.** It comes from the button's own words; name it with
+   `data-bz-icon="save"` where that guesses wrong. Never type a sign (×, →, ＋) into a label. No words: a
+   small hexagon.
+4. **A page places its buttons and never styles them.** `buttons.css` overrules a page's colours, heights,
+   padding and fonts. 32px high, 44px on a phone.
+   A row of tools that doesn't fit a phone gets `class="bz-swipe"`: one line you swipe, its main button
+   first (Tab goes through it in that order too). Any other row wraps. A button is never cut off, down to 320px wide.
+5. **Panel:** a box with its top left and bottom right corners cut and its line following the cut. A new kind
+   of box joins the list "Panels" in `shapes.css`.
+6. **Icons:** straight lines and sharp corners, a hexagon where others draw a circle. Add one to
+   `public/buzzy/icons/bz-icons.svg` and run `node scripts/build-icons.mjs`.
+7. **A colour to pick** is a small hexagon too, `--pot` high (28px, 40px on a phone), with a white line round
+   the one that is chosen. All of them are on show: a row of colours wraps.
+
+`scripts/test-buttons.mjs`, `scripts/test-one-style.mjs` and `scripts/probe-one-button.mjs` hold it.
+
+## Inspiration
+
+Owner, 2026-12-23: "it should say from your team, from your history, from the greater community. 2 rows for
+each, with the greater community just going infinitely long." The whole decision:
+[Inspiration in three panels](decisions/inspiration-in-three-panels.md).
+
+1. Always the same three panels, in that order; an empty one says so in a line. Two rows each, one where there
+   is too little for two; the community reads on as you scroll.
+2. The filters (All, Pictures, Videos, Music…) stand above all three and apply to all three.
+3. Everything has a name a person can hook onto. A song is genre / main instrument / vocals or instrumental
+   ("Lo-fi / piano / instrumental"), never "Music 2026-12-22".
+4. What BeeZilla finished is there, a book too, not only the pieces it was made of.
 
 ## Miro's ways, used by default
 
@@ -472,8 +519,8 @@ From about 550 searches on Miro and node-based AI canvases (2026-11-18).
    A group's options panel is a menu: it closes when an option is chosen, with its X, with
    Esc, when its group button is pressed again, or when the tool it gave is used on the
    board. It never closes on a click outside it (it holds nothing typed, but the house rule
-   is the same everywhere: nothing closes on an outside click). The X is an icon-only
-   40px hexagon.
+   is the same everywhere: nothing closes on an outside click). The X is a button without
+   words, so a small hexagon.
    The area tools (Rectangle, Ellipse, Lasso) mark an area with marching ants and show a
    small bar over it (Make a picture here, Merge the pictures (when it holds two or more), Select the cards inside, Draw
    here, Write here, Make an area, and an X). Esc or the X takes the mark away; an outside
@@ -538,7 +585,8 @@ Answer yes to each, or fix it:
 4. Does every panel have a visible close or fold, and can it be dragged bigger or smaller
    by a side or a corner?
 5. Does every key shortcut also have a button or a label?
-6. Are all icons SVG, and is every face a real brand expression?
+6. Does every button have its icon, from the one icon file, and is every face a real brand
+   expression?
 7. Does music show a waveform wherever it appears?
 8. Is the header (Talk to BeeZilla, the search, the row of places) on top of this
    page, with nothing above it but the face and name?
@@ -550,8 +598,8 @@ Answer yes to each, or fix it:
 12. Does everything that opens close only with its own X, Close or Esc, and keep what was
     typed when the page around it is pressed?
 13. Can every box and panel be resized by a side or a corner?
-14. Is every button the page's one accent, also under the pointer, and are the buttons in a row
-    one height?
+14. Is every button the main or the lesser one, with no style of its own on the page, and is
+    there at most one main one in a row?
 15. Do pictures show, with their cut corners, wherever there is one to show?
 16. Are buttons that are parts of one thing drawn as one connected row (`bz-chain`), and buttons that
     only stand side by side not?

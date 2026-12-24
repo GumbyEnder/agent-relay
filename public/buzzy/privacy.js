@@ -365,11 +365,13 @@
   window.addEventListener("bz:ai-key", function () { ask().catch(function () { /* the server still refuses */ }); });
 
   // ── The control on the Talk bar ──────────────────────────────────────────
+  // Hard edges, the same drawings as icons/bz-icons.svg (owner, 2026-12-23: "if you have a shield, why not make
+  // that shield a little bit hard edged").
   var ICONS = {
-    globe: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg>',
-    unlock: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/></svg>',
-    lock: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
-    shield: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>',
+    globe: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5L20.2 7.25V16.75L12 21.5L3.8 16.75V7.25ZM4 12H20M12 2.5L8 8V16L12 21.5L16 16V8Z"/></svg>',
+    unlock: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11H19V21H5ZM8 11V6L10.5 3H13.5L16 6V7.5"/></svg>',
+    lock: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11H19V21H5ZM8 11V6L10.5 3H13.5L16 6V11"/></svg>',
+    shield: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5L20 5.5V12.5L12 21.5L4 12.5V5.5ZM8.3 11L11 13.8L15.8 8.5"/></svg>',
   };
   function iconsFor(mode) {
     if (mode === "open") return ICONS.globe + ICONS.unlock;

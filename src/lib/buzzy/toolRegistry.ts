@@ -49,7 +49,7 @@ import { USE_BROWSER_TOOL } from "./browserRun";
 import { AGENT_TALK, ASK_AGENT_TOOL, ASK_BZILLA_TOOL } from "./agentTalk";
 import { MAKE_AGENT_TOOL } from "./orchestrate";
 import { USE_THE_HIVE_TOOL } from "./hiveTools";
-import { SAVE_DRAFT_TOOL, ADD_IDEA_BOARD_CARD_TOOL } from "./orchWriteTools";
+import { SAVE_DRAFT_TOOL, ADD_IDEA_BOARD_CARD_TOOL, ADD_IDEA_BOARD_NOTE_TOOL } from "./orchWriteTools";
 
 /**
  * always: every tool turn. draft: once the brief is complete or the owner asked for the file.
@@ -503,6 +503,23 @@ export const TOOL_POLICIES: ToolPolicy[] = [
     sideEffects: "render-to-memory",
     withheldReason:
       "a sketch is offered only when the owner asks for a diagram, flow, funnel, map or sketch on a project.",
+  },
+  {
+    // CR-40 (#594), answer (b): the one board write a chat turn may propose — a note.
+    // The page performs the add (whiteboard.js act "note") beside the person, on the
+    // same road a spoken "add a note" takes, so the board keeps one writer and
+    // Ctrl/⌘+Z undoes it. modelBoardStep() in boardPilot.ts holds the verb whitelist,
+    // the scale (two to six words, one sentence) and the grounding; edit and remove
+    // stay out until each is asked for on its own, with Allow. The flow-side append
+    // stays add_idea_board_card, which remains offered: false here.
+    name: "add_idea_board_note",
+    schema: ADD_IDEA_BOARD_NOTE_TOOL,
+    gate: "always",
+    offered: true,
+    timeoutMs: 6_000,
+    maxResultBytes: 1_000,
+    cost: "free",
+    sideEffects: "writes-account",
   },
   {
     name: "render_presentation",

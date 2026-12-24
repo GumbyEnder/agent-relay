@@ -174,7 +174,7 @@
     d.appendChild(facts);
 
     var main = el("div", "bzq-acts main");
-    main.appendChild(button("yes", a.yes || "Yes", function () { pick("yes"); }));
+    main.appendChild(button("primary yes", a.yes || "Yes", function () { pick("yes"); }));
     main.appendChild(button("no", a.no || "No", function () { pick("no"); }));
     d.appendChild(main);
     if (a.remembers) d.appendChild(el("p", "bzq-also", ALSO));
@@ -311,9 +311,9 @@
 
     if (view === "short") {
       var acts = el("div", "bzq-acts main");
-      if (needsLook(a)) acts.appendChild(button("yes", "OK", unfold));
+      if (needsLook(a)) acts.appendChild(button("primary yes", "OK", unfold));
       else {
-        acts.appendChild(button("yes", a.yes || "Yes", function () { pick("yes"); }));
+        acts.appendChild(button("primary yes", a.yes || "Yes", function () { pick("yes"); }));
         acts.appendChild(button("no", a.no || "No", function () { pick("no"); }));
         if (a.remembers) acts.appendChild(button("soft", "Just this once", function () { pick("once"); }));
         acts.appendChild(button("soft", "Why?", unfold));

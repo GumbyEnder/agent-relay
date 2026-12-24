@@ -26,7 +26,8 @@ globalThis.fetch = (async (input, init) => {
 }) as typeof fetch;
 
 const { getSql, getPglite } = await import("../src/lib/db");
-const { gatedMusic } = await import("../src/lib/buzzy/music");
+const { gatedMusic, makeSong } = await import("../src/lib/buzzy/music");
+const { withTurnSignal } = await import("../src/lib/buzzy/turnCancellation");
 const { reserveMusic, recordUsage, unitsInWindow, setPlan, PLANS } = await import("../src/lib/buzzy/entitlements");
 const sql = await getSql();
 
@@ -101,6 +102,16 @@ try {
   assert.equal(providerCalls, beforeEmpty);
   console.log("PASS auth/payment/rate/server errors, empty audio, network failure and validation refund reservations");
 
+  // A song (its name is settled first, songNames.ts) spends nothing when there is nothing to make.
+  assert.equal((await makeSong("bz021-empty-song", "  \n", 20000)).code, "no_prompt");
+  const stop = new AbortController();
+  await assert.rejects(withTurnSignal(stop.signal, () => { stop.abort(new Error("stopped")); return makeSong("bz021-stopped-song", "a song for my shop", 20000); }), /stopped/);
+  assert.equal(providerCalls, beforeEmpty, "Stop, pressed while the name is being settled, makes no song");
+  assert.equal(await unitsInWindow("bz021-stopped-song", "music"), 0, "and gives its seconds back");
+  const song = await makeSong("bz021-song", "jazz piano, no vocals", 20000);
+  assert.deepEqual([song.ok, song.title, song.file, providerCalls], [true, "Jazz / piano / instrumental", "Jazz - piano - instrumental.mp3", beforeEmpty + 1]);
+  console.log("PASS an empty or stopped song costs nothing, and a song comes back under its name");
+
   // Plan and track-size restrictions still run before any reservation/provider.
   const freeUser = "bz021-free";
   await sql`INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
@@ -109,6 +120,7 @@ try {
   const callsBeforeRefusals = providerCalls;
   assert.equal((await gatedMusic(freeUser, "Free plan", 20000)).code, "plan_required");
   assert.equal((await gatedMusic("bz021-too-long", "Over track cap", 181000)).code, "quota_exhausted");
+  assert.equal((await gatedMusic(freeUser, () => assert.fail("a refused song is not planned"), 20000)).code, "plan_required");
   assert.equal(providerCalls, callsBeforeRefusals);
   assert.equal(await unitsInWindow(freeUser, "music"), 0);
   assert.equal(await unitsInWindow("bz021-too-long", "music"), 0);

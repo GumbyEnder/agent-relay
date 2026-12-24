@@ -65,7 +65,7 @@ export function verifyReplyMode(env: Record<string, string | undefined> = proces
 export type VerifyKind = "date" | "money" | "number" | "citation";
 
 /** What happens to an item the evidence does not back. */
-export type VerifyAction = "pass" | "pin" | "ask" | "mark" | "strip";
+export type VerifyAction = "pass" | "note" | "pin" | "ask" | "mark" | "strip";
 
 /**
  * The policy table (#740's "a policy table per item type decides ask vs mark").
@@ -75,7 +75,11 @@ export type VerifyAction = "pass" | "pin" | "ask" | "mark" | "strip";
  *   money    — mark. A figure is usually a computed or quoted one with a result
  *              nearby: `pinCalculatorFigures` repairs it when it is the calculator's
  *              own outcome, so the verifier marks what is left instead of deleting a
- *              comparison the reply is built around.
+ *              comparison the reply is built around. "What is left" excludes figures
+ *              the evidence itself reaches: one that a grounded figure times a whole
+ *              number of periods, or adds up to, within the rounding those figures
+ *              carry, is grounded-with-note (`note`) — kept as written, logged as
+ *              derived (CR-62 slice 4, the audit's money class, #740).
  *   number   — mark. Same reasoning, no pin to lean on.
  *   citation — strip. A link is either a source the turn had or it is not a source;
  *              an "unconfirmed" link is still an invented citation.
@@ -101,7 +105,7 @@ export interface VerifyItem {
   index: number;
   /** Length of `text` in the reply. */
   length: number;
-  /** `pass` when the evidence vouched for it; otherwise the policy's action. */
+  /** `pass` when the evidence vouched for it, `note` when the evidence reaches it by arithmetic within rounding; otherwise the policy's action. */
   action: VerifyAction;
   /** One clause, safe to log: why it passed or failed. */
   reason: string;
@@ -140,9 +144,9 @@ export interface VerifyResult {
   text: string;
   /** Every item examined, verified or not. */
   items: VerifyItem[];
-  /** Items the evidence did not back. */
+  /** Items the evidence did not back. Derived figures are grounded-with-note and are not here. */
   unverified: VerifyItem[];
-  /** One line per unverified item plus a tally — what CR-63 logs. */
+  /** One line per unverified item, then per noted derivation, plus a tally — what CR-63 logs. */
   log: string[];
   /**
    * sha256 of the judged text, first 12 hex — the draft binding (CR-62 slice 3).
@@ -345,6 +349,8 @@ interface EvidenceIndex {
   monthDays: Map<string, Set<number>>;
   /** Every figure key the turn knows. */
   figures: Set<string>;
+  /** Where each figure key first appeared, so a derivation note can name its source. */
+  figureSource: Map<string, string>;
   /** Every link key the turn knows (host+path, no scheme/www/tracking). */
   links: Set<string>;
   /** Where each date came from, so a log can name it ("your message", "the calendar tool"). */
@@ -364,12 +370,88 @@ function linkKey(url: string): string {
   }
 }
 
-/** Every figure key in a blob of text. */
-function figuresIn(text: string, into: Set<string>): void {
+/** Every figure key in a blob of text, optionally recording where each key came from. */
+function figuresIn(
+  text: string,
+  into: Set<string>,
+  sourceMap?: Map<string, string>,
+  source?: string,
+): void {
   for (const m of String(text ?? "").matchAll(/\d[\d,]*(?:\.\d+)?/g)) {
     const key = figureKey(m[0]);
-    if (key) into.add(key);
+    if (!key) continue;
+    into.add(key);
+    if (sourceMap && source && !sourceMap.has(key)) sourceMap.set(key, source);
   }
+}
+
+/** The rounding unit a figure as written carries: "$485" ±0.5, "$485.40" ±0.005. */
+function halfUnit(key: string): number {
+  const frac = key.includes(".") ? key.split(".")[1]!.length : 0;
+  return 0.5 / 10 ** frac;
+}
+
+/**
+ * The whole-number periods a person actually means. An open-ended multiplier would
+ * let any small grounded figure "derive" almost any amount; the set is bounded to
+ * doublings, quarters, months and weeks.
+ */
+const DERIVATION_MULTIPLIERS = [2, 3, 4, 5, 6, 8, 10, 12, 13, 24, 26, 52] as const;
+
+/**
+ * Can this figure be reached from figures the evidence already backs — by
+ * multiplication or by addition — within the rounding the stated figures carry?
+ *
+ * CR-62 slice 4, the audit's money verdict (#740): 12 of the 15 unbacked money
+ * flags in the live report-mode logs were the model doing arithmetic on figures
+ * the evidence did back ("$485 a month" → "$5,820 for the year"). Those replies
+ * are arithmetically right, so marking them unconfirmed would make the verifier
+ * the thing that is wrong. They are not "pass" either — the reply states a
+ * figure the evidence never states — so they get their own action, "note":
+ * kept as written, logged as derived, counted as grounded-with-note.
+ *
+ * Rounding: a base stated whole ("$485") may have been rounded from cents, so
+ * an ×n product carries up to half a unit per term and a sum up to one unit;
+ * the stated figure itself may be rounded too. `figureKey` never rounds
+ * (room 14335), so this is the only place rounding is admitted — and only for
+ * the note, never for a pass or a pin.
+ */
+function derivationOf(
+  value: number,
+  key: string,
+  idx: EvidenceIndex,
+): { expr: string; source?: string } | null {
+  if (!Number.isFinite(value) || value <= 0) return null;
+  const bases: Array<{ v: number; key: string }> = [];
+  for (const k of idx.figures) {
+    const v = Number(k);
+    if (Number.isFinite(v) && v > 0 && v <= value) bases.push({ v, key: k });
+  }
+  if (!bases.length) return null;
+  // ×n: one grounded figure times a whole number of periods.
+  for (const b of bases) {
+    for (const n of DERIVATION_MULTIPLIERS) {
+      const target = b.v * n;
+      if (Math.abs(value - target) <= halfUnit(b.key) * n + halfUnit(key) + 0.01) {
+        return { expr: `${b.v} × ${n} = ${target}`, source: idx.figureSource.get(b.key) };
+      }
+    }
+  }
+  // sums: two grounded figures added (a pair may repeat — "$200 each", two of them).
+  bases.sort((a, b) => a.v - b.v);
+  for (let i = 0; i < bases.length; i++) {
+    for (let j = i; j < bases.length; j++) {
+      const total = bases[i]!.v + bases[j]!.v;
+      if (total > value + 1.52) break; // sorted by value: further sums only overshoot further
+      if (Math.abs(value - total) <= halfUnit(bases[i]!.key) + halfUnit(bases[j]!.key) + halfUnit(key) + 0.01) {
+        return {
+          expr: `${bases[i]!.v} + ${bases[j]!.v} = ${total}`,
+          source: idx.figureSource.get(bases[i]!.key),
+        };
+      }
+    }
+  }
+  return null;
 }
 
 /**
@@ -380,7 +462,7 @@ function figuresIn(text: string, into: Set<string>): void {
  * label in the log, which is what makes a false positive diagnosable.
  */
 function buildEvidence(evidence: ReplyEvidence, today: string): EvidenceIndex {
-  const idx: EvidenceIndex = { dates: new Set(), monthDays: new Map(), figures: new Set(), links: new Set(), dateSource: new Map() };
+  const idx: EvidenceIndex = { dates: new Set(), monthDays: new Map(), figures: new Set(), figureSource: new Map(), links: new Set(), dateSource: new Map() };
   const addDate = (iso: string, source: string, withYear = true) => {
     // A yearless date in the evidence ("Jan 5" in a message) can only vouch for the
     // month and day — its year was never stated, so it adds no day to the exact set.
@@ -398,7 +480,7 @@ function buildEvidence(evidence: ReplyEvidence, today: string): EvidenceIndex {
       addDate(iso, source, d.iso !== null);
     }
     for (const r of relativeDatesIn(text, today)) for (const iso of r.candidates) addDate(iso, source);
-    figuresIn(text, idx.figures);
+    figuresIn(text, idx.figures, idx.figureSource, source);
     for (const u of urlsIn(text)) idx.links.add(linkKey(u));
   };
 
@@ -423,13 +505,16 @@ function buildEvidence(evidence: ReplyEvidence, today: string): EvidenceIndex {
   for (const c of evidence.calculator ?? []) {
     if (Number.isFinite(c?.value)) {
       const key = figureKey(String(c.value));
-      if (key) idx.figures.add(key);
+      if (key) {
+        idx.figures.add(key);
+        if (!idx.figureSource.has(key)) idx.figureSource.set(key, "the calculator");
+      }
       // The calculator's own result string, in either presentation: "2105.25" and
       // "2,105.25" are the same number to a reader.
-      figuresIn(c.value.toLocaleString("en-US", { maximumFractionDigits: 2 }), idx.figures);
-      figuresIn(String(c.value), idx.figures);
+      figuresIn(c.value.toLocaleString("en-US", { maximumFractionDigits: 2 }), idx.figures, idx.figureSource, "the calculator");
+      figuresIn(String(c.value), idx.figures, idx.figureSource, "the calculator");
     }
-    if (c?.expression) figuresIn(c.expression, idx.figures);
+    if (c?.expression) figuresIn(c.expression, idx.figures, idx.figureSource, "the calculator");
   }
   addDate(today, "today");
   return idx;
@@ -523,8 +608,9 @@ function sentenceAround(text: string, index: number): { start: number; end: numb
 // ── the pass ──────────────────────────────────────────────────────────────
 
 /**
- * One log line per flagged item: claim, source, status, decision (CR-62's
- * acceptance criterion). A pinned figure names the source it is pinned against
+ * One log line per flagged item — and per noted derivation, same shape: claim,
+ * source, status, decision (CR-62's acceptance criterion). A pinned figure names
+ * the source it is pinned against
  * ("the calculator"); everything else honestly says the turn had no source for
  * it — the reason text alone never made that explicit enough to grep for.
  */
@@ -536,7 +622,9 @@ function logLine(item: VerifyItem, mode: VerifyMode, textHash: string): string {
         ? mode === "enforce" ? "marked unconfirmed" : "would mark it unconfirmed"
         : item.action === "strip"
           ? mode === "enforce" ? "removed it" : "would remove it"
-          : "left for the calculator pin";
+          : item.action === "note"
+            ? "kept it, noting it is derived from grounded figures"
+            : "left for the calculator pin";
   const source = item.source ?? "none in the turn";
   // The sha binds the flag to the exact text this pass judged (CR-62 slice 3):
   // guards between here and the save may rewrite the reply, and an audit reading
@@ -604,7 +692,24 @@ export function verifyReply(
     } else if (nearCalc) {
       items.push({ kind: "money", text: m.text, key, index: m.index, length: m.length, action: "pin", reason: `is not the calculator's ${nearCalc}`, source: "the calculator" });
     } else {
-      items.push({ kind: "money", text: m.text, key, index: m.index, length: m.length, action: VERIFY_POLICY.money, reason: "no figure in the turn's evidence matches it" });
+      // Grounded-with-note (CR-62 slice 4): the figure the evidence reaches by
+      // arithmetic is not "no figure matches it" — it is derived, and a derived
+      // total is kept, logged, and never marked unconfirmed for being right.
+      const deriv = derivationOf(Number(key), key, idx);
+      if (deriv) {
+        items.push({
+          kind: "money",
+          text: m.text,
+          key,
+          index: m.index,
+          length: m.length,
+          action: "note",
+          reason: `derivable from grounded figures (${deriv.expr}, within rounding)`,
+          source: deriv.source,
+        });
+      } else {
+        items.push({ kind: "money", text: m.text, key, index: m.index, length: m.length, action: VERIFY_POLICY.money, reason: "no figure in the turn's evidence matches it" });
+      }
     }
   }
   const numbers = numberSpansIn(original, [...dates, ...money, ...links]);
@@ -630,13 +735,17 @@ export function verifyReply(
   }
 
   items.sort((a, b) => a.index - b.index);
-  const unverified = items.filter((i) => i.action !== "pass");
-  const log = unverified.map((i) => logLine(i, mode, textHash));
+  // "note" items are grounded-with-note (CR-62 slice 4): derived from figures the
+  // evidence backs, within rounding. Not unverified — they leave this list and get
+  // their own log lines after the flagged ones (the replay gate reads by index).
+  const unverified = items.filter((i) => i.action !== "pass" && i.action !== "note");
+  const noted = items.filter((i) => i.action === "note");
+  const log = [...unverified, ...noted].map((i) => logLine(i, mode, textHash));
   if (items.length) {
     const tally = items.reduce<Record<string, string>>((acc, i) => {
       const k = i.kind;
       const [ok, all] = (acc[k] ?? "0/0").split("/").map(Number);
-      acc[k] = `${ok! + (i.action === "pass" ? 1 : 0)}/${all! + 1}`;
+      acc[k] = `${ok! + (i.action === "pass" || i.action === "note" ? 1 : 0)}/${all! + 1}`;
       return acc;
     }, {});
     log.push(
@@ -705,11 +814,14 @@ interface Edit {
  */
 function enforce(text: string, items: VerifyItem[]): string {
   const edits: Edit[] = [];
-  const verifiedSpans = items.filter((i) => i.action === "pass");
+  // A derived figure is arithmetically grounded: a sentence carrying one keeps its
+  // right to demote a date ask to a mark (same rule as a passed figure).
+  const verifiedSpans = items.filter((i) => i.action === "pass" || i.action === "note");
   let asked = false;
   for (const item of items) {
     if (item.action === "pass") continue;
     if (item.action === "pin") continue; // pinCalculatorFigures repairs this one, after us
+    if (item.action === "note") continue; // grounded-with-note: the figure stays as written (#740 slice 4)
     if (item.action === "mark") {
       edits.push({ start: item.index + item.length, end: item.index + item.length, replace: " (unconfirmed)" });
       continue;

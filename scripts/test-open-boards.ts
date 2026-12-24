@@ -48,7 +48,7 @@ import { H3 } from "h3";
 import * as wb from "../src/lib/buzzy/whiteboards";
 import {
   CONFIRM_OPEN, DEFAULT_MODE, MODE_WORDS, OPEN_NOT_HERE, getModeReply, openBoardsRoute, openStateOf,
-  MAX_BUILD_FILES, MAX_BUILD_FILE_BYTES,
+  LIST_MAX, MAX_BUILD_FILES, MAX_BUILD_FILE_BYTES,
   positiveChanges, readFile, readMode, setMode, shownName, summarise, wordsOf,
 } from "../src/lib/buzzy/openBoards";
 import { mayShare } from "../src/lib/buzzy/pageShare";
@@ -222,13 +222,14 @@ await ok("a board is named by the work on it, never by a name every board has (\
     const seen = await route("title-viewer", "GET", "");
     return (seen.body.boards as Array<{ board: string; title: string; titles: string[] }>).find((b) => b.board === "s_title_owner");
   };
-  const picture = (await named([chat, look, file("p", "kyber-1-drone.png")]))!;
-  assert.equal(picture.title, "Kyber 1 drone", "a file's name, in words");
-  assert.deepEqual(picture.titles, ["Looked at your pictures", "kyber-1-drone.png"], "the list leaves the board's own names out");
-  assert.equal((await named([chat, look, file("p", "kyber-1-drone.png"), card("n", { title: "Technical design of a drone" })]))!.title, "Technical design of a drone", "words someone wrote come first");
+  const picture = (await named([chat, look, file("p", "falcon-1-drone.png")]))!;
+  assert.equal(picture.title, "Falcon 1 drone", "a file's name, in words");
+  assert.deepEqual(picture.titles, ["Looked at your pictures", "falcon-1-drone.png"], "the list leaves the board's own names out");
+  assert.equal((await named([chat, look, file("p", "falcon-1-drone.png"), card("n", { title: "Technical design of a drone" })]))!.title, "Technical design of a drone", "words someone wrote come first");
   assert.equal((await named([chat, look, file("p", "IMG_2034.png")]))!.title, "Looked at your pictures");
-  assert.equal((await named([chat, file("p", "IMG_2034.png")]))!.title, "Idea Board");
-  assert.equal((await named([chat, file("p", "3f9a1c77d2e84b10.png")]))!.title, "Idea Board");
+  // With nothing to call it by, it is called what is on it.
+  assert.equal((await named([chat, file("p", "IMG_2034.png")]))!.title, "A picture");
+  assert.equal((await named([chat, file("p", "3f9a1c77d2e84b10.png")]))!.title, "A picture");
   assert.equal(await named([chat]), undefined, "a board with only its conversation shows nothing to anyone, so it isn't listed");
   // An orchestration's own step names ("Start", "Decision") say nothing either.
   const step = (id: string, kind: string, title: string) => card(id, { kind, title });
@@ -1255,6 +1256,108 @@ await ok("deleting an account deletes its builds, offers and privacy row", async
   assert.equal((await db.query("SELECT 1 FROM buzzy_board_builds WHERE user_id = 'cat'")).rows.length, 0);
   assert.equal((await db.query("SELECT 1 FROM buzzy_board_changes WHERE from_user_id = 'cat' OR to_user_id = 'cat'")).rows.length, 0);
   assert.equal((await db.query("SELECT 1 FROM buzzy_privacy_mode WHERE user_id = 'cat'")).rows.length, 0);
+});
+
+// ── The Inspiration page's three panels (owner, 2026-12-23: "From your team, from your history, from the
+// greater community … with the greater community just going infinitely long"; "you can say all or music across
+// all those panels") ───────────────────────────────────────────────────────
+type Listed = { board: string; handle: string; title: string; kinds: string[]; titles: string[]; picture?: string; song?: { url: string; title: string }; updatedAt: string };
+const at = (user: string, before = "") => openBoardsRoute(sql, user, "GET", "", null, {}, before);
+for (const [id, name] of [["lea", "Lea"], ["tom", "Tom"], ["zoe", "Zoe"], ["opal", "Opal"], ["many", "Many"]]) await person(id!, name!);
+
+await ok("the community goes on, page after page, with nothing twice and nothing left out", async () => {
+  await goOpen("many");
+  const total = LIST_MAX + 25;
+  for (let i = 0; i < total; i++) {
+    await session(`s_many_${i}`, "many");
+    await saveBoard("many", `s_many_${i}`, [card("n", { title: `Page test board ${i}` })]);
+  }
+  // Boards saved in the same moment (an import) must not hide each other at the end of a page.
+  await db.query("UPDATE buzzy_whiteboards SET updated_at = '2020-01-01T00:00:00.123456Z' WHERE user_id = 'many'");
+  const seen: string[] = [];
+  let before = "", pages = 0;
+  for (; pages < 40; pages++) {
+    const r = await at("opal", before);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const b = r.body as { boards: Listed[]; next: string | null };
+    assert.ok(b.boards.length <= LIST_MAX);
+    seen.push(...b.boards.map((x) => `${x.handle}/${x.board}`));
+    if (!b.next) break;
+    before = b.next;
+  }
+  assert.ok(pages >= 1, "more than one page");
+  assert.equal(new Set(seen).size, seen.length, "nothing twice");
+  assert.equal(seen.filter((k) => /\/s_many_/.test(k)).length, total, "all of them");
+});
+
+await ok("a page that can't be is refused, not guessed at", async () => {
+  for (const bad of ["1", "x~y", "2026-12-22T05:10:22Z~s_1", "2026-12-22T05:10:22.123456~s 1", "' OR 1=1 --"]) {
+    const r = await at("opal", bad);
+    assert.equal(r.status, 400, bad);
+    assert.equal(r.body.code, "bad_page");
+  }
+});
+
+await ok("a team's boards come apart from everyone else's, and only once", async () => {
+  // Lea let Tom and Zoe into her account; Opal is in no team.
+  for (const [member, status] of [["tom", "active"], ["zoe", "active"], ["opal", "revoked"]] as const)
+    await db.query(`INSERT INTO buzzy_team_members (id, owner_user_id, member_user_id, email, status) VALUES ($1, 'lea', $2, $3, $4)`, [`tm_${member}`, member, `${member}@example.com`, status]);
+  for (const who of ["lea", "tom"]) {
+    await goOpen(who);
+    await session(`s_team_${who}`, who);
+    await saveBoard(who, `s_team_${who}`, [card("n", { title: `Team plan by ${who}` })]);
+  }
+  const boardsOf = (list: unknown) => (list as Listed[]).map((b) => b.board).filter((b) => /^s_team_/.test(b)).sort();
+  const zoe = (await at("zoe")).body;
+  assert.equal(zoe.inTeam, true);
+  assert.deepEqual(boardsOf(zoe.team), ["s_team_lea", "s_team_tom"], "the owner's and the other member's");
+  assert.deepEqual(boardsOf(zoe.boards), [], "and not in the community as well");
+  assert.deepEqual((await at("zoe", (zoe as { next: string }).next)).body.team, [], "they come with the first page only");
+  assert.deepEqual(boardsOf((await at("tom")).body.team), ["s_team_lea"], "never my own");
+  const opal = (await at("opal")).body;
+  assert.equal(opal.inTeam, false, "someone let go is in no team");
+  assert.deepEqual(opal.team, []);
+  assert.deepEqual(boardsOf(opal.boards), ["s_team_lea", "s_team_tom"], "to them these are the community's");
+  // Someone on the team who shares nothing shows nothing.
+  await setMode(sql, "tom", { mode: "advocate" });
+  assert.deepEqual(boardsOf((await at("zoe")).body.team), ["s_team_lea"], "a team member's board is only there while they share it");
+});
+
+await ok("a board says which kinds of work are on it, and brings its song", async () => {
+  const pic = await asset("lea", "harbour.png", "image/png", "PIC-OF-A-HARBOUR");
+  const song = await asset("lea", "Indie pop - ukulele - vocals.mp3", "audio/mpeg", "SONG-WITH-A-UKULELE");
+  await session("s_kinds", "lea");
+  await saveBoard("lea", "s_kinds", [
+    card("a", { kind: "audio", title: "Indie pop - ukulele - vocals.mp3", url: `/api/buzzy/assets/${song}`, contentType: "audio/mpeg" }),
+    card("b", { kind: "photo", title: "harbour.png", url: `/api/buzzy/assets/${pic}`, contentType: "image/png" }),
+    card("c", { kind: "document", title: "Opening night" }),
+    card("d", { kind: "skill", title: "Skill: looked at a picture" }),
+  ]);
+  const b = ((await at("opal")).body.boards as Listed[]).find((x) => x.board === "s_kinds");
+  assert.ok(b);
+  assert.deepEqual(b.kinds, ["audio", "photo", "document"], "each kind once, and a step is none");
+  assert.equal(b.song?.title, "Indie pop / ukulele / vocals", "the song by its name, not its file's");
+  assert.ok(b.song?.url.endsWith(`/s_kinds/files/${song}`) && b.picture?.endsWith(`/s_kinds/files/${pic}`));
+  assert.equal(b.title, "Opening night");
+});
+
+await ok("a board named by the date or the job says what it is instead", async () => {
+  const pic = await asset("lea", "art-2026-12-22-05-10-22.png", "image/png", "PIC-WITH-A-DATE");
+  await session("s_dated", "lea");
+  await saveBoard("lea", "s_dated", [card("a", { kind: "photo", title: "art-2026-12-22-05-10-22.png", url: `/api/buzzy/assets/${pic}`, contentType: "image/png" })]);
+  const b = ((await at("opal")).body.boards as Listed[]).find((x) => x.board === "s_dated");
+  assert.ok(b);
+  assert.equal(b.title, "A picture");
+  assert.deepEqual(b.titles, []);
+});
+
+await ok("a copy you built has its own picture and kinds, for From your history", async () => {
+  const built = await route("opal", "POST", `${await handleOf("lea")}/s_kinds/build`);
+  assert.equal(built.status, 201, JSON.stringify(built.body));
+  const mine = ((await route("opal", "GET", "builds")).body.builds as Array<Listed & { sourceTitle: string }>)[0]!;
+  assert.deepEqual(mine.kinds, ["audio", "photo", "document"]);
+  assert.match(mine.picture ?? "", /^\/api\/buzzy\/assets\/\d+$/, "read from my own files, not from the owner's");
+  assert.ok(!Number.isNaN(Date.parse(mine.updatedAt)));
 });
 
 // ── Part 2: the real handler, a real sign-in ─────────────────────────────

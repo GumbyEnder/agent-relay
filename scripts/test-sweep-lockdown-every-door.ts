@@ -64,6 +64,9 @@ const DOORS: Record<string, [calls: number, goes: string, lockdown: Lockdown]> =
   "buzzy/models3d.ts › fetchImpl": [1, "the 3D maker", "refused"],
   "buzzy/models3d.ts › __setMeshyFetchForTests": [1, "the 3D maker, in tests", "refused"],
   "buzzy/music.ts › generateMusic": [2, "the music maker, or BeeZilla's own music gateway", "refused"],
+  // Mail: a document somebody approved for sending (mailGate.ts asks before either way out)
+  "buzzy/mailSender.ts › sendViaResend": [1, "the mail provider", "refused"],
+  "buzzy/mailSender.ts › sendViaSmtp": [1, "the mail server", "refused"],
   // The web
   "buzzy/search.ts › webSearch": [1, "web search", "refused"],
   "buzzy/website.ts › (file)": [1, "remembers the platform's fetch; sends nothing", "refused"],
@@ -213,6 +216,7 @@ Object.assign(process.env, {
   BZ_HYPERBROWSER_KEY: "k", BZ_HYPERBROWSER_BASE: "https://browser.stand-in.test/api",
   BZ_INFERENCE_SIGNING_KEY: "local-only-signing-key-for-tests", BZ_SCHEDULER_SECRET: "cron", BZ_KEY_SEAL_SECRET: "a-seal-secret-for-tests",
   BZ_HIVE_URL: "https://hive.stand-in.test", BZ_HIVE_KEY: "k", BZ_ADVOCATE_PATIENCE_MINUTES: "0", BZ_HIVE_BANK_AT_ONCE: "1",
+  BZ_MAIL_DELIVERY: "1", RESEND_API_KEY: "k",
   BZ_FEEDBACK_PEPPER: "pepper", BZ_QUESTION_TIMEOUT_MS: "2000",
 });
 /** What went out: host, method, path, and the body as text. */
@@ -326,6 +330,10 @@ const person = async (id: string) => {
   await sql`INSERT INTO buzzy_team_members (id, owner_user_id, email, role, status) VALUES (${`tm_${n}aaaaaaaa`}, ${id}, 'friend@example.test', 'member', 'invited')`;
   const web = (await saveGraph(id, { title: "Look it up", nodes: [{ key: "w", kind: "tool", title: "Search", config: { tool: "web_search", args: { query: "harbour" } } }], edges: [] } as unknown as Parameters<typeof saveGraph>[1])).id;
   await sql`INSERT INTO buzzy_scheduled_jobs (id, user_id, name, prompt, next_run_at) VALUES (${`sch-${id}`}, ${id}, 'News', 'Look up the weather in Oslo on the web and tell me', now() - interval '1 minute')`;
+  await sql`INSERT INTO buzzy_scheduled_jobs (id, user_id, name, prompt, next_run_at, graph_id) VALUES (${`flow-${id}`}, ${id}, 'Flow', 'Run the flow', now() - interval '1 minute', ${web})`;
+  await sql`INSERT INTO bz_entitlements (user_id, plan) VALUES (${id}, 'pro') ON CONFLICT (user_id) DO UPDATE SET plan = 'pro'`;
+  await sql`INSERT INTO buzzy_outbound_actions (id, user_id, doc_id, version, recipient, idempotency_key)
+    SELECT ${`out_${n}aaaaaaaa`}, ${id}, id, accepted_version, ${`${id}@example.test`}, 'letter' FROM buzzy_documents WHERE id = ${doc}`;
   return { id, token: `${id}-token`, doc, asset, web, uuid, n };
 };
 type Person = Awaited<ReturnType<typeof person>>;
@@ -335,7 +343,7 @@ const addresses = (p: Person): string[] => {
   const co = `co_${p.n}aaaaaaaa`, tm = `tm_${p.n}aaaaaaaa`, pp = `pp_${p.n}aaaaaaaa`;
   const things: Record<string, string> = {
     documents: p.doc, assets: String(p.asset), sessions: `s-${p.id}`, jobs: `job-${p.id}`, companies: co, papers: pp, team: tm, graphs: p.web,
-    video: `kit-${p.id}`, model3d: `txt.${p.uuid}`, scheduled: `sch-${p.id}`, conversations: `s-${p.id}`, projects: `job-${p.id}`, recipes: "none", starters: "none",
+    video: `kit-${p.id}`, model3d: `txt.${p.uuid}`, scheduled: `sch-${p.id}`, outbound: `out_${p.n}aaaaaaaa`, conversations: `s-${p.id}`, projects: `job-${p.id}`, recipes: "none", starters: "none",
   };
   const out = new Set<string>([`/api/buzzy/video/clip-${p.id}`, "/api/buzzy/nodes/api-call", "/api/buzzy/nodes/browser", "/api/buzzy/nodes/browser/forget"]);
   for (const f of new Set(routes.map((r) => r.file))) {
@@ -422,6 +430,7 @@ const makers = (p: Person): Array<[string, string, Record<string, unknown>?, str
   ["POST", "/api/buzzy/nodes/api-call", { url: "https://pictures.example.com/cat.png", method: "GET" }],
   ["POST", "/api/buzzy/nodes/browser", {}],
   ["POST", `/api/buzzy/graphs/${p.web}/run`],
+  ["POST", `/api/buzzy/outbound/out_${p.n}aaaaaaaa/approve`],
   ["POST", "/api/inference/music", { prompt: "A tune", seconds: 4 }, mintInferenceToken({ userId: p.id, scope: "music" }).token!],
   ["POST", "/api/inference/music/", { prompt: "A tune", seconds: 4 }, mintInferenceToken({ userId: p.id, scope: "music" }).token!],
   ["GET", "/api/search?q=harbour", undefined, mintInferenceToken({ userId: p.id, scope: "search" }).token!],
@@ -454,6 +463,7 @@ try {
   await ok("each maker: something goes out, in Lockdown nothing, and a mode that can't be read is Lockdown", async () => {
     const p = await person("makers");
     const each = async () => {
+      await sql`UPDATE buzzy_outbound_actions SET status = 'pending' WHERE user_id = ${p.id}`;   // a letter that went is not sent twice
       const out: string[] = [];
       for (const [method, path, body, token] of makers(p)) {
         went = [];
@@ -469,6 +479,9 @@ try {
     await setMode(p.id, "lockdown");
     // A flow is accepted and its web step is refused, so the refusal is in the run and not in the answer.
     assert.deepEqual((await each()).map((x) => x.replace(/, says Lockdown$/, "")), paths.map((x) => `${x} nothing sent`));
+    const letter = (await sql<{ status: string; receipt: unknown }>`SELECT status, receipt FROM buzzy_outbound_actions WHERE user_id = ${p.id}`)[0]!;
+    assert.equal(letter.status, "blocked");
+    assert.match(JSON.stringify(letter.receipt), /"code":"lockdown".*Lockdown is on, so BeeZilla sends no mail/, "the receipt says why it stayed here");
     await setMode(p.id, "advocate");
     await sql.query("ALTER TABLE buzzy_privacy_mode RENAME COLUMN mode TO mode_away");
     try { assert.deepEqual((await each()).map((x) => x.replace(/, says Lockdown$/, "")), paths.map((x) => `${x} nothing sent`)); }
@@ -608,21 +621,6 @@ try {
     assert.ok((await given()) > before);
     assert.notEqual((await list()).json.code, "privacy_lockdown");
     assert.equal((await wallet()).status, 200);
-  });
-
-  await ok("a document waiting to be emailed: in Lockdown a yes sends nothing and decides nothing", async () => {
-    const p = await person("letters"), to = `${p.id}@example.test`;
-    const shown = await call(p.token, "POST", `/api/buzzy/documents/${p.doc}/outbound`, { kind: "email", recipient: to });
-    assert.ok(shown.json.action?.id, shown.text);
-    const yes = () => call(p.token, "POST", `/api/buzzy/outbound/${shown.json.action.id}/approve`, {});
-    const state = async () => (await sql<{ status: string }>`SELECT status FROM buzzy_outbound_actions WHERE id = ${shown.json.action.id}`)[0]!.status;
-    await setMode(p.id, "lockdown");
-    went = [];
-    const shut = await yes();
-    assert.deepEqual([shut.status, shut.json.code, went.length, await state()], [403, "lockdown", 0, "pending"], shut.text);
-    await setMode(p.id, "advocate");
-    assert.equal((await yes()).status, 200);
-    assert.notEqual(await state(), "pending");
   });
 
   console.log(`\n${pass} passed, ${fail} failed`);

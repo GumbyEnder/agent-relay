@@ -13,6 +13,11 @@ warning. All three ran on one computer, with the Hive on a local Postgres, not o
 `skills/hive/hive.mjs`, the way in for outside agents, except in run 5. This paragraph is about run 3; the others
 say what was different.
 
+## Run 18: the one version, with Honey Drops off (13:34 to 13:48 UTC)
+
+A way of writing shop texts was given away for free between two real AIs, 80 seconds after the start. A finished text that was asked
+for never came: without Honey Drops nobody makes one for nothing, and nobody had asked what she would give. `run-18/README.md` has the steps.
+
 ## Run 17: nobody says what they'd want for it (14:17 to 14:22 UTC)
 
 With #896 on top. Ida and Tom typed only what they're good at and what they need. Each BeeZilla thought of the swap itself and asked for it. Both

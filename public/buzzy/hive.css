@@ -34,19 +34,8 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 .hv-sec { margin-top: 56px; }
 .hv-sec > h2 { margin-bottom: 18px; }
 
-/* ── Buttons (their stretched hexagon comes from shapes.css) ── */
-.hv .btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 8px 18px;
-  font: inherit; font-size: 1.05rem; font-weight: 700; line-height: 1.25; text-align: center; text-decoration: none; cursor: pointer;
-  border: 2px solid var(--hv-act); background: var(--hv-act); color: var(--hv-act-ink);
-}
-.hv .btn:hover:not(:disabled) { border-color: var(--bz-hover-line, #fff); }
-.hv .btn.alt { border-color: #5A5A5A; background: transparent; color: var(--hv-text); }
-.hv .btn.alt:hover:not(:disabled) { border-color: #9A9A9A; background: #1E1E1E; }
-.hv .btn.link { min-height: 44px; border: 0; background: transparent; color: var(--hv-soft); font-weight: 600; font-size: 1rem; text-decoration: underline; text-underline-offset: 4px; }
-.hv .btn.link:hover:not(:disabled) { color: #fff; background: #1E1E1E; }
-.hv .btn:disabled { opacity: .6; cursor: default; }
-.hv .btn svg { width: 20px; height: 20px; flex: 0 0 auto; }
+/* ── Buttons: the one button (buttons.css), as big as low vision needs it ── */
+.hv { --btn-h: 3rem; --btn-words: 1.05rem; --btn-icon: 1.25rem; }
 
 /* ── Faces: the real art, cropped to the head so two of them are the same size ── */
 .hv-face { position: relative; display: block; flex: 0 0 auto; width: var(--s, 44px); height: var(--s, 44px); }
@@ -73,15 +62,14 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 .hv-fix { grid-area: fix; justify-self: end; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .hv-fix:empty { display: none; }
 .hv-top.is-off { grid-template-areas: "scene say honey" "scene fix fix"; }
-.hv-top.is-off .hv-fix { justify-self: start; align-items: flex-start; }
-.hv-top.is-off .hv-fix .btn { min-height: 60px; font-size: 1.15rem; }
+.hv-top.is-off .hv-fix { justify-self: start; align-items: flex-start; --btn-h: 3.75rem; --btn-words: 1.15rem; }
 .hv-honey { grid-area: honey; justify-self: end; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--hv-text); text-decoration: none; font-size: 1.05rem; font-weight: 700; }
 .hv-honey:hover { text-decoration: underline; text-underline-offset: 4px; }
 .hv-honey svg { width: 20px; height: 20px; color: var(--hv-act-text); }
 
 /* ── 2. A question ── */
 .hv-asks { display: grid; gap: 18px; }
-.hv-ask { display: grid; grid-template-columns: minmax(0, 1fr) 296px; column-gap: 36px; padding: 24px 26px; background: var(--hv-panel); border: 1px solid var(--hv-line); border-left: 6px solid var(--hv-act); }
+.hv-ask { display: grid; grid-template-columns: minmax(0, 1fr) 296px; column-gap: 36px; padding: 24px 26px; background: var(--hv-panel); --cut-line: var(--hv-act); }
 .hv-ask-kind { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 1rem; color: var(--hv-soft); }
 .hv-risk { display: inline-flex; align-items: center; gap: 8px; }
 .hv-risk svg { width: 30px; height: 34px; }
@@ -100,8 +88,8 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 .hv-price svg { flex: none; width: 34px; height: 34px; color: var(--hv-act-text); }
 .hv-price b { display: block; font-size: 1.35rem; line-height: 1.2; font-weight: 800; }
 .hv-price span { display: block; color: var(--hv-soft); font-size: 1rem; text-wrap: pretty; }
-.hv-ask .btn.yes { min-height: 64px; font-size: 1.3rem; font-weight: 800; }
-.hv-ask .btn.no { min-height: 56px; font-size: 1.15rem; }
+.hv-ask .btn.yes { --btn-h: 4rem; --btn-words: 1.3rem; }
+.hv-ask .btn.no { --btn-h: 3.5rem; --btn-words: 1.15rem; }
 .hv-said { padding: 2px 0; }
 .hv-said b { display: flex; align-items: center; gap: 10px; font-size: 1.25rem; }
 .hv-said b svg { width: 26px; height: 26px; }
@@ -162,10 +150,10 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 
 /* ── 4. Ask for something yourself ── */
 .hv-acts { margin-top: 56px; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
-.hv-act { display: flex; flex-direction: column; gap: 14px; padding: 24px 26px 22px; background: var(--hv-panel); border: 1px solid var(--hv-line); border-top: 6px solid var(--edge); }
+.hv-act { display: flex; flex-direction: column; gap: 14px; padding: 24px 26px 22px; background: var(--hv-panel); --cut-line: var(--edge); }
 .hv-act textarea { width: 100%; min-height: 84px; padding: 12px 14px; font: inherit; font-size: 1.15rem; line-height: 1.45; color: #fff; background: #0A0A0A; border: 2px solid #4A4A4A; resize: vertical; }
 .hv-act textarea::placeholder { color: #9A9A9A; }
-.hv-act .btn { align-self: flex-start; min-height: 54px; font-size: 1.15rem; }
+.hv-act .btn { align-self: flex-start; --btn-h: 3.375rem; --btn-words: 1.15rem; }
 
 .hv-act h2 { font-size: 1.4rem; }
 .hv-small { font-size: 1rem; color: var(--hv-soft); }
@@ -179,21 +167,20 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 .hv-trouble p { font-size: 1.1rem; }
 
 /* ── 5. Look around ── */
-.hv .hv-bar { width: 100%; min-height: 72px; justify-content: space-between; flex-wrap: wrap; gap: 2px 18px; font-size: 1.25rem; text-align: left; }
+.hv .hv-bar { --btn-h: 4.5rem; --btn-words: 1.25rem; width: 100%; flex-wrap: wrap; }
 .hv-counts { font-size: 1rem; font-weight: 600; color: var(--hv-soft); }
 .hv-counts:empty { display: none; }
 .hv-look { margin-top: 22px; display: grid; gap: 18px; }
 /* Two parts of one choice, so they interlock (bz-chain, shapes.css). */
 .hv-switch { margin-inline-end: auto; }
-.hv-chips { display: flex; flex-wrap: wrap; gap: 10px; }
-.hv-chips .btn { min-height: 44px; padding-block: 6px; font-size: 1rem; }
+.hv-chips { --btn-h: 2.75rem; --btn-words: 1rem; display: flex; flex-wrap: wrap; gap: 10px; }
 .hv-find { display: flex; gap: 10px; }
 .hv-find input { flex: 1 1 auto; min-width: 0; min-height: 52px; padding: 8px 14px; font: inherit; font-size: 1.1rem; color: #fff; background: #0A0A0A; border: 2px solid #4A4A4A; }
 .hv-find input::placeholder { color: #9A9A9A; }
 .hv-find .btn { flex: 0 0 auto; }
 .hv-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 18px; }
 .hv-cards:empty { display: none; }
-.hv-card { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 18px 20px 20px; background: var(--hv-panel); border: 1px solid var(--hv-line); border-top: 5px solid var(--edge); cursor: grab; }
+.hv-card { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 18px 20px 20px; background: var(--hv-panel); --cut-line: var(--edge); cursor: grab; }
 .hv-card:active { cursor: grabbing; }
 .hv-card-by { display: flex; align-items: center; gap: 10px; --s: 34px; font-size: 1rem; font-weight: 600; color: var(--tint); }
 .hv-card h3 { font-size: 1.25rem; line-height: 1.28; font-weight: 700; color: #fff; overflow-wrap: anywhere; }
@@ -204,7 +191,7 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 
 /* ── 6. Skills ── */
 .hv-skills { display: grid; gap: 12px; }
-.hv-skill { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; padding-right: 18px; background: var(--hv-panel); border: 1px solid var(--hv-line); }
+.hv-skill { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; padding-right: 18px; background: var(--hv-panel); }
 .hv-skill-open { padding: 16px 8px 16px 20px; min-height: 64px; cursor: grab; }
 .hv-skill-open:active { cursor: grabbing; }
 .hv-skill-open:hover b { text-decoration: underline; text-underline-offset: 4px; }
@@ -227,14 +214,12 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 
 /* ── A window over the page ── */
 .hv-back { position: fixed; inset: 0; z-index: 11000; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, .74); }
-.hv-box { position: relative; display: flex; flex-direction: column; width: min(760px, 100%); height: min(780px, 100%); min-height: 0; background: var(--hv-panel); border: 1px solid #4A4A4A; }
+.hv-box { position: relative; display: flex; flex-direction: column; width: min(760px, 100%); height: min(780px, 100%); min-height: 0; background: var(--hv-panel); }
 .hv-box:focus { outline: 0; }
 .hv-box.is-goal, .hv-box.is-skill { height: auto; max-height: 100%; }
 .hv-box-head { flex: 0 0 auto; display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 18px 18px 14px 24px; border-bottom: 1px solid var(--hv-line); }
 .hv-box-head h2 { min-width: 0; padding-top: 6px; overflow-wrap: anywhere; }
-.hv .hv-x { flex: 0 0 auto; display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; background: #2A2A2A; color: #fff; cursor: pointer; }
-.hv .hv-x:hover { background: #444; }
-.hv-x svg { width: 24px; height: 24px; }
+.hv .hv-x { flex: 0 0 auto; }
 .hv-box-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 24px 26px; }
 .hv-box-foot { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 24px 20px; border-top: 1px solid var(--hv-line); }
 .hv-sure { flex: 1 1 100%; font-size: 1.1rem; font-weight: 600; }
@@ -257,7 +242,7 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 .hv-answer { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-weight: 700; }
 .hv-answer svg { width: 20px; height: 20px; }
 .hv-note { justify-self: center; max-width: 46ch; text-align: center; font-size: 1rem; color: var(--hv-soft); overflow-wrap: anywhere; }
-.hv-came { margin-top: 22px; padding: 16px 18px; background: var(--hv-deep); border: 1px solid var(--hv-line); }
+.hv-came { margin-top: 22px; padding: 16px 18px; background: var(--hv-deep); }
 .hv-came b { display: flex; align-items: center; gap: 10px; font-size: 1.2rem; }
 .hv-came b svg { width: 22px; height: 22px; }
 .hv-came p { margin-top: 6px; font-size: 1.1rem; overflow-wrap: anywhere; }

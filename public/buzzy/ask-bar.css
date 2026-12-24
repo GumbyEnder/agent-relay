@@ -11,7 +11,9 @@
 .bzq, .bzq *, .bzq *::before, .bzq *::after { box-sizing: border-box; }
 .bzq {
   --q: #FFC107;
-  --q-ink: #0A0A0A;
+  /* Its main button stays that yellow too, and every button here is big enough for low vision. */
+  --bz-accent: #FFC107; --bz-accent-ink: #141414;
+  --btn-h: 2.75rem; --btn-words: 1.0625rem;
   color: #F5F5F5;
   font: 400 17px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   letter-spacing: normal;
@@ -57,52 +59,11 @@ html.bz-ask-loose header.bz-chrome-head:has(#bzChrome) { top: calc(-1 * var(--bz
 
 /* ── The answers ── */
 .bzq .bzq-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
-.bzq .bzq-btn {
-  --bz-tip: 14px;
-  --bz-control-padding: 14px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: auto;
-  max-width: 100%;
-  min-width: 100px;
-  min-height: 48px;
-  margin: 0;
-  padding: 6px 0;
-  border: 2px solid #8C8C8C;
-  background: #1C1707;
-  box-shadow: none;
-  color: #FFFFFF;
-  font: 700 18px/1.2 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  letter-spacing: normal;
-  text-align: center;
-  text-decoration: none;
-  text-transform: none;
-  cursor: pointer;
-}
-.bzq .bzq-btn:hover { border-color: #FFFFFF; background: #2B240E; color: #FFFFFF; }
-.bzq .bzq-btn.yes { border-color: var(--q); background: var(--q); color: var(--q-ink); }
-/* One yellow everywhere: under the pointer a filled button keeps its colour and takes a white line. */
-.bzq .bzq-btn.yes:hover { border-color: var(--bz-hover-line, #fff); background: var(--q); color: var(--q-ink); }
-/* Said quietly, still 44px to press. */
-.bzq .bzq-btn.soft {
-  --bz-tip: 0px;
-  --bz-control-padding: 8px;
-  min-width: 0;
-  min-height: 44px;
-  border: 0;
-  background: none;
-  color: #FFD968;
-  font-size: 17px;
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
-.bzq .bzq-btn.soft:hover { background: none; color: #FFFFFF; }
-.bzq .bzq-btn:disabled { opacity: 0.55; cursor: progress; }
-.bzq .bzq-x { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; background: transparent; color: #D8D8D8; cursor: pointer; }
-.bzq .bzq-x:hover { background: #3A3113; color: #FFFFFF; }
-.bzq .bzq-x svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: square; }
+.bzq .bzq-btn { max-width: 100%; min-width: 100px; margin: 0; }
+
+.bzq .bzq-btn.soft { min-width: 0; }
+.bzq .bzq-btn:disabled { cursor: progress; }
+.bzq .bzq-x { margin: 0; }
 
 /* ── The details: why, exactly what others would see, the price, the risk ── */
 .bzq .bzq-more { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
@@ -114,9 +75,6 @@ html.bz-ask-loose header.bz-chrome-head:has(#bzChrome) { top: calc(-1 * var(--bz
 .bzq .bzq-sheet dt { font-size: 16px; font-weight: 700; color: #5A5135; }
 .bzq .bzq-sheet dd { margin-bottom: 10px; font-size: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bzq .bzq-sheet dd:last-child { margin-bottom: 0; }
-/* On the paper the quiet button is ink, not yellow. */
-.bzq .bzq-sheet .bzq-btn.soft { color: #141414; font-weight: 700; }
-.bzq .bzq-sheet .bzq-btn.soft:hover { background: none; color: #000000; }
 /* What a Yes also settles stands right by the Yes. */
 .bzq .bzq-also { max-width: 560px; font-size: 16px; line-height: 1.4; color: #EFEFEF; }
 #bzAskBar .bzq-side { display: grid; gap: 6px; }
@@ -139,7 +97,7 @@ html.bz-ask-loose header.bz-chrome-head:has(#bzChrome) { top: calc(-1 * var(--bz
 .bzq-ticks i.may { background: #93731A; }
 
 /* ── As a card on Privacy and approvals ── */
-.bzq-card { padding: 18px 20px 14px; border: 1px solid #3B3212; border-left: 6px solid var(--q); background: #1C1707; }
+.bzq-card { padding: 18px 20px 14px; --cut-line: var(--q); background: #1C1707; }
 .bzq-card .bzq-title { margin-bottom: 10px; }
 
 /* ── What was put off: the dot with how many wait, on BeeZilla's face ──
@@ -194,7 +152,7 @@ html:has(#pvPage) #bzHead { position: static; }
   #bzAskBar .bzq-x { grid-column: 3; }
   #bzAskBar .bzq-title, #bzAskBar .bzq-row > .bzq-acts, #bzAskBar .bzq-side, #bzAskBar .bzq-more, #bzAskBar .bzq-bad { grid-column: 1 / -1; }
   .bzq .bzq-title { font-size: 19px; }
-  .bzq .bzq-btn { min-height: 50px; }
+  .bzq { --btn-h: 3.125rem; }
   .bzq .bzq-acts.main .bzq-btn:not(.soft) { flex: 1 1 auto; }
   .bzq-card { padding: 16px 14px 12px; }
 }
@@ -204,7 +162,7 @@ html:has(#pvPage) #bzHead { position: static; }
 }
 /* High contrast repaints backgrounds: borders say where things are. */
 @media (forced-colors: active) {
-  #bzAskBar .bzq-row, .bzq .bzq-sheet, .bzq-card { border-color: CanvasText; }
+  #bzAskBar .bzq-row, .bzq .bzq-sheet { border-color: CanvasText; }
   .bzq-ticks i { border: 1px solid CanvasText; }
   .bzq-ticks i.on { background: CanvasText; }
 }

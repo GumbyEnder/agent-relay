@@ -124,14 +124,7 @@
     #aoQ::placeholder { color: #6f6f6f; }
     #aoQ::-webkit-search-cancel-button { display: none; }
     #aoQ:focus { outline: none; border-color: var(--bz-yellow); box-shadow: 0 0 0 2px rgba(255, 193, 7, 0.18); }
-    .ao-x {
-      position: absolute; right: 0.4rem; top: 50%; margin-top: -16px;
-      width: 32px; height: 32px; padding: 0;
-      display: inline-flex; align-items: center; justify-content: center;
-      font: inherit; font-size: 0.95rem; line-height: 1;
-      color: #bbb; background: transparent; border: 0; border-radius: 6px; cursor: pointer;
-    }
-    .ao-x:hover { color: var(--bz-yellow); background: #222; }
+    .ao-x { position: absolute; right: 0.4rem; top: 50%; margin-top: -16px; }
     .ao-x[hidden] { display: none; }
     #aoGroup {
       flex: 0 1 220px;
@@ -272,7 +265,7 @@
     <div class="ao-bar" role="search">
       <label class="ao-sr" for="aoQ">Search all options</label>
       <div class="ao-field">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="M15.5 15.5L21 21"></path></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3L16.6 6.65V13.95L10.3 17.6L4 13.95V6.65Z"></path><path d="M15.3 15.3L21 21"></path></svg>
         <input id="aoQ" type="search" placeholder="Search all options" autocomplete="off" spellcheck="false" />
         <button type="button" id="aoClear" class="ao-x" aria-label="Clear the search" title="Clear the search (Esc)" hidden>&#10005;</button>
       </div>
@@ -303,8 +296,8 @@
         "/buzzy/upload": "Publish", "/buzzy/profile": "About your business", "/buzzy/options": "All options",
         "/buzzy/hive": "Hive", "/buzzy/privacy": "Privacy and approvals", "/buzzy/getting-started": "Getting started" };
       // The handle's six dots.
-      var GRIP = '<svg viewBox="0 0 10 16" aria-hidden="true"><circle cx="2.5" cy="2.5" r="1.5"/><circle cx="7.5" cy="2.5" r="1.5"/>' +
-        '<circle cx="2.5" cy="8" r="1.5"/><circle cx="7.5" cy="8" r="1.5"/><circle cx="2.5" cy="13.5" r="1.5"/><circle cx="7.5" cy="13.5" r="1.5"/></svg>';
+      var GRIP = '<svg viewBox="0 0 10 16" aria-hidden="true"><path d="M1 1h3v3H1zM6 1h3v3H6z"/>' +
+        '<path d="M1 6.5h3v3H1zM6 6.5h3v3H6zM1 12h3v3H1zM6 12h3v3H6z"/></svg>';
       // Small words and the verbs people put in front of what they want ("how do I change the resolution").
       var STOP = {};
       ("a an the to of in on at for and or my me i how do does can is it where what which with you your there any " +

@@ -101,7 +101,7 @@ await saveBoard("u2", "sess_b2", [card("d-area", { kind: "area", title: "Theirs"
 
 console.log("\nThe Orchestration Store — open-source listings\n");
 
-// It said "is the newest number", which stopped being true with the next migration (0110, the Hive).
+// By name and number, not by rank: a later migration takes the newest number.
 await ok("the migration is there, and no other has its number", () => {
   const names = readdirSync(dir).filter((n) => n.endsWith(".sql"));
   assert.deepEqual(names.filter((n) => n.startsWith("0104_")), ["0104_buzzy_store_listings.sql"]);

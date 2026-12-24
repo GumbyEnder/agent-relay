@@ -1,13 +1,15 @@
 // Bug B (video-book Places nav, room 17689/17710): the header rebuild in nav.js
 // moves a page's own <nav> out of <header> into the .bz-toolbar strip below it.
 // Nothing styled .bz-toolbar links, so the relocated Places nav fell back to the
-// browser default — blue and underlined. The chrome-level rule in style() now
-// styles them exactly like #bzNav. This test proves it on the real page:
+// browser default — blue and underlined. Then nav.js styled them like the old grey
+// menu words, and on this page they read as loose text. Owner, 2026-12-23: "the talk,
+// library, video books buttons have to be proper buttons." So they are BeeZilla's one
+// button (buttons.css). This test proves it on the real page, at 1280 and at 390:
 //
 //   - the three relocated links exist inside .bz-toolbar (nav NOT inside <header>),
-//   - computed color is rgb(154, 154, 154) and text-decoration-line is "none"
-//     on every link, at 1280 and at 390,
-//   - the links are visible — restyle, never hide,
+//   - each is a proper button: the button's height and shape, its icon, no underline;
+//     the page you are on is the main button, the other two lesser ones,
+//   - they stand in one line, inside the screen, and are visible — restyle, never hide,
 //   - screenshots of both viewports land in docs/shots/toolbar-nav-links/.
 //
 // Serve public/ over http with the same serve-time chrome injection production
@@ -86,13 +88,7 @@ const base = `http://127.0.0.1:${server.address().port}`;
 try {
   // ── static guard: the rules exist in nav.js style() ─────────────────────────
   const navSrc = fs.readFileSync(path.join(pub, "buzzy", "nav.js"), "utf8");
-  check(
-    "nav.js styles .bz-toolbar nav a like #bzNav",
-    navSrc.includes(
-      '".bz-toolbar nav a{color:#9a9a9a;text-decoration:none;font-size:.86rem;font-weight:500;white-space:nowrap}"'
-    ) && navSrc.includes('".bz-toolbar nav a:hover{color:#f2f2f2}"'),
-    "rule text not found in public/buzzy/nav.js"
-  );
+  check("nav.js no longer paints them as grey words", !/\.bz-toolbar nav a\{color:/.test(navSrc), "nav.js still colours .bz-toolbar nav a");
 
   // ── computed styles on the real page ────────────────────────────────────────
   const browser = await chromium.launch();
@@ -140,27 +136,39 @@ try {
       JSON.stringify(hrefs)
     );
 
-    for (let i = 0; i < count; i += 1) {
-      const s = await links.nth(i).evaluate((el) => {
-        const cs = getComputedStyle(el);
-        const r = el.getBoundingClientRect();
+    // buttons.js finds each one's icon a moment after the links are there.
+    await page.waitForFunction(() => [...document.querySelectorAll(".bz-toolbar nav a")].every((a) => a.hasAttribute("data-bz-ico")), null, { timeout: 10000 }).catch(() => {});
+    const look = await links.evaluateAll((els) => {
+      const accent = getComputedStyle(document.documentElement).getPropertyValue("--bz-accent").trim();
+      const probe = document.createElement("i");
+      probe.style.color = accent;
+      document.body.appendChild(probe);
+      const rgb = getComputedStyle(probe).color;
+      probe.remove();
+      return els.map((el) => {
+        const cs = getComputedStyle(el), r = el.getBoundingClientRect(), mark = getComputedStyle(el, "::before");
         return {
-          text: el.textContent.trim(),
-          color: cs.color,
-          textDecorationLine: cs.textDecorationLine,
-          fontSize: cs.fontSize,
-          fontWeight: cs.fontWeight,
-          whiteSpace: cs.whiteSpace,
+          text: el.textContent.trim(), here: el.getAttribute("aria-current") === "page", accent: rgb,
+          color: cs.color, filled: /gradient/.test(cs.backgroundImage), underline: cs.textDecorationLine, shape: cs.clipPath,
+          icon: el.getAttribute("data-bz-ico") || "", drawn: mark.maskImage && mark.maskImage !== "none" && parseFloat(mark.width) > 8,
+          top: Math.round(r.top), left: r.left, right: r.right, height: Math.round(r.height), width: Math.round(r.width),
           visible: typeof el.checkVisibility === "function" ? el.checkVisibility() : r.width > 0 && r.height > 0,
-          box: `${Math.round(r.width)}x${Math.round(r.height)}`,
         };
       });
+    });
+    const tall = vp.width <= 640 ? 44 : 32;
+    for (const s of look) {
       const label = `${vp.name} "${s.text}"`;
-      check(`${label}: color #9a9a9a`, s.color === "rgb(154, 154, 154)", `got ${s.color}`);
-      check(`${label}: text-decoration none`, s.textDecorationLine === "none", `got ${s.textDecorationLine}`);
-      check(`${label}: visible (restyle, not hide)`, s.visible && s.box !== "0x0", `visible=${s.visible} box=${s.box}`);
-      console.log(`     evidence ${label}: font-size=${s.fontSize} font-weight=${s.fontWeight} white-space=${s.whiteSpace}`);
+      check(`${label}: a proper button`, /^polygon\(/.test(s.shape) && s.height === tall, `height ${s.height}, shape ${s.shape.slice(0, 60)}`);
+      check(`${label}: ${s.here ? "the main button, as the page you are on" : "a lesser button, in the accent"}`, s.here ? s.filled : !s.filled && s.color === s.accent, `color ${s.color}, filled ${s.filled}`);
+      check(`${label}: has its icon`, s.icon !== "" && s.icon !== "hex" && s.drawn, `icon ${s.icon}, drawn ${s.drawn}`);
+      check(`${label}: text-decoration none`, s.underline === "none", `got ${s.underline}`);
+      check(`${label}: visible (restyle, not hide)`, s.visible && s.width > 0 && s.left >= 0 && s.right <= vp.width, `visible=${s.visible} ${s.left}-${s.right}`);
     }
+    check(`${vp.name}: only this page is marked`, look.filter((s) => s.here).map((s) => s.text).join() === "Video books", look.map((s) => `${s.text}:${s.here}`).join(" "));
+    // Side by side on a wide screen. A phone with wide letters (this check's own computer has them) may take a second line.
+    const beside = (s, p) => s.top === p.top && s.left >= p.right, below = (s, p) => s.top >= p.top + p.height;
+    check(`${vp.name}: ${vp.width > 640 ? "in one line" : "in one line or two"}, not over each other`, look.every((s, i) => !i || beside(s, look[i - 1]) || (vp.width <= 640 && below(s, look[i - 1]))), JSON.stringify(look.map((s) => [s.top, Math.round(s.left), Math.round(s.right)])));
 
     const shot = path.join(shotDir, `${vp.name}.png`);
     await page.screenshot({ path: shot });
