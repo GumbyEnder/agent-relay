@@ -5,6 +5,7 @@
  * there never was one. It does two things now, in Advocate and Open like everything else on the Hive, and never in Lockdown:
  *
  *   1. While it works by itself (a share above 0) and looks for something they need, it asks whether the card may say what they would give for it (`swapRound`).
+ *      For a finished piece they asked for it always asks while Honey Drops are off: nobody makes one for nothing, so without it none would ever come.
  *   2. When it finds somebody's need that their method fits, and that card says it would give something they need, it asks whether to
  *      propose exactly that swap (`proposeSwap`). After a yes it writes to them with the offer on the table.
  *
@@ -15,19 +16,19 @@
  * Whether what they'd give is what the person needs is first a matter of words, with no model (`swapFits`), and `SWAP_ALIKE` is
  * how strict that is. scripts/hive-lab.ts tries other values every day and says when another one would do better; a person decides.
  */
-import { other, shorten, type Card, type Offer } from "@/lib/hive/public";
+import { honeyOn, other, shorten, type Card, type Offer } from "@/lib/hive/public";
 import { FITS, about, everyWord, goalsOf, goodsPart, judge, named, nearNeed, sameNeed, startTalk, takeDownGoal, talksOf, whatFor, wordsPrint, type Goal, type OwnTalk, type Round } from "./advocate";
 import { wordsOf } from "./advocateGoods";
 import { worksByItself } from "./advocateShare";
 import { askById, askFirst, standingAnswers } from "./approvals";
 import { openMask } from "./hiveSide";
-import { safeToSend } from "./privacyFirst";
-import { skillById } from "./skills";
+import { makeGeneral, namesIn, privateInText, safeToSend } from "./privacyFirst";
+import { listSkills, skillById, type Skill } from "./skills";
 
 /** Kept with a goal (limits.swaps). A need: the question about it, what is given for it, or that they said no. Something they have: the swaps thought of for it. */
 export interface SwapNotes {
   /** The question, and which of theirs it was about. */
-  ask?: string; have?: string; with?: string; no?: boolean;
+  ask?: string; have?: string; with?: string; no?: boolean; /** They were told that they have nothing to give for it. */ told?: boolean;
   offered?: Array<{ card: string; need: string; ask: string; /** Until it is sent or turned down. */ snap?: Card }>;
 }
 /** How much of the shorter one has to be in the other: of the words that say what a thing is about. */
@@ -67,39 +68,73 @@ async function freshCard(r: Round, g: Goal): Promise<boolean> {
 }
 const said = (ask: { status: string } | null): boolean => !!ask && (ask.status === "approved" || ask.status === "done");
 
+/** Something of theirs that could be given for a need. `skill:` before the id: one that isn't on the Hive. */
+interface Give { id: string; title: string }
+const OWN = "skill:";
+/** May the name of this skill stand on a card, just as it is, and may what is in it be handed over? */
+const mayGive = (r: Round, s: Skill): boolean =>
+  s.source === "yours" && s.kind === "skill" && makeGeneral(s.title, r.who) === s.title && !namesIn(s.title).length && !privateInText(s.title).length && safeToSend(s.title, r.who).ok && safeToSend(wordsOf(s), r.who).ok;
+/** Is it still theirs to give, under this name? */
+async function stillGiven(r: Round, id: string, title: string | null): Promise<Give | null> {
+  if (id.startsWith(OWN)) { const s = await skillById(r.sql, r.userId, id.slice(OWN.length)); return s && mayGive(r, s) && (title === null || s.title === title) ? { id, title: s.title } : null; }
+  const h = (await goalsOf(r.sql, r.userId, ["on"])).find((x) => x.id === id && x.side === "have" && x.kind === "skill" && x.skillId);
+  return h && (title === null || h.title === title) ? { id, title: h.title } : null;
+}
+/** What to ask about: what they offer on the Hive already. For a finished piece also a way of working of theirs that isn't there, the one they use most first. */
+async function toGive(r: Round, g: Goal): Promise<Give | null> {
+  const have = (await goalsOf(r.sql, r.userId, ["on"])).find((h) => h.side === "have" && h.kind === "skill" && h.skillId && !nearNeed(h, g));
+  if (have) return { id: have.id, title: have.title };
+  if (g.kind !== "work") return null;
+  for (const s of (await listSkills(r.sql, r.userId)).filter((x) => x.source === "yours" && x.kind === "skill").sort((a, b) => b.used - a.used).slice(0, 5)) {
+    const whole = await skillById(r.sql, r.userId, s.id);
+    if (whole && mayGive(r, whole) && !nearNeed({ title: whole.title, tags: [], topic: whole.topic }, g)) return { id: OWN + whole.id, title: whole.title };
+  }
+  return null;
+}
+
 /** One of the things that are on, in a round. For a need: may its card say what they'd give? For something they have: what became of the swaps thought of for it. */
 export async function swapRound(r: Round, g: Goal): Promise<void> {
-  if (r.over || g.kind !== "skill" || g.limits.only) return;
+  if (r.over || g.limits.only || (g.kind !== "skill" && !(g.kind === "work" && g.side === "need"))) return;
   if (g.side === "have") return heardAboutSwaps(r, g);
   const notes = g.limits.swaps ?? {};
-  const haves = (await goalsOf(r.sql, r.userId, ["on"])).filter((h) => h.side === "have" && h.kind === "skill" && h.skillId);
   if (notes.with) {
     // They don't offer it any more: then the card stops saying so.
-    if (!haves.some((h) => h.id === notes.with && h.title === g.limits.swap) && (await freshCard(r, g))) { await setSwap(r, g, null); await keepNotes(r, g, {}); }
+    if (!(await stillGiven(r, notes.with, g.limits.swap)) && (await freshCard(r, g))) { await setSwap(r, g, null); await keepNotes(r, g, {}); }
     return;
   }
   if (notes.no || g.limits.swap || g.limits.onlyFree) return;
   if (notes.ask) {
     const ask = await askById(r.sql, r.userId, notes.ask);
     if (ask?.status === "waiting") return;
-    const have = haves.find((h) => h.id === notes.have);
     if (!said(ask)) return keepNotes(r, g, { no: true });
+    const have = notes.have ? await stillGiven(r, notes.have, null) : null;
     if (!have) return keepNotes(r, g, {});
     if (!(await freshCard(r, g))) return;
     await setSwap(r, g, have.title);
     return keepNotes(r, g, { with: have.id });
   }
+  // A finished piece they asked for themselves, and no Honey Drops to pay with: then this question is part of getting it.
+  const onlySwap = g.kind === "work" && g.fromYou && !honeyOn();
   // What they asked for goes on at 0 too, but this would be an idea of BeeZilla's own.
-  if (!(await worksByItself(r.sql, r.userId))) return;
+  if (!onlySwap && !(await worksByItself(r.sql, r.userId))) return;
   // One such question at a time, and not one after the other.
   const lately = await r.sql`SELECT 1 FROM buzzy_approvals WHERE user_id = ${r.userId} AND does = 'advocate.go' AND data->>'swapFor' IS NOT NULL
     AND (status = 'waiting' OR (decided_by = 'you' AND created_at > now() - interval '1 day')) LIMIT 1`;
-  if (lately.length || (await standingAnswers(r.sql, r.userId)).rules.swap === "never") return;
-  const have = haves.find((h) => !nearNeed(h, g));
-  if (!have) return;
+  if ((lately.length && !onlySwap) || (await standingAnswers(r.sql, r.userId)).rules.swap === "never") return;
+  const have = await toGive(r, g);
+  if (!have) {
+    if (!onlySwap || notes.told || (await goalsOf(r.sql, r.userId, ["asking"])).some((h) => h.side === "have")) return;
+    await keepNotes(r, g, { ...notes, told: true });
+    return r.tell("nothing_to_give", `Hardly anybody on the Hive makes a finished piece for nothing, and I have nothing of yours to give for “${named(g.title)}”. Tell me something you're good at, and I ask for a swap.`, { goal: g.id });
+  }
+  const own = have.id.startsWith(OWN);
   const asked = await askFirst(r.sql, r.userId, {
     category: "swap", title: `I'm looking for “${named(g.title)}”. May I say that you'd give your “${named(have.title)}” for it?`,
-    why: "Then others can offer you a swap, and nobody pays. I ask you again before anything is swapped.\n\nIt also tells strangers that this wish and that offer come from the same person. They still don't learn who you are.",
+    why: [
+      g.kind === "work" && !honeyOn() ? "Hardly anybody makes a finished piece for nothing, so without this it probably won't come." : "",
+      "Then others can offer you a swap, and nobody pays. I ask you again before anything is swapped.",
+      own ? "It isn't on the Hive now, and this puts only its name there. Before anybody gets it you read every word." : "It also tells strangers that this wish and that offer come from the same person. They still don't learn who you are.",
+    ].filter(Boolean).join("\n\n"),
     leaves: [{ label: "What the card would say you'd give", text: have.title }], does: "advocate.go", data: { goal: g.id, swapFor: have.id },
     dedupe: "swap-for:" + g.id, yes: "Yes, say so", no: "No thanks",
   });

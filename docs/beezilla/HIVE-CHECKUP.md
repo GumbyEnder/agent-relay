@@ -55,10 +55,12 @@ job still has its made-up installs to learn from.
 BeeZilla used to answer a swap and never propose one, so between two BeeZillas there never was any. `advocateSwaps.ts` proposes:
 
 1. While it looks for something its person needs, it asks whether the card may say what they'd give for it.
+   For a finished piece somebody asked for it asks that at once, also at a share of 0, while Honey Drops are off: hardly anybody makes one for nothing. It names
+   something they offer, or else a way of working of theirs that isn't on the Hive. When there is nothing, it says so.
 2. When it finds a card that needs what its person offers and would give what its person needs, it asks whether to propose that swap.
 3. The other side's BeeZilla asks *its* person. Then both look at what the other put in, and both get it at the same moment.
 
-This has nothing to do with the switch. It follows the mode, the share and the approvals like everything on the Hive: at a share of 0 BeeZilla has no ideas of
+This has nothing to do with the switch. It follows the mode, the share and the approvals like everything on the Hive: at a share of 0 BeeZilla has no other ideas of
 its own, and in Lockdown there is no Hive. A no is a no. Two that propose the same swap to each other do it once (`crossing`), and so do two
 that meet in several talks and say yes in different ones (`sameAgreed`).
 An account that is used a lot has more to offer and to ask for, so the most active meet the most by themselves. Nobody keeps a list of who is active.
