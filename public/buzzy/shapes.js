@@ -197,7 +197,10 @@
       var accent = s.getPropertyValue('--bz-accent').trim();
       var color = focused && accent && el.getAttribute('aria-invalid') !== 'true' ? accent : s.borderTopColor;
       var line = focused ? Math.max(2, bw) : bw, i = job.paint ? line / 2 : 0;   // painted: the whole line inside the box
-      var points = [[tip,i],[w-tip,i],[w-i,h/2],[w-tip,h-i],[tip,h-i],[i,h/2]].map(function (p) { return r2(p[0]) + ',' + r2(p[1]); }).join(' ');
+      // The box beside the Talk button takes the button's point into a notch (shapes.css): the line goes along it.
+      var before = el.previousElementSibling, notch = el.matches('.talk-btn + .talk-field') && /^polygon\(0(px)? 0(px)?,/.test(s.clipPath) ? Math.min(h, before.offsetHeight) : 0;
+      var start = notch ? [[0,h],[0,notch],[tip,notch/2],[0,0]] : [[tip,h-i],[i,h/2],[tip,i]];
+      var points = [[w-tip,i],[w-i,h/2],[w-tip,h-i]].concat(start).map(function (p) { return r2(p[0]) + ',' + r2(p[1]); }).join(' ');
       var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><polygon points="' + points + '" fill="' + (job.paint ? s.getPropertyValue('--bz-fill').trim() || opaqueBackground(el) : 'none') +
         '" stroke="' + color + '" stroke-width="' + (job.paint ? line : 2 * line) + '" stroke-linejoin="miter"/></svg>';
       job.color = color;
