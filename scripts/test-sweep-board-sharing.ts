@@ -56,14 +56,14 @@ const other = await picture("ana");
 await conversation("s_cake", "ana", "My secret plan");
 await conversation("s_shed", "ana", "Shed");
 await conversation("s_empty", "ana", "Nothing yet");
-await put("ana", "s_cake", [card("cake", { title: "Birthday cake", body: "Three layers" }), card("photo", { kind: "photo", title: "The cake", url: `/api/buzzy/assets/${pic}`, contentType: "image/png" }), card("who", { kind: "person", title: "Aunt Rose, 82" })]);
+await put("ana", "s_cake", [card("cake", { title: "Birthday cake", body: "Three layers" }), card("photo", { kind: "photo", title: "The cake", url: `/api/buzzy/assets/${pic}`, contentType: "image/png" }), card("who", { kind: "person", title: "Aunt Rose, 82" }), card("how", { kind: "trace", title: "How it works", body: "Looked up the clinic" })]);
 await put("ana", "s_shed", [card("roof", { title: "Shed roof", url: `/api/buzzy/assets/${other}`, contentType: "image/png" })]);
 
 // ── at the start: nothing, and nothing without a yes ──
 let r = await share("ana", "GET", "s_cake");
 check("at first nothing is shared", r.status === 200 && !r.body.world.on && !r.body.business.on && !r.body.link.on, r.body);
 check("one person is in the business: only who is active", r.body.team === 1, r.body.team);
-check("the private card is not counted", r.body.cards === 2, r.body.cards);
+check("the private card and How it works are not counted", r.body.cards === 2, r.body.cards);
 r = await share("ana", "PUT", "s_cake", { world: true });
 check("the world asks first", r.status === 409 && r.body.code === "confirm_needed", r.body);
 check("the question says what shows", /Everyone signed in to BeeZilla will see this board: 2 cards and 1 file/.test(r.body.ask) && /Your name is not shown/.test(r.body.ask), r.body.ask);
@@ -87,7 +87,7 @@ check("Ben sees it, under Ana's whole name", bens.length === 1 && bens[0]!.owner
 check("it is named by its cards, never by the conversation", !JSON.stringify(bens).includes("secret"), bens);
 check("Ben can open it", (await looks("ben", bens[0]!)) === 200);
 const read = await boards("ben", "GET", `${bens[0]!.handle}/s_cake`);
-check("Who it serves never shows", !JSON.stringify(read.body).includes("Aunt Rose"), read.body);
+check("Who it serves never shows, nor How it works", !/Aunt Rose|How it works|clinic/.test(JSON.stringify(read.body)), read.body);
 for (const u of ["cat", "dan", "eve"]) {
   check(`${u} (not in the business) sees nothing`, !(await listed(u, "business")).length && !(await listed(u)).length && (await looks(u, bens[0]!)) === 404);
 }

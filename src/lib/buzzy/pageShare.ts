@@ -26,7 +26,7 @@
  * when someone opens the link, so what is public is what the window listed; later changes
  * stay private until they choose Update. Left out, and said so in the window: pictures,
  * music, 3D models, files and drawings (only their names show), the Memory and the Library,
- * the "Who it serves" card, and anything about the account.
+ * the "Who it serves" and "How it works" cards, and anything about the account.
  *
  * The "Block searches" tick is on unless the request says `searchBlocked: false`. While it
  * is on the page is served `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet` and says
@@ -82,7 +82,7 @@ export interface IncludeLine { key: "board" | "conversation"; label: string; det
 export const NOT_INCLUDED = [
   "pictures, music, 3D models, files and drawings (only their names show)",
   "your Memory and your Library",
-  "the “Who it serves” card",
+  "the “Who it serves” and “How it works” cards",
   "your account details",
 ];
 
@@ -130,9 +130,9 @@ export async function buildSnapshot(sql: Sql, userId: string, boardId: string, n
   }
   const stored = await getWhiteboard(sql, userId, boardId);
   const raw = (stored?.state?.cards ?? []).filter((c) => !staysPrivate(c));
-  const lines = stored?.state?.links ?? [];
   const titleOf = new Map<string, string>();
   for (const c of raw) titleOf.set(String(c.id), clip(c.title, 200));
+  const lines = (stored?.state?.links ?? []).filter((l) => titleOf.has(String(l.from)) && titleOf.has(String(l.to)));
   const cards: SharedCard[] = raw.slice(0, MAX_CARDS)
     .map((c) => {
       const id = String(c.id);
@@ -402,7 +402,7 @@ function shell(title: string, searchBlocked: boolean, inner: string): string {
 
 /** A shared page as HTML. Every word from the person goes through esc(); links are web addresses only. */
 export function renderSharedPage(s: PageSnapshot, searchBlocked: boolean): string {
-  // Copies made before 23 December 2026 can still hold it: it is not drawn either.
+  // Copies made before 24 December 2026 can still hold what stays private: it is not drawn either.
   const cards = s.cards.filter((c) => !staysPrivate(c)).map((c) =>
     '<li class="card">' +
     `<span class="kind">${esc(c.kind)}</span>` +

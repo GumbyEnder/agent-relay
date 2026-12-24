@@ -18,8 +18,8 @@
  *     (the pictures, music, videos and 3D models its cards hold), can be seen by everyone
  *     signed in to BeeZilla. Read live from their rows: what they change shows, and leaving
  *     Open stops it at once. Shown: each card's kind, title, notes, web link and file, and the
- *     lines between cards. Never the "Who it serves" card (the person's own, whatever the mode),
- *     a drawing, a node's settings, a thumbnail, a file that is not on one of their shared
+ *     lines between cards. Never the "Who it serves" and "How it works" cards (the person's own,
+ *     whatever the mode), a drawing, a node's settings, a thumbnail, a file that is not on one of their shared
  *     boards, an id or email of the account, or the conversation.
  *   - "Build on it" copies that board, and the files on it, into a new conversation in the
  *     builder's own account. One copy per person and board: asking again opens the same one.
@@ -265,9 +265,10 @@ const typeOf = (v: unknown) => clip(v, 120).toLowerCase().split(";")[0]!.trim();
 /**
  * Who it serves is the person's own: never shared, matched on, copied or sent back (owner,
  * 2026-11-20: "that needs to be obfuscated whenever something is shared with somebody else"; the
- * board itself says "It stays private when you share."). A shared page (pageShare.ts) asks this too.
+ * board itself says "It stays private when you share."). So is How it works (kind "trace"): what
+ * BeeZilla did for them, step by step. A shared page (pageShare.ts) asks this too.
  */
-export const staysPrivate = (c: { kind?: unknown }) => clip(c.kind, 24).trim().toLowerCase() === "person";
+export const staysPrivate = (c: { kind?: unknown }) => /^(?:person|trace)$/.test(clip(c.kind, 24).trim().toLowerCase());
 
 /** What anyone may see of a board: no drawings, node settings, thumbnails, private pages or ids of the account. */
 export function openStateOf(state: Partial<WhiteboardState> | null | undefined): OpenState {
@@ -922,7 +923,7 @@ interface ChangeRow {
 function offerOf(v: unknown): Offer {
   const o = (typeof v === "string" ? JSON.parse(v) : v) as Partial<Offer> | null;
   return {
-    added: Array.isArray(o?.added) ? o!.added : [],
+    added: Array.isArray(o?.added) ? o!.added.filter((c) => !staysPrivate(c)) : [],
     // Offers sent before this guard must be safe to preview and accept as well.
     improved: Array.isArray(o?.improved) ? o!.improved.map((ch) => ({ ...ch, after: withoutRemovals(ch.before, ch.after) })) : [],
     lines: Array.isArray(o?.lines) ? o!.lines : [], ...(Array.isArray(o?.noted) ? { noted: o!.noted } : {}),
@@ -1352,7 +1353,9 @@ export async function openBoardsRoute(
     const bad = want("GET"); if (bad) return bad;
     const rows = await sharedRows(sql, LIST_MAX, userId, true);
     const myShared = mode.sharing
-      ? Number((await sql<{ n: string | number }>`SELECT count(*) AS n FROM buzzy_whiteboards WHERE user_id = ${userId} AND card_count > 0`)[0]?.n ?? 0)
+      ? Number((await sql<{ n: string | number }>`
+          SELECT count(*) AS n FROM buzzy_whiteboards WHERE user_id = ${userId} AND card_count > 0
+            AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(state->'cards') = 'array' THEN state->'cards' END) c WHERE lower(btrim(COALESCE(c->>'kind', ''))) NOT IN ('person', 'trace'))`)[0]?.n ?? 0)
       : 0;
     return reply(200, { ok: true, mode: mode.mode, sharing: mode.sharing, myShared, boards: rows.flatMap((r) => {
       const open = openStateOf(stateOf(r.state));
