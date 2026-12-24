@@ -249,8 +249,8 @@ async function lastTrades(sql: Sql, userId: string, called: (goal: string | null
 }
 /**
  * What came of something they wanted, since they last looked: one line for the bar at the top of every page (ask-bar.js), once. `good`: it is theirs
- * now. That nothing came of it is only said about a yes they gave themselves: they are waiting for it. Several at once are one line, and what they
- * stopped, what is on the Hive page already and what is older than three days are no news.
+ * now. That nothing came of it is only said about a yes they gave themselves, while they still wait for it. Several at once are one line, and what
+ * they stopped, what is on the Hive page already and what is older than three days are no news.
  */
 export interface Came { id: number; says: string; good: boolean; link: { label: string; href: string } | null }
 export async function cameSince(sql: Sql, userId: string): Promise<Came | null> {
@@ -261,7 +261,7 @@ export async function cameSince(sql: Sql, userId: string): Promise<Came | null> 
       LEFT JOIN buzzy_approvals a ON a.user_id = l.user_id AND a.id = CASE WHEN l.talk_id IS NULL THEN g.limits->'web'->>'ask' ELSE t.approval_id END
     WHERE l.user_id = ${userId} AND l.at > now() - interval '3 days' AND l.id > COALESCE((SELECT told FROM buzzy_advocate WHERE user_id = ${userId}), 0)
       AND ((l.what = 'got' AND s.id IS NOT NULL)
-        OR (l.what IN ('not_kept', 'called_off', 'too_late', 'searched_web') AND a.decided_by = 'you' AND (g.side = 'need' OR a.category = 'swap') AND g.outcome <> ${STOPPED_IT}))
+        OR (l.what IN ('not_kept', 'called_off', 'too_late', 'searched_web') AND a.decided_by = 'you' AND (g.side = 'need' OR a.category = 'swap') AND g.state <> 'done' AND g.outcome <> ${STOPPED_IT}))
     ORDER BY l.id DESC LIMIT 20`;
   if (!rows.length) return null;
   // The same thing can have come twice: it is one thing.

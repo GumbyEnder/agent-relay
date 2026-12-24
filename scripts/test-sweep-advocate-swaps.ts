@@ -71,4 +71,16 @@ for (let i = 0; i < 4; i += 1) {
   const came = await news(IVY);
   check("whatever the order, it is one thing, and told as one", (await got(IVY)).length === 1 && came?.says === "It's here: “Cutting out backgrounds”.", came);
 }
-await end(/Wes|Harlan|Ivy|Marlowe|people\.example/);
+{
+  // The other side saw it first, and says so.
+  const TOM = await person("tom_twice", "Tom Avery");
+  await freshPasses();
+  const g = await offers(TOM, "Clean product photos with a phone", 40);
+  const t = await REX.write(g.card!, "Swap?", { host: goods(g.title), caller: goods("Cutting out backgrounds", "Five steps with checks") });
+  await round(TOM); await answer(TOM, "swap"); await round(TOM);
+  await REX.hive.close(t.mask, t.id, "We have agreed on this same swap twice, so let us leave it at the other one.");
+  await round(TOM);
+  const line = (await sql<{ what: string; says: string }>`SELECT what, says FROM buzzy_advocate_log WHERE user_id = ${TOM} ORDER BY id DESC LIMIT 1`)[0];
+  check("the other side let the second one go: he can read that, and it is no news", line?.what === "twice" && /the same swap a second time, so they let this one go/.test(line.says) && (await news(TOM)) === null, [line, await news(TOM)]);
+}
+await end(/Wes|Harlan|Tom\b|Avery|Ivy|Marlowe|people\.example/);

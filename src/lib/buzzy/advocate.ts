@@ -1377,8 +1377,10 @@ export const STOPPED_IT = "You stopped it.";
 /** Rounds in which a model said something about it that nobody can read. After that it goes back: the next round would hear the same. */
 const UNREAD = /^unread (\d+)$/, UNREAD_MOST = 3;
 
-/** Why a swap ended that would have brought the same thing a second time. */
-export const TWICE = "It would have brought you the same thing a second time, so I let this one go. Yours never left with it.";
+/** Why a swap ended that would have brought the same thing a second time: seen here, or by the other side, which says so with these words. */
+const TWICE = "It would have brought you the same thing a second time, so I let this one go. Yours never left with it.";
+const TWICE_TOO = "It was the same swap a second time, so they let this one go. Yours never left with it.";
+const SAYS_TWICE = "We have agreed on this same swap twice, so let us leave it at the other one.";
 /**
  * Is what they look at theirs already, or on its way in another swap? Two who each need what the other has can agree on the same swap on four cards
  * at once, and in a run of made-up people both gave and got everything twice. Both sides see the same talks, so the one with the later
@@ -1414,7 +1416,7 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
     const theyLook = d.opens === other(t.you);
     if (!(await r.goesOn(g))) return stopped();
     // Also while both sides are in and the other one only has to open it: until then it can be called off.
-    if (swap && d.look && (await comesTwice(r, t, d.look))) return callOff("We have agreed on this same swap twice, so let us leave it at the other one.", TWICE);
+    if (swap && d.look && (await comesTwice(r, t, d.look))) return callOff(SAYS_TWICE, TWICE);
     if ((theyLook || d.waitingFor.includes(other(t.you))) && (isBuyer(g) || theyGoFirst)) {
       // Agreed on, and it doesn't come. Somebody could hold up a need like that for days.
       const hours = LIMITS.fillDays * 24 - (d.settles ? (new Date(d.settles).getTime() - Date.now()) / 3_600_000 : 0);
@@ -1513,8 +1515,10 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
   // However it ended, the person is told, once, in a sentence that stands by itself.
   if (v.state === "void") {
     // Agreed, and nothing ever came of theirs: the same thing isn't gone for a second time (saidNoTo).
+    const bye = lastOf(t, "close");
+    if (!t.outcome && bye?.from === other(t.you) && bye.say === SAYS_TWICE) t.outcome = TWICE_TOO;
     if (!t.outcome && isBuyer(g) && "goods" in theirs && !v.look) t.outcome = NEVER_CAME;
-    await r.tell(t.outcome === TWICE ? "twice" : "called_off", `The trade about “${thing}” is off. ${t.outcome || (lastOf(t, "close")?.from === t.you ? "I called it off, so nothing was paid or handed over." : "honey" in mine ? "The other side called it off, so you didn't get it and it costs you nothing." : "The other side called it off. Nothing was handed over.")}`, { goal: g.id, talk: t.id });
+    await r.tell(t.outcome === TWICE || t.outcome === TWICE_TOO ? "twice" : "called_off", `The trade about “${thing}” is off. ${t.outcome || (lastOf(t, "close")?.from === t.you ? "I called it off, so nothing was paid or handed over." : "honey" in mine ? "The other side called it off, so you didn't get it and it costs you nothing." : "The other side called it off. Nothing was handed over.")}`, { goal: g.id, talk: t.id });
     return finished(r, t, t.outcome || "It was called off.");
   }
   if (v.state === "returned") {
