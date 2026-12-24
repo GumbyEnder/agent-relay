@@ -2,7 +2,8 @@
  * What an attack on the person's own BeeZilla found (2026-12-24), tried again (src/lib/buzzy/advocate.ts, advocateGoods.ts,
  * privacyFirst.ts). Strangers who word an offer so that their words end up in the person's own chat, who hand in rubbish
  * for a method, ask for it step by step, promise and never deliver, or ask the same thing fifteen times. And what goes
- * wrong without any stranger: no model that answers, a skill with a private name, a model that writes "card 1" for 1.
+ * wrong without any stranger: no model that answers, a skill with a private name, a model that writes "card 1" for 1,
+ * a "Look now" that didn't look.
  * The model is made up here (hive-stand-in.ts); the database, the Hive, the questions and the purse are the real ones.
  * What people say in Talk is in test-sweep-hive-talk.ts.
  *
@@ -17,7 +18,7 @@ Object.assign(process.env, {
 });
 const { getSql, getPglite } = await import("../src/lib/db");
 const A = await import("../src/lib/buzzy/advocate");
-const { setShare } = await import("../src/lib/buzzy/advocateShare");
+const { advocateRoute, setShare } = await import("../src/lib/buzzy/advocateShare");
 const { answerAsk, approvalsRoute, waitingAsks } = await import("../src/lib/buzzy/approvals");
 const { hivePersonRoute, hiveStatusForTalk } = await import("../src/lib/buzzy/hivePerson");
 const { saveSkill, skillById, updateSkill } = await import("../src/lib/buzzy/skills");
@@ -46,6 +47,7 @@ const asks = (who: string) => waitingAsks(sql, who);
 const answer = async (who: string, category: string, how: "once" | "yes" | "no" = "once") => { const a = (await asks(who)).find((x) => x.category === category); if (a) await answerAsk(sql, who, a.id, how); return a; };
 const all = async (who: string) => { const h = await S.honeyOf(sql, who); return h.wallet! + h.held; };
 const post = (who: string, body: object) => hivePersonRoute(sql, who, "POST", "goals", body as Record<string, unknown>, new URLSearchParams());
+const goalOf = async (who: string) => (await A.goalsOf(sql, who))[0]!;
 const METHOD = `# Clean product photos
 
 ## Steps
@@ -267,6 +269,26 @@ const MAL = await stranger("mal_1"), HAL = await stranger("hal_1");
   await round(ORA);
   const now = (await HAL.hive.talk(c.mask, t.id)).talk;
   check("paused, a standing yes agrees on nothing new and pays nothing", now.status !== "dealt" && !now.deal && (await all(ORA)) === 100, now.status);
+}
+
+// ── "Look now" ───────────────────────────────────────────────────────────
+{
+  await sql`DELETE FROM hive_passes_given`;
+  const RIA = await person("ria_1", "Ria Stone", 10);
+  const g = await needs(RIA, "a calmer way to fold paper lanterns");
+  const card = await HAL.putUp("Paper lanterns, folded calmly", "Six folds, no glue.", 5, ["lanterns", "paper"]);
+  const wrote = async () => (await HAL.hive.mine(card.mask)).talks.length;
+  const press = async () => (await advocateRoute(sql, RIA, "POST", "now", {}, new URLSearchParams())).status;
+  await round(RIA);
+  check("between two looks there are some hours", (await wrote()) === 0);
+  await press(); await round(RIA);
+  check("what was looked at a moment ago isn't looked at again, however often they press", (await wrote()) === 0);
+  await sql`UPDATE buzzy_advocate_goals SET looked_at = now() - interval '20 minutes' WHERE id = ${g.id}`;
+  check("“Look now” looks now", (await press()) === 200 && (await round(RIA), await wrote()) === 1, await wrote());
+  await sql`UPDATE buzzy_advocate_use SET calls = 12 WHERE user_id = ${RIA} AND month LIKE 'pressed:%'`;
+  await sql`UPDATE buzzy_advocate_goals SET looked_at = now() - interval '20 minutes' WHERE id = ${g.id}`;
+  await press();
+  check("a dozen times a day, no more", (await goalOf(RIA)).lookedAt !== null);
 }
 
 // ── answers a model writes its own way ───────────────────────────────────

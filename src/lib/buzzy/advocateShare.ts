@@ -76,8 +76,8 @@ export const MOST_CALLS = 2000;
 /** The person's own day is theirs: from this part of it on, BeeZilla waits. */
 const STEP_ASIDE = 0.7;
 const AHEAD_DAYS = 3;
-/** Small AI calls in a day for what they asked for and BeeZilla goes on with by itself, and for answering whoever writes to a card of theirs. */
-export const A_DAY = { asked: 60, answering: 40 } as const;
+/** Small AI calls in a day for what they asked for and BeeZilla goes on with by itself, and for answering whoever writes to a card of theirs. `pressed`: how often "Look now" looks again. */
+export const A_DAY = { asked: 60, answering: 40, pressed: 12 } as const;
 const TIMEOUT_MS = Math.max(5_000, Number(process.env.BZ_ADVOCATE_TIMEOUT_MS) || 120_000);
 
 const isShare = (v: unknown): v is Share => (SHARES as readonly number[]).includes(Number(v)) && v !== null && v !== "";
@@ -374,6 +374,11 @@ export const advocateRoute: PersonRoute = async (sql, userId, method, rest, body
     if (method !== "POST") return wrongMethod("POST");
     const a = await allowanceFor(sql, userId);
     if (a.status !== "working") return said(409, a.status, a.says);
+    // Their press means now, not when the hours between two looks are over. A few times a day, and what was looked at a moment ago stays.
+    if (await oneMoreToday(sql, userId, "pressed")) {
+      await sql`UPDATE buzzy_advocate_goals SET looked_at = NULL WHERE user_id = ${userId} AND state = 'on' AND looked_at < now() - interval '10 minutes'`;
+      await sql`UPDATE buzzy_advocate SET thought_on = NULL WHERE user_id = ${userId}`;
+    }
     await workNow(sql, userId);
     return reply(200, { ok: true, says: "BeeZilla is having a look." });
   }

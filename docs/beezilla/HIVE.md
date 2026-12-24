@@ -461,7 +461,8 @@ GET /advocate   { share, chosen, paused, renewsOn,
                   use: { calls, allowed, left, says }, status: "working" | "resting" | "off" | "paused" | "lockdown", says,
                   lately: [{ at, what, says, link?: { label, href } }] }      `link`: where something they got opens
 PUT /advocate   { share?, paused?, renewsOn?, planSize?, cares? } → the same      null takes an answer back
-POST /advocate/now   work now instead of later → { ok, says }
+POST /advocate/now   work now instead of later → { ok, says }     looks around again at once, and not only when the six hours between
+                                two looks are over; not at what it looked at in the last ten minutes, and twelve times a day at most
 GET  /advocate/safety   { checkedAt: null | time, says, rhythm, findings: [{ id, level: "fix" | "look" | "fine", title, says, link: { label, href } }] }
 POST /advocate/safety   the same, after checking now (`safetyCheck.ts`; works at share 0 and in Lockdown)
 ```
