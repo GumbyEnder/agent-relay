@@ -313,6 +313,8 @@
       return cache.files;
     });
   }
+  /** The recipe an address asked for, until the list is there. */
+  var showRecipe = "";
   function boardRecipes(force) {
     if (cache.boardRecipes && !force) return Promise.resolve(cache.boardRecipes);
     return getJSON("/api/buzzy/board-recipes").then(function (j) {
@@ -1368,13 +1370,16 @@
           var steps = (rc.graph && rc.graph.nodes || []).filter(function (n) { return n.kind === "skill"; }).length;
           var card = { kind: "note", title: String(rc.name || "Recipe").slice(0, 120), body: "Recipe: " + steps + " step" + (steps === 1 ? "" : "s") + ". Recipes → Put on board brings back every step." };
           return '<div class="ob-item ob-drag" draggable="true" data-bz-card="' + esc(JSON.stringify(card)) + '"><div class="ob-item-main"><p class="ob-item-title">' + esc(rc.name) + "</p>" +
-            '<p class="ob-item-sub">' + steps + " step" + (steps === 1 ? "" : "s") + " · made on your Idea Board</p></div>" +
+            '<p class="ob-item-sub">' + steps + " step" + (steps === 1 ? "" : "s") + (/^brc_hive_/.test(rc.id) ? " · from the Hive" : " · made on your Idea Board") + "</p>" +
+            '<div class="ob-read" id="obRead' + i + '" hidden></div></div>' +
             '<div class="ob-item-tools"><button type="button" class="ob-go" data-run="' + i + '">Run</button>' +
+            '<button type="button" data-read="' + i + '" aria-expanded="false" aria-controls="obRead' + i + '">Read</button>' +
             '<button type="button" data-put="' + i + '">Put on board</button><button type="button" data-del="' + i + '">Delete</button></div></div>';
         }).join("");
         mine.addEventListener("click", function (e) {
           var b = e.target.closest ? e.target.closest("button") : null;
           if (!b) return;
+          if (b.hasAttribute("data-read")) { readRecipe(b, list[Number(b.getAttribute("data-read"))]); return; }
           var idx = Number(b.getAttribute("data-run") || b.getAttribute("data-put") || b.getAttribute("data-del"));
           var rc = list[idx];
           if (!rc) return;
@@ -1386,6 +1391,15 @@
               .then(function () { cache.boardRecipes = null; select("recipes"); });
           }
         });
+        // Asked for by its address (bzShowRecipe): unfolded, and in sight.
+        var at = showRecipe ? list.findIndex(function (rc) { return rc.id === showRecipe; }) : -1;
+        showRecipe = "";
+        var read = at < 0 ? null : mine.querySelector('[data-read="' + at + '"]');
+        if (!read) return;
+        readRecipe(read, list[at]);
+        var item = read.closest(".ob-item");
+        read.focus({ preventScroll: true });
+        item.scrollIntoView({ block: "start", behavior: window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       });
       recipes().then(function (list) {
         // #199 / #200 / #201: the configured journeys are startable, not Drops
@@ -1667,6 +1681,25 @@
   });
 
   window.bzBrowseSelect = function (name) { choose(name); };
+  /** Unfold a recipe where it stands, every step in its order, or fold it again. */
+  function readRecipe(btn, rc) {
+    var box = document.getElementById(btn.getAttribute("aria-controls"));
+    if (!box || !rc) return;
+    var open = box.hidden;
+    if (open && !box.innerHTML) {
+      var nodes = (rc.graph && rc.graph.nodes) || [], n = 0;
+      (rc.order || []).map(function (id) { return nodes.filter(function (x) { return x.id === id; })[0]; }).concat(rc.order ? [] : nodes).forEach(function (x) {
+        if (!x) return;
+        var head = x.kind === "skill" ? "Step " + (n += 1) + ": " + (x.title || "") : x.kind === "output" ? "What comes out: " + (x.title || "") : x.kind === "agent" ? "How to work" : x.title || "Note";
+        box.innerHTML += "<h4>" + esc(head) + "</h4>" + (x.body ? "<p>" + esc(x.body) + "</p>" : "");
+      });
+    }
+    box.hidden = !open;
+    btn.textContent = open ? "Close" : "Read";
+    btn.setAttribute("aria-expanded", String(open));
+  }
+  // /buzzy/talk?recipe=<id>: where the Hive page and BeeZilla's replies send somebody who got a recipe.
+  window.bzShowRecipe = function (id) { showRecipe = String(id || ""); closeSearch(); choose("recipes"); };
   window.addEventListener("bz:chat-drafts", function () {
     if (current === "history" && hist) paintHistDrafts(hist);
   });
@@ -1690,6 +1723,12 @@
   // Every visit opens on Inspiration (owner, 2026-11-20: "The tab in question should
   // be Inspiration by default"). The last place you chose is no longer reopened.
   select("inspiration");
+  var recipeAsked = null;
+  try { recipeAsked = onTalk() ? new URLSearchParams(location.search).get("recipe") : null; } catch (_) { /* old browsers */ }
+  if (recipeAsked) {
+    try { history.replaceState(history.state, "", "/buzzy/talk"); } catch (_) { /* best effort */ }
+    window.bzShowRecipe(recipeAsked);
+  }
   window.addEventListener("load", function () {
     if (current === "inspiration" && !mounted && window.BeeZillaInspiration) select("inspiration");
   });

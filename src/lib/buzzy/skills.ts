@@ -152,10 +152,15 @@ export async function removeSkill(sql: Sql, userId: string, id: string): Promise
 
 // ── which one fits ───────────────────────────────────────────────────────
 
-/** What there is to choose from: one query on the index, without a word of what is in them. */
-const choices = (sql: Sql, userId: string) =>
-  sql.query<Pick<Row, "id" | "title" | "about" | "words" | "topic" | "kind" | "source">>(
-    `SELECT id, title, about, words, topic, kind, source FROM buzzy_skills WHERE user_id = $1 AND active ORDER BY updated_at DESC, id LIMIT ${SKILL_LIMITS.perPerson}`, [userId]);
+/** What there is to choose from: one query on the index, without a word of what is in them. With what came from the Hive goes what they had looked for. */
+async function choices(sql: Sql, userId: string) {
+  const rows = await sql.query<Pick<Row, "id" | "title" | "about" | "words" | "topic" | "kind" | "source"> & { got_title: string | null; got_body: string | null; got_tags: unknown }>(
+    `SELECT s.id, s.title, s.about, s.words, s.topic, s.kind, s.source, g.title AS got_title, g.body AS got_body, g.tags AS got_tags FROM buzzy_skills s LEFT JOIN LATERAL (
+       SELECT g.title, g.body, g.tags FROM buzzy_advocate_talks t JOIN buzzy_advocate_goals g ON g.id = t.goal_id AND g.user_id = t.user_id AND g.side = 'need'
+       WHERE s.source = 'hive' AND t.user_id = s.user_id AND t.skill_id = s.id ORDER BY t.created_at LIMIT 1) g ON true
+     WHERE s.user_id = $1 AND s.active ORDER BY s.updated_at DESC, s.id LIMIT ${SKILL_LIMITS.perPerson}`, [userId]);
+  return rows.map(({ got_title, got_body, got_tags, ...s }) => ({ ...s, gotFor: got_title ? { title: got_title, body: `${strings(got_tags).join(" ")}\n${got_body ?? ""}` } : null }));
+}
 async function whole(sql: Sql, userId: string, ids: string[]): Promise<Skill[]> {
   if (!ids.length) return [];
   const rows = await sql.query<Row>(`SELECT ${COLUMNS} FROM buzzy_skills WHERE user_id = $1 AND active AND id = ANY($2)`, [userId, ids]);

@@ -64,11 +64,13 @@ CREATE TABLE IF NOT EXISTS hive_honey_moves (
   answer  JSONB,
   day     DATE NOT NULL DEFAULT CURRENT_DATE
 );
+CREATE INDEX IF NOT EXISTS hive_honey_moves_day_idx ON hive_honey_moves (account, day);
 
--- A visit: one pass, thirty minutes of looking around. `visit` is a hash.
+-- A visit: one pass, thirty minutes of looking around, and so many looks. `visit` is a hash, and `until` a full ten minutes.
 CREATE TABLE IF NOT EXISTS hive_visits (
   visit TEXT PRIMARY KEY,
-  until TIMESTAMPTZ NOT NULL
+  until TIMESTAMPTZ NOT NULL,
+  looks INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS hive_cards (
@@ -122,6 +124,7 @@ CREATE TABLE IF NOT EXISTS hive_talks (
   -- The offer that can be accepted now: its message number, or 0.
   offer   INTEGER NOT NULL DEFAULT 0,
   moved   TIMESTAMPTZ NOT NULL DEFAULT date_trunc('hour', now()),
+  -- When its words are deleted: a full hour too. To the second, talks that ended together were one person's.
   forget  TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS hive_talks_host_idx ON hive_talks (host);
@@ -149,6 +152,8 @@ CREATE TABLE IF NOT EXISTS hive_deals (
   state     TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'ready', 'kept', 'returned', 'void')),
   host_in   BOOLEAN NOT NULL DEFAULT false,
   caller_in BOOLEAN NOT NULL DEFAULT false,
+  -- Who put theirs in first. In a swap that side has seen nothing of the other's by then, so it looks before anything changes hands.
+  first_in  TEXT CHECK (first_in IN ('host', 'caller')),
   -- When it settles by itself: void if not filled in time, kept if not given back in time.
   settles   TIMESTAMPTZ NOT NULL,
   -- What was collected at the end, as signatures on wrapped numbers, so a lost reply can be asked for again.

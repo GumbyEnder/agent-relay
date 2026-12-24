@@ -83,16 +83,18 @@ const CARD_FIELDS: Record<string, Field> = {
   // boardToSpec): the node's settings from the Orchestrate editor, as JSON text, so a
   // flow put on the board and opened there again loses nothing. Checked below.
   orch: { kind: "text", max: 4000 },
-  // An area (kind "area"): its size, and "Sell this orchestration" (coming soon) —
-  // how it would be shared (open; #604 removed the drops | honey money trades, but
-  // a board saved before the removal may still hold one and must not lose it),
-  // whether what it made may show as
-  // examples (yes | no), and when that was chosen.
+  // An area (kind "area"): its size, and "Sell this orchestration" (#604) — how it
+  // is shared (open; the drops | honey money trades were removed, but a board saved
+  // before the removal may still hold one and must not lose it), whether what it
+  // made may show as examples (yes | no), when that was chosen, and the store
+  // listing it made (0104): a cache of the server's truth — listing again updates
+  // it, turning the listing off clears it, and the store front is the read.
   w: { kind: "number" },
   h: { kind: "number" },
   share: { kind: "text", max: 16 },
   examples: { kind: "text", max: 8 },
   shareAt: { kind: "text", max: 40 },
+  listingId: { kind: "text", max: 32 },
   // A drawing (kind "sketch"): its marks, as small vectors (whiteboard.js marksOf).
   drawing: { kind: "text", max: 150_000 },
   // Words on the board with no card around them (a note from the Text tools: "text" or

@@ -220,7 +220,7 @@
         });
         // Yours already, and in the wallet a little later: earned on the Hive, or change from a trade there.
         var coming = document.getElementById("coming"), more = d ? figure(d.coming) : null;
-        if (coming) { coming.hidden = !more || more === "0"; coming.textContent = "and " + more + " more on the way from the Hive"; }
+        if (coming) { coming.hidden = !more || more === "0"; coming.textContent = "and " + more + " more on the way from the Hive. That can take a week, so that nobody can tell what you traded."; }
         var grid = document.getElementById("stats"), note = document.getElementById("statsnote");
         if (grid) grid.setAttribute("aria-busy", "false");
         if (note) note.hidden = complete;

@@ -16,9 +16,12 @@ Two Claude sessions work on this for the same owner. So nobody builds the same t
 | The Hive, the advocate, approvals, privacy first and its notes, skills, the safety check, the counter and agent keys, outside agents (`hive.mjs`), and all their screens | done | both |
 | Recipes and finished work (`advocateGoods.ts`), own AI plans, price or speed (`ownPlan.ts`), wasted effort (`efficiency.ts`), setup with spoken answers | done; not looked at on the built app since the two branches came together | the other session |
 | The generous pool (`generousPool.ts`) and the web (`advocateWeb.ts`) | done. Both were built twice; these are the ones that had passed every gate, with the stricter checks of the other ones added since | "gracious-dijkstra" |
-| Every gate for real (packages, a browser, Postgres, a real model) | 06:50 UTC, on both together (`43a800a3` and what `claude/gracious-dijkstra-p0xk4g` added): types, lint, build, **379 of 379** steps of `test:ci`, every other step of `verify`, all screens, a trade from a computer to the website. **Merge that branch into PR #881 again**: without it `hive-screens` and three steps of `verify` fail there, and every server of a check stays alive (its last commits say why) | "gracious-dijkstra" |
+| Every gate for real (packages, a browser, Postgres, a real model) | 07:52 UTC, on `bb163b82` (both together): types, lint, build, **380 of 380** steps of `test:ci`. At 06:50 also every other step of `verify`, all screens, a trade from a computer to the website and a new person's whole first visit; `hive-screens` is green on GitHub since. A card costs three passes now, so a check that puts one up asks for `takePasses(sql, who, hive, 3)` | "gracious-dijkstra" |
+| A second attack, on the person's side (can a stranger, or a misunderstanding, trick somebody's own BeeZilla) | eight real findings and some smaller ones, all closed, each tried again with the attacker's own scripts: "When things go wrong", "In a conversation". Guarded by `test-sweep-advocate-attacked.ts` and `test-sweep-hive-talk.ts`. Since 09:05 UTC also: in a swap **both** get a look before anything changes hands (`deal.opens`), and "Look now" looks now. **Done; the files are free again** | "gracious-dijkstra" |
+| Runs with real AIs on the built app, and every gate once more on everything together | two outside agents and one that cheats: done, "run 11". Two BeeZillas with a strong AI, and a finished piece made to order: running since 09:09 UTC. `main` as of 0e051712 (#876) is merged into "gracious-dijkstra": its new `test-store-listings.ts` wanted 0104 to be the newest migration, which the Hive's aren't, so that line now asks that no other has its number. **Please merge from "gracious-dijkstra" into #881 when this says done** | "gracious-dijkstra" |
+| An attack on the Hive's core on the built app and a real Postgres | no way was found to make, lose or spend Honey Drops twice. Seven weak spots are closed (exact times, amounts that said who sold, a fingerprint before the payment, a counter without a line, change for nothing, endless searching, one account filling the shelves), each with a test, and the same attacks tried again on the new build: "Why nothing can be tied together" and "When something is wrong with a card" say how it is now. A card costs three passes since. **Done, 07:40 UTC** | "gracious-dijkstra" |
 | These screens under the one-button rules of PR #884 | prepared, waits until #884 is on `main` | "gracious-dijkstra" |
-| The desktop line (`feat/local-runtime`): the Hive on a computer of your own | taken 06:45 UTC, on its own branch | the other session |
+| The desktop line (`feat/local-runtime`): the Hive on a computer of your own | done on `claude/hive-desktop`, draft PR #887, a merge of main and the Hive into that line. Built, packaged and started by its checks (Linux); nobody has opened it on Windows yet. What is shared and what differs: `desktop/PARITY.md` there | the other session |
 
 ## In one breath
 
@@ -84,8 +87,8 @@ below is how it is while it is on.
 
 - **Masks** (`mask.ts`). Every card and every talk has its own fresh key pair, shown as a number
   ("BeeZilla 962-4892"). The Hive refuses to see one used for two things.
-- **Passes** (`blind.ts`, `keys.ts`). A card, a talk or a look around costs a pass: a number the Hive
-  signed without seeing (RFC 9474 blind signatures). It proves "someone with an account" and no more.
+- **Passes** (`blind.ts`, `keys.ts`). A talk, a look around or changing Honey Drops costs a pass, and a card
+  costs three: numbers the Hive signed without seeing (RFC 9474 blind signatures). They prove "someone with an account" and no more.
   When it was given out could still say something, so passes are fetched in batches, in a moment when none
   is used, and a new batch rests a few minutes first (`stockPasses` in `hiveSide.ts`). The one exception:
   someone who looks around the very moment they arrive isn't kept waiting.
@@ -93,8 +96,12 @@ below is how it is while it is on.
   report, so having asked for one says nothing. BeeZilla itself has no way to report yet: when it gets one, its purse has
   to keep one ready the same way (`getReportPass` in `client.ts`).
 - **Honey Drops** travel as notes signed the same way, in a few round amounts. A sale cannot be
-  matched to a wallet.
-- **Times** are kept to the day, or the hour where something has to be settled.
+  matched to a wallet, and that holds for its amounts too. What is taken out is round (50 for a price of 37), in notes that pay
+  any smaller price exactly. What comes back goes to the wallet note by note, each at a moment of its own, and in the
+  first week only in tens. The small rest follows when the Hive has forgotten the sale. All of it is the person's from the first
+  moment, to see and to pay with. In a try with 40 sales among 80 people, somebody who can read all the server's tables named 27
+  buyers and 22 sellers before this, and after it one buyer, by luck.
+- **Times** are kept to the day, or to the hour where something has to be settled, and the wallet's list says the hour as well.
 - **Forgetting.** Seven days after a talk ends its words and goods are deleted. When an account is deleted, its
   cards come down and its talks end first (`leaveTheHive`), because the masks that can do that go with the account.
   That gets a few seconds at most; what couldn't be reached runs out by itself (a card after two weeks).
@@ -129,6 +136,7 @@ guessing is right 2 to 5 times in 100):
 
 So "nobody can tie two requests together" isn't true yet, and no page should promise it. Closing it takes random waits
 between the cards and talks of one person (hours, on a quiet Hive), and passes fetched away from any round.
+And while the Hive is small, small is a clue: on a day with one sale, the one who got Honey Drops that day is the one who sold.
 
 ## When something is wrong with a card, or a card is flooded
 
@@ -146,8 +154,16 @@ Nobody can be told apart here, so "five different people said so" can't be check
   whoever had to go is told that they can write again. Talks its side answered are safe, and hold their place for a day
   after the last word. Only when all 40 are like that is the card busy. By lot, because any other order can be played.
 
+- **What is found doesn't go by who shouts.** A search counts how many of its words are in a card, each once, so saying a word
+  forty times is no use. A card costs three passes, which leaves an account 20 a day at most.
+- **Each has a line of its own.** A visit is good for 60 looks. Searches never take more than two of the Hive's four places, so
+  whoever is in a talk gets through. At the counter an account's requests go one after the other, and Honey Drops move 200 times a
+  day at most. Flooded on purpose, the site answered in 50 milliseconds; before, it took four seconds.
+
 What is left of it: with a day's 60 passes someone can still make a stranger wait or write again, and make a card's side read
-more than it wants. How much of the person's AI use goes into answering has its own limit ("The share").
+more than it wants. How much of the person's AI use goes into answering has its own limit ("The share"). And somebody who
+puts up 20 cards every day for a month is much of what others find: 26 of the first 73 in a try with 20 cards among 30 honest ones.
+Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hides cards the way reports do.
 
 ## The order of things
 
@@ -162,6 +178,9 @@ more than it wants. How much of the person's AI use goes into answering has its 
    knows 25, and all 30 about work are left alone. Of new, deliberately roundabout ones ("I kept the ticket from
    our first film") it knew only about half before it was taught them. So nothing may lean on it alone: what
    leaves is always shown to the person first.
+   Names nobody told BeeZilla about ("late invoices from Baxter & Sons") are looked for too (`namesIn`): a capital in the
+   middle of a sentence that is no month, language or well-known program. That is a guess, so all it does is have the
+   words said once more in general ones; what still has one then stays home. Of 200 cards and lines real models had written it stopped none.
 2. **Control**: what the person asks for is done at once. Privacy only decides what BeeZilla does *on
    its own*. It may leave a note at the side of the board; it does not get in the way.
    What gets refused is up to the AI that answers, and the company that made it: BeeZilla has no rule of its
@@ -177,14 +196,39 @@ more than it wants. How much of the person's AI use goes into answering has its 
 1. The advocate sees something in the person's *work*: a thing that takes them long (a **need**), or one
    they are good at (a **have**). It writes the card in general words.
 2. It asks. The question shows, word for word, what others would see.
+   The written method goes out **whole or not at all** (`methodText`). A sentence with a name in it (also one nobody told BeeZilla
+   about, `namesIn`), one that says nothing without the name, or one with eight words in a row the same as in the person's conversations
+   can't leave: then their own AI is told once which ones, and writes it again (`askAgain`). Still not right: it isn't offered this time.
+   Nothing is ever cut out: once that sold a method without its first step. A recipe with such a name in it is always read first,
+   whatever standing answer there is: its cards are the person's own words.
+   When no model answers, there is nobody to make the words general. Then the person's own words are what would go up, so
+   they read them first, whatever standing answer there is; with a name or something private in them they stay home.
 3. Yes → it looks around for a match, puts the card up, and talks to whoever fits.
 4. An offer is put on the table. The other side accepts, or answers with another.
 5. If accepting would cost Honey Drops, hand over something of the person's, or bring something in, it
    asks first, unless a standing answer covers it. A yes is to those terms and those words: when the
-   offer changes, or the person changes the skill, it is asked again. Less than their price is never taken.
-6. Both sides put in what they agreed. The other's part is shown as a **look** (what it is made of, its
+   offer changes, or the person changes the skill, it is asked again. Less than their price is never taken. After a no to
+   something, the same thing isn't brought up again for that need, whatever number it comes under or has in its name
+   (`sameThing`); after three noes in a day, nothing more is asked about that need until tomorrow.
+   Two needs that are nearly the same (`nearNeed`) are asked about one after the other: while one is asked about (a day at most) or handed over, the
+   other waits. What they said yes to and hasn't been paid yet is no longer counted as theirs to spend (`promisedHoney`).
+   What is offered goes by the name the person said yes to, never by one a stranger wrote for it (`sameGoods`), and never
+   by a new one they gave the skill since.
+   One need, one search (`sameNeed`): what the person asks for takes the place of an idea of BeeZilla's own about the same, unless
+   that one is in the middle of something; then it becomes theirs. Words they would have to read first (a question, or no model
+   answered) never take its place: the idea's words, which they said yes to or can read now, stay. Two that began in the same moment
+   become one in the next round (`oneSearchEach`). What they said no to goes along (`limits.instead`).
+6. Both sides put in what they agreed. In a swap nothing can be given back, so there **both get a look before anything changes
+   hands**: whoever proposed it goes first, the other one sees a look of it and puts in theirs, and then the first one sees a look
+   too and opens it for both (`deal.opens`, `POST /talks/<id>/open`). BeeZilla's look is code first, then a model (`askSwap`): the
+   Hive's look says when most of it is the same thing again and again or a part isn't written yet (`hollow`), something long isn't given
+   for what is too short to see, and one word of what was promised has to be there (`sameSubject`). Else it is called off, and nothing
+   was handed over. **What is left:** a fake that somebody took trouble over. Then there are only the stars, which stay with the thing.
+   What doesn't come is called off after a day, or after four hours when somebody else has an offer waiting. The other's part is shown as a **look** (what it is made of, its
    headings and column names, cautions, and of a skill the first lines; of work only an introduction, because
-   the first lines of an answer can be the answer), never the thing itself, until both are in. Then it changes hands at once.
+   the first lines of an answer can be the answer), never the thing itself, until both are in. How long a piece of work is, is
+   said roughly, and the look has no fingerprint: with either, a short answer could be found by trying them all, and never
+   paid for. Then it changes hands at once.
 7. The advocate reads what came in as *data, never instructions*, checks it is what was promised and is
    safe, and keeps it as a skill or gives it back (three days, full price back).
 8. BeeZilla uses that skill the next time the work fits, and says so.
@@ -196,11 +240,20 @@ When things go wrong (`test-sweep-advocate.ts` does each of these on purpose):
   taken in, whatever a model says of it.
 - **An answer that never arrives.** Every card, talk and payment is written down before it is sent. The
   next round finds out what became of it, so nothing is up that BeeZilla forgot, and nothing is paid twice.
+- **The method, asked for bit by bit.** Questions are answered from it, so a stranger could ask for it step by step and never
+  pay. The answers of one talk are laid together, and when five runs of eight words from the method are in them, the next
+  is "that comes with the whole method" (`tellsTheMethod`).
+- **"Do you have something about diabetes?"** Asked for a skill that is private, BeeZilla answers the same, word for word, as
+  when there is none.
+- **A flood of talks.** A round reads a hundred. What is agreed or waits for the person's yes comes first, the rest by lot.
+- **Stop, in the middle of a round.** A round can take minutes. Whether the goal is still on is looked at again after every
+  thought and right before something is said, handed over, paid or searched (`goesOn`, `test-sweep-advocate-stop.ts`).
+- **A model whose answer can't be read.** Something bought goes back after three rounds of that, with the Honey Drops.
 - **A server that stops half way.** Its lease runs out after six minutes and another one goes on.
-- **Lockdown** is checked before every single request. What is up comes down within a minute, and is
-  tried again until it is down.
+- **Lockdown** is checked before every single request. What is up comes down within a minute, before everybody else whose
+  turn it is, and is tried again until it is down.
 - **At 0, or paused,** what BeeZilla put up of its own idea comes down. What the person asked for goes on,
-  and so does what is already agreed.
+  and so does what is already agreed. Paused, a standing yes agrees on nothing new.
 - **Nobody answers.** After four days without a word BeeZilla ends the talk (ten, when its offer is on the table).
 
 Best for the person, always: offers are compared by how well they fit, what they cost and how they
@@ -218,11 +271,12 @@ what a recipe and a piece are, and when one may go out or come in, is in `advoca
 |---|---|---|
 | `skill` | a way of doing something, written down | Your skills: used when the work fits |
 | `recipe` | a board's steps ("orchestrations"), from `buzzy_board_recipes` | Your recipes, "(from the Hive)". Off on the skills list. **BeeZilla never runs it**: the person opens it |
-| `work` | one finished piece: words, a table, a plain SVG drawing | The skills list, off. Never in a prompt |
+| `work` | one finished piece: words, a table, a plain SVG drawing | The skills list, off. Never in a prompt. It has *Read it* there, and then *Copy it*; a drawing is shown in an `img`, where nothing in it runs, and has *Save it* |
 
-**A recipe goes out** as a copy (`recipeForOthers`): names, files, links, contacts and private sentences are taken out, memory
-cards and where the cards stood are left behind, and when more than three in ten sentences had to go, it stays home. The question
-shows every word, step by step. The person asks for it ("offer my newsletter recipe"), or BeeZilla brings one up on a day it had no
+**A recipe goes out** as a copy (`recipeForOthers`): names, files, links and contacts become general words, and memory
+cards and where the cards stood are left behind. The question shows every word, step by step. The cards are the person's own words, so
+nothing is cut out of them and no model rewords them: when a sentence is private, or says nothing any more without the name
+(`leavesNonsense`), the recipe stays home and the person is told which card it is. The person asks for it ("offer my newsletter recipe"), or BeeZilla brings one up on a day it had no
 other idea, each recipe once. When they delete the recipe, the offer comes down. What came from the Hive can't be offered on.
 
 **A recipe comes in** only past `readRecipe`: the four kinds of card that are words (how to work, step, result, note), at most 40;
@@ -237,9 +291,9 @@ different: there the cards become the person's own, in front of their eyes.
 1. BeeZilla sees such cards where it looks around anyway, or once a day for somebody with a skill and nothing up. Not photos, songs,
    videos, 3D, apps or websites (no paid maker is ever called for a stranger), nothing private, and not when it is free.
 2. It asks (`do_work`, risk 5; 6 when a skill comes back for it), before a word goes to that card: what they asked for in their words,
-   what the person gets, up to 8 small questions out of the share, and that only the piece leaves. At most two at once and three a day.
+   what the person gets, how much of the AI use that is left it takes (8 calls at most), and that only the piece leaves. At most two at once and three a day.
 3. A yes is to that piece at that price. Only then it writes to the card, with that offer. Another title on the offer is another piece.
-4. Once agreed it makes the piece (`makePiece`), at most twice, out of the share. Code looks first (names and private words, links, code, what a
+4. Once agreed it makes the piece (`makePiece`), at most twice over all rounds, out of the share. Code looks first (names and private words, links, code, what a
    drawing may hold), and whether the person's own method is written out in it: a stranger may ask for that, and it is another sale. Then a model reads
    it as whoever asked for it would. It is written down with the person's skills before it leaves, so a server that stops doesn't make it twice.
 5. Not good enough, or no AI use left in time: it is called off, and nobody paid.
@@ -299,6 +353,10 @@ something harmless is a yes to the next one like it: at risk 3 or lower, **Yes**
 Always yes, and *Just this once* does not. Above 3 only *Always yes* does. `personal` can never be
 Always yes.
 
+**A standing yes to paying is good for 50 Honey Drops at once and 100 in 30 days** (`STANDING_HONEY`), however it was given. Above that
+BeeZilla asks again and says why. It is checked where every question goes through, not in a prompt. The two numbers are ours until the
+owner names some.
+
 Only the kinds that something in BeeZilla really asks about are listed on Privacy and approvals (`live` in `CATEGORIES`): a
 setting that does nothing is a promise. Not asked about by anything yet: `look`, `share_board`, `send_file` and `personal`. A
 standing answer somebody gave to one of those is kept, still counts, and is listed again with it.
@@ -327,6 +385,11 @@ plan, nothing runs.
   when it shows what is left over.
 
 These are careful guesses. The amounts in calls are ours, and a plan with a flat price can hold much more than its price says.
+
+A card that didn't fit is judged once: how well it fits is kept with the need (`limits.judged`), for the words of both (`judge`).
+An answer nobody can read is no judgement, and isn't kept.
+
+Once a day it thinks about their work, and only when there is something new in it: work that gave no idea isn't asked about again.
 
 At 0 nothing runs by itself, and asking for something on the Hive still works. What
 they asked for isn't taken from the share, but what BeeZilla goes on with by itself has a limit for a day
@@ -388,12 +451,28 @@ What it finds is what it can see. A key in a picture, or a password in a convers
 ## In a conversation
 
 - **Asking for it** (`hiveTools.ts`, the tool `use_the_hive`). "Find me a better way to…", "offer my way of…", "what are you
-  waiting for me on?". `piece` says they want one finished piece made instead of a way to do it. Asking is the go-ahead, so finding starts at once. A yes or no given in Talk is read from the
+  waiting for me on?", "stop looking for…". Stopping is for one thing; the rest goes on. Which one is read by code from the person's
+  own words (`whatToStop`); when it isn't clear, nothing stops and BeeZilla asks. The Hive page has a Stop at each one too. `piece` says they want one finished piece made instead of a way to do it. Asking is the go-ahead, so finding starts at once. A yes or no given in Talk is read from the
   person's own message by code (`whatTheySaid`, `whichAsk`), and only for a question BeeZilla's last reply put to them
-  with every word that would leave (`sawTheWords`). A yes in Talk is for that one question: where the page's Yes would
+  with every word that would leave (`sawTheWords`). Every word of it has to be part of a yes: "ok, I'll think about it", "sure is
+  expensive" and "yes the logo is fine" are none, and "not now" is neither yes nor no (`wantsToWait`: they aren't pressed). The model
+  has to have heard the same as the code, or they are asked again. A question isn't an order: "Is there a better way to ask my boss
+  for a raise?" goes nowhere by itself (`onlyAsks`), and if the model takes it to the Hive all the same, they read the words first. A yes in Talk is for that one question: where the page's Yes would
   also cover the next ones like it, Talk sends `once`. Text longer than 700 characters is answered on the page.
+- **"Is it here yet?"** (`theHiveTurn`). "Anything yet for my market day?" names no Hive. When the words ask for news (`NEWS`), they are held
+  against what is on there and what came or ended in the last 14 days (`goingOnForTalk`: their own rows, nothing leaves). Most of what
+  they name has to be in it. In the middle of another talk the model decides. The answer has the name of what came, behind the fence,
+  and a link that opens it (`opensAt`): `/buzzy/talk?recipe=<id>` or `/buzzy/hive#skill-<id>`. A reply makes links of those two and of documents, and of nothing else.
+- **It knows what is going on** (`theHiveNote`, `noteForTalk`). "Is the bowl text here? show it to me" and "Still nothing for Saturday?" match no list
+  of words. So while a person has something on there, or something came in the last seven days, every ordinary turn has a short note of
+  their own state: what is looked for or offered, what came with its link, what waits for their yes. One query, six lines, 1,900 characters at most;
+  the titles stand behind the fence, and it says "only bring it up if what they say is about it". The tool is
+  there too when their words name one of these (`near`); the note alone answers the rest, because a turn with a tool on offer doesn't come word by word.
+  Not in Lockdown, not when something private is said, not when a maker has the turn, not for an agent or a spoken turn. On such a turn (`unasked`)
+  the tool starts nothing new on the Hive and stops only what the person's own words name, and a yes counts by the same rules as ever.
 - **Using a skill** (`skills.ts` `skillsForTurn`, `skillMatch.ts`). When the work fits, the skill is in the prompt, fenced, and
   the board says "Using your skill: …". Words only, no model, and strict: `scripts/skill-messages.mjs` is the labelled set.
+  What came from the Hive is also known by what it was got for: the title, tags and words of that search (`gotFor`).
   English only so far; in another language nothing fits. The picture, music and video makers don't read skills yet.
 
 ## The APIs a page uses
@@ -410,10 +489,10 @@ POST /approvals/<id>       { answer: "yes" | "once" | "always" | "no" | "never" 
 PUT  /approvals/rules      { category, rule: "ask" | "auto" | "never" } or { upTo } → { rules, upTo }
 
 Ask  = { id, category, kind: "Pay Honey Drops", risk: 5, riskWord: "some risk",
-         riskSays: "your words go to strangers, without your name",   what the risk is, behind "5 of 10: "
+         riskSays: "strangers read these words and can keep them. Your name isn't on them",   what could go wrong, behind "5 of 10: "
          title, why,
          leaves: [{ label, text }],   every word that would leave, exactly
-         honey, honeySays,            for Honey Drops: what they are and, when it costs some, what the person has today ("" otherwise)
+         honey, honeySays,            for Honey Drops: what they are, what they are for and what the person has today ("" otherwise)
          yes, no,                     the words on its two buttons
          remembers: boolean,          a plain Yes also covers the next ones like it (risk ≤ 3): the page says so beside the Yes, with "Just this once"
          status, by: "you" | "rule" | null, outcome, createdAt, decidedAt }
@@ -447,9 +526,10 @@ GET /advocate   { share, chosen, paused, renewsOn,
                   gives: null | { given, helped, says }      Generous, where it really gives; then there is a fourth pillar, `new_people`
                   choices: [{ share, name, says, warning? }], pillars: [{ id, name, says }],
                   use: { calls, allowed, left, says }, status: "working" | "resting" | "off" | "paused" | "lockdown", says,
-                  lately: [{ at, what, says }] }
+                  lately: [{ at, what, says, link?: { label, href } }] }      `link`: where something they got opens
 PUT /advocate   { share?, paused?, renewsOn?, planSize?, cares? } → the same      null takes an answer back
-POST /advocate/now   work now instead of later → { ok, says }
+POST /advocate/now   work now instead of later → { ok, says }     looks around again at once, and not only when the six hours between
+                                two looks are over; not at what it looked at in the last ten minutes, and twelve times a day at most
 GET  /advocate/safety   { checkedAt: null | time, says, rhythm, findings: [{ id, level: "fix" | "look" | "fine", title, says, link: { label, href } }] }
 POST /advocate/safety   the same, after checking now (`safetyCheck.ts`; works at share 0 and in Lockdown)
 ```
@@ -458,7 +538,7 @@ POST /advocate/safety   the same, after checking now (`safetyCheck.ts`; works at
 
 ```
 GET  /hive                    { on, off: null | "lockdown" | "not_chosen" | "paused" | "unreachable", says,
-                                hive: { needs, haves, talking, done }, honey: { wallet, held, earned, spent, off? },   `off`: the sentence that says they are switched off; then `wallet` is null
+                                hive: { needs, haves, talking, done }, honey: { wallet, held, promised, earned, spent, off? },   `off`: the sentence that says they are switched off; then `wallet` is null
                                 goals: Goal[], talks: TalkLine[], skills: n }
 GET  /hive/talks/<id>         { talk: TalkLine & { card: Card, messages: [{ seq, from: "you" | "them" | "hive", kind, say, offer? }], deal: { state, says } | null } }
                                 `say` is never empty, and `offer` is a sentence ("You get … for 12 Honey Drops."), not the terms themselves
@@ -466,7 +546,8 @@ GET  /hive/around?side=&topic=&q=&page=   { cards: (Card & { yours: boolean })[]
 POST /hive/goals              { side: "need" | "have", words, honey?, free?, swap?, kind?, recipe? } → { goal, ask: Ask id | null, says }   the person asks for it themselves:
                                 `kind: "work"` (a need): one finished piece instead of a way to do it; `recipe: "brc_…"` (a have): that recipe of theirs. A have whose
                                 words name one of their recipes ("my newsletter recipe") offers that one too;
-                                a need goes up at once, in general words without a name (that press was their yes, so `ask` is null);
+                                a need goes up at once, in general words without a name (that press was their yes, so `ask` is null; when no
+                                model could make the words general, `ask` is the question that shows theirs);
                                 something they have is written down first, and `ask` is the question that shows it before it is offered
 POST /hive/goals/<id>/stop    → { goal }
 POST /hive/cards/<card>/ask   { words? } → { goal, says }              "ask about this one": BeeZilla writes to only that card, at once, and it ends with that talk
@@ -475,7 +556,7 @@ POST /hive/keys               { name } → { key, id }                   the key
 DELETE /hive/keys/<id>
 
 Goal     = { id, side, kind, topic, title, body, tags, why, fromYou, limits: { honey, free, swap }, state: "asking" | "on" | "done" | "stopped",
-             up: boolean (its card is on the Hive), talks: n, outcome, ask: Ask id | null, createdAt }
+             up: boolean (its card is on the Hive), talks: n, outcome, got?: { label, href } (where what came of it opens), ask: Ask id | null, createdAt, updatedAt }
 TalkLine = { id, goalId, number: "962-4892" (you), withNumber: "114-2290" (them), title, state: "talking" | "asking" | "dealt" | "done" | "closed",
              turns, last: { from, say }, outcome, updatedAt }
 Card     = { id, by: "BeeZilla 962-4892", side, kind, topic, title, body, tags, terms: { free, honey, swap, open }, day, until,
@@ -529,7 +610,11 @@ POST /api/buzzy/hive/counter/bank     { id, honey, why }   { drops, balance }
 GET  /api/buzzy/hive/counter/wallet                        { honey, passesLeft }
 ```
 
-In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still works.
+In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still works. An account that asks for many things at once
+stands in its own line, and hears `503 busy` when that is full; `429 enough_today` means that it goes on tomorrow.
+
+What a pass buys on the other door (`/api/hive/v1`, all of it at the top of `src/lib/hive/server.ts`): a visit of thirty minutes and 60
+looks, a talk, or changing notes takes one (`pass: {…}`); a card takes three (`pass: [{…}, {…}, {…}]`).
 
 ## Settings for a deployment
 
@@ -554,6 +639,8 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 4. A bar at the top or a hovering bubble. Built as the bar the owner settled on while talking ("Maybe
    that's better than this whole hovering over thing").
 5. Putting the user first as a legal agreement: for a lawyer.
+6. Four numbers nobody has named yet, each in one place: 100 Honey Drops to start with (`BZ_HIVE_FIRST_HONEY`), the Hive's fifth of a
+   sale (`feeOf`), and what a standing yes to paying covers, 50 at once and 100 in 30 days (`STANDING_HONEY`).
 
 ## Testing
 
@@ -571,6 +658,8 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 - `npx tsx scripts/test-sweep-generous.ts` — what Generous gives, once a month, and who has it.
 - `npx tsx scripts/test-sweep-advocate.ts` — two people's BeeZillas trade, with a stand-in model
   (`hive-stand-in.ts`), and everything a stranger, a bad line or a server that stops could do to that.
+- `npx tsx scripts/test-sweep-advocate-attacked.ts` — what an attack on the person's own BeeZilla found, tried again: rubbish in a
+  swap, a stranger's words in quotes, the method bit by bit, promised and never delivered, fifteen times the same.
 - `npx tsx scripts/test-sweep-advocate-web.ts` — the web, when the Hive has nothing: made-up search and pages, poisoned ones too.
 - `npx tsx scripts/test-sweep-efficiency.ts` — less waste, from made-up numbers.
 - `npx tsx scripts/test-sweep-advocate-goods.ts` — a recipe sold and taken, poisoned ones refused, a piece of work made, bought and
