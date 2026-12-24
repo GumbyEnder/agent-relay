@@ -47,6 +47,7 @@ const sentAway = async () => {
   for (let i = 0; i < 400; i += 1) {
     const [pass] = await S.takePasses(sql, HAL, hal, 1);
     await hal.startTalk(S.newMask(), pass!, id, "Hello, is this one still free? I'd like it.");
+    await sql`UPDATE hive_talks SET moved = moved - interval '1 hour' WHERE card = ${id} AND status = 'closed'`; // each comes in an hour of its own, so it gets a place
     if (((await sql<{ status: string }>`SELECT status FROM hive_talks WHERE id = ${now.id}`)[0])!.status === "closed") return i;
     await sql`DELETE FROM hive_passes_given`; // so many in one day are only for this test
   }
@@ -73,6 +74,32 @@ await sql`UPDATE buzzy_advocate_talks SET outcome = 'It ended without a deal.' W
 await sql`DELETE FROM buzzy_advocate_talks WHERE user_id = ${BEA} AND outcome = ${A.WAS_FULL} AND id <> (SELECT id FROM buzzy_advocate_talks WHERE user_id = ${BEA} AND outcome = ${A.WAS_FULL} LIMIT 1)`;
 await hoursLater(); await look();
 check("one that ended without a deal isn't begun again", (await hers()).length === 2, (await hers()).map((t) => [t.state, t.outcome]));
+
+// Three hundred agents wrote to one free thing at the same moment, again and again, and pushed each other out so fast that nobody was ever answered.
+{
+  const crowd = S.newMask();
+  const wanted = await hal.putUp(crowd, await S.takePasses(sql, HAL, hal, 3) as never, { side: "have", kind: "skill", topic: "writing", title: "What everybody wants", body: "Free for anybody who asks.", tags: [], terms: { free: true, honey: null, swap: null }, days: 14 } as never) as { id?: string; card?: { id: string } };
+  const at = wanted.card?.id ?? wanted.id!;
+  let placed = 0; const N = 400;
+  for (let i = 0; i < N; i += 1) {
+    const [p] = await S.takePasses(sql, HAL, hal, 1);
+    const t = (await hal.startTalk(S.newMask(), p!, at, "Is it still free?")) as { talk: { status: string } };
+    if (t.talk.status === "talking") placed += 1;
+    if (i % 20 === 19) await sql`DELETE FROM hive_passes_given`;
+  }
+  // Forty got in at once. After that the n-th to come has a chance of 40 in n: about 92 more in 360, and not 360.
+  check("of 400 who come in one hour few push somebody out, and the later the fewer", placed - LIMITS.talksPerCard > 50 && placed - LIMITS.talksPerCard < 145, placed);
+  const open = async () => Number((await sql<{ n: number }>`SELECT count(*) AS n FROM hive_talks WHERE card = ${at} AND status = 'talking'`)[0]!.n);
+  check("and the card stays as full as it may be", (await open()) === LIMITS.talksPerCard);
+  // Whoever has a place now keeps it long enough: of the next thirty at most a few get one.
+  const had = new Set((await sql<{ id: string }>`SELECT id FROM hive_talks WHERE card = ${at} AND status = 'talking'`).map((x) => x.id));
+  for (let i = 0; i < 30; i += 1) { const [p] = await S.takePasses(sql, HAL, hal, 1); await hal.startTalk(S.newMask(), p!, at, "And now?"); if (i % 20 === 19) await sql`DELETE FROM hive_passes_given`; }
+  const still = (await sql<{ id: string }>`SELECT id FROM hive_talks WHERE card = ${at} AND status = 'talking'`).filter((x) => had.has(x.id)).length;
+  check("so its side has time to answer them", still >= 30, still);
+  await sql`UPDATE hive_talks SET moved = moved - interval '1 hour' WHERE card = ${at}`;
+  let next = 0; for (let i = 0; i < 6; i += 1) { const [p] = await S.takePasses(sql, HAL, hal, 1); if (((await hal.startTalk(S.newMask(), p!, at, "It is an hour later.")) as { talk: { status: string } }).talk.status === "talking") next += 1; }
+  check("in the next hour everybody has a good chance again", next >= 4, next);
+}
 check("a card still holds as many as before", Number((await sql<{ n: number }>`SELECT count(*) AS n FROM hive_talks WHERE card = ${id} AND status = 'talking'`)[0]!.n) === LIMITS.talksPerCard);
 
 console.log(failed ? `\n${failed} failed` : "\nall passed");

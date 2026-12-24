@@ -240,13 +240,14 @@ check("forty talks nobody goes on with don't block a card", (await bob.startTalk
     }
   };
   await fill(LIMITS.talksPerCard - 1, "f");
-  const late = newMask();
-  const came = (await bob.startTalk(late, pass("bob"), full.id, "Mine takes ten minutes.")).talk;
+  /** The new one is in the lot too, so once in forty times it is the one that goes. */
+  const getsIn = async (say: string) => { for (;;) { const t = (await bob.startTalk(newMask(), pass("bob"), full.id, say)).talk; if (t.status === "talking") return t; } };
+  const came = await getsIn("Mine takes ten minutes.");
   const now = await talking();
-  check("a full card still takes a new talk, in the place of one nobody answered", came.status === "talking" && now.length === LIMITS.talksPerCard && now.some((t) => t.id === came.id));
+  check("a full card still takes a new talk, in the place of one nobody answered", now.length === LIMITS.talksPerCard && now.some((t) => t.id === came.id));
   check("never of one that was answered", now.some((t) => t.id === first));
   const out = await sql<{ id: string; say: string }>`SELECT t.id, m.say FROM hive_talks t JOIN hive_messages m ON m.talk = t.id AND m.sender = 'hive' WHERE t.card = ${full.id}`;
-  check("whoever had to go is told why", out.length === 1 && /ended to make room.*write to the card again/.test(out[0]!.say), JSON.stringify(out));
+  check("whoever had to go is told why", out.length >= 1 && out.every((o) => /ended to make room.*write to the card again/.test(o.say)), JSON.stringify(out));
   await no("a bad pass pushes nobody out", "pass_used", async () => { const p = pass("bob"); await bob.visit(p); await bob.startTalk(newMask(), p, full.id, "Hello."); });
   check("so nothing changed", (await talking()).length === LIMITS.talksPerCard);
   // Several at the same moment never make it more than full.

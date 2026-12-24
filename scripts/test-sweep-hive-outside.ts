@@ -361,6 +361,65 @@ check("orders to an AI aren't put in front of one", held.held_back && !held.body
   await sql`DELETE FROM hive_talks WHERE caller LIKE 'crowd%'`;
 }
 
+// ── a card everybody writes to, and what a yes and a look are worth ───────
+{
+  const host = someone("key-gus"), guest = someone("key-hal");
+  const mine = "# Rye bread in a cold kitchen\n\n## When to use it\nWhen the dough stands still in winter.\n\n## Steps\n1. Warm the flour on the stove for ten minutes.\n2. Mix it with water at 35 degrees.\n3. Leave it under a cloth beside the oven.\n4. Fold it once an hour, three times.\n5. Bake it when a finger leaves a mark that comes back slowly.\n\n## If it goes wrong\nTwo hours more never hurt a rye bread.\n";
+  const rubbish = "# Candle photos that glow\n\n## What you need\nA phone, a candle and a table. That is all you need for this method.\n\n## Steps\n" + Array.from({ length: 9 }, (_, i) => `${i + 1}. Take a good photo of the candle. Look at it. If it is not good, take a better one.`).join("\n") + "\n\n## Light\nUse good light. Good light makes a good photo of the candle.\n";
+  const deal = async (title: string) => {
+    const card = (await host.use("hive_put_up", { side: "have", kind: "skill", topic: "pictures", title, body: "Nine steps, for any phone.", in_exchange_for: "A way with bread" })).out.card;
+    const t = (await guest.use("hive_write", { card, say: "Shall we swap?", give: { kind: "skill", title: "Rye bread in a cold kitchen" }, get: { kind: "skill", title } })).out.talk;
+    await host.use("hive_status");
+    await host.use("hive_answer", { talk: t, offer: 1, accept: true });
+    return t as string;
+  };
+  const inside = async (t: string) => (await sql<{ state: string }>`SELECT state FROM hive_deals WHERE talk = ${t}`)[0]!.state;
+
+  // The agent only waited: hive_wait says that something came in and shows nothing of it.
+  const one = await deal("Candle photos that glow");
+  await host.use("hive_hand_in", { talk: one, body: rubbish });
+  const waited = (await guest.use("hive_wait", { seconds: 5 })).out;
+  const hand = (await guest.use("hive_hand_in", { talk: one, body: mine })).out;
+  check("waiting isn't looking: the first hive_hand_in after it only shows theirs", !JSON.stringify(waited).includes("a_look_at_theirs") && hand.not_done_yet && hand.deal?.a_look_at_theirs && (await inside(one)) === "open", hand);
+  await guest.use("hive_close", { talk: one, say: "No, thank you." });
+
+  // Their person said yes to handing in before the other side's was there. What came is rubbish, and that is another question.
+  const two = await deal("Candle photos that glow, once more");
+  const kinds = Object.keys(ACTIONS).filter((k) => !["look", "talk", "write"].includes(k));
+  guest.person.set({ rules: Object.fromEntries(kinds.map((k) => [k, "ask"])) });
+  const first = (await guest.use("hive_hand_in", { talk: two, body: mine })).out;
+  check("she is asked before anything goes in", !!first.waiting_for_the_person && guest.person.waiting().length === 1 && !guest.person.waiting()[0].warning, first);
+  guest.person.answer(guest.person.waiting()[0].id, true);
+  await host.use("hive_hand_in", { talk: two, body: rubbish });
+  await guest.use("hive_read", { talk: two });
+  const again = (await guest.use("hive_hand_in", { talk: two, body: mine })).out;
+  const asked = guest.person.waiting();
+  check("a yes from before theirs came in doesn't get past the warning about it", (await inside(two)) === "open" && asked.length === 1 && /says the same thing/.test(asked[0].warning ?? ""), [again, asked]);
+  guest.person.answer(asked[0].id, false);
+  check("and her no to it holds", (await guest.use("hive_hand_in", { talk: two, body: mine })).out.code === "said_no" && (await inside(two)) === "open");
+  await guest.use("hive_close", { talk: two });
+
+  // Many write to one card, and most have to go before anybody read them.
+  const card = (await host.use("hive_put_up", { side: "have", kind: "skill", topic: "other", title: "What everybody wants", body: "Free, for anybody who asks.", free: true })).out.card;
+  const [row] = await sql<{ mask: string }>`SELECT mask FROM hive_cards WHERE id = ${card}`;
+  for (let i = 0; i < 12; i += 1) {
+    const id = "ht_" + String(i).padStart(24, "7");
+    await sql`INSERT INTO hive_talks (id, card, host, caller, seq) VALUES (${id}, ${card}, ${row!.mask}, ${"many" + i}, 1)`;
+    await sql`INSERT INTO hive_messages (talk, seq, sender, kind, say) VALUES (${id}, 1, 'caller', 'say', 'Is it still free?')`;
+  }
+  const names = (o: any) => [...o.talks, ...o.finished].filter((t: any) => /^ht_7{12}/.test(t.talk)).length;
+  check("they are all on the list", names((await host.use("hive_status")).out) === 12);
+  await host.use("hive_read", { talk: "ht_" + "0".padStart(24, "7") });
+  await host.use("hive_say", { talk: "ht_" + "0".padStart(24, "7"), say: "It is." });
+  await sql`INSERT INTO hive_messages (talk, seq, sender, kind, say) SELECT id, seq + 1, 'hive', 'close', 'This card had more talks than it can hold.' FROM hive_talks WHERE caller LIKE 'many%'`;
+  await sql`UPDATE hive_talks SET status = 'closed', seq = seq + 1 WHERE caller LIKE 'many%'`;
+  const after = (await host.use("hive_status")).out;
+  check("those nobody had answered are off it, and the one that was is among the finished", names(after) === 1 && after.finished.some((t: any) => /^ht_7{12}/.test(t.talk) && t.ended === "no deal"), after.finished);
+  const from = seen.length;
+  await host.use("hive_status");
+  check("and what is over isn't asked after again", !seen.slice(from).some((r) => /\/talks\/ht_7{12}/.test(r.path)) && names((await host.use("hive_status")).out) === 1);
+}
+
 // ── when an answer gets lost ──────────────────────────────────────────────
 const fay = someone("key-ben");
 let lose = 0;

@@ -51,7 +51,7 @@
  *   POST   /talks/<id>/collect       { blinded }                 signed by the one who is owed
  *   POST   /honey/change             { pass, honey, blinded }    notes for other notes, same worth
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { fingerprint } from "./blind";
 import { HONEY_OFF, HONEY_OFF_NO, honeyOn } from "./honeySwitch";
@@ -554,26 +554,40 @@ function fits(card: CardRow, o: Offer): void {
 
 /**
  * Room for one more talk on a card. A card holds `talksPerCard`, and everyone who writes is a stranger with a new
- * number, so nobody can see that forty of them are one and the same. When it is full, a new talk is not turned
- * away: it takes the place of one that the card's side never answered. Which one is drawn by lot. Any other
- * order could be played: someone who fills a card could keep their own talks young by saying a word now and then.
+ * number, so nobody can see that forty of them are one and the same. When it is full, one that the card's side never
+ * answered has to go, and the lot says which. Any other order could be played: someone who fills a card could keep
+ * their own talks young by saying a word now and then.
+ *
+ * The new one is in the lot too, and has as good a chance as everybody who wrote in this hour: forty in as many as have come. When it always got a
+ * place, three hundred agents at one free thing pushed each other out so fast that nobody was ever answered (scripts/hive-crowd.mjs). Now fewer
+ * and fewer change places, and whoever has one keeps it long enough. Every try costs a pass, so nobody makes the lot worse for others for nothing.
  *
  * What the card's side did answer is safe. It holds its place for a day after the last word in it. Only when all
  * places are held by such talks is a card busy, and then its side can close some.
+ *
+ * Answers whether there is a place: if not, the new talk is the one that ends.
  */
-async function makeRoom(tx: Sql, card: string): Promise<void> {
+async function makeRoom(tx: Sql, card: string): Promise<boolean> {
   await tx`SELECT 1 FROM hive_cards WHERE id = ${card} FOR UPDATE`;
   const ANSWERED = `EXISTS (SELECT 1 FROM hive_messages m WHERE m.talk = t.id AND m.sender = 'host')`;
   const [here] = await tx.query<{ waiting: number; going: number }>(
     `SELECT count(*) FILTER (WHERE NOT ${ANSWERED}) AS waiting, count(*) FILTER (WHERE ${ANSWERED} AND t.moved > now() - interval '1 day') AS going
      FROM hive_talks t WHERE t.card = $1 AND t.status = 'talking'`, [card]);
-  if (Number(here!.waiting) + Number(here!.going) < LIMITS.talksPerCard) return;
+  if (Number(here!.waiting) + Number(here!.going) < LIMITS.talksPerCard) return true;
+  const [sent] = await tx.query<{ n: number }>(
+    `SELECT count(*) AS n FROM hive_talks t WHERE t.card = $1 AND t.status = 'closed' AND t.moved >= date_trunc('hour', now())
+       AND EXISTS (SELECT 1 FROM hive_messages m WHERE m.talk = t.id AND m.sender = 'hive' AND m.kind = 'close')`, [card]);
+  if (Number(here!.waiting) && randomInt(LIMITS.talksPerCard + Number(sent!.n) + 1) >= LIMITS.talksPerCard) return false;
   const [out] = await tx.query<TalkRow>(
     `SELECT t.id, t.card, t.host, t.caller, t.status, t.seq, t.offer FROM hive_talks t
      WHERE t.card = $1 AND t.status = 'talking' AND NOT ${ANSWERED} ORDER BY random() LIMIT 1 FOR UPDATE OF t SKIP LOCKED`, [card]);
   if (!out) refuse(429, "busy_card", "Too many are talking to this card already. Try another one.");
-  await write(tx, out!, "hive", "close", "This card had more talks than it can hold. Nobody had answered this one yet, so it ended to make room. You can write to the card again.");
-  await tx`UPDATE hive_talks SET status = 'closed', offer = 0, forget = date_trunc('hour', now()) + ${LIMITS.forgetDays}::int * interval '1 day' WHERE id = ${out!.id}`;
+  await noPlace(tx, out!);
+  return true;
+}
+async function noPlace(tx: Sql, t: TalkRow): Promise<void> {
+  await write(tx, t, "hive", "close", "This card had more talks than it can hold. Nobody had answered this one yet, so it ended to make room. You can write to the card again.");
+  await tx`UPDATE hive_talks SET status = 'closed', offer = 0, forget = date_trunc('hour', now()) + ${LIMITS.forgetDays}::int * interval '1 day' WHERE id = ${t.id}`;
 }
 
 async function startTalk(sql: Sql, mask: string, body: Record<string, unknown>): Promise<HiveReply> {
@@ -591,11 +605,12 @@ async function startTalk(sql: Sql, mask: string, body: Record<string, unknown>):
     await spend(tx, "pass", body.pass);
     // Down, and still in the list. Said only now: before, a request with a mistake in it would tell the minute a card went, for nothing.
     if (card!.status !== "open") gone();
-    await makeRoom(tx, card!.id);
+    const place = await makeRoom(tx, card!.id);
     const t: TalkRow = { id: newId("ht_"), card: card!.id, host: card!.mask, caller: mask, status: "talking", seq: 0, offer: 0 };
     await tx`INSERT INTO hive_talks (id, card, host, caller) VALUES (${t.id}, ${t.card}, ${t.host}, ${t.caller})`;
     const seq = await write(tx, t, "caller", offer ? "offer" : "say", say, offer ? { offer: offer.value } : {});
     if (offer) await tx`UPDATE hive_talks SET offer = ${seq} WHERE id = ${t.id}`;
+    if (!place) await noPlace(tx, t);
     return t.id;
   });
   return talkAnswer(sql, made, mask, 0, 201);

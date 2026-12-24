@@ -5,7 +5,7 @@
  *
  * Run: npx tsx scripts/test-sweep-advocate-swaps.ts
  */
-import { A, METHOD, answer, approvalsRoute, check, end, freshPasses, goods, hivePersonRoute, offers, person, round, sql, stranger } from "./hive-attack-kit";
+import { A, METHOD, answer, approvalsRoute, check, end, freshPasses, goods, hivePersonRoute, offers, person, round, saveSkill, sql, stranger } from "./hive-attack-kit";
 import { listSkills } from "../src/lib/buzzy/skills";
 
 const none = new URLSearchParams();
@@ -56,6 +56,8 @@ for (let i = 0; i < 4; i += 1) {
   else {
     check(`${i}: what he has already isn't swapped for again`, last.state === "void" && (await got(WES)).length === 1, last.state);
     check(`${i}: and that is no news for the bar`, (await news(WES)) === null, await news(WES));
+    const bye = (await REX.hive.talk(again.mask, again.id)).messages.filter((m: { from: string; kind: string }) => m.from === "host" && m.kind === "close").at(-1)?.say;
+    check(`${i}: the other side hears what it hears whenever something isn't taken, and not that he has it`, bye === "This isn't what we agreed on, so I'd rather not.", bye);
   }
 }
 {
@@ -72,15 +74,51 @@ for (let i = 0; i < 4; i += 1) {
   check("whatever the order, it is one thing, and told as one", (await got(IVY)).length === 1 && came?.says === "It's here: “Cutting out backgrounds”.", came);
 }
 {
-  // The other side saw it first, and says so.
-  const TOM = await person("tom_twice", "Tom Avery");
+  // The other side saw it first and let one of the two go.
+  const TOM = await person("tom_twice", "Tom Avery"), offer = (title: string) => ({ host: goods(title), caller: goods("Cutting out backgrounds", "Five steps with checks") });
+  const last = async () => (await sql<{ what: string; says: string }>`SELECT what, says FROM buzzy_advocate_log WHERE user_id = ${TOM} ORDER BY id DESC LIMIT 1`)[0];
   await freshPasses();
   const g = await offers(TOM, "Clean product photos with a phone", 40);
-  const t = await REX.write(g.card!, "Swap?", { host: goods(g.title), caller: goods("Cutting out backgrounds", "Five steps with checks") });
-  await round(TOM); await answer(TOM, "swap"); await round(TOM);
-  await REX.hive.close(t.mask, t.id, "We have agreed on this same swap twice, so let us leave it at the other one.");
+  const [one, two] = [await REX.write(g.card!, "Swap?", offer(g.title)), await REX.write(g.card!, "Swap?", offer(g.title))];
+  await round(TOM); await answer(TOM, "swap"); await answer(TOM, "swap"); await round(TOM);
+  await REX.hive.close(two.mask, two.id, "I'd rather not after all.");
   await round(TOM);
-  const line = (await sql<{ what: string; says: string }>`SELECT what, says FROM buzzy_advocate_log WHERE user_id = ${TOM} ORDER BY id DESC LIMIT 1`)[0];
-  check("the other side let the second one go: he can read that, and it is no news", line?.what === "twice" && /the same swap a second time, so they let this one go/.test(line.says) && (await news(TOM)) === null, [line, await news(TOM)]);
+  check("the other side let the second one go: he can read that, and it is no news", (await last())?.what === "twice" && /the same swap a second time, so they let this one go/.test((await last())!.says) && (await news(TOM)) === null, [await last(), await news(TOM)]);
+  // And now the only one there is. A stranger who never delivers used BeeZilla's own words for "twice", and Tom read that all was well.
+  await REX.hive.close(one.mask, one.id, "We have agreed on this same swap twice, so let us leave it at the other one.");
+  await round(TOM);
+  check("with nothing else on its way it is called what it is, whatever they say", (await last())?.what === "called_off" && (await news(TOM))?.good === false, [await last(), await news(TOM)]);
+}
+{
+  // A colleague hands in a text that Wes wrote for himself and that was never on the Hive. His number must not be the one that answers differently.
+  const heard: string[] = [];
+  for (const [who, name, has] of [["wes_own", "Wes Harlan", true], ["quin_own", "Quin Marlow", false]] as const) {
+    const P = await person(who, name); await freshPasses();
+    if (has) await saveSkill(sql, P, { title: "Friday handover", about: "For our desk", body: CUTTING, source: "yours", topic: "planning", words: "handover desk" });
+    const g = await offers(P, "Clean product photos with a phone", 40);
+    const t = await REX.write(g.card!, "Swap?", { host: goods(g.title), caller: goods("Cutting out backgrounds", "Five steps with checks") });
+    await round(P); await answer(P, "swap"); await round(P);
+    await REX.hive.putGoods(t.mask, t.id, { kind: "skill", body: CUTTING });
+    await round(P); await round(P);
+    heard.push((await REX.hive.talk(t.mask, t.id)).talk.deal!.state);
+  }
+  check("that he has written the very same thing himself is told to nobody", heard.join() === "open,open", heard);
+}
+{
+  // Two finished pieces from two people, with the same headings and about as long as each other. Of a piece a look says no more than that.
+  const PIA = await person("pia_two", "Pia Lund"), MAX = await stranger("max_two");
+  const piece = (about: string) => `# Welcome\n${about}\n\n# What we talk about\n${Array.from({ length: 4 }, (_, n) => `${n + 1}. ${about.split(" ").slice(n * 3, n * 3 + 9).join(" ")}, and who does it by when`).join("\n")}\n\n# Who does what\n- ${about.split(" ").slice(4, 16).join(" ")}\n- ${about.split(" ").slice(12, 24).join(" ")}\n\n# Next time\n${about.split(" ").slice(20, 40).join(" ")}\n`;
+  const [GARDEN, AID] = [piece("Good to have you all here. This evening is about the beds along the fence, the water barrel and the seeds for spring, and we stop at nine because the shed gets cold; there is soup in the big pot for whoever stays and helps to carry the chairs back in."),
+    piece("Thank you for coming out tonight. We practise what to do when somebody falls and stays down, how to call for help and how to press on a chest, and we take a break after an hour with tea; nobody needs to know anything yet, only to want to try it once here.")];
+  await freshPasses();
+  const g = await offers(PIA, "Clean product photos with a phone", 40);
+  const work = (title: string) => ({ host: goods(g.title), caller: { goods: { kind: "work" as const, title, about: "Four parts, one page" } } });
+  const t1 = await REX.write(g.card!, "An agenda. Swap?", work("Agenda for a garden club's evening")), t2 = await MAX.write(g.card!, "An agenda. Swap?", work("Agenda for a first aid evening"));
+  await round(PIA); await round(PIA); await answer(PIA, "swap"); await answer(PIA, "swap"); await round(PIA);
+  await REX.hive.putGoods(t1.mask, t1.id, { kind: "work", body: GARDEN }); await MAX.hive.putGoods(t2.mask, t2.id, { kind: "work", body: AID });
+  await round(PIA); await round(PIA);
+  for (const [who, t] of [[REX, t1], [MAX, t2]] as const) if ((await who.hive.talk(t.mask, t.id)).talk.deal?.opens === "caller") await who.hive.openBoth(t.mask, t.id);
+  await round(PIA); await round(PIA);
+  check("two finished pieces that look alike are two", (await got(PIA)).length === 2, await got(PIA));
 }
 await end(/Wes|Harlan|Tom\b|Avery|Ivy|Marlowe|people\.example/);

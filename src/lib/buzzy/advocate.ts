@@ -524,11 +524,15 @@ export function alike(a: string, b: string, least = 1): boolean {
 /** Words that say how somebody wants something, not what it is. */
 const HOW = /^(?:that|this|with|from|into|your|their|need|want|work|working|make|making|easier|easy|better|faster|quick|quicker|quickly|simple|simpler|ready|follow|method|recipe|every|less|more|time|some|somebody|someone|good)$/;
 type Named = { title: string; tags: string[] };
-const SAYS_NO_THING = new RegExp("^(?:an?|the|my|our|your|their|for|of|to|in|on|at|and|or|is|are|be|me|it|its|do|does|doing|get|getting|way|ways|with|by|as|from|into|up|out|that|this|how" +
-  // "Posters that can be read from across the road" (BeeZilla's idea) and "A way to make posters people can read from the road" (hers, twenty seconds later).
-  "|can|could|will|people|person|anyone|anybody|everyone|everybody|others?|across|over|under|through|between|about|around|near|along|off|using)$");
+const SAYS_NO_THING = /^(?:an?|the|my|our|your|their|for|of|to|in|on|at|and|or|is|are|be|me|it|its|do|does|doing|get|getting|way|ways|with|by|as|from|into|up|out|that|this|how)$/;
+/**
+ * Turns of phrase that say nothing either: "Posters that can be read from across the road" (BeeZilla's idea) and "A way to make posters people can read from
+ * the road" (hers, twenty seconds later) are one. As a turn of phrase only: when "people", "around" and "across" counted for nothing by themselves,
+ * photographing people and photographing food were one thing, and she lost the offer she had said yes to.
+ */
+const TURNS_OF_PHRASE = /\b(?:that |which )?(?:people|anyone|anybody|everyone|everybody|others) (?:can|could|will)\b|\bthat (?:can|could|will)\b|\bfrom across\b/g;
 /** Every word that says something, the short ones too: gym, bar, dog, cat, 10, C# and C++. */
-const everyWord = (s: string): Set<string> => new Set((s.toLowerCase().match(/[\p{L}\p{N}]+[+#]*/gu) ?? []).filter((w) => !SAYS_NO_THING.test(w) && !HOW.test(w)).map((w) => (w.length > 3 ? w.replace(/s$/, "") : w)));
+const everyWord = (s: string): Set<string> => new Set((s.toLowerCase().replace(TURNS_OF_PHRASE, " ").match(/[\p{L}\p{N}]+[+#]*/gu) ?? []).filter((w) => !SAYS_NO_THING.test(w) && !HOW.test(w)).map((w) => (w.length > 3 ? w.replace(/s$/, "") : w)));
 /** The front of a title, that names what is wanted: “A weekly menu” of “A weekly menu for a small bakery”. */
 const whatFor = (title: string): string => title.replace(/^(?:how to|(?:an? |the |some )?(?:[\w-]+ )?ways? (?:to|of|for)|help (?:with|to)|tips (?:for|on))\s+/i, "").split(/\s(?:for|to|of|in|on|at|with|from|by|that|which|who|when|where|so|without)\s|[,:;(–—]/i)[0]!;
 /** Is all of one in the other? Nothing said is in anything. */
@@ -607,9 +611,16 @@ async function oneOfferEach(r: Round): Promise<void> {
   const gone = new Set<string>();
   for (const [i, a] of open.entries()) for (const b of open.slice(i + 1)) {
     if (gone.has(a.id) || gone.has(b.id) || b.fromYou || !sameNeed(a, b) || (await inTheMiddle(r.sql, r.userId, b))) continue;
+    // Theirs waits until they have read the words. Until then what they said yes to before goes on, and after a no it stays.
+    if (a.state === "asking" && b.state === "on") continue;
+    // The method goes with the offer, and it may be promised in a swap for something they need.
+    if (b.skillId && (await talksOf(r.sql, r.userId, true)).some((t) => t.gives?.split(":")[0] === b.skillId)) continue;
     const outcome = `${a.fromYou ? "You offer this yourself" : "I offer this already"}: “${a.title}”.`;
     await endGoal(r.sql, r.userId, b, outcome, "The same thing is offered already, so this question is gone.", r.hive);
     await stopIdea(r, b, outcome);
+    // Whoever heard of the one that goes may hear of the one that stays (metAlready).
+    a.limits.instead = insteadOf(b, a).filter((id) => id !== a.id);
+    await r.sql`UPDATE buzzy_advocate_goals SET limits = jsonb_set(limits, '{instead}', ${JSON.stringify(a.limits.instead)}::jsonb) WHERE id = ${a.id} AND user_id = ${r.userId}`;
     gone.add(b.id);
   }
 }
@@ -966,10 +977,10 @@ async function keepJudged(r: Round, g: Goal, said: Record<string, number>): Prom
  */
 export const WAS_FULL = "So many wrote to that one at the same time that the Hive ended this before anybody had read it. I write to it again later.";
 const FULL_AGAIN = { times: 5, minutes: 3 * 60 };
-/** The cards that aren't written to now: there was a talk about them already, unless it only ended because the card was full. */
-function metAlready(all: OwnTalk[]): Set<string> {
-  const met = new Set<string>(), full = new Map<string, OwnTalk[]>();
-  for (const t of all) if (t.state === "closed" && t.outcome === WAS_FULL) full.set(t.card.id, [...(full.get(t.card.id) ?? []), t]); else met.add(t.card.id);
+/** The cards that aren't written to now: there was a talk about them already, unless it only ended because the card was full, or was about an offer that this one took the place of. */
+function metAlready(all: OwnTalk[], g: Goal): Set<string> {
+  const met = new Set<string>(), full = new Map<string, OwnTalk[]>(), replaced = g.side === "have" ? new Set(insteadOf(g).filter((id) => id !== g.id)) : new Set<string>();
+  for (const t of all) if (t.state === "closed" && replaced.has(t.goalId)) continue; else if (t.state === "closed" && t.outcome === WAS_FULL) full.set(t.card.id, [...(full.get(t.card.id) ?? []), t]); else met.add(t.card.id);
   for (const [card, tries] of full) if (tries.length >= FULL_AGAIN.times || tries.some((t) => minutesSince(t.updatedAt) < FULL_AGAIN.minutes)) met.add(card);
   return met;
 }
@@ -977,7 +988,7 @@ function metAlready(all: OwnTalk[]): Set<string> {
 async function lookFor(r: Round, g: Goal): Promise<void> {
   const { sql, userId, hive } = r;
   const all = await talksOf(sql, userId);
-  const met = metAlready(all);
+  const met = metAlready(all, g);
   const busy = all.filter((t) => t.goalId === g.id && ["talking", "asking", "dealt"].includes(t.state)).length;
   if (busy >= TALKS_PER_GOAL) { await r.setGoal(g.id, { looked: true }); return; }
   const asked = g.fromYou && !all.some((t) => t.goalId === g.id);
@@ -1040,7 +1051,8 @@ export async function startTalk(r: Round, g: Goal, card: Card, first: string | n
   await r.sql`
     UPDATE buzzy_advocate_talks SET id = ${a.talk.id}, seq = ${a.talk.seq}, answered = ${a.talk.seq}, turns = 1, messages = ${JSON.stringify(a.messages)}::jsonb, talk = ${JSON.stringify(a.talk)}::jsonb
     WHERE id = ${id} AND user_id = ${r.userId}`;
-  await r.tell("wrote", `Wrote to ${card.by} about “${card.title}”.`, { goal: g.id, talk: a.talk.id });
+  // On a full card the lot can fall on this one at once (makeRoom in hive/server.ts). Then the talk says so when it has its turn.
+  if (a.talk.status !== "closed") await r.tell("wrote", `Wrote to ${card.by} about “${card.title}”.`, { goal: g.id, talk: a.talk.id });
   return talkById(r.sql, r.userId, a.talk.id);
 }
 const NEW_TALK = "new_";
@@ -1497,20 +1509,33 @@ const UNREAD = /^unread (\d+)$/, UNREAD_MOST = 3;
 /** Why a swap ended that would have brought the same thing a second time: seen here, or by the other side, which says so with these words. */
 const TWICE = "It would have brought you the same thing a second time, so I let this one go. Yours never left with it.";
 const TWICE_TOO = "It was the same swap a second time, so they let this one go. Yours never left with it.";
-const SAYS_TWICE = "We have agreed on this same swap twice, so let us leave it at the other one.";
+/**
+ * What the other side hears when what they put in isn't taken, whatever the reason. One sentence for all of them: with one of its own for "I have
+ * that already" a stranger who handed the same text to many numbers learned which of them was the person it belongs to.
+ */
+const NOT_THIS = "This isn't what we agreed on, so I'd rather not.";
 /**
  * Is what they look at theirs already, or on its way in another swap? Two who each need what the other has can agree on the same swap on four cards
  * at once, and in a run of made-up people both gave and got everything twice. Both sides see the same talks, so the one with the later
  * number ends for both, and never the two of them. The other side may have put theirs in while this round was at the first of the two: then
  * the next round sees it, and whoever has it by then doesn't open the other one.
+ *
+ * Only what came from the Hive counts. That they have written the very same thing themselves is nobody's business there. And of a finished piece a look says
+ * only roughly how long it is: two agendas from two people looked like one.
  */
 async function comesTwice(r: Round, t: OwnTalk, look: NonNullable<DealView["look"]>): Promise<boolean> {
   const mark = (l: typeof look) => JSON.stringify([l.kind, l.bytes, l.shape ?? "", l.parts, l.start]);
-  if (!look.start && !look.parts.length) return false;
+  if (look.kind === "work" || (!look.start && !look.parts.length)) return false;
   const same = mark(look);
   if ((await talksOf(r.sql, r.userId, true)).some((x) => x.id < t.id && x.state === "dealt" && x.talk?.deal?.look && mark(x.talk.deal.look) === same)) return true;
-  const long = await r.sql<{ body: string }>`SELECT body FROM buzzy_skills WHERE user_id = ${r.userId} AND kind = ${look.kind} AND octet_length(body) = ${look.bytes}`;
+  const long = await r.sql<{ body: string }>`SELECT body FROM buzzy_skills WHERE user_id = ${r.userId} AND source = 'hive' AND kind = ${look.kind} AND octet_length(body) = ${look.bytes}`;
   return long.some((s) => mark(lookAt({ kind: look.kind, title: "", body: s.body })) === same);
+}
+
+/** Does the same thing come, or has it come, in another talk? By what is known here, never by what the other side says about it. */
+async function comesElsewhere(r: Round, t: OwnTalk): Promise<boolean> {
+  const here = thingsIn(t);
+  return (await talksOf(r.sql, r.userId)).some((x) => x.id !== t.id && (x.state === "dealt" || (x.state === "done" && !!x.skillId)) && thingsIn(x).some((a) => here.some((b) => sameThing(a, b))));
 }
 
 async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView): Promise<void> {
@@ -1534,7 +1559,7 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
     const theyLook = d.opens === other(t.you);
     if (!(await r.goesOn(g))) return stopped();
     // Also while both sides are in and the other one only has to open it: until then it can be called off.
-    if (swap && d.look && (await comesTwice(r, t, d.look))) return callOff(SAYS_TWICE, TWICE);
+    if (swap && d.look && (await comesTwice(r, t, d.look))) return callOff(NOT_THIS, TWICE);
     if ((theyLook || d.waitingFor.includes(other(t.you))) && (isBuyer(g) || theyGoFirst)) {
       // Agreed on, and it doesn't come. Somebody could hold up a need like that for days.
       const hours = LIMITS.fillDays * 24 - (d.settles ? (new Date(d.settles).getTime() - Date.now()) / 3_600_000 : 0);
@@ -1552,7 +1577,7 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
     }
     if (d.opens !== t.you && (!d.waitingFor.includes(t.you) || (theyGoFirst && !d.look))) return;
     if (!(await r.goesOn(g))) return stopped();
-    if (d.look && (mustNot(d.look.cautions) || d.look.bytes < 100)) return callOff("This isn't what we agreed on, so I'd rather not.", "What they put in didn't look right, so I called it off. Nothing was paid or handed over.");
+    if (d.look && (mustNot(d.look.cautions) || d.look.bytes < 100)) return callOff(NOT_THIS, "What they put in didn't look right, so I called it off. Nothing was paid or handed over.");
     const seen = !!d.look && (d.look.start !== "" || d.look.parts.length > 0);
     if (swap && d.look) {
       // What code finds under the headings by itself needs no model.
@@ -1564,12 +1589,12 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
     }
     if (swap && d.look && seen && !t.asked.startsWith("looked")) {
       if (theirs.goods.kind !== "work" && !sameSubject(`${theirs.goods.title} ${theirs.goods.about}`, [...d.look.parts, d.look.start].join(" "))) {
-        return callOff("This isn't what we agreed on, so I'd rather not.", "What they put in is about something else than they promised, so I called it off. Yours never left.");
+        return callOff(NOT_THIS, "What they put in is about something else than they promised, so I called it off. Yours never left.");
       }
       const v = await r.think(askSwap(theirs.goods, d.look), { asked: true, must: true, maxTokens: 200 });
       const unread = Number(UNREAD.exec(t.asked)?.[1] ?? 0) + (r.unreadable ? 1 : 0);
       if (!v && unread < UNREAD_MOST) { t.asked = unread ? `unread ${unread}` : t.asked; return; }
-      if (!isTrue(v?.json.fits)) return callOff("This isn't what we agreed on, so I'd rather not.", "What they put in didn't look like what they promised, so I called it off. Yours never left.");
+      if (!isTrue(v?.json.fits)) return callOff(NOT_THIS, "What they put in didn't look like what they promised, so I called it off. Yours never left.");
       t.asked = "looked";
       // The look took a while.
       if (!(await r.goesOn(g))) return stopped();
@@ -1635,8 +1660,7 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
     // Called off by the Hive itself, a moment after they were switched off.
     if (cantPay(v.offer)) t.outcome ||= `${HONEY_OFF} So it was called off. Nothing was handed over, and what was paid in goes back.`;
     // Agreed, and nothing ever came of theirs: the same thing isn't gone for a second time (saidNoTo).
-    const bye = lastOf(t, "close");
-    if (!t.outcome && bye?.from === other(t.you) && bye.say === SAYS_TWICE) t.outcome = TWICE_TOO;
+    if (!t.outcome && "goods" in mine && "goods" in theirs && lastOf(t, "close")?.from === other(t.you) && (await comesElsewhere(r, t))) t.outcome = TWICE_TOO;
     if (!t.outcome && isBuyer(g) && "goods" in theirs && !v.look) t.outcome = NEVER_CAME;
     await r.tell(t.outcome === TWICE || t.outcome === TWICE_TOO ? "twice" : "called_off", `The trade about “${thing}” is off. ${t.outcome || (lastOf(t, "close")?.from === t.you ? "I called it off, so nothing was paid or handed over." : "honey" in mine ? "The other side called it off, so you didn't get it and it costs you nothing." : "The other side called it off. Nothing was handed over.")}`, { goal: g.id, talk: t.id });
     return finished(r, t, t.outcome || "It was called off.");
