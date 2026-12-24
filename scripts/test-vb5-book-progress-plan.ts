@@ -122,6 +122,12 @@ test("compacted gaps keep an actual plan title, not a generated scene number", (
   plan[0]!.title = "Jonah heads for the port";
   const compacted = compactExactScenes(chapter, plan, "Jonah 1");
   assert.ok(compacted.length > 1);
-  assert.ok(compacted.every(scene => scene.title === "Jonah heads for the port"));
-  assert.ok(compactExactScenes(chapter, scenes(["no exact match"]), "Jonah 1").every(scene => scene.title === "Jonah 1"));
+  // The plan's title is kept, no part gets a generated scene number, and no two parts share a name.
+  const real = (parts: Array<{ title: string }>) =>
+    parts.every(scene => !/^(?:scene|chapter part)\s*\d/i.test(scene.title)) && new Set(parts.map(scene => scene.title)).size === parts.length;
+  assert.equal(compacted[0]!.title, "Jonah heads for the port");
+  assert.ok(real(compacted));
+  const unplanned = compactExactScenes(chapter, scenes(["no exact match"]), "Jonah 1");
+  assert.equal(unplanned[0]!.title, "Jonah 1");
+  assert.ok(real(unplanned));
 });

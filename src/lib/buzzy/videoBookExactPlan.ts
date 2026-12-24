@@ -48,19 +48,53 @@ export function compactExactScenes<T extends ExactScene>(source: string, propose
   const quoteStates = quoteStateAtWordBoundaries(words);
   const safe = (p: number) => !quoteStates[p]?.double && !quoteStates[p]?.single;
   const plannerEnds = new Set<number>();
-  const metadata: Array<{ start: number; end: number; scene: T }> = [];
+  type Metadata = { start: number; end: number; scene: T; index: number };
+  const metadata: Metadata[] = [];
+  // The final passage always uses the source's words. A planner's differently
+  // punctuated/cased copy is only a hint for matching its metadata.
+  const loose = (word: string) => word.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const looseWords = words.map(loose);
+  const find = (haystack: string[], needle: string[], from: number): number => {
+    if (!needle.length) return -1;
+    let at = haystack.indexOf(needle[0]!, from);
+    while (at >= 0 && !needle.every((word, i) => haystack[at + i] === word)) at = haystack.indexOf(needle[0]!, at + 1);
+    return at;
+  };
   let cursor = 0;
-  for (const scene of proposed) {
+  proposed.forEach((scene, index) => {
     const match = scene.passage?.trim().split(/\s+/).filter(Boolean) ?? [];
-    let start = match.length ? words.indexOf(match[0]!, cursor) : -1;
-    while (start >= 0 && !match.every((word, i) => words[start + i] === word)) {
-      start = words.indexOf(match[0]!, start + 1);
-    }
-    if (start < 0) continue;
+    let start = find(words, match, cursor);
+    if (start < 0 && match.length >= 4) start = find(looseWords, match.map(loose), cursor);
+    if (start < 0) return;
     cursor = start + match.length;
-    metadata.push({ start, end: cursor, scene });
+    metadata.push({ start, end: cursor, scene, index });
     plannerEnds.add(cursor);
+  });
+  // Unmatched scene suggestions belong in source order, between the nearest
+  // matches. Never attach every unmatched output to the first proposal.
+  const anchors = [{ start: 0, end: 0, index: -1 }, ...metadata, { start: words.length, end: words.length, index: proposed.length }];
+  for (let a = 1; a < anchors.length; a++) {
+    const before = anchors[a - 1]!, after = anchors[a]!;
+    const missing = after.index - before.index - 1;
+    for (let j = 0; j < missing; j++) {
+      const index = before.index + 1 + j;
+      const start = before.end + Math.round((after.start - before.end) * j / missing);
+      const end = before.end + Math.round((after.start - before.end) * (j + 1) / missing);
+      if (end > start) metadata.push({ start, end, scene: proposed[index]!, index });
+    }
   }
+  const usedTitles = new Set<string>();
+  const titleKey = (title: string) => title.normalize("NFKC").trim().toLowerCase();
+  const uniqueTitle = (choices: string[], n: number): string => {
+    const base = choices.find(title => !usedTitles.has(titleKey(title))) ?? choices[0] ?? plannedTitle(sourceTitle) ?? "Source reading";
+    let title = base.slice(0, 120), part = n;
+    while (usedTitles.has(titleKey(title))) {
+      const suffix = ` — Part ${part++}`;
+      title = base.slice(0, 120 - suffix.length) + suffix;
+    }
+    usedTitles.add(titleKey(title));
+    return title;
+  };
   const min = Math.min(60, Math.floor(words.length / count));
   const output: T[] = [];
   let start = 0;
@@ -84,22 +118,24 @@ export function compactExactScenes<T extends ExactScene>(source: string, propose
         }
       }
     }
-    const relevant = metadata.filter(m => m.start < end && m.end > start);
-    const scene = relevant[0]?.scene ?? first;
-    const middle = (start + end) / 2;
-    const nearestTitle = () => metadata.filter(({ scene }) => plannedTitle(scene.title))
-      .sort((a, b) => Math.abs((a.start + a.end) / 2 - middle) - Math.abs((b.start + b.end) / 2 - middle))[0]?.scene.title;
-    const title = relevant.map(({ scene }) => plannedTitle(scene.title)).find(Boolean)
-      ?? nearestTitle()
-      ?? proposed.map(scene => plannedTitle(scene.title)).find(Boolean)
-      ?? plannedTitle(sourceTitle) ?? "Source reading";
+    const overlap = (m: Metadata) => Math.min(m.end, end) - Math.max(m.start, start);
+    const relevant = metadata.filter(m => overlap(m) > 0).sort((a, b) => overlap(b) - overlap(a) || a.index - b.index);
+    const scene = relevant[0]?.scene;
+    const titles = relevant.flatMap(({ scene }) => {
+      const title = plannedTitle(scene.title);
+      return title ? [title] : [];
+    });
+    const passage = words.slice(start, end).join(" ");
+    // With no intersecting proposal, use this passage's own words rather than
+    // carrying the first scene's description, emotion or entire cast forward.
     output.push({
-      ...scene,
+      ...(scene ?? first),
       n: i + 1, id: `s${i + 1}`,
-      title,
-      summary: [...new Set(relevant.map(m => m.scene.summary))].join(" ").slice(0, 600) || scene.summary,
-      cast: [...new Set((relevant.length ? relevant.map(m => m.scene) : proposed).flatMap(s => s.cast))],
-      passage: words.slice(start, end).join(" "),
+      title: uniqueTitle(titles, i + 1),
+      summary: [...new Set(relevant.slice().sort((a, b) => a.index - b.index).map(m => m.scene.summary).filter(Boolean))].join(" ").slice(0, 600) || passage.slice(0, 300),
+      emotion: scene?.emotion ?? "",
+      cast: [...new Set(relevant.flatMap(m => m.scene.cast))],
+      passage,
     });
     start = end;
     if (start >= words.length) break;

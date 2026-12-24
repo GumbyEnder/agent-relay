@@ -12,7 +12,7 @@
  */
 import { getSql } from "@/lib/db";
 import { chatCompletion } from "./llm";
-import { videoBookAsk, dollars, budgetChoices, type BookAsk, type FormatEstimate } from "./videoBook";
+import { videoBookAsk, dollars, budgetChoices, type BookAsk, type BookFormat, type FormatEstimate } from "./videoBook";
 import { videoBookSkillBlock } from "./videoBookSkill";
 import {
   bookContextBlock, continuationBudgetNote, bookInSession, getBook, noteFromPerson, quickBrief, resumeOnce, isBookControl, budgetInWords, startVideoBook, videoBooksConfigured, type BookRow,
@@ -52,15 +52,15 @@ export async function bookOrClip(topic: string, message: string, lockdown = fals
 }
 
 /** Words that are about a book already under way (asked only when it has finished). */
-const ABOUT_THE_BOOK = /\b(?:video ?book|audio ?book|the book|scene|chapter|character|sheet|narrat\w*|voice|music|picture|images?|longer|shorter|redo|again|remake|budget|\$\d|keep going|continue|finish|stop|pause|watch|mp4|captions?)\b/i;
+const ABOUT_THE_BOOK = /\b(?:video ?book|audio ?book|the book|scenes?|chapters?|character|sheet|narrat\w*|voice|music|picture|images?|longer|shorter|redo|again|remake|budget|\$\d|keep going|continue|finish|stop|pause|watch|mp4|captions?)\b/i;
 
 /** Words that point at the book itself, not just at a picture or a song in general. */
-const BOOK_REFERENCE = /\b(?:video ?book|audio ?book|the book|this book|scene|chapter|character|sheet|narrat\w*|storyboard|the video)\b/i;
+const BOOK_REFERENCE = /\b(?:video ?book|audio ?book|the book|this book|scenes?|chapters?|character|sheet|narrat\w*|storyboard|the video)\b/i;
 
 const BOOK_MEDIA = /\b(?:the|this|our|its)\s+(?:music|voice|narrator|narration|scene|part|chapter|pictures?|images?|(?:character\s+)?sheets?)\b/i;
 const EDIT = /\b(?:add|give|use|make|change|redo|remake|revise|replace|edit|fix|adjust|improve|remove|update|darken|brighten)\b/i;
 const EXPLICIT_BOOK = /\b(?:(?:the|this|our|current|that)\s+(?:video[ -]?book|audio[ -]?book|book)|(?:continue|resume|pause|stop|finish|keep going)\s+(?:with\s+)?(?:video[ -]?book|audio[ -]?book|book))\b/i;
-const EXISTING_BOOK_TARGET = /\b(?:(?:the|this|our|that)\s+(?:book|video[ -]?book|audio[ -]?book|narrator|narration|storyboard)|(?:scene|chapter)\s+(?:\d+|one|two|three|four|five|six))\b/i;
+const EXISTING_BOOK_TARGET = /\b(?:(?:the|this|our|that)\s+(?:book|video[ -]?book|audio[ -]?book|narrator|narration|storyboard)|(?:scenes?|chapters?)\s+(?:\d+|one|two|three|four|five|six))\b/i;
 const EXPLICIT_SEPARATE = /\b(?:draw|paint|sketch|illustrate)\s+(?:me\s+)?(?:a|an|some)\b|\b(?:make|create|generate|design|build|produce|render|i want|i'd like)\b[^.!?\n]{0,28}\b(?:a|an|some)\s+(?:(?:new|separate|unrelated|short)\s+)?(?:videos?(?![ -]?book)|clips?|animations?|gifs?|3d\s+models?|images?|pictures?|songs?|tracks?|posters?|logos?)\b|\b(?:new|separate|unrelated)\s+(?:song|music|image|picture|illustration|artwork|track|video\b|clip|animation|gif|3d\s+model)\b/i;
 const NEW_DELIVERABLE = /\b(?:separate|unrelated)\s+(?:videos?(?![ -]?book)|clips?|animations?|gifs?|3d\s+models?|images?|pictures?|songs?|tracks?|posters?|logos?|artwork)\b|\b(?:make|create|generate|design|build|produce|render)\b[^.!?\n]{0,28}\b(?:a|an|some)\s+new\s+(?:videos?(?![ -]?book)|clips?|animations?|gifs?|3d\s+models?|images?|pictures?|songs?|tracks?|posters?|logos?|artwork)\b/i;
 type BookSubject = { title: string; cast: string[] };
@@ -144,9 +144,12 @@ export interface BookTurnResult {
   quoteEvidence?: string;
   /** Plain, verified first reply. Never send the sizing model's guesses to Talk. */
   replyText?: string;
-  videoBook?: { id: string; title: string; status: string; started: boolean };
+  videoBook?: { id: string; title: string; status: string; started: boolean; format: BookFormat };
   refusal?: { code: string; error: string };
   mediaProgress?: BookMediaProgress;
+  /** A change note was durably accepted by this conversation's audiobook. */
+  audioChangeQueued?: boolean;
+  bookAccepted?: boolean;
   /** Budget answers to tap under the reply. */
   choice?: { kind: "question"; options: ChoiceOption[]; note?: string };
 }
@@ -213,7 +216,8 @@ export async function runBookTurn(opts: {
       audioOnly
         ? `AN AUDIOBOOK WAS STARTED THIS TURN (id ${started.id}): "${brief.title}". It runs on its own; the first scene is for listening at /buzzy/video-book?id=${started.id}.`
         : `${skill}\n\nA VIDEO BOOK WAS STARTED THIS TURN (id ${started.id}): "${brief.title}". It runs on its own from here; the storyboard (pillars, character sheets, Scene 1, Scene 2 …, joined with lines) is going up on their Idea Board, and the first scene will be ready to watch in a few minutes on the board's player card and at /buzzy/video-book?id=${started.id}.`,
-      `Chosen: ${chosen.label}, about ${length}${started.pictures || t.ask.wants === "audiobook" ? "" : " (pictures aren't part of their plan, so it's an audiobook — voices and music)"}.`,
+      `Chosen: ${chosen.label}, about ${length}${started.pictures || t.ask.wants === "audiobook" ? "" : ` (pictures aren't part of their plan, so it's an audiobook — voices${started.musicOff ? "" : " and music"})`}.`,
+      started.musicOff ? "They explicitly asked for no music: say it uses voices without music and do not offer to add music." : "",
       `BeeZilla's estimate at today's prices: ${estimates}.`,
       audioOnly || started.canMove ? "" : "Moving video inside a book (the full movie, or moving moments) isn't switched on yet: mention the movie's cost so they know, recommend the video book, and say plainly the movie can't be made here yet if they ask for it.",
       money,
@@ -232,7 +236,7 @@ export async function runBookTurn(opts: {
       if (!choice.options.some((o) => o.suggested)) choice.options[1 < choice.options.length ? 1 : 0]!.suggested = true;
     }
     return {
-      note, replyText, quoteEvidence: `${estimates}\n${money}`, videoBook: { id: started.id, title: brief.title, status: "running", started: true }, choice,
+      note, replyText, quoteEvidence: `${estimates}\n${money}`, videoBook: { id: started.id, title: brief.title, status: "running", started: true, format: started.format }, choice,
       mediaProgress: { pictures: started.pictures && (started.budget ?? started.starter) > 0, pendingScenes: [] },
     };
   }
@@ -244,11 +248,16 @@ export async function runBookTurn(opts: {
     applied.budget != null ? `Their budget is now ${dollars(applied.budget)} (their own words). ${continuationBudgetNote(row)}` : "",
     applied.stopped ? "They asked to stop: the book is stopped. Say so; it continues when they say keep going." : "",
     applied.resumed ? "The book is going again." : "",
-    applied.queued ? "Their words were passed to the book; it folds them in at its next step (a change to a character remakes the pictures with that character in them)." : "",
+    applied.queued ? (row.data.brief.format === "audiobook"
+      ? "Their change was passed to the audiobook. Say the confirmed book status, without claiming a new recording is complete or attached to this reply."
+      : "Their change was passed to the book. Say the confirmed book status, without claiming that any scene, recording or picture has been remade or attached unless the status confirms it.") : "",
   ].filter(Boolean).join(" ");
   return {
     note: `${row.data.brief.format === "audiobook" ? "" : skill}${bookContextBlock(row)}${what ? `\nThis turn: ${what}` : ""}\nUse a few plain sentences with no Markdown or repeated default-choice notes.`,
-    videoBook: { id: row.id, title: row.data.brief.title, status: row.status, started: false },
+    videoBook: { id: row.id, title: row.data.brief.title, status: row.status, started: false, format: row.data.brief.format },
     mediaProgress: bookMediaProgress(row),
+    audioChangeQueued: applied.queued && row.data.brief.format === "audiobook",
+    // The book took their words, so a reply about its sound must not be turned into "nothing happened".
+    bookAccepted: applied.queued || applied.resumed || applied.stopped || applied.budget != null,
   };
 }

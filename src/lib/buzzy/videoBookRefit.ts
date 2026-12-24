@@ -38,7 +38,7 @@ export function quoteRemaining(data: BookData, left: number, prices: PriceTable)
       const pictures = scene.shots.length ? scene.shots : scene.beats.length ? shotsFromBeats(scene) : null;
       const estimatedPictures = pictures ? pictures.filter((s) => !s.picture && !s.failed).length : Math.ceil(minutes * 60 / 7);
       cost += spoken * prices.voicePerMinute;
-      if (!scene.music) cost += Math.max(10, Math.min(300, Math.round(minutes * 60 + 3))) / 60 * prices.musicPerMinute;
+      if (!data.musicOff && !scene.music) cost += Math.max(10, Math.min(300, Math.round(minutes * 60 + 3))) / 60 * prices.musicPerMinute;
       // A planned call, plus a possible speaker correction for an original cast scene.
       if (!scene.beats.length) cost += planningCallCost(prices) * (data.brief.source.kind === "original" && originalSpeakerIds(data, scene).size ? 2 : 1);
       if (needsSheets) cost += estimatedPictures * (prices.picture + prices.look);

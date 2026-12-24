@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>BeeZilla — Video book</title>
+  <title>BeeZilla — Books</title>
   <!--
     One video book, full window (src/lib/buzzy/videoBookJob.ts, docs/beezilla/VIDEO-BOOK.md).
 
@@ -32,6 +32,8 @@
     header nav a { color: #999; text-decoration: none; font-size: 0.85rem; }
     header nav a:hover { color: var(--bz-yellow); }
     main { max-width: 1280px; margin: 0 auto; padding: 1.6rem 1.1rem 4rem; }
+    /* nav.js moves this page's own links into the strip under the header: line them up with the page. */
+    .bz-toolbar nav { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; max-width: 1280px; margin: 0 auto; padding: .7rem 1.1rem 0; box-sizing: border-box; }
     h1 { font-size: 1.6rem; margin: 0 0 0.2rem; color: #fff; letter-spacing: -0.01em; }
     .sub { margin: 0 0 1rem; color: var(--bz-muted); font-size: 0.92rem; }
     .muted { color: var(--bz-muted); font-size: 0.86rem; }
@@ -91,7 +93,7 @@
   </header>
   <main>
     <section id="one" class="hidden">
-      <h1 id="title">Video book</h1>
+      <h1 id="title">Book</h1>
       <p class="sub" id="sub"></p>
       <div id="player"></div>
       <div class="acts">
@@ -104,12 +106,12 @@
       <div class="facts">
         <div class="fact"><b>Where it stands</b><span id="line">…</span></div>
         <div class="fact"><b>Spent</b><span id="money">…</span></div>
-        <div class="fact"><b>Made on</b><span>Your Idea Board shows the storyboard: the pillars, the character sheets and every scene, joined with lines. Change any of it there, or say it in Talk.</span></div>
+        <div class="fact"><b>Made on</b><span id="madeOn">Your Idea Board shows the book as it is made. Change any of it there, or say it in Talk.</span></div>
       </div>
     </section>
     <section id="all" class="hidden">
-      <h1>Your video books</h1>
-      <p class="sub">Ask BeeZilla in Talk for one — "make a video book about the end of the Roman Republic".</p>
+      <h1>Your books</h1>
+      <p class="sub">Ask BeeZilla in Talk for an audiobook or a video book.</p>
       <ul class="books" id="books"></ul>
     </section>
   </main>
@@ -150,7 +152,7 @@
           var li = document.createElement("li");
           var a = document.createElement("a");
           a.href = "/buzzy/video-book?id=" + encodeURIComponent(b.id);
-          a.textContent = b.title || "Video book";
+          a.textContent = b.title || (b.format === "audiobook" ? "Audiobook" : "Video book");
           var s = document.createElement("span");
           s.className = "muted";
           s.textContent = b.line;
@@ -174,8 +176,9 @@
       $("saveAudio").textContent = "Save the audiobook" + part;
     }
     function showSummary(b, t) {
-      $("title").textContent = b.title || "Video book";
-      document.title = "BeeZilla — " + (b.title || "Video book");
+      var kindLabel = b.format === "audiobook" ? "Audiobook" : "Video book";
+      $("title").textContent = b.title || kindLabel;
+      document.title = "BeeZilla — " + (b.title || kindLabel);
       var length = t && t.complete && Number.isFinite(t.duration) ? minutes(t.duration)
         : b.status === "done" ? "" : "about " + b.minutes + " min";
       $("sub").textContent = [
@@ -183,6 +186,9 @@
         (b.scenesDone || 0) + " of " + (b.scenes || 0) + " scenes made"
       ].filter(Boolean).join(" · ");
       $("line").textContent = b.line || "";
+      $("madeOn").textContent = b.format === "audiobook"
+        ? "Your Idea Board shows the voices and scenes as they are made. Change any of it there, or say it in Talk."
+        : "Your Idea Board shows the storyboard: the pillars, the character sheets and every scene, joined with lines. Change any of it there, or say it in Talk.";
       $("money").textContent = money(b.spent) + " of " + money(b.ceiling) + (b.budgetIsTheirs ? "" : " (the starter amount, until you say a budget)");
     }
     function poll() {
@@ -193,8 +199,8 @@
           var grew = !timeline || t.madeUntil !== timeline.madeUntil || t.complete !== timeline.complete;
           timeline = t;
           showSummary(j.book, t);
-          if (!player) player = BeeZillaVideoBook.mount($("player"), { timeline: t, compact: false });
-          else if (grew) player.refresh(t);
+          if (!player) player = BeeZillaVideoBook.mount($("player"), { timeline: t, compact: false, audioOnly: j.book.format === "audiobook" });
+          else { if (player.setAudioOnly) player.setAudioOnly(j.book.format === "audiobook"); if (grew) player.refresh(t); }
           label();
           var working = j.book.status === "running" || (j.book.status === "held" && j.book.heldFor !== "budget");
           if (!t.complete) setTimeout(poll, working ? 10000 : 30000);
