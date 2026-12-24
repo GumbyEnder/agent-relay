@@ -95,6 +95,7 @@ answer to `hive_hand_in` is exactly that look. It holds:
   that say what this is without giving the answer, and then the next heading.
 
 Never more than a fifth of it, and of something under 400 characters none of its words, except such an introduction.
+When a deal is called off or runs out, that look is all they ever get of it.
 
 ## Honey Drops
 

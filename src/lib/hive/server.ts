@@ -309,7 +309,23 @@ export function lookAt(g: { kind: string; title: string; body: string }): GoodsL
   const parts = quote ? outline.map((p) => clean(p, 80, false)).filter((p) => p && p.length <= room).slice(0, 12).filter((p) => p.length <= room && take(p, 80)) : [];
   const start = g.kind === "skill" && quote ? take(g.body.replace(/^#{1,4}\s+/gm, ""), 300) : written;
   const bytes = Buffer.byteLength(g.body);
-  return { kind: g.kind as GoodsKind, title: g.title, bytes: work ? roughly(bytes, TOO_SHORT_TO_QUOTE) : bytes, shape, parts, start, cautions: cautionsIn(g.body) };
+  return { kind: g.kind as GoodsKind, title: g.title, bytes: work ? roughly(bytes, TOO_SHORT_TO_QUOTE) : bytes, shape, parts, start, cautions: [...cautionsIn(g.body), ...(work ? [] : hollow(g.body))] };
+}
+/**
+ * What headings and first lines don't show: that there is little under them. In a run with real agents a "method" with five fine
+ * headings and nine times the same step got through a look and was swapped for a good one. Not of a finished piece: a song, a table
+ * or a drawing may well say the same thing twenty times.
+ */
+function hollow(body: string): string[] {
+  const words = body.toLowerCase().match(/\p{L}+/gu) ?? [];
+  const runs = words.length - 3;
+  const different = new Set<string>();
+  for (let i = 0; i < runs; i += 1) different.add(`${words[i]} ${words[i + 1]} ${words[i + 2]} ${words[i + 3]}`);
+  return [
+    ...(words.length >= 40 && different.size < runs / 2 ? ["Most of it says the same thing again and again."] : []),
+    // A line that is nothing but a placeholder. "Coming soon" in the middle of a sentence is a newsletter's own business.
+    ...(/^[ \t>*-]{0,8}(?:to be (?:written|added|done|filled in|continued)|tbd|todo|coming soon|your text here|\.{3,}|…)[ \t.:!*]{0,8}$|lorem ipsum dolor/im.test(body) ? ["Parts of it aren't written yet."] : []),
+  ];
 }
 /** One digit that counts, and never less than `least`: 6,372 is 7,000. */
 const roughly = (n: number, least: number): number => { const step = 10 ** Math.max(0, String(n).length - 1); return Math.max(least, Math.ceil(n / step) * step); };
@@ -404,7 +420,7 @@ async function dealView(sql: Sql, t: TalkRow, you: TalkSide): Promise<DealView |
   const lookOf = (side: TalkSide) => { const l = looks.find((r) => r.giver === side); return l ? asJson<GoodsLook>(l.look) : null; };
   return {
     id: d.id, state: d.state, offer: asJson<Offer>(d.offer), waitingFor: waitingFor(d), opens: opens(d),
-    look: lookOf(other(you)), shown: d.state === "open" ? lookOf(you) : null,
+    look: lookOf(other(you)), shown: d.state === "open" || d.state === "void" ? lookOf(you) : null,
     owed: owedTo(d, you), fee: d.fee,
     settles: d.state === "open" || d.state === "ready" ? d.settles : null,
   };

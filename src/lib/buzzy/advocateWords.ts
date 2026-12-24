@@ -196,9 +196,9 @@ export function askSwap(promised: { title: string; about: string }, look: GoodsL
 Your person swaps something of theirs for something of another person's. This was promised:
 ${fenced(shorten(promised.title, 100, false) + "\n" + promised.about, "what was promised")}
 The other side has handed theirs in. Only this much of it can be seen until it changes hands:
-${fenced(seen || "(nothing of it is shown: it is short)", "a look at what they handed in")}
-In a swap nothing can be given back. Could this be what was promised? It is cut short on purpose, so what isn't shown is no reason to say no. Say no when what you see is an empty shell, the same words over and over, or clearly about something else.
-JSON: {"fits":true or false,"why":"one short sentence"}`;
+${fenced(seen, "a look at what they handed in")}
+${look.cautions.length ? "A first look noticed: " + look.cautions.join(" ") + "\n" : ""}In a swap nothing can be given back. Could this be what was promised? It is cut short on purpose, so what isn't shown is no reason to say no. Say no when what you see is an empty shell, the same words over and over, or about another subject than the one promised.
+JSON: {"promised":"its subject, in five words or fewer","seen":"the subject of what you see, in five words or fewer","fits":true or false,"why":"one short sentence"}`;
 }
 
 /** How much of something a model reads before BeeZilla keeps it. */

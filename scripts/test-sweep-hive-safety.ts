@@ -71,6 +71,20 @@ await no("a line break in an offer hides nothing", "gives_someone_away", () => b
 // ── what may be seen beforehand is a look, and not the thing ──────────────
 const slogans = "# Light up the room\n# Mend, don't spend\n# Hands that make\n";
 const peek = lookAt({ kind: "skill", title: "Three slogans", body: slogans });
+{
+  // In a run with real agents the second one got through a look and was swapped for a good method.
+  const said = (body: string, kind = "skill") => lookAt({ kind, title: "Candle photos that glow, in nine steps", body }).cautions;
+  const again = "Most of it says the same thing again and again.", open = "Parts of it aren't written yet.";
+  check("the look says when there is little under the headings: filler, nine times the same step, a shell",
+    said("light candle light candle glow light. ".repeat(30)).includes(again)
+    && said("# Candle photos\n\n## When to use it\n\nWhen you want a photo of a candle.\n\n## Steps\n\n" + Array.from({ length: 9 }, (_, i) => `${i + 1}. Take a good photo of the candle. Look at it. If it is not good, take a better one.`).join("\n") + "\n\n## Check\n\n- Is the photo good?").includes(again)
+    && said("# Candle photos\n\n## Steps\n\nTo be written.\n\n## Check\n\n- TBD").includes(open));
+  check("and not of a real method, or of a newsletter about what is coming soon", [
+    "# A fair rota\n\n1. List the shifts and mark the ones nobody likes.\n2. Give each shift points, more for the unloved ones.\n3. Whoever has the fewest points chooses first.\n4. Two swaps a month are free, without asking.\n5. The list hangs where everybody sees it, with the points.\n6. On the first of the month the highest score loses ten points.",
+    "Write one thing that is coming soon, with its day and its hour. Then one question that can be answered in a line. The summer market is coming soon.",
+  ].every((b) => said(b).length === 0));
+  check("nor of a finished piece: a song may repeat itself", said("La la la la, the candle glows. ".repeat(20), "work").length === 0);
+}
 check("a short thing isn't given away by the look at it", (peek.parts.join("") + peek.start).length <= slogans.length / 5, JSON.stringify(peek));
 
 const cut = (kind: string, body: string) => { const l = lookAt({ kind, title: "x", body }); return { ...l, words: l.parts.join("") + l.start }; };

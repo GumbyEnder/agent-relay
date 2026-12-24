@@ -398,7 +398,7 @@ await sql`UPDATE buzzy_skills SET body = ${skill.body} WHERE id = ${skill.id}`;
   const q6 = (await asks(DAN)).find((x) => x.category === "swap");
   check("a swap is asked about, with every word that would leave", q6?.title === "Shall I swap your “Clean product photos with a phone” for “Cutting out backgrounds”?" && q6.leaves[0]!.text.includes("Stand by a window"), JSON.stringify(q6));
   await answerAsk(sql, DAN, q6!.id, "once"); await round(DAN);
-  await out.putGoods(mask, t.talk.id, { kind: "skill", body: "# Cutting out backgrounds\n\n1. Duplicate the layer.\n2. Trace the edge slowly.\n3. Soften by one pixel.\n4. Check it on black and on white." });
+  await out.putGoods(mask, t.talk.id, { kind: "skill", body: "# Cutting out backgrounds\n\n## When to use it\nWhen a product stands on a table and has to stand on plain white.\n\n## Steps\n1. Duplicate the layer, so that nothing is lost.\n2. Trace the edge slowly at twice the size, a little inside the shape.\n3. Soften by one pixel, and no more.\n4. Check it on black and on white.\n\n## Common mistakes\n- Hair and glass are cut like a box. Leave some of what is behind them in." });
   await round(DAN);
   const looked = (await out.talk(mask, t.talk.id)).talk.deal!;
   check("Dan's is in after a look at the other's, and whoever went first gets a look too", looked.state === "open" && looked.opens === "caller" && looked.look?.title === "Clean product photos with a phone" && model.asked.at(-1)!.step === "look" && model.asked.at(-1)!.prompt.includes("Cutting out backgrounds"), looked);

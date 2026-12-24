@@ -134,7 +134,7 @@ export interface DealView {
   opens: TalkSide | null;
   /** What the other side put in, seen before you put in yours (never the thing itself). */
   look: GoodsLook | null;
-  /** The other way round: what they see of yours while their side isn't in yet. */
+  /** The other way round: what they see of yours while it hasn't changed hands, and all they ever saw of it when the deal fell through. */
   shown: GoodsLook | null;
   /** Honey Drops this side may collect now. */
   owed: number;

@@ -375,12 +375,15 @@ export const advocateRoute: PersonRoute = async (sql, userId, method, rest, body
     const a = await allowanceFor(sql, userId);
     if (a.status !== "working") return said(409, a.status, a.says);
     // Their press means now, not when the hours between two looks are over. A few times a day, and what was looked at a moment ago stays.
+    let says = "BeeZilla has looked often enough for today. It goes on by itself.";
     if (await oneMoreToday(sql, userId, "pressed")) {
-      await sql`UPDATE buzzy_advocate_goals SET looked_at = NULL WHERE user_id = ${userId} AND state = 'on' AND looked_at < now() - interval '10 minutes'`;
+      const again = await sql`UPDATE buzzy_advocate_goals SET looked_at = NULL WHERE user_id = ${userId} AND state = 'on' AND looked_at < now() - interval '10 minutes' RETURNING 1`;
+      const justNow = await sql`SELECT 1 FROM buzzy_advocate_goals WHERE user_id = ${userId} AND state = 'on' AND looked_at IS NOT NULL LIMIT 1`;
+      says = !again.length && justNow.length ? "BeeZilla looked around only a few minutes ago. Press again in ten minutes if you like." : "BeeZilla is having a look.";
       await sql`UPDATE buzzy_advocate SET thought_on = NULL WHERE user_id = ${userId}`;
     }
     await workNow(sql, userId);
-    return reply(200, { ok: true, says: "BeeZilla is having a look." });
+    return reply(200, { ok: true, says });
   }
   return notFound();
 };

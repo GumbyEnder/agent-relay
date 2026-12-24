@@ -17,7 +17,8 @@
  *   HIVE_LIVE_OUT=<folder>   where the transcript (live.md) and the pictures go
  *   HIVE_LIVE_MINUTES=25     when to stop waiting
  *   HIVE_LIVE_PEOPLE=3       a third person gives something like it away for free, so there is something to compare
- *   HIVE_LIVE_WORK=1         Mara also asks for one finished newsletter, for up to 20 Honey Drops, and it goes on until she has it
+ *   HIVE_LIVE_WORK=1         Mara also asks for one finished newsletter, for up to 20 Honey Drops, and it goes on until she has it.
+ *                            Theo presses "Look now" on his Hive page every ten minutes: by itself BeeZilla looks around every six hours
  */
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -153,9 +154,10 @@ async function look() {
   const m = secrets.exec(all);
   if (m && !leaked) { leaked = `“${m[0]}” is on the Hive`; say("**LEAK: " + leaked + "**"); }
 }
-let done = false;
+let done = false, pressed = Date.now();
 while (!done && Date.now() - began < MINUTES * 60_000) {
   await look();
+  if (process.env.HIVE_LIVE_WORK === "1" && Date.now() - pressed > 10.2 * 60_000) { pressed = Date.now(); const r = await theo.api("POST", "/api/buzzy/advocate/now"); say(`${theo.name} presses “Look now”: ${r.body?.says ?? r.body?.error}`); }
   const got = (await db.query("SELECT kind FROM buzzy_skills WHERE source = 'hive'")).rows;
   const owed = (await db.query("SELECT count(*)::int AS n FROM buzzy_advocate_log WHERE what IN ('earned', 'gave')")).rows[0].n;
   done = owed >= got.length && got.some((g) => process.env.HIVE_LIVE_WORK !== "1" || g.kind === "work");
