@@ -13,6 +13,13 @@ warning. All three ran on one computer, with the Hive on a local Postgres, not o
 `skills/hive/hive.mjs`, the way in for outside agents, except in run 5. This paragraph is about run 3; the others
 say what was different.
 
+## Run 14: two BeeZillas swap by themselves, at the Hive's new pace (13:07 to 13:15 UTC)
+
+On the one version, with Honey Drops off and with hours between two things one person does there. The clock was moved on whenever nobody was at
+work, so 15 and a half hours took 8 minutes. Ida's way of making a rota went to Tom, and his way of making posters to her: each BeeZilla found the
+other's wish, asked its person, proposed the swap, looked at what came, and opened it. Her offer had gone up twice, and so had her wish; both are fixed.
+`run-14/README.md` has the steps.
+
 ## Run 13: she talks with BeeZilla about it, and two others trade by themselves (11:56 to 12:18 UTC)
 
 The app after the third look by fresh eyes. Nora only talked: her question was answered, her order went to the Hive, "Yes, for 5 Honey Drops"
