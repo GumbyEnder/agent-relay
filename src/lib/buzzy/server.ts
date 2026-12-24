@@ -103,13 +103,13 @@ import { recordProjectImage } from "./projectImages";
 import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, guardImageDelivery } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
-import { followUpTools, keepSheetTools, echoRetryMessages, artifactClaimRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
+import { followUpTools, keepSheetTools, echoRetryMessages, artifactClaimRetryMessages, searchWorkNameRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
 import { claimsAudio } from "./audioClaim";
 import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./deliveryClaims";
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, type SearchWorkFoundHit } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
@@ -186,9 +186,11 @@ import {
 } from "./turnTrace";
 import { buildVoiceWebContext } from "./voiceTools";
 import { asksTheLiveWorldThisTurn, personWordsOutsidePaste } from "./webPrepass";
-import { selectTools, opensToolSurface, webToolsRanThisTurn } from "./toolSelect";
+import { selectTools, opensToolSurface, webToolsRanThisTurn, prepassToolLog } from "./toolSelect";
 import { touchSession, maybeSummarizeSession } from "./sessions";
-import { mayNote, workOnly } from "./privacyFirst";
+import { asksToKeep, mayNote, workOnly } from "./privacyFirst";
+import { forgetTouch } from "./brain";
+import { PRIVATE_FIELD, rememberPrivate, saidYes, toldPrivate } from "./privacyAsk";
 import { agentPromptParts, readyAgents, ROSTER_LINES, type AgentTurn, type ReadyAgent } from "./agents";
 import {
   askAgent,
@@ -397,9 +399,12 @@ function stripSlotMarkers(text: string): string {
 // Decisions Made box is filled by a dedicated extraction call that returns
 // JSON. Decoupled from the reply turn; a failed parse degrades to nothing
 // rather than inventing facts.
-function extractSystemPrompt(
+/** Exported so that its exact words can be put to other models (privacyAsk.ts). */
+export function extractSystemPrompt(
   existing?: Record<string, string>,
   extra?: Array<{ id: string; prompt: string }>,
+  /** Ask in the same breath whether what they said is private (privacyAsk.ts). */
+  askPrivate = false,
 ): string {
   const base = `Extract these four facts from the conversation, using the user's own words. Respond with ONLY a JSON object (no prose, no markdown fences):\n"challenge"    = the core problem (what's wrong),\n"difficulties" = what makes it hard or risky,\n"who_involved" = who is affected,\n"end_goal"     = the outcome they want.\nUse null for any fact the conversation does not state. Never invent a value, a business, or an amount. Earlier turns count: if the user already answered something three messages ago, extract it now rather than leaving it blank.`;
   // A configured journey (the overdue reminder) captures its own discovery
@@ -417,12 +422,13 @@ function extractSystemPrompt(
           .join("\n")
       : "";
   const shape = extra?.length
-    ? `{"challenge":null,"difficulties":null,"who_involved":null,"end_goal":null${extra.map((q) => `,"${q.id}":null`).join("")}}`
-    : `{"challenge":null,"difficulties":null,"who_involved":null,"end_goal":null}`;
+    ? `{"challenge":null,"difficulties":null,"who_involved":null,"end_goal":null${extra.map((q) => `,"${q.id}":null`).join("")}${askPrivate ? ',"private":null' : ""}}`
+    : `{"challenge":null,"difficulties":null,"who_involved":null,"end_goal":null${askPrivate ? ',"private":null' : ""}}`;
   return (
     base +
     extraBlock +
     already +
+    (askPrivate ? PRIVATE_FIELD : "") +
     `\n\nDo not copy an example into the answer: ${shape}`
   );
 }
@@ -462,11 +468,13 @@ export async function extractDecisions(
   const mayKeep = mayNote(userMessage);
   if (!mayKeep && !extra?.length) return {};
   if (transcript) transcript = workOnly(transcript).text;
+  // The words miss what is only hinted at. This model reads the message anyway, so it is asked about that too.
+  const askPrivate = mayKeep && !asksToKeep(userMessage);
   const body = transcript
     ? `Conversation so far (owner's words only):\n${transcript.slice(-3500)}\n\nLatest message:\n${userMessage.slice(0, 2000)}`
     : userMessage.slice(0, 3000);
   const messages = [
-    { role: "system", content: extractSystemPrompt(existing, extra) },
+    { role: "system", content: extractSystemPrompt(existing, extra, askPrivate) },
     { role: "user", content: body },
   ];
   const candidates = [EXTRACT_MODEL, model].filter(
@@ -474,9 +482,11 @@ export async function extractDecisions(
   );
   for (const candidate of candidates) {
     try {
-      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: extra?.length ? 360 : 200, onLedger, signal });
+      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: extra?.length ? 370 : 210, onLedger, signal });
       const found = parseExtracted(raw, userMessage, extra?.map((q) => q.id));
-      if (!mayKeep) for (const id of STATEMENT_IDS) if (!extra?.some((q) => q.id === id)) delete found[id];
+      const isPrivate = askPrivate && saidYes(raw);
+      if (isPrivate) rememberPrivate(userMessage);
+      if (!mayKeep || isPrivate) for (const id of STATEMENT_IDS) if (!extra?.some((q) => q.id === id)) delete found[id];
       return found;
     } catch {
       // Try the next candidate; a failed extraction degrades to nothing rather
@@ -1494,7 +1504,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const extractStarted = Date.now();
   // Owner's own turns, newest last. Bounded so the extractor stays a small task.
   const ownerTurns = history
-    .filter((h) => h.role === "user" && typeof h.content === "string")
+    .filter((h) => h.role === "user" && typeof h.content === "string" && !toldPrivate(h.content))
     .slice(-6)
     .map((h) => String(h.content).slice(0, 400))
     .join("\n");
@@ -1588,6 +1598,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     },
     () => extractSpan.fail("The extraction did not answer; the turn goes on without it"),
   );
+  // Which folder of the brain this turn was about was noted before anybody could ask (chat.nitro.ts). Private: then it goes again.
+  void extractPromise.then(async () => { if (toldPrivate(message)) await forgetTouch(sql, userId, { sessionId: turnSessionId, message }); }).catch(() => {});
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
     const discoveryIds = new Set(journeyDiscovery.map((q) => q.id));
@@ -3813,6 +3825,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // The pre-pass runs before the loop, so it is round 0 of this turn.
       noteToolCall(trace, { tool: call.tool, round: 0, ok: call.ok, code: call.errorCode ?? null, ms: call.ms ?? null, gate: "always" });
     }
+    // CR-879 (#879): research the pre-pass fired is research THIS turn did.
+    // These calls used to reach only the tool_calls table and the trace, while
+    // response.tools was assembled from the model loop's log alone — so a turn
+    // the pre-pass grounded (evidence in the prompt, citations earned from
+    // pages read) still reported tools=[] and was indistinguishable from one
+    // answered from memory. Push them into the same log: a grounded answer
+    // reports what it ran, and an empty tool list then really means nothing did.
+    toolLog.push(...prepassToolLog(webCtx.calls));
     webSpan.done(webCtx.citedUrl ? `Read ${String(webCtx.citedUrl).slice(0, 140)}` : webCtx.block ? "Search results added to what the model reads" : "Nothing useful came back");
     if (webCtx.block) messages[0] = { role: "system", content: String(messages[0].content) + webCtx.block };
   }
@@ -4312,6 +4332,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // sees a short ref ("hit1"), a display title and a date; the row's real id stays
     // here, where the server (open_item) can use it and the person never sees it.
     const workRefs = new Map<string, { id: string; type: string; title: string }>();
+    // #880: the hits search_my_work returned THIS turn (title + kind). The reply
+    // guard below holds the final answer against them: a recall reply that names
+    // nothing found gets one corrective re-ask, then a deterministic settle that
+    // puts the top title in the reply in code. A prompt asking the model to name
+    // each hit is a request; the 2026-12-24 production evidence (issue #880) is
+    // what a request is worth on the small lane.
+    const searchWorkFound: SearchWorkFoundHit[] = [];
     let lastFollowUpMessages: ChatTurnMessage[] = messages;
     // CR-65 (#743): whether a tool with side effects has run this turn. From then
     // on a model failure fails instead of retrying (a second provider could repeat
@@ -4734,6 +4761,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                 hits: found.hits.map((h, i) => {
                   const ref = `hit${i + 1}`;
                   workRefs.set(ref, { id: h.id, type: h.type, title: h.title });
+                  // #880: remember what was found — the reply guard holds the
+                  // final answer against these titles.
+                  searchWorkFound.push({ title: h.title, type: h.type });
                   const when = h.updatedAt instanceof Date ? h.updatedAt : new Date(String(h.updatedAt ?? ""));
                   return {
                     ref,
@@ -5795,6 +5825,32 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       }
       reply = closing;
     }
+    // ── Guard: #880 — search_my_work found it; the reply must NAME it ──────
+    // Production (beezilla.net, 2026-12-24, issue #880): the recall turn found
+    // the document (documents=1, tool ok in 17ms) and the reply still shipped
+    // "You can access it directly from your documents list." — naming nothing.
+    // The tool-result framing asks the model to name each hit, but the same code
+    // passed the 2026-12-12 baseline and failed this run: the small lane's reply
+    // is the nondeterminism, so the guarantee lives here, in the same shape as
+    // the #851 guard above — one corrective re-ask, the second answer stands,
+    // and when it STILL names nothing the top hit's title goes in by code.
+    if (reply.toolCalls.length === 0 && searchWorkFound.length > 0 && !replyNamesSearchWorkHit(reply.content, searchWorkFound)) {
+      console.warn("[buzzy/search-work] the reply named nothing search_my_work found — one corrective re-ask");
+      noteGuard(trace, "search_work_name_retry");
+      reply = await chatCompletionFull(
+        searchWorkNameRetryMessages(lastFollowUpMessages, reply.content, searchWorkFound),
+        { model: routedModel, maxTokens: 1200, signal, retry: !sideEffectRan },
+      );
+      noteMainCall(reply);
+      if (reply.toolCalls.length === 0 && !replyNamesSearchWorkHit(reply.content, searchWorkFound)) {
+        const settled = nameSearchWorkHit(reply.content, searchWorkFound);
+        if (settled.changed) {
+          console.warn("[buzzy/search-work] the corrected reply still named nothing — the found title is appended in code");
+          noteGuard(trace, "search_work_name_settled");
+          reply = { ...reply, content: settled.text };
+        }
+      }
+    }
     replySpan.done(`${traceN(String(reply.content ?? "").length)} chars written${toolLog.length ? ` · ${toolLog.length} tool call${toolLog.length === 1 ? "" : "s"}` : ""}`);
   } catch (err) {
     replySpan.fail(err instanceof Error ? err.message.replace(/Bearer\s+\S+/gi, "Bearer …").slice(0, 200) : "The model call failed");
@@ -6789,7 +6845,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   //    only markers this turn, not the whole slot set) ──────────────────
   // Privacy first (#874): they see all of it in the reply; about something private, BeeZilla makes no
   // memory and no card of its own unless they asked.
-  const noteIt = mayNote(theirRequest) && mayNote(message);
+  const noteIt = mayNote(theirRequest) && mayNote(message) && !toldPrivate(theirRequest) && !toldPrivate(message);
   const markersFromReply = extractSlotsFromReply(sanitizedReply, {});
   for (const [slotId, val] of Object.entries(markersFromReply)) {
     // The extraction of the owner's words wins. A marker that adds an amount

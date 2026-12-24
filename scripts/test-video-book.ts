@@ -190,7 +190,24 @@ for (const m of [
 ]) {
   ok(`not a book: "${m}"`, VB.videoBookAsk(m) === null || VB.videoBookAsk(m)?.sure === false && !/squirrel|cats|bee|music/.test(m), VB.videoBookAsk(m));
 }
-ok("an audiobook asks for an audiobook", VB.videoBookAsk("make an audiobook about stoicism")?.wants === "audiobook");
+// Owner, 23 Dec 2026: an audiobook here is sound AND pictures; sound only is their own words.
+ok("an audiobook means sound and pictures", VB.videoBookAsk("make an audiobook about stoicism")?.wants === "videobook");
+ok("talk about audiobooks starts no book", VB.videoBookAsk("Tell me about audiobooks") === null &&
+  VB.videoBookAsk("I watched a great documentary yesterday") === null && VB.videoBookAsk("I love a good documentary. Make me one about bees")?.sure === true);
+ok("a subject about radio or audio-only is not sound only", ["Make a video book about the history of radio drama", "Make a video book about audio-only podcasts"]
+  .every((m) => !VB.soundOnlyAsked(m) && VB.videoBookAsk(m)?.wants === "videobook"));
+ok("asking for a drama or no pictures is sound only", ["Turn the book of Ruth into an audio drama", "An audiobook of Ruth, audio only", "stop making pictures please", "I don't want any pictures."]
+  .every((m) => VB.soundOnlyAsked(m)) && !VB.soundOnlyAsked("Don't make the pictures so dark"));
+ok("a Bible passage with pictures keeps them", VB.videoBookAsk("Make Psalm 23 as audio with pictures")?.wants === "videobook" &&
+  VB.videoBookAsk("I want to listen to Psalm 23")?.wants === "audiobook");
+ok("sound only when they say so", [
+  "make an audiobook about stoicism, audio only", "make an audiobook of Ruth, just the audio", "an audiobook with no pictures please",
+  "make me a radio drama about Jonah", "make an audiobook of Psalm 23, audio with no video",
+].every((w) => VB.videoBookAsk(w)?.wants === "audiobook"));
+ok("a picture rule is not a sound-only ask", [
+  "make an audiobook of Genesis 1, no pictures of God's face", "make just an audio book about bees",
+  "make an audiobook of Ruth without images showing blood",
+].every((w) => VB.videoBookAsk(w)?.wants === "videobook"));
 ok("a movie asks for a movie", VB.videoBookAsk("make a full length movie about bees")?.wants === "movie");
 
 // ── 2. Prices and formats ─────────────────────────────────────────────────────────────────────
@@ -205,7 +222,8 @@ console.log("what it costs, and which way to make it:");
   ok("they asked for a movie and the money covers it: the movie", VB.chooseFormat(est, 500, "movie", true) === "movie");
   ok("moving video switched off here: never a movie, even with the money", VB.chooseFormat(est, 500, "movie", false) === "videobook");
   ok("a big budget picks the richest that fits", VB.chooseFormat(est, by.mixed!.dollars + 1, null, true) === "mixed");
-  ok("they asked for an audiobook: an audiobook", VB.chooseFormat(est, 1000, "audiobook") === "audiobook");
+  ok("they asked for sound only: sound only", VB.chooseFormat(est, 1000, "audiobook") === "audiobook");
+  ok("a budget short of the whole video book still keeps the pictures", VB.chooseFormat(est, by.videobook!.dollars - 1, null) === "videobook" && VB.chooseFormat(est, 1, "videobook") === "videobook");
   const cheapClips = VB.estimateFormats({ minutes: 10, characters: 4, objects: 2 }, VB.priceTable({ BZ_VB_PRICE_CLIP_SECOND: "0.001" }));
   ok("when clips get cheap, the same budget buys the movie (prices, not rules)", VB.chooseFormat(cheapClips, by.videobook!.dollars + 1, null, true) === "movie" && VB.chooseFormat(est, by.videobook!.dollars + 1, null, true) === "videobook");
   const m = VB.fitMinutes("videobook", 5, { minutes: 10, characters: 2, objects: 0 }, prices);
@@ -283,6 +301,8 @@ console.log("one move per picture, never a bounce, faces kept in frame:");
   ok(`pushes stop before cutting the face (${cut} cut)`, cut === 0);
   const z0 = Motion.cropAt({ type: "push", focus: { x: 0.5, y: 0.4, w: 0.2, h: 0.2 } }, 0, 2048, 1152, 1920, 1080);
   const z1 = Motion.cropAt({ type: "push", focus: { x: 0.5, y: 0.4, w: 0.2, h: 0.2 } }, 1, 2048, 1152, 1920, 1080);
+  const zr = Motion.cropAt({ type: "push", focus: { x: 0.5, y: 0.4, w: 0.2, h: 0.2 } }, 0.7, 2048, 1152, 1920, 1080);
+  ok("the camera rests for the last 30% of a shot", Math.abs(zr.w - z1.w) < 1e-6 && Math.abs(zr.x - z1.x) < 1e-6 && zr.w < z0.w, { zr, z1 });
   ok(`a push is a real move, not a nudge (${(z0.w / z1.w).toFixed(2)}× closer)`, z0.w / z1.w >= 1.08);
   const shots = [{ scene: 1 }, { scene: 1 }, { scene: 1, move: { type: "push" } }, { scene: 1, move: { type: "push" } }, { scene: 2 }, { scene: 2, move: { type: "pan" } }, { scene: 2, move: { type: "pan" } }];
   const server = VB.planMoves(shots as never).map((m) => m.type + (m.dir ?? ""));
@@ -1076,12 +1096,12 @@ row = (await job.getBook(sql, started.id))!;
 
 // Stop, and the ceiling.
 {
-  const w2 = "Make an audiobook about stoic philosophy";
+  const w2 = "Make an audiobook about stoic philosophy, audio only";
   const s2 = await job.startVideoBook({ userId, sessionId: `${sessionId}b`, words: w2, ask: VB.videoBookAsk(w2)!, brief: { ...brief, wants: "audiobook" } });
-  ok("an audiobook asked for: an audiobook", s2.format === "audiobook");
+  ok("sound only asked for: sound only", s2.format === "audiobook");
   await job.settled(s2.id);
   const r2 = (await job.getBook(sql, s2.id))!;
-  ok("an audiobook makes no pictures", r2.data.spend.pictures === 0 && r2.data.scenes[0]!.state === "done", { spend: r2.data.spend, status: r2.status });
+  ok("sound only makes no pictures", r2.data.spend.pictures === 0 && r2.data.scenes[0]!.state === "done", { spend: r2.data.spend, status: r2.status });
   const stopped = await job.noteFromPerson(sql, r2, "stop");
   ok("'stop' stops it", stopped.stopped === true && (await job.getBook(sql, s2.id))!.status === "stopped");
 }
@@ -1448,6 +1468,11 @@ row = (await job.getBook(sql, started.id))!;
   ok("Roman Republic: quote explains both lengths, both costs and the ending before any continuation", /estimated to make a [\d.]+-minute book with its ending.*full 14 minutes.*cost about/.test(note), note);
   await job.noteFromPerson(sql,before,"$10");
   await job.settled(start.id);
+  const three = (await job.getBook(sql,start.id))!;
+  ok("Roman Republic: the $10 goes up to scene 3 first, then waits", three.status === "held" && three.data.previewHeld === true && three.data.scenes.filter((s)=>s.state === "done").length === 3,
+    {status:three.status, log:three.data.log.slice(-3)});
+  await job.noteFromPerson(sql,three,"keep going");
+  await job.settled(start.id);
   const after = (await job.getBook(sql,start.id))!;
   // The same-second race: the worker loaded the book, the person's "$10" was saved in the same second, and
   // the worker's next save must keep the person's budget (the worker never sets a budget itself).
@@ -1472,6 +1497,62 @@ row = (await job.getBook(sql, started.id))!;
     after.data.scenes.find((s)=>s.title === "The Rubicon")?.beats.some((b)=>b.who === "caesar" && b.say === "The die is cast.") === true);
   console.log(`Roman Republic quote: ${note}`);
   console.log(`Roman Republic plan: ${after.data.brief.minutes} estimated min, fixture ${VB.spentDollars(after.data.spend)} dollars, scenes: ${after.data.scenes.map((s)=>`${s.title} (${s.plannedSeconds == null ? "starter" : (s.plannedSeconds / 60).toFixed(2) + " min planned"})`).join(" | ")}`);
+}
+
+// A new book shows its first three scenes and waits, even with a budget already said.
+{
+  const w = "Make a video book on the end of the Roman Republic. Spend up to $20.";
+  const sid = `${sessionId}preview`;
+  await sql`INSERT INTO buzzy_sessions (id, user_id) VALUES (${sid}, ${userId}) ON CONFLICT DO NOTHING`;
+  const start = await job.startVideoBook({ userId, sessionId: sid, words: w, ask: VB.videoBookAsk(w)!, brief: { ...brief, title: "The End of the Roman Republic", minutes: 14, text: "", wants: null,
+    questions: brief.questions.filter((q) => !/how long|duration|length/i.test(q.ask)) } });
+  await job.settled(start.id);
+  const held = (await job.getBook(sql, start.id))!;
+  const doneScenes = held.data.scenes.filter((s) => s.state === "done").length;
+  ok("a new book with a budget shows its first 3 scenes, then waits",
+    held.status === "held" && held.held_for === "budget" && held.data.previewHeld === true && doneScenes === 3 && held.data.scenes.length > 3,
+    { status: held.status, held: held.held_for, doneScenes, scenes: held.data.scenes.length, log: held.data.log.slice(-3) });
+  ok("it says what the rest costs and how to go on",
+    /first 3 scenes are ready to watch.*rest would cost about \$.*keep going/i.test(held.data.log.at(-1)?.text ?? "") && /keep going/.test(job.statusLine(held)),
+    { line: job.statusLine(held), log: held.data.log.slice(-4).map((l) => l.text) });
+  ok("nothing past the preview was paid for", held.data.scenes.slice(3).every((s) => !s.shots.some((x) => x.picture)));
+  const view = await job.bookSummary(sql, held);
+  ok("the page gets the Make-the-rest button", view.previewHeld === true && view.rest > 0, view);
+  await job.noteFromPerson(sql, held, "keep going");
+  await job.settled(start.id);
+  const after = (await job.getBook(sql, start.id))!;
+  ok("'keep going' makes the rest", after.status === "done" && after.data.scenes.every((s) => s.state === "done") && !after.data.previewFirst && !after.data.previewHeld,
+    { status: after.status, log: after.data.log.slice(-3) });
+}
+
+// With no budget said, the first scene comes on the starter amount; a budget then makes up to scene
+// three and stops again, so the first try is never the whole book.
+{
+  const w = "Make a video book on the end of the Roman Republic.";
+  const sid = `${sessionId}previewlater`;
+  await sql`INSERT INTO buzzy_sessions (id, user_id) VALUES (${sid}, ${userId}) ON CONFLICT DO NOTHING`;
+  const start = await job.startVideoBook({ userId, sessionId: sid, words: w, ask: VB.videoBookAsk(w)!, brief: { ...brief, title: "The End of the Roman Republic", minutes: 14, text: "", wants: null,
+    questions: brief.questions.filter((q) => !/how long|duration|length/i.test(q.ask)) } });
+  await job.settled(start.id);
+  const one = (await job.getBook(sql, start.id))!;
+  ok("with no budget it stops after the first scene and says a budget brings it to scene 3",
+    one.status === "held" && one.data.scenes.filter((s) => s.state === "done").length === 1 && /up to scene 3, then stop again/.test(one.data.log.at(-1)?.text ?? ""),
+    { status: one.status, log: one.data.log.slice(-3) });
+  await job.noteFromPerson(sql, one, "Spend up to $20.");
+  await job.settled(start.id);
+  const three = (await job.getBook(sql, start.id))!;
+  ok("a budget after scene 1 makes up to scene 3, then stops again",
+    three.status === "held" && three.data.previewHeld === true && three.data.scenes.filter((s) => s.state === "done").length === 3,
+    { status: three.status, done: three.data.scenes.filter((s) => s.state === "done").length, log: three.data.log.slice(-3) });
+  await job.noteFromPerson(sql, three, "why does the rest cost $9?");
+  await job.settled(start.id);
+  const asked = (await job.getBook(sql, start.id))!;
+  ok("a question with a price in it does not lift the stop", asked.status === "held" && asked.data.previewFirst === true &&
+    asked.data.scenes.filter((s) => s.state === "done").length === 3, { status: asked.status, log: asked.data.log.slice(-3) });
+  await job.noteFromPerson(sql, asked, "$25");
+  await job.settled(start.id);
+  const all = (await job.getBook(sql, start.id))!;
+  ok("an amount at that stop makes the rest", all.status === "done" && !all.data.previewFirst, { status: all.status, log: all.data.log.slice(-3) });
 }
 
 // A thrown vision lookup releases its reservation unless the provider already answered.
@@ -1551,6 +1632,9 @@ row = (await job.getBook(sql, started.id))!;
       && paused.data.pictureFailures === 2 && paused.data.spend.pictures === 2
       && paused.data.log.some(line => JSON.stringify(line).includes("paused before spending more"))
       && paused.data.log.some(line => JSON.stringify(line).includes("paidPicture")), { requests, status: paused.status, resume: paused.resume_at, log: paused.data.log.slice(-4) });
+    const view = await job.bookSummary(sql, paused);
+    ok("the page says why a picture is missing, without code details",
+      view.problems.some((p) => /call stack/i.test(p)) && !view.problems.some((p) => /videoBookJob\.ts:\d/.test(p)), view.problems);
     await job.noteFromPerson(sql, paused, "Let's use $10 for it");
     await job.settled(start.id);
     ok("changing the budget does not bypass the picture failure pause", requests === 2 && (await job.getBook(sql, start.id))?.status === "held");

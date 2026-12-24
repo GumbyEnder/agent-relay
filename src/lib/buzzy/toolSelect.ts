@@ -545,3 +545,17 @@ export function webToolsRanThisTurn(input: {
   if ((input.readPages ?? []).some((p) => Boolean(p?.url))) return true;
   return input.searchedWithSources === true;
 }
+
+/** CR-879 (#879): the web pre-pass's own calls, in the turn's tool-log shape.
+ *  The pre-pass runs BEFORE the model loop and its calls used to reach only
+ *  the tool_calls table and the trace — response.tools was assembled from the
+ *  loop's log alone, so a turn the pre-pass grounded (evidence in the prompt,
+ *  citations earned from pages read) still reported tools=[] and was
+ *  indistinguishable from one answered from memory. server.ts pushes these
+ *  into the same log: research this turn fired is research the turn reports,
+ *  and an empty tool list then really means nothing ran. */
+export function prepassToolLog(
+  calls: ReadonlyArray<{ tool: string; ok: boolean; ms: number; errorCode?: string }>,
+): Array<{ name: string; ms: number; ok: boolean; code?: string }> {
+  return calls.map((c) => ({ name: c.tool, ms: c.ms, ok: c.ok, code: c.ok ? undefined : c.errorCode }));
+}
