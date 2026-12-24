@@ -60,7 +60,7 @@ await Hive.firstHoney(sql, "hal_1");
 /** Somebody who isn't BeeZilla puts up something for others. */
 async function sells(title: string, words: string[]) {
   const mask = S.newMask();
-  await hal.putUp(mask, await S.takePass(sql, "hal_1", hal), { side: "have", kind: "skill", topic: "pictures", title, body: "It works well.", tags: words, terms: { free: false, honey: 5, swap: null, open: false } });
+  await hal.putUp(mask, await S.takePasses(sql, "hal_1", hal, 3), { side: "have", kind: "skill", topic: "pictures", title, body: "It works well.", tags: words, terms: { free: false, honey: 5, swap: null, open: false } });
   return mask;
 }
 const GOOD = "# Photos\n\n## Steps\n1. Stand by a window and turn off the lamp.\n2. Use white paper under the product.\n3. Step back and zoom in a little.\n\n## Check\n- No hard shadow.";
