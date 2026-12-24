@@ -199,21 +199,6 @@ a.ob-item { text-decoration: none; }
   overflow: visible;
 }
 .bz-tabrow .bz-tabs > *, .bz-tabrow .bz-places > a { flex: 0 0 auto; }
-/* One line (owner, 24 December 2026: "so we don't have 2 lanes of buttons"): what doesn't fit is under More
-   (nav.js, which adds .bz-row-fit once it has measured; until then the row wraps, so nothing runs off). */
-.bz-tabrow.bz-row-fit { flex-wrap: nowrap; }
-.bz-tabrow.bz-row-fit .bz-tabs, .bz-tabrow.bz-row-fit .bz-places { display: contents; }
-.bz-tabrow .bz-row-over { display: none !important; }
-.bz-row-more { flex: 0 0 auto; display: inline-flex; }
-.bz-row-more[hidden] { display: none; }
-.bz-row-more .bz-more-menu { z-index: 2000; }
-.bz-row-more > .bz-more-btn { position: relative; padding: 0.55rem 0.1rem 0.75rem; color: #b5b5b5; font-size: 1.02rem; opacity: 1; white-space: nowrap; }
-.bz-row-more > .bz-more-btn:hover, .bz-row-more > .bz-more-btn[aria-expanded="true"] { color: #f2f2f2; }
-.bz-row-more > .bz-more-btn.active { color: var(--bzag-text, var(--bz-accent)); font-weight: 700; }
-.bz-row-more > .bz-more-btn.active::after { content: ""; position: absolute; left: -0.4rem; right: -0.4rem; bottom: -1px; height: 3px; background: var(--bzag, var(--bz-accent)); }
-.bz-row-more .bz-more-menu > * { display: flex; align-items: center; gap: 0.6rem; min-height: 2.5rem; padding: 0.4rem 0.75rem; border: 0; background: none; color: #d6d6d6; font: inherit; font-size: 1rem; text-align: left; text-decoration: none; white-space: nowrap; cursor: pointer; }
-.bz-row-more .bz-more-menu > *:hover, .bz-row-more .bz-more-menu > *:focus-visible { background: #202020; color: #f2f2f2; }
-.bz-row-more .bz-more-menu > [aria-current="page"] { color: var(--bzag-text, var(--bz-accent)); font-weight: 700; }
 .bz-places > a {
   position: relative;
   padding: 0.55rem 0.1rem 0.75rem;
@@ -369,7 +354,6 @@ a.ob-item { text-decoration: none; }
   .ob-board { height: auto; min-height: 80vh; }
   .ob-board .wb-panel { min-height: 80vh; }
   .bz-tabrow { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; }
-  .bz-row-more > .bz-more-btn { padding: 0.3rem 0.1rem 0.45rem; font-size: 0.95rem; }
   /* The settings gear (nav.js #bzDock) is fixed in the bottom-right corner: 44px wide,
      16px in. A tall header (the paper block open, a draft waiting) can put the last
      line of the places row into that corner, and the gear then covers a label — Memory

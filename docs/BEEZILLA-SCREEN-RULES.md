@@ -122,13 +122,14 @@ talk area." Reference zMWSgG0.
    top of any page.
 2. One element, `#bzHead`, kept alive by the page shell (nav.js) across pages: talking
    on Sketch opens the board above Sketch, and Sketch stays where it is.
-3. The row of places is one line, never two, with **More** at its end (owner, 2026-12-24:
-   "Where recipes is now, there should be the more button, so we don't have 2 lanes of
-   buttons. Or any time on any screen size when it gets too much, there should be the more
-   button."; it replaces 2026-11-20's "one long row, no More"). On a wide screen it shows
-   Inspiration, History, Scheduled, Library, Memory, Experts, More; a narrower one shows
-   fewer. Everything else is in More, in the same order. About a word's width between
-   labels; it never wraps and never scrolls (`nav.js`, "One line of places").
+3. The row of places is one line that ends in More, because it had filled up (decided 2026-12-23): the tabs
+   people use most, then Hive (once it is here), then More, which holds the rest and whatever does not fit.
+   **More stands where Recipes did** (owner, 2026-12-24: "Where recipes is now, there should be the more
+   button, so we don't have 2 lanes of buttons. Or any time on any screen size when it gets too much, there
+   should be the more button."): a wide screen shows Inspiration, History, Scheduled, Library, Memory,
+   Experts, More. About a word's width between labels; it is measured, it never wraps and never scrolls.
+   The page you are on is always named in the row, on More when it lives there. More closes on a choice,
+   its X or Esc. (`public/buzzy/places.js`, `docs/decisions/one-row-of-places.md`.)
 4. Each visit opens on a blank page: a new conversation, the board folded and empty,
    Inspiration under the row. The board opens when the person talks, sends, or puts
    something on it. Older conversations are one click away in History.
@@ -178,7 +179,7 @@ Owner, 2026-11-18, in order of the page:
 6. "The search bar is underneath… it searches both inspiration and your own stuff."
    One search. Pictures show as pictures, music always with a waveform.
 7. "Put the top menu below everything else." The places sit under the search, never
-   on top (since 2026-12-24 one line with More).
+   on top (one line that ends in More).
 8. "We don't need to have a difference between chat and work." One bar, one
    conversation. BeeZilla asks about the end result before building something big,
    points out what already exists, and cuts to the chase when asked.

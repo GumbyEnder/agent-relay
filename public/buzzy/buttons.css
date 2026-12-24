@@ -54,18 +54,20 @@
     /* ── Not buttons ─────────────────────────────────────────────────────────────────────────────────── */
     [data-bz-native], [hidden],
     /* The menu: words, with a line under the place you are in. */
-    .bz-tabs > *, .bz-places > *, .bz-more-btn, .bz-more-menu > *,
+    .bz-tabs > *, .bz-places > *, .bz-more-btn,
     /* The Talk button: the same button, as tall as the box beside it (talk.html, calm.css). */
     .talk-btn,
     /* A whole row, card or line of a list you press. */
     .bzb-row, .bzb-shortcut, .bzb-crumb, .bzb-worker, .bzb-ex-name, .bzb-ex-chev, .bz-crumb, .bz-result, .ob-item,
     .bzap-chat, .bzap-folder, .bzap-worker, .bzcm-proj, .wb-fly-item, .wb-menu-item, .wb-sell-opt, .brief-bar-btn,
-    .expert-card, .am-link, .wb-pickpic button,
+    .expert-card, .am-link, .wb-pickpic button, .bz-more-list > *, .bz-pn-bar, .gs-modes > button, .gs-pick,
     /* Faces and colours you pick. */
     .bzag-item, .bzag-add, .bzag-toggle, .bzag-pick, .bzag-sw, .bzag-emo, #bzAgentsTab, .bz-hist-bot,
     .wb-sk-ink, .wb-menu-colours button, #palette button, .star,
     /* Handles you drag, the round microphone of a call. */
-    .bz-rs, .handle, .vs-mic)) {
+    .bz-rs, .handle, .vs-mic,
+    /* The edge of the Hive's window above the helpers; the words that stand upright beside a board. */
+    .bzag-peek, .wb-how-tag.wb-up)) {
   --bz-tip: calc(var(--btn-h) * .2887);   /* 60 degree points: half a regular hexagon at each end */
   --btn-fill: var(--btn-dark);
   --btn-ink: var(--bzag-text, var(--bz-accent));

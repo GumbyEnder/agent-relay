@@ -1604,6 +1604,7 @@
   <link rel="stylesheet" href="/buzzy/oneboard.css" />
   <link rel="stylesheet" href="/buzzy/share.css" />
   <link rel="stylesheet" href="/buzzy/page-share.css" />
+  <link rel="stylesheet" href="/buzzy/places.css" />
 </head>
 <body>
   <header>
@@ -1838,12 +1839,11 @@
         </div>
         <div class="bz-results-grid" id="bzResultsGrid"></div>
       </div>
-      <!-- The website's menu: one row under the search, on every page (owner,
-           2026-11-20: "Inspiration, history, library, memory, experts, recipes. And then
-           sketch, music studio, what BeeZilla can do, honey… and then publish. All that
-           can just be available by default."). No More menu; the row wraps when it
-           needs to and never scrolls. The first six open here, under the row; the rest
-           are their own pages, which open under the same row. -->
+      <!-- The website's menu: one row under the search, on every page (decided
+           2026-11-20: every place is in sight without opening a menu), and since 2026-12-23 one line that
+           ends in More, because it had become too full. places.js measures the
+           row: the tabs, then Hive, then More, which holds the rest and whatever does
+           not fit. The tabs open here, under the row; the others are their own pages, which open under the same row. -->
       <div class="bz-tabrow" id="bzPlaces">
         <div class="bz-tabs" id="bzTabs" role="tablist" aria-label="Places">
           <!-- No baked `on`/aria-selected="true": this row is painted onto pages
@@ -9865,6 +9865,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 <script src="/buzzy/board-nodes.js"></script>
 <script src="/buzzy/voice-stage.js"></script>
 <script src="/buzzy/browse.js"></script>
+<script src="/buzzy/places.js"></script>
 <script src="/buzzy/pilot.js"></script>
 </body>
 </html>

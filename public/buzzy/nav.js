@@ -2718,7 +2718,6 @@
       if (on) a.setAttribute("aria-current", "page");
       else a.removeAttribute("aria-current");
     });
-    fitSoon();
     if (here === "talk") return;
     Array.prototype.forEach.call(row.querySelectorAll("[data-tab]"), function (b) {
       var mine = b.getAttribute("data-tab") === here;
@@ -2731,122 +2730,6 @@
     });
   }
   window.bzPaintPlacesRow = paintPlacesRow;
-
-  // ── One line of places ─────────────────────────────────────────────────
-  // Owner, 24 December 2026: "Where recipes is now, there should be the more button, so we don't have 2 lanes
-  // of buttons. Or any time on any screen size when it gets too much, there should be the more button."
-  // The usual "priority plus" row: one line, as many places as fit (never more than the first six, so More
-  // stands where Recipes did), the rest under More. The places stay where they are, only hidden, and More
-  // presses them, so what a place does is written once.
-  var ROW_SHOWN = 6;
-  var rowWatched = null, rowWatcher = null, rowWaiting = false;
-  function rowItems(row) {
-    return Array.prototype.slice.call(row.querySelectorAll(":scope > .bz-tabs > [data-tab], :scope > nav.bz-places > a[data-place]"));
-  }
-  function isHere(el) {
-    return el.classList.contains("on") || el.classList.contains("here") || el.getAttribute("aria-current") === "page" || el.getAttribute("aria-selected") === "true";
-  }
-  function fitSoon() {
-    if (rowWaiting) return;
-    rowWaiting = true;
-    requestAnimationFrame(function () { rowWaiting = false; fitPlacesRow(); });
-  }
-  function fitPlacesRow() {
-    var row = document.getElementById("bzPlaces");
-    if (!row) return;
-    var items = rowItems(row);
-    if (!items.length) return;
-    var more = row.querySelector(":scope > .bz-row-more") || makeRowMore(row);
-    if (rowWatched !== row) watchRow(row);
-    items.forEach(function (el) { if (rowWatcher) rowWatcher.observe(el); });
-    var was = items.map(function (el) { return el.classList.contains("bz-row-over"); });
-    items.forEach(function (el) { el.classList.remove("bz-row-over"); });
-    row.classList.add("bz-row-fit");
-    more.hidden = false;
-    if (!row.clientWidth) { items.forEach(function (el, i) { el.classList.toggle("bz-row-over", was[i]); }); return; }
-    var cs = getComputedStyle(row);
-    var gap = parseFloat(cs.columnGap) || 0;
-    var room = row.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - more.offsetWidth;
-    var used = 0, over = [];
-    items.forEach(function (el, i) {
-      var w = el.offsetWidth + gap;
-      if (!over.length && i < ROW_SHOWN && used + w <= room) used += w;
-      else over.push(el);
-    });
-    over.forEach(function (el) { el.classList.add("bz-row-over"); });
-    more.hidden = !over.length;
-    var btn = more.firstChild;
-    btn.classList.toggle("active", over.some(isHere));
-    // A list that is open shows what is in it now.
-    if (btn.getAttribute("aria-expanded") === "true") fillRowMenu(row, more);
-  }
-  function fillRowMenu(row, more) {
-    var menu = more.lastChild;
-    menu.textContent = "";
-    rowItems(row).filter(function (el) { return el.classList.contains("bz-row-over"); }).forEach(function (el) {
-      var href = el.getAttribute("href");
-      var entry = document.createElement(href ? "a" : "button");
-      if (href) entry.href = href; else entry.type = "button";
-      entry.setAttribute("role", "menuitem");
-      entry.setAttribute("data-bz-native", "");
-      if (isHere(el)) entry.setAttribute("aria-current", "page");
-      var icon = document.createElement("span");
-      icon.className = "bz-i";
-      icon.setAttribute("aria-hidden", "true");
-      icon.setAttribute("data-bz-ico", el.getAttribute("data-bz-ico") || "hex");
-      entry.appendChild(icon);
-      entry.appendChild(document.createTextNode(el.textContent.trim()));
-      // A place with its own page is a link, and the shell follows it as it does any other. The rest are
-      // pressed for the person, where they stand in the row.
-      if (!href) entry.addEventListener("click", function () { el.click(); });
-      menu.appendChild(entry);
-    });
-  }
-  function openRowMenu(row, more, open) {
-    var btn = more.firstChild, menu = more.lastChild;
-    btn.setAttribute("aria-expanded", open ? "true" : "false");
-    menu.hidden = !open;
-    if (!open) return;
-    fillRowMenu(row, more);
-    // Under More, or above it where there is more room, and always wholly on the screen: a long list scrolls.
-    menu.style.maxHeight = "";
-    var r = btn.getBoundingClientRect(), w = menu.offsetWidth, h = menu.offsetHeight;
-    var below = window.innerHeight - r.bottom - 14, above = r.top - 14;
-    var up = h > below && above > below;
-    h = Math.min(h, Math.max(160, up ? above : below));
-    menu.style.maxHeight = h + "px";
-    var top = up ? r.top - h - 6 : r.bottom + 6;
-    menu.style.top = Math.round(top) + "px";
-    menu.style.left = Math.round(Math.max(8, Math.min(r.left, window.innerWidth - w - 8))) + "px";
-    var first = menu.firstChild;
-    if (first) first.focus();
-  }
-  function makeRowMore(row) {
-    var more = document.createElement("div");
-    more.className = "bz-row-more";
-    more.innerHTML = '<button type="button" class="bz-more-btn" aria-haspopup="true" aria-expanded="false">More <span aria-hidden="true">&#9662;</span></button>' +
-      '<div class="bz-more-menu" role="menu" aria-label="More places" hidden></div>';
-    row.appendChild(more);
-    var btn = more.firstChild;
-    btn.addEventListener("click", function () { openRowMenu(row, more, btn.getAttribute("aria-expanded") !== "true"); });
-    more.lastChild.addEventListener("click", function () { openRowMenu(row, more, false); });
-    more.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && btn.getAttribute("aria-expanded") === "true") { e.preventDefault(); openRowMenu(row, more, false); btn.focus(); }
-    });
-    // A plain list of places, nothing typed in it: it also shuts on a press elsewhere, and when the page moves.
-    document.addEventListener("click", function (e) { if (!more.contains(e.target)) openRowMenu(row, more, false); });
-    window.addEventListener("scroll", function () { if (btn.getAttribute("aria-expanded") === "true") openRowMenu(row, more, false); }, { passive: true });
-    return more;
-  }
-  function watchRow(row) {
-    rowWatched = row;
-    if (window.ResizeObserver) { rowWatcher = new ResizeObserver(fitSoon); rowWatcher.observe(row); }
-    else window.addEventListener("resize", fitSoon);
-    new MutationObserver(function (records) {
-      if (records.some(function (m) { return !(m.target.closest && m.target.closest(".bz-row-more")); })) fitSoon();
-    }).observe(row, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["aria-selected", "aria-current"] });
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitSoon);
-  }
 
   // ── Two kinds of stylesheet in one document ──────────────────────────────
   // The header is Talk's, and every page under it brings its own styles. A page's
