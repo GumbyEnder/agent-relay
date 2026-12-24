@@ -17,6 +17,9 @@ let ran = 0;
 const ok = (name, fn) => { fn(); ran++; console.log("  ok   " + name); };
 
 // ── A stand-in for a page ───────────────────────────────────────────────────
+/** The topmost node above this one, itself included. */
+const topOf = (node) => (node.parentNode ? topOf(node.parentNode) : node);
+
 function page({ mode = "advocate", sure = true } = {}) {
   const asked = [], timers = [], heard = {}, disk = new Map();
   const MEDIA = new Set(["img", "video", "audio", "iframe", "source"]);
@@ -40,7 +43,7 @@ function page({ mode = "advocate", sure = true } = {}) {
     get children() { return this.childNodes; } get firstChild() { return this.childNodes[0] || null; } get lastChild() { return this.childNodes.at(-1) || null; }
     get nextSibling() { const s = this.parentNode?.childNodes; return s ? s[s.indexOf(this) + 1] || null : null; }
     get parentElement() { return this.parentNode; }
-    get isConnected() { let n = this; while (n.parentNode) n = n.parentNode; return n === doc.documentElement; }
+    get isConnected() { return topOf(this) === doc.documentElement; }
     get textContent() { return this.text + this.childNodes.map((c) => c.textContent).join(""); }
     set textContent(v) { this.childNodes.forEach((c) => { c.parentNode = null; }); this.childNodes = []; this.text = String(v); }
     set innerHTML(v) { this.textContent = ""; if (v) parse(String(v), this); } get innerHTML() { return ""; }
@@ -63,7 +66,7 @@ function page({ mode = "advocate", sure = true } = {}) {
       });
     }
     querySelectorAll(sel) { return this.all().filter((n) => n.matches(sel)); } querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
-    closest(sel) { for (let x = this; x; x = x.parentNode) if (x.matches(sel)) return x; return null; }
+    closest(sel) { return this.matches(sel) ? this : this.parentNode?.closest?.(sel) ?? null; }
     addEventListener(t, fn) { (this.on[t] ||= []).push(fn); } removeEventListener() {}
     dispatchEvent(e) { for (const fn of this.on[e.type] || []) fn(e); return true; }
     click() { this.dispatchEvent({ type: "click", target: this, stopPropagation() {}, preventDefault() {} }); }

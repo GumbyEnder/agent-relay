@@ -168,7 +168,7 @@
   // Media on another website loads only outside Lockdown (outside-media.js decides, for everything
   // here that would load by itself). On a page without that file only this site's own loads.
   var MEDIA = window.BeeZillaMedia || (function () {
-    function own(u) { return /^(?:\/(?![\/\\])\S*|blob:\S+|data:[\s\S]+)$/i.test(String(u || "")); }
+    function own(u) { return /^(?:\/(?![/\\])\S*|blob:\S+|data:[\s\S]+)$/i.test(String(u || "")); }
     return {
       mayLoad: own,
       load: function (n, u) { if (!own(u)) return false; n.src = u; return true; },
