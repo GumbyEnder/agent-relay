@@ -149,7 +149,7 @@ try {
         const cs = getComputedStyle(el), r = el.getBoundingClientRect(), mark = getComputedStyle(el, "::before");
         return {
           text: el.textContent.trim(), here: el.getAttribute("aria-current") === "page", accent: rgb,
-          color: cs.color, filled: /gradient/.test(cs.backgroundImage), underline: cs.textDecorationLine, shape: cs.clipPath,
+          color: cs.color, filled: cs.backgroundColor === rgb, underline: cs.textDecorationLine, shape: cs.clipPath,
           icon: el.getAttribute("data-bz-ico") || "", drawn: mark.maskImage && mark.maskImage !== "none" && parseFloat(mark.width) > 8,
           top: Math.round(r.top), left: r.left, right: r.right, height: Math.round(r.height), width: Math.round(r.width),
           visible: typeof el.checkVisibility === "function" ? el.checkVisibility() : r.width > 0 && r.height > 0,

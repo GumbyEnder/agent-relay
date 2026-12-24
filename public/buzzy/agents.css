@@ -838,7 +838,8 @@ html[data-bz-agent] #bzSearchNote { color: var(--bzag-text, var(--bzag)) !import
 .bz-faces .bz-faces-more { margin-left: 4px; font-size: 11px; font-weight: 700; color: #9a9a9a; }
 
 #bzAgentPanel .bzap-history-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-#bzAgentPanel .bzap-history-toggle { display: flex; gap: 2px; }
+#bzAgentPanel .bzap-history-toggle { display: flex; gap: 2px; --btn-room: .2em; }
+#bzAgentPanel .bzap-history-toggle button { white-space: nowrap; }
 #bzAgentPanel .bzap-history-group { display: flex; align-items: center; gap: 5px; margin: 12px 0 4px; font-size: 12px; font-weight: 700; color: #cfcfcf; }
 /* Code Monkey's workshop, first in its panel: dark with the agent's colour as the line and a
    lightened tint for the words (readable on any agent colour, like the strip's names). */

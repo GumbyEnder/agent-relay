@@ -6,9 +6,12 @@
 // For each button a person can see, on a wide screen, on a phone and on a small phone, it looks at what the browser really drew:
 //   - its height is the one height (32px, 44px on a phone) or, for words that need two lines, more,
 //   - its shape is the long hexagon, or the small regular one when it has no words,
-//   - it is the main button (Talk's gradient, no line) or the lesser one (dark, one even line). A meaning keeps its
-//     own colour: throwing something away, and the privacy modes,
+//   - it is the main button (filled flat, no line) or the lesser one (dark, one even line). A meaning keeps its
+//     own colour: throwing something away, and the privacy modes. Only the Talk button has a shine,
 //   - it has an icon, and its words fit in it,
+//   - in a hexagon without words, what is drawn stands in the middle: each is photographed and measured (owner,
+//     24 December 2026: "Really feels like every time we do a code pass on something like this, we should do a
+//     visual pass as well. Because this is like a common issue."),
 //   - it is all there: nothing around it cuts it off, but for a row you swipe (.bz-swipe, buttons.css).
 // What is no button (a menu's words, a row of a list, a colour to pick) is named in buttons.css, "Not buttons"; a
 // button that is neither drawn there nor named there fails. A colour to pick is a small regular hexagon, 24px or more. The parts a page keeps hidden until they are needed are
@@ -18,6 +21,7 @@ import { chromium } from "playwright";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
+import { PNG } from "pngjs";
 import { asServed } from "./lib/page-head.mjs";
 
 const pub = path.join(path.resolve(import.meta.dirname, ".."), "public");
@@ -62,12 +66,15 @@ function looks(listed) {
     const name = (el.innerText || el.getAttribute("aria-label") || el.title || el.id || el.className).trim().replace(/\s+/g, " ").slice(0, 40);
     if (el.hasAttribute("data-seen")) continue;
     el.setAttribute("data-seen", "");
+    el.setAttribute("data-mid", String((window.__mid = (window.__mid || 0) + 1)));
     if (!tip(el)) { if (el.localName === "button" && !el.matches(listed)) odd.push(`${name} (${el.className || el.id})`); continue; }
     const words = document.createRange(); words.selectNodeContents(el);
     const w = words.getBoundingClientRect();
     out.push({
-      name, open: el.getAttribute("aria-expanded") === "true", only: el.hasAttribute("data-bz-only"), height: r.height, width: r.width, lines: Math.round(w.height / (parseFloat(s.fontSize) * 1.2)) || 0,
-      size: s.fontSize, weight: s.fontWeight, ink: s.color, fill: /gradient/.test(s.backgroundImage) ? "main" : s.backgroundColor, edge: line.backgroundColor,
+      mid: el.getAttribute("data-mid"), name, open: el.getAttribute("aria-expanded") === "true", only: el.hasAttribute("data-bz-only"), height: r.height, width: r.width, lines: Math.round(w.height / (parseFloat(s.fontSize) * 1.2)) || 0,
+      // Filled flat in the colour of its meaning is the main one; dark with a line is the lesser one.
+      size: s.fontSize, weight: s.fontWeight, ink: s.color, shine: s.backgroundImage !== "none" ? s.backgroundImage.slice(0, 60) : "",
+      fill: line.backgroundColor === "rgba(0, 0, 0, 0)" || s.getPropertyValue("--btn-edge").trim() === "transparent" ? "main" : s.backgroundColor, edge: line.backgroundColor,
       shape: (s.clipPath.match(/,/g) || []).length === 5 ? (/^polygon\(50% 0/.test(s.clipPath) ? "small" : "long") : s.clipPath.slice(0, 30),
       icon: el.getAttribute("data-bz-ico") || "", drawn: el.getAttribute("data-bz-ico") === "own" || (mark.maskImage || "none") !== "none",
       spill: el.scrollWidth - el.clientWidth, cut: cut(el, r), high: Math.max(...[getComputedStyle(document.documentElement).getPropertyValue("--btn-h")].map((v) => parseFloat(v) * parseFloat(getComputedStyle(document.documentElement).fontSize))),
@@ -82,12 +89,36 @@ function looks(listed) {
   return { out, odd, pots, wide: document.documentElement.scrollWidth - innerWidth };
 }
 
+// Where the middle of what is drawn in a small hexagon lies, seen from the hexagon's own middle, in pixels. Null
+// when something lies over it (a window opened over the page), so there is nothing to see.
+async function middleOf(page, mid) {
+  const at = page.locator(`[data-mid="${mid}"]`);
+  let shot;
+  try {
+    await at.scrollIntoViewIfNeeded({ timeout: 1000 });
+    const clear = await at.evaluate((el) => { const r = el.getBoundingClientRect(); return [[0.5, 0.5], [0.5, 0.15], [0.5, 0.85], [0.15, 0.5], [0.85, 0.5]].every(([x, y]) => { const top = document.elementFromPoint(r.left + r.width * x, r.top + r.height * y); return !!top && el.contains(top); }); });
+    if (!clear) return null;
+    shot = await at.screenshot({ timeout: 2000, animations: "disabled" });
+  } catch { return null; }
+  const { width: w, height: h, data } = PNG.sync.read(shot);
+  const px = (x, y) => data.subarray((y * w + x) * 4, (y * w + x) * 4 + 3);
+  const fill = px(Math.round(w / 2), Math.round(h * 0.14)), reach = Math.min(w, h) / 2 * 0.66;
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (Math.hypot(x + 0.5 - w / 2, y + 0.5 - h / 2) > reach) continue;   // the hexagon's own line is further out
+    const c = px(x, y);
+    if (Math.abs(c[0] - fill[0]) + Math.abs(c[1] - fill[1]) + Math.abs(c[2] - fill[2]) <= 90) continue;
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+  }
+  return x1 < 0 ? null : { x: ((x0 + x1 + 1) / 2 - w / 2) / 2, y: ((y0 + y1 + 1) / 2 - h / 2) / 2 };
+}
+
 const listed = /\):not\(:where\(([\s\S]*?)\)\) \{/.exec(fs.readFileSync(path.join(pub, "buzzy/buttons.css"), "utf8"))[1].replace(/\/\*[\s\S]*?\*\//g, "").trim();
 const browser = await chromium.launch();
 const styles = new Map();
-let colours = 0;
+let colours = 0, middles = 0;
 async function visit(size, viewport, name) {
-  const page = await browser.newPage({ viewport, reducedMotion: "reduce" });
+  const page = await browser.newPage({ viewport, reducedMotion: "reduce", deviceScaleFactor: 2 });   // half pixels are told apart
   try {
     await page.goto(`${base}${name}.html`, { waitUntil: "domcontentloaded", timeout: 90000 });
     await page.waitForFunction(() => window.BeeZillaButtons && document.querySelector("[data-bz-ico]"), null, { timeout: 60000 });
@@ -112,7 +143,13 @@ async function visit(size, viewport, name) {
         check(`${at} has the one height`, Math.abs(b.height - b.high) <= 1 || (own && Math.abs(b.height - 44) <= 1) || (b.lines > 1 && b.height > b.high) || b.only, `${b.height}px, not ${b.high}px`);
         check(`${at} has the one shape`, b.shape === (b.only ? "small" : "long"), b.shape);
         if (b.only) check(`${at} is a regular hexagon, not squeezed`, Math.abs(b.width - b.height) <= 1, `${b.width}×${b.height}px`);
+        // 2px either way: a play triangle is set a touch to the right on purpose, so that it looks centred.
+        if (b.only) {
+          const off = await middleOf(page, b.mid);
+          if (off) { middles++; check(`${at}: what is drawn in it stands in its middle`, Math.abs(off.x) <= 2 && Math.abs(off.y) <= 2, `${off.x}px across, ${off.y}px down`); }
+        }
         check(`${at} has the one weight of letters`, b.only || b.weight === "700", b.weight);
+        check(`${at} is flat: only the Talk button has a shine`, !b.shine, b.shine);
         check(`${at} has an icon`, b.icon !== "" && b.drawn, b.icon || "none");
         check(`${at}: its words fit`, b.spill <= 1, `${b.spill}px too wide`);
         check(`${at} is all there`, !b.cut, b.cut);
@@ -129,7 +166,8 @@ await Promise.all([0, 1, 2].map(async () => { for (let j; (j = jobs.shift());) a
 await browser.close();
 server.close();
 if (PAGES.includes("sketch")) check("there were colours to pick", colours > 60, String(colours));
+if (PAGES.includes("talk")) check("there were hexagons to look into", middles > 20, String(middles));
 const fills = [...styles.keys()].filter((k) => k !== "main");
-check("a button is filled with Talk's gradient or with the one dark, nothing else", fills.length === 1, [...styles].map((x) => x.join(" × ")).join(", "));
+check("a button is filled flat as the main one or with the one dark, nothing else", fills.length === 1, [...styles].map((x) => x.join(" × ")).join(", "));
 console.log(failed ? `\n${failed} of ${failed + passed} checks failed` : `\none button on ${PAGES.length} pages, wide, phone and small phone: ${passed} checks passed (${[...styles].map((x) => x.join(": ")).join(", ")})`);
 process.exit(failed ? 1 : 0);
