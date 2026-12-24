@@ -26,7 +26,7 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 .hv { display: block; padding: 26px 24px 8rem; color: var(--hv-text); font-size: 17px; line-height: 1.5; }
 .hv-in { container: hv / inline-size; max-width: 1240px; margin: 0 auto; }
 .hv [hidden] { display: none !important; }
-.hv h1, .hv h2, .hv h3, .hv p, .hv ul { margin: 0; padding: 0; }
+:where(.hv) :where(h1, h2, h3, p, ul) { margin: 0; padding: 0; }
 .hv h2 { font-size: 1.45rem; line-height: 1.25; font-weight: 750; letter-spacing: -0.01em; color: #fff; }
 .hv ul { list-style: none; }
 .hv svg { display: block; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: square; stroke-linejoin: miter; }
@@ -126,7 +126,7 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 .hv-cell:active { cursor: grabbing; }
 .hv-cell::before { content: ""; position: absolute; inset: var(--e, 3px); clip-path: inherit; background: var(--fill); }
 .hv-cell:hover::before { background: color-mix(in srgb, var(--fill) 88%, white); }
-.hv-cell:focus-visible { outline: 0; --edge: #fff; }
+.hv .hv-cell:focus-visible { outline: 0; --edge: #fff; }
 .hv-cell > * { position: relative; }
 .hv-mid { display: flex; flex-direction: column; align-items: center; min-width: 0; max-width: 100%; }
 .hv-goal { --w: var(--A); --e: 5px; padding: 0 20px 6px; }

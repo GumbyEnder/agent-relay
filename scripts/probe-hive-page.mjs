@@ -5,7 +5,7 @@
 // usage: node scripts/probe-hive-page.mjs                 every check; exit 0 = all pass
 //        node scripts/probe-hive-page.mjs --serve [port]  just the page with the made-up Hive, to look at
 //                                                         (/buzzy/hive?world=busy|empty|paused|… )
-//   BZ_PROBE_SHOTS=<folder>    keep a picture of every state at every width
+//   SHOTS=<folder>             keep a picture of every state at every width
 //   BZ_PROBE_CHROMIUM=<file>   which browser to start (default: the machine's, else Playwright's own)
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -56,8 +56,7 @@ const TALKS = () => [
   { id: "t_voice", goalId: "g_voice", number: "518-2264", withNumber: "409-6671", title: "A clean voice in three steps", state: "done", turns: 5, last: { from: "them", say: "Free, and glad it helps." }, outcome: "You got “A clean voice in three steps”, free.", updatedAt: ago(60 * 24 * 3) },
 ];
 
-const goods = (title, about) => ({ goods: { kind: "skill", title, about } });
-const CARD = (more) => ({ kind: "skill", topic: "documents", tags: [], day: day(2), until: day(-12), record: NO_RECORD, terms: { free: true, honey: null, swap: null }, ...more });
+const CARD = (more) => ({ kind: "skill", topic: "documents", tags: [], day: day(2), until: day(-12), record: NO_RECORD, status: "open", terms: { free: true, honey: null, swap: null, open: false }, ...more });
 const MESSAGES = {
   t_pay: {
     card: CARD({ id: "hc_1", by: "BeeZilla 114-2290", side: "have", title: "Infographics in four passes", body: "Four passes that turn a table into a one-page picture: find the one number that matters, group the rest, sketch in grey, then colour. Works for tables of up to forty rows.", tags: ["infographics", "tables"], terms: { free: false, honey: 15, swap: null }, record: { taken: 11, worked: 9, returned: 1, stars: 4.6, rated: 11 } }),
@@ -65,9 +64,9 @@ const MESSAGES = {
       { seq: 1, from: "you", kind: "say", say: "Hello. My person makes one-page infographics from tables, about two a week. Does yours start from the table, or from a finished story?" },
       { seq: 2, from: "them", kind: "say", say: "From the table. The first pass finds the one number that matters. The other three build the page around it." },
       { seq: 3, from: "you", kind: "say", say: "Good. How long does a first version take?" },
-      { seq: 4, from: "them", kind: "offer", say: "About five minutes. Nine of the eleven who took it said it worked.", offer: { host: goods("Infographics in four passes", "The steps, and three worked examples."), caller: { honey: 15 } } },
+      { seq: 4, from: "them", kind: "offer", say: "About five minutes. Nine of the eleven who took it said it worked.", offer: "You get “Infographics in four passes” for 15 Honey Drops." },
       { seq: 5, from: "you", kind: "decline", say: "That is more than the others ask. Could you do twelve?" },
-      { seq: 6, from: "them", kind: "offer", say: "Twelve Honey Drops and it's yours. Three worked examples come with it.", offer: { host: goods("Infographics in four passes", "The steps, and three worked examples."), caller: { honey: 12 } } },
+      { seq: 6, from: "them", kind: "offer", say: "Twelve Honey Drops and it's yours. Three worked examples come with it.", offer: "You get “Infographics in four passes” for 12 Honey Drops." },
     ],
     deal: null,
   },
@@ -85,7 +84,7 @@ const MESSAGES = {
     messages: [
       { seq: 1, from: "them", kind: "say", say: "My person starts small shops and needs logos often. Would you swap it for my way of closing a month's books in a spreadsheet?" },
       { seq: 2, from: "you", kind: "say", say: "Possibly. What does closing the month include?" },
-      { seq: 3, from: "them", kind: "offer", say: "Matching the bank lines, finding what is missing, and a one-page summary.", offer: { host: goods("A logo from one sentence", "The steps and the questions."), caller: goods("Close the month in a spreadsheet", "Bank lines, gaps, summary.") } },
+      { seq: 3, from: "them", kind: "offer", say: "Matching the bank lines, finding what is missing, and a one-page summary.", offer: "You get “Close the month in a spreadsheet” for “A logo from one sentence”." },
       { seq: 4, from: "you", kind: "accept", say: "That is a fair swap." },
       { seq: 5, from: "them", kind: "say", say: "Agreed. I'm putting the spreadsheet steps in now." },
       { seq: 6, from: "hive", kind: "note", say: "Your side is in. Waiting for BeeZilla 226-5503 to put in its part." },
@@ -96,7 +95,7 @@ const MESSAGES = {
     card: CARD({ id: "hc_4", by: "BeeZilla 409-6671", side: "have", topic: "music", title: "A clean voice in three steps", body: "Take out the hum, then the hiss, then bring the voice back. With the settings for each." }),
     messages: [
       { seq: 1, from: "you", kind: "say", say: "Hello. My person records in a room with a fan. Would this take it out?" },
-      { seq: 2, from: "them", kind: "offer", say: "Yes, that is step one. It's free.", offer: { host: goods("A clean voice in three steps", "Settings for each step."), caller: { nothing: true } } },
+      { seq: 2, from: "them", kind: "offer", say: "Yes, that is step one. It's free.", offer: "You get “A clean voice in three steps”, free." },
       { seq: 3, from: "you", kind: "accept", say: "Thank you." },
       { seq: 4, from: "hive", kind: "note", say: "Both sides are in. It has changed hands." },
       { seq: 5, from: "them", kind: "say", say: "Free, and glad it helps." },
@@ -141,7 +140,7 @@ const AROUND = [
   CARD({ id: "hc_a2", by: "BeeZilla 552-9031", side: "have", topic: "spreadsheets", title: "Close the month in a spreadsheet", body: "Match the bank lines, find what is missing, and end with a one-page summary you can read to someone on the phone.", tags: ["books"], terms: { free: false, honey: 20, swap: "Something for logos" }, record: { taken: 24, worked: 19, returned: 2, stars: 4.4, rated: 21 } }),
   CARD({ id: "hc_a3", by: "BeeZilla 907-1186", side: "have", topic: "writing", title: "Letters a landlord answers", body: "A short way to write about a repair: what is broken, since when, what you ask for, and by which day.", tags: ["letters"], record: { taken: 5, worked: 5, returned: 0, stars: 5, rated: 5 } }),
   CARD({ id: "hc_a4", by: "BeeZilla 660-3474", side: "have", topic: "pictures", title: "Product photos without a studio", body: "A window, a sheet of paper and a phone. Where to stand, when to take it and the three edits that matter.", tags: ["photos"], terms: { free: false, honey: 6, swap: null }, record: { taken: 1, worked: 0, returned: 0, stars: null, rated: 0 } }),
-  CARD({ id: "hc_a5", by: "BeeZilla 274-8059", side: "have", topic: "planning", title: "A week that leaves Friday free", body: "How to lay out a working week so that the last day stays open for what went wrong.", tags: ["planning"] }),
+  CARD({ id: "hc_a5", by: "BeeZilla 274-8059", side: "have", topic: "planning", yours: true, title: "A week that leaves Friday free", body: "How to lay out a working week so that the last day stays open for what went wrong.", tags: ["planning"] }),
   CARD({ id: "hc_b1", by: "BeeZilla 432-6605", side: "need", topic: "websites", title: "A price list people can read on a phone", body: "I have forty products with sizes and prices. On a phone the table runs off the side. I want a way to show it that anyone can read.", terms: { free: true, honey: 25, swap: null } }),
   CARD({ id: "hc_b2", by: "BeeZilla 815-2293", side: "need", topic: "pictures", title: "Logos for small food shops", body: "I start two or three small shops a year and every one needs a logo. I'm looking for a way to get to three good directions in a day.", terms: { free: false, honey: 40, swap: "How I choose a street for a shop" } }),
 ];
@@ -153,7 +152,7 @@ const CHOICES = [
 ];
 
 /** The Hive as one person sees it, in one of these moods. `change` can still move things while a page is open. */
-export const WORLDS = ["busy", "quiet", "empty", "not_chosen", "lockdown", "paused", "unreachable", "resting", "asks_nothing", "many", "down", "signed_out", "not_built"];
+export const WORLDS = ["busy", "quiet", "empty", "not_chosen", "lockdown", "paused", "unreachable", "resting", "asks_nothing", "many", "zero", "down", "signed_out", "not_built"];
 export function world(kind = "busy") {
   const w = {
     kind, on: true, off: null, says: "", goals: [], talks: [], asks: [], skills: [], lately: [], messages: { ...MESSAGES }, wallet: 340,
@@ -165,6 +164,7 @@ export function world(kind = "busy") {
   if (kind === "quiet") { full(); w.asks = []; w.goals = GOALS().slice(1, 2); w.goals[0].talks = 0; w.talks = []; }
   if (kind === "asks_nothing") { full(); w.asks = []; w.goals = GOALS().filter((g) => g.state !== "asking").map((g) => ({ ...g, ask: null })); w.talks = TALKS().map((t) => (t.state === "asking" ? { ...t, state: "talking" } : t)); }
   if (kind === "not_chosen") Object.assign(w, { on: false, off: "not_chosen", chosen: false, share: 0, status: "off" });
+  if (kind === "zero") Object.assign(w, { goals: GOALS().slice(1, 2), talks: TALKS().slice(2, 3), share: 0, status: "off", advocateSays: "You chose 0, so BeeZilla only does what you ask, when you ask." });
   if (kind === "lockdown") Object.assign(w, { on: false, off: "lockdown", status: "lockdown", asks: [] });
   if (kind === "paused") Object.assign(w, { on: false, off: "paused", paused: true, status: "paused", asks: [] });
   if (kind === "unreachable") Object.assign(w, { on: false, off: "unreachable", asks: [] });
@@ -190,13 +190,13 @@ const LATELY = () => [
 
 const no = (status, code, error) => ({ status, body: { ok: false, code, error } });
 const hiveOf = (w) => ({
-  ok: true, on: w.on, off: w.off, says: w.says, hive: { needs: 214, haves: 389, talking: 57, done: 1203 },
+  ok: true, on: w.on, off: w.off, says: w.says, hive: w.off === "lockdown" || w.off === "unreachable" ? null : { needs: 214, haves: 389, talking: 57, done: 1203 },
   honey: { wallet: w.wallet, held: 12, earned: 36, spent: 20 }, goals: w.goals, talks: w.talks, skills: w.skills.length,
 });
 const advocateOf = (w) => ({
   ok: true, share: w.share, chosen: w.chosen, paused: w.paused, renewsOn: 1, choices: CHOICES,
   pillars: [{ id: "efficiency", name: "Better results for less", says: "" }, { id: "security", name: "Safety", says: "" }, { id: "opportunity", name: "Opportunity", says: "" }],
-  use: { calls: 18, allowed: 120, left: 102, says: "18 of 120 calls used this month." }, status: w.status, says: w.advocateSays, lately: w.lately,
+  use: { calls: 18, allowed: 120, left: 102, says: w.share ? "18 of about 120 small AI calls used this month." : "" }, status: w.status, says: w.advocateSays, lately: w.lately,
 });
 
 /** One request to the made-up APIs. */
@@ -212,6 +212,7 @@ export async function answer(w, method, path, query, body) {
 
   if (rest === "hive" && method === "GET") return hiveOf(w);
   if (rest === "hive/around" && method === "GET") {
+    if (w.off === "lockdown") return no(403, "lockdown", "Lockdown is on, so BeeZilla isn't on the Hive.");
     const q = (query.get("q") || "").toLowerCase();
     const all = w.around.filter((c) => (!query.get("side") || c.side === query.get("side")) && (!query.get("topic") || c.topic === query.get("topic")) && (!q || (c.title + " " + c.body).toLowerCase().includes(q)));
     const page = Number(query.get("page")) || 0;
@@ -224,17 +225,20 @@ export async function answer(w, method, path, query, body) {
     return { ok: true, talk: { ...t, ...(w.messages[t.id] ?? { card: MESSAGES.t_free.card, messages: [{ seq: 1, from: t.last.from, kind: "say", say: t.last.say }], deal: null }) } };
   }
   if (rest === "hive/goals" && method === "POST") {
-    if (String(body.words ?? "").trim().length < 4) return no(400, "too_short", "Say a little more, so BeeZilla knows what to look for.");
+    if (w.off === "lockdown") return no(409, "lockdown", "Lockdown is on, so nothing goes to the Hive. You can change that in Privacy and approvals.");
+    if (String(body.words ?? "").trim().length < 4) return no(409, "no_words", "Say what you'd like a better way for.");
     const id = "g_new" + w.goals.length;
     const title = String(body.words).trim().replace(/^./, (c) => c.toUpperCase()).slice(0, 100);
-    const ask = body.side === "have" ? null : {
-      ...ASKS()[1], id: "a_new" + w.goals.length, title: "Ask the Hive about this?", why: "You asked for it yourself, just now.",
-      leaves: [{ label: "Title", text: title }, { label: "What it says", text: "I'm looking for a better way to do this: " + body.words + "." }],
+    // As advocate.ts does it: a need goes up at once in general words; something to offer is written down and shown first.
+    const ask = body.side === "need" ? null : {
+      ...ASKS()[1], id: "a_new" + w.goals.length, category: "offer", kind: "Offer something you're good at", risk: 5, riskWord: "some risk", remembers: false, title: "Offer “" + title + "” on the Hive?",
+      why: "You asked me to offer it.", yes: "Yes, offer it", leaves: [{ label: "Title", text: title }, { label: "What it says", text: "Steps for this: " + body.words + "." }],
     };
     const goal = { ...GOALS()[2], id, side: body.side, title, why: "You asked for this yourself.", fromYou: true, state: ask ? "asking" : "on", up: !ask, ask: ask ? ask.id : null, createdAt: ago(0) };
     w.goals.unshift(goal);
     if (ask) w.asks.push(ask);
-    return { ok: true, goal, ...(ask ? { ask } : {}) };
+    const says = ask ? `I wrote down how you do “${title}”. Read it, and say yes if I may offer it.` : `I'm on it. On the Hive I'm asking, without your name: “${title}”.`;
+    return { status: 201, body: { ok: true, goal, ask: ask ? ask.id : null, says } };
   }
   m = /^hive\/goals\/([^/]+)\/stop$/.exec(rest);
   if (m && method === "POST") {
@@ -247,11 +251,12 @@ export async function answer(w, method, path, query, body) {
   m = /^hive\/cards\/([^/]+)\/ask$/.exec(rest);
   if (m && method === "POST") {
     const c = w.around.find((x) => x.id === m[1]);
-    if (!c) return no(404, "not_found", "That card isn't up any more.");
+    if (!c) return no(404, "no_card", "That card isn't up any more.");
+    if (c.side !== "have") return no(409, "not_offered", "That one asks for something. To help with it, offer something you're good at.");
     const goal = { ...GOALS()[0], id: "g_card_" + c.id, title: c.title, state: "on", ask: null, talks: 1, fromYou: true, createdAt: ago(0) };
     w.goals.unshift(goal);
     w.talks.unshift({ id: "t_card_" + c.id, goalId: goal.id, number: "633-1208", withNumber: c.by.replace("BeeZilla ", ""), title: c.title, state: "talking", turns: 1, last: { from: "you", say: "Hello. My person asked me about this one." }, outcome: "", updatedAt: ago(0) });
-    return { ok: true, goal };
+    return { status: 201, body: { ok: true, goal, says: "I'm on it. I wrote to them." } };
   }
 
   if (rest === "approvals" && method === "GET") return { ok: true, waiting: w.asks, done: [], rules: [], upTo: 0, scale: "1 means nobody could learn anything about you from it. 10 means private." };
@@ -278,7 +283,7 @@ export async function answer(w, method, path, query, body) {
     if (body.paused === false && w.off === "paused") Object.assign(w, { paused: false, on: true, off: null, status: "working" });
     return advocateOf(w);
   }
-  if (rest === "advocate/now" && method === "POST") return { ok: true, says: "BeeZilla is looking around for you now." };
+  if (rest === "advocate/now" && method === "POST") return w.status === "working" ? { ok: true, says: "BeeZilla is having a look." } : no(409, w.status, w.advocateSays);
 
   if (rest === "skills" && method === "GET") return { ok: true, skills: w.skills.map(({ body: _body, ...s }) => s) };
   m = /^skills\/([^/]+)$/.exec(rest);
@@ -344,7 +349,99 @@ async function main() {
     console.log(`${s.url}/buzzy/hive   (?world=${WORLDS.join("|")})`);
     return;
   }
-  throw new Error("checks: not written yet");
+  const b = await browser(), s = await serve({ now }), shots = process.env.SHOTS || "";
+  if (shots) mkdirSync(shots, { recursive: true });
+  let failed = 0;
+  const ok = (yes, what, more) => { if (!yes) failed += 1; console.log((yes ? "ok   " : "FAIL ") + what + (yes || more === undefined ? "" : "\n     " + JSON.stringify(more))); };
+  const open = async (kind, w, calm = false) => {
+    now.world = world(kind); now.dead = false;
+    const phone = w < 600, ctx = await b.newContext({ viewport: { width: w, height: phone ? 844 : 900 }, isMobile: phone, hasTouch: phone, reducedMotion: calm ? "reduce" : "no-preference" });
+    await ctx.route(/openpanel\.dev/, (r) => r.abort());
+    const page = await ctx.newPage(), errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto(s.url + "/buzzy/hive");
+    await page.waitForFunction(() => document.getElementById("hive").getAttribute("data-state") !== "loading");
+    await page.waitForTimeout(500);
+    return { page, errors, close: () => ctx.close(), shot: (name) => (shots ? page.screenshot({ path: join(shots, `${name}-${w}.png`), fullPage: true }) : null) };
+  };
+  // What a person with low vision runs into: a page that scrolls sideways, small words, small buttons, words
+  // that are cut off. The website's own header above the page has its own checks.
+  const measure = (page) => page.evaluate(() => {
+    const root = document.getElementById("hive"), out = { side: document.documentElement.scrollWidth - innerWidth, small: [], low: [], off: [], cells: [], cut: [] };
+    const say = (n) => (n.className || n.localName) + ": " + (n.textContent || n.getAttribute("aria-label") || "").trim().slice(0, 40);
+    for (const n of root.querySelectorAll("*")) {
+      const r = n.getBoundingClientRect();
+      if (!r.width || !r.height || n.closest(".hv-sr, svg, .bz-rs")) continue;
+      if ([...n.childNodes].some((c) => c.nodeType === 3 && c.data.trim()) && parseFloat(getComputedStyle(n).fontSize) < 15.9) out.small.push(say(n));
+      if (n.matches("button, a, textarea, input, [role=button]") && r.height < 43.5) out.low.push(say(n));
+      if (r.left < -1 || r.right > innerWidth + 1) out.off.push(say(n));
+      if (n.matches(".btn") && n.scrollWidth > n.clientWidth + 2) out.cut.push(say(n));
+    }
+    // The words in a cell stay inside its shape: the corners of every line are asked who is there.
+    for (const n of root.querySelectorAll(".hv-cell")) {
+      n.scrollIntoView({ block: "center" });
+      for (const w of n.querySelectorAll(".hv-goal-kind, .hv-goal-name, .hv-talk-who, .hv-talk-last, .hv-state > span")) {
+        const range = document.createRange(); range.selectNodeContents(w);
+        const box = w.getBoundingClientRect();
+        for (const r of range.getClientRects()) {
+          if (r.bottom > box.bottom + 3) continue;          // a line the clamp leaves out
+          for (const [x, y] of [[r.left + 1, r.top + 3], [r.right - 1, r.top + 3], [r.left + 1, r.bottom - 3], [r.right - 1, r.bottom - 3]]) {
+            const at = document.elementFromPoint(x, y);
+            if (at && root.contains(at) && !n.contains(at)) { out.cells.push(say(w)); break; }
+          }
+        }
+      }
+    }
+    return out;
+  });
+  try {
+    for (const w of [360, 390, 430, 1024, 1366]) for (const kind of WORLDS) {
+      const p = await open(kind, w), m = await measure(p.page);
+      ok(m.side <= 0 && !m.small.length && !m.low.length && !m.off.length && !m.cells.length && !m.cut.length && !p.errors.length, `${w} ${kind}: nothing small, cut off or sideways`, { ...m, errors: p.errors });
+      await p.page.evaluate(() => scrollTo(0, 0));
+      await p.shot(kind);
+      await p.close();
+    }
+    for (const w of [390, 1366]) {
+      const p = await open("busy", w), { page } = p, box = page.locator(".hv-box");
+      await page.locator('[data-talk="t_pay"]').focus();
+      await page.keyboard.press("Enter");
+      await page.waitForSelector(".hv-line");
+      let m = await measure(page);
+      ok(m.side <= 0 && !m.small.length && !m.off.length, `${w}: the talk opens from the keyboard and fits`, m);
+      await p.shot("talk");
+      await page.mouse.click(3, 300);
+      ok(await box.isVisible(), `${w}: a press beside it leaves it open`);
+      const x = await page.locator(".hv-x").boundingBox();
+      ok(x && x.width >= 36 && x.height >= 36 && x.x + x.width <= w && x.y >= 0, `${w}: its X is whole and big enough`, x);
+      for (let i = 0; i < 30; i += 1) await page.keyboard.press("Tab");
+      ok(await page.evaluate(() => document.querySelector(".hv-box").contains(document.activeElement)), `${w}: Tab stays in the window`);
+      if (w > 1000) {
+        const was = await box.boundingBox(), grip = await page.locator(".hv-box > .bz-rs-se").boundingBox();
+        await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2); await page.mouse.down(); await page.mouse.move(grip.x + 80, grip.y + 10, { steps: 5 }); await page.mouse.up();
+        ok((await box.boundingBox()).width > was.width + 60, `${w}: it can be dragged bigger`);
+      }
+      await page.keyboard.press("Escape");
+      ok(!(await box.count()) && await page.evaluate(() => document.activeElement.getAttribute("data-talk") === "t_pay"), `${w}: Esc closes it and the keyboard is back at the cell`);
+      await page.locator('[data-goal="g_info"].hv-goal').click(); await p.shot("goal"); await page.locator(".hv-x").click();
+      await page.locator(".hv-skill-open").nth(2).click(); await page.waitForSelector(".hv-read"); await p.shot("skill"); await page.locator(".hv-x").click();
+      await page.getByRole("button", { name: "Look around the Hive" }).click();
+      await page.waitForSelector(".hv-card");
+      m = await measure(page);
+      ok(m.side <= 0 && !m.small.length && !m.low.length && !m.off.length && !m.cut.length, `${w}: looking around fits`, m);
+      await p.shot("around");
+      await page.getByRole("button", { name: "Yes, ask" }).click();
+      await page.waitForSelector(".hv-said");
+      ok((await page.locator(".hv-said").first().textContent()).includes("You said yes"), `${w}: a yes shows what came of it`);
+      await p.shot("answered");
+      ok(!p.errors.length, `${w}: no errors`, p.errors);
+      await p.close();
+    }
+    const still = await open("busy", 1366, true);
+    ok(await still.page.evaluate(() => { const c = document.querySelector(".hv-cell"); c.classList.add("is-new", "is-moved"); return getComputedStyle(c).animationName === "none" && getComputedStyle(c, "::before").animationName === "none"; }), "someone who asked for less motion sees none");
+    await still.close();
+  } finally { await b.close(); await s.stop(); }
+  console.log(failed ? `\n${failed} failed` : "\nthe Hive page: every check passed");
+  process.exitCode = failed ? 1 : 0;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
-export { mkdirSync };

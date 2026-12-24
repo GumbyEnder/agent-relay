@@ -466,9 +466,12 @@
     cells.forEach(function (c) { l = Math.min(l, c.x - c.w / 2); r = Math.max(r, c.x + c.w / 2); t = Math.min(t, c.y - c.w * HALF_H); b = Math.max(b, c.y + c.w * HALF_H); });
     return { cells: cells.map(function (c) { return { x: c.x - l, y: c.y - t, w: c.w }; }), w: r - l, h: b - t };
   }
+  var hit = [0, 0];   // the last two that were in each other's way: a small step further they mostly still are
+  function meets(a, b, x, y) { return !!a && !!b && apart(a.x + x - b.x, a.y + y - b.y) < (a.w + b.w) / 2 + WALL; }
   function clearOf(cells, x, y, taken) {
+    if (meets(cells[hit[0]], taken[hit[1]], x, y)) return false;
     for (var i = 0; i < cells.length; i++) for (var j = 0; j < taken.length; j++) {
-      if (apart(cells[i].x + x - taken[j].x, cells[i].y + y - taken[j].y) < (cells[i].w + taken[j].w) / 2 + WALL) return false;
+      if (meets(cells[i], taken[j], x, y)) { hit = [i, j]; return false; }
     }
     return true;
   }
@@ -480,7 +483,9 @@
       ARCS[k].forEach(function (arc, turn) {
         var s = shapeOf(arc), x, y, at = null;
         if (s.w > wide + 0.001) return;
-        for (y = 0; !at; y += STEP) for (x = 0; x <= wide - s.w + 0.001; x += STEP) if (clearOf(s.cells, x, y, taken)) { at = { x: x, y: y }; break; }
+        // No use looking lower than where it would cost more than the best so far.
+        for (y = 0; !at && !(best && Math.max(tall, y + s.h) * 3 + y * 2 + turn * 0.35 > best.cost + 1); y += STEP) for (x = 0; x <= wide - s.w + 0.001; x += STEP) if (clearOf(s.cells, x, y, taken)) { at = { x: x, y: y }; break; }
+        if (!at) return;
         // It fits here: push it up and to the left until it leans against something.
         for (var i = 0; i < 2; i++) {
           while (at.y >= 0.01 && clearOf(s.cells, at.x, at.y - 0.01, taken)) at.y -= 0.01;
@@ -919,7 +924,8 @@
       if (go.disabled) return;
       if (words.length < 4) { clear(out).appendChild(el("p", "hv-msg", a.side === "need" ? "Say what you'd like a better way for." : "Say what you're good at.")); box.focus(); return; }
       // The last question here goes up to the others if nobody has answered it yet.
-      if (asked) { delete S.inline[asked]; asked = ""; paintAsks(); }
+      if (asked && !S.said[asked]) { delete S.inline[asked]; paintAsks(); }
+      asked = "";
       go.disabled = true;
       put(go, "One moment…");
       clear(out).appendChild(el("p", "hv-wait", "BeeZilla is finding the words. This can take a minute."));
