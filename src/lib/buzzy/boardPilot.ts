@@ -333,7 +333,7 @@ const RULES: Rule[] = [
       // (so the ask is not an error) but no longer preselect a choice; only open source does.
       const choice = /open/.test(verb) || m[2] === "free" ? "open" : undefined;
       const whole = /board|everything/.test(m[1]!);
-      return { do: "board", value: "sell", target: whole ? undefined : m[1], choice, say: "Open Sell this orchestration (coming soon)" };
+      return { do: "board", value: "sell", target: whole ? undefined : m[1], choice, say: "Open Sell this orchestration" };
     },
   },
   {

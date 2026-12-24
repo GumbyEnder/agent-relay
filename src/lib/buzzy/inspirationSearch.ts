@@ -11,10 +11,11 @@
  * One tool, `search_inspiration`, looks in:
  *   - the simple starting boards (starterBoards.ts) — work someone already laid out,
  *     five cards or fewer, that BeeZilla can put on the Idea Board for them;
+ *   - the open-source orchestrations people listed in the Orchestration Store
+ *     (#604): a flow someone already worked out, offered free to build on;
  *   - the person's own recipes (saved from their boards);
  *   - the person's own Library: pictures, music, 3D models and files, found by their
  *     search words (tags.ts), and their documents.
- * When the Orchestration Store opens, the orchestrations people open-source join it.
  * Read-only; nothing leaves BeeZilla.
  */
 import type { Sql } from "@/lib/db";
@@ -28,7 +29,8 @@ export const SEARCH_INSPIRATION_TOOL = {
     name: "search_inspiration",
     description:
       "Search BeeZilla's Inspiration archive before making something from scratch: simple starting boards " +
-      "(ready-made orchestrations someone already worked out), the person's own saved recipes, and their own " +
+      "(ready-made orchestrations someone already worked out), orchestrations people open-sourced in the " +
+      "Orchestration Store, the person's own saved recipes, and their own " +
       "Library (pictures, music, 3D models, documents). Use it whenever someone wants to make, plan or solve " +
       "something, to answer 'has someone done this before?'. Don't reinvent the wheel: if a starting board fits, " +
       "offer it in these exact words: Want me to put a simple starting board for “<its title>” on your board?",
@@ -43,7 +45,7 @@ export const SEARCH_INSPIRATION_TOOL = {
 };
 
 export interface InspirationHit {
-  source: "Starting board" | "Your recipe" | "Your Library" | "Your document";
+  source: "Starting board" | "Your recipe" | "Your Library" | "Your document" | "Store listing";
   title: string;
   about: string;
   /** Cards on a board or recipe; starting boards are always simple. */
@@ -91,6 +93,27 @@ export async function searchInspiration(sql: Sql, userId: string, query: string)
       `;
       for (const d of docs) hits.push({ source: "Your document", title: String(d.title), about: "A document in your Library." });
     } catch (_) { /* documents are a bonus */ }
+    try {
+      // #604: the Orchestration Store is open — the orchestrations people open-sourced
+      // join the archive, as this file's header has always said. Live rows only; the
+      // listing itself is the graph, and the store front (storeListings.ts) is the read.
+      const listed = await sql<{ title: string; about: string }>`
+        SELECT snapshot->>'title' AS title, snapshot->>'about' AS about
+        FROM buzzy_store_listings WHERE revoked_at IS NULL ORDER BY created_at DESC LIMIT 60
+      `;
+      const open = listed
+        .map((r) => ({ r, score: ws.filter((w) => `${r.title} ${r.about}`.toLowerCase().includes(w)).length }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 3);
+      for (const { r } of open) {
+        hits.push({
+          source: "Store listing",
+          title: String(r.title || "An orchestration"),
+          about: "An open-source orchestration from the Orchestration Store — free to use and build on.",
+        });
+      }
+    } catch (_) { /* the store table may not exist yet: the rest still answers */ }
   }
   try {
     const files = await searchTagged(sql, userId, q, 4);
