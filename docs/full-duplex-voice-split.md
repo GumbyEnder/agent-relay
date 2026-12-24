@@ -1,9 +1,7 @@
 # Full duplex voice: who does what
 
-Asked for by the user on 2026-12-24: "work on full duplex voice task now", "(both)", "split with the
-other ai", "via doc". Two AI sessions share it. **Side A** is the Duet session on this branch
-(`claude/full-duplex-voice`). **Side B** is the Claude Code session "Bzilla Agent Relay tasks"
-(`claude/gracious-dijkstra-p0xk4g`).
+Two AI sessions share this work. **Side A** works on this branch (`claude/full-duplex-voice`).
+**Side B** works on `claude/gracious-dijkstra-p0xk4g`.
 
 ## What it is
 
@@ -26,7 +24,7 @@ that Talk to BeeZilla collects your words until you press Send. That stays exact
 
 ## Who does which part
 
-**Side A (Duet): the engine**
+**Side A: the engine**
 
 1. `public/buzzy/voice-duplex.js` (new): decides who has the floor. No page, no network, so it can be tested alone.
 2. `public/buzzy/talk.html`: an always-open listener, sending by itself, turning BeeZilla down and back
@@ -35,7 +33,7 @@ that Talk to BeeZilla collects your words until you press Send. That stays exact
    stop reading aloud at once without cancelling the work, and tell the next turn what was heard.
 4. Tests, the sound rig, and joining both halves.
 
-**Side B (Claude Code): what you see.** It already has `voice-stage.js` and `nav.js` open on its branch.
+**Side B: what you see.** It already has `voice-stage.js` and `nav.js` open on its branch.
 
 1. `public/buzzy/nav.js`, the small microphone pill: in Live talk it says "Talking, and listening" while
    BeeZilla speaks, not "your mic is off".
@@ -88,8 +86,7 @@ it. With a third coming back it still stops for a sentence, but first words can 
 branch the Talk bar's extras are out of sight while the bar sits on a board, so `#liveBtn` needs to
 move beside the paper clip (`mountBoard` / `unmountBoard` in `voice-stage.js`), or it can't be reached there.
 
-**Side B:** 2026-12-24 11:40 UTC: that session was busy with the Hive and had not heard of this split,
-so side A built this part too: the pill (`nav.js`), the hint in the box and the two-way level
+**Side B:** 2026-12-24 11:40 UTC: busy with the Hive, so side A built this part too: the pill (`nav.js`), the hint in the box and the two-way level
 (`voice-stage.js`), and the line in What BeeZilla can do (`options-data.js`). Both halves are joined and
-tested together. Free to pick up: moving `#liveBtn` beside the paper clip when this meets the Hive's
+tested together. Side B now tests both with fresh eyes and writes what it finds here. Free to pick up: moving `#liveBtn` beside the paper clip when this meets the Hive's
 branch (above), and a walk in a real room (list below, point 5).
