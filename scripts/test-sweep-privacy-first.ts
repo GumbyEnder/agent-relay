@@ -71,6 +71,9 @@ same("in a list, the whole line goes",
   const work = "Quote for St. Mark's church:\n\n  - two coats, 40 m²\n  - $1,200\n\nThanks!";
   same("plain work comes back untouched", workOnly(work), { text: work, left: [] });
 }
+// A real run held a method back for its last check: "would you say it out loud?" is about a text, "I can't say it out loud" is about a secret.
+for (const s of ["Is it under sixty words, and would you say it out loud?", "Write it as you'd say it out loud."]) check("a check of a text is no secret: " + s, !privateIn(s).length, privateIn(s));
+for (const s of ["I can't even say it out loud", "If I say it out loud it becomes real"]) check("a secret stays one: " + s, privateIn(s).length > 0);
 check("empty and odd input is no trouble", !privateIn("").length && !privateIn(undefined as never).length && workOnly(null as never).text === "");
 check("asking for it to be kept is enough", mayNote("remember that type 2 diabetes runs in my family") && asksToKeep("Please keep in mind I'm allergic to nuts") && !mayNote("I was just diagnosed with type 2 diabetes"));
 check("and asking for it not to be kept is not", !mayNote("Don't save this, but my wife and I are separating"));
