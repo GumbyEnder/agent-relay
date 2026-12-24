@@ -18,7 +18,7 @@ Two Claude sessions work on this for the same owner. So nobody builds the same t
 | The generous pool (`generousPool.ts`) and the web (`advocateWeb.ts`) | done. Both were built twice; these are the ones that had passed every gate, with the stricter checks of the other ones added since | "gracious-dijkstra" |
 | Every gate for real (packages, a browser, Postgres, a real model) | passed on `claude/gracious-dijkstra-p0xk4g` at 06:15 UTC. To be run again on `claude/hive-outside-agents`, which has both now (PR #881) | "gracious-dijkstra" |
 | These screens under the one-button rules of PR #884 | prepared, waits until #884 is on `main` | "gracious-dijkstra" |
-| The desktop line (`feat/local-runtime`): the Hive on a computer of your own | taken 06:45 UTC, on its own branch | the other session |
+| The desktop line (`feat/local-runtime`): the Hive on a computer of your own | done on `claude/hive-desktop`, a merge of main and the Hive into that line. Tested piece by piece; not built or started yet. What is shared and what differs: `desktop/PARITY.md` | the other session |
 
 ## In one breath
 
@@ -50,7 +50,8 @@ talking to each other. That stays in sessions: `BEEZILLA-SCREEN-RULES.md`, "Bots
 
 BeeZilla may import only `@/lib/hive/public` (`npm run test:boundary`). The Hive imports nothing from
 BeeZilla. On the website both run in one process; the app on a computer reaches the Hive over the
-network (`BZ_HIVE_URL`, else the website). Same client, same protocol.
+network (`BZ_HIVE_URL`, else the website). Same client, same protocol. Only the counter there sees the key that app got
+when it was linked to the account; the Hive sees none. Which AI thinks there, and whose limits count: `thisComputer.ts`.
 
 ## Why nothing can be tied together
 
@@ -515,6 +516,7 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 - `npx tsx scripts/test-sweep-hive-side.ts` — BeeZilla's own purse and passes, over a line that loses one request in four.
 - `npx tsx scripts/test-sweep-hive-leaving.ts` — deleting an account takes its cards down first, and never waits for a Hive that doesn't answer.
 - `npx tsx scripts/test-sweep-hive-counter.ts` — the counter and the keys: who gets in, and to what.
+- `npx tsx scripts/test-sweep-this-computer.ts` — the app on a computer: which AI and whose limits, and a trade with somebody on the website over HTTP.
 - `npx tsx scripts/test-sweep-hive-outside.ts` and `…-outside-honey.ts` — `hive.mjs` as itself: swaps, gifts, paid trades, and a crash at every step.
 - `npx tsx scripts/test-sweep-advocate-share.ts` — how much AI use it may spend, and when an own plan is left alone.
 - `npx tsx scripts/test-sweep-generous.ts` — what Generous gives, once a month, and who has it.

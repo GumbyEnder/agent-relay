@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-03",
+  "updated": "2026-12-24",
   "purpose": "Every user-facing function of Dev Boards / BeeZilla and where it actually exists. Two release lines serve this product — web (app.devboards.ai, github main) and desktop (BeeZilla installer, branch feat/local-runtime). This file is the contract between them: `node scripts/parity-check.mjs` fails when a page, an API family or a migration appears on one line and is not named here, or when a declaration stops being true. Divergence is allowed; unrecorded divergence is not.",
   "surfaces": {
     "web": {
@@ -226,7 +226,7 @@
     },
     {
       "id": "nav.canonical",
-      "name": "One nav — eight links, active state from the path",
+      "name": "One nav — the row and its order from nav.js LINKS, active state from the path",
       "owner": "buzzy",
       "state": "both",
       "web": {
@@ -236,7 +236,7 @@
         ],
         "pages": [
           "talk",
-          "index",
+          "library",
           "memory",
           "remember",
           "experts",
@@ -254,7 +254,7 @@
         ],
         "pages": [
           "talk",
-          "index",
+          "library",
           "memory",
           "remember",
           "experts",
@@ -279,7 +279,7 @@
           "src/lib/buzzy/paper.ts"
         ],
         "pages": [
-          "index"
+          "library"
         ],
         "routes": [
           "/api/buzzy/documents",
@@ -295,7 +295,7 @@
           "src/lib/buzzy/paper.ts"
         ],
         "pages": [
-          "index"
+          "library"
         ],
         "routes": [
           "/api/buzzy/documents",
@@ -305,7 +305,7 @@
           "/api/buzzy/review"
         ]
       },
-      "note": "/buzzy/library serves index.html on both surfaces."
+      "note": "/buzzy/library serves library.html on both surfaces."
     },
     {
       "id": "assets.shelf",
@@ -488,6 +488,8 @@
       },
       "desktop": {
         "evidence": [
+          "src/lib/recipe-seal/local.nitro.ts",
+          "src/lib/recipe-seal/trust.ts",
           "scripts/lib/pins.mjs",
           "scripts/lib/inference.mjs"
         ],
@@ -657,7 +659,6 @@
         ],
         "routes": [
           "/api/buzzy/search",
-          "/api/buzzy/search-status",
           "/api/search-token"
         ]
       },
@@ -986,7 +987,7 @@
       "id": "art.canvas",
       "name": "Sketch — compose a board and render an image",
       "owner": "buzzy",
-      "state": "web-only",
+      "state": "both",
       "web": {
         "evidence": [
           "src/lib/buzzy/art.ts",
@@ -1002,16 +1003,26 @@
         ]
       },
       "desktop": {
-        "evidence": [],
-        "note": "not ported: the local runtime has no art route, canvas, project page or turn log"
+        "evidence": [
+          "src/lib/buzzy/art.ts",
+          "src/lib/buzzy/art.nitro.ts",
+          "public/buzzy/sketch.html",
+          "docs/beezilla/SKETCH.md"
+        ],
+        "pages": [
+          "sketch"
+        ],
+        "routes": [
+          "/api/buzzy/art"
+        ]
       },
-      "why": "New surface: image generation needs the provider's chat-completions image modality and a plan quota (imagesPerDay). Desktop runs its own runtime and ships without it until phase 5."
+      "note": "The same code and page since the merge of 2026-12-24. On a computer the plan's picture limit holds for the BeeZilla account and not for a key of their own (entitlements.ts)."
     },
     {
       "id": "project.workspace",
       "name": "Project page — deliverables, activity log, transcript",
       "owner": "buzzy",
-      "state": "web-only",
+      "state": "both",
       "web": {
         "evidence": [
           "public/buzzy/project.html",
@@ -1027,10 +1038,20 @@
         ]
       },
       "desktop": {
-        "evidence": [],
-        "note": "not ported: the local runtime has no art route, canvas, project page or turn log"
+        "evidence": [
+          "public/buzzy/project.html",
+          "src/lib/buzzy/chat.nitro.ts",
+          "migrations/0052_buzzy_project_deliverables.sql"
+        ],
+        "pages": [
+          "project"
+        ],
+        "routes": [
+          "/api/buzzy/projects",
+          "/api/buzzy/sessions"
+        ]
       },
-      "why": "Thread -> project -> deliverable hierarchy with a derived status. Desktop still lists jobs without deliverables or a turn log."
+      "note": "On the desktop line since the merge of 2026-12-24."
     },
     {
       "id": "inference.music-token",
@@ -1073,7 +1094,7 @@
       "id": "projects.schema",
       "name": "Project -> deliverable link + per-turn log",
       "owner": "buzzy",
-      "state": "web-only",
+      "state": "both",
       "web": {
         "evidence": [
           "migrations/0052_buzzy_project_deliverables.sql",
@@ -1088,15 +1109,25 @@
         ]
       },
       "desktop": {
-        "evidence": [],
-        "note": "desktop assets have no job_id/session_id and no turn log yet — phase 5"
-      }
+        "evidence": [
+          "migrations/0052_buzzy_project_deliverables.sql",
+          "src/lib/buzzy/server.ts",
+          "src/lib/buzzy/chat.nitro.ts"
+        ],
+        "routes": [
+          "/api/buzzy/projects"
+        ],
+        "migrations": [
+          "0052_buzzy_project_deliverables.sql"
+        ]
+      },
+      "note": "On the desktop line since the merge of 2026-12-24."
     },
     {
       "id": "mission.lanes",
       "name": "Mission lanes + project lane enforcement",
       "owner": "buzzy",
-      "state": "web-only",
+      "state": "both",
       "web": {
         "evidence": [
           "migrations/0052_mission_lanes.sql",
@@ -1108,16 +1139,23 @@
         ]
       },
       "desktop": {
-        "evidence": [],
-        "note": "not yet in the desktop bundle (reported by the parity gate as bundle drift)"
-      }
+        "evidence": [
+          "migrations/0052_mission_lanes.sql",
+          "migrations/0053_project_lanes_enforce.sql"
+        ],
+        "migrations": [
+          "0052_mission_lanes.sql",
+          "0053_project_lanes_enforce.sql"
+        ]
+      },
+      "note": "On the desktop line since the merge of 2026-12-24."
     },
     {
       "id": "cloud.sync",
       "name": "This computer and the cloud: the account comes down by itself; what is made on the computer is pushed only with a yes",
       "owner": "buzzy",
-      "state": "web-only",
-      "note": "Both halves are in main's src (BZ_RUNTIME decides which answers). The desktop line gets them with its next merge of main; flip this entry to 'both' in that merge. docs/beezilla/CLOUD-SYNC.md.",
+      "state": "both",
+      "note": "Both halves are in the same src (BZ_RUNTIME decides which answers). On the desktop line since the merge of 2026-12-24. docs/beezilla/CLOUD-SYNC.md.",
       "web": {
         "evidence": [
           "src/lib/buzzy/cloudSync.ts",
@@ -1136,9 +1174,83 @@
         ]
       },
       "desktop": {
-        "evidence": [],
-        "note": "not merged into feat/local-runtime yet; the Connect window can open the website's /buzzy/cloud?code=… link."
+        "evidence": [
+          "src/lib/buzzy/cloudSync.ts",
+          "src/lib/buzzy/cloudSyncCloud.ts",
+          "src/lib/buzzy/cloudSyncLocal.ts",
+          "src/lib/buzzy/cloudSync.nitro.ts"
+        ],
+        "pages": [
+          "cloud"
+        ],
+        "routes": [
+          "/api/buzzy/sync"
+        ],
+        "migrations": [
+          "0085_buzzy_cloud_sync.sql"
+        ]
       }
+    },
+    {
+      "id": "hive.trade",
+      "name": "The Hive, the advocate and approvals (issue #874)",
+      "owner": "buzzy",
+      "state": "both",
+      "web": {
+        "evidence": [
+          "src/lib/hive/client.ts",
+          "src/lib/buzzy/hiveSide.ts",
+          "src/lib/buzzy/advocate.ts",
+          "src/lib/buzzy/approvals.ts",
+          "public/buzzy/hive.html"
+        ],
+        "pages": [
+          "hive",
+          "privacy",
+          "getting-started"
+        ],
+        "routes": [
+          "/api/buzzy/hive",
+          "/api/buzzy/approvals",
+          "/api/buzzy/advocate",
+          "/api/buzzy/skills",
+          "/api/buzzy/getting-started",
+          "/api/buzzy/board-sharing",
+          "/api/buzzy/privacy-notes"
+        ],
+        "migrations": [
+          "0110_hive.sql",
+          "0111_buzzy_advocate.sql"
+        ]
+      },
+      "desktop": {
+        "evidence": [
+          "src/lib/hive/client.ts",
+          "src/lib/buzzy/hiveSide.ts",
+          "src/lib/buzzy/advocate.ts",
+          "src/lib/buzzy/approvals.ts",
+          "public/buzzy/hive.html"
+        ],
+        "pages": [
+          "hive",
+          "privacy",
+          "getting-started"
+        ],
+        "routes": [
+          "/api/buzzy/hive",
+          "/api/buzzy/approvals",
+          "/api/buzzy/advocate",
+          "/api/buzzy/skills",
+          "/api/buzzy/getting-started",
+          "/api/buzzy/board-sharing",
+          "/api/buzzy/privacy-notes"
+        ],
+        "migrations": [
+          "0110_hive.sql",
+          "0111_buzzy_advocate.sql"
+        ]
+      },
+      "note": "The same code and pages. The website is the Hive and its counter; a computer only goes to them, with the key it got when it was linked, and answers 404 on /api/hive/v1. desktop/PARITY.md, docs/beezilla/HIVE.md."
     }
   ],
   "open": [
