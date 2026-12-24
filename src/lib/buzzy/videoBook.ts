@@ -40,7 +40,11 @@ export interface BookAsk {
 
 const SURE_WORDS: Array<[RegExp, BookFormat | null]> = [
   [/\bvideo[\s-]?books?\b/i, "videobook"],
-  [/\b(?:audio[\s-]?books?|audio\s+drama|radio\s+drama)\b/i, "audiobook"],
+  // An audio or radio drama is sound by nature. An "audiobook" is not: the owner means sound and
+  // pictures ("a fully functioning audiobook. Audio, visual, complete"), so it is a video book unless
+  // they ask for sound only (soundOnlyAsked).
+  [/\b(?:audio|radio)\s+(?:drama|play)\b/i, "audiobook"],
+  [/\baudio[\s-]?books?\b/i, "videobook"],
   [/\b(?:narrated|illustrated|animated)\s+(?:book|story|stories|history|chapter|bible)\b/i, "videobook"],
   [/\b(?:full|whole|entire|feature)[\s-]+(?:length\s+)?(?:movie|film)\b/i, "movie"],
   [/\b(?:documentary|docu-?series|mini-?series)\b/i, "videobook"],
@@ -53,6 +57,16 @@ const WATCH_OR_HEAR = /\b(?:video|watch|movie|film|audio|listen|narrat\w*|read(?
 /** "a video on the end of the Roman Republic" — a subject, not a scene to film: maybe a book. */
 const VIDEO_ON = /\b(?:a|an|the)\s+(?:long\s+|short\s+|full\s+)?(?:video|film|movie)\s+(?:on|about|covering|explaining|telling)\s+(.{6,})/i;
 
+/** Sound only, in their own words: "audio only", "just the audio", "no pictures" (never "no pictures of …"). */
+export function soundOnlyAsked(words: string): boolean {
+  const t = String(words ?? "").replace(/\s+/g, " ");
+  return /\b(?:audio|sound)[\s-]*only\b/i.test(t)
+    || /\b(?:only|just)\s+(?:the\s+|an?\s+)?(?:audio|sound)\b(?!\s*(?:and|\+|&|with|plus|book))/i.test(t)
+    || /\b(?:no|without)\s+(?:any\s+)?(?:pictures?|images?|visuals?|illustrations?|artwork)\b(?!\s+(?:of|with|that|which|in|on|showing|containing|where)\b)/i.test(t)
+    || /\b(?:audio|sound)\b[^.!?]{0,40}\b(?:no|without)\s+(?:any\s+)?video\b/i.test(t)
+    || /\b(?:audio|radio)\s+(?:drama|play)\b/i.test(t);
+}
+
 /** Does this message ask for a video book (or an audiobook, or a movie) — sure, or maybe? */
 export function videoBookAsk(message: string): BookAsk | null {
   const text = String(message ?? "").replace(/\s+/g, " ").trim();
@@ -62,7 +76,7 @@ export function videoBookAsk(message: string): BookAsk | null {
   if (/^\s*(?:how|what|why|where|when|which|who|whose)\b/i.test(text) ||
       /^\s*(?:is|are|was|were|does|do|did|should)\s+(?:you|i|we|they|it|he|she|there|this|that|these|those|audio\s?books?|video\s?books?)\b/i.test(text)) return null;
   for (const [re, wants] of SURE_WORDS) {
-    if (re.test(text)) return { sure: true, topic: topicOf(text), wants };
+    if (re.test(text)) return { sure: true, topic: topicOf(text), wants: soundOnlyAsked(text) ? "audiobook" : wants };
   }
   if (NAMED_TEXT.test(text) && MAKE.test(text) && WATCH_OR_HEAR.test(text)) {
     return { sure: true, topic: topicOf(text), wants: /\b(?:audio|listen)\b/i.test(text) && !/\bvideo|watch\b/i.test(text) ? "audiobook" : "videobook" };
@@ -224,8 +238,11 @@ export function chooseFormat(
   if (wants === "audiobook") return "audiobook";
   if (wants && wants !== "videobook" && canMove && fits(wants)) return wants;
   if (budget == null) return "videobook";
+  // Never sound only on the money alone: a budget short of the whole video book makes a shorter or
+  // partial one with its pictures, not a book with none (owner, 23 Dec 2026: "the problem is there is
+  // no video content at all"). Sound only is only ever their own words.
   for (const f of [...FORMAT_ORDER].reverse()) {
-    if (moving(f) && !canMove) continue;
+    if (f === "audiobook" || (moving(f) && !canMove)) continue;
     if (fits(f)) return f;
   }
   // Nothing fits the whole length: still a video book, made as far as the money goes (fitMinutes
@@ -369,6 +386,8 @@ export interface CastMember {
   age: string;
   /** The sheet couldn't be made; scenes describe them in words instead. */
   sheetFailed?: boolean;
+  /** Why the sheet could not be made, for the page to show. */
+  sheetError?: string;
   /** Their voice: one of the voice list, never shared with anyone else in the book. */
   voice?: string;
   group?: boolean;
@@ -518,6 +537,12 @@ export interface BookData {
   /** Persisted across worker retries/restarts; absent on older rows. */
   /** Consecutive unsuccessful image attempts; only a good picture or explicit resume clears them. */
   pictureFailures?: number;
+  /** New books stop after PREVIEW_SCENES scenes until the person has seen some and says go on
+   * (owner, 23 Dec 2026: "we should limit it to 3 scenes, so this is not an expensive iteration").
+   * Absent on older books, and removed once they say so or the book is finished. */
+  previewFirst?: boolean;
+  /** Set while the book is waiting after its preview scenes. */
+  previewHeld?: boolean;
   /** A quote still open at the end of the last written scene, and who was speaking it: the next
    * scene's quote walk starts from it, so a quote that crosses a scene boundary keeps its voice.
    * Null when the last scene ended closed; absent on older rows. */
@@ -526,6 +551,8 @@ export interface BookData {
 }
 
 export const NARRATOR = "narrator";
+/** How many scenes a new book makes before showing them and waiting for "keep going". */
+export const PREVIEW_SCENES = 3;
 export const NEUTRAL_CROWD = "neutral-crowd";
 export const SOURCE_DIVINE_SPEAKER = "the-lord";
 export function isDivineSpeaker(role: {id:string;name?:string}): boolean {
@@ -1079,6 +1106,8 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
     }
     madeUntil = scEnd + SCENE_GAP;
   }
+  // A missing first picture never leaves a black screen: the first one that was made is up from the start.
+  if (shots.length && shots[0]!.scene === data.scenes[0]?.n) shots[0]!.start = 0;
   // Keep a good frame through missing shots or scenes without stretching its camera move.
   for (let i = 0; i < shots.length; i++) {
     const shot = shots[i]!;

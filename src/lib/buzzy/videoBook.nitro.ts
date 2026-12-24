@@ -18,6 +18,12 @@ import { getBrandKit } from "./profile";
 import { buildTimeline, toVtt } from "./videoBook";
 import { bookSummary, getBook, kick, listBooks, resumeBooks, resumeOnce } from "./videoBookJob";
 
+/** Their press of a button after seeing a finished scene: make the rest, not just the preview. */
+async function restApproved(sql: Awaited<ReturnType<typeof getSql>>, id: string, userId: string): Promise<void> {
+  await sql`UPDATE buzzy_video_books SET data = data - 'previewFirst' - 'previewHeld'
+    WHERE id = ${id} AND user_id = ${userId} AND data->'scenes' @> '[{"state":"done"}]'::jsonb`;
+}
+
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
@@ -86,6 +92,7 @@ export default defineEventHandler(async (event: any) => {
     if (action === "stop") {
       await sql`UPDATE buzzy_video_books SET status = 'stopped', updated_at = now() WHERE id = ${id} AND user_id = ${user.id} AND status IN ('running', 'held')`;
     } else if (action === "keep-going") {
+      await restApproved(sql, id, user.id);
       await sql`UPDATE buzzy_video_books SET status = 'running', held_for = NULL, resume_at = NULL, error = NULL, updated_at = now()
         WHERE id = ${id} AND user_id = ${user.id} AND status IN ('stopped', 'held', 'failed')`;
       kick(id);
@@ -94,6 +101,7 @@ export default defineEventHandler(async (event: any) => {
       const add = Number(body.dollars);
       if (!Number.isFinite(add) || add < 1 || add > 10_000) return json(400, { ok: false, error: "Say how much to add, between $1 and $10,000.", code: "bad_amount" });
       const base = row.budget_cents ?? 0;
+      await restApproved(sql, id, user.id);
       await sql`UPDATE buzzy_video_books SET budget_cents = ${base + Math.round(add * 100)}, status = CASE WHEN status IN ('held', 'stopped') THEN 'running' ELSE status END,
         held_for = CASE WHEN status IN ('held', 'stopped') THEN NULL ELSE held_for END, updated_at = now()
         WHERE id = ${id} AND user_id = ${user.id}`;

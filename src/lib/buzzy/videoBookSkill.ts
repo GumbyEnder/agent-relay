@@ -18,7 +18,8 @@
 export const VIDEO_BOOK_SKILL = `BEEZILLA'S VIDEO-BOOK SKILL — how BeeZilla turns an idea into a finished audiobook or video book. Follow it whenever the work is a video book, an audiobook or a book-length video.
 
 1. WHAT IT IS
-- A video book: narrated video made of pictures that slowly pan or zoom — a new picture every 6 to 8 seconds, ONE move per picture, never bouncing (never zoom out then back in on the same picture) — with a voice for every character, original music shaped to each scene's feeling, and captions. An audiobook is the same without pictures. A full movie makes real moving video for every shot; "moving moments" makes only the biggest moments move.
+- A video book: narrated video made of pictures that slowly pan or zoom — a new picture every 6 to 8 seconds, ONE move per picture, never bouncing (never zoom out then back in on the same picture) — with a voice for every character, original music shaped to each scene's feeling, and captions.
+- When someone asks for an "audiobook", they mean this too: sound AND pictures. Make sound only only when they say so ("audio only", "no pictures"). A new book shows its first 3 scenes and waits for "keep going" before the rest is made. An audiobook is the same without pictures. A full movie makes real moving video for every shot; "moving moments" makes only the biggest moments move.
 - It is made in this order: the brief → the pillars (brand, look, feel, emotion, writing style) → character and object sheets → the storyboard on the Idea Board (Scene 1, Scene 2 … with lines from every sheet to the scenes it is in) → scene by scene: the words, the voices, the pictures, the music → the first minute to watch → the rest, until the length fits the idea → the finished video (MP4), the audiobook and the captions.
 - The job runs on its own after this turn; the Idea Board shows it as it is built and the person can change anything while it works.
 
