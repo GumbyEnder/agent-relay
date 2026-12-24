@@ -1,4 +1,294 @@
-/** Placeholder: being built (docs/beezilla/HIVE.md). */
-import { said, type PersonRoute } from "./door";
+/**
+ * Privacy notes: a quiet word at the side of the Idea Board when something may be less private than it looks.
+ *
+ * Owner, 2026-12-23 (issue #874): "we inform them when we think something they're doing is probably bad
+ * for their privacy. But we don't hinder them… We should also kind of let them know when there's this
+ * situation… where a person might think something is private when it actually isn't… It's just a passive
+ * background notification." And: "it won't stop you, because the choice is always yours."
+ *
+ * So a note:
+ *   - is worked out from what is true right now (the key, the mode, a link, the words). Nothing is
+ *     written down by looking; the one thing kept is "Got it";
+ *   - never blocks, never delays a turn and never fails anything else: what can't be worked out isn't said;
+ *   - comes at most two at a time, the most important first, and stays gone after Got it;
+ *   - never repeats what looked private and never names the subject: somebody may be looking at the screen;
+ *   - says "as we read its terms" about what a company does (aiTerms.ts).
+ *
+ *   GET  /api/buzzy/privacy-notes?session=<id>   { notes: [{ id, title, body, fix, at, more? }] }
+ *   POST /api/buzzy/privacy-notes/<id>/gone      { session? } → it stays gone
+ *
+ * The note after connecting an AI is `noteForKey`: it rides on the answer of PUT /api/buzzy/ai-key.
+ */
+import type { Sql } from "@/lib/db";
+import { isConsumerHost } from "@/lib/product-hosts";
+import { termsFor } from "./aiTerms";
+import { providerOf } from "./boardTrace";
+import { notFound, reply, wrongMethod, type PersonRoute } from "./door";
+import { readMode } from "./openBoards";
+import { readPublicPage } from "./pageShare";
+import { privateIn } from "./privacyFirst";
+import { keySummary } from "./userKeys";
 
-export const privacyNotesRoute: PersonRoute = async () => said(501, "not_built", "Not built yet.");
+export interface PrivacyNote {
+  id: string;
+  /** What it is about, in a few words. It says no more than what the person did. */
+  title: string;
+  body: string;
+  /** How to make it private. Each line is a paragraph. */
+  fix: string;
+  /** Since when it is so. */
+  at: string;
+  /** Where to read it for yourself, or do it. */
+  more?: { label: string; href: string };
+}
+
+/** Never more than this at once. */
+export const MOST_NOTES = 2;
+/** The person's own latest messages looked at in one conversation. */
+const MESSAGES_READ = 40;
+
+type Env = Record<string, string | undefined>;
+const SESSION = /^[A-Za-z0-9_-]{1,80}$/;
+const iso = (v: unknown): string => {
+  // A Date stays itself: through String() it would lose its milliseconds.
+  const d = v instanceof Date ? v : v ? new Date(String(v)) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toISOString() : "";
+};
+/** The app on a person's computer, rather than the website. */
+const inTheApp = (env: Env) => (env.BZ_RUNTIME ?? "").trim().toLowerCase() === "local";
+
+// ── who answers this person ──────────────────────────────────────────────
+
+interface Answers {
+  host: string;
+  /** The company, as a person knows it. */
+  company: string;
+  /** Their own AI, rather than the one BeeZilla runs on. */
+  own: boolean;
+  /** On this computer (or the person's own network): what they write goes to no company. */
+  here: boolean;
+  /** When they connected it. "" when that isn't known. */
+  since: string;
+}
+
+async function whoAnswers(sql: Sql, userId: string, env: Env): Promise<Answers | null> {
+  const key = await keySummary(sql, userId);
+  // No AI at all: nothing goes anywhere.
+  if (!key.saved && !env.BZ_CHAT_KEY?.trim()) return null;
+  const url = (key.saved && key.baseUrl) || env.BZ_CHAT_BASE_URL?.trim() || "https://inference-api.nousresearch.com/v1";
+  let host = "";
+  try { host = new URL(url).hostname.toLowerCase(); } catch { return null; }
+  const { provider, where } = providerOf(url);
+  const ours = isConsumerHost(host);
+  return {
+    host,
+    company: ours ? "BeeZilla" : provider,
+    // In the app, the key typed in its Settings reaches us as BZ_CHAT_BASE_URL (desktop/main.mjs).
+    own: key.saved || (inTheApp(env) && !ours),
+    here: where === "local",
+    since: key.updatedAt ?? "",
+  };
+}
+
+/** Who gets what they write, for the middle of a sentence. */
+function gets(a: Answers): string {
+  if (a.own) return a.company;
+  return a.company === "BeeZilla" ? "BeeZilla's website, and the AI company behind it" : `${a.company}, the company BeeZilla's own AI runs on`;
+}
+
+// ── what may be said ─────────────────────────────────────────────────────
+
+interface Found extends PrivacyNote {
+  /** About one board or conversation, not the whole account. */
+  session?: string;
+  /** True already, but its place on the board comes later (after the first conversation). */
+  waits?: boolean;
+  /** Can happen again: a new link, or Open switched on again. Got it covers only the time before. */
+  again?: boolean;
+}
+
+/** Keep it on the person's own computer: the only way no AI company gets it. */
+function onThisComputer(env: Env): Pick<PrivacyNote, "fix" | "more"> {
+  if (inTheApp(env)) {
+    return {
+      fix:
+        "Use an AI that runs on this computer, such as Ollama. Then what you write is answered here.\n" +
+        "In the app's Settings, choose My own key. Under Advanced, type the AI's address: Ollama's is http://localhost:11434/v1",
+    };
+  }
+  return {
+    fix: "Use the BeeZilla app on your computer, with an AI that runs there, such as Ollama. Then what you write is answered on your own computer.",
+    more: { label: "Get the BeeZilla app", href: "/buzzy/download" },
+  };
+}
+
+/** The company behind their own key may use what is sent (aiTerms.ts). */
+async function aboutTheirAi(sql: Sql, userId: string, a: Answers | null): Promise<Found[]> {
+  if (!a || !a.own || a.here) return [];
+  const terms = termsFor(a.host);
+  if (!terms) return [];
+  // "And it would be after the first conversation" (owner): something they wrote since they connected it.
+  const talked = a.since
+    ? await sql<{ at: unknown }>`
+        SELECT created_at AS at FROM buzzy_chat_messages
+        WHERE user_id = ${userId} AND role = 'user' AND created_at >= ${a.since}::timestamptz ORDER BY id LIMIT 1`
+    : await sql<{ at: unknown }>`SELECT created_at AS at FROM buzzy_chat_messages WHERE user_id = ${userId} AND role = 'user' ORDER BY id LIMIT 1`;
+  return [{
+    id: `ai:${a.host}`,
+    title: `You plugged in ${terms.name}`,
+    body: terms.believe,
+    fix: terms.makePrivate,
+    at: a.since || iso(talked[0]?.at),
+    more: { label: terms.source.link, href: terms.source.url },
+    waits: !talked.length,
+  }];
+}
+
+/** Lockdown stops at an AI that isn't on this computer. */
+async function lockdownStops(a: Answers | null, mode: { mode: string; at: string }, env: Env): Promise<Found[]> {
+  if (!a || a.here || mode.mode !== "lockdown") return [];
+  // On the website a person's things are in their account there, so "out of the cloud" is true only in the app.
+  const keeps = inTheApp(env) ? "Lockdown keeps your things out of the cloud and the Hive." : "Lockdown keeps your things off the Hive.";
+  return [{
+    id: "outside-ai",
+    title: "Your AI is outside Lockdown",
+    body: `${keeps} What you write${a.own ? " to your AI" : ""} still goes to ${gets(a)}.`,
+    ...onThisComputer(env),
+    at: mode.at,
+  }];
+}
+
+function everyoneSees(mode: { sharing: boolean; openSince: string }): Found[] {
+  if (!mode.sharing) return [];
+  return [{
+    id: "open",
+    title: "You're in Open",
+    body: "Everyone signed in to BeeZilla can see everything on your boards, and build on it.",
+    fix: "Choose Advocate or Lockdown under Privacy, and sharing stops at once.\nA copy that somebody already made stays with them.",
+    at: mode.openSince,
+    again: true,
+  }];
+}
+
+/** This board, or the page in front of it, is shared by link. */
+async function sharedByLink(sql: Sql, userId: string, session: string): Promise<Found[]> {
+  if (!session) return [];
+  const rows = await sql<{ token: string; created_at: unknown }>`
+    SELECT token, created_at FROM buzzy_page_shares
+    WHERE user_id = ${userId} AND board_id = ${session} AND revoked_at IS NULL LIMIT 1`;
+  if (!rows[0]) return [];
+  // Asked the way a stranger's browser asks, so this can never say a link is open when it isn't (the mode can close it).
+  const page = await readPublicPage(sql, rows[0].token);
+  if (page.status !== 200) return [];
+  return [{
+    id: "link",
+    title: "Shared by link",
+    body: "Anyone with the link can read this board and this conversation, as they were when you shared them." +
+      (page.searchBlocked ? "" : " It can show up in web searches too."),
+    fix: "Press Copy page link, then Stop sharing. The link stops working and the copy is deleted.",
+    at: iso(rows[0].created_at),
+    session,
+    again: true,
+  }];
+}
+
+/** Something they wrote here is private, and it goes to an AI that isn't on this computer. */
+async function looksPrivate(sql: Sql, userId: string, session: string, a: Answers | null, env: Env, find: typeof privateIn): Promise<Found[]> {
+  if (!a || a.here || !session) return [];
+  const rows = await sql<{ content: string; created_at: unknown }>`
+    SELECT content, created_at FROM buzzy_chat_messages
+    WHERE user_id = ${userId} AND session_id = ${session} AND role = 'user' ORDER BY id DESC LIMIT ${MESSAGES_READ}`;
+  const hit = rows.find((r) => find(String(r.content ?? "").slice(0, 8000)).length > 0);
+  if (!hit) return [];
+  // What was found stays in here: the note is the same whatever it was.
+  return [{
+    id: `private:${session}`,
+    title: "This looks private",
+    body: `It goes to ${gets(a)}${a.own ? "" : ","} to be answered. It stays out of what BeeZilla keeps and does on its own.`,
+    ...onThisComputer(env),
+    at: iso(hit.created_at),
+    session,
+  }];
+}
+
+/** Everything that is true now, the most important first: how far it reaches, and how little they may expect it. */
+async function trueNow(sql: Sql, userId: string, session: string, env: Env, find: typeof privateIn): Promise<Found[]> {
+  // Each is worked out on its own, so one that fails takes nothing else with it.
+  const calm = <T>(p: Promise<T>, otherwise: T): Promise<T> => p.catch(() => otherwise);
+  const [a, mode, modeAt] = await Promise.all([
+    calm(whoAnswers(sql, userId, env), null),
+    calm(readMode(sql, userId), { mode: "advocate" as const, saved: false, sharing: false, openSince: "", handle: "" }),
+    calm(sql<{ at: unknown }>`SELECT updated_at AS at FROM buzzy_privacy_mode WHERE user_id = ${userId} LIMIT 1`, []),
+  ]);
+  const all = await Promise.all([
+    calm(looksPrivate(sql, userId, session, a, env, find), []),
+    everyoneSees(mode),
+    calm(sharedByLink(sql, userId, session), []),
+    calm(aboutTheirAi(sql, userId, a), []),
+    calm(lockdownStops(a, { mode: mode.mode, at: iso(modeAt[0]?.at) }, env), []),
+  ]);
+  return all.flat();
+}
+
+// ── what is shown, and what stays gone ───────────────────────────────────
+
+async function notGone(sql: Sql, userId: string, found: Found[]): Promise<Found[]> {
+  if (!found.length) return found;
+  const rows = await sql<{ note: string; session_id: string; gone_at: unknown }>`
+    SELECT note, session_id, gone_at FROM buzzy_privacy_notes WHERE user_id = ${userId} AND gone_at IS NOT NULL`;
+  return found.filter((n) => {
+    const row = rows.find((r) => r.note === n.id && r.session_id === (n.session ?? ""));
+    return !row || (!!n.again && iso(row.gone_at) < n.at);
+  });
+}
+const plain = ({ id, title, body, fix, at, more }: Found): PrivacyNote => ({ id, title, body, fix, at, ...(more ? { more } : {}) });
+
+/** The notes for this person in this conversation, at most two. `find` is what looks for private words. */
+export async function notesFor(
+  sql: Sql, userId: string, sessionId: string, env: Env = process.env, find: typeof privateIn = privateIn,
+): Promise<PrivacyNote[]> {
+  try {
+    const session = SESSION.test(sessionId) ? sessionId : "";
+    const found = (await trueNow(sql, userId, session, env, find)).filter((n) => !n.waits);
+    return (await notGone(sql, userId, found)).slice(0, MOST_NOTES).map(plain);
+  } catch {
+    return [];
+  }
+}
+
+/** Right after they connect an AI: what to know about its company, or null. Saving a key never fails on this. */
+export async function noteForKey(sql: Sql, userId: string, env: Env = process.env): Promise<PrivacyNote | null> {
+  try {
+    const found = await notGone(sql, userId, await aboutTheirAi(sql, userId, await whoAnswers(sql, userId, env)));
+    return found[0] ? plain(found[0]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Got it. Only for a note that is there, so somebody else's conversation reads like one that isn't. */
+export async function gotIt(
+  sql: Sql, userId: string, id: string, sessionId: string, env: Env = process.env, find: typeof privateIn = privateIn,
+): Promise<boolean> {
+  const asked = id.startsWith("private:") ? id.slice("private:".length) : sessionId;
+  const session = SESSION.test(asked) ? asked : "";
+  const note = (await trueNow(sql, userId, session, env, find)).find((n) => n.id === id);
+  if (!note) return false;
+  await sql`
+    INSERT INTO buzzy_privacy_notes (user_id, note, session_id, shown_at, gone_at)
+    VALUES (${userId}, ${id}, ${note.session ?? ""}, now(), now())
+    ON CONFLICT (user_id, note, session_id) DO UPDATE SET gone_at = now()`;
+  return true;
+}
+
+export const privacyNotesRoute: PersonRoute = async (sql, userId, method, rest, body, query) => {
+  const session = String(body.session ?? query.get("session") ?? "").trim();
+  if (!rest) {
+    if (method !== "GET") return wrongMethod("GET");
+    return reply(200, { ok: true, notes: await notesFor(sql, userId, session) });
+  }
+  const id = /^([^/]{1,300})\/gone$/.exec(rest)?.[1];
+  if (!id) return notFound();
+  if (method !== "POST") return wrongMethod("POST");
+  return (await gotIt(sql, userId, id, session)) ? reply(200, { ok: true }) : notFound();
+};
