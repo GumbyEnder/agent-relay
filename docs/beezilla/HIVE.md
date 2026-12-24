@@ -130,10 +130,33 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
    for the brief; leave a touch in the brain; send it to the small models that name, sum up or file a
    conversation (it is called "Private conversation"); or match it with what others share. Asking for it is
    enough (`mayNote`). Work in the same conversation goes on as before.
-   It sorts by words, with no model, so it misses things: of 30 private sentences it was never tuned on it
-   knows 25, and all 30 about work are left alone. Of new, deliberately roundabout ones ("I kept the ticket from
-   our first film") it knew only about half before it was taught them. So nothing may lean on it alone: what
-   leaves is always shown to the person first.
+   **First look: words, on every message, with no model.** Patterns for how people talk about a life, and beside them a weight for each
+   word, pair of words and kind of word (`privacyScore.ts`). `scripts/build-privacy-weights.ts` learns the weights from made-up
+   sentences in `fixtures/hive`; the same sentences always give the same weights. It misses things, most of all what is only hinted at:
+
+   | Tried on | private ones found | work left alone |
+   |---|---|---|
+   | 240 messages, patterns alone (as it was before) | 75 of 130 | 100 of 110 |
+   | the same, with weights learned from the other five sixths each time (`--measure`) | 114 of 130 (said plainly 40 of 42, hinted at 74 of 88) | 103 of 110 (68 of 73 with a private-sounding word in them) |
+   | 60 short sentences it never learned from | 27 of 30 | 29 of 30 |
+   | EXAM: hidden sentences, words alone | not filled in yet | not filled in yet |
+   | EXAM: the same, asked of a real model (second look) | not filled in yet | not filled in yet |
+
+   The second row flatters a little: the kinds of words, the short sentences it also learns from and where the line is drawn were
+   chosen by somebody who had read those messages. The exam is the honest number. It is about English; French and Spanish have
+   the patterns and few weights. Text that nobody typed as a message (a card, a method, a page) has to look far more private before the weights count
+   (`privateInText`), or every "you" and "before" in a written method would keep it home.
+   **Second look: a model, but only where one reads the words anyway** (`privacyAsk.ts`), so nothing new leaves and nobody waits:
+   the call that fills the brief and the one that names a conversation are asked it in the same breath. A yes: no memory, no
+   assumption, no brief card, no long-term memory and no touch in the brain from that turn; the conversation is called "Private conversation",
+   and isn't asked about again until something new is said. That one was private is remembered as a mark in the server's memory only, so
+   after a restart the words are alone again for older messages. An answer that can't be read changes nothing. In a
+   message the words caught already nobody is asked, and what they asked to keep is kept.
+   Before an idea, a method, a recipe BeeZilla thought of offering, a piece or a line in a talk that says something new about a life can be seen by a stranger, the person's own AI
+   looks too (`askPrivate`, one short question, inside their share, each text once). A yes or no clear answer: it stays home, or, for a
+   method, a piece and a line, is said once more in other words. What the person asks for on the Hive themselves doesn't wait for that; the words have looked, and they read it.
+   Not asked anywhere: the search words of a file they had made (`tags.ts`), which stay with that file; the efficiency numbers, which code writes; a skill
+   they changed themselves. So nothing may lean on any of this alone: what leaves is always shown to the person first, or goes by a standing yes of theirs.
    Names nobody told BeeZilla about ("late invoices from Baxter & Sons") are looked for too (`namesIn`): a capital in the
    middle of a sentence that is no month, language or well-known program. That is a guess, so all it does is have the
    words said once more in general ones; what still has one then stays home. Of 200 cards and lines real models had written it stopped none.

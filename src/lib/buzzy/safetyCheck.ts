@@ -41,7 +41,7 @@ import { reply, wrongMethod, type PersonRoute } from "./door";
 import { listHiveKeys } from "./hiveAgentKeys";
 import { openStateOf, readMode, sharingWorksHere } from "./openBoards";
 import { openLinks, type PageSnapshot } from "./pageShare";
-import { PRIVATE_TITLE, privateIn } from "./privacyFirst";
+import { PRIVATE_TITLE, privateIn, privateInText } from "./privacyFirst";
 import { whoAnswers } from "./privacyNotes";
 import { looksLikeSecret } from "./remember";
 import { canPerform, type MemberRole } from "./team";
@@ -112,7 +112,7 @@ function pieces(text: string): string[] {
 /** How to call a thing on the page: by its name, unless the name itself looks private. */
 function nameOf(title: unknown, since: unknown): string {
   const t = String(title ?? "").replace(/\s+/g, " ").trim();
-  const safe = t && t !== PRIVATE_TITLE && !privateIn(t).length && !looksLikeSecret(t) && !giveawayWords(t).length;
+  const safe = t && t !== PRIVATE_TITLE && !privateIn(t).length && !privateInText(t).length && !looksLikeSecret(t) && !giveawayWords(t).length;
   return safe ? `“${t.slice(0, 60)}${t.length > 60 ? "…" : ""}”` : `the one of ${dayOf(since)}`;
 }
 function named(things: Shared[], most = 3): string {
@@ -130,7 +130,7 @@ function read(pages: string[]): Pick<Shared, "secret" | "mention" | "personal"> 
   const found = { secret: false, mention: false, personal: false };
   for (const p of pages) {
     // privacyFirst.ts knows a password that is given away in a sentence, too.
-    const finds = privateIn(p);
+    const finds = privateInText(p);
     found.secret ||= finds.some((f) => f.topic === "secret") || holdsSecret(p);
     found.personal ||= finds.some((f) => f.topic !== "secret");
     found.mention ||= looksLikeSecret(p);

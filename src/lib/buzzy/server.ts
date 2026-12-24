@@ -398,7 +398,8 @@ function stripSlotMarkers(text: string): string {
 // Decisions Made box is filled by a dedicated extraction call that returns
 // JSON. Decoupled from the reply turn; a failed parse degrades to nothing
 // rather than inventing facts.
-function extractSystemPrompt(
+/** Exported so that its exact words can be put to other models (privacyAsk.ts). */
+export function extractSystemPrompt(
   existing?: Record<string, string>,
   extra?: Array<{ id: string; prompt: string }>,
   /** Ask in the same breath whether what they said is private (privacyAsk.ts). */

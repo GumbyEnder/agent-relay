@@ -25,7 +25,7 @@ import { askCheck, askPickNeeds, askPiece, askWork, isTrue, listOf, methodFor, n
 import { askById, askFirst, decide, standingAnswers } from "./approvals";
 import { isFromHive, listBoardRecipes, recipeOrder, saveHiveRecipe, type BoardRecipe, type RecipeGraph, type RecipeNodeKind } from "./boardRecipes";
 import { HiveNo } from "./hiveSide";
-import { leavesNonsense, makeGeneral, privateIn, safeToSend, type Who } from "./privacyFirst";
+import { leavesNonsense, makeGeneral, privateInText, safeToSend, type Who } from "./privacyFirst";
 import { SKILL_LIMITS, listSkills, saveSkill, skillById, type NewSkill, type Skill } from "./skills";
 
 // ── what a recipe is, on its way out and in ──────────────────────────────
@@ -228,7 +228,7 @@ export async function recipeIsGone(sql: Sql, userId: string, g: Goal): Promise<b
 /** Topics and words for what is no text, no table and no drawing. No paid maker is ever called for a stranger. */
 const NOT_TEXT = /\b(?:photo(?:s|graph\w*)?|videos?|films?|songs?|music|audio|voice-?overs?|podcasts?|3d|animat\w+|jingles?|reels?|png|jpe?g|mp[34]|wav|apps?|software|website)\b/i;
 export const canMake = (c: Pick<Card, "title" | "body" | "topic">): boolean =>
-  !["music", "video", "3d", "coding", "websites"].includes(c.topic) && !NOT_TEXT.test(c.title + "\n" + c.body) && !privateIn(c.title + "\n" + c.body).length;
+  !["music", "video", "3d", "coding", "websites"].includes(c.topic) && !NOT_TEXT.test(c.title + "\n" + c.body) && !privateInText(c.title + "\n" + c.body).length;
 
 /** Could this card and what the person needs or has go together at all? Somebody who needs a way of doing something may be helped by a recipe too. */
 export function sameKind(g: Pick<Goal, "side" | "kind">, c: Pick<Card, "kind">): boolean {

@@ -42,6 +42,24 @@ for (const half of ["private", "work"] as const) {
   check("held-out sentences: better than a guess on both halves", p >= 18 && w >= 27, `${p} and ${w}`);
 }
 
+// Whole messages as people type them to get work done, with half a sentence about their life in them, and short ones that say one
+// thing each. The weights learned from these, so this only shows that nobody broke them. What they do with sentences they never
+// saw is measured by scripts/build-privacy-weights.ts --measure, and written down in HIVE.md.
+{
+  const learned = JSON.parse(readFileSync(new URL("../fixtures/hive/privacy-learned.json", import.meta.url), "utf8")) as { practice: Array<{ text: string; private: boolean }>; taught: { private: string[]; work: string[] } };
+  const rate = (list: string[], want: boolean) => list.filter((t) => (privateIn(t).length > 0) === want).length / list.length;
+  const of = (want: boolean) => learned.practice.filter((p) => p.private === want).map((p) => p.text);
+  const rates = [rate(of(true), true), rate(of(false), false), rate(learned.taught.private, true), rate(learned.taught.work, false)];
+  check(`the second set: ${rates.map((x) => (x * 100).toFixed(0) + "%").join(", ")} right (messages private and work, short ones private and work)`, rates.every((x) => x >= 0.9));
+  // The weights in the repo are the ones these sentences give. A little room: two machines may round the last bit differently.
+  const { learn, sentences: all, written } = await import("./build-privacy-weights");
+  const { WEIGHTS } = await import("../src/lib/buzzy/privacyWeights");
+  const table = (t: string) => new Map(t.split("|").map((e) => { const at = e.lastIndexOf("="); return [e.slice(0, at), Number(e.slice(at + 1))] as const; }));
+  const [here, fresh] = [table(WEIGHTS), table(written(learn(all())))];
+  const off = [...new Set([...here.keys(), ...fresh.keys()])].filter((k) => Math.abs((here.get(k) ?? 0) - (fresh.get(k) ?? 0)) > 5);
+  check("the weights are the ones scripts/build-privacy-weights.ts makes from the sentences", off.length === 0, `run it again: ${off.slice(0, 5).join(", ")}`);
+}
+
 // ── only the work ────────────────────────────────────────────────────────
 same("a private sentence comes out and the rest stays, word for word",
   workOnly("Make the poster blue. My wife has cancer and starts chemo on Monday. The deadline is Friday.").text, "Make the poster blue. The deadline is Friday.");

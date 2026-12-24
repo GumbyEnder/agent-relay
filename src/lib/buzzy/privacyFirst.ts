@@ -18,14 +18,15 @@
  *     added up, and one word of work takes them away again (SIGNS).
  *   - When it stays unclear, private wins. Being wrong that way costs a title or a note; being wrong
  *     the other way makes a record of somebody's life.
- * No model and no network: it runs on every message. Long text is read in short pieces, so that no
+ *   - What the patterns don't know is weighed word by word (privacyScore.ts), with weights learned from made-up sentences.
+ * No model and no network: it runs on every message. Where a model reads the words anyway, it is asked too (privacyAsk.ts). Long text is read in short pieces, so that no
  * pattern here can be made slow by what somebody pastes in.
  *
  * Tested by scripts/test-sweep-privacy-first.ts against fixtures/hive/privacy-sentences.json.
  */
 import type { Sql } from "@/lib/db";
 import { giveaways } from "@/lib/hive/public";
-import { lifeScore, lifeWords } from "./privacyScore";
+import { lifeScore, lifeWords, saysItIsTheirs } from "./privacyScore";
 import { getProfile } from "./profile";
 
 export type PrivateTopic =
@@ -420,13 +421,21 @@ export const MORE_LIKE_WORK = 0.3;
 /** The weights read this many letters of a text. Longer is something pasted in, and the patterns read all of that. */
 const WEIGHED = 24_000;
 
+/**
+ * For text that isn't a message somebody typed: a card, a method, a page. "Write the first one down before you call" is an
+ * instruction there and no story, and the weights learned from messages, so they have to be far surer. Of 774 lines of this repo's own
+ * documents this takes 15; with the line for messages it was 60, with the patterns alone 8.
+ */
+const SURELY_A_LIFE = 2.5;
+type Look = "message" | "text" | "patterns";
+
 /** One sentence: the patterns, and then the weights. `near` as above. */
-function sort(s: string, near: boolean, weighed: boolean): PrivateFind[] {
+function sort(s: string, near: boolean, how: Look): PrivateFind[] {
   const { finds, sure } = patterns(s, near);
-  if (sure || !weighed) return finds;
+  if (sure || how === "patterns" || (how === "text" && finds.length)) return finds;
   const { score, topic, work } = lifeScore(s);
-  if (finds.length) return !work || score > MORE_LIKE_WORK ? finds : [];
-  return score > MORE_LIKE_A_LIFE ? [{ topic: topic as PrivateTopic, words: s.trim().slice(0, 60) }] : [];
+  if (finds.length) return !work || score > MORE_LIKE_WORK || saysItIsTheirs(s) ? finds : [];
+  return score > (how === "text" ? SURELY_A_LIFE : MORE_LIKE_A_LIFE) ? [{ topic: topic as PrivateTopic, words: s.trim().slice(0, 60) }] : [];
 }
 /**
  * Could `text` say something about a life that `known` doesn't say already? For a line of a talk: it is written from words that were
@@ -443,7 +452,7 @@ export const patternsIn = (s: string): "sure" | "maybe" | null => { const f = pa
 /** A sentence that goes on about the one before it: "She starts on Monday." */
 const GOES_ON = /^\W*(?:he|she|they|it|it's|he's|she's|they're|mine|his|her|that|this|and|but|because|so)\b/;
 interface Sorted extends Piece { finds: PrivateFind[] }
-function sorted(text: string): Sorted[] {
+function sorted(text: string, look: Look = "message"): Sorted[] {
   const flat = fold(text);
   const all = pieces(text);
   const said = all.map((p) => flat.slice(p.from, p.to));
@@ -454,10 +463,10 @@ function sorted(text: string): Sorted[] {
   return all.map((p, i) => {
     const s = said[i]!;
     const near = !!(self[i - 1] || self[i + 1]);
-    const weighed = p.from < WEIGHED;
-    const key = (near ? "1" : "0") + (weighed ? "1" : "0") + s;
+    const how = p.from < WEIGHED ? look : "patterns";
+    const key = (near ? "1" : "0") + how[0] + s;
     let finds = seen.get(key);
-    if (!finds) { finds = s.trim().length < 4 ? [] : sort(s, near, weighed); seen.set(key, finds); }
+    if (!finds) { finds = s.trim().length < 4 ? [] : sort(s, near, how); seen.set(key, finds); }
     const goesOn = !finds.length && before && !work[i] && !ORDER_RE.test(s) && GOES_ON.test(s);
     before = finds.length > 0 || goesOn;
     return { ...p, finds, goesOn } as Sorted & { goesOn: boolean };
@@ -465,9 +474,12 @@ function sorted(text: string): Sorted[] {
 }
 
 /** What in this text is private: about a person's own life rather than their work. Empty when it is plain work. */
-export function privateIn(text: string): PrivateFind[] {
+export const privateIn = (text: string): PrivateFind[] => findsIn(text, "message");
+/** The same for something written, rather than a message somebody typed: a card, a method, a page. */
+export const privateInText = (text: string): PrivateFind[] => findsIn(text, "text");
+function findsIn(text: string, look: Look): PrivateFind[] {
   const out = new Map<string, PrivateFind>();
-  for (const p of sorted(String(text ?? ""))) for (const f of p.finds) if (!out.has(f.topic + f.words)) out.set(f.topic + f.words, f);
+  for (const p of sorted(String(text ?? ""), look)) for (const f of p.finds) if (!out.has(f.topic + f.words)) out.set(f.topic + f.words, f);
   return [...out.values()];
 }
 
@@ -743,7 +755,7 @@ export function safeToSend(text: string, who: Who): { ok: boolean; found: string
   for (const g of giveaways(t)) found.add(g);
   for (const m of t.matchAll(CUE)) if (cued(m[2]!)) { found.add("a person's name"); break; }
   if (/born|birth|\bdob\b|d\.o\.b|naci|né/i.test(t) && pieces(t).some((p) => BORN.test(fold(t.slice(p.from, p.to))))) found.add(TOPIC_SAYS.identity);
-  for (const f of privateIn(t)) found.add(TOPIC_SAYS[f.topic]);
+  for (const f of privateInText(t)) found.add(TOPIC_SAYS[f.topic]);
   return { ok: found.size === 0, found: [...found] };
 }
 

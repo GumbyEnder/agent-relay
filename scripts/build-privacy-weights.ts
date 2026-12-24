@@ -12,7 +12,7 @@
  * The held-out sentences in privacy-sentences.json are never learned from.
  */
 import { readFileSync, writeFileSync } from "node:fs";
-import { hasWork, partsOf } from "../src/lib/buzzy/privacyScore";
+import { hasWork, partsOf, saysItIsTheirs } from "../src/lib/buzzy/privacyScore";
 import { piecesFor, MORE_LIKE_A_LIFE, MORE_LIKE_WORK, patternsIn } from "../src/lib/buzzy/privacyFirst";
 
 export interface Said { text: string; private: boolean; from: "practice" | "taught" | "tuned"; how?: string }
@@ -83,7 +83,7 @@ export function measure(all: Said[], folds = 6): Array<{ group: string; right: n
       if (fold[i] !== k) return;
       const found = piecesFor(s.text).some((p) => {
         const by = patternsIn(p), v = score(p);
-        return by === "sure" || v > MORE_LIKE_A_LIFE || (by === "maybe" && (!hasWork(p) || v > MORE_LIKE_WORK));
+        return by === "sure" || v > MORE_LIKE_A_LIFE || (by === "maybe" && (!hasWork(p) || v > MORE_LIKE_WORK || saysItIsTheirs(p)));
       });
       for (const g of [`${s.from}, ${s.private ? "private" : "work"}`, ...(s.how ? [`${s.from}, ${s.private ? "private" : "work"}, ${s.how}`] : [])]) {
         const c = groups.get(g) ?? { right: 0, of: 0 };
