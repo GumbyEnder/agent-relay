@@ -502,7 +502,9 @@ async function putIn(sql: Sql, id: string, mask: string, body: Record<string, un
         await tx`UPDATE hive_deals SET state = 'ready', settles = date_trunc('hour', now()) + ${LIMITS.returnDays}::int * interval '1 day' WHERE id = ${now.id}`;
         await write(tx, t, "hive", "note", `Both sides are in. It has changed hands, and the Honey Drops wait ${LIMITS.returnDays} days in case it is given back.`);
       } else {
-        await keptBy(tx, t, now, "Both sides are in. It has changed hands.");
+        // One side gave it away: "both sides are in" would sound as if something is still to come from the other.
+        const swap = Object.values(asJson<Offer>(now.offer)).every(partNeedsPutting);
+        await keptBy(tx, t, now, swap ? "Both sides are in. It has changed hands." : "It was handed over. Nothing was asked for it.");
       }
     }
   });

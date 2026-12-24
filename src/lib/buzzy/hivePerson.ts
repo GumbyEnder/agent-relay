@@ -15,7 +15,8 @@ import {
 import { allowanceFor } from "./advocateShare";
 import { waitingAsks } from "./approvals";
 import { notFound, reply, said, wrongMethod, type PersonRoute, type Reply } from "./door";
-import { HiveNo, hiveFor, honeyOf, takePass } from "./hiveSide";
+import { hiveKeysRoute } from "./hiveAgentKeys";
+import { HiveNo, hiveFor, honeyOf, stockPasses, takePass } from "./hiveSide";
 
 type Off = null | "lockdown" | "not_chosen" | "paused" | "unreachable";
 
@@ -56,7 +57,12 @@ async function overview(sql: Sql, userId: string): Promise<Reply> {
   let off: Off = a.status === "lockdown" ? "lockdown" : a.settings.paused ? "paused" : !a.settings.chosen && !active ? "not_chosen" : null;
   let hive: HiveInfo["counts"] | null = null;
   if (off !== "lockdown") {
-    try { hive = (await hiveFor(sql, userId).info()).counts; } catch (e) {
+    const door = hiveFor(sql, userId);
+    try {
+      hive = (await door.info()).counts;
+      // Now, while they only look at the page, and not when they press something that needs one.
+      if (off !== "paused") await stockPasses(sql, userId, door).catch((e) => { if (!(e instanceof HiveNo)) throw e; });
+    } catch (e) {
       if (!(e instanceof HiveNo)) throw e;
       off = "unreachable";
     }
@@ -96,18 +102,34 @@ async function oneTalk(sql: Sql, userId: string, id: string): Promise<Reply> {
   });
 }
 
-/** Looking around as nobody. One visit is used for half an hour, so paging through costs one pass, not twenty. */
-const visits = new Map<string, { visit: string; until: number }>();
-async function lookingAround<T>(sql: Sql, userId: string, look: (visit: string) => Promise<T>): Promise<T> {
+/**
+ * Looking around as nobody. One visit is used for half an hour, so paging through costs one pass, not
+ * twenty. The cards it showed are remembered with it: asking the Hive for one of them again on the same
+ * visit, and then writing to it, would tell the Hive that all the talks begun that way are one person's.
+ */
+const visits = new Map<string, { visit: string; until: number; seen: Map<string, Card> }>();
+async function lookingAround(sql: Sql, userId: string, look: (visit: string) => Promise<{ cards: Card[]; more: boolean }>): Promise<{ cards: Card[]; more: boolean }> {
   const hive = hiveFor(sql, userId);
   const had = visits.get(userId);
   if (had && had.until > Date.now()) {
-    try { return await look(had.visit); } catch (e) { if (!(e instanceof HiveNo) || e.code !== "no_visit") throw e; }
+    try { return remember(had, await look(had.visit)); } catch (e) { if (!(e instanceof HiveNo) || e.code !== "no_visit") throw e; }
   }
-  const visit = await hive.visit(await takePass(sql, userId, hive));
+  const now = { visit: await hive.visit(await takePass(sql, userId, hive, true)), until: Date.now() + 25 * 60_000, seen: had?.seen ?? new Map<string, Card>() };
   if (visits.size > 5000) visits.clear();
-  visits.set(userId, { visit, until: Date.now() + 25 * 60_000 });
-  return look(visit);
+  visits.set(userId, now);
+  return remember(now, await look(now.visit));
+}
+function remember<T extends { cards: Card[] }>(v: { seen: Map<string, Card> }, out: T): T {
+  if (v.seen.size > 500) v.seen.clear();
+  for (const c of out.cards) v.seen.set(c.id, c);
+  return out;
+}
+/** The card they want to ask about: as it was shown to them, else looked up on a visit of its own. */
+async function cardFor(sql: Sql, userId: string, id: string): Promise<Card> {
+  const seen = visits.get(userId)?.seen.get(id);
+  if (seen) return seen;
+  const hive = hiveFor(sql, userId);
+  return hive.card(id, { visit: await hive.visit(await takePass(sql, userId, hive, true)) });
 }
 const cardView = ({ mask, goods: _goods, ...c }: Card) => ({ ...c, by: "BeeZilla " + maskNumber(mask) });
 
@@ -119,10 +141,6 @@ async function around(sql: Sql, userId: string, query: URLSearchParams): Promise
   const own = new Set((await goalsOf(sql, userId)).map((g) => g.card).filter(Boolean));
   return reply(200, { ok: true, cards: out.cards.map((c) => ({ ...cardView(c), yours: own.has(c.id) })), more: out.more });
 }
-
-// Another part answers /keys (hiveAgentKeys.ts): mounted here so the person's Hive has one address.
-let keysRoute: PersonRoute | null = null;
-export const mountKeys = (route: PersonRoute): void => { keysRoute = route; };
 
 export const hivePersonRoute: PersonRoute = async (sql, userId, method, rest, body, query) => {
   const parts = rest.split("/").filter(Boolean);
@@ -146,11 +164,12 @@ export const hivePersonRoute: PersonRoute = async (sql, userId, method, rest, bo
     }
     if (parts[0] === "cards" && parts.length === 3 && parts[2] === "ask") {
       if (method !== "POST") return wrongMethod("POST");
-      const card = await lookingAround(sql, userId, (v) => hiveFor(sql, userId).card(parts[1]!, { visit: v }));
+      const card = await cardFor(sql, userId, parts[1]!);
       const out = await askAboutCard(sql, userId, card);
       return out.ok ? reply(201, { ok: true, goal: goalView(out.goal, await talksOf(sql, userId)), says: out.says }) : said(409, out.code, out.error);
     }
-    if (parts[0] === "keys" && keysRoute) return await keysRoute(sql, userId, method, parts.slice(1).join("/"), body, query);
+    // Keys for the person's other agents (hiveAgentKeys.ts), so that the person's Hive has one address.
+    if (parts[0] === "keys") return await hiveKeysRoute(sql, userId, method, parts.slice(1).join("/"), body, query);
   } catch (e) {
     if (e instanceof HiveNo) return said(e.code === "no_card" ? 404 : e.status === 429 ? 429 : 502, e.code, e.message);
     throw e;

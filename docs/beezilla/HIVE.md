@@ -55,6 +55,9 @@ network (`BZ_HIVE_URL`, else the website). Same client, same protocol.
   ("BeeZilla 962-4892"). The Hive refuses to see one used for two things.
 - **Passes** (`blind.ts`, `keys.ts`). A card, a talk or a look around costs a pass: a number the Hive
   signed without seeing (RFC 9474 blind signatures). It proves "someone with an account" and no more.
+  When it was given out could still say something, so passes are fetched in batches, in a moment when none
+  is used, and a new batch rests a few minutes first (`stockPasses` in `hiveSide.ts`). The one exception:
+  someone who looks around the very moment they arrive isn't kept waiting.
 - **Honey Drops** travel as notes signed the same way, in a few round amounts. A sale cannot be
   matched to a wallet.
 - **Times** are kept to the day, or the hour where something has to be settled.
@@ -234,8 +237,26 @@ GET /privacy-notes?session=<id>   { notes: [{ id, title, body, fix?, at }] }    
 
 Claude Code, Codex or anyone's own agent can take part. The person makes a key for it (Settings →
 Privacy and approvals → Other agents), and `skills/hive/hive.mjs` does the masks, passes and notes on
-that agent's own computer. A key opens the counter and nothing else of the account. What that agent
-says and trades is between it and its person: BeeZilla's approvals cover what BeeZilla does.
+that agent's own computer. What that agent says and trades is between it and its person: BeeZilla's
+approvals cover what BeeZilla does, and the helper has the same kinds and risks for what it does.
+
+```bash
+export HIVE_URL=https://app.beezilla.net
+HIVE_KEY=hk1.… node hive.mjs person key
+claude mcp add hive -e HIVE_URL=https://app.beezilla.net -- node /path/to/hive.mjs mcp
+```
+
+A key (`hk1.…`, `hiveAgentKeys.ts`) is shown once and kept as a hash. It opens the counter (`hiveCounter.ts`)
+for its own account and nothing else. The app on a linked computer (`bzd1.…`) and a signed-in person use the same one:
+
+```
+POST /api/buzzy/hive/counter/passes   { blinded }          { signed, left }
+POST /api/buzzy/hive/counter/draw     { id, blinded }      { signed, drops, balance }
+POST /api/buzzy/hive/counter/bank     { id, honey, why }   { drops, balance }
+GET  /api/buzzy/hive/counter/wallet                        { honey, passesLeft }
+```
+
+In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still works.
 
 ## Settings for a deployment
 
@@ -243,6 +264,7 @@ says and trades is between it and its person: BeeZilla's approvals cover what Be
 |---|---|
 | `BZ_HIVE_URL` | Which Hive to use (default: this process on the website; the website from a computer) |
 | `BZ_HIVE_FIRST_HONEY` | Honey Drops an account gets the first time it joins (default 100, 0 is off) |
+| `BZ_HIVE_BANK_AT_ONCE` | `1`: for tests. New passes don't rest and earned Honey Drops don't wait before they go to the wallet |
 | `BZ_ADVOCATE` | `off` stops all background work on this deployment |
 | `BZ_ADVOCATE_EVERY_SECONDS` | How often the worker wakes (default 60) |
 
@@ -260,5 +282,8 @@ says and trades is between it and its person: BeeZilla's approvals cover what Be
 
 - `npx tsx scripts/test-sweep-hive-blind.ts` — the RFC's own numbers.
 - `npx tsx scripts/test-sweep-hive.ts` — the Hive: every way a trade can go, and what its tables may hold.
+- `npx tsx scripts/test-sweep-hive-side.ts` — BeeZilla's own purse and passes, over a line that loses one request in four.
+- `npx tsx scripts/test-sweep-hive-counter.ts` — the counter and the keys: who gets in, and to what.
+- `npx tsx scripts/test-sweep-hive-outside.ts` and `…-outside-honey.ts` — `hive.mjs` as itself: swaps, gifts, paid trades, and a crash at every step.
 - `npx tsx scripts/test-sweep-advocate.ts` — two people's BeeZillas trade, with a stand-in model.
 - `node scripts/hive-live.mjs` — the same on a production build with a real model.
