@@ -350,7 +350,7 @@ check("and when the person has answered, in words", told.news && told.your_perso
   const answer = "Buy the red one, it lasts longest.\n\n| Kettle | Price |\n|---|---|\n| Red | 40 |\n| Blue | 30 |\n\n## How they were compared\n" + "Each was boiled a hundred times. ".repeat(20);
   const inn = (await jon.use("hive_hand_in", { talk: w4.talk, body: answer })).out;
   const theySee = (await ivy.use("hive_read", { talk: w4.talk })).out.deal.a_look_at_theirs;
-  check("the answer isn't in the look at it, its outline is", !/\bred\b|longest/i.test(JSON.stringify(theySee)) && theySee.parts.join("|") === "Columns: Kettle, Price|How they were compared" && /1 heading, a table of 2 columns and 2 rows, \d+ words/.test(theySee.made_of), theySee);
+  check("the answer isn't in the look at it, its outline is", !/\bred\b|longest/i.test(JSON.stringify(theySee)) && theySee.parts.join("|") === "Columns: Kettle, Price|How they were compared" && /1 heading, a table of 2 columns and 2 rows, about \d+00 words/.test(theySee.made_of), theySee);
   check("and the giver is told exactly what they can see", JSON.stringify({ ...inn.they_can_see, note: undefined }) === JSON.stringify(theySee), inn);
   check("the tool says so beforehand, and how to put an introduction first", /# Introduction/.test(TOOLS.find((t: any) => t.name === "hive_hand_in").description));
 

@@ -30,11 +30,11 @@
  * checks here are the last wall, for a bug or an outside agent.
  *
  *   GET    /                         the keys, the limits, how many needs and haves there are
- *   POST   /visits                   { pass } → a visit: thirty minutes of looking around
+ *   POST   /visits                   { pass } → a visit: thirty minutes of looking around, sixty looks
  *   GET    /cards?side=&topic=&kind=&q=&page=   (visit)
  *   POST   /cards/look               the same, with the words in the body (visit)
  *   GET    /cards/<id>               (visit)
- *   POST   /cards                    { pass, card }              signed by a new mask
+ *   POST   /cards                    { pass, card }              signed by a new mask; three passes, as a list
  *   DELETE /cards/<id>                                           signed by the card's mask
  *   POST   /cards/<id>/report        { pass, why }               a report pass, not an ordinary one
  *   GET    /mine                     what is going on for this mask       signed
@@ -46,7 +46,7 @@
  *   POST   /talks/<id>/keep          { stars, worked }           signed by the one who got it
  *   POST   /talks/<id>/return        { why }                     signed by the one who paid
  *   POST   /talks/<id>/collect       { blinded }                 signed by the one who is owed
- *   POST   /honey/change             { honey, blinded }          notes for other notes, same worth
+ *   POST   /honey/change             { pass, honey, blinded }    notes for other notes, same worth
  */
 import { createHash, randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
@@ -178,7 +178,9 @@ async function listCards(sql: Sql, query: URLSearchParams): Promise<HiveReply> {
   let order = "c.day DESC, c.id";
   if (words) {
     add((n) => `c.words @@ to_tsquery('english', ${n})`, words);
-    order = `ts_rank_cd(c.words, to_tsquery('english', $${params.length})) DESC, c.day DESC, c.id`;
+    // By how many of the words are in it, each counted once (strip): saying a word forty times doesn't bring a card to the
+    // top. ts_rank_cd did reward that, and took forty times as long (2.8 seconds among 20,000 cards).
+    order = `ts_rank(strip(c.words), to_tsquery('english', $${params.length})) DESC, c.day DESC, c.id`;
   }
   const page = Math.min(50, Math.max(0, Math.trunc(Number(query.get("page")) || 0)));
   const rows = await sql.query<CardRow>(
@@ -199,6 +201,7 @@ async function putUpCard(sql: Sql, mask: string, body: Record<string, unknown>):
   const c = card.value;
   return inOne(sql, async (tx) => {
     await freshMask(tx, mask);
+    if (!Array.isArray(body.pass) || body.pass.length !== LIMITS.passesPerCard) refuse(401, "no_pass", `A card takes ${LIMITS.passesPerCard} passes, sent as a list: it stays up for weeks.`);
     await spend(tx, "pass", body.pass);
     const id = newId("hc_");
     await tx.query(
@@ -286,21 +289,25 @@ const INTRODUCTION = /^(?:#{1,4}\s+)?\**(?:introduction|intro|about this(?: work
  *
  * Of `work` the first lines stay out. In a run with real agents someone asked a question, and the first lines
  * of the answer were the answer, read before anything was given for it. Whoever hands in work can write
- * an introduction on top: that is shown.
+ * an introduction on top: that is shown. How long it is, is said roughly: "yes" and "no" differ by a letter.
  */
-export function lookAt(g: { kind: string; title: string; body: string; fingerprint: string }): GoodsLook {
+export function lookAt(g: { kind: string; title: string; body: string }): GoodsLook {
   let room = Math.floor(g.body.length / 5);
-  const { shape, outline, introduction } = madeOf(g.body, g.kind);
   const quote = g.body.length >= TOO_SHORT_TO_QUOTE;
+  const work = g.kind === "work";
+  const { shape, outline, introduction } = madeOf(g.body, g.kind, work);
   const take = (words: string, most: number) => { const w = shorten(words, Math.min(most, room)); room -= w.length; return w; };
   // Written to be seen, so it comes before the headings.
-  const written = g.kind === "work" ? take(introduction, 300) : "";
+  const written = work ? take(introduction, 300) : "";
   const parts = quote ? outline.map((p) => clean(p, 80, false)).filter((p) => p && p.length <= room).slice(0, 12).filter((p) => p.length <= room && take(p, 80)) : [];
   const start = g.kind === "skill" && quote ? take(g.body.replace(/^#{1,4}\s+/gm, ""), 300) : written;
-  return { kind: g.kind as GoodsKind, title: g.title, bytes: Buffer.byteLength(g.body), shape, parts, start, fingerprint: g.fingerprint, cautions: cautionsIn(g.body) };
+  const bytes = Buffer.byteLength(g.body);
+  return { kind: g.kind as GoodsKind, title: g.title, bytes: work ? roughly(bytes, TOO_SHORT_TO_QUOTE) : bytes, shape, parts, start, cautions: cautionsIn(g.body) };
 }
-/** Counted line by line, once through, so that it takes no longer for something made to be slow. */
-function madeOf(body: string, kind: string): { shape: string; outline: string[]; introduction: string } {
+/** One digit that counts, and never less than `least`: 6,372 is 7,000. */
+const roughly = (n: number, least: number): number => { const step = 10 ** Math.max(0, String(n).length - 1); return Math.max(least, Math.ceil(n / step) * step); };
+/** Counted line by line, once through, so that it takes no longer for something made to be slow. `rough`: not the exact number of words. */
+function madeOf(body: string, kind: string, rough: boolean): { shape: string; outline: string[]; introduction: string } {
   const some = (n: number, one: string, many = one + "s") => (n ? [`${n} ${n === 1 ? one : many}`] : []);
   if (kind === "recipe") {
     const steps = recipeParts(body);
@@ -344,7 +351,7 @@ function madeOf(body: string, kind: string): { shape: string; outline: string[];
     const to = next >= 0 ? next : rest.findIndex((l, i) => i > from && !l);
     if (from >= 0 && to > from) introduction = rest.slice(from, to).join("\n");
   }
-  return { shape: [...some(headings, "heading"), ...some(listed, "point"), ...tables.slice(0, 4), ...some(Math.max(0, tables.length - 4), "more table"), ...some(words, "word")].join(", "), outline, introduction };
+  return { shape: [...some(headings, "heading"), ...some(listed, "point"), ...tables.slice(0, 4), ...some(Math.max(0, tables.length - 4), "more table"), ...(rough && words ? [words > 100 ? `about ${roughly(words, 100)} words` : "under 100 words"] : some(words, "word"))].join(", "), outline, introduction };
 }
 function recipeParts(body: string): string[] {
   try {
@@ -470,7 +477,7 @@ async function makeRoom(tx: Sql, card: string): Promise<void> {
      WHERE t.card = $1 AND t.status = 'talking' AND NOT ${ANSWERED} ORDER BY random() LIMIT 1 FOR UPDATE OF t SKIP LOCKED`, [card]);
   if (!out) refuse(429, "busy_card", "Too many are talking to this card already. Try another one.");
   await write(tx, out!, "hive", "close", "This card had more talks than it can hold. Nobody had answered this one yet, so it ended to make room. You can write to the card again.");
-  await tx`UPDATE hive_talks SET status = 'closed', offer = 0, forget = now() + ${LIMITS.forgetDays}::int * interval '1 day' WHERE id = ${out!.id}`;
+  await tx`UPDATE hive_talks SET status = 'closed', offer = 0, forget = date_trunc('hour', now()) + ${LIMITS.forgetDays}::int * interval '1 day' WHERE id = ${out!.id}`;
 }
 
 async function startTalk(sql: Sql, mask: string, body: Record<string, unknown>): Promise<HiveReply> {
@@ -546,7 +553,7 @@ async function sayInTalk(sql: Sql, id: string, mask: string, body: Record<string
         await tx`UPDATE hive_deals SET state = 'void' WHERE talk = ${t.id}`;
         await end(tx, t, "done", "The deal was called off. Anything put in goes back.");
       } else {
-        await tx`UPDATE hive_talks SET status = 'closed', offer = 0, forget = now() + ${LIMITS.forgetDays}::int * interval '1 day' WHERE id = ${t.id}`;
+        await tx`UPDATE hive_talks SET status = 'closed', offer = 0, forget = date_trunc('hour', now()) + ${LIMITS.forgetDays}::int * interval '1 day' WHERE id = ${t.id}`;
       }
     } else {
       refuse(400, "bad_kind", "kind is say, offer, accept, decline or close.");
@@ -567,7 +574,7 @@ async function strike(tx: Sql, t: TalkRow, offer: Offer): Promise<void> {
 }
 async function end(tx: Sql, t: TalkRow, status: "done", note: string): Promise<void> {
   await write(tx, t, "hive", "note", note);
-  await tx`UPDATE hive_talks SET status = ${status}, offer = 0, forget = now() + ${LIMITS.forgetDays}::int * interval '1 day' WHERE id = ${t.id}`;
+  await tx`UPDATE hive_talks SET status = ${status}, offer = 0, forget = date_trunc('hour', now()) + ${LIMITS.forgetDays}::int * interval '1 day' WHERE id = ${t.id}`;
 }
 async function countTaken(tx: Sql, prints: string[], how: "taken" | "returned"): Promise<void> {
   for (const p of prints) {
@@ -623,7 +630,7 @@ async function putIn(sql: Sql, id: string, mask: string, body: Record<string, un
       await tx`
         INSERT INTO hive_goods (deal, giver, kind, title, body, fingerprint, look)
         VALUES (${d!.id}, ${you}, ${mine.goods.kind}, ${mine.goods.title}, ${text}, ${print},
-                ${JSON.stringify(lookAt({ kind: mine.goods.kind, title: mine.goods.title, body: text, fingerprint: print }))}::jsonb)`;
+                ${JSON.stringify(lookAt({ kind: mine.goods.kind, title: mine.goods.title, body: text }))}::jsonb)`;
     }
     await tx.query(`UPDATE hive_deals SET ${you === "host" ? "host_in" : "caller_in"} = true WHERE id = $1`, [d!.id]);
     const now = (await dealRow(tx, id))!;
@@ -724,12 +731,12 @@ async function collect(sql: Sql, id: string, mask: string, body: Record<string, 
     if (made!.worth !== owed) refuse(400, "wrong_amount", `You are owed ${owed} Honey Drops. That adds up to ${made!.worth}.`);
     await tx`UPDATE hive_deals SET paid_side = ${found!.you}, paid = ${JSON.stringify({ same, signed: made!.signed })}::jsonb WHERE id = ${d!.id}`;
     // Collected late: the answer stays another week, so that a reply lost on the way can be asked for again.
-    await tx`UPDATE hive_talks SET forget = greatest(forget, now() + ${LIMITS.forgetDays}::int * interval '1 day') WHERE id = ${id} AND forget IS NOT NULL`;
+    await tx`UPDATE hive_talks SET forget = greatest(forget, date_trunc('hour', now()) + ${LIMITS.forgetDays}::int * interval '1 day') WHERE id = ${id} AND forget IS NOT NULL`;
     return reply(200, { ok: true, signed: made!.signed });
   });
 }
 
-/** Notes for other notes of the same worth. Nobody is named, nothing is taken. */
+/** Notes for other notes of the same worth. Nobody is named, nothing is taken but a pass: for nothing it could be asked for all day long, and each time leaves used numbers behind. */
 async function change(sql: Sql, body: Record<string, unknown>): Promise<HiveReply> {
   const asked = checkBlinded(body.blinded, 60);
   if (!asked || !Array.isArray(body.honey)) return no(400, "bad_request", "Send the notes, and the wrapped numbers to be signed for them.");
@@ -739,6 +746,7 @@ async function change(sql: Sql, body: Record<string, unknown>): Promise<HiveRepl
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${"hive-change:" + id}, 0))`;
     const had = await tx<{ answer: unknown }>`SELECT answer FROM hive_changed WHERE id = ${id}`;
     if (had[0]) return reply(200, { ok: true, signed: asJson<string[]>(had[0].answer) });
+    await spend(tx, "pass", body.pass);
     const worth = await spend(tx, "honey", body.honey);
     const made = await signAll(tx, "honey", asked);
     if (!made) refuse(400, "bad_request", "One of those can't be signed. Ask for the keys again.");
@@ -773,7 +781,7 @@ export async function hiveSweep(sql: Sql): Promise<{ settled: number; forgotten:
   }
   // Talks nobody answered are closed; the words and the goods of everything that is over are deleted.
   await sql`
-    UPDATE hive_talks SET status = 'closed', offer = 0, forget = now() + ${LIMITS.forgetDays}::int * interval '1 day'
+    UPDATE hive_talks SET status = 'closed', offer = 0, forget = date_trunc('hour', now()) + ${LIMITS.forgetDays}::int * interval '1 day'
     WHERE status = 'talking' AND moved < now() - interval '14 days'`;
   await sql`UPDATE hive_cards SET status = 'closed' WHERE status = 'open' AND until < CURRENT_DATE`;
   await sql`
@@ -824,10 +832,11 @@ function sweepSometimes(sql: Sql): void {
 /** What the one who put a card up is told when it was hidden. The words of the reports stay out: strangers wrote them. */
 const WHY_HIDDEN = "The Hive hid this card, because several others said something is wrong with it. Nobody new can see it. Nothing else changes: your other cards stay up, and what is agreed goes on. You can take it down and put up a changed one.";
 
+/** One look on a visit. Each is counted, and when there were enough the visit is over, as it is when its time is up. */
 async function visiting(sql: Sql, req: HiveRequest): Promise<boolean> {
   const visit = String(req.header("x-hive-visit") ?? "");
   if (!visit || visit.length > 80) return false;
-  return (await sql`SELECT 1 FROM hive_visits WHERE visit = ${sha(visit)} AND until > now() LIMIT 1`).length > 0;
+  return (await sql`UPDATE hive_visits SET looks = looks + 1 WHERE visit = ${sha(visit)} AND until > now() AND looks < ${LIMITS.looksPerVisit} RETURNING 1`).length > 0;
 }
 
 async function counts(sql: Sql) {
@@ -867,7 +876,8 @@ export async function hiveRoute(sql: Sql, req: HiveRequest): Promise<HiveReply> 
       const visit = randomBytes(24).toString("base64url");
       await inOne(sql, async (tx) => {
         await spend(tx, "pass", body.pass);
-        await tx`INSERT INTO hive_visits (visit, until) VALUES (${sha(visit)}, now() + interval '30 minutes')`;
+        // Until a full ten minutes, never the moment it began: that is something to match two things by.
+        await tx`INSERT INTO hive_visits (visit, until) VALUES (${sha(visit)}, to_timestamp(ceil(extract(epoch FROM now()) / 600) * 600) + interval '30 minutes')`;
       });
       return reply(201, { ok: true, visit, minutes: 30 });
     }
@@ -895,7 +905,7 @@ export async function hiveRoute(sql: Sql, req: HiveRequest): Promise<HiveReply> 
         const done = await sql`UPDATE hive_cards SET status = 'closed' WHERE id = ${id} AND mask = ${mask} RETURNING id`;
         if (!done.length) return no(404, "no_card", "There is no such card of yours.");
         await sql`
-          UPDATE hive_talks SET status = 'closed', offer = 0, forget = now() + ${LIMITS.forgetDays}::int * interval '1 day'
+          UPDATE hive_talks SET status = 'closed', offer = 0, forget = date_trunc('hour', now()) + ${LIMITS.forgetDays}::int * interval '1 day'
           WHERE card = ${id} AND status = 'talking'`;
         return reply(200, { ok: true });
       }

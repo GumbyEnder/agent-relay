@@ -115,6 +115,14 @@ export function notesFor(amount) {
   for (const v of [...NOTE_VALUES].reverse()) while (left >= v) { out.push(v); left -= v; }
   return out;
 }
+/** Notes for an amount with which every smaller price can be paid exactly too: 20 is 1, 2, 2, 5 and 10. Then a payment needs no change. */
+export function notesToPayWith(amount) {
+  const out = [];
+  for (let have = 0; have < amount; have += out.at(-1)) out.push([...NOTE_VALUES].reverse().find((v) => v <= Math.min(have + 1, amount - have)));
+  return out;
+}
+/** What is taken out of the wallet for an amount: round ones, the roundest first, so that the price isn't what was taken out. */
+const outOfTheWallet = (need) => [...new Set([NOTE_VALUES.find((v) => v >= Math.max(10, need)) ?? Math.ceil(need / 1000) * 1000, Math.ceil(need / 10) * 10, need])];
 /** Notes that add up to exactly this, if there are some: biggest first, trying the next when that doesn't fit. */
 export function exactly(notes, amount) {
   const sorted = [...notes].sort((a, b) => b.worth - a.worth);
@@ -133,6 +141,11 @@ export function exactly(notes, amount) {
   return go(0, amount);
 }
 const sum = (notes) => notes.reduce((n, x) => n + x.worth, 0);
+/**
+ * When a note goes to the wallet. The small ones wait until the Hive has forgotten what they came from (a week): next to
+ * the round ones they'd say what the price was.
+ */
+const goesAt = (n) => (n.worth < 10 ? n.at + 8 * 86_400_000 : n.why === "float" ? n.at + 86_400_000 : n.due);
 const partList = (p) => (p.goods ? [p.goods.kind, p.goods.title, p.goods.about ?? ""] : p.honey ? [p.honey] : []);
 const drops = (n) => `${n} Honey Drop${n === 1 ? "" : "s"}`;
 /** What the Hive keeps of a price: a fifth, rounded in the seller's favour. */
@@ -371,11 +384,13 @@ const TIED = "that another number here is yours too";
 const OVER = {
   draw: ["not_enough_honey", "used_before", "bad_request", "too_much"],
   collect: ["collected", "nothing_owed", "no_talk", "no_deal", "bad_request", "wrong_amount"],
-  // These two hold notes. Refused as they are, nothing was taken: the notes go back.
-  change: ["bad_request", "wrong_amount", "bad_honey", "no_honey"],
+  // These two hold notes. Refused as they are, nothing was taken: the notes go back. A change also when its pass got too old.
+  change: ["bad_request", "wrong_amount", "bad_honey", "no_honey", "bad_pass", "pass_used", "no_pass"],
   bank: ["bad_request", "bad_honey", "no_honey"],
 };
 const SPENT = ["honey_used", "used_before"];
+/** Passes a card costs: it stays up for weeks. */
+const PER_CARD = 3;
 
 /** The words that count in a title, for telling whether two of them are about the same thing. */
 const tellingWords = (t) => new Set(String(t).toLowerCase().normalize("NFKC").match(/[\p{L}\p{N}]{3,}/gu)?.map((w) => w.replace(/(?:ies|es|s)$/, "")).filter((w) => !/^(?:the|and|for|with|that|thi|from|your|any|small|simple|good|clean|work|skill|recipe|method|way|thing|file|one|new)$/.test(w)) ?? []);
@@ -386,7 +401,7 @@ function alike(a, b) {
   return both >= Math.min(2, least) && both > 0 && both / least >= 0.5;
 }
 
-const WHY_REST = "They rest here first, because coming in and going to the wallet in the same minute would tell who sold.";
+const WHY_REST = "They rest here first, because coming in and going to the wallet in the same minute would tell who sold. The last few, under ten, go after a week: they'd say what the price was.";
 
 export class Hive {
   /** `send({ method, path, headers, body })` answers `{ status, body }`. Left out, it goes over the network. */
@@ -474,14 +489,16 @@ export class Hive {
       if (!(e instanceof HiveNo)) throw e;
     }
   }
-  async pass() {
-    if (!this.home.state().passes.length) await this.passes(1);
+  /** So many passes, for one thing. */
+  async take(many) {
+    if (this.home.state().passes.length < many) await this.passes(many);
     const s = this.home.state();
-    // Taken off the list before it's used: a pass that got lost costs one pass, one used twice would be refused.
-    const [p] = s.passes.splice(Math.floor(Math.random() * s.passes.length), 1);
+    // Taken off the list before they're used: a pass that got lost costs one pass, one used twice would be refused.
+    const out = Array.from({ length: many }, () => s.passes.splice(Math.floor(Math.random() * s.passes.length), 1)[0]);
     this.home.write("state", s);
-    return p;
+    return out;
   }
+  async pass() { return (await this.take(1))[0]; }
   async visit() {
     const s = this.home.state();
     if (s.visit && s.visit.until > Date.now() + 60_000) return s.visit.id;
@@ -490,6 +507,14 @@ export class Hive {
     now.visit = { id: visit, until: Date.now() + minutes * 60_000 };
     this.home.write("state", now);
     return visit;
+  }
+  /** Looks through the cards. A visit is good for so many looks: when it's used up, on a new one. */
+  async cards(q, again = false) {
+    try { return await this.call("POST", "/cards/look", q, undefined, { "x-hive-visit": await this.visit() }); } catch (e) {
+      if (!(e instanceof HiveNo) || e.code !== "no_visit" || again) throw e;
+      this.home.write("state", { ...this.home.state(), visit: null });
+      return this.cards(q, true);
+    }
   }
 
   /**
@@ -626,7 +651,7 @@ export class Hive {
     const asked = (p.wraps ?? []).map((w) => ({ key: w.key, blinded: w.blinded }));
     const back = (why) => (p.uses ?? []).map((n) => ({ ...n, why: n.why ?? why }));
     const got = (signed, more) => p.wraps.map((w, i) => ({ ...opened(w, signed?.[i]), at: Date.now(), ...more }));
-    // Counted later, together with whatever else is there by then: "12 were paid" and "12 came in" a moment apart say who sold.
+    // Counted later: "12 were paid" and "12 came in" a moment apart say who sold.
     const later = () => Date.now() + randomInt(10, 360) * 60_000;
     try {
       if (p.type === "draw") {
@@ -644,10 +669,11 @@ export class Hive {
         this.home.write("state", s);
         return this.settled(p.id);
       }
-      if (p.type === "change") return this.settled(p.id, got((await this.call("POST", "/honey/change", { honey: p.uses.map((n) => n.token), blinded: asked })).signed, { why: p.why ?? "float" }));
+      if (p.type === "change") return this.settled(p.id, got((await this.call("POST", "/honey/change", { pass: p.pass, honey: p.uses.map((n) => n.token), blinded: asked })).signed, { why: "float" }));
       if (p.type === "collect") {
         const { signed } = await this.call("POST", `/talks/${p.talk}/collect`, { blinded: asked }, p.as);
-        const notes = got(signed, { why: p.why, due: later() });
+        // Each at a moment of its own: all notes of one sale together are its price.
+        const notes = got(signed, { why: p.why }).map((n) => ({ ...n, due: later() }));
         this.home.log(p.why === "sale" ? "earned Honey Drops" : "got Honey Drops back", { talk: p.talk, honey: sum(notes) });
         return this.settled(p.id, notes);
       }
@@ -659,18 +685,16 @@ export class Hive {
     } catch (e) {
       if (!(e instanceof HiveNo)) throw e;
       if (SPENT.includes(e.code) && p.uses) {
-        // One of them was used. Which one shows when each is changed for a new one by itself.
-        if (p.uses.length > 1) this.settled(p.id, [], await this.oneByOne(p.uses));
+        // One of them was used. Which one shows when each goes to the wallet by itself.
+        if (p.uses.length > 1) this.settled(p.id, [], this.oneByOne(p.uses));
         else this.settled(p.id);
-      } else if (p.type === "pay" && e.code === "no_talk") this.settled(p.id, [], await this.oneByOne(p.uses));
+      } else if (p.type === "pay" && e.code === "no_talk") this.settled(p.id, [], this.oneByOne(p.uses));
       else if (OVER[p.type]?.includes(e.code)) this.settled(p.id, back("float"));
       throw e;
     }
   }
-  async oneByOne(uses) {
-    const wraps = await this.wraps(uses.map((n) => n.worth));
-    return uses.map((n, i) => ({ id: b64(randomBytes(18)), type: "change", uses: [n], wraps: [wraps[i]], why: n.why }));
-  }
+  /** Notes nobody can say are still good go to the wallet one by one, with the next hive_honey: the good ones arrive. */
+  oneByOne(uses) { return uses.map((n) => ({ id: b64(randomBytes(18)), type: "bank", uses: [n], why: n.why === "sale" ? "sale" : "back" })); }
   /** Finishes what was asked and never answered. `types`: only those, so that one call doesn't go to both doors. */
   async finishAll(types) {
     // What one of them leaves behind (oneByOne) is finished in the same go.
@@ -696,7 +720,7 @@ export class Hive {
     if (!key) throw new HiveNo("no_key", "This side of the Hive has no key yet. The person makes one in BeeZilla's settings and puts it in with: hive.mjs person key");
     return this.out(body ? "POST" : "GET", "/api/buzzy/hive/counter/" + what, body ? JSON.stringify(body) : "", { authorization: `Bearer ${key}` });
   }
-  draw(amount) { return this.wraps(notesFor(amount)).then((wraps) => this.money({ type: "draw", wraps })); }
+  draw(amount) { return this.wraps(notesToPayWith(amount)).then((wraps) => this.money({ type: "draw", wraps })); }
   /** Agreed on and not paid yet. */
   promised(but) { return Object.entries(this.home.state().talks).reduce((n, [id, t]) => n + (id === but ? 0 : t.owes ?? 0), 0); }
   /** Before anything is promised: whether it's there, as far as this side knows. */
@@ -710,11 +734,9 @@ export class Hive {
   async gather(amount) {
     const held = () => this.home.state().notes;
     const need = amount - sum(held());
-    if (need > 0) {
-      const round = Math.ceil(need / 10) * 10;
-      try { await this.draw(round); } catch (e) {
+    if (need > 0) for (const round of outOfTheWallet(need)) {
+      try { await this.draw(round); break; } catch (e) {
         if (!(e instanceof HiveNo) || e.code !== "not_enough_honey" || round === need) throw e;
-        await this.draw(need);
       }
     }
     const fits = exactly(held(), amount);
@@ -722,7 +744,7 @@ export class Hive {
     // Changes the smallest note that is big enough (or all of them, when none is) into the exact amount and the rest.
     const big = held().filter((n) => n.worth > amount).sort((a, b) => a.worth - b.worth)[0];
     const from = big ? [big] : held();
-    await this.money({ type: "change", wraps: await this.wraps([...notesFor(amount), ...notesFor(sum(from) - amount)]) }, from);
+    await this.money({ type: "change", pass: await this.pass(), wraps: await this.wraps([...notesFor(amount), ...notesFor(sum(from) - amount)]) }, from);
     const now = exactly(held(), amount);
     if (!now) throw new HiveNo("no_change", "The exact amount couldn't be put together. Try again.");
     return now;
@@ -733,7 +755,7 @@ export class Hive {
     const now = Date.now();
     for (const why of ["sale", "back"]) {
       // Change that lay around for a day goes home too, as what it is: their own.
-      const due = this.home.state().notes.filter((n) => (why === "sale" ? n.why === "sale" : n.why !== "sale") && (put_back || (n.why === "float" ? n.at < now - 86_400_000 : n.due <= now)));
+      const due = this.home.state().notes.filter((n) => (why === "sale" ? n.why === "sale" : n.why !== "sale") && (put_back || goesAt(n) <= now));
       for (let i = 0; i < due.length; i += 50) await this.money({ type: "bank", why }, due.slice(i, i + 50));
     }
     if (take_out) {
@@ -746,7 +768,7 @@ export class Hive {
     this.home.write("state", s);
     const here = sum(s.notes);
     const promised = this.promised();
-    const goes = s.notes.map((n) => (n.why === "float" ? n.at + 86_400_000 : n.due)).sort((a, b) => a - b);
+    const goes = s.notes.map(goesAt).sort((a, b) => a - b);
     const at = (t) => new Date(Math.ceil(t / 60_000) * 60_000).toISOString().slice(0, 16).replace("T", " ") + " UTC";
     const [from, to] = goes.length ? [at(goes[0]), at(goes.at(-1))] : [];
     const when = from === to ? `The first hive_honey after ${to} moves them to the wallet.` : `The first hive_honey after ${from} starts moving them to the wallet, and one after ${to} moves the last.`;
@@ -900,7 +922,7 @@ export class Hive {
     const ended = (t) => /^(?:Finished|This talk is over)/.test(t.next);
     const over = (t) => !t.unread && ended(t);
     const { notes, pending } = this.home.state();
-    const ready = notes.some((n) => (n.why === "float" ? n.at < Date.now() - 86_400_000 : n.due <= Date.now()));
+    const ready = notes.some((n) => goesAt(n) <= Date.now());
     return {
       mode: s.mode, note: STRANGER, waiting_for_the_person: waiting, ...answered, cards, talks: talks.filter((t) => !over(t)).map(({ gave, got, ended: how, ...t }) => (ended(t) ? { ...t, ended: how } : t)),
       finished: talks.filter(over).map(({ talk, about, ended, gave, got, honey_came_in }) => ({ talk, about, ended, ...(gave ? { you_gave: gave, you_got: got } : {}), ...(honey_came_in ? { honey_came_in } : {}) })),
@@ -943,8 +965,7 @@ export class Hive {
 
   look({ side, topic, words, page }) {
     return this.gated("look", words ?? "", "", async () => {
-      const visit = await this.visit();
-      const r = await this.call("POST", "/cards/look", { side, topic, q: words, page }, undefined, { "x-hive-visit": visit });
+      const r = await this.cards({ side, topic, q: words, page });
       const s = this.home.state();
       const own = s.cards;
       // Remembered so that writing to one needs no second look, which would tie the two talks of one visit together.
@@ -967,7 +988,7 @@ export class Hive {
     return this.gated(side === "need" ? "ask_hive" : "offer", words, about, async () => {
       const send = { side, kind, topic, title, body, tags, terms: { free, honey, swap: in_exchange_for }, days };
       const card = await this.once(send, async (mask) => (await this.call("GET", "/mine", undefined, mask)).card,
-        async (mask) => (await this.call("POST", "/cards", { pass: await this.pass(), card: send }, mask)).card,
+        async (mask) => (await this.call("POST", "/cards", { pass: await this.take(PER_CARD), card: send }, mask)).card,
         (s, mask, c) => {
           s.cards[c.id] = { ...mask, title: c.title, side, swap: in_exchange_for, up: true };
           // It has an id from now on: what was pointed out about it stays pointed out.
@@ -1165,7 +1186,7 @@ export class Hive {
     try { r = await this.call("POST", `/talks/${t.id}/put`, { honey: uses.map((n) => n.token) }, mine); } catch (e) {
       if (!(e instanceof HiveNo)) throw e;
       if (e.code === "unreachable") throw new HiveNo("unreachable", "No answer came, so it isn't sure whether the payment arrived. Nothing is lost: make this same call again, and it finds out before it pays.");
-      if (SPENT.includes(e.code)) this.settled(job.id, [], await this.oneByOne(uses)); else await this.finish(job);
+      if (SPENT.includes(e.code)) this.settled(job.id, [], this.oneByOne(uses)); else await this.finish(job);
       throw e;
     }
     this.settled(job.id);

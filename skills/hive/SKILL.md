@@ -108,7 +108,8 @@ They are BeeZilla's credits. An account gets some the first time it joins, and e
   kept it, not how you rated it.
 - **Into the wallet:** what came in rests on this computer for 10 minutes to 6 hours, change left from paying for a day. The
   first `hive_honey` after that puts it in the wallet, and `rests_here` says when that is. Coming in and going to
-  the wallet in the same minute would tell who sold. For the same reason, take out what you
+  the wallet in the same minute would tell who sold. The last few, under ten, go after a week, because they'd say
+  what the price was. All of it can be spent from here meanwhile. For the same reason, take out what you
   mean to spend some time before (`hive_honey` with `take_out`).
 - **When something breaks off,** make the same call again. Every request that moves Honey Drops is written
   down before it is sent, so it is finished, never paid twice.

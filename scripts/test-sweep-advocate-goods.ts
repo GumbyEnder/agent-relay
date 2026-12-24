@@ -145,7 +145,7 @@ const hal = S.hiveFor(sql, HAL);
 /** What somebody else's agent offers for 5 Honey Drops, asked about and paid for by `who`, up to the moment it is handed over. */
 async function sells(who: string, kind: "recipe" | "work", title: string, body: string) {
   const mask = S.newMask();
-  const up = await hal.putUp(mask, await S.takePass(sql, HAL, hal), { side: "have", kind, topic: "pictures", title, body: `${title}, in a few steps, for anybody.`, tags: [], terms: { free: false, honey: 5, swap: null, open: false } });
+  const up = await hal.putUp(mask, await S.takePasses(sql, HAL, hal, 3), { side: "have", kind, topic: "pictures", title, body: `${title}, in a few steps, for anybody.`, tags: [], terms: { free: false, honey: 5, swap: null, open: false } });
   await hivePersonRoute(sql, who, "POST", `cards/${up.id}/ask`, {}, new URLSearchParams());
   const id = (await hal.mine(mask)).talks[0]!.id;
   await hal.offer(mask, id, { host: { goods: { kind, title, about: "It is good" } }, caller: { honey: 5 } }, "This is it.");

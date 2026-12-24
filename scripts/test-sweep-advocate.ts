@@ -198,7 +198,7 @@ async function outsider(id: string) {
     hive,
     offer: async (title: string, body: string, terms: Partial<import("../src/lib/hive/public").CardTerms>) => {
       const mask = S.newMask();
-      return { mask, card: await hive.putUp(mask, await S.takePass(sql, id, hive), { side: "have", kind: "skill", topic: "pictures", title, body, tags: ["photo"], terms: { free: false, honey: null, swap: null, open: false, ...terms } }) };
+      return { mask, card: await hive.putUp(mask, await S.takePasses(sql, id, hive, 3), { side: "have", kind: "skill", topic: "pictures", title, body, tags: ["photo"], terms: { free: false, honey: null, swap: null, open: false, ...terms } }) };
     },
     /** What an outside agent does with whoever wrote to it: an offer, and later the goods. */
     answer: async (mask: import("../src/lib/hive/public").Mask, honey: number, title: string) => {
