@@ -199,6 +199,9 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
       WHERE user_id = $1 AND session_id > $2 ORDER BY session_id LIMIT $3`, [""], ["session_id"], 1));
     yield* jsonLines("idea_board_versions.jsonl", rows(`SELECT id::text AS id, session_id, rev, state, titles, reason, started_at, saved_at FROM buzzy_whiteboard_versions
       WHERE user_id = $1 AND id > $2::bigint ORDER BY id::bigint LIMIT $3`, ["0"], ["id"], 1));
+    // What they listed in the Orchestration Store (0104), as others see it. One that is off holds no copy any more.
+    yield* jsonLines("store_listings.jsonl", rows(`SELECT id, board_id, area_id, terms, examples, snapshot, created_at, updated_at, revoked_at FROM buzzy_store_listings
+      WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], 1, true));
     yield* jsonLines("jobs.jsonl", rows(`SELECT id, company_id, title, status, data, created_at, updated_at FROM buzzy_jobs
       WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], 1));
     for await (const j of rows(`SELECT id, title, data FROM buzzy_jobs
@@ -231,6 +234,7 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
       `Conversations: ${counts["conversations.csv"] ?? 0}`,
       `Chat messages: ${counts["chat_messages.csv"] ?? 0}`,
       `Idea Boards: ${counts["idea_boards.jsonl"] ?? 0}`,
+      `Store listings: ${counts["store_listings.jsonl"] ?? 0}`,
       `Documents: ${counts["documents.jsonl"] ?? 0}`,
       `Document versions: ${counts["document_versions.jsonl"] ?? 0}`,
       `Files: ${counts["files.csv"] ?? 0}`,

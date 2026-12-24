@@ -59,6 +59,10 @@ export const GOES: Record<string, string> = {
   buzzy_page_shares: `UPDATE buzzy_page_shares
     SET revoked_at = COALESCE(revoked_at, now()), snapshot = '{}'::jsonb, bytes = 0, title = ''
     WHERE user_id = $1 AND board_id = $2::text`,
+  // So is what was listed from it in the Orchestration Store (as in storeListings.ts).
+  buzzy_store_listings: `UPDATE buzzy_store_listings
+    SET revoked_at = COALESCE(revoked_at, now()), snapshot = '{}'::jsonb, bytes = 0
+    WHERE user_id = $1 AND board_id = $2::text`,
   // Shared with the business or with everyone: not any more, and its public name is gone.
   buzzy_board_sharing: "DELETE FROM buzzy_board_sharing WHERE user_id = $1 AND session_id = $2::text",
   // Privacy notes they saw beside it. One kind has the conversation's id in its own name.
@@ -99,6 +103,7 @@ export const STAYS_NOTE: Record<string, string> = {
   "buzzy_voice_metrics.session_id": "how fast a spoken reply came: no words",
   "bz_usage_ledger.session_id": "the usage record: numbers only",
   "buzzy_page_shares.board_id": "a page that was turned off, and emptied: its address answers that it is gone",
+  "buzzy_store_listings.board_id": "a listing that was turned off, and emptied: it answers that the author turned it off",
   "buzzy_board_builds.source_board_id": "somebody else's copy, which is theirs; what it said of this board is emptied",
 };
 
@@ -167,6 +172,7 @@ export async function whatDeletingDoes(sql: Sql, userId: string, id: string, loc
       (SELECT count(*) FROM buzzy_hive_messages WHERE user_id = $1 AND session_id = $2::text) AS talks,
       (SELECT count(*) FROM buzzy_papers WHERE user_id = $1 AND session_id = $2::text AND job_id IS NULL) AS papers,
       (SELECT count(*) FROM buzzy_page_shares WHERE user_id = $1 AND board_id = $2::text AND revoked_at IS NULL) AS pages,
+      (SELECT count(*) FROM buzzy_store_listings WHERE user_id = $1 AND board_id = $2::text AND revoked_at IS NULL) AS listed,
       (SELECT count(*) FROM buzzy_board_sharing WHERE user_id = $1 AND session_id = $2::text AND (world_at IS NOT NULL OR business_at IS NOT NULL)) AS shared,
       (SELECT count(*) FROM buzzy_approvals a WHERE ${ASKED_WITH_ITS_WORDS}) AS asked,
       (SELECT count(*) FROM buzzy_advocate_goals WHERE user_id = $1) + (SELECT count(*) FROM buzzy_skills WHERE user_id = $1) AS on_hive,
@@ -200,6 +206,7 @@ export async function whatDeletingDoes(sql: Sql, userId: string, id: string, loc
       `: the story and the player, even if ${books.length === 1 ? "it is" : "they are"} still being made`);
   }
   if (has("pages")) goes.push("Its public page: the link stops working");
+  if (has("listed")) goes.push(`${n(has("listed"), "listing")} in the Orchestration Store`);
   if (has("shared")) goes.push("Sharing its board with your business or with everyone");
   if (has("asked")) goes.push(`${n(has("asked"), "question")} BeeZilla asked you with your words from it`);
   if (has("changes")) goes.push(`${n(has("changes"), "change")} sent to its board or from it`);

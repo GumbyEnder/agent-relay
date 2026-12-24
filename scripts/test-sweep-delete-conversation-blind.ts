@@ -11,6 +11,7 @@ delete process.env.DATABASE_URL;
 Object.assign(process.env, {
   VITE_AUTH_ENABLED: "true", BZ_DEFAULT_PLAN: "pro", BZ_CHAT_BASE_URL: "https://house.stand-in.test/v1", BZ_CHAT_KEY: "k", BZ_CHAT_MODEL: "answers",
   BZ_EXTRACT_MODEL: "reads-aside", BZ_SUMMARY_MODEL: "labels", BZ_IMAGE_MODEL: "paints", BZ_ELEVEN_KEY: "k", BZ_FEEDBACK_PEPPER: "pepper", BZ_KEY_SEAL_SECRET: "a-seal-secret-for-tests",
+  BZ_HIVE_BANK_AT_ONCE: "1", // passes needn't rest first
 });
 const WORD = "quillfeather"; // in nobody's vocabulary but this conversation's
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -19,6 +20,7 @@ const handlers = {
   chat: (await import("../src/lib/buzzy/chat.nitro")).default, conversations: (await import("../src/lib/buzzy/conversations.nitro")).default,
   shares: (await import("../src/lib/buzzy/boardSharing.nitro")).default, pages: (await import("../src/lib/buzzy/pageShare.nitro")).default,
   hive: (await import("../src/lib/buzzy/hivePerson.nitro")).default, notes: (await import("../src/lib/buzzy/privacyNotes.nitro")).default,
+  approvals: (await import("../src/lib/buzzy/approvals.nitro")).default,
 };
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
@@ -55,10 +57,14 @@ const MAY_STAY: Record<string, string> = {
   "buzzy_advocate_goals.title": "what they asked BeeZilla to look for on the Hive: it says no conversation, and stays until they stop it",
   "buzzy_advocate_goals.body": "the same",
   "buzzy_advocate_log.says": "the same: what BeeZilla did about it",
+  "buzzy_approvals.title": "the same: \"May I look for this?\", in the words they typed on the Hive page, taken back when they stop it",
+  "buzzy_approvals.leaves": "the same",
+  "hive_cards.title": "the same: the card they said yes to, up until they stop it",
+  "hive_cards.body": "the same",
   "buzzy_feedback.body": "feedback they sent to the people who make BeeZilla",
 };
 /** …and what is left once they also delete those projects and files. */
-const MAY_STAY_THEN = [...Object.keys(MAY_STAY).filter((x) => /^buzzy_(?:advocate_goals|advocate_log)\./.test(x)), "buzzy_feedback.body", "buzzy_job_events.job_id", "buzzy_page_shares.board_id", "buzzy_turns.session_id", "buzzy_user_memory.key", "buzzy_user_memory.value", "buzzy_voice_metrics.session_id", "bz_usage_ledger.session_id"];
+const MAY_STAY_THEN = [...Object.keys(MAY_STAY).filter((x) => /^buzzy_(?:advocate_goals|advocate_log|approvals)\.|^hive_cards\./.test(x)), "buzzy_feedback.body", "buzzy_job_events.job_id", "buzzy_page_shares.board_id", "buzzy_turns.session_id", "buzzy_user_memory.key", "buzzy_user_memory.value", "buzzy_voice_metrics.session_id", "bz_usage_ledger.session_id"];
 let pass = 0, fail = 0;
 const ok = async (name: string, fn: () => void | Promise<void>) => {
   try { await fn(); pass++; console.log(`  ok   ${name}`); }
@@ -104,6 +110,10 @@ try {
   await log("note", call("notes", "POST", `/api/buzzy/privacy-notes/${(await call("notes", "GET", `/api/buzzy/privacy-notes?session=${ID}`)).json.notes?.find((n: { id: string }) => /world|link/.test(n.id))?.id}/gone`, { session: ID }));
   await log("feedback", call("chat", "POST", "/api/buzzy/feedback", { body: `The ${WORD} board is slow`, sessionId: ID, page: "/buzzy/talk" }));
   await new Promise((r) => setTimeout(r, 400)); // labels and search words are written after the answer
+  // "May I look for this on the Hive?" They say yes, and the next round puts it up.
+  const [ask] = await sql<{ id: string }>`SELECT id FROM buzzy_approvals WHERE user_id = ${ME} AND does = 'advocate.go'`;
+  await log("yes", call("approvals", "POST", `/api/buzzy/approvals/${ask?.id}`, { answer: "once" }));
+  await (await import("../src/lib/buzzy/advocate")).advocateRound(sql, ME); // the worker is not on in a test
 
   const columns = await sql.query<{ t: string; c: string }>(`SELECT c.table_name AS t, c.column_name AS c FROM information_schema.columns c
     JOIN information_schema.tables x ON x.table_schema = c.table_schema AND x.table_name = c.table_name AND x.table_type = 'BASE TABLE' WHERE c.table_schema = 'public' ORDER BY 1, 2`, []);
@@ -146,6 +156,12 @@ try {
     for (const j of await sql<{ id: string }>`SELECT id FROM buzzy_jobs WHERE user_id = ${ME}`) assert.equal((await call("chat", "DELETE", `/api/buzzy/jobs/${j.id}`)).status, 200);
     for (const a of await sql<{ id: number }>`SELECT id FROM buzzy_assets WHERE user_id = ${ME}`) assert.equal((await call("chat", "DELETE", `/api/buzzy/assets/${a.id}`)).status, 200);
     assert.deepEqual(known([...(await find(WORD)), ...(await find(ID))], MAY_STAY_THEN), []);
+  });
+  await ok("stopping it on the Hive page, as the question says, takes the card down", async () => {
+    const [g] = await sql<{ id: string }>`SELECT id FROM buzzy_advocate_goals WHERE user_id = ${ME}`;
+    assert.equal((await call("hive", "POST", `/api/buzzy/hive/goals/${g!.id}/stop`)).status, 200);
+    // Closed: nobody is shown it, and the Hive's own clearing deletes the row (hive/server.ts).
+    assert.deepEqual((await sql<{ status: string }>`SELECT status FROM hive_cards WHERE position(${WORD} in title) > 0`).map((c) => c.status), ["closed"]);
   });
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exitCode = fail ? 1 : 0;

@@ -66,7 +66,7 @@ try {
   /** A conversation with something in every place one can leave something. `project`: it has one. */
   let serial = 0;
   const fill = async (user: string, id: string, other: string, project: string | null) => {
-    const k = `${id}-${++serial}`;
+    const k = `${id}-${++serial}`, listing = listingOf(serial);
     const q = (text: string, params: unknown[]) => sql.query<{ id: any }>(text, params);
     const cards = JSON.stringify({ v: 2, cards: [{ id: "c1", title: "private card" }], links: [], view: { x: 0, y: 0, z: 1 } });
     if (project) await q("INSERT INTO buzzy_jobs (id, user_id, title, status, data) VALUES ($1, $2, 'The kitchen', 'In progress', '{}')", [project, user]);
@@ -86,6 +86,7 @@ try {
     await q("INSERT INTO buzzy_papers (id, user_id, company_id, job_id, session_id, body) VALUES ($1, $2, 'co', $3, $4, 'private paper')", [`pp_${k}`, user, project, id]);
     await q("INSERT INTO buzzy_paper_facts (id, paper_id, user_id, company_id, job_id, fact_key, label, value) VALUES ($1, $2, $3, 'co', $4, 'k', 'l', 'private')", [`pf_${k}`, `pp_${k}`, user, project]);
     await q("INSERT INTO buzzy_page_shares (id, user_id, board_id, token, title, snapshot, bytes) VALUES ($1, $2, $3, $4, 'Private title', '{\"v\":1,\"cards\":[],\"messages\":[]}', 9)", [`pgs_${k}`, user, id, tokenOf(k)]);
+    await q("INSERT INTO buzzy_store_listings (id, user_id, board_id, area_id, snapshot, bytes) VALUES ($1, $2, $3, 'c1', '{\"v\":1,\"title\":\"Private title\",\"nodes\":[]}', 9)", [listing, user, id]);
     await q("INSERT INTO buzzy_board_builds (id, user_id, board_id, source_user_id, source_board_id, source_title, source_state) VALUES ($1, $2, $3, $4, $5, 'src', '{}')", [`bb_${k}`, user, id, other, `src-${k}`]);
     await q("INSERT INTO buzzy_board_builds (id, user_id, board_id, source_user_id, source_board_id, source_title, source_state) VALUES ($1, $2, $3, $4, $5, 'Private title', '{\"cards\":[{\"id\":\"private\"}]}')", [`bbs_${k}`, other, `copy-${k}`, user, id]);
     await q("INSERT INTO buzzy_board_changes (id, build_id, from_user_id, from_board_id, to_user_id, to_board_id, changes) VALUES ($1, $1, $2, $3, $4, 'x', '{}'), ($5, $5, $4, 'y', $2, $3, '{}')", [`bcf_${k}`, user, id, other, `bct_${k}`]);
@@ -107,8 +108,9 @@ try {
     await q("INSERT INTO buzzy_tool_calls (user_id, session_id, tool) VALUES ($1, $2, 'web_search')", [user, id]);
     await q("INSERT INTO buzzy_voice_metrics (user_id, session_id) VALUES ($1, $2)", [user, id]);
     await q("INSERT INTO bz_usage_ledger (user_id, turn_id, session_id, status) VALUES ($1, $2, $3, 'ok')", [user, `t_${k}`, id]);
-    return { k, file: Number(file) };
+    return { k, file: Number(file), listing };
   };
+  const listingOf = (n: number) => "slst_" + String(n).padStart(16, "0");
   const tokenOf = (k: string) => "ps_" + Buffer.from(k.padEnd(33, "x").slice(-33)).toString("base64url").slice(0, 43).padEnd(43, "A");
 
   /** Every row of a person, table by table, as text: what "untouched" is compared with. */
@@ -151,7 +153,7 @@ try {
       "The conversation and its 4 messages", "Its Idea Board, with the board's earlier versions", "1 thing BeeZilla remembered from it",
       "What your agents asked each other in it", "1 paper read in it, with what was taken from it",
       "The video book “The fox”: the story and the player, even if it is still being made",
-      "Its public page: the link stops working", "Sharing its board with your business or with everyone", "2 questions BeeZilla asked you with your words from it", "2 changes sent to its board or from it",
+      "Its public page: the link stops working", "1 listing in the Orchestration Store", "Sharing its board with your business or with everyone", "2 questions BeeZilla asked you with your words from it", "2 changes sent to its board or from it",
     ]);
     assert.deepEqual(r.body.stays, [
       "1 file made or added in it, in your Library", "What BeeZilla remembers about you for every conversation",
@@ -222,7 +224,7 @@ try {
   });
   await ok("nothing of its words is left anywhere, under any column", async () => {
     const left = await everythingOf(A);
-    assert.deepEqual(Object.keys(left).sort(), ["buzzy_board_builds", "buzzy_page_shares", "buzzy_sync_map", "buzzy_tool_calls", "buzzy_turns", "buzzy_voice_metrics", "bz_usage_ledger"]);
+    assert.deepEqual(Object.keys(left).sort(), ["buzzy_board_builds", "buzzy_page_shares", "buzzy_store_listings", "buzzy_sync_map", "buzzy_tool_calls", "buzzy_turns", "buzzy_voice_metrics", "bz_usage_ledger"]);
     assert.ok(!/private|cat\.png/i.test(JSON.stringify(left)), JSON.stringify(left));
     assert.equal(left.buzzy_sync_map!.length, 5, "the pairs stay, so it does not come down again");
     assert.ok(left.buzzy_sync_map!.every((r) => JSON.parse(r).state === "same"), "and none of them asks to pick a version");
@@ -245,6 +247,13 @@ try {
     const { readPublicPage } = await import("../src/lib/buzzy/pageShare");
     assert.equal((await readPublicPage(sql, tokenOf(a.k))).status, 410);
     await sql`DELETE FROM buzzy_privacy_mode WHERE user_id = ${ME}`;
+  });
+  await ok("what it listed in the store is off and emptied; the other conversation's is still there", async () => {
+    const { storeListingsRoute } = await import("../src/lib/buzzy/storeListings");
+    const get = (rest: string) => storeListingsRoute(sql, THEM, "GET", rest, new URLSearchParams(), undefined);
+    assert.equal((await get(a.listing)).status, 410);
+    const live = ((await get("")).body.listings as Array<{ id: string; boardId: string }>).map((l) => l.boardId);
+    assert.deepEqual([live.includes(A), live.includes(B)], [false, true]);
   });
   await ok("the conversation of a project goes; the project, its paper and what is remembered for it stay", async () => {
     assert.equal(await gone.deleteConversation(sql, ME, P), true);

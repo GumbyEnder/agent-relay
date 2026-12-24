@@ -241,6 +241,25 @@ check("a mode nobody knows counts as Lockdown: nothing shows", (await looks("ben
 check("and nothing can be shared", (await share("ana", "PUT", "s_shed", { business: true, confirm: true })).body.code === "cant_share" && (await share("ana", "GET", "s_shed")).body.business.can === false && (await link("ana", "s_shed")).status === 409);
 await sql`UPDATE buzzy_privacy_mode SET mode = 'advocate' WHERE user_id = 'ana'`;
 
+// What they listed in the Orchestration Store is for Open only (storeListings.ts): any other mode ends it, and nothing brings it back.
+{
+  const { storeListingsRoute } = await import("../src/lib/buzzy/storeListings");
+  const shop = (who: string, method: string, rest = "", body?: unknown) => storeListingsRoute(sql, who, method, rest, new URLSearchParams(), body, {}) as Promise<{ status: number; body: Json }>;
+  await sql`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('s_shop', 'ana', 'Shop')`;
+  await sql`INSERT INTO buzzy_whiteboards (user_id, session_id, state, card_count) VALUES ('ana', 's_shop', ${JSON.stringify({ v: 2, cards: [{ id: "ar", kind: "area", title: "Price list", x: 0, y: 0, w: 400, h: 300 }, { id: "n1", kind: "note", title: "Two columns", x: 20, y: 20 }], links: [], view: { x: 0, y: 0, z: 1 } })}::jsonb, 2)`;
+  for (const to of ["advocate", "lockdown"]) {
+    await setMode(sql, "ana", { mode: "open", confirm: true }, {});
+    const made = await shop("ana", "POST", "", { board: "s_shop", area: "ar", confirm: true });
+    check(`listed in the store while Open (then ${to})`, made.status === 201 && (await shop("eve", "GET", made.body.listing?.id)).status === 200, made.body);
+    await setMode(sql, "ana", { mode: to }, {});
+    const row = (await sql<{ revoked_at: unknown; bytes: number; snapshot: unknown }>`SELECT revoked_at, bytes, snapshot::text AS snapshot FROM buzzy_store_listings WHERE id = ${made.body.listing.id}`)[0]!;
+    check(`${to} takes it off the store, its copy too`, (await shop("eve", "GET", made.body.listing.id)).status === 410 && !(await shop("eve", "GET")).body.listings.length && !!row.revoked_at && !Number(row.bytes) && row.snapshot === "{}", row);
+  }
+  await setMode(sql, "ana", { mode: "open", confirm: true }, {});
+  check("and Open again doesn't list it again", !(await shop("eve", "GET")).body.listings.length);
+  await setMode(sql, "ana", { mode: "advocate" }, {});
+}
+
 // The mode and what it ends are one statement: when the second half can't be done, neither is.
 for (const [from, to] of [["advocate", "lockdown"], ["open", "advocate"]] as const) {
   await setMode(sql, "ana", { mode: from, confirm: true }, {});

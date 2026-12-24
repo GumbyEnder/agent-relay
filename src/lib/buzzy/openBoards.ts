@@ -168,6 +168,8 @@ export async function readMode(sql: Sql, userId: string): Promise<ModeState> {
 
 /** Every page link of this person's ($1) is off, and its copy is emptied. */
 const STOP_LINKS = "UPDATE buzzy_page_shares SET revoked_at = now(), snapshot = '{}'::jsonb, bytes = 0 WHERE user_id = $1 AND revoked_at IS NULL";
+/** Everything they listed in the Orchestration Store is off, and its copy is emptied (as storeListings.ts turns one off). */
+const STOP_LISTINGS = "UPDATE buzzy_store_listings SET revoked_at = now(), snapshot = '{}'::jsonb, bytes = 0 WHERE user_id = $1 AND revoked_at IS NULL";
 
 /**
  * PUT /api/buzzy/privacy. Open asks first: without `confirm: true` it is refused and
@@ -200,13 +202,15 @@ export async function setMode(sql: Sql, userId: string, body: unknown, env: Reco
   //   Lockdown: everything they share stops, boards shared on their own and page links (each link's copy too).
   //   Leaving Open: "sharing stops at once" (CONFIRM_OPEN) is meant for every board, also one shared with
   //   the world on its own before. Their business keeps what it has.
+  //   Either way what they listed in the store ends: only Open lists (storeListings.ts).
   await sql.query(
     `WITH was AS (SELECT mode FROM buzzy_privacy_mode WHERE user_id = $1),
       set_mode AS (
         INSERT INTO buzzy_privacy_mode (user_id, mode, open_since, updated_at) VALUES ($1, $2, NULL, now())
         ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode, open_since = NULL,
           updated_at = CASE WHEN buzzy_privacy_mode.mode = EXCLUDED.mode THEN buzzy_privacy_mode.updated_at ELSE now() END),
-      no_links AS (${STOP_LINKS} AND $2 = 'lockdown')
+      no_links AS (${STOP_LINKS} AND $2 = 'lockdown'),
+      no_listings AS (${STOP_LISTINGS})
     UPDATE buzzy_board_sharing SET world_at = NULL,
       business_at = CASE WHEN $2 = 'lockdown' THEN NULL ELSE business_at END,
       handle = CASE WHEN $2 = 'lockdown' OR business_at IS NULL THEN NULL ELSE handle END, updated_at = now()
@@ -218,7 +222,7 @@ export async function setMode(sql: Sql, userId: string, body: unknown, env: Reco
   // again after it wrote (boardSharing.ts, pageShare.ts), so one of the two always sees the other.
   if (mode === "lockdown") {
     await sql.query(
-      `WITH no_links AS (${STOP_LINKS})
+      `WITH no_links AS (${STOP_LINKS}), no_listings AS (${STOP_LISTINGS})
       UPDATE buzzy_board_sharing SET world_at = NULL, business_at = NULL, handle = NULL, updated_at = now()
       WHERE user_id = $1 AND (world_at IS NOT NULL OR business_at IS NOT NULL)`, [userId]);
   }
