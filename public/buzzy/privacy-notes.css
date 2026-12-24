@@ -28,12 +28,12 @@
 /* Two notes share the height: their buttons stand side by side. */
 .bz-pn-stack .bz-pn:not(:only-child) { min-height: 168px; padding-block: 10px; }
 .bz-pn-stack .bz-pn:not(:only-child) .bz-pn-foot { display: flex; gap: 8px; }
-.bz-pn-stack .bz-pn:not(:only-child) .bz-pn-foot button { margin-top: 8px; }
+.bz-pn-stack .bz-pn:not(:only-child) .bz-pn-foot button { --btn-room: .2em; margin-top: 8px; }
 .bz-pn-stack .bz-pn:not(:only-child) .bz-pn-ok { flex: 0 0 auto; width: auto; }
 .bz-pn-stack .bz-pn:not(:only-child) .bz-pn-kind, .bz-pn-stack .bz-pn:not(:only-child) .bz-pn-how .bz-pn-ico { display: none; }
 
-/* Two lesser buttons: nothing here has to be pressed. */
-.bz-pn button { width: 100%; margin: 10px 0 0; }
+/* Two lesser buttons: nothing here has to be pressed. Big enough to read and to press, also on a computer. */
+.bz-pn button { --btn-h: 44px; --btn-words: 1rem; width: 100%; margin: 10px 0 0; }
 /* The line a note folds into is a row you press, not a button (buttons.css): it opens what is under it. */
 .bz-pn-strip button.bz-pn-bar {
   flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: 44px; margin: 0; padding: 8px 12px;

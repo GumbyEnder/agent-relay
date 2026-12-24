@@ -171,7 +171,7 @@ export const LIMITS = {
   daysDefault: 14,
   /** Messages in one talk. */
   messages: 60,
-  /** Talks one card holds at once. When it is full, a new one takes the place of one the card's side never answered. */
+  /** Talks one card holds at once. When it is full, a lot decides between the new one and those the card's side never answered (makeRoom in server.ts). */
   talksPerCard: 40,
   list: 40,
   /** Days for both sides to put in what they agreed. */

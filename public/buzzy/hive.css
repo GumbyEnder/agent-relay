@@ -81,7 +81,7 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 .hv-leaves { margin-top: 18px; padding: 14px 18px; background: var(--hv-deep); border-left: 3px solid #777; }
 .hv-leaves h4 { margin: 0; font-size: 1rem; font-weight: 700; color: var(--hv-soft); }
 .hv-leaf { margin-top: 10px; }
-.hv-leaf b { display: block; font-size: 1rem; font-weight: 600; color: #AFAFAF; }
+.hv-leaf > b { display: block; font-size: 1rem; font-weight: 600; color: #AFAFAF; }
 .hv-leaf p { font-size: 1.1rem; color: #fff; white-space: pre-wrap; overflow-wrap: anywhere; }
 .hv-ask-do { display: flex; flex-direction: column; justify-content: center; gap: 12px; }
 .hv-price { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 6px; }

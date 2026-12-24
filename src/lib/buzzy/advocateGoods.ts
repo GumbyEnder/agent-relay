@@ -17,7 +17,7 @@ import {
   IN_WORK, LIMITS, cautionsIn, clean, feeOf, giveawayWords, giveaways, goodsPrint, honeyOn, ordersAnAi, shorten, type Card, type DealView, type Goods, type GoodsKind, type Offer, type TalkSide,
 } from "@/lib/hive/public";
 import {
-  addGoal, allOf, answered, askToOffer, goalsOf, lessThan, named, startTalk, talksOf, wordsFor, wordsIn, wordsPrint, type Goal, type Limits, type OwnTalk, type Round,
+  addGoal, allOf, answered, askToOffer, endOf, goalsOf, lessThan, named, startTalk, talksOf, wordsFor, wordsIn, wordsPrint, writesAgain, type Goal, type Limits, type OwnTalk, type Round,
 } from "./advocate";
 import { allowanceFor } from "./advocateShare";
 import { askCheck, askPickNeeds, askPiece, askWork, isTrue, listOf, methodFor, num, outOf100, type About } from "./advocateWords";
@@ -369,9 +369,11 @@ export const sameGoods = (g: Goal, mine: { kind: GoodsKind; title: string }): bo
 export async function stepWork(r: Round, g: Goal): Promise<void> {
   const talks = (await talksOf(r.sql, r.userId)).filter((t) => t.goalId === g.id);
   if (talks.some((t) => ["talking", "asking", "dealt"].includes(t.state))) return;
-  if (talks[0]) {
-    const kept = talks[0].talk?.deal?.state === "kept";
-    await r.setGoal(g.id, { state: kept ? "done" : "stopped", outcome: talks[0].outcome || "Nothing came of it." });
+  const again = writesAgain(talks);
+  if (again === "later") return;
+  if (again === "no") {
+    const kept = talks[0]?.talk?.deal?.state === "kept";
+    await r.setGoal(g.id, { state: kept ? "done" : "stopped", outcome: endOf(talks) });
     return;
   }
   if (r.noPasses || !g.limits.card) return;

@@ -257,6 +257,7 @@
         var bend = (from.x - to.x) / 2;
         p.setAttribute("d", "M" + from.x + "," + from.y + " C" + (from.x - bend) + "," + from.y + " " + (to.x + bend) + "," + to.y + " " + to.x + "," + to.y);
       });
+      if (board.placed) board.placed();
       said();
     }
 

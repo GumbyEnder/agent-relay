@@ -5,6 +5,7 @@
  *
  * Run: npx tsx scripts/test-sweep-page-text.ts
  */
+import { workMs } from "./work-ms";
 import { htmlToText, pageLinks, pageTitle } from "../src/lib/buzzy/webpage";
 
 let failed = 0;
@@ -16,9 +17,7 @@ const check = (name: string, ok: unknown, more: unknown = "") => {
 const BIG = 150_000;
 for (const s of ["<", "<svg ", "<script ", "<!--", "<style ", "<noscript ", "<br", "<title>", "<title", "<a ", "<a href='x'>", "\n ", " \n", "&#1;"]) {
   const page = s.repeat(BIG / s.length);
-  const from = performance.now();
-  htmlToText(page); pageLinks(page, "https://a.example/"); pageTitle(page);
-  const ms = performance.now() - from;
+  const ms = workMs(() => { htmlToText(page); pageLinks(page, "https://a.example/"); pageTitle(page); });
   // The old one took from half a second to ten seconds for these, and a hundred times that for a whole page.
   check(`a page full of ${JSON.stringify(s)} is read at once`, ms < 400, Math.round(ms));
 }

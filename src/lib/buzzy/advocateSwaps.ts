@@ -207,8 +207,9 @@ async function heardAboutSwaps(r: Round, g: Goal): Promise<void> {
   if (ask?.status === "waiting") return;
   const done = () => keepNotes(r, g, { ...notes, offered: notes.offered!.map((x) => (x === o ? { card: x.card, need: x.need, ask: x.ask } : x)) });
   const skill = g.skillId ? await skillById(r.sql, r.userId, g.skillId) : null;
-  // The very words they said yes to, or none.
-  if (!said(ask) || !skill || wordsPrint(skill) !== g.limits.print) return done();
+  // The very words they said yes to, or none. And only while they still need it: meanwhile it may have come from somebody else.
+  const needed = (await goalsOf(r.sql, r.userId, ["on"])).some((n) => n.id === o.need);
+  if (!said(ask) || !skill || !needed || wordsPrint(skill) !== g.limits.print) return done();
   if (r.noPasses || !(await r.pace.room("talk", { asked: true }))) return;
   const card = o.snap!;
   const offer: Offer = { host: goodsPart(swapKind(card.terms.swap!), card.terms.swap!, ""), caller: goodsPart(skill.kind, g.title, skill.about) };
@@ -220,34 +221,45 @@ async function heardAboutSwaps(r: Round, g: Goal): Promise<void> {
   await r.tell("proposed", `Proposed a swap: your “${named(g.title)}” for “${named(card.terms.swap!)}”.`, { goal: g.id, talk: t.id });
 }
 
+/** What somebody said about a swap counts for the same one so many days; and so many hours a BeeZilla waits for the other side to say yes to its own proposal of it. */
+const SAID_DAYS = 2, THEIR_YES_HOURS = 3;
 /**
- * Two BeeZillas can propose the same swap to each other at the same moment, and then both would get everything twice. Both see both
- * offers, so the words themselves say whose goes on: the one that gives what comes first in the alphabet. True when `t`, their offer, is off.
+ * What the person said lately when BeeZilla asked whether to propose this very swap. New cards show for everybody at the same midnight, so two BeeZillas find each other the same
+ * morning and each proposes it, asks about it at the other one's card and is asked at its own: up to four talks about one swap, each in the words of another card.
+ * One answer is enough for all of them. `skillId`: what they'd give. `gets`: what the other side calls what they'd get.
  */
-export async function crossing(r: Round, t: OwnTalk): Promise<boolean> {
-  const words = (o: Offer | undefined) => (o && "goods" in o.host && "goods" in o.caller ? { host: o.host.goods.title, caller: o.caller.goods.title } : null);
-  const theirs = words(t.talk?.offer?.offer);
-  if (!theirs || t.you !== "host") return false;
-  const open = (await talksOf(r.sql, r.userId, true)).filter((x) => x.id !== t.id && x.you === "caller");
-  const mine = open.find((x) => { const w = words(x.talk?.deal?.offer ?? x.messages.filter((m) => m.from === "caller" && m.offer).at(-1)?.offer); return w?.host === theirs.caller && w.caller === theirs.host; });
-  if (!mine) return false;
-  if (mine.state === "dealt" || theirs.host < theirs.caller) {
-    r.heard(t, await r.hive.answer(openMask(t.mask)!, t.id, "decline", t.talk!.offer!.seq, "I proposed the same swap to you, so let us go on with that one."));
-    r.heard(t, await r.hive.close(openMask(t.mask)!, t.id));
-    t.state = "closed"; t.outcome = "BeeZilla had proposed the same swap already.";
-    await r.keepTalk(t);
-    return true;
+export async function saidToSame(r: Round, t: OwnTalk, skillId: string, gets: string): Promise<{ yes: string } | "no" | "waits" | null> {
+  const talks = await talksOf(r.sql, r.userId);
+  for (const g of (await goalsOf(r.sql, r.userId)).filter((x) => x.side === "have" && x.skillId === skillId)) {
+    for (const o of [...(g.limits.swaps?.offered ?? [])].reverse()) {
+      if (o.need !== t.goalId && g.id !== t.goalId) continue;
+      const mine = talks.find((x) => x.goalId === g.id && x.you === "caller" && x.card.id === o.card), theirs = o.snap?.terms.swap ?? mine?.card.terms.swap;
+      if (!theirs || (theirs !== gets && !swapFits(theirs, { title: gets }))) continue;
+      const ask = await askById(r.sql, r.userId, o.ask);
+      if (!ask || Date.now() - new Date(ask.createdAt).getTime() > SAID_DAYS * 86_400_000) continue;
+      if (ask.status === "waiting") return "waits";
+      if (ask.status === "declined") return "no";
+      if (!said(ask)) continue;
+      // Not sent yet, or on its way under another number: both sides see both talks, so the numbers of these say which one goes on. The smaller one.
+      const open = !!mine && ["talking", "asking", "dealt"].includes(mine.state);
+      if (open && (mine.state === "dealt" || (mine.id < t.id && Date.now() - new Date(mine.createdAt).getTime() < THEIR_YES_HOURS * 3_600_000))) return "waits";
+      if (open) {
+        // Without a word, and what was offered in it goes along: it can't be taken as well.
+        r.heard(mine, await r.hive.leave(openMask(mine.mask)!, mine.id));
+        mine.state = "closed"; mine.outcome = "They had proposed the same swap, so BeeZilla goes on with theirs.";
+        await r.keepTalk(mine);
+      }
+      return { yes: o.ask };
+    }
   }
-  r.heard(mine, await r.hive.close(openMask(mine.mask)!, mine.id, "You proposed the same swap to me, so let us go on with yours."));
-  mine.state = "closed"; mine.outcome = "They had proposed the same swap, so BeeZilla goes on with theirs.";
-  await r.keepTalk(mine);
-  return false;
+  return null;
 }
 
 /** What the swap in this talk comes to for the person, as far as it got. Null when it isn't one. */
 function swapIn(t: OwnTalk): { gives: string; gets: string } | null {
   const o = t.talk?.deal?.offer ?? t.talk?.offer?.offer, gives = o?.[t.you], gets = o?.[other(t.you)];
-  return gives && gets && "goods" in gives && "goods" in gets ? { gives: gives.goods.title, gets: gets.goods.title } : null;
+  // Two finished pieces are two, however alike their names are: an agenda for a garden club's evening and one for a first aid evening.
+  return gives && gets && "goods" in gives && "goods" in gets && gets.goods.kind !== "work" ? { gives: gives.goods.title, gets: gets.goods.title } : null;
 }
 /** This many days after a swap the same one isn't done again. */
 const NOT_AGAIN_DAYS = 7;

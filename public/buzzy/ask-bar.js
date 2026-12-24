@@ -16,6 +16,8 @@
  *  - "Batch updates into a few predictable moments instead of a drip" (PRINCIPLES.md): it looks when a page
  *    opens and every 90 seconds while the page is in view, keeps at least a minute between two questions, and
  *    after a "not now" brings nothing by itself for half an hour, and that question not before tomorrow.
+ *  - "It's here": when something they said yes to has come, or won't, the bar says so, once, and asks nothing
+ *    (hivePerson.ts cameSince). A question goes first. It folds by itself, but not before somebody was there to read it.
  *
  * nav.js loads this on every page with the site's header, once. The bar lives in that header, so it stays
  * while you move between pages and everything pinned under the header follows it (--bz-chrome-h).
@@ -42,7 +44,9 @@
   var CLOSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg>';
 
   // view: "" (no bar) · "short" (the summary) · "open" (unfolded) · "said" (what came of the answer).
-  var S = { view: "", ask: null, next: null, waiting: 0, at: 0, opened: Date.now(), stop: 0, pressed: false, loose: false, back: null, focus: null };
+  // came: what came of something they said yes to, waiting to be said. news: the number of the one on show, since when
+  // (shown), and whether anybody was there (read). told: the last one said here.
+  var S = { view: "", ask: null, next: null, came: null, news: 0, shown: 0, read: false, told: 0, waiting: 0, at: 0, opened: Date.now(), stop: 0, pressed: false, loose: false, back: null, focus: null };
   var bar = null, inner = null, live = null, timer = 0, foldTimer = 0;
   var typedAt = 0, touchedAt = 0, held = false;
 
@@ -110,14 +114,24 @@
     }
     return first.replace(/\n\s*\d{1,3}\.$/, "").replace(/(?:\n+#{1,6} [^\n]*)+\s*$/, "").replace(/\s+$/, "");
   }
+  /** The same words, with a heading in bold instead of with its # signs: a method is written with them, and people don't read those. */
+  function written(p, text) {
+    p.textContent = "";
+    text.split("\n").forEach(function (line, i) {
+      var h = /^#{1,6} +(.+)$/.exec(line);
+      if (i) p.appendChild(document.createTextNode("\n"));
+      p.appendChild(h ? el("b", "", h[1]) : document.createTextNode(line));
+    });
+    return p;
+  }
   /** Words that would leave, in `box`. Long ones show their first lines, and the rest is one press away. */
   function words(box, text) {
-    var first = firstLines(text, 700), p = el("p", "", first || text);
+    var first = firstLines(text, 700), p = written(el("p"), first || text);
     box.appendChild(p);
     if (!first) return box;
     var more = button("soft", "Read all of it", function () {
       var all = more.getAttribute("aria-expanded") !== "true";
-      p.textContent = all ? text : first;
+      written(p, all ? text : first);
       more.textContent = all ? "Show less" : "Read all of it";
       more.setAttribute("aria-expanded", String(all));
     });
@@ -285,12 +299,13 @@
     S.loose = phone.matches || view === "open" || (view === "said" && S.loose);
     root.classList.toggle("bz-ask-loose", S.loose);
     bar.classList.toggle("open", view === "open");
+    bar.setAttribute("aria-label", S.news ? "News from BeeZilla" : "A question from BeeZilla");
     inner.textContent = "";
 
     var row = el("div", "bzq-row");
     row.appendChild(face(came ? came.mood : "talking"));
     var words = el("div", "bzq-words");
-    words.appendChild(el("p", "bzq-lead", came ? (came.over ? "About that question:" : "Thank you.") : "BeeZilla would like to ask you:"));
+    words.appendChild(el("p", "bzq-lead", came ? came.lead || (came.over ? "About that question:" : "Thank you.") : "BeeZilla would like to ask you:"));
     words.appendChild(heading(came ? came.text : a.title));
     row.appendChild(words);
 
@@ -310,7 +325,14 @@
         row.appendChild(side);
       } else row.appendChild(acts);
     } else if (view === "open") row.appendChild(details(a, pick, true));
-    else if (came.rule) {
+    else if (came.link) {
+      var there = el("div", "bzq-acts main"), read = el("a", "bzq-btn yes", came.link.label);
+      read.href = came.link.href;
+      // It opens as any link does; the bar has said its piece.
+      read.addEventListener("click", function () { setTimeout(putOff, 0); });
+      there.appendChild(read);
+      row.appendChild(there);
+    } else if (came.rule) {
       var note = el("div", "bzq-acts");
       note.appendChild(el("span", "", came.rule));
       var change = el("a", "bzq-btn soft", "Change this");
@@ -337,6 +359,7 @@
   function show(a, pressed) {
     if (!mount()) return;
     clearTimeout(foldTimer);
+    noted();
     S.ask = a;
     S.pressed = !!pressed;
     S.focus = null;
@@ -350,6 +373,29 @@
     S.focus = document.activeElement;
     toTop();
     (S.view === "open" ? inner.querySelector(".bzq-title") : inner.querySelector(".bzq-btn")).focus({ preventScroll: true });
+  }
+  /** What came of something they said yes to. It asks nothing, and is said once. */
+  function tellCame(c) {
+    if (!mount()) return;
+    clearTimeout(foldTimer);
+    S.news = c.id;
+    S.shown = Date.now();
+    S.read = S.loose = false;
+    S.focus = S.back = null;
+    bar.hidden = false;
+    draw("said", { mood: c.good ? "done" : "idle", lead: "News from BeeZilla:", text: c.says, link: c.link, rule: "" });
+    void bar.offsetHeight;
+    bar.classList.add("on");
+    say("News from BeeZilla: " + c.says);
+    foldIn(MIN);
+  }
+  /** It was said: never again, here or in another window. */
+  function noted() {
+    if (!S.news) return;
+    api("POST", "/came", { id: S.news });
+    S.told = S.news;
+    S.news = 0;
+    S.came = null;
   }
   function unfold() {
     draw("open");
@@ -386,8 +432,11 @@
     clearTimeout(foldTimer);
     foldTimer = setTimeout(function () {
       if (S.view !== "said") return;
-      if (bar.matches(":hover") || bar.contains(document.activeElement)) foldIn(1500);
-      else fold();
+      if (bar.matches(":hover") || bar.contains(document.activeElement)) { foldIn(1500); return; }
+      // News waits until somebody is there, and then as long as it takes to read.
+      if (S.news && (document.hidden || touchedAt < S.shown)) { foldIn(1500); return; }
+      if (S.news && !S.read) { S.read = true; foldIn(12000); return; }
+      fold();
     }, ms);
   }
   /** Not now: the question goes into BeeZilla and nothing comes by itself for a while. */
@@ -404,6 +453,7 @@
     var from = bar.getBoundingClientRect();
     var had = bar.contains(document.activeElement);
     S.view = "";
+    if (S.news) { noted(); keepQuiet(GAP); }
     bar.classList.remove("on");
     paintDot();
     if (into) flyIn(from);
@@ -445,7 +495,7 @@
 
   // ── the dot on BeeZilla's face ───────────────────────────────────────────
   function paintDot() {
-    var n = !S.view && here() ? S.waiting : 0;
+    var n = (!S.view || S.news) && here() ? S.waiting : 0;
     root.classList.toggle("bz-asks", n > 0);
     if (n) root.style.setProperty("--bz-asks", '"' + (n > 9 ? "9+" : n) + '"');
     mark();
@@ -472,7 +522,7 @@
   }
   /** BeeZilla's face was pressed. True when that showed a question; false: the press does what it always does. */
   function fromFace() {
-    if (S.view || !S.waiting || !here()) return false;
+    if ((S.view && !S.news) || !S.waiting || !here()) return false;
     var list = listed();
     if (list && !list.hidden) {
       list.scrollIntoView({ behavior: still.matches ? "auto" : "smooth" });
@@ -482,7 +532,7 @@
     }
     // One that was put off is not "next" for the server any more, but it still waits: the list has it.
     (S.next ? Promise.resolve(S.next) : api("GET", "").then(function (r) { return (r.body.waiting || [])[0]; })).then(function (a) {
-      if (a && !S.view) show(a, true); else if (!a) load();
+      if (a && (!S.view || S.news)) show(a, true); else if (!a) load();
     });
     return true;
   }
@@ -533,8 +583,9 @@
   function come() {
     clearTimeout(timer);
     var now = Date.now(), wait = Math.max(1000, S.at + EVERY - now);
-    if (S.next && !S.view && here() && !listed() && mayCome(S.next, now)) {
-      if (busy()) wait = Math.min(wait, 3000); else show(S.next);
+    var asks = S.next && mayCome(S.next, now), tells = !asks && S.came && now >= kept().quiet;
+    if ((asks || tells) && !S.view && here() && !listed()) {
+      if (busy()) wait = Math.min(wait, 3000); else if (asks) show(S.next); else tellCame(S.came);
     }
     paintDot();
     if (!S.stop && !document.hidden) timer = setTimeout(function () { if (Date.now() - S.at >= EVERY) load(); else come(); }, wait);
@@ -548,7 +599,9 @@
     api("GET", "/next").then(function (r) {
       // Signed out: not before the next page. A server without questions (404, 501): not at all.
       if (r.status === 401 || r.status === 404 || r.status === 501) { S.stop = r.status; S.next = null; S.waiting = 0; }
-      if (r.ok) { S.next = r.body.ask || null; S.waiting = Number(r.body.waiting) || (S.next ? 1 : 0); }
+      if (r.ok) { S.next = r.body.ask || null; S.waiting = Number(r.body.waiting) || (S.next ? 1 : 0); S.came = r.body.came && r.body.came.id > S.told ? r.body.came : null; }
+      // Seen in another window, or on the Hive page.
+      if (r.ok && S.news && !(S.came && S.came.id >= S.news)) { S.told = S.news; S.news = 0; fold(); return; }
       // Answered somewhere else, and only the summary is on show: it goes quietly.
       if (r.ok && S.view === "short" && !S.pressed && !(S.next && S.next.id === S.ask.id)) { fold(); return; }
       come();
@@ -611,16 +664,17 @@
     var a = e.target && e.target.closest ? e.target.closest("a[data-bz-home]") : null;
     if (a && !root.hasAttribute("data-bz-agent") && fromFace()) { e.preventDefault(); e.stopPropagation(); }
   }, true);
-  // Esc closes it like its X: an unfolded question from anywhere, the summary only from inside it.
+  // Esc closes it like its X: an unfolded question from anywhere, the summary and news only from inside it.
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape" || e.defaultPrevented || !S.view) return;
-    if (S.view === "short" && !bar.contains(document.activeElement)) return;
+    if ((S.view === "short" || S.news) && !bar.contains(document.activeElement)) return;
     if (boxOpen()) return;
     e.preventDefault();
     putOff();
   });
   document.addEventListener("visibilitychange", function () {
-    if (document.hidden) clearTimeout(timer); else if (Date.now() - S.at >= EVERY) load(); else come();
+    // News may have been seen in another window meanwhile.
+    if (document.hidden) clearTimeout(timer); else if (S.came || Date.now() - S.at >= EVERY) load(); else come();
   });
   window.addEventListener("bz:page", onPage);
   window.addEventListener("bz:agent", mark);

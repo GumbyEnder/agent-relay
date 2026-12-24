@@ -367,14 +367,23 @@
     }
     return first.replace(/\n\s*\d{1,3}\.$/, "").replace(/(?:\n+#{1,6} [^\n]*)+\s*$/, "").replace(/\s+$/, "");
   }
+  /** The same words, with a heading in bold instead of with its # signs. (ask-bar.js has the same.) */
+  function written(p, text) {
+    clear(p);
+    text.split("\n").forEach(function (line, i) {
+      var h = /^#{1,6} +(.+)$/.exec(line);
+      if (i) p.appendChild(document.createTextNode("\n"));
+      p.appendChild(h ? el("b", "", h[1]) : document.createTextNode(line));
+    });
+  }
   /** `text` in p. When it is long: its first lines, and a button in `box` for the rest. */
   function folded(p, text, long, box) {
     var first = firstLines(text, long), b;
-    p.textContent = first || text;
+    written(p, first || text);
     if (!first) return;
     b = button("Read all of it", "alt link", function () {
       var all = b.getAttribute("aria-expanded") !== "true";
-      p.textContent = all ? text : first;
+      written(p, all ? text : first);
       put(b, all ? "Show less" : "Read all of it");
       b.setAttribute("aria-expanded", String(all));
     });

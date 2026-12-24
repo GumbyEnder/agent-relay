@@ -92,6 +92,62 @@ const mug = "that one is good, I can use it. now do the mug for the shop too. st
 check("the mug's text is made with the method that was got for such texts", (await used(mug)).length === 1 && (await used("just go for it", [mug])).length === 1, [await used(mug)]);
 check("a picture of a mug isn't", (await used("Draw a picture of a mug for the shop")).length === 0 && (await used("How do I clean a mug?")).length === 0);
 
+// ── BeeZilla's own idea, and the same thing from the person in the same minute (run 14) ──
+const ROTA = { topic: "planning", title: "A fair rota for volunteers, using points and swaps", body: "Shares shifts fairly among volunteers: unpopular shifts earn points.", tags: ["rota", "volunteers", "shifts", "fairness"] };
+const IDEA = { side: "have", topic: "planning", title: "A fair volunteer rota using points and swaps", body: "Shares unpopular shifts fairly by giving points for them.", tags: ["rota", "volunteers", "points", "fairness", "shifts"], why: "You do it the same way every time." };
+const { setShare } = await import("../src/lib/buzzy/advocateShare");
+const offering = async (who: string) => (await A.goalsOf(sql, who, ["asking", "on"])).filter((g) => g.side === "have");
+const offersIt = (who: string) => { model.next.set("card", [JSON.stringify(ROTA)]); return hivePersonRoute(sql, who, "POST", "goals", { side: "have", words: "How I make a fair rota: points, and two free swaps", swap: "Posters people can read from the road" }, new URLSearchParams()); };
+for (const [i, when] of ["the idea first", "both at once", "hers first, and the idea is still being written down"].entries()) {
+  const who = `cat_${i}`;
+  await sql.query(`INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt") VALUES ($1, 'Cat Novak', $2, true, now(), now())`, [who, who + "@people.example"]);
+  for (const [n, w] of ["Make the rota for our volunteers, my usual way with points", "The November rota, the same way", "The December rota, as always"].entries()) {
+    await sql`INSERT INTO buzzy_sessions (id, user_id, title) VALUES (${`s_${who}_${n}`}, ${who}, 'The rota')`;
+    await sql`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${who}, ${`s_${who}_${n}`}, 'user', ${w})`;
+  }
+  await setShare(sql, who, { share: 10 });
+  model.next.set("ideas", [JSON.stringify({ ideas: [IDEA] })]);
+  if (i === 0) { await A.advocateRound(sql, who); check(`${when}: BeeZilla asks whether it may offer it`, (await offering(who)).length === 1 && (await offering(who))[0]!.fromYou === false, await offering(who)); await offersIt(who); }
+  else if (i === 1) await Promise.all([A.advocateRound(sql, who), offersIt(who)]);
+  else { const idea = A.advocateRound(sql, who); await new Promise((r) => setTimeout(r, 20)); await offersIt(who); await idea; }
+  // Whatever came first: at the latest the next round sees it.
+  await A.advocateRound(sql, who);
+  const left = await offering(who);
+  check(`${when}: one offer is left, hers, for what she wants for it`, left.length === 1 && left[0]!.fromYou && left[0]!.limits.swap === "Posters people can read from the road", left.map((g) => [g.title, g.fromYou, g.limits.swap]));
+  check(`${when}: one question about it, and one method in her list`, (await waitingAsks(sql, who)).filter((q) => q.category === "offer").length === 1 && (await listSkills(sql, who)).length === 1, [(await waitingAsks(sql, who)).map((q) => q.title), (await listSkills(sql, who)).map((s) => s.title)]);
+}
+check("two wishes that differ in a small word are one", A.sameNeed({ title: "Posters that can be read from across the road", tags: ["posters", "readable", "design", "signs", "distance"] }, { title: "A way to make posters people can read from the road", tags: ["posters", "design", "readable", "road"] }));
+check("and two that differ in one that matters are two", !A.sameNeed({ title: "Posters that can be read from across the road", tags: ["posters", "readable", "design"] }, { title: "Posters that can be printed from across the road", tags: ["posters", "readable", "design"] }));
+
+// "People", "around" and "across" say what a thing is about, unless they are only a turn of phrase.
+for (const [a, b] of [
+  ["How to photograph people at a wedding", "How to photograph food at a wedding"], ["Portraits of people in pencil", "Portraits of dogs in pencil"], ["A walking route around the lake", "A walking route across the lake"],
+  ["Icons of people for an app", "Icons of tools for an app"], ["Signs that can be read from the road", "Signs that people can follow in the building"], ["Photos of people for our website", "Photos for our website"],
+] as const) check(`“${a}” and “${b}” are two`, !A.sameNeed({ title: a, tags: ["one", "two"] }, { title: b, tags: ["one", "two"] }));
+
+// What she said yes to stays until she says yes to something in its place.
+{
+  const who = "cat_yes", offered = async () => (await offering(who)).map((g) => `${g.title} [${g.state}${g.card ? ", up" : ""}]`);
+  await sql.query(`INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt") VALUES ($1, 'Cat Novak', $2, true, now(), now())`, [who, who + "@people.example"]);
+  for (const [n, w] of ["Make the rota for our volunteers, my usual way with points", "The November rota, the same way", "The December rota, as always"].entries()) {
+    await sql`INSERT INTO buzzy_sessions (id, user_id, title) VALUES (${`s_${who}_${n}`}, ${who}, 'The rota')`;
+    await sql`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${who}, ${`s_${who}_${n}`}, 'user', ${w})`;
+  }
+  await setShare(sql, who, { share: 10 });
+  const says = async (yes: boolean) => { for (const q of (await waitingAsks(sql, who)).filter((x) => x.category === "offer")) await answerAsk(sql, who, q.id, yes ? "once" : "no"); await A.advocateRound(sql, who); await A.advocateRound(sql, who); };
+  model.next.set("ideas", [JSON.stringify({ ideas: [IDEA] })]);
+  await A.advocateRound(sql, who); await says(true);
+  const up = await offered();
+  check("BeeZilla's idea of it is up, after her yes", up.length === 1 && /\[on, up\]$/.test(up[0]!), up);
+  await offersIt(who); await A.advocateRound(sql, who);
+  check("she offers the same herself: until she has read the words, hers waits and the other one stays up", (await offered()).length === 2 && (await offered()).includes(up[0]!), await offered());
+  await says(false);
+  check("she says no to the words, and what she had said yes to is still there, its method too", (await offered()).join() === up[0] && (await listSkills(sql, who)).some((s) => s.title === IDEA.title), await offered());
+  await offersIt(who); await says(true);
+  const now = await offering(who);
+  check("she says yes to them, and hers takes its place", now.length === 1 && now[0]!.fromYou && now[0]!.state === "on" && (now[0]!.limits.instead ?? []).length === 1, now.map((g) => [g.title, g.fromYou, g.state, g.limits.instead]));
+}
+
 model.close();
 await (await getPglite()).close();
 console.log(failed ? `\n${failed} failed` : "\ntwo needs that are nearly one: all passed");

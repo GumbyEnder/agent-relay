@@ -287,10 +287,10 @@ for (const [kind, [says, more, act, sections]] of Object.entries(SAYS)) {
   ok(card("a_contract").textContent.includes("Yes also covers the next ones like this. You can change that in Privacy and approvals.") && !card("a_pay").textContent.includes("also covers"), "a Yes that settles the next ones too says so beside the button, and only then");
   ok(card("a_pay").textContent.includes("The risk: your Honey Drops go to a stranger") && card("a_pay").textContent.split("You have 352.").length === 2 && card("a_pay").textContent.includes("own credits, not money"), "what the risk is, what Honey Drops are and what they have, each once", card("a_pay").textContent);
   const method = "## Steps\n" + Array.from({ length: 40 }, (_, i) => `${i + 1}. Do this one thing with care.`).join("\n");
-  const long = await page("busy", { change: (w) => { w.asks = [{ ...w.asks[0], leaves: [{ label: "What someone gets", text: method }] }]; } }), leafText = () => long.$("#hvAskList .hv-leaf p").textContent;
-  ok(leafText().endsWith("care.") && leafText().length < 500 && method.startsWith(leafText()), "a long method shows its first lines, whole", leafText());
+  const long = await page("busy", { change: (w) => { w.asks = [{ ...w.asks[0], leaves: [{ label: "What someone gets", text: method }] }]; } }), leafText = () => long.$("#hvAskList .hv-leaf p").textContent, shown = method.replace("## ", "");
+  ok(leafText().endsWith("care.") && leafText().length < 500 && shown.startsWith(leafText()) && long.$("#hvAskList .hv-leaf p b").textContent === "Steps", "a long method shows its first lines, whole, with its heading in bold and no signs before it", leafText());
   await long.press("Read all of it", long.$("#hvAskList .hv-leaf"));
-  ok(leafText() === method, "and all of it on one press");
+  ok(leafText() === shown, "and all of it on one press");
   await p.press("Yes, ask", card("a_contract"));
   ok(p.asked("POST", "approvals/a_contract")[0].body.answer === "yes" && card("a_contract").textContent.includes("It's on the Hive now.") && card("a_contract").textContent.includes("won't ask about this kind again") && !p.button("Yes", card("a_contract")), "Yes shows what came of it, in place", card("a_contract").textContent);
   p.now.world.broken.approvals = true;

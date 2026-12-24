@@ -485,6 +485,10 @@ try {
     const kept = await call(p.token, "POST", `/api/buzzy/outbound/out_${p.n}aaaaaaaa/approve`);
     assert.deepEqual([kept.status, kept.json.code], [403, "lockdown"], kept.text);
     assert.match(kept.text, /Lockdown, so nothing was sent\. It still waits for your yes/, "it says why it stayed here");
+    // And the gate behind it says no too, whoever asks it.
+    const { mailGate } = await import("../src/lib/buzzy/mailGate");
+    const gate = async (o: { userId: string; by?: string }) => { const v = await mailGate(sql, { to: "client@example.com", ...o }); return v.ok ? "ok" : v.code; };
+    assert.deepEqual([await gate({ userId: p.id }), await gate({ userId: "somebody_else", by: p.id })], ["lockdown", "lockdown"]);
     await setMode(p.id, "advocate");
     await sql.query("ALTER TABLE buzzy_privacy_mode RENAME COLUMN mode TO mode_away");
     try { assert.deepEqual((await each()).map((x) => x.replace(/, says Lockdown$/, "")), paths.map((x) => `${x} nothing sent`)); }
@@ -539,8 +543,8 @@ try {
     if (midway) assert.ok(after > 0, "Lockdown came on during the turn");
     return went.slice(Math.max(after, 0));
   };
-  // Somebody of part 2 who is not in Lockdown has a film on the way: on a slow machine its number is asked after this late.
-  const others = (w: Went[]) => w.filter((x) => x.path !== "/v1/videos/free" && !(x.host === HOUSE && /"model":"answers"/.test(x.body))).map((x) => `${x.method} ${x.host}${x.path} ${/"model":"[^"]*"/.exec(x.body)?.[0] ?? ""}`);
+  // The people of part 2 have a film on the way: on a slow machine its number is asked after this late, in Lockdown too (stillAllowed).
+  const others = (w: Went[]) => w.filter((x) => !(x.method === "GET" && x.body === "" && /^\/v1\/videos\/(?:free|locked|makers)$/.test(x.path)) && !(x.host === HOUSE && /"model":"answers"/.test(x.body))).map((x) => `${x.method} ${x.host}${x.path} ${/"model":"[^"]*"/.exec(x.body)?.[0] ?? ""}`);
   for (const [words, goesTo] of asks) {
     await ok(`“${words}”: made outside Lockdown, not in it, and not once it comes on during the turn`, async () => {
       assert.match(others(await ask(words, "advocate")).join("\n"), goesTo);

@@ -8,9 +8,9 @@
  * to the Hive as nobody, with a pass of theirs. The shapes are written down in docs/beezilla/HIVE.md.
  */
 import type { Sql } from "@/lib/db";
-import { HONEY_OFF, honeyOn, maskNumber, sayOffer, type Card, type DealView, type HiveInfo, type Message, type TalkSide } from "@/lib/hive/public";
+import { HONEY_OFF, honeyOn, maskNumber, sayOffer, shorten, type Card, type DealView, type HiveInfo, type Message, type TalkSide } from "@/lib/hive/public";
 import {
-  askAboutCard, askForGoal as startGoal, goalsOf, stopGoal, talkById, talksOf, type Goal, type OwnTalk,
+  WAS_FULL, askAboutCard, askForGoal as startGoal, goalsOf, STOPPED_IT, stopGoal, talkById, talksOf, type Goal, type OwnTalk,
 } from "./advocate";
 import { allowanceFor } from "./advocateShare";
 import { waitingAsks, type Ask } from "./approvals";
@@ -79,8 +79,8 @@ async function answeredSince(sql: Sql, userId: string, all: Array<{ id: string; 
 
 async function overview(sql: Sql, userId: string): Promise<Reply> {
   const [a, goals, talks, purse, asks] = await Promise.all([allowanceFor(sql, userId), goalsOf(sql, userId), talksOf(sql, userId), honeyOf(sql, userId), waitingAsks(sql, userId)]);
-  const active = goals.some((g) => g.state === "on") || talks.some((t) => ["talking", "asking", "dealt"].includes(t.state));
-  let off: Off = a.status === "lockdown" ? "lockdown" : a.settings.paused ? "paused" : !a.settings.chosen && !active ? "not_chosen" : null;
+  // "Your BeeZilla isn't on the Hive yet" stood above a finished trade of somebody who had only ever asked for things themselves.
+  let off: Off = a.status === "lockdown" ? "lockdown" : a.settings.paused ? "paused" : !a.settings.chosen && !goals.length ? "not_chosen" : null;
   let hive: HiveInfo["counts"] | null = null;
   if (off !== "lockdown") {
     const door = hiveFor(sql, userId);
@@ -177,7 +177,14 @@ async function around(sql: Sql, userId: string, query: URLSearchParams): Promise
 export const hivePersonRoute: PersonRoute = async (sql, userId, method, rest, body, query) => {
   const parts = rest.split("/").filter(Boolean);
   try {
-    if (!parts.length) return method === "GET" ? await overview(sql, userId) : wrongMethod("GET");
+    if (!parts.length) {
+      if (method !== "GET") return wrongMethod("GET");
+      // What came is on that page, so the bar at the top needn't say it any more. Only what had come before it was put together: the rest isn't on it.
+      const last = Number((await sql<{ id: number }>`SELECT COALESCE(max(id), 0) AS id FROM buzzy_advocate_log WHERE user_id = ${userId}`)[0]!.id);
+      const page = await overview(sql, userId);
+      await toldUpTo(sql, userId, last);
+      return page;
+    }
     if (parts[0] === "around" && parts.length === 1) return method === "GET" ? await around(sql, userId, query) : wrongMethod("GET");
     if (parts[0] === "talks" && parts.length === 2) return method === "GET" ? await oneTalk(sql, userId, parts[1]!) : wrongMethod("GET");
     if (parts[0] === "goals" && parts.length === 1) {
@@ -259,6 +266,39 @@ async function lastTrades(sql: Sql, userId: string, called: (goal: string | null
   }
   return { lines, got };
 }
+/**
+ * What came of something they wanted, since they last looked: one line for the bar at the top of every page (ask-bar.js), once. `good`: it is theirs
+ * now. That nothing came of it is only said about a yes they gave themselves, while they still wait for it. Several at once are one line, and what
+ * they stopped, what is on the Hive page already and what is older than three days are no news.
+ */
+export interface Came { id: number; says: string; good: boolean; link: { label: string; href: string } | null }
+export async function cameSince(sql: Sql, userId: string): Promise<Came | null> {
+  const rows = await sql<{ id: number; what: string; says: string; goal: string; sid: string | null; title: string; kind: string; print: string | null }>`
+    SELECT l.id, l.what, l.says, g.title AS goal, s.id AS sid, s.title, s.kind, s.fingerprint AS print FROM buzzy_advocate_log l
+      JOIN buzzy_advocate_goals g ON g.user_id = l.user_id AND g.id = l.goal_id LEFT JOIN buzzy_advocate_talks t ON t.user_id = l.user_id AND t.id = l.talk_id
+      LEFT JOIN buzzy_skills s ON s.user_id = l.user_id AND s.id = t.skill_id
+      LEFT JOIN buzzy_approvals a ON a.user_id = l.user_id AND a.id = CASE WHEN l.talk_id IS NULL THEN g.limits->'web'->>'ask' ELSE t.approval_id END
+    WHERE l.user_id = ${userId} AND l.at > now() - interval '3 days' AND l.id > COALESCE((SELECT told FROM buzzy_advocate WHERE user_id = ${userId}), 0)
+      AND ((l.what = 'got' AND s.id IS NOT NULL)
+        OR (l.what IN ('not_kept', 'called_off', 'too_late', 'searched_web') AND a.decided_by = 'you' AND (g.side = 'need' OR a.category = 'swap') AND g.state <> 'done' AND g.outcome <> ${STOPPED_IT}))
+    ORDER BY l.id DESC LIMIT 20`;
+  if (!rows.length) return null;
+  // The same thing can have come twice: it is one thing.
+  const id = Number(rows[0]!.id), got = rows.filter((x, i) => x.what === "got" && rows.findIndex((y) => y.what === "got" && y.sid === x.sid) === i), one = got[0];
+  // "It wasn't what was promised…" says what was wrong and not with what: that stands before it.
+  if (!one) return { id, says: (rows[0]!.what === "not_kept" ? `About “${rows[0]!.goal}”: ` : "") + rows[0]!.says, good: false, link: null };
+  const title = shorten(one.title, 120, false);
+  if (got.length > 1) return { id, says: `${got.length} things you wanted are here. The newest: “${title}”.`, good: true, link: { label: "See them", href: "/buzzy/hive" } };
+  const link = opensAt(userId, { id: one.sid!, kind: one.kind, fingerprint: one.print });
+  const there = one.kind !== "recipe" || (await listBoardRecipes(sql, userId)).some((b) => link.href.endsWith("=" + b.id));
+  return { id, says: `It's here: “${title}”.`, good: true, link: there ? link : null };
+}
+/** They have seen it. Never further than there is something to see, so that nothing that comes later is taken for seen. */
+export async function toldUpTo(sql: Sql, userId: string, id: number): Promise<void> {
+  await sql`
+    UPDATE buzzy_advocate a SET told = LEAST(${id}::bigint, l.last) FROM (SELECT COALESCE(max(id), 0) AS last FROM buzzy_advocate_log WHERE user_id = ${userId}) l
+    WHERE a.user_id = ${userId} AND a.told < LEAST(${id}::bigint, l.last)`;
+}
 /** One thing BeeZilla looks for or offers now, for a conversation. `title` is only for finding the one they mean: it can be a stranger's. */
 export interface OnNow { id: string; side: "need" | "have"; title: string; called: string }
 export async function onNowForTalk(sql: Sql, userId: string): Promise<OnNow[]> {
@@ -329,7 +369,8 @@ export async function hiveStatusForTalk(sql: Sql, userId: string): Promise<{ say
   // The card is a stranger's here, and the person never saw it "on the Hive": they were asked if they want to make a piece for it.
   const piece = (g: ReturnType<typeof goalView>, talks: Array<{ state: string }>): string => (g.state === "asking" ? "Someone on the Hive asks for a piece of work you're good at. I make it once you say yes."
     : talks.some((t) => t.state === "dealt") ? "Making a piece of work for someone on the Hive. They agreed, and it is being made and handed over now."
-    : talks.length ? "I offered someone on the Hive to make a piece of work for them, and I'm waiting for their answer." : "You said yes to making a piece of work for someone on the Hive. I'm writing to them now.");
+    : talks.some((t) => t.state === "talking") ? "I offered someone on the Hive to make a piece of work for them, and I'm waiting for their answer."
+    : talks.length ? "I offered someone on the Hive to make a piece of work for them, but so many are writing to them that nobody has read it yet. I try again in some hours." : "You said yes to making a piece of work for someone on the Hive. I'm writing to them now.");
   const lines = o.goals.filter((g) => g.state === "on" || g.state === "asking").slice(0, 6).map((g) => {
     const talks = o.talks.filter((t) => t.goalId === g.id);
     if (g.side === "have" && g.kind === "work") return piece(g, talks);
@@ -343,6 +384,7 @@ export async function hiveStatusForTalk(sql: Sql, userId: string): Promise<{ say
       : n ? ` I'm talking about it with ${n === 1 ? "one other BeeZilla" : `${n} other BeeZillas`}.`
       : g.giving === "nothing" ? ` ${NOTHING_TO_GIVE}`
       : g.giving === "no" ? " Hardly anybody there makes a finished piece for nothing, and you said no to giving something of yours for it, so it may not come."
+      : g.seen && talks.length && talks.every((t) => t.outcome === WAS_FULL) ? " So many are writing to them that nobody has read mine yet. I try again in some hours."
       : g.side === "need" ? " Nobody has offered the right thing yet." : g.taken ? " Nobody else is asking about it right now." : " Nobody is asking about it right now.";
     return `${g.side === "need" ? (g.kind === "work" ? "Looking for someone to make" : "Looking for") : "Offering"} ${called(g)}.${g.taken ? ` ${takenBy(g.taken)}.` : ""}${now}`;
   });
