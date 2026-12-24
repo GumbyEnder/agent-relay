@@ -3802,8 +3802,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // covers every later reader.
   toolCtx.webBarred = selection.webBarred;
   // The web pre-pass: when the hard rule fires the chat's web tools are gone, so
-  // the harness must not search behind them either. Nor for something the Hive was asked for.
-  const runWebPrepass = selection.webPrepass && !(hive.useHive && hiveAsk);
+  // the harness must not search behind them either.
+  const runWebPrepass = selection.webPrepass;
   // The one page this turn read: the only source a figure may be cited from. The
   // reply is checked against it below (nameTheSource).
   let webCitation: string | null = null;
@@ -3840,8 +3840,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // A tool whose result IS the live web. A link in one of these results is a source
   // this turn actually had, exactly like the pre-pass block (QA of 61ff0e30, room 14074).
   const WEB_EVIDENCE_TOOLS = new Set(["web_search", "read_web_page", "fetch_website", "use_browser"]);
+  // Lockdown may have come on since: asked right before anything goes out.
   if (runWebPrepass && (await lockdownNowOn())) toolCtx.lockdown = true;
-  else if (runWebPrepass) {
+  // Not for something the Hive was asked for: that isn't on the web.
+  if (runWebPrepass && !(hive.useHive && hiveAsk) && !toolCtx.lockdown) {
     const webSpan = traceStep("Look it up on the web", "The question needs live facts, so BeeZilla searches before it answers");
     const webCtx = await buildVoiceWebContext(message, earlierAsks, {
       // The pre-pass asked two questions and the second one won (room 14141): case G
