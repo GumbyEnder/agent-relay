@@ -1090,7 +1090,12 @@ export async function askForGoal(
   const honey = q.honey && Number.isInteger(q.honey) && q.honey > 0 ? Math.min(LIMITS.honey, q.honey) : null;
   const swap = q.swap ? await r.sayable(q.swap, LIMITS.swap, { asked: true }) : null;
   if (q.side === "have") {
-    const g = await offerSkill(r, { ...w, why: "You asked me to offer it.", fromYou: true, limits: { honey: q.free ? null : honey ?? PRICE, free: q.free === true, swap } });
+    let g: Goal | null;
+    try { g = await offerSkill(r, { ...w, why: "You asked me to offer it.", fromYou: true, limits: { honey: q.free ? null : honey ?? PRICE, free: q.free === true, swap } }); } catch (e) {
+      // They have as many skills as fit (skills.ts), and that is for them to know, in its words.
+      if ((e as { code?: unknown }).code === "full") return { ok: false, code: "full", error: (e as Error).message };
+      throw e;
+    }
     if (!g) return { ok: false, code: "not_written", error: r.mute || "I couldn't write that down well enough to offer it. Tell me a bit more about how you do it." };
     const fresh = (await goalById(sql, userId, g.id))!;
     await workNow(sql, userId);

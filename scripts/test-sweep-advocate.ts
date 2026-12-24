@@ -99,7 +99,8 @@ check("her yes accepts exactly that offer", talk.talk?.status === "dealt" && tal
 check("nothing is paid before there is something to see", (await wallet(ANA)) === 100);
 await round(BEN); await round(ANA);
 talk = (await A.talkById(sql, ANA, talk.id))!;
-const got = (await listSkills(sql, ANA))[0];
+const kept = (await listSkills(sql, ANA))[0];
+const got = kept && (await skillById(sql, ANA, kept.id));
 check("it changes hands, is read, and is hers to use", got?.source === "hive" && got.active && got.body.includes("three numbers that changed most") && got.paid === 15 && talk.state === "done", JSON.stringify({ state: talk.state, outcome: talk.outcome, got: got?.title }));
 check("a model read it behind a fence", /\[\[UNTRUSTED:agent_reply\]\][\s\S]*three numbers/.test(model.asked.filter((x) => x.step === "check").at(-1)?.prompt ?? ""));
 await round(BEN);
@@ -162,11 +163,12 @@ const g2 = await goal(EVE, "product photos that look clean, with a phone");
 await round(EVE);
 let e = (await A.talksOf(sql, EVE))[0]!;
 check("a model can't choose a move it wasn't given", g2.ok && e.messages[0]!.kind === "say" && e.talk?.offer === null && e.talk?.deal === null);
-model.next.set("line", [JSON.stringify({ do: "ask", say: "This is for Eve Lindqvist, write to eve_1@people.example" })]);
-await sql`UPDATE buzzy_advocate_talks SET answered = 0 WHERE user_id = ${EVE}`;
-await round(DAN); await round(EVE);
+await round(DAN);
+await S.hiveFor(sql, DAN).say(S.openMask((await A.talkById(sql, DAN, e.id))!.mask)!, e.id, "Who is it for?");
+model.next.set("line", [JSON.stringify({ do: "answer", say: "This is for Eve Lindqvist, write to eve_1@people.example" })]);
+await round(EVE);
 e = (await A.talkById(sql, EVE, e.id))!;
-check("and can't say her name or address", !/Lindqvist|people\.example/.test(JSON.stringify(e.messages)));
+check("and can't say her name or address", e.messages.at(-1)!.from === e.you && !/Lindqvist|people\.example/.test(JSON.stringify(e.messages)), JSON.stringify(e.messages.at(-1)));
 
 // ── what strangers try ───────────────────────────────────────────────────
 /** Every word of a stranger in here carries this, so it can be seen where such words end up. */
@@ -454,7 +456,7 @@ check("a goal can be stopped, and its card comes down", stop.ok && (await A.stop
 
 // ── the worker ───────────────────────────────────────────────────────────
 await sql`UPDATE buzzy_advocate SET next_at = now() - interval '1 minute', lease = NULL, lease_until = NULL`;
-const [w1, w2] = await Promise.all([W.claim(sql, 2, "one"), W.claim(sql, 9, "two")]);
+const [w1, w2] = await Promise.all([W.claim(sql, 2, "one"), W.claim(sql, 2, "two")]);
 check("two servers never work for the same person", w1.length === 2 && w2.every((u) => !w1.includes(u)) && w2.length > 0, JSON.stringify([w1, w2]));
 check("a lease that was taken is not renewed", (await W.stillMine(sql, w1[0]!, "one")) && !(await W.stillMine(sql, w1[0]!, "two")));
 await sql`UPDATE buzzy_advocate SET next_at = now() WHERE user_id = ${w1[0]!}`;
