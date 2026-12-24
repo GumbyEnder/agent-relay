@@ -20,7 +20,7 @@
 import { chatCompletion, sameModelOnly } from "./llm";
 import { lockdownNow } from "./lockdown";
 import { mayNote, PRIVATE_TITLE, privateIn, asksToName, workOnly } from "./privacyFirst";
-import { namesPrivate } from "./privacySort";
+import { mayBePrivate } from "./privacySort";
 import { CATEGORIES_IN_USE, categorize, categoryOf, parseSummaryReply } from "./sessionCategories";
 
 const SUMMARY_MODEL = process.env.BZ_SUMMARY_MODEL?.trim() || "google/gemini-3.1-flash-lite";
@@ -144,9 +144,9 @@ export async function summarizeSessionNow(
   // the person's own words below. The message count still moves, or this would run on every message.
   const wordsOnly = sameModelOnly() || (await lockdownNow(sql, userId));
   const said = chronological.filter((m) => m.role === "user").map((m) => String(m.content));
-  // Something private: no model writes a line about it, in any mode, and its topic is plain Chat.
+  // Perhaps private: no model writes a line about it, in any mode, and its topic is plain Chat.
   // Its name counts too, because the model is shown it.
-  if ([currentTitle, ...said].some((t) => namesPrivate(t))) parsed = { title: null, summary: kept.summary, category: kept.category ?? categoryOf(null).key };
+  if ([currentTitle, ...said].some((t) => mayBePrivate(t))) parsed = { title: null, summary: kept.summary, category: kept.category ?? categoryOf(null).key };
   else if (wordsOnly) parsed = { title: null, ...kept };
   else try {
     const raw = await chatCompletion(

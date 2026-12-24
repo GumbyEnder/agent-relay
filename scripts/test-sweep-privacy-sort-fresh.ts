@@ -14,7 +14,7 @@
 // Do not add a rule for one of these texts by itself: write new texts instead, and measure on those.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { leaveOut } from "../src/lib/buzzy/privacySort";
+import { leaveOut, mayBePrivate } from "../src/lib/buzzy/privacySort";
 
 type Sample = string | string[];
 
@@ -348,4 +348,17 @@ test("work that is left out for nothing", () => {
   assert.ok(out.length <= LEFT_OUT_AT_MOST, `${out.length} left out, at most ${LEFT_OUT_AT_MOST}`);
   const elsewhere = WORK_ELSEWHERE.filter((s) => leaveOut(parts(s))).length;
   console.log(`# ${elsewhere} of ${WORK_ELSEWHERE.length} texts about work in other languages are left out`);
+});
+
+// mayBePrivate(): asked before a model writes a conversation's name and line (sessions.ts). It misses
+// more than leaveOut(), which also stops at anything that isn't plainly work, and most of what is not
+// in English. namesPrivate(), which was asked there before, missed 156 of these 160.
+const MAY_BE_MISSED_AT_MOST = 88;
+const MAY_BE_WRONG_AT_MOST = 0;
+test("private texts a model would write a line about, and work it would not", () => {
+  const caught = (s: Sample) => parts(s).some((x) => mayBePrivate(x));
+  const missed = PRIVATE.filter((s) => !caught(s)), wrong = WORK.filter(caught);
+  console.log(`# mayBePrivate: ${missed.length} of ${PRIVATE.length} missed, ${wrong.length} of ${WORK.length} about work are held back`);
+  assert.ok(missed.length <= MAY_BE_MISSED_AT_MOST && wrong.length <= MAY_BE_WRONG_AT_MOST, [...missed, ...wrong].map(show).join("\n"));
+  assert.equal(WORK_ELSEWHERE.filter(caught).length, 0, "another language is no reason by itself");
 });

@@ -369,9 +369,10 @@ test("the sorter imports nothing, reaches nothing, keeps nothing, and answers on
   const src = code(join(SRC, "lib/buzzy/privacySort.ts")).replace(/"(?:[^"\\\n]|\\.)*"/g, '""'); // the word lists are not code
   assert.doesNotMatch(src, /\bimport\b|\brequire\b|\bfetch\b|\bconsole\b|\bprocess\.|\bglobalThis\b|\bsql\b|\bPromise\b|\basync (?:function|\()|\bDate\b/);
   assert.doesNotMatch(src, /^(?:export )?(?:let|var)\b/m, "nothing outside a function can change");
-  assert.deepEqual(Object.keys(sorter).sort(), ["SORT_MAX_CHARS", "leaveOut", "namesPrivate"]);
+  assert.deepEqual(Object.keys(sorter).sort(), ["SORT_MAX_CHARS", "leaveOut", "mayBePrivate", "namesPrivate"]);
   assert.equal(typeof leaveOut(["my divorce"]), "boolean");
   assert.equal(typeof namesPrivate("my divorce"), "boolean");
+  assert.equal(typeof sorter.mayBePrivate("my divorce"), "boolean");
 });
 
 test("whoever asks uses the answer in an if, on the spot: never stored, sent, counted or logged", () => {
@@ -381,9 +382,9 @@ test("whoever asks uses the answer in an if, on the spot: never stored, sent, co
     const src = code(join(SRC, f));
     if (!/from "[^"]*\/privacySort"/.test(src)) continue;
     for (const line of src.split("\n")) {
-      if (!/\b(?:leaveOut|namesPrivate)\b/.test(line) || /^import\b/.test(line)) continue;
+      if (!/\b(?:leaveOut|mayBePrivate|namesPrivate)\b/.test(line) || /^import\b/.test(line)) continue;
       asked++;
-      assert.match(line, /\bif \((?:[^;]* )?!?(?:leaveOut|namesPrivate)\(/, `${f}: ${line.trim()}`);
+      assert.match(line, /\bif \((?:[^;]* )?!?(?:leaveOut|mayBePrivate|namesPrivate)\(/, `${f}: ${line.trim()}`);
       assert.doesNotMatch(line, /console|sql`|\+\+|\+= ?1/, `${f}: ${line.trim()}`);
     }
   }

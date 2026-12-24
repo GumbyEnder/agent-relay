@@ -1,12 +1,14 @@
 /**
  * Sorting, before anything is studied.
  *
- * Two questions about a person's own words, answered here and now by fixed rules:
+ * Three questions about a person's own words, answered here and now by fixed rules:
  *
  *   leaveOut(parts)       Should this whole conversation stay out of anything BeeZilla studies?
  *                         Yes when a rule below finds something private in any part, and yes for
  *                         the kinds of doubt the rules know (somebody's life rather than their
  *                         work, another language, nothing recognisable as work, too long to read).
+ *   mayBePrivate(text)    May this text be about something private? With doubt, but its words have
+ *                         to hint at it. For where a model would write a line about it.
  *   namesPrivate(text)    Does this text plainly name something private? No doubt counted. For
  *                         places where a label or a folder would otherwise be made.
  *
@@ -474,7 +476,7 @@ function readsAsEnglish(text: string, tokens: readonly string[]): boolean {
   return tokens.length < 14 || known / tokens.length >= 0.12; // a few words are too few to tell by
 }
 
-// ── The two questions ───────────────────────────────────────────────────────
+// ── The three questions ───────────────────────────────────────────────────────
 
 /** One way of writing: no accents, no hidden characters, straight quotes, single spaces. */
 function plain(raw: string): string {
@@ -492,6 +494,23 @@ export function namesPrivate(text: unknown): boolean {
   if (typeof text !== "string" || !text) return false;
   const rest = withoutTrade(plain(text.slice(0, SORT_MAX_CHARS)).slice(0, 2 * SORT_MAX_CHARS));
   return isPlain(rest, new Set(tokensOf(rest)));
+}
+
+/** A name, a word or a slip of the finger that is private, or perhaps private. */
+const isPerhaps = (rest: string, tokens: readonly string[], once: ReadonlySet<string>): boolean =>
+  isPlain(rest, once) || tokens.some((w) => listed(DOUBTFUL_NAMES, w)) || PERHAPS.some((re) => re.test(rest)) || misspelt(once, PERHAPS_SPELLED);
+
+/**
+ * May this text be about something private? With doubt, unlike namesPrivate; but being about a
+ * life (a garden, an old car), not being plainly work, or not being English, is no reason here.
+ * For where a model would otherwise write a line about somebody's conversation.
+ */
+export function mayBePrivate(text: unknown): boolean {
+  if (typeof text !== "string" || !text) return false;
+  // A birthday cake or card tells nothing by itself; the words around it are still read.
+  const rest = withoutTrade(plain(text.slice(0, SORT_MAX_CHARS)).slice(0, 2 * SORT_MAX_CHARS)).replace(/\bbirthday (?:cakes?|cards?|gifts?|presents?|part(?:y|ies)|invit(?:es?|ations?))\b/g, " ");
+  const tokens = tokensOf(rest);
+  return isPerhaps(rest, tokens, new Set(tokens));
 }
 
 /**
@@ -513,7 +532,7 @@ export function leaveOut(parts: readonly unknown[]): boolean {
     const rest = withoutTrade(t);
     const tokens = tokensOf(rest);
     const once = new Set(tokens);
-    if (isPlain(rest, once) || tokens.some((w) => listed(DOUBTFUL_NAMES, w)) || PERHAPS.some((re) => re.test(rest)) || misspelt(once, PERHAPS_SPELLED)) return true;
+    if (isPerhaps(rest, tokens, once)) return true;
     if (aboutALife(tokens) || !readsAsEnglish(rest, tokens)) return true;
     work ||= WORK.test(t.replace(HEADING, ""));
   }

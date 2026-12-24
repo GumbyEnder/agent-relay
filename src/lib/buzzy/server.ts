@@ -6399,13 +6399,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       const settled = reconcileHandoverDraft(renderedDocText, handoverOwnerText);
       if (settled.text !== renderedDocText) {
         renderedDocText = settled.text;
-        console.warn("[buzzy/handover] repaired the deliverable:", settled.settled.join(", "));
+        console.warn(`[buzzy/handover] repaired the deliverable in ${settled.settled.length} place(s)`); // not which: a kind such as "medical" says what it was about
       }
     } else {
       const settled = reconcileHandoverDraft(cleanReply, handoverOwnerText);
       if (settled.text !== cleanReply) {
         cleanReply = settled.text;
-        console.warn("[buzzy/handover] repaired the note:", settled.settled.join(", "));
+        console.warn(`[buzzy/handover] repaired the note in ${settled.settled.length} place(s)`);
       }
     }
   }
@@ -6491,11 +6491,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     const noteSettled = stripInventedCurrentDate(cleanReply, complaintOwnerText, complaintNow);
     if (docSettled && docSettled.text !== renderedDocText) {
       renderedDocText = docSettled.text;
-      console.warn("[buzzy/complaint] removed the invented current-date line(s):", docSettled.stripped.join(" | "));
+      console.warn(`[buzzy/complaint] removed ${docSettled.stripped.length} invented current-date line(s)`);
     }
     if (noteSettled.text !== cleanReply) {
       cleanReply = noteSettled.text;
-      console.warn("[buzzy/complaint] removed the invented current-date line(s) from the note:", noteSettled.stripped.join(" | "));
+      console.warn(`[buzzy/complaint] removed ${noteSettled.stripped.length} invented current-date line(s) from the note`);
     }
   }
   // ── CR-62 (#740): every date, figure and citation is checked against its source ──
@@ -6691,7 +6691,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       inJourney: dataSheetJob,
     });
     if (guarded.text !== cleanReply) {
-      console.warn("[buzzy/data-sheet] stripped unsourced figures:", guarded.stripped.join(", "));
+      console.warn(`[buzzy/data-sheet] stripped ${guarded.stripped.length} unsourced figure(s)`);
       cleanReply = guarded.text;
     }
   }
