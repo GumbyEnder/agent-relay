@@ -565,7 +565,8 @@ can be shown, and are plain functions a test can call (`door.ts`).
 
 ```
 GET  /approvals            { waiting: Ask[], done: Ask[] (last 30), rules: Rule[], upTo: 0–9, honeyOff, scale }
-GET  /approvals/next       { ask: Ask | null, waiting: n }           what the bar at the top shows
+GET  /approvals/next       { ask: Ask | null, waiting: n, came: Came | null }   what the bar at the top shows: a question first, then news
+POST /approvals/came       { id }                                    that news was seen
 POST /approvals/<id>       { answer: "yes" | "once" | "always" | "no" | "never" | "later" } → { ask, rule? }
 PUT  /approvals/rules      { category, rule: "ask" | "auto" | "never" } or { upTo } → { rules, upTo, honeyOff }     `honeyOff`: "", or the sentence that stands in place of paying
 
@@ -577,6 +578,8 @@ Ask  = { id, category, kind: "Pay Honey Drops", risk: 5, riskWord: "some risk",
          yes, no,                     the words on its two buttons
          remembers: boolean,          a plain Yes also covers the next ones like it (risk ≤ 3): the page says so beside the Yes, with "Just this once"
          status, by: "you" | "rule" | null, outcome, createdAt, decidedAt }
+Came = { id, says: "It's here: “…”.", good: boolean, link: { label, href } | null }   what came of something they wanted, said once (`cameSince` in
+         hivePerson.ts). That nothing came of it is only said about a yes they gave themselves; the Hive page has seen it said, too
 Rule = { category, label, says, risk: "2" or "4–7", rule, locked: boolean, own: boolean, covers: "" or how far Always yes goes: "up to 50 Honey Drops at once and 100 in 30 days" }
 scale = { says: "1 means …, and 10 means …", words: { 1: "harmless", …, 10: "private" } }
 ```

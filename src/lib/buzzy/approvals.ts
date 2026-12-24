@@ -616,7 +616,8 @@ async function changeSettings(sql: Sql, userId: string, body: Record<string, unk
 
 /**
  *   GET  /api/buzzy/approvals          what waits, the last 30 answers, the standing answers, and what the numbers mean
- *   GET  /api/buzzy/approvals/next     the one question to bring up now, and how many wait
+ *   GET  /api/buzzy/approvals/next     the one question to bring up now, how many wait, and what came of something they said yes to
+ *   POST /api/buzzy/approvals/came     { id }: they have seen that
  *   POST /api/buzzy/approvals/<id>     { answer }
  *   PUT  /api/buzzy/approvals/rules    { category, rule } or { upTo }
  */
@@ -629,7 +630,18 @@ export const approvalsRoute: PersonRoute = async (sql, userId, method, rest, bod
       scale: { says: RISK_WORDS.says, words: RISK_WORDS.words },
     });
   }
-  if (rest === "next") return method === "GET" ? reply(200, { ok: true, ...(await nextAsk(sql, userId)) }) : wrongMethod("GET");
+  if (rest === "next") {
+    if (method !== "GET") return wrongMethod("GET");
+    // Loaded when needed: hivePerson.ts reads this file. News that can't be read never keeps a question back.
+    const came = await (await import("./hivePerson")).cameSince(sql, userId).catch((e: unknown) => { console.warn("[approvals] what came couldn't be read:", e instanceof Error ? e.message : e); return null; });
+    return reply(200, { ok: true, ...(await nextAsk(sql, userId)), came });
+  }
+  if (rest === "came") {
+    if (method !== "POST") return wrongMethod("POST");
+    if (!Number.isSafeInteger(body.id) || Number(body.id) < 1) return said(400, "bad_id", "id is the number of the line.");
+    await (await import("./hivePerson")).toldUpTo(sql, userId, Number(body.id));
+    return reply(200, { ok: true });
+  }
   if (rest === "rules") return method === "PUT" ? changeSettings(sql, userId, body) : wrongMethod("PUT");
   if (!ASK_ID.test(rest)) return notFound();
   if (method !== "POST") return wrongMethod("POST");

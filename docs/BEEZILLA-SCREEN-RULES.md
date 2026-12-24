@@ -151,6 +151,9 @@ Decided 2026-12-23: a slim bar above the page, rather than a bubble that floats 
 5. The mode is always in sight: a lock, a shield or a globe on the gear's corner, on every page that has the gear.
    The gear's panel starts with Privacy and approvals and the mode's name. Every open page follows a change made
    in another tab or on another device, and a Lockdown that has not reached the account yet says so. (`nav.js`, `privacy.js`)
+6. "News from BeeZilla": what somebody said yes to has come, or won't. The same bar says that once, in one line with the
+   way to it, and asks nothing. A question goes first, several things at once are one line, and it folds by itself only
+   after somebody was there to read it. Steps on the way are never news.
 
 ## Critical: boxes and panels can be resized
 

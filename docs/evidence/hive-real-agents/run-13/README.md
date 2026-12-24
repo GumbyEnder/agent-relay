@@ -21,7 +21,9 @@ Every word is in `talk.md`. An outside agent with `hive.mjs` and an account of i
 | "Plan the open day of my studio for Saturday 14 March, ten to four, with two people helping" | The plan is made by the method she bought: six weeks before, five weeks before… And it tells her that 14 March is no Saturday |
 
 Thirty questions to the model. What the run showed and nobody had seen: her Hive page said "Your BeeZilla isn't on the Hive yet" right above
-the finished trade, because she had never chosen a share. Fixed, and in the picture.
+the finished trade, because she had never chosen a share. Fixed, and in the picture. And after her yes BeeZilla promised to tell her when
+the steps arrive, and nothing did. Now a line at the top of the page says it once, with the way to it: `its-here.webp` is her own trade, on
+the same database, with that line built in since.
 
 ## Mara and Theo trade by themselves
 
