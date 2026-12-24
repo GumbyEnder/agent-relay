@@ -10,6 +10,8 @@ export interface SessionCategory {
   label: string;
   /** Words (or phrases) that vote for this category. Matched on word boundaries. */
   words: readonly string[];
+  /** Given to no conversation any more. One that already has it keeps it, and its name. */
+  retired?: true;
 }
 
 export const SESSION_CATEGORIES: readonly SessionCategory[] = [
@@ -38,7 +40,7 @@ export const SESSION_CATEGORIES: readonly SessionCategory[] = [
   { key: "music", emoji: "🎵", label: "Music and sound", words: [
     "music", "song", "songs", "lyrics", "melody", "beat", "audio", "sound", "podcast", "guitar",
     "piano", "album", "playlist", "singing", "chord", "chords" ] },
-  { key: "money", emoji: "💰", label: "Money", words: [
+  { key: "money", emoji: "💰", label: "Money", retired: true, words: [
     "budget", "invoice", "invoices", "price", "prices", "pricing", "cost", "costs", "pay", "payment",
     "tax", "taxes", "sales", "revenue", "money", "bank", "profit", "expenses", "salary", "loan",
     "invest", "investing", "savings", "accounting" ] },
@@ -51,7 +53,7 @@ export const SESSION_CATEGORIES: readonly SessionCategory[] = [
   { key: "travel", emoji: "✈️", label: "Travel", words: [
     "trip", "travel", "flight", "flights", "hotel", "holiday", "vacation", "visit", "itinerary",
     "airport", "passport", "tour", "cruise", "destination" ] },
-  { key: "health", emoji: "❤️", label: "Health", words: [
+  { key: "health", emoji: "❤️", label: "Health", retired: true, words: [
     "health", "doctor", "exercise", "workout", "diet", "sleep", "medicine", "symptom", "symptoms",
     "fitness", "nutrition", "therapy", "pain", "gym", "vitamin", "vitamins", "wellness" ] },
   { key: "home", emoji: "🏠", label: "Home", words: [
@@ -59,13 +61,16 @@ export const SESSION_CATEGORIES: readonly SessionCategory[] = [
     "cooking", "dinner", "laundry", "renovation", "garage", "yard" ] },
 ];
 
+/** The categories a conversation can be given now. */
+export const CATEGORIES_IN_USE: readonly SessionCategory[] = SESSION_CATEGORIES.filter((c) => !c.retired);
+
 const BY_KEY = new Map(SESSION_CATEGORIES.map((c) => [c.key, c]));
 const DEFAULT_CATEGORY = SESSION_CATEGORIES[0]!;
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** One case-insensitive matcher per category: whole words only, so "plan" never matches "planet". */
-const MATCHERS: Array<{ key: string; re: RegExp }> = SESSION_CATEGORIES
+const MATCHERS: Array<{ key: string; re: RegExp }> = CATEGORIES_IN_USE
   .filter((c) => c.words.length > 0)
   .map((c) => ({
     key: c.key,
@@ -94,7 +99,7 @@ export function categoryOf(key: string | null | undefined): SessionCategory {
   return (typeof key === "string" && BY_KEY.get(key.trim().toLowerCase())) || DEFAULT_CATEGORY;
 }
 
-/** What the API returns for the category list. */
+/** What the API returns for the category list, the retired ones too: a saved label still needs its name. */
 export function publicCategories(): Array<{ key: string; emoji: string; label: string }> {
   return SESSION_CATEGORIES.map(({ key, emoji, label }) => ({ key, emoji, label }));
 }
@@ -122,7 +127,7 @@ function cleanSummary(v: unknown): string | null {
 function cleanCategory(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const k = v.trim().toLowerCase();
-  return BY_KEY.has(k) ? k : null;
+  return CATEGORIES_IN_USE.some((c) => c.key === k) ? k : null;
 }
 
 /** Read the model's reply: {"title","summary","category"}, fenced or with text around it, or an old one-line summary. */

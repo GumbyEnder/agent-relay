@@ -83,11 +83,11 @@ test("a mode that can't be read, or a turn already kept to one model, asks nobod
 
 test("outside Lockdown the model still names it, over what was there", async () => {
   asked = [];
-  answer = () => Response.json({ model: "labels", choices: [{ message: { content: '{"title":"Meeting budget","summary":"What it costs.","category":"money"}' }, finish_reason: "stop" }] });
+  answer = () => Response.json({ model: "labels", choices: [{ message: { content: '{"title":"Meeting budget","summary":"What it costs.","category":"research"}' }, finish_reason: "stop" }] });
   for (const mode of ["advocate", "open", undefined]) {
     const session = { title: "Team meeting", summary: "Old line.", category: "plans", summary_messages: 2 };
     await summarizeSessionNow(fake({ mode, session, messages: talk }), "s", "u");
-    assert.deepEqual(session, { title: "Meeting budget", summary: "What it costs.", category: "money", summary_messages: 4 });
+    assert.deepEqual(session, { title: "Meeting budget", summary: "What it costs.", category: "research", summary_messages: 4 });
   }
   assert.deepEqual(asked.map((a) => a.model), ["labels", "labels", "labels"]);
 });

@@ -13,12 +13,14 @@
  *                               off the critical path, refresh every N messages,
  *                               and fall back to the owner's own opening line so
  *                               a row is never blank. In Lockdown no model is asked:
- *                               the labels come from the person's own words.
+ *                               the labels come from the person's own words. The same
+ *                               in every mode when those words name something private.
  */
 
 import { chatCompletion, sameModelOnly } from "./llm";
 import { lockdownNow } from "./lockdown";
-import { SESSION_CATEGORIES, categorize, parseSummaryReply } from "./sessionCategories";
+import { namesPrivate } from "./privacySort";
+import { CATEGORIES_IN_USE, categorize, categoryOf, parseSummaryReply } from "./sessionCategories";
 
 const SUMMARY_MODEL = process.env.BZ_SUMMARY_MODEL?.trim() || "google/gemini-3.1-flash-lite";
 const MAX_WORDS = 30;
@@ -103,13 +105,17 @@ export async function summarizeSessionNow(
   }
   const keepTitle = keepTitleLine(currentTitle);
 
-  const keys = SESSION_CATEGORIES.map((c) => `${c.key} (${c.label})`).join(", ");
+  const keys = CATEGORIES_IN_USE.map((c) => `${c.key} (${c.label})`).join(", ");
   let parsed: ReturnType<typeof parseSummaryReply> = { title: null, summary: null, category: null };
   // Asked right before the call, not when the turn began: Lockdown switched on during a long answer
   // counts here. Then the labels a conversation already has stay, and a missing one is filled from
   // the person's own words below. The message count still moves, or this would run on every message.
   const wordsOnly = sameModelOnly() || (await lockdownNow(sql, userId));
-  if (wordsOnly) parsed = { title: null, ...kept };
+  const said = chronological.filter((m) => m.role === "user").map((m) => String(m.content));
+  // Something private: no model writes a line about it, in any mode, and its topic is plain Chat.
+  // Its name counts too, because the model is shown it.
+  if ([currentTitle, ...said].some((t) => namesPrivate(t))) parsed = { title: null, summary: kept.summary, category: kept.category ?? categoryOf(null).key };
+  else if (wordsOnly) parsed = { title: null, ...kept };
   else try {
     const raw = await chatCompletion(
       [
@@ -138,11 +144,9 @@ export async function summarizeSessionNow(
   if (!value) return null;
 
   // The category: the model's pick, else the keywords in what the person said plus the summary.
-  const category =
-    parsed.category ||
-    categorize(
-      chronological.filter((m) => m.role === "user").map((m) => String(m.content)).join("\n") + "\n" + value,
-    );
+  // One given before it was retired stays: nothing already labelled is changed.
+  const before = categoryOf(kept.category);
+  const category = before.retired ? before.key : parsed.category || categorize(said.join("\n") + "\n" + value);
 
   // The title follows the conversation: the model's short name for it as it stands now. Without
   // one, an unnamed conversation gets the owner's opening words (a row called "New session" is

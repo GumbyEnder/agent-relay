@@ -14,7 +14,7 @@
  */
 import type { Sql } from "@/lib/db";
 import { COLORS, CREATURES, createAgentWithJob, type Agent, type AgentTurn } from "./agents";
-import { cleanPath, domainsForJob, purposeById, slug, subjectById, subjectOf, GENERAL } from "./brainMap";
+import { cleanPath, domainsForJob, purposeById, slug, subjectById, subjectOfJob, GENERAL } from "./brainMap";
 
 /** At most this many agents made in one turn ("make me three agents" makes two, then says so). */
 export const MAKE_AGENT_MAX_PER_TURN = 2;
@@ -84,7 +84,7 @@ export function domainsFromSubjects(subjects: unknown, job: string): string[] {
   for (const raw of Array.isArray(subjects) ? subjects.slice(0, 6) : []) {
     const text = String(raw ?? "").trim();
     if (!text) continue;
-    const known = subjectById(slug(text)) ?? subjectById(subjectOf(text));
+    const known = subjectById(slug(text)) ?? subjectById(subjectOfJob(text));
     const id = known && known.id !== GENERAL.id ? known.id : slug(text);
     add(cleanPath(`knowledge/${id}`));
     if (purposeById(id)) add(cleanPath(`systems/skills/${id}`));
