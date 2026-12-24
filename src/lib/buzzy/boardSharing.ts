@@ -35,7 +35,8 @@ import { getWhiteboard, ownsBoard, SCRATCH_BOARD } from "./whiteboards";
 
 export interface Way { on: boolean; since: string; can: boolean; says: string; ask: string; all?: true; url?: string }
 
-const iso = (v: unknown) => (v ? new Date(String(v)).toISOString() : "");
+// A Date stays itself: through String() it would lose its milliseconds.
+const iso = (v: unknown) => (v ? (v instanceof Date ? v : new Date(String(v))).toISOString() : "");
 const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 /** Said in the window and held true by test-sweep-board-sharing.ts. */

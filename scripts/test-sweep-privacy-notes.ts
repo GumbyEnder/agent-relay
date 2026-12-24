@@ -17,6 +17,7 @@ const { getSql, getPglite } = await import("../src/lib/db");
 const { AI_TERMS, termsFor } = await import("../src/lib/buzzy/aiTerms");
 const { gotIt, MOST_NOTES, noteForKey, notesFor, privacyNotesRoute } = await import("../src/lib/buzzy/privacyNotes");
 const { setMode } = await import("../src/lib/buzzy/openBoards");
+const { boardSharingRoute } = await import("../src/lib/buzzy/boardSharing");
 const { pageShareRoute } = await import("../src/lib/buzzy/pageShare");
 
 let failed = 0;
@@ -131,6 +132,28 @@ await setMode(sql, "ana", { mode: "open", confirm: true }, WEB);
 check("Open switched on again later is said again", (await ids("ana", "s_ana")).includes("open"));
 await pageShareRoute(sql, "ana", "DELETE", (share.body.share as { id: string }).id, new URLSearchParams(), {}, WEB);
 check("a link that is off is not mentioned", !(await ids("ana", "s_ana")).includes("link"));
+
+// ── 4b. one board, shared with the world on its own ──────────────────────
+await conversation("wim", "s_wim");
+await wrote("wim", "s_wim", "Hello");
+await sql`INSERT INTO buzzy_whiteboards (user_id, session_id, state, card_count) VALUES ('wim', 's_wim', ${JSON.stringify({ v: 1, cards: [{ id: "c1", kind: "note", title: "Prices", body: "From 200", x: 0, y: 0, w: 200, h: 100 }], links: [] })}::jsonb, 1)`;
+check("a board nobody shared: nothing to say", !(await ids("wim", "s_wim")).includes("world"));
+const put = (body: Record<string, unknown>) => boardSharingRoute(sql, "wim", "PUT", "s_wim", body, undefined, WEB);
+const worldOn = await put({ world: true, confirm: true });
+check("(it is shared with the world)", worldOn.status === 200, JSON.stringify(worldOn.body));
+const world = (await notesFor(sql, "wim", "s_wim", WEB, nothing)).find((n) => n.id === "world");
+check("shared with the world: said on that board, with where to stop it", !!world && /Everyone signed in to BeeZilla can see this board/.test(world.body) && /Press Share on the board/.test(world.fix) && !!Date.parse(world.at), JSON.stringify(world));
+check("only on that board, and only to its owner", !(await ids("wim", "s_other")).includes("world") && !(await ids("ben", "s_wim")).includes("world"));
+await gotIt(sql, "wim", "world", "s_wim", WEB, nothing);
+check("Got it", !(await ids("wim", "s_wim")).includes("world"));
+await put({ world: false });
+await new Promise((r) => setTimeout(r, 20));
+await put({ world: true, confirm: true });
+check("shared again later is said again", (await ids("wim", "s_wim")).includes("world"));
+await setMode(sql, "wim", { mode: "open", confirm: true }, WEB);
+check("in Open the wider note says it, once", (await ids("wim", "s_wim")).join() === "open");
+await setMode(sql, "wim", { mode: "lockdown" }, WEB);
+check("Lockdown stops it, and the note with it", !(await ids("wim", "s_wim")).includes("world"));
 
 // ── 5. what looks private ────────────────────────────────────────────────
 await conversation("eva", "s_eva");

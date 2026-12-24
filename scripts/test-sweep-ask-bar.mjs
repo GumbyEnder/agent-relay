@@ -148,6 +148,8 @@ for (const page of ["landing", "login", "join", "shared", "getting-started", "de
 {
   const w = await open([simple], { url: "https://bz.test/buzzy/privacy", html: PAGE + '<main id="pvPage"><section id="asks"></section></main>' });
   check("not on Privacy and approvals, which lists them itself", !w.bar());
+  const h = await open([simple], { url: "https://bz.test/buzzy/hive", html: PAGE + '<main id="hive"><section id="hvAsks"></section></main>' });
+  check("nor on the Hive page, which lists them too", !h.bar());
 }
 // ── when things go wrong ─────────────────────────────────────────────────
 {

@@ -58,7 +58,7 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 let browser;
 try {
   const { chromium } = await import("playwright");
-  browser = process.env.CDP_URL ? await chromium.connectOverCDP(process.env.CDP_URL) : await chromium.launch({ headless: true });
+  browser = process.env.CDP_URL ? await chromium.connectOverCDP(process.env.CDP_URL) : await chromium.launch({ headless: true, args: ["--no-sandbox"] });
 } catch (e) {
   console.error("probe-ask-bar: no browser to run this with (" + String(e.message).split("\n")[0] + ")");
   server.close();
@@ -105,7 +105,7 @@ for (const width of [360, 390, 430, 1366]) {
   const shot = async (name, fullPage = false) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${width}-${name}.png`), fullPage }); };
   const fresh = async (options, to) => {
     made = madeUp(options);
-    await page.goto(origin + "/buzzy/library", { waitUntil: "domcontentloaded" });
+    await page.goto(origin + "/buzzy/nav.css");   // any address of this origin will do to reach its storage
     await page.evaluate(() => localStorage.removeItem("bz.asks"));
     await page.goto(origin + to, { waitUntil: "load" });
     await page.waitForSelector("#bzHead", { timeout: 20_000 });

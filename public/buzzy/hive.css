@@ -107,6 +107,7 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
 .hv-said b { display: flex; align-items: center; gap: 10px; font-size: 1.25rem; }
 .hv-said b svg { width: 26px; height: 26px; }
 .hv-said p { margin-top: 8px; color: #E2E2E2; overflow-wrap: anywhere; }
+.hv-said a { display: inline-flex; align-items: center; min-height: 44px; color: #fff; font-weight: 700; text-underline-offset: 4px; }
 
 /* ── 3. The honeycomb ──
    hive.js packs the cells and says where each one goes (--x, --y) and how high it all is (--tall), in
@@ -295,6 +296,9 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-
   .hv-ask h3 { font-size: 1.3rem; }
   .hv-acts { grid-template-columns: minmax(0, 1fr); }
   .hv-find { flex-wrap: wrap; }
+  /* Side by side, each in two lines if it must: on two rows they would no longer read as one choice. */
+  .hv-switch { margin-inline-end: 0; flex-wrap: nowrap; }
+  .hv-switch > .btn { flex: 1 1 0; min-width: 0; }
   .hv-find input { flex-basis: 100%; }
   .hv-skill { grid-template-columns: minmax(0, 1fr); padding: 0 18px 16px; }
   .hv-skill-open { padding: 16px 0 12px; }

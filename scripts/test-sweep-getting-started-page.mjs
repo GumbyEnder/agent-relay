@@ -169,7 +169,7 @@ const START = "/api/buzzy/getting-started", MODE = "/api/buzzy/privacy", SHARE =
   const p = await open({ step: "mode", heard: { "put me on open": { ok: true, choice: { do: "mode", pick: "open" }, says: "Open asks you something first." } } });
   await p.say("put me on open");
   check("said out loud, Open only opens its question", p.q(".gs-ask").textContent.includes("Everyone will see your boards.") && p.sent("PUT", MODE).length === 0 && p.log().at(-1) === "Open asks you something first.");
-  p.q(".gs-ask").fire("keydown", { key: "Escape" }); await tick();
+  p.listeners.keydown[0]({ key: "Escape", defaultPrevented: false, preventDefault() {} }); await tick();
   check("Esc is Not now", !p.q(".gs-ask") && p.sent("PUT", MODE).length === 0);
   await p.press('[data-mode="open"]');
   await p.press(".gs-yes");
@@ -246,7 +246,7 @@ const START = "/api/buzzy/getting-started", MODE = "/api/buzzy/privacy", SHARE =
   const p = await open();
   p.root.remove();
   p.listeners["bz:page"][0]();
-  check("left behind, it listens to nothing any more", p.listeners["bz:page"].length === 0);
+  check("left behind, it listens to nothing any more", p.listeners["bz:page"].length === 0 && p.listeners.keydown.length === 0);
 }
 
 // ── the connected ">" buttons ────────────────────────────────────────────

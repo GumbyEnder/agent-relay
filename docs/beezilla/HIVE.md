@@ -199,10 +199,13 @@ GET  /hive                    { on, off: null | "lockdown" | "not_chosen" | "pau
                                 hive: { needs, haves, talking, done }, honey: { wallet, held, earned, spent },
                                 goals: Goal[], talks: TalkLine[], skills: n }
 GET  /hive/talks/<id>         { talk: TalkLine & { card: Card, messages: [{ seq, from: "you" | "them" | "hive", kind, say, offer? }], deal: { state, says } | null } }
-GET  /hive/around?side=&topic=&q=&page=   { cards: Card[], more }      looking around, as nobody
-POST /hive/goals              { side: "need" | "have", words, honey?, free?, swap? } → { goal, ask? }   the person asks for it themselves
+                                `say` is never empty, and `offer` is a sentence ("You get … for 12 Honey Drops."), not the terms themselves
+GET  /hive/around?side=&topic=&q=&page=   { cards: (Card & { yours: boolean })[], more }      looking around, as nobody; `yours`: this person put it up
+POST /hive/goals              { side: "need" | "have", words, honey?, free?, swap? } → { goal, ask: Ask id | null, says }   the person asks for it themselves:
+                                a need goes up at once, in general words without a name (that press was their yes, so `ask` is null);
+                                something they have is written down first, and `ask` is the question that shows it before it is offered
 POST /hive/goals/<id>/stop    → { goal }
-POST /hive/cards/<card>/ask   { words? } → { goal, ask? }              "ask about this one"
+POST /hive/cards/<card>/ask   → { goal, says }                         "ask about this one": BeeZilla writes to them at once
 GET  /hive/keys               { keys: [{ id, name, hint, createdAt, lastUsedOn }] }     keys for the person's other agents
 POST /hive/keys               { name } → { key, id }                   the key is shown once
 DELETE /hive/keys/<id>

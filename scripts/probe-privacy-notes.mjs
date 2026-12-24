@@ -22,7 +22,7 @@
 //   BZ_PROBE_CDP=<addr>  drive that browser instead of starting one
 //   BZ_PROBE_FILES=1     the page's scripts and styles from this checkout, without a rebuild
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -81,6 +81,13 @@ const finish = async (code) => {
 };
 process.on("unhandledRejection", (e) => { console.log("FAIL  the check itself stopped: " + (e?.stack || e)); void finish(1); });
 
+if (!existsSync(join(ROOT, ".output/server/index.mjs"))) { console.error("no .output/server/index.mjs: run `npm run build` first"); await finish(1); }
+// PGlite's engine is not in the bundle, and a build makes .output new: without it the first question to the database fails.
+mkdirSync(join(ROOT, ".output/server/_libs"), { recursive: true });
+for (const f of ["pglite.data", "pglite.wasm", "initdb.wasm"]) {
+  const src = join(ROOT, "node_modules/@electric-sql/pglite/dist", f);
+  if (existsSync(src)) copyFileSync(src, join(ROOT, ".output/server/_libs", f));
+}
 start(["scripts/stand-in-model.mjs", "--port", String(modelPort), "--delay", "150"], {});
 const app = start([".output/server/index.mjs"], {
   NODE_ENV: "production", PORT: String(port), NITRO_PORT: String(port), HOST: "127.0.0.1",
@@ -112,8 +119,7 @@ async function signIn(name) {
   return { cookie, api };
 }
 
-const EXE = process.env.BZ_PROBE_CHROME || (existsSync("/opt/pw-browsers/chromium") ? "/opt/pw-browsers/chromium" : undefined);
-browser = process.env.BZ_PROBE_CDP ? await chromium.connectOverCDP(process.env.BZ_PROBE_CDP) : await chromium.launch({ executablePath: EXE, args: ["--no-sandbox"] });
+browser = process.env.BZ_PROBE_CDP ? await chromium.connectOverCDP(process.env.BZ_PROBE_CDP) : await chromium.launch({ executablePath: process.env.BZ_PROBE_CHROME || undefined, args: ["--no-sandbox"] });
 async function open(person, width, height) {
   const phone = width < 600;
   const context = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone });
@@ -284,24 +290,27 @@ check("another reply does not bring it back", (await look(page)).notes.length ==
 
 // ── E. Lockdown ──────────────────────────────────────────────────────────
 console.log("E. The mode");
-await page.click("#privacyBtn");
-await page.click('#privacyPop [data-mode="lockdown"]');
-await page.click("#privacyClose");
+// The mode is one main setting and not on the board, so its button is out of sight while the board is open. It is
+// pressed there all the same when somebody says "put me on lockdown" (pilot.js), and here it is pressed that way.
+const mode = (m) => page.evaluate((to) => {
+  document.querySelector("#privacyBtn").click();
+  document.querySelector(`#privacyPop [data-mode="${to}"]`).click();
+  document.querySelector("#privacyClose").click();
+}, m);
+await mode("lockdown");
 await noteThere(page, "Your AI is outside Lockdown");
 v = await look(page);
 await shot(page, "6-lockdown-1366");
 check("Lockdown says where it stops, and names the company", /What you write to your AI still goes to Google\./.test(v.notes[0].words), v.notes[0].words);
 check("on the website it does not promise to keep things out of the cloud", !/cloud/i.test(v.notes[0].words), v.notes[0].words);
-await page.click("#privacyBtn");
-await page.click('#privacyPop [data-mode="advocate"]');
-await page.click("#privacyClose");
+await mode("advocate");
 check("back in Advocate it is gone at once", (await look(page)).notes.length === 0);
 
 // ── F. two at once ───────────────────────────────────────────────────────
 console.log("F. Two at once");
 const two = [
   { id: "private:" + session, title: "This looks private", body: "It goes to Google to be answered. It stays out of what BeeZilla keeps and does on its own.", fix: "Use the BeeZilla app on your computer, with an AI that runs there, such as Ollama. Then what you write is answered on your own computer.", more: { label: "Get the BeeZilla app", href: "/buzzy/download" }, at: "2026-12-24T00:00:00.000Z" },
-  { id: "link", title: "Shared by link", body: "Anyone with the link can read this board and this conversation, as they were when you shared them.", fix: "Press Copy page link, then Stop sharing. The link stops working and the copy is deleted.", at: "2026-12-24T00:00:00.000Z" },
+  { id: "link", title: "Shared by link", body: "Anyone with the link can read this board and this conversation, as they were when you shared them.", fix: "Press Share on the board. Under By link, press See the link, then Stop sharing. The link stops working and the copy is deleted.", at: "2026-12-24T00:00:00.000Z" },
 ];
 const pretend = (p) => p.route(/\/api\/buzzy\/privacy-notes\?/, (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, notes: two }) }));
 await pretend(page);

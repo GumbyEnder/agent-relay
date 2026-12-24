@@ -559,9 +559,9 @@
     setTimeout(function () { if (page.isConnected && !saving) { loadMode(); loadShare(); } }, 1500);
   });
   here("bz:asks", loadAsks);
-  // Esc is "Not now" on the question before Open.
-  page.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape" || openAsk.hidden) return;
+  // Esc is "Not now" on the question before Open, also after a press beside it took the keyboard out of the page.
+  here("keydown", function (e) {
+    if (e.key !== "Escape" || e.defaultPrevented || openAsk.hidden) return;
     e.preventDefault();
     answerOpen(false);
   });

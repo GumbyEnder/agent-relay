@@ -280,6 +280,7 @@ for (const [kind, [says, more, act, sections]] of Object.entries(SAYS)) {
 { // the questions
   const p = await page("busy"), card = (id) => p.$(`#hvAskList [data-ask="${id}"]`);
   ok(card("a_pay").textContent.includes("What others will see") && card("a_pay").textContent.includes("Yes, twelve Honey Drops is fine. Please put it in.") && card("a_pay").textContent.includes("12 Honey Drops") && card("a_pay").querySelector(".hv-risk").attrs["aria-label"] === "Risk 5 of 10, some risk", "a question shows the exact words, the price and the risk as a number and a word");
+  ok(card("a_pay").querySelector(".hv-risk").title === "1 means nobody could learn anything about you from it, and 10 means it is private.", "what the number means is the server's own sentence", card("a_pay").querySelector(".hv-risk").title);
   ok(p.button("Always yes to this kind", card("a_pay")) && !p.button("Just this once", card("a_pay")) && p.button("Just this once", card("a_contract")) && !p.button("Always yes", card("a_contract")), "the small third button is the one that fits the risk");
   await p.press("Yes, ask", card("a_contract"));
   ok(p.asked("POST", "approvals/a_contract")[0].body.answer === "yes" && card("a_contract").textContent.includes("It's on the Hive now.") && card("a_contract").textContent.includes("won't ask about this kind again") && !p.button("Yes", card("a_contract")), "Yes shows what came of it, in place", card("a_contract").textContent);

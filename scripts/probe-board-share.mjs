@@ -136,7 +136,8 @@ for (const [width, height] of [[360, 780], [390, 844], [430, 932], [1024, 768], 
     check(say("More is on the screen, on top"), m.l >= 0 && m.t >= 0 && m.r <= width && m.b <= height && m.top, m);
     check(say("a plain list, 44px a row"), m.items.includes("Sketch") && m.items.includes("Publish") && m.tall && m.square && m.left === 1, m);
     await shot("more");
-    await page.mouse.click(5, height - 5);
+    // On the page itself, not on whatever happens to be at some point of it (the agents' strip, a card).
+    await page.evaluate(() => { for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) document.body.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true })); });
     check(say("a press beside it leaves it open"), await menu.isVisible());
     await page.keyboard.press("Escape");
     check(say("Esc closes it"), (await menu.count()) === 0);

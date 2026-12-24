@@ -6,7 +6,7 @@
 //        node scripts/probe-hive-page.mjs --serve [port]  just the page with the made-up Hive, to look at
 //                                                         (/buzzy/hive?world=busy|empty|paused|… )
 //   SHOTS=<folder>             keep a picture of every state at every width
-//   BZ_PROBE_CHROMIUM=<file>   which browser to start (default: the machine's, else Playwright's own)
+//   BZ_PROBE_CHROMIUM=<file>   which browser to start (default: Playwright's own)
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import http from "node:http";
@@ -259,7 +259,7 @@ export async function answer(w, method, path, query, body) {
     return { status: 201, body: { ok: true, goal, says: "I'm on it. I wrote to them." } };
   }
 
-  if (rest === "approvals" && method === "GET") return { ok: true, waiting: w.asks, done: [], rules: [], upTo: 0, scale: "1 means nobody could learn anything about you from it. 10 means private." };
+  if (rest === "approvals" && method === "GET") return { ok: true, waiting: w.asks, done: [], rules: [], upTo: 0, scale: { says: "1 means nobody could learn anything about you from it, and 10 means it is private.", words: { 1: "harmless", 10: "private" } } };
   m = /^approvals\/([^/]+)$/.exec(rest);
   if (m && method === "POST") {
     const a = w.asks.find((x) => x.id === m[1]);
@@ -337,8 +337,7 @@ export async function serve({ now, port = 0 }) {
 
 export async function browser() {
   const { chromium } = require("playwright");
-  const here = process.env.BZ_PROBE_CHROMIUM || (existsSync("/opt/pw-browsers/chromium") ? "/opt/pw-browsers/chromium" : "");
-  return chromium.launch({ headless: true, ...(here ? { executablePath: here } : {}) });
+  return chromium.launch({ headless: true, executablePath: process.env.BZ_PROBE_CHROMIUM || undefined, args: ["--no-sandbox"] });
 }
 
 async function main() {
@@ -395,7 +394,8 @@ async function main() {
     return out;
   });
   try {
-    for (const w of [360, 390, 430, 1024, 1366]) for (const kind of WORLDS) {
+    // Every state on the smallest phone and on a laptop; between those, the ones with the most on them.
+    for (const w of [360, 390, 430, 1024, 1366]) for (const kind of w === 360 || w === 1366 ? WORLDS : ["busy", "many", "not_chosen"]) {
       const p = await open(kind, w), m = await measure(p.page);
       ok(m.side <= 0 && !m.small.length && !m.low.length && !m.off.length && !m.cells.length && !m.cut.length && !p.errors.length, `${w} ${kind}: nothing small, cut off or sideways`, { ...m, errors: p.errors });
       await p.page.evaluate(() => scrollTo(0, 0));

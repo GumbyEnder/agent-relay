@@ -328,16 +328,20 @@
     return el("button.gs-pick", { "aria-pressed": String(!!on), on: press }, face(pic), el("span", el("b", name), says), icon("tick", "gs-tick"));
   }
   function openQuestion() {
-    function no() { S.asking = false; draw(false); focusOn('.gs-modes [data-mode="open"]'); }
     var box = el("div.gs-ask", { role: "group", "aria-labelledby": "gsAsk" },
       el("h3", { id: "gsAsk", tabindex: "-1" }, "Share your boards with everyone?"),
       el("p", S.confirm || "Everyone signed in to BeeZilla will be able to see your boards and what is on them."),
       el("div.gs-foot",
         el("button.gs-go.gs-yes", { on: function () { told(saveMode({ mode: "open", confirm: true })); } }, "Yes, share my boards"),
-        el("button.gs-side", { on: no }, "Not now")));
-    box.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.preventDefault(); no(); } });
+        el("button.gs-side", { on: notOpen }, "Not now")));
     return box;
   }
+  function notOpen() { S.asking = false; draw(false); focusOn('.gs-modes [data-mode="open"]'); }
+  // Esc is "Not now", also after a press beside the question took the keyboard out of it.
+  function esc(e) {
+    if (alive() && e.key === "Escape" && !e.defaultPrevented && S.asking && stepId() === "mode") { e.preventDefault(); notOpen(); }
+  }
+  window.addEventListener("keydown", esc);
   function comb() {
     var cells = [["bee-sky", "114-2290"], ["frog", "307-5518"], null, ["bunny-pink", "840-1163"], ["bull-blue", "226-9047"], ["monkey-orange", "591-3380"], "you", null, ["frog-green", "473-6625"]];
     return el("ul.gs-comb", { role: "img", "aria-label": "A honeycomb: your BeeZilla among other people’s, each with a number instead of a name, and honey between them." }, cells.map(function (c) {
@@ -638,6 +642,7 @@
   window.addEventListener("bz:page", function gone() {
     if (alive()) return;
     window.removeEventListener("bz:page", gone);
+    window.removeEventListener("keydown", esc);
     stopMic();
   });
 
