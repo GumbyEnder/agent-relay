@@ -7,12 +7,15 @@
 // the hexagon button 3 times as tall (57px → 176px) while the box showed 6 lines.
 //
 // This drives a real browser against a running build and holds the page to:
-//   1. The Talk button, the paper clip and privacy keep the height of ONE line of the box
-//      for every length of text (typed line by line, pasted whole, pasted huge), and sit
-//      level with the box's top.
+//   1. The Talk button keeps the height of ONE line of the box for every length of text
+//      (typed line by line, pasted whole, pasted huge) and sits level with the box's top;
+//      the clip, See board and privacy go under the box, all one height (owner,
+//      2026-12-23: "When you click into the box, it should naturally open up to 2 lines
+//      minimum, moving the other buttons below. All the other buttons below got to be the
+//      same height").
 //   2. The box grows by itself, never past its limit (38% of the window, 30% on the board's
 //      top edge), then scrolls; the whole bar stays inside the window.
-//   3. Clearing the box puts every size back exactly where it started.
+//   3. Clearing the box and leaving it puts every size back exactly where it started.
 //   4. The limit follows the window's height.
 //   5. A long text typed on the page and carried onto the board (See board) is fitted again
 //      in the board's narrower top edge, and the title and buttons beside it stay level
@@ -78,6 +81,7 @@ const PARA = "Here is a paragraph that I copied from an email thread and pasted 
 const LONG = Array.from({ length: 40 }, (_, i) => `Line ${i + 1}: ` + PARA).join("\n");
 const HUGE = Array.from({ length: 400 }, (_, i) => `Row ${i + 1}: ` + PARA).join("\n");
 
+const BUTTON = 32;   // the one button (buttons.css); 44 on a phone
 async function open(viewport) {
   const context = await browser.newContext({ viewport });
   await context.addCookies([{
@@ -124,6 +128,12 @@ const paste = async (page, text) => {
   await page.keyboard.insertText(text);   // what a paste does: one input event with all the text
   await page.waitForTimeout(250);
 };
+// The box closes with a short animation: on a busy machine 350ms is not always past it.
+const leave = async (page) => {
+  await page.evaluate(() => document.activeElement.blur());
+  await page.waitForTimeout(350);
+  await page.waitForFunction(() => !document.getElementById("chatInput").getAnimations().length, null, { timeout: 10000 });
+};
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` }); };
 
 // ── 1–4: the page's Talk bar, desktop ───────────────────────────────────────────────────
@@ -133,7 +143,7 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `$
   check("the bar starts as one line", empty.field.h < 70 && !empty.grown, JSON.stringify(empty.field));
 
   // typed line by line: the button never changes, the box grows a line at a time
-  let btnMoved = "", prev = empty.field.h, monotone = true, topLevel = true;
+  let btnMoved = "", prev = empty.field.h, monotone = true, topLevel = true, under = true;
   await page.focus("#chatInput");
   for (let i = 1; i <= 14; i++) {
     await page.keyboard.insertText("A line of words " + i);
@@ -142,18 +152,20 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `$
     if (!near(g.btn.h, empty.btn.h) || !near(g.btn.w, empty.btn.w) || !near(g.btn.y, empty.btn.y)) btnMoved += ` line ${i}: ${g.btn.w}x${g.btn.h}@${g.btn.y}`;
     if (g.field.h + 0.75 < prev) monotone = false;
     prev = g.field.h;
-    if (!near(g.btn.y, g.field.y) || !near(g.extras.y, g.field.y)) topLevel = false;
+    if (!near(g.btn.y, g.field.y)) topLevel = false;
+    if (g.extras.y < g.field.b - 1 || !near(g.extras.h, BUTTON)) under = false;
   }
   check("typing line by line never changes the Talk button's size or place" + (btnMoved ? " (" + btnMoved + ")" : ""), btnMoved === "");
   check("the box only gets taller while lines are added", monotone);
-  check("the button and the paper clip stay level with the top of the box", topLevel);
+  check("the button stays level with the top of the box", topLevel);
+  check("the clip, See board and privacy stay under it, one row of one height", under);
 
   // a long paste
   await paste(page, LONG);
   const long = await geometry(page);
   await shot(page, "talk-box-long");
   check("a 40-line paste leaves the button exactly as tall as one line", near(long.btn.h, empty.btn.h) && near(long.btn.w, empty.btn.w), `${long.btn.w}x${long.btn.h} vs ${empty.btn.w}x${empty.btn.h}`);
-  check("…and the paper clip row too", near(long.extras.h, empty.extras.h) && near(long.extras.y, empty.btn.y));
+  check("…and the row under the box too", near(long.extras.h, BUTTON) && long.extras.y >= long.field.b - 1, JSON.stringify(long.extras));
   check("…the Send arrow stays on the first line", long.send && long.send.y + long.send.h <= long.btn.b + 1, JSON.stringify(long.send));
   check("the box grew well past one line", long.field.h > empty.field.h * 4, `${long.field.h} vs ${empty.field.h}`);
   check("the box stops at its limit (38% of the window) and scrolls", long.input.h <= long.maxPx + 32 && long.scrolls, `${long.input.h} vs max ${long.maxPx}`);
@@ -179,10 +191,13 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `$
   await page.setViewportSize({ width: 1366, height: 800 });
   await page.waitForTimeout(250);
 
-  // 3. clear: everything back where it started
+  // 3. clear: two lines while you are still in it, everything back where it started once you leave
   await paste(page, "");
+  const inIt = await geometry(page);
+  check("cleared, and still in the box: it stays open at two lines", near(inIt.input.h, 2 * 25.6 + 30.4, 14) && inIt.input.h > empty.input.h + 12, `${inIt.input.h} vs ${empty.input.h}`);
+  await leave(page);
   const cleared = await geometry(page);
-  check("clearing the box puts the bar back exactly as it was", near(cleared.bar.h, empty.bar.h) && near(cleared.field.h, empty.field.h) && near(cleared.btn.h, empty.btn.h) && !cleared.grown, `${cleared.bar.h} vs ${empty.bar.h}`);
+  check("clearing the box and leaving it puts the bar back exactly as it was", near(cleared.bar.h, empty.bar.h) && near(cleared.field.h, empty.field.h) && near(cleared.btn.h, empty.btn.h) && !cleared.grown, `${cleared.bar.h} vs ${empty.bar.h}`);
 
   // 5. carried onto the board: typed on the page, then See board
   await paste(page, LONG);
@@ -201,7 +216,7 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `$
   check("on the board the bar is a square-cornered box too", await page.evaluate(() => parseFloat(getComputedStyle(document.getElementById("talkBar")).borderTopLeftRadius) === 0));
   await paste(page, "");
   const dockClear = await geometry(page);
-  check("on the board, clearing it puts the one-line bar back", !dockClear.grown && near(dockClear.btn.h, dock.btn.h) && dockClear.field.h < 60, `${dockClear.field.h}`);
+  check("on the board, clearing it puts the two-line box back", near(dockClear.btn.h, dock.btn.h) && dockClear.field.h > 60 && dockClear.field.h < 84, `${dockClear.field.h}`);
   check("no script errors", errors.length === 0, errors.join(" | "));
   await context.close();
 }
@@ -218,9 +233,31 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `$
   check("phone: the box grows and stops at its limit", long.field.h > empty.field.h * 3 && long.input.h <= long.maxPx + 28 && long.scrolls, `${long.input.h} vs ${long.maxPx}`);
   check("phone: the paper clip row sits under the box, whole", long.extras.y >= long.field.b - 1 && long.extras.h > 20);
   await paste(page, "");
+  await leave(page);
   const cleared = await geometry(page);
-  check("phone: clearing puts the bar back", near(cleared.bar.h, empty.bar.h) && !cleared.grown, `${cleared.bar.h} vs ${empty.bar.h}`);
+  check("phone: clearing it and leaving puts the bar back", near(cleared.bar.h, empty.bar.h) && !cleared.grown, `${cleared.bar.h} vs ${empty.bar.h}`);
   check("phone: no script errors", errors.length === 0, errors.join(" | "));
+  await context.close();
+}
+
+// ── 7: pressing into the box, on a computer and on a phone ────────────────────────────────
+for (const [where, size] of [["desktop", { width: 1366, height: 800 }], ["phone", { width: 390, height: 844 }]]) {
+  const { context, page, errors } = await open(size);
+  const rest = await geometry(page);
+  const order = await page.evaluate(() => [...document.querySelectorAll(".talk-extras button")].filter((b) => b.offsetWidth).map((b) => b.id || b.className));
+  check(`${where}: the clip, See board, privacy, in that order`, order.join(" ") === "paperToggle ob-see-board privacyBtn", order.join(" "));
+  await page.click("#chatInput");
+  await page.waitForTimeout(900);
+  const g = await geometry(page);
+  check(`${where}: a press in the box opens it to two lines`, g.input.h >= rest.input.h + 14, `${rest.input.h} -> ${g.input.h}`);
+  const row = await page.evaluate(() => {
+    const box = document.querySelector(".talk-field").getBoundingClientRect();
+    return [...document.querySelectorAll("#paperToggle, .ob-see-board, #privacyBtn, #obBoard .wb-tools .wb-btn")].filter((b) => b.offsetWidth)
+      .map((b) => { const r = b.getBoundingClientRect(); return { name: b.id || b.className, h: Math.round(r.height), under: r.top >= box.bottom - 1 }; });
+  });
+  check(`${where}: every other button is under it, and all are one height`, row.length >= 3 && row.every((b) => b.under && b.h === (where === "phone" ? 44 : BUTTON)), JSON.stringify(row));
+  await shot(page, "talk-box-pressed-" + where);
+  check(`${where}: no script errors`, errors.length === 0, errors.join(" | "));
   await context.close();
 }
 

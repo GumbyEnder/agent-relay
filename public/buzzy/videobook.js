@@ -298,14 +298,15 @@
   function mount(container, options) {
     options = options || {}; var timeline = options.timeline || null, audio = null, cache = {}, images = {}, pending = {}, failed = {}, sources = [];
     var playing = false, position = 0, started = 0, loading = false, error = null, destroyed = false, generation = 0, raf = 0;
+    var audioOnly = options.audioOnly === true;
     var cc = true; try { cc = localStorage.getItem("bz.vb.cc") !== "0"; } catch (_) { /* not available here */ }
     var wrapper = document.createElement("div"), canvas = document.createElement("canvas"), controls = document.createElement("div"), status = document.createElement("div"), chapters = document.createElement("div");
     styleOnce();
     wrapper.className = "bz-videobook" + (options.compact ? " bz-videobook-compact" : ""); canvas.width = options.compact ? 480 : 1280; canvas.height = options.compact ? 270 : 720;
-    canvas.style.cssText = "display:block;width:100%;height:auto;aspect-ratio:16/9;background:#0a0a0a"; canvas.setAttribute("aria-label", "Video book picture");
+    canvas.style.cssText = "display:block;width:100%;height:auto;aspect-ratio:16/9;background:#0a0a0a"; canvas.setAttribute("aria-label", audioOnly ? "Audiobook title" : "Video book picture");
     controls.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap"; status.setAttribute("role", "status");
     function button(label) { var b = document.createElement("button"); b.type = "button"; b.textContent = label; controls.appendChild(b); return b; }
-    var playButton = button("Play"), scrub = null, clock = document.createElement("span"), ccButton = null;
+    var playButton = button(audioOnly ? "Listen" : "Play"), scrub = null, clock = document.createElement("span"), ccButton = null;
     if (!options.compact) { scrub = document.createElement("input"); scrub.type = "range"; scrub.min = "0"; scrub.step = "0.01"; scrub.value = "0"; scrub.setAttribute("aria-label", "Position"); scrub.style.flex = "1"; controls.appendChild(scrub); }
     controls.appendChild(clock); if (!options.compact) ccButton = button("CC"); var fullButton = button("Full screen");
     wrapper.appendChild(canvas); wrapper.appendChild(controls); wrapper.appendChild(status); if (!options.compact) wrapper.appendChild(chapters); container.appendChild(wrapper);
@@ -317,7 +318,7 @@
       if (!timeline || destroyed) return; var time = now(), end = duration(timeline);
       drawFrame(canvas.getContext("2d"), timeline, images, time === end && end ? Math.max(0, end - 0.00001) : time, canvas.width, canvas.height, { captions: cc });
       clock.textContent = fmt(time) + " / " + fmt(end); if (scrub) { scrub.max = String(end); scrub.value = String(time); }
-      playButton.textContent = playing ? "Pause" : "Play"; if (ccButton) { ccButton.setAttribute("aria-pressed", String(cc)); ccButton.textContent = cc ? "CC on" : "CC off"; }
+      playButton.textContent = playing ? "Pause" : audioOnly ? "Listen" : "Play"; if (ccButton) { ccButton.setAttribute("aria-pressed", String(cc)); ccButton.textContent = cc ? "CC on" : "CC off"; }
       if (loading) status.textContent = status.dataset.loadingText || "Loading…";
       else if (error) status.textContent = error;
       else if (!timeline.complete && time >= end) status.textContent = "Still making the rest…";
@@ -377,7 +378,12 @@
       loading = true; status.textContent = "Loading…"; notify();
       load(options.timelineUrl || "/api/buzzy/video-books/" + encodeURIComponent(options.id) + "/timeline").then(function (t) { if (destroyed) return; loading = false; refresh(t); }).catch(function (e) { if (destroyed) return; loading = false; error = e.message; status.textContent = error; notify(); });
     }
-    return { play: play, pause: pause, seek: seek, refresh: refresh, destroy: function () { pause(); destroyed = true; Object.keys(images).forEach(function (id) { images[id].close(); }); if (audio) audio.close(); wrapper.remove(); }, get time() { return now(); }, get playing() { return playing; } };
+    function setAudioOnly(on) {
+      audioOnly = on === true;
+      canvas.setAttribute("aria-label", audioOnly ? "Audiobook title" : "Video book picture");
+      playButton.textContent = playing ? "Pause" : audioOnly ? "Listen" : "Play";
+    }
+    return { play: play, pause: pause, seek: seek, refresh: refresh, setAudioOnly: setAudioOnly, destroy: function () { pause(); destroyed = true; Object.keys(images).forEach(function (id) { images[id].close(); }); if (audio) audio.close(); wrapper.remove(); }, get time() { return now(); }, get playing() { return playing; } };
   }
   window.BeeZillaVideoBook = { mount: mount, load: load, vtt: vtt, drawFrame: drawFrame, exportAudio: exportAudio, exportMp4: exportMp4 };
 })();

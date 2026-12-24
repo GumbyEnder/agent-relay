@@ -8,7 +8,10 @@
  *   3. the cap is a rolling-24 h SUM over bz_usage scope 'mail', and an unreadable
  *      ledger refuses instead of passing with used = 0;
  *   4. delivery is off unless BZ_MAIL_DELIVERY=1;
- *   5. the gate does not itself send — no sendMail in the approval path.
+ *   5. the gate does not itself send — no sendMail in the approval path; the
+ *      sender (mailSender.ts) is reached only through the gate, and it refuses
+ *      with a named code instead of crashing when delivery is off or a
+ *      provider is not configured.
  *
  * Run: npx tsx scripts/test-mail-gate.ts
  */
@@ -142,10 +145,35 @@ const main = async () => {
   check("any other value is off", deliveryEnabled() === false);
   delete process.env.BZ_MAIL_DELIVERY;
 
+  // ── 6. the sender behind the gate (CR-42) ─────────────────────────────────
+  const { deliverOutboundMail } = await import("../src/lib/buzzy/mailSender");
+  delete process.env.RESEND_API_KEY;
+  delete process.env.SMTP_URL;
+  delete process.env.SMTP_HOST;
+
+  const offSend = await deliverOutboundMail({ to: "owner@example.com", subject: "test", text: "test" });
+  check(
+    "the sender refuses with delivery_off while the flag is off",
+    offSend.ok === false && offSend.code === "delivery_off" && /BZ_MAIL_DELIVERY/.test(String(offSend.error)),
+    offSend,
+  );
+
+  process.env.BZ_MAIL_DELIVERY = "1";
+  const unwired = await deliverOutboundMail({ to: "owner@example.com", subject: "test", text: "test" });
+  check(
+    "the flag on without a provider is a clear transport error, not a crash",
+    unwired.ok === false && unwired.code === "transport_not_configured" && /RESEND_API_KEY|SMTP_URL|SMTP_HOST/.test(String(unwired.error)),
+    unwired,
+  );
+  delete process.env.BZ_MAIL_DELIVERY;
+
   const chat = readFileSync(new URL("../src/lib/buzzy/chat.nitro.ts", import.meta.url), "utf8");
   check("the approval path imports no sender", !/sendMail\s*\(/.test(chat), "chat.nitro.ts calls sendMail");
   check("the approval path consults the gate", /mailGate\(/.test(chat), "no mailGate call");
   check("a share link is not gated as mail", /action\.kind === "email"/.test(chat), "kind check missing");
+  check("the approval path wires the gated sender", /deliverOutboundMail\(/.test(chat), "no deliverOutboundMail call");
+  check("a delivered send writes the usage ledger", /recordMailSent\(/.test(chat), "no recordMailSent call");
+  check("the receipt chain no longer ends at sender_not_wired", !/sender_not_wired/.test(chat), "sender_not_wired still present");
 
   console.log(failed === 0 ? `ok — ${passed} checks` : `${failed} check(s) failed, ${passed} passed`);
   if (failed > 0) process.exit(1);

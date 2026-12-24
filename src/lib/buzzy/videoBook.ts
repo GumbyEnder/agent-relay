@@ -40,7 +40,11 @@ export interface BookAsk {
 
 const SURE_WORDS: Array<[RegExp, BookFormat | null]> = [
   [/\bvideo[\s-]?books?\b/i, "videobook"],
-  [/\b(?:audio[\s-]?books?|audio\s+drama|radio\s+drama)\b/i, "audiobook"],
+  // An audio or radio drama is sound by nature. An "audiobook" is not: the owner means sound and
+  // pictures ("a fully functioning audiobook. Audio, visual, complete"), so it is a video book unless
+  // they ask for sound only (soundOnlyAsked).
+  [/\b(?:audio|radio)\s+(?:drama|play)\b/i, "audiobook"],
+  [/\baudio[\s-]?books?\b/i, "videobook"],
   [/\b(?:narrated|illustrated|animated)\s+(?:book|story|stories|history|chapter|bible)\b/i, "videobook"],
   [/\b(?:full|whole|entire|feature)[\s-]+(?:length\s+)?(?:movie|film)\b/i, "movie"],
   [/\b(?:documentary|docu-?series|mini-?series)\b/i, "videobook"],
@@ -53,6 +57,25 @@ const WATCH_OR_HEAR = /\b(?:video|watch|movie|film|audio|listen|narrat\w*|read(?
 /** "a video on the end of the Roman Republic" — a subject, not a scene to film: maybe a book. */
 const VIDEO_ON = /\b(?:a|an|the)\s+(?:long\s+|short\s+|full\s+)?(?:video|film|movie)\s+(?:on|about|covering|explaining|telling)\s+(.{6,})/i;
 
+/** Sound only, in their own words: "audio only", "just the audio", "no pictures" (never "no pictures of …"). */
+export function soundOnlyAsked(words: string): boolean {
+  const t = String(words ?? "").replace(/\s+/g, " ").replace(/’/g, "'");
+  // "audio only" and "radio drama" can also be what the book is ABOUT ("a video book about radio drama").
+  const aboutIt = (at: number) => {
+    const before = t.slice(0, at);
+    return /\b(?:about|on|of|regarding|covering|explaining)\b[^,.;:!?]*$/i.test(before) && !/\b(?:into|as)\s+(?:an?\s+)?(?:[\w-]+\s+){0,2}$/i.test(before);
+  };
+  const drama = /\b(?:audio|radio)\s+(?:drama|play)s?\b/i.exec(t);
+  if (drama && !aboutIt(drama.index)) return true;
+  const only = /\b(?:audio|sound)[\s-]*only\b/i.exec(t);
+  if (only && !(aboutIt(only.index) && /^[\s-]+(?!(?:please|version|book|audiobook|thanks|for|this|no)\b)[a-z]/i.test(t.slice(only.index + only[0].length)))) return true;
+  return /\b(?:only|just)\s+(?:the\s+|an?\s+)?(?:audio|sound)\b(?!\s*(?:and|\+|&|with|plus|book))/i.test(t)
+    || /\b(?:no|without)\s+(?:any\s+)?(?:pictures?|images?|visuals?|illustrations?|artwork)\b(?!\s+(?:of|with|that|which|in|on|showing|containing|where)\b)/i.test(t)
+    // "stop making pictures", "I don't want pictures": only as the whole request ("don't make the pictures so dark" is not).
+    || /\b(?:drop|skip|remove|stop|forget|don'?t (?:need|want|make|do)|do not (?:need|want|make|do))\s+(?:making\s+|doing\s+)?(?:the\s+|any\s+|all the\s+)?(?:pictures?|images?|visuals?|illustrations?)(?=\s*(?:$|[,.;!?]|at all\b|please\b|any ?more\b))/i.test(t)
+    || /\b(?:audio|sound)\b[^.!?]{0,40}\b(?:no|without)\s+(?:any\s+)?video\b/i.test(t);
+}
+
 /** Does this message ask for a video book (or an audiobook, or a movie) — sure, or maybe? */
 export function videoBookAsk(message: string): BookAsk | null {
   const text = String(message ?? "").replace(/\s+/g, " ").trim();
@@ -61,11 +84,16 @@ export function videoBookAsk(message: string): BookAsk | null {
   // not an order — the same rule as the video lane (intent.ts videoAsk). "Can you make…" still asks.
   if (/^\s*(?:how|what|why|where|when|which|who|whose)\b/i.test(text) ||
       /^\s*(?:is|are|was|were|does|do|did|should)\s+(?:you|i|we|they|it|he|she|there|this|that|these|those|audio\s?books?|video\s?books?)\b/i.test(text)) return null;
+  // "Tell me about audiobooks", "I watched a great documentary": talk, not an order.
+  const talk = /^\s*(?:tell me about|i (?:just |really )?(?:watched|saw|heard|listened to|read|liked?|loved?|enjoy(?:ed)?)\b)/i;
+  if (talk.test(text) && !MAKE.test(text.replace(/^\s*tell me about\s*/i, ""))) return null;
   for (const [re, wants] of SURE_WORDS) {
-    if (re.test(text)) return { sure: true, topic: topicOf(text), wants };
+    if (re.test(text)) return { sure: true, topic: topicOf(text), wants: soundOnlyAsked(text) ? "audiobook" : wants };
   }
   if (NAMED_TEXT.test(text) && MAKE.test(text) && WATCH_OR_HEAR.test(text)) {
-    return { sure: true, topic: topicOf(text), wants: /\b(?:audio|listen)\b/i.test(text) && !/\bvideo|watch\b/i.test(text) ? "audiobook" : "videobook" };
+    // Sound only when they say so, or when they ask to listen and mention nothing to see.
+    const listen = /\b(?:audio|listen)\b/i.test(text) && !/\b(?:video|watch|pictures?|images?|illustrat\w*|visuals?)\b/i.test(text);
+    return { sure: true, topic: topicOf(text), wants: soundOnlyAsked(text) || listen ? "audiobook" : "videobook" };
   }
   const on = VIDEO_ON.exec(text);
   if (on && MAKE.test(text)) return { sure: false, topic: on[1]!.replace(/[.?!]+$/, "").trim(), wants: null };
@@ -224,8 +252,11 @@ export function chooseFormat(
   if (wants === "audiobook") return "audiobook";
   if (wants && wants !== "videobook" && canMove && fits(wants)) return wants;
   if (budget == null) return "videobook";
+  // Never sound only on the money alone: a budget short of the whole video book makes a shorter or
+  // partial one with its pictures, not a book with none (owner, 23 Dec 2026: "the problem is there is
+  // no video content at all"). Sound only is only ever their own words.
   for (const f of [...FORMAT_ORDER].reverse()) {
-    if (moving(f) && !canMove) continue;
+    if (f === "audiobook" || (moving(f) && !canMove)) continue;
     if (fits(f)) return f;
   }
   // Nothing fits the whole length: still a video book, made as far as the money goes (fitMinutes
@@ -369,6 +400,8 @@ export interface CastMember {
   age: string;
   /** The sheet couldn't be made; scenes describe them in words instead. */
   sheetFailed?: boolean;
+  /** Why the sheet could not be made, for the page to show. */
+  sheetError?: string;
   /** Their voice: one of the voice list, never shared with anyone else in the book. */
   voice?: string;
   group?: boolean;
@@ -403,6 +436,8 @@ export interface Beat {
   focus: string;
   move?: MovePlan["type"];
   voice?: MadeFile & { seconds: number; transcript?: string; incomplete?: boolean; spokenBy?: string[] };
+  /** Existing recording explicitly queued for rerecord; clear only when a new asset has been kept. */
+  rerecordVoice?: true;
 }
 
 export interface Shot {
@@ -489,6 +524,8 @@ export interface BookData {
   cast: CastMember[];
   scenes: Scene[];
   questions: Question[];
+  /** Explicit choice by the person; absent on older books means music by default. */
+  musicOff?: boolean;
   research: { notes: string[]; sources: string[]; searches: number };
   spend: SpendLine;
   /** What BeeZilla last wrote on each of its board cards, so an edit by the person is noticed. */
@@ -514,6 +551,12 @@ export interface BookData {
   /** Persisted across worker retries/restarts; absent on older rows. */
   /** Consecutive unsuccessful image attempts; only a good picture or explicit resume clears them. */
   pictureFailures?: number;
+  /** New books stop after PREVIEW_SCENES scenes until the person has seen some and says go on
+   * (owner, 23 Dec 2026: "we should limit it to 3 scenes, so this is not an expensive iteration").
+   * Absent on older books, and removed once they say so or the book is finished. */
+  previewFirst?: boolean;
+  /** Set while the book is waiting after its preview scenes. */
+  previewHeld?: boolean;
   /** A quote still open at the end of the last written scene, and who was speaking it: the next
    * scene's quote walk starts from it, so a quote that crosses a scene boundary keeps its voice.
    * Null when the last scene ended closed; absent on older rows. */
@@ -522,6 +565,8 @@ export interface BookData {
 }
 
 export const NARRATOR = "narrator";
+/** How many scenes a new book makes before showing them and waiting for "keep going". */
+export const PREVIEW_SCENES = 3;
 export const NEUTRAL_CROWD = "neutral-crowd";
 export const SOURCE_DIVINE_SPEAKER = "the-lord";
 export function isDivineSpeaker(role: {id:string;name?:string}): boolean {
@@ -1070,11 +1115,13 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
         title: s.focusWords || sc.title,
       });
     });
-    if (sc.music) {
+    if (sc.music && !data.musicOff) {
       music.push({ id: `m-${sc.id}`, start: round2(Math.max(0, scStart - 0.4)), end: round2(scEnd + SCENE_GAP), url: sc.music.url, gain: MUSIC_GAIN, fadeIn: 2, fadeOut: 3 });
     }
     madeUntil = scEnd + SCENE_GAP;
   }
+  // A missing first picture never leaves a black screen: the first one that was made is up from the start.
+  if (shots.length) shots[0]!.start = 0;
   // Keep a good frame through missing shots or scenes without stretching its camera move.
   for (let i = 0; i < shots.length; i++) {
     const shot = shots[i]!;
@@ -1195,11 +1242,13 @@ export function layoutBoard(
   // sheets start below it so nothing covers its Play button.
   const sheetsY = y0 + 640;
   const scenesY = sheetsY + 330;
-  cards.push({ id: `${p}-title`, kind: "note", style: "heading", title: data.brief.title || "Video book", x: x0 + 30, y: y0 + 24 });
+  const audioOnly = data.brief.format === "audiobook";
+  const bookTitle = data.brief.title || (audioOnly ? "Audiobook" : "Video book");
+  cards.push({ id: `${p}-title`, kind: "note", style: "heading", title: bookTitle, x: x0 + 30, y: y0 + 24 });
   // The player is never marked "running": a running card is drawn dimmed and pulsing, and the first
   // scene must be watchable (and its Play button still) while the rest is made.
   cards.push({
-    id: `${p}-play`, kind: "videobook", book: bookId, title: `${data.brief.title || "Video book"} — watch`,
+    id: `${p}-play`, kind: "videobook", book: bookId, title: `${bookTitle} — ${audioOnly ? "listen" : "watch"}`,
     body: opts.status ?? "", x: x0 + 30, y: y0 + 90, w: 520,
   });
   cards.push({ id: `${p}-pillars`, kind: "note", title: "Pillars: look, feel, voice", body: pillarsText(data), x: x0 + 590, y: y0 + 90 });
@@ -1211,6 +1260,17 @@ export function layoutBoard(
   const bookRunning = (opts.bookState ?? "running") === "running";
   data.cast.forEach((c, i) => {
     const id = `${p}-cast-${slug(c.id, 16)}`;
+    // Audiobooks cast voices and do not make picture sheets. Keep these cards plain even while
+    // running or held, and if this cast was reused from a visual book.
+    if (audioOnly) {
+      cards.push({
+        id, kind: "note",
+        title: `${c.speaks ? "Voice" : c.kind === "object" ? "Object" : c.kind === "place" ? "Place" : "Character"} · ${c.name}`,
+        body: c.speaks ? [c.look, `Voice: ${c.voice || "Not chosen yet"}${c.direction ? ` — ${c.direction}` : ""}`].filter(Boolean).join("\n") : c.look,
+        x: x0 + 30 + i * (SHEET_W + 20), y: sheetsY,
+      });
+      return;
+    }
     const noPicture = !c.sheet && c.sheetFailed;
     cards.push({
       id,
@@ -1256,7 +1316,10 @@ export function layoutBoard(
   });
   const lowest = Math.max(scenesY + 300, ...cards.map((c) => c.y + (c.kind === "image" ? 220 : 160)));
   const area = `${p}-area`;
-  cards.unshift({ id: area, kind: "area", title: `Video book · ${data.brief.title || ""}`.slice(0, 200), x: x0, y: y0, w: width, h: lowest - y0 + 60 });
+  const areaTitle = audioOnly
+    ? (data.brief.title ? `Audiobook · ${data.brief.title}` : "Audiobook")
+    : `Video book · ${data.brief.title || ""}`;
+  cards.unshift({ id: area, kind: "area", title: areaTitle.slice(0, 200), x: x0, y: y0, w: width, h: lowest - y0 + 60 });
   return { cards, links, area };
 }
 
@@ -1269,7 +1332,7 @@ export function pillarsText(d: BookData): string {
     `Feel: ${p.feel}`,
     `Emotion: ${p.emotion}`,
     `Writing: ${p.writing}`,
-    `Music: ${p.music}`,
+    `Music: ${d.musicOff ? "No music" : p.music}`,
     p.palette.length ? `Colours: ${p.palette.join(", ")}` : "",
     p.brand ? `Brand: ${p.brand}` : "",
     p.rules.length ? `Rules: ${p.rules.join(" · ")}` : "",
@@ -1278,13 +1341,43 @@ export function pillarsText(d: BookData): string {
   ].filter((l) => l !== "").join("\n").slice(0, 3900);
 }
 
+export const DEFAULT_BOOK_MUSIC = "warm acoustic instruments that suit the time and place";
+
+/** Do not interpret the words of a quoted script as the person's music instruction. */
+export function explicitBookMusic(words: string, answer = false): boolean | undefined {
+  const text = String(words ?? "").replace(/“[^”]*”|"[^"]*"|‘[^’]*’/g, " ").replace(/(^|[\s([:])'[^'\n]*'(?=$|[\s).,!?;:])/g, "$1 ").replace(/’/g, "'").trim();
+  const music = "(?:(?:background|instrumental|original)\\s+)?(?:music|soundtrack|score)";
+  const start = "(?:^|[.!?;,\\n—]\\s*)(?:(?:actually|but|and|now|oh|wait)[,\\s]+)*(?:please\\s+)?";
+  // What may follow the instruction and still leave it one: a reason, "or sound effects", which book.
+  const tail = "(?:\\s+(?:at all|whatsoever|of any kind|either|please|in it|in (?:the|this|my) (?:audio ?book|video ?book|book|video|recording)|(?:or|and|nor)\\s+(?:any\\s+)?(?:sound effects?|effects|sfx)|(?:to\\s+(?:save|keep|leave|spend)|so\\s+(?:that|i|we|it|the)|because)\\b[^.!?;,\\n]*))*(?=$|[.!?;,\\n—])";
+  const off = `${start}(?:no\\s+${music}|(?:remove|omit|skip)\\s+(?:the\\s+)?${music}|(?:i\\s+)?(?:do not|don't|dont)\\s+(?:want|add|use|include|play)\\s+(?:any\\s+|the\\s+)?${music}|keep\\s+(?:the\\s+)?${music}\\s+off|(?:turn|switch)\\s+(?:the\\s+)?${music}\\s+off|${music}\\s+off|(?:just|only)\\s+(?:the\\s+)?(?:voices?|narration)|(?:voices?|narration)\\s+only)${tail}`;
+  // "without music" is an instruction after the book, the reading or a comma, not inside a story ("a village without music").
+  const modifier = `(?:^|[.!?;,\\n]|\\b(?:it|this|one|read(?:ing)?|voices?|narrator|narration|audio ?book|video ?book|book|video)\\b|\\d)\\s*(?:(?:but|just|and)\\s+)?(?:with no|without)\\s+(?:any\\s+)?${music}${tail}`;
+  const on = `${start}(?:add|include|restore|bring back|use)\\s+(?:the\\s+|some\\s+)?${music}(?:\\s+again)?(?:\\s+please)?(?=$|[.!?;,\\n—])|\\b(?:turn|switch)\\s+(?:the\\s+)?${music}\\s+on\\b`;
+  // The person's last word on it wins ("No music. Actually, add music.").
+  const last = (source: string) => [...text.matchAll(new RegExp(source, "gi"))].at(-1)?.index ?? -1;
+  const bare = answer && /^(?:no|none|silent|no music|no background music|no,? just voices|voices only|narration only)[.!]?$/i.test(text);
+  const offAt = Math.max(last(off), last(modifier), bare ? 0 : -1), onAt = last(on);
+  if (offAt >= 0 && offAt >= onAt) return false;
+  return onAt >= 0 || answer && !!text ? true : undefined;
+}
+
+/** A model's default can choose instruments, never turn music off for the person. */
+export function bookMusicWorld(value: string): string {
+  const text = String(value ?? "").trim();
+  return !text || explicitBookMusic(text) !== undefined || /^(?:no (?:background |instrumental )?(?:music|soundtrack|score)|without (?:background )?music|none|silent|silence|off|yes)(?:\b|$)/i.test(text) ? DEFAULT_BOOK_MUSIC : text;
+}
+
 export function questionsText(d: BookData): string {
   const open = d.questions.filter((q) => !q.answer);
   if (!open.length) return "All answered — thank you. Tell me anytime if you want something different.";
   return [
     "I'm going ahead with my best guess for each; answer any in Talk and I'll follow it.",
     "",
-    ...open.slice(0, 6).map((q, i) => `${i + 1}. ${q.ask}${q.options.length ? ` (${q.options.join(" / ")})` : ""}`),
+    ...open.slice(0, 6).map((q, i) => {
+      const guess = q.why.replace(/^I'm going with:\s*/i, "").trim() || q.options[0] || "Not decided yet";
+      return `${i + 1}. ${q.ask}${q.options.length ? ` (${q.options.join(" / ")})` : ""}\nI'm going with: ${guess}`;
+    }),
   ].join("\n").slice(0, 3900);
 }
 
@@ -1401,7 +1494,7 @@ export function cleanPlan(raw: Record<string, unknown> | null, idea: string, fal
     feel: str(pr.feel, 200),
     emotion: str(pr.emotion, 200),
     writing: str(pr.writing, 300) || "spoken to one person, plain words, short sentences",
-    music: str(pr.music, 300) || "warm acoustic instruments that suit the time and place",
+    music: bookMusicWorld(str(pr.music, 300)),
     era: str(pr.era, 200),
     rules: arr(pr.rules).map((x) => str(x, 200)).filter(Boolean).slice(0, 10),
   };

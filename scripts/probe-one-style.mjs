@@ -50,20 +50,21 @@ function check(label,ok,details) { console.log(`${ok?'PASS':'FAIL'} ${label}${de
 async function inspect(label) {
   const data=await page.evaluate(() => {
     const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0 && r.height>0 && s.display!=='none' && s.visibility!=='hidden' && r.bottom>0 && r.top<innerHeight && r.right>0 && r.left<innerWidth;};
-    const buttons=[...document.querySelectorAll('button')].filter(visible);
+    // A phone's agents rail is a straight strip at the edge of the screen, not a boxed button (shapes.css).
+    const buttons=[...document.querySelectorAll('button:not(#bzAgentsTab)')].filter(visible);
     // Tabs are text with an underline, not outlined or filled controls.
     const boxed=buttons.filter(b=>{const s=getComputedStyle(b); const alpha=s.backgroundColor.match(/rgba?\(([^)]+)\)/); const v=alpha ? alpha[1].split(',') : []; const opaque=v.length===3 || (v.length>3 && Number(v[3])>0); const border=['Top','Right','Bottom','Left'].some(side=>parseFloat(s['border'+side+'Width'])>0 && s['border'+side+'Style']!=='none' && s['border'+side+'Color']!=='rgba(0, 0, 0, 0)'); return opaque || s.backgroundImage!=='none' || border;});
     const bad=boxed.filter(b=>{const s=getComputedStyle(b);return s.clipPath==='none' || parseFloat(s.borderTopLeftRadius)>2 || parseFloat(s.borderTopRightRadius)>2 || parseFloat(s.borderBottomLeftRadius)>2 || parseFloat(s.borderBottomRightRadius)>2;}).map(b=>({label:b.getAttribute('aria-label')||b.innerText.slice(0,50),id:b.id,cls:b.className}));
     const yellow=[...document.querySelectorAll('body *')].filter(e=>visible(e) && !e.closest('.privacy-btn,.privacy-pop,.privacy-popover,[data-mode],.privacy-panel,.ctx-meter.warn,.ws-busy,.wb-k-approval,.wb-r-agent')).filter(e=>{const s=getComputedStyle(e);return [s.color,s.backgroundColor,s.borderTopColor,s.borderRightColor,s.borderBottomColor,s.borderLeftColor,s.boxShadow,s.fill,s.stroke].some(v=>/rgba?\(\s*255\s*,\s*(193\s*,\s*7|212\s*,\s*13|213\s*,\s*79|179\s*,\s*0)(?:\s*[,/]\s*[^)]*)?\s*\)/i.test(v));}).slice(0,20).map(e=>{const s=getComputedStyle(e);return {tag:e.tagName,id:e.id,cls:String(e.className).slice(0,90),color:s.color,background:s.backgroundColor,border:s.borderTopColor,shadow:s.boxShadow,fill:s.fill,stroke:s.stroke};});
     const outlined=[...document.querySelectorAll('.bz-share-btn,.ob-see-board,.privacy-btn,.bzcm-all,.bzb-btn:not(.primary),.wb-btn:not(.wb-primary),button.secondary')].filter(visible);
-    const noLayer=outlined.filter(e=>{const before=getComputedStyle(e,'::before');return before.content==='none' || before.clipPath==='none' || before.position!=='absolute';}).map(e=>({id:e.id,cls:e.className}));
+    const noLayer=outlined.filter(e=>{const line=getComputedStyle(e,'::after');return line.content==='none' || line.clipPath==='none' || line.position!=='absolute';}).map(e=>({id:e.id,cls:e.className}));
     const grips=[...document.querySelectorAll('.bz-rs-e,.bz-rs-w,.bz-rs-n,.bz-rs-s')].filter(visible).filter(e=>{const r=e.getBoundingClientRect();return (e.matches('.bz-rs-e,.bz-rs-w') ? r.width : r.height)>7;}).map(e=>e.className);
     const mic=document.querySelector('#micBtn .tb-label');
     return {buttons:boxed.length,bad,yellow,noLayer,grips,mic:mic?.textContent,scheme:getComputedStyle(document.documentElement).colorScheme,agent:document.documentElement.getAttribute('data-bz-agent')};
   });
   check(`${label}: visible buttons use a polygon and no rounded corners`,data.buttons>0 && data.bad.length===0,data.bad);
   check(`${label}: Code Monkey is active and no yellow UI remains`,!!data.agent && data.yellow.length===0,data.yellow);
-  check(`${label}: outlined controls have a shaped inset`,data.noLayer.length===0,data.noLayer);
+  check(`${label}: outlined controls have a line that follows their points`,data.noLayer.length===0,data.noLayer);
   check(`${label}: idle Talk names Code Monkey`, !/^Talk to /.test(data.mic || '') || data.mic==='Talk to Code Monkey', data.mic);
   check(`${label}: resize edge grips stay 6px`, data.grips.length===0, data.grips);
   check(`${label}: root uses dark colour scheme`,/dark/.test(data.scheme),data.scheme);

@@ -65,7 +65,7 @@ console.log("the chat page draws the picture the server sent:");
 const talk = readFileSync(new URL("../public/buzzy/talk.html", import.meta.url), "utf8");
 expect("reply reads data.image", /data\.audio \|\| data\.asset \|\| data\.image/.test(talk), true);
 expect("an artifacts fallback exists", /function firstImageArtifact\(/.test(talk), true);
-expect("an image card links to the Library", /In your Library →/.test(talk), true);
+expect("an image card links to the Library", /In your Library</.test(talk), true);
 
 console.log("the server repeats the fact after the owner's message:");
 const server = readFileSync(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8");

@@ -130,29 +130,6 @@
     @media (prefers-reduced-motion: reduce) {
       .bz-job-dot, .bz-job.over .bz-job-bar i { animation: none; }
     }
-    button {
-      font: inherit;
-      padding: 0.6rem 1.2rem;
-      border: 1px solid var(--bz-yellow);
-      background: var(--bz-yellow);
-      color: var(--bz-black);
-      cursor: pointer;
-      font-weight: 600;
-      font-size: 0.88rem;
-      border-radius: 4px;
-      transition: background 0.15s, transform 0.1s;
-    }
-    button:hover { background: var(--bz-yellow-dim); border-color: var(--bz-yellow-dim); }
-    button:active { transform: scale(0.98); }
-    button.secondary {
-      background: transparent;
-      color: var(--bzag-text, var(--bz-accent));
-      border: 1px solid #444;
-    }
-    button.secondary:hover {
-      border-color: var(--bz-yellow);
-      background: color-mix(in srgb, var(--bz-accent) 8%, transparent);
-    }
     button:disabled {
       opacity: 0.35;
       cursor: not-allowed;
@@ -245,8 +222,9 @@
       --tf-max: clamp(9rem, 38vh, 20rem);
       position: relative;
       display: flex;
+      flex-wrap: wrap;   /* a middling width puts the clip, See board and privacy under the box, not in its room */
       align-items: flex-start;
-      gap: 0.6rem;
+      gap: 0.45rem 0.6rem;
       padding: 0.55rem 0.9rem;   /* the button and the last control stay clear of the bar's points (shapes.css) */
       border-radius: 999px;
       background: linear-gradient(180deg, #171717, #121212);
@@ -274,10 +252,9 @@
       background: linear-gradient(180deg, var(--bz-accent) 0%, var(--bz-accent) 55%, var(--bz-accent) 100%);
       clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 14px 100%, 0 50%);
       filter: drop-shadow(0 0 10px color-mix(in srgb, var(--bz-accent) 45%, transparent));
-      transition: filter 0.15s, transform 0.1s;
+      transition: filter 0.15s;
     }
     .talk-btn:hover { filter: drop-shadow(0 0 16px color-mix(in srgb, var(--bz-accent) 70%, transparent)); }
-    .talk-btn:active { transform: scale(0.98); }
     .talk-btn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
     .talk-btn .tb-mic { width: 1.35rem; height: 1.35rem; fill: currentColor; flex: 0 0 auto; }
     .talk-btn .tb-pause { display: none; width: 1.35rem; height: 1.35rem; fill: currentColor; flex: 0 0 auto; }
@@ -287,7 +264,7 @@
       50% { filter: drop-shadow(0 0 20px color-mix(in srgb, var(--bz-accent) 90%, transparent)); }
     }
     .talk-field {
-      flex: 1 1 auto;
+      flex: 1 1 min(18rem, 40%);
       min-width: 0;
       min-height: var(--tb-h);
       box-sizing: border-box;
@@ -301,7 +278,7 @@
     }
     .composer-card .talk-field #chatInput {
       flex: 1 1 auto;
-      min-height: 0;
+      min-height: var(--tf-line);
       height: var(--tf-line);
       max-height: var(--tf-max);
       padding: var(--tf-padt) 0 var(--tf-padb);
@@ -315,16 +292,20 @@
       overflow-y: auto;
     }
     .composer-card .talk-field #chatInput::placeholder { color: #6F6F6F; }
+    /* Two lines at least once you are in the box, and the buttons beside it move below (owner,
+       2026-12-23: "When you click into the box, it should naturally open up to 2 lines minimum,
+       moving the other buttons below"). wireTalkBar sets .is-open. In the open board's top edge it
+       is always two lines: there the buttons are below already, and a box that opened and shut
+       would push the whole board down and up with every click. */
+    .talk-bar.is-open .talk-field #chatInput,
+    .wb-dock .talk-bar .talk-field #chatInput { min-height: calc(var(--tf-line) * 2); }
+    .talk-bar.is-open .talk-extras { flex: 1 0 100%; justify-content: flex-end; }
+    @media (prefers-reduced-motion: no-preference) {
+      .composer-card .talk-field #chatInput { transition: min-height 0.14s ease; }
+    }
     /* Do it and Send stay on the first line, at the box's right end, like the button. */
     .talk-actions { display: none; align-items: center; align-self: flex-start; min-height: calc(var(--tb-h) - 2px); gap: 0.35rem; flex: 0 0 auto; }
     .talk-bar.has-text .talk-actions { display: inline-flex; }
-    .talk-send {
-      display: inline-flex; align-items: center; justify-content: center;
-      width: 2.5rem; height: 2.5rem; min-height: 0; padding: 0;
-      border-radius: 50%; border: none;
-      background: var(--bz-yellow); color: var(--bz-accent-ink); cursor: pointer;
-    }
-    .talk-send svg { width: 1.25rem; height: 1.25rem; fill: currentColor; }
     .talk-send:disabled { opacity: 0.45; cursor: default; }
     .talk-drop-hint {
       display: none;
@@ -346,14 +327,11 @@
       gap: 0.6rem;
       margin: 0.55rem 0.4rem 0;
     }
-    .talk-attach { margin: 0; font-size: 0.78rem; padding: 0.24rem 0.7rem; }
+    .talk-attach { margin: 0; }
     .talk-sub-right { display: inline-flex; align-items: center; gap: 0.45rem; }
-    .file-card .file-share { min-height: 0; padding: 0.2rem 0.65rem; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--bz-accent) 35%, #141414); background: transparent; color: var(--bzag-text, var(--bz-accent)); font: inherit; font-size: 0.8rem; cursor: pointer; }
-    .file-card .file-share:hover { background: color-mix(in srgb, var(--bz-accent) 10%, #141414); }
     .board-solo { margin-top: 0.7rem; }
     .board-solo:empty { display: none; }
     .board-solo .wb-panel { min-height: 20rem; }
-    #boardToggle[aria-pressed="true"] { color: var(--bzag-text, var(--bz-accent)); border-color: var(--bz-accent); }
     @media (max-width: 640px) {
       .talk-bar { --tf-padt: 0.7rem; --tf-padb: 0.7rem; border-radius: 22px; padding: 0.45rem; gap: 0.45rem; }
       .talk-btn { padding: 0 0.95rem; font-size: 0; gap: 0; min-height: 2.9rem;
@@ -370,7 +348,6 @@
       .talk-bar { padding: 0.3rem; gap: 0.3rem; }
       .talk-field { padding-inline: 0.15rem; }
       .talk-extras { gap: 4px; padding-right: 2px; }
-      .talk-extras .privacy-btn { padding: 0 0.55rem; }
       #chatInput::placeholder { font-size: 0.8em; }
     }
     /* 320-360px with the agents rail (40px of the bar) or on the board-closed
@@ -472,12 +449,6 @@
     @media (max-width: 640px) {
       .chat-mascot { display: none; }
       .chat-header-row { padding: 0 0 0.25rem; min-height: 0; }
-      /* The 48px touch minimum was inflating a one-word utility row. */
-      .chat-header-row .secondary {
-        min-height: 30px;
-        padding: 0.15rem 0.6rem;
-        font-size: 0.75rem;
-      }
       .composer-card { padding: 0.6rem 0.7rem 0.55rem; }
       .composer-card #chatInput { font-size: 16px; }
     }
@@ -631,7 +602,6 @@
       font-variant-numeric: tabular-nums;
     }
     .vs-lat strong { color: #c9c9c9; font-weight: 600; }
-    .voice-stage .secondary { min-height: 30px; padding: 0.15rem 0.6rem; font-size: 0.75rem; }
 
     .agent-select {
       font: inherit;
@@ -719,20 +689,8 @@
        raw route in the sentence. Same-origin href, so an .ics downloads signed in. */
     .doc-chip {
       display: inline-flex;
-      align-items: center;
-      gap: 0.35rem;
       margin: 0.25rem 0;
-      padding: 0.2rem 0.6rem;
-      border: 1px solid color-mix(in srgb, var(--bz-accent) 40%, #141414);
-      border-radius: 999px;
-      background: #1b1b1b;
-      color: var(--yellow, #f5c518);
-      text-decoration: none;
-      font-size: 0.85rem;
     }
-    .doc-chip::before { content: "\2193"; }
-    .doc-chip:hover { border-color: var(--yellow, #f5c518); }
-
     /* CR-85 "Your next steps": the follow-through card, a sibling under the
        draft banner. Anchored to the JOB (persisted in data.follow_through), so
        a reload or a compacted conversation repaints the SAME card — it is
@@ -767,47 +725,25 @@
       font-size: 0.8rem;
       color: #9a9a9a;
     }
-    /* The calendar chip is an ADD, not a download of a file already held:
-       the shared chip's arrow becomes a plus, the pill itself is unchanged. */
-    .follow-through-card .doc-chip::before { content: "+"; }
     .follow-through-card .ft-item .doc-chip {
       margin: 0.15rem 0 0.15rem 0.45rem;
-      font-size: 0.78rem;
     }
 
+    /* Where it is narrow (the board's conversation card, a phone), its buttons stand under the name. */
     .file-card {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 0.7rem;
+      gap: 0.5rem 0.7rem;
       margin: 0.5rem 0;
       padding: 0.7rem 0.85rem;
-      border: 1px solid var(--bz-yellow-dim, color-mix(in srgb, var(--bz-accent) 35%, #141414));
-      border-left: 3px solid var(--yellow, #f5c518);
-      border-radius: 6px;
       background: #1b1b1b;
       font-size: 0.85rem;
     }
-    .file-card .file-icon { font-size: 1.25rem; line-height: 1; }
-    .file-card .file-meta { flex: 1; min-width: 0; }
-    .file-card .file-name {
-      display: block;
-      font-weight: 600;
-      color: #EDEDED;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
+    .file-card .file-icon { font-size: 1.35rem; color: var(--bzag-text, var(--bz-accent)); }
+    .file-card .file-meta { flex: 1 1 11rem; min-width: 0; }
+    .file-card .file-name { display: block; font-weight: 600; color: #EDEDED; overflow-wrap: anywhere; }
     .file-card .file-sub { color: #9A9A9A; font-size: 0.75rem; }
-    .file-card a {
-      color: var(--yellow, #f5c518);
-      text-decoration: none;
-      border: 1px solid var(--bz-yellow-dim, color-mix(in srgb, var(--bz-accent) 35%, #141414));
-      border-radius: 4px;
-      padding: 0.25rem 0.55rem;
-      font-size: 0.78rem;
-      white-space: nowrap;
-    }
-    .file-card a:hover { background: #2a2a1a; }
 
     /* ── Chat input ─────────────────────────────────────── */
     .chat-input-row {
@@ -825,7 +761,6 @@
     }
     .chat-input-row button {
       align-self: flex-end;
-      padding: 0.6rem 1rem;
     }
 
     /* ── Thinking dots ──────────────────────────────────── */
@@ -932,7 +867,6 @@
     .draft-lead-in { color: #7a6a4f; font-size: 0.9rem; margin: 0.35rem 0; white-space: pre-wrap; }
     .draft-lead-in.hidden { display: none; }
     .row-tools { margin-top: 0.45rem; }
-    .row-tools button { font-size: 0.85rem; }
     /* The money list is not display:flex. A later flex rule would beat .hidden. */
     .draft-ready-banner .money-check {
       text-align: left;
@@ -957,19 +891,6 @@
     #moneyCheck.hidden { display: none; }
     /* Paper read: not display:flex, so .hidden cannot lose to a later flex rule. */
     .paper-attach { margin-top: 0.8rem; }
-    .paper-toggle {
-      font: inherit;
-      font-size: 0.82rem;
-      padding: 0.34rem 0.7rem;
-      border-radius: 6px;
-      border: 1px dashed #3a3a3a;
-      background: transparent;
-      color: #9a9a9a;
-      cursor: pointer;
-      font-weight: 600;
-    }
-    .paper-toggle:hover { color: var(--bzag-text, var(--bz-accent)); border-color: var(--bz-accent); }
-    .paper-toggle[aria-expanded="true"] { color: var(--bzag-text, var(--bz-accent)); border-color: var(--bz-accent); }
     .media-card { flex-wrap: wrap; }
     .media-img { display: block; max-width: 100%; max-height: 220px; border-radius: 8px; margin-top: 0.4rem; }
     .media-audio { display: block; width: 100%; margin-top: 0.4rem; }
@@ -1004,24 +925,7 @@
     .paper-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.6rem; }
     .paper-head h3 { margin: 0 0 0.2rem; }
     .paper-where { margin: 0 0 0.35rem; color: #9A9A9A; font-size: 0.82rem; }
-    .paper-x {
-      flex: 0 0 auto;
-      box-sizing: border-box;
-      width: 2rem;
-      height: 2rem;
-      min-height: 0;
-      margin: 0;
-      padding: 0;
-      border-radius: 50%;
-      border: 1px solid #2C2C2C;
-      background: #1A1A1A;
-      color: #CFCFCF;
-      font: inherit;
-      font-size: 0.9rem;
-      line-height: 1;
-      cursor: pointer;
-    }
-    .paper-x:hover, .paper-x:focus-visible { color: var(--bzag-text, var(--bz-accent)); border-color: #4A3B0A; }
+    .paper-x { flex: 0 0 auto; margin: 0; }
     .paper-x:focus-visible { outline: 2px solid var(--bz-yellow); outline-offset: 2px; }
     #paperBrief { margin-top: 0.8rem; }
     #paperBrief.hidden { display: none; }
@@ -1049,6 +953,7 @@
     .paper-fact input { width: 100%; margin-top: 0.3rem; }
     .row {
       display: flex;
+      align-items: center;
       gap: 0.6rem;
       margin-top: 1rem;
       flex-wrap: wrap;
@@ -1192,11 +1097,6 @@
       flex-wrap: wrap;
       align-items: center;
     }
-    .slot-edit-row .edit-actions button {
-      padding: 0.25rem 0.6rem;
-      font-size: 0.75rem;
-    }
-
     /* ── Edit icon ──────────────────────────────────────────── */
     .slot-edit-icon {
       cursor: pointer;
@@ -1242,20 +1142,19 @@
     }
     .recent-work .rw-lead { margin: 0 0 0.6rem; font-size: 0.82rem; }
     .rw-examples { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 0.7rem; }
-    .rw-ex {
-      background: transparent; border: 1px solid #2A2A2A; color: #C9CDD2;
-      border-radius: 999px; padding: 0.25rem 0.7rem; font-size: 0.8rem; cursor: pointer;
-      min-height: 0;
-    }
-    .rw-ex:hover { border-color: var(--bz-accent); color: var(--bzag-text, var(--bz-accent)); }
+    /* A panel (shapes.css). The bot whose work it is comes first: its face alone, no box, no name (owner, 23
+       December 2026: "have them without their outside bounding box. And without the name … on the left rather
+       than on the right"); the name is its tooltip, and is read aloud. */
     .rw-item {
-      display: block; width: 100%; text-align: left; font: inherit;
-      background: transparent; border: 1px solid #222; border-radius: 7px;
-      padding: 0.5rem 0.7rem; margin: 0 0 0.35rem; cursor: pointer;
+      display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 0.75rem; align-items: center;
+      width: 100%; text-align: left; font: inherit;
+      background-color: #121212;
+      padding: 0.5rem 0.7rem 0.5rem 0.9rem; margin: 0 0 0.4rem; cursor: pointer;
       position: relative;
-      transition: border-color 0.12s, background 0.12s;
     }
-    .rw-item:hover { border-color: #3A3A3A; background: #121212; }
+    .rw-item:hover { background-color: #181818; }
+    .rw-who { grid-row: 1 / 3; }
+    .rw-item .rw-title, .rw-item .rw-sub { grid-column: 2; }
     .rw-item .rw-title {
       display: block; color: #EDEDED; font-weight: 600; font-size: 0.88rem;
       padding-right: 2.2rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -1265,18 +1164,13 @@
       opacity: 0; transition: opacity 0.12s;
     }
     .rw-item:hover .rw-tools, .rw-item:focus-within .rw-tools { opacity: 1; }
-    .rw-rename, .rw-delete {
-      background: transparent; border: 1px solid #2A2A2A; color: #888;
-      border-radius: 5px; padding: 0 0.4rem; font-size: 0.75rem; cursor: pointer; line-height: 1.5;
-      min-height: 0; min-width: 0;
-    }
-    .rw-rename:hover { color: var(--bzag-text, var(--bz-accent)); border-color: var(--bz-accent); }
-    .rw-delete:hover { color: #ff6b6b; border-color: #ff6b6b; }
+    /* On a phone the settings gear floats over the right edge: these buttons stay to its left. */
+    @media (max-width: 640px) { .rw-tools { right: 3rem; background: #121212; } }
     .rw-item .rw-sub {
       display: block; color: #858585; font-size: 0.75rem; margin-top: 0.1rem;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 1.5rem;
     }
-    .rw-item.needs-input { border-left: 3px solid var(--bz-accent); }
+    .rw-item.needs-input { --cut-line: var(--bz-accent); }
     .rw-item.needs-input .rw-title { color: var(--bzag-text, var(--bz-accent)); }
     .rw-head-row .rw-search { margin: 0; flex: 0 1 290px; }
     .rw-search { margin: 0 0 0.7rem; }
@@ -1291,15 +1185,11 @@
       margin: 0.9rem 0 0.4rem; font-size: 0.72rem; letter-spacing: 0.09em;
       text-transform: uppercase; color: #9a9a9a;
     }
-    .rw-item.rw-session { border-left: 3px solid #444; }
     .rw-actions { display: flex; gap: 0.6rem; margin-top: 0.9rem; align-items: center; }
-    .rw-all { color: #C9CDD2; font-size: 0.9rem; }
     .back-recent { flex-shrink: 0; }
 
     /* ── Sessions drawer ──────────────────────────────────── */
     .sessions-toggle {
-      padding: 0.4rem 0.8rem;
-      font-size: 0.82rem;
       flex-shrink: 0;
     }
     .sessions-overlay {
@@ -1355,24 +1245,12 @@
       color: var(--bzag-text, var(--bz-accent));
       font-weight: 700;
     }
-    .drawer-close {
-      background: transparent;
-      border: 1px solid #444;
-      color: #999;
-      padding: 0.25rem 0.6rem;
-      font-size: 0.8rem;
-    }
-    .drawer-close:hover { border-color: var(--bz-yellow); background: color-mix(in srgb, var(--bz-accent) 8%, transparent); }
     .drawer-tools { display: flex; align-items: center; gap: 0.4rem; }
     /* History minimised: a tab on the right edge brings the drawer back. */
     .sessions-pill {
       position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 60;
-      min-height: 0; padding: 0.7rem 0.4rem; border: 1px solid color-mix(in srgb, var(--bz-accent) 35%, #141414); border-right: none;
-      border-radius: 10px 0 0 10px; background: #141414; color: var(--bzag-text, var(--bz-accent));
-      font: inherit; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em;
       writing-mode: vertical-rl; cursor: pointer;
     }
-    .sessions-pill:hover { background: color-mix(in srgb, var(--bz-accent) 10%, #141414); }
     .sessions-pill:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
     .sessions-pill.hidden { display: none; }
     .drawer-actions { padding: 0.8rem 1rem; border-bottom: 1px solid #222; }
@@ -1420,10 +1298,6 @@
       display: flex;
       gap: 0.4rem;
       flex-wrap: wrap;
-    }
-    .session-card .sc-actions button {
-      padding: 0.22rem 0.55rem;
-      font-size: 0.75rem;
     }
     .session-card.active {
       border-color: var(--bz-yellow-dim);
@@ -1522,8 +1396,6 @@
     .account-menu .am-email { font-size: 0.75rem; color: #888; margin: 0.15rem 0 0.6rem; word-break: break-all; }
     .account-menu .am-signout {
       width: 100%;
-      font-size: 0.8rem;
-      padding: 0.4rem 0.6rem;
     }
     .header-inner, header { position: relative; }
     /* Promise marks are not display:flex. A later flex rule would beat .hidden. */
@@ -1608,11 +1480,11 @@
 
 /* ── Mobile/async pass (plan doc 23): one-thumb approval + legibility ── */
 @media (max-width: 640px) {
-  button, [role="button"]:not(.bz-rs) { min-height: 48px; min-width: 48px; font-size: 16px; }
+  [role="button"]:not(button, .bz-rs) { min-height: 48px; min-width: 48px; font-size: 16px; }
   .bz-digest { font-size: 13px; padding: 4px 6px 4px 10px; }
 }
 .bz-approve-bar { position: sticky; bottom: 0; background: var(--bz-panel, #141414); padding: 10px; display: flex; gap: 8px; }
-.bz-approve-bar button { flex: 1; min-height: 52px; }
+.bz-approve-bar button { flex: 1; }
 
 /* ── Context meter ─────────────────────────────────────────────── */
 .ctx-meter {
@@ -1717,15 +1589,7 @@
   font-size: 0.72rem;
   color: var(--bz-muted, #8d8d8d);
 }
-.bz-choice button {
-  min-height: 0;
-  font-size: 0.82rem;
-  padding: 0.42rem 0.9rem;
-  border-radius: 999px;
-  white-space: normal;
-  text-align: left;
-  max-width: 100%;
-}
+.bz-choice button { white-space: normal; max-width: 100%; }
 </style>
 <link rel="stylesheet" href="/buzzy/nav.css" />
   <link rel="stylesheet" href="/buzzy/browse.css" />
@@ -1819,7 +1683,7 @@
     <div class="composer-card talk-card" id="composerCard">
       <div class="talk-bar" id="talkBar">
         <button id="micBtn" class="talk-btn" type="button" aria-pressed="false" aria-label="Talk to BeeZilla" title="Talk to BeeZilla: it listens and your words collect in the box. Pausing only stops the listen — your words stay; tap Send when you're ready.">
-          <svg class="tb-mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"/></svg>
+          <svg class="tb-mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.5L15.5 4.4V11.6L12 14.5L8.5 11.6V4.4ZM5 10.5H7.2V13L10 16H14L16.8 13V10.5H19V13.9L15 18.2H13.1V20.3H16.5V22.5H7.5V20.3H10.9V18.2H9L5 13.9Z"/></svg>
           <svg class="tb-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg>
           <span class="tb-label">Talk to BeeZilla</span>
           <canvas class="tb-level" aria-hidden="true"></canvas>
@@ -1827,9 +1691,7 @@
         <div class="talk-field">
           <textarea id="chatInput" rows="1" placeholder="What would you like to make?" aria-label="What would you like to make?" disabled></textarea>
           <div class="talk-actions">
-            <button id="chatSend" class="talk-send" disabled aria-label="Send" title="Send">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h12.6l-4.3-4.3 1.4-1.4L20.4 13l-6.7 6.7-1.4-1.4 4.3-4.3H4z"/></svg>
-            </button>
+            <button id="chatSend" class="talk-send" data-bz-icon="send" disabled aria-label="Send" title="Send"></button>
           </div>
         </div>
         <!-- Beside the box: the paper clip (it opens the paper sheet) and the privacy
@@ -1840,13 +1702,12 @@
              read like an attached paper. The clip is "Attach a paper": a letter or invoice
              goes in the conversation, not on the board. -->
         <span class="talk-extras">
-          <button type="button" id="paperToggle" class="paper-toggle talk-icon" aria-expanded="false" aria-controls="paperDrop" aria-label="Attach a paper"
+          <button type="button" id="paperToggle" class="paper-toggle talk-icon" data-bz-icon="clip" aria-expanded="false" aria-controls="paperDrop" aria-label="Attach a paper"
                   title="Attach a paper: read an invoice, letter, or photo. You can also drop it on this bar.">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.6l-8.3 8.3a5.4 5.4 0 01-7.6-7.6l8.8-8.8a3.6 3.6 0 015.1 5.1l-8.8 8.8a1.8 1.8 0 01-2.5-2.5l8.1-8.1"/></svg>
           </button>
           <!-- Privacy: one three-position slider (privacy.js). Every account starts on Advocate; choosing Open asks first (the confirm panel below). -->
           <div class="talk-privacy">
-            <button type="button" id="privacyBtn" class="privacy-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="privacyPop" aria-label="Privacy">
+            <button type="button" id="privacyBtn" class="privacy-btn" data-bz-short aria-haspopup="dialog" aria-expanded="false" aria-controls="privacyPop" aria-label="Privacy">
               <span class="pv-icons"></span>
             </button>
             <div class="privacy-pop hidden" id="privacyPop" role="dialog" aria-label="Privacy">
@@ -1858,7 +1719,6 @@
                 </span>
               </div>
               <div class="pp-slider" role="radiogroup" aria-label="Privacy mode">
-                <span class="pp-thumb" aria-hidden="true"></span>
                 <button type="button" role="radio" data-mode="advocate" aria-checked="false">Advocate</button>
                 <button type="button" role="radio" data-mode="lockdown" aria-checked="false">Lockdown</button>
                 <button type="button" role="radio" data-mode="open" aria-checked="false">Open</button>
@@ -1941,7 +1801,7 @@
          replaces the tab content until ✕ or Escape. -->
     <section class="bz-browse" id="bzBrowse" aria-label="Find and browse">
       <div class="bz-search" role="search">
-        <svg class="bz-search-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+        <svg class="bz-search-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3L16.6 6.65V13.95L10.3 17.6L4 13.95V6.65ZM15.3 15.3L21 21"/></svg>
         <input id="bzSearch" type="search" placeholder="Search" data-placeholder-full="Search everything — your work and Inspiration — or enter a web address" autocomplete="off" spellcheck="false"
                aria-label="Search your pictures, music, 3D, documents, skills and recipes, or enter a web address" />
         <span class="bz-search-tools">
@@ -1949,16 +1809,14 @@
                enter a URL"). Both SHARE the page, so both open a window that says what
                becomes public and to whom, with the small "Block searches" tick, and nothing
                is shared until its "Yes, share this page" (owner, 2026-11-21; page-share.js). -->
-          <button type="button" id="bzQr" class="bz-share-btn" aria-haspopup="dialog"
+          <button type="button" id="bzQr" class="bz-share-btn" data-bz-icon="qr" data-bz-short aria-haspopup="dialog"
                   aria-label="Share this page with a QR code. You are asked first."
                   title="Share this page as a QR code. You are asked first, and nothing is shared until you say yes.">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2zM16 16h2v2h-2z"/></svg>
             <span>QR code</span>
           </button>
-          <button type="button" id="bzCopy" class="bz-share-btn" aria-haspopup="dialog"
+          <button type="button" id="bzCopy" class="bz-share-btn" data-bz-icon="copy" data-bz-short aria-haspopup="dialog"
                   aria-label="Copy a link that shares this page. You are asked first."
                   title="Copy a link to this page. You are asked first, and nothing is shared until you say yes.">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12"/><path d="M16 8V4H4v12h4"/></svg>
             <span>Copy page link</span>
           </button>
         </span>
@@ -2035,7 +1893,7 @@
             <input id="paperFile" type="file" accept=".pdf,.txt,.md,.csv,image/*,audio/*,.glb,.gltf,.obj,.usdz" />
             <textarea id="paperPaste" rows="2" placeholder="Paste the letter or invoice"></textarea>
             <div class="row">
-              <button type="button" id="paperRead">Read it</button>
+              <button type="button" class="primary" id="paperRead">Read it</button>
             </div>
             <p id="paperNote" class="muted" role="status"></p>
           </div>
@@ -2052,21 +1910,21 @@
             <div id="promiseCheck" class="promise-check hidden" aria-label="Words that would commit the company"></div>
             <p class="muted" id="draftMeta">Version 1 · not approved</p>
             <div class="row">
-              <button type="button" id="approveDraft">Approve this version</button>
-              <button type="button" id="draftSend">Send</button>
+              <button type="button" class="primary" id="approveDraft">Approve this version</button>
+              <button type="button" class="primary" id="draftSend">Send</button>
             </div>
             <div class="row row-tools">
               <button type="button" id="downloadDraft" class="secondary">Download .md</button>
               <button type="button" id="downloadWord" class="secondary">Word</button>
               <button type="button" id="downloadPdf" class="secondary">PDF</button>
               <button type="button" id="downloadCsvBtn" class="secondary hidden">CSV</button>
-              <button type="button" id="restorePrevious" class="secondary hidden">↺ Restore previous</button>
+              <button type="button" id="restorePrevious" class="secondary hidden">Restore previous</button>
               <button type="button" id="newChatBtn" class="secondary new-chat-btn">New conversation</button>
             </div>
             <p id="draftSendNote" class="muted" role="status"></p>
             <div id="outwardConfirm" class="outward-confirm">
               <p>Sending, filing, paying, or publishing is a separate step.</p>
-              <button type="button" id="confirmOutward" disabled>Confirm send</button>
+              <button type="button" class="primary" id="confirmOutward" disabled>Confirm send</button>
               <p id="outwardNote" class="muted"></p>
             </div>
           </div>
@@ -2083,7 +1941,7 @@
                 <h1 class="chat-company-name" id="chatCompanyName">No company yet</h1>
               </div>
             </div>
-            <button id="backToRecent" class="secondary back-recent hidden" type="button">← Recent work</button>
+            <button id="backToRecent" class="secondary back-recent hidden" type="button" data-bz-icon="back">Recent work</button>
           </div>
           <!-- No company tagline line under the hero: the name is the header, a
                one-liner underneath was the third thing saying the same thing
@@ -2097,7 +1955,7 @@
             <div class="vs-panel">
               <div class="vs-mic-col">
                 <button id="vsMic" class="vs-mic" type="button" aria-label="Stop talking to BeeZilla" title="Stop voice">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"/></svg>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.5L15.5 4.4V11.6L12 14.5L8.5 11.6V4.4ZM5 10.5H7.2V13L10 16H14L16.8 13V10.5H19V13.9L15 18.2H13.1V20.3H16.5V22.5H7.5V20.3H10.9V18.2H9L5 13.9Z"/></svg>
                 </button>
                 <canvas id="vsWave" class="vs-wave" aria-hidden="true"></canvas>
               </div>
@@ -2357,7 +2215,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         "<p>Current and past work. Completed jobs stay here unless you hide them.</p>" +
         "<label class='filter'><input type='checkbox' id='hideDone'" + (catalog.hideCompleted ? " checked" : "") + "> Hide completed work</label>" +
         rows +
-        "<div class='row'><button id='newjob'>New job</button></div>" +
+        "<div class='row'><button class='primary' id='newjob'>New job</button></div>" +
         "<p class='muted'>Talk to BeeZilla with your history needs an account and Honcho. This page is the job list only.</p>";
       document.getElementById("hideDone").onchange = () => {
         catalog.hideCompleted = document.getElementById("hideDone").checked;
@@ -2381,7 +2239,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         "<h1>What kind of job is this?</h1>" +
         "<p>Pick a template. Then tell BeeZilla the problem in your own words. The product is a chat — this is the start of that conversation.</p>" +
         "<div class='templates'>" + tiles + "</div>" +
-        "<div class='row'><button id='next' disabled>Continue</button><button id='cancel' class='secondary'>Cancel</button></div>";
+        "<div class='row'><button class='primary' id='next' disabled>Continue</button><button id='cancel' class='secondary'>Cancel</button></div>";
       document.querySelectorAll(".templates button").forEach((el) => {
         el.onclick = () => {
           state.template = el.getAttribute("data-id");
@@ -2402,7 +2260,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         "<h1>What's the problem?</h1>" +
         "<p class='muted'>" + (t ? t.name : "") + " — write it like you'd say it out loud. Nothing starts until you approve a draft later.</p>" +
         "<textarea id='prob' rows='7' placeholder='Describe what you need…'></textarea>" +
-        "<div class='row'><button id='go'>Continue</button><button id='back' class='secondary'>Back</button></div>";
+        "<div class='row'><button class='primary' id='go'>Continue</button><button id='back' class='secondary'>Back</button></div>";
       const box = document.getElementById("prob");
       box.value = state.problem || "";
       document.getElementById("go").onclick = () => {
@@ -2428,7 +2286,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         "<h1>" + (t ? t.name : "Job") + "</h1>" +
         msgs +
         "<textarea id='more' rows='3' placeholder='Add more…'></textarea>" +
-        "<div class='row'><button id='draft'>Show the draft</button><button id='send'>Send</button><button id='jobsbtn' class='secondary'>Back to your jobs</button></div>" +
+        "<div class='row'><button id='draft'>Show the draft</button><button class='primary' id='send'>Send</button><button id='jobsbtn' class='secondary'>Back to your jobs</button></div>" +
         "<p class='muted'>Approve the draft next — that's when the board appears.</p>";
       document.getElementById("draft").onclick = () => {
         buildDraft();
@@ -2468,7 +2326,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         "<p class='muted'>You can skip this. I'll use a default.</p>" +
         "<h1>" + q.prompt + "</h1>" +
         "<textarea id='ans' rows='4' placeholder='Type here…'></textarea>" +
-        "<div class='row'><button id='next'>Continue</button><button id='skip' class='secondary'>Skip</button></div>";
+        "<div class='row'><button class='primary' id='next'>Continue</button><button id='skip' class='secondary'>Skip</button></div>";
       document.getElementById("next").onclick = () => submitQ(false);
       document.getElementById("skip").onclick = () => submitQ(true);
     }
@@ -2495,7 +2353,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       document.getElementById("app").innerHTML =
         "<img class='mascot-sm' src='/buzzy/brand/revision6_expressions_17-attentive.png' alt='BeeZilla' />" +
         "<h1>Before we go further</h1><p>" + state.pause.question + "</p>" +
-        "<div class='row'><button id='flex'>My budget is flexible</button>" +
+        "<div class='row'><button class='primary' id='flex'>My budget is flexible</button>" +
         "<button id='stay' class='secondary'>I need to stay at my number</button></div>" +
         "<p class='muted'>This pause does not start any work and does not create extra steps.</p>";
       document.getElementById("flex").onclick = () => {
@@ -2539,7 +2397,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         "<div class='card'><h2>Fairness notes</h2><ul class='fairness-list'>" + notes + "</ul></div>" +
         "<div class='card'><h2>What happens after you approve</h2><p>" + after + "</p></div>" +
         "<p class='muted'>Draft version v" + state.version + "</p>" +
-        "<div class='row'><button id='ok'>Approve — go ahead</button><button id='chg' class='secondary'>Change something</button></div>";
+        "<div class='row'><button class='primary' id='ok'>Approve — go ahead</button><button id='chg' class='secondary'>Change something</button></div>";
       document.getElementById("ok").onclick = approve;
       document.getElementById("chg").onclick = () => {
         state.approved = false;
@@ -2639,7 +2497,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         "<img class='mascot-lg' src='/buzzy/brand/revision6_expressions_12-content.png' alt='BeeZilla' />" +
         "<h1>Your documents are ready.</h1>" +
         "<p>Download the editable copy and a PDF.</p>" +
-        "<div class='row'><button id='dl'>Download editable copy</button><button id='dlpdf' class='secondary'>Download PDF</button></div>" +
+        "<div class='row'><button class='primary' id='dl'>Download editable copy</button><button id='dlpdf' class='secondary'>Download PDF</button></div>" +
         "<div class='card'><h2>Fairness notes</h2><ul class='fairness-list'>" + fairnessNotes().map((n) => "<li>" + n + "</li>").join("") + "</ul></div>" +
         "<p class='result-cost'>What it cost: <strong>about $1.50</strong>.</p>" +
         "<p class='muted'>Optional later: compare quotes against this document. Not this job.</p>" +
@@ -3070,32 +2928,32 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       } else if (isAudio) {
         body = '<audio class="media-audio" data-bz-player data-bz-wave preload="metadata" src="' + url + '"></audio>';
       } else if (isImage) {
-        body = '<img class="media-img" src="' + url + '" alt="' + name + '" loading="lazy" />';
+        body = '<img class="media-img bz-cut" src="' + url + '" alt="' + name + '" loading="lazy" />';
       } else if (is3d) {
         // No engine is bundled yet, so a model is offered as its file, plainly
         // labelled — not a broken viewer pretending to render.
         body = '<span class="file-sub">3D model · download to open in any 3D viewer</span>';
       }
       return '<div class="file-card media-card">' +
-        '<span class="file-icon">' + (isVideo ? "\uD83C\uDFAC" : isAudio ? "\uD83C\uDFB5" : isImage ? "\uD83D\uDDBC\uFE0F" : is3d ? "\uD83E\uDDED" : "\uD83D\uDCCE") + "</span>" +
+        '<span class="file-icon bz-i" data-bz-ico="' + (isVideo ? "kind-video" : isAudio ? "kind-audio" : isImage ? "kind-image" : is3d ? "kind-model" : "clip") + '"></span>' +
         '<span class="file-meta">' +
-          '<span class="file-name">' + name + "</span>" +
+          '<span class="file-name">' + (esc(a.title) || name) + "</span>" +
           '<span class="file-sub">' + (is3d ? "" : "Saved to your files") + size + "</span>" +
           body +
         "</span>" +
-        '<a href="' + url + '" download="' + name + '">Download</a>' +
+        '<a class="btn-secondary" href="' + url + '" download="' + name + '">Download</a>' +
         // A track is not finished when it plays: it opens in the studio, where the
         // owner can see the plan, select a passage and tell BeeZilla what to change.
         // A picture is finished, but it is a Library item: the card says where it lives
         // instead of leaving the owner to guess.
         (isAudio
-          ? '<a class="studio-link" href="/buzzy/studio?job=' +
+          ? '<a class="btn-secondary studio-link" href="/buzzy/studio?job=' +
             encodeURIComponent(chatState.jobId || "") +
-            '">Open studio →</a>'
+            '">Open studio</a>'
           : isImage && chatState.jobId
-            ? '<a class="studio-link" href="/buzzy/library?job=' +
+            ? '<a class="btn-secondary studio-link" href="/buzzy/library?job=' +
               encodeURIComponent(chatState.jobId) +
-              '">In your Library →</a>'
+              '">In your Library</a>'
             : "") +
       "</div>";
     }
@@ -3657,10 +3515,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function renderFileCard(doc) {
       var name = String(doc.filename || "document");
       var size = doc.bytes ? " · " + Math.max(1, Math.round(doc.bytes / 1024)) + " KB" : "";
-      var icon = /\.pdf$/i.test(name) ? "\uD83D\uDCC4"
-        : /\.(docx|doc)$/i.test(name) ? "\uD83D\uDCDD"
-        : /\.(csv|xlsx|xls)$/i.test(name) ? "\uD83D\uDCCA"
-        : "\uD83D\uDCCE";
+      var icon = /\.(pdf|docx|doc|txt|md)$/i.test(name) ? "kind-doc" : /\.(csv|xlsx|xls)$/i.test(name) ? "kind-sheet"
+        : /\.pptx?$/i.test(name) ? "kind-slides" : "clip";
       var esc = function (v) { return String(v == null ? "" : v).replace(/</g, "&lt;").replace(/"/g, "&quot;"); };
       var dl = doc.downloadUrl.indexOf("/api/") === 0 ? doc.downloadUrl : esc(doc.downloadUrl);
       var lib = doc.libraryUrl && doc.libraryUrl.indexOf("/buzzy/") === 0 ? doc.libraryUrl : null;
@@ -3670,12 +3526,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // promise a file that the click does not deliver.
       var opens = String(doc.contentType || "") === "image/svg+xml";
       return '<div class="file-card">' +
-        '<span class="file-icon">' + icon + "</span>" +
+        '<span class="file-icon bz-i" data-bz-ico="' + icon + '"></span>' +
         '<span class="file-meta">' +
           '<span class="file-name">' + esc(name) + "</span>" +
           '<span class="file-sub">Saved to your Library' + size + "</span>" +
         "</span>" +
-        '<a href="' + esc(dl) + '"' + (opens ? "" : " download") + ">" + (opens ? "Open" : "Download") + "</a>" +
+        '<a class="btn-secondary" href="' + esc(dl) + '"' + (opens ? "" : " download") + ">" + (opens ? "Open" : "Download") + "</a>" +
     // BZ-14 does not stop at the nav: this card link used to carry a blank
     // target, so "Open in Library" on a file made its own tab and left the
     // conversation (and the mic) behind in the old one. nav.js soft-navigates any
@@ -3683,7 +3539,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // so the link must stay plain — a target here re-opens the hole the nav fix
     // closed. Do not spell the attribute out literally: the QA gate greps the
     // served bytes for it and a comment would read as a live link.
-    (lib ? '<a href="' + esc(lib) + '">Open in Library</a>' : "") +
+    (lib ? '<a class="btn-secondary" href="' + esc(lib) + '">Open in Library</a>' : "") +
         // Share: an explicit Selected team / Public choice (share.js), never automatic.
         // Not in the desktop app (window.beezilla): its links would point at this
         // computer, which nobody else can reach.
@@ -3860,7 +3716,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           m.artifacts.forEach(function (a) {
             if (!a || !a.url || already[a.url]) return;
             already[a.url] = 1;
-            bubble += renderMediaCard({ name: a.name, url: a.url, bytes: a.bytes, type: a.contentType });
+            bubble += renderMediaCard({ name: a.name, title: a.title, url: a.url, bytes: a.bytes, type: a.contentType });
           });
         }
         // The deal memo's copy in the Library, and the only price the server
@@ -3899,9 +3755,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // A video book: it is made on its own, drawn on the Idea Board as it goes, and played here.
         if (m.videoBook && m.videoBook.id) {
           var vbId = encodeURIComponent(String(m.videoBook.id));
+          var audioBook = m.videoBook.format === "audiobook";
           bubble += '<div class="bz-what bz-live bz-videobook">' +
-            '<a href="/buzzy/video-book?id=' + vbId + '" target="_blank" rel="noopener">Watch “' +
-            String(m.videoBook.title || "your video book").replace(/&/g, "&amp;").replace(/</g, "&lt;") + '”</a>' +
+            '<a href="/buzzy/video-book?id=' + vbId + '" target="_blank" rel="noopener">' + (audioBook ? 'Listen to “' : 'Watch “') +
+            String(m.videoBook.title || (audioBook ? "your audiobook" : "your video book")).replace(/&/g, "&amp;").replace(/</g, "&lt;") + '”</a>' +
             ' · the storyboard is on your Idea Board' + (m.videoBook.started ? ' · the first scene is on its way' : '') + '</div>';
         }
         if (m.timings) bubble += renderWhatHappened(m);
@@ -4027,7 +3884,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           : "";
         var buttons = "";
         if (f.status !== "confirmed") {
-          if (f.value) buttons += '<button type="button" data-act="confirm" data-line="' + esc(f.id) + '">That\'s right</button>';
+          if (f.value) buttons += '<button type="button" class="primary" data-act="confirm" data-line="' + esc(f.id) + '">That\'s right</button>';
           buttons += '<button type="button" data-act="edit" data-line="' + esc(f.id) + '">' + (f.value ? "Change" : "Add it") + "</button>";
         } else {
           buttons += '<button type="button" data-act="edit" data-line="' + esc(f.id) + '">Change</button>';
@@ -4075,7 +3932,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           asks +
           doc +
           '<p class="muted">Nothing is sent, filed, or paid from this.</p>' +
-          '<div class="row"><button type="button" id="paperDownload">Download the paper</button></div>';
+          '<div class="row"><button type="button" class="primary" id="paperDownload">Download the paper</button></div>';
         var dl = document.getElementById("paperDownload");
         if (dl) dl.addEventListener("click", downloadPaper);
         var x = document.getElementById("paperDismiss");
@@ -6422,7 +6279,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (!videoBook || !videoBook.id || !sessionId) return;
       var id = String(videoBook.id), key = sessionId + ":" + id;
       if (talkBookWatches.has(key)) return;
-      var watch = { framed: !!restored };
+      var watch = { framed: !!restored, terminalWaits: 0 };
       talkBookWatches.set(key, watch);
       function poll() {
         if (chatState.sessionId !== sessionId) { talkBookWatches.delete(key); return; }
@@ -6436,11 +6293,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             var book = reply.book, W = bzBoard(), b = W && W.current();
             var applied = b && b.syncVideoBook ? await b.syncVideoBook(sessionId, book, !watch.framed) : null;
             if (applied && applied.seen) watch.framed = true;
-            if (book && /^(done|failed|stopped)$/.test(book.status) && (!applied || applied.current)) {
+            var terminal = book && /^(done|failed|stopped)$/.test(book.status);
+            // A book may finish before its board has mounted. Give that board time to
+            // catch up; an intentionally folded board will fetch its own state on open.
+            if (terminal && (applied && applied.current || !applied && ++watch.terminalWaits >= 4)) {
               talkBookWatches.delete(key);
               return;
             }
-            setTimeout(poll, book && book.status === "running" ? 3500 : 30000);
+            setTimeout(poll, terminal || book && book.status === "running" ? 3500 : 30000);
           }).catch(function () { setTimeout(poll, 3500); });
       }
       poll();
@@ -7681,8 +7541,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           var calDoc = ft && typeof ft.calendar_doc === "string" ? ft.calendar_doc : "";
           var ev = it.ics_event;
           if (calDoc && Number.isInteger(ev) && ev >= 1) {
-            chip = ' <a class="doc-chip" href="/api/buzzy/documents/' + encodeURIComponent(calDoc) +
-              '?format=ics&amp;event=' + ev + '" download>+ calendar (.ics)</a>';
+            // An ADD, not a download of a file already held: a plus, not the file chip's arrow.
+            chip = ' <a class="doc-chip" data-bz-icon="plus" href="/api/buzzy/documents/' + encodeURIComponent(calDoc) +
+              '?format=ics&amp;event=' + ev + '" download>calendar (.ics)</a>';
           }
         } else if (it.inferred_date) {
           meta = '<span class="ft-meta">(inferred date) — no date in your document</span>';
@@ -8466,7 +8327,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           var sessAt = Date.parse(s.updatedAt || s.createdAt || "") || 0;
           var sessLine = (s.summary || s.preview || "").trim();
           items.push({
-            kind: "session", session: s, at: sessAt, startedAt: s.createdAt,
+            kind: "session", session: s, at: sessAt, startedAt: s.createdAt, who: s.agentId || "bzilla",
             title: s.title || "Untitled chat",
             sub: rowSub(sessLine, s.createdAt, sessAt),
           });
@@ -8492,7 +8353,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             decided ? decided + " detail" + (decided === 1 ? "" : "s") : ""]
             .filter(Boolean).join(" · ");
           items.push({
-            kind: "job", job: j, needsInput: needsInput,
+            kind: "job", job: j, needsInput: needsInput, who: "bzilla",
             at: jobAt, startedAt: j.createdAt,
             title: j.title || "Untitled job",
             tooltip: tooltip,
@@ -8524,6 +8385,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             // Every piece of work can be dragged onto the Idea Board (owner, 2026-11-20).
             html += '<div class="rw-item' + (it.needsInput ? " needs-input" : "") + '" data-idx="' + idx + '" role="button" tabindex="0" draggable="true" data-bz-card="' +
               esc(JSON.stringify({ kind: "note", title: String(it.title || "Work").slice(0, 120), body: String(it.sub || "").slice(0, 400) })) + '" title="' + esc(it.tooltip || it.title) + '">' +
+              '<span class="rw-who" data-bz-px="32" data-bz-faces="' + esc(JSON.stringify([{ id: it.who, name: it.who === "bzilla" ? "BeeZilla" : "" }])) + '"></span>' +
               '<span class="rw-title">' + esc(it.title) + '</span>' +
               '<span class="rw-sub">' + esc(it.sub) + '</span>' +
               (it.kind === "job" ? '<span class="rw-tools"><button type="button" class="rw-rename" title="Rename">✎</button><button type="button" class="rw-delete" title="Delete">🗑</button></span>' : '') +
@@ -8539,6 +8401,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         }
         html += '</div>';
         container.innerHTML = html;
+        if (window.BeeZillaAgents && window.BeeZillaAgents.fillFaces) window.BeeZillaAgents.fillFaces(container);
         container.querySelectorAll(".rw-item").forEach(function (el) {
           el.addEventListener("click", function () {
             var it = shown[Number(el.getAttribute("data-idx"))];
@@ -9475,7 +9338,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // An empty box is one line, whatever its hint says: a hint too long for a narrow
         // box (the Idea Board's top bar, with the agents sidebar open) used to wrap, and
         // the box and the Talk button beside it grew to match.
-        if (!input.value) { input.style.height = ""; bar.classList.remove("has-text"); return; }
+        if (!input.value) { input.style.height = ""; bar.classList.remove("has-text"); settleSoon(); return; }
+        bar.classList.add("is-open");
         var cs = window.getComputedStyle(input);
         var pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
         if (input.getClientRects().length) {             // hidden, it would measure 0 tall
@@ -9489,6 +9353,23 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         bar.classList.toggle("has-text", !!input.value.trim());
       }
       input.addEventListener("input", fit);
+      // Being in the box opens it to two lines (.is-open, the CSS above). It goes back to one only
+      // when it is empty, nobody is in it and no button or finger is down: closing it under a press
+      // would slide the button being pressed out from under the pointer, and the press would be lost.
+      var pressing = false, settleTimer = 0;
+      function settle() {
+        var open = document.activeElement === input || !!input.value;
+        if ((!open && pressing) || bar.classList.contains("is-open") === open) return;
+        bar.classList.toggle("is-open", open);
+        fit();
+      }
+      function settleSoon() { clearTimeout(settleTimer); settleTimer = setTimeout(settle, 60); }
+      input.addEventListener("focus", settle);
+      input.addEventListener("blur", settleSoon);
+      document.addEventListener("pointerdown", function () { pressing = true; }, true);
+      ["pointerup", "pointercancel"].forEach(function (type) {
+        document.addEventListener(type, function () { pressing = false; settleSoon(); }, true);
+      });
       // Two lines or more make the bar a rounded box (the CSS keys on .is-grown): a pill's
       // half-circle ends would cut into the words. It follows the box's height whoever
       // sets it, so a hint that wraps, a paste and a refit all count.

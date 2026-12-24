@@ -98,7 +98,7 @@
   var TAB_PLACEHOLDERS = {
     history: ["Search history", "History"],
     library: ["Search library", "Library"],
-    inspiration: ["Search inspiration", "Inspiration"],
+    inspiration: ["Search inspiration", "Inspiration", "Search"],   // the longest word of them all: not whole on the smallest phones
     memory: ["Search memory", "Memory"],
     experts: ["Search experts", "Experts"],
     recipes: ["Search recipes", "Recipes"],
@@ -165,22 +165,22 @@
   var HEX_POINTS = "12,1 21.526,6.5 21.526,17.5 12,23 2.474,17.5 2.474,6.5";
   var PAGE = '<path d="M8.8 7.4H13.2L15.6 9.8V16.6H8.8Z"/><path d="M13.2 7.4V9.8H15.6"/>';
   var GLYPH = {
-    chat: '<path d="M8.2 12A4.4 4.4 0 1 1 9.5 15.1"/><path d="M6.6 10.6L8.2 12.4L9.8 10.6"/><path d="M12.6 9.6V12L14.4 13.4"/>',
+    chat: '<path d="M7 8H17V14.4H12.4L9.6 17V14.4H7Z"/><path d="M9.4 11.2H14.6"/>',
     word: PAGE + '<path d="M10.6 12.4H13.8M10.6 14.5H13.8"/>',
     sheet: PAGE + '<path d="M8.8 12.3H15.6M8.8 14.5H15.6M12.2 12.3V16.6"/>',
     slides: '<path d="M8 8.2H16V13.4H8Z"/><path d="M12 13.4V16M10 16H14"/>',
     pdf: PAGE,
     file: PAGE,
     work: '<path d="M7.8 10H16.2V16H7.8Z"/><path d="M10.6 10V8.4H13.4V10"/><path d="M7.8 12.8H16.2"/>',
-    image: '<rect x="7.4" y="8.2" width="9.2" height="7.6"/><path d="M7.8 15L10.8 11.8L12.8 13.8L14.1 12.5L16.2 14.8"/><circle cx="14.2" cy="10.4" r="0.9"/>',
-    track: '<path d="M10 15.2V8.6L15.6 7.6V14.2"/><ellipse class="bz-ico-fill" cx="8.9" cy="15.3" rx="1.5" ry="1.2"/><ellipse class="bz-ico-fill" cx="14.5" cy="14.3" rx="1.5" ry="1.2"/>',
+    image: '<rect x="7.4" y="8.2" width="9.2" height="7.6"/><path d="M7.8 15L10.8 11.8L12.8 13.8L14.1 12.5L16.2 14.8"/><path class="bz-ico-fill" d="M13.4 9.6h1.7v1.7h-1.7z"/>',
+    track: '<path d="M10 15.2V8.6L15.6 7.6V14.2"/><path class="bz-ico-fill" d="M7.4 14.2H10V16.6H7.4ZM13 13.2H15.6V15.6H13Z"/>',
     model: '<path d="M7.8 11.2H13.6V16.6H7.8Z"/><path d="M7.8 11.2L10 8.6H15.8L13.6 11.2"/><path d="M15.8 8.6V14L13.6 16.6"/>',
     // The brain: the outline of Lucide's "brain" icon (ISC licence; the app already ships
     // lucide-react), scaled to 64% about the centre so it sits inside the hexagon.
     memory: '<path d="M12 7.52A1.92 1.92 0 1 0 8.162 7.6A2.56 2.56 0 0 0 6.545 11.293A2.56 2.56 0 0 0 6.901 15.509A2.56 2.56 0 1 0 12 15.84Z"/><path d="M12 7.52A1.92 1.92 0 1 1 15.838 7.6A2.56 2.56 0 0 1 17.455 11.293A2.56 2.56 0 0 1 17.099 15.509A2.56 2.56 0 1 1 12 15.84Z"/><path d="M13.92 12.64A2.88 2.88 0 0 1 12 10.08A2.88 2.88 0 0 1 10.08 12.64"/>',
-    skill: '<circle cx="12" cy="9.8" r="2.4"/><path d="M7.8 16.6C8.2 14 9.9 12.9 12 12.9C14.1 12.9 15.8 14 16.2 16.6"/>',
-    recipe: '<circle class="bz-ico-fill" cx="8.6" cy="9" r="0.8"/><circle class="bz-ico-fill" cx="8.6" cy="12" r="0.8"/><circle class="bz-ico-fill" cx="8.6" cy="15" r="0.8"/><path d="M11 9H16M11 12H16M11 15H16"/>',
-    web: '<circle cx="12" cy="12" r="4.8"/><ellipse cx="12" cy="12" rx="2.1" ry="4.8"/><path d="M7.2 12H16.8"/>',
+    skill: '<path d="M12 7.2L14.3 8.5V11L12 12.3L9.7 11V8.5Z"/><path d="M7.8 16.8V15.4L10 13.8H14L16.2 15.4V16.8"/>',
+    recipe: '<path class="bz-ico-fill" d="M7.9 8.3h1.4v1.4h-1.4zM7.9 11.3h1.4v1.4h-1.4zM7.9 14.3h1.4v1.4h-1.4z"/><path d="M11 9H16M11 12H16M11 15H16"/>',
+    web: '<path d="M12 7L16.3 9.5V14.5L12 17L7.7 14.5V9.5Z"/><path d="M12 7L10 10V14L12 17L14 14V10Z"/><path d="M7.7 12H16.3"/>',
   };
   // Which place each kind belongs to: its colour (bz-t-<place> in browse.css) and, for the
   // places that are tabs, which results lead when that tab is open.
@@ -370,14 +370,14 @@
         seenAsset[a.id] = 1;
         var media = a.kind === "picture" ? "pictures" : a.kind === "music" ? "music" : a.kind === "3d" ? "models" : "documents";
         var k = fileKind(a.filename, a.contentType);
-        list.push({ group: media, media: a.kind, icon: k.icon, title: a.description || a.filename || "File", type: kindWord(k),
-          sub: a.description ? a.filename : "", href: a.url, url: a.url, contentType: a.contentType, name: a.filename, external: true });
+        list.push({ group: media, media: a.kind, icon: k.icon, title: a.title || a.description || a.filename || "File", type: kindWord(k),
+          sub: a.title ? a.description : a.description ? a.filename : "", href: a.url, url: a.url, contentType: a.contentType, name: a.filename, external: true });
       });
       (r[1] || []).filter(function (f) { return !seenAsset[f.id] && contains(f.filename || f.rel_path, ql); }).slice(0, 12).forEach(function (f) {
         var k = fileKind(f.filename || f.rel_path, f.content_type);
         var media = /^image\//.test(f.content_type || "") ? "pictures" : /^audio\//.test(f.content_type || "") ? "music" : /gltf|glb/.test(f.content_type || "") ? "models" : "documents";
         list.push({ group: media, media: media === "pictures" ? "picture" : media === "music" ? "music" : media === "models" ? "3d" : "", icon: k.icon,
-          title: f.filename || f.rel_path || "File", type: kindWord(k), sub: f.job_title ? "In " + f.job_title : "",
+          title: f.title || f.filename || f.rel_path || "File", type: kindWord(k), sub: f.job_title ? "In " + f.job_title : "",
           href: "/api/buzzy/assets/" + encodeURIComponent(f.id), url: "/api/buzzy/assets/" + encodeURIComponent(f.id),
           contentType: f.content_type, name: f.filename, external: true });
       });
@@ -440,7 +440,7 @@
       html += '<div class="bz-media-row">' + pics.map(function (it) {
         var i = list.indexOf(it);
         // A picture carries its type icon too, in the tile's top-left corner.
-        return '<a class="bz-hit-img" draggable="true" data-i="' + i + '" href="' + esc(it.href) + '" target="_blank" rel="noopener noreferrer" title="' + esc(it.title) + '">' +
+        return '<a class="bz-hit-img bz-cut-box" draggable="true" data-i="' + i + '" href="' + esc(it.href) + '" target="_blank" rel="noopener noreferrer" title="' + esc(it.title) + '">' +
           '<img src="' + esc(it.url) + '" alt="' + esc(it.title) + '" loading="lazy" draggable="false" />' + iconSvg("image") +
           '<span class="bz-hit-cap">' + esc(it.title) + "</span>" +
           '<span class="bz-hit-tools"><button type="button" data-board="' + i + '">Add to board</button></span></a>';
@@ -703,7 +703,7 @@
   }
 
   function link(href, label) {
-    return '<a class="bz-pane-link" href="' + esc(href) + '">' + esc(label) + " &rarr;</a>";
+    return '<a class="bz-pane-btn" href="' + esc(href) + '">' + esc(label) + "</a>";
   }
 
   // ── The Scheduled tab's words: the Planner's own (planner.html), so both say the same ──
@@ -770,9 +770,7 @@
     return histBots(h).filter(function (b) { return b.id === id; })[0] || h.bz;
   }
   function safeColour(c) { return /^#[0-9a-f]{3,8}$/i.test(String(c || "")) ? c : "#FFC107"; }
-  // 34 px is the largest face that sits wholly inside the 50 px inner hexagon: at 40 px the
-  // hexagon's slanted top cut BeeZilla's antennae and Bunny's ears (measured per picture).
-  var BOT_PIC = 34;
+  var BOT_PIC = 44;
   function botPic(bot) {
     var A = window.BeeZillaAgents;
     if (A && A.pic) { try { var p = A.pic(bot, BOT_PIC); if (p) return p; } catch { /* fall through to the plain picture */ } }
@@ -792,7 +790,9 @@
     return holder;
   }
 
-  // The row of bots, like the left strip: the chosen one in colour and ringed, the rest greyed.
+  // The row of bots: their faces alone, no box round them (owner, 23 December 2026: "have them without their
+  // outside bounding box. And without the name"). The chosen one is in colour with a line under it, like the
+  // word you are on in the menu; the rest are greyed.
   function paintHistBots(h) {
     var row = h.botsEl;
     var hadFocus = row.contains(document.activeElement) ? document.activeElement.getAttribute("data-bot") : null;
@@ -801,24 +801,20 @@
       var on = bot.id === h.sel;
       var b = document.createElement("button");
       b.type = "button";
-      b.className = "bz-hist-bot bz-hex-icon" + (on ? " on" : "");
+      b.className = "bz-hist-bot" + (on ? " on" : "");
       b.setAttribute("data-bot", bot.id);
       b.setAttribute("aria-pressed", on ? "true" : "false");
       b.setAttribute("aria-label", (bot.name || "Bot") + "’s conversations");
       b.title = bot.name || "";
       b.style.setProperty("--c", safeColour(bot.color));
-      var inner = document.createElement("span");
-      inner.className = "bz-hist-bot-in";
-      inner.appendChild(botPic(bot));
-      b.appendChild(inner);
+      b.appendChild(botPic(bot));
       row.appendChild(b);
       if (hadFocus === bot.id) b.focus({ preventScroll: true });
     });
-    // The name as text, so the row reads without seeing the picture.
-    var who = document.createElement("span");
-    who.className = "bz-hist-who";
-    who.textContent = histBot(h, h.sel).name || "";
-    row.appendChild(who);
+    // Whose list this is, in words, in the heading on the left: it used to stand after the faces, where it was
+    // not clear which one it named (owner, 23 December 2026).
+    var who = pane.querySelector(".bz-hist-who");
+    if (who) who.textContent = " with " + (histBot(h, h.sel).name || "this bot");
   }
 
   // Words not sent yet, kept by Talk for this tab (BZ024): the chosen bot's only, like the list.
@@ -865,6 +861,12 @@
     var c = h.categories.filter(function (x) { return x.key === key; })[0];
     return c ? c.label : "";
   }
+  // Each kind of conversation (sessionCategories.ts) and its icon. The server also sends an emoji; ours have
+  // hard edges and are the same on every computer.
+  var HIST_ICON = {
+    chat: "kind-chat", plans: "calendar", email: "mail", writing: "kind-doc", research: "search", code: "code", pictures: "brush",
+    music: "kind-audio", money: "card", learning: "books", shopping: "cart", travel: "expert-travel", health: "heart", home: "home"
+  };
   function paintHistCats(h) {
     var present = histPresent(h);
     if (h.cat !== "all" && !present.some(function (c) { return c.key === h.cat; })) h.cat = "all";
@@ -872,9 +874,7 @@
     // so it is always where you look and the list does not jump as you switch bots.
     if (!present.length) { h.catsEl.hidden = true; h.catsEl.textContent = ""; h.catsSig = ""; return; }
     h.catsEl.hidden = false;
-    var oldName = h.catsEl.querySelector(".bz-hist-catname");
-    if (oldName) oldName.remove();
-    var sig = JSON.stringify(present.map(function (c) { return [c.key, c.emoji, c.label]; }));
+    var sig = JSON.stringify(present.map(function (c) { return [c.key, c.label]; }));
     if (sig === h.catsSig && h.catsEl.querySelector("button.bz-hist-cat")) {
       // Same kinds as before (a press, a pin): only the highlight moves. The keys stay put, so
       // the pressed one keeps the keyboard focus, and the tooltip a press closed stays closed
@@ -884,60 +884,27 @@
         b.classList.toggle("on", on);
         b.setAttribute("aria-pressed", on ? "true" : "false");
       });
-      paintHistCatName(h);
       return;
     }
     h.catsSig = sig;
     // Other kinds (another bot): redrawn, and a key that had the keyboard focus keeps it.
     var hadFocus = h.catsEl.contains(document.activeElement) ? document.activeElement.getAttribute("data-cat") : null;
     h.catsEl.textContent = "";
-    [{ key: "all", emoji: "", label: "All" }].concat(present).forEach(function (c) {
+    // The same buttons as every other filter: an icon, the word, and the main look on the chosen one.
+    [{ key: "all", label: "All" }].concat(present).forEach(function (c) {
       var on = c.key === h.cat;
       var b = document.createElement("button");
       b.type = "button";
-      b.className = "bz-hist-cat bz-hex-icon" + (c.key === "all" ? " bz-hist-all" : "") + (on ? " on" : "");
+      b.className = "bz-hist-cat" + (on ? " on" : "");
       b.setAttribute("data-cat", c.key);
       b.setAttribute("aria-pressed", on ? "true" : "false");
-      b.setAttribute("aria-label", c.label);
-      b.title = c.label;
-      var word = null;
-      if (c.key === "all") {
-        word = document.createElement("span");
-        word.className = "bz-hist-all-word";
-        word.textContent = "All";
-        b.appendChild(word);
-      } else b.textContent = c.emoji;
+      b.setAttribute("data-bz-icon", c.key === "all" ? "all" : HIST_ICON[c.key] || "kind-chat");
+      b.textContent = c.label;
       h.catsEl.appendChild(b);
-      if (word) fitHexWord(b, word);
       if (hadFocus === c.key) b.focus({ preventScroll: true });
     });
-    paintHistCatName(h);
-  }
-  // The chosen kind's name as text, like the bot's name above it: an emoji alone can be read
-  // more than one way, and a tooltip needs a mouse.
-  function paintHistCatName(h) {
-    if (h.cat === "all") return;
-    var name = document.createElement("span");
-    name.className = "bz-hist-catname";
-    name.textContent = histCatLabel(h, h.cat);
-    h.catsEl.appendChild(name);
   }
 
-  // A word inside a regular hexagon has to fit its middle band. A longer word (the interface
-  // gets translated) first shrinks a little, then the hexagon grows; it stays square, so it
-  // stays regular, and the word is never cut off.
-  function fitHexWord(btn, word) {
-    if (!btn.offsetWidth) return; // not laid out yet (pane hidden): keep the default size
-    var px = 16;
-    while (word.offsetWidth > btn.offsetWidth * 0.7 && px > 12) { px -= 1; btn.style.fontSize = px + "px"; }
-    if (word.offsetWidth > btn.offsetWidth * 0.7) {
-      var side = Math.ceil(word.offsetWidth / 0.7) + "px";
-      btn.style.width = side;
-      btn.style.height = side;
-    }
-  }
-
-  var PIN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 3.5h6l-.9 5.2 3 3.3v1.8H6.9V12l3-3.3zM12 13.8v6.7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
   function paintHistList(h, note) {
     var listEl = h.listEl;
@@ -969,11 +936,11 @@
       var pinTip = pinned ? "Unpin" : "Pin to the top";
       var rowTitle = c.title || "Untitled conversation";
       return '<div class="ob-item ob-drag' + (pinned ? " bz-pinned" : "") + '" draggable="true" data-bz-card="' + esc(JSON.stringify(card)) + '">' +
-        '<span class="bz-hist-emoji" role="img" aria-label="' + esc(histCatLabel(h, c.category) || "Conversation") + '">' + esc(c.emoji || "💬") + "</span>" +
+        '<span class="bz-hist-kind bz-i" data-bz-ico="' + (HIST_ICON[c.category] || "kind-chat") + '" role="img" aria-label="' + esc(histCatLabel(h, c.category) || "Conversation") + '"></span>' +
         '<div class="ob-item-main"><p class="ob-item-title">' + faces + esc(c.title || "Untitled conversation") + "</p>" +
         '<p class="ob-item-sub">' + esc(c.summary || n) + "</p></div>" +
-        '<div class="ob-item-tools"><button type="button" class="bz-pin" data-pin="' + esc(c.id) + '" aria-pressed="' + pinned +
-        '" aria-label="' + esc("Pin to the top: " + rowTitle) + '" title="' + pinTip + '">' + PIN_SVG + "</button>" +
+        '<div class="ob-item-tools"><button type="button" class="bz-pin" data-bz-icon="pin" data-pin="' + esc(c.id) + '" aria-pressed="' + pinned +
+        '" aria-label="' + esc("Pin to the top: " + rowTitle) + '" title="' + pinTip + '"></button>' +
         '<button type="button" class="ob-go" data-open="' + esc(c.id) + '" aria-label="' + esc("Open " + rowTitle) + '">Open</button>' +
         // In the BeeZilla app on a computer, the chat is also a file (localFolder.ts): show it there.
         '<button type="button" class="ob-go ob-folder" data-folder="' + esc(c.id) + '" aria-label="' + esc("Show in folder: " + rowTitle) + '"' +
@@ -1082,7 +1049,34 @@
     }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-bz-agent"] });
   }
 
-  var mountedBoards = null; // Open boards above the wall (open-boards.js)
+  var mountedBoards = null; // what other people share, in Inspiration's panels (open-boards.js)
+
+  // Inspiration's filters stay in sight under the pinned header while you scroll, wherever that leaves
+  // enough of the window to see the cards in (owner, 2026-12-23: "those have got to be at the top no
+  // matter what"). The header's height changes with the Talk box, the board and the window, so it is
+  // measured, as nav.js measures its own. Returns what stops it.
+  var FILTER_ROOM = 240;
+  function pinFilters(row) {
+    var head = document.getElementById("bzHead");
+    var root = document.documentElement;
+    function measure() {
+      var pinned = !!head && getComputedStyle(head).position === "sticky";
+      var over = pinned ? Math.round(head.getBoundingClientRect().height) : 0;
+      var chrome = parseFloat(getComputedStyle(root).getPropertyValue("--bz-chrome-h")) || 0;
+      root.style.setProperty("--bz-head-h", over + "px");
+      row.classList.toggle("bz-pinned", window.innerHeight - chrome - over - row.offsetHeight >= FILTER_ROOM);
+    }
+    var sizes = window.ResizeObserver ? new ResizeObserver(measure) : null;
+    if (sizes) { sizes.observe(row); if (head) sizes.observe(head); }
+    window.addEventListener("resize", measure);
+    measure();
+    return function () {
+      if (sizes) sizes.disconnect();
+      window.removeEventListener("resize", measure);
+      root.style.removeProperty("--bz-head-h");
+    };
+  }
+
   var TABS = {
     inspiration: function () {
       // Lockdown hides inspiration (roadmap: Private/Lockdown disables it).
@@ -1096,32 +1090,48 @@
         return;
       }
       if (window.BeeZillaInspiration && window.BeeZillaInspiration.mount) {
-        // Tailored by an explicit choice (roadmap phase 5): which kinds of finished
-        // work the owner wants to see. Remembered in this browser; never inferred.
-        var KINDS = [["all", "All"], ["photo", "Pictures"], ["video", "Videos"], ["audio", "Music"], ["3d", "3D"], ["document", "Documents"]];
+        // Tailored by an explicit choice (roadmap phase 5): which kinds of work to see, in all three
+        // panels at once. Remembered in this browser; never inferred. Books shows once there is one.
+        var KINDS = [["all", "All", "all"], ["photo", "Pictures", "kind-image"], ["video", "Videos", "kind-video"], ["audio", "Music", "kind-audio"],
+          ["3d", "3D", "kind-model"], ["document", "Documents", "kind-doc"], ["book", "Books", "kind-book"]];
         var want = store("bz.insp.kind") || "all";
         if (!KINDS.some(function (k) { return k[0] === want; })) want = "all";
-        // Open boards first (changes sent to you, opportunities, shared boards), then the
-        // wall's own kind buttons right above the wall they filter.
-        pane.innerHTML = '<div class="bz-open-boards"></div><div class="bz-insp-kinds" role="radiogroup" aria-label="Show in Inspiration">' +
+        // The filters are first, whatever is under them. Then what waits for an answer (changes sent to
+        // you), then From your team, From your history and From the greater community (inspiration.js).
+        pane.innerHTML = '<div class="bz-insp-kinds" role="radiogroup" aria-label="Show in Inspiration">' +
           KINDS.map(function (k) {
-            return '<button type="button" role="radio" data-kind="' + k[0] + '" aria-checked="' + (k[0] === want) + '">' + k[1] + "</button>";
-          }).join("") + '</div><div class="bz-insp-wall"></div>';
-        if (window.BeeZillaOpenBoards && window.BeeZillaOpenBoards.mount) {
-          mountedBoards = window.BeeZillaOpenBoards.mount(pane.querySelector(".bz-open-boards"));
-        }
-        mounted = window.BeeZillaInspiration.mount(pane.querySelector(".bz-insp-wall"), {
+            return '<button type="button" role="radio" data-kind="' + k[0] + '" data-bz-icon="' + k[2] + '" aria-checked="' + (k[0] === want) + '"' +
+              (k[0] === "book" && want !== "book" ? " hidden" : "") + ">" + k[1] + "</button>";
+          }).join("") + '</div><div class="bz-open-boards"></div><div class="bz-insp-wall"></div>';
+        var row = pane.querySelector(".bz-insp-kinds");
+        var page = mounted = window.BeeZillaInspiration.mount(pane.querySelector(".bz-insp-wall"), {
           onPrompt: function (t) { if (window.bzPrompt) window.bzPrompt(t); },
+          onBooks: function (any) {
+            row.querySelector('[data-kind="book"]').hidden = !any;
+            if (!any && want === "book") applyKind("all");
+          },
         });
+        if (window.BeeZillaOpenBoards && window.BeeZillaOpenBoards.mount) {
+          mountedBoards = window.BeeZillaOpenBoards.mount(pane.querySelector(".bz-open-boards"), page.panels);
+        }
+        var unpin = pinFilters(row);
+        var accountChanged = function () { page.refresh(); };   // another team account: other papers
+        window.addEventListener("bz:team-account-changed", accountChanged);
+        var leave = page.destroy;
+        page.destroy = function () {
+          unpin();
+          window.removeEventListener("bz:team-account-changed", accountChanged);
+          leave();
+        };
         var applyKind = function (k) {
           want = k;
           store("bz.insp.kind", k);
-          pane.querySelectorAll(".bz-insp-kinds [data-kind]").forEach(function (b) {
+          row.querySelectorAll("[data-kind]").forEach(function (b) {
             b.setAttribute("aria-checked", b.getAttribute("data-kind") === k ? "true" : "false");
           });
-          if (mounted && mounted.filter) mounted.filter(k === "all" ? null : k);
+          page.filter(k === "all" ? null : k);
         };
-        pane.querySelector(".bz-insp-kinds").addEventListener("click", function (e) {
+        row.addEventListener("click", function (e) {
           var b = e.target.closest ? e.target.closest("[data-kind]") : null;
           if (b) applyKind(b.getAttribute("data-kind"));
         });
@@ -1135,7 +1145,7 @@
       // Past conversations of ONE bot (owner, 2026-12-08: "limited to the bot that you have
       // selected"). The bots sit in a row like the left strip; the server does the filtering
       // (?agent=), already sorted pinned first. Open one to carry on where it stopped.
-      pane.innerHTML = '<div class="bz-pane-head"><h2>History</h2>' +
+      pane.innerHTML = '<div class="bz-pane-head"><h2>History<span class="bz-hist-who"></span></h2>' +
         '<button type="button" class="ob-new" data-new="1">New conversation</button></div>' +
         '<div class="bz-hist-bots" role="group" aria-label="Whose conversations to show"></div>' +
         '<div class="bz-hist-cats" role="group" aria-label="Kinds of conversation" hidden></div>' +
@@ -1571,7 +1581,7 @@
   top.className = "bz-totop bz-talk-own";
   top.setAttribute("aria-label", "Back to top");
   top.title = "Back to top";
-  top.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7.6l-7.1 7.1 1.4 1.4L12 10.4l5.7 5.7 1.4-1.4z"/></svg>';
+  top.setAttribute("data-bz-icon", "up");
   top.addEventListener("click", function () {
     var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });

@@ -16,6 +16,7 @@
  * 9. Return structured response.
  */
 
+import { createHash } from "node:crypto";
 import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER, isEmptyCompletion, assistantToolCallsMessage, toolResultMessage, isTurnAborted, TurnAbortedError, personFacingLlmError, transportKind, turnTraceLine } from "./llm";
 import type { CallLedger, CallUsage, CompletionUsage, ChatTurnMessage, ToolCall } from "./llm";
 // CR-67 (#745): the turn's usage ledger context. Wrapping the whole turn is what makes
@@ -95,19 +96,20 @@ import {
   type ChoiceOption,
   type OneModeStep,
 } from "./oneMode";
-import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
+import { generateMusic, makeSong, musicConfigured, storeSong } from "./music";
+import { MADE_NAME } from "./fileNames";
 import { generateImage, storeImage, artConfigured, imageModel } from "./art";
 import { recordProjectImage } from "./projectImages";
 import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, guardImageDelivery } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
-import { followUpTools, keepSheetTools, echoRetryMessages, artifactClaimRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
+import { followUpTools, keepSheetTools, echoRetryMessages, artifactClaimRetryMessages, searchWorkNameRetryMessages, pendingToolError, selfContainedComparison, withdrawWebTools } from "./chatToolFollowup";
 import { claimsAudio } from "./audioClaim";
 import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./deliveryClaims";
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, type SearchWorkFoundHit } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
@@ -184,7 +186,7 @@ import {
 } from "./turnTrace";
 import { buildVoiceWebContext } from "./voiceTools";
 import { asksTheLiveWorldThisTurn, personWordsOutsidePaste } from "./webPrepass";
-import { selectTools, opensToolSurface, webToolsRanThisTurn } from "./toolSelect";
+import { selectTools, opensToolSurface, webToolsRanThisTurn, prepassToolLog } from "./toolSelect";
 import { touchSession, maybeSummarizeSession } from "./sessions";
 import { asksForDealMemo, parseLoanRequest } from "./cre/loan";
 import { dealMemoConfigured, dealMemoRecipeHash, startDealMemoRun } from "@/lib/private/dealMemoRun";
@@ -212,7 +214,7 @@ import {
   animationNote, animationReply, boardStep as animationBoardStep, animatorConfigured, type AnimationRun, type BoardPicture,
 } from "./animateTurn";
 import { appActionsNote, asksToOrchestrate, boardHasFlow, ORCHESTRATE_USER_LINE, planAppActions, setsUpBrowserJob, type AppAction } from "./pilot";
-import { lostNote, soundsLost } from "./boardPilot";
+import { lostNote, modelBoardStep, soundsLost, type BoardStep } from "./boardPilot";
 import { STARTING_BOARDS, findStartingBoards, startingBoardByName } from "./starterBoards";
 import { starterRulesBlock, discoveryFor, journeyIdFromData, type JourneyDiscoveryQuestion } from "./starters";
 import { inspirationNote, inspirationResult, searchInspiration, wantsInspiration } from "./inspirationSearch";
@@ -780,7 +782,7 @@ export interface ChatResponse {
    * about it). It runs for minutes on its own; Talk shows a card that opens its player and the
    * Idea Board, where the storyboard is drawn as it is made (videoBookJob.ts).
    */
-  videoBook?: { id: string; title: string; status: string; started: boolean };
+  videoBook?: BookTurnResult["videoBook"];
   /**
    * Everything this turn actually produced. The renderer draws these cards and
    * only these cards; a sentence claiming a file that is not in this list is a
@@ -794,6 +796,8 @@ export interface ChatResponse {
     bytes: number | null;
     contentType: string;
     /** Where to find it later. */
+    /** What to show it as, when that isn't its file's name: a song is "Lo-fi / piano / instrumental". */
+    title?: string;
     libraryUrl?: string;
   }>;
   /**
@@ -2809,8 +2813,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           hit = (await searchTagged(sql, userId, step.query ?? "", 12)).find((f) => f.kind === want) ?? null;
         } catch (_) { hit = null; }
         if (hit) {
-          const made = /^(?:art|music|video|model|model3d|clip|track)-\d{4}-\d\d-\d\d/i.test(hit.filename);
-          kept.push({ ...step, url: hit.url, contentType: hit.contentType, title: made ? String(step.query ?? "").slice(0, 80) : hit.filename });
+          const made = MADE_NAME.test(hit.filename);
+          kept.push({ ...step, url: hit.url, contentType: hit.contentType, title: hit.title || (made ? String(step.query ?? "").slice(0, 80) : hit.filename) });
           boardFound = true;
         } else {
           boardNotes.push(`Nothing like "${String(step.query ?? "").slice(0, 80)}" is in their Library yet.`);
@@ -2891,7 +2895,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // Audio this turn actually produced. The reply may only claim a track when this
   // is set — that is the difference between "here it is" and "the track is in
   // your Library" said over an empty Library.
-  let renderedAudio: { url: string; name: string; bytes: number; type: string } | null = null;
+  let renderedAudio: { url: string; name: string; title?: string; bytes: number; type: string } | null = null;
   // A music turn can be the first thing in a conversation: no jobId, session still
   // being minted. Fix the id once so the registration, the project row and the
   // studio link all point at the same project.
@@ -2959,26 +2963,26 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       etaMs: Math.min(120_000, 4000 + seconds * 150),
     });
     req.onFlow?.({ kind: "skill", id: "skill:music", title: "Music maker", parent: "agent", state: "running", detail: brief.slice(0, 240) });
-    const made = await gatedMusic(userId, brief, seconds * 1000);
+    const made = await makeSong(userId, brief, seconds * 1000);
     if (!(made.ok && made.bytes)) {
       req.onFlow?.({ kind: "skill", id: "skill:music", title: "Music maker", parent: "agent", state: "failed", detail: String(made.error ?? "No audio came back") });
     }
     if (made.ok && made.bytes) {
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-      const name = `music-${stamp}.mp3`;
+      const name = made.file;
       req.onStage?.({ phase: "saving", label: "Saving the track", etaMs: 1500 });
-      const stored = await storeAudio(userId, made.bytes, name, made.contentType || "audio/mpeg");
+      const stored = await storeSong(userId, made);
       // Search words for the track, written from the brief (never blocks the reply).
       void enrichLater(sql, userId, stored.id, { prompt: brief, filename: name, contentType: made.contentType || "audio/mpeg" });
       renderedAudio = {
         url: `/api/buzzy/assets/${stored.id}`,
         name,
+        title: made.title,
         bytes: stored.bytes,
         type: made.contentType || "audio/mpeg",
       };
       req.onFlow?.({ kind: "skill", id: "skill:music", title: "Music maker", parent: "agent", state: "done" });
       req.onFlow?.({
-        kind: "output", id: "out:" + stored.id, title: name, parent: "skill:music", state: "done",
+        kind: "output", id: "out:" + stored.id, title: made.title, parent: "skill:music", state: "done",
         url: renderedAudio.url, contentType: renderedAudio.type,
       });
       // A track born in chat is a studio track: register the plan and the first
@@ -2991,7 +2995,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         console.error("music plan registration failed", (e as Error).message);
       }
       messages[0]!.content +=
-        `\n\nThe track has ALREADY been generated this turn: ${name}, ${seconds}s, ${stored.bytes} bytes, ` +
+        `\n\nThe track has ALREADY been generated this turn: "${made.title}", ${seconds}s, ${stored.bytes} bytes, ` +
         "attached to your reply as a player. Do not call generate_music. Describe what you made in one or two " +
         "sentences and stop. Do not write HTML tags such as <audio> or <video> in the reply — the page attaches the player itself; tags show up as raw text.";
     } else if (!made.ok) {
@@ -3282,6 +3286,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   let animationNothingReply = "";
   /** The same file under two names on the board (an identical upload is one Library file). */
   let animationTwins: string[] = [];
+  // CR-40 (#594), answer (b): the note this turn proposed for the board — set by the
+  // add_idea_board_note tool call below, performed by the page beside the person.
+  let boardNoteStep: BoardStep | null = null;
   if (animateAsk || continuingAsk) {
     // A new request starts its own batch; "keep going" carries on the conversation's last one, and
     // only when that one asked for every picture ("animate the wink one" leaves nothing to carry on).
@@ -3805,6 +3812,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // The pre-pass runs before the loop, so it is round 0 of this turn.
       noteToolCall(trace, { tool: call.tool, round: 0, ok: call.ok, code: call.errorCode ?? null, ms: call.ms ?? null, gate: "always" });
     }
+    // CR-879 (#879): research the pre-pass fired is research THIS turn did.
+    // These calls used to reach only the tool_calls table and the trace, while
+    // response.tools was assembled from the model loop's log alone — so a turn
+    // the pre-pass grounded (evidence in the prompt, citations earned from
+    // pages read) still reported tools=[] and was indistinguishable from one
+    // answered from memory. Push them into the same log: a grounded answer
+    // reports what it ran, and an empty tool list then really means nothing did.
+    toolLog.push(...prepassToolLog(webCtx.calls));
     webSpan.done(webCtx.citedUrl ? `Read ${String(webCtx.citedUrl).slice(0, 140)}` : webCtx.block ? "Search results added to what the model reads" : "Nothing useful came back");
     if (webCtx.block) messages[0] = { role: "system", content: String(messages[0].content) + webCtx.block };
   }
@@ -4304,6 +4319,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // sees a short ref ("hit1"), a display title and a date; the row's real id stays
     // here, where the server (open_item) can use it and the person never sees it.
     const workRefs = new Map<string, { id: string; type: string; title: string }>();
+    // #880: the hits search_my_work returned THIS turn (title + kind). The reply
+    // guard below holds the final answer against them: a recall reply that names
+    // nothing found gets one corrective re-ask, then a deterministic settle that
+    // puts the top title in the reply in code. A prompt asking the model to name
+    // each hit is a request; the 2026-12-24 production evidence (issue #880) is
+    // what a request is worth on the small lane.
+    const searchWorkFound: SearchWorkFoundHit[] = [];
     let lastFollowUpMessages: ChatTurnMessage[] = messages;
     // CR-65 (#743): whether a tool with side effects has run this turn. From then
     // on a model failure fails instead of retrying (a second provider could repeat
@@ -4717,6 +4739,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                 hits: found.hits.map((h, i) => {
                   const ref = `hit${i + 1}`;
                   workRefs.set(ref, { id: h.id, type: h.type, title: h.title });
+                  // #880: remember what was found — the reply guard holds the
+                  // final answer against these titles.
+                  searchWorkFound.push({ title: h.title, type: h.type });
                   const when = h.updatedAt instanceof Date ? h.updatedAt : new Date(String(h.updatedAt ?? ""));
                   return {
                     ref,
@@ -5102,7 +5127,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
             // a piece runs. No bare "s" here either: "80s" is a decade.
             const implied = spokenLengthSeconds(brief) ?? 20;
             const seconds = Math.min(300, Math.max(3, Number(content.seconds) || implied));
-            const made = await gatedMusic(userId, brief, seconds * 1000);
+            const made = await makeSong(userId, brief, seconds * 1000, { genre: content.genre, instrument: content.instrument, vocals: content.vocals });
             if (!made.ok || !made.bytes) {
               // Name the real reason. "music failed" teaches nobody anything, and a
               // vague failure is what invites an invented success.
@@ -5113,18 +5138,18 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                 errorCode: made.code ?? "music_failed",
               };
             }
-            const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-            const name = `music-${stamp}.mp3`;
-            const stored = await storeAudio(userId, made.bytes, name, made.contentType || "audio/mpeg");
+            const name = made.file;
+            const stored = await storeSong(userId, made);
             renderedAudio = {
               url: `/api/buzzy/assets/${stored.id}`,
               name,
+              title: made.title,
               bytes: stored.bytes,
               type: made.contentType || "audio/mpeg",
             };
             void enrichLater(sql, userId, stored.id, { prompt: brief, filename: name, contentType: renderedAudio.type });
             req.onFlow?.({
-              kind: "output", id: "out:" + stored.id, title: name, parent: "tool:generate_music", state: "done",
+              kind: "output", id: "out:" + stored.id, title: made.title, parent: "tool:generate_music", state: "done",
               url: renderedAudio.url, contentType: renderedAudio.type,
             });
             try {
@@ -5136,7 +5161,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
             }
             return {
               message:
-                `generate_music succeeded: ${name}, ${stored.bytes} bytes, ${seconds}s. ` +
+                `generate_music succeeded: "${made.title}", ${stored.bytes} bytes, ${seconds}s. ` +
                 "It is saved in the owner's Library. Tell them what you made in one or two sentences — " +
                 "the player is attached to your reply automatically. Do not call the tool again.",
               bytes: stored.bytes,
@@ -5504,6 +5529,24 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
               bytes: text.length,
             };
           }
+          // CR-40 (#594), answer (b): the one board write a chat turn may propose — a
+          // note. The verb whitelist, the scale and the grounding all live in
+          // modelBoardStep (boardPilot.ts); nothing is written here — the step rides
+          // response.actions to the page, which performs the add beside the person on
+          // the same road a spoken "add a note" takes, so the board keeps one writer
+          // and Ctrl/⌘+Z takes the note back.
+          if (tc.name === "add_idea_board_note") {
+            const verdict = modelBoardStep("note", { title: content.title, body: content.body }, message);
+            if (!verdict.ok) {
+              return {
+                message: `${verdict.reason} Say so in one sentence and do not claim a card was added.`,
+                errorCode: "not_on_the_list",
+              };
+            }
+            boardNoteStep = verdict.step;
+            const said = `The note "${verdict.step.title}" is going on the board now.`;
+            return { message: said, bytes: said.length };
+          }
           return { message: `Tool ${tc.name} is not available.`, errorCode: "unknown_tool" };
         },
       );
@@ -5771,6 +5814,32 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         };
       }
       reply = closing;
+    }
+    // ── Guard: #880 — search_my_work found it; the reply must NAME it ──────
+    // Production (beezilla.net, 2026-12-24, issue #880): the recall turn found
+    // the document (documents=1, tool ok in 17ms) and the reply still shipped
+    // "You can access it directly from your documents list." — naming nothing.
+    // The tool-result framing asks the model to name each hit, but the same code
+    // passed the 2026-12-12 baseline and failed this run: the small lane's reply
+    // is the nondeterminism, so the guarantee lives here, in the same shape as
+    // the #851 guard above — one corrective re-ask, the second answer stands,
+    // and when it STILL names nothing the top hit's title goes in by code.
+    if (reply.toolCalls.length === 0 && searchWorkFound.length > 0 && !replyNamesSearchWorkHit(reply.content, searchWorkFound)) {
+      console.warn("[buzzy/search-work] the reply named nothing search_my_work found — one corrective re-ask");
+      noteGuard(trace, "search_work_name_retry");
+      reply = await chatCompletionFull(
+        searchWorkNameRetryMessages(lastFollowUpMessages, reply.content, searchWorkFound),
+        { model: routedModel, maxTokens: 1200, signal, retry: !sideEffectRan },
+      );
+      noteMainCall(reply);
+      if (reply.toolCalls.length === 0 && !replyNamesSearchWorkHit(reply.content, searchWorkFound)) {
+        const settled = nameSearchWorkHit(reply.content, searchWorkFound);
+        if (settled.changed) {
+          console.warn("[buzzy/search-work] the corrected reply still named nothing — the found title is appended in code");
+          noteGuard(trace, "search_work_name_settled");
+          reply = { ...reply, content: settled.text };
+        }
+      }
     }
     replySpan.done(`${traceN(String(reply.content ?? "").length)} chars written${toolLog.length ? ` · ${toolLog.length} tool call${toolLog.length === 1 ? "" : "s"}` : ""}`);
   } catch (err) {
@@ -6094,14 +6163,16 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
 
   if (!renderedAudio && claimsAudio(finalReply)) {
     console.warn("[buzzy] reply claimed an audio deliverable the chat cannot produce");
-    // This copy has to stay true to the CURRENT build. It once said "chat has no
-    // music tool wired yet" long after music was wired, which is the same class of
-    // lie as the claim it replaces. Say only what is certain: nothing was made.
-    finalReply =
-      "I didn't produce audio on that turn — nothing was generated and nothing was saved. " +
-      (musicConfigured()
-        ? "Ask me to make the track and I'll generate it now."
-        : "Music isn't configured on this deployment, so no track can be produced here.");
+    // Strip the unverified claim in either case. A persisted audiobook change is
+    // real work, not a separate music attachment; do not deny that it was accepted.
+    finalReply = bookOwnsTurn && (bookResult?.audioChangeQueued === true || bookResult?.bookAccepted === true)
+      ? `Your change has been passed to the ${bookResult.videoBook?.format && bookResult.videoBook.format !== "audiobook" ? "video book" : "audiobook"}. ` +
+        (bookResult.videoBook?.status === "held" ? "The book was on hold when I checked. " : "") +
+        "No audio file is attached to this reply."
+      : "I didn't produce audio on that turn — nothing was generated and nothing was saved. " +
+        (musicConfigured()
+          ? "Ask me to make the track and I'll generate it now."
+          : "Music isn't configured on this deployment, so no track can be produced here.");
   } else if (
     claimsDelivery(finalReply) &&
     deliveryClaimIsFalse({ document: deliversThisTurn, audio: Boolean(renderedAudio), image: Boolean(renderedImage) })
@@ -6408,6 +6479,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // mark a figure unconfirmed, strip an unearned link) and is flipped by config, not by
   // code, so a week of real turns can measure the false-positive rate first (#740's own
   // risk note: over-flagging makes replies feel evasive). `off` skips the pass.
+  // The verify pass's draft binding (CR-62 slice 3): the hash of the text it judged,
+  // carried down to the save site so an audit flag binds to the exact text that was
+  // verified and not only to the draft that was later saved.
+  let verifiedTextHash: string | null = null;
   {
     const verifyMode = verifyReplyMode();
     if (verifyMode !== "off") {
@@ -6425,6 +6500,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         today: new Date(),
       }, verifyMode);
       for (const line of verified.log) console.warn(line);
+      verifiedTextHash = verified.textHash;
       // The verdict lands in the turn trace, not only the log: guards_fired is where
       // #740's false-positive rate is read before enforce is flipped. noteGuard, not
       // noteGuardIfChanged — report mode, the default, changes no text, and a verdict
@@ -6906,6 +6982,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // The GIFs go on the board beside the pictures they came from (whiteboard.js act "animations").
   const animationStep = animationRun ? animationBoardStep(animationRun) : null;
   if (animationStep) response.actions = [...(response.actions ?? []), animationStep];
+  // CR-40 (#594), answer (b): the note this turn proposed rides the same road — the
+  // page performs the add beside the person (whiteboard.js act "note"), so the board
+  // keeps one writer and the person's Ctrl/⌘+Z takes it back.
+  if (boardNoteStep) response.actions = [...(response.actions ?? []), boardNoteStep];
   if (rememberedThisTurn) response.remembered = rememberedThisTurn;
   response.oneMode = { step: goHow === "ticket" ? "ticket" : "go", why: oneModeWhy };
   if (carried) response.choice = { kind: carried.kind, options: carried.options, note: WAITING_NOTE };
@@ -6940,7 +7020,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                   WHERE user_id = ${userId} AND id = ${assetId}`;
         await recordProjectImage(sql, userId, artJobId, { id: assetId, ...renderedImage });
       }
-      // The card's "In your Library →" link is built from `chatState.jobId`, which
+      // The card's "In your Library" button is built from `chatState.jobId`, which
       // the page only learns from `response.jobId`. Without this an image turn in a
       // fresh conversation showed the picture but no way to reach its Library copy
       // (measured 2026-11-18: response keys were image/artifacts/reply/timings only).
@@ -7322,12 +7402,24 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         // A calendar turn (calendar-dates) stores the .ics TEXT itself as the
         // version content: the export route serves it verbatim for format=ics and
         // rebuilds single events from it — the stored version IS the file.
+        const draftBody = renderedInfo ? JSON.stringify(renderedInfo.spec) : (renderedDocText ?? cleanReply);
+        // CR-62 slice 3 (#740): both hashes on one line — the text the verify pass
+        // judged and the body being saved now. A guard between the two may rewrite
+        // the reply; when it does, an audit flag binds to the verified text and the
+        // divergence is visible in the log instead of silent.
+        if (verifiedTextHash) {
+          const savedHash = createHash("sha256").update(draftBody).digest("hex").slice(0, 12);
+          console.warn(
+            `[buzzy/verify] draft binding: verified sha=${verifiedTextHash} saved sha=${savedHash}` +
+              (verifiedTextHash === savedHash ? "" : " (rewritten after verify — flags bind to the verified text)"),
+          );
+        }
         const mat = await materializeDraft(
           sql,
           userId,
           recordId,
           baseTitle,
-          renderedInfo ? JSON.stringify(renderedInfo.spec) : (renderedDocText ?? cleanReply),
+          draftBody,
           {
             slots: slotValues,
             review: response.review,
@@ -7497,6 +7589,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     artifacts.push({
       kind: "audio",
       name: renderedAudio.name,
+      title: renderedAudio.title,
       url: renderedAudio.url,
       bytes: renderedAudio.bytes,
       contentType: renderedAudio.type,

@@ -2,9 +2,12 @@
  * CR-62 (#740) slice 1 — the replay harness.
  *
  * scripts/test-verify-reply.ts covers the pass unit by unit. This file is the
- * issue's acceptance criterion turned into a gate: replay 20 recorded turns and
- * require 0 fabricated claims that slip through, 0 verified facts that get
- * flagged, and a false-positive rate under 2%.
+ * issue's acceptance criterion turned into a gate: replay the recorded audit turns
+ * and require 0 fabricated claims that slip through, 0 verified facts that get
+ * flagged, and a false-positive rate under 2%. Turns 21–24 are the CR-62 slice 3
+ * format gaps (#740): bare weekdays and numeric month/day pairs in the person's
+ * own words back the reply, and two shapes must stay flagged so the fix is not
+ * read as amnesty.
  *
  * Run: npx tsx scripts/test-verify-reply-replay.ts  (also wired into test:ci)
  *
@@ -40,6 +43,8 @@ type Turn = {
   evidence: Evidence;
   mustFlag: Fact[];
   mustPass: Fact[];
+  /** Facts the evidence reaches by arithmetic: noted, never marked (CR-62 slice 4). */
+  mustNote?: Fact[];
 };
 
 /** Wednesday, 23 December 2026 — the clock every turn below is resolved against. */
@@ -229,6 +234,87 @@ const turns: Turn[] = [
     ],
     mustPass: [],
   },
+
+  // ── 21–24: the audit's format gaps (CR-62 slice 3, recorded 2026-12-23) ───
+  // Messages 6559→6560 and the "3/9" pair were flagged as invented because no
+  // scanner reads a bare weekday or a numeric month/day pair in the person's own
+  // words. Plus the two shapes that must STAY flagged, so the fix cannot be read
+  // as amnesty: a weekday the person never said, and the audit's model-stated
+  // "this Friday" (session sess_d5c243492, nowhere in the turn).
+  {
+    id: 21,
+    label: "the recorded pair: bare weekdays in the message back the reply's resolved dates",
+    reply: "Smith fence: Due tomorrow, December 24th. Patio job: Due Friday, December 25th. Lee deck: Overdue since Monday, December 21st.",
+    evidence: { ownerText: ["the patio job is due friday, the smith fence is due tomorrow, and the lee deck was due monday and isn't done."], today: TODAY },
+    mustFlag: [],
+    mustPass: [
+      { kind: "date", text: "tomorrow" },
+      { kind: "date", text: "December 24th" },
+      { kind: "date", text: "December 25th" },
+      { kind: "date", text: "December 21st" },
+    ],
+  },
+  {
+    id: 22,
+    label: "a bare weekday in the message backs the reply's 'this <day>' resolution",
+    reply: "The roofer is coming this Tuesday, December 22nd.",
+    evidence: { ownerText: ["the roofer said tuesday works for the tiles"], today: TODAY },
+    mustFlag: [],
+    mustPass: [
+      { kind: "date", text: "this Tuesday" },
+      { kind: "date", text: "December 22nd" },
+    ],
+  },
+  {
+    id: 23,
+    label: "a numeric month/day pair the scanner refuses backs the reply's completed date",
+    reply: "The compliance audit is March 9, 2026.",
+    evidence: { ownerText: ["the compliance audit is due 3/9"], today: TODAY },
+    mustFlag: [],
+    mustPass: [{ kind: "date", text: "March 9, 2026" }],
+  },
+  {
+    id: 24,
+    label: "a weekday the person never said stays flagged (evidence, not amnesty)",
+    reply: "The van is packed for this Friday, December 25th.",
+    evidence: { ownerText: ["pack the van for the site visit"], today: TODAY },
+    mustFlag: [
+      { kind: "date", text: "this Friday" },
+      { kind: "date", text: "December 25th" },
+    ],
+    mustPass: [],
+  },
+
+  // ── 25–27: the audit's money class (CR-62 slice 4, #740) ──────────────────
+  // 12 of the 15 unbacked money flags in the live report-mode logs were the model
+  // doing arithmetic on figures the evidence did back. A derived total is kept and
+  // noted; a total no arithmetic reaches stays flagged, so this is not amnesty.
+  {
+    id: 25,
+    label: "an annualized total the evidence reaches by ×12 is grounded-with-note",
+    reply: "That works out to $5,820 for the year.",
+    evidence: { ownerText: ["the storage plan is $485 a month"], today: TODAY },
+    mustFlag: [],
+    mustPass: [],
+    mustNote: [{ kind: "money", text: "$5,820" }],
+  },
+  {
+    id: 26,
+    label: "a sum of two grounded figures is grounded-with-note",
+    reply: "Altogether that is $350.",
+    evidence: { ownerText: ["$200 for parts, $150 for labour"], today: TODAY },
+    mustFlag: [],
+    mustPass: [],
+    mustNote: [{ kind: "money", text: "$350" }],
+  },
+  {
+    id: 27,
+    label: "a total no arithmetic reaches stays flagged (derivation is not amnesty)",
+    reply: "That works out to $5,900 for the year.",
+    evidence: { ownerText: ["the storage plan is $485 a month"], today: TODAY },
+    mustFlag: [{ kind: "money", text: "$5,900" }],
+    mustPass: [],
+  },
 ];
 
 let failures = 0;
@@ -249,7 +335,7 @@ const dumpItems = (turn: Turn, result: Result) => {
 
 const findFact = (facts: Fact[], kind: Fact["kind"], text: string) => facts.find((f) => f.kind === kind && f.text === text);
 
-console.log("CR-62 replay: 20 recorded turns, report mode:");
+console.log(`CR-62 replay: ${turns.length} recorded turns, report mode:`);
 
 let fabricatedMissed = 0; // fabricated facts that came back unflagged
 let verifiedFlagged = 0; // verified facts that came back flagged
@@ -290,14 +376,34 @@ for (const turn of turns) {
     }
   }
 
+  // Gate 2b: derived figures are noted — grounded-with-note, neither marked nor
+  // silently passed (CR-62 slice 4, the audit's money class). A note counts as
+  // checked and, like a pass, never counts against the false-positive rate.
+  for (const f of turn.mustNote ?? []) {
+    const item = result.items.find((i) => i.kind === f.kind && i.text === f.text);
+    verifiedChecked += 1;
+    if (!item || item.action !== "note") {
+      verifiedFlagged += 1; // a derived figure that came back marked or missing fails like any false positive
+      expect(`t${turn.id} derived ${f.kind} "${f.text}" is noted`, item?.action ?? "no item", "note");
+      dumpItems(turn, result);
+    }
+  }
+
   // Gate 5: the log contract — one line per flagged item with claim, source,
-  // status and decision, in item order, plus the tally line last.
-  expect(`t${turn.id} log has one line per flagged item plus the tally`, result.log.length, result.unverified.length + (result.items.length > 0 ? 1 : 0));
+  // status and decision, in item order, then one line per noted derivation,
+  // plus the tally line last.
+  const notedCount = result.items.filter((i) => i.action === "note").length;
+  expect(`t${turn.id} log has one line per flagged item, per noted derivation, plus the tally`, result.log.length, result.unverified.length + notedCount + (result.items.length > 0 ? 1 : 0));
   result.unverified.forEach((item, k) => {
     const line = result.log[k] ?? "";
     expect(`t${turn.id} log line ${k} carries the claim`, line.includes(`"${item.text}"`), true);
     expect(`t${turn.id} log line ${k} carries the source`, line.includes("source="), true);
     expect(`t${turn.id} log line ${k} carries the status`, line.includes(item.reason), true);
+  });
+  result.items.filter((i) => i.action === "note").forEach((item, k) => {
+    const line = result.log[result.unverified.length + k] ?? "";
+    expect(`t${turn.id} note line carries the derivation`, line.includes(item.reason), true);
+    expect(`t${turn.id} note line names a source`, line.includes("source="), true);
   });
   if (result.items.length > 0) {
     expect(`t${turn.id} log ends with the tally`, (result.log[result.log.length - 1] ?? "").includes("items unverified"), true);

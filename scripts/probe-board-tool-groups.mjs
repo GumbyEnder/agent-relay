@@ -607,11 +607,11 @@ const cardAfter = await page.locator(".wb-card.wb-drawing").boundingBox();
 check("a drag on it draws a line, and the drawing stays where it is", inked > 100 && cardAfter && Math.abs(cardAfter.x - cardBefore.x) <= 1 && Math.abs(cardAfter.y - cardBefore.y) <= 1,
   JSON.stringify({ inked, cardBefore, cardAfter }));
 await page.locator('.wb-sk-tool[data-sk="ellipse"]').click();
-const stOf = (q) => page.evaluate((s) => { const b = document.querySelector(s), c = getComputedStyle(b); return { bg: c.backgroundColor, edge: c.borderTopColor, edgeW: c.borderTopWidth, on: b.classList.contains("on") }; }, q);
+const stOf = (q) => page.evaluate((s) => { const b = document.querySelector(s), c = getComputedStyle(b); return { fill: c.backgroundImage, edge: c.borderTopColor, edgeW: c.borderTopWidth, on: b.classList.contains("on") }; }, q);
 const noEdge = (x) => /rgba\(0, 0, 0, 0\)|transparent/.test(x.edge) || x.edgeW === "0px";
-const yellow = await page.evaluate(() => getComputedStyle(document.querySelector(".wb-tool.on")).backgroundColor);
+const filled = await page.evaluate(() => getComputedStyle(document.querySelector(".wb-tool.on")).backgroundImage);
 const chosen = await stOf('.wb-sk-tool[data-sk="ellipse"]');
-check("the chosen tool (Ellipse) is a solid yellow shape, with no edge line to be cut off", chosen.on && noEdge(chosen) && chosen.bg === yellow, JSON.stringify({ chosen, yellow }));
+check("the chosen tool (Ellipse) is filled like a main button, with no edge line to be cut off", chosen.on && noEdge(chosen) && /gradient/.test(chosen.fill) && chosen.fill === filled, JSON.stringify({ chosen, filled }));
 // Pointed at, one by one: Talk's page-wide button:hover gave each a thin yellow edge, cut off at
 // the hexagon's points.
 const edged = [];
@@ -656,8 +656,8 @@ for (const [tool, label] of [["browser", "Browser skill"], ["api", "API skill"]]
     return { w: r.width, h: r.height, text: b.innerText.trim(), label: b.getAttribute("aria-label"), title: t ? t.textContent : win.getAttribute("aria-label"),
       topRight: Math.abs(r.right - w.right) <= 24 && Math.abs(r.top - w.top) <= 24 };
   }, tool);
-  check(`the ${label}'s window is called ${label}; its exit is an X alone, 40px, at its top right`,
-    nx && nx.w >= 36 && nx.h >= 36 && nx.text === "" && nx.label === "Close " + label && nx.title === label && nx.topRight, JSON.stringify(nx));
+  check(`the ${label}'s window is called ${label}; its exit is an X alone, 32px, at its top right`,
+    nx && nx.w >= 32 && nx.h >= 32 && nx.text === "" && nx.label === "Close " + label && nx.title === label && nx.topRight, JSON.stringify(nx));
   await shot(tool === "browser" ? "13-browser-skill-x" : "13-api-skill-x");
   await page.locator(`.wb-nwin-${tool} .wb-nwin-x`).click();
   await page.waitForTimeout(250);

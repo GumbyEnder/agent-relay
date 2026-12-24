@@ -1,0 +1,244 @@
+/* THE button. BeeZilla has one way to draw a button, on every page.
+ *
+ * Owner, 23 December 2026: "We've got to have like one way of having a button. We have like 19 different types
+ * of buttons on the screen. And that one way has got to be the only way. I think the feedback button has the
+ * right size and shape. And the talk to beezilla button has the right gradient. Let's just do that across the
+ * board. … Every button is like that. And then new conversation would be the lesser button. And having a little
+ * emoji on the side is just going to be standard across the board. … So we have the main button, the lesser
+ * button."
+ *
+ *   main     class="primary"      Feedback's size and shape, Talk's gradient. What you most likely came to press.
+ *   lesser   nothing needed       The same button, dark, with a thin line and its words in the accent.
+ *
+ * A choice that is on (aria-pressed, aria-checked or aria-selected "true", aria-current="page", or .on) wears the main look. A button
+ * with no words is the same button as a small hexagon. Each has an icon in front of its words: write
+ * data-bz-icon="save", or write nothing and buttons.js finds one from the words (icons/bz-icons.svg).
+ *
+ * This file decides how a button looks; a page only places it. A colour, a height, a padding or a font for a
+ * button in a page's own sheet does nothing, so don't write one: change it here, for every page at once. The
+ * list under "Not buttons" is the only way out. scripts/test-buttons.mjs and scripts/probe-one-button.mjs keep
+ * it this way.
+ */
+:root {
+  --btn-h: 2rem;        /* the Feedback button's height, for every button */
+  --btn-words: .82rem;  /* and its letters */
+  --btn-icon: 1rem;
+  --btn-gap: .42rem;
+  --btn-room: .6em;     /* between the words and the points */
+  --btn-line: 1.5px;
+  --btn-dark: #141414;  /* what a lesser button is filled with */
+}
+/* Talk's gradient: a shine from top to bottom. --btn-tone is the accent, but for a button whose colour has a
+   meaning of its own (the privacy modes, privacy.css). */
+:where(:root, button, a, [data-bz-shaped-button]) {
+  --btn-tone: var(--bz-accent);
+  --btn-main: linear-gradient(180deg,
+    color-mix(in srgb, var(--btn-tone) 72%, #ffffff) 0%,
+    var(--btn-tone) 55%,
+    color-mix(in srgb, var(--btn-tone) 86%, #000000) 100%);
+}
+:root[data-theme="light"] { --btn-dark: #ffffff; }
+/* A finger needs more room than a pointer. */
+@media (max-width: 640px), (pointer: coarse) { :root { --btn-h: 2.75rem; --btn-words: .92rem; --btn-icon: 1.15rem; } }
+
+/* Pressed, it gives a little. `scale`, never `transform`: many buttons are put in their place with a transform, and
+   one pressed on the board ("Show them") jumped away from under the pointer, so the press was lost. */
+:where(button, a.primary, a[class*="btn"]):active:not(:disabled, [aria-disabled="true"]) { scale: .98; }
+
+/* A row or a face you press starts as plain words: no box of the browser's own round it. */
+:where(button) { border: 0; padding: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+
+:where(button, a[class*="btn"], a[class*="button"], a[class*="chip"], a.primary, a.secondary, a.ob-go, a.wb-open,
+  [data-bz-shaped-button]):not(:where(
+    /* ── Not buttons ─────────────────────────────────────────────────────────────────────────────────── */
+    [data-bz-native], [hidden],
+    /* The menu: words, with a line under the place you are in. */
+    .bz-tabs > *, .bz-places > *, .bz-more-btn,
+    /* The Talk button: the same button, as tall as the box beside it (talk.html, calm.css). */
+    .talk-btn,
+    /* A whole row, card or line of a list you press. */
+    .bzb-row, .bzb-shortcut, .bzb-crumb, .bzb-worker, .bzb-ex-name, .bzb-ex-chev, .bz-crumb, .bz-result, .ob-item,
+    .bzap-chat, .bzap-folder, .bzap-worker, .bzcm-proj, .wb-fly-item, .wb-menu-item, .wb-sell-opt, .brief-bar-btn,
+    .expert-card, .am-link, .wb-pickpic button,
+    /* Faces and colours you pick. */
+    .bzag-item, .bzag-add, .bzag-toggle, .bzag-pick, .bzag-sw, .bzag-emo, #bzAgentsTab, .bz-hist-bot,
+    .wb-sk-ink, .wb-menu-colours button, #palette button, .star,
+    /* Handles you drag, the round microphone of a call. */
+    .bz-rs, .handle, .vs-mic)) {
+  --bz-tip: calc(var(--btn-h) * .2887);   /* 60 degree points: half a regular hexagon at each end */
+  --btn-fill: var(--btn-dark);
+  --btn-ink: var(--bzag-text, var(--bz-accent));
+  --btn-edge: color-mix(in srgb, var(--btn-ink) 50%, var(--btn-dark));
+  --btn-over: color-mix(in srgb, var(--btn-ink) 12%, var(--btn-dark));
+  --btn-over-edge: var(--btn-ink);
+
+  /* Where it stands is the page's: its position is never set here, and this loses to any rule a page has. */
+  display: inline-flex;
+  translate: 0 0 !important;   /* moves nothing; it makes the button the box its line (::after) is measured from */
+
+  align-items: center !important;
+  justify-content: center !important;
+  gap: var(--btn-gap) !important;
+  box-sizing: border-box !important;
+  height: auto !important;
+  min-height: var(--btn-h) !important;
+  padding: .3rem calc(var(--bz-tip) + var(--btn-room)) !important;
+  border: 0 !important;
+  outline-offset: -4px;
+  background: var(--btn-fill) !important;
+  color: var(--btn-ink) !important;
+  box-shadow: none !important;
+  font-family: inherit !important;
+  font-size: var(--btn-words) !important;
+  font-style: normal !important;
+  font-weight: 700 !important;
+  line-height: 1.2 !important;
+  letter-spacing: normal !important;
+  text-align: center !important;
+  text-decoration: none !important;
+  text-transform: none !important;
+  cursor: pointer;
+  clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important;
+
+  /* The icon, in the colour of the words. */
+  &:where([data-bz-ico]):not(:where([data-bz-ico="own"]))::before {
+    content: "" !important;
+    position: static !important;
+    flex: 0 0 auto;
+    inline-size: var(--btn-icon) !important;
+    block-size: var(--btn-icon) !important;
+    margin: 0 !important;
+    border: 0 !important;
+    background: currentColor !important;
+    -webkit-mask: var(--bz-ico) center / contain no-repeat !important;
+    mask: var(--bz-ico) center / contain no-repeat !important;
+    clip-path: none !important;
+  }
+  &:where(:has(> svg)) > svg { flex: 0 0 auto; inline-size: var(--btn-icon) !important; block-size: var(--btn-icon) !important; }
+
+  /* The line: one even line that follows the points. It is a frame laid over the button, because a border is
+     cut off the slants, and an inset fill comes out thicker there (that was "the mermaid button looks like it
+     has a thick outside"). .577 and 1.155 are where two 60 degree lines cross, one line's width further in. */
+  &::after {
+    --w: var(--btn-line); --i: calc(var(--bz-tip) + .577 * var(--w)); --p: calc(1.155 * var(--w));
+    content: "" !important;
+    position: absolute !important;
+    inset: 0 !important;
+    inline-size: auto !important; block-size: auto !important;
+    margin: 0 !important;
+    border: 0 !important;
+    transform: none !important;
+    pointer-events: none !important;
+    background: var(--btn-edge) !important;
+    clip-path: polygon(evenodd,
+      var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%, var(--bz-tip) 0,
+      var(--i) var(--w), calc(100% - var(--i)) var(--w), calc(100% - var(--p)) 50%, calc(100% - var(--i)) calc(100% - var(--w)), var(--i) calc(100% - var(--w)), var(--p) 50%, var(--i) var(--w)) !important;
+  }
+
+  /* ── Main ── */
+  &:where(.primary, .btn-primary, .ob-primary, .obd-btn--primary, .sh-btn-primary, .wb-primary, .pshare-primary,
+    .bz-ask, .ob-go:not(.ob-folder), .btn:not(.alt, .btn-secondary, .secondary, .ghost), .bzc-btn:not(.bzc-alt), .bzcm-btn:not(.ghost),
+    .bz-fb-send, .bz-ds-go, .pp-yes, .talk-send, .confirm, .buy, .publish, .paper-save, .slot-edit-save, .mp-apply, .wb-picgo,
+    .wb-nw-go, .wb-fr-make, .wb-fold, .bz-co-save-details, .bz-pilot-allow, .insp-btn-link, .wb-lost,
+    .on, .is-on, .wb-on, .wb-picked, [aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [aria-current="page"]) {
+    --btn-fill: var(--btn-main);
+    --btn-ink: var(--bz-accent-ink);
+    --btn-edge: transparent;
+    --btn-over: var(--btn-main);
+    --btn-over-edge: var(--bz-hover-line, #ffffff);
+  }
+
+  /* ── A meaning keeps its colour: what throws something away (the privacy modes are privacy.css's) ── */
+  &:where(.danger, .sh-btn-danger, .rf-del, .bz-co-drop, .ob-forget) { --btn-ink: #ff8a80; }
+
+  /* ── No words: the same button, as a regular hexagon ── */
+  &:where([data-bz-only]) {
+    inline-size: var(--btn-h) !important;
+    min-inline-size: var(--btn-h) !important;   /* never squeezed or stretched by the row it stands in */
+    max-inline-size: var(--btn-h) !important;
+    block-size: var(--btn-h) !important;
+    padding: 0 !important;
+    clip-path: polygon(50% 0%,93.3013% 25%,93.3013% 75%,50% 100%,6.6987% 75%,6.6987% 25%) !important;
+  }
+  &:where([data-bz-only][data-bz-ico]:not([data-bz-ico="own"])) { font-size: 0 !important; }
+  &:where([data-bz-only])::after {
+    clip-path: polygon(evenodd,
+      50% 0, 93.3013% 25%, 93.3013% 75%, 50% 100%, 6.6987% 75%, 6.6987% 25%, 50% 0,
+      50% calc(1.155 * var(--w)), calc(93.3013% - var(--w)) calc(25% + .577 * var(--w)), calc(93.3013% - var(--w)) calc(75% - .577 * var(--w)),
+      50% calc(100% - 1.155 * var(--w)), calc(6.6987% + var(--w)) calc(75% - .577 * var(--w)), calc(6.6987% + var(--w)) calc(25% + .577 * var(--w)),
+      50% calc(1.155 * var(--w))) !important;
+  }
+  /* On a phone some keep only their icon: data-bz-short, and buttons.js takes them for a button without words. */
+  &:where([data-bz-short][data-bz-only]) > :where(span:not(.pv-icons)) { display: none; }
+  &:where([data-bz-short][data-bz-only]) .pv-icons > svg:nth-of-type(n + 2) { display: none; }   /* room for one sign */
+  /* The two that float in the corner of the screen keep a finger's size there. */
+  &:where(#bzGear, .bz-totop) { --btn-h: 2.75rem; --btn-icon: 1.35rem; }
+  /* The board's tools show the letter of their key under the icon, where there is a keyboard. */
+  @media (min-width: 761px) { &:where(.wb-tool) { --btn-h: 2.5rem; } }
+
+  /* ── Under the pointer: a filled button takes a white line, a lesser one lights up. Never another yellow. ── */
+  &:where(:hover, [aria-expanded="true"], .wb-imgwrap:hover > .wb-imgedit):not(:where(:disabled, [aria-disabled="true"])) {
+    --btn-fill: var(--btn-over);
+    --btn-edge: var(--btn-over-edge);
+  }
+  &:where(:disabled, [aria-disabled="true"]) { opacity: .45; cursor: default; }
+}
+
+/* The browser's own button in a file box: the main button too. */
+::file-selector-button {
+  --bz-tip: calc(var(--btn-h) * .2887);
+  min-height: var(--btn-h); margin-inline-end: .8rem; padding: .3rem calc(var(--bz-tip) + var(--btn-room));
+  border: 0; background: var(--btn-main); color: var(--bz-accent-ink);
+  font: inherit; font-size: var(--btn-words); font-weight: 700; cursor: pointer;
+  clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%);
+}
+
+/* A page's own row of tools (class="bz-swipe"). On a phone every button is a finger tall, and wrapped into rows
+   they push what the page is for far down: there it is one line you swipe, with the main button first. */
+@media (max-width: 640px) {
+  .bz-swipe {
+    display: flex; flex-wrap: nowrap; align-items: center; min-width: 0;
+    overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+    reading-flow: flex-visual;   /* Tab goes through them as they stand, the main one first */
+    > * { flex: none; }
+    > .primary { order: -1; }
+    &::-webkit-scrollbar { display: none; }
+  }
+}
+
+/* Hidden is hidden, whatever display a page gives its buttons. */
+:where(button, a)[hidden] { display: none !important; }
+
+/* The menu's words have their icon too, without a box; on a phone the words need the room. */
+:where(.bz-tabs > button, .bz-places > a, .bz-places > button)[data-bz-ico]:not([data-bz-ico="own"])::before {
+  content: "";
+  display: inline-block;
+  inline-size: 1.05em; block-size: 1.05em;
+  margin-inline-end: .5em;
+  vertical-align: -.14em;
+  background: currentColor;
+  -webkit-mask: var(--bz-ico) center / contain no-repeat;
+  mask: var(--bz-ico) center / contain no-repeat;
+}
+@media (max-width: 640px) { :where(.bz-tabs > button, .bz-places > a, .bz-places > button)[data-bz-ico]::before { display: none !important; } }
+
+/* The same icons anywhere else: <span class="bz-i" data-bz-ico="kind-audio"></span>, as big as the words. */
+.bz-i {
+  display: inline-block; flex: 0 0 auto;
+  inline-size: 1.2em; block-size: 1.2em;
+  vertical-align: -.22em;
+  background: currentColor;
+  -webkit-mask: var(--bz-ico) center / contain no-repeat;
+  mask: var(--bz-ico) center / contain no-repeat;
+}
+/* Icons a page still draws itself have the same hard ends and corners. */
+:where(button, a, label, summary, [role="button"], .bz-ico) :where(svg, svg *) { stroke-linecap: square; stroke-linejoin: miter; }
+
+/* High-contrast mode paints its own colours: a plain bordered button there. */
+@media (forced-colors: active) {
+  :where(button, a[class*="btn"], a[class*="button"], a[class*="chip"], a.primary, a.secondary, a.ob-go, a.wb-open):not(:where([data-bz-native], .bz-tabs > *, .bz-places > *, .talk-btn)) {
+    clip-path: none !important; border: 1px solid ButtonBorder !important;
+    &::after { content: none !important; }
+  }
+  :where(button, a, .bz-i)[data-bz-ico]::before, .bz-i { forced-color-adjust: none; background: ButtonText !important; }
+}

@@ -459,10 +459,10 @@ else {
   const privacyCss = read(join(BUZZY, "privacy.css"));
   let colours = 0;
   for (const m of MODES) {
-    const want = new RegExp(`\\.privacy-btn\\[data-mode="${m}"\\]\\s*\\{\\s*color:\\s*(#[0-9a-f]{6})\\s*;`, "i").exec(privacyCss);
+    const want = new RegExp(`:is\\(\\.privacy-btn,[^)]*\\)\\[data-mode="${m}"\\]\\s*\\{\\s*--btn-ink:\\s*(#[0-9a-f]{6})\\s*;`, "i").exec(privacyCss);
     const have = new RegExp(`--bz-mode-${m}:\\s*(#[0-9a-f]{6})\\s*;`, "i").exec(page);
     const used = new RegExp(`\\.ao-item\\[data-mode="${m}"\\]\\s+\\.ao-name\\s*\\{\\s*color:\\s*var\\(--bz-mode-${m}\\)`).test(page);
-    if (!want) fail(`${m} colour`, `privacy.css has no .privacy-btn[data-mode="${m}"] { color: #xxxxxx; } rule to copy the colour from`);
+    if (!want) fail(`${m} colour`, `privacy.css has no :is(.privacy-btn, …)[data-mode="${m}"] { --btn-ink: #xxxxxx; } rule to copy the colour from`);
     else if (!have) fail(`${m} colour`, `options.html has no --bz-mode-${m}: #xxxxxx;`);
     else if (want[1].toLowerCase() !== have[1].toLowerCase()) fail(`${m} colour`, `options.html draws ${m} in ${have[1]} but the privacy button uses ${want[1]}`);
     else if (!used) fail(`${m} colour`, `options.html never uses --bz-mode-${m} for the name of the ${m} option (.ao-item[data-mode="${m}"] .ao-name)`);

@@ -66,7 +66,7 @@ if (postgresProbe) {
       db.search !== "?sslmode=disable") throw new Error("Postgres probe requires the disposable loopback fixture");
 }
 const port = await freePort();
-const standin: ChildProcess = spawn(process.execPath, ["scripts/standin-video-book-provider.mjs", "--port", String(port), "--log", LOG, ...(postgresProbe ? ["--large-picture-probe", "1"] : [])], { stdio: ["ignore", "pipe", "inherit"] });
+const standin: ChildProcess = spawn(process.execPath, ["scripts/standin-video-book-provider.mjs", "--port", String(port), "--log", LOG, "--voice-extra", "fixture", ...(postgresProbe ? ["--large-picture-probe", "1"] : [])], { stdio: ["ignore", "pipe", "inherit"] });
 await new Promise<void>((resolve) => standin.stdout!.once("data", () => resolve()));
 process.on("exit", () => standin.kill());
 const base = `http://127.0.0.1:${port}`;
@@ -108,6 +108,60 @@ const Motion = (globalThis as unknown as {
 }).BeeZillaMotion;
 const { cleanWhiteboard } = await import("../src/lib/buzzy/whiteboards");
 
+// ── VB6: source-aligned scene descriptions, default music and the Questions card ────────────────
+{
+  const { compactExactScenes } = await import("../src/lib/buzzy/videoBookExactPlan");
+  const section = (name: string) => Array.from({ length: 85 }, (_, i) => `${name}${i + 1}${i === 84 ? "." : ""}`).join(" ");
+  const parts = ["garden", "river", "hill"].map(section);
+  const source = parts.join(" ");
+  const proposed = parts.map((passage, i) => ({
+    id: "s" + (i + 1), n: i + 1, title: ["Garden story", "River story", "Hill story"][i]!,
+    summary: ["Garden summary", "River summary", "Hill summary"][i]!, emotion: ["hope", "wonder", "peace"][i]!,
+    cast: ["actor-" + i], passage,
+  }));
+  const loose = compactExactScenes(source, proposed.map((s, i) => ({ ...s, passage: i === 1 ? s.passage.toUpperCase().replace(/[.]/g, "!") : s.passage })), "Source");
+  ok("VB6: differently cased/punctuated proposed text maps to the matching scene without changing source words",
+    loose.map(s => s.passage).join(" ") === source && loose[1]?.title === "River story" && loose[1]?.emotion === "wonder" &&
+    JSON.stringify(loose[1]?.cast) === JSON.stringify(["actor-1"]), loose);
+  const positional = compactExactScenes(source, proposed.map(s => ({ ...s, passage: "no match" })), "Source");
+  ok("VB6: missing metadata matches fall back in source order, not onto the first scene",
+    positional.map(s => s.title).join("|") === "Garden story|River story|Hill story" &&
+    positional[1]?.summary === "River summary" && positional[2]?.emotion === "peace" &&
+    positional.every((s, i) => JSON.stringify(s.cast) === JSON.stringify(["actor-" + i])) &&
+    positional.map(s => s.passage).join(" ") === source, positional);
+  const duplicates = compactExactScenes(source, proposed.map(s => ({ ...s, title: "One title" })), "Source");
+  ok("VB6: every chapter title is distinct even when the planner repeats a title",
+    new Set(duplicates.map(s => s.title.toLowerCase())).size === duplicates.length && duplicates.map(s => s.passage).join(" ") === source, duplicates);
+  const gap = compactExactScenes(source, proposed.slice(0, 1), "Source");
+  ok("VB6: source-only tail does not reuse the first scene's title, cast, summary or emotion",
+    gap[1]?.title !== "Garden story" && gap[1]?.summary !== "Garden summary" && gap[1]?.emotion === "" &&
+    gap[1]?.cast.length === 0 && gap.map(s => s.passage).join(" ") === source, gap);
+  const plan = VB.cleanPlan({ pillars: { music: "No music" } }, "An audiobook", "Example");
+  ok("VB6: a planner's silence guess cannot turn off the default music",
+    plan.pillars.music !== "No music" && /instruments/i.test(plan.pillars.music), plan.pillars.music);
+  const questions = { questions: [
+    { id: "q1", ask: "Who is it for?", why: "I'm going with: Teens", options: ["Teens", "Adults"] },
+    { id: "q2", ask: "What music?", why: "I'm going with: quiet harp", options: ["Harp", "Strings"] },
+  ] } as import("../src/lib/buzzy/videoBook").BookData;
+  const card = VB.questionsText(questions);
+  ok("VB6: the Questions card shows each actual guess next to its question",
+    card.includes("I'm going with: Teens") && card.includes("I'm going with: quiet harp"), card);
+  const choice = (VB as typeof VB & { explicitBookMusic?: (words: string, answer?: boolean) => boolean | undefined }).explicitBookMusic;
+  ok("VB6: explicit user music instructions, not quoted source, govern music",
+    !!choice && choice("Make an audiobook without background music") === false &&
+    choice("No music, please.") === false && choice("Remove the music.") === false &&
+    choice("Make a book from the line “No music.”") === undefined &&
+    choice("Make a book from the line 'No music.'") === undefined &&
+    choice("Add music.") === true && choice("None", true) === false && choice("quiet harp", true) === true);
+  const data = { ...plan, research: { notes: [], sources: [], searches: 0 }, spend: VB.emptySpend(), written: {}, log: [], inbox: [],
+    scenes: [{ id: "s1", n: 1, title: "Example", summary: "", emotion: "", cast: [], beats: [], shots: [], state: "done" as const,
+      music: { assetId: 1, url: "/music.mp3", seconds: 20, prompt: "harp" } }] };
+  const withMusic = VB.buildTimeline("example", data);
+  const withoutMusic = VB.buildTimeline("example", { ...data, musicOff: true } as typeof data);
+  ok("VB6: default timeline plays music; explicit opt-out removes it without deleting the made piece",
+    withMusic.music.length === 1 && withoutMusic.music.length === 0 && !!data.scenes[0]?.music, { withMusic: withMusic.music, withoutMusic: withoutMusic.music });
+}
+
 // ── 1. Words ──────────────────────────────────────────────────────────────────────────────────
 console.log("which words start a video book:");
 for (const m of [
@@ -136,7 +190,24 @@ for (const m of [
 ]) {
   ok(`not a book: "${m}"`, VB.videoBookAsk(m) === null || VB.videoBookAsk(m)?.sure === false && !/squirrel|cats|bee|music/.test(m), VB.videoBookAsk(m));
 }
-ok("an audiobook asks for an audiobook", VB.videoBookAsk("make an audiobook about stoicism")?.wants === "audiobook");
+// Owner, 23 Dec 2026: an audiobook here is sound AND pictures; sound only is their own words.
+ok("an audiobook means sound and pictures", VB.videoBookAsk("make an audiobook about stoicism")?.wants === "videobook");
+ok("talk about audiobooks starts no book", VB.videoBookAsk("Tell me about audiobooks") === null &&
+  VB.videoBookAsk("I watched a great documentary yesterday") === null && VB.videoBookAsk("I love a good documentary. Make me one about bees")?.sure === true);
+ok("a subject about radio or audio-only is not sound only", ["Make a video book about the history of radio drama", "Make a video book about audio-only podcasts"]
+  .every((m) => !VB.soundOnlyAsked(m) && VB.videoBookAsk(m)?.wants === "videobook"));
+ok("asking for a drama or no pictures is sound only", ["Turn the book of Ruth into an audio drama", "An audiobook of Ruth, audio only", "stop making pictures please", "I don't want any pictures."]
+  .every((m) => VB.soundOnlyAsked(m)) && !VB.soundOnlyAsked("Don't make the pictures so dark"));
+ok("a Bible passage with pictures keeps them", VB.videoBookAsk("Make Psalm 23 as audio with pictures")?.wants === "videobook" &&
+  VB.videoBookAsk("I want to listen to Psalm 23")?.wants === "audiobook");
+ok("sound only when they say so", [
+  "make an audiobook about stoicism, audio only", "make an audiobook of Ruth, just the audio", "an audiobook with no pictures please",
+  "make me a radio drama about Jonah", "make an audiobook of Psalm 23, audio with no video",
+].every((w) => VB.videoBookAsk(w)?.wants === "audiobook"));
+ok("a picture rule is not a sound-only ask", [
+  "make an audiobook of Genesis 1, no pictures of God's face", "make just an audio book about bees",
+  "make an audiobook of Ruth without images showing blood",
+].every((w) => VB.videoBookAsk(w)?.wants === "videobook"));
 ok("a movie asks for a movie", VB.videoBookAsk("make a full length movie about bees")?.wants === "movie");
 
 // ── 2. Prices and formats ─────────────────────────────────────────────────────────────────────
@@ -151,7 +222,8 @@ console.log("what it costs, and which way to make it:");
   ok("they asked for a movie and the money covers it: the movie", VB.chooseFormat(est, 500, "movie", true) === "movie");
   ok("moving video switched off here: never a movie, even with the money", VB.chooseFormat(est, 500, "movie", false) === "videobook");
   ok("a big budget picks the richest that fits", VB.chooseFormat(est, by.mixed!.dollars + 1, null, true) === "mixed");
-  ok("they asked for an audiobook: an audiobook", VB.chooseFormat(est, 1000, "audiobook") === "audiobook");
+  ok("they asked for sound only: sound only", VB.chooseFormat(est, 1000, "audiobook") === "audiobook");
+  ok("a budget short of the whole video book still keeps the pictures", VB.chooseFormat(est, by.videobook!.dollars - 1, null) === "videobook" && VB.chooseFormat(est, 1, "videobook") === "videobook");
   const cheapClips = VB.estimateFormats({ minutes: 10, characters: 4, objects: 2 }, VB.priceTable({ BZ_VB_PRICE_CLIP_SECOND: "0.001" }));
   ok("when clips get cheap, the same budget buys the movie (prices, not rules)", VB.chooseFormat(cheapClips, by.videobook!.dollars + 1, null, true) === "movie" && VB.chooseFormat(est, by.videobook!.dollars + 1, null, true) === "videobook");
   const m = VB.fitMinutes("videobook", 5, { minutes: 10, characters: 2, objects: 0 }, prices);
@@ -229,6 +301,8 @@ console.log("one move per picture, never a bounce, faces kept in frame:");
   ok(`pushes stop before cutting the face (${cut} cut)`, cut === 0);
   const z0 = Motion.cropAt({ type: "push", focus: { x: 0.5, y: 0.4, w: 0.2, h: 0.2 } }, 0, 2048, 1152, 1920, 1080);
   const z1 = Motion.cropAt({ type: "push", focus: { x: 0.5, y: 0.4, w: 0.2, h: 0.2 } }, 1, 2048, 1152, 1920, 1080);
+  const zr = Motion.cropAt({ type: "push", focus: { x: 0.5, y: 0.4, w: 0.2, h: 0.2 } }, 0.7, 2048, 1152, 1920, 1080);
+  ok("the camera rests for the last 30% of a shot", Math.abs(zr.w - z1.w) < 1e-6 && Math.abs(zr.x - z1.x) < 1e-6 && zr.w < z0.w, { zr, z1 });
   ok(`a push is a real move, not a nudge (${(z0.w / z1.w).toFixed(2)}× closer)`, z0.w / z1.w >= 1.08);
   const shots = [{ scene: 1 }, { scene: 1 }, { scene: 1, move: { type: "push" } }, { scene: 1, move: { type: "push" } }, { scene: 2 }, { scene: 2, move: { type: "pan" } }, { scene: 2, move: { type: "pan" } }];
   const server = VB.planMoves(shots as never).map((m) => m.type + (m.dir ?? ""));
@@ -266,8 +340,17 @@ console.log("the timeline, the captions, the storyboard on the board:");
   ok("captions in short pieces, inside the beat's time", cues.length >= 2 && cues[0]!.start === 2 && Math.abs(cues[cues.length - 1]!.end - 10) < 0.05 && cues.every((c) => c.text.length <= 90), cues);
   const vtt = VB.toVtt(cues);
   ok("valid WebVTT", vtt.startsWith("WEBVTT\n\n1\n00:00:02.000 --> "), vtt.slice(0, 60));
-  const { divineName, bibleRef, passageBeats } = await import("../src/lib/buzzy/videoBookJob");
+  const { divineName, bibleRef, passageBeats, isBookControl, asksToGo } = await import("../src/lib/buzzy/videoBookJob");
   ok('"the LORD", never Yahweh', divineName("Yahweh spoke. The word of Yahweh came. O Yahweh, hear! Thus says the Lord Yahweh. Yahweh's hand.") === "The LORD spoke. The word of the LORD came. O LORD, hear! Thus says the Lord GOD. The LORD's hand.", divineName("Yahweh spoke. The word of Yahweh came. O Yahweh, hear! Thus says the Lord Yahweh. Yahweh's hand."));
+  ok("keep going in the person's own words is a go-ahead, and a change with it is still a note",
+    ["Okay, keep going,", "Can you keep going with the audiobook?", "Continue with my audiobook."].every((w) => isBookControl(w))
+    && !isBookControl("Keep going but make the narrator softer")
+    && ["Keep going, no music", "Keep going, but read the line more slowly"].every((w) => asksToGo(w))
+    && !["Keep going, but only after I approve", "Yes, continue the story with a dragon"].some((w) => asksToGo(w)));
+  ok("a verse range said in words is not read as the whole chapter",
+    bibleRef("Make an audiobook of Ruth 1, verses 14 to 18, word for word", true) === "ruth 1:14-18"
+    && bibleRef("Read Ruth chapter 1 verses 14-18", true) === "ruth 1:14-18" && bibleRef("Ruth 1 verse 16", true) === "ruth 1:16"
+    && bibleRef("Read Ruth 1, from verse 14 to verse 18", true) === "ruth 1:14-18" && bibleRef("Ruth 1 verses 14 through verse 18", true) === "ruth 1:14-18");
   ok("Scripture references are found", bibleRef("Ezekiel 1 (World English Bible)") === "ezekiel 1" && bibleRef("the book of Jonah") === "jonah 1" && bibleRef("Psalm 23") === "psalms 23" && bibleRef("a book about cats") === null);
   ok("a video book about a person's vision is not an exact chapter request",
     bibleRef("Make me a video book of Ezekiel's vision by the river", true) === null
@@ -702,6 +785,54 @@ console.log("the picture prompt carries no spoken words:");
   const omitted = VB.layoutBoard("vb_test_e", data, { x: 0, y: 0 }).cards.find((c) => c.id.includes("-cast-"))!;
   ok("no status given keeps the old running behaviour", omitted.state === "running", String(omitted.state));}
 
+// ── 8e. Audiobook cast cards are voices rather than picture sheets (VB6 item 6) ───────────────
+{
+  const cast = [
+    { id: "ruth", name: "Ruth", kind: "person", look: "a young woman", speaks: true, voice: "voice-a", direction: "warm and clear" },
+    { id: "naomi", name: "Naomi", kind: "person", look: "an older woman", speaks: true },
+    { id: "field", name: "Field", kind: "place", look: "a barley field", speaks: false },
+  ];
+  const data = {
+    v: 1, brief: { title: "Ruth", audience: "everyone", format: "audiobook" },
+    pillars: { brand: "", palette: [], look: "", feel: "calm", emotion: "awe", writing: "plain", music: "quiet", era: "", rules: [] },
+    cast, scenes: [{ id: "s1", n: 1, title: "Ruth", summary: "", emotion: "", cast: ["ruth", "naomi", "field"], beats: [], shots: [], state: "planned" }],
+    questions: [],
+  } as unknown as import("../src/lib/buzzy/videoBook").BookData;
+  const layout = (bookState: string, heldFor?: string) =>
+    VB.layoutBoard("vb_test_audio", data, { x: 0, y: 0 }, { bookState, heldFor });
+  for (const [state, heldFor] of [["running", undefined], ["held", "budget"], ["held", "quota"], ["held", "provider"], ["stopped", undefined], ["failed", undefined], ["done", undefined]] as const) {
+    const drawn = layout(state, heldFor);
+    const voices = drawn.cards.filter(c => c.id.includes("-cast-") && c.title.startsWith("Voice ·"));
+    ok(`audiobook ${state}${heldFor ? "/" + heldFor : ""}: voices are plain, never waiting for a sheet`,
+      voices.length === 2 && voices.every(c => c.kind === "note" && c.state === undefined && !c.url && !/sheet|made/i.test(c.body ?? "")) &&
+      voices.some(c => c.title === "Voice · Ruth" && c.body?.includes("voice-a") && c.body.includes("warm and clear")) &&
+      voices.some(c => c.title === "Voice · Naomi" && c.body?.includes("Not chosen yet")));
+  }
+  const drawn = layout("running");
+  const heading = drawn.cards.find(c => c.id.endsWith("-title"))!;
+  const player = drawn.cards.find(c => c.id.endsWith("-play"))!;
+  ok("a named audiobook keeps the title and calls its player listen", heading.title === "Ruth" && player.title === "Ruth — listen");
+  const untitled = (format: import("../src/lib/buzzy/videoBook").BookFormat) =>
+    VB.layoutBoard("vb_test_audio", { ...data, brief: { ...data.brief, format, title: "" } }, { x: 0, y: 0 }).cards;
+  const audioCards = untitled("audiobook");
+  ok("an untitled audiobook falls back to Audiobook and listen",
+    audioCards.find(c => c.id.endsWith("-title"))?.title === "Audiobook" && audioCards.find(c => c.id.endsWith("-play"))?.title === "Audiobook — listen");
+  const videoCards = untitled("videobook");
+  ok("an untitled video book still says Video book and watch",
+    videoCards.find(c => c.id.endsWith("-title"))?.title === "Video book" && videoCards.find(c => c.id.endsWith("-play"))?.title === "Video book — watch");
+  ok("a named audiobook area says Audiobook", drawn.cards.find(c => c.kind === "area")?.title === "Audiobook · Ruth");
+  ok("an untitled audiobook area says Audiobook", audioCards.find(c => c.kind === "area")?.title === "Audiobook");
+  ok("a video book keeps its area label", videoCards.find(c => c.kind === "area")?.title === "Video book · ");
+  const place = drawn.cards.find(c => c.title === "Place · Field");
+  ok("a silent audiobook cast member has no picture job, and its scene links stay", !!place && place.kind === "note" && place.state === undefined && !place.url &&
+    drawn.links.filter(l => l.to.endsWith("-scene-1")).length === 3);
+  const reused = { ...data, cast: [{ ...data.cast[0]!, sheet: { assetId: 9, version: 1, url: "/api/buzzy/assets/9" } }] };
+  const voice = VB.layoutBoard("vb_test_audio", reused, { x: 0, y: 0 }, { bookState: "done" }).cards.find(c => c.id.includes("-cast-"))!;
+  ok("a reused visual cast still has a voice-only audiobook card", voice.title === "Voice · Ruth" && voice.kind === "note" && !voice.url && voice.state === undefined);
+  const visual = VB.layoutBoard("vb_test_audio", { ...reused, brief: { ...reused.brief, format: "videobook" } }, { x: 0, y: 0 }).cards.find(c => c.id.includes("-cast-"))!;
+  ok("a visual book keeps its real character sheet", visual.title === "Character sheet · Ruth" && visual.kind === "image" && visual.url === "/api/buzzy/assets/9");
+}
+
 // ── 9. The whole job ──────────────────────────────────────────────────────────────────────────
 console.log("the whole job, with a stand-in for every model:");
 const job = await import("../src/lib/buzzy/videoBookJob");
@@ -965,12 +1096,12 @@ row = (await job.getBook(sql, started.id))!;
 
 // Stop, and the ceiling.
 {
-  const w2 = "Make an audiobook about stoic philosophy";
+  const w2 = "Make an audiobook about stoic philosophy, audio only";
   const s2 = await job.startVideoBook({ userId, sessionId: `${sessionId}b`, words: w2, ask: VB.videoBookAsk(w2)!, brief: { ...brief, wants: "audiobook" } });
-  ok("an audiobook asked for: an audiobook", s2.format === "audiobook");
+  ok("sound only asked for: sound only", s2.format === "audiobook");
   await job.settled(s2.id);
   const r2 = (await job.getBook(sql, s2.id))!;
-  ok("an audiobook makes no pictures", r2.data.spend.pictures === 0 && r2.data.scenes[0]!.state === "done", { spend: r2.data.spend, status: r2.status });
+  ok("sound only makes no pictures", r2.data.spend.pictures === 0 && r2.data.scenes[0]!.state === "done", { spend: r2.data.spend, status: r2.status });
   const stopped = await job.noteFromPerson(sql, r2, "stop");
   ok("'stop' stops it", stopped.stopped === true && (await job.getBook(sql, s2.id))!.status === "stopped");
 }
@@ -1071,6 +1202,39 @@ row = (await job.getBook(sql, started.id))!;
     recorded.length === 2 && recorded[0]?.voice === "marin" && recorded[1]?.voice !== recorded[0]?.voice &&
     !!audio && audio.spokenBy?.length === 2 && timeline.voice[0]?.speaker === "Ruth and Orpah" &&
     ensemble.data.spend.voiceSeconds > audio.seconds, { recorded, speaker: timeline.voice[0]?.speaker });
+}
+
+// A rejected voice take must never become the saved line, even after all attempts.
+{
+  for (const mode of ["once", "always"] as const) {
+    const fixture: import("../src/lib/buzzy/videoBookJob").BookRow = { ...structuredClone(row), id: job.newBookId(), status: "running",
+      held_for: null, resume_at: null, error: null, budget_cents: 500 };
+    fixture.data.spend = VB.emptySpend();
+    const words = "A voice verification " + mode + " fixture.";
+    const sc: import("../src/lib/buzzy/videoBook").Scene = {
+      ...fixture.data.scenes[0]!, id: "voice-extra", n: 91, state: "written", shots: [],
+      beats: [{ id: "voice-extra-line", who: VB.NARRATOR, say: words, picture: "A road", cast: [], focus: "" }],
+    };
+    fixture.data.scenes = [sc];
+    const before = calls().filter(c => c.kind === "audio").length;
+    const resultsBefore = Number((await sql<{ n: number }>`SELECT COUNT(*) AS n FROM buzzy_assets WHERE user_id = ${fixture.user_id}`)[0]?.n ?? 0);
+    await job.__test.attemptStep(sql, fixture, async () => job.__test.sceneStep(sql, fixture, sc));
+    const takes = calls().filter(c => c.kind === "audio").slice(before);
+    const voice = sc.beats[0]!.voice;
+    const resultsAfter = Number((await sql<{ n: number }>`SELECT COUNT(*) AS n FROM buzzy_assets WHERE user_id = ${fixture.user_id}`)[0]?.n ?? 0);
+    ok("stand-in extra words " + mode + " takes " + (mode === "once" ? "two" : "all three") + " tries and keeps no added words",
+      takes.length === (mode === "once" ? 2 : 3) && takes[0]?.extraWords === true &&
+      takes.slice(1).every(take => take.extraWords === (mode === "always")), takes);
+    if (mode === "once") {
+      ok("one bad take is discarded and the exact corrected transcript and duration are saved",
+        !!voice && voice.transcript === words && voice.seconds === 2 && fixture.status === "running", voice);
+    } else {
+      ok("two bad takes leave no audio asset and hold until the person explicitly continues",
+        !voice && resultsAfter === resultsBefore && fixture.status === "held" &&
+        fixture.held_for === "provider" && fixture.resume_at === null &&
+        /could not read this line exactly.*keep going/i.test(job.statusLine(fixture)), { status: fixture.status, voice });
+    }
+  }
 }
 
 /** VB2: the real reply instructions and verifier, with the public text fetch
@@ -1304,6 +1468,11 @@ row = (await job.getBook(sql, started.id))!;
   ok("Roman Republic: quote explains both lengths, both costs and the ending before any continuation", /estimated to make a [\d.]+-minute book with its ending.*full 14 minutes.*cost about/.test(note), note);
   await job.noteFromPerson(sql,before,"$10");
   await job.settled(start.id);
+  const three = (await job.getBook(sql,start.id))!;
+  ok("Roman Republic: the $10 goes up to scene 3 first, then waits", three.status === "held" && three.data.previewHeld === true && three.data.scenes.filter((s)=>s.state === "done").length === 3,
+    {status:three.status, log:three.data.log.slice(-3)});
+  await job.noteFromPerson(sql,three,"keep going");
+  await job.settled(start.id);
   const after = (await job.getBook(sql,start.id))!;
   // The same-second race: the worker loaded the book, the person's "$10" was saved in the same second, and
   // the worker's next save must keep the person's budget (the worker never sets a budget itself).
@@ -1328,6 +1497,62 @@ row = (await job.getBook(sql, started.id))!;
     after.data.scenes.find((s)=>s.title === "The Rubicon")?.beats.some((b)=>b.who === "caesar" && b.say === "The die is cast.") === true);
   console.log(`Roman Republic quote: ${note}`);
   console.log(`Roman Republic plan: ${after.data.brief.minutes} estimated min, fixture ${VB.spentDollars(after.data.spend)} dollars, scenes: ${after.data.scenes.map((s)=>`${s.title} (${s.plannedSeconds == null ? "starter" : (s.plannedSeconds / 60).toFixed(2) + " min planned"})`).join(" | ")}`);
+}
+
+// A new book shows its first three scenes and waits, even with a budget already said.
+{
+  const w = "Make a video book on the end of the Roman Republic. Spend up to $20.";
+  const sid = `${sessionId}preview`;
+  await sql`INSERT INTO buzzy_sessions (id, user_id) VALUES (${sid}, ${userId}) ON CONFLICT DO NOTHING`;
+  const start = await job.startVideoBook({ userId, sessionId: sid, words: w, ask: VB.videoBookAsk(w)!, brief: { ...brief, title: "The End of the Roman Republic", minutes: 14, text: "", wants: null,
+    questions: brief.questions.filter((q) => !/how long|duration|length/i.test(q.ask)) } });
+  await job.settled(start.id);
+  const held = (await job.getBook(sql, start.id))!;
+  const doneScenes = held.data.scenes.filter((s) => s.state === "done").length;
+  ok("a new book with a budget shows its first 3 scenes, then waits",
+    held.status === "held" && held.held_for === "budget" && held.data.previewHeld === true && doneScenes === 3 && held.data.scenes.length > 3,
+    { status: held.status, held: held.held_for, doneScenes, scenes: held.data.scenes.length, log: held.data.log.slice(-3) });
+  ok("it says what the rest costs and how to go on",
+    /first 3 scenes are ready to watch.*rest would cost about \$.*keep going/i.test(held.data.log.at(-1)?.text ?? "") && /keep going/.test(job.statusLine(held)),
+    { line: job.statusLine(held), log: held.data.log.slice(-4).map((l) => l.text) });
+  ok("nothing past the preview was paid for", held.data.scenes.slice(3).every((s) => !s.shots.some((x) => x.picture)));
+  const view = await job.bookSummary(sql, held);
+  ok("the page gets the Make-the-rest button", view.previewHeld === true && view.rest > 0, view);
+  await job.noteFromPerson(sql, held, "keep going");
+  await job.settled(start.id);
+  const after = (await job.getBook(sql, start.id))!;
+  ok("'keep going' makes the rest", after.status === "done" && after.data.scenes.every((s) => s.state === "done") && !after.data.previewFirst && !after.data.previewHeld,
+    { status: after.status, log: after.data.log.slice(-3) });
+}
+
+// With no budget said, the first scene comes on the starter amount; a budget then makes up to scene
+// three and stops again, so the first try is never the whole book.
+{
+  const w = "Make a video book on the end of the Roman Republic.";
+  const sid = `${sessionId}previewlater`;
+  await sql`INSERT INTO buzzy_sessions (id, user_id) VALUES (${sid}, ${userId}) ON CONFLICT DO NOTHING`;
+  const start = await job.startVideoBook({ userId, sessionId: sid, words: w, ask: VB.videoBookAsk(w)!, brief: { ...brief, title: "The End of the Roman Republic", minutes: 14, text: "", wants: null,
+    questions: brief.questions.filter((q) => !/how long|duration|length/i.test(q.ask)) } });
+  await job.settled(start.id);
+  const one = (await job.getBook(sql, start.id))!;
+  ok("with no budget it stops after the first scene and says a budget brings it to scene 3",
+    one.status === "held" && one.data.scenes.filter((s) => s.state === "done").length === 1 && /up to scene 3, then stop again/.test(one.data.log.at(-1)?.text ?? ""),
+    { status: one.status, log: one.data.log.slice(-3) });
+  await job.noteFromPerson(sql, one, "Spend up to $20.");
+  await job.settled(start.id);
+  const three = (await job.getBook(sql, start.id))!;
+  ok("a budget after scene 1 makes up to scene 3, then stops again",
+    three.status === "held" && three.data.previewHeld === true && three.data.scenes.filter((s) => s.state === "done").length === 3,
+    { status: three.status, done: three.data.scenes.filter((s) => s.state === "done").length, log: three.data.log.slice(-3) });
+  await job.noteFromPerson(sql, three, "why does the rest cost $9?");
+  await job.settled(start.id);
+  const asked = (await job.getBook(sql, start.id))!;
+  ok("a question with a price in it does not lift the stop", asked.status === "held" && asked.data.previewFirst === true &&
+    asked.data.scenes.filter((s) => s.state === "done").length === 3, { status: asked.status, log: asked.data.log.slice(-3) });
+  await job.noteFromPerson(sql, asked, "$25");
+  await job.settled(start.id);
+  const all = (await job.getBook(sql, start.id))!;
+  ok("an amount at that stop makes the rest", all.status === "done" && !all.data.previewFirst, { status: all.status, log: all.data.log.slice(-3) });
 }
 
 // A thrown vision lookup releases its reservation unless the provider already answered.
@@ -1407,6 +1632,9 @@ row = (await job.getBook(sql, started.id))!;
       && paused.data.pictureFailures === 2 && paused.data.spend.pictures === 2
       && paused.data.log.some(line => JSON.stringify(line).includes("paused before spending more"))
       && paused.data.log.some(line => JSON.stringify(line).includes("paidPicture")), { requests, status: paused.status, resume: paused.resume_at, log: paused.data.log.slice(-4) });
+    const view = await job.bookSummary(sql, paused);
+    ok("the page says why a picture is missing, without code details",
+      view.problems.some((p) => /call stack/i.test(p)) && !view.problems.some((p) => /videoBookJob\.ts:\d/.test(p)), view.problems);
     await job.noteFromPerson(sql, paused, "Let's use $10 for it");
     await job.settled(start.id);
     ok("changing the budget does not bypass the picture failure pause", requests === 2 && (await job.getBook(sql, start.id))?.status === "held");

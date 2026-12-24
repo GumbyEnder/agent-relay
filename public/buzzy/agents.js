@@ -93,6 +93,10 @@
   var OPEN_MIN = 200;
   var OPEN_MAX = 420;
   var SIZES = { s: 36, m: 46, l: 56 };
+  // In the strip every agent, colony and the plus is a hexagon tile (.bzag-hex in agents.css; owner,
+  // 2026-12-23: "All those buttons have to be hexagonal"). A hexagon is narrower than it is tall, so
+  // its box is a little bigger than the face inside it: 64 px tall is 55 px wide, the faces' column.
+  var TILES = { s: 44, m: 54, l: 64 };
   var LS_OPEN = "bz.agents.open";
   var LS_W = "bz.agents.w";
   var TALK = "/buzzy/talk";
@@ -156,7 +160,7 @@
   }
   var ICON_PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
   var ICON_CHEV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
-  var ICON_MORE = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>';
+  var ICON_MORE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10h4v4H3zM10 10h4v4h-4zM17 10h4v4h-4z"/></svg>';
   function safeImage(src) { return typeof src === "string" && /^\/buzzy\/zillas\/[a-z0-9-]+\.webp$/.test(src) ? src : "/buzzy/zillas/bee.webp"; }
   function safeColor(c) { return typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c) ? c : "#ffd40d"; }
   function pathNow() { return location.pathname.replace(/\.html$/, "").replace(/\/+$/, ""); }
@@ -254,11 +258,11 @@
     else { img.setAttribute("data-bz-face", src); img.src = src; }
     return img;
   }
-  function avatar(a, px, still) {
+  function avatar(a, px, still, tile) {
     var av = el("span", "bzag-av");
     av.style.setProperty("--s", px + "px");
     if (!isBz(a) && a.role && a.face) {
-      var ring = el("span", "bzag-ring");
+      var ring = el("span", "bzag-ring bzag-hex");
       var face = el("span", "bzag-face");
       face.textContent = a.face;
       ring.appendChild(face);
@@ -266,14 +270,19 @@
       var badge = el("img", "bzag-badge", { alt: "", src: safeImage(a.image), draggable: "false" });
       av.appendChild(badge);
     } else if (isBz(a)) {
-      var pic = el("img", "bzag-pic", { alt: "", draggable: "false" });
-      av.appendChild(still ? beeStill(pic) : beeFace(pic));
+      var bee = el("img", "bzag-pic", { alt: "", draggable: "false" });
+      av.appendChild(still ? beeStill(bee) : beeFace(bee));
+    } else if (tile) {
+      // Its picture inside the hexagon, clear of the slants, with what you can see of it centred.
+      var frame = el("span", "bzag-ring bzag-hex");
+      frame.appendChild(pic(a, px * 0.66));
+      av.appendChild(frame);
     } else {
       av.appendChild(el("img", "bzag-pic", { alt: "", src: safeImage(a.image), draggable: "false" }));
     }
     return av;
   }
-  function sizeOf(a) { return SIZES[a && a.size] || SIZES.m; }
+  function sizeOf(a) { return isBz(a) ? SIZES[a.size] || SIZES.l : TILES[a && a.size] || TILES.m; }
 
   // ── a picture that fills its box ─────────────────────────────────────────
   // The Zilla pictures are 256 px squares with different see-through margins (the monkey's body
@@ -336,7 +345,7 @@
     item.style.setProperty("--c", safeColor(a.color));
     item.setAttribute("data-tip", tipFor(a));
     var slot = el("span", "bzag-slot");
-    slot.appendChild(avatar(a, sizeOf(a)));
+    slot.appendChild(avatar(a, sizeOf(a), false, true));
     item.appendChild(slot);
     var text = el("span", "bzag-text");
     var name = el("span", "bzag-name"); name.textContent = a.name;
@@ -420,8 +429,8 @@
     item.style.setProperty("--c", "var(--bz-accent)");
     item.setAttribute("data-tip", "Colony " + colonyName(c) + ": " + colonyWords(c) + ". Press to " + (c.open ? "close" : "open") + " it.");
     var slot = el("span", "bzag-slot");
-    var folder = el("span", "bzag-folder");
-    folder.style.setProperty("--s", SIZES.m + "px");
+    var folder = el("span", "bzag-folder bzag-hex");
+    folder.style.setProperty("--s", TILES.m + "px");
     membersOf(c).slice(0, 4).forEach(function (a) { folder.appendChild(el("img", "", { alt: "", src: safeImage(a.image), draggable: "false" })); });
     slot.appendChild(folder);
     item.appendChild(slot);
@@ -656,7 +665,7 @@
     }
     var gone = el("span", "bzag-av bzag-gone");
     gone.style.setProperty("--s", px + "px");
-    var ring = el("span", "bzag-ring");
+    var ring = el("span", "bzag-ring bzag-hex");
     var f = el("span", "bzag-face bzag-initial");
     f.textContent = (String((p && p.name) || "?").trim().charAt(0) || "?").toUpperCase();
     ring.appendChild(f);
@@ -674,6 +683,7 @@
     var box = el("span", "bz-faces" + (who.length > 1 ? " bz-faces-many" : ""), { role: "img" });
     box.style.setProperty("--s", (px || 24) + "px");
     box.setAttribute("aria-label", who.length > 1 ? namesOf(who) + " spoke here" : namesOf(who));
+    box.title = box.getAttribute("aria-label");
     who.slice(0, 3).forEach(function (p) { box.appendChild(faceOf(p, px || 24)); });
     if (who.length > 3) box.appendChild(words("span", "bz-faces-more", "+" + (who.length - 3)));
     return box;
@@ -849,7 +859,7 @@
     panel.style.setProperty("--c", safeColor(a ? a.color : "#ffd40d"));
     var name = a ? a.name : "This agent";
     panel.setAttribute("aria-label", name + ": conversations");
-    if (a) panelHead.appendChild(avatar(a, 42));
+    if (a) panelHead.appendChild(avatar(a, isBz(a) ? 42 : 48, false, true));
     var ttl = el("div", "bzap-title");
     ttl.appendChild(words("h2", "bzap-name", name));
     ttl.appendChild(words("p", "bzap-job", a ? jobWords(a) : ""));
@@ -1041,10 +1051,10 @@
     inner.appendChild(list);
     scroll.appendChild(inner);
     addRow = el("div", "bzag-addrow");
-    addRow.style.setProperty("--s", SIZES.m + "px");
+    addRow.style.setProperty("--s", TILES.m + "px");
     addBtn = el("button", "bzag-add", { type: "button", "aria-label": "Add an agent" });
     var plusSlot = el("span", "bzag-slot");
-    var plus = el("span", "bzag-plus");
+    var plus = el("span", "bzag-plus bzag-hex");
     plus.appendChild(svg(ICON_PLUS));
     plusSlot.appendChild(plus);
     var plusText = el("span", "bzag-add-text");
@@ -1066,6 +1076,9 @@
     tt.textContent = "Hide names";
     toggleBtn.appendChild(tt);
     foot.appendChild(toggleBtn);
+    // The very bottom left is the company you work for (owner, 2026-12-23: "you're going to get the
+    // company in the bottom left"). nav.js owns that control and moves it in here (tellStrip).
+    foot.appendChild(el("div", "bzag-co", { id: "bzagCompany" }));
     rail.appendChild(foot);
 
     edge = el("div", "bzag-edge", { role: "separator", "aria-orientation": "vertical", "aria-label": "Make the agents sidebar wider or narrower", tabindex: "0" });
@@ -1080,9 +1093,19 @@
     // A phone gets a small tab to open the drawer with.
     tab = el("button", "", { id: "bzAgentsTab", type: "button", "aria-label": "Show your Zilla agents", title: "Your Zilla agents" });
     tab.appendChild(beeFace(el("img", "", { alt: "", draggable: "false" })));
+    // The company's mark at the bottom of it, like the strip's; the company itself is in the drawer.
+    tab.appendChild(el("span", "bz-co-mark bzag-hex", { "aria-hidden": "true" }));
     document.body.appendChild(tab);
 
     wire(close);
+    tellStrip("on");
+  }
+  // Is there a strip on this page? "on", "none", or "" while nobody knows yet. nav.js puts the company
+  // at the bottom of the strip, and in the header where there is none.
+  var strip = "";
+  function tellStrip(now) {
+    strip = now;
+    window.dispatchEvent(new CustomEvent("bz:strip", { detail: { strip: now } }));
   }
 
   function setWidthVar() {
@@ -1264,15 +1287,15 @@
       }
       var face = brand.querySelector(".bz-agent-face");
       if (!face) {
-        // After the original face and before the name. voice-stage.js repaints the FIRST
-        // <img> in the brand with BeeZilla's expressions, so this one is not an <img>.
-        face = el("span", "bz-agent-face", { "aria-hidden": "true" });
+        // After the original face and before the name: voice-stage.js repaints the FIRST
+        // <img> in the brand with BeeZilla's expressions, and that must stay BeeZilla's own.
+        face = el("span", "bz-agent-face bzag-hex", { "aria-hidden": "true" });
         brand.insertBefore(face, brand.querySelector("strong"));
       }
       face.textContent = "";
-      face.style.backgroundImage = "";
-      if (agent.role && agent.face) { face.classList.remove("is-picture"); face.textContent = agent.face; }
-      else { face.classList.add("is-picture"); face.style.backgroundImage = 'url("' + safeImage(agent.image) + '")'; }
+      face.classList.toggle("is-picture", !(agent.role && agent.face));
+      if (agent.role && agent.face) face.textContent = agent.face;
+      else face.appendChild(pic(agent, 30));
     }
     if (input) {
       if (input.getAttribute("data-bzag-ph") === null) {
@@ -1334,6 +1357,7 @@
     if (tab) { tab.remove(); tab = null; }
     root.classList.remove("bz-has-agents", "bz-agents-open", "bz-agents-anim", "bz-agents-drawer");
     root.style.removeProperty("--bzag-w");
+    tellStrip("none");
   }
   function load() {
     return api("GET", API).then(function (res) {
@@ -1876,7 +1900,7 @@
 
   // ── start ────────────────────────────────────────────────────────────────
   function start() {
-    if (!wantsRail()) { readyResolve(null); return; }
+    if (!wantsRail()) { readyResolve(null); tellStrip("none"); return; }
     // A reader who was signed in last time gets the room for the strip at once, so the
     // page does not jump over when the list arrives. (Signed out, it goes again.)
     var known = lsGet("bz_identity");
@@ -1915,6 +1939,7 @@
 
   window.BeeZillaAgents = {
     ready: ready,
+    strip: function () { return strip; },
     open: function (id) { var a = byId(id); if (a) openAgent(a); },
     get: function (id) { return ready.then(function () { return byId(id); }); },
     list: function () { return S.agents.slice(); },

@@ -19,6 +19,7 @@ import { createServer } from "node:http";
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { chromium } from "playwright";
+import { asServed } from "./lib/page-head.mjs";
 
 const args = process.argv.slice(2);
 const flag = (name, dflt) => {
@@ -78,7 +79,7 @@ const server = createServer((req, res) => {
     const file = join(ROOT, p);
     if (file.startsWith(ROOT) && existsSync(file)) {
       res.writeHead(200, { "Content-Type": TYPES[extname(file)] || "application/octet-stream" });
-      return res.end(readFileSync(file));
+      return res.end(extname(file) === ".html" ? asServed(readFileSync(file, "utf8")) : readFileSync(file));
     }
     state.unhandled.add(`${req.method} ${url.pathname}`);
     return send(404, "{}");
