@@ -84,7 +84,10 @@ watch the network can still see that an address talks to the Hive.
    for the brief; leave a touch in the brain; send it to the small models that name, sum up or file a
    conversation (it is called "Private conversation"); or match it with what others share. Asking for it is
    enough (`mayNote`). Work in the same conversation goes on as before.
-   It sorts by words, with no model, so it misses things: of 30 private sentences it was never tuned on it knew 22, and 29 of 30 about work were left alone.
+   It sorts by words, with no model, so it misses things: of 30 private sentences it was never tuned on it
+   knows 25, and all 30 about work are left alone. Of new, deliberately roundabout ones ("I kept the ticket from
+   our first film") it knew only about half before it was taught them. So nothing may lean on it alone: what
+   leaves is always shown to the person first.
 2. **Control**: what the person asks for is done at once. Privacy only decides what BeeZilla does *on
    its own*. It may leave a note at the side of the board; it does not get in the way. The one limit is
    helping someone harm somebody else.
