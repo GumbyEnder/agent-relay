@@ -65,6 +65,14 @@ assert(
 const binaries = readdirSync(pub).filter((f) => /\.(exe|msi|dmg|AppImage|zip)$/i.test(f));
 assert(binaries.length === 0, `public/buzzy carries installer bytes: ${binaries.join(", ")}`);
 
+// ── while it downloads: what BeeZilla stands for ─────────────────────────
+// Issue #874: three pages to read, opened by a press that really starts a download, and by nothing else.
+assert(/<section[^>]*id="meanwhile"[^>]*\bhidden\b/.test(page) && page.includes('src="/buzzy/getting-started.js"') && page.includes('href="/buzzy/getting-started.css"'),
+  "the pages to read while it downloads are gone, or show before a download was pressed");
+assert((page.match(/setAttribute\("data-starts-download", ""\)/g) ?? []).length === 2 && page.includes('closest("a[data-starts-download]")'),
+  "only the Windows installer and the Linux packages may open them, never the Releases link");
+assert(/window\.bzPhilosophy = function/.test(readFileSync(join(pub, "getting-started.js"), "utf8")), "getting-started.js no longer lends its three pages");
+
 // ── one nav, in both places ──────────────────────────────────────────────
 assert(
   /href="\/buzzy\/download" data-nav="download"/.test(pagesSrc),

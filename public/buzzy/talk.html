@@ -1844,7 +1844,7 @@
                   title="Attach a paper: read an invoice, letter, or photo. You can also drop it on this bar.">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.6l-8.3 8.3a5.4 5.4 0 01-7.6-7.6l8.8-8.8a3.6 3.6 0 015.1 5.1l-8.8 8.8a1.8 1.8 0 01-2.5-2.5l8.1-8.1"/></svg>
           </button>
-          <!-- Privacy: one three-position slider (privacy.js). Every account starts on Advocate; choosing Open asks first (the confirm panel below). -->
+          <!-- Privacy: one switch of three parts that fold into each other, Advocate in the middle (privacy.js). Every account starts on Advocate; choosing Open asks first (the confirm panel below). -->
           <div class="talk-privacy">
             <button type="button" id="privacyBtn" class="privacy-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="privacyPop" aria-label="Privacy">
               <span class="pv-icons"></span>
@@ -1857,10 +1857,9 @@
                   <button type="button" id="privacyClose" aria-label="Close privacy" title="Close">&#10005;</button>
                 </span>
               </div>
-              <div class="pp-slider" role="radiogroup" aria-label="Privacy mode">
-                <span class="pp-thumb" aria-hidden="true"></span>
-                <button type="button" role="radio" data-mode="advocate" aria-checked="false">Advocate</button>
+              <div class="pp-slider bz-chain bz-chain-even" role="radiogroup" aria-label="Privacy mode">
                 <button type="button" role="radio" data-mode="lockdown" aria-checked="false">Lockdown</button>
+                <button type="button" role="radio" data-mode="advocate" aria-checked="false">Advocate</button>
                 <button type="button" role="radio" data-mode="open" aria-checked="false">Open</button>
               </div>
               <p class="pp-desc" id="privacyDesc"></p>

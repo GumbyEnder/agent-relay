@@ -96,6 +96,8 @@ const PAGE_STEPS = new Set(["step", "link", "error"]);
 
 /** Where a signed-in visitor goes instead. */
 const SIGNED_IN_HOME = "/buzzy/talk";
+/** Where somebody new goes instead of Talk, once (gettingStarted.ts isNewHere decides who that is). */
+const FIRST_HOME = "/buzzy/getting-started";
 
 /**
  * `?next=` on the sign-in page, when it is safe to follow: a BeeZilla page on
@@ -136,17 +138,27 @@ export function answerWithin<T>(check: Promise<T>, ms: number): Promise<T | null
 }
 
 /**
- * Is a real session behind this request? Same answer the APIs act on
+ * Whose session is behind this request, if any? Same answer the APIs act on
  * (`getSessionUserFromHeaders`, which also refuses a disabled account). A
  * request with no cookie at all is answered without loading auth; a check that
- * fails or runs out of time answers "no", which serves the sign-in page exactly
+ * fails or runs out of time answers null, which serves the sign-in page exactly
  * as before.
  */
-async function signedIn(event: H3Event): Promise<boolean> {
-  if (!getHeader(event, "cookie")) return false;
+async function signedIn(event: H3Event): Promise<string | null> {
+  if (!getHeader(event, "cookie")) return null;
   try {
     const { getSessionUserFromHeaders } = await import("@/lib/auth/verify.server");
-    return Boolean(await answerWithin(getSessionUserFromHeaders(event.req.headers), SESSION_CHECK_MS));
+    return (await answerWithin(getSessionUserFromHeaders(event.req.headers), SESSION_CHECK_MS))?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Is this somebody to take through getting started? A slow or failed answer is no: nobody waits for it. */
+async function newHere(userId: string): Promise<boolean> {
+  try {
+    const [{ isNewHere }, { getSql }] = await Promise.all([import("./gettingStarted"), import("@/lib/db")]);
+    return (await answerWithin(getSql().then((sql) => isNewHere(sql, userId)), SESSION_CHECK_MS)) === true;
   } catch {
     return false;
   }
@@ -281,10 +293,13 @@ export default defineEventHandler(async (event) => {
     signedInDestination(name, query).split(/[?#]/, 1)[0] === "/buzzy/device");
   if (signInPage && !getHeader(event, "x-bz-shell")) {
     const step = [...query.keys()].some((k) => PAGE_STEPS.has(k));
-    if (!step && (await signedIn(event))) {
+    const userId = step ? null : await signedIn(event);
+    if (userId) {
+      let to = signedInDestination(name, query);
+      if (to === SIGNED_IN_HOME && (await newHere(userId))) to = FIRST_HOME;
       return new Response(null, {
         status: 302,
-        headers: { location: signedInDestination(name, query), "cache-control": "no-store" },
+        headers: { location: to, "cache-control": "no-store" },
       });
     }
   }

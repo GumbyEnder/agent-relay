@@ -1,6 +1,9 @@
 # BeeZilla screen rules
 
-Updated 2026-11-23. Every change to a BeeZilla screen is checked against this page.
+Updated 2026-12-24. Every change to a BeeZilla screen is checked against this page.
+**This is the one document on how BeeZilla is designed** (owner, 2026-12-23: "we should have a
+single document on how things are designed"): a new design rule is written here, with the owner's
+words, and nowhere else.
 It joins three sources: the owner's own words about BeeZilla, the interface lessons
 from the owner's games (Unbearable, Gone Dark / Cozy Driver, Mech Arena), and Miro's
 standard ways of working, which people already know.
@@ -88,6 +91,28 @@ Escape key or an X closes anything that opens up."
    privacy X, the key dialog's `.ob-x`, and the two recipe dialogs' `Cancel`/`Close` — for
    being wholly inside the viewport, actually hittable at its centre, and closing on a real
    click. A recipe dialog legitimately has no X; `Cancel`/`Close` satisfies this rule.
+
+## Critical: things that belong together fold into each other
+
+Owner, 2026-12-23: "That's actually how it should be with BeeZilla everywhere… they should be
+folding into each other. That they should be like the side of a that arrow key that's next to your
+period, like that" *(the > shape)*, "and the next one should have an indent of that same size.
+That's how the buttons should be. When they're next to each other. When they have connection with
+each other. That indicates connection. So, for example, the talk to BeeZilla button." And: "when two
+things have a relationship, we show that by having an indented and outdented version of um, the arrow".
+
+1. Two or more buttons next to each other that are parts of one thing (the choices of one setting,
+   the steps of one road, a button and the box it fills) are drawn as one connected row: each ends in
+   a point, and the next is cut in exactly that deep, so they lie in each other.
+2. Buttons that only happen to stand side by side (Save and Cancel, Copy and Share) do not get it.
+   It means "these belong together", and a shape that means everything means nothing.
+3. It is one class, `bz-chain`, on the row (`public/buzzy/shapes.css`); `bz-chain-even` makes the
+   parts equally wide. The first part starts flat. Two to seven parts, any kind of element, 44px tall
+   or more. A row that runs out of room goes on below, and its first part keeps its indent, so it
+   still reads as going on. The keyboard's focus ring follows the shape (`shapes.js`).
+4. Today: the mode switch (Lockdown · Advocate · Open), the steps of getting started, its choices of
+   how much AI use, and its microphone and the box beside it. Everything new that fits rule 1 uses it.
+   What was there before changes when it is next worked on, not all at once.
 
 ## Critical: boxes and panels can be resized
 
@@ -434,3 +459,5 @@ Answer yes to each, or fix it:
 12. Does everything that opens close only with its own X, Close or Esc, and keep what was
     typed when the page around it is pressed?
 13. Can every box and panel be resized by a side or a corner?
+14. Are buttons that are parts of one thing drawn as one connected row (`bz-chain`), and buttons that
+    only stand side by side not?
