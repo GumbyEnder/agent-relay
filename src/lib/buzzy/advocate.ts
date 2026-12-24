@@ -870,7 +870,8 @@ export async function askToOffer(r: Round, g: Goal, skill: Skill, again = "", an
   const asked = await askFirst(r.sql, r.userId, {
     category: "offer", ...(only ? { risk: 6 } : {}),
     title: anew && !honey ? `May I offer this for free from now on: “${g.title}”?` : `You're good at this. May I offer it on the Hive: “${g.title}”?`,
-    why: [again, g.why || "Others could use it.", pay, OFFER_TALKS].filter(Boolean).join("\n\n"),
+    // Asked again they know the rest by now.
+    why: (anew ? [again, `${pay} If you say no, it isn't offered any more.`] : [again, g.why || "Others could use it.", pay, OFFER_TALKS]).filter(Boolean).join("\n\n"),
     leaves: [{ label: "What everyone on the Hive would see", text: cardWords(g) }, { label: "What someone gets when they take it", text: whole }],
     // A recipe's cards are the person's own words. With what may be a name in them, a yes to things like this isn't one to these.
     each: anew || (skill.kind === "recipe" && [skill.title, ...words.split("\n")].some((l) => maybeNames(l).length > 0)),

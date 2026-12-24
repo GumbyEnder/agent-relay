@@ -34,8 +34,12 @@ const HOW_OFTEN = "always|never|often|usually|sometimes|regularly|already|also|n
 const FOR_YOU: Record<string, string> = { has: "have", is: "are", was: "were", does: "do", goes: "go", "hasn't": "haven't", "isn't": "aren't", "wasn't": "weren't", "doesn't": "don't" };
 const verbForYou = (v: string): string =>
   FOR_YOU[v] ?? (/^(?:this|thus|less|its|as|perhaps|plus)$/.test(v) || v.length < 4 ? v : /(?:ss|sh|ch|x|zz)es$/.test(v) ? v.slice(0, -2) : /[^aeiou]ies$/.test(v) ? v.slice(0, -3) + "y" : /[^su']s$/.test(v) ? v.slice(0, -1) : v);
+/** The numbers of the cards are between BeeZilla and its model: "card 1 adds nothing" said nothing to the person who read it. What speaks of one is left out. */
+const BY_NUMBER = /\bcards? ?#?[1-9]\b/i;
+const withoutNumbers = (s: string): string => !BY_NUMBER.test(s) ? s : s.split(/(?<=[.!?;])\s+/).filter((p) => !BY_NUMBER.test(p)).join(" ").replace(/;$/, ".");
 /** To a model they are "your person"; in a sentence they read themselves it is "you". "Your person always asks twice" is "You always ask twice". */
-export function forThem(s: string): string {
+export function forThem(model: string): string {
+  const s = withoutNumbers(model);
   // Only where they are who does something: in "it saves your person hours", the hours stay.
   const does = new RegExp(`(^|[.!?;:,–—“"(]\\s*|\\b(?:because|that|when|if|as|since|so|and|but|while|what|how|which|where)\\s+)(y)our person((?:\\s+(?:${HOW_OFTEN}))*\\s+)([\\p{Ll}']+)`, "giu");
   return s.replace(/\b(y)our person['’]s\b/gi, "$1our")
@@ -136,11 +140,12 @@ ${wrong.slice(0, 20).map((w) => `- ${w.words ? `${JSON.stringify(shorten(w.words
 Write the whole method down again, with every step and every check it has now, in the same order. Change only the parts named above: say them in quite other words with the same meaning, or with an example you make up. Everything else can stay as it is. Leave no step out.`;
 
 const cardLines = (cards: Card[], price = true) =>
-  cards.map((c, i) => fenced([c.title, c.body, c.terms.swap ? `In exchange for: ${c.terms.swap}` : ""].filter(Boolean).join("\n"), `card ${i + 1}`) + `\nCard ${i + 1}: ${[c.kind, price ? terms(c) : "", record(c)].filter(Boolean).join("; ")}.`).join("\n\n");
+  cards.map((c, i) => fenced([c.title, c.body, price && c.terms.swap ? `In exchange for: ${c.terms.swap}` : ""].filter(Boolean).join("\n"), `card ${i + 1}`) + `\nCard ${i + 1}: ${[c.kind, price ? terms(c) : "", record(c)].filter(Boolean).join("; ")}.`).join("\n\n");
 
 /**
  * Which of these could really help with what the person needs? `price` is left out when real offers are weighed: a
  * model that sees one is swayed by it, and what it costs, or that nobody offered it for free, is compareOffers' to say.
+ * So is a swap: these offers stand on the person's own card, and a free one was read as "in exchange for" what that card says they'd give.
  */
 export function askPick(need: About, cards: Card[], price = true): string {
   return `STEP: pick
@@ -148,7 +153,7 @@ Your person needs: ${about(need)}
 These are offered on the Hive:
 ${cardLines(cards, price)}
 Which ones could really help? Judge only how well each fits the need, not its price. At most three; none is fine.
-JSON: {"picks":[{"card":number,"fit":0 to 100,"why":"one short sentence said to your person, whom you call \\"you\\""}]}`;
+JSON: {"picks":[{"card":number,"fit":0 to 100,"why":"one short sentence said to your person, whom you call \\"you\\", about this one only: they don't see any numbers"}]}`;
 }
 /** Which of these people could use what the person has? */
 export function askPickNeeds(have: { title: string; body: string }, cards: Card[]): string {

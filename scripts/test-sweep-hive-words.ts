@@ -62,6 +62,9 @@ const huge = Array.from({ length: 400 }, (_, i) => `## Part ${i}\n${i + 1}. Do t
 check("a very long one goes in as its outline, never as a piece that stops half way", methodFor(huge).length <= 7000 && /^## Part 0\n1\. Do this one thing carefully\./.test(methodFor(huge)) && /[.…]$/.test(methodFor(huge)), methodFor(huge).slice(-120));
 const pick = askPick({ title: "Logos", body: "Fewer tries." }, [need], false);
 check("weighing offers, a model sees no price", !/free|Honey/.test(pick.replace(/^These are.*$/m, "")), pick);
+// Run 19: both offers on her card, the free one too, were read as "in exchange for" what the card says she would give.
+const wants = { ...need, terms: { ...need.terms, swap: "A fair rota with points" } };
+check("nor what she would give for it herself, though a card that is only found says it", !askPick({ title: "Logos", body: "Fewer tries." }, [wants], false).includes("A fair rota with points") && askPick({ title: "Logos", body: "Fewer tries." }, [wants]).includes("In exchange for: A fair rota with points"));
 
 // ── what the person is told about free ones ──────────────────────────────
 const c = { talk: "t", fit: 88, honey: 15, swap: false, record: { taken: 0, worked: 0, returned: 0, stars: null, rated: 0 } };
@@ -132,6 +135,9 @@ for (const [model, read] of [
   ["It does this because your person isn't sure, and your person's sheets are full.", "It does this because you aren't sure, and your sheets are full."],
   ["It could save your person hours this week.", "It could save you hours this week."], ["That is what your person needs. Your person tries it twice.", "That is what you need. You try it twice."],
   ["You change it often.", "You change it often."], ["It fits your person this time.", "It fits you this time."],
+  // Run 19: the numbers of the cards are between BeeZilla and its model.
+  ["This is a method for posters, which is what you need; card 1 is the same method as your person's own offer, so it adds nothing.", "This is a method for posters, which is what you need."],
+  ["Card 2 fits best.", ""], ["It says how to print a card 85 mm wide.", "It says how to print a card 85 mm wide."],
 ] as const) check("they are “you” when they read it: " + model.slice(0, 40) + "…", forThem(model) === read, forThem(model));
 check("and the model is asked for that", /it starts with \\"You\\"/.test(askIdeas("- x", [])));
 
