@@ -201,7 +201,7 @@ import {
   type TalkEvent,
 } from "./agentTalk";
 import { makeAgent, makeAgentOffer, madeMessage, MAKE_AGENT_MAX_PER_TURN, MAKE_AGENT_SENTENCE } from "./orchestrate";
-import { HIVE_LOCKDOWN_SENTENCE, HIVE_SENTENCE, HIVE_TOOL_MAX_PER_TURN, doTheHive, theHiveTurn } from "./hiveTools";
+import { HIVE_LOCKDOWN_SENTENCE, HIVE_SENTENCE, HIVE_TOOL_MAX_PER_TURN, doTheHive, theHiveNote, theHiveTurn } from "./hiveTools";
 import { skillsForTurn } from "./skills";
 import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, isChartRequest, videoAsk, videoSourceReference, producesDeliverable, conversationAsksForWrittenMessage, spokenLengthSeconds } from "./intent";
 import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoard";
@@ -2681,13 +2681,17 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     const all = await readyNames(sql, userId);
     if (all.length) talkAgents = all;
   }
+  // What this person has going on on the Hive, in a few lines, so that "is the bowl text here?" has an answer (hiveTools.ts). Not in
+  // Lockdown, not when a maker or the page has the turn, and never on an agent's or a spoken one.
+  const { note: hiveNote, near: hiveNear } = hiveAsk || req.agent || spokenLane || req.privacy === "lockdown" || orchestrating || animateAsk || continuingAsk || wants3d || wantsVideo || bookOwnsTurn || isMusicRequest(message) || isImageRequest(message, { history })
+    ? { note: "", near: false } : await theHiveNote(sql, userId, personWordsOutsidePaste(message) ?? message);
   // BeeZilla the orchestrator (orchestrate.ts): on her own written turn, when the person asks for a
   // new agent, she is offered make_agent and told how to use it. Decided with the asking tools, for
   // the same reason: the prompt only mentions a tool that is really offered.
   const hive = {
     ...talkOffer({ agent: req.agent, ready: talkAgents, message, spoken: spokenLane }),
     makeAgent: makeAgentOffer({ agent: req.agent, message, spoken: spokenLane }),
-    useHive: hiveAsk && hiveTurn.offer,
+    useHive: (hiveAsk && hiveTurn.offer) || hiveNear,
   };
   // The person's other agents an agent may ask on this turn (none when ask_agent is not offered).
   const peers = req.agent && hive.askAgent
@@ -2696,7 +2700,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // One mode, one persona: ONE_PERSONA (oneMode.ts) — the per-mode persona switch is gone.
   const agentParts = agentPromptParts(req.agent, ONE_PERSONA, readyForRoster, req.agent ? hive.askBzilla : hive.askAgent, peers);
   // (agentParts.section rides with the persona, so the system prompt below is built as before.)
-  const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") + (hive.useHive ? HIVE_SENTENCE : hiveAsk && hiveTurn.lockdown ? HIVE_LOCKDOWN_SENTENCE : "") + audioRule + scheduleRule + scheduleJobRule + runFlowRule + playbookBlock + resumeRecap;
+  const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") + (hiveNote || (hive.useHive ? HIVE_SENTENCE : hiveAsk && hiveTurn.lockdown ? HIVE_LOCKDOWN_SENTENCE : "")) + audioRule + scheduleRule + scheduleJobRule + runFlowRule + playbookBlock + resumeRecap;
   // Freshness: without a date the model cannot tell a superseded price from the
   // current one. It answered "78 cents" the day USPS's own page said 82. The owner's
   // day is Eastern Time: between UTC midnight and 5am the UTC day is already tomorrow
@@ -3730,7 +3734,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   toolCtx.webBarred = selection.webBarred;
   // The web pre-pass: when the hard rule fires the chat's web tools are gone, so
   // the harness must not search behind them either. Nor for something the Hive was asked for.
-  const runWebPrepass = selection.webPrepass && !hive.useHive;
+  const runWebPrepass = selection.webPrepass && !(hive.useHive && hiveAsk);
   // The one page this turn read: the only source a figure may be cited from. The
   // reply is checked against it below (nameTheSource).
   let webCitation: string | null = null;
@@ -5474,7 +5478,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           }
           if (tc.name === "use_the_hive") {
             // The person's own words decide (hiveTools.ts): what the model says they said is not an answer.
-            const done = await doTheHive(sql, userId, content, { message, lastReply: lastReplyText, lockdown });
+            const done = await doTheHive(sql, userId, content, { message, lastReply: lastReplyText, lockdown, unasked: !hiveAsk });
             const text = clampResult("use_the_hive", done.message);
             return { message: text, bytes: text.length, ...(done.errorCode ? { errorCode: done.errorCode } : {}) };
           }

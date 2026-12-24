@@ -17,7 +17,8 @@ import { shorten } from "@/lib/hive/public";
 import type * as Approvals from "./approvals";
 import type { Ask } from "./approvals";
 import type * as HivePerson from "./hivePerson";
-import type { GotIt, OnNow } from "./hivePerson";
+import type { GotIt, NoteLine, OnNow } from "./hivePerson";
+import { privateIn } from "./privacyFirst";
 import { untrustedBlock } from "./untrusted";
 
 export const HIVE_TOOL_MAX_PER_TURN = 2;
@@ -25,7 +26,7 @@ export const HIVE_TOOL_MAX_PER_TURN = 2;
 const SHOWN_IN_TALK = 700;
 const PAGE = "Privacy and approvals";
 
-export type HiveDoes = Pick<typeof HivePerson, "askForGoal" | "hiveStatusForTalk" | "goingOnForTalk" | "onNowForTalk" | "stopForTalk"> & Pick<typeof Approvals, "waitingAsks" | "answerAsk">;
+export type HiveDoes = Pick<typeof HivePerson, "askForGoal" | "hiveStatusForTalk" | "goingOnForTalk" | "noteForTalk" | "onNowForTalk" | "stopForTalk"> & Pick<typeof Approvals, "waitingAsks" | "answerAsk">;
 /**
  * The things it calls, in one place, so a test can stand in for them. Loaded when used: the registry of
  * tools reads this file at the start, and the advocate behind these reads the registry.
@@ -34,6 +35,7 @@ export const hiveDoes: HiveDoes = {
   askForGoal: async (...a) => (await import("./hivePerson")).askForGoal(...a),
   hiveStatusForTalk: async (...a) => (await import("./hivePerson")).hiveStatusForTalk(...a),
   goingOnForTalk: async (...a) => (await import("./hivePerson")).goingOnForTalk(...a),
+  noteForTalk: async (...a) => (await import("./hivePerson")).noteForTalk(...a),
   onNowForTalk: async (...a) => (await import("./hivePerson")).onNowForTalk(...a),
   stopForTalk: async (...a) => (await import("./hivePerson")).stopForTalk(...a),
   waitingAsks: async (...a) => (await import("./approvals")).waitingAsks(...a),
@@ -165,6 +167,35 @@ export const HIVE_LOCKDOWN_SENTENCE =
   "\n\nTHE HIVE IS OFF. This message seems to be about the Hive, and Lockdown is on, so nothing of theirs goes there. If that is " +
   "what they meant, say so in one sentence and that they can change it with the privacy control at the top; then help with " +
   "what you can do here. What they got there before is still theirs: recipes in Talk, under Recipes, and the rest on the Hive page. Never say that you looked, asked or offered anything there.";
+
+/** The short note is never longer than this, whatever is going on there. */
+export const HIVE_NOTE_MOST = 1_900;
+/**
+ * What this person has going on there, beside every ordinary message. "Is the bowl text here? show it to me" and "Still nothing for
+ * Saturday?" were asked in a real run and matched no list of words, and BeeZilla answered that it couldn't see anything. So it
+ * knows, and the model decides whether what they say is about it. "" when there is nothing, when something private is said (that is none
+ * of the Hive's business), and when it can't be read: that never costs the reply. `near`: their words name one of these, so the tool goes
+ * with it. A turn with a tool on offer doesn't come word by word, and nobody who has something on the Hive should wait longer for
+ * every answer: the note alone answers "is it here yet?".
+ */
+export async function theHiveNote(sql: Sql, userId: string, message: string, does: Pick<HiveDoes, "noteForTalk"> = hiveDoes): Promise<{ note: string; near: boolean }> {
+  if (!plain(message) || privateIn(message).length) return { note: "", near: false };
+  const all = await does.noteForTalk(sql, userId).catch((e: unknown) => { console.warn("[hive] the short note couldn't be read:", e instanceof Error ? e.message : e); return [] as NoteLine[]; });
+  const said = kernel(plain(message));
+  const near = all.some((x) => [...kernel(x.title)].some((w) => said.has(w)));
+  for (let n = all.length; n > 0; n -= 1) {
+    const some = all.slice(0, n), links = some.flatMap((x, i) => (x.link ? [`${i + 1}: [${x.link.label}](${x.link.href})`] : []));
+    const note = "\n\nTHEIR HIVE, in short. The Hive is where BeeZilla trades with other people's BeeZillas, without saying who anyone is. This is what is " +
+      "going on there for this person. Only bring it up if what they say is about it. If it isn't, answer as if this note weren't here, and " +
+      "don't mention the Hive, not even at the end.\n" +
+      untrustedBlock("agent_reply", some.map((x, i) => `${i + 1}. “${named(x.title).slice(0, 100)}”: ${x.now}.`).join("\n"), { label: "what is going on on the Hive" }) +
+      (links.length ? `\nThese are here, in their account and not on some computer. They open at:\n${links.join("\n")}\nWhen they ask for one, say that it is here and put its link on a line of its own, copied exactly.` : "") +
+      (near ? "\nTo stop one of these, to put a waiting question to them or to pass on their answer, call use_the_hive (stop, status, answer). Say only what stands here or what the tool says."
+        : "\nSay only what stands here. You can't change anything there in this answer: if they want one of these stopped or answered, ask which one, by its name. The Hive page does it too.");
+    if (note.length <= HIVE_NOTE_MOST) return { note, near };
+  }
+  return { note: "", near: false };
+}
 
 export const USE_THE_HIVE_TOOL = {
   type: "function",
@@ -307,12 +338,15 @@ function gotBlock(got: readonly GotIt[]): string {
 export async function doTheHive(
   sql: Sql, userId: string,
   args: { action?: unknown; what?: unknown; piece?: unknown; which?: unknown; yes_or_no?: unknown },
-  turn: { message: string; lastReply?: string | null; lockdown?: boolean },
+  /** `unasked`: nothing in their words named the Hive; the tool is there only because something of theirs is going on (theHiveNote). */
+  turn: { message: string; lastReply?: string | null; lockdown?: boolean; unasked?: boolean },
   does: HiveDoes = hiveDoes,
 ): Promise<HiveDone> {
   if (turn.lockdown) return { message: "use_the_hive: Lockdown is on, so nothing goes to the Hive. Tell them so in one sentence.", errorCode: "lockdown" };
   const action = String(args.action ?? "");
   if (action === "find" || action === "offer") {
+    // "Now do the mug too" is for BeeZilla to do. Nothing new goes to strangers because a model thought of it.
+    if (turn.unasked) return { message: `use_the_hive (${action}) did not start: they didn't tell you to take this to the Hive. Do what they ask yourself. Only if it can't be meant any other way, ask them in one sentence whether you should ask for it on the Hive.`, errorCode: "not_told" };
     let words = shorten(args.what, 600, false) || shorten(turn.message, 600, false);
     // "Offer my newsletter recipe": that it is a recipe of theirs is in their own words, whatever the model made of them.
     if (action === "offer" && /\b(?:recipe|orchestration)\b/i.test(turn.message) && !/\b(?:recipe|orchestration)\b/i.test(words)) words += " (my recipe)";
@@ -324,7 +358,9 @@ export async function doTheHive(
   }
   if (action === "stop") {
     const on = await does.onNowForTalk(sql, userId);
-    const it = whatToStop(on, turn.message, String(args.what ?? ""));
+    let it = whatToStop(on, turn.message, String(args.what ?? ""));
+    // Their words didn't say stop so that code could hear it, and don't name it either: then they are asked, whatever the model made of them.
+    if (turn.unasked && "stop" in it && !it.stop.some((g) => [...kernel(g.title)].some((w) => kernel(plain(turn.message)).has(w)))) it = { none: "which_one", on: it.stop };
     const list = (l: readonly OnNow[]) => l.map((g) => `- ${g.side === "need" ? "Looking for" : "Offering"} ${g.called}`).join("\n");
     if ("none" in it) {
       if (it.none === "nothing_on") return { message: `use_the_hive (stop): nothing was stopped, because there is nothing like that going on. ${it.on.length ? `This is all there is:\n${list(it.on)}` : "BeeZilla looks for nothing and offers nothing on the Hive right now."}\nTell them that.`, errorCode: "nothing_on" };

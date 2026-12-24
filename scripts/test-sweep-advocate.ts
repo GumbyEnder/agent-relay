@@ -124,7 +124,7 @@ check("and what it cost", said.some((s) => /^Got “.*for 15 Honey Drops\./.test
   const { hiveStatusForTalk } = await import("../src/lib/buzzy/hivePerson");
   const [hers, seller] = [await hiveStatusForTalk(sql, ANA), await hiveStatusForTalk(sql, BEN)];
   check("and what goes on, without “in 1 talk”", seller.lines[0] === "Offering “One-page infographics from a spreadsheet”. Nobody is asking about it right now.", JSON.stringify(seller.lines));
-  check("in a conversation BeeZilla can say how it ended, to both", hers.lines.some((l) => /^The last trade: it's here\. You got something for “.+”, for 15 Honey Drops\. It is a way of working/.test(l)) && seller.lines.some((l) => /^The last trade: You earned 12 Honey Drops: someone took your “/.test(l)), JSON.stringify([hers.lines, seller.lines]));
+  check("in a conversation BeeZilla can say how it ended, to both", hers.lines.some((l) => /^The last trade: it's here\. You got something for “.+”, for 15 Honey Drops\. It is a set of steps for me/.test(l)) && seller.lines.some((l) => /^The last trade: You earned 12 Honey Drops: someone took your “/.test(l)), JSON.stringify([hers.lines, seller.lines]));
 }
 const everything = JSON.stringify([await sql`SELECT * FROM hive_cards`, await sql`SELECT * FROM hive_messages`, await sql`SELECT * FROM hive_goods`]);
 check("no name of either is anywhere on the Hive", !/Ana|Petrova|Ben\b|Okafor|people\.example|ana_4417|ben_9083/.test(everything));

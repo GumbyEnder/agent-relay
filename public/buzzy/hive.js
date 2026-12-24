@@ -282,9 +282,10 @@
     if (has !== null) {
       if (!honey.firstChild) add(honey, icon("drop"), el("span"));
       // All that is theirs. What was earned or came back as change reaches the wallet a little later (hiveSide.ts says why).
-      var held = num(S.hive.honey.held);
-      put(honey.lastChild, drops(has + held));
-      honey.title = "Your Honey Drops." + (held ? " " + held + " of them " + (held === 1 ? "is" : "are") + " still on the way to your wallet." : "");
+      // What they said yes to paying is still in the wallet, and no longer free to give.
+      var held = num(S.hive.honey.held), promised = Math.min(num(S.hive.honey.promised), has + held);
+      put(honey.lastChild, drops(has + held - promised));
+      honey.title = "Your Honey Drops." + (held ? " " + held + " of them " + (held === 1 ? "is" : "are") + " still on the way to your wallet." : "") + (promised ? " Another " + promised + " are set aside for what you said yes to." : "");
     }
   }
   function busy(b, words) { b.disabled = true; b.setAttribute("data-was", b.textContent); if (words) (b.lastChild || b).textContent = words; }

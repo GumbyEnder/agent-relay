@@ -19,7 +19,7 @@ const { lately, setShare } = await import("../src/lib/buzzy/advocateShare");
 const { answerAsk, approvalsRoute, waitingAsks } = await import("../src/lib/buzzy/approvals");
 const { listBoardRecipes, saveBoardRecipe, deleteBoardRecipe } = await import("../src/lib/buzzy/boardRecipes");
 const { listSkills, saveSkill, skillById, skillsForTurn } = await import("../src/lib/buzzy/skills");
-const { hivePersonRoute, hiveStatusForTalk } = await import("../src/lib/buzzy/hivePerson");
+const { hivePersonRoute, hiveStatusForTalk, noteForTalk } = await import("../src/lib/buzzy/hivePerson");
 const S = await import("../src/lib/buzzy/hiveSide");
 const Hive = await import("../src/lib/hive/public");
 
@@ -105,7 +105,7 @@ await post(TOM, { side: "need", words: "a quicker way to write the weekly newsle
 await round(TOM); await round(RIA); await round(TOM);
 const q2 = await answer(TOM, "spend_honey");
 check("whoever needs a way of doing it is brought the recipe, with its price", q2?.honey === 15, q2);
-check("the question says what a recipe is, and the seller's what happens to a lower offer", /It is a recipe: steps you can read, change and run on your Idea Board/.test(q2?.why ?? "") && /If someone offers less than 15, I say yes from 9 up without asking you again\. Below 9 I say no\./.test(q1.why), [q2?.why, q1.why]);
+check("the question says what a recipe is, and the seller's what happens to a lower offer", /It is a recipe: steps you can read, change and run on your Idea Board/.test(q2?.why ?? "") && /If someone offers a little less than 15, I may take it\. I never take less than 9\./.test(q1.why), [q2?.why, q1.why]);
 await round(TOM); await round(RIA);
 // The server stops right after the recipe was written down.
 await round(TOM, badLine(TOM, /\/keep$/));
@@ -203,17 +203,22 @@ await sql`UPDATE buzzy_advocate SET thought_on = NULL`;
 const talksBefore = await count("hive_talks");
 await round(UMA);
 const q3 = (await asks(UMA))[0]!;
-check("whoever is good at that is asked: this piece, what it costs, what they get, what leaves", q3?.category === "do_work" && q3.risk === 5 && /ten slogans/.test(q3.title) && /12 Honey Drops/.test(q3.why) && /up to 8 small questions/.test(q3.why) && /not how you do it/.test(q3.why) && q3.leaves.length === 2, q3);
+check("whoever is good at that is asked: this piece, what it costs, what they get, what leaves", q3?.category === "do_work" && q3.risk === 5 && /ten slogans/.test(q3.title) && /12 Honey Drops/.test(q3.why) && /uses a little of the AI use you gave me: (?:less than 1 part|at most \d+ parts) in 100 of what is left this month/.test(q3.why) && /Hive page, under Your skills/.test(q3.why) && /not how you do it/.test(q3.why) && q3.leaves.length === 2, q3);
 check("and nothing was said or made before the yes", (await count("hive_talks")) === talksBefore && steps("work").length === 0);
 await round(UMA);
 check("the same card is asked about once", (await asks(UMA)).length === 1);
+const forHer = async () => (await hiveStatusForTalk(sql, UMA)).lines.join("\n");
+check("before her yes Talk says what it is: somebody asks for a piece", /^Someone on the Hive asks for a piece of work you're good at\. I make it once you say yes\.$/m.test(await forHer()) && !/you saw on the Hive|slogans/.test(await forHer()), await forHer());
 await answer(UMA, "do_work"); await round(UMA);
+check("and after it, that she offered to make it", /I offered someone on the Hive to make a piece of work for them, and I'm waiting for their answer/.test(await forHer()) && !/you saw on the Hive/.test(await forHer()), await forHer());
 let t = (await A.talksOf(sql, UMA))[0]!;
 check("after it the offer she agreed to is on their table", t.talk?.offer?.by === "caller" && JSON.stringify(t.talk.offer.offer.host) === '{"honey":15}' && steps("work").length === 0, t.talk);
 await round(ZOE);
 const q4 = await answer(ZOE, "spend_honey");
 check("the other one is asked to pay, for a piece somebody makes", q4?.honey === 15 && /^Someone can make this for you for 15 Honey Drops/.test(q4.title), q4);
+check("what she said yes to is promised from that moment", (await S.promisedHoney(sql, ZOE)) === 15);
 await round(ZOE);
+check("and as long as it isn't paid", (await S.promisedHoney(sql, ZOE)) === 15 && (await all(ZOE)) === 100);
 // The first try names her, the second gives her method away. The line breaks right after the third.
 model.next.set("work", [
   `# Ten lines\n\nBy Uma Castellan, uma_8812@people.example.\n\n1. Bread that was dough at midnight.\n2. Two hands, one oven, no hurry.\n3. Come early.`,
@@ -238,6 +243,7 @@ await answer(UMA, "do_work"); await round(UMA); await round(YAN); await answer(Y
 const madeBefore = steps("work").length;
 await round(UMA, new Hive.HiveClient(async (r) => (/\/put$/.test(r.path) ? { status: 503, body: { ok: false, code: "busy" } } : Hive.doorHere(sql)(r)), Hive.counterHere(sql, UMA)));
 const piece = (await listSkills(sql, UMA)).find((s) => s.kind === "work");
+check("while it is made and handed over, Talk says that", /^Making a piece of work for someone on the Hive\. They agreed/m.test(await forHer()) && !/you saw on the Hive|Someone is taking it/.test(await forHer()), await forHer());
 check("the piece is written down with her skills before it leaves", !!piece && !piece.active && (await count("hive_goods", "kind = 'work'")) === 0);
 // The server stopped before the talk knew about the piece.
 await sql`UPDATE buzzy_advocate_talks SET gives = NULL WHERE user_id = ${UMA}`;
@@ -251,6 +257,11 @@ check("as a piece: never in a prompt, on or off", (await (async () => { await sq
 check("it cost 15 and she earned 12, on the skill it was made with", (await all(YAN)) === 85 && (await all(UMA)) === 112 && (await skillById(sql, UMA, good.id))!.earned === 12, [await all(YAN), await all(UMA)]);
 check("both goals are done", (await A.goalsOf(sql, YAN))[0]?.state === "done" && (await A.goalsOf(sql, UMA)).some((g) => g.kind === "work" && g.state === "done"), (await A.goalsOf(sql, UMA)).map((g) => [g.kind, g.state, g.outcome]));
 check("in Talk it is told without a stranger's words", /for a piece of work you made/.test((await hiveStatusForTalk(sql, UMA)).lines.join()) && !/market stall with bread/.test((await hiveStatusForTalk(sql, UMA)).lines.join()) && /one finished piece/.test((await hiveStatusForTalk(sql, YAN)).lines.join()), (await hiveStatusForTalk(sql, UMA)).lines);
+check("paid is no longer promised, and what was called off never was", (await S.promisedHoney(sql, YAN)) === 0 && (await S.promisedHoney(sql, ZOE)) === 0);
+const noted = await noteForTalk(sql, YAN);
+check("the short note for Talk has the piece, and where it opens", noted.length === 1 && noted[0]!.link?.href === "/buzzy/hive#skill-" + got!.id && noted[0]!.title === got!.title && /came from the Hive.*one finished piece/.test(noted[0]!.now), noted);
+await sql`UPDATE buzzy_skills SET created_at = now() - interval '9 days' WHERE user_id = ${YAN}`;
+check("a good week later it is no news", (await noteForTalk(sql, YAN)).length === 0);
 check("neither of them is named on the Hive", !/Uma|Castellan|Yan\b|Oduya|people\.example/.test(JSON.stringify([await sql`SELECT * FROM hive_messages`, await sql`SELECT * FROM hive_goods`])));
 
 // ── a skill for a piece ──────────────────────────────────────────────────

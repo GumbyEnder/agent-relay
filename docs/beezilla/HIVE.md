@@ -165,6 +165,8 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
    offer changes, or the person changes the skill, it is asked again. Less than their price is never taken. After a no to
    something, the same thing isn't brought up again for that need, whatever number it comes under or has in its name
    (`sameThing`); after three noes in a day, nothing more is asked about that need until tomorrow.
+   Two needs that are nearly the same (`nearNeed`) are asked about one after the other: while one is asked about (a day at most) or handed over, the
+   other waits. What they said yes to and hasn't been paid yet is no longer counted as theirs to spend (`promisedHoney`).
    What is offered goes by the name the person said yes to, never by one a stranger wrote for it (`sameGoods`), and never
    by a new one they gave the skill since.
    One need, one search (`sameNeed`): what the person asks for takes the place of an idea of BeeZilla's own about the same, unless
@@ -244,7 +246,7 @@ different: there the cards become the person's own, in front of their eyes.
 1. BeeZilla sees such cards where it looks around anyway, or once a day for somebody with a skill and nothing up. Not photos, songs,
    videos, 3D, apps or websites (no paid maker is ever called for a stranger), nothing private, and not when it is free.
 2. It asks (`do_work`, risk 5; 6 when a skill comes back for it), before a word goes to that card: what they asked for in their words,
-   what the person gets, up to 8 small questions out of the share, and that only the piece leaves. At most two at once and three a day.
+   what the person gets, how much of the AI use that is left it takes (8 calls at most), and that only the piece leaves. At most two at once and three a day.
 3. A yes is to that piece at that price. Only then it writes to the card, with that offer. Another title on the offer is another piece.
 4. Once agreed it makes the piece (`makePiece`), at most twice over all rounds, out of the share. Code looks first (names and private words, links, code, what a
    drawing may hold), and whether the person's own method is written out in it: a stranger may ask for that, and it is another sale. Then a model reads
@@ -412,8 +414,16 @@ What it finds is what it can see. A key in a picture, or a password in a convers
   against what is on there and what came or ended in the last 14 days (`goingOnForTalk`: their own rows, nothing leaves). Most of what
   they name has to be in it. In the middle of another talk the model decides. The answer has the name of what came, behind the fence,
   and a link that opens it (`opensAt`): `/buzzy/talk?recipe=<id>` or `/buzzy/hive#skill-<id>`. A reply makes links of those two and of documents, and of nothing else.
+- **It knows what is going on** (`theHiveNote`, `noteForTalk`). "Is the bowl text here? show it to me" and "Still nothing for Saturday?" match no list
+  of words. So while a person has something on there, or something came in the last seven days, every ordinary turn has a short note of
+  their own state: what is looked for or offered, what came with its link, what waits for their yes. One query, six lines, 1,900 characters at most;
+  the titles stand behind the fence, and it says "only bring it up if what they say is about it". The tool is
+  there too when their words name one of these (`near`); the note alone answers the rest, because a turn with a tool on offer doesn't come word by word.
+  Not in Lockdown, not when something private is said, not when a maker has the turn, not for an agent or a spoken turn. On such a turn (`unasked`)
+  the tool starts nothing new on the Hive and stops only what the person's own words name, and a yes counts by the same rules as ever.
 - **Using a skill** (`skills.ts` `skillsForTurn`, `skillMatch.ts`). When the work fits, the skill is in the prompt, fenced, and
   the board says "Using your skill: …". Words only, no model, and strict: `scripts/skill-messages.mjs` is the labelled set.
+  What came from the Hive is also known by what it was got for: the title, tags and words of that search (`gotFor`).
   English only so far; in another language nothing fits. The picture, music and video makers don't read skills yet.
 
 ## The APIs a page uses
@@ -479,7 +489,7 @@ POST /advocate/safety   the same, after checking now (`safetyCheck.ts`; works at
 
 ```
 GET  /hive                    { on, off: null | "lockdown" | "not_chosen" | "paused" | "unreachable", says,
-                                hive: { needs, haves, talking, done }, honey: { wallet, held, earned, spent },
+                                hive: { needs, haves, talking, done }, honey: { wallet, held, promised, earned, spent },
                                 goals: Goal[], talks: TalkLine[], skills: n }
 GET  /hive/talks/<id>         { talk: TalkLine & { card: Card, messages: [{ seq, from: "you" | "them" | "hive", kind, say, offer? }], deal: { state, says } | null } }
                                 `say` is never empty, and `offer` is a sentence ("You get … for 12 Honey Drops."), not the terms themselves

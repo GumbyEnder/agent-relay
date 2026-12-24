@@ -276,6 +276,8 @@ export async function offerWork(r: Round, skill: Pick<Skill, "id" | "title">, ca
   });
   await askToWork(r, g);
 }
+/** "Up to 8 small questions, you have about 1738 left" said nothing to anybody. A part of the whole does. */
+export const partOf = (n: number, of: number): string => { const p = Math.ceil((100 * n) / Math.max(1, of)); return p <= 1 ? "less than 1 part in 100" : p >= 50 ? "about half" : `at most ${p} parts in 100`; };
 export async function askToWork(r: Round, g: Goal): Promise<void> {
   const skill = g.skillId ? await skillById(r.sql, r.userId, g.skillId) : null;
   g.limits = { ...g.limits, print: pieceMark(g) };
@@ -287,8 +289,8 @@ export async function askToWork(r: Round, g: Goal): Promise<void> {
     why: [
       skill ? `It fits what you're good at: “${skill.title}”.` : "",
       honey ? `You get ${honey - feeOf(honey)} Honey Drops for it. They pay ${honey}${feeOf(honey) ? `, and the Hive keeps ${feeOf(honey)}` : ""}.${least && least < honey ? ` ${lessThan(honey, least)}` : ""}` : `You would get something of theirs for it: “${named(swap ?? "")}”. I check it before I keep it.`,
-      `It takes up to ${CALLS} small questions to your AI, out of your share. You have about ${left} left right now.`,
-      "They get the finished piece and nothing else: not your name, and not how you do it. I check that before it goes, and you can read the piece with your skills.",
+      `Making it uses a little of the AI use you gave me: ${partOf(CALLS, left)} of what is left this month.`,
+      "They get the finished piece and nothing else: not your name, and not how you do it. I check that before it goes. You can read it too: it is on the Hive page, under Your skills.",
     ].filter(Boolean).join("\n\n"),
     leaves: [{ label: "What they asked for, in their own words", text: `${g.title}\n${g.body}` }, { label: "What they would get", text: "One finished piece, made for this: words, a table or a simple drawing." }],
     does: "advocate.go", data: { goal: g.id }, dedupe: "goal:" + g.id, yes: "Yes, make it", no: "No thanks",
@@ -476,7 +478,7 @@ export async function makePiece(r: Round, t: OwnTalk, g: Goal, d: DealView): Pro
     }
     // Off, and never in a turn: it is something they made, not a way of working.
     const saved = await saveSkill(r.sql, r.userId, { title: g.title, about: "Made for someone on the Hive.", body, source: "yours", kind: "work", topic: g.topic, fingerprint: mark, active: false });
-    await r.tell("made", "Made the piece you said yes to. You can read it with your skills.", { goal: g.id, talk: t.id });
+    await r.tell("made", "Made the piece you said yes to. You can read it on the Hive page, under Your skills.", { goal: g.id, talk: t.id });
     return gives((await skillById(r.sql, r.userId, saved.id)) ?? saved);
   }
   return { no: "I couldn't make it well enough, so I called it off. They paid nothing, and nothing was handed over.", say: "I'm sorry, I can't do this one well enough." };
@@ -509,11 +511,11 @@ export async function keptAs(r: Round, goods: Goods): Promise<Partial<NewSkill>>
 /** What kind of thing it is they are asked to get, and what becomes of it. "It is a method for…" said that to nobody. */
 export const whatItIs = (kind: GoodsKind): string => (kind === "recipe" ? "It is a recipe: steps you can read, change and run on your Idea Board. I don't run it by myself."
   : kind === "work" ? "It is one finished piece, for you to use as it is."
-  : "It is a way of working, written down. From then on I work by it when you ask for something like that.");
+  : "It is a set of steps for me to follow, not a finished text or picture. The next time you ask me for something like this, I do it that way.");
 /** What the person can do with it now. */
 export function whatNow(kind: GoodsKind, title: string): string {
   return kind === "recipe" ? `You have “${named(title)}” now. It is in Talk, under Recipes. Nothing happens with it until you open it.`
-    : kind === "work" ? `“${named(title)}” is finished and yours. You can read it with your skills.`
-    : `You have “${named(title)}” now. From now on BeeZilla works by it when you ask for something like that.`;
+    : kind === "work" ? `“${named(title)}” is finished and yours. You can read it on the Hive page, under Your skills.`
+    : `You have “${named(title)}” now. The next time you ask for something like that, BeeZilla does it that way.`;
 }
-export const nextUseOf = (kind: GoodsKind): string => (kind === "recipe" ? "It is in Talk, under Recipes. I don't run it: you open it when you like." : kind === "work" ? "You can read it with your skills." : "From now on I work by it when you ask for something like that.");
+export const nextUseOf = (kind: GoodsKind): string => (kind === "recipe" ? "It is in Talk, under Recipes. I don't run it: you open it when you like." : kind === "work" ? "You can read it on the Hive page, under Your skills." : "The next time you ask me for something like that, I do it that way.");
