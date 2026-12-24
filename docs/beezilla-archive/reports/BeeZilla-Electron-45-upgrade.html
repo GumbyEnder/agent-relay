@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>BeeZilla Electron 45 upgrade</title>
+<style>
+  :root {
+    --bg: #f7f6f2;
+    --surface: #ffffff;
+    --text: #1d1d1f;
+    --muted: #66666c;
+    --line: #e4e2dc;
+    --accent: #2563d6;
+    --accent-soft: #e9f0fc;
+    --warn: #b45f06;
+    --warn-soft: #fdf1e1;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151517;
+      --surface: #1e1e21;
+      --text: #f1f1f3;
+      --muted: #a3a3aa;
+      --line: #303035;
+      --accent: #7ba6ff;
+      --accent-soft: #1b2740;
+      --warn: #ffb24d;
+      --warn-soft: #33260f;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 18px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 56px 20px 72px; }
+  header { margin-bottom: 36px; }
+  h1 { font-size: 2.3rem; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 12px; }
+  .lede { font-size: 1.2rem; color: var(--muted); margin: 0; }
+  .updated { font-size: 0.85rem; color: var(--muted); margin: 14px 0 0; }
+  h2 { font-size: 1.35rem; margin: 0 0 14px; }
+  section { margin: 0 0 44px; }
+  .key { background: var(--accent-soft); border-radius: 16px; padding: 22px 26px; }
+  .key ul { margin: 0; padding-left: 1.2em; }
+  .key li + li { margin-top: 8px; }
+  .items { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .item { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; }
+  .item strong { display: block; font-size: 1.05rem; margin-bottom: 2px; }
+  .item span { color: var(--muted); }
+  .note { background: var(--warn-soft); border-left: 4px solid var(--warn); border-radius: 8px; padding: 12px 16px; margin: 0 0 14px; }
+  details { border-top: 1px solid var(--line); padding-top: 18px; }
+  summary { cursor: pointer; font-weight: 600; }
+  details h3 { font-size: 1.05rem; margin: 24px 0 8px; }
+  details p, details ul { margin: 0 0 14px; }
+  details ul { padding-left: 1.3em; }
+  details li + li { margin-top: 6px; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 16px; font-size: 0.97rem; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
+  a { color: var(--accent); }
+  @media (max-width: 600px) {
+    body { font-size: 17px; }
+    main { padding-top: 32px; }
+    h1 { font-size: 1.85rem; }
+  }
+  @media print {
+    body { background: #fff; color: #000; }
+    .key, .item { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>BeeZilla desktop: Electron 45 upgrade</h1>
+    <p class="lede">The desktop app now runs on Electron 45.3.2. It starts, both of its windows load, and the checks pass. The changes are committed on the branch but not pushed.</p>
+    <p class="updated">Updated 13 November 2026</p>
+  </header>
+
+  <section class="key">
+    <h2>The short version</h2>
+    <ul>
+      <li>The upgrade works on this Mac: the app starts, serves its pages, and shuts down cleanly.</li>
+      <li>Three checks passed: the desktop boundary tests, the full CI test run, and the desktop staging build.</li>
+      <li>Only one code change was needed (how console messages are read). Nothing else in the app broke.</li>
+      <li>One follow-up is due before Electron 46: a password-storage call that Electron 45 has marked as deprecated.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>What was checked</h2>
+    <ul class="items">
+      <li class="item"><strong>Electron version</strong><span>Installed and run as 45.3.2, which bundles Node 24.22.2. Electron 32 shipped Node 20, below the app's Node 22 requirement.</span></li>
+      <li class="item"><strong>Desktop boundary tests</strong><span>The desktop boundary test command exits 0. Its final test group passes 42 of 42.</span></li>
+      <li class="item"><strong>Full CI test run</strong><span>The full test command exits 0. Every test group reports zero failures.</span></li>
+      <li class="item"><strong>Desktop staging</strong><span>The staging command exits 0: 452 packages and 63 database migrations staged, and the packaged-import check passes.</span></li>
+      <li class="item"><strong>Breaking changes, Electron 33 to 45</strong><span>Each Electron call the desktop code makes was checked against Electron's notes. The full list is under More detail.</span></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Launch check (one run, about 56 seconds)</h2>
+    <ul class="items">
+      <li class="item"><strong>Local runtime</strong><span>Started on 127.0.0.1:7331, a loopback address on this Mac.</span></li>
+      <li class="item"><strong>Pages open</strong><span>"BeeZilla — Chat" at /buzzy/talk, and "BeeZilla — Settings" at /buzzy/settings. The settings window is the first-run screen, because no AI key is set yet.</span></li>
+      <li class="item"><strong>Secure bridge</strong><span>Both windows reach the app's bridge. The app version reads back as 0.2.12, and the settings read returns its fields.</span></li>
+      <li class="item"><strong>App log</strong><span>No errors or uncaught exceptions. The one notice is Chromium's content-security-policy warning, which only appears in development builds.</span></li>
+      <li class="item"><strong>Shutdown</strong><span>The app logged a clean exit with code 0. The local server closed, both ports are free, and no app processes remain.</span></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Needs attention</h2>
+    <p class="note"><strong>Before Electron 46.</strong> The app stores the AI key with password-storage calls (safeStorage) that Electron 45 marks as deprecated. They still work today. Moving to the async versions also changes the runtime's credential code, which sits outside the desktop folder, so I left it for its own change. Four call sites are in desktop/main.mjs.</p>
+    <p class="note"><strong>Launcher exit status.</strong> The wrapper that started the app reported exit status 1, although the app itself logged a clean exit with code 0. The logs do not explain it. It did not block any check.</p>
+  </section>
+
+  <section>
+    <h2>Not checked yet</h2>
+    <ul class="items">
+      <li class="item"><strong>Microphone recording</strong><span>Only the permission check ran. The permission request happens when someone starts recording.</span></li>
+      <li class="item"><strong>Chat, saving settings, restarting the runtime</strong><span>The launch check only showed the pages open. Nothing was sent or saved.</span></li>
+      <li class="item"><strong>Packaged installer</strong><span>Not built. The launch check ran the working copy in development mode, not a packaged app.</span></li>
+    </ul>
+  </section>
+
+  <details>
+    <summary>More detail</summary>
+
+    <h3>Versions</h3>
+    <table>
+      <tr><th>Part</th><th>Before</th><th>After</th></tr>
+      <tr><td>Electron</td><td>32.3.3</td><td>45.3.2</td></tr>
+      <tr><td>Node inside Electron</td><td>20.18.1</td><td>24.22.2</td></tr>
+      <tr><td>electron-builder</td><td>25.1.8</td><td>26.18.0</td></tr>
+    </table>
+    <p>Electron 45 no longer runs a download script during npm install. The app fetches its engine on first run, so no npm approval step was needed.</p>
+
+    <h3>Breaking-change review</h3>
+    <p><strong>Changed (1).</strong> The two console-message listeners in desktop/main.mjs now read the message from the event object, as Electron 35 and later expect. The launch confirmed it: both windows' page messages reach the log.</p>
+    <p><strong>Checked, no change needed:</strong></p>
+    <ul>
+      <li>Sandboxed preload scripts lost some Node helpers (45.0). The bridge uses none of them, and it works in both windows.</li>
+      <li>Screen capture now uses its own permission name (45.0). It is still denied, as before, and a test covers that.</li>
+      <li>Microphone and camera permissions: audio is allowed and video is denied, as designed (seen in the log).</li>
+      <li>The network-header filter must say &lt;all_urls&gt; (35.0). The app already does.</li>
+      <li>Window frame lifetime (33.0): the handlers read the sender right away, as required.</li>
+      <li>Command-line switch (36.0): the one switch the app sets is already lowercase. Its effect on the page cache is not verified.</li>
+      <li>Install change (42.0): no install script. The engine downloads on first run.</li>
+      <li>Not used by the app: clipboard, file-dialog default folder, PDF viewing, custom URL handling, direct network requests, window-opening rules, tracing, login items, and a few others.</li>
+    </ul>
+    <p><strong>Deprecated, still works, fix before 46:</strong> the safeStorage encrypt and decrypt calls (45.0), at four call sites in desktop/main.mjs.</p>
+
+    <h3>Commits</h3>
+    <p>Branch: beezilla/desktop-parity-20261113 (not pushed). Starting point: <code>d75d581</code>.</p>
+    <ul>
+      <li><code>a7e632d</code> build(desktop): upgrade Electron to 45.3.2 and electron-builder to 26.18.0 (package and lock files)</li>
+      <li><code>15ca075</code> fix(desktop): read console-message from the Electron 35+ event object (desktop/main.mjs)</li>
+    </ul>
+
+    <h3>Other notes</h3>
+    <ul>
+      <li>Build tools show 6 moderate advisories. They are in dev-only build tooling and are not shipped in the app. Not fixed.</li>
+      <li>The tests ran with the same settings as the CI workflow (CI=true, NODE_ENV=development).</li>
+      <li>The launch check used its own data and log folders, so the app's data and log folders were not created. Electron still created its own profile folder, Application Support/BeeZilla (7.4 MB: cookies, local storage, caches). It was left in place and can be deleted.</li>
+      <li>Staging reports 0 publisher pins from the repo's publishers.json. That file is unchanged. A release build refuses zero pins.</li>
+    </ul>
+
+    <h3>Where the full record is</h3>
+    <ul>
+      <li>Full review and API list: (a temporary folder)</li>
+      <li>Test and launch logs: (a temporary folder) and (a temporary folder)</li>
+    </ul>
+  </details>
+</main>
+</body>
+</html>

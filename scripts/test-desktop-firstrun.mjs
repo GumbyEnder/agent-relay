@@ -4,12 +4,13 @@
  *
  * A brand-new install has no key, so every message gets the "I can't connect"
  * refusal. Handing a non-technical user a window that cannot do anything is how a
- * desktop app feels broken on day one — so a first run with no inference opens
- * Settings instead.
+ * desktop app feels broken on day one. So a first run starts in getting started, whose AI step
+ * opens Settings; and a start outside it with no inference opens Settings itself.
  *
- * Two launches, because the interesting assertion is the negative one:
- *   1. empty data dir        -> onboarding fires, Settings window opens
- *   2. seeded inference.json -> no onboarding (a configured user is not nagged)
+ * Three launches, because the interesting assertions are the negative ones:
+ *   1. empty data dir            -> getting started, and no second window beside it
+ *   2. empty, that switched off -> onboarding fires, Settings window opens
+ *   3. seeded inference.json     -> no onboarding (a configured user is not nagged)
  *
  * Run: node scripts/test-desktop-firstrun.mjs   (SKIPs without xvfb-run)
  */
@@ -43,7 +44,7 @@ if (!hasXvfb) {
 
 const electron = join(ROOT, "desktop", "node_modules", ".bin", "electron");
 
-const launch = (dataDir) =>
+const launch = (dataDir, more = {}) =>
   new Promise((res) => {
     execFile(
       "xvfb-run",
@@ -59,6 +60,7 @@ const launch = (dataDir) =>
           BZ_CHAT_KEY: "",
           BZ_CHAT_BASE_URL: "",
           BZ_CHAT_MODEL: "",
+          ...more,
         },
       },
       (err, stdout, stderr) => res(String(stdout) + String(stderr)),
@@ -66,15 +68,22 @@ const launch = (dataDir) =>
   });
 
 // ── 1. empty install ────────────────────────────────────────────────────────
+const newDir = mkdtempSync(join(tmpdir(), "bz-firstrun-new-"));
+const newOut = await launch(newDir);
+check("someone new starts in getting started", /onboarding: getting started first/.test(newOut));
+check("and no Settings window opens beside it", !/settings window opened/.test(newOut));
+rmSync(newDir, { recursive: true, force: true });
+
+// ── 2. the same, already past it ─────────────────────────────────────────
 const freshDir = mkdtempSync(join(tmpdir(), "bz-firstrun-"));
-const firstOut = await launch(freshDir);
+const firstOut = await launch(freshDir, { BZ_SETUP_FIRST_VISIT: "0" });
 const noWindowHint = " (no onboarding log — is another BeeZilla/Electron instance holding the single-instance lock?)";
 check("a fresh install reports no inference", /onboarding: no inference configured/.test(firstOut), firstOut.includes("onboarding") ? "logged" : noWindowHint);
 check("a fresh install opens the Settings window", /settings window opened .*\/buzzy\/settings\.html/.test(firstOut));
 check("the chat window still loads under it", /loadURL resolved/.test(firstOut));
 rmSync(freshDir, { recursive: true, force: true });
 
-// ── 2. configured install is left alone ─────────────────────────────────────
+// ── 3. configured install is left alone ─────────────────────────────────────
 const configuredDir = mkdtempSync(join(tmpdir(), "bz-firstrun-ok-"));
 saveInference(configuredDir, { provider: "byok", key: "sk-configured-probe-123456", baseUrl: "https://example.test/v1", model: "" });
 const secondOut = await launch(configuredDir);

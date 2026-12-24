@@ -121,11 +121,22 @@
     var place = paperAmount && amountFact.place ? String(amountFact.place) : "";
     var briefInfo = confirmedBrief(src.brief);
     var draftAmounts = moneyTokens(draft);
+    // C-04 (room 15576, door c): the amounts the owner typed in their own chat
+    // messages in this conversation count as supplied, normalized the same way
+    // as draft amounts ($80 and $80.00 are the same number). The caller passes
+    // ONLY owner messages — never an assistant turn — so a figure that appears
+    // only in a reply still reads as invented and still blocks. Paper facts and
+    // the confirmed brief keep working exactly as before; this only ADDS to the
+    // supplied set, it never widens the check to warn-not-block.
+    var ownerAmounts = moneyTokens(typeof src.ownerWords === "string" ? src.ownerWords : "");
     var matter = hasPaper || draftAmounts.length > 0 || briefInfo.amounts.length > 0;
     if (!matter) return { items: [], blocksApproval: false, draft: draft };
 
     var supplied = briefInfo.amounts.slice();
     if (paperAmount && supplied.indexOf(paperAmount) === -1) supplied.push(paperAmount);
+    for (var o = 0; o < ownerAmounts.length; o++) {
+      if (supplied.indexOf(ownerAmounts[o]) === -1) supplied.push(ownerAmounts[o]);
+    }
     var invented = [];
     for (var i = 0; i < draftAmounts.length; i++) {
       if (supplied.indexOf(draftAmounts[i]) === -1) invented.push(draftAmounts[i]);
@@ -191,7 +202,10 @@
     if (paperAmount && hasPaperAmount && !invented.length && !droppedPaperAmount) {
       var extraOwned = [];
       for (var e = 0; e < draftAmounts.length; e++) {
-        if (draftAmounts[e] !== paperAmount && briefInfo.amounts.indexOf(draftAmounts[e]) !== -1) {
+        if (
+          draftAmounts[e] !== paperAmount &&
+          (briefInfo.amounts.indexOf(draftAmounts[e]) !== -1 || ownerAmounts.indexOf(draftAmounts[e]) !== -1)
+        ) {
           extraOwned.push(draftAmounts[e]);
         }
       }

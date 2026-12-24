@@ -51,7 +51,7 @@ if (!existsSync(ASAR)) {
   check("app.asar exists", false, "missing");
 } else {
   const listing = execFileSync("npx", ["asar", "list", ASAR], { encoding: "utf8", cwd: ROOT });
-  for (const file of ["main.mjs", "preload.cjs", "settings.mjs", "supervisor.mjs", "connect.mjs"]) {
+  for (const file of ["main.mjs", "preload.cjs", "settings.mjs", "supervisor.mjs", "connect.mjs", "links.mjs", "secret-lock.mjs"]) {
     check(`the shell ships ${file}`, listing.split("\n").includes(`/${file}`), file);
   }
   // The connect flow is the only thing that can obtain OUR credentials, so a stage
@@ -153,7 +153,7 @@ if (!existsSync(APP)) {
       // nothing. Counting rows hid exactly that.
       pins = rows.filter((r) => r && typeof r.publicKey === "string" && r.publicKey.trim() !== "").length;
     }
-  } catch {}
+  } catch { /* best effort */ }
   const pinDetail = `${pins >= 0 ? pins : "?"} usable of ${pinRows} row(s)`;
   check("the publisher pin file is staged", pins >= 0, pins >= 0 ? pinDetail : "missing/unreadable");
   if (allowZeroPins) {

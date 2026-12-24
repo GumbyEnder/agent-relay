@@ -81,8 +81,9 @@ check(
   parsed?.emptyNote ?? "(empty)",
 );
 check("Remove key is disabled while nothing is configured", parsed?.clearDisabledWhenEmpty === true, String(parsed?.clearDisabledWhenEmpty));
-check("saving reports success in the UI", /Saved/i.test(parsed?.statusText ?? ""), parsed?.statusText ?? "(empty)");
+check("saving reports success in the UI", /^Saved/.test(parsed?.statusText ?? ""), parsed?.statusText ?? "(empty)");
 check("the form reflects the saved key", /your own key/i.test(parsed?.currentText ?? ""), (parsed?.currentText ?? "").slice(0, 100));
+if (!/^Saved/.test(parsed?.statusText ?? "")) console.log(out.out.split("\n").filter((l) => l.includes("[desktop]")).slice(-12).join("\n"));
 check("the UI never shows the key itself", !/sk-drive-probe/.test(JSON.stringify(parsed ?? {})), "checked status + current lines");
 
 rmSync(dataDir, { recursive: true, force: true });

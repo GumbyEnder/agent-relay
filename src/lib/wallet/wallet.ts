@@ -9,7 +9,7 @@
  * - **A purchase is one SQL statement.** The deployed database is Neon over HTTP —
  *   there is no interactive transaction to hold open. Everything that must happen
  *   atomically happens in a single data-modifying CTE: the purchase row is inserted
- *   only if the buyer can pay, and it is deleted again if the debit did not land.
+ *   only after the guarded debit succeeds; a conflicting purchase aborts the statement.
  *   A purchase therefore cannot exist unpaid, and money cannot leave without one.
  * - **The buyer is private.** `buyer_id` is written because refunds and audits need
  *   it, and it is never returned by any seller-facing or public query. Sellers get
@@ -50,8 +50,17 @@ export interface PurchaseRequest {
 }
 
 export type PurchaseOutcome =
-  | { ok: true; purchaseId: string; price: number; balanceAfter: number; alreadyOwned: false }
-  | { ok: false; reason: "already_owned" | "insufficient_funds" | "free_recipe"; balance: number };
+  | {
+      ok: true;
+      /** null for a free claim: no purchase row exists, only the entitlement. */
+      purchaseId: string | null;
+      price: number;
+      balanceAfter: number;
+      alreadyOwned: false;
+      /** Set when nothing was charged. The claim still succeeded. */
+      free?: true;
+    }
+  | { ok: false; reason: "already_owned" | "insufficient_funds"; balance: number };
 
 export const DEFAULT_PLATFORM_SPLIT_BP = 2000;
 
@@ -105,10 +114,13 @@ export async function ledger(q: Q, userId: string, limit = 25): Promise<LedgerEn
 /**
  * Grant Drops. Idempotent when a key is supplied, so a retried admin request or a
  * re-run script cannot pay twice.
+ *
+ * `toTheHour`: the ledger says the hour and not the second. For the Hive, where a
+ * second would be enough to find whose payment it was (docs/beezilla/HIVE.md).
  */
 export async function grant(
   q: Q,
-  args: { userId: string; amount: number; reason?: LedgerReason; ref?: string; idempotencyKey?: string },
+  args: { userId: string; amount: number; reason?: LedgerReason; ref?: string; idempotencyKey?: string; toTheHour?: boolean },
 ): Promise<{ applied: boolean; balance: number }> {
   const amount = Math.trunc(args.amount);
   if (!Number.isSafeInteger(amount) || amount === 0) throw new Error("amount must be a non-zero integer");
@@ -116,20 +128,20 @@ export async function grant(
 
   const rows = await q<{ balance: number }>(
     `WITH entry AS (
-       INSERT INTO ar_wallet_entry (user_id, delta, balance_after, reason, ref, idempotency_key)
-       SELECT $1, $2, w.balance + $2, COALESCE($3, 'grant'), $4, $5
+       INSERT INTO ar_wallet_entry (user_id, delta, balance_after, reason, ref, idempotency_key, created_at)
+       SELECT $1, $2, w.balance + $2, COALESCE($3, 'grant'), $4, $5, CASE WHEN $6 THEN date_trunc('hour', now()) ELSE now() END
          FROM ar_wallet w
         WHERE w.user_id = $1
           AND ($5::text IS NULL OR NOT EXISTS (
                 SELECT 1 FROM ar_wallet_entry WHERE idempotency_key = $5))
-       RETURNING user_id, delta
+       RETURNING user_id, delta, created_at
      ), upd AS (
-       UPDATE ar_wallet w SET balance = w.balance + e.delta, updated_at = now()
+       UPDATE ar_wallet w SET balance = w.balance + e.delta, updated_at = e.created_at
          FROM entry e WHERE w.user_id = e.user_id
        RETURNING w.balance
      )
      SELECT balance FROM upd`,
-    [args.userId, amount, args.reason ?? null, args.ref ?? null, args.idempotencyKey ?? null],
+    [args.userId, amount, args.reason ?? null, args.ref ?? null, args.idempotencyKey ?? null, args.toTheHour === true],
   );
   if (!rows[0]) {
     const cur = await q<{ balance: number }>(`SELECT balance FROM ar_wallet WHERE user_id = $1`, [args.userId]);
@@ -141,11 +153,8 @@ export async function grant(
 /**
  * Buy a recipe. One statement; see the header for why.
  *
- * The purchase row is inserted first (guarded by the balance snapshot and the
- * one-per-buyer unique index), the debit is attempted with its own `balance >= price`
- * guard, and any purchase row whose debit did not land is deleted again in the same
- * statement. The entitlement, both ledger entries and the seller credit are all
- * gated on the debit having succeeded.
+ * The guarded debit runs first and gates purchase creation. A uniqueness conflict
+ * aborts the statement, rolling the debit back with it.
  */
 export async function purchase(q: Q, req: PurchaseRequest): Promise<PurchaseOutcome> {
   const price = Math.trunc(req.price);
@@ -155,13 +164,23 @@ export async function purchase(q: Q, req: PurchaseRequest): Promise<PurchaseOutc
   if (req.sellerId !== req.buyerId) await ensureWallet(q, req.sellerId);
 
   if (price === 0) {
-    // Free: no money moves, but ownership is still recorded.
+    // Free: no money moves, but ownership is still recorded — and a claim that
+    // recorded the entitlement is a SUCCESS. This used to return ok:false with
+    // reason "free_recipe", so the UI painted a failure over a claim that had
+    // actually worked. Nothing about prices, splits or plans changes here.
     await q(
       `INSERT INTO ar_recipe_entitlement (user_id, hash, purchase_id)
        VALUES ($1, $2, NULL) ON CONFLICT (user_id, hash) DO NOTHING`,
       [req.buyerId, req.hash],
     );
-    return { ok: false, reason: "free_recipe", balance: (await walletSummary(q, req.buyerId)).balance };
+    return {
+      ok: true,
+      purchaseId: null,
+      price: 0,
+      balanceAfter: (await walletSummary(q, req.buyerId)).balance,
+      alreadyOwned: false,
+      free: true,
+    };
   }
 
   // The platform share is recorded on the purchase row. It is not credited to a
@@ -169,28 +188,19 @@ export async function purchase(q: Q, req: PurchaseRequest): Promise<PurchaseOutc
   // user" is how a fee becomes a bug that pays strangers.
   const { seller, platform } = splitPrice(price, req.splitBp);
 
-  const rows = await q<{ purchase_id: string | null; balance_after: number | null }>(
-    `WITH snapshot AS (
-       SELECT balance FROM ar_wallet WHERE user_id = $1
+  let rows: Array<{ purchase_id: string | null; balance_after: number | null }>;
+  try {
+    rows = await q<{ purchase_id: string | null; balance_after: number | null }>(
+    `WITH debit AS (
+       UPDATE ar_wallet w
+          SET balance = w.balance - $6, updated_at = now()
+        WHERE w.user_id = $1 AND w.balance >= $6
+       RETURNING w.balance
      ), purch AS (
        INSERT INTO ar_recipe_purchase
          (hash, recipe_id, version, buyer_id, seller_id, price_honey_drops, seller_credit, platform_credit)
-       SELECT $2, $3, $4, $1, $5, $6, $7, $8
-        WHERE (SELECT balance FROM snapshot) >= $6
-       ON CONFLICT DO NOTHING
+       SELECT $2, $3, $4, $1, $5, $6, $7, $8 FROM debit
        RETURNING id, price_honey_drops AS price
-     ), debit AS (
-       UPDATE ar_wallet w
-          SET balance = w.balance - (SELECT price FROM purch), updated_at = now()
-        WHERE w.user_id = $1
-          AND EXISTS (SELECT 1 FROM purch)
-          AND w.balance >= (SELECT price FROM purch)
-       RETURNING w.balance
-     ), orphan AS (
-       DELETE FROM ar_recipe_purchase p
-        WHERE p.id IN (SELECT id FROM purch)
-          AND NOT EXISTS (SELECT 1 FROM debit)
-       RETURNING p.id
      ), credit AS (
        UPDATE ar_wallet w
           SET balance = w.balance + $7, updated_at = now()
@@ -217,6 +227,14 @@ export async function purchase(q: Q, req: PurchaseRequest): Promise<PurchaseOutc
             (SELECT balance FROM debit) AS balance_after`,
     [req.buyerId, req.hash, req.recipeId, req.version, req.sellerId, price, seller, platform],
   );
+  } catch (err) {
+    // A duplicate purchase aborts the entire statement, including its debit.
+    if ((err as { code?: string; constraint?: string }).code !== "23505" ||
+        (err as { constraint?: string }).constraint !== "ar_recipe_purchase_once_idx") throw err;
+    const owned = await ownsRecipe(q, req.buyerId, req.hash);
+    const { balance } = await walletSummary(q, req.buyerId);
+    return { ok: false, reason: owned ? "already_owned" : "insufficient_funds", balance };
+  }
 
   const row = rows[0];
   if (row?.purchase_id && row.balance_after !== null) {

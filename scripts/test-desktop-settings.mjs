@@ -138,7 +138,8 @@ if (!hasXvfb) {
   }
   check("the renderer can reach the bridge", Boolean(parsed), line?.slice(0, 120) ?? "no SETTINGS_RESULT line");
   check("the bridge reports state", parsed?.ok === true, JSON.stringify(parsed?.before ?? null));
-  check("the bridge saves a credential", parsed?.saveOk === true && parsed?.searchAfterSave?.provider === "brave");
+  check("the bridge saves a credential", parsed?.saveOk === true && parsed?.searchAfterSave?.provider === "brave",
+    parsed?.saveError ?? JSON.stringify(parsed?.searchAfterSave ?? null));
   check("the bridge clears a credential", parsed?.clearOk === true && parsed?.searchAfterClear === null);
   check("the bridge exposes the app version", typeof parsed?.version === "string", String(parsed?.version));
   rmSync(probeDir, { recursive: true, force: true });

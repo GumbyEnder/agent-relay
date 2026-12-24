@@ -18,6 +18,7 @@
 import { createServer } from "node:http";
 import { createHmac } from "node:crypto";
 import { spawn } from "node:child_process";
+import { searchStatus } from "./lib/search-status.mjs";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -80,7 +81,7 @@ for (let i = 0; i < 60 && !gwUp; i++) {
   try {
     const res = await fetch(`${gwBase}/`, { signal: AbortSignal.timeout(1200) });
     gwUp = res.status < 500;
-  } catch {}
+  } catch { /* nothing to do */ }
   if (!gwUp) await sleep(500);
 }
 check("the gateway boots", gwUp, gwBase);
@@ -111,15 +112,13 @@ for (let i = 0; i < 120 && !rt; i++) {
   try {
     const parsed = JSON.parse(readFileSync(join(dataDir, "runtime.json"), "utf8"));
     if (parsed?.port) rt = parsed;
-  } catch {}
+  } catch { /* nothing to do */ }
   if (!rt) await sleep(500);
 }
 check("the local runtime boots", Boolean(rt), rt ? `port ${rt.port}` : "no runtime.json");
 
 if (rt) {
-  const status = await fetch(`http://${rt.host}:${rt.port}/api/buzzy/search-status`, {
-    headers: { authorization: `Bearer ${rt.token}` },
-  }).then((r) => r.json());
+  const status = await searchStatus(rt);
   check("the runtime reports our search as the provider", status.provider === "beezilla", JSON.stringify(status));
 
   if (process.env.BZ_TEST_KEY) {

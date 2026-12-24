@@ -39,7 +39,8 @@ interface BoardState {
     | "agents"
     | "protocol"
     | "journal"
-    | "analytics";
+    | "analytics"
+    | "feedback";
   panel:
     | "none"
     | "mission"
@@ -93,7 +94,7 @@ interface BoardState {
   claimMission: (missionId: string, agentId: string) => void;
   releaseMission: (missionId: string) => void;
   heartbeat: (missionId: string, note?: string) => void;
-  escalate: (missionId: string, question: string, agentId?: string | null) => void;
+  escalate: (missionId: string, question: string, agentId?: string | null) => Promise<boolean>;
   replyToCall: (callId: string, reply: string) => void;
   deliver: (missionId: string, delivery: string) => void;
   updateMission: (id: string, patch: Partial<Mission>) => void;
@@ -495,13 +496,20 @@ export const useBoard = create<BoardState>()((set, get) => ({
   },
 
   escalate: (missionId, question, agentId) => {
-    void run("Escalate", async () => {
-      const m = get().missions.find((x) => x.id === missionId);
-      const agent = agentId ?? m?.claimedBy ?? "operator";
-      await agentApi.escalate(missionId, agent, question);
-      await get().refresh();
-      await get().loadHistory(missionId);
-      set({ panel: "calls" });
+    return new Promise<boolean>((resolve) => {
+      (async () => {
+        try {
+          const m = get().missions.find((x: Mission) => x.id === missionId);
+          const agent = agentId ?? m?.claimedBy ?? "operator";
+          await agentApi.escalate(missionId, agent, question);
+          await get().refresh();
+          await get().loadHistory(missionId);
+          set({ panel: "calls" });
+          resolve(true);
+        } catch {
+          resolve(false);
+        }
+      })();
     });
   },
 

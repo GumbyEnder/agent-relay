@@ -1,70 +1,62 @@
-# Desktop ↔ web parity — what is shared, what is deliberately different
+# BeeZilla desktop and hosted parity
 
-The desktop branch (`feat/local-runtime`) and `main` are the same product with two
-runtimes underneath. Most divergence so far has not been a decision, it was drift —
-so this file is the decision, and the parity gate should read it rather than
-guessing.
+What each BeeZilla feature does inside the app: [docs/beezilla/DESKTOP-APP.md](../docs/beezilla/DESKTOP-APP.md).
 
-## Rule
+This file describes the desktop review based on the Windows 0.3.7 source. Hosted main and the desktop package have different release paths. A shared page or navigation link doesn't establish that its underlying feature works offline.
 
-A surface is **in parity** when the desktop either runs the same code as `main`, or
-has a written, deliberate difference in this file. Anything else is drift and
-should fail the gate.
+## What's shared and what differs
 
-## Deliberately different (and why)
+| Area | Desktop behavior |
+|---|---|
+| Site address | The desktop runtime serves its app on loopback. Hosted BeeZilla, Dev Boards and other sites use separate host routing. Connecting an account targets BeeZilla at `beezilla.net/buzzy/login` by default, not Dev Boards. |
+| Signing in | The app uses a local profile and can open BeeZilla sign-in. The optional browser approval route is session-only. First-time email-only pairing also requires the separate hosted login change. Successful local fixtures are not proof of real account sign-in. |
+| Inference | Managed inference uses a short-lived gateway credential, not the hosted provider's key. An owner can separately configure their own key. Local pages do not make managed inference available offline. |
+| Settings | Desktop owns the local settings, logs and microphone bridge. Managed sign-in, an own key and unsaved edits have separate status. No extra Save is required after a confirmed connection. |
+| Pages | The app serves the website's pages. What only the app has hangs on its bridge (`window.beezilla`): the account menu and the gear connect or disconnect the BeeZilla account and lead to the app's Settings window, an expired sign-in is renewed once and the turn sent again, dictation always records, and the Library previews a CSV. The installer's page and the website's sign-in pages are left out (`BZ_RUNTIME=local`, `src/lib/buzzy/pages.nitro.ts`). |
+| Links | `desktop/links.mjs`: BeeZilla's own pages and files open in a window of the app, the web and mail in the person's own programs, anything else nowhere. |
+| Updates | A hosted deployment doesn't update an installed desktop copy. Desktop checks the configured release feed, downloads only on request and installs a downloaded update through **Restart and install**. A failed check is not confirmation that the app is current. |
+| Navigation | The desktop page renderer supplies the canonical row in `src/lib/buzzy/pages.nitro.ts`. Packaged smoke checks the served links and pages. It does not test every account, billing, file or provider feature behind those links. |
+| Local drafts and history | Library and Orchestrate work with local drafts. Orchestrate is the website's editor with its list of versions; the older workflow page and its read-only viewer are gone. |
+| Voice | Talk is the website's page. The app's window has the browser's speech recogniser but no service behind it, so the app records and `/api/buzzy/transcribe` writes the words out. |
 
-| Surface | Web (`main`) | Desktop | Why |
-|---|---|---|---|
-| Host routing — `product-hosts`, `host-router`, `lane-rules` | one deployment serves `app.devboards.ai`, `beezilla.net` and per-host rules | absent | The desktop serves exactly one origin: `127.0.0.1:<ephemeral>`. Host routing exists to disambiguate tenants on one socket; a local single-tenant runtime has nothing to disambiguate. If a desktop build ever needs a second host, revisit this. |
-| Sign-in — `login.html`, popup auth server | browser popup, session cookie set by the site | `identity.json` + local owner injected as env (`BZ_LOCAL_OWNER_NAME`/`EMAIL`) | There is no browser window to open and no cookie jar to share. The desktop proves identity by holding the account's inference token; the local runtime trusts its own file. |
-| Managed inference | server holds the provider key and calls it directly | short-lived capability token (`bz1.…`), spent at the gateway | The hard rule: a provider key never lands on a user's machine. |
-| `/buzzy/settings` | 404 — the page needs the local bridge | present | The desktop *is* the bridge: it owns the key store, the logs and the microphone. |
-| Updates | redeploy | `electron-updater` against GitHub releases | Different delivery mechanism, same guarantee: the user runs current code. |
-| Art gateway flag | `BZ_CHAT_KEY` on the server | `BZ_IMAGE_VIA_GATEWAY` + token | Same capability, no key on the machine. |
+## The Hive
 
-## Must be identical (drift here is a bug)
+The Hive, the advocate, approvals, skills, the safety check, getting started and their pages are the website's code
+(issue #874). How they work: [docs/beezilla/HIVE.md](../docs/beezilla/HIVE.md). Guarded by `scripts/test-sweep-this-computer.ts`.
 
-- `src/lib/buzzy/toolRegistry.ts` — the tool surface the model is offered.
-- `src/lib/buzzy/server.ts` — the chat loop, music/art pre-passes, and the rule that
-  a reply may not claim an artifact that does not exist.
-- `src/lib/buzzy/intent.ts` — what counts as a draft, a music request, an execute
-  command.
-- `src/lib/buzzy/entitlements.ts` + the gateway gates — plan, model allowlist,
-  rolling-24h quota, revocation. A cheap desktop would be a way around billing.
-- `public/buzzy/*.html` pages and the canonical nav.
-- `migrations/*` up to the highest applied number; the desktop must never invent a
-  number `main` has not used.
+**The same on both:** what is asked before anything leaves and the standing answers, how a trade goes, what may be
+in a card, the screens, the safety check only with the person's permission, the migrations (`0110`–`0112`), and
+Honey Drops switched off unless `BZ_HIVE_HONEY=on`.
 
-## Known open parity work
+**Different on a computer, on purpose:**
 
-Tracked as issues, not as this document:
+| What | On a computer | Why |
+|---|---|---|
+| The Hive itself, `/api/hive/v1`, and its counter | 404 `not_here`, and keys for other agents are made on the website | A computer is a guest at the network's one Hive (`BZ_HIVE_URL`, else `BZ_CLOUD_URL`, else the website). It never serves one. |
+| Who it is | the key it got when it was linked (`/buzzy/cloud`), which only the counter ever sees | Being connected for AI use is not enough: that is a pass for the gateway. A computer that isn't linked is told so on the Hive's page. |
+| Which AI thinks | `thisComputer.ts`: a key of their own, or the account's pass | It reaches the runtime as `BZ_CHAT_KEY`, not as a row in the database. |
+| The share | with a key of their own: a part of what *their* plan holds (`ownPlan.ts`). With the account: counted on the free plan, the least it can be | The account's plan isn't known here. |
+| Generous | all 20 points are theirs | The pool is on the website, and nobody's own AI use may be passed on. |
+| Sharing a board with others | says that it isn't there, and where it is | There is nobody else in this database. |
+| The one-time keys and passes in the database | sealed with this computer's own secret, `key-seal` beside the data; on a Linux server with a secret made from the server's key | The website's secret is not on anybody's computer. Without that file they can't be opened: link again. So it belongs in every backup of the data. |
 
-- #290 art/sketch surface — **now ported** (see below), keep an eye on `art.ts`.
-- #291 this document (closes when the parity gate reads it).
-- #292 Library card job titles — **fixed** by the assets join in 0.3.0.
-- **CR-8, the nav slice (done on this branch):** the chrome is web main's chrome, not a
-  lookalike — `public/buzzy/nav.js` is byte-identical to what beezilla.net serves
-  (135,298 B, md5 35613e333dc6b6db1ebf3cccab063f5e), `nav.css` is web's, and
-  `src/lib/buzzy/pages.nitro.ts` writes NAV_ROW once and substitutes it into every page
-  (plus the nav.js/nav.css links). `desktop/smoke.mjs` now fails if the served row is
-  not the eleven links in web order. Before: eight or ten hand-written anchors, order
-  Talk / Capabilities / Sketch / Memory / Experts / Recipes / Honey Drops / Publish,
-  `target="_blank"` on Library, literal "Sign in".
-- **CR-8, the two pages the row names (done on this branch):** `public/buzzy/studio.html`
-  and `public/buzzy/download.html` are web main's bytes, `chat.js` is web main's, and
-  `src/lib/buzzy/studio.ts` + `studio.nitro.ts` are ported with the `/api/buzzy/studio`
-  route listed before the `/api/buzzy/**` catch-all in `vite.config.ts`. Migration
-  `0054_buzzy_music_edits.sql` keeps web's number (the desktop must never invent one).
-  `desktop/smoke.mjs` now follows every `#bzNav` href and fails if any answers
-  non-200 or renders without the nav, so a link the row inherits from the website
-  cannot 404 here unnoticed.
+**What it can't do as well as the website:** BeeZilla works by itself only while the app runs. In the desktop app the
+account's pass lasts 15 minutes and a new one comes only when the person writes to BeeZilla or starts the app, so in
+between it can't think. Each new pass restarts the runtime, and a start counts as a turn, so something happens each time.
+With a key of their own, and on a Linux server (its gateway renews the pass), it works the whole time.
 
-## Verifying
+## Code and database boundaries
 
-```bash
-npm run build && node desktop/smoke.mjs        # packaged runtime serves
-node desktop/dist.mjs all                       # installer + update manifest
-```
+- Preserve the shared intent, access and entitlement rules. Test desktop behavior through its local entry point rather than assuming equivalent UI means equivalent permissions.
+- One `migrations/` folder serves both. Two files belong to one side: `scripts/migrate.mjs` never runs `0055_local_graph_revisions.sql` on the website's database, and in the app `src/lib/db.ts` records `0055_stale_sweep_backfill.sql`, a repair of the website's own board, without running it. Graph history has one table shape on both (`0063_buzzy_graph_revisions.sql`). Never rename or edit a file an installed app has run: `scripts/test-sweep-desktop-upgrade.ts` lists them, and opens the databases of older apps to prove they come up to date in place.
+- PGlite stays on 0.5.x (Postgres 18) until there is a way to carry an installed app's data folder over: 0.6.0 is Postgres 19 and cannot open it.
+- The desktop history migration preserves an existing authored head. It cannot reconstruct unsaved or missing versions.
+- Keep review-only patches and test fixtures separate from installer, update feed, and website publication.
 
-CI (`.github/workflows/desktop.yml`) runs the smoke test on every push that touches
-`desktop/`, `src/lib/buzzy/`, `public/buzzy/` or `migrations/`.
+## Verify without publishing
+
+Use the version-pinned dependency steps from [desktop CI](../.github/workflows/desktop.yml). It runs on eligible pushes to main or `feat/**`, matching pull requests, or manual dispatch; it is not attached to every review branch. The workflow stages the runtime with a **test-only** publisher fixture, packages a directory with `--publish never`, and exercises that staged runtime with `node desktop/smoke.mjs`. `desktop/dist.mjs all` creates a local Windows installer and must not substitute for the directory-only smoke test. Never use the test publisher fixture for a release.
+
+`desktop/smoke.mjs` ends with two scripts that use the packaged app as a person would, without calling any AI: `smoke-features.mjs` (first start to last, Lockdown, what the Hive says on a computer, keys, a crash, a folder with 0.3.7's schema) and `smoke-window.mjs` (the window itself, with small pictures in the log between `BEGIN PICTURE` and `END PICTURE`). What still takes a person at a real PC or Mac, and how to run a branch there without publishing: [the test sheet](../docs/beezilla/DESKTOP-TEST-SHEET.md).
+
+The [desktop review notes](../docs/beezilla-desktop-parity-release-notes.md) list exact build results and unverified checks. The unpacked Windows tests use disposable profiles, synthetic requests and disabled updates. They do not verify a signed installer, a real-account login, a desktop upgrade, or a physical screen reader.

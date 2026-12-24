@@ -1,0 +1,37 @@
+.bz-player{width:100%;max-width:100%;min-width:0;border-radius:0;background:#121212;color:#f5f5f5}
+.bz-player>audio{display:none}
+/* :where() so a page's own size for its video (Talk's 360px) still wins. */
+:where(.bz-player>video){display:block;max-width:100%;margin:auto}
+.bz-player:has(>video.media-video){max-width:360px}
+/* The big Inspiration view: the controls are as wide as the picture and stay on screen under it. */
+.bz-player:not(:fullscreen):has(>video.insp-viewer-video){width:fit-content;margin-inline:auto}
+.bz-player:not(:fullscreen)>video.insp-viewer-video{max-height:calc(100vh - 250px);max-height:calc(100dvh - 250px)}
+.bz-player-controls{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px;min-width:0;background:#121212;color:#f5f5f5}
+.bz-player-controls .bz-player-button{flex:0 0 32px;width:32px;height:32px;margin:0;padding:6px;color:var(--bz-accent);background:#252525;border:1px solid currentColor;display:inline-grid;place-items:center;border-radius:0}
+.bz-player-button svg{width:18px;height:18px;fill:currentColor;pointer-events:none}
+.bz-player-slider{display:grid;align-items:center;position:relative;height:32px;--fill:0%;border-radius:0}
+.bz-player-seek{flex:1 1 90px;min-width:70px}
+.bz-player-extras{display:flex;align-items:center;gap:4px;margin-inline-start:auto}
+.bz-player-volume{flex:0 0 44px;width:44px}
+.bz-player-slider::before{content:"";position:absolute;inset:calc(50% - 3px) 0;background:linear-gradient(to right,var(--bz-accent) 0 var(--fill),#626262 var(--fill))}
+.bz-player-controls .bz-player-range{appearance:none!important;position:relative;min-width:0!important;width:100%!important;height:32px!important;background:transparent!important;margin:0!important;padding:0!important;border:0!important;border-radius:0;cursor:pointer}
+.bz-player-controls .bz-player-range::-webkit-slider-runnable-track{height:6px;background:transparent}
+.bz-player-controls .bz-player-range::-webkit-slider-thumb{appearance:none;width:8px;height:14px;margin-top:-4px;border:0;border-radius:0;background:var(--bz-accent)}
+.bz-player-controls .bz-player-range::-moz-range-track{height:6px;background:transparent}
+.bz-player-controls .bz-player-range::-moz-range-thumb{width:8px;height:14px;border:0;border-radius:0;background:var(--bz-accent)}
+.bz-player-controls .bz-player-range:disabled{cursor:default}
+.bz-player-controls .bz-player-range:focus-visible,.bz-player-button:focus-visible{outline:2px solid var(--bz-accent)!important;outline-offset:1px}
+.bz-player-has-wave::before{display:none}
+.bz-player-wave{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.bz-player-time{font:600 11px system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bz-player-status{font:12px system-ui,sans-serif;flex-basis:100%}
+.bz-player-status:empty{display:none}
+.bz-player:fullscreen{display:flex;flex-direction:column;justify-content:center;height:100%;background:#121212}
+.bz-player:fullscreen>video{flex:1;max-width:none;max-height:none;min-height:0;width:100%;object-fit:contain}
+.insp-card--video:not(.insp-playing) .bz-player-controls{display:none}
+@media (forced-colors:active){
+  .bz-player-controls .bz-player-slider input.bz-player-range{appearance:none!important;forced-color-adjust:none}
+  .bz-player-slider::before{forced-color-adjust:none;background:linear-gradient(to right,Highlight 0 var(--fill),CanvasText var(--fill))}
+  .bz-player-controls .bz-player-range::-webkit-slider-thumb{background:Highlight}
+  .bz-player-controls .bz-player-range::-moz-range-thumb{background:Highlight}
+}

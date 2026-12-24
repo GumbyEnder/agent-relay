@@ -180,9 +180,8 @@ check("health 200 after restart", !!health2?.ok);
 let migRows = "n/a";
 try {
   const out = execFileSync(
-    process.execPath,
+    "npx",
     [
-      "--import",
       "tsx",
       "-e",
       `import('./src/lib/db.ts').then(async (m) => { const sql = await m.getSql(); const r = await sql\`select count(*)::int as n from _migrations\`; console.log(JSON.stringify(r)); const pg = await m.getPglite(); await pg.close(); })`,
@@ -203,9 +202,8 @@ try {
 // exactly ONE owner, provisioned idempotently across both boots
 try {
   const out = execFileSync(
-    process.execPath,
+    "npx",
     [
-      "--import",
       "tsx",
       "-e",
       `import('./src/lib/db.ts').then(async (m) => { const sql = await m.getSql(); const r = await sql\`select count(*)::int as n, min(email) as email from "user"\`; console.log(JSON.stringify(r)); const pg = await m.getPglite(); await pg.close(); })`,

@@ -37,8 +37,8 @@
  * nothing here logs a prompt or a key — counts, plan, status and timing only.
  */
 import { defineEventHandler } from "h3";
-import { verifyInferenceToken } from "./buzzy/inferenceToken";
-import { checkQuota, getEntitlement, recordUsage } from "./buzzy/entitlements";
+import { getSql } from "./db";
+import { checkQuota, getEntitlement, LOCKDOWN_CODE, LOCKDOWN_WHERE, lockdownNow, recordUsage, reserveInference, verifyInferenceToken } from "./buzzy/public";
 
 /**
  * Body cap.
@@ -167,6 +167,10 @@ export default defineEventHandler(async (event) => {
     if (!prompt) {
       return json(400, { ok: false, code: "no_prompt", error: "describe the music you want" });
     }
+    // The other music door (music-gateway.nitro.ts) refuses in Lockdown, so this one does too.
+    if (await getSql().then((sql) => lockdownNow(sql, sub), () => true)) {
+      return json(403, { ok: false, code: LOCKDOWN_CODE, error: `Music is off in Lockdown. ${LOCKDOWN_WHERE}` });
+    }
     const raw = Number(parsed.seconds ?? 20);
     const seconds = Math.min(
       MUSIC_ABS_MAX_SECONDS,
@@ -264,7 +268,7 @@ export default defineEventHandler(async (event) => {
 
   // ── inference ─────────────────────────────────────────────────────────────────
   const model = typeof parsed.model === "string" ? parsed.model : "";
-  const verdict = await checkQuota({ userId: sub, scope: "inference", units: 1, model });
+  const verdict = await reserveInference({ userId: sub, model, jti });
   if (!verdict.ok) {
     await recordUsage({
       userId: sub,
@@ -306,15 +310,15 @@ export default defineEventHandler(async (event) => {
       // Our key was refused. That is our problem, not the caller's, and the wording
       // must not invite the user to "reconnect" for something only we can fix.
       console.warn("[buzzy/inference] upstream refused our provider key");
-      await recordUsage({ userId: sub, scope: "inference", units: 0, ms: Date.now() - started, status: "failed", code: "provider_auth", model: model || null, jti });
+      await recordUsage({ userId: sub, scope: "inference", units: 0, ms: Date.now() - started, status: "failed", code: "provider_auth", model: model || null, jti, reservationId: verdict.reservationId });
       return json(502, { ok: false, code: "provider_auth", error: "BeeZilla inference is misconfigured upstream" });
     }
     if (upstream.status === 429) {
-      await recordUsage({ userId: sub, scope: "inference", units: 0, ms: Date.now() - started, status: "failed", code: "rate_limited", model: model || null, jti });
+      await recordUsage({ userId: sub, scope: "inference", units: 0, ms: Date.now() - started, status: "failed", code: "rate_limited", model: model || null, jti, reservationId: verdict.reservationId });
       return json(429, { ok: false, code: "rate_limited", error: "inference is rate limited right now" });
     }
     if (!upstream.ok) {
-      await recordUsage({ userId: sub, scope: "inference", units: 0, ms: Date.now() - started, status: "failed", code: `provider_${upstream.status}`, model: model || null, jti });
+      await recordUsage({ userId: sub, scope: "inference", units: 0, ms: Date.now() - started, status: "failed", code: `provider_${upstream.status}`, model: model || null, jti, reservationId: verdict.reservationId });
       return json(502, {
         ok: false,
         code: "provider_error",
@@ -322,8 +326,8 @@ export default defineEventHandler(async (event) => {
       });
     }
 
-    // Charge on success only: a request the provider refused cost us nothing, and the
-    // ledger must say so.
+    // Settle the existing slot: success must not add a second charge, and a
+    // request the provider refused above gives its reserved allowance back.
     await recordUsage({
       userId: sub,
       scope: "inference",
@@ -332,6 +336,7 @@ export default defineEventHandler(async (event) => {
       status: "ok",
       model: model || null,
       jti,
+      reservationId: verdict.reservationId,
     });
 
     // Stream the provider's body through unchanged: one shape for the client, and no
@@ -350,7 +355,7 @@ export default defineEventHandler(async (event) => {
       },
     });
   } catch (err) {
-    await recordUsage({ userId: sub, scope: "inference", units: 0, ms: Date.now() - started, status: "failed", code: "unreachable", model: model || null, jti });
+    await recordUsage({ userId: sub, scope: "inference", units: 0, ms: Date.now() - started, status: "failed", code: "unreachable", model: model || null, jti, reservationId: verdict.reservationId });
     return json(502, {
       ok: false,
       code: "provider_unreachable",

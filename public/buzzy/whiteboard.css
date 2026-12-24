@@ -1,0 +1,1366 @@
+/*
+ * The Whiteboard's own look (whiteboard.js). The page around it is oneboard.css.
+ *
+ * Owner, 2026-11-18: "The whiteboard by default should be distinct from its
+ * background… a blackboard with a little bit of texture so you can see it's
+ * different from the space around it. It should be more distinct than the dotted
+ * version we have presently."
+ *
+ * A slate surface with a fine grain and a faint dot grid that scales with the zoom;
+ * cards with a coloured edge per role (agent.md yellow, skills lavender, outputs
+ * green, notes sticky-yellow); music, 3D and video as rounded bubbles; Miro's corners
+ * for the controls: tools on the left, zoom bottom-right, the conversation on the
+ * right where nothing covers it.
+ */
+:root {
+  --wb-agent-role: #ffc107; /* board roles retain their meaning */
+  --ob-slate: #262a30;
+  --ob-slate-edge: #3b4049;
+  --ob-card: #15171b;
+  --ob-card-edge: #2f343c;
+  --ob-text: #f2f2f2;
+  --ob-muted: #9aa0a8;
+  --ob-yellow: #ffc107;
+  --ob-skill: #9b8ec4;
+  --ob-out: #5baf6b;
+  --ob-red: #e07a7a;
+}
+.wb-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px 10px 18px;
+  background: #1b1e23;
+  border-bottom: 1px solid #30353d;
+}
+.wb-title { margin: 0; font-size: 0.95rem; font-weight: 700; color: #d9dde3; white-space: nowrap; }
+.wb-dock { flex: 1 1 0; min-width: 0; }
+.wb-dock .composer-card { margin: 0; }
+/* In the board's top edge the box grows too (a long paste), a little less far than on the
+   page: the board below needs its room. The padding is a variable so the button, the
+   paper clip and the box agree on one line's height (talk.html, --tb-h). */
+.wb-dock .talk-bar { --tf-padt: 0.6rem; --tf-padb: 0.6rem; --tb-min: 2.7rem; --tf-max: clamp(7rem, 30vh, 14rem); padding: 0.35rem 0.7rem; box-shadow: none; background: #121418; border-color: #2f343c; }
+.wb-dock .talk-btn { min-height: 2.7rem; font-size: 1rem; padding: 0 1.2rem 0 1rem; }
+.wb-tools { display: flex; gap: 6px; flex: 0 0 auto; }
+/* While the box above is one line the title and the buttons are centred on it; once it
+   grows they stay level with its first line instead of drifting down the tall header.
+   3.75rem is the bar as one line: its button, its padding and its border. */
+@media (min-width: 761px) {
+  .wb-head:has(.talk-bar.is-grown) { align-items: flex-start; }
+  .wb-head:has(.talk-bar.is-grown) .wb-title,
+  .wb-head:has(.talk-bar.is-grown) .wb-tools { display: flex; align-items: center; min-height: 3.75rem; }
+}
+@media (min-width: 641px) {
+  .wb-dock .talk-bar.is-grown { border-radius: 1.9rem; }
+  .wb-dock .talk-bar.is-grown .talk-field { border-radius: 1.5rem; }
+}
+.wb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-height: 2.2rem;
+  padding: 0 0.8rem;
+  border-radius: 999px;
+  border: 1px solid #3a3f47;
+  background: transparent;
+  color: #d9dde3;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.wb-btn:hover, .wb-btn:focus-visible { border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); background: transparent; outline: none; }
+.wb-btn .wb-ico { width: 16px; height: 16px; }
+
+.wb-body { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+/* A styled box ignores the hidden attribute unless told: these must really go. */
+.wb-panel [hidden] { display: none !important; }
+
+/* The surface: a slate blackboard with a fine grain, clearly not the page. */
+.wb-canvas {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  outline: none;
+  cursor: default;
+  touch-action: none;
+  background-color: var(--ob-slate);
+  background-image:
+    radial-gradient(circle, rgba(255, 255, 255, 0.13) 1.1px, transparent 1.4px),
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.07 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  background-size: 24px 24px, auto;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.03), inset 0 0 90px rgba(0, 0, 0, 0.28);
+}
+.wb-canvas:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bz-accent) 50.0%, transparent); }
+.wb-canvas.wb-hand { cursor: grab; }
+.wb-canvas.wb-panning { cursor: grabbing; }
+.wb-canvas.wb-placing { cursor: crosshair; }
+/* Pressed: the board has the wheel (whiteboard.js holdWheel). A quiet yellow edge says
+   a scroll now moves the board, not the page. */
+.wb-panel.wb-wheel .wb-canvas:not(:focus-visible) { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bz-accent) 35.0%, transparent), inset 0 0 90px rgba(0, 0, 0, 0.28); }
+.wb-panel.wb-target .wb-canvas { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bz-accent) 55.0%, transparent); }
+.wb-panel.wb-over .wb-canvas { box-shadow: inset 0 0 0 3px var(--ob-yellow), inset 0 0 60px color-mix(in srgb, var(--bz-accent) 18.0%, transparent); }
+/* A layer of its own only while the view is moving (whiteboard.js applyView): once it settles the
+   browser draws the board again at the new zoom, so words stay sharp zoomed in (the "How it works"
+   box is read at up to 800%). A layer kept for good is drawn once at its first zoom and blurs. */
+.wb-world { position: absolute; left: 0; top: 0; width: 1px; height: 1px; transform-origin: 0 0; }
+.wb-world.wb-viewing { will-change: transform; }
+.wb-world.wb-glide { transition: transform 0.38s ease; }
+@media (prefers-reduced-motion: reduce) { .wb-world.wb-glide { transition: none; } }
+.wb-links { position: absolute; left: 0; top: 0; pointer-events: none; }
+.wb-link { fill: none; stroke: var(--ob-yellow); stroke-width: 2.5; stroke-linecap: round; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--bz-accent) 35.0%, transparent)); }
+.wb-link.wb-preview { stroke-dasharray: 6 6; opacity: 0.9; }
+.wb-link.wb-sel { stroke: #fff; stroke-width: 3.5; }
+.wb-link.wb-bad { stroke: var(--ob-red); filter: none; }
+.wb-link.wb-live { stroke-dasharray: 8 7; animation: wbFlow 0.9s linear infinite; }
+.wb-link.wb-draw { stroke-dasharray: 1200; stroke-dashoffset: 1200; animation: wbDraw 0.9s ease-out forwards; }
+@keyframes wbFlow { to { stroke-dashoffset: -30; } }
+@keyframes wbDraw { to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .wb-link.wb-live, .wb-link.wb-draw { animation: none; stroke-dashoffset: 0; } }
+/* Where the yellow line from "How it works" plugs into the Chat card (whiteboard.js drawLinks). */
+.wb-plug { fill: var(--ob-yellow); }
+.wb-plug.wb-sel { fill: #fff; }
+.wb-hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; cursor: pointer; }
+
+.wb-hint {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  transform: translate(-50%, -50%);
+  max-width: min(460px, 70%);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: center;
+  color: #b9bfc8;
+  font-size: 0.95rem;
+  line-height: 1.5;
+  pointer-events: none;
+}
+.wb-hint strong { color: #eef1f4; font-size: 1.05rem; }
+/* No card in sight (zoomed or moved far off): one press brings them all back. */
+.wb-lost {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  transform: translate(-50%, -50%);
+  z-index: 4;
+  max-width: min(440px, 80%);
+  min-height: 2.6rem;
+  padding: 0.5rem 1.2rem;
+  border: 1px solid var(--ob-yellow);
+  border-radius: 999px;
+  background: var(--ob-yellow);
+  color: #141414;
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
+}
+.wb-lost:hover { border-color: var(--bz-hover-line, #fff); }
+.wb-lost:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+/* Beside the yellow line, where it leaves what is seen: "How it works" waits outside the bounding
+   box, and this goes there (and back to the chat). On a phone it stands in the strip the line has
+   beside the Chat card, so it covers none of the chat. */
+.wb-how-tag {
+  position: absolute;
+  z-index: 4;
+  min-height: 32px;
+  padding: 0.3rem 0.8rem;
+  border: 0;
+  background: #0d1016;
+  color: var(--bzag-text, var(--bz-accent));
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wb-how-tag[hidden] { display: none; }
+.wb-how-tag:hover { background: #1a202b; }
+.wb-how-tag:focus-visible { background: var(--bz-accent); color: var(--bz-accent-ink, #141414); outline: 2px solid #fff; outline-offset: -4px; }
+.wb-how-tag.wb-up {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  width: 24px;
+  min-width: 24px;
+  min-height: 0;
+  padding-block: 0;
+  --bz-tip: 0px;                 /* square ends (shapes.css): the points would cut the words */
+  --bz-control-padding: 6px;
+  font-size: 0.78rem;
+  line-height: 24px;
+}
+/* A pinch anywhere on the board is the board's (whiteboard.js), never the page's:
+   fingers can still scroll the page from the board's bars, but not zoom it. */
+.wb-panel { touch-action: pan-x pan-y; }
+.wb-marquee {
+  position: absolute;
+  border: 1.5px solid var(--ob-yellow);
+  background: color-mix(in srgb, var(--bz-accent) 9.0%, transparent);
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+/* Tools: a slim column on the left, like Miro's creation bar. */
+.wb-toolbar {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(18, 20, 24, 0.94);
+  border: 1px solid #343a42;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+}
+.wb-tool {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: #d9dde3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.wb-tool:hover, .wb-tool:focus-visible { background: color-mix(in srgb, var(--ob-yellow) 26%, #121418); color: #fff; outline: none; }
+.wb-tool.on { background: var(--ob-yellow); color: var(--bz-accent-ink); }
+/* The key to press sits INSIDE the hexagon, under the icon: shapes.css cuts every tool into a
+   hexagon, and the old bottom-right corner is cut away with it (owner, 2026-12-02: "the hexagonal
+   structure has now made it so you can't see the key that you have to push"). */
+.wb-tool .wb-ico { width: 18px; height: 18px; margin-top: -9px; }
+.wb-key {
+  position: absolute; left: 0; right: 0; bottom: 4px;
+  text-align: center; font: 700 9.5px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+  letter-spacing: 0; opacity: 0.85; pointer-events: none;
+}
+.wb-ico { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Zoom: bottom-right, like Miro. */
+.wb-zoom {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(18, 20, 24, 0.94);
+  border: 1px solid #343a42;
+}
+/* Nothing covers anything: with the conversation open, the zoom bar and the
+   shortcut list sit left of it. */
+.wb-panel:not(.wb-side-is-closed) .wb-zoom,
+.wb-panel:not(.wb-side-is-closed) .wb-keylist,
+.wb-panel:not(.wb-side-is-closed) .wb-history { right: 364px; }
+.wb-zbtn, .wb-zlabel {
+  min-height: 0;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #d9dde3;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.wb-zbtn { width: 32px; padding: 0; }
+.wb-zbtn .wb-ico { width: 17px; height: 17px; }
+.wb-zlabel { min-width: 52px; padding: 0 6px; font: 600 12px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.wb-zbtn:hover, .wb-zlabel:hover, .wb-zbtn:focus-visible, .wb-zlabel:focus-visible { background: #262b33; color: #fff; outline: none; }
+.wb-keylist {
+  position: absolute;
+  right: 12px;
+  bottom: 60px;
+  z-index: 7;
+  width: 300px;
+  max-height: calc(100% - 80px);
+  overflow: auto;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #121418;
+  border: 1px solid #343a42;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+  font-size: 0.85rem;
+  color: #d9dde3;
+}
+.wb-keyrow { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; }
+.wb-keyrow kbd { font: 600 11px/1.6 system-ui, sans-serif; padding: 0 6px; border-radius: 5px; border: 1px solid #3a3f47; background: #1c2026; white-space: nowrap; }
+.wb-keyclose { margin-top: 8px; width: 100%; min-height: 0; padding: 0.45rem; border-radius: 9px; border: 1px solid #3a3f47; background: transparent; color: #d9dde3; font: inherit; cursor: pointer; }
+
+/* History: this board's earlier versions in the account, by the zoom (bottom-right).
+   On a short window, or a phone on its side, it reaches the settings gear's corner
+   (nav.js #bzDock: fixed, z-index 45, with back-to-top at 40 above it). A panel covers
+   the gear, never the reverse, so History and what the board shows above it (the
+   selection bar, the editor, a message: 47–49) sit just over 45 and under the page's
+   own menus and drawers (50 and up). */
+.wb-history {
+  position: absolute;
+  right: 12px;
+  bottom: 60px;
+  z-index: 46;
+  width: 320px;
+  max-width: calc(100% - 24px);
+  max-height: min(460px, calc(100% - 80px));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #121418;
+  border: 1px solid #343a42;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+  font-size: 0.85rem;
+  color: #d9dde3;
+}
+.wb-hist-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #eef1f4; }
+.wb-hist-x { min-height: 1.9rem; padding: 0 0.7rem; font-size: 0.8rem; }
+.wb-hist-sync { margin: 0; font-size: 0.8rem; line-height: 1.4; color: var(--ob-muted); }
+.wb-hist-list { list-style: none; margin: 0; padding: 0; min-height: 0; flex: 1 1 auto; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.wb-hist-row { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 10px; background: #1a1d22; border: 1px solid #2a2f37; }
+.wb-hist-top { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; color: #eef1f4; }
+.wb-hist-count { font-weight: 500; color: var(--ob-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wb-hist-titles { font-size: 0.8rem; color: var(--ob-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-hist-now { font-size: 0.78rem; color: var(--ob-out); }
+.wb-hist-tag { font-size: 0.78rem; color: var(--bzag-text, var(--bz-accent)); }
+.wb-history .wb-hist-go { align-self: flex-start; height: 30px; padding: 0 10px; border: 1px solid #3a3f47; font-size: 0.8rem; }
+.wb-history .wb-hist-go:hover, .wb-history .wb-hist-go:focus-visible { border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); background: transparent; }
+.wb-history .wb-hist-go:disabled { opacity: 0.6; cursor: default; }
+.wb-hist-empty { padding: 6px 2px; color: var(--ob-muted); }
+.wb-hist-note { margin: 0; font-size: 0.75rem; line-height: 1.4; color: var(--ob-muted); }
+/* Not saved to the account yet: a small amber dot on the History button. */
+.wb-zbtn { position: relative; }
+.wb-zbtn.wb-unsynced::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ob-yellow);
+  box-shadow: 0 0 0 2px #121418;
+}
+
+/* Cards */
+.wb-card {
+  position: absolute;
+  width: 210px;
+  padding: 10px 12px 12px;
+  border-radius: 12px;
+  background: var(--ob-card);
+  border: 1px solid var(--ob-card-edge);
+  color: var(--ob-text);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  user-select: none;
+  cursor: default;
+  outline: none;
+}
+.wb-card:focus-visible, .wb-card.wb-on { border-color: var(--ob-yellow); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bz-accent) 45.0%, transparent), 0 8px 22px rgba(0, 0, 0, 0.4); }
+.wb-card.wb-moving { opacity: 0.92; box-shadow: 0 16px 34px rgba(0, 0, 0, 0.5); }
+.wb-ctop { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; color: var(--ob-muted); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
+.wb-cico { width: 14px; height: 14px; }
+.wb-ckind { flex: 1 1 auto; }
+.wb-badge { font-size: 0.66rem; padding: 1px 7px; border-radius: 999px; letter-spacing: 0.02em; }
+.wb-badge-run { background: color-mix(in srgb, var(--bz-accent) 16.0%, transparent); color: var(--bzag-text, var(--bz-accent)); }
+.wb-badge-fail { background: rgba(224, 122, 122, 0.16); color: var(--ob-red); }
+.wb-badge-wait { background: rgba(255, 255, 255, 0.08); color: var(--ob-muted); }
+.wb-name { display: block; font-weight: 700; font-size: 0.95rem; line-height: 1.3; word-break: break-word; }
+.wb-body-text {
+  margin: 6px 0 0;
+  max-height: 7.5em;
+  overflow: auto;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: #c4c9d0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.wb-body-text.wb-empty { color: #7f8690; font-style: italic; }
+.wb-err { margin: 6px 0 0; font-size: 0.8rem; color: var(--ob-red); }
+.wb-img { display: block; width: 100%; height: auto; max-height: 220px; object-fit: cover; margin-top: 8px; border-radius: 8px; background: #0e0f12; }
+/* A picture on another website that isn't loaded (Lockdown, outside-media.js): its site's name, and why. */
+.bz-held { display: flex; flex-direction: column; gap: 2px; min-width: 0; box-sizing: border-box; margin-top: 8px; padding: 10px 12px; border: 1px dashed #4a505a; background: #0e0f12; color: #aeb4bd; font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; }
+.bz-held b { color: #e6e8ec; font-weight: 600; }
+.bz-held-s { justify-content: center; width: 88px; height: 66px; margin-top: 0; padding: 4px 6px; overflow: hidden; font-size: 0.7rem; line-height: 1.25; }
+.wb-fr-face .bz-held-s { width: 100%; height: 100%; }
+.wb-glyph { display: inline-flex; align-items: center; justify-content: center; margin-top: 8px; width: 44px; height: 52px; border-radius: 6px; color: #fff; font-weight: 800; font-size: 1.1rem; }
+.wb-g-document { background: linear-gradient(135deg, #2b7cd3, #185abd); }
+.wb-g-sheet { background: linear-gradient(135deg, #21a366, #107c41); }
+.wb-g-slides { background: linear-gradient(135deg, #e86a3a, #c43e1c); }
+.wb-g-pdf { background: linear-gradient(135deg, #e5484d, #b4232a); font-size: 0.8rem; }
+.wb-rm {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  width: 24px;
+  height: 24px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid #3a3f47;
+  background: #1c2026;
+  color: #d9dde3;
+  font-size: 15px;
+  line-height: 1;
+  display: none;
+  cursor: pointer;
+}
+.wb-card:hover .wb-rm, .wb-card:focus-within .wb-rm, .wb-card.wb-on .wb-rm { display: inline-flex; align-items: center; justify-content: center; }
+.wb-handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--ob-yellow);
+  box-shadow: 0 0 0 2px #141414;
+  opacity: 0;
+  cursor: crosshair;
+  transition: opacity 0.12s;
+}
+.wb-card:hover .wb-handle, .wb-card.wb-on .wb-handle, .wb-card:focus-within .wb-handle { opacity: 1; }
+.wb-nw { left: -6px; top: -6px; } .wb-ne { right: -6px; top: -6px; }
+.wb-sw { left: -6px; bottom: -6px; } .wb-se { right: -6px; bottom: -6px; }
+
+/* What each card is, at a glance: an edge colour per role. */
+.wb-r-agent { border-left: 4px solid var(--wb-agent-role); width: 250px; }
+.wb-r-skill { border-left: 4px solid var(--ob-skill); }
+.wb-k-memory { border-left-color: #5b8db8; }
+.wb-r-output { border-left: 4px solid var(--ob-out); }
+.wb-k-track, .wb-k-model, .wb-k-video { width: 300px; border-radius: 18px; } /* the bubbles */
+.wb-k-image { width: 240px; }
+.wb-k-note { background: #ffe680; color: #2a2400; border-color: #e7c94c; }
+.wb-k-note .wb-ctop, .wb-k-note .wb-body-text { color: #4d4300; }
+.wb-k-note .wb-body-text.wb-empty { color: #7a6c1a; }
+.wb-s-running { border-color: color-mix(in srgb, var(--bz-accent) 75.0%, transparent); animation: wbPulse 1.4s ease-in-out infinite; }
+.wb-s-failed { border-color: var(--ob-red); }
+@keyframes wbPulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bz-accent) 0.0%, transparent), 0 6px 18px rgba(0, 0, 0, 0.35); } 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--bz-accent) 18.0%, transparent), 0 6px 18px rgba(0, 0, 0, 0.35); } }
+@media (prefers-reduced-motion: reduce) { .wb-s-running { animation: none; } }
+.wb-wave { margin-top: 10px; }
+.wb-model { margin-top: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.wb-cube { width: 54px; height: 54px; color: var(--bzag-text, var(--bz-accent)); }
+.wb-cube.wb-spin { animation: wbSpin 2.4s linear infinite; }
+@keyframes wbSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .wb-cube.wb-spin { animation: none; } }
+.wb-progress { font-size: 0.82rem; color: #d8c36a; }
+.wb-open { color: var(--bzag-text, var(--bz-accent)); font-size: 0.85rem; font-weight: 600; }
+/* "Paint changes" on a 3D model card (model-paint.js) and "Grab a frame" on a video card: buttons
+   that read as ones. Talk's plain buttons are yellow, so yellow words alone left one blank. */
+.wb-paint3d, .wb-grabframe { display: inline-block; margin-top: 0.35rem; padding: 0.2rem 0.6rem; background: transparent; border: 1px solid var(--ob-yellow); border-radius: 8px; color: var(--bzag-text, var(--bz-accent)); font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+.wb-paint3d:hover, .wb-paint3d:focus-visible, .wb-grabframe:hover, .wb-grabframe:focus-visible { background: var(--ob-yellow); color: var(--bz-accent-ink); }
+/* On a video card it stands level with "Make it again". */
+.wb-k-video .wb-grabframe { height: 34px; margin-top: 10px; margin-right: 6px; vertical-align: top; }
+/* A video book card's buttons sit beside "Open the player": Talk's plain button style made them
+   yellow words on yellow. */
+.wb-vb-acts button.wb-open { padding: 0.2rem 0.6rem; background: transparent; border: 1px solid var(--ob-yellow); }
+.wb-vb-acts button.wb-open:hover, .wb-vb-acts button.wb-open:focus-visible { background: var(--ob-yellow); color: var(--bz-accent-ink); }
+/* A note that came from a painted area carries that brush's colour: an edge and a dot, beside its words. */
+.wb-card.wb-reg-red { border-left: 5px solid #ff4d4d; }
+.wb-card.wb-reg-blue { border-left: 5px solid #4d8dff; }
+.wb-regdot { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+.wb-reg-red .wb-regdot { background: #ff4d4d; }
+.wb-reg-blue .wb-regdot { background: #4d8dff; }
+.wb-video { width: 100%; margin-top: 8px; border-radius: 10px; background: #000; }
+/* A video card (owner, 2026-12-08): the video, or the screen it will play on; what it shows, small;
+   Make video. A chat joined to it says what it shows; a picture joined to it is its first frame. */
+.wb-vscreen { position: relative; margin-top: 8px; border-radius: 10px; overflow: hidden; background: #000; }
+.wb-vscreen .wb-video { display: block; margin-top: 0; border-radius: 0; max-height: 360px; }
+.wb-vscreen-empty, .wb-vscreen-wait { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; aspect-ratio: 16 / 9; background: #0c0d0f; color: #9aa3ad; border: 1px dashed rgba(255, 255, 255, 0.2); border-radius: 10px; }
+.wb-vscreen-wait { border: 1px solid color-mix(in srgb, var(--bz-accent) 40%, transparent); }
+.wb-vscreen-ico { width: 30px; height: 30px; opacity: 0.75; }
+.wb-vscreen-t { font-size: 0.82rem; }
+.wb-vwords { margin: 8px 0 0; color: #c9ced4; font-size: 0.8rem; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.wb-vhint { margin: 8px 0 0; color: #8d96a0; font-size: 0.76rem; line-height: 1.35; }
+.wb-vgo { margin-top: 10px; }
+/* A take that failed: the one before it still shows, labelled as what it is. */
+.wb-vbefore { position: absolute; top: 8px; left: 8px; z-index: 1; padding: 2px 8px; border-radius: 6px; background: rgba(11, 11, 11, 0.75); color: #e6e9ed; font-size: 0.72rem; font-weight: 600; pointer-events: none; }
+
+/* The bar over a selection, and the editor beside a card. */
+.wb-selbar {
+  position: absolute;
+  z-index: 47;   /* over History (46), as before; see .wb-history */
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 12px;
+  background: #121418;
+  border: 1px solid #3a3f47;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+  white-space: nowrap;
+}
+.wb-selbar.wb-quiet { visibility: hidden; }
+/* Room 13880 (phone QA): the bar's buttons are wider than a phone's board, so on a phone the
+   bar is the width of the board and the buttons wrap onto a second row instead of running
+   off the right edge (whiteboard.js positionSelbar adds this class). */
+.wb-selbar.wb-selbar-phone {
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  row-gap: 4px;
+  white-space: normal;
+}
+.wb-selbar.wb-selbar-phone .wb-selbtn { white-space: nowrap; }
+.wb-selbar.wb-selbar-phone .wb-selcount { flex: 0 0 auto; }
+/* Naming a recipe on a phone: the field takes the row it needs and the two buttons fit beside
+   it, instead of the row running past the board's right edge (room 13880). */
+.wb-selbar.wb-selbar-phone .wb-namer { flex: 1 1 100%; min-width: 0; }
+.wb-selbar.wb-selbar-phone .wb-namer-in { width: auto; flex: 1 1 auto; min-width: 0; }
+.wb-selcount { padding: 0 8px; color: var(--ob-muted); font-size: 0.8rem; }
+.wb-selbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 0;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+  color: #e6e9ed;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.wb-selbtn:hover, .wb-selbtn:focus-visible { background: #262b33; outline: none; color: #fff; }
+.wb-selbtn .wb-ico { width: 16px; height: 16px; }
+.wb-recipe-btn { color: var(--bzag-text, var(--bz-accent)); }
+.wb-primary { background: var(--ob-yellow); color: var(--bz-accent-ink); }
+.wb-primary:hover, .wb-primary:focus-visible { background: var(--bz-accent); color: var(--bz-accent-ink); }
+.wb-namer { display: flex; align-items: center; gap: 4px; }
+.wb-namer[hidden] { display: none; }
+.wb-namer-in { width: 200px; height: 34px; padding: 0 10px; border-radius: 9px; border: 1px solid #3a3f47; background: #0d0f12; color: #fff; font: inherit; font-size: 0.88rem; }
+.wb-editor {
+  position: absolute;
+  z-index: 48;
+  width: 320px;
+  padding: 12px;
+  border-radius: 14px;
+  background: #121418;
+  border: 1px solid #3a3f47;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wb-ed-head { display: flex; align-items: center; justify-content: space-between; color: #eef1f4; }
+.wb-ed-title, .wb-ed-body { width: 100%; box-sizing: border-box; border-radius: 9px; border: 1px solid #3a3f47; background: #0d0f12; color: #fff; font: inherit; padding: 8px 10px; }
+.wb-ed-body { resize: vertical; min-height: 8em; line-height: 1.45; font-size: 0.9rem; flex: 1 1 auto; }   /* a taller editor (resize.js) gives the extra room to the words */
+.wb-ed-row { display: flex; align-items: center; gap: 10px; }
+.wb-ed-note { font-size: 0.78rem; color: var(--ob-muted); }
+.wb-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 49;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: #121418;
+  border: 1px solid #3a3f47;
+  color: #eef1f4;
+  font-size: 0.88rem;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+}
+
+/* The conversation, inside the board on the right. */
+.wb-side {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  bottom: 12px;
+  z-index: 6;
+  width: 340px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: rgba(14, 15, 18, 0.96);
+  border: 1px solid #343a42;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+.wb-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 8px 14px; border-bottom: 1px solid #262b33; }
+.wb-side-title { font-size: 0.85rem; font-weight: 700; color: #d9dde3; }
+.wb-side-btn { min-height: 1.9rem; padding: 0 0.7rem; font-size: 0.8rem; }
+.wb-side-slot { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.wb-side.wb-side-closed { bottom: auto; width: auto; }
+.wb-side.wb-side-closed .wb-side-slot, .wb-side.wb-side-closed .wb-side-title { display: none; }
+.wb-side.wb-side-closed .wb-side-head { border-bottom: 0; padding: 6px; }
+.wb-side-slot .talk-ws-thread { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; border: 0; border-radius: 0; background: transparent; }
+.wb-side-slot .chat-messages { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; padding: 0.6rem 0.8rem; }
+.wb-side-slot .chat-messages:empty::before {
+  content: "What you say and BeeZilla's answers show up here. The work itself goes on the board.";
+  display: block;
+  padding: 0.8rem 0.2rem;
+  color: #8a9099;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.wb-side-slot .bubble { font-size: 0.9rem; }
+.wb-side-slot .bz-what { opacity: 0; transition: opacity 0.15s; }
+.wb-side-slot .bz-what:hover { opacity: 0.85; }
+/* ...but a job in progress (a 3D model, a video) is never hidden: waiting on nothing
+   visible is how a 12-minute video looked like nothing was happening (2026-12-07). */
+.wb-side-slot .bz-what.bz-live { opacity: 1; }
+
+/* Files in the conversation panel: the name, the waveform or picture, then the
+   links — stacked, because the panel is narrow. No emoji badge (they don't draw
+   everywhere, and the card already says what it is). */
+.wb-side-slot .file-card.media-card { flex-wrap: wrap; gap: 6px 10px; }
+.wb-side-slot .media-card .file-icon { display: none; }
+.wb-side-slot .media-card .file-meta { flex: 1 1 100%; }
+.wb-side-slot .media-card .file-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wb-side-slot .media-card .media-img { max-width: 100%; }
+.wb-side-slot .media-card .bzw { margin-top: 6px; }
+
+@media (max-width: 760px) {
+  .wb-head { flex-wrap: wrap; padding: 8px 10px; }
+  .wb-dock { order: 3; flex-basis: 100%; }
+  .wb-btn-label { display: none; }
+  .wb-body { min-height: 60vh; }
+  .wb-toolbar { left: 8px; right: 8px; top: 8px; padding: 3px; flex-direction: row; justify-content: space-between; gap: 2px; }
+  .wb-tool { width: 32px; height: 32px; }
+  .wb-tool .wb-ico { width: 18px; height: 18px; margin-top: 0; }
+  .wb-key { display: none; }
+  .wb-side { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 40%; }
+  .wb-panel:not(.wb-side-is-closed) .wb-zoom { right: 8px; bottom: calc(40% + 16px); }
+  .wb-panel:not(.wb-side-is-closed) .wb-keylist,
+  .wb-panel:not(.wb-side-is-closed) .wb-history { right: 8px; bottom: calc(40% + 60px); }
+  .wb-history { right: 8px; max-height: calc(100% - 120px); }
+  .wb-panel:not(.wb-side-is-closed) .wb-history { max-height: calc(60% - 120px); }
+  /* Little room on a phone: the list gets it, not the explainer. */
+  .wb-hist-note { display: none; }
+  .wb-history { gap: 6px; padding: 10px 12px; }
+  .wb-side.wb-side-closed { left: auto; }
+  .wb-zoom { right: 8px; bottom: 8px; }
+  .wb-card { width: 180px; }
+  .wb-r-agent { width: 200px; }
+  .wb-k-track, .wb-k-model, .wb-k-video { width: 240px; }
+}
+
+/* ── The conversation, as a card on the board (owner, 2026-11-20: "on the board itself
+   as a thing that you could scroll by. It would just be sitting there.") ─────────
+   Hold it by the bar on top to move it; inside, the words scroll and can be selected. */
+.wb-card.wb-k-chat {
+  box-sizing: border-box;   /* its size is the outside one, the one resize.js and the card remember */
+  width: 360px;
+  height: 480px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #121418;
+}
+.wb-chat-bar { margin: 0; padding: 9px 12px; border-bottom: 1px solid var(--ob-card-edge); cursor: grab; }
+.wb-chat-bar:active { cursor: grabbing; }
+.wb-chat-grip { font-weight: 600; text-transform: none; letter-spacing: 0; opacity: 0.65; }
+.wb-chat-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; user-select: text; cursor: auto; }
+.wb-chat-body .wb-side-slot { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+
+/* ── Connect and share (owner, 2026-11-20: "/space" connectors, within our framework) ──
+   One dot on each card's right edge starts a line; lines run left to right with an
+   arrow. Amber: part of the work (into or out of one of BeeZilla's steps). Grey and
+   dashed: two things joined that lead to no step yet. A selected step lights up what
+   feeds it. Areas cordon off a piece of the board, under everything else. */
+.wb-port {
+  right: -8px;
+  top: min(calc(50% - 8px), 48px);
+  width: 16px;
+  height: 16px;
+  box-shadow: 0 0 0 3px #141414;
+  touch-action: none;
+}
+.wb-port::after { content: ""; position: absolute; inset: -9px; border-radius: 50%; }   /* a bigger target than it looks */
+.wb-port:hover, .wb-connecting .wb-port { opacity: 1; transform: scale(1.15); }
+.wb-card.wb-target { border-color: var(--ob-yellow); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bz-accent) 65.0%, transparent), 0 10px 26px rgba(0, 0, 0, 0.45); }
+.wb-card.wb-lit:not(.wb-k-area) { border-color: color-mix(in srgb, var(--bz-accent) 85.0%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bz-accent) 35.0%, transparent), 0 8px 22px rgba(0, 0, 0, 0.4); }
+.wb-link.wb-plain { stroke: #8a9099; stroke-dasharray: 5 6; filter: none; }
+.wb-link.wb-lit { stroke: var(--bz-accent); stroke-width: 3.5; }
+.wb-arrow-feed { fill: var(--ob-yellow); }
+.wb-arrow-plain { fill: #8a9099; }
+.wb-arrow-sel { fill: #fff; }
+.wb-link-x {
+  position: absolute;
+  z-index: 3;
+  width: 26px;
+  height: 26px;
+  min-height: 0;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 1px solid #5a2f2f;
+  background: #2a1517;
+  color: #ffb4b4;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.wb-link-x[hidden] { display: none; }
+.wb-link-x:hover, .wb-link-x:focus-visible { background: var(--ob-red); color: #141414; outline: none; }
+
+/* Areas */
+.wb-card.wb-k-area {
+  padding: 0;
+  pointer-events: none;            /* the board under it still selects and places */
+  background: color-mix(in srgb, var(--bz-accent) 3.5%, transparent);
+  border: 2px dashed color-mix(in srgb, var(--bz-accent) 50.0%, transparent);
+  border-radius: 18px;
+  box-shadow: none;
+}
+.wb-card.wb-k-area.wb-on, .wb-card.wb-k-area:focus-visible { border-style: solid; border-color: var(--ob-yellow); box-shadow: none; }
+.wb-card.wb-k-area.wb-lit { border-color: var(--ob-yellow); background: color-mix(in srgb, var(--bz-accent) 7.0%, transparent); }
+.wb-k-area .wb-area-bar, .wb-k-area .wb-grip, .wb-k-area .wb-port, .wb-k-area .wb-rm { pointer-events: auto; }
+.wb-area-bar {
+  position: absolute;
+  left: 10px;
+  top: 6px;
+  max-width: calc(100% - 20px);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 10px;
+  border-radius: 10px;
+  background: #1b1e24;
+  border: 1px solid #3a3f47;
+  color: #eef1f4;
+  font-size: 0.84rem;
+  cursor: grab;
+  overflow: hidden;
+}
+.wb-moving .wb-area-bar { cursor: grabbing; }
+.wb-area-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.wb-area-count { color: var(--ob-muted); font-size: 0.76rem; white-space: nowrap; }
+.wb-area-tag { padding: 1px 8px; border-radius: 999px; background: rgba(91, 175, 107, 0.18); color: #9fd8a9; font-size: 0.72rem; white-space: nowrap; }
+.wb-area-sell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  min-height: 0;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid #4a4130;
+  background: transparent;
+  color: var(--bzag-text, var(--bz-accent));
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.wb-area-sell .wb-ico { width: 14px; height: 14px; }
+.wb-area-sell:hover, .wb-area-sell:focus-visible { background: color-mix(in srgb, var(--bz-accent) 12.0%, transparent); outline: none; }
+.wb-k-area .wb-port { top: 12px; }
+.wb-grip {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  background: linear-gradient(135deg, transparent 0 55%, color-mix(in srgb, var(--bz-accent) 70.0%, transparent) 55% 62%, transparent 62% 72%, color-mix(in srgb, var(--bz-accent) 70.0%, transparent) 72% 79%, transparent 79%);
+  touch-action: none;
+}
+
+/* "Coming soon" */
+.wb-soon {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bz-accent) 16.0%, transparent);
+  color: var(--bzag-text, var(--bz-accent));
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.wb-sell-btn { border-color: #4a4130; color: var(--bzag-text, var(--bz-accent)); }
+.wb-selsell-btn { color: var(--bzag-text, var(--bz-accent)); }
+.wb-selbar:has(.wb-namer:not([hidden])) .wb-area-btn,
+.wb-selbar:has(.wb-namer:not([hidden])) .wb-selsell-btn { display: none; }
+
+/* The panel: same corner and layer as History (which it replaces while open). */
+.wb-sellpanel {
+  position: absolute;
+  right: 12px;
+  bottom: 60px;
+  z-index: 46;
+  width: 340px;
+  max-width: calc(100% - 24px);
+  max-height: min(560px, calc(100% - 80px));
+  overflow: auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: #121418;
+  border: 1px solid #4a4130;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+  font-size: 0.88rem;
+  color: #d9dde3;
+}
+.wb-sellpanel[hidden] { display: none; }
+.wb-sell-head { display: flex; align-items: center; gap: 8px; color: #fff; font-size: 0.98rem; }
+.wb-sell-head strong { flex: 0 1 auto; }
+.wb-sell-x { margin-left: auto; min-height: 1.9rem; padding: 0 0.7rem; font-size: 0.8rem; }
+.wb-sell-what { margin: 0; color: var(--ob-muted); font-size: 0.8rem; }
+.wb-sell-lede, .wb-sell-note { margin: 0; line-height: 1.45; }
+.wb-sell-note { color: #b9bfc7; font-size: 0.82rem; }
+.wb-sell-q { margin: 0; font-weight: 700; color: #fff; font-size: 0.95rem; }
+.wb-sell-pick { margin: 0; color: #9fd8a9; font-weight: 600; }
+.wb-sell-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  min-height: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #343a42;
+  background: #1a1d22;
+  color: #d9dde3;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wb-sell-opt strong { color: #fff; font-size: 0.92rem; }
+.wb-sell-opt span { color: var(--ob-muted); font-size: 0.8rem; line-height: 1.4; }
+.wb-sell-opt:hover, .wb-sell-opt:focus-visible, .wb-sell-opt.wb-picked { border-color: var(--ob-yellow); outline: none; }
+.wb-sell-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+.wb-sell-thumb { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; background: #0e0f12; }
+.wb-sell-chip { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 999px; background: #1f2329; color: #d9dde3; font-size: 0.78rem; }
+.wb-sell-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.wb-sell-back { align-self: flex-start; min-height: 0; padding: 2px 0; border: 0; background: none; color: var(--ob-muted); font: inherit; font-size: 0.8rem; text-decoration: underline; cursor: pointer; }
+.wb-sell-back:hover, .wb-sell-back:focus-visible { color: #fff; outline: none; }
+@media (max-width: 760px) {
+  .wb-sell-btn .wb-soon { display: none; }
+  .wb-sellpanel { right: 8px; left: 8px; width: auto; max-height: calc(100% - 120px); }
+  .wb-panel:not(.wb-side-is-closed) .wb-sellpanel { bottom: calc(40% + 60px); max-height: calc(60% - 120px); }
+}
+
+/* A card BeeZilla is working on for you (board.act, by voice): lit for a moment. */
+.wb-card.wb-pilot { box-shadow: 0 0 0 3px var(--ob-yellow), 0 0 24px color-mix(in srgb, var(--bz-accent) 55.0%, transparent); transition: box-shadow 0.2s; }
+.wb-card.wb-k-area.wb-pilot { border-style: solid; border-color: var(--ob-yellow); box-shadow: 0 0 24px color-mix(in srgb, var(--bz-accent) 35.0%, transparent); }
+@media (prefers-reduced-motion: reduce) { .wb-card.wb-pilot { transition: none; } }
+
+/* ── Drawing on the board (Sketch, merged in), and Who it serves ──────────── */
+.wb-card.wb-k-sketch { padding: 0 0 8px; overflow: visible; background: #fbfbf8; color: #1d1d1f; border-color: #d9d6cc; }
+.wb-k-sketch .wb-sk-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px 6px; margin: 0; color: #5a5a5f; }
+.wb-k-sketch .wb-ckind { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-sk-btn {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 0; height: 26px; padding: 0 9px;
+  border-radius: 8px; border: 1px solid #d0ccbf; background: #fff; color: #1d1d1f;
+  font: inherit; font-size: 0.74rem; font-weight: 700; letter-spacing: 0; text-transform: none; cursor: pointer;
+}
+.wb-sk-btn .wb-ico { width: 14px; height: 14px; }
+.wb-sk-btn:hover, .wb-sk-btn:focus-visible { border-color: var(--ob-yellow); outline: none; }
+.wb-sk-real { background: var(--ob-yellow); border-color: var(--ob-yellow); color: var(--bz-accent-ink); }
+.wb-sk-btn:disabled { opacity: 0.55; cursor: default; }
+.wb-sk-canvas { display: block; margin: 0 0 0; border-top: 1px solid #ebe8df; border-bottom: 1px solid #ebe8df; background: #fff; touch-action: none; }
+.wb-card.wb-drawing { border-color: var(--ob-yellow); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bz-accent) 55.0%, transparent), 0 10px 26px rgba(0, 0, 0, 0.45); }
+.wb-card.wb-drawing .wb-sk-canvas { cursor: crosshair; }
+.wb-sk-what { margin: 6px 10px 0; font-size: 0.78rem; line-height: 1.35; color: #5a5a5f; }
+.wb-sketchbar {
+  position: absolute; z-index: 47; display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  max-width: min(720px, calc(100% - 90px)); padding: 6px; border-radius: 12px;
+  background: #121418; border: 1px solid #3a3f47; box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+}
+.wb-sketchbar[hidden] { display: none; }
+.wb-sk-tool, .wb-sk-size, .wb-sk-act {
+  min-height: 0; height: 30px; padding: 0 9px; border-radius: 8px; border: 1px solid transparent;
+  background: transparent; color: #e6e9ed; font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer;
+}
+/* border-color too: Talk's page-wide button:hover gave these a 1px yellow edge, and the hexagon
+   cut it off at its points (owner, 2026-12-05: "in the hover state, the yellow is cut off from
+   the edge of the button"). */
+.wb-sk-tool:hover, .wb-sk-size:hover, .wb-sk-act:hover, .wb-sk-tool:focus-visible, .wb-sk-size:focus-visible, .wb-sk-act:focus-visible { background: #262b33; border-color: transparent; outline: none; }
+.wb-sk-tool.on, .wb-sk-size.on { border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); }
+.wb-sk-swatches { display: inline-flex; gap: 3px; padding: 0 4px; }
+.wb-sk-ink { width: 22px; height: 22px; min-height: 0; padding: 0; border-radius: 50%; border: 2px solid #3a3f47; cursor: pointer; }
+.wb-sk-ink.on { border-color: var(--ob-yellow); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bz-accent) 40.0%, transparent); }
+.wb-k-person { border-left: 4px solid #6fb3d9; }
+.wb-ed-speak.on { background: var(--ob-red); color: #141414; }
+.wb-ed-speak .wb-ico { width: 15px; height: 15px; }
+@media (max-width: 760px) {
+  .wb-sketchbar { left: 8px !important; right: 8px; max-width: none; }
+}
+
+/* ── Orchestrations on the board (owner, 2026-11-24: "use it on the normal whiteboard
+   and tell the AI what we want to orchestrate, and it can put the pieces together live
+   in front of us"). Each orchestration card keeps the board's card look with its own
+   edge colour, the same colours the Orchestrate editor uses for each type. ───────── */
+.wb-r-flow { border-left: 4px solid var(--ob-skill); }
+.wb-k-start { border-left-color: #5baf6b; }
+.wb-k-tool { border-left-color: #5b8db8; }
+.wb-k-decision { border-left-color: #e0a93b; }
+.wb-k-parallel { border-left-color: #4fb3a9; }
+.wb-k-loop { border-left-color: #b07ad6; }
+.wb-k-approval { border-left-color: var(--wb-agent-role); }
+.wb-k-trigger { border-left-color: #6fa8dc; }
+.wb-k-subflow { border-left-color: #9aa0a8; }
+.wb-k-start .wb-ctop { color: #7fcf8e; }
+.wb-k-tool .wb-ctop { color: #86b2db; }
+.wb-k-decision .wb-ctop { color: #f0c066; }
+.wb-k-parallel .wb-ctop { color: #77cfc6; }
+.wb-k-loop .wb-ctop { color: #cba0ea; }
+.wb-k-approval .wb-ctop { color: var(--wb-agent-role); }
+.wb-k-trigger .wb-ctop { color: #93c1ea; }
+.wb-k-subflow .wb-ctop { color: #c4c9d0; }
+
+/* An end result that is still a description: the end of a flow, not a Word file. */
+.wb-card.wb-end .wb-glyph { display: none; }
+.wb-card.wb-end .wb-ctop { color: #7fcf8e; }
+
+/* What a line says ("yes", "approved", "again"): a small pill at its middle. */
+.wb-llabel rect { fill: #121418; stroke: color-mix(in srgb, var(--bz-accent) 55.0%, transparent); stroke-width: 1; }
+.wb-llabel text { fill: #f2f2f2; font: 600 11px/1 system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: 0.01em; }
+.wb-llabel.wb-sel rect { stroke: #fff; }
+
+/* A card BeeZilla just put up, and cards moving over to make room. */
+.wb-card.wb-arrive { animation: wbArrive 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+@keyframes wbArrive { from { opacity: 0; transform: translateY(10px) scale(0.92); } to { opacity: 1; transform: none; } }
+.wb-card.wb-shift { transition: left 0.42s ease, top 0.42s ease; }
+@media (prefers-reduced-motion: reduce) { .wb-card.wb-arrive { animation: none; } .wb-card.wb-shift { transition: none; } }
+
+/* While BeeZilla builds: what it said it is doing, and Stop. Top centre of the board,
+   clear of the tools on the left and the zoom on the right. */
+.wb-buildbar {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 48;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(640px, calc(100% - 140px));
+  padding: 8px 8px 8px 14px;
+  border-radius: 14px;
+  background: rgba(18, 20, 24, 0.96);
+  border: 1px solid color-mix(in srgb, var(--bz-accent) 50.0%, transparent);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  color: #eef1f4;
+  font-size: 0.86rem;
+  line-height: 1.4;
+}
+.wb-buildbar[hidden] { display: none; }
+.wb-build-dot { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; background: var(--ob-yellow); animation: wbPulse 1s ease-in-out infinite; }
+@keyframes wbPulse { 50% { opacity: 0.35; transform: scale(0.8); } }
+@media (prefers-reduced-motion: reduce) { .wb-build-dot { animation: none; } }
+.wb-build-text { flex: 1 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.wb-build-stop {
+  flex: 0 0 auto;
+  min-height: 0;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid #3a3f47;
+  background: transparent;
+  color: #d9dde3;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.wb-build-stop:hover, .wb-build-stop:focus-visible { border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); outline: none; }
+@media (max-width: 760px) {
+  .wb-buildbar { top: auto; bottom: 64px; max-width: calc(100% - 24px); }
+  /* The selection bar is one line; on a phone this button keeps only its icon. */
+  .wb-orch-btn > span { display: none; }
+}
+
+/* ── Attach a file: the card beside the tools (whiteboard.js openAttach) ──────
+   Owner, 2026-12-02: it "plops down on the board right where they can see it. And they can
+   upload from there." Few words: a drop area with one button, and a box for pasted letters. */
+.wb-attach {
+  position: absolute;
+  z-index: 48;
+  width: min(320px, calc(100% - 90px));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: #121418;
+  border: 1px solid #3a3f47;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+  color: #d9dde3;
+}
+.wb-attach[hidden] { display: none; }
+.wb-attach-head { display: flex; align-items: center; gap: 8px; color: #eef1f4; }
+.wb-attach-head strong { flex: 1 1 auto; font-size: 0.95rem; }
+.wb-attach-ico { width: 18px; height: 18px; color: var(--ob-yellow); }
+.wb-attach-x {
+  width: 30px; height: 30px; min-height: 0; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; background: #20242b; color: #d9dde3; cursor: pointer;
+}
+.wb-attach-x:hover, .wb-attach-x:focus-visible { background: #2c313a; color: #fff; outline: none; }
+.wb-attach-x .wb-ico { width: 14px; height: 14px; }
+.wb-attach-zone {
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 18px 12px;
+  border: 1.5px dashed #4a505a;
+  border-radius: 12px;
+  background: #171a1f;
+  text-align: center;
+}
+.wb-attach-zone.is-over { border-color: var(--ob-yellow); background: color-mix(in srgb, var(--bz-accent) 9%, #171a1f); }
+.wb-attach-hint { margin: 0; font-size: 0.85rem; color: #c3c8cf; }
+.wb-attach-pick { min-height: 2.2rem; padding: 0 1rem; font-weight: 700; }
+.wb-attach-paste {
+  width: 100%; box-sizing: border-box; resize: vertical; min-height: 2.6rem;
+  padding: 8px 10px; border-radius: 10px; border: 1px solid #3a3f47;
+  background: #0e1013; color: #eef1f4; font: inherit; font-size: 0.85rem;
+}
+.wb-attach-paste:focus-visible { outline: 2px solid var(--ob-yellow); outline-offset: 1px; }
+.wb-attach-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wb-attach-msg { margin: 0; min-height: 1em; font-size: 0.78rem; color: #9aa1aa; }
+.wb-attach-read { min-height: 2rem; padding: 0 0.9rem; font-size: 0.82rem; }
+.wb-attach-read:disabled { opacity: 0.45; cursor: default; }
+@media (max-width: 760px) {
+  .wb-attach { width: auto; }
+}
+/* ── The tools in groups, like Photoshop's (whiteboard.js GROUPS; owner, 2026-12-05) ──────
+   One hexagon per group: pressing it takes up the group's tool and opens all its options
+   beside the rail (.wb-fly). On a window too short for one column the buttons go into two
+   (whiteboard.js fitRail sets --wb-rows), so the last of them is never below the edge. */
+@media (min-width: 761px) {
+  .wb-toolbar { display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--wb-rows, 7), 40px); grid-auto-columns: 40px; }
+}
+/* A group with more tools in it wears a small corner mark, as in Photoshop. */
+.wb-tool[aria-haspopup="menu"]::after {
+  content: ""; position: absolute; right: 9px; bottom: 10px; width: 0; height: 0;
+  border-left: 5px solid transparent; border-bottom: 5px solid currentColor; opacity: 0.75; pointer-events: none;
+}
+.wb-tool.wb-open:not(.on) { background: #313741; color: #fff; }
+.wb-canvas.wb-areatool, .wb-canvas.wb-areatool .wb-card { cursor: crosshair; }
+.wb-canvas.wb-zoomtool, .wb-canvas.wb-zoomtool .wb-card { cursor: zoom-in; }
+.wb-canvas.wb-hand .wb-card { cursor: grab; }
+.wb-canvas.wb-panning .wb-card { cursor: grabbing; }
+
+/* A group's options, beside the rail. It closes with its X, Esc, the group's button, or a
+   choice; nothing is typed in it. */
+.wb-fly {
+  position: absolute;
+  z-index: 48;
+  width: min(340px, calc(100% - 90px));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 14px;
+  background: #121418;
+  border: 1px solid #3a3f47;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+  color: #d9dde3;
+  overflow: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.wb-fly[hidden] { display: none; }
+.wb-fly-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-left: 6px; }
+.wb-fly-title { color: #eef1f4; font-size: 1.02rem; }
+.wb-fly-list { display: flex; flex-direction: column; gap: 4px; }
+.wb-fly-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 50px;
+  padding-block: 6px;
+  border: 0;
+  background: #1c2026;
+  color: #e6e9ed;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* Pointed at or reached by keys: a clear amber, not a shade of grey (an outline or an inset
+   ring would be cut at the hexagon's points, so the fill carries it). */
+.wb-fly-item:hover, .wb-fly-item:focus-visible { background: color-mix(in srgb, var(--ob-yellow) 26%, #1c2026); color: #fff; outline: none; }
+.wb-fly-item:not(.on):hover .wb-fly-ico, .wb-fly-item:not(.on):focus-visible .wb-fly-ico { color: var(--ob-yellow); }
+.wb-fly-item.on { background: var(--ob-yellow); color: var(--bz-accent-ink); }
+.wb-fly-ico { flex: 0 0 auto; width: 24px; height: 24px; }
+.wb-fly-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.wb-fly-txt strong { color: inherit; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-fly-txt span { color: #aab0b8; font-size: 0.82rem; line-height: 1.35; }
+.wb-fly-item:hover .wb-fly-txt span, .wb-fly-item:focus-visible .wb-fly-txt span { color: #d0d5db; }
+.wb-fly-item.on .wb-fly-txt span { color: #3b3200; }
+.wb-fly-key {
+  flex: 0 0 auto; padding: 4px 7px; border-radius: 6px; background: #2c313a; color: #f2f4f6;
+  font: 700 0.8rem/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.wb-fly-item.on .wb-fly-key { background: rgba(0, 0, 0, 0.16); color: var(--bz-accent-ink); }
+/* The Draw group's options are a name each: two to a row. `minmax(0, 1fr)` so a long name
+   never widens a column past the list (room 13880: at 1280 the two tracks measured 131 and
+   245 and the second ran off the list's right edge). */
+.wb-fly-tight .wb-fly-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wb-fly-tight .wb-fly-item { min-height: 46px; gap: 8px; min-width: 0; }
+.wb-fly-tight .wb-fly-ico { width: 20px; height: 20px; }
+/* One to a row when two cannot carry the longest name whole — a name is never cut. */
+.wb-fly-one .wb-fly-list { display: flex; flex-direction: column; }
+.wb-fly-one .wb-fly-item { min-width: 0; }
+/* Even one to a row cannot hold it (a phone narrower than any the walk covered, a wider system
+   font): the name wraps onto a second line rather than shrinking to an ellipsis. Wrapped names
+   are set a touch smaller and closer so the list still ends above the zoom controls. */
+.wb-fly-wrap .wb-fly-txt strong { white-space: normal; overflow: visible; text-overflow: clip; font-size: 0.95rem; line-height: 1.15; }
+.wb-fly-wrap .wb-fly-item { min-height: 34px; }
+.wb-fly-dense.wb-fly-wrap .wb-fly-item { min-height: 24px; padding-block: 0; }
+/* A short window: the options' names alone (whiteboard.js fitFly), so none is out of sight. */
+.wb-fly-compact { gap: 6px; }
+.wb-fly-compact .wb-fly-txt span { display: none; }
+.wb-fly-compact .wb-fly-item { min-height: 42px; padding-block: 4px; }
+/* Room 13880 (phone QA): at 360x740 the Draw list was 311px of content in a 292px box, so
+   two rows still did not fit. This last step takes the air out; the names stay whole. */
+.wb-fly-dense { padding: 4px; gap: 4px; }
+.wb-fly-dense .wb-fly-head { padding-left: 0; }
+.wb-fly-dense .wb-fly-title { font-size: 0.92rem; }
+.wb-fly-dense .wb-fly-list { gap: 0; }
+.wb-fly-dense .wb-fly-item { min-height: 30px; padding-block: 1px; gap: 6px; }
+/* A phone has no keyboard: the letter badges are decoration there, and at phone widths they are
+   what collided with the names (room 13880: "D key label overlaps Pen"). The icon costs 32px of a
+   192px name column, which is what cut "Words on the drawing" under CI's wider system font, so on
+   a phone it goes once the list is dense — the names are the list. */
+@media (max-width: 760px) {
+  .wb-fly .wb-fly-key { display: none; }
+  .wb-fly-dense .wb-fly-ico { display: none; }
+}
+
+/* An exit: an X alone in its hexagon, 40px, the same on every pop-up of the board. */
+.wb-x {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  min-height: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: #262b33;
+  color: #f2f4f6;
+  cursor: pointer;
+}
+.wb-x:hover, .wb-x:focus-visible { background: var(--ob-yellow); color: var(--bz-accent-ink); outline: none; }
+.wb-x .wb-ico { width: 16px; height: 16px; stroke-width: 2.4; }
+
+/* ── A marked area (the Select group's area tools) and what can be done there ────────── */
+.wb-areasel { position: absolute; overflow: visible; pointer-events: none; z-index: 40; }
+.wb-areasel-under { fill: color-mix(in srgb, var(--bz-accent) 9%, transparent); stroke: rgba(0, 0, 0, 0.7); stroke-width: 4; vector-effect: non-scaling-stroke; }
+.wb-areasel-line { fill: none; stroke: var(--ob-yellow); stroke-width: 2; stroke-dasharray: 8 6; vector-effect: non-scaling-stroke; animation: wbAnts 0.9s linear infinite; }
+@keyframes wbAnts { to { stroke-dashoffset: -28; } }
+@media (prefers-reduced-motion: reduce) { .wb-areasel-line { animation: none; } }
+.wb-areabar {
+  position: absolute;
+  z-index: 47;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: min(780px, calc(100% - 90px));
+  padding: 6px 54px 6px 6px;      /* room on the right for its X */
+  border-radius: 12px;
+  background: #121418;
+  border: 1px solid #3a3f47;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+}
+.wb-areabar[hidden] { display: none; }
+.wb-areabar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; user-select: none; -webkit-user-select: none; }
+.wb-areabar-title { padding: 0 6px 0 8px; color: #eef1f4; font-size: 0.88rem; white-space: nowrap; }
+/* The X always at the top right, where exits are, however the buttons wrap. */
+.wb-areabar-x { position: absolute; top: 6px; right: 6px; }
+.wb-areaask { display: flex; align-items: center; gap: 6px; }
+.wb-areaask[hidden] { display: none; }
+.wb-areaask-in {
+  flex: 1 1 auto; min-width: 0; height: 40px; box-sizing: border-box; padding: 0 12px; border-radius: 10px;
+  border: 1px solid #3a3f47; background: #0e1013; color: #eef1f4; font: inherit; font-size: 1rem;
+}
+.wb-areaask-in:focus { outline: none; border-color: var(--ob-yellow); }
+/* Its buttons keep their words on one line ("Make it" broke into "Make / it", squeezed). */
+.wb-areaask .wb-selbtn { flex: none; white-space: nowrap; }
+
+/* ── Words on the board: text and headings (the Text group) ─────────────────────────── */
+/* As wide as its words (a card at the board's edge was squeezed to 90px, and "Big title" stood
+   as "Big / titl / e"), wrapping only past 560px, and then between words. */
+.wb-card.wb-k-note.wb-words {
+  width: max-content; min-width: 90px; max-width: 560px; padding: 4px 10px;
+  background: transparent; border: 1px dashed transparent; box-shadow: none; color: #f2f2f2;
+}
+.wb-card.wb-words:hover { border-color: #4a515b; }
+.wb-card.wb-words.wb-on, .wb-card.wb-words:focus-visible { border: 1px solid var(--ob-yellow); box-shadow: none; }
+.wb-words-t { margin: 0; color: #f4f5f7; white-space: pre-wrap; overflow-wrap: break-word; }
+.wb-words-text .wb-words-t { font-size: 1.2rem; line-height: 1.45; font-weight: 500; }
+.wb-words-heading .wb-words-t { font-size: 2.2rem; line-height: 1.15; font-weight: 800; letter-spacing: -0.01em; }
+.wb-words-t.wb-empty { color: #9aa1aa; font-style: italic; font-size: 1rem; font-weight: 500; }
+
+/* A picture as wide as it was made (a merged picture, or one made to fill an area): all of it shows. */
+.wb-card.wb-k-image.wb-wide .wb-img { max-height: none; object-fit: contain; }
+
+/* The drawing strip's tools are pictures; the one in use is filled yellow (not an outline
+   that the strip's edge could cut). */
+.wb-sk-tool { width: 38px; height: 38px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.wb-sk-tool .wb-ico { width: 19px; height: 19px; }
+.wb-sk-tool.on, .wb-sk-size.on { border-color: transparent; background: var(--ob-yellow); color: var(--bz-accent-ink); }
+.wb-sk-tool.on:hover, .wb-sk-size.on:hover { background: var(--ob-yellow); color: var(--bz-accent-ink); }
+.wb-sk-size, .wb-sk-act { height: 34px; }
+
+@media (max-width: 760px) {
+  .wb-fly { width: auto; }
+  .wb-areabar { left: 8px !important; right: 8px; max-width: none; }
+  .wb-tool[aria-haspopup="menu"]::after { right: 6px; bottom: 7px; border-left-width: 4px; border-bottom-width: 4px; }
+}
+
+/* ── A chat on the board (kind "ask"; owner, 2026-12-07: "chat as the default") ──────────
+   A question about whatever is joined to it with a line, answered in the card. */
+.wb-card.wb-k-ask { width: 300px; display: flex; flex-direction: column; gap: 6px; border-left: 4px solid var(--ob-yellow); }
+.wb-card.wb-k-ask .wb-ctop { margin-bottom: 0; }
+.wb-ask-about { margin: 0; font-size: 0.8rem; line-height: 1.35; color: var(--ob-muted); word-break: break-word; }
+.wb-ask-log { display: flex; flex-direction: column; gap: 10px; max-height: 240px; overflow-y: auto; padding-right: 2px; user-select: text; cursor: text; }
+.wb-ask-log[hidden] { display: none; }
+.wb-card.wb-k-ask[data-bz-resize][style*="height"] .wb-ask-log { max-height: none; flex: 1 1 auto; min-height: 0; }
+.wb-ask-turn { display: flex; flex-direction: column; }
+.wb-ask-q { align-self: flex-end; max-width: 92%; margin: 0; padding: 6px 10px; border-radius: 12px 12px 4px 12px; background: #2a2f37; color: #f2f2f2; font-size: 0.86rem; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
+.wb-ask-a { margin: 6px 0 0; font-size: 0.86rem; line-height: 1.5; color: #d9dde3; white-space: pre-wrap; word-break: break-word; }
+.wb-ask-a.wb-ask-wait { color: var(--ob-muted); font-style: italic; }
+.wb-ask-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.wb-ask-file { color: var(--bzag-text, var(--bz-accent)); font-size: 0.8rem; }
+.wb-ask-pic img { display: block; width: 88px; height: 66px; object-fit: cover; border-radius: 6px; background: #0e0f12; }
+.wb-ask-form { display: flex; flex-direction: column; gap: 6px; }
+.wb-ask-in { width: 100%; box-sizing: border-box; min-height: 2.7em; max-height: 9em; resize: none; padding: 7px 9px; border-radius: 9px; border: 1px solid #3a3f47; background: #0d0f12; color: #fff; font: inherit; font-size: 0.88rem; line-height: 1.4; user-select: text; }
+.wb-ask-in:focus { outline: none; border-color: var(--ob-yellow); }
+.wb-ask-row { display: flex; align-items: center; gap: 6px; }
+.wb-ask-row .wb-selbtn { height: 30px; font-size: 0.82rem; }
+.wb-ask-alt { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font-size: 0.78rem; color: var(--ob-muted); }
+.wb-ask-turninto, .wb-fr-old { min-height: 0; height: 24px; padding: 0 6px; border: 0; background: transparent; color: var(--ob-muted); font: inherit; font-size: 0.78rem; text-decoration: underline; cursor: pointer; }
+.wb-ask-turninto:hover, .wb-ask-turninto:focus-visible, .wb-fr-old:hover, .wb-fr-old:focus-visible { color: #fff; outline: none; }
+
+/* ── An animation from frames (kind "frames"; owner, 2026-12-07: "before and after … add a step
+   midway through"). Before → After, a + between two frames, each drawn or uploaded. */
+.wb-card.wb-k-frames { display: flex; flex-direction: column; gap: 8px; border-left: 4px solid var(--ob-out); }
+.wb-card.wb-k-frames .wb-ctop { margin-bottom: 0; }
+.wb-fr-strip { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; }
+.wb-fr-slot { position: relative; flex: 0 0 140px; width: 140px; display: flex; flex-direction: column; gap: 4px; }
+.wb-fr-name { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ob-muted); }
+.wb-fr-face { position: relative; height: 104px; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 8px; border: 1px dashed #4a505a; background: #0d0f12; }
+.wb-fr-full .wb-fr-face { border-style: solid; border-color: #3a3f47; background: #fff; }
+.wb-fr-img { width: 100%; height: 100%; object-fit: contain; }
+.wb-fr-tag { position: absolute; left: 4px; top: 4px; padding: 1px 6px; border-radius: 999px; background: rgba(0, 0, 0, 0.66); color: #fff; font-size: 0.64rem; }
+.wb-fr-busy, .wb-fr-bad { position: absolute; left: 4px; right: 4px; bottom: 4px; padding: 3px 6px; border-radius: 6px; background: rgba(0, 0, 0, 0.78); color: #fff; font-size: 0.7rem; line-height: 1.3; }
+.wb-fr-bad { color: #ffc2c2; }
+.wb-fr-working .wb-fr-face { border-color: var(--ob-yellow); animation: wbFrPulse 1.4s ease-in-out infinite; }
+@keyframes wbFrPulse { 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--bz-accent) 45%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .wb-fr-working .wb-fr-face { animation: none; } }
+.wb-fr-over .wb-fr-face { border-style: solid; border-color: var(--ob-yellow); }
+.wb-fr-tools { display: flex; flex-wrap: wrap; gap: 3px; }
+.wb-fr-btn, .wb-fr-chip, .wb-fr-add {
+  min-height: 0; height: 24px; padding: 0 8px; border: 1px solid #3a3f47; background: #1c2026; color: #e6e9ed;
+  font: inherit; font-size: 0.74rem; font-weight: 600; cursor: pointer;
+}
+.wb-fr-btn:hover, .wb-fr-btn:focus-visible, .wb-fr-chip:hover, .wb-fr-chip:focus-visible, .wb-fr-add:hover, .wb-fr-add:focus-visible { border-color: var(--ob-yellow); color: #fff; outline: none; }
+.wb-fr-btn:disabled, .wb-fr-chip:disabled, .wb-fr-add:disabled { opacity: 0.5; cursor: default; }
+.wb-fr-btn.wb-fr-make { border-color: var(--ob-yellow); background: var(--ob-yellow); color: var(--bz-accent-ink); }
+.wb-fr-add { flex: 0 0 28px; width: 28px; height: 28px; padding: 0; margin-top: 52px; display: inline-flex; align-items: center; justify-content: center; }
+.wb-fr-add .wb-ico { width: 14px; height: 14px; }
+.wb-fr-opts { display: flex; flex-wrap: wrap; gap: 4px; }
+.wb-fr-chip { height: 26px; padding: 0 10px; background: transparent; color: #c4c9d0; font-weight: 500; }
+.wb-fr-chip.on { border-color: var(--ob-yellow); background: color-mix(in srgb, var(--bz-accent) 22%, #1c2026); color: #fff; }
+.wb-fr-act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wb-fr-say { font-size: 0.8rem; color: var(--ob-muted); }
+
+/* The drawing pad for one frame: a big sheet over the board, the frame before showing faintly under it. */
+.wb-fpad {
+  position: absolute; z-index: 60; left: 66px; right: 12px; top: 10px; bottom: 10px;
+  display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px;
+  background: #121418; border: 1px solid #3a3f47; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.6); outline: none;
+}
+.wb-fpad-head { display: flex; align-items: center; gap: 10px; color: #eef1f4; }
+.wb-fpad-head strong { flex: 0 0 auto; }
+.wb-fpad-warn { flex: 1 1 auto; font-size: 0.82rem; color: var(--bzag-text, var(--bz-accent)); }
+.wb-fpad-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.wb-fpad-room { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.wb-fpad-stage { position: relative; background: #fff; border-radius: 8px; overflow: hidden; touch-action: none; box-shadow: 0 0 0 1px #3a3f47; }
+.wb-fpad-onion, .wb-fpad-cv, .wb-fpad-live { position: absolute; inset: 0; width: 100%; height: 100%; }
+.wb-fpad-onion { object-fit: contain; opacity: 0.3; pointer-events: none; }
+.wb-fpad-onion[hidden] { display: none; }
+.wb-fpad-live { cursor: crosshair; }
+.wb-fpad-foot { display: flex; align-items: center; gap: 8px; }
+.wb-fpad-words { flex: 1 1 auto; min-width: 0; height: 36px; padding: 0 10px; border-radius: 9px; border: 1px solid #3a3f47; background: #0d0f12; color: #fff; font: inherit; font-size: 0.88rem; }
+.wb-fpad-words:focus { outline: none; border-color: var(--ob-yellow); }
+.wb-fpad-onionbtn.on { border-color: var(--ob-yellow); color: var(--bzag-text, var(--bz-accent)); }
+@media (max-width: 760px) { .wb-fpad { left: 8px; right: 8px; top: 8px; bottom: 8px; } }
+
+/* The right-click menu: what can be done there (a plain menu, nothing typed in it). */
+.wb-menu {
+  position: absolute; z-index: 62; min-width: 220px; padding: 6px; display: flex; flex-direction: column;
+  border-radius: 12px; background: #121418; border: 1px solid #3a3f47; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+}
+.wb-menu[hidden] { display: none; }
+.wb-menu-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 0; height: 32px; padding: 0 10px;
+  border: 0; background: transparent; color: #e6e9ed; font: inherit; font-size: 0.86rem; text-align: left; cursor: pointer;
+}
+.wb-menu-item:hover, .wb-menu-item:focus-visible { background: #262b33; color: #fff; outline: none; }
+.wb-menu-item kbd { font: 600 11px/1.6 system-ui, sans-serif; color: var(--ob-muted); }
+.wb-menu-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 2px 4px 10px; color: var(--ob-muted); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+.wb-menu-x { width: 28px; height: 28px; min-height: 0; padding: 0; border: 0; background: transparent; color: #d9dde3; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.wb-menu-x .wb-ico { width: 14px; height: 14px; stroke-width: 2.4; }
+.wb-menu-x:hover, .wb-menu-x:focus-visible { background: var(--ob-yellow); color: var(--bz-accent-ink); outline: none; }
+.wb-menu-item:disabled { opacity: 0.45; cursor: default; }
+
+/* Undo and Redo at the front of the zoom bar. */
+.wb-zbtn.wb-zsep { margin-right: 6px; }
+.wb-zbtn:disabled { opacity: 0.4; cursor: default; }
+.wb-zbtn:disabled:hover { background: transparent; color: #d9dde3; }
+.wb-keylist { width: 340px; }
+
+/* Undo and Redo on a phone: at the end of the tool row (the zoom bar there has no room for them). */
+/* Its look is set at every size: shapes.js reads a button's border once, when it appears. */
+.wb-railundo {
+  display: none; align-items: center; justify-content: center; width: 32px; height: 32px;
+  min-height: 0; padding: 0; border: 0; background: transparent; color: #d9dde3; cursor: pointer;
+}
+.wb-railundo .wb-ico { width: 18px; height: 18px; }
+.wb-railundo:hover, .wb-railundo:focus-visible { background: color-mix(in srgb, var(--ob-yellow) 26%, #121418); color: #fff; outline: none; }
+.wb-railundo:disabled { opacity: 0.4; cursor: default; background: transparent; }
+@media (max-width: 760px) {
+  .wb-zoom .wb-zbtn[aria-label^="Undo"], .wb-zoom .wb-zbtn[aria-label^="Redo"] { display: none; }
+  .wb-railundo { display: inline-flex; }
+}
+
+/* ── A video book's player on the board (whiteboard.js fillVideoBook, videobook.js) ── */
+/* Square corners, like everything BeeZilla draws now (owner, 2026-12-16). */
+.wb-card.wb-k-videobook { width: 520px; border-left: 4px solid var(--bz-accent, #FFC107); border-radius: 0; }
+.wb-vb-player { margin-top: 8px; background: #000; border-radius: 0; overflow: hidden; }
+.wb-vb-player canvas { display: block; width: 100%; height: auto; border-radius: 0; }
+.wb-vb-note { margin: 0; padding: 18px 12px; color: #9A9A9A; font-size: 0.85rem; text-align: center; }
+.wb-vb-status { margin: 8px 0 0; color: #D6D6D6; font-size: 0.82rem; line-height: 1.4; }
+.wb-vb-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.wb-vb-acts .wb-open { border-radius: 0; }

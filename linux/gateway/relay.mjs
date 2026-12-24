@@ -14,7 +14,7 @@ function safeSegment(segment) {
   // An upstream may decode more than once before routing. Bound the work and
   // reject ambiguous escapes rather than letting its parser choose the path.
   for (let depth = 0; depth < 8; depth++) {
-    if (segment === "." || segment === ".." || /[;\/\\\x00-\x20\x7f]/.test(segment)) return false;
+    if (segment === "." || segment === ".." || /[;/\\\x00-\x20\x7f]/.test(segment)) return false;
     if (!segment.includes("%")) return true;
     try { segment = decodeURIComponent(segment); } catch { return false; }
   }

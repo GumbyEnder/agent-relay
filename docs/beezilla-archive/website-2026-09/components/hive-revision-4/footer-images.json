@@ -1,0 +1,72 @@
+[
+  {
+    "id": "r1-A",
+    "code": "R1 \u00b7 8A",
+    "src": "/brand/options/8A.webp",
+    "width": 1983,
+    "height": 793
+  },
+  {
+    "id": "r1-B",
+    "code": "R1 \u00b7 8B",
+    "src": "/brand/options/8B.webp",
+    "width": 1983,
+    "height": 793
+  },
+  {
+    "id": "r1-C",
+    "code": "R1 \u00b7 8C",
+    "src": "/brand/options/8C.webp",
+    "width": 2159,
+    "height": 728
+  },
+  {
+    "id": "r1-D",
+    "code": "R1 \u00b7 8D",
+    "src": "/brand/options/8D.webp",
+    "width": 1983,
+    "height": 793
+  },
+  {
+    "id": "r1-E",
+    "code": "R1 \u00b7 8E",
+    "src": "/brand/options/8E.webp",
+    "width": 2048,
+    "height": 768
+  },
+  {
+    "id": "r1-F",
+    "code": "R1 \u00b7 8F",
+    "src": "/brand/options/8F.webp",
+    "width": 2017,
+    "height": 780
+  },
+  {
+    "id": "r1-G",
+    "code": "R1 \u00b7 8G",
+    "src": "/brand/options/8G.webp",
+    "width": 2170,
+    "height": 725
+  },
+  {
+    "id": "r1-H",
+    "code": "R1 \u00b7 8H",
+    "src": "/brand/options/8H.webp",
+    "width": 2056,
+    "height": 765
+  },
+  {
+    "id": "r1-I",
+    "code": "R1 \u00b7 8I",
+    "src": "/brand/options/8I.webp",
+    "width": 1983,
+    "height": 793
+  },
+  {
+    "id": "r1-J",
+    "code": "R1 \u00b7 8J",
+    "src": "/brand/options/8J.webp",
+    "width": 1983,
+    "height": 793
+  }
+]

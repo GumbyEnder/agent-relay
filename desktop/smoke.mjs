@@ -14,13 +14,20 @@
  *   2. /buzzy/talk renders (it contains #chatInput)
  *   3. /buzzy/capabilities answers with a JSON tool list
  *
+ * Then, with the installed program itself, smoke-features.mjs uses BeeZilla from its first start to
+ * its last, and smoke-window.mjs opens the window and looks at it. Both run, whatever the first says.
+ *
  * Exit codes: 0 pass, 1 failure (with the reason), 2 could not even start.
  */
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import * as nodeModule from "node:module";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connect } from "node:net";
+import { packagedApp } from "./smoke-kit.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CANDIDATES = [
@@ -28,6 +35,11 @@ const CANDIDATES = [
   join(ROOT, "dist-desktop/win-unpacked/resources/app"),
   join(ROOT, "dist-desktop/linux-unpacked/resources/app"),
   join(ROOT, "dist-desktop/mac/BeeZilla.app/Contents/Resources/app"),
+  join(ROOT, "dist-desktop/mac-arm64/BeeZilla.app/Contents/Resources/app"),
+  // `desktop/dist.mjs stage` writes to desktop/stage, not <repo>/stage. Both are
+  // tried because the packaging output has moved once already and a smoke that
+  // silently reports "nothing to test" (exit 2) reads exactly like a pass in CI.
+  join(ROOT, "desktop/stage/app"),
   join(ROOT, "stage/app"),
 ].filter(Boolean);
 
@@ -38,7 +50,7 @@ if (!APP) {
 }
 
 const PORT = Number(process.env.SMOKE_PORT || 7599);
-const TOKEN = process.env.SMOKE_TOKEN || "smoke-token";
+const TOKEN = process.env.SMOKE_TOKEN || randomUUID();
 
 const reachable = (port, host = "127.0.0.1") =>
   new Promise((done) => {
@@ -50,9 +62,43 @@ const reachable = (port, host = "127.0.0.1") =>
     sock.once("error", () => finish(false));
   });
 
-const fail = (msg) => { console.error(`FAIL  ${msg}`); console.error(`smoke: app dir ${APP}`); process.exit(1); };
+let child;
+let smokeData;
+const stop = (code) => {
+  const finish = () => {
+    if (smokeData) {
+      try { rmSync(smokeData, { recursive: true, force: true, maxRetries: 3 }); }
+      catch { console.error("smoke: could not clean up the temporary fixture"); }
+    }
+    process.exit(code);
+  };
+  if (!child || child.exitCode !== null || child.signalCode !== null) return finish();
+  if (code !== 0) { child.kill("SIGKILL"); return finish(); }
+  child.once("exit", finish);
+  child.kill("SIGTERM");
+  setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }, 1500).unref();
+};
 
-const child = spawn(process.execPath, [".output/server/index.mjs"], {
+const fail = (msg) => { console.error(`FAIL  ${msg}`); console.error(`smoke: app dir ${APP}`); stop(1); };
+
+// When run from a source checkout on modern Node, exercise the embedded
+// database itself, including a forced rollback. Packaged-only smoke runs
+// still check the same behavior through the authenticated loopback API.
+const storageTest = join(ROOT, "scripts/test-desktop-graph-history.mjs");
+if (typeof nodeModule.registerHooks === "function" && existsSync(storageTest) &&
+    existsSync(join(ROOT, "src/lib/buzzy/graphs.ts")) &&
+    existsSync(join(ROOT, "node_modules/@electric-sql/pglite"))) {
+  const store = spawnSync(process.execPath, ["--experimental-strip-types", storageTest], {
+    cwd: ROOT, stdio: "inherit", timeout: 120_000,
+  });
+  if (store.status !== 0) fail("the embedded graph history regression failed");
+} else {
+  console.log("SKIP  source graph regression: requires Node module hooks and a checkout with PGlite");
+}
+
+if (await reachable(PORT)) fail("the smoke-test port is already occupied");
+smokeData = mkdtempSync(join(tmpdir(), "bz-smoke-"));
+child = spawn(process.execPath, [".output/server/index.mjs"], {
   cwd: APP,
   env: {
     ...process.env,
@@ -61,7 +107,9 @@ const child = spawn(process.execPath, [".output/server/index.mjs"], {
     NODE_ENV: "production",
     BZ_RUNTIME: "local",
     BZ_RUNTIME_TOKEN: TOKEN,
-    BZ_DATA_DIR: join(APP, ".smoke-data"),
+    BZ_DATA_DIR: smokeData,
+    BZ_LOCAL_TOKEN: TOKEN,
+    DATABASE_URL: "",
     BZ_LOCAL_OWNER_NAME: "Smoke Test",
     BZ_LOCAL_OWNER_EMAIL: "smoke@example.invalid",
   },
@@ -71,12 +119,6 @@ const child = spawn(process.execPath, [".output/server/index.mjs"], {
 let output = "";
 child.stdout.on("data", (b) => { output += String(b); });
 child.stderr.on("data", (b) => { output += String(b); });
-
-const stop = (code) => {
-  try { child.kill("SIGTERM"); } catch { /* already gone */ }
-  setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }, 1500).unref();
-  process.exit(code);
-};
 
 // 60 s: the first boot also runs every migration.
 const deadline = Date.now() + 60_000;
@@ -96,6 +138,7 @@ if (!up) {
 
 const get = async (path) => {
   const res = await fetch(`http://127.0.0.1:${PORT}${path}`, {
+    redirect: "error",
     headers: { Authorization: `Bearer ${TOKEN}` },
     signal: AbortSignal.timeout(20_000),
   });
@@ -122,6 +165,36 @@ try {
   console.log(`PASS  /api/buzzy/capabilities: ${parsed.tools.length} tools, ${parsed.capabilities.length} capabilities`);
   ok++;
 
+  // Exercise the packaged, authenticated graph API on disposable data only.
+  // This fixture never calls /run, a provider or an approval endpoint.
+  const saveDraft = async (title, id) => {
+    const r = await fetch(`http://127.0.0.1:${PORT}/api/buzzy/graphs`, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000),
+      headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title, id, nodes: [{ key: "a", kind: "gate" }, { key: "b", kind: "review" }],
+        edges: [{ from: "a", to: "b", kind: "gate" }],
+      }),
+    });
+    if (!r.ok) fail(`saving a local workflow returned ${r.status}`);
+    return r.json();
+  };
+  const first = await saveDraft("Smoke draft one");
+  if (!first.ok || !/^graph_[a-z0-9]+$/.test(first.id) || first.version !== 1) fail("first draft was not saved");
+  const second = await saveDraft("Smoke draft two", first.id);
+  if (!second.ok || second.id !== first.id || second.version !== 2) fail("second draft was not saved");
+  const route = "/api/buzzy/graphs/" + first.id;
+  const history = JSON.parse((await get(route + "/revisions")).body);
+  const prior = JSON.parse((await get(route + "/revisions/1")).body);
+  const head = JSON.parse((await get(route)).body).graph;
+  if (!history.ok || history.revisions.map(r => r.revision).join(",") !== "2,1" ||
+      !prior.ok || prior.spec.title !== "Smoke draft one" || prior.spec.nodes[0].kind !== "gate" ||
+      head.title !== "Smoke draft two" || head.edges[0].kind !== "gate") {
+    fail("workflow history did not preserve the old draft and the current gate");
+  }
+  console.log("PASS  desktop graph history: two revisions, gate intact");
+  ok++;
+
   const lib = await get("/buzzy/library");
   if (lib.status !== 200) fail(`/buzzy/library -> ${lib.status}`);
   console.log(`PASS  /buzzy/library 200`);
@@ -133,19 +206,17 @@ try {
   // mattered: a different order (Capabilities before Sketch), different words
   // ("Capabilities", "Honey Drops"), Library opening a new tab, and a literal
   // "Sign in" for a signed-in reader.
-  const NAV_ORDER = [
-    ["talk", "Talk"],
-    ["library", "Library"],
-    ["memory", "Memory"],
-    ["experts", "Experts"],
-    ["recipes", "Recipes"],
-    ["sketch", "Sketch"],
-    ["studio", "Music studio"],
-    ["capabilities", "What BeeZilla can do"],
-    ["download", "Download"],
-    ["wallet", "Honey"],
-    ["publish", "Publish"],
-  ];
+  // Read the order from the row's own source of truth, not a copy of it. This
+  // list was hard-coded and had silently drifted — it was missing "orchestrate"
+  // while the served row (and nav.js) carried twelve links, so the smoke failed
+  // on a correct build. A copy of a canonical list is a bug with a delay fuse.
+  const navSrc = readFileSync(join(APP, "public/buzzy/nav.js"), "utf8");
+  const linksAt = navSrc.indexOf("var LINKS = [");
+  const linksBlock = linksAt === -1 ? "" : navSrc.slice(linksAt, navSrc.indexOf("];", linksAt));
+  const NAV_ORDER = [...linksBlock.matchAll(/\{ id: "([^"]+)", href: "[^"]*", label: "([^"]+)"/g)].map(
+    (m) => [m[1], m[2]],
+  ).filter(([id]) => id !== "download"); // the installer's page is for people without the app
+  if (NAV_ORDER.length < 5) fail(`nav.js LINKS did not parse (${NAV_ORDER.length} entries)`);
   const row = talk.body.slice(talk.body.indexOf('<nav id="bzNav"'));
   const rowEnd = row.indexOf("</nav>");
   const served = row.slice(0, rowEnd === -1 ? row.length : rowEnd);
@@ -175,6 +246,7 @@ try {
     const page = await get(href);
     if (page.status !== 200) fail(`#bzNav link ${id} → ${href} answered ${page.status}`);
     if (!page.body.includes('id="bzNav"')) fail(`${href} rendered without the nav`);
+    if (id === "planner" && !page.body.includes('data-bz-active="planner"')) fail("Planner route served the wrong page");
   }
   console.log(`PASS  every #bzNav link answers 200 and carries the nav`);
   ok++;
@@ -182,5 +254,60 @@ try {
   fail(`threw: ${err?.message ?? err}`);
 }
 
-console.log(`\nsmoke: ${ok}/6 checks passed against ${APP}`);
+// The installer leaves node_modules out, so whatever the server imports by name has to be in the
+// bundle or in Node itself. A missing one shows only when somebody first uses that feature.
+{
+  const server = join(APP, ".output/server");
+  const missing = new Set();
+  for (const f of readdirSync(server, { recursive: true }).map(String).filter((f) => /\.m?js$/.test(f))) {
+    const text = readFileSync(join(server, f), "utf8");
+    const from = nodeModule.createRequire(join(server, f));
+    for (const m of text.matchAll(/^(?:import|export)\s[^"'\n;]*?from\s*["']([^"'./][^"']*)["']|^import\s*["']([^"'./][^"']*)["']|\bimport\(["']([^"'./][^"']*)["']\)/gm)) {
+      const name = m[1] ?? m[2] ?? m[3];
+      if (nodeModule.isBuiltin(name) || name.startsWith("#")) continue;
+      try { from.resolve(name); } catch (err) { if (err.code === "MODULE_NOT_FOUND") missing.add(`${name} (${f})`); }
+    }
+  }
+  if (missing.size) fail(`the installed server imports what it doesn't carry: ${[...missing].join(", ")}`);
+  console.log("PASS  everything the server imports by name is inside the app");
+  ok++;
+}
+
+console.log(`\nsmoke: ${ok}/8 checks passed against ${APP}`);
+
+// The two below start the app themselves, on folders of their own.
+await new Promise((gone) => {
+  if (child.exitCode !== null || child.signalCode !== null) return gone();
+  child.once("exit", gone);
+  child.kill("SIGTERM");
+  setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }, 3000).unref();
+});
+const installed = packagedApp();
+const program = installed?.app === APP ? installed.program : null;
+const run = (script, bin, arg, env, minutes) => {
+  console.log(`\n${script}`);
+  const r = spawnSync(bin, [join(ROOT, "desktop", script), arg], { cwd: ROOT, stdio: "inherit", timeout: minutes * 60_000, killSignal: "SIGKILL", env: { ...process.env, ...env } });
+  if (r.error?.code === "ETIMEDOUT") console.error(`FAIL  ${script} was still going after ${minutes} minutes`);
+  return r.status === 0;
+};
+const bad = [];
+// Under the installed program's own Node when there is one: that is what runs the runtime for a person.
+if (!run("smoke-features.mjs", program ?? process.execPath, APP, program ? { ELECTRON_RUN_AS_NODE: "1" } : {}, 4)) bad.push("smoke-features");
+if (program) {
+  if (!run("smoke-window.mjs", process.execPath, program, {}, 4)) bad.push("smoke-window");
+} else if (process.env.CI) {
+  console.error("FAIL  the packaged program was not found, so its window was not opened");
+  bad.push("smoke-window");
+} else {
+  console.log("SKIP  smoke-window: only the staged runtime is here, not the packaged program, so NO window was opened");
+}
+// The desktop line's own suites, where the checkout, its build and Electron are all at hand. Left
+// out: the two that talk to the real beezilla.net and to a real search account.
+if (process.env.CI) {
+  console.log("\nrun-local-suites.mjs");
+  const suites = ["local runtime", "cli", "orphans", "supervisor", "settings", "first run", "inference", "expiry", "search credentials", "search managed", "search reconnect", "recipe"];
+  const r = spawnSync("xvfb-run", ["-a", process.execPath, join(ROOT, "scripts/run-local-suites.mjs"), ...suites], { cwd: ROOT, stdio: "inherit", timeout: 12 * 60_000, killSignal: "SIGKILL" });
+  if (r.status !== 0) bad.push("the desktop suites");
+}
+if (bad.length) fail(`${bad.join(" and ")} did not pass`);
 stop(0);

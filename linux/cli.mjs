@@ -511,10 +511,13 @@ async function backup(file, includeSecrets) {
       failure = err;
       throw err;
     } finally {
+      // The start's own failure is what the person must hear, with the backup's failure in front of it.
+      /* eslint-disable no-unsafe-finally */
       try { await control("start"); } catch (err) {
         if (failure) throw new Error(failure.message + " " + err.message);
         throw new Error(err.message + " The backup is at " + name + ".");
       }
+      /* eslint-enable no-unsafe-finally */
     }
   } finally {
     const stat = fstatSync(fd);
@@ -523,6 +526,7 @@ async function backup(file, includeSecrets) {
       try {
         const current = lstatSync(name);
         if (stat.dev === current.dev && stat.ino === current.ino) rmSync(name);
+      // eslint-disable-next-line no-unsafe-finally
       } catch (err) { if (err.code !== "ENOENT") throw err; }
     }
     // If stop itself fails, the archive is untouched and no start was issued.

@@ -45,7 +45,8 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Typecheck
-        run: npx tsc -p tsconfig.json --noEmit
+        # Through npm: it first puts src/lib/private in place (stubs without the marketplace).
+        run: npm run typecheck
 
       - name: Build runtime
         run: npm run build

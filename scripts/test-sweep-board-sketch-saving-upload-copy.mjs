@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+const s=readFileSync(process.env.BOARD_SOURCE || 'public/buzzy/whiteboard.js','utf8');
+const code=s.slice(s.indexOf('    function duplicateSelected()'),s.indexOf('    // ── Create recipe from the selection'));
+let message=''; const state={cards:[{id:'1',state:'running',body:'Adding to your Library…',x:0,y:0}],links:[]};
+const ctx=vm.createContext({state,selected:{1:true},CHAT_ID:'chat',snapshot(){},uid(){return '2'},renderCard(){},drawLinks(){},paintSelection(){},refreshHint(){},persist(){},say(s){message=s}});
+vm.runInContext(code,ctx);ctx.duplicateSelected();
+assert.equal(state.cards.length,1);assert.match(message,/wait|finish/i);
+console.log('uploading card cannot be duplicated prematurely');
+state.cards[0].state=''; state.cards[0].body=''; state.cards[0].url='/api/buzzy/assets/finished';
+ctx.duplicateSelected(); assert.equal(state.cards.length,2);assert.equal(state.cards[1].url,state.cards[0].url);assert.equal(state.cards[1].state,'');
+console.log('duplication succeeds after upload finishes');

@@ -22,6 +22,7 @@ export function BoardColumn({
   boardNameById = {},
   collapsed = false,
   onToggleCollapse,
+  hint,
 }: {
   columnId: MissionColumn;
   missions: Mission[];
@@ -42,6 +43,12 @@ export function BoardColumn({
   /** Empty-column auto-collapse rail (KANBAN-A2) */
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+  /**
+   * Header subtitle override. The Inbox lane merges ready cards (KANBAN-A1),
+   * so the static "Untriaged missions" can be false; the caller passes a hint
+   * that describes what the lane actually holds. See `laneHint`.
+   */
+  hint?: string;
 }) {
   const meta = COLUMNS.find((c) => c.id === columnId)!;
   const agentMap = Object.fromEntries(agents.map((a) => [a.id, a]));
@@ -148,7 +155,7 @@ export function BoardColumn({
           />
           <div className="min-w-0">
             <h2 className="truncate text-sm font-medium text-fg">{meta.label}</h2>
-            <p className="truncate text-[11px] text-fg-subtle">{meta.hint}</p>
+            <p className="truncate text-[11px] text-fg-subtle">{hint ?? meta.hint}</p>
           </div>
         </div>
         <div className="relative flex shrink-0 items-center gap-1" ref={menuRef}>

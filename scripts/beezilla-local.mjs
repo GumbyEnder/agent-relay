@@ -15,7 +15,7 @@
  */
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync, rmSync, readFileSync, copyFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, rmSync, copyFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { homedir, platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -65,7 +65,10 @@ function tcpReachable(port) {
   return new Promise((done) => {
     const sock = connect(port, HOST);
     const finish = (ok) => {
-      try { sock.destroy(); } catch {}
+      // The socket may already be closed by the failing connect; destroying twice is harmless.
+      try { sock.destroy(); } catch {
+        /* already gone */
+      }
       done({ ok });
     };
     sock.setTimeout(1200);
@@ -154,6 +157,11 @@ const child = spawn(process.execPath, [entry], {
     BZ_RUNTIME: "local",
     BZ_DATA_DIR: dir,
     BZ_LOCAL_TOKEN: localToken,
+    // Someone new starts in getting started, once (src/lib/buzzy/gettingStarted.ts isNewHere). "0" switches it off.
+    BZ_SETUP_FIRST_VISIT: (process.env.BZ_SETUP_FIRST_VISIT ?? "").trim() || "1",
+    // The website's plans meter BeeZilla's own accounts, and its gateway still does that for a
+    // connected account. Here nothing is ours to ration: the keys are the person's.
+    BZ_DEFAULT_PLAN: (process.env.BZ_DEFAULT_PLAN ?? "").trim() || "pro",
     ...(search && search.provider === "beezilla"
       ? { BZ_SEARCH_TOKEN: search.token, BZ_SEARCH_GATEWAY_URL: search.gateway }
       : search
@@ -212,7 +220,9 @@ function stop(signal) {
   stopping = true;
   try {
     rmSync(runtimeFile, { force: true });
-  } catch {}
+  } catch {
+    /* the runtime file is best-effort: a stale one only makes the next start wait */
+  }
   child.kill(signal === "SIGINT" ? "SIGINT" : "SIGTERM");
   // PGLite needs a moment to flush; do not SIGKILL on a normal stop.
   setTimeout(() => process.exit(0), 3000).unref();
@@ -225,7 +235,9 @@ for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
 child.on("exit", (code) => {
   try {
     rmSync(runtimeFile, { force: true });
-  } catch {}
+  } catch {
+    /* same as shutdown: best-effort, the path is rebuilt on next boot */
+  }
   process.exit(code ?? 0);
 });
 

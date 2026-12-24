@@ -12,12 +12,11 @@
  * spent, so minting one would hand out a credential that cannot work.
  */
 import { defineEventHandler } from "h3";
-import { handleCapabilityToken } from "./capability-token.server";
-
-const gateway = (process.env.BZ_SEARCH_GATEWAY_URL ?? "").trim().replace(/\/+$/, "");
+import { handleCapabilityToken, searchTarget } from "./capability-token.server";
 
 export default defineEventHandler((event) => {
-  if (!gateway) {
+  const target = searchTarget();
+  if (!target) {
     // Refuse BEFORE auth or minting: there is nowhere to spend the token, so a 401
     // would send the user off to sign in for something that cannot work anyway.
     return new Response(
@@ -29,5 +28,5 @@ export default defineEventHandler((event) => {
       { status: 503, headers: { "content-type": "application/json" } },
     );
   }
-  return handleCapabilityToken(event.req as Request, "search", () => ({ url: gateway }), "search");
+  return handleCapabilityToken(event.req as Request, "search", () => target, "search");
 });

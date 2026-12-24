@@ -54,6 +54,8 @@ export interface Sql {
     text: string,
     params?: unknown[],
   ): Promise<T[]>;
+  /** Run all queries on one connection; commit on success, roll back on throw. */
+  transaction?<T>(fn: (sql: Sql) => Promise<T>): Promise<T>;
 }
 
 /**
@@ -113,10 +115,27 @@ function createNeonSql(): Promise<Sql> {
     types.setTypeParser(OID_DATE, identity);
     types.setTypeParser(OID_INTERVAL, identity);
     const pool = new Pool({ connectionString: databaseUrl });
-    return toSql(async <T>(text: string, params: unknown[]) => {
+    const sql = toSql(async <T>(text: string, params: unknown[]) => {
       const res = await pool.query(text, params);
       return res.rows as T[];
     });
+    sql.transaction = async <T>(fn: (tx: Sql) => Promise<T>): Promise<T> => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const tx = toSql(async <R>(text: string, params: unknown[]) =>
+          (await client.query(text, params)).rows as R[]);
+        const result = await fn(tx);
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+    };
+    return sql;
   })().catch((err) => {
     globalRef.__pgSqlPromise__ = undefined;
     throw err;
@@ -174,6 +193,19 @@ async function loadMigrationFiles(): Promise<Record<string, string>> {
   return {};
 }
 
+// Older Windows disk loads recorded the entire install path. Compare the
+// complete filename (not just its numeric prefix) without rewriting history.
+function migrationFilename(path: string): string {
+  return path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+}
+
+/**
+ * One-off repairs of the website's own board data. In the app they would move a card the person
+ * left under Running back to the inbox, so there they are recorded and not run. They change no
+ * table, so the app's database keeps the same shape.
+ */
+const WEBSITE_REPAIRS = new Set(["0055_stale_sweep_backfill.sql"]);
+
 async function createPgliteSql(): Promise<Sql> {
   // Embedded Postgres, imported on demand so it never loads on the Neon path.
   // One in-memory instance per process, shared across HMR module instances, so
@@ -198,6 +230,9 @@ async function createPgliteSql(): Promise<Sql> {
     throw err;
   });
   const pg = await globalRef.__pgliteInstance__;
+  // The website's clock is UTC, and so is a database made now. One made by an older app kept its
+  // computer's zone as a fixed offset, which shifts days, months and times read as text.
+  if (pgliteDataDir) await pg.exec("set time zone 'UTC'");
 
   // Apply migrations/ (the single schema source) so preview matches production.
   // Under Vite, SQL is inlined via import.meta.glob. Under plain Node/tsx
@@ -209,16 +244,22 @@ async function createPgliteSql(): Promise<Sql> {
     const doneRows = await pg.query<{ name: string }>(
       "select name from _migrations",
     );
-    const done = new Set(doneRows.rows.map((r) => r.name));
+    const done = new Set(doneRows.rows.map((r) => migrationFilename(r.name)));
+    const byName = new Map<string, string>();
     for (const [path, text] of Object.entries(migrations).sort(([a], [b]) =>
       a.localeCompare(b),
     )) {
-      const name = path.split("/").pop() as string;
+      const name = migrationFilename(path);
+      // Validate the entire input before executing even the first new file.
+      if (byName.has(name)) throw new Error(`Duplicate migration filename: ${name}`);
+      byName.set(name, text);
+    }
+    for (const [name, text] of byName) {
       if (done.has(name)) continue;
       // Apply + record atomically (parity with scripts/migrate.mjs) so a failed
       // statement can't leave a file half-applied but untracked.
       await pg.transaction(async (tx) => {
-        await tx.exec(text);
+        if (!isLocalRuntime() || !WEBSITE_REPAIRS.has(name)) await tx.exec(text);
         await tx.query("insert into _migrations (name) values ($1)", [name]);
       });
     }
@@ -229,10 +270,14 @@ async function createPgliteSql(): Promise<Sql> {
   globalRef.__pgliteMigrateChain__ = pass;
   await pass;
 
-  return toSql(async <T>(text: string, params: unknown[]) => {
+  const sql = toSql(async <T>(text: string, params: unknown[]) => {
     const result = await pg.query<T>(text, params);
     return result.rows;
   });
+  sql.transaction = <T>(fn: (tx: Sql) => Promise<T>) =>
+    pg.transaction((tx) => fn(toSql(async <R>(text: string, params: unknown[]) =>
+      (await tx.query<R>(text, params)).rows)));
+  return sql;
 }
 
 let sqlPromise: Promise<Sql> | null = null;

@@ -1,0 +1,2600 @@
+.concept {
+  --black: #000000;
+  --white: #ffffff;
+  --yellow: #ffc400;
+  --gray: #a5a5a5;
+  overflow: clip;
+}
+
+.concept *,
+.concept *::before,
+.concept *::after {
+  box-sizing: border-box;
+}
+
+.concept h1,
+.concept h2,
+.concept p,
+.concept figure {
+  margin: 0;
+}
+
+.concept a:focus-visible {
+  outline: 3px solid var(--yellow);
+  outline-offset: 4px;
+}
+
+.kicker,
+.sceneHeader,
+.coordinate,
+.cue {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.kicker {
+  position: absolute;
+  z-index: 8;
+  top: clamp(4.6rem, 8vw, 7rem);
+  left: max(1.5rem, calc((100vw - 1500px) / 2));
+}
+
+.sceneHeader {
+  position: absolute;
+  z-index: 24;
+  top: clamp(4.5rem, 7vh, 6rem);
+  right: max(1.5rem, calc((100vw - 1500px) / 2));
+  left: max(1.5rem, calc((100vw - 1500px) / 2));
+  display: flex;
+  justify-content: space-between;
+  gap: 2rem;
+}
+
+.sceneHeader span {
+  color: var(--yellow);
+}
+
+.sceneHeader strong {
+  color: var(--gray);
+}
+
+.archivePrologue a,
+.searchlightPrologue a,
+.proofPrologue a,
+.mapPrologue a,
+.corePrologue a,
+.stagePrologue a {
+  display: inline-grid;
+  min-height: 3.75rem;
+  margin-top: 2.4rem;
+  padding: 0.8rem 2rem;
+  background: var(--yellow);
+  color: var(--black);
+  font-family: var(--font-oxanium), sans-serif;
+  font-size: 0.76rem;
+  font-weight: 900;
+  letter-spacing: 0.13em;
+  text-decoration: none;
+  text-transform: uppercase;
+  place-items: center;
+  clip-path: polygon(
+    1.5rem 0,
+    calc(100% - 1.5rem) 0,
+    100% 50%,
+    calc(100% - 1.5rem) 100%,
+    1.5rem 100%,
+    0 50%
+  );
+}
+
+/* 02 — Hex Archive */
+
+.archivePrologue {
+  position: relative;
+  display: grid;
+  min-height: 100svh;
+  padding: clamp(7rem, 12vw, 11rem) max(1.5rem, calc((100vw - 1500px) / 2));
+  align-items: center;
+  overflow: hidden;
+  background: var(--black);
+  color: var(--white);
+  grid-template-columns: minmax(0, 1fr) 220px;
+}
+
+.archiveFrame {
+  position: absolute;
+  inset: 10% -8% -12% 42%;
+  opacity: 0.55;
+  background:
+    linear-gradient(
+        30deg,
+        transparent 48%,
+        rgb(255 255 255 / 0.09) 49% 51%,
+        transparent 52%
+      )
+      0 0 / 92px 160px,
+    linear-gradient(
+        -30deg,
+        transparent 48%,
+        rgb(255 255 255 / 0.09) 49% 51%,
+        transparent 52%
+      )
+      0 0 / 92px 160px;
+  transform: rotate(-8deg);
+}
+
+.archiveFrame::after {
+  position: absolute;
+  top: 32%;
+  left: 28%;
+  width: min(32vw, 460px);
+  aspect-ratio: 1.15;
+  border: 2px solid var(--yellow);
+  box-shadow:
+    0 0 0 1.5rem rgb(255 196 0 / 0.08),
+    0 0 90px rgb(255 196 0 / 0.16);
+  content: '';
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+}
+
+.archivePrologue > div:nth-of-type(2) {
+  position: relative;
+  z-index: 4;
+  max-width: 980px;
+}
+
+.archivePrologue > div > span,
+.searchlightPrologue > div:last-of-type > span,
+.proofPrologue > div:last-of-type > span,
+.mapPrologue > div:last-of-type > span,
+.corePrologue > div:last-of-type > span,
+.stagePrologue > div:last-of-type > span {
+  display: block;
+  margin-bottom: 1.2rem;
+  color: var(--yellow);
+  font-family: var(--font-oxanium), sans-serif;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.archivePrologue h1,
+.searchlightPrologue h1,
+.proofPrologue h1,
+.mapPrologue h1,
+.corePrologue h1,
+.stagePrologue h1 {
+  max-width: 1120px;
+  font-size: clamp(3.6rem, 7.8vw, 8.7rem);
+  font-weight: 790;
+  letter-spacing: -0.065em;
+  line-height: 0.92;
+  text-transform: uppercase;
+}
+
+.archivePrologue ol {
+  position: relative;
+  z-index: 4;
+  display: grid;
+  margin: 0;
+  padding: 0;
+  gap: 0.7rem;
+  counter-reset: archive-order;
+  list-style: none;
+}
+
+.archivePrologue li {
+  display: grid;
+  min-height: 4.4rem;
+  align-items: center;
+  border-block: 1px solid rgb(255 255 255 / 0.24);
+  color: var(--gray);
+  font:
+    800 0.72rem var(--font-geist-mono),
+    monospace;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  counter-increment: archive-order;
+  grid-template-columns: 2.4rem 1fr;
+}
+
+.archivePrologue li::before {
+  color: var(--yellow);
+  content: '0' counter(archive-order);
+}
+
+.archiveNames,
+.archiveVisuals,
+.searchNames,
+.searchVisuals,
+.proofNames,
+.proofVisuals,
+.mapNames,
+.mapVisuals,
+.coreNames,
+.coreVisuals,
+.stageNames,
+.stageVisuals {
+  position: relative;
+}
+
+.archiveNames {
+  --name-progress: 0;
+  height: 760vh;
+  background: var(--black);
+}
+.archiveVisuals {
+  --identity-progress: 0;
+  height: 700vh;
+  background: var(--white);
+}
+
+.archiveNamesSticky,
+.archiveVisualsSticky,
+.searchNamesSticky,
+.searchVisualsSticky,
+.proofNamesSticky,
+.proofVisualsSticky,
+.mapNamesSticky,
+.mapVisualsSticky,
+.coreNamesSticky,
+.coreVisualsSticky,
+.stageNamesSticky,
+.stageVisualsSticky {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  overflow: hidden;
+}
+
+.archiveNamesSticky {
+  background: var(--black);
+  color: var(--white);
+}
+
+.archiveCells {
+  position: absolute;
+  inset: 15vh 2vw 6vh;
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  grid-template-columns: repeat(18, minmax(56px, 1fr));
+  opacity: clamp(0.28, calc(1 - var(--name-progress) * 0.68), 1);
+  transform: scale(calc(1 - var(--name-progress) * 0.24));
+}
+
+.archiveCells > span {
+  display: flex;
+  min-width: 0;
+  aspect-ratio: 1.15;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 0.16rem;
+  padding-inline: 0.2rem;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  background: rgb(255 255 255 / 0.035);
+  color: rgb(255 255 255 / 0.74);
+  font:
+    clamp(0.46rem, 0.48vw, 0.56rem) var(--font-geist-mono),
+    monospace;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+}
+
+.archiveCells i {
+  color: var(--yellow);
+  font-size: 0.34rem;
+  font-style: normal;
+}
+
+.archiveGates {
+  position: absolute;
+  z-index: 10;
+  top: auto;
+  bottom: 1rem;
+  left: 50%;
+  display: grid;
+  width: min(76vw, 980px);
+  gap: 0.55rem;
+  transform: translateX(-50%);
+}
+
+.archiveGates > div {
+  display: grid;
+  min-height: 4.25rem;
+  padding: 0.7rem 1.3rem;
+  align-items: center;
+  border: 1px solid rgb(255 196 0 / 0.7);
+  background: rgb(0 0 0 / 0.9);
+  opacity: clamp(0, calc(var(--name-progress) * 11 - var(--gate) * 0.75), 1);
+  transform: scaleX(clamp(0.18, calc(1 - var(--name-progress) * 0.1), 1));
+  grid-template-columns: 3rem 1fr auto;
+  clip-path: polygon(
+    1.5rem 0,
+    calc(100% - 1.5rem) 0,
+    100% 50%,
+    calc(100% - 1.5rem) 100%,
+    1.5rem 100%,
+    0 50%
+  );
+}
+
+.archiveGates b {
+  color: var(--yellow);
+  font:
+    0.62rem var(--font-geist-mono),
+    monospace;
+}
+.archiveGates span {
+  font:
+    800 0.92rem var(--font-oxanium),
+    sans-serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.archiveGates small {
+  color: rgb(255 255 255 / 0.72);
+  font:
+    0.68rem var(--font-geist-mono),
+    monospace;
+}
+
+.archiveCaption,
+.searchStatements,
+.mapNarrative,
+.coreStatements,
+.stageNarrative {
+  position: absolute;
+  z-index: 14;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.archiveCaption p,
+.searchStatements p,
+.mapNarrative p,
+.coreStatements p,
+.stageNarrative p {
+  position: absolute;
+  max-width: 780px;
+  padding: 1rem;
+  font-family: var(--font-oxanium), sans-serif;
+  font-size: clamp(2.4rem, 5.6vw, 6rem);
+  font-weight: 780;
+  letter-spacing: -0.05em;
+  line-height: 0.96;
+  text-align: center;
+  text-transform: uppercase;
+  opacity: 0;
+}
+
+.archiveCaption p,
+.searchStatements p,
+.stageNarrative p {
+  transform: translateY(-6vh);
+}
+
+.stageNarrative p {
+  max-width: 720px;
+  transform: translate(-9vw, -13vh);
+}
+
+.archiveCaption p:nth-child(1),
+.searchStatements p:nth-child(1),
+.mapNarrative p:nth-child(1),
+.coreStatements p:nth-child(1),
+.stageNarrative p:nth-child(1) {
+  opacity: clamp(
+    0,
+    calc(var(--name-progress) * 9 - 0.7),
+    calc(3.8 - var(--name-progress) * 8)
+  );
+}
+.archiveCaption p:nth-child(2),
+.searchStatements p:nth-child(2),
+.mapNarrative p:nth-child(2),
+.coreStatements p:nth-child(2),
+.stageNarrative p:nth-child(2) {
+  opacity: clamp(
+    0,
+    calc(var(--name-progress) * 9 - 3.3),
+    calc(6.5 - var(--name-progress) * 8)
+  );
+}
+.archiveCaption p:nth-child(3),
+.searchStatements p:nth-child(3),
+.mapNarrative p:nth-child(3),
+.coreStatements p:nth-child(3),
+.stageNarrative p:nth-child(3) {
+  opacity: clamp(
+    0,
+    calc(var(--name-progress) * 9 - 6),
+    calc(9 - var(--name-progress) * 8)
+  );
+}
+
+.archiveNameReveal,
+.searchNameReveal,
+.proofNameReveal,
+.mapNameReveal,
+.coreNameReveal,
+.stageNameReveal {
+  position: absolute;
+  z-index: 40;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  padding: 2rem;
+  text-align: center;
+}
+
+.archiveNameReveal {
+  background: var(--black);
+  color: var(--white);
+}
+.archiveNameReveal .trueHex {
+  display: flex;
+  width: min(84vw, 980px);
+  aspect-ratio: 1.9;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  border: 2px solid var(--yellow);
+  background: rgb(255 196 0 / 0.05);
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+}
+
+.archiveNameReveal span,
+.searchNameReveal > span,
+.proofNameReveal > span,
+.mapNameReveal > span,
+.coreNameReveal > span,
+.stageNameReveal > span,
+.archiveIdentityReveal span,
+.daybreakReveal span,
+.proofIdentityReveal span,
+.mapIdentityReveal span,
+.coreIdentityReveal span,
+.stageIdentityReveal span {
+  color: var(--yellow);
+  font:
+    800 0.68rem var(--font-geist-mono),
+    monospace;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.archiveNameReveal h2,
+.searchNameReveal h2,
+.proofNameReveal h2,
+.mapNameReveal h2,
+.coreNameReveal h2,
+.stageNameReveal h2 {
+  margin-top: 0.8rem;
+  color: var(--yellow);
+  font-size: clamp(3.6rem, 10vw, 10.5rem);
+  letter-spacing: -0.07em;
+  line-height: 0.92;
+}
+
+.archiveNameReveal > p,
+.searchNameReveal > p,
+.proofNameReveal > p,
+.mapNameReveal > p,
+.coreNameReveal > p,
+.stageNameReveal > p {
+  margin-top: 1.3rem;
+  font-size: clamp(1rem, 1.5vw, 1.25rem);
+}
+.archiveNameReveal > small,
+.searchNameReveal > small,
+.proofNameReveal > small,
+.mapNameReveal > small,
+.coreNameReveal > small,
+.stageNameReveal > small {
+  position: absolute;
+  bottom: 2rem;
+  color: var(--gray);
+  font-size: 0.68rem;
+}
+
+.archiveVisualsSticky {
+  background:
+    linear-gradient(90deg, rgb(0 0 0 / 0.055) 1px, transparent 1px) 0 0 / 64px
+      64px,
+    linear-gradient(rgb(0 0 0 / 0.055) 1px, transparent 1px) 0 0 / 64px 64px,
+    var(--white);
+  color: var(--black);
+}
+
+.archiveVisualsSticky .sceneHeader strong {
+  color: rgb(0 0 0 / 0.56);
+}
+
+.specimenVault {
+  position: absolute;
+  inset: 16vh 4vw 5vh;
+  display: grid;
+  gap: 1.2rem;
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.specimenVault figure {
+  align-self: center;
+  overflow: hidden;
+  border: 1px solid rgb(0 0 0 / 0.3);
+  background: var(--white);
+  box-shadow: 10px 12px 0 rgb(0 0 0 / 0.08);
+  opacity: clamp(
+    0,
+    calc(var(--identity-progress) * 9 - var(--record) * 1.05),
+    calc(1.4 - var(--identity-progress))
+  );
+  clip-path: polygon(
+    1.4rem 0,
+    calc(100% - 1.4rem) 0,
+    100% 50%,
+    calc(100% - 1.4rem) 100%,
+    1.4rem 100%,
+    0 50%
+  );
+}
+
+.specimenVault figure:nth-child(even) {
+  transform: translateY(10vh);
+}
+.specimenVault img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+  filter: grayscale(1) contrast(1.12);
+}
+.specimenVault figcaption {
+  display: grid;
+  min-height: 4rem;
+  padding: 0.9rem 1.2rem;
+  gap: 0.3rem;
+  background: var(--black);
+  color: var(--white);
+  font:
+    700 0.68rem var(--font-geist-mono),
+    monospace;
+  text-transform: uppercase;
+}
+.specimenVault figcaption span {
+  color: rgb(255 255 255 / 0.68);
+}
+.specimenVault figcaption i {
+  color: var(--yellow);
+  font-style: normal;
+  text-decoration: line-through var(--yellow) 2px;
+}
+
+.archiveIdentityReveal,
+.daybreakReveal,
+.proofIdentityReveal,
+.mapIdentityReveal,
+.coreIdentityReveal,
+.stageIdentityReveal {
+  position: absolute;
+  z-index: 40;
+  inset: 0;
+  display: grid;
+  align-items: center;
+  padding: clamp(5rem, 8vw, 8rem) max(1.5rem, calc((100vw - 1500px) / 2));
+  background: var(--white);
+  color: var(--black);
+  grid-template-columns: minmax(320px, 1fr) minmax(360px, 0.9fr);
+}
+
+.archiveIdentityReveal > div,
+.daybreakReveal > div,
+.proofIdentityReveal > div,
+.mapIdentityReveal > div,
+.coreIdentityReveal > div,
+.stageIdentityReveal > div {
+  position: relative;
+  z-index: 3;
+}
+
+.identityTarget {
+  position: relative;
+  display: flex;
+  width: min(56vw, 800px);
+  min-height: 8rem;
+  margin-top: 1.9rem;
+  align-items: flex-start;
+  padding-top: 0.9rem;
+  border-bottom: 3px solid var(--yellow);
+  color: var(--black);
+  font:
+    850 0.72rem var(--font-oxanium),
+    sans-serif;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.identityTarget::after {
+  position: absolute;
+  right: -0.55rem;
+  bottom: -0.62rem;
+  width: 1.15rem;
+  aspect-ratio: 1.15;
+  background: var(--yellow);
+  box-shadow: 0 0 0 2px var(--black);
+  content: '';
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+}
+
+.archiveIdentityReveal h2,
+.daybreakReveal h2,
+.proofIdentityReveal h2,
+.mapIdentityReveal h2,
+.coreIdentityReveal h2,
+.stageIdentityReveal h2 {
+  margin-top: 1rem;
+  font-size: clamp(3.4rem, 7vw, 7.8rem);
+  letter-spacing: -0.065em;
+  line-height: 0.92;
+  text-transform: uppercase;
+}
+
+.archiveIdentityReveal p,
+.daybreakReveal p,
+.proofIdentityReveal p,
+.mapIdentityReveal p,
+.coreIdentityReveal p,
+.stageIdentityReveal p {
+  max-width: 620px;
+  margin-top: 1.3rem;
+  font-size: clamp(1.1rem, 1.7vw, 1.4rem);
+  line-height: 1.5;
+}
+
+.archiveIdentityReveal img,
+.daybreakReveal img,
+.proofIdentityReveal img,
+.mapIdentityReveal img,
+.coreIdentityReveal img,
+.stageIdentityReveal img {
+  width: min(46vw, 620px);
+  height: min(78vh, 700px);
+  object-fit: contain;
+  justify-self: end;
+}
+
+/* 03 — Searchlight */
+
+.searchlightPrologue {
+  position: relative;
+  display: grid;
+  min-height: 100svh;
+  padding: clamp(7rem, 12vw, 11rem) max(1.5rem, calc((100vw - 1500px) / 2));
+  align-items: center;
+  overflow: hidden;
+  background: var(--black);
+  color: var(--white);
+}
+
+.searchlightPrologue > div:last-of-type {
+  position: relative;
+  z-index: 4;
+  max-width: 1100px;
+}
+.searchlightPrologue > small {
+  position: absolute;
+  right: max(1.5rem, calc((100vw - 1500px) / 2));
+  bottom: 4rem;
+  color: var(--gray);
+  font:
+    0.62rem var(--font-geist-mono),
+    monospace;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.beamOrigin {
+  position: absolute;
+  top: -20%;
+  right: -7%;
+  width: 74vw;
+  height: 150%;
+  background: linear-gradient(
+    120deg,
+    transparent 0 43%,
+    rgb(255 196 0 / 0.18) 43.2% 44%,
+    transparent 62%
+  );
+  transform: rotate(-4deg);
+}
+.beamOrigin::after {
+  position: absolute;
+  right: 8%;
+  bottom: 12%;
+  width: 38vw;
+  height: 28vw;
+  border: 1px solid rgb(255 196 0 / 0.45);
+  content: '';
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+}
+
+.searchNames {
+  --name-progress: 0;
+  height: 800vh;
+  background: var(--black);
+}
+.searchVisuals {
+  --identity-progress: 0;
+  height: 720vh;
+  background: var(--black);
+}
+.searchNamesSticky,
+.searchVisualsSticky {
+  background: var(--black);
+  color: var(--white);
+}
+
+.nameLandscape {
+  position: absolute;
+  inset: 13vh 2vw 5vh;
+  display: grid;
+  align-content: center;
+  gap: 0.3rem 1rem;
+  grid-template-columns: repeat(12, 1fr);
+  opacity: clamp(0.3, calc(0.94 - var(--name-progress) * 0.58), 0.94);
+}
+
+.nameLandscape span {
+  color: rgb(255 255 255 / 0.68);
+  font:
+    clamp(0.48rem, 0.62vw, 0.68rem) var(--font-geist-mono),
+    monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.nameLandscape span:nth-child(7n) {
+  color: var(--yellow);
+  text-decoration: line-through;
+}
+
+.searchBeam {
+  position: absolute;
+  z-index: 6;
+  top: -10%;
+  left: calc(-28% + var(--name-progress) * 94%);
+  width: 48%;
+  height: 120%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgb(255 196 0 / 0.23) 48%,
+    transparent
+  );
+  filter: drop-shadow(0 0 40px rgb(255 196 0 / 0.18));
+  transform: skewX(-15deg);
+  pointer-events: none;
+}
+
+.searchChecks {
+  position: absolute;
+  z-index: 18;
+  right: 3vw;
+  bottom: 1rem;
+  display: grid;
+  width: min(330px, 28vw);
+  gap: 0.7rem;
+}
+.searchChecks > span {
+  display: grid;
+  padding: 0.9rem 1rem;
+  border-left: 4px solid var(--yellow);
+  background: rgb(0 0 0 / 0.92);
+  opacity: clamp(0, calc(var(--name-progress) * 11 - var(--check) * 0.75), 1);
+}
+.searchChecks b {
+  font:
+    800 0.75rem var(--font-oxanium),
+    sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.searchChecks small {
+  margin-top: 0.2rem;
+  color: rgb(255 255 255 / 0.72);
+  font:
+    0.66rem var(--font-geist-mono),
+    monospace;
+}
+.searchCuts {
+  position: absolute;
+  z-index: 10;
+  bottom: 2.8rem;
+  left: 0;
+  display: flex;
+  width: max-content;
+  border-block: 1px solid rgb(255 196 0 / 0.34);
+  transform: translateX(calc(var(--name-progress) * -26%));
+}
+.searchCuts span {
+  padding: 0.7rem 2rem;
+  border-right: 1px solid rgb(255 196 0 / 0.34);
+  color: var(--yellow);
+  font:
+    0.56rem var(--font-geist-mono),
+    monospace;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+.searchNameReveal {
+  background: var(--black);
+}
+.searchNameReveal::before {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 0 32%,
+    rgb(255 196 0 / 0.13) 49%,
+    transparent 66%
+  );
+  content: '';
+}
+.searchNameReveal > * {
+  position: relative;
+}
+
+.lightPlates {
+  position: absolute;
+  inset: 16vh 4vw 6vh;
+}
+.lightPlates figure {
+  position: absolute;
+  width: min(30vw, 430px);
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.23);
+  background: var(--black);
+  opacity: clamp(
+    0,
+    calc(var(--identity-progress) * 9 - var(--plate) * 1.05),
+    calc(1.3 - var(--identity-progress))
+  );
+  clip-path: polygon(
+    1.3rem 0,
+    100% 0,
+    100% calc(100% - 1.3rem),
+    calc(100% - 1.3rem) 100%,
+    0 100%,
+    0 1.3rem
+  );
+}
+.lightPlates figure:nth-child(1) {
+  top: 3%;
+  left: 2%;
+}
+.lightPlates figure:nth-child(2) {
+  top: 30%;
+  left: 18%;
+}
+.lightPlates figure:nth-child(3) {
+  top: 7%;
+  left: 38%;
+}
+.lightPlates figure:nth-child(4) {
+  top: 42%;
+  left: 48%;
+}
+.lightPlates figure:nth-child(5) {
+  top: 3%;
+  right: 2%;
+}
+.lightPlates figure:nth-child(6) {
+  right: 16%;
+  bottom: 2%;
+}
+.lightPlates figure:nth-child(7) {
+  bottom: 0;
+  left: 2%;
+}
+.lightPlates img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+  filter: grayscale(1) brightness(0.84) contrast(1.08);
+}
+.lightPlates figcaption {
+  padding: 0.8rem 1rem;
+  color: var(--white);
+  font:
+    700 0.68rem var(--font-geist-mono),
+    monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.identityBeam {
+  position: absolute;
+  z-index: 8;
+  top: -10%;
+  left: calc(-25% + var(--identity-progress) * 98%);
+  width: 38%;
+  height: 130%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgb(255 196 0 / 0.25),
+    transparent
+  );
+  transform: skewX(-13deg);
+  pointer-events: none;
+}
+.daybreakReveal::before {
+  position: absolute;
+  inset: 1.2rem;
+  border: 2px solid var(--yellow);
+  content: '';
+  pointer-events: none;
+  clip-path: polygon(
+    2rem 0,
+    100% 0,
+    100% calc(100% - 2rem),
+    calc(100% - 2rem) 100%,
+    0 100%,
+    0 2rem
+  );
+}
+
+/* 04 — Long Proof */
+
+.proofPrologue {
+  position: relative;
+  display: grid;
+  min-height: 100svh;
+  padding: clamp(7rem, 12vw, 11rem) max(1.5rem, calc((100vw - 1500px) / 2));
+  align-items: center;
+  overflow: hidden;
+  background: var(--white);
+  color: var(--black);
+  grid-template-columns: 1fr auto;
+}
+.proofPrologue .kicker {
+  color: var(--black);
+}
+.proofPrologue > div:last-of-type {
+  position: relative;
+  z-index: 4;
+  max-width: 1180px;
+}
+.proofPrologue > div:last-of-type > span {
+  color: var(--black);
+}
+.proofPrologue aside {
+  z-index: 3;
+  display: grid;
+  max-width: 160px;
+  gap: 0.5rem;
+  border-left: 5px solid var(--yellow);
+  padding-left: 1.2rem;
+  text-transform: uppercase;
+}
+.proofPrologue aside b {
+  font:
+    800 1.2rem var(--font-oxanium),
+    sans-serif;
+}
+.proofPrologue aside span {
+  color: rgb(0 0 0 / 0.56);
+  font:
+    0.62rem var(--font-geist-mono),
+    monospace;
+  line-height: 1.5;
+}
+.cropMarks {
+  position: absolute;
+  inset: 11% 4%;
+  border: 1px solid rgb(0 0 0 / 0.16);
+  clip-path: polygon(
+    2rem 0,
+    100% 0,
+    100% calc(100% - 2rem),
+    calc(100% - 2rem) 100%,
+    0 100%,
+    0 2rem
+  );
+}
+.cropMarks::before,
+.cropMarks::after {
+  position: absolute;
+  width: 12rem;
+  height: 1px;
+  background: var(--yellow);
+  content: '';
+}
+.cropMarks::before {
+  top: 21%;
+  left: -4rem;
+}
+.cropMarks::after {
+  right: -4rem;
+  bottom: 18%;
+}
+
+.proofNames {
+  --name-progress: 0;
+  height: 780vh;
+  background: var(--white);
+}
+.proofVisuals {
+  --identity-progress: 0;
+  height: 700vh;
+  background: var(--white);
+}
+.proofNamesSticky,
+.proofVisualsSticky {
+  background: var(--white);
+  color: var(--black);
+}
+.proofNamesSticky .sceneHeader span,
+.proofVisualsSticky .sceneHeader span {
+  color: var(--black);
+}
+.proofNamesSticky .sceneHeader strong,
+.proofVisualsSticky .sceneHeader strong {
+  color: rgb(0 0 0 / 0.54);
+}
+
+.galleyColumns {
+  position: absolute;
+  inset: 15vh 3vw 5vh;
+  display: grid;
+  gap: 1.3rem;
+  grid-template-columns: repeat(6, 1fr);
+  opacity: clamp(0.26, calc(1 - var(--name-progress) * 0.68), 1);
+  transform: scaleX(calc(1 - var(--name-progress) * 0.34));
+}
+.galleyColumns > div {
+  padding-inline: 0.8rem;
+  border-inline: 1px solid rgb(0 0 0 / 0.16);
+}
+.galleyColumns span {
+  display: grid;
+  padding-block: 0.27rem;
+  border-bottom: 1px solid rgb(0 0 0 / 0.14);
+  font:
+    clamp(0.5rem, 0.64vw, 0.7rem) var(--font-geist-mono),
+    monospace;
+  grid-template-columns: 2.5rem 1fr;
+  text-transform: uppercase;
+}
+.galleyColumns span:nth-child(3n) {
+  text-decoration: line-through var(--yellow) 2px;
+}
+.galleyColumns i {
+  color: var(--gray);
+  font-style: normal;
+}
+
+.proofNotes {
+  position: absolute;
+  z-index: 18;
+  right: 4vw;
+  bottom: 3.4rem;
+  display: grid;
+  width: min(370px, 31vw);
+  margin: 0;
+  padding: 0;
+  gap: 0.85rem;
+  list-style: none;
+}
+.proofNotes li {
+  display: grid;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--black);
+  background: var(--white);
+  box-shadow: 7px 7px 0 rgb(0 0 0 / 0.08);
+  opacity: clamp(0, calc(var(--name-progress) * 11 - var(--note) * 0.75), 1);
+  clip-path: polygon(
+    1.2rem 0,
+    100% 0,
+    100% calc(100% - 1.2rem),
+    calc(100% - 1.2rem) 100%,
+    0 100%,
+    0 1.2rem
+  );
+}
+.proofNotes b {
+  font:
+    800 0.72rem var(--font-oxanium),
+    sans-serif;
+  text-transform: uppercase;
+}
+.proofNotes span {
+  color: rgb(0 0 0 / 0.58);
+  font-size: 0.68rem;
+}
+.registrationLine {
+  position: absolute;
+  z-index: 8;
+  top: 50%;
+  right: 0;
+  left: 0;
+  height: 3px;
+  background: var(--yellow);
+  transform: scaleX(clamp(0.02, var(--name-progress), 1));
+}
+.proofNameReveal {
+  background: var(--black);
+  color: var(--white);
+}
+.proofNameReveal::before {
+  position: absolute;
+  inset: 1.6rem;
+  border: 2px solid var(--yellow);
+  content: '';
+  clip-path: polygon(
+    2rem 0,
+    calc(100% - 2rem) 0,
+    100% 2rem,
+    100% calc(100% - 2rem),
+    calc(100% - 2rem) 100%,
+    2rem 100%,
+    0 calc(100% - 2rem),
+    0 2rem
+  );
+}
+
+.proofPlates {
+  position: absolute;
+  inset: 15vh 4vw 5vh;
+  display: grid;
+  align-content: center;
+  gap: 1rem;
+  grid-template-columns: repeat(3, 1fr);
+}
+.proofPlates figure {
+  overflow: hidden;
+  border: 1px solid rgb(0 0 0 / 0.42);
+  background: #e8e8e8;
+  box-shadow: 8px 10px 0 rgb(0 0 0 / 0.09);
+  opacity: clamp(
+    0.12,
+    calc(var(--identity-progress) * 9 - var(--plate) * 0.92),
+    1
+  );
+  clip-path: polygon(
+    1.2rem 0,
+    100% 0,
+    100% calc(100% - 1.2rem),
+    calc(100% - 1.2rem) 100%,
+    0 100%,
+    0 1.2rem
+  );
+}
+.proofPlates figure:nth-child(2),
+.proofPlates figure:nth-child(5) {
+  transform: translateY(4vh);
+}
+.proofPlates img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+  filter: grayscale(1) contrast(1.24);
+}
+.proofPlates figcaption {
+  display: grid;
+  min-height: 3.4rem;
+  padding: 0.82rem 1rem;
+  align-items: center;
+  gap: 0.5rem;
+  background: var(--black);
+  color: var(--white);
+  font:
+    700 0.68rem var(--font-geist-mono),
+    monospace;
+  grid-template-columns: auto 1fr auto;
+  text-transform: uppercase;
+}
+.proofPlates figcaption span {
+  color: rgb(255 255 255 / 0.68);
+}
+.proofPlates figcaption i {
+  color: var(--yellow);
+  font-style: normal;
+  text-decoration: line-through var(--yellow) 2px;
+}
+.proofIdentityReveal {
+  border-block: 1.2rem solid var(--black);
+}
+
+/* 05 — Dead Reckoning */
+
+.mapPrologue,
+.corePrologue,
+.stagePrologue {
+  position: relative;
+  display: grid;
+  min-height: 100svh;
+  padding: clamp(7rem, 12vw, 11rem) max(1.5rem, calc((100vw - 1500px) / 2));
+  align-items: center;
+  overflow: hidden;
+  background: var(--black);
+  color: var(--white);
+}
+.mapPrologue > div:last-of-type,
+.corePrologue > div:last-of-type,
+.stagePrologue > div:last-of-type {
+  position: relative;
+  z-index: 5;
+  max-width: 1080px;
+}
+.mapGrid {
+  position: absolute;
+  inset: 0;
+  opacity: 0.72;
+  background:
+    linear-gradient(90deg, rgb(255 255 255 / 0.07) 1px, transparent 1px) 0 0 /
+      64px 64px,
+    linear-gradient(rgb(255 255 255 / 0.07) 1px, transparent 1px) 0 0 / 64px
+      64px;
+  clip-path: polygon(42% 0, 100% 0, 100% 100%, 18% 100%);
+}
+.mapGrid::after {
+  position: absolute;
+  top: 16%;
+  right: 8%;
+  width: 38vw;
+  height: 58%;
+  border: 2px solid var(--yellow);
+  content: '';
+  transform: rotate(-14deg);
+  clip-path: polygon(
+    1.8rem 0,
+    100% 0,
+    100% calc(100% - 1.8rem),
+    calc(100% - 1.8rem) 100%,
+    0 100%,
+    0 1.8rem
+  );
+}
+.coordinate {
+  position: absolute;
+  right: max(1.5rem, calc((100vw - 1500px) / 2));
+  bottom: 4rem;
+  color: var(--yellow);
+}
+
+.mapNames {
+  --name-progress: 0;
+  height: 790vh;
+  background: var(--black);
+}
+.mapVisuals {
+  --identity-progress: 0;
+  height: 710vh;
+  background: var(--white);
+}
+.mapNamesSticky {
+  background:
+    linear-gradient(90deg, rgb(255 255 255 / 0.055) 1px, transparent 1px) 0 0 /
+      54px 54px,
+    linear-gradient(rgb(255 255 255 / 0.055) 1px, transparent 1px) 0 0 / 54px
+      54px,
+    var(--black);
+  color: var(--white);
+}
+
+.mapLabels {
+  position: absolute;
+  inset: 14vh 2vw 4vh;
+  display: grid;
+  gap: 0.18rem 1rem;
+  grid-template-columns: repeat(14, 1fr);
+  opacity: clamp(0.24, calc(0.78 - var(--name-progress) * 0.48), 0.78);
+  transform: translate(
+      calc(var(--name-progress) * -10vw),
+      calc(var(--name-progress) * 7vh)
+    )
+    scale(calc(1 + var(--name-progress) * 0.24));
+}
+.mapLabels span {
+  color: rgb(255 255 255 / 0.68);
+  font:
+    clamp(0.46rem, 0.58vw, 0.64rem) var(--font-geist-mono),
+    monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.mapLabels span:nth-child(9n) {
+  color: var(--yellow);
+}
+.nameRoute {
+  position: absolute;
+  z-index: 8;
+  inset: 15vh 5vw 5vh;
+  width: calc(100% - 10vw);
+  height: calc(80vh);
+  overflow: visible;
+  fill: var(--black);
+  stroke: var(--yellow);
+  stroke-width: 3;
+  stroke-dasharray: 12 8;
+  vector-effect: non-scaling-stroke;
+}
+.nameRoute path {
+  stroke-dasharray: calc(var(--name-progress) * 1600) 1700;
+}
+.nameRoute circle {
+  fill: var(--yellow);
+  stroke: var(--black);
+  stroke-width: 3;
+}
+.mapWaypoints {
+  position: absolute;
+  z-index: 18;
+  right: 3vw;
+  bottom: 3.4rem;
+  display: grid;
+  width: min(330px, 28vw);
+  margin: 0;
+  padding: 0;
+  gap: 0.7rem;
+  list-style: none;
+}
+.mapWaypoints li {
+  display: grid;
+  padding: 0.8rem 1rem;
+  border: 1px solid rgb(255 255 255 / 0.3);
+  background: rgb(0 0 0 / 0.92);
+  opacity: clamp(
+    0,
+    calc(var(--name-progress) * 11 - var(--waypoint) * 0.75),
+    1
+  );
+  grid-template-columns: 2.4rem 1fr;
+  clip-path: polygon(
+    1.2rem 0,
+    100% 0,
+    100% calc(100% - 1.2rem),
+    calc(100% - 1.2rem) 100%,
+    0 100%,
+    0 1.2rem
+  );
+}
+.mapWaypoints b {
+  color: var(--yellow);
+  font:
+    0.58rem var(--font-geist-mono),
+    monospace;
+}
+.mapWaypoints span {
+  font:
+    800 0.72rem var(--font-oxanium),
+    sans-serif;
+  text-transform: uppercase;
+}
+.mapWaypoints small {
+  margin-top: 0.2rem;
+  color: rgb(255 255 255 / 0.72);
+  font-size: 0.65rem;
+  grid-column: 2;
+}
+.mapNameReveal {
+  background: var(--black);
+  color: var(--white);
+}
+.mapNameReveal::after {
+  position: absolute;
+  width: min(80vw, 880px);
+  height: min(50vh, 420px);
+  border: 1px solid var(--yellow);
+  content: '';
+  transform: rotate(-3deg);
+  clip-path: polygon(
+    2rem 0,
+    100% 0,
+    100% calc(100% - 2rem),
+    calc(100% - 2rem) 100%,
+    0 100%,
+    0 2rem
+  );
+}
+.mapNameReveal > * {
+  position: relative;
+  z-index: 2;
+}
+
+.mapVisualsSticky {
+  background:
+    linear-gradient(90deg, rgb(0 0 0 / 0.055) 1px, transparent 1px) 0 0 / 54px
+      54px,
+    linear-gradient(rgb(0 0 0 / 0.055) 1px, transparent 1px) 0 0 / 54px 54px,
+    var(--white);
+  color: var(--black);
+}
+.mapVisualsSticky .sceneHeader strong {
+  color: rgb(0 0 0 / 0.56);
+}
+.surveyAtlas {
+  position: absolute;
+  inset: 15vh 3vw 5vh;
+  display: grid;
+  align-content: center;
+  gap: 1rem;
+  grid-template-columns: repeat(4, 1fr);
+}
+.surveyAtlas figure {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid rgb(0 0 0 / 0.42);
+  background: #e8e8e8;
+  box-shadow: 8px 10px 0 rgb(0 0 0 / 0.09);
+  opacity: clamp(
+    0.12,
+    calc(var(--identity-progress) * 9 - var(--survey) * 0.92),
+    1
+  );
+  transform: rotate(calc((var(--survey) - 3) * 0.5deg));
+  clip-path: polygon(
+    1.2rem 0,
+    100% 0,
+    100% calc(100% - 1.2rem),
+    calc(100% - 1.2rem) 100%,
+    0 100%,
+    0 1.2rem
+  );
+}
+.surveyAtlas img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+  filter: grayscale(1) contrast(1.2);
+}
+.surveyAtlas figcaption {
+  display: flex;
+  min-height: 3rem;
+  padding: 0.8rem 1rem;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--black);
+  color: var(--white);
+  font:
+    700 0.66rem var(--font-geist-mono),
+    monospace;
+  text-transform: uppercase;
+}
+.surveyAtlas figcaption span {
+  color: var(--yellow);
+}
+.surveyCrosshair {
+  position: absolute;
+  z-index: 10;
+  top: 50%;
+  left: 50%;
+  width: 36vw;
+  height: 36vw;
+  border: 2px solid var(--yellow);
+  transform: translate(-50%, -50%)
+    scale(calc(0.5 + var(--identity-progress) * 0.5));
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+}
+.mapIdentityReveal::before {
+  position: absolute;
+  inset: 1.2rem;
+  border: 2px solid var(--black);
+  content: '';
+  pointer-events: none;
+  clip-path: polygon(
+    2rem 0,
+    calc(100% - 2rem) 0,
+    100% 2rem,
+    100% calc(100% - 2rem),
+    calc(100% - 2rem) 100%,
+    2rem 100%,
+    0 calc(100% - 2rem),
+    0 2rem
+  );
+}
+
+/* 06 — Core Sample */
+
+.coreShaft {
+  position: absolute;
+  top: 0;
+  right: 14%;
+  width: min(28vw, 420px);
+  height: 100%;
+  border-inline: 1px solid rgb(255 255 255 / 0.16);
+  background:
+    repeating-linear-gradient(
+      180deg,
+      transparent 0 62px,
+      rgb(255 255 255 / 0.08) 63px 64px
+    ),
+    linear-gradient(90deg, transparent, rgb(255 196 0 / 0.08), transparent);
+  clip-path: polygon(
+    25% 0,
+    75% 0,
+    100% 4%,
+    100% 96%,
+    75% 100%,
+    25% 100%,
+    0 96%,
+    0 4%
+  );
+}
+.coreShaft::after {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 3px;
+  height: 100%;
+  background: var(--yellow);
+  content: '';
+}
+.corePrologue > small {
+  position: absolute;
+  right: max(1.5rem, calc((100vw - 1500px) / 2));
+  bottom: 4rem;
+  color: var(--gray);
+  font:
+    0.62rem var(--font-geist-mono),
+    monospace;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.coreNames {
+  --name-progress: 0;
+  height: 820vh;
+  background: var(--black);
+}
+.coreVisuals {
+  --identity-progress: 0;
+  height: 720vh;
+  background: var(--white);
+}
+.coreNamesSticky {
+  background: var(--black);
+  color: var(--white);
+}
+.strata {
+  position: absolute;
+  top: 13vh;
+  bottom: 0;
+  left: 50%;
+  display: grid;
+  width: clamp(300px, calc(92vw - var(--name-progress) * 66vw), 92vw);
+  gap: 2px;
+  transform: translateX(-50%);
+}
+.strata > div {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  overflow: hidden;
+  border-inline: 1px solid rgb(255 255 255 / 0.2);
+  background: rgb(255 255 255 / calc(0.025 + var(--band) * 0.012));
+  clip-path: polygon(
+    1.2rem 0,
+    calc(100% - 1.2rem) 0,
+    100% 50%,
+    calc(100% - 1.2rem) 100%,
+    1.2rem 100%,
+    0 50%
+  );
+}
+.strata span {
+  padding-inline: 0.8rem;
+  color: rgb(255 255 255 / 0.48);
+  font:
+    clamp(0.48rem, 0.65vw, 0.66rem) var(--font-geist-mono),
+    monospace;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.strata span:nth-child(4n) {
+  color: var(--yellow);
+  text-decoration: line-through;
+}
+.depthGates {
+  position: absolute;
+  z-index: 12;
+  top: 20%;
+  left: max(1rem, calc((100vw - 1500px) / 2));
+  display: grid;
+  width: min(270px, 24vw);
+  margin: 0;
+  padding: 0;
+  gap: 1rem;
+  list-style: none;
+}
+.depthGates li {
+  display: grid;
+  padding: 0.7rem 0.9rem;
+  border-left: 3px solid var(--yellow);
+  background: rgb(0 0 0 / 0.94);
+  opacity: clamp(0, calc(var(--name-progress) * 11 - var(--depth) * 0.75), 1);
+  grid-template-columns: 3.2rem 1fr;
+}
+.depthGates b {
+  color: var(--yellow);
+  font:
+    0.58rem var(--font-geist-mono),
+    monospace;
+}
+.depthGates span {
+  font:
+    800 0.7rem var(--font-oxanium),
+    sans-serif;
+  text-transform: uppercase;
+}
+.coreNameReveal {
+  background: var(--black);
+  color: var(--white);
+}
+.coreNameReveal::before,
+.coreNameReveal::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 24%;
+  background: repeating-linear-gradient(
+    180deg,
+    rgb(255 255 255 / 0.06) 0 58px,
+    transparent 59px 64px
+  );
+  content: '';
+}
+.coreNameReveal::before {
+  left: 0;
+}
+.coreNameReveal::after {
+  right: 0;
+}
+.coreNameReveal > * {
+  position: relative;
+  z-index: 2;
+}
+
+.coreVisualsSticky {
+  background: var(--white);
+  color: var(--black);
+}
+.coreVisualsSticky .sceneHeader strong {
+  color: rgb(0 0 0 / 0.56);
+}
+.coreTrays {
+  position: absolute;
+  inset: 15vh 4vw 4vh;
+  display: grid;
+  align-content: center;
+  gap: 0.65rem;
+}
+.coreTrays figure {
+  display: grid;
+  height: clamp(78px, 10.5vh, 116px);
+  overflow: hidden;
+  border: 1px solid rgb(0 0 0 / 0.42);
+  background: #e6e6e6;
+  opacity: clamp(
+    0.14,
+    calc(var(--identity-progress) * 9 - var(--tray) * 0.92),
+    1
+  );
+  transform: translateX(
+    calc((var(--tray) - 3) * var(--identity-progress) * 2vw)
+  );
+  grid-template-columns: minmax(210px, 260px) 1fr;
+  clip-path: polygon(
+    1.3rem 0,
+    100% 0,
+    100% calc(100% - 1.3rem),
+    calc(100% - 1.3rem) 100%,
+    0 100%,
+    0 1.3rem
+  );
+}
+.coreTrays figcaption {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  padding: 1rem 1.2rem;
+  justify-content: center;
+  flex-direction: column;
+  border-right: 1px solid rgb(255 255 255 / 0.24);
+  background: var(--black);
+  color: var(--white);
+  font:
+    700 0.78rem var(--font-geist-mono),
+    monospace;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.coreTrays figcaption span {
+  color: var(--yellow);
+}
+.coreTrays figcaption strong {
+  margin-top: 0.32rem;
+  color: var(--white);
+  font-size: 1rem;
+}
+.coreTrays img {
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: grayscale(1) contrast(1.25);
+}
+.coreIdentityReveal {
+  border-inline: clamp(1rem, 7vw, 7rem) solid var(--black);
+}
+
+/* 07 — Opening Night */
+
+.stageLights {
+  position: absolute;
+  inset: 0;
+  background: var(--black);
+}
+.stageLights::before,
+.stageLights::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 30%;
+  background: repeating-linear-gradient(90deg, #080808 0 16px, #000 16px 42px);
+  content: '';
+}
+.stageLights::before {
+  left: 0;
+  clip-path: polygon(0 0, 100% 0, 54% 100%, 0 100%);
+}
+.stageLights::after {
+  right: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 46% 100%);
+}
+.cue {
+  position: absolute;
+  right: max(1.5rem, calc((100vw - 1500px) / 2));
+  bottom: 4rem;
+  color: var(--yellow);
+}
+
+.stageNames {
+  --name-progress: 0;
+  height: 800vh;
+  background: var(--black);
+}
+.stageVisuals {
+  --identity-progress: 0;
+  height: 730vh;
+  background: var(--black);
+}
+.stageNamesSticky,
+.stageVisualsSticky {
+  background: var(--black);
+  color: var(--white);
+}
+.callBoard {
+  position: absolute;
+  inset: 15vh 6vw 7vh;
+  display: grid;
+  align-content: center;
+  gap: 0.32rem 0.8rem;
+  padding: 2rem;
+  border: 1px solid rgb(255 196 0 / 0.6);
+  background: rgb(0 0 0 / 0.82);
+  grid-template-columns: repeat(10, 1fr);
+  opacity: clamp(0.28, calc(1 - var(--name-progress) * 0.68), 1);
+  transform: perspective(800px) rotateX(calc(var(--name-progress) * 8deg))
+    scale(calc(1 - var(--name-progress) * 0.12));
+  clip-path: polygon(
+    2.2rem 0,
+    calc(100% - 2.2rem) 0,
+    100% 2.2rem,
+    100% calc(100% - 2.2rem),
+    calc(100% - 2.2rem) 100%,
+    2.2rem 100%,
+    0 calc(100% - 2.2rem),
+    0 2.2rem
+  );
+}
+.callBoard span {
+  display: grid;
+  min-width: 0;
+  padding-bottom: 0.27rem;
+  border-bottom: 1px solid rgb(255 255 255 / 0.13);
+  color: rgb(255 255 255 / 0.7);
+  font:
+    clamp(0.47rem, 0.6vw, 0.66rem) var(--font-geist-mono),
+    monospace;
+  grid-template-columns: 2rem 1fr;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.callBoard span:nth-child(6n) {
+  color: var(--yellow);
+  text-decoration: line-through;
+}
+.callBoard i {
+  color: var(--gray);
+  font-style: normal;
+}
+.callbackRail {
+  position: absolute;
+  z-index: 18;
+  right: 3vw;
+  bottom: 3.4rem;
+  display: grid;
+  width: min(330px, 28vw);
+  gap: 0.75rem;
+}
+.callbackRail > div {
+  display: grid;
+  padding: 0.8rem 1rem;
+  border: 1px solid rgb(255 255 255 / 0.3);
+  background: rgb(0 0 0 / 0.94);
+  opacity: clamp(
+    0,
+    calc(var(--name-progress) * 11 - var(--callback) * 0.75),
+    1
+  );
+  clip-path: polygon(
+    1.2rem 0,
+    100% 0,
+    100% calc(100% - 1.2rem),
+    calc(100% - 1.2rem) 100%,
+    0 100%,
+    0 1.2rem
+  );
+}
+.callbackRail b {
+  color: var(--yellow);
+  font:
+    0.54rem var(--font-geist-mono),
+    monospace;
+  text-transform: uppercase;
+}
+.callbackRail span {
+  margin-top: 0.2rem;
+  font:
+    800 0.72rem var(--font-oxanium),
+    sans-serif;
+  text-transform: uppercase;
+}
+.callbackRail small {
+  color: rgb(255 255 255 / 0.72);
+  font-size: 0.65rem;
+}
+.cutNotices {
+  position: absolute;
+  z-index: 10;
+  bottom: 3rem;
+  left: 0;
+  display: flex;
+  width: max-content;
+  transform: translateX(calc(var(--name-progress) * -24%));
+}
+.cutNotices span {
+  padding: 0.7rem 2rem;
+  border: 1px solid rgb(255 196 0 / 0.35);
+  color: var(--yellow);
+  font:
+    0.56rem var(--font-geist-mono),
+    monospace;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.stageNameReveal {
+  background: var(--black);
+}
+.stageNameReveal::before {
+  position: absolute;
+  inset: 10% 5%;
+  border: 0.8rem solid var(--yellow);
+  box-shadow: inset 0 0 70px rgb(255 196 0 / 0.12);
+  content: '';
+  clip-path: polygon(
+    2.5rem 0,
+    calc(100% - 2.5rem) 0,
+    100% 2.5rem,
+    100% calc(100% - 2.5rem),
+    calc(100% - 2.5rem) 100%,
+    2.5rem 100%,
+    0 calc(100% - 2.5rem),
+    0 2.5rem
+  );
+}
+.stageNameReveal > * {
+  position: relative;
+}
+
+.rehearsalScrims {
+  position: absolute;
+  inset: 15vh 4vw 5vh;
+  display: flex;
+  align-items: stretch;
+  gap: 0.65rem;
+}
+.rehearsalScrims figure {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  border-inline: 1px solid rgb(255 255 255 / 0.3);
+  background: #080808;
+  opacity: clamp(
+    0.12,
+    calc(var(--identity-progress) * 9 - var(--rehearsal) * 0.92),
+    1
+  );
+  clip-path: polygon(
+    1rem 0,
+    calc(100% - 1rem) 0,
+    100% 50%,
+    calc(100% - 1rem) 100%,
+    1rem 100%,
+    0 50%
+  );
+}
+.rehearsalScrims img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: grayscale(1) brightness(0.76) contrast(1.12);
+}
+.rehearsalScrims figcaption {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: grid;
+  padding: 1rem 0.8rem;
+  background: rgb(0 0 0 / 0.9);
+  color: var(--white);
+  font:
+    700 0.66rem var(--font-geist-mono),
+    monospace;
+  text-align: center;
+  text-transform: uppercase;
+}
+.rehearsalScrims figcaption span {
+  color: var(--yellow);
+}
+.shutters {
+  position: absolute;
+  z-index: 18;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  pointer-events: none;
+}
+.shutters i {
+  background: var(--black);
+  transform: translateX(calc(var(--identity-progress) * -102%));
+}
+.shutters i:last-child {
+  transform: translateX(calc(var(--identity-progress) * 102%));
+}
+.stageIdentityReveal::before {
+  position: absolute;
+  inset: 1.2rem;
+  border: 2px solid var(--yellow);
+  content: '';
+  pointer-events: none;
+  clip-path: polygon(
+    2rem 0,
+    calc(100% - 2rem) 0,
+    100% 2rem,
+    100% calc(100% - 2rem),
+    calc(100% - 2rem) 100%,
+    2rem 100%,
+    0 calc(100% - 2rem),
+    0 2rem
+  );
+}
+
+/* Shared product treatment changes per concept */
+
+.concept [data-concept='2'] :global(section) {
+  --concept-cut: 2.2rem;
+}
+.concept [data-concept='2'] :global([class*='productOpening']) {
+  grid-template-columns: 0.44fr 0.56fr;
+}
+.concept [data-concept='2'] :global([class*='oldWay']) {
+  background:
+    linear-gradient(
+        30deg,
+        transparent 48%,
+        rgb(255 255 255 / 0.08) 49% 51%,
+        transparent 52%
+      )
+      0 0 / 72px 124px,
+    linear-gradient(
+        -30deg,
+        transparent 48%,
+        rgb(255 255 255 / 0.08) 49% 51%,
+        transparent 52%
+      )
+      0 0 / 72px 124px,
+    var(--black);
+}
+.concept [data-concept='2'] :global([class*='oldWay'])::after {
+  right: -6.2vw;
+  width: 12.4vw;
+  clip-path: polygon(
+    0 0,
+    62% 0,
+    100% 17%,
+    48% 33%,
+    100% 50%,
+    48% 67%,
+    100% 83%,
+    62% 100%,
+    0 100%
+  );
+}
+.concept [data-concept='2'] :global([class*='benefitRail']) {
+  grid-template-columns: repeat(3, 1fr);
+}
+.concept [data-concept='2'] :global([class*='benefitRail']) > article {
+  min-height: 380px;
+  align-content: center;
+  grid-template-columns: 1fr;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+}
+.concept [data-concept='2'] :global([class*='benefitRail'])::before {
+  display: none;
+}
+
+.concept [data-concept='3'] :global([class*='productOpening']) {
+  grid-template-columns: 0.56fr 0.44fr;
+}
+.concept [data-concept='3'] :global([class*='oldWay']) {
+  background:
+    radial-gradient(ellipse at 84% 42%, rgb(255 196 0 / 0.18), transparent 36%),
+    var(--black);
+}
+.concept [data-concept='3'] :global([class*='oldWay'])::after {
+  right: -3.7vw;
+  width: 7.4vw;
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    34% 42%,
+    100% 50%,
+    34% 58%,
+    100% 100%,
+    0 100%
+  );
+}
+.concept [data-concept='3'] :global([class*='newWay']) {
+  background: var(--white);
+}
+
+.concept [data-concept='4'] :global([class*='productOpening']) {
+  grid-template-columns: 0.42fr 0.58fr;
+}
+.concept [data-concept='4'] :global([class*='oldWay']) {
+  background:
+    repeating-linear-gradient(
+      0deg,
+      transparent 0 52px,
+      rgb(255 255 255 / 0.09) 53px 54px
+    ),
+    var(--black);
+}
+.concept [data-concept='4'] :global([class*='oldWay'])::after {
+  right: -6.5vw;
+  width: 13vw;
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% 22%,
+    34% 34%,
+    100% 50%,
+    34% 66%,
+    100% 78%,
+    100% 100%,
+    0 100%
+  );
+}
+.concept [data-concept='4'] :global([class*='benefitRail']) > article,
+.concept [data-concept='4'] :global([class*='workflowRail']) > li {
+  border: 1px solid var(--black);
+  background: var(--white);
+  box-shadow: 9px 11px 0 rgb(0 0 0 / 0.08);
+}
+
+.concept [data-concept='5'] :global([class*='productOpening']) {
+  grid-template-columns: 0.55fr 0.45fr;
+}
+.concept [data-concept='5'] :global([class*='oldWay']) {
+  background:
+    linear-gradient(90deg, rgb(255 255 255 / 0.07) 1px, transparent 1px) 0 0 /
+      54px 54px,
+    linear-gradient(rgb(255 255 255 / 0.07) 1px, transparent 1px) 0 0 / 54px
+      54px,
+    var(--black);
+}
+.concept [data-concept='5'] :global([class*='oldWay'])::after {
+  right: -5.8vw;
+  width: 11.6vw;
+  clip-path: polygon(
+    0 0,
+    44% 0,
+    100% 14%,
+    38% 34%,
+    88% 50%,
+    38% 66%,
+    100% 86%,
+    44% 100%,
+    0 100%
+  );
+}
+.concept [data-concept='5'] :global([class*='routeDiagram']) {
+  background:
+    linear-gradient(90deg, rgb(255 255 255 / 0.04) 1px, transparent 1px) 0 0 /
+      42px 42px,
+    linear-gradient(rgb(255 255 255 / 0.04) 1px, transparent 1px) 0 0 / 42px
+      42px;
+}
+.concept [data-concept='5'] :global([class*='benefitRail'])::before {
+  transform: rotate(-6deg);
+  transform-origin: top;
+}
+
+.concept [data-concept='6'] :global([class*='productOpening']) {
+  grid-template-columns: 0.46fr 0.54fr;
+}
+.concept [data-concept='6'] :global([class*='oldWay']) {
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgb(255 255 255 / 0.03) 0 58px,
+      rgb(255 255 255 / 0.11) 59px 61px
+    ),
+    var(--black);
+}
+.concept [data-concept='6'] :global([class*='oldWay'])::after {
+  right: -5.4vw;
+  width: 10.8vw;
+  clip-path: polygon(
+    0 0,
+    68% 0,
+    100% 7%,
+    52% 25%,
+    100% 50%,
+    52% 75%,
+    100% 93%,
+    68% 100%,
+    0 100%
+  );
+}
+.concept [data-concept='6'] :global([class*='benefitRail']) > article {
+  margin-inline: auto;
+  width: min(100%, 1080px);
+}
+.concept
+  [data-concept='6']
+  :global([class*='benefitRail'])
+  > article:nth-child(2) {
+  width: min(88%, 960px);
+}
+.concept
+  [data-concept='6']
+  :global([class*='benefitRail'])
+  > article:nth-child(3) {
+  width: min(74%, 820px);
+}
+
+.concept [data-concept='7'] :global([class*='productOpening']) {
+  grid-template-columns: 0.52fr 0.48fr;
+}
+.concept [data-concept='7'] :global([class*='oldWay']) {
+  background:
+    radial-gradient(ellipse at 72% 0, rgb(255 196 0 / 0.14), transparent 44%),
+    repeating-linear-gradient(90deg, #000 0 34px, #080808 35px 55px);
+}
+.concept [data-concept='7'] :global([class*='oldWay'])::after {
+  right: -7vw;
+  width: 14vw;
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    52% 16%,
+    100% 32%,
+    42% 50%,
+    100% 68%,
+    52% 84%,
+    100% 100%,
+    0 100%
+  );
+}
+.concept [data-concept='7'] :global([class*='productThreshold']) {
+  min-height: 62svh;
+  background: var(--black);
+  color: var(--white);
+  border-block: 1rem solid var(--yellow);
+}
+.concept [data-concept='7'] :global([class*='productThreshold'])::after {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at 50% 0,
+    rgb(255 196 0 / 0.25),
+    transparent 54%
+  );
+  content: '';
+}
+.concept [data-concept='7'] :global([class*='productThreshold']) > * {
+  position: relative;
+  z-index: 2;
+}
+
+@media (max-width: 980px) {
+  .archiveCells {
+    grid-template-columns: repeat(12, minmax(54px, 1fr));
+  }
+  .archiveCells > span:nth-child(n + 217) {
+    display: none;
+  }
+  .nameLandscape {
+    grid-template-columns: repeat(9, 1fr);
+  }
+  .nameLandscape span:nth-child(n + 271) {
+    display: none;
+  }
+  .callBoard {
+    grid-template-columns: repeat(8, 1fr);
+  }
+  .callBoard span:nth-child(n + 257) {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .kicker {
+    top: 4.25rem;
+    left: 1rem;
+  }
+  .sceneHeader {
+    top: 4.25rem;
+    right: 1rem;
+    left: 1rem;
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+
+  .archivePrologue,
+  .searchlightPrologue,
+  .proofPrologue,
+  .mapPrologue,
+  .corePrologue,
+  .stagePrologue {
+    min-height: 100svh;
+    padding: 6.5rem 1rem 4rem;
+    align-items: center;
+    grid-template-columns: 1fr;
+  }
+
+  .archivePrologue h1,
+  .searchlightPrologue h1,
+  .proofPrologue h1,
+  .mapPrologue h1,
+  .corePrologue h1,
+  .stagePrologue h1 {
+    font-size: clamp(2.85rem, 12.8vw, 4.9rem);
+    letter-spacing: -0.045em;
+  }
+
+  .mapGrid {
+    opacity: 0.3;
+    clip-path: polygon(68% 0, 100% 0, 100% 100%, 42% 100%);
+  }
+  .coreShaft {
+    right: -34%;
+    width: 76vw;
+    opacity: 0.34;
+  }
+
+  .archivePrologue ol,
+  .proofPrologue aside,
+  .searchlightPrologue > small,
+  .coordinate,
+  .corePrologue > small,
+  .cue {
+    display: none;
+  }
+
+  .archiveFrame {
+    inset: 32% -40% 0 24%;
+  }
+  .archiveNames,
+  .searchNames,
+  .proofNames,
+  .mapNames,
+  .coreNames,
+  .stageNames {
+    height: 620vh;
+  }
+  .archiveVisuals,
+  .searchVisuals,
+  .proofVisuals,
+  .mapVisuals,
+  .coreVisuals,
+  .stageVisuals {
+    height: 580vh;
+  }
+
+  .archiveCells {
+    inset: 16vh -12vw 5vh;
+    grid-template-columns: repeat(8, minmax(58px, 1fr));
+  }
+  .archiveCells > span:nth-child(n + 153) {
+    display: none;
+  }
+  .archiveGates,
+  .searchChecks,
+  .mapWaypoints,
+  .callbackRail {
+    top: auto;
+    right: 0.7rem;
+    bottom: 5rem;
+    width: min(240px, 64vw);
+  }
+  .archiveGates {
+    left: auto;
+    transform: none;
+  }
+  .archiveGates small,
+  .searchChecks small,
+  .mapWaypoints small,
+  .callbackRail small {
+    display: none;
+  }
+  .archiveCaption p,
+  .searchStatements p,
+  .mapNarrative p,
+  .coreStatements p,
+  .stageNarrative p {
+    font-size: clamp(2.1rem, 10vw, 4.1rem);
+  }
+  .archiveNameReveal .trueHex {
+    width: 94vw;
+    aspect-ratio: 1.45;
+  }
+
+  .specimenVault {
+    inset: 16vh 0.8rem 4vh;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.6rem;
+  }
+  .specimenVault figure:nth-child(even) {
+    transform: translateY(3vh);
+  }
+
+  .archiveIdentityReveal,
+  .daybreakReveal,
+  .proofIdentityReveal,
+  .mapIdentityReveal,
+  .coreIdentityReveal,
+  .stageIdentityReveal {
+    padding: 5.5rem 1rem 2rem;
+    align-content: center;
+    gap: 1.5rem;
+    grid-template-columns: 1fr;
+  }
+  .archiveIdentityReveal > div,
+  .daybreakReveal > div,
+  .proofIdentityReveal > div,
+  .mapIdentityReveal > div,
+  .coreIdentityReveal > div,
+  .stageIdentityReveal > div {
+    position: static;
+  }
+  .archiveIdentityReveal h2,
+  .daybreakReveal h2,
+  .proofIdentityReveal h2,
+  .mapIdentityReveal h2,
+  .coreIdentityReveal h2,
+  .stageIdentityReveal h2 {
+    font-size: clamp(2.8rem, 12vw, 4.8rem);
+  }
+  .archiveIdentityReveal img,
+  .daybreakReveal img,
+  .proofIdentityReveal img,
+  .mapIdentityReveal img,
+  .coreIdentityReveal img,
+  .stageIdentityReveal img {
+    width: min(82vw, 440px);
+    height: 45vh;
+    justify-self: center;
+  }
+  .identityTarget {
+    position: absolute;
+    z-index: 5;
+    top: 72%;
+    left: 1rem;
+    width: 5rem;
+    min-height: 0;
+    height: 2px;
+    margin: 0;
+    padding: 0;
+    font-size: 0;
+  }
+  .identityTarget::after {
+    right: auto;
+    left: -0.35rem;
+  }
+
+  .nameLandscape {
+    inset: 15vh -9vw 5vh;
+    grid-template-columns: repeat(6, 1fr);
+  }
+  .nameLandscape span:nth-child(n + 181) {
+    display: none;
+  }
+  .searchBeam {
+    width: 70%;
+  }
+  .lightPlates {
+    inset: 16vh 0.8rem 5vh;
+  }
+  .lightPlates figure {
+    width: 52vw;
+  }
+  .lightPlates figure:nth-child(3) {
+    left: 12%;
+  }
+  .lightPlates figure:nth-child(4) {
+    left: auto;
+    right: 0;
+  }
+
+  .galleyColumns {
+    inset: 16vh -0.5rem 5vh;
+    gap: 0.3rem;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .galleyColumns > div:nth-child(n + 4) {
+    display: none;
+  }
+  .proofNotes {
+    right: 0.7rem;
+    bottom: 5rem;
+    width: min(240px, 64vw);
+  }
+  .proofPlates {
+    inset: 16vh 0.8rem 5vh;
+    gap: 0.55rem;
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .mapLabels {
+    inset: 15vh -12vw 5vh;
+    grid-template-columns: repeat(8, 1fr);
+  }
+  .mapLabels span:nth-child(n + 193) {
+    display: none;
+  }
+  .nameRoute {
+    inset: 18vh -15vw 8vh;
+    width: 130vw;
+  }
+  .surveyAtlas {
+    inset: 16vh 0.8rem 5vh;
+    gap: 0.55rem;
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .surveyAtlas figure {
+    width: auto;
+    transform: none;
+  }
+  .surveyCrosshair {
+    width: 72vw;
+    height: 72vw;
+  }
+
+  .strata {
+    width: clamp(230px, calc(96vw - var(--name-progress) * 40vw), 96vw);
+  }
+  .strata span {
+    font-size: 0.48rem;
+  }
+  .depthGates {
+    top: auto;
+    bottom: 5rem;
+    left: 0.7rem;
+    width: min(220px, 62vw);
+  }
+  .coreTrays {
+    inset: 16vh 0.8rem 4vh;
+  }
+  .coreTrays figure {
+    grid-template-columns: 120px 1fr;
+  }
+  .coreIdentityReveal {
+    border-inline-width: 1rem;
+  }
+
+  .callBoard {
+    inset: 16vh -9vw 7vh;
+    grid-template-columns: repeat(6, 1fr);
+  }
+  .callBoard span:nth-child(n + 181) {
+    display: none;
+  }
+  .rehearsalScrims {
+    inset: 16vh 0.6rem 4vh;
+    flex-wrap: wrap;
+  }
+  .rehearsalScrims figure {
+    min-width: 28%;
+  }
+
+  .concept [data-concept] :global([class*='productOpening']) {
+    grid-template-columns: 1fr;
+  }
+
+  .concept [data-concept='2'] :global([class*='benefitRail']) {
+    grid-template-columns: 1fr;
+  }
+  .concept [data-concept='2'] :global([class*='benefitRail']) > article {
+    min-height: 320px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .concept,
+  .concept * {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+  .archiveNames,
+  .searchNames,
+  .proofNames,
+  .mapNames,
+  .coreNames,
+  .stageNames {
+    height: 260svh;
+  }
+  .archiveVisuals,
+  .searchVisuals,
+  .proofVisuals,
+  .mapVisuals,
+  .coreVisuals,
+  .stageVisuals {
+    height: 240svh;
+  }
+  .searchBeam,
+  .identityBeam,
+  .shutters {
+    display: none;
+  }
+}
