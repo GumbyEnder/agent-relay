@@ -1283,7 +1283,7 @@
   function cells(line) { return line.trim().replace(/^\||\|$/g, "").split("|").map(function (c) { return c.trim(); }); }
   /** The table that begins on this line, or null: its names, a line of dashes, and its rows. */
   function tableAt(lines, i) {
-    if (lines[i].indexOf("|") < 0 || !/^[\s|:-]*-{2,}[\s|:-]*$/.test(lines[i + 1] || "") || lines[i + 1].indexOf("|") < 0) return null;
+    if (lines[i].indexOf("|") < 0 || !/^[\s|:-]*-[\s|:-]*$/.test(lines[i + 1] || "") || lines[i + 1].indexOf("|") < 0) return null;
     var to = i + 2;
     while (to < lines.length && lines[to].indexOf("|") >= 0) to += 1;
     var t = el("table"), many = cells(lines[i]).length;
