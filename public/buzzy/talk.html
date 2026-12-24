@@ -4747,7 +4747,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // press listens and the button becomes Pause; Pause keeps your words and it
         // becomes Continue; Continue listens again. Sending is the box's own act.
         var lab = m.querySelector(".tb-label");
-        var word = voice.live ? "End live talk" : voice.mic ? "Pause" : voice.paused ? "Continue" : "Talk to " + talkWho();
+        var word = voice.mic ? "Pause" : voice.paused ? "Continue" : "Talk to " + talkWho();
+        if (voice.live) word = "End live talk";
         if (lab) lab.textContent = word;
         else m.textContent = voice.mic ? "\u23F8" : "\uD83C\uDFA4";
         m.classList.toggle("paused", !voice.mic && !!voice.paused);

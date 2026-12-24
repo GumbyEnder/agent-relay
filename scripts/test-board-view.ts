@@ -254,7 +254,7 @@ console.log("\nThe page sends it, the turn reads it once");
 
 ok("the Talk page sends the view with each turn, frozen as speech starts", () => {
   const talk = readFileSync("public/buzzy/talk.html", "utf8");
-  const sendAt = talk.indexOf("async function sendChatMessage()");
+  const sendAt = talk.indexOf("async function sendChatMessage(");
   const takeAt = talk.indexOf("const boardView = bzTakeView();", sendAt);
   truthy(sendAt > 0 && takeAt > sendAt && takeAt < talk.indexOf("ensureChatSession()", sendAt) && takeAt < talk.indexOf("__bzTurnStart", sendAt),
     "taken first as the turn is sent, before sending changes the board");

@@ -132,6 +132,11 @@ check(talk.includes('var word = voice.mic ? "Pause" : voice.paused ? "Continue" 
   talk.includes('var current = bzAgent || (window.BeeZillaAgents && window.BeeZillaAgents.current());') &&
   talk.includes('return current && current.name ? current.name : "BeeZilla";'), "the button reads Talk to BeeZilla (or the agent), then Pause, then Continue");
 check((talk.match(/(?<!function )sendChatMessage\(\)/g) || []).length === 1 && talk.includes("Promise.resolve(sendChatMessage()).then(after, after);"), "only the person's own send reaches BeeZilla (no voice path sends by itself)");
+// Live talk is the one exception, and it is a switch the person presses (2026-12-24, full duplex voice).
+check((talk.match(/sendChatMessage\((?!\)|spoken\b)/g) || []).length === 1 &&
+  /send: function \(text\) \{[^}]*?voice\.sending = true;[\s\S]{0,400}?sendChatMessage\(text\)/.test(talk) &&
+  talk.includes("if (voice.live) liveFeed(copy, p.rate);") && !/setLive\(true\)/.test(talk),
+  "a sentence goes by itself only in Live talk, which nothing but its own button switches on");
 check(talk.includes('document.getElementById("chatSend").onclick = sendFromBox;'), "the Send arrow finishes the words still coming, then sends");
 check(talk.includes("function pauseVoice()") && /function pauseVoice\(\) \{\s*dictFinishWindow\(\);/.test(talk), "Pause keeps the words already said");
 check(voiceStage.includes("!!state().paused"), "a paused session keeps its Idea Board open");
