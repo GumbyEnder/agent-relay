@@ -1408,7 +1408,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // animations, shown in the holder (never a new picture from the picture maker).
   const stageOnlyAsk = !wantsAnimation(message) && afterAnimations && wantsStage(message) &&
     /\b(?:show|put|place|display|see|view|drop|fit)\b/i.test(message);
-  let animateAsk = !hiveAsk && (wantsAnimation(message) || stageOnlyAsk);
+  let animateAsk = wantsAnimation(message) || stageOnlyAsk;
+  // Asked of the Hive ("find me a better way to animate my logo"): that is what it is about, not an order for one.
+  if (hiveAsk) animateAsk = false;
   /** The words that asked for the animations a "keep going" would carry on with. */
   const lastAnimationAsk = !animateAsk && !hiveAsk && asksForTheRest(message)
     ? String([...history].reverse().find((h) => h.role === "user" && wantsAnimation(String(h.content ?? "")))?.content ?? "")
@@ -1416,7 +1418,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // "Keep going" right after animations: whether it carries a request on is settled below from
   // the conversation's last request (only one for every picture leaves pictures to do).
   let continuingAsk = Boolean(lastAnimationAsk) && afterAnimations;
-  let videoRequest = animateAsk || continuingAsk || hiveAsk ? null : videoAsk(message);
+  let videoRequest = animateAsk || continuingAsk ? null : videoAsk(message);
+  if (hiveAsk) videoRequest = null;
   // CR-75, room 16665 #6: a video named as the SOURCE of an image ("make an image
   // first of the helicopter as seen in the video on second three") is not an order
   // for a new clip — the image lane owns the turn. Without this the words started

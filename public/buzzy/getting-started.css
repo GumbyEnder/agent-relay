@@ -58,11 +58,11 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 .gs-go, .gs-side {
   display: inline-flex; align-items: center; justify-content: center; gap: .6rem; border: 0; text-decoration: none; font-weight: 700;
 }
-.gs-go { min-height: 60px; min-width: 15rem; font-size: 1.3rem !important; border: 2px solid var(--gs-yellow); background: var(--gs-yellow); color: #121212 !important; --bz-tip: 18px; }
-/* One yellow: under the pointer a button takes a line, never another shade. */
-.gs-go:hover { border-color: #fff; }
+.gs-go { min-height: 60px; min-width: 15rem; border: 2px solid var(--gs-yellow); font-size: 1.3rem !important; background: var(--gs-yellow); color: #121212 !important; --bz-tip: 18px; }
+/* One yellow everywhere: under the pointer it keeps its colour and takes a white line. */
+.gs-go:hover { border-color: var(--bz-hover-line, #fff); }
 .gs-go.is-skip { border-color: #2E2E2E; background: #2E2E2E; color: #fff !important; font-weight: 650; }
-.gs-go.is-skip:hover { border-color: #fff; background: #3C3C3C; }
+.gs-go.is-skip:hover { background: #3C3C3C; }
 .gs-side { min-height: 48px; font-size: 1.0625rem !important; background: #1D1D1D; color: #E0E0E0 !important; font-weight: 600; }
 .gs-side:hover { background: #2E2E2E; color: #fff !important; }
 .gs-go:disabled, .gs-side:disabled { opacity: .6; cursor: progress; }

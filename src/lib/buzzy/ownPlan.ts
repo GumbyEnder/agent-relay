@@ -28,8 +28,6 @@ export const PLAN_SIZES: ReadonlyArray<{ id: PlanSize; name: string; dollars: nu
 const NOT_SAID = { base: 600, full: 1000 };
 /** From this part of the plan on, it counts as about all of it. */
 const ABOUT_ALL = 0.85;
-/** What BeeZilla itself did or gave isn't the person's own use. */
-export const NOT_THEIRS = ["advocate", "given", "pool"];
 
 export const isPlanSize = (v: unknown): v is PlanSize => PLAN_SIZES.some((s) => s.id === v);
 export const baseOf = (size: PlanSize | null): number => (size ? PLAN_SIZES.find((s) => s.id === size)!.calls : NOT_SAID.base);
@@ -52,10 +50,11 @@ export async function usesAboutAll(sql: Sql, userId: string, size: PlanSize | nu
       FROM bz_usage_ledger WHERE user_id = ${userId} AND status IN ('ok', 'fallback') AND occurred_at <= ${now}::timestamptz AND occurred_at > ${now}::timestamptz - interval '32 days'`)[0];
     if (m && Number(m.n) >= 20 && Number(m.priced) >= Number(m.n) * 0.9) return byTheEnd(Number(m.since), Number(m.last30), daysOf(m.first), toCome) >= plan.dollars * ABOUT_ALL;
   }
+  // What BeeZilla itself did isn't the person's own use.
   const c = (await sql<{ since: number; last30: number; first: unknown }>`
     SELECT count(*) FILTER (WHERE created_at >= ${period.start}::date)::int AS since,
       count(*) FILTER (WHERE created_at > ${now}::timestamptz - interval '30 days')::int AS last30, min(created_at) AS first
-    FROM bz_usage WHERE user_id = ${userId} AND scope = 'inference' AND status = 'ok' AND NOT (COALESCE(code, '') = ANY(${NOT_THEIRS}))
+    FROM bz_usage WHERE user_id = ${userId} AND scope = 'inference' AND status = 'ok' AND code IS DISTINCT FROM 'advocate'
       AND created_at <= ${now}::timestamptz AND created_at > ${now}::timestamptz - interval '32 days'`)[0];
   return byTheEnd(Number(c?.since ?? 0), Number(c?.last30 ?? 0), daysOf(c?.first), toCome) >= (plan?.calls ?? NOT_SAID.full) * ABOUT_ALL;
 }

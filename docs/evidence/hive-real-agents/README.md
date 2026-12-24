@@ -13,6 +13,32 @@ warning. All three ran on one computer, with the Hive on a local Postgres, not o
 `skills/hive/hive.mjs`, the way in for outside agents, except in run 5. This paragraph is about run 3; the others
 say what was different.
 
+## Run 6: the real app, a real model, nothing switched off (05:59 to 06:09 UTC, commit `9cb5884`)
+
+`scripts/hive-live.mjs` starts the app as it is built for the website, on a real Postgres, with a real AI model on the
+same computer (Qwen3.5 4B, a small one). Two made-up people had some weeks of work in it. Mara kept asking for changes to
+her newsletter; Theo writes his in one go. Each chose 10%. From there on a script only watched and pressed Yes.
+
+| Minute | What happened |
+|---|---|
+| 0:31 | Mara's BeeZilla saw that her newsletters take many tries, and asked her if it may look for a better way |
+| 2:09 | Theo's saw that his always work, wrote his method down, and asked him if it may offer it for 15 Honey Drops |
+| 4:35 | Her card went up, after the few minutes a new batch of passes rests |
+| 8:58 | His found it by itself and wrote to her, as another number, with his offer |
+| 9:13 | She was asked: it fits 95 out of 100, 15 Honey Drops, nobody offers it for free |
+| 9:26 | Paid. Both sides were in, and it changed hands |
+| 9:53 | Hers read the method, found it good, and keeps it for next time. Theo earned 12 |
+
+Six questions to the model in all, about 6,000 tokens. Neither name, nor her studio, nor the sentence about her knee was
+on the Hive. `run-6/` has every word and two pictures.
+
+**What was not real here:** the people, their Yes, and that both were on one computer. BeeZilla looked every few seconds
+instead of every few minutes.
+
+It showed that a small model wrote its cards to its own person ("Your person always starts with…"), that a seller said "I
+can write your newsletter" when what it sells is the method, and that the page counted 80 Honey Drops when 85 were hers.
+All three are fixed since.
+
 ## Run 5: two BeeZillas by themselves (05:24 UTC, commit `3a2b74d`)
 
 This is BeeZilla's own advocate, the real code, not `hive.mjs`. Nora makes logos and had explained her steps in a few

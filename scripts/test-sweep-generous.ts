@@ -1,141 +1,94 @@
 /**
- * Generous (src/lib/buzzy/generous.ts): a quarter of a Generous share really goes to new people, it is never
- * more than was given, nobody's own AI key is ever used for it, and nobody can farm it.
+ * Generous (20%): what people give really reaches new people, once a month, only from BeeZilla's own
+ * plan, and never more than was given (src/lib/buzzy/generousPool.ts).
  *
- * A stand-in model answers on a local port. Run: npx tsx scripts/test-sweep-generous.ts
+ * Run: npx tsx scripts/test-sweep-generous.ts
  */
-import { createServer } from "node:http";
-import { readFileSync } from "node:fs";
-import type { AddressInfo } from "node:net";
 delete process.env.DATABASE_URL;
-
-let fails = false;
-const seen: string[] = [];
-const model = createServer(async (req, res) => {
-  let text = "";
-  for await (const c of req) text += c;
-  if (!req.url?.endsWith("/chat/completions")) { res.statusCode = 404; return res.end("{}"); }
-  seen.push(String(req.headers.authorization ?? ""));
-  if (fails) { res.statusCode = 400; return res.end('{"error":{"message":"no"}}'); }
-  res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify({ id: "x", model: JSON.parse(text).model, choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: '{"ok": true}' } }], usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } }));
-});
-await new Promise<void>((r) => model.listen(0, "127.0.0.1", r));
-const port = (model.address() as AddressInfo).port;
-Object.assign(process.env, { BZ_CHAT_BASE_URL: `http://127.0.0.1:${port}/v1`, BZ_CHAT_KEY: "house-key", BZ_CHAT_MODEL: "stand-in", BZ_DEFAULT_PLAN: "free", BZ_FREE_MODELS: "stand-in", BZ_ALLOW_LOCAL_AI_KEY_URL: "1" });
-
+Object.assign(process.env, { BZ_DEFAULT_PLAN: "free", BZ_CHAT_KEY: "k", BZ_ALLOW_LOCAL_AI_KEY_URL: "1" });
 const { getSql, getPglite } = await import("../src/lib/db");
 const S = await import("../src/lib/buzzy/advocateShare");
-const G = await import("../src/lib/buzzy/generous");
-const { workFor } = await import("../src/lib/buzzy/advocateWorker");
+const G = await import("../src/lib/buzzy/generousPool");
+const { recordUsage, reserveInference } = await import("../src/lib/buzzy/entitlements");
 const { saveKey } = await import("../src/lib/buzzy/userKeys");
-const { setPlan, unitsInWindow } = await import("../src/lib/buzzy/entitlements");
+const { DELETION_STATEMENTS } = await import("../src/lib/buzzy/portability");
 
 let failed = 0;
-const check = (name: string, ok: unknown, more: unknown = "") => {
+const check = (name: string, ok: unknown, more = "") => {
   if (ok) console.log("ok   " + name);
-  else { failed += 1; console.error("FAIL " + name + (more !== "" ? " — " + JSON.stringify(more) : "")); }
+  else { failed += 1; console.error("FAIL " + name + (more ? " — " + more : "")); }
 };
 const sql = await getSql();
-const put = (user: string, body: Record<string, unknown>) => S.advocateRoute(sql, user, "PUT", "", body, new URLSearchParams());
-const get = async (user: string) => (await S.advocateRoute(sql, user, "GET", "", {}, new URLSearchParams())).body as Record<string, any>;
-const think = (user: string, more: Record<string, unknown> = {}) => S.advocateThinks(sql, user, { system: "s", user: "u", ...more });
-const account = async (id: string, { days = 1, verified = true } = {}) => {
-  await sql`INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES (${id}, 'N', ${id + "@example.com"}, ${verified}, now() - ${days}::int * interval '1 day', now())`;
-  return id;
-};
-const pool = async () => (await sql<{ given: number; used: number; helped: number }>`SELECT COALESCE(sum(given), 0)::int AS given, COALESCE(sum(used), 0)::int AS used, COALESCE(sum(helped), 0)::int AS helped FROM bz_generous_pool`)[0]!;
-const fill = (n: number) => sql`INSERT INTO bz_generous_pool AS p (day, given) VALUES (CURRENT_DATE, ${n}) ON CONFLICT (day) DO UPDATE SET given = p.given + ${n}`;
-const fullDay = (who: string) => sql`INSERT INTO bz_usage (user_id, scope, units, ms, status) VALUES (${who}, 'inference', 100, 0, 'ok')`;
-const calls = async (who: string) => Number((await get(who)).use.calls);
+const account = (id: string, days: number) => sql.query(
+  `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt") VALUES ($1, $1, $2, true, now() - $3::int * interval '1 day', now())`, [id, id + "@people.example", days]);
+await account("giver", 200); await account("giver2", 200); await account("newbie", 1); await account("newbie2", 3); await account("regular", 40); await account("ownkey", 90);
+const pool = async () => { const r = (await sql<{ given: number; used: number }>`SELECT COALESCE(sum(given), 0) AS given, COALESCE(sum(used), 0) AS used FROM bz_generous_pool`)[0]!; return { given: Number(r.given), used: Number(r.used) }; };
+const usedUp = (id: string) => sql`INSERT INTO bz_usage (user_id, scope, units, ms, status) SELECT ${id}, 'inference', 1, 0, 'ok' FROM generate_series(1, 100)`;
+const view = async (id: string) => (await S.advocateRoute(sql, id, "GET", "", {}, new URLSearchParams())).body as Record<string, any>;
+
+// ── with nothing given, a limit is a limit ───────────────────────────────
+await usedUp("newbie");
+check("an empty pool lends nothing", !(await reserveInference({ userId: "newbie" })).ok && (await pool()).used === 0);
 
 // ── giving ───────────────────────────────────────────────────────────────
-const GIA = await account("user_gia", { days: 200 });
-await put(GIA, { share: 15 });
-check("at 15 nothing is given", !(await S.giveForToday(sql, GIA)) && (await get(GIA)).gives === null);
-await put(GIA, { share: 20 });
-check("before the first gift it claims nothing", /You gave nothing yet this month/.test((await get(GIA)).gives.says));
-check("a day's quarter goes into the pool: 5 of the 20 points of a free plan's day", (await S.giveForToday(sql, GIA)) && (await pool()).given === 5, await pool());
-check("and comes off their own day", (await unitsInWindow(GIA, "inference")) === 5);
-check("once a day", !(await S.giveForToday(sql, GIA)) && (await pool()).given === 5);
-check("nobody helped yet: it says that", (await get(GIA)).gives.says === "This month you gave 5 small AI calls to new people. Nobody has needed them yet.", (await get(GIA)).gives);
-check("the 15 that are for them are still theirs", (await get(GIA)).use.allowed === 450 && (await calls(GIA)) === 0);
+await S.setShare(sql, "giver", { share: 15 });
+check("only Generous gives", (await pool()).given === 0);
+let v = (await S.setShare(sql, "giver", { share: 20 })).body as Record<string, any>;
+check("choosing it gives this month's part: 5 points of a free plan's 3,000", (await pool()).given === 150 && v.use.gave === 150 && v.use.allowed === 450, JSON.stringify(v.use));
+check("and says so", /150 more are put aside for new people/.test(v.use.says) && v.lately[0]?.says.startsWith("Put 150 small AI calls aside"));
+await S.setShare(sql, "giver", { share: 0 }); await S.setShare(sql, "giver", { share: 20 });
+await Promise.all([S.giveIfGenerous(sql, "giver"), S.giveIfGenerous(sql, "giver"), S.giveIfGenerous(sql, "giver")]);
+check("once a month, however often it is asked", (await pool()).given === 150);
+await sql`INSERT INTO buzzy_privacy_mode (user_id, mode) VALUES ('giver2', 'lockdown')`;
+await S.setShare(sql, "giver2", { share: 20 });
+check("nothing is given out of Lockdown", (await pool()).given === 150);
+const key = await saveKey(sql, "ownkey", { provider: "custom", baseUrl: "http://127.0.0.1:9/v1", apiKey: "their-own-key-1", model: "m" });
+v = (await S.setShare(sql, "ownkey", { share: 20 })).body as Record<string, any>;
+check("use of an own AI key is never passed on, and they are told", key.ok && (await pool()).given === 150 && v.use.gave === 0 && /can't be passed on/.test(v.choices[5].says));
+check("so all of their 20 is for them", v.use.allowed === 120, String(v.use.allowed));
 
-const giver = async (id: string, set: () => Promise<unknown>) => { await account(id, { days: 200 }); await put(id, { share: 20 }); await set(); return S.giveForToday(sql, id); };
-check("not on a day they need themselves", !(await giver("g_busy", () => fullDay("g_busy"))));
-check("not while paused", !(await giver("g_paused", () => put("g_paused", { paused: true }))));
-check("not in Lockdown", !(await giver("g_locked", () => sql`INSERT INTO buzzy_privacy_mode (user_id, mode) VALUES ('g_locked', 'lockdown')`)) && /stands still/.test((await get("g_locked")).gives.says));
-check("never from a key of their own", !(await giver("g_own", () => saveKey(sql, "g_own", { provider: "custom", baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "their-own-key-1", model: "m" }))) && (await get("g_own")).gives === null);
+// ── having it ────────────────────────────────────────────────────────────
+const one = await reserveInference({ userId: "newbie" });
+check("a new person whose day is used up goes on from it", one.ok && !!one.reservationId && (await pool()).used === 1, JSON.stringify(one));
+if (one.ok) await recordUsage({ userId: "newbie", scope: "inference", units: 1, ms: 5, status: "ok", code: null, reservationId: one.reservationId });
+check("it is on their usage list like any other", Number((await sql<{ n: number }>`SELECT count(*) AS n FROM bz_usage WHERE user_id = 'newbie' AND ms = 5`)[0]!.n) === 1);
+await usedUp("regular");
+check("someone who isn't new has the day's limit", !(await reserveInference({ userId: "regular" })).ok && (await pool()).used === 1);
+check("someone new who has room of their own doesn't take from it", (await reserveInference({ userId: "newbie2" })).ok && (await pool()).used === 1);
+let got = 1;
+while ((await reserveInference({ userId: "newbie" })).ok) got += 1;
+check("one person has sixty in all", got === G.HEAD_START && (await pool()).used === G.HEAD_START, String(got));
+await usedUp("newbie2");
+await sql`UPDATE bz_generous_pool SET used = given - 2`;
+const many = await Promise.all(Array.from({ length: 6 }, () => reserveInference({ userId: "newbie2" })));
+const p = await pool();
+check("six at once with two left: two", many.filter((m) => m.ok).length === 2 && p.used === p.given, `${many.filter((m) => m.ok).length}, ${JSON.stringify(p)}`);
+check("another AI model than the plan's is still refused", (await reserveInference({ userId: "newbie2", model: "somebody/expensive" })).code === "model_not_allowed");
+
+// ── who it isn't for ─────────────────────────────────────────────────────
+await sql`UPDATE bz_generous_pool SET given = given + 10`;
+const before = (await pool()).used;
+await account("unconfirmed", 1); await sql`UPDATE "user" SET "emailVerified" = false WHERE id = 'unconfirmed'`; await usedUp("unconfirmed");
+check("an address nobody confirmed gets nothing: those are too easy to make", !(await reserveInference({ userId: "unconfirmed" })).ok);
+await account("newkey", 1); await saveKey(sql, "newkey", { provider: "custom", baseUrl: "http://127.0.0.1:9/v1", apiKey: "their-own-key-2", model: "m" }); await usedUp("newkey");
+check("nor somebody with an AI key of their own: that isn't BeeZilla's AI", !(await reserveInference({ userId: "newkey" })).ok && (await pool()).used === before);
+await account("here", 90);
 process.env.BZ_RUNTIME = "local";
-check("nor on a computer, where there is nobody to give to", !(await giver("g_here", async () => {})) && (await get("g_here")).gives === null);
+v = (await S.setShare(sql, "here", { share: 20 })).body as Record<string, any>;
+check("in the app on a computer there is nobody to give to, so all 20 are theirs and nothing says otherwise", v.use.gave === 0 && v.use.allowed === 600 && !/new people/.test(JSON.stringify(v)), JSON.stringify(v.use));
 delete process.env.BZ_RUNTIME;
-check("none of these put anything in", (await pool()).given === 5);
-await account("g_worker", { days: 200 });
-await put("g_worker", { share: 20 });
-await sql`UPDATE buzzy_advocate SET lease = 'l', lease_until = now() + interval '5 minutes' WHERE user_id = 'g_worker'`;
-await workFor(sql, "g_worker", "l");
-check("the worker gives by itself", (await pool()).given === 10, await pool());
+await sql`UPDATE bz_generous_pool SET given = given - 10`;
 
-// ── helping somebody new ─────────────────────────────────────────────────
-const NEW = await account("user_new");
-seen.length = 0;
-check("at 0 nothing runs for them, gifts or not", !(await think(NEW)).ok && seen.length === 0 && (await pool()).used === 0);
-await put(NEW, { share: 3 });
-check("once they chose, it says who pays for the start", (await get(NEW)).status === "working" && /what other people gave/.test((await get(NEW)).says));
-check("the first thought is a gift: it costs neither their day nor their share", (await think(NEW)).ok && seen[0] === "Bearer house-key" && (await unitsInWindow(NEW, "inference")) === 0 && (await calls(NEW)) === 0 && (await pool()).used === 1);
-check("a person is counted once, however many calls", (await think(NEW)).ok && (await pool()).helped === 1 && (await pool()).used === 2);
-check("the giver reads it, in numbers only", (await get(GIA)).gives.says === "This month you gave 5 small AI calls to new people. All gifts together helped 1 new person get started.", (await get(GIA)).gives.says);
-await fullDay(NEW);
-check("when their own day is full, a gift still carries on", (await think(NEW)).ok && (await think(NEW, { asked: true })).ok && (await think(NEW, { asked: true, byItself: true })).ok && (await pool()).used === 5);
-await put(NEW, { paused: true });
-check("paused is paused", !(await think(NEW)).ok && (await pool()).used === 5);
-await put(NEW, { paused: false });
+// ── off, and gone ────────────────────────────────────────────────────────
+await sql`UPDATE bz_generous_pool SET given = given + 10`;
+process.env.BZ_GENEROUS = "off";
+check("a deployment can switch it off, and then nothing promises it", !(await reserveInference({ userId: "newbie2" })).ok && !/new people/.test(JSON.stringify((await view("giver2")).choices)));
+delete process.env.BZ_GENEROUS;
+const names = JSON.stringify(await sql`SELECT * FROM bz_generous_pool`);
+check("the pool names nobody", !/giver|newbie/.test(names));
+await sql.query(DELETION_STATEMENTS.buzzy_advocate_use!, ["giver"]);
+check("what one gave is deleted with their account, and stays given", (await G.gaveThisMonth(sql, "giver")) === 0 && (await pool()).given === p.given + 10);
 
-const NEW2 = await account("user_new2");
-await put(NEW2, { share: 3 });
-fails = true;
-await think(NEW2);
-fails = false;
-check("a call that failed goes back, and nobody counts as helped by it", (await pool()).used === 5 && (await pool()).helped === 1, await pool());
-
-// ── who doesn't get any ──────────────────────────────────────────────────
-await fill(1000);
-const gets = async (id: string, how: { days?: number; verified?: boolean } = {}, set: () => Promise<unknown> = async () => {}) => { await account(id, how); await put(id, { share: 3 }); await set(); return G.poolHas(sql, id); };
-check("somebody new gets ten a day", (await gets("n_plain")) === 10);
-check("not after a month", (await gets("n_old", { days: 31 })) === 0);
-check("not with an address nobody confirmed", (await gets("n_unconfirmed", { verified: false })) === 0);
-check("not on a paid plan", (await gets("n_paid", {}, () => setPlan("n_paid", "starter"))) === 0);
-check("not with an AI key of their own", (await gets("n_key", {}, () => saveKey(sql, "n_key", { provider: "custom", baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "their-own-key-2", model: "m" }))) === 0);
-check("not somebody who gives", (await gets("n_giver", {}, () => put("n_giver", { share: 20 }))) === 0);
-check("not an account that isn't there", (await G.poolHas(sql, "user_nobody")) === 0 && !(await G.poolPays(sql, "user_nobody")));
-
-// ── limits that hold ─────────────────────────────────────────────────────
-const take = (who: string, n: number) => Promise.all(Array.from({ length: n }, () => G.poolPays(sql, who))).then((l) => l.filter(Boolean).length);
-check("fifteen at once for one person: ten", (await take("n_plain", 15)) === G.NEW_PERSON.aDay);
-await sql`UPDATE buzzy_advocate_use SET calls = 0 WHERE user_id = 'n_plain' AND month LIKE 'pool:%'`;
-await sql`UPDATE buzzy_advocate_use SET calls = 38 WHERE user_id = 'n_plain' AND month = 'pool'`;
-check("forty in all, whatever the day", (await take("n_plain", 5)) === 2 && (await G.poolHas(sql, "n_plain")) === 0);
-seen.length = 0;
-await think("n_plain");
-check("then their own share goes on", seen.length === 1 && (await calls("n_plain")) === 1);
-const used = (await pool()).used;
-process.env.BZ_GENEROUS_A_DAY = String(used + 1);
-await account("n_a"); await account("n_b");
-check("everybody together has a roof for the day", (await take("n_a", 3)) + (await take("n_b", 3)) === 1);
-process.env.BZ_GENEROUS_A_DAY = "0";
-check("0 turns it off", (await G.poolHas(sql, "n_b")) === 0);
-delete process.env.BZ_GENEROUS_A_DAY;
-await sql`UPDATE bz_generous_pool SET given = used + 2`;
-check("never more than was given", (await take("n_b", 6)) === 2 && (await pool()).given === (await pool()).used);
-await sql`UPDATE bz_generous_pool SET day = CURRENT_DATE - 61, given = given + 50`;
-check("a gift nobody used in two months is let go", (await G.poolHas(sql, "n_b")) === 0);
-
-// ── no names, on either side ─────────────────────────────────────────────
-const columns = (await sql<{ c: string }>`SELECT column_name AS c FROM information_schema.columns WHERE table_name = 'bz_generous_pool' ORDER BY 1`).map((r) => r.c).join();
-check("the pool holds numbers per day and nothing about anybody", columns === "day,given,helped,used", columns);
-check("getting started asks the pool only when somebody's own day is used up", /quota\.code === "quota_exhausted" && !!pageNote && \(await poolPays\(/.test(readFileSync(new URL("../src/lib/buzzy/chat.nitro.ts", import.meta.url), "utf8")));
-
-model.close();
 await (await getPglite()).close();
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);

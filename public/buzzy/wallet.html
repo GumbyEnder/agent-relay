@@ -95,7 +95,7 @@
       Couldn’t load your balance. Nothing here is a zero — the numbers are unknown until the server answers. Reload to try again.
     </p>
     <div class="cards" id="stats" aria-busy="true">
-      <div class="stat"><div class="label">Balance</div><div class="value" id="balance">…</div><div class="note">◈ Honey Drops</div></div>
+      <div class="stat"><div class="label">Balance</div><div class="value" id="balance">…</div><div class="note">◈ Honey Drops</div><div class="note" id="coming" hidden></div></div>
       <div class="stat"><div class="label">Earned</div><div class="value" id="earned">…</div><div class="note">from recipes you sold</div></div>
       <div class="stat"><div class="label">Spent</div><div class="value" id="spent">…</div><div class="note">on recipes you opened</div></div>
       <div class="stat"><div class="label">Owned</div><div class="value" id="owned">…</div><div class="note">recipes you can open</div></div>
@@ -218,6 +218,9 @@
           if (v == null) { complete = false; return; }
           if (node) node.textContent = v;
         });
+        // Yours already, and in the wallet a little later: earned on the Hive, or change from a trade there.
+        var coming = document.getElementById("coming"), more = d ? figure(d.coming) : null;
+        if (coming) { coming.hidden = !more || more === "0"; coming.textContent = "and " + more + " more on the way from the Hive"; }
         var grid = document.getElementById("stats"), note = document.getElementById("statsnote");
         if (grid) grid.setAttribute("aria-busy", "false");
         if (note) note.hidden = complete;

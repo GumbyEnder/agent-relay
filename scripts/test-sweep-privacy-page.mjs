@@ -104,10 +104,10 @@ const shown = (n) => !!n && n.getClientRects().length > 0;
   check("on BeeZilla's own AI nobody is asked what they pay for theirs", !shown(w.$("#paSizeRow")));
   w.press(w.$('[data-share="20"]'));
   await w.pass(0);
-  check("Generous says what it gave, in counted words, and has a fourth thing it is for", shown(w.$("#paGives")) && w.text("#paGives").includes("helped 3 new people") && w.$$("#paPillars > div").length === 4);
+  check("Generous says what is put aside for others, in counted words, and has a fourth thing it is for", w.text("#paUseSays").includes("150 more are put aside for new people") && w.$$("#paPillars > div").length === 4);
   w.press(w.$('[data-share="7"]'));
   await w.pass(0);
-  check("the others don't", !shown(w.$("#paGives")) && w.$$("#paPillars > div").length === 3);
+  check("the others don't", !w.text("#paUseSays").includes("new people") && w.$$("#paPillars > div").length === 3);
   w.server.refuse = { status: 400, body: { ok: false, error: "Choose one of 0, 3, 7, 10, 15, 20." } };
   w.press(w.$('[data-share="20"]'));
   check("a choice shows at once", w.on("paShares").startsWith("20%"));
@@ -121,7 +121,7 @@ const shown = (n) => !!n && n.getClientRects().length > 0;
 }
 {
   const w = await open({ share: 20, chosen: true, own: true });
-  check("with an AI key of their own nothing says it goes to others", !shown(w.$("#paGives")) && w.text("#paChosen").includes("nothing goes to other people") && w.$$("#paPillars > div").length === 3);
+  check("with an AI key of their own nothing says it goes to others", !w.text("#paUseSays").includes("new people") && w.text("#paChosen").includes("all of it is for you") && w.$$("#paPillars > div").length === 3);
   check("then they may say about how much they pay for it, and needn't", shown(w.$("#paSizeRow")) && w.$("#paSize").value === "" && w.$$("#paSize > option").length === 5);
   w.set(w.$("#paSize"), "small");
   await w.pass(0);

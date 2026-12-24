@@ -145,7 +145,7 @@ const HIVE_RULE =
 function instructionsOf(r: BoardRecipe): string {
   const text = recipeInstructions(r.name, r.graph);
   // The page sends at most 4000 characters: the end of the fence has to be among them.
-  return isFromHive(r.id) ? HIVE_RULE + skillBlock(r.name, text.length > 3000 ? text.slice(0, 3000) + "\n(The rest is left out.)" : text, true) : text;
+  return isFromHive(r.id) ? HIVE_RULE + skillBlock(r.name, text.length > 3000 ? text.slice(0, 3000) + "\n(The rest is left out.)" : text, "hive") : text;
 }
 /** Kept once, however often a round that was cut off comes by. Not held to the hundred: it may have been paid for. */
 export async function saveHiveRecipe(sql: Sql, userId: string, r: { name: string; graph: unknown; print: string }): Promise<string | null> {

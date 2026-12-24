@@ -18,8 +18,8 @@
  *   - It steps aside: once the person has used most of their day, BeeZilla waits for tomorrow. With an AI
  *     plan of their own it also stays away when they are using about all of it, when the provider said the
  *     limit was reached, and altogether when the plan is a small one ("It's not worth it").
- *   - Generous gives a quarter of its share to new people (generous.ts), of BeeZilla's own AI only. And for a
- *     new person the pool pays first, so that BeeZilla's first work for them costs them nothing of theirs.
+ *   - Generous gives a quarter of its share to new people (generousPool.ts), of BeeZilla's own AI only. On an
+ *     AI key of their own nothing can be passed on, so all of it is theirs.
  *   - The person's own rules about models hold here too: local only, a provider, a monthly budget.
  *   - What they asked for isn't taken from the share. But a talk about it goes on in the background with
  *     somebody they don't know, so that has a limit of its own for a day (A_DAY): however much a
@@ -30,12 +30,11 @@
 import type { Sql } from "@/lib/db";
 import { shorten } from "@/lib/hive/public";
 import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
+import { GIVES, gaveThisMonth, giveThisMonth, givenFor, poolOn } from "./generousPool";
 import { chatCompletionFull, onlyOnKey } from "./llm";
 import { selectModel } from "./modelPolicy";
 import { readModelPrefs } from "./modelPrefs";
 import { readMode } from "./openBoards";
-import { give, poolHas, poolPays, poolTakesBack, whatItDid } from "./generous";
-import { isLocalRuntime } from "./cloudSync";
 import { PLAN_SIZES, baseOf, isPlanSize, limitedUntil, usesAboutAll, type PlanSize } from "./ownPlan";
 import { costOf } from "./pricing";
 import { asOwnTurn, newTurnId } from "./usageLedger";
@@ -57,8 +56,6 @@ export const CHOICES: ReadonlyArray<{ share: Share; name: string; says: string; 
   { share: 15, name: "Complex work", says: "For long, complicated work, and for earning as much as you can from what you're good at." },
   { share: 20, name: "Generous", says: "As much for you as at 15, and the other quarter helps new people get started with BeeZilla. Thank you." },
 ];
-/** With an AI key of their own, or in the app on a computer, nothing is given away, so nothing says it is. */
-const GIVES_NOTHING = "As much for you as at 15. With your own AI nothing goes to other people, so the rest stays yours.";
 
 /** What matters more to somebody when BeeZilla compares offers (advocate.ts compareOffers). Never asked, only offered. */
 export type Cares = "price" | "speed";
@@ -71,7 +68,7 @@ export const PILLARS = [
   { id: "opportunity", name: "Opportunity", says: "It finds people who can use what you're good at, for honey or in exchange." },
 ] as const;
 /** The fourth one, only for somebody whose share really does this. */
-const NEW_PEOPLE = { id: "new_people", name: "New people", says: "A quarter of it pays for the first steps of people who are new here. No names, on either side." } as const;
+const NEW_PEOPLE = { id: "new_people", name: "New people", says: "A quarter of it helps people who are new here. No names, on either side." } as const;
 
 /** However big the plan, BeeZilla never has a use for more than this. */
 export const MOST_CALLS = 2000;
@@ -104,9 +101,9 @@ export async function monthFor(sql: Sql, userId: string): Promise<Month> {
   return { base: own ? baseOf((await readShare(sql, userId)).planSize) : plan.inferencePerDay * 30, own, dayLimit: plan.inferencePerDay, dayUsed };
 }
 
-/** A month's share in calls. Generous gives a quarter of it (5 of its 20 points) to new people. */
-export function callsFor(share: Share, base: number): number {
-  const points = share === 20 ? 15 : share;
+/** A month's share in calls. Generous gives 5 of its 20 points to new people (generousPool.ts). `keeps`: nothing can be passed on (an AI key of their own, or no pool), so all of it stays. */
+export function callsFor(share: Share, base: number, keeps = false): number {
+  const points = share === 20 && !keeps ? 20 - GIVES : share;
   return Math.min(MOST_CALLS, Math.floor((base * points) / 100));
 }
 /** The month being counted: from the day their AI plan starts over (or the first) to the day before the next one. */
@@ -136,25 +133,17 @@ async function usedIn(sql: Sql, userId: string, start: string): Promise<{ calls:
 }
 
 export type Standing = "working" | "resting" | "off" | "paused" | "lockdown";
-/** `left`: calls of their own share for now. `pool`: calls that other people's gifts pay for now (new people only). */
-export interface Allowance { status: Standing; says: string; settings: Settings; month: Month; allowed: number; used: number; left: number; pool: number }
+export interface Allowance { status: Standing; says: string; settings: Settings; month: Month; allowed: number; used: number; left: number }
+const dayName = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
 /** May BeeZilla work by itself for this person now, and if not, why not, in a sentence. */
 export async function allowanceFor(sql: Sql, userId: string, at = new Date()): Promise<Allowance> {
-  const a = await ownAllowance(sql, userId, at);
-  if (a.month.own || (a.status !== "working" && a.status !== "resting")) return a;
-  const pool = await poolHas(sql, userId);
-  return pool ? { ...a, pool, status: "working", says: "BeeZilla is working for you. While you're new, what other people gave pays for the start of it." } : a;
-}
-const dayName = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
-/** The same, going only by what is theirs. */
-async function ownAllowance(sql: Sql, userId: string, at = new Date()): Promise<Allowance> {
   const settings = await readShare(sql, userId);
   const month = await monthFor(sql, userId);
-  const allowed = callsFor(settings.share, month.base);
+  const allowed = callsFor(settings.share, month.base, month.own || !poolOn());
   const period = periodOf(at, settings.renewsOn);
   const used = (await usedIn(sql, userId, period.start)).calls;
   const left = Math.max(0, pacedBy(allowed, at, settings.renewsOn, month.own && settings.renewsOn !== null) - used);
-  const is = (status: Standing, says: string): Allowance => ({ status, says, settings, month, allowed, used, left, pool: 0 });
+  const is = (status: Standing, says: string): Allowance => ({ status, says, settings, month, allowed, used, left });
   if ((await readMode(sql, userId)).mode === "lockdown") return is("lockdown", "Lockdown is on, so BeeZilla does nothing outside this account.");
   if (!settings.share) return is("off", settings.chosen ? "You chose 0, so BeeZilla only does what you ask, when you ask." : "BeeZilla does nothing by itself until you choose how much AI use it may spend.");
   if (settings.paused) return is("paused", "Paused. BeeZilla does nothing by itself until you start it again.");
@@ -186,18 +175,6 @@ async function atTheirLimit(sql: Sql, userId: string, s: Settings, at = new Date
 export async function worksByItself(sql: Sql, userId: string): Promise<boolean> {
   const s = await readShare(sql, userId);
   return s.share > 0 && !s.paused && !(s.planSize === "small" && !!(await overrideFor(sql, userId)));
-}
-
-/** Does this person's Generous share really go to anyone: BeeZilla's own AI, on the website. */
-const mayGive = (own: boolean): boolean => !own && !isLocalRuntime();
-/** Once a day a quarter of a Generous share goes to new people (generous.ts), unless they need that day themselves. */
-export async function giveForToday(sql: Sql, userId: string): Promise<boolean> {
-  if ((await readShare(sql, userId)).share !== 20) return false;
-  const a = await ownAllowance(sql, userId);
-  if (!mayGive(a.month.own) || (a.status !== "working" && a.status !== "resting")) return false;
-  const spare = a.month.dayUsed === null ? 0 : Math.floor(a.month.dayLimit * STEP_ASIDE - a.month.dayUsed);
-  // A third of the 15 points that are for them is the 5 that are for others.
-  return give(sql, userId, Math.min(spare, Math.ceil(a.allowed / 3 / 30)));
 }
 
 // ── thinking: the one way to a model ─────────────────────────────────────
@@ -250,26 +227,18 @@ export async function advocateThinks(
   const period = periodOf(new Date(), (await readShare(sql, userId)).renewsOn).start;
   for (let tries = 0; tries < 2; tries += 1) {
     if (q.answering && !(await oneMoreToday(sql, userId, "answering"))) return { ok: false, code: "answered_enough", says: "BeeZilla has answered enough on the Hive for today. It goes on tomorrow." };
-    let from: "plan" | "pool" = "plan";
     if (q.asked && q.byItself) {
       const { own: theirs, dayUsed, dayLimit } = await monthFor(sql, userId);
       const limit = theirs ? await atTheirLimit(sql, userId, await readShare(sql, userId)) : null;
       if (limit) return { ok: false, code: "no_share_left", says: limit };
-      const full = dayUsed === null || dayUsed >= dayLimit * STEP_ASIDE;
-      const busy = { ok: false as const, code: "no_share_left", says: "You are using most of your AI today, so BeeZilla stays out of the way until there is room." };
-      if (full && (theirs || !(await poolHas(sql, userId)))) return busy;
+      if (dayUsed === null || dayUsed >= dayLimit * STEP_ASIDE) return { ok: false, code: "no_share_left", says: "You are using most of your AI today, so BeeZilla stays out of the way until there is room." };
       if (!q.answering && !(await oneMoreToday(sql, userId, "asked"))) return { ok: false, code: "no_share_left", says: "BeeZilla has done enough thinking about this for today. It goes on tomorrow." };
-      if (full && !(await poolPays(sql, userId))) return busy;
-      if (full) from = "pool";
     }
     if (!q.asked) {
-      const a = await ownAllowance(sql, userId);
-      const may = a.status === "working" || a.status === "resting";
-      // For somebody new, what others gave goes first. Then their own share.
-      if (may && !a.month.own && (await poolPays(sql, userId))) from = "pool";
-      else if (a.status !== "working" || !(await takeOne(sql, userId, period, a.used + a.left))) return { ok: false, code: "no_share_left", says: a.says };
+      const a = await allowanceFor(sql, userId);
+      if (a.status !== "working" || !(await takeOne(sql, userId, period, a.used + a.left))) return { ok: false, code: "no_share_left", says: a.says };
     }
-    const done = await oneCall(sql, userId, period, own, picked.model || undefined, messages, q.maxTokens ?? 700, q.temperature ?? 0.3, from);
+    const done = await oneCall(sql, userId, period, own, picked.model || undefined, messages, q.maxTokens ?? 700, q.temperature ?? 0.3);
     if (!done.ok) return done;
     if (q.plain && done.text.trim()) return { ok: true, json: {}, text: done.text.trim() };
     const json = firstJson(done.text);
@@ -281,25 +250,21 @@ export async function advocateThinks(
 
 async function oneCall(
   sql: Sql, userId: string, period: string, own: Awaited<ReturnType<typeof overrideFor>>, model: string | undefined,
-  messages: Parameters<typeof chatCompletionFull>[0], maxTokens: number, temperature: number, from: "plan" | "pool",
+  messages: Parameters<typeof chatCompletionFull>[0], maxTokens: number, temperature: number,
 ): Promise<{ ok: true; text: string } | { ok: false; code: string; says: string }> {
-  const { checkQuota, recordUsage, reserveInference } = await plans();
-  let slot: { ok: boolean; code?: string; reservationId?: string } = from === "plan" ? await reserveInference({ userId, model: own ? undefined : model }) : await checkQuota({ userId, scope: "inference", model });
-  // Their day is full. For the pool that is no matter; and for somebody new it can still step in.
-  if (!slot.ok && slot.code === "quota_exhausted" && (from === "pool" || (!own && (await poolPays(sql, userId))))) { from = "pool"; slot = { ok: true }; }
-  if (!slot.ok && from === "pool") await poolTakesBack(sql, userId);
+  const { recordUsage, reserveInference } = await plans();
+  const slot = await reserveInference({ userId, model: own ? undefined : model });
   if (!slot.ok) return { ok: false, code: slot.code ?? "quota_exhausted", says: "There is no AI use left on your plan right now." };
   try {
     const done = await onlyOnKey(own, () => asOwnTurn({ userId, turnId: newTurnId() }, () =>
       chatCompletionFull(messages, { model, maxTokens, temperature, timeoutMs: TIMEOUT_MS })));
     const costUsd = await costOf(done.model, done.usage?.promptTokens, done.usage?.completionTokens).catch(() => null);
-    await recordUsage({ userId, scope: "inference", units: from === "pool" ? 0 : 1, ms: done.latencyMs, status: "ok", code: from === "pool" ? "pool" : "advocate", model: done.model, usage: done.usage, costUsd, reservationId: slot.reservationId });
+    await recordUsage({ userId, scope: "inference", units: 1, ms: done.latencyMs, status: "ok", code: "advocate", model: done.model, usage: done.usage, costUsd, reservationId: slot.reservationId });
     await sql`
       INSERT INTO buzzy_advocate_use AS u (user_id, month, calls, tokens, cost_usd) VALUES (${userId}, ${period}, 0, ${done.usage?.totalTokens ?? 0}, ${costUsd})
       ON CONFLICT (user_id, month) DO UPDATE SET tokens = u.tokens + EXCLUDED.tokens, cost_usd = COALESCE(u.cost_usd, 0) + COALESCE(EXCLUDED.cost_usd, 0)`;
     return { ok: true, text: done.content };
   } catch (e) {
-    if (from === "pool") await poolTakesBack(sql, userId);
     await recordUsage({ userId, scope: "inference", units: 0, ms: 0, status: "failed", code: "advocate", model, reservationId: slot.reservationId });
     console.warn("[advocate] a thought failed:", e instanceof Error ? e.message : e);
     return { ok: false, code: "model_failed", says: "The AI didn't answer. BeeZilla tries again later." };
@@ -324,21 +289,39 @@ export async function lately(sql: Sql, userId: string, most = 20): Promise<Array
 // ── the settings ─────────────────────────────────────────────────────────
 
 const about = (n: number) => (n >= 1000 ? `about ${(Math.round(n / 100) * 100).toLocaleString("en-US")}` : n >= 100 ? `about ${Math.round(n / 10) * 10}` : `${n}`);
+/** Put this month's gift in the pool for new people, for someone who is on Generous and has something that may be passed on. */
+export async function giveIfGenerous(sql: Sql, userId: string): Promise<void> {
+  const a = await allowanceFor(sql, userId);
+  if (a.settings.share !== 20 || a.month.own || a.status === "paused" || a.status === "lockdown") return;
+  if (await gaveThisMonth(sql, userId)) return;
+  const gave = await giveThisMonth(sql, userId, a.month.base);
+  if (gave) await tellWhat(sql, userId, "gave_away", `Put ${gave} small AI calls aside for people who are new to BeeZilla. Thank you.`);
+}
+/** What Generous means for this person: on their own AI, or with the pool switched off, nothing is passed on, and it says so. */
+function generousSays(own: boolean): string {
+  if (own) return "For as much as BeeZilla can do for you. What you use of your own AI can't be passed on, so all of it is for you.";
+  return poolOn() ? CHOICES.at(-1)!.says : "For as much as BeeZilla can do for you.";
+}
 export async function shareView(sql: Sql, userId: string): Promise<Record<string, unknown>> {
   const a = await allowanceFor(sql, userId);
   const { own } = a.month;
-  const gives = a.settings.share === 20 && mayGive(own);
+  // On their own AI, or with the pool switched off, nothing is passed on.
+  const keeps = own || !poolOn();
+  const gave = a.settings.share === 20 ? await gaveThisMonth(sql, userId) : 0;
   return {
     ok: true,
     share: a.settings.share, chosen: a.settings.chosen, paused: a.settings.paused, renewsOn: a.settings.renewsOn,
     own, planSize: a.settings.planSize, sizes: PLAN_SIZES.map(({ id, name }) => ({ id, name })), cares: a.settings.cares, caresAbout: CARES,
-    choices: CHOICES.map((c) => ({ ...c, says: c.share === 20 && !mayGive(own) ? GIVES_NOTHING : c.says, calls: callsFor(c.share, a.month.base) })),
-    pillars: gives ? [...PILLARS, NEW_PEOPLE] : PILLARS,
+    choices: CHOICES.map((c) => ({
+      ...c, calls: callsFor(c.share, a.month.base, keeps),
+      ...(c.share === 20 ? { says: generousSays(own), gives: keeps ? 0 : givenFor(a.month.base) } : {}),
+    })),
+    pillars: a.settings.share === 20 && !keeps ? [...PILLARS, NEW_PEOPLE] : PILLARS,
     use: {
-      calls: a.used, allowed: a.allowed, left: Math.max(0, a.allowed - a.used),
-      says: !a.allowed ? "" : a.used ? `${about(a.used)} of ${about(a.allowed)} small AI calls used this month.` : `Up to ${about(a.allowed)} small AI calls a month.`,
+      calls: a.used, allowed: a.allowed, left: Math.max(0, a.allowed - a.used), gave,
+      says: !a.allowed ? "" : (a.used ? `${about(a.used)} of ${about(a.allowed)} small AI calls used this month.` : `Up to ${about(a.allowed)} small AI calls a month.`)
+        + (gave ? ` ${gave} more are put aside for new people.` : ""),
     },
-    gives: gives ? await whatItDid(sql, userId, a.status === "working" || a.status === "resting") : null,
     status: a.status, says: a.says, lately: await lately(sql, userId),
   };
 }
@@ -369,6 +352,7 @@ export async function setShare(sql: Sql, userId: string, body: Record<string, un
   if (has("renewsOn")) await sql`UPDATE buzzy_advocate SET renews_on = ${day === null ? null : Number(day)}, updated_at = now() WHERE user_id = ${userId}`;
   if (has("planSize")) await sql`UPDATE buzzy_advocate SET plan_size = ${body.planSize as string | null}, next_at = now(), updated_at = now() WHERE user_id = ${userId}`;
   if (has("cares")) await sql`UPDATE buzzy_advocate SET cares = ${body.cares as string | null}, updated_at = now() WHERE user_id = ${userId}`;
+  await giveIfGenerous(sql, userId);
   wakeUp(userId);
   return reply(200, await shareView(sql, userId));
 }

@@ -173,11 +173,11 @@ export const READY: Record<StepId, Ready[]> = {
     },
     {
       q: "What does Generous do?",
-      a: "At 20, BeeZilla works for you as much as at 15. The other quarter pays for the first steps of people who are new here. Nobody learns who gave or who got it. That is only with BeeZilla's own AI: with a key of your own, nothing goes to other people.",
+      a: "At 20, BeeZilla works for you as much as at 15. The other quarter is put aside for people in their first two weeks here, so they can go on when their own day is used up. Nobody learns who gave or who got it. That is only with BeeZilla's own AI: with a key of your own, all of it stays with you.",
       here: "website",
       sources: [
-        { file: "src/lib/buzzy/advocateShare.ts", symbol: "export async function giveForToday" },
-        { file: "src/lib/buzzy/generous.ts", symbol: "export async function poolPays" },
+        { file: "src/lib/buzzy/advocateShare.ts", symbol: "export async function giveIfGenerous" },
+        { file: "src/lib/buzzy/generousPool.ts", symbol: "export async function takeHeadStart" },
       ],
     },
     {

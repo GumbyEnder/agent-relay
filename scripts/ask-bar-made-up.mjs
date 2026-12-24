@@ -55,26 +55,26 @@ export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks =
     [7, "Significant", "BeeZilla looks regularly, in all three areas."],
     [10, "Very significant", "BeeZilla is after something for you most days."],
     [15, "Complex work", "For long, complicated work, and for earning as much as you can from what you're good at."],
-    [20, "Generous", own ? "As much for you as at 15. With your own AI nothing goes to other people, so the rest stays yours." : "As much for you as at 15, and the other quarter helps new people get started with BeeZilla. Thank you."],
-  ].map(([n, name, says, warning]) => ({ share: n, name, says, calls: Math.min(n, 15) * 6, ...(warning ? { warning } : {}) }));
+    [20, "Generous", own ? "For as much as BeeZilla can do for you. What you use of your own AI can't be passed on, so all of it is for you." : "As much for you as at 15, and the other quarter helps new people get started with BeeZilla. Thank you."],
+  ].map(([n, name, says, warning]) => ({ share: n, name, says, calls: (own ? n : Math.min(n, 15)) * 6, ...(warning ? { warning } : {}) }));
   const ok = (body) => ({ status: 200, body: { ok: true, ...body } });
   const no = (status, code, error) => ({ status, body: { ok: false, code, error } });
   const advocate = () => {
     const small = own && S.planSize === "small", gives = !own && S.share === 20;
-    const allowed = small ? 0 : Math.min(S.share, 15) * 6;
+    const allowed = small ? 0 : (own ? S.share : Math.min(S.share, 15)) * 6;
     const status = S.mode === "lockdown" ? "lockdown" : !S.share ? "off" : S.paused ? "paused" : small ? "resting" : "working";
     return ok({
       share: S.share, chosen: S.chosen, paused: S.paused, renewsOn: S.renewsOn, choices: CHOICES, status,
       own, planSize: S.planSize, sizes: [["small", "Up to $20"], ["medium", "$20 to $100"], ["large", "$100 to $300"], ["huge", "More than $300"]].map(([id, name]) => ({ id, name })),
       cares: S.cares, caresAbout: [{ id: "price", name: "Free or cheap first" }, { id: "speed", name: "Fastest or best first" }],
-      gives: gives ? { given: 45, helped: 3, says: "This month you gave 45 small AI calls to new people. All gifts together helped 3 new people get started." } : null,
       pillars: [
         { id: "efficiency", name: "Efficiency", says: "Better results for less: BeeZilla looks for better ways to do what you already do." },
         { id: "security", name: "Security", says: "With your yes, it checks that your set-up is safe and up to date." },
         { id: "opportunity", name: "Opportunity", says: "It finds people who can use what you're good at, for honey or in exchange." },
-        ...(gives ? [{ id: "new_people", name: "New people", says: "A quarter of it pays for the first steps of people who are new here. No names, on either side." }] : []),
+        ...(gives ? [{ id: "new_people", name: "New people", says: "A quarter of it helps people who are new here. No names, on either side." }] : []),
       ],
-      use: { calls: S.calls, allowed, left: allowed - S.calls, says: !allowed ? "" : S.calls ? `${S.calls} of ${allowed} small AI calls used this month.` : `Up to ${allowed} small AI calls a month.` },
+      use: { calls: S.calls, allowed, left: allowed - S.calls, gave: gives ? 150 : 0,
+        says: !allowed ? "" : (S.calls ? `${S.calls} of ${allowed} small AI calls used this month.` : `Up to ${allowed} small AI calls a month.`) + (gives ? " 150 more are put aside for new people." : "") },
       says: { lockdown: "Lockdown is on, so BeeZilla does nothing outside this account.", paused: "Paused. BeeZilla does nothing by itself until you start it again.", working: "BeeZilla is working for you.",
         resting: "Your AI plan is a small one, so BeeZilla leaves all of it to you and does nothing by itself. What you ask for, it still does.",
         off: S.chosen ? "You chose 0, so BeeZilla only does what you ask, when you ask." : "BeeZilla does nothing by itself until you choose how much AI use it may spend." }[status],

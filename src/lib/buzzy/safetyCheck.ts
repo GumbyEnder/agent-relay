@@ -373,8 +373,8 @@ async function whatTheyMade(sql: Sql, userId: string): Promise<Finding[]> {
   if (found.outside.length) out.push({ id: "made-outside", level: "look", link: library, title: "A page you made loads something from another site", says: `It is in ${named(found.outside)}. Whoever runs that site can change what your page does. Keep it only if you trust them, or ask BeeZilla to do without.` });
   const mine = skills.filter((s) => s.source === "yours" && pieces(s.text).some(holdsSecret)).length;
   if (mine) out.push({ id: "skill-secret", level: "fix", link: hive, title: `${count(mine, "skill")} of yours may hold a password or a key`, says: "Take it out: a skill is something you can hand to others." });
-  const odd = skills.filter((s) => s.source === "hive" && s.active && (parsed<unknown[]>(s.cautions)?.length ?? 0) > 0).length;
-  if (odd) out.push({ id: "skill-cautions", level: "look", link: hive, title: `${count(odd, "skill")} from the Hive ${odd === 1 ? "has" : "have"} a caution`, says: "Somebody else wrote it, and there are links, code or orders in it. Read it once more, and switch it off if you don't need it." });
+  const odd = skills.filter((s) => s.source !== "yours" && s.active && (parsed<unknown[]>(s.cautions)?.length ?? 0) > 0).length;
+  if (odd) out.push({ id: "skill-cautions", level: "look", link: hive, title: `${count(odd, "skill")} from someone else ${odd === 1 ? "has" : "have"} a caution`, says: "Somebody else wrote it, and there are links, code or orders in it. Read it once more, and switch it off if you don't need it." });
   if (!out.length) {
     const any = skills.length || (await sql`SELECT 1 FROM buzzy_documents WHERE user_id = ${userId} LIMIT 1`).length;
     if (any) out.push({ id: "made", level: "fine", link: library, title: "What you made looks fine", says: "BeeZilla found no passwords, keys or unsafe links in your documents and skills." });

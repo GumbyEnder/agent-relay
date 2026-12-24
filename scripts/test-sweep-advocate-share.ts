@@ -219,7 +219,7 @@ check("anything else is refused", (await put(ANA, { cares: "both" })).status ===
 const g = async (who: string) => { await put(who, { share: 20 }); return get(who); };
 const [mine, theirs] = [await g(ANA), await g(BEN)];
 const saysAt20 = (x: Record<string, any>) => x.choices.find((c: any) => c.share === 20).says as string;
-check("Generous says that a quarter helps new people only where it does", /helps new people/.test(saysAt20(mine)) && !!mine.gives && mine.pillars.length === 4 && /nothing goes to other people/.test(saysAt20(theirs)) && theirs.gives === null && theirs.pillars.length === 3);
+check("Generous says that a quarter helps new people only where it does", /helps new people/.test(saysAt20(mine)) && mine.use.gave === 150 && mine.pillars.length === 4 && /can't be passed on/.test(saysAt20(theirs)) && theirs.use.gave === 0 && theirs.pillars.length === 3);
 
 model.close();
 await (await getPglite()).close();

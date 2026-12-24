@@ -235,10 +235,6 @@
     $("paWarn").hidden = !(on && on.warning);
     $("paWarn").textContent = (on && on.warning) || "";
 
-    // Generous: what it really gave, in the server's own counted words.
-    $("paGives").hidden = !(A.gives && A.gives.says);
-    $("paGives").textContent = (A.gives && A.gives.says) || "";
-
     var use = A.use || {};
     $("paUse").hidden = !A.share;                 // Pause belongs there too, also when there is nothing to count
     $("paUseSays").textContent = use.says || "";

@@ -57,6 +57,17 @@ function answer(step: string, prompt: string): string {
     };
     return json({ do: first, say: says[first] ?? "Yes, that works." });
   }
+  if (step === "way") return `# A weekly page in three numbers
+## When to use it
+When the same page has to be made every week and it takes too many tries.
+## Steps
+1. Write down the one thing the page has to say.
+2. Keep the three numbers that show it, and drop the rest.
+3. Use the same layout every week, and only change the numbers.
+## Check before you finish
+- Does somebody who sees it for five seconds know what changed?
+## Common mistakes
+- Starting from an empty page every time.`;
   if (step === "check") return json({ good: 90, safe: true, about: "Turns a sheet into one clear page.", words: "infographic one page weekly sales", why: "It is short, and it covers what you change most." });
   if (step === "work") return `# Ten lines for a market stall
 

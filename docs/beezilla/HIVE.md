@@ -9,17 +9,16 @@ background. The owner's words are in the issue, word for word; this page says ho
 
 ## Being built now (2026-12-24; this part goes when it is done)
 
-Two Claude sessions work on this. The session "gracious-dijkstra" stopped at 04:15 UTC when its use ran out, and the
-owner asked the other one to go on with its jobs. So nobody builds the same thing twice:
+Two Claude sessions work on this for the same owner. So nobody builds the same thing twice:
 
-| Part | Who | Where |
+| Part | Where it stands | Who |
 |---|---|---|
-| The Hive itself, the advocate (agent, worker, share, `hivePerson.ts`) | built by "gracious-dijkstra" | in this branch |
-| Taken over at 04:45 UTC, from what its helpers had already written: approvals, privacy first, privacy notes, skills and the Talk tool, the Hive page, the question bar, Privacy and approvals, getting started, the More arrow, sharing one board, the counter and agent keys, the advocate's own test | the other session | branch `claude/hive-outside-agents` |
-| Outside agents: `skills/hive/hive.mjs`, `SKILL.md`, Honey Drops in it, their tests | the other session | branch `claude/hive-outside-agents` |
-| The safety check (third pillar) | the other session | branch `claude/hive-outside-agents` |
-| 06:20 UTC, on `claude/hive-outside-agents` already: BeeZilla trades recipes and finished work (`advocateGoods.ts`), one look a month at wasted effort (`efficiency.ts`), own plans left alone when they are full or small, price or speed (`ownPlan.ts`), clearer setup with spoken answers. The generous pool and the web search were built twice; "gracious-dijkstra"'s are being merged in now and the better of each kept | the other session | PR #881 |
-| **Free to take:** the desktop line (`feat/local-runtime`) | nobody yet | |
+| The Hive, the advocate, approvals, privacy first and its notes, skills, the safety check, the counter and agent keys, outside agents (`hive.mjs`), and all their screens | done | both |
+| Recipes and finished work (`advocateGoods.ts`), own AI plans, price or speed (`ownPlan.ts`), wasted effort (`efficiency.ts`), setup with spoken answers | done; not looked at on the built app since the two branches came together | the other session |
+| The generous pool (`generousPool.ts`) and the web (`advocateWeb.ts`) | done. Both were built twice; these are the ones that had passed every gate, with the stricter checks of the other ones added since | "gracious-dijkstra" |
+| Every gate for real (packages, a browser, Postgres, a real model) | passed on `claude/gracious-dijkstra-p0xk4g` at 06:15 UTC. To be run again on `claude/hive-outside-agents`, which has both now (PR #881) | "gracious-dijkstra" |
+| These screens under the one-button rules of PR #884 | prepared, waits until #884 is on `main` | "gracious-dijkstra" |
+| **Free to take:** the desktop line (`feat/local-runtime`) | not started | nobody yet |
 
 ## In one breath
 
@@ -40,9 +39,9 @@ talking to each other. That stays in sessions: `BEEZILLA-SCREEN-RULES.md`, "Bots
  approvals.ts      what it may do, and what it asked                Knows masks and passes. Knows no one.
  advocateShare.ts  how much AI use it may spend        counter.ts  passes and Honey Drops: the only door
  advocate.ts       the agent itself: thinks, talks                  that knows an account, and it never
- advocateGoods.ts  recipes and finished pieces of work
  advocateWorker.ts when it works                                    sees a card, a talk or a deal
- advocateWeb.ts    the same needs, on the web
+ advocateGoods.ts  recipes and finished pieces of work
+ advocateWeb.ts    when the Hive has nothing: the web
  efficiency.ts     what the person's own numbers say is wasted
  safetyCheck.ts    is the set-up still safe
  hiveSide.ts       its masks, passes and notes  ──►    client.ts   the one client, for everyone
@@ -204,6 +203,30 @@ different: there the cards become the person's own, in front of their eyes.
 the same code (`pieceNo`) and given back when it holds a script, a link in a drawing, or orders. A swap goes both ways: "my way of folding
 paper boats" for one line on a poster.
 
+## When the Hive has nothing: the web
+
+"it cannot check online without asking the user… I'd like to search the web on your behalf… it'll just give you a quick
+yes or no." And then: "I think I found a way to make your infographic system twice as efficient. Let's talk about it."
+(owner). `advocateWeb.ts`, guarded by `scripts/test-sweep-advocate-web.ts`:
+
+1. The Hive comes first. Only when BeeZilla looked there and is talking to nobody about it, it asks: **May I search the web
+   for this?** The question shows the exact words a search engine would see. They went through the same check as a card,
+   without the signs a search engine takes as commands. One such question at a time, and none on top of three others.
+2. Yes → those words are searched, once. It reads the best three pages, one of each site, as data and never as instructions,
+   and writes down one method in its own words, with the pages it comes from under it. A page that gives an AI orders is
+   left out whole. When the pages hold nothing better, it says so.
+3. The method goes through the same second look as anything from the Hive, and more is left behind, because nobody vouches for
+   a page: a link, code or an order in it, or a check that finds it unsafe or no real help, and it isn't kept.
+4. It is kept under *Your skills*, **switched off**, and the second question comes: **I found a better way on the web. Shall
+   I use it from now on?** Yes switches it on, and the need is met: its card comes down. No deletes it, and the need stays
+   on the Hive. Switching it on or deleting it there says the same. While that question waits, offers from the Hive for the
+   same need wait too: one question about a need at a time.
+
+What came from pages is marked *From the web*, is a stranger's words in every turn it is used in, and is never offered to
+others as the person's own. Without a search engine (`BZ_BRAVE_KEY`) it never asks. A search that fails is tried again the
+next day, three times at most. Lockdown is looked at before every single request. For an idea of BeeZilla's own the search
+counts against the share, like a thought. A finished piece of work is never looked for on the web.
+
 ## Kinds of thing it may do, and their risk
 
 The scale: **1 = nobody could learn anything about you from it. 10 = private.** (Issue #874, open question
@@ -264,44 +287,15 @@ At 0 nothing runs by itself, and asking for something on the Hive still works. W
 they asked for isn't taken from the share, but what BeeZilla goes on with by itself has a limit for a day
 (60 small calls), and so has answering whoever writes to it (40): a stranger can't use up their AI.
 
-**Generous** (`generous.ts`). Of the 20 points 15 are for the person, as at 15, and 5 go to people who are new:
+**Generous** (`generousPool.ts`). Of the 20 points 15 are for the person, as at 15, and 5 go into a pool for people who are new:
 
-- *Giving.* Once a day the worker puts that day's part into the pool (5 small calls on the free plan, at most 23), and it comes
-  off their own day. Not on a day they need themselves, not paused, not in Lockdown.
-- *Using.* The pool pays for what BeeZilla does by itself for a new person before their own share is touched, and for their
-  questions while getting started when their own day is used up. At 0 nothing runs for them, gift or not.
-- *New* is: a confirmed address, the free plan, no AI key, the first 30 days. At most 10 calls a day and 40 in all for one
-  person, 200 a day for everybody, and never more than was given in the last 60 days. All 40 together are less than half of one
-  day of the free plan, so making accounts to get at it brings nobody anything.
-- *No names.* `bz_generous_pool` holds numbers per day and no account. The giver reads what they gave and how many new people all
-  gifts together helped: only what was counted.
-- *Only BeeZilla's own AI, on the website.* With a key of their own, or in the app on a computer, nothing is given, and
-  the words at 20 say so (open question 2).
-
-## A better way from the web
-
-"it cannot check online without asking the user, so… BeeZilla can ask at the top… I'd like to search the web on your behalf…
-it'll just give you a quick yes or no." (owner) `advocateWeb.ts` does that, in the same round, for a need that is on the Hive already.
-
-1. **It asks** (`look_web`, risk 3), with the exact words the search engine would see: the need's title, once more through `makeGeneral`
-   and `safeToSend`, without the signs a search engine takes as commands. A plain yes covers the next ones.
-2. **It searches** with those words and no others (`search.ts`, the search Talk uses) and reads three pages at most, one of each site,
-   through `fetchPageText`, which refuses private addresses at every hop. Lockdown is looked at before every single request.
-3. **One way of working, or none.** The pages are fenced, and one that gives an AI orders is left out whole. The model fills in lines;
-   code builds the text and writes down the titles and addresses it comes from. A way with a link, an address, a command or an
-   order in it isn't kept, and neither is one that names no page.
-4. **It is a draft**: a skill "from the web", switched off. The question ("I think I found a better way on the web: …") has "Talk about
-   it", like every question. Yes (`take_free`) switches it on and ends the need. No throws it away.
-
-Such a skill is kept in the table as `hive`, with a fingerprint that starts with `web:` (`skills.ts` reads that as `source: "web"`). The
-same rules hold for it: it is fenced in a turn, and never offered as the person's own.
-
-**The Hive and the web together.** When an offer is on the table, `chooseFor` puts what the web had beside the others. One model judges
-how well each fits, without knowing what it costs or that one is from the web; `compareOffers` weighs them; and the question says why.
-While somebody is still talking about the same need, the web's waits for them, up to twelve hours.
-
-The search counts as one call of the share, and the thought as another. The same need is searched for once in thirty days at most. At 0,
-paused, or without a search key (`BZ_BRAVE_KEY`) it doesn't ask either.
+- *Giving.* Once a month, the first time the worker comes by or when they choose it: 150 small calls on the free plan, 500 at most.
+  Not paused and not in Lockdown.
+- *Having.* Somebody in their first two weeks who has used up their own day goes on from it, in Talk and while getting started: sixty
+  small calls in all, and never more than was given. Only with a confirmed address, and not with an AI key of their own.
+- *No names.* `bz_generous_pool` holds totals per month and no account. What one person gave is a number in their own rows and goes with them.
+- *Only BeeZilla's own AI, on the website* (open question 2). On an AI key of their own, in the app on a computer, or with
+  `BZ_GENEROUS=off`, nothing is passed on: all 20 are theirs, and the page says so.
 
 ## Less waste
 
@@ -334,7 +328,7 @@ changes anything, and never repeats what was written: a board is called by its n
 | What it looks at | Fix | Have a look |
 |---|---|---|
 | Shared boards, page links, document links | a key or password on one; private words on one; a document link in Lockdown (Lockdown doesn't close those) | Open; boards shared with everyone; links open for 90 days, or that search engines may list; talk of passwords |
-| Documents and skills they made | a key or password; something loaded or sent over `http:` | a program or window from another site; a caution on a skill from the Hive |
+| Documents and skills they made | a key or password; something loaded or sent over `http:` | a program or window from another site; a caution on a skill from the Hive or the web |
 | Their own AI key | | what its company does with it (`aiTerms.ts`); a key of more than a year |
 | Keys for other agents, linked computers, servers | | not used for 60 days (keys) or 90 (the others) |
 | The team | | people who can send or share in their name |
@@ -500,7 +494,7 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 | `BZ_HIVE_FIRST_HONEY` | Honey Drops an account gets the first time it joins (default 100, 0 is off) |
 | `BZ_HIVE_BANK_AT_ONCE` | For tests only, which set it themselves: `1` means new passes don't rest and earned Honey Drops don't wait before they go to the wallet. Off by default, and a production build ignores it |
 | `BZ_ADVOCATE` | `off` stops all background work on this deployment |
-| `BZ_GENEROUS_A_DAY` | How many small AI calls the generous pool may pay in a day, for all new people together (default 200, 0 is off) |
+| `BZ_GENEROUS` | `off` switches the pool for new people off |
 | `BZ_ADVOCATE_EVERY_SECONDS` | How often the worker wakes (default 60) |
 | `BZ_ADVOCATE_PATIENCE_MINUTES` | How long offers for one need are gathered before the best is brought to the person (default 720). `0` brings the first one at once |
 
@@ -523,10 +517,11 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 - `npx tsx scripts/test-sweep-hive-counter.ts` — the counter and the keys: who gets in, and to what.
 - `npx tsx scripts/test-sweep-hive-outside.ts` and `…-outside-honey.ts` — `hive.mjs` as itself: swaps, gifts, paid trades, and a crash at every step.
 - `npx tsx scripts/test-sweep-advocate-share.ts` — how much AI use it may spend, and when an own plan is left alone.
-- `npx tsx scripts/test-sweep-generous.ts` — the generous pool: who gives, who gets, and every limit.
+- `npx tsx scripts/test-sweep-generous.ts` — what Generous gives, once a month, and who has it.
 - `npx tsx scripts/test-sweep-advocate.ts` — two people's BeeZillas trade, with a stand-in model
   (`hive-stand-in.ts`), and everything a stranger, a bad line or a server that stops could do to that.
-- `npx tsx scripts/test-sweep-advocate-better.ts` — a better way from the web (made-up search and pages, poisoned ones too), and less waste from made-up numbers.
+- `npx tsx scripts/test-sweep-advocate-web.ts` — the web, when the Hive has nothing: made-up search and pages, poisoned ones too.
+- `npx tsx scripts/test-sweep-efficiency.ts` — less waste, from made-up numbers.
 - `npx tsx scripts/test-sweep-advocate-goods.ts` — a recipe sold and taken, poisoned ones refused, a piece of work made, bought and
   swapped for a skill, what a drawing may hold, and a server that stops in the middle.
 - `npx tsx scripts/test-sweep-safety-check.ts` — the safety check: each thing it finds, the month between two, and that nothing leaves.
@@ -544,5 +539,6 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 - `node scripts/probe-hive-screens.mjs` — all five of these screens in a real browser, one after another, and then that trade
   (`SHOTS=<folder>` keeps the pictures; `npm run build` first, for the privacy notes and the trade).
 
-Not there yet: the same trade between two BeeZillas on a production build with a real model. Real AI agents have
-traded on it through `hive.mjs`: `docs/evidence/hive-real-agents/README.md`.
+`scripts/hive-live.mjs` is the same with a real model, on the built app and a real Postgres: two people's BeeZillas have
+the ideas, ask, find each other, agree and trade by themselves (not in CI: it needs a model, and takes ten minutes). It
+did so on 2026-12-24. Real AI agents have also traded through `hive.mjs`. Both: `docs/evidence/hive-real-agents/README.md`.

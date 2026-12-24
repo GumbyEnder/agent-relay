@@ -36,8 +36,8 @@ CREATE TABLE IF NOT EXISTS buzzy_advocate (
 CREATE INDEX IF NOT EXISTS buzzy_advocate_due_idx ON buzzy_advocate (next_at) WHERE share > 0 AND NOT paused;
 
 -- What it spent, per month, counted before each call so the share is a ceiling and not a report.
--- `month` also holds a few counters of a day or in all ('asked:', 'answering:', 'given:' and 'pool',
--- see advocateShare.ts and generous.ts).
+-- `month` also holds a few counters of a day or in all ('asked:', 'answering:', 'gave:',
+-- 'head-start' and 'efficiency:', see advocateShare.ts, generousPool.ts and efficiency.ts).
 CREATE TABLE IF NOT EXISTS buzzy_advocate_use (
   user_id  TEXT NOT NULL,
   month    TEXT NOT NULL,
@@ -145,7 +145,7 @@ CREATE TABLE IF NOT EXISTS buzzy_skills (
   words        TEXT NOT NULL DEFAULT '',
   kind         TEXT NOT NULL DEFAULT 'skill' CHECK (kind IN ('skill', 'recipe', 'work')),
   body         TEXT NOT NULL,
-  source       TEXT NOT NULL CHECK (source IN ('yours', 'hive')),
+  source       TEXT NOT NULL CHECK (source IN ('yours', 'hive', 'web')),
   fingerprint  TEXT NOT NULL DEFAULT '',
   cautions     JSONB NOT NULL DEFAULT '[]',
   paid         INTEGER NOT NULL DEFAULT 0,
@@ -243,11 +243,9 @@ CREATE TABLE IF NOT EXISTS buzzy_privacy_notes (
 );
 
 -- Generous (20%): what people gave of their BeeZilla plan's own AI use to help new people get
--- started, what new people used of it, and how many got something for the first time, as totals of a
--- day. Nobody is named (generous.ts).
+-- started, and what new people used of it, as totals per month. Nobody is named (generousPool.ts).
 CREATE TABLE IF NOT EXISTS bz_generous_pool (
-  day    DATE PRIMARY KEY,
-  given  INTEGER NOT NULL DEFAULT 0,
-  used   INTEGER NOT NULL DEFAULT 0,
-  helped INTEGER NOT NULL DEFAULT 0
+  month TEXT PRIMARY KEY,
+  given INTEGER NOT NULL DEFAULT 0,
+  used  INTEGER NOT NULL DEFAULT 0
 );

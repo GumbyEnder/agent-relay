@@ -21,7 +21,7 @@
  * conversation that is mostly that is left out whole, and what is written down about a suggestion is the kind of
  * work ("infographic") and never words of theirs. Which kind of work something is, skillMatch.ts says. That is English only.
  *
- * Tested by scripts/test-sweep-advocate-better.ts.
+ * Tested by scripts/test-sweep-efficiency.ts.
  */
 import type { Sql } from "@/lib/db";
 import { HiveNo, shorten, type Topic } from "@/lib/hive/public";
