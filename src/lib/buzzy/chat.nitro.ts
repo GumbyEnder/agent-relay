@@ -6875,6 +6875,11 @@ export default defineEventHandler(async (event) => {
                 WHERE id = ${action.id} AND user_id = ${acting.accountId}`;
       return { ok: true, action: { ...action, status: "cancelled" } };
     }
+    // No letter leaves in Lockdown, also not one that was already waiting for this yes. Nothing is decided: it goes on waiting.
+    if (action.kind === "email" && (await lockdownNow(sql, acting.accountId))) {
+      setResponseStatus(event, 403);
+      return { error: `Nothing is emailed in Lockdown, so this one waits. ${LOCKDOWN_WHERE}`, code: LOCKDOWN_CODE };
+    }
     // Approve: re-verify the pinned version is still the accepted one — a
     // material change since preview invalidates this approval (QA-16/QA-20).
     const docs = await sql<{ title: string | null; status: string; accepted_version: number | null }>`

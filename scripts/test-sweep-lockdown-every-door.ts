@@ -610,6 +610,21 @@ try {
     assert.equal((await wallet()).status, 200);
   });
 
+  await ok("a document waiting to be emailed: in Lockdown a yes sends nothing and decides nothing", async () => {
+    const p = await person("letters"), to = `${p.id}@example.test`;
+    const shown = await call(p.token, "POST", `/api/buzzy/documents/${p.doc}/outbound`, { kind: "email", recipient: to });
+    assert.ok(shown.json.action?.id, shown.text);
+    const yes = () => call(p.token, "POST", `/api/buzzy/outbound/${shown.json.action.id}/approve`, {});
+    const state = async () => (await sql<{ status: string }>`SELECT status FROM buzzy_outbound_actions WHERE id = ${shown.json.action.id}`)[0]!.status;
+    await setMode(p.id, "lockdown");
+    went = [];
+    const shut = await yes();
+    assert.deepEqual([shut.status, shut.json.code, went.length, await state()], [403, "lockdown", 0, "pending"], shut.text);
+    await setMode(p.id, "advocate");
+    assert.equal((await yes()).status, 200);
+    assert.notEqual(await state(), "pending");
+  });
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exitCode = fail ? 1 : 0;
 } finally {
