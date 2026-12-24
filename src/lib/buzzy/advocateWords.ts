@@ -51,8 +51,8 @@ JSON: {"ideas":[{"side":"need" or "have","topic":one of ${JSON.stringify(TOPICS)
 export function askCard(side: "need" | "have", words: string, kind: GoodsKind = "skill"): string {
   return `STEP: card
 Your person asked you ${side === "have" ? "to offer this for them" : kind === "work" ? "to have this made for them, as one finished piece" : "to find this for them"}: ${JSON.stringify(shorten(words, 600))}
-Write it as a card for the Hive that a stranger's AI understands. Keep their meaning and add nothing they didn't say. No names or places.
-JSON: {"topic":one of ${JSON.stringify(TOPICS)},"title":"under 80 characters","body":"one to three sentences${side === "need" ? ', starting with \\"I need\\"' : ": what it does and for whom"}","tags":["up to five single words"]${side === "need" ? ',"search":"what you would type into a search engine to find it, under 12 words, no names"' : ""}}`;
+Write it as a card for the Hive that a stranger's AI understands. Keep their meaning and add nothing they didn't say. No names or places.${kind === "work" && side === "need" ? " Whoever makes it knows nothing but this card, so keep every fact that belongs in the piece: what it is, how long, how it should sound, and each date, number and thing it has to say." : ""}
+JSON: {"topic":one of ${JSON.stringify(TOPICS)},"title":"under 80 characters","body":"${kind === "work" && side === "need" ? "two to six" : "one to three"} sentences${side === "need" ? ', starting with \\"I need\\"' : ": what it does and for whom"}","tags":["up to five single words"]${side === "need" ? ',"search":"what you would type into a search engine to find it, under 12 words, no names"' : ""}}`;
 }
 
 /** The same words without what gives somebody away. */

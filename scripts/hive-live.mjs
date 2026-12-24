@@ -56,6 +56,7 @@ const app = spawn(process.execPath, [join(ROOT, ".output/server/index.mjs")], {
 });
 for (const s of [app.stdout, app.stderr]) s.on("data", (d) => { server += d; writeFileSync(join(OUT, "server.log"), server); });
 const stop = (code) => { app.once("exit", () => process.exit(code)); app.kill("SIGTERM"); setTimeout(() => { app.kill("SIGKILL"); }, 8000); };
+for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => stop(1));
 for (let i = 0; ; i += 1) {
   try { if ((await fetch(url + "/api/agent/health")).ok) break; } catch { /* not yet */ }
   if (app.exitCode !== null || i > 300) { console.error("hive-live: the app did not start\n" + server.slice(-2000)); process.exit(1); }
@@ -110,6 +111,8 @@ if (process.env.HIVE_LIVE_WORK === "1") {
   const words = "One finished spring newsletter for a small craft studio, under 120 words: evening classes start in March, there is an open day, and the glazes are on sale. It should sound like a friend.";
   const r = await mara.api("POST", "/api/buzzy/hive/goals", { side: "need", kind: "work", honey: 20, words });
   say(`${mara.name} asks for one finished piece: “${words}” ${r.body?.says ?? r.body?.error}`);
+  const h = await theo.api("POST", "/api/buzzy/hive/goals", { side: "have", words: "How I write a newsletter: start with a small moment, then one thing that is coming, then one question. Under 120 words, simple words, no exclamation marks.", honey: 15 });
+  say(`${theo.name} offers how he writes them: ${h.body?.says ?? h.body?.error}`);
 }
 for (const p of people) { const r = await p.api("PUT", "/api/buzzy/advocate", { share: 10 }); say(`${p.name} chose 10%: ${r.body?.says}`); }
 
