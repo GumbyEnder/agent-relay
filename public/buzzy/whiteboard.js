@@ -6099,7 +6099,8 @@
             // The picture lines stay first (the server reads them off the top: takeBoardPictures, takeBoardSeen).
             boardInstructions: (function () {
               var marks = (/^(?:\[\[[^\n]*\]\]\n)*/.exec(ctx.text) || [""])[0];
-              return marks + earlier + ctx.text.slice(marks.length);
+              var K = window.BeeZillaKeyCheck, rest = earlier + ctx.text.slice(marks.length);
+              return marks + (K ? K.hide(rest) : rest);          // a key on a note isn't sent along
             })(),
             pictureIds: ctx.pictures.length ? ctx.pictures : undefined,
             privacy: typeof window.bzPrivacy === "function" ? window.bzPrivacy() : undefined,
@@ -11143,7 +11144,7 @@
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ request: String(request || "").slice(0, 1500), map: words.text, known: Object.keys(words.ids) }),
+        body: JSON.stringify({ request: String(request || "").slice(0, 1500), map: window.BeeZillaKeyCheck ? window.BeeZillaKeyCheck.hide(words.text) : words.text, known: Object.keys(words.ids) }),
         signal: run.ctrl.signal,
       }).then(function (res) {
         if (!res.ok || !res.body) {

@@ -4211,6 +4211,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (paperBusy) return Promise.resolve();
       paperBusy = true;
       if (note) note.textContent = "Reading…";
+      // A key in a paper isn't sent along with it.
+      var words = payload.text || "", kept = window.BeeZillaKeyCheck ? window.BeeZillaKeyCheck.hide(words) : words;
       var userLine = payload.filename ? "Read this — " + payload.filename : "Read this.";
       chatState.messages.push({ role: "user", content: userLine });
       renderChatMessages();
@@ -4224,7 +4226,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             jobId: chatState.jobId || undefined,
             sessionId: chatState.sessionId || undefined,
             filename: payload.filename || "",
-            text: payload.text || "",
+            text: kept,
             fileKind: payload.fileKind || "paste",
             dataBase64: payload.dataBase64 || undefined,
           }),
@@ -4251,7 +4253,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (paste) paste.value = "";
         var file = document.getElementById("paperFile");
         if (file) file.value = "";
-        if (note) note.textContent = "These lines are proposed. Nothing is confirmed until you accept one.";
+        if (note) note.textContent = "These lines are proposed. Nothing is confirmed until you accept one." + (kept === words ? "" : " It holds what looks like a key, and that was left out.");
         // An open Idea Board covers the chat column, so a paper read from the card would paint
         // its sheet behind the board (CR-30). Fold it first, then measure the page the person
         // is actually looking at. Read is the only place that reveals: a restored sheet on
@@ -9097,6 +9099,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // The expert they came from (Experts page): brings that know-how to every turn.
           expert: chatState.expert || undefined,
         };
+        // A key on the board stays on the board: the AI gets the notes without it (key-check.js).
+        if (window.BeeZillaKeyCheck) ["boardInstructions", "boardView"].forEach(function (k) { sendBody[k] = window.BeeZillaKeyCheck.hide(sendBody[k]); });
         chatState.pendingPictureIds = [];
         // Abort after 60s so a slow LLM turn fails cleanly instead of reading
         // as a dead connection (dogfood 10018).

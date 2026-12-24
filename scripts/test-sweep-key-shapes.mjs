@@ -139,6 +139,34 @@ test("an answer to Code Monkey, and what should change, are held too", () => {
   }
   assert.equal(ctx.heldKey({ hasAttribute: () => false }), false);
 });
+test("what goes along unasked, a note or a paper, goes without the key and is otherwise the same", () => {
+  const held = [];
+  for (const [name, key] of Object.entries({ ...NAMED })) {
+    const out = K.hide(`Note "Shop": use ${key} and ring Sam`);
+    if (!/^Note "Shop": use .*\[a key, left out\].* and ring Sam$/.test(out) || K.looksLikeKey(out)) held.push(`${name}: ${out}`);
+  }
+  assert.deepEqual(held, []);
+  const odd = "Zq7Xk2".repeat(6);
+  assert.equal(K.hide(`My API key\n\n${odd}\n${odd}`), `My API key\n\n[a key, left out]\n${odd}`, "a long odd word goes only where the words say key");
+  assert.equal(K.hide("-----BEGIN RSA PRIVATE KEY-----\nMIIabc\nxyz\n-----END RSA PRIVATE KEY-----\nThanks"), "[a key, left out]\nThanks", "all of it, not its first line");
+  for (const t of INNOCENT) assert.equal(K.hide(t), t);
+  const view = { v: 1, open: true, items: [{ id: "c1", file: 12, words: HELD }, null], none: undefined };
+  assert.equal(JSON.stringify(K.hide(view)), '{"v":1,"open":true,"items":[{"id":"c1","file":12,"words":"use [a key, left out]"},null]}');
+  assert.equal(view.items[0].words, HELD, "what is on the board stays as it is");
+});
+test("Talk, the board's chats, its builder and a paper all use it", () => {
+  const talk = read("public/buzzy/talk.html"), board = read("public/buzzy/whiteboard.js");
+  const at = talk.indexOf('["boardInstructions", "boardView"].forEach'), built = talk.indexOf("const sendBody = {");
+  assert.ok(built > 0 && at > built && at < talk.indexOf("const postOnce = function"), "after the message is put together, before it can go");
+  const line = talk.slice(talk.lastIndexOf("\n", at), talk.indexOf("\n", at));
+  const ctx = vm.createContext({ window: { BeeZillaKeyCheck: K }, sendBody: { message: "hi", boardInstructions: "Note: " + HELD, boardView: { items: [{ words: HELD }] } } });
+  vm.runInContext(line, ctx);
+  assert.doesNotMatch(JSON.stringify(ctx.sendBody), /sk-/); assert.equal(ctx.sendBody.message, "hi");
+  assert.match(talk, /kept = window\.BeeZillaKeyCheck \? window\.BeeZillaKeyCheck\.hide\(words\) : words;[\s\S]{0,900}text: kept,/);
+  assert.match(board, /return marks \+ \(K \? K\.hide\(rest\) : rest\);/);
+  assert.match(board, /map: window\.BeeZillaKeyCheck \? window\.BeeZillaKeyCheck\.hide\(words\.text\)/);
+  assert.equal(board.split("map: words.text").length, 1);
+});
 test("every page with a chat loads the check itself, before the chat; and no company's terms stand in it", () => {
   for (const [file, chat] of [["talk.html", "whiteboard.js"], ["project.html", "chat.js"], ["studio.html", "chat.js"]]) {
     const html = read("public/buzzy/" + file), at = html.indexOf('<script src="/buzzy/key-check.js"></script>');
