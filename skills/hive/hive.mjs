@@ -184,18 +184,37 @@ const NOT_A_NAME = "Each|Every|Per|In|Of|On|By|To|For|From|And|Or|This|That|No|A
 const PLAIN = "easy|easier|easiest|better|best|good|great|simple|simpler|quick|quicker|new|different|only|other|same|right|wrong|possible|clean|cleaner|single|proper|safe|safer|fast|faster|cheap|cheaper|first|last";
 const LITTLE = "the|is|are|was|be|it|as|with|at|if|so|not|more|most|less|all|one|your|my|our|their|his|her|its|you|we|they|which|what|when|than|but|can|will|goes|go|went|works?|takes?|gets?|gives?|has|have|another|such|out|up|down|off";
 const MEASURE = "seconds?|secs?|minutes?|mins?|hours?|hrs?|days|weeks?|months?|years?|times|steps|pages|words|lines|km|met(?:er|re)s|feet|percent|people|pieces|items|boxes|files|rows|swaps|trips";
+/** "The 10 Minute Walk", "7 Day View": a title and not a street. */
+const NO_STREET = "Minutes?|Hours?|Days?|Weeks?|Months?|Years?|Miles?|Steps?|Points?|Columns?|Tables?|Headers?|Pages?|Items?|Photos?|Colou?rs?|Grid|Side|Top|Bottom|Front|Back|Left|Right|Big|Small|Large|New|Next|Last|First|Second|Quick|Easy|Full|Half|Single|Double|Perfect|Black|White|Red|Blue|Yellow|List|Card|Text|Image|Street|Birds?|Bird's";
+/** Kinds of street that are everyday words too, a town's green or square, and how it is written in other languages. */
+const ADDRESS_ELSEWHERE = new RegExp([
+  String.raw`(?<![\w.$])${HOUSE}(?:[A-Z][\w'’-]+\s+){0,1}(?!(?:${NOT_A_NAME}|${NO_STREET}|The)\s)[A-Z][\w'’-]+\s+(?:Close|Gardens?|Grove|Row|Square|Circle|Mews|Green|View|Walk|Rise|Quay|Wharf)\b`,
+  String.raw`(?<![\w.$])\d{1,4}[a-z]?\s+The\s+(?:Green|Square|Close|Lane|Avenue|Crescent|Drive|Grove|Mews|Street)\b`,
+  String.raw`\b(?:Flat|Apt\.?|Apartment)\s+\d{1,4}[A-Za-z]?,?\s+\d{1,5}\s+[A-Z]`,
+  String.raw`(?<![\p{L}])\p{Lu}[\p{Ll}-]{2,30}(?:stra(?:ss|ß)e|str\.|weg|gasse|platz|allee|damm|ufer)\s+\d{1,4}\s?[a-z]?(?![\p{L}\p{N}])`,
+  String.raw`(?<![\w.$])\d{1,4}(?:\s?(?:bis|ter))?,?\s+(?:rue|avenue|boulevard|chemin|all[ée]e|impasse|quai|place)\s+(?:(?:de|du|des|la|le|les)\s+|[dl]['’])*\p{Lu}`,
+  String.raw`(?<![\p{L}])(?:Calle|Avenida|Avda\.?|Plaza|Paseo|Carrer|Rua|Via|Viale|Piazza|Corso)\s+(?:(?:de|del|la|las|los|di|della|do|da)\s+)*\p{Lu}[\p{L}'’-]+(?:\s\p{Lu}[\p{L}'’-]+)?,?\s+\d{1,4}(?![\p{L}\p{N}])(?!\s*(?:%|x|times|days|weeks|hours|steps|posts|pages))`,
+].join("|"), "u");
 /** With capitals: what stands in finished work too. */
 const ADDRESS = new RegExp(String.raw`(?<![\w.$])${HOUSE}(?:[A-Z][\w'’-]+\s+){0,2}(?!(?:${NOT_A_NAME})\s)[A-Z][\w'’-]+\s+(?:St(?:reet)?|Ave(?:nue)?|R(?:oa)?d|Blvd|Boulevard|Dr(?:ive)?|Ln|Lane|Ct|Court|Cres(?:cent)?|Way|Pl(?:ace)?|Terr(?:ace)?|Hwy|Highway|Pkwy|Parkway)\b`);
 const ADDRESS_SMALL = new RegExp(String.raw`\b${HOUSE}(?:(?:[a-z][\w'’-]+\s+){0,2}(?!(?:${NOT_A_NAME}|the|a|your|my|our|their)\s)[a-z][\w'’-]+|the)\s+(?:st(?:reet)?|ave(?:nue)?|r(?:oa)?d|blvd|boulevard|cres(?:cent)?|terr(?:ace)?|hwy|highway|pkwy|parkway)\b`, "i");
 const ADDRESS_EVERYDAY = new RegExp(String.raw`\b${HOUSE}(?:(?!(?:${NOT_A_NAME}|${PLAIN}|${LITTLE}|${MEASURE})\s)[a-z][\w'’-]+\s+){1,3}(?:dr(?:ive)?|ln|lane|ct|court|way|pl(?:ace)?)\b|\b${HOUSE}the\s+(?:drive|lane|court)\b`, "i");
 
 export const GIVEAWAYS = [
-  { what: "an email address", re: [/(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/i] },
-  { what: "a phone number", re: [/(?<![\w.])(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{3,4}[\s.-]?\d{3,4}(?![\w])/] },
-  { what: "a street address", re: [ADDRESS, ADDRESS_SMALL, ADDRESS_EVERYDAY] },
+  { what: "an email address", re: [/(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/i, /(?<![\w.-])[\w.-]{1,64}\s?(?:\(at\)|\[at\]|\bat)\s?(?:gmail|googlemail|outlook|hotmail|yahoo|icloud|proton(?:mail)?|gmx|web)\s?(?:\(dot\)|\[dot\]|\bdot\b|\.)\s?(?:com|net|de|uk|fr|ca|me|co)\b/i] },
+  {
+    what: "a phone number", re: [
+      /(?<![\w.])(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{3,4}[\s.-]?\d{3,4}(?![\w])/,
+      // The way it is written elsewhere: +33 6 12 34 56 78, 07700 900123, 06 12 34 56 78, 91 234 56 78, or ten digits in a row.
+      /(?<![\w.,-])(?:\+\d{1,3}[ .-]?(?:\(0\) ?)?(?:\d[ .-]?){6,11}\d|0[1-9](?:[ .-]?\d){7,10}|\d{2,3}[ .-]\d{3}[ .-]\d{2}[ .-]\d{2}|\d{10})(?!\w|[.,-]\d)/,
+    ],
+  },
+  { what: "a street address", re: [ADDRESS, ADDRESS_SMALL, ADDRESS_EVERYDAY, ADDRESS_ELSEWHERE] },
   { what: "a postal code", re: [/\b(?:[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z][ -]\d[ABCEGHJ-NPRSTV-Z]\d|[A-Z]{1,2}\d[A-Z\d]?\s\d[A-Z]{2})\b/] },
   { what: "a card or account number", re: [/(?<!\d)(?:\d[ -]?){13,19}(?!\d)/] },
-  { what: "a social security or insurance number", re: [/(?<!\d)\d{3}[ -]\d{2,3}[ -]\d{3,4}(?!\d)/] },
+  { what: "a social security or insurance number", re: [/(?<!\d)\d{3}[ -]\d{2,3}[ -]\d{3,4}(?!\d)/, /\b[A-Z]{2} ?\d{2} ?\d{2} ?\d{2} ?[A-D]\b/] },
+  // A word with a digit in it right behind "password", or four to six digits behind "PIN". "The password field" gives none.
+  { what: "a password or code", re: [/\b(?:password|passcode|passwort|pwd|pw)\b\s{0,3}(?:is|:|=)?\s{0,3}["']?(?=[^\s"']*[A-Za-z])(?=[^\s"']*\d)[^\s"'<{]{6,}/i, /\bPIN\b\s{0,3}(?:is|:|=)?\s{0,3}\d{4,6}\b/] },
   { what: "a secret key", re: [/\b(?:sk|pk|ghp|gho|ghs|xox[abp]|AKIA|ark|bzd1?|bz1|hk1)[-_.][A-Za-z0-9_-]{12,}|\bAKIA[A-Z0-9]{12,}|\bAIza[\w-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY/] },
   { what: "a link to a private page", re: [/\/api\/buzzy\/assets\/|\/buzzy\/(?:talk|p)\?|\bsess_[a-z0-9]{6,}/i] },
 ];
@@ -211,6 +230,8 @@ const addsUp = (digits) =>
 export const IN_WORK = {
   "a phone number": [/(?<![\w.,-])(?:\+\d{1,3}[ .-]?(?:\(?\d{1,4}\)?[ .-]?){2,4}\d{2,4}|(?:\(\d{3}\) ?|\d{3}[.-])\d{3}[.-]\d{4})(?![\w.,-]*\d)/],
   "a street address": [ADDRESS],
+  // An example in a guide is written just like one.
+  "a password or code": [],
   "a card or account number": [/(?<![\d.,-] ?)(?:[2-6]\d{12,18}|\d{4}([ -])\d{4}\1\d{4}\1\d{1,7}|\d{4}([ -])\d{6}\2\d{5})(?! ?[\d.,-])/],
   "a social security or insurance number": [/(?<![\w.,-])\d{3}-\d{2,3}-\d{3,4}(?![\w.,-]*\d)/],
 };
@@ -250,7 +271,7 @@ const PRIVATE = [
 
 /** What in these words BeeZilla stays out of: [{ what, words }]. `work` is for finished work handed over. */
 export function privateIn(text, work = false) {
-  const plain = String(text).normalize("NFKC").replace(/[\u00AD\u200B-\u200F\u2060\uFEFF]/g, "").replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ");
+  const plain = String(text).normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ");
   const out = new Map();
   for (const rule of PRIVATE) {
     if (work && !rule.anywhere) continue;

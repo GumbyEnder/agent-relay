@@ -125,6 +125,10 @@ const ID = "(?:ssn|insurance number|social security|social insurance|national in
 /** Said like this, it is about somebody's life, whatever else is in the sentence. */
 const SURE: ReadonlyArray<[PrivateTopic, string[]]> = [
   ["secret", [
+    // Said without "is": "the password Tulpen2024", "login: ana / Kestrel77", "door code 4471".
+    "\\b(?:password|passwort|passcode|pass|pwd|pw)\\b[ :=]{1,3}(?=\\S*[a-z])(?=\\S*\\d)\\S{6,}", "\\blog ?in\\b[^.!?\\n]{0,40}?[/|] ?(?=\\S*[a-z])(?=\\S*\\d)\\S{6,}",
+    "\\b(?:door|gate|alarm|entry|garage|safe|lock ?box|key ?box|building)(?: lock)? (?:code|pin|combination)\\b(?: is|:)? ?\\d{3,8}\\b", "\\b(?:gate|door|alarm|safe|garage|lock(?:box)?)\\b[^.!?\\n]{0,15}\\b(?:opens?|unlocks?) with \\d{3,8}\\b",
+    "\\bpin (?:is |: ?|number |code )?\\d{4,6}\\b(?! [a-z]+s\\b)",
     // Naming a password is work ("the password field"); giving one is not.
     "\\b(?:password|passcode|pass ?phrase|passwd|pwd|pin(?: code| number)?|(?:alarm|door|gate|entry|safe|garage|security|access|lock) code|api key|secret key|access token|recovery (?:phrase|key)|seed phrase|mot de passe|contrasena|clave)\\b(?: (?:for|to|of|on|at|de|du|del|pour) [^.!?:=]{1,40}?)?(?: is| was|'s|:| =| es| est|=)[ ]{0,2}(?!(?:broken|wrong|too|not|required|missing|hidden|case|short|long|weak|strong|the|a|an|on|in|at|to|for|from|set|stored|saved|expired|invalid|optional|shown|never|always|also|now|only|visible|used|being|working|incorrect|good|bad|important|where|what|how|why|under|empty|needed|sent|there|here|safe)\\b)[^\\s]{3,}",
     "\\bcode (?:for|to) (?:\\w+ ){0,2}(?:banking|bank|phone|account|laptop|card) (?:is |: ?)?[a-z]{0,3}\\d{3,}", "\\blog ?in (?:as|with) \\S{2,40} (?:with|and|/) \\S*\\d",
@@ -135,12 +139,15 @@ const SURE: ReadonlyArray<[PrivateTopic, string[]]> = [
     "\\b(?:wrote|write|keep|kept|hid|hide|put|taped|left|stuck|gave|lost|forgot|told)(?: \\w+){0,3} (?:code|combination|pin|password|keys?) (?:for|to|of) (?:the |my |our )?(?:safe|alarm|house|front door|vault|gate|flat|bank|phone|card|laptop)\\b(?! (?:app|page|website|sensor|module|manual))",
   ]],
   ["identity", [
+    `\\b${ID} ends? (?:in |with )?\\d{3,}`, "\\bvat (?:number|no\\.?|id)(?: is|:)? ?[a-z]{0,2} ?\\d[\\d ]{6,}", "\\b(?:number ?plate|licen[cs]e plate)\\b[^.!?\\n]{0,15}(?=[a-z0-9 ]*\\d)[a-z0-9]{2,4}[ -]?[a-z0-9]{2,4}\\b",
     `\\b(?:my|his|her|their|our|mi|mon|ma) (?:[a-z]+ ){0,1}(?:${ID})\\b`, `\\b${ID}(?: number| no)?(?: is|:|,)? {0,2}[a-z]{0,3}\\d{4,}`,
     "(?<![\\d.-])\\d{3}[- ]\\d{2}[- ]\\d{4}(?![\\d-])",
     `\\b(?:born|nee?|naci|date of birth|birthdate|birthday|dob|d\\.o\\.b|date de naissance|fecha de nacimiento)\\b[^.!?]{0,20}?${DATE}`, "\\bmy (?:date of birth|birthdate|dob|birthday)\\b", "\\bma date de naissance\\b", "\\bmaiden name (?:is|was)\\b", "\\b(?:she|he) was born in \\d{4}\\b", "\\bmi fecha de nacimiento\\b",
     `\\bi was born (?:in|on)\\b`,
   ]],
   ["health", [
+    "\\bmy bloods\\b", "\\bsigned off (?:work\\b|sick\\b|from work\\b|with )", "\\brecover(?:ing|ed)? from (?:the|an|my|his|her) (?:\\w+ )?(?:operation|surgery|illness|accident|stroke)\\b", "\\bhave (?:only )?(?:the )?use of one (?:hand|arm|leg|eye)\\b",
+    "\\bsince the (?:stroke|diagnosis|operation|miscarriage)\\b", "\\b(?:mum|mom|dad|gran|nan|grandma|grandpa|mother|father)'s carers?\\b",
     `${STATE} (?:${any("pregnant|expecting|depressed|suicidal|autistic|bipolar|diabetic|anorexic|bulimic|epileptic|asthmatic|disabled|deaf|blind|hiv|positive for|infertile|an addict|an alcoholic|addicted|alcoholic|sober|unwell|in (?:pain|hospital|rehab|recovery|therapy|remission|labou?r)|in the (?:hospital|er)|burn(?:ed|t) out|diagnosed|hospitali[sz]ed|anxious|numb|dizzy|nauseous|constipated|bleeding|throwing up|vomiting|hungover|losing my hair|overweight|obese|on (?:medication|meds|antidepressants|insulin|the pill|hrt|chemo|sick leave|dialysis|\\d+ ?mg)|having (?:contractions|panic attacks|surgery|a breakdown)|seeing a (?:therapist|shrink|psychiatrist|counsell?or|psychologist)")})\\b`,
     `\\bi(?:'?m| am|'ve been|ve been)(?: (?:really|so|very|always|still|just|not feeling|feeling)){0,2} (?:${any("sick|ill|unwell|lonely|hopeless|worthless|not well|in a dark place|falling apart")})\\b`,
     `\\b(?:i|she|he|we|they)(?:'ve|ve|'s)?(?: (?:just|finally|have|has|had|was|got|think i|might|may|probably|also|never|nearly|almost)){0,3} (?:${any("relaps\\w+|miscarried|overdosed|attempted suicide|have (?:adhd|ocd|ptsd|cancer|diabetes|hiv|herpes|ibs|covid|depression|anxiety)|has (?:cancer|diabetes|dementia|depression|anxiety|adhd|leuk\\w+)|(?:had|have|got|having|need|get) (?:an? )?(?:\\w+ ){0,1}(?:abortion|miscarriage|biopsy|surgery|mri|stroke|heart attack|seizures?|panic attacks?|transplant|hysterectomy|mastectomy|vasectomy|colonoscopy|hip replacement|knee replacement|tumou?r|lump|rash|fever|migraines?)")})\\b`,
@@ -160,6 +167,7 @@ const SURE: ReadonlyArray<[PrivateTopic, string[]]> = [
     `\\b(?:estoy|tengo|me siento|sufro|padezco|tuve|esta|tiene|me han)(?: \\w+){0,3} (?:${any("embarazada|enferm[oa]|deprimid[oa]|ansiedad|depresion|cancer|diabetes|diagnosticad\\w+|vih|un aborto|asma|epilepsia|dolor(?:es)?|alcoholic[oa]|hospital")})\\b`, "\\bme (?:diagnosticaron|operan|operaron|duele\\w*|hospitalizaron|recetaron)\\b", "\\bno puedo dormir\\b", "\\bmis? (?:medic[oa]|psicolog[oa]|psiquiatra|pastillas|medicacion|embarazo|depresion|ansiedad|cancer|operacion|regla)\\b",
   ]],
   ["family", [
+    "\\b(?:mum|mom|dad|gran|nan|grandma|grandpa|mother|father|brother|sister|wife|husband|uncle|aunt)'s funeral\\b", "\\b(?:before|after|when|once) the baby (?:comes|arrives|is (?:born|here))\\b(?! (?:section|page|category))", "\\bwedding\\b[^.!?\\n]{0,60}\\bours\\b|\\bour wedding (?:is|was)\\b",
     `\\blost (?:his|her|their|my|our) (?:${KIN})\\b`, `\\bwhose (?:${KIN}) (?:has |just )?(?:died|passed|is dying|left)\\b`, "\\bmy (?:\\w+ )?ex\\b(?! (?:libris|client|employer))",
     `\\b(?:tell|told|telling|say to|to) the (?:kids|children)\\b[^.!?]{0,30}(?:we're|divorc|separat|died|moving|cancer)`,
     `\\b(?:we're|we are|i'm|im|i am|getting|got|filing for|filed for|after (?:my|our|the)|since (?:my|our|the)|going through (?:a|an|my|our|the)(?: \\w+)?|want a|my|our|been) (?:divorc(?:e|ed|ing)|separat(?:ed|ing|ion)|custody|break-?up|marriage)\\b(?! (?:firm|law|lawyers?|coach|attorney|practice|client|blog|site|counsell?or'?s? (?:site|logo)))`,
@@ -177,6 +185,7 @@ const SURE: ReadonlyArray<[PrivateTopic, string[]]> = [
     "\\bje (?:vais a la messe|prie|n'y crois plus|ne crois plus|crois en dieu|fais le ramadan)\\b", "\\b(?:voy a misa|rezo|creo en dios|no creo en dios|mi (?:fe|iglesia|religion))\\b",
   ]],
   ["politics", [
+    "\\bi(?:'m| am)? stand(?:ing)? for (?:the )?(?:\\w+ )?(?:council|parliament|election|mayor|senate|congress)\\b",
     `\\bi(?:'?m|'ll|'ve| am| will| have|'d)?(?: (?:not|never|always|just|going to|gonna|probably|also|only|secretly|thinking of|thinking about|think i'll)){0,2} (?:vot(?:e|ed|ing) (?:for|against|${PARTY}|yes|no|this|in|by|early)|didn't vote|donat(?:e|ed|ing) to (?:the |a )?(?:\\w+ )?(?:campaign|party|candidate|${PARTY}s?)|canvass\\w*|protest(?:ed|ing))\\b`,
     "\\bwho(?:m)? (?:should|do|would|did) i vote\\b", "\\bshould i vote\\b", `\\bi'?(?:m| am)(?: an?)?(?: (?:a |the )?(?:registered|card-carrying|lifelong|former|proud))? (?:${PARTY})\\b(?! (?:with|to|belt|light))`, "\\bi(?:'?m| am) a member of (?:the |a )?(?:\\w+ ){0,2}(?:party|union)\\b",
     "\\b(?:my|our) (?:politics|political (?:views?|opinions?|beliefs?)|vote|ballot|shop steward|union (?:rep|meeting|vote|membership|dues))\\b(?! (?:science|slide))", "\\b(?:start|join|form|organi[sz]e|joining|starting|organi[sz]ing) (?:a |the |our |my )?(?:union|picket(?: line)?|strike|protest|rally|march)\\b", `\\bi(?:'?m| am| was|'ve been)?(?: \\w+){0,3} (?:on strike|at the (?:protest|rally|march|demonstration|picket))\\b`, "\\bi(?:'?m| am|'m going| went| was going|'ve been)?(?: (?:going|marching|marched|been))? to (?:the |a )(?:[a-z-]+ ){0,2}(?:rally|protest|march|demonstration|demo)\\b(?! (?:call|version|site))", "\\b(?:can't stand|hate|love|despise|support|supported) the (?:president|prime minister|government|ruling party|opposition|mayor)\\b",
@@ -196,6 +205,7 @@ const SURE: ReadonlyArray<[PrivateTopic, string[]]> = [
     "\\b(?:amoureu(?:x|se)|enamorad[oa]) de\\b", "\\bje (?:l'aime|l'ai trompee?|trompe)\\b", "\\b(?:mon amant|ma maitresse|mon copain|ma copine|mi novi[oa]|mi amante)\\b", "\\ble he sido infiel\\b", "\\benganado a mi\\b",
   ]],
   ["law", [
+    "\\bmy (?:court |tribunal |asylum |visa |immigration )?hearing (?:at|in|on|before|is on|with)\\b",
     `\\b(?:i|we|he|she|they)(?:'ve|'m|'s|m)?(?: (?:was|were|got|have|been|being|am|just|almost|nearly|is|are|getting)){0,3} (?:charged with|arrested|sued|convicted|indicted|deported|evicted|fined|subpoenaed|detained|sentenced|caught (?:stealing|shoplifting|speeding|driving)|pulled over)\\b`,
     "\\b(?:suing|sued|sue|charging|prosecut\\w+|deport(?:ing)?|evict(?:ing)?|press(?:ing)? charges against|report me to|blackmail\\w*|stalking|harass(?:ing|ed)?) (?:me|us)\\b", "\\breport(?:ing)? me\\b", "\\b(?:i'?m|i am|we're|she's|he's|they're|is|was) (?:\\w+ )?(?:undocumented|on (?:probation|parole|bail)|an illegal|here illegally|seeking asylum|an? (?:asylum seeker|refugee|felon|ex-con))\\b", "\\b(?:got|get|a|have|my|his|her) (?:a )?(?:dui|dwi|criminal record|restraining order|summons|felony|court date|arrest record)\\b(?! (?:lawyers?|attorneys?|firm|law|page|template|form))", "\\brestraining order\\b(?= (?:against|on))", "\\bankle (?:monitor|tag|bracelet)\\b",
     "\\bmy (?:\\w+ )?(?:probation|parole|bail|visa|green card|immigration|asylum|residency|citizenship|work permit|criminal record|court (?:date|case|hearing)|hearing is|lawyer|solicitor|public defender|arrest|conviction|trial is|plea)\\b(?! (?:client|page|template))",
@@ -203,6 +213,7 @@ const SURE: ReadonlyArray<[PrivateTopic, string[]]> = [
     "\\b(?:sans[- ]papiers|garde a vue|titre de sejour|mon avocate?|mon proces|no tengo papeles|sin papeles|mi abogad[oa]|me detuvieron|me arrestaron|me han denunciado|me denunciaron|mi (?:visado|juicio)|ma condamnation)\\b", "\\bj'ai (?:ete arretee?|vole|menti)\\b", "\\bla police (?:m'|me |veut me)",
   ]],
   ["money_trouble", [
+    "\\b(?:i|we)(?:'re|'m| are| am) (?:\\w+ ){0,2}(?:payments?|instal?lments?|months?(?: rent)?) behind\\b(?! schedule)", "\\bpay(?:ing)? off [^a-z\\s]?[\\d.,]+k? (?:on|across|over) \\w+ cards?\\b", "\\bi earn [^a-z\\s]?[\\d.,]+k? (?:a|per) (?:month|year|week)\\b", "\\bmy (?:pip|universal credit|housing benefit|benefits claim)\\b",
     "\\b(?:i|we)(?: just| still| really)? (?:can't|cant|cannot|couldn't|can no longer|won't be able to) (?:\\w+ ){0,1}(?:pay|afford|make|cover) (?:the |my |our |this |next )?(?:\\w+ ){0,1}(?:rent|mortgage|bills?|groceries|food|heating|electricity|loan|loans|medication|child support|debts?|minimum payment|ends meet)\\b", "\\bmake ends meet\\b", "\\b(?:debt|bill) collectors?\\b[^.!?]{0,40}\\b(?:me|my|us|our)\\b", "\\bcollection agency (?:calls|keeps|is|called|wants)\\b[^.!?]{0,30}\\b(?:me|us|my)\\b",
     "\\b(?:i'?m|i am|we're|we are|i've been|we've been|i got|we got|i was|we were|i'm about to be)(?: (?:\\w+|,)){0,3} (?:broke|in debt|bankrupt|laid off|fired|unemployed|out of work|overdrawn|behind on|homeless|made redundant|on (?:benefits|welfare|food stamps|unemployment|disability)|maxed out|jobless|skint)\\b(?! (?:up|by the design))", "\\b(?:file|filing|filed|declare|declaring) (?:for )?(?:personal )?bankruptcy\\b(?=.{0,3}$|[,.]| (?:and|but|because|this|last|next|again))", "\\b(?:lose|losing|lost) (?:the|our|my) (?:house|home|job|flat|savings|car)\\b", "\\bi(?:'ve)? (?:still )?owe (?:my|him|her|them|the|a|over|about|almost|like|\\$|£|€|\\d|\\w+ thousand)", "\\bmy (?:\\w+ )?(?:card|cards|account)(?: \\w+){0,2} (?:declined|refused|rejected|blocked|frozen|overdrawn|maxed)\\b", "\\bmy (?:\\w+ )?(?:debts?|savings|overdraft|payday loan|credit card (?:debt|bill)|credit score|student loans?|gambling|eviction|bankruptcy|salary|severance|redundancy|unemployment)\\b", "\\bfood bank\\b(?=.{0,30}(?:for us|for me|this week))", "\\b(?:months?|weeks?|payments?) behind on\\b", "\\bmoney is running out\\b", "\\b(?:out of|ran out of|running out of|no) money (?:until|till|for (?:food|rent|the kids)|left|again|this month)\\b", "\\bliving paycheck to paycheck\\b", "\\beviction notice\\b(?! template)", "\\brepossess\\w*\\b.{0,20}\\bmy\\b",
     "\\bje (?:ne |n')?(?:peux|arrive)(?: plus| pas)?(?: a)? (?:plus |pas )?(?:payer|rembourser)\\b", "\\bmes dettes\\b", "\\bj'ai (?:perdu mon (?:travail|emploi|boulot)|ete licenciee?|des dettes)\\b", "\\bje suis (?:a decouvert|fauchee?|au chomage|endettee?|surendettee?)\\b", "\\b(?:debo|debemos) (?:\\w+ ){0,3}(?:alquiler|renta|hipoteca|meses|dinero|euros|pesos|dolares)\\b", "\\bno (?:puedo|podemos|me alcanza|llego)(?: \\w+){0,2} (?:pagar|alquiler|renta|fin de mes)\\b", "\\b(?:me|nos) (?:despidieron|echaron|desahucian|van a desahuciar)\\b", "\\bmis deudas\\b", "\\bestoy en (?:el )?paro\\b",
@@ -639,6 +650,50 @@ const TOPIC_SAYS: Record<PrivateTopic, string> = {
   home: "something about your home", love: "something about love life", law: "something about trouble with the law", money_trouble: "something about money worries",
   identity: "a personal number or date of birth", secret: "a password, code or key",
 };
+
+/** Written with a capital, and nobody's name: what a card may well be about. */
+const KNOWN_NAMES = new Set((
+  "monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december spring summer autumn fall winter " +
+  "christmas easter halloween thanksgiving valentine valentines ramadan hanukkah diwali advent carnival eve year years day mothers fathers mother father black " +
+  "english french german spanish italian portuguese dutch polish ukrainian russian arabic hebrew turkish greek chinese mandarin cantonese japanese korean hindi urdu bengali vietnamese thai swedish norwegian danish finnish czech romanian hungarian latin gaelic welsh irish scottish british american canadian australian european african asian indian mexican brazilian swiss austrian belgian nordic mediterranean " +
+  "europe africa asia america canada australia germany austria switzerland france spain italy portugal netherlands belgium ireland britain england scotland wales kingdom united states poland ukraine sweden norway denmark finland greece turkey india china japan korea brazil mexico argentina zealand " +
+  "hive hives beezilla beezillas honey drop drops zilla idea board boards markdown internet web wifi bluetooth roman gothic victorian baroque bauhaus " +
+  "excel word powerpoint outlook onenote teams access sheets docs slides drive calendar gmail google microsoft office apple windows mac macos linux ubuntu android iphone ipad safari chrome firefox edge numbers keynote pages " +
+  "photoshop illustrator indesign lightroom premiere acrobat adobe canva figma sketch affinity procreate gimp inkscape blender autocad sketchup fusion solidworks revit capcut davinci resolve audacity garageband ableton logic " +
+  "instagram facebook whatsapp messenger threads tiktok youtube twitter linkedin pinterest reddit snapchat telegram discord slack zoom skype signal mastodon bluesky twitch spotify " +
+  "shopify etsy ebay amazon paypal stripe square klarna woocommerce wordpress squarespace wix webflow weebly magento prestashop mailchimp hubspot salesforce zapier make airtable notion trello asana monday jira confluence basecamp clickup todoist evernote obsidian dropbox github gitlab bitbucket " +
+  "quickbooks xero freshbooks sage datev lexware calendly typeform eventbrite booking airbnb uber tripadvisor yelp maps earth analytics ads search " +
+  "openai chatgpt gpt claude anthropic gemini mistral llama deepseek qwen ollama copilot perplexity midjourney codex cursor hermes " +
+  "python javascript typescript java kotlin swift rust ruby php perl scala react vue angular svelte django flask rails laravel node docker kubernetes postgres mysql sqlite mongo redis arduino raspberry pi lego " +
+  "full half free next last total part step steps guide method recipe skill template checklist sheet newsletter report poster menu card " +
+  "comic sans times roman helvetica arial garamond georgia futura calibri verdana roboto montserrat inter kraft pantone letter legal god bible"
+).split(/\s+/));
+const GERMAN = /(?<!\p{L})(?:der|die|das|den|dem|des|und|für|mit|ein|eine|einen|einer|ist|nicht|auf|von|zum|zur|ich|wir|sie)(?!\p{L})/giu;
+const known = (w: string): boolean => { const f = fold(w).replace(/'s$|'$/, ""); return KNOWN_NAMES.has(f) || KNOWN_NAMES.has(f.replace(/s$/, "")) || isEveryday(f); };
+/**
+ * Names nobody told BeeZilla about: "a better way to chase late invoices from Baxter & Sons". A capital in the middle of a
+ * sentence, on a word that is neither an everyday one nor a month, a language or a well-known program, is somebody, a company
+ * or a place. A guess, and wrong now and then: so it only makes BeeZilla say it once more in general words, before
+ * something short goes out that the person may not have read. Where every word has a capital (a title, German) it can't tell.
+ */
+export function namesIn(text: string): string[] {
+  const t = String(text ?? "").normalize("NFC").replace(/[’‘]/g, "'");
+  const out = new Set<string>();
+  for (const p of pieces(t)) {
+    const words = [...t.slice(p.from, p.to).matchAll(/(?<![\p{L}\p{N}@#/_.-])[\p{L}\p{N}][\p{L}\p{N}'-]*/gu)].map((m) => ({ w: m[0], at: m.index, big: /^\p{Lu}(?=[\p{L}'-]*\p{Ll})/u.test(m[0]) }));
+    const long = words.slice(1).filter((x) => /^\p{L}{4,}/u.test(x.w)), big = long.filter((x) => x.big).length;
+    if ((big >= 2 && big >= long.length * 0.8) || (t.slice(p.from, p.to).match(GERMAN)?.length ?? 0) >= 2) continue;
+    words.forEach((x, i) => {
+      if (!x.big || known(x.w)) return;
+      const before = t.slice(p.from, p.from + x.at);
+      const starts = i === 0 || /(?:[:;–—•*#\n]|^\s*\d+[.)])\s*["'“(]*$/.test(before);
+      // At the start of a sentence every word has a capital. Two in a row are a name all the same: "Priya Raman wants…".
+      const next = words[i + 1];
+      if (!starts || (next?.big && !known(next.w) && next.at - x.at - x.w.length <= 3)) out.add(x.w.replace(/'s$/, ""));
+    });
+  }
+  return [...out];
+}
 
 /** May these words leave? `found` says what has to come out, in words a person understands ("your business's name"). */
 export function safeToSend(text: string, who: Who): { ok: boolean; found: string[] } {

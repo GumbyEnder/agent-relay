@@ -21,7 +21,7 @@ import type { Sql } from "@/lib/db";
 import type { Goal } from "./advocate";
 import { countOne } from "./advocateShare";
 import { askById, askFirst, takeBack, waitingAsks } from "./approvals";
-import { askCheck, askWay, forThem, type About } from "./advocateWords";
+import { askCheck, askWay, forThem, isTrue, outOf100, type About } from "./advocateWords";
 import { readMode } from "./openBoards";
 import { searchAvailable, webSearch, type SearchHit } from "./search";
 import { SKILL_LIMITS, removeSkill, saveSkill, skillById, updateSkill } from "./skills";
@@ -209,8 +209,8 @@ async function search(r: Helper, g: Goal, about: About, w: OnTheWeb, keep: (w: O
   const v = await r.think(askCheck(about, way, cautions), { ...how, maxTokens: 400 });
   if (!(await r.goesOn(g))) return null;
   if (!v) return later();
-  if (v.json.safe !== true) return over(`Searched the web for “${w.words}”. What I found wasn't safe to use, so I left it there.`);
-  if (!(Number(v.json.good) >= WORTH_IT)) return over(`Searched the web for “${w.words}”. I found nothing better than what you do now.`);
+  if (!isTrue(v.json.safe)) return over(`Searched the web for “${w.words}”. What I found wasn't safe to use, so I left it there.`);
+  if (outOf100(v.json.good) < WORTH_IT) return over(`Searched the web for “${w.words}”. I found nothing better than what you do now.`);
 
   const sites = [...new Set(pages.map((p) => siteOf(p.url)).filter(Boolean))];
   const from = "\n\n## Where it comes from\n" + pages.map((p) => `- ${p.title.replace(/[[\]\n]/g, " ").trim()}: ${p.url}`).join("\n");

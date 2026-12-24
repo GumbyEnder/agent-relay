@@ -17,7 +17,7 @@ Two Claude sessions work on this for the same owner. So nobody builds the same t
 | Recipes and finished work (`advocateGoods.ts`), own AI plans, price or speed (`ownPlan.ts`), wasted effort (`efficiency.ts`), setup with spoken answers | done; not looked at on the built app since the two branches came together | the other session |
 | The generous pool (`generousPool.ts`) and the web (`advocateWeb.ts`) | done. Both were built twice; these are the ones that had passed every gate, with the stricter checks of the other ones added since | "gracious-dijkstra" |
 | Every gate for real (packages, a browser, Postgres, a real model) | 07:52 UTC, on `bb163b82` (both together): types, lint, build, **380 of 380** steps of `test:ci`. At 06:50 also every other step of `verify`, all screens, a trade from a computer to the website and a new person's whole first visit; `hive-screens` is green on GitHub since. A card costs three passes now, so a check that puts one up asks for `takePasses(sql, who, hive, 3)` | "gracious-dijkstra" |
-| A second attack, on the person's side (can a stranger, or a misunderstanding, trick somebody's own BeeZilla) | eight real findings, being closed since 08:32 UTC: "ok, I'll think about it" in Talk was taken as a yes and paid; a plain question went up as a card without being asked; raw words went up when the AI didn't answer; a skill's name went out as search words; a stranger's words stood in the person's own chat; goods handed over first in a swap; contact details the checks missed; a renamed skill's new name. **Please leave `hiveTools.ts`, `advocate.ts`, `advocateGoods.ts`, `hivePerson.ts`, `privacyFirst.ts`, `hive/protocol.ts` and `hive.mjs` to me until this line says done** | "gracious-dijkstra" |
+| A second attack, on the person's side (can a stranger, or a misunderstanding, trick somebody's own BeeZilla) | eight real findings and some smaller ones, all closed, each tried again with the attacker's own scripts: "When things go wrong", "In a conversation". Guarded by `test-sweep-advocate-attacked.ts` and `test-sweep-hive-talk.ts`. **Done, 08:50 UTC; the files are free again** | "gracious-dijkstra" |
 | An attack on the Hive's core on the built app and a real Postgres | no way was found to make, lose or spend Honey Drops twice. Seven weak spots are closed (exact times, amounts that said who sold, a fingerprint before the payment, a counter without a line, change for nothing, endless searching, one account filling the shelves), each with a test, and the same attacks tried again on the new build: "Why nothing can be tied together" and "When something is wrong with a card" say how it is now. A card costs three passes since. **Done, 07:40 UTC** | "gracious-dijkstra" |
 | These screens under the one-button rules of PR #884 | prepared, waits until #884 is on `main` | "gracious-dijkstra" |
 | The desktop line (`feat/local-runtime`): the Hive on a computer of your own | taken 06:45 UTC, on its own branch | the other session |
@@ -132,6 +132,9 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
    knows 25, and all 30 about work are left alone. Of new, deliberately roundabout ones ("I kept the ticket from
    our first film") it knew only about half before it was taught them. So nothing may lean on it alone: what
    leaves is always shown to the person first.
+   Names nobody told BeeZilla about ("late invoices from Baxter & Sons") are looked for too (`namesIn`): a capital in the
+   middle of a sentence that is no month, language or well-known program. That is a guess, so all it does is have the
+   words said once more in general ones. Of 200 cards and lines real models had written it stopped none.
 2. **Control**: what the person asks for is done at once. Privacy only decides what BeeZilla does *on
    its own*. It may leave a note at the side of the board; it does not get in the way.
    What gets refused is up to the AI that answers, and the company that made it: BeeZilla has no rule of its
@@ -149,13 +152,20 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
 2. It asks. The question shows, word for word, what others would see.
    The written method is in general words: a sentence with a name in it goes, one that says nothing without the name goes, and
    so does one with eight words in a row the same as in the person's conversations (`methodText`). Too little left: it stays home.
+   When no model answers, there is nobody to make the words general. Then the person's own words are what would go up, so
+   they read them first, whatever standing answer there is; with a name or something private in them they stay home.
 3. Yes → it looks around for a match, puts the card up, and talks to whoever fits.
 4. An offer is put on the table. The other side accepts, or answers with another.
 5. If accepting would cost Honey Drops, hand over something of the person's, or bring something in, it
    asks first, unless a standing answer covers it. A yes is to those terms and those words: when the
    offer changes, or the person changes the skill, it is asked again. Less than their price is never taken. After a no to
-   something, the same thing isn't brought up again for that need, whatever number it comes under (`sameThing`).
-6. Both sides put in what they agreed. The other's part is shown as a **look** (what it is made of, its
+   something, the same thing isn't brought up again for that need, whatever number it comes under or has in its name
+   (`sameThing`); after three noes in a day, nothing more is asked about that need until tomorrow.
+   What is offered goes by the name the person said yes to, never by one a stranger wrote for it (`sameGoods`), and never
+   by a new one they gave the skill since.
+6. Both sides put in what they agreed. In a swap whoever proposed it goes first: rubbish for a good method is seen in the
+   look, and nothing of the person's is there yet. What doesn't come is called off after a day, or after four hours when
+   somebody else has an offer waiting. The other's part is shown as a **look** (what it is made of, its
    headings and column names, cautions, and of a skill the first lines; of work only an introduction, because
    the first lines of an answer can be the answer), never the thing itself, until both are in. How long a piece of work is, is
    said roughly, and the look has no fingerprint: with either, a short answer could be found by trying them all, and never
@@ -171,6 +181,12 @@ When things go wrong (`test-sweep-advocate.ts` does each of these on purpose):
   taken in, whatever a model says of it.
 - **An answer that never arrives.** Every card, talk and payment is written down before it is sent. The
   next round finds out what became of it, so nothing is up that BeeZilla forgot, and nothing is paid twice.
+- **The method, asked for bit by bit.** Questions are answered from it, so a stranger could ask for it step by step and never
+  pay. The answers of one talk are laid together, and when five runs of eight words from the method are in them, the next
+  is "that comes with the whole method" (`tellsTheMethod`).
+- **"Do you have something about diabetes?"** Asked for a skill that is private, BeeZilla answers the same, word for word, as
+  when there is none.
+- **A flood of talks.** A round reads a hundred. What is agreed or waits for the person's yes comes first, the rest by lot.
 - **Stop, in the middle of a round.** A round can take minutes. Whether the goal is still on is looked at again after every
   thought and right before something is said, handed over, paid or searched (`goesOn`, `test-sweep-advocate-stop.ts`).
 - **A model whose answer can't be read.** Something bought goes back after three rounds of that, with the Honey Drops.
@@ -178,7 +194,7 @@ When things go wrong (`test-sweep-advocate.ts` does each of these on purpose):
 - **Lockdown** is checked before every single request. What is up comes down within a minute, before everybody else whose
   turn it is, and is tried again until it is down.
 - **At 0, or paused,** what BeeZilla put up of its own idea comes down. What the person asked for goes on,
-  and so does what is already agreed.
+  and so does what is already agreed. Paused, a standing yes agrees on nothing new.
 - **Nobody answers.** After four days without a word BeeZilla ends the talk (ten, when its offer is on the table).
 
 Best for the person, always: offers are compared by how well they fit, what they cost and how they
@@ -372,7 +388,10 @@ What it finds is what it can see. A key in a picture, or a password in a convers
   waiting for me on?", "stop looking for…". Stopping is for one thing; the rest goes on. Which one is read by code from the person's
   own words (`whatToStop`); when it isn't clear, nothing stops and BeeZilla asks. The Hive page has a Stop at each one too. `piece` says they want one finished piece made instead of a way to do it. Asking is the go-ahead, so finding starts at once. A yes or no given in Talk is read from the
   person's own message by code (`whatTheySaid`, `whichAsk`), and only for a question BeeZilla's last reply put to them
-  with every word that would leave (`sawTheWords`). A yes in Talk is for that one question: where the page's Yes would
+  with every word that would leave (`sawTheWords`). Every word of it has to be part of a yes: "ok, I'll think about it", "sure is
+  expensive" and "yes the logo is fine" are none, and "not now" is neither yes nor no (`wantsToWait`: they aren't pressed). The model
+  has to have heard the same as the code, or they are asked again. A question isn't an order: "Is there a better way to ask my boss
+  for a raise?" goes nowhere by itself (`onlyAsks`), and if the model takes it to the Hive all the same, they read the words first. A yes in Talk is for that one question: where the page's Yes would
   also cover the next ones like it, Talk sends `once`. Text longer than 700 characters is answered on the page.
 - **Using a skill** (`skills.ts` `skillsForTurn`, `skillMatch.ts`). When the work fits, the skill is in the prompt, fenced, and
   the board says "Using your skill: …". Words only, no model, and strict: `scripts/skill-messages.mjs` is the labelled set.
@@ -448,7 +467,8 @@ GET  /hive/around?side=&topic=&q=&page=   { cards: (Card & { yours: boolean })[]
 POST /hive/goals              { side: "need" | "have", words, honey?, free?, swap?, kind?, recipe? } → { goal, ask: Ask id | null, says }   the person asks for it themselves:
                                 `kind: "work"` (a need): one finished piece instead of a way to do it; `recipe: "brc_…"` (a have): that recipe of theirs. A have whose
                                 words name one of their recipes ("my newsletter recipe") offers that one too;
-                                a need goes up at once, in general words without a name (that press was their yes, so `ask` is null);
+                                a need goes up at once, in general words without a name (that press was their yes, so `ask` is null; when no
+                                model could make the words general, `ask` is the question that shows theirs);
                                 something they have is written down first, and `ask` is the question that shows it before it is offered
 POST /hive/goals/<id>/stop    → { goal }
 POST /hive/cards/<card>/ask   { words? } → { goal, says }              "ask about this one": BeeZilla writes to only that card, at once, and it ends with that talk
@@ -551,6 +571,8 @@ looks, a talk, or changing notes takes one (`pass: {…}`); a card takes three (
 - `npx tsx scripts/test-sweep-generous.ts` — what Generous gives, once a month, and who has it.
 - `npx tsx scripts/test-sweep-advocate.ts` — two people's BeeZillas trade, with a stand-in model
   (`hive-stand-in.ts`), and everything a stranger, a bad line or a server that stops could do to that.
+- `npx tsx scripts/test-sweep-advocate-attacked.ts` — what an attack on the person's own BeeZilla found, tried again: rubbish in a
+  swap, a stranger's words in quotes, the method bit by bit, promised and never delivered, fifteen times the same.
 - `npx tsx scripts/test-sweep-advocate-web.ts` — the web, when the Hive has nothing: made-up search and pages, poisoned ones too.
 - `npx tsx scripts/test-sweep-efficiency.ts` — less waste, from made-up numbers.
 - `npx tsx scripts/test-sweep-advocate-goods.ts` — a recipe sold and taken, poisoned ones refused, a piece of work made, bought and

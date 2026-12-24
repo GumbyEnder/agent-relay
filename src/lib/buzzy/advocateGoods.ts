@@ -18,10 +18,10 @@ import {
   IN_WORK, LIMITS, cautionsIn, clean, feeOf, giveawayWords, giveaways, goodsPrint, ordersAnAi, shorten, type Card, type DealView, type Goods, type GoodsKind, type Offer, type TalkSide,
 } from "@/lib/hive/public";
 import {
-  addGoal, answered, askToOffer, goalsOf, named, startTalk, talksOf, wordsFor, wordsPrint, type Goal, type Limits, type OwnTalk, type Round,
+  addGoal, answered, askToOffer, goalsOf, named, startTalk, talksOf, wordsFor, wordsIn, wordsPrint, type Goal, type Limits, type OwnTalk, type Round,
 } from "./advocate";
 import { allowanceFor } from "./advocateShare";
-import { askCheck, askPickNeeds, askPiece, askWork, methodFor, type About } from "./advocateWords";
+import { askCheck, askPickNeeds, askPiece, askWork, isTrue, listOf, methodFor, num, outOf100, type About } from "./advocateWords";
 import { askById, askFirst, decide, standingAnswers } from "./approvals";
 import { isFromHive, listBoardRecipes, recipeOrder, saveHiveRecipe, type BoardRecipe, type RecipeGraph, type RecipeNodeKind } from "./boardRecipes";
 import { HiveNo } from "./hiveSide";
@@ -301,9 +301,16 @@ export function workOffer(g: Goal, me: TalkSide): Offer | null {
   const mine = { goods: { kind: "work" as const, title: shorten(g.title, LIMITS.title, false), about: "One finished piece, made for what the card asks." } };
   return theirs && (me === "caller" ? { host: theirs, caller: mine } : { host: mine, caller: theirs });
 }
-/** Is this still what the person said yes to? Another name on the same offer would be another piece. */
-export const sameGoods = (g: Goal, mine: { kind: GoodsKind; title: string }): boolean =>
-  mine.kind === g.kind && (g.kind !== "work" || mine.title === shorten(g.title, LIMITS.title, false));
+/**
+ * Is this still what the person said yes to? Another name on the same offer would be another piece. For something of theirs a
+ * stranger may leave words of its name away, and add none: else BeeZilla answers with its own offer, under its own name.
+ */
+export const sameGoods = (g: Goal, mine: { kind: GoodsKind; title: string }): boolean => {
+  const ours = shorten(g.title, LIMITS.title, false);
+  if (mine.kind !== g.kind || mine.title === ours) return mine.kind === g.kind;
+  const words = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  return g.kind !== "work" && words(mine.title).length > 0 && words(mine.title).every((w) => words(ours).includes(w));
+};
 
 /** After the yes: write to that card. When it is over, so is this. */
 export async function stepWork(r: Round, g: Goal): Promise<void> {
@@ -333,13 +340,21 @@ export async function lookForWork(r: Round): Promise<void> {
   if (!skill || !room) return;
   const visit = await r.hive.visit(await r.pass());
   const own = new Set((await goalsOf(r.sql, r.userId)).map((g) => g.card));
-  const cards = (await r.hive.cards(visit, { side: "need", q: skill.title + " " + skill.words })).cards
-    .filter((c) => c.kind === "work" && !own.has(c.id) && room(c)).slice(0, 8);
+  // The newest of them, whatever they are about, and sorted out here. What this skill is called doesn't go along: nobody asked
+  // them for that, and "Letters to Dr Brandt about my epilepsy" went out as search words in a test.
+  const found: Card[] = [];
+  for (let page = 0; page < 3; page += 1) {
+    const some = await r.hive.cards(visit, { side: "need", kind: "work", page });
+    found.push(...some.cards);
+    if (!some.more) break;
+  }
+  const about = wordsIn([skill.title, skill.about, skill.words].join(" "));
+  const near = (c: Card) => [...wordsIn([c.title, c.body, ...c.tags].join(" "))].filter((w) => about.has(w)).length + (c.topic === skill.topic ? 1 : 0);
+  const cards = found.filter((c) => c.kind === "work" && !own.has(c.id) && room(c)).map((c) => ({ c, n: near(c) })).sort((a, b) => b.n - a.n).slice(0, 8).map((x) => x.c);
   if (!cards.length) return;
   const t = await r.think(askPickNeeds({ title: skill.title, body: skill.about }, cards), { maxTokens: 400 });
-  const picks = (Array.isArray(t?.json.picks) ? t.json.picks : []) as Array<Record<string, unknown>>;
-  const best = picks.filter((p) => Number(p.fit) >= 60).sort((a, b) => Number(b.fit) - Number(a.fit))[0];
-  const card = best && cards[Math.trunc(Number(best.card)) - 1];
+  const best = listOf(t?.json.picks).filter((p) => outOf100(p.fit) >= 60).sort((a, b) => outOf100(b.fit) - outOf100(a.fit))[0];
+  const card = best && cards[Math.trunc(num(best.card)) - 1];
   if (card) await offerWork(r, skill, card);
 }
 
@@ -382,6 +397,15 @@ export function givesTheMethodAway(method: string, piece: string): boolean {
   const all = new Set(eights(method));
   const there = new Set(eights(piece).filter((e) => all.has(e))).size;
   return there >= 10 && there > all.size * 0.2;
+}
+/**
+ * Has a talk told how it is done? `open`: what the card says for everybody. A stranger can ask for step after step before anything
+ * is given for it, and in a test had seven of seven, word for word.
+ */
+export function tellsTheMethod(method: string, open: string, said: string): boolean {
+  const known = new Set(eights(open));
+  const all = new Set(eights(method).filter((e) => !known.has(e)));
+  return new Set(eights(said).filter((e) => all.has(e))).size >= 5;
 }
 /** A piece is full of numbers side by side, so there a number has to be written like a phone number to count as one (hive/protocol.ts IN_WORK). */
 function givesThemAway(piece: string, who: Who): string[] {
@@ -436,7 +460,7 @@ export async function makePiece(r: Round, t: OwnTalk, g: Goal, d: DealView): Pro
     if (!c) return wait();
     // Something they asked for isn't in it: then it goes in, for as long as there is a try left.
     const missing = (Array.isArray(c.json.missing) ? c.json.missing : []).map((m) => shorten(m, 80, false)).filter(Boolean).slice(0, 8);
-    if (c.json.safe !== true || !(Number(c.json.good) >= 60) || (missing.length && tries < TRIES - 1)) {
+    if (!isTrue(c.json.safe) || outOf100(c.json.good) < 60 || (missing.length && tries < TRIES - 1)) {
       wrong = [missing.length ? `This is missing: ${missing.join("; ")}.` : "", shorten(c.json.why, 300, false)].filter(Boolean).join(" ") || "It isn't what they asked for.";
       continue;
     }
