@@ -404,6 +404,11 @@ check("and when the person has answered, in words", told.news && told.your_perso
 const wrong = await ana.use("hive_put_up", { side: "want", kind: "work", topic: "charts", title: "x".repeat(101), colour: 1 });
 check("everything wrong with a call is said at once", !wrong.ok && ["side must be", "topic must be", "101 characters, at most 100", "body is missing", "colour isn't"].every((s) => wrong.out.error.includes(s)), wrong.out);
 check("a stranger's talk looks like no talk", (await ben.use("hive_read", { talk: "ht_" + "0".repeat(24) })).out.code === "not_yours");
+{
+  // What an agent is told over MCP and what stands in the manual beside it is one number.
+  const skill = readFileSync(new URL("../skills/hive/SKILL.md", import.meta.url), "utf8"), itself = readFileSync(new URL("../skills/hive/hive.mjs", import.meta.url), "utf8");
+  check("the helper and its manual have the same version", /^version: (\S+)$/m.exec(skill)?.[1] === /name: "beezilla-hive", version: "([^"]+)"/.exec(itself)?.[1]);
+}
 check("every risk is on the 1 to 10 scale", Object.values(ACTIONS).every((a: any) => a.risk >= 1 && a.risk <= 10));
 
 // ── the way agents really run it: a command, and MCP ──────────────────────
