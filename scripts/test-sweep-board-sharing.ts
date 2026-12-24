@@ -130,6 +130,14 @@ check("Eve can send her changes back", sent.status === 201, sent.body);
 check("Ana gets them", (await boards("ana", "GET", "changes")).body.waiting === 1);
 check("Eve's list of what she sent names nobody", !/Ana|Maker/.test(JSON.stringify((await boards("eve", "GET", "changes")).body)));
 
+// Somebody in her business meets a board of hers that she shared with the world and not with them.
+{
+  const shed = (await listed("ben")).find((b) => b.board === "s_shed")!;
+  const copy = await boards("ben", "POST", `${shed.handle}/s_shed/build`);
+  const kept = (await boards("ben", "GET", "builds")).body.builds as Json[];
+  check("being on her team doesn't tell whose board it is either", copy.status === 201 && kept.length === 1 && !/Ana|Maker/.test(JSON.stringify([shed, copy.body, kept])), kept);
+}
+
 // ── off is off, at once and without a question ──
 r = await share("ana", "PUT", "s_cake", { world: false });
 check("off needs no yes", r.status === 200 && !r.body.world.on && r.body.business.on, r.body);
