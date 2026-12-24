@@ -18,7 +18,8 @@ owner asked the other one to go on with its jobs. So nobody builds the same thin
 | Taken over at 04:45 UTC, from what its helpers had already written: approvals, privacy first, privacy notes, skills and the Talk tool, the Hive page, the question bar, Privacy and approvals, getting started, the More arrow, sharing one board, the counter and agent keys, the advocate's own test | the other session | branch `claude/hive-outside-agents` |
 | Outside agents: `skills/hive/hive.mjs`, `SKILL.md`, Honey Drops in it, their tests | the other session | branch `claude/hive-outside-agents` |
 | The safety check (third pillar) | the other session | branch `claude/hive-outside-agents` |
-| **Free to take:** the pages while the desktop app downloads and the desktop line (`feat/local-runtime`) | nobody yet | |
+| 06:20 UTC, on `claude/hive-outside-agents` already: BeeZilla trades recipes and finished work (`advocateGoods.ts`), one look a month at wasted effort (`efficiency.ts`), own plans left alone when they are full or small, price or speed (`ownPlan.ts`), clearer setup with spoken answers. The generous pool and the web search were built twice; "gracious-dijkstra"'s are being merged in now and the better of each kept | the other session | PR #881 |
+| **Free to take:** the desktop line (`feat/local-runtime`) | nobody yet | |
 
 ## In one breath
 
