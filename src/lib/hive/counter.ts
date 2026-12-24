@@ -127,6 +127,12 @@ export async function firstHoney(sql: Sql, account: string, env: Record<string, 
   return { given: r.applied ? amount : 0, balance: r.balance };
 }
 
+/** How many passes an account can still get today. */
+export async function passesLeft(sql: Sql, account: string): Promise<number> {
+  const rows = await sql<{ passes: number }>`SELECT passes FROM hive_passes_given WHERE account = ${account} AND day = CURRENT_DATE`;
+  return Math.max(0, LIMITS.passesPerDay - Number(rows[0]?.passes ?? 0));
+}
+
 /** What a wallet holds, for the person's own page. */
 export async function honeyIn(sql: Sql, account: string): Promise<number> {
   const rows = await sql.query<{ balance: number }>(`SELECT balance FROM ar_wallet WHERE user_id = $1`, [account]);

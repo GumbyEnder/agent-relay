@@ -691,6 +691,13 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/privacyNotes.nitro.ts",
               },
               {
+                // The Hive's counter (hiveCounter.ts): passes and Honey Drops, for the person, for a computer
+                // they linked and for another agent of theirs with a Hive key. Issue #874. Before
+                // "/api/buzzy/hive", which only lets in someone signed in.
+                route: "/api/buzzy/hive/counter/**",
+                handler: "./src/lib/buzzy/hiveCounter.nitro.ts",
+              },
+              {
                 // The person's own view of the Hive (hivePerson.ts). Not the Hive itself: that is /api/hive/v1. Issue #874. Before the wildcard.
                 route: "/api/buzzy/hive",
                 handler: "./src/lib/buzzy/hivePerson.nitro.ts",

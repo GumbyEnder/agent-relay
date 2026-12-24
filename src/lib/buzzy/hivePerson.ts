@@ -15,6 +15,7 @@ import {
 import { allowanceFor } from "./advocateShare";
 import { waitingAsks } from "./approvals";
 import { notFound, reply, said, wrongMethod, type PersonRoute, type Reply } from "./door";
+import { hiveKeysRoute } from "./hiveAgentKeys";
 import { HiveNo, hiveFor, honeyOf, takePass } from "./hiveSide";
 
 type Off = null | "lockdown" | "not_chosen" | "paused" | "unreachable";
@@ -120,10 +121,6 @@ async function around(sql: Sql, userId: string, query: URLSearchParams): Promise
   return reply(200, { ok: true, cards: out.cards.map((c) => ({ ...cardView(c), yours: own.has(c.id) })), more: out.more });
 }
 
-// Another part answers /keys (hiveAgentKeys.ts): mounted here so the person's Hive has one address.
-let keysRoute: PersonRoute | null = null;
-export const mountKeys = (route: PersonRoute): void => { keysRoute = route; };
-
 export const hivePersonRoute: PersonRoute = async (sql, userId, method, rest, body, query) => {
   const parts = rest.split("/").filter(Boolean);
   try {
@@ -150,7 +147,8 @@ export const hivePersonRoute: PersonRoute = async (sql, userId, method, rest, bo
       const out = await askAboutCard(sql, userId, card);
       return out.ok ? reply(201, { ok: true, goal: goalView(out.goal, await talksOf(sql, userId)), says: out.says }) : said(409, out.code, out.error);
     }
-    if (parts[0] === "keys" && keysRoute) return await keysRoute(sql, userId, method, parts.slice(1).join("/"), body, query);
+    // Keys for the person's other agents (hiveAgentKeys.ts), so that the person's Hive has one address.
+    if (parts[0] === "keys") return await hiveKeysRoute(sql, userId, method, parts.slice(1).join("/"), body, query);
   } catch (e) {
     if (e instanceof HiveNo) return said(e.code === "no_card" ? 404 : e.status === 429 ? 429 : 502, e.code, e.message);
     throw e;
