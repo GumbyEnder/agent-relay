@@ -7,7 +7,7 @@
 // playing, turning down, pausing and stopping of the reply, and the reply leaking back into the
 // microphone (--echo, 0.12 of it by default, 60 ms late) with NO echo cancelling at all, which is
 // harder than a real room behind Chrome's canceller. At --echo 0.3 the leak is as loud as the person:
-// a sentence still gets through, a lone "stop" does not. That is the limit, and the run says so.
+// it still stops for a sentence, but can lose its first words and miss a lone "stop". That is the limit, and the run says so.
 // Made up here: the person (espeak-ng speech played into the microphone stream), the server and the
 // AI (this file). "Transcribing" is matching the clip against the person's own recordings, which also
 // measures how much of each sentence arrived. It needs no key and no packages: it drives the
@@ -63,8 +63,10 @@ const refs = Object.entries(person).map(([k, x]) => [k, low(x, 8)]);
 function match(clip) {
   const c = low(clip, 8), found = [], scores = (match.scores = {});
   for (const [k, r] of refs) {
+    if (c.length < r.length * 0.7) continue;   // a sentence can't be in a clip much shorter than itself
     // Slide the middle third to place it, then see how much of the whole is there.
-    const a = Math.floor(r.length / 3), m = r.subarray(a, a + Math.max(200, Math.floor(r.length / 3)));
+    // (a short word is too short for that: the whole of it).
+    const short = r.length < 1500, a = short ? 0 : Math.floor(r.length / 3), m = short ? r : r.subarray(a, a + Math.floor(r.length / 3));
     let rr = 0; for (const v of m) rr += v * v;
     let best = 0, at = 0;
     for (let s = 0; s + m.length <= c.length; s++) {
@@ -75,7 +77,7 @@ function match(clip) {
     }
     scores[k] = Math.round(best * 100) / 100;
     // A short sound looks a little like many things, so it has to match better.
-    if (best < (r.length < 1500 ? 0.55 : 0.4)) continue;
+    if (best < (short ? 0.5 : 0.4)) continue;
     const from = at - a, head = Math.max(0, -from) / 2, tail = Math.max(0, from + r.length - c.length) / 2;
     found.push({ k, best, headLostMs: Math.round(head), tailLostMs: Math.round(tail) });
   }

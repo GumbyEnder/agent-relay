@@ -78,7 +78,7 @@ the object above with made-up values.
 What the browser run measures, with a computer voice, a made-up AI and no echo cancelling: a sentence is
 sent about 1.4 s after its last word; over a reply BeeZilla is silent about 1 s after you start; no sound
 at the head or the tail of a sentence is lost; up to an eighth of its own voice coming back does not stop
-it. With a third coming back, sentences still get through but a lone "stop" may not.
+it. With a third coming back it still stops for a sentence, but first words can be lost and a lone "stop" missed.
 
 ## Status
 
