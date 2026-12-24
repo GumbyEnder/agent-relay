@@ -85,9 +85,10 @@ async function roomForAMove(tx: Sql, account: string): Promise<void> {
 
 /**
  * Take Honey Drops out of an account's wallet as notes. `id` is made by the one asking: the same
- * request sent twice gets the same answer and pays once.
+ * request sent twice gets the same answer and pays once. `key`: which key for another agent asks, when one does. It
+ * is kept with the answer, which is there for as long as it is counted (hiveSweep).
  */
-export async function drawHoney(sql: Sql, account: string, body: Record<string, unknown>): Promise<HiveReply> {
+export async function drawHoney(sql: Sql, account: string, body: Record<string, unknown>, key: string | null = null): Promise<HiveReply> {
   return answered(async () => {
     const id = String(body.id ?? "");
     const asked = checkBlinded(body.blinded, 60);
@@ -103,7 +104,8 @@ export async function drawHoney(sql: Sql, account: string, body: Record<string, 
       const had = await tx<{ account: string; way: string; answer: unknown }>`SELECT account, way, answer FROM hive_honey_moves WHERE id = ${id}`;
       if (had[0]) {
         if (had[0].account !== account || had[0].way !== "out" || !had[0].answer) refuse(409, "used_before", "That id was used before.");
-        return reply(200, { ok: true, again: true, ...asJson<Record<string, unknown>>(had[0]!.answer) });
+        const { signed, drops } = asJson<{ signed: string[]; drops: number }>(had[0]!.answer);
+        return reply(200, { ok: true, again: true, signed, drops });
       }
       // After the look at what was done before: Honey Drops that did leave the wallet are still answered for.
       if (!honeyOn()) refuse(403, "honey_off", HONEY_OFF_NO);
@@ -114,9 +116,11 @@ export async function drawHoney(sql: Sql, account: string, body: Record<string, 
       if (balance < drops) refuse(402, "not_enough_honey", `You have ${balance} Honey Drops. This needs ${drops}.`, { balance });
       // The wallet's row is held, so two at the same moment can't get past this together.
       const most = honeyMost();
-      const [out] = await tx<{ today: number; month: number }>`
-        SELECT COALESCE(sum(drops) FILTER (WHERE day = CURRENT_DATE), 0) AS today, COALESCE(sum(drops), 0) AS month
+      const [out] = await tx<{ today: number; month: number; key: number }>`
+        SELECT COALESCE(sum(drops) FILTER (WHERE day = CURRENT_DATE), 0) AS today, COALESCE(sum(drops), 0) AS month,
+          COALESCE(sum(drops) FILTER (WHERE answer->>'key' = ${key}::text), 0) AS key
         FROM hive_honey_moves WHERE account = ${account} AND way = 'out' AND day > CURRENT_DATE - 30`;
+      if (key && Number(out!.key) + drops > most.key) refuse(429, "honey_month_over", `This key can take out at most ${most.key} Honey Drops in 30 days. It was ${Number(out!.key)}, and this needs ${drops}.`);
       if (Number(out!.today) + drops > most.day) refuse(429, "honey_day_over", `At most ${most.day} Honey Drops can go to the Hive in a day. Today it was ${Number(out!.today)}, and this needs ${drops}.`);
       if (Number(out!.month) + drops > most.month) refuse(429, "honey_month_over", `At most ${most.month} Honey Drops can go to the Hive in 30 days. It was ${Number(out!.month)}, and this needs ${drops}.`);
       const made = await signAll(tx, "honey", asked);
@@ -124,7 +128,7 @@ export async function drawHoney(sql: Sql, account: string, body: Record<string, 
       const paid = await grant(q, { userId: account, amount: -drops, reason: "purchase", ref: "hive", idempotencyKey: "hive-out:" + id, toTheHour: true });
       if (!paid.applied) refuse(409, "used_before", "That id was used before.");
       const answer = { signed: made!.signed, drops };
-      await tx`INSERT INTO hive_honey_moves (id, account, way, drops, answer) VALUES (${id}, ${account}, 'out', ${drops}, ${JSON.stringify(answer)}::jsonb)`;
+      await tx`INSERT INTO hive_honey_moves (id, account, way, drops, answer) VALUES (${id}, ${account}, 'out', ${drops}, ${JSON.stringify(key ? { ...answer, key } : answer)}::jsonb)`;
       return reply(200, { ok: true, ...answer, balance: paid.balance });
     });
   });

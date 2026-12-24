@@ -12,7 +12,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
-import { clean, honeyOn } from "@/lib/hive/public";
+import { clean, honeyMost, honeyOn } from "@/lib/hive/public";
 import { CONSUMER_ORIGIN } from "@/lib/product-hosts";
 import { isLocalRuntime } from "./cloudSync";
 import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
@@ -87,7 +87,7 @@ export async function accountOfKey(sql: Sql, key: string | null | undefined): Pr
 /**
  * /api/buzzy/hive/keys, for the person signed in. `rest` is what comes after it: nothing, or a key's id.
  *
- *   GET            { keys: [{ id, name, hint, createdAt, lastUsedOn }], most, honey }    `honey`: whether a key can spend any
+ *   GET            { keys: [{ id, name, hint, createdAt, lastUsedOn }], most, honey, keyMost }    `honey`: whether a key can spend any; `keyMost`: how many each, in 30 days
  *   POST { name }  { key, id, name, hint, createdAt, lastUsedOn }    the key, this once
  *   DELETE /<id>
  */
@@ -98,7 +98,7 @@ export const hiveKeysRoute: PersonRoute = async (sql, userId, method, rest, body
     if (method !== "DELETE") return wrongMethod("DELETE");
     return (await removeHiveKey(sql, userId, rest)) ? reply(200, { ok: true }) : notFound();
   }
-  if (method === "GET") return reply(200, { ok: true, keys: await listHiveKeys(sql, userId), most: HIVE_KEYS_MOST, honey: honeyOn() });
+  if (method === "GET") return reply(200, { ok: true, keys: await listHiveKeys(sql, userId), most: HIVE_KEYS_MOST, honey: honeyOn(), keyMost: honeyMost().key });
   if (method !== "POST") return wrongMethod("GET or POST");
   const r = await makeHiveKey(sql, userId, body.name);
   return r.ok ? reply(201, { ok: true, key: r.key, ...r.made }) : said(r.status, r.code, r.error);

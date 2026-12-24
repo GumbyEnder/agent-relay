@@ -78,8 +78,8 @@ gets it. No new notes are made, so that comes to an end. What BeeZilla offered f
 given away instead. The test is `scripts/test-sweep-hive-honey-off.ts`.
 
 **While it is on,** at most 100 Honey Drops can leave one wallet for the Hive in a day and 500 in thirty days. The counter counts, so it
-holds for BeeZilla, a linked computer and every key for another agent together, whatever was said yes to. Everything about prices
-below is how it is while it is on.
+holds for BeeZilla, a linked computer and every key for another agent together, whatever was said yes to. Of those, one key for another agent can take out 100 in thirty days. Everything
+about prices below is how it is while it is on.
 
 ## What keeps things apart
 
@@ -351,10 +351,12 @@ Each kind has a standing answer: **Ask me** (the start), **Always yes**, **Never
 "fine up to" number: anything at that risk or lower needs no asking. As the owner put it, a yes to
 something harmless is a yes to the next one like it: at risk 3 or lower, **Yes** turns that kind to
 Always yes, and *Just this once* does not. Above 3 only *Always yes* does. `personal` can never be
-Always yes.
+Always yes. "Fine up to" never covers `spend_honey`, `share_board` or `send_file` (`own` in `CATEGORIES`): each of those
+needs an answer about itself.
 
-**A standing yes to paying is good for 50 Honey Drops at once and 100 in 30 days** (`STANDING_HONEY`), however it was given. Above that
-BeeZilla asks again and says why. It is checked where every question goes through, not in a prompt. The two numbers are ours until the
+**A standing yes to paying is good for 50 Honey Drops at once and 100 in 30 days** (`STANDING_HONEY`). Above that
+BeeZilla asks again and says why. It is checked where every question goes through, not in a prompt, and one payment at a time, so two at the
+same moment can't pass it together. Whatever costs Honey Drops is asked as `spend_honey`: a price on any other kind is an error. The two numbers are ours until the
 owner names some.
 
 Only the kinds that something in BeeZilla really asks about are listed on Privacy and approvals (`live` in `CATEGORIES`): a
@@ -483,10 +485,10 @@ can be shown, and are plain functions a test can call (`door.ts`).
 ### `/api/buzzy/approvals` (`approvals.ts`)
 
 ```
-GET  /approvals            { waiting: Ask[], done: Ask[] (last 30), rules: Rule[], upTo: 0–9, scale }
+GET  /approvals            { waiting: Ask[], done: Ask[] (last 30), rules: Rule[], upTo: 0–9, honeyOff, scale }
 GET  /approvals/next       { ask: Ask | null, waiting: n }           what the bar at the top shows
 POST /approvals/<id>       { answer: "yes" | "once" | "always" | "no" | "never" | "later" } → { ask, rule? }
-PUT  /approvals/rules      { category, rule: "ask" | "auto" | "never" } or { upTo } → { rules, upTo }
+PUT  /approvals/rules      { category, rule: "ask" | "auto" | "never" } or { upTo } → { rules, upTo, honeyOff }     `honeyOff`: "", or the sentence that stands in place of paying
 
 Ask  = { id, category, kind: "Pay Honey Drops", risk: 5, riskWord: "some risk",
          riskSays: "strangers read these words and can keep them. Your name isn't on them",   what could go wrong, behind "5 of 10: "
@@ -496,7 +498,7 @@ Ask  = { id, category, kind: "Pay Honey Drops", risk: 5, riskWord: "some risk",
          yes, no,                     the words on its two buttons
          remembers: boolean,          a plain Yes also covers the next ones like it (risk ≤ 3): the page says so beside the Yes, with "Just this once"
          status, by: "you" | "rule" | null, outcome, createdAt, decidedAt }
-Rule = { category, label, says, risk: "2" or "4–7", rule, locked: boolean }
+Rule = { category, label, says, risk: "2" or "4–7", rule, locked: boolean, own: boolean }
 scale = { says: "1 means …, and 10 means …", words: { 1: "harmless", …, 10: "private" } }
 ```
 
@@ -551,7 +553,7 @@ POST /hive/goals              { side: "need" | "have", words, honey?, free?, swa
                                 something they have is written down first, and `ask` is the question that shows it before it is offered
 POST /hive/goals/<id>/stop    → { goal }
 POST /hive/cards/<card>/ask   { words? } → { goal, says }              "ask about this one": BeeZilla writes to only that card, at once, and it ends with that talk
-GET  /hive/keys               { keys: [{ id, name, hint, createdAt, lastUsedOn }], honey }     keys for the person's other agents; `honey`: can they spend any
+GET  /hive/keys               { keys: [{ id, name, hint, createdAt, lastUsedOn }], honey, keyMost }     keys for the person's other agents; `honey`: can they spend any; `keyMost`: how many each, in 30 days
 POST /hive/keys               { name } → { key, id }                   the key is shown once
 DELETE /hive/keys/<id>
 
@@ -623,6 +625,7 @@ looks, a talk, or changing notes takes one (`pass: {…}`); a card takes three (
 | `BZ_HIVE_URL` | Which Hive to use (default: this process on the website; the website from a computer) |
 | `BZ_HIVE_HONEY` | `on`, and nothing else, lets things on the Hive have a price in Honey Drops. Off by default |
 | `BZ_HIVE_HONEY_A_DAY`, `BZ_HIVE_HONEY_A_MONTH` | The most that can leave one wallet for the Hive in a day and in thirty days (default 100 and 500) |
+| `BZ_HIVE_HONEY_A_KEY` | The most that one key for another agent can take out in thirty days (default 100) |
 | `BZ_HIVE_FIRST_HONEY` | Honey Drops an account gets the first time it joins, while they are switched on (default 100, 0 is off) |
 | `BZ_HIVE_BANK_AT_ONCE` | For tests only, which set it themselves: `1` means new passes don't rest and earned Honey Drops don't wait before they go to the wallet. Off by default, and a production build ignores it |
 | `BZ_ADVOCATE` | `off` stops all background work on this deployment |
@@ -648,6 +651,8 @@ looks, a talk, or changing notes takes one (`pass: {…}`); a card takes three (
 - `npx tsx scripts/test-sweep-hive.ts` — the Hive: every way a trade can go, and what its tables may hold.
 - `npx tsx scripts/test-sweep-hive-linkability.ts` — how often somebody who watches can tie two things to one person. It
   prints numbers; what works today is marked OPEN and doesn't fail the run.
+- `npx tsx scripts/test-sweep-approval-limits.ts` — what a standing yes never covers, two payments at the same moment, and the most of
+  a key for another agent.
 - `npx tsx scripts/test-sweep-hive-honey-off.ts` — Honey Drops switched off, as they are unless somebody says otherwise: every door,
   what was under way, and the most that may leave a wallet while they are on. The other tests about money switch them on themselves.
 - `npx tsx scripts/test-sweep-hive-side.ts` — BeeZilla's own purse and passes, over a line that loses one request in four.

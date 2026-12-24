@@ -27,7 +27,7 @@ export function doorHere(sql: Sql): HiveDoor {
     return hiveRoute(sql, { method, path, body, header: (n) => h.get(n.toLowerCase()) ?? null });
   };
 }
-/** The counter in this very process, for an account whose identity is already settled. */
-export function counterHere(sql: Sql, account: string): CounterDoor {
-  return (what, body) => (what === "passes" ? givePasses(sql, account, body) : what === "draw" ? drawHoney(sql, account, body) : bankHoney(sql, account, body));
+/** The counter in this very process, for an account whose identity is already settled. `key`: the key for another agent that was sent, if one was. */
+export function counterHere(sql: Sql, account: string, key: string | null = null): CounterDoor {
+  return (what, body) => (what === "passes" ? givePasses(sql, account, body) : what === "draw" ? drawHoney(sql, account, body, key) : bankHoney(sql, account, body));
 }

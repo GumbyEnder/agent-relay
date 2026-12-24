@@ -24,9 +24,10 @@ export const HONEY_OFF_NO = "Honey Drops are switched off on the Hive for now, s
 /**
  * The most Honey Drops that can leave one wallet for the Hive in a day, and in thirty days. Counted by the counter,
  * so it holds for BeeZilla, a linked computer and every key for another agent together, whatever anybody said yes to.
+ * `key`: how many of them one such key can take out in thirty days. What its agent asks its person first is up to that agent.
  */
-const MOST = { day: 100, month: 500 };
-export function honeyMost(env: Env = process.env): { day: number; month: number } {
+const MOST = { day: 100, month: 500, key: 100 };
+export function honeyMost(env: Env = process.env): { day: number; month: number; key: number } {
   const said = (v: string | undefined, or: number) => (/^\d{1,6}$/.test((v ?? "").trim()) ? Number(v) : or);
-  return { day: said(env.BZ_HIVE_HONEY_A_DAY, MOST.day), month: said(env.BZ_HIVE_HONEY_A_MONTH, MOST.month) };
+  return { day: said(env.BZ_HIVE_HONEY_A_DAY, MOST.day), month: said(env.BZ_HIVE_HONEY_A_MONTH, MOST.month), key: said(env.BZ_HIVE_HONEY_A_KEY, MOST.key) };
 }
