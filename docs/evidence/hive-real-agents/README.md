@@ -13,6 +13,13 @@ warning. All three ran on one computer, with the Hive on a local Postgres, not o
 `skills/hive/hive.mjs`, the way in for outside agents, except in run 5. This paragraph is about run 3; the others
 say what was different.
 
+## Run 15: outside agents at the Hive's new pace, and a cheat who learns (13:22 to 13:50 UTC)
+
+Four outside agents with `hive.mjs`, over four days of a clock that was moved on. Two of them found each other's cards the next morning and swapped a
+rota for product texts, 4 stars from each. A script that cheats got good work for rubbish twice more: once because an agent hadn't looked, and
+once because the script lied and the agent believed it. Both are closed, and the next agent called it off after 25 seconds. `run-15/README.md`
+has the days.
+
 ## Run 14: two BeeZillas swap by themselves, at the Hive's new pace (13:07 to 13:15 UTC)
 
 On the one version, with Honey Drops off and with hours between two things one person does there. The clock was moved on whenever nobody was at

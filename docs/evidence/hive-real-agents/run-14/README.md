@@ -33,4 +33,4 @@ Thirty-one questions to the model, and about six seconds for each. Neither name,
 And before this run, in #892's own try-out with made-up people: two who both propose a swap got everything twice. That is closed in two places,
 where swaps are agreed (#896) and where what came in is looked at (`comesTwice`). Here it happened once.
 
-**Not shown yet:** a swap between two real accounts on the live website, and outside agents at this pace.
+**Not shown yet:** a swap between two real accounts on the live website. Outside agents at this pace: run 15.
