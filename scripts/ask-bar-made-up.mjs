@@ -37,8 +37,15 @@ export const ASKS = {
   }),
 };
 
-export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks = 2, checked = false, own = false, local = false, signedOut = false, notBuilt = false, personal = false } = {}) {
+/** What came of something they said yes to, as cameSince() in hivePerson.ts says it. */
+export const CAME = {
+  here: { id: 41, says: "It's here: “An open day for a small studio, planned in one evening and five steps”.", good: true, link: { label: "Read how it goes", href: "/buzzy/hive#skill-sk_1" } },
+  off: { id: 42, says: "About “A spring newsletter for a small craft studio”: It wasn't what was promised. It is only a list of headings. I gave it back and you get your 12 Honey Drops.", good: false, link: null },
+};
+
+export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks = 2, checked = false, own = false, local = false, signedOut = false, notBuilt = false, personal = false, came = null } = {}) {
   const S = {
+    came,
     mode: "advocate", share, chosen, calls, paused: false, renewsOn: null, planSize: null, cares: null, upTo: 0, rules: {}, keys: [], done: [], later: [],
     waiting: [ASKS.honey, ASKS.card, ASKS.simple].slice(0, asks),
     words: {
@@ -117,7 +124,8 @@ export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks =
         if (notBuilt) return no(501, "not_built", "Not built yet.");
         const rest = p.slice("approvals/".length);
         if (rest === "") return ok({ waiting: S.waiting, done: S.done, ...rules(), scale: { says: "1 means nobody could learn anything about you from it, and 10 means it is private.", words: {} } });
-        if (rest === "next") return ok({ ask: S.waiting.find((a) => !S.later.includes(a.id)) ?? null, waiting: S.waiting.length });
+        if (rest === "next") return ok({ ask: S.waiting.find((a) => !S.later.includes(a.id)) ?? null, waiting: S.waiting.length, came: S.came });
+        if (rest === "came") { if (S.came && S.came.id <= body.id) S.came = null; return ok({}); }
         if (rest === "rules") { if (body.category) S.rules[body.category] = body.rule; if (body.upTo !== undefined) S.upTo = body.upTo; return ok(rules()); }
         const a = S.waiting.find((x) => x.id === rest);
         if (!a) return no(409, "answered", "This was answered already.");

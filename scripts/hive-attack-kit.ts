@@ -1,5 +1,5 @@
 /**
- * What the two tests of attacks on a person's own BeeZilla share (test-sweep-advocate-attacked.ts, -again.ts): people, strangers with an
+ * What the two tests of attacks on a person's own BeeZilla share (test-sweep-advocate-attacked.ts, -again.ts; test-sweep-hive-came.ts borrows it): people, strangers with an
  * account who speak to the Hive's own door, something on offer, a need. The model is made up (hive-stand-in.ts); the database, the
  * Hive, the questions and the purse are the real ones.
  */

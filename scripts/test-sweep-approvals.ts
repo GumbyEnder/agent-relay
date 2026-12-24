@@ -384,7 +384,7 @@ check("the page gets everything it shows", empty.status === 200 && Object.keys(s
 check("every kind that can come up, asking about each to begin with", start.rules.map((r) => r.category).join() === A.CATEGORIES.filter((c) => c.live).map((c) => c.id).join() && start.rules.every((r) => r.rule === "ask" && Object.keys(r).join() === "category,label,says,risk,rule,locked,covers" && !!r.covers === (r.category === "spend_honey")) && !start.rules.some((r) => r.locked));
 check("paying shows its range, the others their number", start.rules.find((r) => r.category === "spend_honey")!.risk === "4–7" && start.rules.find((r) => r.category === "security_check")!.risk === "2" && start.rules.find((r) => r.category === "swap")!.risk === "6");
 check("and what the numbers mean", start.scale.words[1] === "harmless" && start.scale.words[10] === "private" && Object.keys(start.scale.words).length === 10 && start.scale.says.length > 20 && JSON.stringify(start.scale) === JSON.stringify(JSON.parse(JSON.stringify(start.scale))));
-check("nothing to bring up", JSON.stringify((await call(NED, "GET", "next")).body) === JSON.stringify({ ok: true, ask: null, waiting: 0 }));
+check("nothing to bring up", JSON.stringify((await call(NED, "GET", "next")).body) === JSON.stringify({ ok: true, ask: null, waiting: 0, came: null }));
 const bar: string[] = [];
 for (const [category, risk] of [["swap", 6], ["offer", 5], ["ask_hive", 3], ["spend_honey", 4], ["look", 2]] as const) bar.push((await ask(NED, { category, honey: category === "spend_honey" ? 5 : 0, title: `Risk ${risk}?` })).id);
 check("the list is oldest first", (await page(NED)).waiting.map((a) => a.id).join() === bar.join());

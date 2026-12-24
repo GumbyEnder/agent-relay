@@ -16,7 +16,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { madeUp } from "./ask-bar-made-up.mjs";
+import { CAME, madeUp } from "./ask-bar-made-up.mjs";
 
 const PUBLIC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../public");
 const SHOTS = process.env.SHOTS || "";
@@ -156,6 +156,21 @@ for (const width of [360, 390, 430, 1366]) {
   await page.waitForFunction(() => /BeeZilla won't/.test(document.querySelector("#bzAskBar")?.textContent || ""), null, { timeout: 5_000 }).catch(() => {});
   check(tag + "answered with the keyboard alone", made.state.done[0]?.status === "declined", made.state.done);
   await shot("bar-after");
+
+  // ── what came of something they said yes to ──
+  for (const [name, came] of Object.entries(CAME)) {
+    await fresh({ asks: 0, came }, "/buzzy/planner");
+    await page.waitForSelector("#bzAskBar.on", { timeout: 20_000 });
+    await page.waitForTimeout(500);
+    await shot("news-" + name);
+    check(tag + `news (${name}) is drawn whole`, !(await faults(page, "#bzAskBar")).length && (await page.locator("#bzAskBar").textContent()).includes(came.says), await faults(page, "#bzAskBar"));
+    check(tag + `news (${name}): everything can be pressed`, !(await hittable(page, "#bzAskBar :is(button, a)")).length, await hittable(page, "#bzAskBar :is(button, a)"));
+    if (came.link) await page.locator("#bzAskBar a.yes").click(); else await page.locator("#bzAskBar .bzq-x").click();
+    await page.waitForFunction(() => !document.querySelector("#bzAskBar")?.checkVisibility(), null, { timeout: 5_000 }).catch(() => {});
+    check(tag + `news (${name}): ${came.link ? "the press goes there" : "its X closes it"}, and it is said once`, (await page.locator("#bzAskBar:visible").count()) === 0 && made.state.came === null &&
+      // The Hive page opens the part behind the # and takes it off again.
+      new URL(page.url()).pathname === (came.link ? "/buzzy/hive" : "/buzzy/planner"), [page.url(), made.state.came]);
+  }
 
   // ── Talk about it ──
   await fresh({ asks: 1 }, "/buzzy/planner");

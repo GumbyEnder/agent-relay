@@ -19,6 +19,8 @@ Two Claude sessions work on this for the same owner. So nobody builds the same t
 | Every gate for real (packages, a browser, Postgres, a real model) | **done again, 12:20 UTC**, on `da5acc3e` (both sessions' work, with `main` as of #883): types, lint and build clean, all **389** steps of `test:ci`, the 33 other steps of `verify`, all 7 screen checks. After that only one sentence on the Hive page changed, with its test | "gracious-dijkstra" |
 | A second attack, on the person's side (can a stranger, or a misunderstanding, trick somebody's own BeeZilla) | eight real findings and some smaller ones, all closed, each tried again with the attacker's own scripts: "When things go wrong", "In a conversation". Guarded by `test-sweep-advocate-attacked.ts` and `test-sweep-hive-talk.ts`. Since 09:05 UTC also: in a swap **both** get a look before anything changes hands (`deal.opens`), and "Look now" looks now. **Done; the files are free again** | "gracious-dijkstra" |
 | Runs with real AIs | **done**: two outside agents and one that cheats (run 11); a way of writing sold and a finished newsletter written to order (run 12); and on the version after the third look, a person who only talks with BeeZilla about it, and the two trading once more (run 13) | "gracious-dijkstra" |
+| "It's here": the bar at the top says once when something they said yes to has come, or won't (`cameSince` in `hivePerson.ts`, `ask-bar.js`, `0114`). In run 13 BeeZilla promised to tell her, and nothing did | **done** | "gracious-dijkstra" |
+| Swaps that BeeZilla proposes itself, and the Hive check-up (`claude/hive-live-check`, `0113`) | being built | the other session |
 | What is left | `test-ingest-quota.ts` failed on GitHub for #887 because a run of it crossed 10:00:00; it waits for the next minute now. **Please merge "gracious-dijkstra" into #881 and the desktop line once more.** When #881's own checks are green it needn't be a draft any more, and this table can go | the other session |
 | Private lines that were missed (`privacyFirst.ts`, `privacyScore.ts`, `privacyAsk.ts`, and the check before anything of theirs is shown or sent in `advocate.ts`, `advocateGoods.ts`, `advocateWords.ts`) | **done, 11:15 UTC**: a hidden exam went from 69 to 110 of 130 by words alone, and all 130 with the second look by a strong AI. Please merge this branch before you change those files further; nothing more comes to them from here | the other session |
 | A third look by two fresh reviewers at everything that changed today | **done**: 33 finds, tried again with the reviewers' own scripts, with checks that fail on the code before. All closed but half of one: of a finished piece the person asked for and gives a method for, only the length can be seen first, and the question says so now. The worst: a yes to something else paid 40 Honey Drops; rubbish that called itself a finished piece got a whole method; what was agreed went on after Stop and Lockdown; ordinary requests were sent to the Hive for people who never used it; "Jack Miller" went up in a recipe. Guarded by `test-sweep-advocate-attacked-again.ts`, `-hive-talk.ts`, `-hive-safety.ts`, `-hive-outside.ts`, `-hive-page.mjs`. The files are free again | "gracious-dijkstra" |
@@ -493,7 +495,8 @@ can be shown, and are plain functions a test can call (`door.ts`).
 
 ```
 GET  /approvals            { waiting: Ask[], done: Ask[] (last 30), rules: Rule[], upTo: 0–9, scale }
-GET  /approvals/next       { ask: Ask | null, waiting: n }           what the bar at the top shows
+GET  /approvals/next       { ask: Ask | null, waiting: n, came: Came | null }   what the bar at the top shows: a question first, then news
+POST /approvals/came       { id }                                    that news was seen
 POST /approvals/<id>       { answer: "yes" | "once" | "always" | "no" | "never" | "later" } → { ask, rule? }
 PUT  /approvals/rules      { category, rule: "ask" | "auto" | "never" } or { upTo } → { rules, upTo }
 
@@ -505,6 +508,8 @@ Ask  = { id, category, kind: "Pay Honey Drops", risk: 5, riskWord: "some risk",
          yes, no,                     the words on its two buttons
          remembers: boolean,          a plain Yes also covers the next ones like it (risk ≤ 3): the page says so beside the Yes, with "Just this once"
          status, by: "you" | "rule" | null, outcome, createdAt, decidedAt }
+Came = { id, says: "It's here: “…”.", good: boolean, link: { label, href } | null }   what came of something they wanted, said once (`cameSince` in
+         hivePerson.ts). That nothing came of it is only said about a yes they gave themselves; the Hive page has seen it said, too
 Rule = { category, label, says, risk: "2" or "4–7", rule, locked: boolean, covers: "" or how far Always yes goes: "up to 50 Honey Drops at once and 100 in 30 days" }
 scale = { says: "1 means …, and 10 means …", words: { 1: "harmless", …, 10: "private" } }
 ```

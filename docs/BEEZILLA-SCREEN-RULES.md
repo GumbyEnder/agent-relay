@@ -140,6 +140,9 @@ the top".
 4. On a phone the settings gear waits while the bar is there: it lay on the end of its buttons. On pages that are
    all reading (the Hive, Privacy and approvals) it stands in the site's top line, which has that corner free
    (`ask-bar.css`). A new page of that kind joins that list.
+5. "News from BeeZilla": what somebody said yes to has come, or won't. The same bar says that once, in one line with the
+   way to it, and asks nothing. A question goes first, several things at once are one line, and it folds by itself only
+   after somebody was there to read it. Steps on the way are never news.
 
 ## Critical: boxes and panels can be resized
 

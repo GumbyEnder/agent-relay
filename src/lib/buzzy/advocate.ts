@@ -1358,7 +1358,8 @@ const LAST_HOURS = 6;
 /** Hours for the other side to put in what they promised, when the person waits for it. Fewer when somebody else has offered something too. */
 const THEIR_TURN = { alone: 24, others: 4 };
 const NEVER_CAME = "They said yes and then didn't go through with it. It cost you nothing, and I look further.";
-const STOPPED_IT = "You stopped it.";
+/** How something ended that the person stopped themselves. */
+export const STOPPED_IT = "You stopped it.";
 /** Rounds in which a model said something about it that nobody can read. After that it goes back: the next round would hear the same. */
 const UNREAD = /^unread (\d+)$/, UNREAD_MOST = 3;
 

@@ -22,12 +22,13 @@ const PAGE = `<header class="bz-chrome-head"><div id="bzChrome"><a class="bz-bra
   <main id="bzPage"><input id="field" type="text"><button id="other">Something</button></main>`;
 
 /** A page with these questions waiting on a made-up server that answers like approvals.ts. */
-async function open(waiting, { url, html = PAGE, refuse, before } = {}) {
-  const S = { waiting: [...waiting], later: new Set(), rule: null, status: 200 };
+async function open(waiting, { url, html = PAGE, refuse, before, came = null } = {}) {
+  const S = { waiting: [...waiting], later: new Set(), rule: null, status: 200, came };
   const w = smallPage(html, { url, fetch: ({ method, path, body }) => {
     if (S.status !== 200) return { status: S.status, body: { ok: false, code: "signed_out", error: "Sign in first." } };
     const rest = path.replace("/api/buzzy/approvals", "").slice(1);
-    if (rest === "next") return { status: 200, body: { ok: true, ask: S.waiting.find((a) => !S.later.has(a.id)) ?? null, waiting: S.waiting.length } };
+    if (rest === "next") return { status: 200, body: { ok: true, ask: S.waiting.find((a) => !S.later.has(a.id)) ?? null, waiting: S.waiting.length, came: S.came } };
+    if (rest === "came") { if (S.came && S.came.id <= body.id) S.came = null; return { status: 200, body: { ok: true } }; }
     if (method === "GET") return { status: 200, body: { ok: true, waiting: S.waiting, done: [], rules: [], upTo: 0 } };
     if (refuse) return refuse;
     const a = S.waiting.find((x) => x.id === rest);
@@ -45,7 +46,8 @@ async function open(waiting, { url, html = PAGE, refuse, before } = {}) {
     S,
     bar: () => { const b = w.$("#bzAskBar"); return b && !b.hidden && b.classList.contains("on") ? b : null; },
     button: (text) => w.$$("#bzAskBar button, #bzAskBar a").find((b) => b.textContent === text),
-    posts: () => w.calls.filter((c) => c.method === "POST").map((c) => `${c.path.split("/").at(-1)} ${c.body.answer}`),
+    posts: () => w.calls.filter((c) => c.method === "POST").map((c) => `${c.path.split("/").at(-1)} ${c.body.answer ?? c.body.id}`),
+    touch: () => { w.win.hear?.({ type: "wheel" }, null); w.key("Shift"); },
     dot: () => (w.doc.documentElement.classList.contains("bz-asks") ? w.doc.documentElement.style.getPropertyValue("--bz-asks") : ""),
   });
 }
@@ -194,6 +196,76 @@ for (const page of ["landing", "login", "join", "shared", "getting-started", "de
   const n = w.calls.length;
   await w.pass(30 * MIN);
   check("signed out: it stops asking the server", w.calls.length === n, w.calls.length);
+}
+// ── "It's here": what came of something they said yes to ─────────────────
+const here = { id: 41, says: "It's here: “An open day in 5 steps”.", good: true, link: { label: "Read how it goes", href: "/buzzy/hive#skill-sk_1" } };
+const HIVE = PAGE + '<main id="hive"><section id="hvAsks"></section></main>';
+{
+  const w = await open([], { came: here });
+  check("something that came is said in the bar, with the way to it, and asks nothing", says(w.bar(), "News from BeeZilla:") && says(w.bar(), here.says) && w.button("Read how it goes")?.getAttribute("href") === here.link.href
+    && !w.button("Yes") && !w.button("OK"));
+  check("a screen reader hears it, and the bar isn't called a question", says(w.$("#bzAskSay"), here.says) && w.$("#bzAskBar").getAttribute("aria-label") === "News from BeeZilla");
+  check("the keyboard stays where it was", !w.$("#bzAskBar").contains(w.doc.activeElement));
+  await w.pass(3 * 60 * MIN);
+  check("nobody was there: hours later it still stands there", says(w.bar(), here.says) && w.posts().join() === "", w.posts());
+  w.touch();
+  await w.pass(8_000);
+  check("somebody is back: it doesn't go before they can have read it", says(w.bar(), here.says));
+  await w.pass(20_000);
+  check("then it folds, and it is said once: the server knows", !w.bar() && w.posts().join() === "came 41", w.posts());
+  w.S.came = here;   // an answer from before that is still on its way
+  await w.pass(10 * MIN);
+  check("an old answer doesn't bring it back", !w.bar());
+  w.S.came = { id: 52, says: "The trade about “Door text” is off.", good: false, link: null };
+  await w.pass(2 * MIN);
+  check("the next one is said too, without a link when there is nothing to open", says(w.bar(), "Door text") && w.$$("#bzAskBar a").length === 0);
+  w.press(w.$("#bzAskBar .bzq-x"));
+  await w.pass(1_000);
+  check("its X closes it for good", !w.bar() && w.posts().at(-1) === "came 52" && w.dot() === "", w.posts());
+}
+{
+  const w = await open([simple], { came: here });
+  check("a question goes first", says(w.bar(), simple.title) && !says(w.bar(), here.says));
+  w.press(w.button("Yes"));
+  await w.pass(0);
+  w.doc.activeElement.blur();
+  await w.pass(40_000);
+  check("and the news doesn't come right behind it", !w.bar());
+  await w.pass(2 * MIN);
+  check("but the next time the bar looks", says(w.bar(), here.says));
+}
+{
+  const w = await open([costly], { came: here });
+  w.press(w.$("#bzAskBar .bzq-x"));
+  await w.pass(20 * MIN);
+  check("after a “not now” there is no news either for half an hour", !w.bar());
+  await w.pass(12 * MIN);
+  check("then there is, and the dot still says what waits", says(w.bar(), here.says) && w.dot() === '"1"', w.dot());
+  const kept = w.press(w.$("[data-bz-home] img"));
+  await w.pass(0);
+  check("pressing the face brings the question, and the news counts as said", kept && says(w.bar(), "What others will see") && w.posts().join() === "came 41", w.posts());
+}
+{
+  const w = await open([], { came: here, before: (p) => { p.$("#field").value = "Dear Sam"; p.$("#field").focus(); } });
+  check("news doesn't interrupt somebody who writes", !w.bar());
+  w.$("#field").value = ""; w.$("#field").blur();
+  await w.pass(4_000);
+  check("it comes when they are done", says(w.bar(), here.says));
+  w.key("Escape");
+  await w.pass(500);
+  check("Esc, pressed for something else on the page, leaves it there", says(w.bar(), here.says));
+  w.S.came = null;   // read in another window, which keeps its own quiet: that is heard here
+  w.win.hear({ type: "storage", key: "bz.asks" }, null);
+  await w.pass(1_000);
+  check("seen in another window: it goes here too", !w.bar() && w.posts().join() === "", w.posts());
+}
+{
+  const w = await open([], { came: here });
+  w.press(w.button("Read how it goes"));
+  await w.pass(500);
+  check("pressing it says it was seen", !w.bar() && w.posts().join() === "came 41", w.posts());
+  const h = await open([], { url: "https://bz.test/buzzy/hive", html: HIVE, came: here });
+  check("the Hive page has it already", !h.bar());
 }
 // ── "Talk about it" ──────────────────────────────────────────────────────
 {

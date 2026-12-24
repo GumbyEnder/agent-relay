@@ -162,6 +162,8 @@ const jon = await person();
 await round(jon.id); await answerAsk(sql, jon.id, (await asks(jon.id))[0]!.id, "once");
 model.next.set("way", ["NOTHING"]);
 await round(jon.id);
+const none = (await approvalsRoute(sql, jon.id, "GET", "next", {}, new URLSearchParams())).body.came as { says: string; good: boolean } | null;
+check("he said yes to the search, so the bar at the top tells him that nothing came of it", none?.good === false && /^Searched the web for “.+”\. I found nothing better than what you do now\.$/.test(none.says), JSON.stringify(none));
 check("nothing better found is said, and not made up", (await listSkills(sql, jon.id)).length === 0 && (await says(jon.id)).some((s) => /I found nothing better than what you do now/.test(s)) && (await goal(jon)).state === "on");
 await clearHive();
 const kim = await person();

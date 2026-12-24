@@ -16,7 +16,7 @@ Object.assign(process.env, {
 const { getSql, getPglite } = await import("../src/lib/db");
 const A = await import("../src/lib/buzzy/advocate");
 const { setShare } = await import("../src/lib/buzzy/advocateShare");
-const { answerAsk, waitingAsks } = await import("../src/lib/buzzy/approvals");
+const { answerAsk, approvalsRoute, waitingAsks } = await import("../src/lib/buzzy/approvals");
 const { listSkills, saveSkill, skillById, updateSkill } = await import("../src/lib/buzzy/skills");
 const { hivePersonRoute } = await import("../src/lib/buzzy/hivePerson");
 const { honeyOf } = await import("../src/lib/buzzy/hiveSide");
@@ -130,7 +130,13 @@ const everything = JSON.stringify([await sql`SELECT * FROM hive_cards`, await sq
 check("no name of either is anywhere on the Hive", !/Ana|Petrova|Ben\b|Okafor|people\.example|ana_4417|ben_9083/.test(everything));
 
 // ── what the page shows ──────────────────────────────────────────────────
+/** What the bar at the top of every page has to say to them (ask-bar.js). */
+const news = async (who: string) => (await approvalsRoute(sql, who, "GET", "next", {}, new URLSearchParams())).body.came as { says: string; good: boolean; link: { label: string; href: string } | null } | null;
+const here = await news(ANA);
+check("the bar at the top tells her that it is here, with the way to it", here?.good && here.says === "It's here: “One-page infographics from a spreadsheet”." && here.link?.href === "/buzzy/hive#skill-" + kept?.id && here.link.label === "Read how it goes", JSON.stringify(here));
+check("and has nothing for him, who gave it", (await news(BEN)) === null);
 const page = (await hivePersonRoute(sql, ANA, "GET", "", {}, new URLSearchParams())).body as Record<string, any>;
+check("once she has seen the Hive page, the bar doesn't say it too", (await news(ANA)) === null);
 check("the page says how things stand", page.ok && page.on && page.goals[0].state === "done" && page.talks[0].state === "done" && page.honey.spent === 15, JSON.stringify(page).slice(0, 400));
 const chat = (await hivePersonRoute(sql, ANA, "GET", "talks/" + talk.id, {}, new URLSearchParams())).body as Record<string, any>;
 check("and the whole talk, from her side", chat.talk.messages[0].from === "you" && chat.talk.messages.some((m: any) => m.offer === "You get “One-page infographics from a spreadsheet” for 15 Honey Drops.") && !JSON.stringify(chat).includes('"mask"'), JSON.stringify(chat).slice(0, 600));
@@ -242,6 +248,10 @@ model.next.set("check", [JSON.stringify({ good: 95, safe: false, why: "It wants 
 await round(FAY); await round(FAY);
 f = (await A.talkById(sql, FAY, f.id))!;
 const all = async (who: string) => { const h = await honeyOf(sql, who); return h.wallet! + h.held; };
+{
+  const off = await news(FAY);
+  check("she said yes to it, so the bar tells her that nothing came of it, and what about", off?.good === false && /^About “Better photos.*”: It wasn't safe to use\. .* you get your 5 Honey Drops\.$/.test(off.says) && off.link === null, JSON.stringify(off));
+}
 check("what turns out bad after it was paid goes back, and so does the money", f.state === "done" && /gave it back/.test(f.outcome) && (await all(FAY)) === 100 && (await listSkills(sql, FAY)).length === 0, `${f.outcome} ${await all(FAY)}`);
 
 // Two people offer the same thing. Once she has it, nobody asks her to buy it again.
