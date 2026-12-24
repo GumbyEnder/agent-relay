@@ -133,6 +133,9 @@ export async function fewPasses(sql: Sql, userId: string): Promise<boolean> {
     SELECT count(*) AS n FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind = 'pass' AND created_at > now() - interval '25 days'`;
   return Number(had[0]?.n ?? 0) < PASSES_LOW;
 }
+/** Is there one that has rested, so that something can go out now without a word to the counter? */
+export const hasPass = async (sql: Sql, userId: string): Promise<boolean> =>
+  (await sql`SELECT 1 FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind = 'pass' AND created_at > now() - interval '25 days' AND not_before <= now() LIMIT 1`).length > 0;
 /** Get a batch of passes when few are left. For a moment when none is being spent. Answers how many came in. */
 export async function stockPasses(sql: Sql, userId: string, hive: HiveClient): Promise<number> {
   if (!(await fewPasses(sql, userId))) return 0;

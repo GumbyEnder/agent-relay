@@ -41,7 +41,7 @@ import { endWeb, lookOnTheWeb, type OnTheWeb } from "./advocateWeb";
 import { READS, WHO_YOU_ARE, askCard, askIdeas, askLine, askMethod, askPick, askPickNeeds, askWithout, methodFor, type About, type Move } from "./advocateWords";
 import { AGAIN, efficiencyRound } from "./efficiency";
 import {
-  HiveNo, NOT_DRAWN, REST_AGAIN, REST_MOST, bankWhatIsDue, collectFrom, drawAhead, fewPasses, hiveFor, homeAt, honeyOf, joinTheHive, later, leaveTheHive, newMask, nothingWaits, openMask, payIn, readyToPay, sealMask,
+  HiveNo, NOT_DRAWN, REST_AGAIN, REST_MOST, bankWhatIsDue, collectFrom, drawAhead, fewPasses, hasPass, hiveFor, homeAt, honeyOf, joinTheHive, later, leaveTheHive, newMask, nothingWaits, openMask, payIn, readyToPay, sealMask,
   settleMoney, stockPasses, takeCardDown, takePass, type Between, type HiveClient, type Mask, type Token,
 } from "./hiveSide";
 import { readMode } from "./openBoards";
@@ -61,7 +61,7 @@ import { listSkills, removeSkill, saveSkill, skillById, skillCalled, updateSkill
  */
 export interface Limits { honey: number | null; free: boolean; swap: string | null; least?: number; onlyFree?: boolean; print?: string; only?: string; words?: string | null; search?: string; web?: OnTheWeb;
   card?: Card; picks?: Picked[]; /** The recipe of theirs an offer is a copy of. */ from?: string }
-export interface Picked { card: Card; at: string; say?: string | null }
+export interface Picked { card: Card; at: string; say?: string | null; /** The person asked for this just now. */ now?: boolean }
 export interface Goal {
   id: string; userId: string; side: "need" | "have"; kind: GoodsKind; topic: Topic; title: string; body: string; tags: string[]; why: string;
   fromYou: boolean; skillId: string | null; limits: Limits; state: "idea" | "asking" | "on" | "done" | "stopped";
@@ -258,14 +258,22 @@ export class Round {
   wait(what: "goals" | "talks", id: string, how: Between): Promise<unknown> {
     return this.sql.query(`UPDATE buzzy_advocate_${what} SET next_at = $3 WHERE id = $1 AND user_id = $2`, [id, this.userId, later(how)]);
   }
-  /** A new number may go out now (null), or at another moment: the one it had, or a new one. `first`: how long the first moment may be away. */
-  async momentFor(who: string, at: string | null, first: Between | null = null): Promise<string | null> {
+  /**
+   * A new number may go out now (null), or at another moment: the one it had, or a new one. `first`: how long the first moment may be
+   * away. `now`: the person asked for it just now, so it only waits when something else of theirs is near.
+   */
+  async momentFor(who: string, at: string | null, first: Between | null = null, now = false): Promise<string | null> {
     if (nothingWaits()) return null;
     if (!at && first) return later(first);
     if (at && !due(at)) return at;
     if (at && minutesSince(at) > MISSED) return later(WAITS.missed);
     const went = await this.sql<{ at: unknown }>`SELECT went_at AS at FROM buzzy_advocate WHERE user_id = ${this.userId}`;
     if (went[0]?.at && minutesSince(iso(went[0].at)!) < NEAR) return later(WAITS.write);
+    // Passes given out a moment before a new number shows up would say whose it is. What can wait lets them come first.
+    if (!now && !(await hasPass(this.sql, this.userId))) {
+      await this.sql`UPDATE buzzy_advocate SET errand_at = ${later(WAITS.draw)} WHERE user_id = ${this.userId}`;
+      return later(WAITS.write);
+    }
     return this.mayAct(who) ? null : later(WAITS.next);
   }
   wentOut(): Promise<unknown> {
@@ -683,7 +691,7 @@ async function lookFor(r: Round, g: Goal): Promise<void> {
     else write.push(p.card);
   }
   // What the person asked for themselves goes to the best one right away. Everybody else hears from it hours apart.
-  g.limits.picks = write.map((card, i) => ({ card, at: g.fromYou && i === 0 ? new Date().toISOString() : later(WAITS.write) }));
+  g.limits.picks = write.map((card, i) => (g.fromYou && i === 0 && !g.lookedAt ? { card, at: new Date().toISOString(), now: true } : { card, at: later(WAITS.write) }));
   await keepPicks(r, g);
   await writeWhenDue(r, g);
 }
@@ -693,7 +701,7 @@ const keepPicks = (r: Round, g: Goal): Promise<unknown> =>
 async function writeWhenDue(r: Round, g: Goal): Promise<void> {
   for (const p of [...(g.limits.picks ?? [])]) {
     if (r.over || r.noPasses) return;
-    const at = await r.momentFor("goal:" + g.id, p.at);
+    const at = await r.momentFor("goal:" + g.id, p.at, null, p.now);
     if (at === p.at) continue;
     if (at) p.at = at; else g.limits.picks = g.limits.picks!.filter((x) => x !== p);
     await keepPicks(r, g);
@@ -1534,9 +1542,9 @@ export async function askAboutCard(
   });
   await r.setGoal(g.id, { looked: true });
   // Something else of theirs went out a moment ago.
-  const at = await r.momentFor("goal:" + g.id, new Date().toISOString());
+  const at = await r.momentFor("goal:" + g.id, new Date().toISOString(), null, true);
   if (at) {
-    g.limits.picks = [{ card, at, say }];
+    g.limits.picks = [{ card, at, say, now: true }];
     await keepPicks(r, g);
     await workNow(sql, userId);
     return { ok: true, goal: (await goalById(sql, userId, g.id))!, says: "I'm on it. I write to them within half a day: two at once could be seen to come from one person." };
