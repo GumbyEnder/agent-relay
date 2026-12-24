@@ -69,6 +69,7 @@ assert.match(agentStyles, /inset:\s*0 0 0 var\(--bz-phone-rail\)\s*!important/, 
 assert.match(agentStyles, /width:\s*calc\(100vw - var\(--bz-phone-rail\)\)\s*!important/, 'sheets end at the viewport edge');
 assert.match(agentScript, /left:"0px"[\s\S]*?width:window\.innerWidth/, 'the agent sheet covers the page');
 assert.match(agentStyles, /#bzAgentPanel\s*\{\s*left:\s*0\s*!important;\s*width:\s*100vw\s*!important/, 'agent sheet covers the rail');
+assert.match(agentStyles, /html\.bz-agents-drawer #bzAgents \.bzag-close\s*\{\s*display:\s*flex/, 'the phone drawer shows its X: a plain rule loses to the desktop one that hides it');
 assert.match(agentScript, /list\.appendChild\(hiveRow\(\)\);\s*if \(S\.bzilla\)/, 'the Hive is the first row, above BeeZilla');
 assert.match(agentScript, /BeeZillaPanels\.register\("hive", closeHive\)/, 'the Hive is one of the side panels: opening another closes it');
 assert.match(shapeScript, /attributeFilter:\['data-bz-agent'\]/, 'outline colours refresh when the active agent or the accent variables change');
