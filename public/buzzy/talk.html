@@ -9253,6 +9253,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           err && (err.status === 401 || err.code === "signed_out") ? "Please sign in again to continue. Your message is in the box." :
           err && (err.status === 402 || err.status === 429) ? "Your Honey Drops or usage allowance is unavailable. Check your plan and try again." :
           err && err.status === 413 ? (err.message || "This message is too large. Please shorten it and try again.") :
+          err && err.message && (err.code === "own_key_unusable" || err.code === "lockdown_voice") ? err.message :
           err && err.name === "TimeoutError"
             ? "BeeZilla took too long on that one. Try again — or pick a faster agent."
             : "Couldn't reach the server. Check your connection and try again.";
