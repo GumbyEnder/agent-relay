@@ -92,7 +92,7 @@
   font-size: 0.72rem;
   cursor: pointer;
 }
-.vs-end:hover { color: var(--bzag-text, var(--bz-accent)); border-color: #6B5A1E; }
+.vs-end:hover { color: var(--bzag-text, var(--bz-accent)); border-color: var(--bz-accent); }
 /* 'End voice' only exists while a session is live (paintVoice toggles it). */
 .vs-end.hidden { display: none; }
 .vs-board { min-width: 0; display: flex; }

@@ -353,7 +353,10 @@
       // companies.js no longer mounts into a cached copy, so there is nothing left
       // to hide here. The visible switcher is the #bzSelect row below.
       "#bzChrome{display:flex;align-items:center;gap:.55rem;flex-wrap:nowrap;min-width:0}",
+      // The company lives at the bottom left, in the strip (agents.css). These are for a page with no
+      // strip, where it stays up here as a word and a drop-down.
       "#bzChrome .bz-co-wrap{display:flex;align-items:center;gap:.3rem;min-width:0}",
+      "#bzChrome .bz-co-mark,#bzChrome .bz-co-name{display:none}",
       "#bzChrome .bz-co-label{color:#8d8d8d;font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;white-space:nowrap}",
       "#bzChrome select.bz-co-select{appearance:none;background:#101010;color:#f2f2f2;border:1px solid #2c2c2c;border-radius:8px;padding:.28rem 1.5rem .28rem .5rem;font:inherit;font-size:.82rem;max-width:15rem;text-overflow:ellipsis;cursor:pointer;background-image:linear-gradient(45deg,transparent 50%,#8d8d8d 50%),linear-gradient(135deg,#8d8d8d 50%,transparent 50%);background-position:calc(100% - 14px) 52%,calc(100% - 9px) 52%;background-size:5px 5px,5px 5px;background-repeat:no-repeat}",
       // ── Settings dock (settingsDock): the gear, its panel and the live-mic pill ──
@@ -403,7 +406,7 @@
       "#bzSettings .bzs-btn{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:0;min-width:0;margin:0;box-shadow:none;padding:6px 12px;border-radius:8px;border:1px solid #333;background:#1b1b1b;color:#e8e8e8;font:inherit;font-size:13px;font-weight:600;text-decoration:none;cursor:pointer}",
       "#bzSettings .bzs-btn:hover{border-color:var(--bz-accent);color:var(--bzag-text, var(--bz-accent));background:#1b1b1b}",
       "#bzSettings .bzs-btn.primary{background:var(--bz-accent);border-color:var(--bz-accent);color:var(--bz-accent-ink)}",
-      "#bzSettings .bzs-btn.primary:hover{background:var(--bzag-hi);color:var(--bzag-hi-ink)}",
+      "#bzSettings .bzs-btn.primary:hover{border-color:var(--bz-hover-line, #fff);color:var(--bz-accent-ink)}",
       "#bzSettings a:focus-visible,#bzSettings button:focus-visible{outline:2px solid var(--bz-accent);outline-offset:2px}",
       "#bzSettings .bzs-plan{display:inline-flex;align-items:center;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:800;letter-spacing:.04em;border:1px solid #3a3a3a;color:#cfcfcf}",
       "#bzSettings .bzs-plan.pro{background:var(--bz-accent);color:var(--bz-accent-ink);border-color:var(--bz-accent)}",
@@ -424,8 +427,8 @@
       // The Feedback pill (CR-6) wears the class the Ask pill had, and its panel opens
       // under the header. Minimised it docks bottom-LEFT, the app's corner for folded
       // panels (share, Inspiration): bottom-right is the settings gear's.
-      "#bzChrome button.bz-ask{display:inline-flex;align-items:center;gap:.35rem;background:var(--bz-accent);color:var(--bz-accent-ink);border:0;border-radius:999px;padding:.3rem .7rem;font:inherit;font-size:.82rem;font-weight:700;cursor:pointer;white-space:nowrap}",
-      "#bzChrome button.bz-ask[aria-expanded='true']{background:var(--bzag-hi);color:var(--bzag-hi-ink)}",
+      "#bzChrome button.bz-ask{display:inline-flex;align-items:center;gap:.35rem;background:var(--bz-accent);color:var(--bz-accent-ink);border:1px solid var(--bz-accent);border-radius:999px;padding:.3rem .7rem;font:inherit;font-size:.82rem;font-weight:700;cursor:pointer;white-space:nowrap}",
+      "#bzChrome button.bz-ask:hover,#bzChrome button.bz-ask[aria-expanded='true']{border-color:var(--bz-hover-line, #fff)}",
       "#bzChrome button.bz-ask:focus-visible{outline:2px solid var(--bz-accent);outline-offset:2px}",
       "#bzFeedback{position:fixed;right:1rem;top:64px;width:min(440px,calc(100vw - 2rem));max-height:min(640px,calc(100vh - 88px));background:#101010;border:1px solid #2c2c2c;border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,.55);display:none;flex-direction:column;z-index:900;padding:.7rem}",
       "#bzFeedback.open{display:flex}",
@@ -652,7 +655,7 @@
         "html.bz-on-memory .bz-head .ob-see-board{display:none}" +
         "html.bz-on-memory .bz-head .talk-bar{flex-wrap:nowrap}" +
         "html.bz-on-memory .bz-head .talk-bar .talk-field{flex:1 1 auto;min-width:0}" +
-        "html.bz-on-memory .bz-head .talk-bar .talk-extras{flex:0 0 auto;height:auto;align-self:center;padding-right:0}" +
+        "html.bz-on-memory .bz-head .talk-bar .talk-extras{flex:0 0 auto;min-height:0;align-self:center;padding-right:0}" +
         "html.bz-on-memory .bz-head .talk-extras .privacy-btn{padding:0 0.4rem}" +
         "html.bz-on-memory .bz-head #bzSearchNote:empty{display:none}" +
       "}",
@@ -885,22 +888,76 @@
     return nav;
   }
 
-  /** Companies: one select, driven by the shared BZCompanies store. */
+  /**
+   * Companies: one select, driven by the shared BZCompanies store.
+   *
+   * It sits at the bottom left, at the foot of the agents strip (owner, 2026-12-23: "What happened to
+   * that whole thing where I said you're going to get the company in the bottom left?"): a hexagon with
+   * the company's letters, its name under it, and the real drop-down laid see-through over both, so the
+   * keyboard and a phone's own picker work as they always did. agents.js says when the strip is there
+   * (bz:strip); a page without one keeps the company in the header.
+   */
+  var ICON_COMPANY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5l9-2v18M13 9h7v12M2 21h20M8 8v.01M8 12v.01M8 16v.01M16.5 13v.01M16.5 17v.01"/></svg>';
+  function companyLetters(name) {
+    var words = String(name || "").trim().split(/\s+/).filter(Boolean);
+    return words.slice(0, 2).map(function (w) { return Array.from(w)[0]; }).join("").toUpperCase();
+  }
   function companyControl(nav) {
+    if (document.querySelector("#bzagCompany .bz-co-wrap")) return;   // the strip stayed through a hop: so did it
     var wrap = document.createElement("span");
     wrap.className = "bz-co-wrap";
+    var mark = document.createElement("span");
+    mark.className = "bz-co-mark bzag-hex";
+    mark.setAttribute("aria-hidden", "true");
+    var words = document.createElement("span");
+    words.className = "bz-co-words";
     var label = document.createElement("span");
     label.className = "bz-co-label";
     label.textContent = "Company";
+    var nameEl = document.createElement("span");
+    nameEl.className = "bz-co-name";
+    nameEl.setAttribute("aria-hidden", "true");   // the drop-down reads the name out itself
+    words.appendChild(label);
+    words.appendChild(nameEl);
     var sel = document.createElement("select");
     sel.className = "bz-co-select";
     sel.title = "Which company you are working for";
     sel.setAttribute("aria-label", "Active company");
     sel.innerHTML = '<option value="">Loading…</option>';
     sel.disabled = true;
-    wrap.appendChild(label);
+    wrap.appendChild(mark);
+    wrap.appendChild(words);
     wrap.appendChild(sel);
-    nav.appendChild(wrap);
+
+    var gaveUp = false;
+    function place() {
+      var slot = document.getElementById("bzagCompany");
+      var A = window.BeeZillaAgents;
+      if (slot) { if (wrap.parentNode !== slot) slot.appendChild(wrap); }
+      else if (gaveUp || (A && A.strip && A.strip() === "none")) { if (wrap.parentNode !== nav) nav.insertBefore(wrap, nav.firstChild); }
+      paintMarks();
+    }
+    window.addEventListener("bz:strip", place);
+    // The strip never came (its script did not load): the company must not go missing with it.
+    setTimeout(function () { gaveUp = true; place(); }, 6000);
+
+    // The hexagon at the bottom left, and the small one at the foot of a phone's strip handle.
+    function paintMarks() {
+      var api = window.BZCompanies;
+      var known = !!api && api.ready();
+      var name = (known && api.active() && api.active().name) || "";
+      nameEl.textContent = name || (known ? "No company" : "Company");
+      sel.title = name ? "You are working for " + name + ". Press to change it or add another." : "Which company you are working for";
+      Array.prototype.forEach.call(document.querySelectorAll("#bzAgentsTab .bz-co-mark"), function (m) { letter(m, name); });
+      letter(mark, name);
+    }
+    function letter(m, name) {
+      var text = companyLetters(name);
+      if (m.getAttribute("data-letters") === text) return;
+      m.setAttribute("data-letters", text);
+      if (text) m.textContent = text; else m.innerHTML = ICON_COMPANY;
+    }
+    place();
 
     function fill() {
       var api = window.BZCompanies;
@@ -926,6 +983,7 @@
       add.textContent = "＋ Add a company…";
       sel.appendChild(add);
       sel.disabled = false;
+      paintMarks();
       if (window.BZCompanies.onChange && !sel._wired) {
         sel._wired = true;
         window.BZCompanies.onChange(function () { fill(); });
@@ -935,9 +993,9 @@
     sel.addEventListener("change", function () {
       var id = sel.value;
       if (id === "__add") {
-        // Soft hop: a /buzzy/ URL assigned to location.href is a document load,
-        // and Talk's document is where the recogniser lives (BZ-16).
-        if (window.BeeZillaShell) window.BeeZillaShell.go("/buzzy/talk?addCompany=1");
+        var co = window.BZCompanies;
+        sel.value = (co && co.activeId()) || "";   // still the company you were in, until there is a new one
+        if (co && co.openAdd) co.openAdd(sel);
         return;
       }
       var api = window.BZCompanies;
@@ -3189,7 +3247,7 @@
   // own ?job= address) would otherwise have adoptStrays sweep it into the stashed page,
   // the arriving header would replace the DETACHED node, and Talk's flushed scripts
   // would die on the #chatSend that never reached the live document.
-  var DOCUMENT_OWNED = ["bzPage", "bzPageCache", "bzDock", "bzFeedback", "bzHead", "bzHeadSoon", "bzTip", "bzAgents", "bzAgentsTab", "bzAgentsModal", "bzAgentPanel"];
+  var DOCUMENT_OWNED = ["bzPage", "bzPageCache", "bzDock", "bzFeedback", "bzHead", "bzHeadSoon", "bzTip", "bzAgents", "bzAgentsTab", "bzAgentsModal", "bzAgentPanel", "bzCoWindow"];
   function adoptStrays(page) {
     if (!page) return;
     Array.prototype.slice.call(document.body.children).forEach(function (n) {

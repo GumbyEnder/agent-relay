@@ -16,7 +16,13 @@
 //      one-line height is made of, and nothing sets the box's own padding any other way.
 //   3. The box's limit is a CSS variable (--tf-max) the script reads back; there is no
 //      second, hard-coded limit that could drift from it.
-//   4. fit(), the function that sizes the box, behaves: the box takes the height of the
+//   4. Pressing into the box opens it to two lines at least, and the clip, See board and the
+//      privacy button go below it, all one height (owner, 2026-12-23: "When you click into the
+//      box, it should naturally open up to 2 lines minimum, moving the other buttons below. All
+//      the other buttons below got to be the same height instead of all sorts of different
+//      heights"; "The C board button … next left of advocate and the little clip icon … between
+//      those two").
+//   5. fit(), the function that sizes the box, behaves: the box takes the height of the
 //      words up to the limit and then scrolls; two lines make the bar a rounded box (not a
 //      pill that cuts into the words); a box that is hidden is left alone (it measures 0
 //      tall and would otherwise collapse to nothing).
@@ -82,8 +88,9 @@ check(".talk-bar aligns at the top, not stretched", declared(".talk-bar", "align
 check("nothing makes a part of the bar stretch with the box",
   !all.some((r) => /(^|\s)\.(talk-btn|talk-extras|talk-actions)\b/.test(r.selector) && r.decls["align-self"] === "stretch"));
 check("the Talk button is one line tall (height: var(--tb-h))", declared(".talk-btn", "height") === "var(--tb-h)", String(declared(".talk-btn", "height")));
-check("the paper clip and privacy row is one line tall and at the top",
-  declared(".talk-extras", "height") === "var(--tb-h)" && declared(".talk-extras", "align-self") === "flex-start");
+check("the clip, See board and privacy row is at least one line tall and at the top",
+  declared(".talk-extras", "min-height") === "var(--tb-h)" && declared(".talk-extras", "align-self") === "flex-start",
+  `${declared(".talk-extras", "min-height")} ${declared(".talk-extras", "align-self")}`);
 check("Do it and Send stay on the first line", declared(".talk-actions", "align-self") === "flex-start");
 check("the box itself is at least one line (min-height: var(--tb-h))", declared(".talk-field", "min-height") === "var(--tb-h)");
 check("the one-line height is the box's own line plus its padding plus its border (or the button's own least height)",
@@ -117,6 +124,28 @@ check("the board's top edge has a lower limit than the page", (() => {
 })());
 check("no hard-coded limit in the script (it reads max-height back from the CSS)", !/Math\.min\([^)]*,\s*144\)/.test(talkHtml));
 
+// ── 3b. in the box: two lines, and the buttons below, all one height ─────────────────────
+console.log("\nIn the box: two lines at least, the buttons below it, all one height");
+check("pressed into, the box is at least two lines",
+  declared(".talk-bar.is-open .talk-field #chatInput", "min-height") === "calc(var(--tf-line) * 2)");
+check("in the open board's top edge it always is, so a press never moves the board",
+  declared(".wb-dock .talk-bar .talk-field #chatInput", "min-height") === "calc(var(--tf-line) * 2)");
+check("…and at rest on the page it is one", declared(".composer-card .talk-field #chatInput", "min-height") === "var(--tf-line)");
+check("open, the buttons take the whole next line", declared(".talk-bar", "flex-wrap") === "wrap" && /^1 0 100%$/.test(declared(".talk-bar.is-open .talk-extras", "flex") || ""));
+check("wireTalkBar opens it on focus and lets it go only when it is empty, left and nothing is pressed",
+  /input\.addEventListener\("focus", settle\)/.test(talkHtml) && /if \(\(!open && pressing\) \|\|/.test(talkHtml));
+// One variable, --bar-ctl, gives every control its height: beside or below the box, and in the open
+// board's top edge. A number of its own on any of them is how they came to be five different heights.
+check("that height is 44px, the least a finger needs, on every screen", all.filter((r) => r.decls["--bar-ctl"]).every((r) => r.decls["--bar-ctl"] === "2.75rem") && !!declared(".talk-bar", "--bar-ctl"));
+const row = { "the clip": ".talk-icon", "See board": ".ob-see-board", "the privacy button": ".talk-extras .privacy-btn", "Fold away and the board's other buttons": "#obBoard .wb-tools .wb-btn" };
+for (const [what, selector] of Object.entries(row)) {
+  const given = all.filter((r) => r.selector === selector || r.selector.startsWith(selector + ".")).flatMap((r) => [r.decls.height, r.decls["min-height"]]).filter((v) => v && v !== "0" && v !== "auto");
+  check(`${what}: as tall as the others (--bar-ctl)`, given.length > 0 && given.every((h) => /^var\(--bar-ctl(, 2\.75rem)?\)$/.test(h)), given.join(", ") || "no height set");
+}
+const stage = read("public/buzzy/voice-stage.js");
+check("See board stands right after the clip, so between it and the privacy button",
+  /paperToggle/.test(stage) && /insertBefore\(\s*seeBoard\s*,\s*[\w.]*nextSibling\s*\)|\.after\(\s*\w+\s*\)|insertAdjacentElement\(\s*"afterend"/.test(stage));
+
 // ── 4. a bar of two lines is a rounded box ───────────────────────────────────────────────
 console.log("\nA grown bar is a rounded box");
 check("the page's grown bar and box have their own corners (wider windows)",
@@ -147,6 +176,7 @@ check("fit() is in the page", from > 0 && to > from);
 const fitSource = talkHtml.slice(from, to);
 
 function runFit({ scrollHeight, pad = 30.4, max = "304px", hidden = false, value = "x", scrollTop = 0, height = "55px" }) {
+  let settled = 0;
   const classes = new Set(["is-grown"]);
   const real = { height };
   const setLog = [];
@@ -155,16 +185,17 @@ function runFit({ scrollHeight, pad = 30.4, max = "304px", hidden = false, value
     style: new Proxy(real, { set(t, k, v) { if (k === "height") setLog.push(v); t[k] = v; return true; } }),
     getClientRects: () => (hidden ? [] : [{}]),
   };
-  const bar = { classList: { toggle: (c, on) => { if (on) classes.add(c); else classes.delete(c); }, remove: (c) => classes.delete(c) } };
+  const bar = { classList: { toggle: (c, on) => { if (on) classes.add(c); else classes.delete(c); }, remove: (c) => classes.delete(c), add: (c) => classes.add(c) } };
   const win = { getComputedStyle: () => ({ paddingTop: String(pad / 2) + "px", paddingBottom: String(pad / 2) + "px", lineHeight: "25.6px", maxHeight: max }) };
   // the function reads input, bar and window from the code around it
-  vm.runInNewContext(`(function (input, bar, window) { ${fitSource}; fit(); })`, {})(input, bar, win);
-  return { height: real.height, setLog, classes: [...classes].sort(), scrollTop: input.scrollTop };
+  vm.runInNewContext(`(function (input, bar, window, settleSoon) { ${fitSource}; fit(); })`, {})(input, bar, win, () => { settled++; });
+  return { height: real.height, setLog, classes: [...classes].sort(), scrollTop: input.scrollTop, settled };
 }
 
 const one = runFit({ scrollHeight: 56 });
 check("one line: the box is one line tall", parseFloat(one.height) === 25.6, JSON.stringify(one));
 check("one line: has-text is set when there are words", one.classes.includes("has-text"));
+check("words in the box keep it open", one.classes.includes("is-open"));
 const three = runFit({ scrollHeight: 30.4 + 25.6 * 3 });
 check("three lines: the box is three lines tall", Math.abs(parseFloat(three.height) - 76.8) < 0.01, JSON.stringify(three));
 const huge = runFit({ scrollHeight: 20505 });
@@ -176,6 +207,7 @@ check("only spaces: no has-text", !spaces.classes.includes("has-text"));
 const empty = runFit({ scrollHeight: 400, value: "" });
 check("an empty box is one line whatever its hint does (a hint that wraps in a narrow box must not grow it)",
   empty.height === "" && !empty.classes.includes("has-text"), JSON.stringify(empty));
+check("…and asks whether to go back to one line (it does once nobody is in it)", empty.settled === 1);
 const hidden = runFit({ scrollHeight: 0, hidden: true, value: "hello" });
 check("a hidden box is left alone, not collapsed to 0 tall (but still knows it has words)", hidden.setLog.length === 0 && hidden.classes.includes("has-text"), JSON.stringify(hidden));
 const kept = runFit({ scrollHeight: 900, scrollTop: 321 });
