@@ -95,19 +95,48 @@ async function swapIn(sql: Sql, userId: string, gone: string, notes: Array<{ tok
 
 // ── passes ───────────────────────────────────────────────────────────────
 
+//
+// A pass says nothing about who has it. WHEN it was given out does: "this account got passes" and, a
+// second later, "a card went up" is a good guess at whose card it is, however blind the signature. So
+// passes are fetched ahead, a batch at a time, in a moment when nothing is spent (stockPasses), and a
+// new batch rests a while before the first of it is used.
+
 const PASSES_AT_ONCE = 10;
-/** One pass, taken out of the purse. New ones are fetched ten at a time, so when one is used says little about who got it. */
-export async function takePass(sql: Sql, userId: string, hive: HiveClient): Promise<Token> {
+const PASSES_LOW = 5;
+/** Minutes after which a new batch has surely rested. */
+export const REST_MOST = 7;
+const restMinutes = () => (process.env.BZ_HIVE_BANK_AT_ONCE === "1" ? 0 : randomInt(2, REST_MOST));
+
+/** Get a batch of passes when few are left. For a moment when none is being spent. Answers how many came in. */
+export async function stockPasses(sql: Sql, userId: string, hive: HiveClient): Promise<number> {
+  const had = await sql<{ n: number }>`
+    SELECT count(*) AS n FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind = 'pass' AND created_at > now() - interval '25 days'`;
+  if (Number(had[0]?.n ?? 0) >= PASSES_LOW) return 0;
+  const fresh = await hive.getPasses(PASSES_AT_ONCE);
+  const waitMinutes = restMinutes();
+  for (const t of fresh) await put(sql, userId, "pass", t, { waitMinutes });
+  return fresh.length;
+}
+
+/**
+ * One pass, taken out of the purse. When there is none that has rested, BeeZilla working by itself waits
+ * (`passes_resting`, a few minutes) rather than using one the moment it was given out. `present`: the
+ * person is there and waits for the answer, so then a new one will do.
+ */
+export async function takePass(sql: Sql, userId: string, hive: HiveClient, present = false): Promise<Token> {
   for (let round = 0; round < 2; round += 1) {
     const got = await sql<{ sealed: string }>`
       DELETE FROM buzzy_advocate_purse WHERE id = (
         SELECT id FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind = 'pass' AND created_at > now() - interval '25 days'
-        ORDER BY random() LIMIT 1 FOR UPDATE SKIP LOCKED)
+          AND (${present} OR not_before <= now())
+        ORDER BY (not_before <= now()) DESC, random() LIMIT 1 FOR UPDATE SKIP LOCKED)
       RETURNING sealed`;
     const token = open<Token>(got[0]?.sealed);
     if (token) return token;
-    if (round === 0) for (const t of await hive.getPasses(PASSES_AT_ONCE)) await put(sql, userId, "pass", t);
+    if (round === 0) await stockPasses(sql, userId, hive);
   }
+  const resting = await sql`SELECT 1 FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind = 'pass' AND not_before > now() LIMIT 1`;
+  if (resting.length) throw new HiveNo("passes_resting", "New passes just came in. They wait a few minutes, so that nobody can tell whose they are.", 429);
   throw new HiveNo("no_passes_left", "There are no passes left for today.", 429);
 }
 

@@ -9,6 +9,8 @@
  */
 delete process.env.DATABASE_URL;
 process.env.BZ_HIVE_BANK_AT_ONCE = "1";
+// No model here: BeeZilla falls back on its own plain words.
+process.env.BZ_CHAT_BASE_URL = "http://127.0.0.1:9/v1";
 const { getSql, getPglite } = await import("../src/lib/db");
 const H = await import("../src/lib/hive/public");
 const S = await import("../src/lib/buzzy/hiveSide");
@@ -36,6 +38,30 @@ check("what is kept is sealed", purse.every((r) => r.sealed.startsWith("v1.") &&
 const five = await Promise.all(Array.from({ length: 5 }, () => S.takePass(sql, ANA, hive)));
 check("five at once are five different ones", new Set(five.map((t) => t.message)).size === 5);
 check("another person's purse is not touched", (await sql`SELECT 1 FROM buzzy_advocate_purse WHERE user_id = ${BEN}`).length === 0);
+{
+  // BZ_HIVE_BANK_AT_ONCE stands for "nothing has to wait" and is on in this test; real life is with it off.
+  delete process.env.BZ_HIVE_BANK_AT_ONCE;
+  const asked: string[] = [];
+  const cy = "user_cy_side";
+  const c = new H.HiveClient(H.doorHere(sql), (what, body) => { asked.push(what); return H.counterHere(sql, cy)(what, body); });
+  const code = async (fn: () => Promise<unknown>) => { try { await fn(); return "one"; } catch (e) { return e instanceof S.HiveNo ? e.code : String(e); } };
+  const some = async () => Number((await sql<{ n: number }>`SELECT count(*) AS n FROM buzzy_advocate_purse WHERE user_id = ${cy} AND kind = 'pass'`)[0]!.n);
+  check("a pass is never used in the breath it was given out in", (await code(() => S.takePass(sql, cy, c))) === "passes_resting" && (await some()) === 10 && asked.length === 1);
+  check("asking again while they rest gets no more of them", (await code(() => S.takePass(sql, cy, c))) === "passes_resting" && asked.length === 1);
+  check("someone who is there and waits isn't kept waiting", (await code(() => S.takePass(sql, cy, c, true))) === "one" && asked.length === 1);
+  const rests = Number((await sql<{ m: number }>`SELECT extract(epoch FROM max(not_before) - now()) / 60 AS m FROM buzzy_advocate_purse WHERE user_id = ${cy}`)[0]!.m);
+  check("they rest a few minutes, less than BeeZilla waits for them", rests > 1 && rests < S.REST_MOST, String(rests));
+  await sql`UPDATE buzzy_advocate_purse SET not_before = now() - interval '1 minute' WHERE user_id = ${cy}`;
+  check("then nine are used without the counter hearing of it", (await Promise.all(Array.from({ length: 9 }, () => code(() => S.takePass(sql, cy, c))))).every((x) => x === "one") && asked.length === 1);
+  check("with enough left, nothing is fetched", (await S.stockPasses(sql, cy, c)) === 10 && (await S.stockPasses(sql, cy, c)) === 0 && asked.length === 2);
+  await sql`UPDATE buzzy_advocate_purse SET not_before = now() WHERE user_id = ${cy} AND id IN (SELECT id FROM buzzy_advocate_purse WHERE user_id = ${cy} LIMIT 6)`;
+  for (let i = 0; i < 6; i += 1) await S.takePass(sql, cy, c);
+  const before = asked.length;
+  await S.stockPasses(sql, cy, c);
+  check("new ones come in while old ones are still there, and the old ones go first", before === 2 && asked.length === 3 && (await some()) === 14);
+  await sql`DELETE FROM buzzy_advocate_purse WHERE user_id = ${cy}`;
+  process.env.BZ_HIVE_BANK_AT_ONCE = "1";
+}
 const m = S.newMask();
 check("a number's secret half is sealed and comes back whole", !S.sealMask(m).includes(m.secret) && S.openMask(S.sealMask(m))?.secret === m.secret && S.openMask("v1.nonsense") === null);
 
@@ -149,6 +175,40 @@ const owed = Number((await sql<{ n: number }>`
   WHERE paid IS NULL AND payer IS NOT NULL AND (state = 'kept' OR (state IN ('returned','void','open','ready') AND ((payer = 'host' AND host_in) OR (payer = 'caller' AND caller_in))))`)[0]!.n);
 check(`after ${done} trades over a line that loses one in four, nothing is left hanging`, Number(waiting[0]!.n) === 0, JSON.stringify(waiting));
 check("and every Honey Drop is somewhere", wallets + heldNow + fees + owed === 200, `${wallets} in wallets, ${heldNow} held, ${fees} in fees, ${owed} owed`);
+
+// ── the person looks around, and asks about two of the cards ──────────────
+{
+  // Over a network, so that what the Hive is asked can be read; the Hive and the counter behind it are the real ones.
+  const { createServer } = await import("node:http");
+  const { hivePersonRoute } = await import("../src/lib/buzzy/hivePerson");
+  const lines: Array<{ path: string; body: any; visit: string; mask: string }> = [];
+  const web = createServer((req, res) => {
+    let text = "";
+    req.on("data", (c) => { text += c; }).on("end", () => {
+      const path = req.url!;
+      lines.push({ path, body: text ? JSON.parse(text) : null, visit: String(req.headers["x-hive-visit"] ?? ""), mask: String(req.headers["x-hive-mask"] ?? "") });
+      const counter = /\/counter\/(passes|draw|bank)$/.exec(path)?.[1] as "passes" | undefined;
+      void (counter ? H.counterHere(sql, "user_dee_side")(counter, JSON.parse(text)) : H.hiveRoute(sql, { method: req.method!, path: path.slice(H.HIVE_BASE.length) || "/", body: text, header: (n) => (req.headers[n] as string) ?? null }))
+        .then((r) => { res.writeHead(r.status, { "content-type": "application/json" }); res.end(JSON.stringify(r.body)); });
+    });
+  });
+  await new Promise<void>((r) => { web.listen(0, "127.0.0.1", r); });
+  Object.assign(process.env, { BZ_HIVE_URL: `http://127.0.0.1:${(web.address() as { port: number }).port}`, BZ_HIVE_KEY: "hk1.test" });
+  for (const title of ["Kites that fly", "Kites that last"]) {
+    await side(BEN).putUp(S.newMask(), await freshPass(BEN), { side: "have", kind: "skill", topic: "other", title, body: "How to make kites, step by step.", tags: [], terms: { free: true, honey: null, swap: null, open: false } });
+  }
+  const go = (method: string, rest: string, q = "") => hivePersonRoute(sql, "user_dee_side", method, rest, {}, new URLSearchParams(q));
+  await go("GET", "");
+  const fetched = lines.filter((l) => l.path.endsWith("/counter/passes")).length;
+  const around = (await go("GET", "around", "q=kites")).body as { cards: Array<{ id: string }> };
+  const answers = [await go("POST", `cards/${around.cards[0]!.id}/ask`), await go("POST", `cards/${around.cards[1]!.id}/ask`)];
+  web.close();
+  delete process.env.BZ_HIVE_URL; delete process.env.BZ_HIVE_KEY;
+  check("passes come when the page opens, and none when they look around or ask", fetched === 1 && lines.filter((l) => l.path.endsWith("/counter/passes")).length === 1, String(fetched));
+  const talks = lines.filter((l) => l.path.endsWith("/v1/talks"));
+  check("asking about two cards starts two talks, each under its own number", answers.every((r) => r.status === 201) && talks.length === 2 && new Set(talks.map((l) => l.mask)).size === 2, JSON.stringify(answers.map((r) => r.body)).slice(0, 400));
+  check("and the visit that showed them is never seen with either card", lines.filter((l) => l.visit).every((l) => !/hc_/.test(l.path + JSON.stringify(l.body))) && talks.every((l) => !l.visit));
+}
 
 // ── leaving ──────────────────────────────────────────────────────────────
 {

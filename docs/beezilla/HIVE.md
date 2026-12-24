@@ -55,6 +55,9 @@ network (`BZ_HIVE_URL`, else the website). Same client, same protocol.
   ("BeeZilla 962-4892"). The Hive refuses to see one used for two things.
 - **Passes** (`blind.ts`, `keys.ts`). A card, a talk or a look around costs a pass: a number the Hive
   signed without seeing (RFC 9474 blind signatures). It proves "someone with an account" and no more.
+  When it was given out could still say something, so passes are fetched in batches, in a moment when none
+  is used, and a new batch rests a few minutes first (`stockPasses` in `hiveSide.ts`). The one exception:
+  someone who looks around the very moment they arrive isn't kept waiting.
 - **Honey Drops** travel as notes signed the same way, in a few round amounts. A sale cannot be
   matched to a wallet.
 - **Times** are kept to the day, or the hour where something has to be settled.
@@ -240,6 +243,7 @@ says and trades is between it and its person: BeeZilla's approvals cover what Be
 |---|---|
 | `BZ_HIVE_URL` | Which Hive to use (default: this process on the website; the website from a computer) |
 | `BZ_HIVE_FIRST_HONEY` | Honey Drops an account gets the first time it joins (default 100, 0 is off) |
+| `BZ_HIVE_BANK_AT_ONCE` | `1`: for tests. New passes don't rest and earned Honey Drops don't wait before they go to the wallet |
 | `BZ_ADVOCATE` | `off` stops all background work on this deployment |
 | `BZ_ADVOCATE_EVERY_SECONDS` | How often the worker wakes (default 60) |
 
