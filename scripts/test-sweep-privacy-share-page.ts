@@ -17,7 +17,7 @@ await sql`INSERT INTO buzzy_page_shares (id, user_id, board_id, token, title, se
 assert.equal(await status(), 200, 'Open: anyone with the link reads it');
 await go('advocate');
 assert.equal(await status(), 410, 'leaving Open stops it');
-// Shared again while in Advocate (owner, 2026-12-23: "share via link, those should all be open").
+// Shared again while in Advocate (allowed since 2026-12-23).
 await sql`UPDATE buzzy_page_shares SET updated_at = now() WHERE id = 'pgs_1'`;
 assert.equal(await status(), 200, 'Advocate: a link made there opens');
 await sql`UPDATE buzzy_privacy_mode SET mode = 'lockdown' WHERE user_id = 'owner'`;

@@ -1,11 +1,8 @@
 /**
  * Sharing one board — with my business, with the world, by link.
  *
- * Owner, 2026-12-23 (issue #874): "we should probably change the board, because right now we have
- * that button on the board itself. That should probably be a fundamental setting, not on each board.
- * We should allow people to share individual boards instead of having advocate locked down and open
- * on the board. Um, that should be share with my share with my business, share with the world, share
- * via link, those should all be open."
+ * Decided 2026-12-23 (issue #874): the mode is a setting for the whole account and not for each board. A
+ * board can be shared by itself instead, in Advocate as well as in Open.
  *
  * So the mode is one main setting, and the board has a Share button (board-share.js) with these:
  *   - World: everyone signed in to BeeZilla can look at this one board and build on a copy. It shows
@@ -18,7 +15,8 @@
  *
  * Nothing is shared until the person says yes: turning something on without `confirm: true` changes
  * nothing and answers with the sentence to ask. Turning it off works at once. This is the person's own
- * act, so it needs no question from approvals.ts. Lockdown refuses the world and links.
+ * act, so it needs no question from approvals.ts. Lockdown refuses all three, before and after a switch is
+ * written; so does a mode that can't be read, or one this app doesn't know.
  *
  *   GET /api/buzzy/board-sharing/<board>   { mode, cards, team, world: Way, business: Way, link: Way }
  *   PUT /api/buzzy/board-sharing/<board>   { world?: boolean, business?: boolean, confirm?: true }
@@ -29,7 +27,7 @@
 import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { notFound, reply, said, wrongMethod, type Reply } from "./door";
-import { openStateOf, readMode, SHARING_NOT_HERE, sharingWorksHere, type PrivacyMode } from "./openBoards";
+import { openStateOf, readMode, SHARING_NOT_HERE, sharingWorksHere, type ModeState, type PrivacyMode } from "./openBoards";
 import { liveFor } from "./pageShare";
 import { getWhiteboard, ownsBoard, SCRATCH_BOARD } from "./whiteboards";
 
@@ -42,6 +40,7 @@ const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? on
 /** Said in the window and held true by test-sweep-board-sharing.ts. */
 export const SAYS = {
   lockdown: "Lockdown is on, so nothing goes outside. Change your main setting first.",
+  unread: "Your main setting can't be read right now, so nothing new is shared. Try again in a moment.",
   empty: "Put something on the board first.",
   first: "Say something to BeeZilla first. Then this board can be shared.",
   noTeam: "Nobody is in your business here yet. Invite them first: press your name at the top, then Team account.",
@@ -50,10 +49,16 @@ export const SAYS = {
   link: "Anyone with the link can read a copy of this board and its conversation.",
 };
 
-interface Now { mode: PrivacyMode; sharing: boolean; cards: number; files: number; team: number; world: string; business: string; url: string; linkSince: string }
+/** For sharing, a mode that can't be read is Lockdown: the worst a failed read may cost is a refused yes. */
+async function modeNow(sql: Sql, userId: string): Promise<Pick<ModeState, "mode" | "sharing"> & { unread?: true }> {
+  try { return await readMode(sql, userId); } catch { return { mode: "lockdown", sharing: false, unread: true }; }
+}
+const refusal = (n: { mode: PrivacyMode; unread?: boolean }) => (n.unread ? SAYS.unread : n.mode === "lockdown" ? SAYS.lockdown : "");
+
+interface Now { mode: PrivacyMode; unread?: boolean; sharing: boolean; cards: number; files: number; team: number; world: string; business: string; url: string; linkSince: string }
 
 async function now(sql: Sql, userId: string, board: string): Promise<Now> {
-  const mode = await readMode(sql, userId);
+  const mode = await modeNow(sql, userId);
   const shown = openStateOf((await getWhiteboard(sql, userId, board))?.state).cards;
   const team = await sql<{ n: number }>`
     SELECT count(DISTINCT member_user_id)::int AS n FROM buzzy_team_members
@@ -62,7 +67,7 @@ async function now(sql: Sql, userId: string, board: string): Promise<Now> {
     SELECT world_at, business_at FROM buzzy_board_sharing WHERE user_id = ${userId} AND session_id = ${board} LIMIT 1`)[0];
   const link = await liveFor(sql, userId, board);
   return {
-    mode: mode.mode, sharing: mode.sharing, cards: shown.length, files: shown.filter((c) => c.file !== undefined).length,
+    mode: mode.mode, unread: mode.unread, sharing: mode.sharing, cards: shown.length, files: shown.filter((c) => c.file !== undefined).length,
     team: Number(team[0]?.n ?? 0), world: iso(row?.world_at), business: iso(row?.business_at),
     url: link ? "/buzzy/p/" + link.token : "", linkSince: iso(link?.created_at),
   };
@@ -83,9 +88,9 @@ function waysOf(n: Now, here: boolean, board: string): { world: Way; business: W
   const people = count(n.team, "person", "people");
   // The blank board in front of a new conversation belongs to nothing yet (openBoards.ts ofConversation).
   const stop = !here ? SHARING_NOT_HERE : board === SCRATCH_BOARD ? SAYS.first : !n.cards ? SAYS.empty : "";
-  const outside = !here ? SHARING_NOT_HERE : n.mode === "lockdown" ? SAYS.lockdown : "";
+  const outside = !here ? SHARING_NOT_HERE : refusal(n);
   const worldStop = outside || stop;
-  const businessStop = stop || (!n.team ? SAYS.noTeam : "");
+  const businessStop = outside || stop || (!n.team ? SAYS.noTeam : "");
   const world: Way = n.sharing
     ? { on: true, since: "", can: false, says: SAYS.open, ask: "", all: true }
     : { on: !!n.world, since: n.world, can: !worldStop, says: n.world ? SAYS.world : worldStop || SAYS.world,
@@ -149,9 +154,10 @@ export async function boardSharingRoute(
     if (fresh.length) {
       await set(sql, userId, board, fresh.includes("world") ? true : null, fresh.includes("business") ? true : null);
       // Lockdown may have been chosen on another screen at this very moment. It wins (setMode looks after us, we after it).
-      if (fresh.includes("world") && (await readMode(sql, userId)).mode === "lockdown") {
-        await set(sql, userId, board, false, null);
-        return said(409, "cant_share", SAYS.lockdown, { way: "world" });
+      const after = refusal(await modeNow(sql, userId));
+      if (after) {
+        await set(sql, userId, board, fresh.includes("world") ? false : null, fresh.includes("business") ? false : null);
+        return said(409, "cant_share", after, { way: fresh[0] });
       }
     }
   }

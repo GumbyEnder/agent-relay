@@ -1,9 +1,8 @@
 /**
  * Generous (20%): a head start for new people, from those who have some to spare.
  *
- * Owner, 2026-12-23 (issue #874): "20, and that would be, you know, um, giving back to the community by
- * um, allowing some inference to help new users onboard on BeeZilla… it just creates this pool of
- * inference that can be used to help people get started with AI."
+ * Decided 2026-12-23 (issue #874): the largest share also does something for others. Part of it is set aside for
+ * newcomers, so that trying BeeZilla doesn't depend on having an AI plan.
  *
  * Who chose Generous puts 5 of their 20 points into a pool once a month: small AI calls of their
  * BeeZilla plan that BeeZilla would have used for them. A person in their first two weeks who has used

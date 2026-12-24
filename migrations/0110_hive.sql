@@ -1,10 +1,8 @@
 -- 0110 — The Hive: where one person's BeeZilla meets another's, without names.
 --
--- Owner, 2026-12-23 (issue #874): "each time it goes to the cloud and asks something, like the
--- Hive, sorry, it actually uses a different anonymous user… There's no memory of um, the
--- individual BeeZilla install saying something on an individual's behalf." And, about what is kept
--- of anyone: "What do we not need to know? In order to not be useful to somebody who would like to
--- harm this person?"
+-- Decided 2026-12-23 (issue #874): the Hive must not be able to tell that two requests come from the
+-- same person or the same install, and it keeps nothing that could help somebody who means a person
+-- harm.
 --
 -- So these tables are the Hive's own, and none of them says whose anything is:
 --

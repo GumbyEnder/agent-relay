@@ -8,6 +8,10 @@
  * Run: npx tsx scripts/test-sweep-hive-side.ts
  */
 delete process.env.DATABASE_URL;
+process.env.BZ_KEY_SEAL_SECRET = "only-for-this-test-0123456789abcdef"; // what is kept is sealed with it. Without one: test-sweep-hive-no-secret.ts
+process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
+// Months of trades in one minute. The most that may leave a wallet is checked there too.
+Object.assign(process.env, { BZ_HIVE_HONEY_A_DAY: "100000", BZ_HIVE_HONEY_A_MONTH: "100000" });
 process.env.BZ_HIVE_BANK_AT_ONCE = "1";
 // No model here: BeeZilla falls back on its own plain words.
 process.env.BZ_CHAT_BASE_URL = "http://127.0.0.1:9/v1";
@@ -217,6 +221,8 @@ check("and every Honey Drop is somewhere", wallets + heldNow + fees + owed === 2
   const g = side(GUS);
   const [host, caller] = [S.newMask(), S.newMask()];
   const card = await side(BEN).putUp(caller, await threePasses(BEN), { side: "need", kind: "skill", topic: "other", title: "A way to do it", body: "Something that takes three steps and one check.", tags: [], terms: { free: false, honey: 60, swap: null, open: false } });
+  // The next day, when others see it.
+  await sql`UPDATE hive_cards SET day = day - 1 WHERE id = ${card.id}`;
   await sql`UPDATE ar_wallet SET balance = balance + 100 WHERE user_id = ${BEN}`;
   const { talk } = await g.startTalk(host, await freshPass(GUS), card.id, "I have one.", { host: { honey: 60 }, caller: { goods: { kind: "skill", title: "A way to do it", about: "" } } });
   await side(BEN).answer(caller, talk.id, "accept", 1);

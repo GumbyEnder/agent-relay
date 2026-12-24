@@ -79,7 +79,7 @@ const shown = (n) => !!n && n.getClientRects().length > 0;
 // ── the share ────────────────────────────────────────────────────────────
 {
   const w = await open({ share: 0, chosen: false });
-  check("six choices in the owner's order", w.$$("#paShares > button").map((b) => b.getAttribute("data-share")).join() === "0,3,7,10,15,20");
+  check("six choices, from none to the most", w.$$("#paShares > button").map((b) => b.getAttribute("data-share")).join() === "0,3,7,10,15,20");
   check("nothing is marked before they chose, and there is no warning and no meter", w.on("paShares") === "" && !shown(w.$("#paWarn")) && !shown(w.$("#paUse")));
   w.press(w.$('[data-share="0"]'));
   await w.pass(0);
@@ -164,10 +164,11 @@ const shown = (n) => !!n && n.getClientRects().length > 0;
   slider.focus();
   slider.dispatchEvent(new w.win.Event("input"));
   check("the slider says what it covers while it moves, before anything is saved",
-    w.text("#paUpToL") === "Fine up to risk 4" && w.text("#paUpToSays").includes("Check your set-up for safety") && w.text("#paUpToSays").includes("Pay Honey Drops (only when its risk is 4 or lower)") && !w.text("#paUpToSays").includes("Swap") && w.puts().length === 1, w.text("#paUpToSays"));
+    w.text("#paUpToL") === "Fine up to risk 4" && w.text("#paUpToSays").includes("Check your set-up for safety") && !w.text("#paUpToSays").includes("Pay Honey Drops") && !w.text("#paUpToSays").includes("Swap") && w.puts().length === 1, w.text("#paUpToSays"));
   slider.dispatchEvent(new w.win.Event("change"));
   await w.pass(0);
   check("letting go saves it", w.puts().at(-1) === 'PUT approvals/rules {"upTo":4}' && w.text("#paUpToNote") === "Saved");
+  check("beside paying it says that the number doesn't cover it", w.rule("Pay Honey Drops").textContent.includes("The number above doesn't cover this."));
   check("and a kind it covers says so, though its own answer is Ask me", w.rule("Check your set-up for safety").textContent.includes("Goes ahead without asking now"));
   w.press(w.rule("Check your set-up for safety").querySelector('[data-rule="never"]'));
   await w.pass(0);
@@ -235,6 +236,11 @@ const shown = (n) => !!n && n.getClientRects().length > 0;
   w.press(w.button("Yes, remove it"));
   await w.pass(0);
   check("then it is gone", w.puts().at(-1).startsWith("DELETE hive/keys/hk_") && w.$$("#paKeys > li").length === 0);
+}
+{
+  const on = await open(), off = await open({ honey: false });
+  check("a key can use Honey Drops, and the page says so only while that is so", on.text("#agents").includes("It can use up to 100 of your Honey Drops in 30 days, so give it only to an agent you trust.") && !off.text("#agents").includes("Honey") && off.text("#agents").includes("Give it only to an agent you trust."), off.text("#agents"));
+  check("switched off, one plain sentence stands in place of paying", !off.rule("Pay Honey Drops") && shown(off.$("#paHoneyOff")) && /^Honey Drops are switched off/.test(off.text("#paHoneyOff")) && !!on.rule("Pay Honey Drops") && !shown(on.$("#paHoneyOff")), off.text("#paHoneyOff"));
 }
 // ── the page itself ──────────────────────────────────────────────────────
 {

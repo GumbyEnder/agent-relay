@@ -1,8 +1,8 @@
 /* BeeZilla asks: the bar at the very top of every page (ask-bar.js), and the same question as a card on
    Privacy and approvals (.bzq is on both).
 
-   Owner, 2026-12-23: "We just move the whole website down, we have a little bar at the top that says,
-   BeeZilla would like to ask you about the following, and then you push OK."
+   Decided 2026-12-23: the page moves down a little and a slim bar at the top says that BeeZilla has a
+   question. Nothing floats over the page.
 
    The bar sits in the site's header, under whichever page's styles are on, and pages style bare `button`,
    `a` and `p`: so every rule here names its own class. It is BeeZilla speaking, so it stays BeeZilla's
@@ -142,7 +142,7 @@ html.bz-ask-loose header.bz-chrome-head:has(#bzChrome) { top: calc(-1 * var(--bz
 .bzq-card { padding: 18px 20px 14px; border: 1px solid #3B3212; border-left: 6px solid var(--q); background: #1C1707; }
 .bzq-card .bzq-title { margin-bottom: 10px; }
 
-/* ── "The cloud goes into BeeZilla": the dot with how many wait, on BeeZilla's face ──
+/* ── What was put off: the dot with how many wait, on BeeZilla's face ──
    A small hexagon, like the choice dots. ask-bar.js puts the number in --bz-asks. */
 html.bz-asks .bz-brandrow .bz-brand, html.bz-asks #bzAgents .bzag-item[data-agent="bzilla"] .bzag-av { position: relative; }
 html.bz-asks:not([data-bz-agent]) .bz-brandrow .bz-brand::before,

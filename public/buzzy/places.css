@@ -1,4 +1,4 @@
-/* The row of places is one row; the rest is under More (places.js; docs/decisions/a-down-arrow-for-more.md). */
+/* The row of places is one row; the rest is under More (places.js; docs/decisions/one-row-of-places.md). */
 .bz-tabrow, .bz-tabrow .bz-tabs, .bz-tabrow .bz-places { flex-wrap: nowrap; }
 .bz-tabrow .bz-tabs, .bz-tabrow .bz-places { flex: 0 0 auto; }
 .bz-tabrow:not([data-fit]) { overflow: hidden; }            /* until it is measured, a moment after the page opens */
@@ -47,3 +47,8 @@
   /* The agents' strip and the gear take 90px of the 360: the tab you are on, Hive and More still fit. */
   .bz-tabrow { gap: 2px 11px; margin-inline: 0.25rem; }
 }
+/* Not even the first tab, Hive and More fit (a 320px phone): smaller words, before one of them goes (places.js). */
+.bz-tabrow[data-tight] { gap: 2px 8px; }
+.bz-tabrow[data-tight] .bz-tabs > *, .bz-tabrow[data-tight] .bz-places > a, .bz-tabrow[data-tight] .bz-places > .bz-places-more { font-size: 0.875rem; }
+.bz-tabrow[data-tight] .bz-places > .bz-places-more { gap: 3px; }
+.bz-places-more > span:first-child { overflow: hidden; text-overflow: ellipsis; }

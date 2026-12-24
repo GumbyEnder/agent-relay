@@ -1,13 +1,12 @@
 /**
  * Privacy first: what is none of BeeZilla's business, sorted out before anything else (issue #874).
  *
- * The owner: "at that very lowest level, it's making a decision concerning what it should look at and
- * what it shouldn't look at. So processable versus non-processable data." And why: "What do we not need
- * to know? In order to not be useful to somebody who would like to harm this person?"
+ * The first thing BeeZilla decides, before any other step, is what it may look at and what it leaves alone.
+ * The test is harm: what it never took in can't be used by somebody who means this person ill.
  *
  * This only decides what BeeZilla does ON ITS OWN: what it writes down by itself, and what may leave.
- * It never refuses, slows or changes an answer. "Whatever the user tells us they want to do, that's
- * what flies": asking it to remember, name or file something is enough (`mayNote`).
+ * It never refuses, slows or changes an answer. What the person wants comes before it: asking it
+ * to remember, name or file something is enough (`mayNote`).
  *
  * How it sorts. A topic word alone means nothing: a dentist's invoice and a church's website are work.
  *   - Some things people only say about a life ("I was diagnosed", "my wife and I are separating",
@@ -498,7 +497,7 @@ export function workOnly(text: string): { text: string; left: PrivateFind[] } {
 }
 
 /**
- * Did they ask for this to be kept? "Whatever the user tells us they want to do, that's what flies."
+ * Did they ask for this to be kept? What the person wants comes first.
  * Then it is not BeeZilla noting something by itself any more.
  */
 export function asksToKeep(text: string): boolean {

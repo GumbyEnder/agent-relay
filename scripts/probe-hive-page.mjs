@@ -191,7 +191,7 @@ const LATELY = () => [
 const no = (status, code, error) => ({ status, body: { ok: false, code, error } });
 const hiveOf = (w) => ({
   ok: true, on: w.on, off: w.off, says: w.says, hive: w.off === "lockdown" || w.off === "unreachable" ? null : { needs: 214, haves: 389, talking: 57, done: 1203 },
-  honey: { wallet: w.wallet, held: w.held, earned: 36, spent: 20 }, goals: w.goals, talks: w.talks, skills: w.skills.length,
+  honey: { wallet: w.honeyOff ? null : w.wallet, held: w.held, earned: 36, spent: 20, ...(w.honeyOff ? { off: w.honeyOff } : {}) }, goals: w.goals, talks: w.talks, skills: w.skills.length,
 });
 const advocateOf = (w) => ({
   ok: true, share: w.share, chosen: w.chosen, paused: w.paused, renewsOn: 1, choices: CHOICES,

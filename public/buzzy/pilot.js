@@ -67,7 +67,7 @@
         // its own Fold away): the switch stays in the page, out of sight.
         return [{ sel: "#boardToggle", name: "the Idea Board", hiddenOk: true, already: function (el) { return pressed(el) === (v === "open"); } }];
       case "privacy":
-        // The mode is one main setting on the Talk bar, not on the board (owner, 2026-12-23): with
+        // The mode is one main setting on the Talk bar, not on the board (decided 2026-12-23): with
         // the board open its button is out of sight. A safer mode is set from there all the same;
         // Open asks a question first, so the board folds away to show it.
         var onBoard = document.documentElement.classList.contains("ob-open");

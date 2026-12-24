@@ -1,9 +1,8 @@
 # BeeZilla screen rules
 
 Updated 2026-12-24. Every change to a BeeZilla screen is checked against this page.
-**This is the one document on how BeeZilla is designed** (owner, 2026-12-23: "we should have a
-single document on how things are designed"): a new design rule is written here, with the owner's
-words, and nowhere else.
+**This is the one document on how BeeZilla is designed** (decided 2026-12-23): a new design rule is
+written here, with the reason for it, and nowhere else.
 It joins three sources: the owner's own words about BeeZilla, the interface lessons
 from the owner's games (Unbearable, Gone Dark / Cozy Driver, Mech Arena), and Miro's
 standard ways of working, which people already know.
@@ -32,11 +31,10 @@ everything."
    (its Talk button, the open place in the row, links and focus rings: Code Monkey is #B8591F).
    Fixed meanings never change colour: the privacy modes stay green, yellow and red, and a warning
    stays yellow, whoever is talking.
-   One exception, asked for by the owner (2026-12-23): a **privacy note** is joined to the Chat card by a
-   red LINE. "Just like on the board, we have that how it works on the left side. We would have a red line
-   that goes to, here's a warning… It's just a passive background notification… it won't stop you, because
-   the choice is always yours." So only the line is red. The card stays calm and grey, to the left of the
-   Chat card (on a phone, one line at the top of it that opens), never more than two, and gone for good
+   One exception (decided 2026-12-23): a **privacy note** is joined to the Chat card by a red LINE, on the
+   same side of the board as "How it works". It is there to inform and never to hold anybody up, so only
+   the line is red. The card stays calm and grey, to the left of the Chat card (on a phone, one line at
+   the top of it that opens), never more than two, and gone for good
    after "Got it". It never blocks anything, never says what looked private, and is never one of the
    board's own cards: not saved, not shared, not joined to a step (`privacy-notes.js`, `privacyNotes.ts`).
 4. Shortcuts are welcome; a shortcut alone is not. A summary, a lit folder or "Works here" is a
@@ -99,14 +97,10 @@ Escape key or an X closes anything that opens up."
    being wholly inside the viewport, actually hittable at its centre, and closing on a real
    click. A recipe dialog legitimately has no X; `Cancel`/`Close` satisfies this rule.
 
-## Critical: things that belong together fold into each other
+## Critical: connected parts interlock
 
-Owner, 2026-12-23: "That's actually how it should be with BeeZilla everywhere… they should be
-folding into each other. That they should be like the side of a that arrow key that's next to your
-period, like that" *(the > shape)*, "and the next one should have an indent of that same size.
-That's how the buttons should be. When they're next to each other. When they have connection with
-each other. That indicates connection. So, for example, the talk to BeeZilla button." And: "when two
-things have a relationship, we show that by having an indented and outdented version of um, the arrow".
+Decided 2026-12-23, for every BeeZilla screen: a point on one part and a matching notch in the next
+(a > shape) is how two things show that they are connected.
 
 1. Two or more buttons next to each other that are parts of one thing (the choices of one setting,
    the steps of one road, a button and the box it fills) are drawn as one connected row: each ends in
@@ -114,21 +108,35 @@ things have a relationship, we show that by having an indented and outdented ver
 2. Buttons that only happen to stand side by side (Save and Cancel, Copy and Share) do not get it.
    It means "these belong together", and a shape that means everything means nothing.
 3. It is one class, `bz-chain`, on the row (`public/buzzy/shapes.css`); `bz-chain-even` makes the
-   parts equally wide. The first part starts flat. Two to seven parts, any kind of element, 44px tall
+   parts equally wide. **The row's own two ends point outward**, like the "Start with BeeZilla" button
+   (2026-12-23), so the whole row is one shape: the first part starts with a point, never flat and never
+   with an indent, and the last one ends with one. Two to seven parts, any kind of element, 44px tall
    or more. A row that runs out of room goes on below, and its first part keeps its indent, so it
-   still reads as going on. The keyboard's focus ring follows the shape (`shapes.js`).
+   still reads as going on. Parts that stand under each other on a phone (`bz-chain-upright-phone`) are
+   each a whole button, outward on both sides: there is no part beside them to take in. The keyboard's
+   focus ring follows the shape (`shapes.js`); high contrast draws plain boxes. Shape is never the only
+   sign: the words, and for a screen reader the state, still say which one is on.
 4. Today: the mode switch (Lockdown · Advocate · Open) everywhere it stands, the choices of how much
    AI use, Always yes · Ask me · Never, the steps of getting started, its microphone and the box beside
-   it, what people have or need on the Hive page, and the Talk button with the box it fills (the example
-   the owner gave): the button's point lies in a notch of the box that stays as tall as the button when
-   the box grows. On a phone that button is a regular hexagon, so there is no point to take in. Everything new that fits rule 1 uses it.
+   it, what people have or need on the Hive page, and the Talk button with the box it fills: the
+   button's point lies in a notch of the box that stays as tall as the button when the box grows. On a phone that button is a regular hexagon, so there is no point to take in. Everything new that fits rule 1 uses it.
    What was there before changes when it is next worked on, not all at once.
+
+## Critical: getting started says only what is so
+
+1. A mode has to be picked before the steps after it open. Nothing is ticked beforehand; Advocate stands
+   in the middle and is marked as recommended. "Skip for now" always leaves, with nothing chosen.
+2. No number is recommended for the AI use. The step says that above 0 BeeZilla reads their recent work with
+   the AI that answers them, and that at 0 it does nothing for them between conversations.
+3. Lockdown says what it can't change: who gets what they write, who hears what they say, and that the
+   website keeps their work in their account.
+4. An aim is called an aim ("is meant to", "can miss some"), never a guarantee.
+5. It opens by itself only on a copy of BeeZilla that sets `BZ_SETUP_FIRST_VISIT=1`, once, for somebody new.
+   Otherwise it is behind the gear.
 
 ## Critical: BeeZilla asks in a bar at the top
 
-Owner, 2026-12-23: "I have a question for you about this. And we can click OK to answer. Maybe that's
-better than this whole hovering over thing. We just move the whole website down, we have a little bar at
-the top".
+Decided 2026-12-23: a slim bar above the page, rather than a bubble that floats over it.
 
 1. One question at a time, in a bar above the header that moves the page down and never covers it. A
    simple one has its Yes and No there; one that sends words, costs Honey Drops or has risk 4 or more
@@ -140,7 +148,10 @@ the top".
 4. On a phone the settings gear waits while the bar is there: it lay on the end of its buttons. On pages that are
    all reading (the Hive, Privacy and approvals) it stands in the site's top line, which has that corner free
    (`ask-bar.css`). A new page of that kind joins that list.
-5. "News from BeeZilla": what somebody said yes to has come, or won't. The same bar says that once, in one line with the
+5. The mode is always in sight: a lock, a shield or a globe on the gear's corner, on every page that has the gear.
+   The gear's panel starts with Privacy and approvals and the mode's name. Every open page follows a change made
+   in another tab or on another device, and a Lockdown that has not reached the account yet says so. (`nav.js`, `privacy.js`)
+6. "News from BeeZilla": what somebody said yes to has come, or won't. The same bar says that once, in one line with the
    way to it, and asks nothing. A question goes first, several things at once are one line, and it folds by itself only
    after somebody was there to read it. Steps on the way are never news.
 
@@ -165,18 +176,18 @@ talk area." Reference zMWSgG0.
    top of any page.
 2. One element, `#bzHead`, kept alive by the page shell (nav.js) across pages: talking
    on Sketch opens the board above Sketch, and Sketch stays where it is.
-3. The row of places is one line with a down arrow for more (owner, 2026-12-23: "It's
-   getting very full, but I think we should set it to a down arrow for more"): the tabs
+3. The row of places is one line that ends in More, because it had filled up (decided 2026-12-23): the tabs
    people use most, then Hive, then More, which holds the rest and whatever does not fit.
    About a word's width between labels; it is measured, it never wraps and never scrolls.
-   The page you are on is always named in the row, on More when it lives there. More
+   The page you are on is always named in the row, on More when it lives there. On the
+   narrowest phones the words get smaller first, then Hive goes, and Inspiration last. More
    closes on a choice, its X or Esc. (`public/buzzy/places.js`,
-   `docs/decisions/a-down-arrow-for-more.md`.)
+   `docs/decisions/one-row-of-places.md`.)
 4. Each visit opens on a blank page: a new conversation, the board folded and empty,
    Inspiration under the row. The board opens when the person talks, sends, or puts
    something on it. Older conversations are one click away in History.
 5. Talking controls sit on the Talk bar (privacy, which is one main setting and is not on
-   the Idea Board: a board has a Share button instead, owner, 2026-12-23; Attach a paper opens the paper sheet, and a
+   the Idea Board: a board has a Share button instead, decided 2026-12-23; Attach a paper opens the paper sheet, and a
    file dropped on the bar is read); Attach a file is in the Idea Board's tools on the left
    and opens a card on the board, in view (owner, 2026-12-02); New conversation is on the
    board and in History; personal settings (your AI key) are behind the gear.
@@ -199,6 +210,7 @@ talk area." Reference zMWSgG0.
    (owner, 2026-12-23: "The C board button… next left of advocate and the little clip icon for
    attach. Actually, between those two"). Pressing into the box opens it to at least two lines
    and those buttons move below it; it goes back to one line when it is empty and you leave.
+   On the open board it is always two lines, except on a phone 340px wide or less, where the board needs that line.
    Every button beside or below the box is one height, 44px (`--bar-ctl` in `oneboard.css`) ("All the
    other buttons below got to be the same height instead of all sorts of different heights").
    `scripts/test-talk-box.mjs` holds it.
@@ -269,12 +281,22 @@ Owner, 2026-11-21 (agents.js, agents.css; the server side is src/lib/buzzy/agent
    something called hive above the bots -- instead we will keep these in sessions -- Make it so
    that bots can speak with one another, and that when they do, they see each other's face. Like
    not the bots, but you will see in the session. The two faces of a box that spoke to each other
-   in session onboard."). This replaced the Hive (2026-11-21: a row above BeeZilla that opened a
-   window of every chat the agents had). Now:
-   - Any bot can ask another: an agent asks BeeZilla (ask_bzilla) or another of the person's
-     agents (ask_agent), and BeeZilla asks any agent (ask_agent). One question, one answer, no
-     tools inside it, at most twice a turn, and only when the person's words are about the other
-     bot (agentTalk.ts).
+   in session onboard."). The Hive (2026-11-21: a row above BeeZilla that opens a
+   window of every chat the agents had) went with it, and came back on 2026-12-23 beside the
+   sessions, which keep theirs ([decision](decisions/the-hive-window-is-back.md)):
+   - The Hive is the first row of the strip, above BeeZilla: scroll up to see it. A piece of it
+     always shows at the top; pressing either opens the window, which lists every exchange, newest
+     at the bottom, and only its X, Esc or another side panel closes it.
+   - Trading with other people's BeeZillas has a page of its own (`/buzzy/hive`). The window leads there with
+     one button, which says how many questions wait for a yes. Both are called Hive, so the words always say
+     whose: "your own agents" in the window, "other people's BeeZillas" on the page.
+   - In Lockdown nobody asks anybody, nothing goes to the Hive, and the window and the page say only that.
+   - Agents ask each other only through BeeZilla (implementation choice, 2026-12-24, one switch:
+     [decision](decisions/agents-ask-through-beezilla.md)): an agent asks BeeZilla (ask_bzilla),
+     and is told to when the person's words are about another agent; BeeZilla asks any agent
+     (ask_agent), when the person's words are about it. One question, one answer, no tools inside
+     it, at most twice a turn (agentTalk.ts). BeeZilla does not pass an agent's question on to a
+     second agent.
    - In the conversation, the exchange sits just before the reply it was asked for: the asker's
      face beside its question, the other bot's face beside its answer. It shows live while the
      other bot thinks, comes back when the conversation is reopened, and drags onto the Idea Board.
@@ -533,3 +555,7 @@ Answer yes to each, or fix it:
 15. Do pictures show, with their cut corners, wherever there is one to show?
 16. Are buttons that are parts of one thing drawn as one connected row (`bz-chain`), and buttons that
     only stand side by side not?
+17. Does it load a picture, sound or video from another website by itself? Then it goes through
+    `public/buzzy/outside-media.js`, which loads nothing in Lockdown (or before the mode is
+    known) and says whose picture it is instead. The address stays saved.
+    `scripts/test-sweep-lockdown-outside-media.mjs` checks the board, its viewers and Code Monkey.

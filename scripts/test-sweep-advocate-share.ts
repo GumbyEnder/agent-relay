@@ -7,6 +7,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 delete process.env.DATABASE_URL;
+process.env.BZ_KEY_SEAL_SECRET = "only-for-this-test-0123456789abcdef"; // what is kept is sealed with it. Without one: test-sweep-hive-no-secret.ts
 
 let answers: string[] = [];
 const seen: Array<{ auth: string; body: { model: string; messages: Array<{ role: string; content: string }> } }> = [];
@@ -43,7 +44,7 @@ const get = async (user: string) => (await S.advocateRoute(sql, user, "GET", "",
 const think = (user: string, asked = false) => S.advocateThinks(sql, user, { system: "s", user: "u", asked });
 
 // ── the words and the sums ───────────────────────────────────────────────
-check("the six choices are the owner's", S.CHOICES.map((c) => c.share).join() === "0,3,7,10,15,20" && !!S.CHOICES[0]!.warning && S.CHOICES.slice(1).every((c) => !c.warning));
+check("the six choices, and only 0 has a warning", S.CHOICES.map((c) => c.share).join() === "0,3,7,10,15,20" && !!S.CHOICES[0]!.warning && S.CHOICES.slice(1).every((c) => !c.warning));
 check("nothing is recommended", !JSON.stringify(S.CHOICES).toLowerCase().includes("recommend"));
 check("three pillars", S.PILLARS.map((p) => p.id).join() === "efficiency,security,opportunity");
 check("a share is that part of the month", S.callsFor(10, 3000) === 300 && S.callsFor(3, 3000) === 90 && S.callsFor(0, 3000) === 0);

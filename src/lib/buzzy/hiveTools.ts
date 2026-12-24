@@ -2,8 +2,8 @@
  * The Hive in a conversation: "find a better way to…", "sell my way of…", "what are you waiting for me on?"
  *
  * One tool, use_the_hive, offered on BeeZilla's own written turn when the person's words are about it
- * (theHiveOffer), never otherwise. Telling it to is itself the go-ahead (owner, 2026-12-23: "if they
- * say, 'I want you to look into…' We're just going to immediately say, I'm on it."), so `find` starts at
+ * (theHiveOffer), never otherwise. Telling it to is itself the go-ahead (decided 2026-12-23: no second question
+ * about something they just told it to do), so `find` starts at
  * once. "Is there a better way to…?" tells it nothing: it is a question, to answer. When the model takes that to
  * the Hive all the same, the person reads the words first and says yes to them (onlyAsks).
  *

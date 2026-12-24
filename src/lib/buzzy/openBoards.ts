@@ -18,8 +18,8 @@
  *     (the pictures, music, videos and 3D models its cards hold), can be seen by everyone
  *     signed in to BeeZilla. Read live from their rows: what they change shows, and leaving
  *     Open stops it at once. Shown: each card's kind, title, notes, web link and file, and the
- *     lines between cards. Never the "Who it serves" card (the person's own, whatever the mode),
- *     a drawing, a node's settings, a thumbnail, a file that is not on one of their shared
+ *     lines between cards. Never the "Who it serves" and "How it works" cards (the person's own,
+ *     whatever the mode), a drawing, a node's settings, a thumbnail, a file that is not on one of their shared
  *     boards, an id or email of the account, or the conversation.
  *   - "Build on it" copies that board, and the files on it, into a new conversation in the
  *     builder's own account. One copy per person and board: asking again opens the same one.
@@ -35,15 +35,14 @@
  * your benefit": the person's own work stays private; BeeZilla compares it, on this server,
  * with the boards people share openly and shows the ones that could help, with the words they
  * share ("You both work on…") and Build on it. Nothing of the person's is sent anywhere or
- * shown to anyone to do this.
+ * shown to anyone to do this. Conversations that fixed rules find private, or can't place, are sorted
+ * out before any of it is compared (privacySort.ts; rules can miss some), and nothing keeps which ones.
  *
  * LOCKDOWN: nothing here works in Lockdown except reading and answering changes already sent
  * to you; the Inspiration wall (where this lives) is hidden. Switching to it stops everything the
  * person shares, at once: their boards, one by one shared or all of them, and their page links.
  *
- * ONE BOARD — "We should allow people to share individual boards instead of having advocate locked
- * down and open on the board… share with my business, share with the world, share via link, those
- * should all be open" (owner, 2026-12-23): in Advocate too, one board can be shared on its own.
+ * ONE BOARD (decided 2026-12-23): in Advocate too, one board can be shared on its own.
  * boardSharing.ts keeps the switches; who sees what is decided here, once, for lists, a board, its
  * files, copies and offers alike ("who sees which board" below). Such a board has a handle of its
  * own and, to the world, no name on it, so nobody can tell that two boards are one person's.
@@ -67,6 +66,7 @@
  */
 import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
+import { leaveOut, SORT_MAX_CHARS } from "./privacySort";
 import { cleanWhiteboard, getWhiteboard, VERSIONS_KEPT, VERSIONS_MAX_DAYS, type CleanBoard, type WhiteboardCard, type WhiteboardState } from "./whiteboards";
 import { CONSUMER_ORIGIN } from "@/lib/product-hosts";
 import { PRIVATE_TITLE, workOnly } from "./privacyFirst";
@@ -93,6 +93,11 @@ export const MAX_BUILD_FILE_BYTES = 200 * 1024 * 1024;
 /** Opportunities shown at once, and what they are chosen from. */
 export const OPPORTUNITIES_MAX = 5;
 const OPPORTUNITY_POOL = 300;
+/** How much of the person's own Advocate looks at: conversations, boards, questions, and characters in all. */
+const MY_TALKS = 60;
+const MY_BOARDS = 40;
+const MY_QUESTIONS = 40;
+const MY_MAX_CHARS = 1_500_000;
 
 const BOARD_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const HANDLE_RE = /^oh_[a-f0-9]{20}$/;
@@ -119,12 +124,16 @@ export const MODE_WORDS: Record<PrivacyMode, string> = {
   advocate: "BeeZilla looks for opportunities for collaboration between your account and others, to your benefit.",
   lockdown:
     "BeeZilla goes the extra mile to protect your data: no web lookups, and no music, picture or 3D makers. " +
-    "The Inspiration wall is hidden. But your messages still reach the AI provider that answers you; that is how the website works.",
+    "The Inspiration wall is hidden, nothing goes to the Hive, and the app sends none of your work up to your cloud account. " +
+    "But your messages still reach the AI provider that answers you, and any voice goes through BeeZilla's " +
+    "speech AI; with your own AI key, yours, or it is off. " +
+    "On the website, your work is already in your cloud account.",
   open: "Your boards and work are shared with everyone, so they can build on your work and send you back positive changes.",
 };
 export const CONFIRM_OPEN =
   "Everyone signed in to BeeZilla will be able to see your boards and the pictures, music and 3D models on them, " +
-  "build on them, and send you changes. Nothing of yours changes unless you accept it. Leave Open any time and sharing stops at once.";
+  "build on them, and send you changes. Nothing of yours changes unless you accept it. Leave Open any time and sharing stops at once. " +
+  "Open isn't meant for a business, client work or anything private.";
 /** The product's host, printed in the copy. Review (room 14771): a hardcoded
  *  app.beezilla.net would keep saying the new host after a rollback, so the words
  *  follow the same knob the links do. */
@@ -146,14 +155,20 @@ export interface ModeState { mode: PrivacyMode; saved: boolean; sharing: boolean
 export const sharingWorksHere = (env: Record<string, string | undefined> = process.env) => !isLocal(env);
 export const SHARING_NOT_HERE = SAYS.local;
 
+/** Nothing chosen yet is Advocate; a word this app doesn't know is Lockdown, the mode that lets nothing out. */
 export async function readMode(sql: Sql, userId: string): Promise<ModeState> {
   const rows = await sql<{ mode: string; open_since: unknown; open_handle: string | null }>`
     SELECT mode, open_since, open_handle FROM buzzy_privacy_mode WHERE user_id = ${userId} LIMIT 1`;
   const r = rows[0];
-  const mode = (r && (MODES as readonly string[]).includes(r.mode) ? r.mode : DEFAULT_MODE) as PrivacyMode;
+  const mode = (!r ? DEFAULT_MODE : (MODES as readonly string[]).includes(r.mode) ? r.mode : "lockdown") as PrivacyMode;
   const sharing = mode === "open" && !!r?.open_since;
   return { mode, saved: !!r, sharing, openSince: sharing ? iso(r!.open_since) : "", handle: r?.open_handle ?? "" };
 }
+
+/** Every page link of this person's ($1) is off, and its copy is emptied. */
+const STOP_LINKS = "UPDATE buzzy_page_shares SET revoked_at = now(), snapshot = '{}'::jsonb, bytes = 0 WHERE user_id = $1 AND revoked_at IS NULL";
+/** Everything they listed in the Orchestration Store is off, and its copy is emptied (as storeListings.ts turns one off). */
+const STOP_LISTINGS = "UPDATE buzzy_store_listings SET revoked_at = now(), snapshot = '{}'::jsonb, bytes = 0 WHERE user_id = $1 AND revoked_at IS NULL";
 
 /**
  * PUT /api/buzzy/privacy. Open asks first: without `confirm: true` it is refused and
@@ -165,6 +180,8 @@ export async function setMode(sql: Sql, userId: string, body: unknown, env: Reco
   if (mode !== "advocate" && mode !== "lockdown" && mode !== "open") {
     return reply(400, { ok: false, error: "mode must be advocate, lockdown or open", code: "bad_mode" });
   }
+  // A Lockdown that a browser kept for another account (privacy.js) is never put on this one.
+  if (b.owner !== undefined && b.owner !== userId) return reply(403, { ok: false, error: "That mode was chosen on another account.", code: "other_account" });
   if (mode === "open") {
     const now = await readMode(sql, userId);
     if (isLocal(env)) return reply(409, { ok: false, error: OPEN_NOT_HERE, code: "not_available_here", mode: now.mode });
@@ -182,31 +199,35 @@ export async function setMode(sql: Sql, userId: string, body: unknown, env: Reco
     const after = await readMode(sql, userId);
     return reply(200, { ok: true, mode: "open", sharing: after.sharing, openSince: after.openSince });
   }
-  const before = await readMode(sql, userId);
-  await sql`
-    INSERT INTO buzzy_privacy_mode (user_id, mode, open_since, updated_at) VALUES (${userId}, ${mode}, NULL, now())
-    ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode, open_since = NULL,
-      updated_at = CASE WHEN buzzy_privacy_mode.mode = EXCLUDED.mode THEN buzzy_privacy_mode.updated_at ELSE now() END`;
-  // After the mode, never before it: a board being shared at this very moment looks at the mode
-  // again once it is written (boardSharing.ts), so one of the two always sees the other.
-  if (mode === "lockdown") await stopAllSharing(sql, userId);
-  // "Leave Open any time and sharing stops at once" (CONFIRM_OPEN) is meant for every board, also
-  // one that was shared with the world on its own before.
-  else if (before.mode === "open") await stopWorld(sql, userId);
+  // The mode and what it ends go in one statement: both, or neither.
+  //   Lockdown: everything they share stops, boards shared on their own and page links (each link's copy too).
+  //   Leaving Open: "sharing stops at once" (CONFIRM_OPEN) is meant for every board, also one shared with
+  //   the world on its own before. Their business keeps what it has.
+  //   Either way what they listed in the store ends: only Open lists (storeListings.ts).
+  await sql.query(
+    `WITH was AS (SELECT mode FROM buzzy_privacy_mode WHERE user_id = $1),
+      set_mode AS (
+        INSERT INTO buzzy_privacy_mode (user_id, mode, open_since, updated_at) VALUES ($1, $2, NULL, now())
+        ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode, open_since = NULL,
+          updated_at = CASE WHEN buzzy_privacy_mode.mode = EXCLUDED.mode THEN buzzy_privacy_mode.updated_at ELSE now() END),
+      no_links AS (${STOP_LINKS} AND $2 = 'lockdown'),
+      no_listings AS (${STOP_LISTINGS})
+    UPDATE buzzy_board_sharing SET world_at = NULL,
+      business_at = CASE WHEN $2 = 'lockdown' THEN NULL ELSE business_at END,
+      handle = CASE WHEN $2 = 'lockdown' OR business_at IS NULL THEN NULL ELSE handle END, updated_at = now()
+    WHERE user_id = $1 AND ($2 = 'lockdown' OR (world_at IS NOT NULL AND EXISTS (SELECT 1 FROM was WHERE mode = 'open')))`,
+    [userId, mode],
+  );
+  // And once more, now that the mode is there for everyone to read: a board or a page being shared at this
+  // very moment may have been written too late for the statement above to see. Sharing looks at the mode
+  // again after it wrote (boardSharing.ts, pageShare.ts), so one of the two always sees the other.
+  if (mode === "lockdown") {
+    await sql.query(
+      `WITH no_links AS (${STOP_LINKS}), no_listings AS (${STOP_LISTINGS})
+      UPDATE buzzy_board_sharing SET world_at = NULL, business_at = NULL, handle = NULL, updated_at = now()
+      WHERE user_id = $1 AND (world_at IS NOT NULL OR business_at IS NOT NULL)`, [userId]);
+  }
   return reply(200, { ok: true, mode, sharing: false });
-}
-
-/** No board of theirs is shared with the world on its own any more. Their business keeps what it has. */
-async function stopWorld(sql: Sql, userId: string): Promise<void> {
-  await sql`
-    UPDATE buzzy_board_sharing SET world_at = NULL, handle = CASE WHEN business_at IS NULL THEN NULL ELSE handle END, updated_at = now()
-    WHERE user_id = ${userId} AND world_at IS NOT NULL`;
-}
-
-/** Everything the person shares stops: boards shared on their own, and page links (each link's copy goes with it). */
-async function stopAllSharing(sql: Sql, userId: string): Promise<void> {
-  await sql`UPDATE buzzy_board_sharing SET world_at = NULL, business_at = NULL, handle = NULL, updated_at = now() WHERE user_id = ${userId}`;
-  await sql`UPDATE buzzy_page_shares SET revoked_at = now(), snapshot = '{}'::jsonb, bytes = 0 WHERE user_id = ${userId} AND revoked_at IS NULL`;
 }
 
 /** GET /api/buzzy/privacy. */
@@ -214,7 +235,7 @@ export async function getModeReply(sql: Sql, userId: string, env: Record<string,
   const m = await readMode(sql, userId);
   const openAvailable = !isLocal(env);
   return reply(200, {
-    ok: true, mode: m.mode, saved: m.saved, defaultMode: DEFAULT_MODE, sharing: m.sharing, openSince: m.openSince,
+    ok: true, owner: userId, mode: m.mode, saved: m.saved, defaultMode: DEFAULT_MODE, sharing: m.sharing, openSince: m.openSince,
     words: MODE_WORDS, confirm: CONFIRM_OPEN, openAvailable, ...(openAvailable ? {} : { openSays: OPEN_NOT_HERE }),
   });
 }
@@ -249,9 +270,10 @@ const typeOf = (v: unknown) => clip(v, 120).toLowerCase().split(";")[0]!.trim();
 /**
  * Who it serves is the person's own: never shared, matched on, copied or sent back (owner,
  * 2026-11-20: "that needs to be obfuscated whenever something is shared with somebody else"; the
- * board itself says "It stays private when you share."). A shared page (pageShare.ts) asks this too.
+ * board itself says "It stays private when you share."). So is How it works (kind "trace"): what
+ * BeeZilla did for them, step by step. A shared page (pageShare.ts) asks this too.
  */
-export const staysPrivate = (c: { kind?: unknown }) => clip(c.kind, 24).trim().toLowerCase() === "person";
+export const staysPrivate = (c: { kind?: unknown }) => /^(?:person|trace)$/.test(clip(c.kind, 24).trim().toLowerCase());
 
 /** What anyone may see of a board: no drawings, node settings, thumbnails, private pages or ids of the account. */
 export function openStateOf(state: Partial<WhiteboardState> | null | undefined): OpenState {
@@ -462,15 +484,18 @@ const stateOf = (v: unknown) => (typeof v === "string" ? JSON.parse(v) : v) as W
 /** Its owner is in Open and said yes: every board of theirs. */
 const inOpen = (owner: string) =>
   `EXISTS (SELECT 1 FROM buzzy_privacy_mode p WHERE p.user_id = ${owner} AND p.mode = 'open' AND p.open_since IS NOT NULL AND p.open_handle IS NOT NULL)`;
+/** Its owner is not in Lockdown. A mode this app doesn't know counts as Lockdown (readMode does the same). */
+const mayLeave = (owner: string) =>
+  `NOT EXISTS (SELECT 1 FROM buzzy_privacy_mode p WHERE p.user_id = ${owner} AND p.mode NOT IN ('advocate', 'open'))`;
 /** This board alone is shared with everyone (`s`: its row in buzzy_board_sharing). Never while its owner is in Lockdown. */
 const inWorld = (s: string) =>
-  `(${s}.world_at IS NOT NULL AND ${s}.handle IS NOT NULL AND NOT EXISTS (SELECT 1 FROM buzzy_privacy_mode p WHERE p.user_id = ${s}.user_id AND p.mode = 'lockdown'))`;
+  `(${s}.world_at IS NOT NULL AND ${s}.handle IS NOT NULL AND ${mayLeave(`${s}.user_id`)})`;
 /** `viewer` is on `owner`'s team now (team.ts: an active member of the account they own). */
 const onTeamOf = (owner: string, viewer: string) =>
   `EXISTS (SELECT 1 FROM buzzy_team_members t WHERE t.owner_user_id = ${owner} AND t.member_user_id = ${viewer} AND t.status = 'active')`;
-/** This board alone is shared with its owner's business, and `viewer` is in it. */
+/** This board alone is shared with its owner's business, and `viewer` is in it. Never while its owner is in Lockdown. */
 const inBusiness = (s: string, viewer: string) =>
-  `(${s}.business_at IS NOT NULL AND ${s}.handle IS NOT NULL AND ${onTeamOf(`${s}.user_id`, viewer)})`;
+  `(${s}.business_at IS NOT NULL AND ${s}.handle IS NOT NULL AND ${mayLeave(`${s}.user_id`)} AND ${onTeamOf(`${s}.user_id`, viewer)})`;
 /** May `viewer` see that board of `owner`'s right now, whichever way it is shared? */
 const maySee = (owner: string, board: string, viewer: string) =>
   `(${inOpen(owner)} OR EXISTS (SELECT 1 FROM buzzy_board_sharing s WHERE s.user_id = ${owner} AND s.session_id = ${board} AND (${inWorld("s")} OR ${inBusiness("s", viewer)})))`;
@@ -903,7 +928,7 @@ interface ChangeRow {
 function offerOf(v: unknown): Offer {
   const o = (typeof v === "string" ? JSON.parse(v) : v) as Partial<Offer> | null;
   return {
-    added: Array.isArray(o?.added) ? o!.added : [],
+    added: Array.isArray(o?.added) ? o!.added.filter((c) => !staysPrivate(c)) : [],
     // Offers sent before this guard must be safe to preview and accept as well.
     improved: Array.isArray(o?.improved) ? o!.improved.map((ch) => ({ ...ch, after: withoutRemovals(ch.before, ch.after) })) : [],
     lines: Array.isArray(o?.lines) ? o!.lines : [], ...(Array.isArray(o?.noted) ? { noted: o!.noted } : {}),
@@ -1118,6 +1143,122 @@ function boardText(open: OpenState, title: string): string {
   return [title, ...open.cards.map((c) => c.title + " " + c.body)].join("\n");
 }
 
+/** Every word on a board, also the ones inside its chats, nodes and flows: judged, never matched as such. */
+function boardWords(state: Partial<WhiteboardState>): string[] {
+  const out: string[] = [];
+  for (const c of Array.isArray(state.cards) ? state.cards : []) {
+    out.push([c.title, c.body, c.err, outsideLink(c.url)].filter(Boolean).join("\n"));
+    for (const json of [c.chat, c.frames, c.orch, c.node, c.trace]) {
+      if (!json) continue;
+      let inside: unknown;
+      try { inside = JSON.parse(String(json)); } catch { inside = String(json); }
+      const open = [inside];
+      while (open.length) {
+        const v = open.pop();
+        if (typeof v === "string") { if (!v.startsWith("/")) out.push(v); } // not the path of a file
+        else if (v && typeof v === "object") for (const x of Object.values(v)) open.push(x);
+      }
+    }
+  }
+  for (const l of Array.isArray(state.links) ? state.links : []) if (l.label) out.push(String(l.label));
+  return out;
+}
+
+export interface Talk { id: string; title: string | null; summary: string | null; job_id: string | null; at: unknown }
+interface Said { session_id: string; role: string; content: string }
+
+/**
+ * Which of these conversations leaveOut() lets through, each judged whole: its name and line, every
+ * message, its board and its papers. Too long is out, and so is what comes after the newest
+ * MY_MAX_CHARS. Used at once and forgotten: which ones are left out is not stored, logged, counted
+ * or told to anyone, the person included.
+ */
+async function workAmong(sql: Sql, userId: string, all: readonly Talk[]): Promise<{ kept: Set<string>; states: Map<string, WhiteboardState>; messages: Said[] }> {
+  const talks = new Map(all.map((t) => [t.id, t] as const));
+  if (!talks.size) return { kept: new Set(), states: new Map(), messages: [] };
+  const when = (t: Talk) => new Date(String(t.at)).getTime() || 0;
+  const ids = [...talks.values()].sort((a, b) => when(b) - when(a)).map((t) => t.id);
+  const jobs = [...new Set([...talks.values()].map((t) => t.job_id).filter((j): j is string => !!j))];
+
+  // How long each one is, before any of it is read: too long is out, and so is what comes after
+  // the newest MY_MAX_CHARS.
+  const long = new Map<string, number>();
+  const count = (id: string, n: unknown) => long.set(id, (long.get(id) ?? 0) + Number(n));
+  for (const m of await sql<{ session_id: string; n: number | string }>`
+    SELECT session_id, sum(length(content)) AS n FROM buzzy_chat_messages
+    WHERE user_id = ${userId} AND session_id = ANY(${ids}::text[]) GROUP BY session_id`) count(m.session_id, m.n);
+  // A paper belongs to the conversation it was dropped in, or to every one of its project.
+  const paperRows = await sql<{ id: string; session_id: string | null; job_id: string | null; n: number | string }>`
+    SELECT id, session_id, job_id, length(body) AS n FROM buzzy_papers
+    WHERE user_id = ${userId} AND (session_id = ANY(${ids}::text[]) OR (session_id IS NULL AND job_id = ANY(${jobs}::text[])))`;
+  const papersOf = (t: Talk) => paperRows.filter((p) => (p.session_id ? p.session_id === t.id : p.job_id === t.job_id));
+  for (const t of talks.values()) for (const p of papersOf(t)) count(t.id, p.n);
+  const readable: string[] = [];
+  let total = 0;
+  for (const id of ids) {
+    const n = long.get(id) ?? 0;
+    if (n > SORT_MAX_CHARS) continue;
+    total += n;
+    if (total > MY_MAX_CHARS) break;
+    readable.push(id);
+  }
+
+  const states = new Map((await sql<{ session_id: string; state: unknown }>`
+    SELECT session_id, state FROM buzzy_whiteboards
+    WHERE user_id = ${userId} AND card_count > 0 AND session_id = ANY(${readable}::text[])`).map((b) => [b.session_id, stateOf(b.state)] as const));
+  const messages = await sql<Said>`
+    SELECT session_id, role, content FROM buzzy_chat_messages
+    WHERE user_id = ${userId} AND session_id = ANY(${readable}::text[]) ORDER BY created_at DESC, id DESC`;
+  const read = new Set(readable);
+  const paperIds = [...talks.values()].filter((t) => read.has(t.id)).flatMap((t) => papersOf(t).map((p) => p.id));
+  const papers = new Map((await sql<{ id: string; filename: string; body: string }>`
+    SELECT id, filename, body FROM buzzy_papers WHERE user_id = ${userId} AND id = ANY(${paperIds}::text[])`).map((p) => [p.id, p] as const));
+  const said = new Map<string, string[]>();
+  for (const m of messages) {
+    if (!said.has(m.session_id)) said.set(m.session_id, []);
+    said.get(m.session_id)!.push(m.content);
+  }
+
+  const kept = new Set<string>();
+  for (const id of readable) {
+    const t = talks.get(id)!;
+    const board = states.get(id);
+    const parts = [t.title, t.summary, ...(board ? boardWords(board) : []), ...(said.get(id) ?? [])];
+    for (const p of papersOf(t)) parts.push(papers.get(p.id)?.filename ?? null, papers.get(p.id)?.body ?? null);
+    if (!leaveOut(parts)) kept.add(id);
+    await new Promise<void>((next) => setImmediate(next)); // sixty long ones must not hold up everybody else
+  }
+  return { kept, states, messages };
+}
+
+/** The same for any number of conversations: as many at a time as always fit, so none is out for its place in the row. */
+export async function workConversations(sql: Sql, userId: string, all: readonly Talk[]): Promise<Set<string>> {
+  const kept = new Set<string>();
+  const atOnce = Math.floor(MY_MAX_CHARS / SORT_MAX_CHARS);
+  for (let i = 0; i < all.length; i += atOnce) for (const id of (await workAmong(sql, userId, all.slice(i, i + atOnce))).kept) kept.add(id);
+  return kept;
+}
+
+interface MyWork { boards: { state: WhiteboardState; title: string }[]; titles: string[]; asked: string[] }
+
+/** The person's own work that may be compared: only the conversations workAmong() lets through. */
+async function myWork(sql: Sql, userId: string): Promise<MyWork> {
+  const recent = await sql<Talk>`
+    SELECT id, title, summary, job_id, updated_at AS at FROM buzzy_sessions
+    WHERE user_id = ${userId} ORDER BY updated_at DESC LIMIT ${MY_TALKS}`;
+  const onBoards = await sql<Talk>`
+    SELECT w.session_id AS id, s.title, s.summary, s.job_id, w.updated_at AS at FROM buzzy_whiteboards w
+    LEFT JOIN buzzy_sessions s ON s.id = w.session_id AND s.user_id = w.user_id
+    WHERE w.user_id = ${userId} AND w.card_count > 0
+    ORDER BY w.updated_at DESC LIMIT ${MY_BOARDS}`;
+  const work: MyWork = { boards: [], titles: [], asked: [] };
+  const { kept, states, messages } = await workAmong(sql, userId, [...onBoards, ...recent]);
+  for (const b of onBoards) if (kept.has(b.id) && states.has(b.id)) work.boards.push({ state: states.get(b.id)!, title: clip(b.title, 120) });
+  for (const t of recent) if (kept.has(t.id)) work.titles.push(clip(t.title, 120));
+  for (const m of messages) if (m.role === "user" && kept.has(m.session_id) && work.asked.length < MY_QUESTIONS) work.asked.push(clip(m.content, 2000));
+  return work;
+}
+
 async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise<Reply> {
   if (mode.mode !== "advocate") {
     return reply(200, {
@@ -1128,23 +1269,16 @@ async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise
       message: "BeeZilla looks for these while you are in Advocate.",
     });
   }
-  // My side: my boards, my conversations' names and what I asked lately. Read here, used
-  // here, never stored or sent.
-  const mineRows = await sql<{ state: unknown; title: string | null }>`
-    SELECT w.state, s.title FROM buzzy_whiteboards w
-    LEFT JOIN buzzy_sessions s ON s.id = w.session_id AND s.user_id = w.user_id
-    WHERE w.user_id = ${userId} AND w.card_count > 0
-    ORDER BY w.updated_at DESC LIMIT 40`;
-  const titles = await sql<{ title: string }>`
-    SELECT title FROM buzzy_sessions WHERE user_id = ${userId} ORDER BY updated_at DESC LIMIT 60`;
-  const asked = await sql<{ content: string }>`
-    SELECT content FROM buzzy_chat_messages WHERE user_id = ${userId} AND role = 'user' ORDER BY created_at DESC LIMIT 40`;
+  // My side: my boards, my conversations' names and what I asked lately, sorted first. Read here,
+  // used here, never stored or sent.
+  const work = await myWork(sql, userId);
   const mine = new Map<string, number>();
-  // Privacy first (#874): only their work is looked at here, never their life.
+  // Two nets (#874): whole conversations that are private or mixed are out already (workAmong, privacySort.ts), and of
+  // what is left only the work is looked at, line by line (privacyFirst.ts).
   const add = (text: string, weight: number) => { for (const w of wordsOf(workOnly(text).text)) mine.set(w, (mine.get(w) ?? 0) + weight); };
-  for (const r of mineRows) add(boardText(openStateOf(stateOf(r.state)), clip(r.title, 120)), 2);
-  for (const t of titles) if (t.title !== PRIVATE_TITLE) add(clip(t.title, 120), 2);
-  for (const a of asked) add(clip(a.content, 2000), 1);
+  for (const b of work.boards) add(boardText(openStateOf(b.state), b.title), 2);
+  for (const t of work.titles) if (t !== PRIVATE_TITLE) add(t, 2);
+  for (const a of work.asked) add(a, 1);
   const none = "Nothing that matches your work yet. When people share boards in Open, BeeZilla shows the ones that could help you here.";
   if (!mine.size) {
     return reply(200, { ok: true, mode: "advocate", active: true, opportunities: [], message: "Once you have a board or a conversation, BeeZilla looks here for shared work that could help with it." });
@@ -1241,7 +1375,9 @@ export async function openBoardsRoute(
     const bad = want("GET"); if (bad) return bad;
     const rows = await sharedRows(sql, LIST_MAX, userId, true);
     const myShared = mode.sharing
-      ? Number((await sql<{ n: string | number }>`SELECT count(*) AS n FROM buzzy_whiteboards WHERE user_id = ${userId} AND card_count > 0`)[0]?.n ?? 0)
+      ? Number((await sql<{ n: string | number }>`
+          SELECT count(*) AS n FROM buzzy_whiteboards WHERE user_id = ${userId} AND card_count > 0
+            AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(state->'cards') = 'array' THEN state->'cards' END) c WHERE lower(btrim(COALESCE(c->>'kind', ''))) NOT IN ('person', 'trace'))`)[0]?.n ?? 0)
       : 0;
     return reply(200, { ok: true, mode: mode.mode, sharing: mode.sharing, myShared, boards: rows.flatMap((r) => {
       const open = openStateOf(stateOf(r.state));

@@ -20,7 +20,7 @@ const { chromium } = require("playwright");
 
 const root = path.resolve(import.meta.dirname, "..");
 const css = readFileSync(path.join(root, "public/buzzy/privacy.css"), "utf8") +
-  readFileSync(path.join(root, "public/buzzy/shapes.css"), "utf8"); // the switch's parts fold into each other there
+  readFileSync(path.join(root, "public/buzzy/shapes.css"), "utf8"); // the switch's parts interlock there
 
 // The markup is talk.html's (the button, its picker, the pill), so a rule that only matches
 // the real thing is tested against the real thing.

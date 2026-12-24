@@ -4,13 +4,19 @@
  * (skills/hive). No database and no app imports: this file is the protocol. docs/beezilla/HIVE.md
  * says it in words.
  *
- * Owner, 2026-12-23: "it's just trading. It's like it's figuring out what other people have that's
- * valuable, giving and exchanging and negotiating, and everything goes through approval. By the
- * human."
+ * Decided 2026-12-23: the Hive is a place to trade good ways of working, given away, exchanged or bargained
+ * over, and a person approves what is done for them.
  */
 
 export const HIVE_VERSION = 1;
 export const HIVE_BASE = "/api/hive/v1";
+
+/**
+ * Nothing waits: the one switch for tests, which can't sit through hours and days. Everything that waits does so to keep two
+ * things of one person apart: a card until midnight (server.ts), what BeeZilla does there (buzzy/hivePace.ts), passes and earned
+ * Honey Drops (buzzy/hiveSide.ts). So in a production build it does nothing, whatever is set there.
+ */
+export const nothingWaits = (): boolean => process.env.BZ_HIVE_BANK_AT_ONCE === "1" && process.env.NODE_ENV !== "production";
 
 /** A card says what someone needs, or what someone has. */
 export type CardSide = "need" | "have";
@@ -44,7 +50,7 @@ export interface CardTerms {
   honey: number | null;
   /** What would be taken in exchange, in a few words. Null: no exchange. */
   swap: string | null;
-  /** Any offer is welcome, one with a price too: "they can get paid and non-paid offers that go to their BeeZilla." */
+  /** Any offer is welcome, free or with a price. */
   open: boolean;
 }
 
@@ -69,7 +75,7 @@ export interface Card extends Omit<CardDraft, "days"> {
   by: string;
   /** hidden: enough others reported it. Only its own side is told that; for everyone else it isn't there. */
   status: "open" | "closed" | "hidden";
-  /** The day it went up. Never the minute: a time is something to match two cards by. */
+  /** The day it shows from, the one after it was put up. Never the minute: a time is something to match two cards by. */
   day: string;
   until: string;
   /** How it went for the people who took it. */

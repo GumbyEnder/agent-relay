@@ -4,19 +4,16 @@
  *                                        boardId() says which board it stands on
  *   BeeZillaBoardShare.open(id)          opens the window;  .close()  closes it;  .isOpen()
  *
- * Owner, 2026-12-23: "we should probably change the board, because right now we have that button on
- * the board itself. That should probably be a fundamental setting, not on each board. We should allow
- * people to share individual boards instead of having advocate locked down and open on the board. Um,
- * that should be share with my share with my business, share with the world, share via link, those
- * should all be open."
+ * Decided 2026-12-23: the privacy mode is one setting for the whole account and is not on the board. What
+ * a board has is a way to share that one board, in Advocate as well as in Open.
  *
  * Three ways, each with how it stands now and one sentence of what it means. The server says both
  * (src/lib/buzzy/boardSharing.ts, GET and PUT /api/buzzy/board-sharing/<board>). Sharing asks first,
  * with the server's own question; stopping works at once. By link is the window that was already there
  * (page-share.js), not a second one.
  *
- * Nothing closes on a press outside it: only its X, Close, or Esc (owner's design rule). Words from
- * the server go in through textContent only.
+ * Nothing closes on a press outside it: only its X, Close, or Esc (docs/BEEZILLA-SCREEN-RULES.md).
+ * Words from the server go in through textContent only.
  */
 (function () {
   "use strict";

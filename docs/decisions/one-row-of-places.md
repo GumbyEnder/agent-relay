@@ -1,9 +1,9 @@
-# A down arrow for more
+# One row of places, and More
 
 **Date:** 2026-12-23 · **Status:** decided
 
-**Owner's words:** "there is library and all that stuff. It's getting very full, but I think we
-should set it to a down arrow for more. When there's a lot of stuff to see in there."
+**Why:** with Library, Hive and the rest, the row of places had become too full to take in. What doesn't
+fit waits in a menu at its end.
 
 **Decisions:**
 

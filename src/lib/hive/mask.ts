@@ -1,9 +1,7 @@
 /**
  * Masks: the one-time names BeeZilla uses on the Hive.
  *
- * Owner, 2026-12-23: "each time it goes to the cloud and asks something… it actually uses a
- * different anonymous user. So anonymous user 727, and its own ID in the Hive is different every
- * time it asks."
+ * Decided 2026-12-23: whoever asks something on the Hive is an anonymous number there, and a new one each time.
  *
  * A mask is a fresh key pair, made on the person's own side for ONE card or ONE talk and never used
  * for another. Its public half is the name the others see (shown as a number: "BeeZilla 962-4892");

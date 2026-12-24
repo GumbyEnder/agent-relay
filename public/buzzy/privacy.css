@@ -81,7 +81,7 @@
 .pp-tools button:hover { background: #222; color: var(--bzag-text, var(--bz-accent)); }
 .pp-tools button:focus-visible { outline: 2px solid var(--bz-accent); }
 
-/* One switch of three equal parts that fold into each other (bz-chain, shapes.css): the one that is on
+/* One switch of three equal parts that interlock (bz-chain, shapes.css): the one that is on
    wears its mode's colour, the other two are quiet. */
 .pp-slider { --bz-chain-tip: 12px; }
 .pp-slider button {
@@ -129,6 +129,8 @@
 .privacy-chip[data-mode="lockdown"] { border-color: #8E2A2E; background: #2E1213; color: #FFC7C9; }
 .privacy-chip .pv-icons svg { width: 0.95rem; height: 0.95rem; }
 @media (prefers-reduced-motion: reduce) { .pp-slider button { transition: none; } }
+/* In high contrast the system paints all three the same: the one that is on has the thick edge (as on privacy.html). */
+@media (forced-colors: active) { .pp-slider button { border: 1px solid ButtonText; } .pp-slider button[aria-checked="true"] { border: 3px solid Highlight; } }
 
 /* ── The light theme: the same three colours, darker so they read on a light page ───────────
    (the picker itself stays a dark card, so its switch needs no second set). */

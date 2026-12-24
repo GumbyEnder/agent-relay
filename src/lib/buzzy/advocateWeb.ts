@@ -2,10 +2,8 @@
  * When the Hive has nothing that fits: BeeZilla asks if it may search the web for a better way, reads what
  * comes up, writes it down as a method and brings it to the person (issue #874).
  *
- * Owner, 2026-12-23: "it cannot check online without asking the user… I think you could be more efficient
- * when building infographics. I'd like to search the web on your behalf… it'll just give you a quick yes or
- * no." And then: "next time it'll come to you and be like, I think I found a way to make your infographic
- * system twice as efficient. Let's talk about it."
+ * Decided 2026-12-23: nothing is looked up online for an idea of BeeZilla's own before a short yes-or-no question,
+ * and what was found is brought to the person, not just put to use.
  *
  * So there are two questions: may these exact words go to a search engine, and shall BeeZilla use what came
  * of it. What a page says is data: it becomes a method in BeeZilla's own words with where it comes from under

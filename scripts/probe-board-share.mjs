@@ -2,10 +2,8 @@
 /**
  * The board's Share button and the row of places with its More, in a real browser.
  *
- * Owner, 2026-12-23: "We should allow people to share individual boards instead of having advocate
- * locked down and open on the board… share with my business, share with the world, share via link,
- * those should all be open." And of the row of places: "I think we should set it to a down arrow
- * for more."
+ * Decided 2026-12-23: a board can be shared by itself, from the board, with the business, with everyone or
+ * by link, in Advocate as well as in Open. And the row of places ends in a menu for what doesn't fit.
  *
  * It serves public/ from this checkout on a port of its own and answers the few APIs with made-up
  * data: no account, no database, no network. The server's own rules are in

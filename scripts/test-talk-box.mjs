@@ -270,8 +270,8 @@ check("an agent's button still wears its own colour over BeeZilla's (agents.css 
   /html\[data-bz-agent\] #micBtn\.talk-btn\s*\{[^}]*linear-gradient\(180deg, var\(--bzag-hi\)/.test(agentsCss) &&
   /html\[data-bz-agent\] #micBtn\.talk-btn\.on\s*\{\s*animation: bzagPulse/.test(agentsCss));
 
-// The button and the box it fills belong together, so they fold into each other (owner, 2026-12-23: "for example, the talk
-// to BeeZilla button. Should have that, and the paused, press to continue when ready", which stands in this box).
+// The button and the box it fills belong together, so they fold into each other (decided 2026-12-23),
+// also while dictation is paused, when the box says how to go on.
 const shapesCss = readFileSync(new URL("../public/buzzy/shapes.css", import.meta.url), "utf8"), shapesJs = readFileSync(new URL("../public/buzzy/shapes.js", import.meta.url), "utf8");
 const notch = /@media \(min-width: 641px\) \{\s*\.talk-btn \+ \.talk-field \{([^}]*)\}/.exec(shapesCss)?.[1] ?? "";
 check("the box takes the button's point into a notch as tall as the button, however tall it grows",

@@ -11,7 +11,7 @@
  */
 import { createHash } from "node:crypto";
 
-/** What counts, in the owner's list: what is nobody's business, and what somebody could use to hurt this person. */
+/** What counts: what is nobody's business, and what somebody could use to hurt this person. */
 export const PRIVATE_LIFE =
   "the health (of body or mind), religion, family life, politics, home (where they live, when it is empty, keys), love life, trouble with the law " +
   "or with papers, money trouble, identity (what they are, and hide or are judged for) or secrets of the person themselves, or of somebody they know";

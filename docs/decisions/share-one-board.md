@@ -2,11 +2,9 @@
 
 **Date:** 2026-12-23 · **Status:** decided
 
-**Owner's words:** "we should probably change the board, because right now we have that button on the
-board itself. That should probably be a fundamental setting, not on each board. We should allow people
-to share individual boards instead of having advocate locked down and open on the board. Um, that
-should be share with my share with my business, share with the world, share via link, those should all
-be open."
+**Why:** the mode is about the whole account, so a switch for it on every board was in the wrong place.
+What a board needs is a way to share that one board: with the business, with everyone, or by link, and
+in Advocate as well as in Open.
 
 **Decisions:**
 

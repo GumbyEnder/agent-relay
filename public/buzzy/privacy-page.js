@@ -359,7 +359,7 @@
   /** In a sentence: what "fine up to" this number lets through. */
   function upToSays(n) {
     if (!n) return "BeeZilla asks before anything, except the kinds you set to Always yes.";
-    var covers = P.rules.filter(function (k) { return !k.locked && k.rule !== "never" && lowest(k) <= n; });
+    var covers = P.rules.filter(function (k) { return !k.locked && !k.own && k.rule !== "never" && lowest(k) <= n; });
     if (!covers.length) return "None of these kinds is risk " + n + " or lower, so BeeZilla still asks.";
     return "BeeZilla goes ahead without asking with: " + list(covers.map(function (k) {
       return k.label + (highest(k) > n ? " (only when its risk is " + n + " or lower)" : "");
@@ -369,6 +369,7 @@
   function ruleSays(k) {
     if (k.locked) return "This can't be set to Always yes.";
     if (k.rule !== "ask" || !P.upTo || lowest(k) > P.upTo) return "";
+    if (k.own) return "The number above doesn't cover this. Only Always yes here does.";
     return highest(k) <= P.upTo ? "Goes ahead without asking now: you said risk " + P.upTo + " or lower is fine."
       : "Goes ahead without asking when its risk is " + P.upTo + " or lower.";
   }
@@ -383,6 +384,8 @@
     $("paRulesIn").hidden = false;
     if (document.activeElement !== $("paUpTo")) $("paUpTo").value = String(P.upTo || 0);
     paintUpTo(P.upTo || 0);
+    $("paHoneyOff").hidden = !P.honeyOff;           // in place of paying, which isn't listed then
+    $("paHoneyOff").textContent = P.honeyOff || "";
     if (ul.children.length !== P.rules.length) {
       ul.textContent = "";
       P.rules.forEach(function (k) { ul.appendChild(ruleLine(k, ask)); });
@@ -556,6 +559,8 @@
       if (out(r)) return;
       $("paMake").hidden = !r.ok;
       if (!r.ok) { note($("paKeysNote"), why(r), true); return; }
+      if (r.body.honey === false) $("paKeyHoney").textContent = "Give it only to an agent you trust.";
+      else if (r.body.keyMost >= 0) $("paKeyHoney").textContent = "It can use up to " + r.body.keyMost + " of your Honey Drops in 30 days, so give it only to an agent you trust.";
       paintKeys(r.body.keys || []);
     });
   }

@@ -618,6 +618,12 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/cloudSync.nitro.ts",
               },
               {
+                // Deleting one conversation, only after the person says yes in History
+                // (deleteConversation.ts). Before the wildcard.
+                route: "/api/buzzy/conversations/**",
+                handler: "./src/lib/buzzy/conversations.nitro.ts",
+              },
+              {
                 // CR-67 (#745): the person's own usage history and its CSV export. Before
                 // the /api/buzzy/** wildcard, so chat.nitro never sees it.
                 route: "/api/buzzy/usage",

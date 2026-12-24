@@ -1,20 +1,16 @@
 /**
  * BeeZilla asks: one question at a time, in a bar at the very top of every page.
  *
- * Owner, 2026-12-23 (issue #874): "maybe what we do is we move everything down, like the top bar down a
- * little bit. Say, I have a question for you about this. And we can click OK to answer. Maybe that's better
- * than this whole hovering over thing. We just move the whole website down, we have a little bar at the top
- * that says, BeeZilla would like to ask you about the following, and then you push OK, to engage with
- * BeeZilla. And then it'll give you the detailed question, you just get the summary at the top. That way
- * it's nice and simple." And: "it'll just give you a quick yes or no. You don't even have to answer that
- * further… rather than talk about it, you can have the yes or no button. Depending on what BeeZilla wants."
+ * Decided 2026-12-23 (issue #874): the page moves down for the bar, so nothing floats over it. The bar
+ * holds only the summary, and the details unfold when the person wants them. Where a plain yes or no is
+ * enough, both buttons are in the bar itself and there is nothing to open.
  *
  *  - A simple question has its Yes and No in the bar. One that hands over words, costs Honey Drops or has
  *    risk 4 or more has OK, which unfolds it right there: why, exactly what others would see, the price, the
  *    risk, and every answer.
- *  - "when you go back to BeeZilla, the cloud goes into BeeZilla. You click on it, and it'll talk to you about
- *    it right away": put off (Later) or closed (its X, Esc), the question goes into BeeZilla. A dot with how
- *    many wait sits on BeeZilla's face, top left and in the agents strip; pressing the face brings it back.
+ *  - A question that waits is kept with BeeZilla itself: put off (Later) or closed
+ *    (its X, Esc), the question goes there. A dot with how many wait sits on BeeZilla's
+ *    face, top left and in the agents strip; pressing the face brings it back.
  *  - It never interrupts: not while the person types, talks, waits for an answer or holds something, not in
  *    full screen and not over an open box (busy()). The dot says meanwhile that something waits.
  *  - "Batch updates into a few predictable moments instead of a drip" (PRINCIPLES.md): it looks when a page
@@ -468,7 +464,7 @@
     if (to) to.focus({ preventScroll: true });
     else if (document.activeElement && bar.contains(document.activeElement)) document.activeElement.blur();
   }
-  /** "The cloud goes into BeeZilla": the bar shrinks into the dot on the face. */
+  /** A question that is put off goes to BeeZilla: the bar shrinks into the dot on the face. */
   function flyIn(from) {
     var home = document.querySelector("a[data-bz-home] img.bz-face");
     var twin = document.querySelector('#bzAgents .bzag-item[data-agent="bzilla"] .bzag-av');

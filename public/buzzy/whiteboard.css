@@ -119,6 +119,9 @@
 @keyframes wbFlow { to { stroke-dashoffset: -30; } }
 @keyframes wbDraw { to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) { .wb-link.wb-live, .wb-link.wb-draw { animation: none; stroke-dashoffset: 0; } }
+/* Where the yellow line from "How it works" plugs into the Chat card (whiteboard.js drawLinks). */
+.wb-plug { fill: var(--ob-yellow); }
+.wb-plug.wb-sel { fill: #fff; }
 .wb-hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; cursor: pointer; }
 
 .wb-hint {
@@ -160,6 +163,39 @@
 }
 .wb-lost:hover { border-color: var(--bz-hover-line, #fff); }
 .wb-lost:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+/* Beside the yellow line, where it leaves what is seen: "How it works" waits outside the bounding
+   box, and this goes there (and back to the chat). On a phone it stands in the strip the line has
+   beside the Chat card, so it covers none of the chat. */
+.wb-how-tag {
+  position: absolute;
+  z-index: 4;
+  min-height: 32px;
+  padding: 0.3rem 0.8rem;
+  border: 0;
+  background: #0d1016;
+  color: var(--bzag-text, var(--bz-accent));
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wb-how-tag[hidden] { display: none; }
+.wb-how-tag:hover { background: #1a202b; }
+.wb-how-tag:focus-visible { background: var(--bz-accent); color: var(--bz-accent-ink, #141414); outline: 2px solid #fff; outline-offset: -4px; }
+.wb-how-tag.wb-up {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  width: 24px;
+  min-width: 24px;
+  min-height: 0;
+  padding-block: 0;
+  --bz-tip: 0px;                 /* square ends (shapes.css): the points would cut the words */
+  --bz-control-padding: 6px;
+  font-size: 0.78rem;
+  line-height: 24px;
+}
 /* A pinch anywhere on the board is the board's (whiteboard.js), never the page's:
    fingers can still scroll the page from the board's bars, but not zoom it. */
 .wb-panel { touch-action: pan-x pan-y; }
@@ -361,6 +397,11 @@
 .wb-body-text.wb-empty { color: #7f8690; font-style: italic; }
 .wb-err { margin: 6px 0 0; font-size: 0.8rem; color: var(--ob-red); }
 .wb-img { display: block; width: 100%; height: auto; max-height: 220px; object-fit: cover; margin-top: 8px; border-radius: 8px; background: #0e0f12; }
+/* A picture on another website that isn't loaded (Lockdown, outside-media.js): its site's name, and why. */
+.bz-held { display: flex; flex-direction: column; gap: 2px; min-width: 0; box-sizing: border-box; margin-top: 8px; padding: 10px 12px; border: 1px dashed #4a505a; background: #0e0f12; color: #aeb4bd; font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; }
+.bz-held b { color: #e6e8ec; font-weight: 600; }
+.bz-held-s { justify-content: center; width: 88px; height: 66px; margin-top: 0; padding: 4px 6px; overflow: hidden; font-size: 0.7rem; line-height: 1.25; }
+.wb-fr-face .bz-held-s { width: 100%; height: 100%; }
 .wb-glyph { display: inline-flex; align-items: center; justify-content: center; margin-top: 8px; width: 44px; height: 52px; border-radius: 6px; color: #fff; font-weight: 800; font-size: 1.1rem; }
 .wb-g-document { background: linear-gradient(135deg, #2b7cd3, #185abd); }
 .wb-g-sheet { background: linear-gradient(135deg, #21a366, #107c41); }

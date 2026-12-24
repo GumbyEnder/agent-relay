@@ -79,8 +79,8 @@ const route = (user: string, method: string, rest: string, body?: unknown, query
 const mode = (user: string, m: string) => db.query("INSERT INTO buzzy_privacy_mode (user_id, mode) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode", [user, m]);
 const shares = async (user: string) => (await db.query("SELECT * FROM buzzy_page_shares WHERE user_id = $1 ORDER BY created_at", [user])).rows as Array<Record<string, unknown>>;
 const tokenOf = (url: unknown) => String(url).replace("/buzzy/p/", "");
-// Everyone starts on Advocate (owner, 2026-11-28). A page can be shared from Advocate and from Open
-// (owner, 2026-12-23), never from Lockdown. The people in these tests chose Open, except where a
+// Everyone starts on Advocate (decided 2026-11-28). A page can be shared from Advocate and from Open
+// (decided 2026-12-23), never from Lockdown. The people in these tests chose Open, except where a
 // test says otherwise.
 for (const u of ["u1", "u2", "u4", "u5", "u6", "u7", "u8", "u9"]) await mode(u, "open");
 
@@ -260,7 +260,7 @@ await ok("Lockdown and the desktop app refuse, in plain words; Advocate and Open
   r = await route("u3", "POST", "", { board: "sess_m1", confirm: true });
   assert.equal(r.status, 409);
   assert.equal(r.body.code, "privacy_lockdown");
-  assert.match(String(r.body.error), /nothing leaves BeeZilla/);
+  assert.match(String(r.body.error), /pages are not shared/);
   assert.match(String(r.body.error), /Switch to Advocate/);
   assert.equal((await shares("u3")).length, 0, "nothing was made");
   await mode("u3", "open");
@@ -313,6 +313,18 @@ await ok("\"Who it serves\" never goes out with a link, not even with one made b
   const old = await readPublicPage(sql, token);
   assert.equal(old.status, 200);
   assert.ok(old.html.includes("Loose idea") && !old.html.includes("Moosomin"), "an older copy that holds it does not show it");
+});
+
+await ok("nor does \"How it works\", and neither it nor its lines are counted", async () => {
+  await saveBoard("u5", "talk", [card("h1", { kind: "trace", title: "How it works", body: "Looked up the Moosomin office" }), card("t1", { title: "Loose idea" }), card("t2", { title: "Second idea" })],
+    [{ id: "l1", from: "h1", to: "t1" }, { id: "l2", from: "t1", to: "t2" }]);
+  const pre = await route("u5", "GET", "preview", undefined, "board=talk");
+  assert.equal((pre.body.includes as Array<{ detail: string }>)[0]!.detail, "2 cards and 1 line between them");
+  assert.ok((pre.body.notIncluded as string[]).some((t) => /How it works/.test(t)), "the window says so");
+  const token = tokenOf(((await route("u5", "POST", "", { board: "talk", confirm: true })).body.share as { url: string }).url);
+  assert.ok(!/Moosomin|How it works/.test((await readPublicPage(sql, token)).html));
+  const kept = await db.query("SELECT snapshot::text AS t FROM buzzy_page_shares WHERE token = $1", [token]);
+  assert.ok(!/Moosomin|How it works/.test((kept.rows[0] as { t: string }).t), "nor is it in the copy that is kept");
 });
 
 await ok("a page too big to read is refused", async () => {

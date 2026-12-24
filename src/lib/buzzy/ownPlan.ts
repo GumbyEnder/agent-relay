@@ -1,10 +1,8 @@
 /**
  * What a person's own AI plan can spare, for advocateShare.ts.
  *
- * Owner, 2026-12-23 (issue #874): "they use often 100% of it with what they do. We kind of want to just
- * avoid doing any of this background stuff… They're going to run out earlier." "If they have $20 of
- * inference per month, then we're probably going to do nothing. It's not worth it." "Do they have anything
- * left at the end of the month?… if they have nothing left, then what can you do? You don't want to spend anything."
+ * Decided 2026-12-23 (issue #874): background work never takes what the person needs for their own. A small plan is
+ * left alone altogether, and of a bigger one only what would be left over when the month ends is used.
  *
  * With a key of their own nobody tells BeeZilla what the plan holds. So it goes by three things:
  *   - about how much they pay for it, if they said (never required). BeeZilla counts on the least of each step;

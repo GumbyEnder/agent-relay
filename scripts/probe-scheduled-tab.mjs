@@ -176,7 +176,7 @@ const phone = await page.evaluate(() => {
   return { tab: r ? { x: Math.round(r.x), right: Math.round(r.right), w: Math.round(r.width) } : null, sideways: document.scrollingElement.scrollWidth - innerWidth };
 });
 check("on a 390px phone the tab is on screen and nothing scrolls sideways", phone.tab && phone.tab.x >= 0 && phone.tab.right <= 390 && phone.sideways <= 1, JSON.stringify(phone));
-// The places are one line on a phone too; the rest is under More (owner, 2026-12-23).
+// The places are one line on a phone too; the rest is under More (decided 2026-12-23).
 const lines = await page.evaluate(() => {
   const items = () => [...document.querySelectorAll("#bzPlaces .bz-tabs > *, #bzPlaces .bz-places > *")].filter((n) => n.offsetParent);
   // Centres, not tops: More is a button beside the tabs.

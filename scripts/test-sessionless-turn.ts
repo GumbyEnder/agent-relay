@@ -124,10 +124,11 @@ check(
 // provider refused. All three are the turn that minted, so all three must carry the
 // id and do; nothing in the merged loop drops one. The count is 10 because the turn
 // grew three honest exits, not because the pin was loosened. BZ044 adds one more
-// honest exit, the "which picture?" answer for a 3D model: 11.
+// honest exit, the "which picture?" answer for a 3D model: 11. Live voice makes it 12: a
+// reply the person talked over ends the turn there, and carries the id too.
 check(
-  (body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length === 11,
-  "all 11 early returns after the mint carry the sessionId",
+  (body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length === 12,
+  "all 12 early returns after the mint carry the sessionId",
   String((body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length),
 );
 check(
@@ -201,8 +202,10 @@ check(
 // checked above.
 const scheduledAt = nitro.indexOf('"/api/buzzy/scheduled/run"');
 const scheduledBlock = nitro.slice(scheduledAt, scheduledAt + 2500);
+const scheduledRun = readFileSync(new URL("../src/lib/buzzy/scheduledRun.ts", import.meta.url), "utf8");
 check(
-  scheduledAt > -1 && scheduledBlock.includes("jobId: null") && scheduledBlock.includes("sessionId: null"),
+  scheduledAt > -1 && scheduledBlock.includes("runScheduledJob(sql, job, { turn: chatLoop })") &&
+    scheduledRun.includes("jobId: null") && scheduledRun.includes("sessionId: null"),
   "the scheduled run still calls chatLoop with neither id — it mints and runs straight to the draft",
 );
 

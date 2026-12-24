@@ -16,13 +16,14 @@
 import { randomBytes, randomInt } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import {
-  HIVE_BASE, HiveClient, HiveNo, LIMITS, NOTE_VALUES, counterHere, doorHere, doorTo, firstHoney, honeyIn, newMask, notesFor, notesToPayWith,
+  HIVE_BASE, HiveClient, HiveNo, LIMITS, NOTE_VALUES, counterHere, doorHere, doorTo, firstHoney, honeyIn, newMask, notesFor, notesToPayWith, nothingWaits,
   type Answer, type Change, type CounterDoor, type Mask, type PublicKey, type Resumable, type Token,
 } from "@/lib/hive/public";
 import { takeBack } from "./approvals";
 import { cloudUrl, isLocalRuntime } from "./cloudSync";
+import { restAgain } from "./hivePace";
 import { readMode } from "./openBoards";
-import { openSecret, sealSecret } from "./userKeys";
+import { canSeal, openSecret, sealSecret } from "./userKeys";
 
 // ── which Hive ───────────────────────────────────────────────────────────
 
@@ -32,6 +33,26 @@ export function hiveAddress(env: Env = process.env): string | null {
   const set = (env.BZ_HIVE_URL ?? "").trim().replace(/\/+$/, "");
   if (/^https:\/\//.test(set) || /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(set)) return set;
   return isLocalRuntime(env) ? cloudUrl(env) : null;
+}
+
+/**
+ * Why the Hive is closed here, or null when it is open. Everything that has to be remembered for it is kept
+ * sealed (userKeys.ts), so where nothing can be sealed nothing is fetched, asked or put up either.
+ */
+export function hiveClosed(): string | null {
+  if (canSeal()) return null;
+  return isLocalRuntime()
+    ? "The Hive is closed on this computer: BeeZilla couldn't make or read the file it locks your side of it with, so check that it may write in its own folder."
+    : "The Hive is closed on this server: it has no secret of its own to lock your side of it with, so whoever runs it has to set BZ_KEY_SEAL_SECRET and start it again.";
+}
+let toldWhy = false;
+/** As "unreachable", which everything here already waits for quietly; the words say what it really is, and the log says them once. */
+function closedNo(): HiveNo | null {
+  const why = hiveClosed();
+  if (!why) return null;
+  if (!toldWhy) console.warn("[advocate] " + why);
+  toldWhy = true;
+  return new HiveNo("unreachable", why, 0);
 }
 
 /** The counter, over the network: as this linked computer, or with a Hive key a person put in the settings. */
@@ -59,8 +80,8 @@ async function computerKey(sql: Sql, userId: string): Promise<string | null> {
 
 /**
  * The Hive, for one person. Every single request is checked before it leaves: in Lockdown none does,
- * however far something had got when Lockdown was chosen. `leaving` is the one exception, for taking
- * down what is up. `still` is for a round of the worker: once its turn is over it may not act any more.
+ * however far something had got when Lockdown was chosen, and none does where nothing can be sealed.
+ * `leaving` is the one exception, for taking down what is up. `still` is for a round of the worker: once its turn is over it may not act any more.
  */
 export function hiveFor(sql: Sql, userId: string, how: { leaving?: boolean; still?: () => Promise<boolean> } = {}): HiveClient {
   const at = hiveAddress();
@@ -68,6 +89,8 @@ export function hiveFor(sql: Sql, userId: string, how: { leaving?: boolean; stil
   const counter = at ? counterAt(at, () => computerKey(sql, userId)) : counterHere(sql, userId);
   const stop = async (): Promise<Answer | null> => {
     if (!how.leaving && (await readMode(sql, userId)).mode === "lockdown") return { status: 0, body: { ok: false, code: "lockdown", error: "Lockdown is on, so nothing goes to the Hive." } };
+    const closed = how.leaving ? null : closedNo();
+    if (closed) return { status: 0, body: { ok: false, code: closed.code, error: closed.message } };
     if (how.still && !(await how.still())) return { status: 0, body: { ok: false, code: "not_my_turn", error: "Another round took over." } };
     return null;
   };
@@ -77,7 +100,11 @@ export function hiveFor(sql: Sql, userId: string, how: { leaving?: boolean; stil
 // ── sealed things ────────────────────────────────────────────────────────
 
 const newId = (p: string) => p + randomBytes(12).toString("hex");
-const seal = (v: unknown) => sealSecret(JSON.stringify(v));
+function seal(v: unknown): string {
+  const closed = closedNo();
+  if (closed) throw closed;
+  return sealSecret(JSON.stringify(v));
+}
 function open<T>(sealed: string | null | undefined): T | null {
   const s = openSecret(sealed);
   if (!s) return null;
@@ -118,25 +145,24 @@ async function swapIn(sql: Sql, userId: string, gone: string, notes: Array<{ tok
 //
 // A pass says nothing about who has it. WHEN it was given out does: "this account got passes" and, a
 // second later, "a card went up" is a good guess at whose card it is, however blind the signature. So
-// passes are fetched ahead, a batch at a time, in a moment when nothing is spent (stockPasses), and a
-// new batch rests a while before the first of it is used.
+// passes are fetched ahead, a batch at a time, in a moment when nothing is spent (stockPasses; hivePace.ts says
+// when, for BeeZilla by itself), and a new batch rests a while before the first of it is used. A card takes
+// three, so the next batch comes while there are still some left.
 
 const PASSES_AT_ONCE = 10;
 const PASSES_LOW = 5;
 /** Minutes after which a new batch has surely rested. */
 export const REST_MOST = 7;
-/**
- * Nothing waits: a switch for tests, which can't sit through minutes and hours. Those waits keep people
- * apart from what they do on the Hive, so in a production build it does nothing, whatever is set there.
- */
-const nothingWaits = () => process.env.BZ_HIVE_BANK_AT_ONCE === "1" && process.env.NODE_ENV !== "production";
 const restMinutes = () => (nothingWaits() ? 0 : randomInt(2, REST_MOST));
 
-/** Get a batch of passes when few are left. For a moment when none is being spent. Answers how many came in. */
-export async function stockPasses(sql: Sql, userId: string, hive: HiveClient): Promise<number> {
+export async function fewPasses(sql: Sql, userId: string): Promise<boolean> {
   const had = await sql<{ n: number }>`
     SELECT count(*) AS n FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind = 'pass' AND created_at > now() - interval '25 days'`;
-  if (Number(had[0]?.n ?? 0) >= PASSES_LOW) return 0;
+  return Number(had[0]?.n ?? 0) < PASSES_LOW;
+}
+/** Get a batch of passes when few are left. For a moment when none is being spent. Answers how many came in. */
+export async function stockPasses(sql: Sql, userId: string, hive: HiveClient): Promise<number> {
+  if (!(await fewPasses(sql, userId))) return 0;
   const fresh = await hive.getPasses(PASSES_AT_ONCE);
   const waitMinutes = restMinutes();
   for (const t of fresh) await put(sql, userId, "pass", t, { waitMinutes });
@@ -216,12 +242,17 @@ async function finish(sql: Sql, userId: string, hive: HiveClient, id: string, p:
 }
 /** Refusals after which the same request can never work: nothing is waiting there any more. */
 const OVER = new Set(["used_before", "collected", "nothing_owed", "honey_used", "bad_honey", "no_talk", "not_enough_honey"]);
+/** Refusals that say the wallet let nothing out: switched off, or past what may leave it in a day or a month (hive/honeySwitch.ts). */
+const OVER_THE_MOST = new Set(["honey_day_over", "honey_month_over"]);
+export const NOT_DRAWN = new Set(["honey_off", ...OVER_THE_MOST]);
 /** One of the notes is no good: the others still are. */
 const BAD_NOTE = new Set(["honey_used", "bad_honey"]);
 /** A change that waited until its pass was no good any more: the notes still are. */
 const BAD_PASS = new Set(["bad_pass", "pass_used", "no_pass"]);
-/** Finish every money request that was sent and never answered. */
+/** Finish every money request that was sent and never answered. It is the first thing of a round, so a closed Hive ends the round here. */
 export async function settleMoney(sql: Sql, userId: string, hive = hiveFor(sql, userId)): Promise<number> {
+  const closed = closedNo();
+  if (closed) throw closed;
   const rows = await sql<{ id: string; sealed: string }>`
     SELECT id, sealed FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind = 'pending' ORDER BY created_at LIMIT 60`;
   let done = 0;
@@ -232,7 +263,7 @@ export async function settleMoney(sql: Sql, userId: string, hive = hiveFor(sql, 
       if (!(e instanceof HiveNo)) throw e;
       const sent = p.type === "change" ? p.r.honey : p.type === "bank" ? p.honey : [];
       if ((BAD_NOTE.has(e.code) && (sent.length > 1 || (p.type === "change" && sent.length))) || (p.type === "change" && BAD_PASS.has(e.code))) await sendHome(sql, userId, r.id, sent);
-      else if (OVER.has(e.code) && p.type !== "pay") await drop(sql, userId, r.id);
+      else if ((OVER.has(e.code) && p.type !== "pay") || (NOT_DRAWN.has(e.code) && p.type === "draw")) await drop(sql, userId, r.id);
     }
   }
   return done;
@@ -302,9 +333,9 @@ async function gather(sql: Sql, userId: string, hive: HiveClient, amount: number
         await swapIn(sql, userId, pending, got.map((token, i) => ({ token, worth: notesToPayWith(drops)[i]! })), "float");
         break;
       } catch (e) {
-        if (!(e instanceof HiveNo && e.code === "not_enough_honey")) throw e;
-        if (pending) await drop(sql, userId, pending);
-        if (drops === need) throw e;
+        // Nothing left the wallet, so there is nothing to finish later.
+        if (pending && e instanceof HiveNo && (e.code === "not_enough_honey" || NOT_DRAWN.has(e.code))) await drop(sql, userId, pending);
+        if (!(e instanceof HiveNo && (e.code === "not_enough_honey" || OVER_THE_MOST.has(e.code))) || drops === need) throw e;
       }
     }
     notes = await held(sql, userId);
@@ -359,7 +390,7 @@ export async function payIn(sql: Sql, userId: string, hive: HiveClient, mask: Ma
     if (!(e instanceof HiveNo)) throw e;
     // The earlier try did arrive, or another round was a moment faster: settleMoney finds out whose notes they were.
     if (e.code === "nothing_to_put") { await sendHome(sql, userId, id, honey.map((h) => h.token)); return hive.talk(mask, talk); }
-    if (BAD_NOTE.has(e.code) || e.code === "wrong_amount") await sendHome(sql, userId, id, honey.map((h) => h.token));
+    if (BAD_NOTE.has(e.code) || e.code === "wrong_amount" || e.code === "honey_off") await sendHome(sql, userId, id, honey.map((h) => h.token));
     throw e;
   }
 }
@@ -444,7 +475,8 @@ export async function cardIsDown(sql: Sql, userId: string, g: { id: string; card
   return false;
 }
 /**
- * Take down everything of a person's on the Hive: on Lockdown, and before an account is deleted. What
+ * Take down everything of a person's on the Hive, at once: on Lockdown, and before an account is deleted. (That these things
+ * went together is not what others see: hive/server.ts.) What
  * can't be reached now stays written down, so the next try takes it down (and a card runs out by itself).
  * Something agreed that hasn't changed hands yet is called off: what they had put in would otherwise go to a stranger the moment that one
  * pays, although it was said that everything of theirs is off the Hive. What they paid in can be collected when they are back.
@@ -457,6 +489,7 @@ export async function leaveTheHive(sql: Sql, userId: string): Promise<number> {
   for (const g of goals) {
     if (!(await cardIsDown(sql, userId, g, hive))) continue;
     if (g.card) down += 1;
+    await restAgain(sql, userId, [g.id]);
   }
   const talks = await sql<{ id: string; mask: string; approval_id: string | null }>`SELECT id, mask, approval_id FROM buzzy_advocate_talks WHERE user_id = ${userId} AND state IN ('talking', 'asking')`;
   await takeBack(sql, userId, talks.map((t) => t.approval_id), "That talk is over, so there is nothing to answer any more.");
@@ -465,7 +498,7 @@ export async function leaveTheHive(sql: Sql, userId: string): Promise<number> {
     if (mask) {
       try {
         const id = t.id.startsWith("new_") ? (await hive.mine(mask)).talks[0]?.id : t.id;
-        if (id) await hive.close(mask, id);
+        if (id) await hive.leave(mask, id);
       } catch (e) {
         if (!(e instanceof HiveNo)) throw e;
         if (!GONE.has(e.code)) continue;

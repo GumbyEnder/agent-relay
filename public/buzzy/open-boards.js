@@ -600,7 +600,7 @@
     }
 
     // ── Section 4: from your business ───────────────────────────────────
-    // "share with my business" (owner, 2026-12-23): each board under its owner's own name.
+    // Boards shared with the business (decided 2026-12-23): each board under its owner's own name.
     function businessSection(list) {
       var sec = make("section", "obd-sec");
       sec.setAttribute("aria-labelledby", "obdHBiz");

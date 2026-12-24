@@ -18,6 +18,7 @@ import type { H3Event } from "h3";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { openpanelClientId } from "@/lib/analytics-id";
+import { askAnalytics } from "./pageAnalytics";
 
 /**
  * Product analytics for the static pages.
@@ -32,6 +33,10 @@ import { openpanelClientId } from "@/lib/analytics-id";
  * trusted to keep their own copy honest. The shim is OpenPanel's documented
  * script-tag snippet verbatim — the queue-proxy shape matters, since op1.js drains
  * whatever window.op.q already holds before it initialises.
+ *
+ * Who gets it: pageAnalytics.ts. `filter` is OpenPanel's own option, asked before every
+ * event it sends: a page that was already open when Lockdown was switched on (privacy.js
+ * writes "bz.privacy", in this tab or another) stops counting from that moment.
  */
 const opSnippet = (host: string | undefined) =>
   [
@@ -45,7 +50,7 @@ const opSnippet = (host: string | undefined) =>
     // op, and keep the IIFE so a throw cannot take the page's later scripts with it.
     "(function(){",
     "if(typeof window.op!=='function'){window.op=function(){var n=[];return new Proxy(function(){arguments.length&&n.push([].slice.call(arguments))},{get:function(t,r){return\"q\"===r?n:function(){n.push([r].concat([].slice.call(arguments)))}} ,has:function(t,r){return\"q\"===r}}) }();}",
-    `try{window.op('init',{clientId:'${openpanelClientId(host)}',trackScreenViews:true,trackOutgoingLinks:false,trackAttributes:true});}catch(err){if(window.console)console.warn('[analytics] op init skipped:',err&&err.message);}`,
+    `try{window.op('init',{clientId:'${openpanelClientId(host)}',trackScreenViews:true,trackOutgoingLinks:false,trackAttributes:true,filter:function(){try{return localStorage.getItem('bz.privacy')!=='lockdown'}catch(e){return true}}});}catch(err){if(window.console)console.warn('[analytics] op init skipped:',err&&err.message);}`,
     "})();",
     "</script>",
     '<script src="https://openpanel.dev/op1.js" defer async></script>',
@@ -155,13 +160,50 @@ async function signedIn(event: H3Event): Promise<string | null> {
 }
 
 /** Is this somebody to take through getting started? A slow or failed answer is no: nobody waits for it. */
-async function newHere(userId: string): Promise<boolean> {
+async function newHere(userId: string, ms = SESSION_CHECK_MS): Promise<boolean> {
   try {
     const [{ isNewHere }, { getSql }] = await Promise.all([import("./gettingStarted"), import("@/lib/db")]);
-    return (await answerWithin(getSql().then((sql) => isNewHere(sql, userId)), SESSION_CHECK_MS)) === true;
+    return (await answerWithin(getSql().then((sql) => isNewHere(sql, userId)), ms)) === true;
   } catch {
     return false;
   }
+}
+
+const isLocalApp = () => (process.env.BZ_RUNTIME ?? "").trim().toLowerCase() === "local";
+
+/**
+ * The app on a computer has no sign-in page to send somebody on from: its window opens Talk, and signs every
+ * request with a header instead of a cookie. So there Talk itself asks, where BZ_SETUP_FIRST_VISIT=1. The very
+ * first open is also when the app's database is made, which takes longer than a visit to the website may.
+ */
+const APP_FIRST_OPEN_MS = 20_000;
+async function newInTheApp(event: H3Event): Promise<boolean> {
+  if (!isLocalApp() || (process.env.BZ_SETUP_FIRST_VISIT ?? "").trim() !== "1") return false;
+  if (getHeader(event, "x-bz-shell") || !getHeader(event, "authorization")) return false;
+  try {
+    const { getSessionUserFromHeaders } = await import("@/lib/auth/verify.server");
+    const user = await answerWithin(getSessionUserFromHeaders(event.req.headers), APP_FIRST_OPEN_MS);
+    return !!user && (await newHere(user.id, APP_FIRST_OPEN_MS));
+  } catch {
+    return false;
+  }
+}
+
+/** How long a page waits for "may this view be counted?" Longer than this, and it is not counted. */
+const ANALYTICS_CHECK_MS = 300;
+
+async function wantsAnalytics(event: H3Event): Promise<boolean> {
+  const answer = askAnalytics({ local: isLocalApp(), cookie: getHeader(event, "cookie") }, {
+    userId: async () => {
+      const { getSessionUserFromHeaders } = await import("@/lib/auth/verify.server");
+      return (await getSessionUserFromHeaders(event.req.headers))?.id ?? null;
+    },
+    inLockdown: async (userId) => {
+      const [{ getSql }, { lockdownNow }] = await Promise.all([import("@/lib/db"), import("./lockdown")]);
+      return lockdownNow(await getSql(), userId);
+    },
+  });
+  return (await answerWithin(answer, ANALYTICS_CHECK_MS)) === true;
 }
 
 /**
@@ -173,7 +215,7 @@ let cloudPullerAsked = false;
 function startCloudPuller(): void {
   if (cloudPullerAsked) return;
   cloudPullerAsked = true;
-  if ((process.env.BZ_RUNTIME ?? "").trim().toLowerCase() !== "local") return;
+  if (!isLocalApp()) return;
   void import("./cloudSyncLocal").then((m) => m.ensureCloudPuller()).catch((e) => {
     cloudPullerAsked = false;
     console.warn("[cloud-sync] could not start:", e instanceof Error ? e.message : e);
@@ -304,6 +346,10 @@ export default defineEventHandler(async (event) => {
     }
   }
 
+  if (name === "talk" && (await newInTheApp(event))) {
+    return new Response(null, { status: 302, headers: { location: FIRST_HOME, "cache-control": "no-store" } });
+  }
+
   // `/buzzy/library` is the Library (documents vault) view of the app shell and
   // has its own file now: a `public/buzzy/index.html` was answered by Nitro's
   // static handler for `/buzzy/`, which is exactly the 200-with-a-JS-redirect
@@ -403,7 +449,7 @@ export default defineEventHandler(async (event) => {
   }
   // Analytics rides the same serve-time seam as nav.js, and is skipped when the
   // page already carries the snippet so a double-include cannot double-count.
-  if (!containsDeviceCode && !page.includes("openpanel.dev/op1.js")) {
+  if (!containsDeviceCode && !page.includes("openpanel.dev/op1.js") && (await wantsAnalytics(event))) {
     const at = page.lastIndexOf("</body>");
     // Host, not the build: this one process answers beezilla.net and
     // app.devboards.ai, and only the request knows which project it is.

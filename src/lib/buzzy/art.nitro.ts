@@ -180,7 +180,7 @@ export default defineEventHandler(async (event) => {
     privacy = pm[0]?.mode ?? "";
   } catch { privacy = null; }
   if (privacy === null) {
-    return json(503, { error: "BeeZilla can't read your privacy setting right now, and nothing leaves it until it can. Try again in a moment.", code: "privacy_unknown" });
+    return json(503, { error: "BeeZilla can't read your privacy setting right now, so this is off until it can. Try again in a moment.", code: "privacy_unknown" });
   }
   if (privacy === "lockdown") {
     return json(403, {

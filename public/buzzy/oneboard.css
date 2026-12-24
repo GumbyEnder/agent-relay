@@ -269,6 +269,8 @@ a.ob-item { text-decoration: none; }
 .talk-icon svg { width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .talk-icon:hover, .talk-icon[aria-expanded="true"] { background: #1a1a1a; color: var(--bzag-text, var(--bz-accent)); border-color: var(--bz-accent); }
 .talk-icon:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; }
+/* Live voice on: filled with the accent, so the open microphone is never a guess. */
+.talk-live[aria-pressed="true"], .talk-live[aria-pressed="true"]:hover { background: var(--bz-accent); border-color: var(--bz-accent); color: #141414; }
 
 /* Only the open shared Idea Board. The original Talk bar goes back to its
    compact layout when folded. Keep the input clear even with the agents rail. */
@@ -292,7 +294,7 @@ a.ob-item { text-decoration: none; }
   min-height: 0;
   min-width: 0;
 }
-/* The privacy mode is one main setting, not a button on each board (owner, 2026-12-23): it waits in
+/* The privacy mode is one main setting, not a button on each board (decided 2026-12-23): it waits in
    the Talk bar until the board is folded away. On the board: the paper clip and Share. */
 #obBoard .wb-dock .talk-extras { display: none; }
 #obBoard .wb-near { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }

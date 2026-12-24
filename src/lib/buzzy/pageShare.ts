@@ -26,7 +26,7 @@
  * when someone opens the link, so what is public is what the window listed; later changes
  * stay private until they choose Update. Left out, and said so in the window: pictures,
  * music, 3D models, files and drawings (only their names show), the Memory and the Library,
- * the "Who it serves" card, and anything about the account.
+ * the "Who it serves" and "How it works" cards, and anything about the account.
  *
  * The "Block searches" tick is on unless the request says `searchBlocked: false`. While it
  * is on the page is served `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet` and says
@@ -35,15 +35,13 @@
  *
  * Privacy modes keep their word: Lockdown ("goes the extra mile to protect your data") refuses
  * and says how to switch. In Advocate and Open one page can be shared, always after the question
- * (owner, 2026-12-23: "We should allow people to share individual boards instead of having advocate
- * locked down and open on the board… share with my business, share with the world, share via link,
- * those should all be open"; until then only Open could). The desktop app has no public address, so it refuses too. Nobody has a
- * row until they choose, and then the mode is Advocate (openBoards.ts DEFAULT_MODE).
+ * (decided 2026-12-23; until then only Open could). The desktop app has no public address, so it
+ * refuses too. Nobody has a row until they choose, and then the mode is Advocate (openBoards.ts DEFAULT_MODE).
  */
 import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { getWhiteboard, ownsBoard, SCRATCH_BOARD } from "./whiteboards";
-import { CONSUMER_HOST_LABEL, DEFAULT_MODE, staysPrivate } from "./openBoards";
+import { CONSUMER_HOST_LABEL, readMode, staysPrivate } from "./openBoards";
 
 /** Live links one person may hold at once: a public host is not free storage. */
 export const MAX_LIVE_SHARES = 20;
@@ -82,7 +80,7 @@ export interface IncludeLine { key: "board" | "conversation"; label: string; det
 export const NOT_INCLUDED = [
   "pictures, music, 3D models, files and drawings (only their names show)",
   "your Memory and your Library",
-  "the “Who it serves” card",
+  "the “Who it serves” and “How it works” cards",
   "your account details",
 ];
 
@@ -130,9 +128,9 @@ export async function buildSnapshot(sql: Sql, userId: string, boardId: string, n
   }
   const stored = await getWhiteboard(sql, userId, boardId);
   const raw = (stored?.state?.cards ?? []).filter((c) => !staysPrivate(c));
-  const lines = stored?.state?.links ?? [];
   const titleOf = new Map<string, string>();
   for (const c of raw) titleOf.set(String(c.id), clip(c.title, 200));
+  const lines = (stored?.state?.links ?? []).filter((l) => titleOf.has(String(l.from)) && titleOf.has(String(l.to)));
   const cards: SharedCard[] = raw.slice(0, MAX_CARDS)
     .map((c) => {
       const id = String(c.id);
@@ -196,10 +194,12 @@ export async function mayShare(sql: Sql, userId: string, env: Record<string, str
   if (local) {
     return { ok: false, code: "not_available_here", error: `Sharing a page works on ${CONSUMER_HOST_LABEL}. The desktop app has no public address to share from.` };
   }
-  const rows = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${userId} LIMIT 1`;
-  const mode = rows[0]?.mode ?? DEFAULT_MODE;
+  let mode;
+  try { ({ mode } = await readMode(sql, userId)); } catch {
+    return { ok: false, code: "mode_unread", error: "Your privacy setting can't be read right now, so nothing new is shared. Try again in a moment." };
+  }
   if (mode === "lockdown") {
-    return { ok: false, code: "privacy_lockdown", error: "Privacy is set to Lockdown, so nothing leaves BeeZilla. Switch to Advocate (the privacy button on the Talk bar) if you want to share this page." };
+    return { ok: false, code: "privacy_lockdown", error: "Lockdown is on, so pages are not shared. Switch to Advocate (the privacy button on the Talk bar) if you want to share this page." };
   }
   return { ok: true };
 }
@@ -310,6 +310,12 @@ export async function pageShareRoute(
             snapshot = EXCLUDED.snapshot, bytes = EXCLUDED.bytes, updated_at = now()
       RETURNING id, token, search_blocked, created_at, updated_at, title, board_id, (xmax = 0) AS created`;
     const row = rows[0]!;
+    // Lockdown may have been chosen on another screen at this very moment. It wins (openBoards.ts setMode).
+    const after = await mayShare(sql, userId, env);
+    if (!after.ok) {
+      await sql`UPDATE buzzy_page_shares SET revoked_at = now(), snapshot = '{}'::jsonb, bytes = 0 WHERE id = ${row.id} AND user_id = ${userId}`;
+      return reply(409, { ok: false, error: after.error, code: after.code });
+    }
     return reply(row.created ? 201 : 200, {
       ok: true,
       created: row.created === true,
@@ -394,7 +400,7 @@ function shell(title: string, searchBlocked: boolean, inner: string): string {
 
 /** A shared page as HTML. Every word from the person goes through esc(); links are web addresses only. */
 export function renderSharedPage(s: PageSnapshot, searchBlocked: boolean): string {
-  // Copies made before 23 December 2026 can still hold it: it is not drawn either.
+  // Copies made before 24 December 2026 can still hold what stays private: it is not drawn either.
   const cards = s.cards.filter((c) => !staysPrivate(c)).map((c) =>
     '<li class="card">' +
     `<span class="kind">${esc(c.kind)}</span>` +

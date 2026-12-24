@@ -8,6 +8,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 delete process.env.DATABASE_URL;
+process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
 const { getSql, getPglite } = await import("../src/lib/db");
 const A = await import("../src/lib/buzzy/approvals");
 const { HiveNo, LIMITS } = await import("../src/lib/hive/public");
@@ -90,15 +91,16 @@ const all = A.CATEGORIES.flatMap((c) => (["ask", "auto", "never", undefined] as 
   Array.from({ length: 10 }, (_, upTo) => Array.from({ length: 10 }, (_v, i) => ({ c, rule, upTo, risk: i + 1, says: A.decide(rule ? { [c.id]: rule } : {}, upTo, c.id, i + 1) }))).flat()));
 check("private things are never approved by a standing answer: not one of 400 ways", all.filter((x) => x.c.locked).length === 400 && all.every((x) => !x.c.locked || x.says !== "approved"));
 check("Never always refuses, and nothing else does", all.every((x) => (x.rule === "never") === (x.says === "refused")));
+check("and no number covers paying, a board or a file: only Always yes to that very kind", all.filter((x) => x.c.own).length === 1200 && all.every((x) => !x.c.own || (x.says === "approved") === (x.rule === "auto")));
 check("nothing goes ahead without Always yes or 'fine up to'", all.every((x) => x.says !== "approved" || x.rule === "auto" || x.risk <= x.upTo));
 
 // ── a question ───────────────────────────────────────────────────────────
 const ANA = someone("ana");
-const first = await ask(ANA, { category: "ask_hive", honey: 40, leaves: [{ label: "Title", text: "A faster way to make weekly sales infographics" }, { label: "What it says", text: "One page a week.\nTakes two hours now." }] });
+const first = await ask(ANA, { category: "ask_hive", leaves: [{ label: "Title", text: "A faster way to make weekly sales infographics" }, { label: "What it says", text: "One page a week.\nTakes two hours now." }] });
 check("what nothing covers waits", first.state === "waiting" && /^ask_[a-f0-9]{24}$/.test(first.id));
 const seen = (await A.askById(sql, ANA, first.id))!;
 check("the question has the shape the manual gives it", Object.keys(seen).join() === "id,category,kind,risk,riskWord,riskSays,title,why,leaves,honey,honeySays,yes,no,remembers,status,by,outcome,createdAt,decidedAt", Object.keys(seen));
-check("it says what it is, how risky, and why", seen.kind === "Say on the Hive what you need" && seen.risk === 3 && seen.riskWord === "very low risk" && seen.riskSays === "strangers read these words. Your name isn't on them" && seen.why === "You make logos quickly." && seen.honey === 40);
+check("it says what it is, how risky, and why", seen.kind === "Say on the Hive what you need" && seen.risk === 3 && seen.riskWord === "very low risk" && seen.riskSays === "strangers read these words. Your name isn't on them" && seen.why === "You make logos quickly." && seen.honey === 0);
 check("it shows every word that would leave, as it is", isDeepStrictEqual(seen.leaves, [{ label: "Title", text: "A faster way to make weekly sales infographics" }, { label: "What it says", text: "One page a week.\nTakes two hours now." }]), seen.leaves);
 check("nobody answered it, and nothing was done", seen.status === "waiting" && seen.by === null && seen.decidedAt === null && seen.outcome === "" && !Number.isNaN(Date.parse(seen.createdAt)) && !didFor(ANA).length);
 check("it has two buttons when nobody named them", seen.yes === "Yes" && seen.no === "No thanks");
@@ -127,7 +129,7 @@ await throws("a payment says how much", /says how much/, () => ask(ANA, { catego
 await throws("in whole Honey Drops", /whole number/, () => ask(ANA, { category: "spend_honey", honey: 1.5 }));
 await throws("not fewer than none", /whole number/, () => ask(ANA, { honey: -5 }));
 await throws("and not more than the Hive moves", /whole number/, () => ask(ANA, { category: "spend_honey", honey: LIMITS.honey + 1 }));
-await throws("a price can't hide under 'free'", /isn't free/, () => ask(ANA, { category: "take_free", honey: 5 }));
+await throws("a price can't hide under 'free', or under any other kind", /is spend_honey/, () => ask(ANA, { category: "take_free", honey: 5 }));
 await throws("a risk is on the scale", /1 to 10/, () => ask(ANA, { risk: 11 }));
 await throws("a question carries only so much", /too much to keep/, () => ask(ANA, { data: { text: "d".repeat(1_100_000) } }));
 await throws("nobody asks from inside a transaction, because a yes may be carried out at once", /outside a transaction/, () => sql.transaction!((tx) => A.askFirst(tx, ANA, q())));
@@ -166,8 +168,7 @@ const refusedAgain = await ask(CAT, { category: "swap", dedupe: "swap:1" });
 check("asking the same again doesn't fill their list with noes", refusedAgain.state === "refused" && refusedAgain.id === refused.id && (await rows(CAT)) === count);
 check("something else of that kind is written down on its own", (await ask(CAT, { category: "swap", dedupe: "swap:2" })).id !== refused.id && (await ask(CAT, { category: "swap", title: "Swap A?" })).id !== (await ask(CAT, { category: "swap", title: "Swap B?" })).id);
 await settings(CAT, { upTo: 4 });
-check("'fine up to 4' pays 10 Honey Drops without asking", (await ask(CAT, { category: "spend_honey", honey: 10 })).state === "approved");
-check("and asks about 11", (await ask(CAT, { category: "spend_honey", honey: 11 })).state === "waiting");
+check("'fine up to 4' does what risks 4 without asking, and still asks about a payment that does", (await ask(CAT, { category: "set_up" })).state === "approved" && (await ask(CAT, { category: "spend_honey", honey: 10 })).state === "waiting");
 {
   // A standing yes to paying has an end. Without one, something that fits and is dear could empty a wallet in a minute.
   const PAM = someone("pam");
@@ -183,7 +184,7 @@ check("and asks about 11", (await ask(CAT, { category: "spend_honey", honey: 11 
   check("the manual and the settings name the same numbers", new RegExp(`good for ${A.STANDING_HONEY.once} Honey Drops at once and ${A.STANDING_HONEY.month} in 30 days`).test(manual) && A.CATEGORIES.find((c) => c.id === "spend_honey")!.says.includes(`${A.STANDING_HONEY.once} at once and ${A.STANDING_HONEY.month} in 30 days`));
 }
 await settings(CAT, { upTo: 9 });
-check("private things are asked about even with everything on", (await ask(CAT, { category: "personal" })).state === "waiting" && (await ask(CAT, { category: "send_file" })).state === "approved");
+check("private things are asked about even with everything on", (await ask(CAT, { category: "personal" })).state === "waiting" && (await ask(CAT, { category: "look_web" })).state === "approved");
 await sql`INSERT INTO buzzy_approval_rules (user_id, category, rule) VALUES (${CAT}, 'personal', 'auto')`;
 check("even if the table says otherwise", (await ask(CAT, { category: "personal", risk: 10 })).state === "waiting" && (await ruleFor(CAT, "personal")) === "ask");
 
@@ -197,7 +198,7 @@ check("yes does it, and says what came of it", webYes.status === 200 && webYes.o
 const got = didFor(DAN)[0]!;
 check("the handler gets what was kept for it, as it was", isDeepStrictEqual(got.data, { ...deep, zero: "ab", half: "c" }), got.data);
 check("and the question, already said yes to", got.ask.id === web.id && got.ask.status === "approved" && got.ask.by === "you");
-check("the owner's rule: that yes is a yes to the next one like it", webYes.rule?.category === "look_web" && webYes.rule.rule === "auto" && (await ruleFor(DAN, "look_web")) === "auto" && (await ask(DAN, { category: "look_web" })).state === "approved");
+check("at a low risk that yes is a yes to the next one like it", webYes.rule?.category === "look_web" && webYes.rule.rule === "auto" && (await ruleFor(DAN, "look_web")) === "auto" && (await ask(DAN, { category: "look_web" })).state === "approved");
 const look1 = await ask(DAN, { category: "look" });
 const lookOnce = await answer(DAN, look1.id, "once");
 check("just this once is once", lookOnce.ask!.status === "done" && !lookOnce.rule && (await ruleFor(DAN, "look")) === "ask" && (await ask(DAN, { category: "look" })).state === "waiting");
@@ -380,8 +381,8 @@ check("eight more at once: still thirty, and the riskier ones are still there", 
 const NED = someone("ned");
 const empty = await call(NED, "GET", "");
 const start = empty.body as unknown as Page;
-check("the page gets everything it shows", empty.status === 200 && Object.keys(start).join() === "ok,waiting,done,rules,upTo,scale" && start.ok && !start.waiting.length && !start.done.length && start.upTo === 0, Object.keys(start));
-check("every kind that can come up, asking about each to begin with", start.rules.map((r) => r.category).join() === A.CATEGORIES.filter((c) => c.live).map((c) => c.id).join() && start.rules.every((r) => r.rule === "ask" && Object.keys(r).join() === "category,label,says,risk,rule,locked,covers" && !!r.covers === (r.category === "spend_honey")) && !start.rules.some((r) => r.locked));
+check("the page gets everything it shows", empty.status === 200 && Object.keys(start).join() === "ok,waiting,done,rules,upTo,honeyOff,scale" && start.ok && !start.waiting.length && !start.done.length && start.upTo === 0, Object.keys(start));
+check("every kind that can come up, asking about each to begin with", start.rules.map((r) => r.category).join() === A.CATEGORIES.filter((c) => c.live).map((c) => c.id).join() && start.rules.every((r) => r.rule === "ask" && Object.keys(r).join() === "category,label,says,risk,rule,locked,own,covers" && !!r.covers === (r.category === "spend_honey")) && !start.rules.some((r) => r.locked));
 check("paying shows its range, the others their number", start.rules.find((r) => r.category === "spend_honey")!.risk === "4–7" && start.rules.find((r) => r.category === "security_check")!.risk === "2" && start.rules.find((r) => r.category === "swap")!.risk === "6");
 check("and what the numbers mean", start.scale.words[1] === "harmless" && start.scale.words[10] === "private" && Object.keys(start.scale.words).length === 10 && start.scale.says.length > 20 && JSON.stringify(start.scale) === JSON.stringify(JSON.parse(JSON.stringify(start.scale))));
 check("nothing to bring up", JSON.stringify((await call(NED, "GET", "next")).body) === JSON.stringify({ ok: true, ask: null, waiting: 0, came: null }));
@@ -398,7 +399,7 @@ const lastThirty = (await page(NED)).done;
 check("and only the last thirty", lastThirty.length === 30 && lastThirty[0]!.title === "Offer 30" && lastThirty[29]!.title === "Offer 1");
 
 const set = await settings(NED, { category: "look_web", rule: "never" });
-check("a standing answer can be set, and the list comes back", set.status === 200 && Object.keys(set.body).join() === "ok,rules,upTo" && (set.body as unknown as Page).rules.find((r) => r.category === "look_web")!.rule === "never");
+check("a standing answer can be set, and the list comes back", set.status === 200 && Object.keys(set.body).join() === "ok,rules,upTo,honeyOff" && (set.body as unknown as Page).rules.find((r) => r.category === "look_web")!.rule === "never");
 check("and taken back", ((await settings(NED, { category: "look_web", rule: "ask" })).body as unknown as Page).rules.find((r) => r.category === "look_web")!.rule === "ask");
 check("'fine up to' goes from 0 to 9", ((await settings(NED, { upTo: 9 })).body as unknown as Page).upTo === 9 && ((await settings(NED, { upTo: 0 })).body as unknown as Page).upTo === 0);
 const twoInOne = (await settings(NED, { category: "swap", rule: "auto", upTo: 3 })).body as unknown as Page;

@@ -8,6 +8,7 @@
  */
 import { readFileSync } from "node:fs";
 delete process.env.DATABASE_URL;
+process.env.BZ_KEY_SEAL_SECRET = "only-for-this-test-0123456789abcdef"; // what is kept is sealed with it. Without one: test-sweep-hive-no-secret.ts
 const { standIn } = await import("./hive-stand-in");
 const model = await standIn();
 Object.assign(process.env, { BZ_CHAT_BASE_URL: model.url, BZ_CHAT_KEY: "k", BZ_CHAT_MODEL: "stand-in", BZ_DEFAULT_PLAN: "pro", BZ_ADVOCATE_PATIENCE_MINUTES: "0", BZ_HIVE_BANK_AT_ONCE: "1" });
@@ -61,7 +62,7 @@ const ana = await person();
 await round(ana.id);
 const [q1] = await asks(ana.id);
 check("the Hive had nothing, so it asks if it may search the web", q1?.category === "look_web" && /May I search the web for this: “Weekly sales infographics, faster”\?/.test(q1.title), q1);
-check("a very low risk, said in the owner's scale", q1?.risk === 3 && q1.riskWord === "very low risk" && /search engine sees/.test(q1.riskSays), q1);
+check("a very low risk, said in the scale of 1 to 10", q1?.risk === 3 && q1.riskWord === "very low risk" && /search engine sees/.test(q1.riskSays), q1);
 check("with the exact words a search engine would see", q1?.leaves.length === 1 && q1.leaves[0]!.label === "What the search engine would see" && q1.leaves[0]!.text === "how to make a simple weekly sales infographic", q1?.leaves);
 check("and what happens next", /read the best few pages/.test(q1!.why) && /ask you before I use it/.test(q1!.why));
 check("nothing was searched yet", searched.length === 0 && read.length === 0);

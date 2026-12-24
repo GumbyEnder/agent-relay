@@ -10,8 +10,8 @@
  *
  * Where it comes from: the owner's message of 2026-12-16 (word for word in
  * docs/decisions/a-video-book-from-an-idea.md); the rules and review notes of the owner's own
- * video-book productions (CreedofChampions/video-book-creation, its anonymized feedback ledger of
- * 223 items and the production rules behind it, kept private; distilled here without names, books
+ * video-book productions (kept in a private repository: an anonymized feedback ledger of
+ * 223 items and the production rules behind it; distilled here without names, books
  * or brands); and 151 searches on December 2026 practice (docs/beezilla/VIDEO-BOOK.md, "Research").
  */
 

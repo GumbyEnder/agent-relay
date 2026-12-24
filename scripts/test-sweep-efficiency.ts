@@ -5,10 +5,11 @@
  * Run: npx tsx scripts/test-sweep-efficiency.ts
  */
 delete process.env.DATABASE_URL;
+process.env.BZ_KEY_SEAL_SECRET = "only-for-this-test-0123456789abcdef"; // what is kept is sealed with it. Without one: test-sweep-hive-no-secret.ts
 const { standIn } = await import("./hive-stand-in");
 const model = await standIn();
 Object.assign(process.env, {
-  BZ_CHAT_BASE_URL: model.url, BZ_CHAT_KEY: "k", BZ_CHAT_MODEL: "stand-in", BZ_DEFAULT_PLAN: "pro", BZ_ADVOCATE_PATIENCE_MINUTES: "0", BZ_HIVE_BANK_AT_ONCE: "1",
+  BZ_KEY_SEAL_SECRET: "test-only-seal-secret-for-efficiency", BZ_CHAT_BASE_URL: model.url, BZ_CHAT_KEY: "k", BZ_CHAT_MODEL: "stand-in", BZ_DEFAULT_PLAN: "pro", BZ_ADVOCATE_PATIENCE_MINUTES: "0", BZ_HIVE_BANK_AT_ONCE: "1",
 });
 const { getSql, getPglite } = await import("../src/lib/db");
 const A = await import("../src/lib/buzzy/advocate");
@@ -91,6 +92,29 @@ const look = async (who: string) => { await round(who); return { says: (await la
   const r = await look(who);
   check("private conversations are left out", r.says.length === 0 && r.asks.length === 0, r);
 }
+// Whole conversations at a time, as Opportunities does: one private thing anywhere in one and none of it is counted.
+for (const [what, add] of [
+  ["a line of theirs", (who: string, s: string) => sql`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${who}, ${s}, 'user', 'I was diagnosed with diabetes last week')`],
+  ["something the rules only suspect", (who: string, s: string) => sql`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${who}, ${s}, 'user', 'the lump is bigger')`],
+  ["an answer", (who: string, s: string) => sql`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${who}, ${s}, 'assistant', 'Here is what the insulin does')`],
+  ["the end of a long message", (who: string, s: string) => sql`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${who}, ${s}, 'user', ${"Make the infographic bigger. ".repeat(60) + "I was diagnosed with diabetes last week"})`],
+  ["something older than the numbers", (who: string, s: string) => sql`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content, created_at) VALUES (${who}, ${s}, 'user', 'I was diagnosed with diabetes last week', now() - interval '80 days')`],
+  ["its board", (who: string, s: string) => sql`INSERT INTO buzzy_whiteboards (user_id, session_id, state, card_count) VALUES (${who}, ${s}, ${JSON.stringify({ v: 2, cards: [{ id: "c", kind: "note", title: "Insulin", body: "Blood sugar chart" }], links: [] })}::jsonb, 1)`],
+  ["a paper in it", (who: string, s: string) => sql`INSERT INTO buzzy_papers (id, user_id, company_id, session_id, filename, body) VALUES (${"pp_" + s}, ${who}, '', ${s}, 'scan.pdf', 'I was diagnosed with diabetes last week')`],
+] as const) {
+  const who = await person(`pam_${what.replace(/\W/g, "")}`, "Pam Rossi");
+  for (const [i, d] of [3, 9, 20].entries()) await talk(who, String(i), d, CHANGES);
+  await add(who, `sess_${who}_1`);
+  const r = await look(who);
+  check(`${what}: that whole conversation doesn't count, and two are not enough`, r.says.length === 0 && r.asks.length === 0, r);
+}
+{
+  const who = await person("quin_4009", "Quin Abara");
+  // More conversations than are looked at in one go, each of them still counted.
+  for (let i = 0; i < 31; i += 1) await talk(who, String(i), i + 1, i % 2 ? CHANGES : ["My wife and I are separating."]);
+  const r = await look(who);
+  check("and every conversation about work still does", r.says.length === 1 && r.says[0]!.includes("asked for an infographic 15 times, and for changes to them 45 times"), r);
+}
 {
   const who = await person("kim_4004", "Kim Osei");
   const job = await createScheduledJob(sql, who, { name: "Monday report", prompt: "Write a report of the week", cadence: "weekly" });
@@ -108,8 +132,8 @@ const look = async (who: string) => { await round(who); return { says: (await la
 }
 {
   const who = await person("lea_4005", "Lea Fontaine");
-  for (let i = 0; i < 7; i += 1) await talk(who, "d" + i, i * 3, Array.from({ length: 4 }, () => "What does this word mean?"), "Questions", { model: "big/one", cost: 0.05, out: 60 });
-  for (let i = 0; i < 7; i += 1) await talk(who, "e" + i, i * 3, Array.from({ length: 4 }, () => "What does this word mean?"), "Questions", { model: "small/one", cost: 0.004, out: 60 });
+  for (let i = 0; i < 7; i += 1) await talk(who, "d" + i, i * 3, Array.from({ length: 4 }, () => "What does this word on the invoice mean?"), "Questions", { model: "big/one", cost: 0.05, out: 60 });
+  for (let i = 0; i < 7; i += 1) await talk(who, "e" + i, i * 3, Array.from({ length: 4 }, () => "What does this word on the invoice mean?"), "Questions", { model: "small/one", cost: 0.004, out: 60 });
   check("on BeeZilla's own plan the price of an AI is not theirs, so nothing is said", (await look(who)).says.length === 0);
   await sql`DELETE FROM buzzy_advocate_use WHERE user_id = ${who} AND month LIKE 'efficiency:%'`;
   const { sealSecret } = await import("../src/lib/buzzy/userKeys");

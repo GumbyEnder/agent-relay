@@ -1,6 +1,5 @@
-// Privacy notes, in a real browser, signed in, on a production build (owner, 2026-12-23, issue #874:
-// "Just like on the board, we have that how it works on the left side. We would have a red line that
-// goes to, here's a warning… It's just a passive background notification").
+// Privacy notes, in a real browser, signed in, on a production build (decided 2026-12-23, issue #874):
+// a red line from the Chat card to a quiet note on its left, which informs and never blocks.
 //
 //   A. a Google key is saved in the real key window: the result says so, and in one line that a note about
 //      that company's terms will be on the board. The note itself is said once, there. Nothing is blocked
@@ -301,7 +300,7 @@ check("back in Advocate it is gone at once", (await look(page)).notes.length ===
 // ── F. two at once ───────────────────────────────────────────────────────
 console.log("F. Two at once");
 const two = [
-  { id: "private:" + session, title: "This looks private", body: "It goes to Google to be answered. It stays out of what BeeZilla keeps and does on its own.", fix: "Use the BeeZilla app on your computer, with an AI that runs there, such as Ollama. Then what you write is answered on your own computer.", more: { label: "Get the BeeZilla app", href: "/buzzy/download" }, at: "2026-12-24T00:00:00.000Z" },
+  { id: "private", title: "This looks private", body: "It goes to Google to be answered. It stays out of what BeeZilla keeps and does on its own.", fix: "Use the BeeZilla app on your computer, with an AI that runs there, such as Ollama. Then what you write is answered on your own computer.", more: { label: "Get the BeeZilla app", href: "/buzzy/download" }, at: "2026-12-24T00:00:00.000Z" },
   { id: "link", title: "Shared by link", body: "Anyone with the link can read this board and this conversation, as they were when you shared them.", fix: "Press Share on the board. Under By link, press See the link, then Stop sharing. The link stops working and the copy is deleted.", at: "2026-12-24T00:00:00.000Z" },
 ];
 const pretend = (p) => p.route(/\/api\/buzzy\/privacy-notes\?/, (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, notes: two }) }));

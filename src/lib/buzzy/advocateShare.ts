@@ -1,9 +1,8 @@
 /**
  * How much AI use BeeZilla may spend on its own, and the one place it is spent.
  *
- * Owner, 2026-12-23 (issue #874): "how much should of your monthly inference should BeeZilla spend on
- * uh, advocating on your behalf… we give them choices: 0, 3, 7, 10, 15, as the options, and then 20."
- * And: "We have to analyze all that and figure out what we can use without disturbing their usage."
+ * Decided 2026-12-23 (issue #874): the person chooses which part of their month's AI use BeeZilla may
+ * spend for them, from six sizes, and BeeZilla works out what it can use without getting in their way.
  *
  * So:
  *   - 0 until the person chooses. At 0 nothing runs by itself; what they ask for still happens.
@@ -14,10 +13,10 @@
  *   - It is spread over the month (three days ahead at most), so the first week can't eat it all. With an AI
  *     plan of their own whose day they typed in, most of it waits for the last third of the month: by then it
  *     shows what is left over. In the last three days whatever is left may be used: it would be
- *     gone anyway ("What day their plans expire, so that we can use some of their usage at the end").
+ *     gone anyway once the plan starts over.
  *   - It steps aside: once the person has used most of their day, BeeZilla waits for tomorrow. With an AI
  *     plan of their own it also stays away when they are using about all of it, when the provider said the
- *     limit was reached, and altogether when the plan is a small one ("It's not worth it").
+ *     limit was reached, and altogether when the plan is a small one, which has nothing to spare.
  *   - Generous gives a quarter of its share to new people (generousPool.ts), of BeeZilla's own AI only. On an
  *     AI key of their own nothing can be passed on, so all of it is theirs.
  *   - The person's own rules about models hold here too: local only, a provider, a monthly budget.
@@ -28,7 +27,7 @@
  * advocateThinks() is the only way the advocate reaches a model. scripts/test-sweep-advocate-share.ts.
  */
 import type { Sql } from "@/lib/db";
-import { shorten } from "@/lib/hive/public";
+import { honeyOn, shorten } from "@/lib/hive/public";
 import { opensAt } from "./boardRecipes";
 import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
 import { GIVES, gaveThisMonth, giveThisMonth, givenFor, poolOn } from "./generousPool";
@@ -45,7 +44,7 @@ import { firstJson } from "./videoBook";
 export const SHARES = [0, 3, 7, 10, 15, 20] as const;
 export type Share = (typeof SHARES)[number];
 
-/** The six choices, in the owner's order and meaning. Said by the settings page and getting started. */
+/** The six choices, from none to the most. Said by the settings page and getting started. */
 export const CHOICES: ReadonlyArray<{ share: Share; name: string; says: string; warning?: string }> = [
   {
     share: 0, name: "Off", says: "BeeZilla answers what you say in the moment, and does nothing by itself.",
@@ -62,7 +61,7 @@ export const CHOICES: ReadonlyArray<{ share: Share; name: string; says: string; 
 export type Cares = "price" | "speed";
 export const CARES: ReadonlyArray<{ id: Cares; name: string }> = [{ id: "price", name: "Free or cheap first" }, { id: "speed", name: "Fastest or best first" }];
 
-/** What it is spent on. The owner's three pillars. */
+/** What it is spent on: the three pillars. */
 export const PILLARS = [
   { id: "efficiency", name: "Efficiency", says: "Better results for less: BeeZilla looks for better ways to do what you already do." },
   { id: "security", name: "Security", says: "With your yes, it checks that your set-up is safe and up to date." },
@@ -163,7 +162,7 @@ export async function allowanceFor(sql: Sql, userId: string, at = new Date()): P
   if (!left) return is("resting", "BeeZilla has used what it planned for now. It goes on in a while.");
   return is("working", "BeeZilla is working for you.");
 }
-/** "If they have $20 of inference per month, then we're probably going to do nothing. It's not worth it." */
+/** A plan of up to $20 a month has nothing to spare: BeeZilla does nothing by itself there. */
 const tooSmall = (s: Settings, own: boolean): boolean => own && s.planSize === "small";
 /** Their provider said the limit was reached: until when BeeZilla waits, in a sentence. Null when it didn't. */
 async function atTheirLimit(sql: Sql, userId: string, s: Settings, at = new Date()): Promise<string | null> {
@@ -323,7 +322,10 @@ export async function shareView(sql: Sql, userId: string): Promise<Record<string
       ...c, calls: callsFor(c.share, a.month.base, keeps),
       ...(c.share === 20 ? { says: generousSays(own), gives: keeps ? 0 : givenFor(a.month.base) } : {}),
     })),
-    pillars: a.settings.share === 20 && !keeps ? [...PILLARS, NEW_PEOPLE] : PILLARS,
+    pillars: [
+      ...PILLARS.map((p) => (p.id === "opportunity" && !honeyOn() ? { ...p, says: "It finds people who can use what you're good at, for free or in exchange." } : p)),
+      ...(a.settings.share === 20 && !keeps ? [NEW_PEOPLE] : []),
+    ],
     use: {
       calls: a.used, allowed: a.allowed, left: Math.max(0, a.allowed - a.used), gave,
       says: !a.allowed ? "" : (a.used ? `${about(a.used)} of ${about(a.allowed)} small AI calls used this month.` : `Up to ${about(a.allowed)} small AI calls a month.`)

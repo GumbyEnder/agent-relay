@@ -119,7 +119,7 @@ for (const l of navLinks) {
 
 // The places row is a SUBSET of the nav's extras: `more: true` puts a link under
 // "More", `places: true` also puts it in Talk's row. The row is one line since
-// 2026-12-23 (owner: "I think we should set it to a down arrow for more"): Hive
+// 2026-12-23, and what has no room is in a menu at its end: Hive
 // stands beside the tabs and the others wait under the row's own More (places.js,
 // test-sweep-places-row.mjs). Download is in the row by id even though it is not
 // marked `more: true`.

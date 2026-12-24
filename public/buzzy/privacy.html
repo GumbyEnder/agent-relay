@@ -7,8 +7,8 @@
   <!--
     Privacy and approvals (issue #874; docs/beezilla/HIVE.md): the one main setting, how much AI use BeeZilla
     may spend on its own, what it asked, what it may do without asking, the safety check, what it did, and
-    keys for the person's other agents. Owner, 2026-12-23: "security and privacy, that would have a series of approvals.
-    Actually, you know what? We'll just put under settings. That would have a list of approvals".
+    keys for the person's other agents. Decided 2026-12-23: approvals have
+    a page of their own, reached from the settings.
 
     Every part has an address of its own (#mode, #share, #asks, #rules, #safety, #did, #agents). What it shows is the
     server's; a change is saved at once and undone here if the server says no. The script is
@@ -35,7 +35,7 @@
     .pa-note.bad, .pa-bad { color: #FFB4AB; font-weight: 600; }
     .pa-warn { margin-top: 12px; padding: 12px 16px; border-left: 6px solid var(--bz-yellow); background: #1C1707; color: #FFFFFF; }
 
-    /* ── Choices that are one setting: a row of parts that fold into each other (bz-chain, shapes.css) ── */
+    /* ── Choices that are one setting: a row of parts that interlock (bz-chain, shapes.css) ── */
     .pa-row { display: flex; margin-top: 16px; }
     .pa-row > button { flex: 1 1 0; min-width: 0; min-height: 48px; border: 0; background: #2A2A2A; color: #F2F2F2; font: inherit; font-size: 18px; font-weight: 700; line-height: 1.2; text-align: center; cursor: pointer; }
     .pa-row > button:hover { background: #3A3A3A; color: #FFFFFF; }
@@ -263,6 +263,7 @@
             <p class="pa-note" id="paUpToNote" role="status"></p>
           </div>
           <ul class="pa-rules" id="paRules"></ul>
+          <p class="pa-quiet" id="paHoneyOff" hidden></p>
         </div>
       </section>
 
@@ -296,7 +297,7 @@
 
       <section class="pa-part" id="agents" aria-labelledby="paAgentsH">
         <h2 id="paAgentsH">Other agents</h2>
-        <p class="pa-lede">Do you use another AI agent, like Claude Code or Codex? With a key it can use the Hive for you. The key opens nothing else in your account. It can use your Honey Drops, so give it only to an agent you trust.</p>
+        <p class="pa-lede">Do you use another AI agent, like Claude Code or Codex? With a key it can use the Hive for you. The key opens nothing else in your account. <span id="paKeyHoney">It can use your Honey Drops, so give it only to an agent you trust.</span></p>
         <ul class="pa-list pa-keys" id="paKeys"></ul>
         <form class="pa-make" id="paMake">
           <div><label for="paName">Which agent is it for?</label><input type="text" id="paName" maxlength="60" autocomplete="off" placeholder="Claude Code on my laptop" /></div>

@@ -1,8 +1,7 @@
 // The row of places is one row (public/buzzy/places.js), without a browser: a small stand-in for the
 // page, with made-up widths, runs the real script.
 //
-// Owner, 2026-12-23: "there is library and all that stuff. It's getting very full, but I think we
-// should set it to a down arrow for more. When there's a lot of stuff to see in there."
+// Decided 2026-12-23: the row had become too full, so what there is no room for is in a menu at its end.
 //
 // Held here: the tabs, then Hive, then More; what doesn't fit goes under More from the right and comes
 // back; the page you are on is always named in the row; every place is in the row or under More, never
@@ -45,7 +44,7 @@ function el(tag, text = "", attrs = {}) {
     get isConnected() { return true; }, get offsetWidth() { return 320; }, get offsetHeight() { return 300; },
     appendChild(c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = n; n.children.push(c); return c; },
     removeChild(c) { n.children = n.children.filter((x) => x !== c); c.parentNode = null; return c; },
-    setAttribute(k, v) { n.attrs[k] = String(v); }, getAttribute: (k) => n.attrs[k] ?? null,
+    setAttribute(k, v) { n.attrs[k] = String(v); }, removeAttribute(k) { delete n.attrs[k]; }, getAttribute: (k) => n.attrs[k] ?? null,
     addEventListener(t, f) { (n.on[t] ||= []).push(f); }, click() { (n.on.click || []).forEach((f) => f({})); },
     contains: (o) => o === n || walk(n).includes(o),
     querySelectorAll: (s) => walk(n).filter((x) => matches(x, s)), querySelector: (s) => n.querySelectorAll(s)[0] ?? null,
@@ -55,7 +54,9 @@ function el(tag, text = "", attrs = {}) {
       let x = 0;
       for (const c of [...tabs.children, ...nav.children]) {
         if (c.hidden) continue;
-        const w = c.textContent.length * 8 + (c === row.more ? 24 : 0);
+        const letters = c.textContent.length * ("data-tight" in row.attrs ? 7 : 8);
+        const w = (c === row.more && c.children[0].style.maxWidth ? Math.min(letters, parseFloat(c.children[0].style.maxWidth)) : letters) + (c === row.more ? 24 : 0);
+        if (n.parentNode === c && c === row.more) return { left: x, right: x + w - 24, width: w - 24, bottom: 400, top: 356 };
         if (c === n) return { left: x, right: x + w, bottom: 400, top: 356 };
         x += w + GAP();
       }
@@ -109,6 +110,20 @@ at(328);
 const small = seen().length;
 at(1318);
 check("they come back when there is room", seen().length > small);
+
+// A 320px phone, with the agents' strip and the gear's column taken off.
+at(250);
+check("250px: smaller words before a place goes", "data-tight" in row.attrs && seen().join() === "Inspiration,Hive,More" && last(), seen().join());
+at(220);
+check("220px: then Hive goes, and Inspiration stays", seen().join() === "Inspiration,More" && last(), seen().join());
+light("hive");
+check("on the Hive page, Hive stays", seen().join() === "Hive,More" && last(), seen().join());
+light("capabilities");
+at(170);
+check("a name longer than the row is cut, never past the edge", seen().join() === "What BeeZilla can do" && last() && /^What BeeZilla can do, you are here/.test(more.attrs["aria-label"]), seen().join());
+light("inspiration");
+at(1318);
+check("with room again nothing is small or cut", !("data-tight" in row.attrs) && !more.children[0].style.maxWidth);
 
 at(358);
 light("recipes");

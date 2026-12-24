@@ -1,9 +1,8 @@
 /**
  * Less wasted AI use, time and money: the first pillar (advocateShare.ts), read from the person's own numbers.
  *
- * Owner, 2026-12-23 (issue #874): "The one pillar is efficiency. How do we help the person be more efficient?" and
- * "that second pillar is about gaining value… the first pillar is reducing expenses." And: "they're good at logos and
- * infographics, but… I keep going back and forth."
+ * Decided 2026-12-23 (issue #874): this pillar is about spending less, where trading on the Hive brings something in.
+ * Work that goes through many rounds of changes is the clearest sign of waste.
  *
  * About once a month, when BeeZilla works by itself, code looks at what the account already holds. No model and no
  * network: nothing leaves, so nobody is asked before it looks. It looks for these, in this order, and says ONE thing:
@@ -17,8 +16,8 @@
  * would be saved: that isn't in the numbers. What it can't see it says it can't see (nothing records whether a
  * draft was opened). The same thing isn't brought up again within a year.
  *
- * Private things stay out (privacyFirst.ts): a message with something private in it doesn't count, a
- * conversation that is mostly that is left out whole, and what is written down about a suggestion is the kind of
+ * Private things stay out, whole conversations at a time (privacyFirst.ts and privacySort.ts, as for Opportunities):
+ * one with something private in it doesn't count at all, nor one that the rules can't place, and what is written down about a suggestion is the kind of
  * work ("infographic") and never words of theirs. Which kind of work something is, skillMatch.ts says. That is English only.
  *
  * Tested by scripts/test-sweep-efficiency.ts.
@@ -27,6 +26,7 @@ import type { Sql } from "@/lib/db";
 import { HiveNo, shorten, type Topic } from "@/lib/hive/public";
 import type { Round } from "./advocate";
 import { askFirst, standingAnswers, whenApproved } from "./approvals";
+import { workConversations, type Talk } from "./openBoards";
 import { PRIVATE_TITLE, makeGeneral, privateIn } from "./privacyFirst";
 import { createScheduledJob, setScheduledEnabled } from "./scheduled";
 import { askedOf, topicOf, unitsOf } from "./skillMatch";
@@ -75,7 +75,7 @@ interface Work { requests: Request[]; answers: Answer[] }
 /** Let whoever else is waiting go first: this reads two months of somebody's messages, between other people's requests. */
 const breathe = () => new Promise<void>((r) => { setImmediate(r); });
 
-/** What they asked for and what it cost to answer, without anything private. */
+/** What they asked for and what it cost to answer, in the conversations that are plainly about work. */
 async function workOf(sql: Sql, userId: string): Promise<Work> {
   const said = await sql<{ session_id: string; title: string | null; role: string; content: string; created_at: unknown; model: string | null; prompt_tokens: number | null; completion_tokens: number | null; cost_usd: unknown }>`
     SELECT m.session_id, s.title, m.role, CASE WHEN m.role = 'user' THEN left(m.content, 1200) ELSE '' END AS content, m.created_at, m.model, m.prompt_tokens, m.completion_tokens, m.cost_usd
@@ -85,28 +85,26 @@ async function workOf(sql: Sql, userId: string): Promise<Work> {
     ORDER BY m.created_at, m.id`;
   const talks = new Map<string, typeof said>();
   for (const m of said) { const t = talks.get(m.session_id); if (t) t.push(m); else talks.set(m.session_id, [m]); }
+  const plain = await workConversations(sql, userId, await sql<Talk>`
+    SELECT id, title, summary, job_id, updated_at AS at FROM buzzy_sessions WHERE user_id = ${userId} AND id = ANY(${[...talks.keys()]}::text[])`);
   const work: Work = { requests: [], answers: [] };
   for (const [session, all] of talks) {
     const title = String(all[0]!.title ?? "");
-    if (title === PRIVATE_TITLE || privateIn(title).length) continue;
-    const mine = all.filter((m) => m.role === "user");
-    const isPrivate = new Set<(typeof mine)[number]>();
-    for (const [i, m] of mine.entries()) { if (privateIn(m.content).length) isPrivate.add(m); if (i % 100 === 0) await breathe(); }
-    if (!mine.length || isPrivate.size > mine.length / 2) continue;
+    if (!plain.has(session) || title === PRIVATE_TITLE || privateIn(title).length) continue;
+    let clean = true;
+    for (const [i, m] of all.entries()) { if (i % 100 === 0) await breathe(); if (privateIn(m.content).length) { clean = false; break; } }
+    if (!clean) continue;
     let now: Request | null = null;
-    let hidden = false;
     for (const [i, m] of all.entries()) {
       if (i % 100 === 0) await breathe();
       if (m.role === "user") {
-        hidden = isPrivate.has(m);
-        if (hidden) continue;
         const text = m.content.trim();
         const asked = askedOf(text);
         const thing = asked.work ? asked.asked.find((u) => u.thing && u.s >= 3)?.thing ?? null : null;
         // "Change the logo", right after asking for one, is about that one. "Another logo" is a new one.
         if (now && AGAIN.test(text) && !/^another\b/i.test(text) && (!thing || thing === now.thing)) now.changes += 1;
         else if (thing) work.requests.push(now = { thing, session, at: new Date(String(m.created_at)), text, changes: 0 });
-      } else if (!hidden && m.model && m.cost_usd !== null && m.prompt_tokens !== null && m.completion_tokens !== null && Number(m.completion_tokens) <= 200
+      } else if (m.model && m.cost_usd !== null && m.prompt_tokens !== null && m.completion_tokens !== null && Number(m.completion_tokens) <= 200
         && Date.now() - new Date(String(m.created_at)).getTime() < 30 * 86_400_000) {
         work.answers.push({ model: m.model, cost: Number(m.cost_usd), prompt: Number(m.prompt_tokens) });
       }

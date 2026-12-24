@@ -1,8 +1,8 @@
 /**
  * The ways of doing things a person has: their own, written down, or taken from the Hive.
  *
- * Owner, 2026-12-23 (issue #874): "it's figuring out what other people have that's valuable". This is
- * where what it figured out ends up, and where it is of use: when somebody asks for work that one of their
+ * BeeZilla looks on the Hive for good ways of working that others have (issue #874). This is where what
+ * it found ends up, and where it is of use: when somebody asks for work that one of their
  * skills is for, that skill is in the turn (skillsForTurn). Which one fits is decided by words alone
  * (skillMatch.ts), and when in doubt none does.
  *

@@ -21,7 +21,8 @@
  *   - send back: only what was added or improved; a removal never travels; nothing until the
  *     owner accepts; Accept adds it and keeps the board as it was in its history;
  *   - Advocate: finds open boards that match the person's own work, says why, never their own
- *     and never one they already built on; off in the other modes;
+ *     and never one they already built on; off in the other modes; a conversation with something
+ *     private in it is left out whole, and looking writes nothing down;
  *   - Lockdown: none of it, except answering changes already sent to you;
  *   - the desktop app says sharing works on beezilla.net;
  *   - the work on a board (its pictures, music, 3D) is shown while shared and copied by a build;
@@ -153,11 +154,11 @@ await ok("a second press keeps the card where it was left, through the store", a
 });
 
 // BZ002: a shared board may name only what is on it, never its private conversation.
-const privateTitle = "Confidential orchid diagnosis";
+const privateTitle = "Confidential orchid supplier";
 await person("title-owner", "Title Owner");
 await person("title-viewer", "Title Viewer");
 await session("s_title_owner", "title-owner", privateTitle);
-await session("s_title_viewer", "title-viewer", "Bakery logo confidential orchid diagnosis");
+await session("s_title_viewer", "title-viewer", "Bakery logo confidential orchid supplier");
 await saveBoard("title-owner", "s_title_owner", [
   card("blank-title", { title: "   " }),
   card("public-title", { title: "  Bakery logo  ", body: "Warm yellow, a wheat sheaf" }),
@@ -260,6 +261,36 @@ await ok("\"Who it serves\" stays with its owner: not shown, not matched on, not
   await db.query("DELETE FROM buzzy_whiteboards WHERE session_id = 's_who_viewer'");
   await db.query("DELETE FROM buzzy_sessions WHERE id = 's_who_viewer'");
 });
+await ok("\"How it works\" stays with its owner too: what BeeZilla did there isn't shown, counted, copied or sent back", async () => {
+  const steps = JSON.stringify({ v: 1, runs: [{ ask: "Moosomin pension letter", steps: [{ t: "Looked up the Moosomin office" }] }] });
+  const box = card("how", { kind: "trace", title: "How it works", body: "Looked up the Moosomin office", trace: steps });
+  await saveBoard("title-owner", "s_title_owner", [box, card("menu", { title: "Weekly menu", body: "Soup and barley bread" }), card("shop", { title: "Shopping" })],
+    [{ id: "l1", from: "how", to: "menu" }, { id: "l2", from: "menu", to: "shop" }]);
+  const list = await route("title-viewer", "GET", "");
+  const one = await route("title-viewer", "GET", `${titleHandle}/s_title_owner`);
+  assert.ok(!/Moosomin|How it works/.test(JSON.stringify([list.body, one.body])), "none of it is shown");
+  assert.equal((list.body.boards as Array<{ board: string; cards: number }>).find((b) => b.board === "s_title_owner")!.cards, 2, "nor counted");
+  assert.deepEqual((one.body.board as { lines: Array<{ from: string }> }).lines.map((l) => l.from), ["menu"], "nor is there a line to where it was");
+  const built = await route("title-viewer", "POST", `${titleHandle}/s_title_owner/build`);
+  const copy = (await sql<{ state: unknown }>`SELECT state FROM buzzy_whiteboards WHERE user_id = 'title-viewer' AND session_id = ${(built.body.build as { board: string }).board}`)[0]!;
+  assert.ok(!/Moosomin|How it works|trace/.test(JSON.stringify(copy.state)), "nor copied");
+  const base = openStateOf({ cards: [card("menu", { title: "Weekly menu" })] } as never);
+  assert.deepEqual(positiveChanges(base, openStateOf({ cards: [card("menu", { title: "Weekly menu" }), box] } as never)).added, [], "nor sent back");
+  // One sent before this rule, and still waiting: it isn't handed over any more.
+  const id = "bc_" + "0".repeat(16), build = (built.body.build as { id: string }).id;
+  await db.query("INSERT INTO buzzy_board_changes (id, build_id, from_user_id, from_board_id, to_user_id, to_board_id, changes, summary) VALUES ($1, $2, 'title-viewer', 'x', 'title-owner', 's_title_owner', $3, 'Added 2 cards.')",
+    [id, build, JSON.stringify({ added: [box, card("salt", { title: "Salt" })], improved: [], lines: [] })]);
+  const sent = (await route("title-owner", "GET", "changes/" + id)).body.change as { added: Array<{ id: string }> };
+  assert.deepEqual(sent.added.map((c) => c.id), ["salt"]);
+  await db.query("DELETE FROM buzzy_board_changes WHERE id = $1", [id]);
+  await db.query("DELETE FROM buzzy_sessions WHERE id = $1", [(built.body.build as { board: string }).board]);
+  // A board with nothing else on it is not one of "yours are shared too".
+  const before = Number((await route("title-owner", "GET", "")).body.myShared);
+  await session("s_title_trace", "title-owner", "Only the box");
+  await saveBoard("title-owner", "s_title_trace", [box]);
+  assert.equal(Number((await route("title-owner", "GET", "")).body.myShared), before);
+  await db.query("DELETE FROM buzzy_whiteboards WHERE session_id = 's_title_trace'");
+});
 await ok("one long run of apostrophes on a shared board can't hold up everyone's Inspiration", () => {
   const from = Date.now();
   assert.deepEqual(wordsOf("bakery " + "a" + "'".repeat(200_000) + "b " + "the baker's -- logo--"), ["bakery", "a" + "'".repeat(200_000) + "b", "baker", "logo"]);
@@ -282,7 +313,7 @@ await ok("everyone starts on Advocate, and the words are the owner's", async () 
   assert.equal(r.body.defaultMode, "advocate");
   assert.equal(r.body.sharing, false);
   assert.match(MODE_WORDS.advocate, /looks for opportunities for collaboration between your account and others, to your benefit/);
-  assert.match(MODE_WORDS.lockdown, /extra mile to protect your data: no web lookups, and no music, picture or 3D makers\. The Inspiration wall is hidden\. But your messages still reach the AI provider that answers you; that is how the website works\./);
+  assert.match(MODE_WORDS.lockdown, /extra mile to protect your data: no web lookups, and no music, picture or 3D makers\. The Inspiration wall is hidden, nothing goes to the Hive, and the app sends none of your work up to your cloud account\. But your messages still reach the AI provider that answers you, and any voice goes through BeeZilla's speech AI; with your own AI key, yours, or it is off\. On the website, your work is already in your cloud account\./);
   assert.match(MODE_WORDS.open, /Your boards and work are shared with everyone, so they can build on your work and send you back positive changes\./);
   assert.deepEqual(r.body.words, MODE_WORDS);
 });
@@ -608,7 +639,7 @@ await ok("the desktop app says sharing works on beezilla.net", async () => {
 });
 
 await ok("page links: Advocate and Open may share one (after the question), Lockdown refuses", async () => {
-  // Owner, 2026-12-23: "share via link, those should all be open". Until then only Open could.
+  // Decided 2026-12-23: a link can be made in Advocate too. Until then only Open could.
   assert.equal((await mayShare(sql, "nobody-yet", {})).ok, true);
   const locked = await mayShare(sql, "dan", {});
   assert.equal(locked.ok, false);
@@ -639,6 +670,42 @@ await ok("Advocate finds open boards that match my work, says why, and never sho
   assert.ok(!list.some((o) => o.board === "s_eve"), "a garden shed has nothing to do with a cafe");
   assert.ok(!list.some((o) => o.board === "s_ann"), "a board Cat already built on is not offered again");
   assert.ok(!list.some((o) => o.board === "s_cat"), "never her own");
+});
+
+await ok("Advocate leaves out a whole conversation that has something private in it, and writes nothing down", async () => {
+  await person("wren", "Wren");
+  await session("s_wren", "wren", "Cafe logo");
+  await saveBoard("wren", "s_wren", [card("i1", { title: "Cafe logo", body: "Coffee cups with the logo" })]);
+  const boards = async () => ((await route("wren", "GET", "opportunities")).body.opportunities as Array<{ board: string }>).map((o) => o.board);
+  assert.ok((await boards()).includes("s_fay"), "a logo for a cafe finds the cafe board");
+
+  const tables = (await db.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1")).rows as Array<{ table_name: string }>;
+  const everything = async () => {
+    const all: Record<string, string> = {};
+    for (const { table_name: t } of tables) {
+      const rows = await db.query(`SELECT md5(coalesce(string_agg(r::text, '|' ORDER BY r::text), '')) AS sum FROM "${t}" r`);
+      all[t] = (rows.rows[0] as { sum: string }).sum;
+    }
+    return all;
+  };
+  const say = (text: string, role = "user", at: string | null = "s_wren") =>
+    db.query("INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES ('wren', $1, $2, $3)", [at, role, text]);
+
+  await say("Make the logo for the cafe bigger");
+  assert.ok((await boards()).includes("s_fay"), "talk about the logo changes nothing");
+  await say("I was diagnosed with diabetes last week");
+  const before = await everything();
+  const r = await route("wren", "GET", "opportunities");
+  assert.deepEqual(r.body.opportunities, [], "one message about their health: its board, name and questions are all out");
+  assert.doesNotMatch(JSON.stringify(r.body), /private|left out|health|diabetes/i, "and the answer does not say that anything was");
+  assert.deepEqual(await everything(), before, "nothing in any table changed");
+
+  await session("s_wren2", "wren", "Coffee cups for the cafe");
+  await db.query("INSERT INTO buzzy_papers (id, user_id, company_id, session_id, filename, body) VALUES ('pp_wren', 'wren', 'co', 's_wren2', 'scan.pdf', 'Blood test results')");
+  await say("a logo for the cafe with coffee cups", "user", null);
+  assert.deepEqual(await boards(), [], "a private paper leaves its conversation out, and a message of no conversation is not looked at");
+  await db.query("DELETE FROM buzzy_papers WHERE id = 'pp_wren'");
+  assert.ok((await boards()).includes("s_fay"), "the other conversation is work");
 });
 
 await ok("Advocate's search is only Advocate's", async () => {
@@ -753,8 +820,9 @@ await ok("a shared board shows itself with a picture that is on it, and only whi
   assert.equal(Buffer.from((await readFile(sql, "hal", rel(file("s_joy", poster)), {})).body!).toString(), "PNGDATA-joy-poster");
 
   await person("kim", "Kim");
-  await session("s_kim", "kim", "Jazz festival");
-  await saveBoard("kim", "s_kim", [card("k1", { title: "Jazz festival", body: "Saxophone solo, stage lights, tickets" })]);
+  // Plainly work: one that the rules can't place is left out of what is compared (privacySort.ts).
+  await session("s_kim", "kim", "Jazz festival tickets page");
+  await saveBoard("kim", "s_kim", [card("k1", { title: "Jazz festival tickets page", body: "Saxophone solo, stage lights, tickets" })]);
   const opp = ((await route("kim", "GET", "opportunities")).body.opportunities as Shown[]).find((o) => o.board === "s_joy")!;
   assert.equal(opp.picture, file("s_joy", poster), "an opportunity shows it too");
 

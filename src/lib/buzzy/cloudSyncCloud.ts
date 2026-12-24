@@ -13,13 +13,16 @@
  *     is the key's, never the request's, and nothing of another person's can be written over.
  *     A row whose cloud copy changed since the computer last saw it is refused (cloud_changed)
  *     unless the person chose to replace it, so a push never silently overwrites the cloud.
+ *     Both refuse before anything else while this account is in Lockdown, whatever version of
+ *     the app is asking.
  */
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import { dbSource, type Sql } from "@/lib/db";
 import { cleanWhiteboard, getWhiteboard, ownsBoard, saveWhiteboard } from "./whiteboards";
 import { saveOrchestrationGraph } from "./graphs";
 import { ORCH_SCHEMA } from "./orchestration";
-import { KIND, PUSHABLE_KINDS, SYNC_KINDS, isoOf, jsonOf, keyTextSql, stampSql, type Row, type SyncKind } from "./cloudSync";
+import { LOCKDOWN_CODE, lockdownNow } from "./lockdown";
+import { KIND, PUSHABLE_KINDS, PUSH_OFF_THERE, SYNC_KINDS, isoOf, jsonOf, keyTextSql, stampSql, type Row, type SyncKind } from "./cloudSync";
 
 export const DEVICE_KEY_PREFIX = "bzd1.";
 /** How long a code shown on a computer stays good. */
@@ -301,6 +304,7 @@ export async function receiveFile(
   meta: { sha256?: unknown; filename?: unknown; contentType?: unknown; relPath?: unknown; sessionId?: unknown; jobId?: unknown },
   body: Uint8Array,
 ): Promise<{ ok: true; id: number } | Refusal> {
+  if (await lockdownNow(sql, device.userId)) return refuse(403, LOCKDOWN_CODE, PUSH_OFF_THERE);
   if (!body.byteLength) return refuse(400, "empty", "That file is empty.");
   if (body.byteLength > FILE_MAX_BYTES) return refuse(413, "too_big", `That file is over ${FILE_MAX_BYTES / 1048576} MB.`);
   const sum = sha256(body);
@@ -373,6 +377,7 @@ async function stampOf(sql: Sql, k: SyncKind, where: string, params: unknown[]):
  * board). Each row stands or falls on its own; the computer is told which, and why.
  */
 export async function receiveRows(sql: Sql, device: Device, rowsRaw: unknown, force = false): Promise<PushResult[] | Refusal> {
+  if (await lockdownNow(sql, device.userId)) return refuse(403, LOCKDOWN_CODE, PUSH_OFF_THERE);
   if (!Array.isArray(rowsRaw)) return refuse(400, "bad_push", "Send the rows to push.");
   if (rowsRaw.length > PUSH_MAX_ROWS) return refuse(413, "too_big", `Push at most ${PUSH_MAX_ROWS} things at a time.`);
   const out: PushResult[] = [];

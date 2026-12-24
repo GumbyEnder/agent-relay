@@ -3,9 +3,8 @@
  * there; other people's things never seen; no private word ever in a finding; the month between two checks;
  * the standing answers; and that nothing leaves: no model, no network, nothing changed.
  *
- * Owner, 2026-12-23: "I'd like to do a security check of your whole install. And they can say, I'm yes, or
- * they can say approve, generally speaking. And then it will go ahead and do these checks in the background
- * for them automatically."
+ * Decided 2026-12-23: BeeZilla offers to check a person's set-up. They agree to one check or to all that
+ * follow, and those run in the background.
  *
  * The page it shows on: scripts/test-sweep-privacy-page.mjs.   Run: npx tsx scripts/test-sweep-safety-check.ts
  */
@@ -13,7 +12,12 @@ import { readFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 delete process.env.DATABASE_URL;
+process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
 delete process.env.BZ_RUNTIME;
+delete process.env.BETTER_AUTH_SECRET; delete process.env.AUTH_SECRET;
+process.env.BZ_KEY_SEAL_SECRET = "a-secret-of-this-install-0123456789"; // keys are sealed with it, as on a real server
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
+const { sealSecret } = await import("../src/lib/buzzy/userKeys");
 const { getSql, getPglite } = await import("../src/lib/db");
 const S = await import("../src/lib/buzzy/safetyCheck");
 const A = await import("../src/lib/buzzy/approvals");
@@ -188,7 +192,7 @@ for (const [text, want] of [
 // ── their AI, and what gets in ───────────────────────────────────────────
 {
   const w = "ida";
-  const ai = (url: string, at: string) => sql`INSERT INTO buzzy_user_ai_keys (user_id, base_url, key_sealed, key_hint, updated_at) VALUES (${w}, ${url}, 'v1.x', '1234', ${at}::timestamptz)
+  const ai = (url: string, at: string) => sql`INSERT INTO buzzy_user_ai_keys (user_id, base_url, key_sealed, key_hint, updated_at) VALUES (${w}, ${url}, ${sealSecret(KEY)}, '1234', ${at}::timestamptz)
     ON CONFLICT (user_id) DO UPDATE SET base_url = EXCLUDED.base_url, updated_at = EXCLUDED.updated_at`;
   check("BeeZilla's own AI: nothing to say", !(await ids(w)).some((i) => i.startsWith("ai")));
   await ai("https://generativelanguage.googleapis.com/v1beta/openai", ago(3));
@@ -198,6 +202,69 @@ for (const [text, want] of [
   check("a company nobody read the terms of: nothing is said about it", (await one(w, "ai"))?.level === "fine" && !(await ids(w)).includes("ai-terms"));
   await ai("https://api.openai.com/v1", ago(500));
   check("a key of more than a year: a look", (await one(w, "ai-key-old"))?.level === "look");
+}
+{
+  const w = "kay";
+  /** Sealed as userKeys.ts seals, with a secret of the caller's choosing. */
+  const sealedWith = (secret: string) => {
+    const iv = randomBytes(12), c = createCipheriv("aes-256-gcm", createHash("sha256").update("bz-user-ai-key:" + secret, "utf8").digest(), iv);
+    const ct = Buffer.concat([c.update(KEY, "utf8"), c.final()]);
+    return ["v1", iv.toString("base64url"), c.getAuthTag().toString("base64url"), ct.toString("base64url")].join(".");
+  };
+  const ai = (sealed: string, url = "https://api.openai.com/v1") => sql`INSERT INTO buzzy_user_ai_keys (user_id, base_url, key_sealed, key_hint) VALUES (${w}, ${url}, ${sealed}, '1234')
+    ON CONFLICT (user_id) DO UPDATE SET base_url = EXCLUDED.base_url, key_sealed = EXCLUDED.key_sealed`;
+  const about = async (env = WEB) => (await ids(w, env)).filter((i) => i.startsWith("ai"));
+  await ai(sealSecret(KEY));
+  check("a key locked with this server's own secret: fine", (await about()).join() === "ai", await about());
+  await ai(sealedWith("a-secret-of-this-install-0123456789"));
+  check("(the seal in this test is the real one)", (await about()).join() === "ai");
+  await ai(sealedWith("beezilla-dev-key-seal-not-for-prod"));
+  const p = await one(w, "ai-key-printed");
+  check("one locked with a secret that anybody can read in the public code: fix, and it isn't called locked away", p?.level === "fix" && /public code/.test(p.says) && !(await about()).includes("ai"), p);
+  await ai(sealedWith("the secret of a server that is gone"));
+  const s = await one(w, "ai-key-shut");
+  check("one that doesn't open any more: fix, save it again", s?.level === "fix" && /Save it again/.test(s.says), s);
+  await ai(sealSecret(KEY), "http://ai.example.test/v1");
+  check("one whose address has no https: fix", (await one(w, "ai-key-plain"))?.level === "fix" && !(await about()).includes("ai"), await about());
+  await ai(sealSecret(KEY), "http://127.0.0.1:11434/v1");
+  check("the same computer is no network", (await about(APP)).join() === "ai", await about(APP));
+  await ai(sealSecret(KEY), "http://192.168.1.7:11434/v1");
+  check("another computer in the house is", (await about(APP)).includes("ai-key-plain"));
+  delete process.env.BZ_KEY_SEAL_SECRET;
+  await ai(sealedWith("beezilla-dev-key-seal-not-for-prod"));
+  check("no secret on the server: it doesn't tell them to save it again, which can't work", !/Save your key again/.test((await one(w, "ai-key-printed"))?.says ?? "") && /BZ_KEY_SEAL_SECRET/.test((await one(w, "ai-key-printed"))?.says ?? ""), await one(w, "ai-key-printed"));
+  process.env.BZ_KEY_SEAL_SECRET = "a-secret-of-this-install-0123456789";
+  check("the key and its last letters are never repeated", !JSON.stringify(await found(w)).includes("abcdEFGH"));
+}
+{
+  const w = "lea";
+  await sql`INSERT INTO buzzy_graphs (id, user_id, title, spec) VALUES ('g1', ${w}, 'Send the news', ${JSON.stringify({ nodes: [{ config: { headers: "Bearer " + KEY } }] })}::jsonb), ('g2', ${w}, 'Plain', '{}'::jsonb)`;
+  await sql`INSERT INTO buzzy_board_recipes (id, user_id, name, graph) VALUES ('r1', ${w}, 'Flyer', ${JSON.stringify({ steps: [`use ${KEY}`] })}::jsonb)`;
+  await sql`INSERT INTO buzzy_agents (id, user_id, creature, name, color, instructions) VALUES ('ag1', ${w}, 'bee', ${"Bo " + KEY}, 'yellow', 'Be kind'), ('ag2', ${w}, 'bee', 'Al', 'yellow', 'Use my password manager')`;
+  await sql`INSERT INTO buzzy_scheduled_jobs (id, user_id, name, prompt, enabled) VALUES ('j9', ${w}, 'Digest', ${"Read it with " + KEY}, false)`;
+  const f = (await found(w)).filter((x) => x.id.startsWith("key-in-"));
+  check("a key in a flow, a recipe, an agent's notes and a repeating job: each is said, to be fixed", f.length === 4 && f.every((x) => x.level === "fix"), f);
+  const says = (id: string) => f.find((x) => x.id === id)!;
+  check("by name, with the place where it is changed", says("key-in-flow").says.includes("“Send the news”") && says("key-in-flow").link.href === "/buzzy/orchestrate?graph=g1" && says("key-in-recipe").says.includes("“Flyer”") && says("key-in-job").link.href === "/buzzy/planner" && says("key-in-agent").link.href === "/buzzy/talk?agent=ag1", f);
+  check("never the key, not even when it is in the name", !JSON.stringify(f).includes("abcdEFGH") && says("key-in-agent").says.includes("the one of "), says("key-in-agent"));
+  check("nobody else's", !(await ids("nobody")).some((i) => i.startsWith("key-in-")));
+  const page = readFileSync(new URL("../public/buzzy/key-check.js", import.meta.url), "utf8");
+  const shapes = page.slice(page.indexOf("var STARTS = "), page.indexOf('].join("|")')).match(/"(?:[^"\\]|\\.)*"/g)!.slice(1).map((x) => JSON.parse(x) as string);
+  check("the same shapes as in the page that holds a typed key back", shapes.length > 30 && JSON.stringify(shapes) === JSON.stringify(S.KEY_SHAPES), [shapes.length, S.KEY_SHAPES?.length]);
+}
+{
+  const w = "moe";
+  const invite = (id: string, days: number, until: number | null, status = "invited") => sql`INSERT INTO buzzy_team_members (id, owner_user_id, email, role, status, invited_at) VALUES (${id}, ${w}, ${id + "@example.test"}, 'member', ${status}, ${ago(days)}::timestamptz)`
+    .then(() => until === null ? undefined : sql`INSERT INTO buzzy_team_invites (token, member_id, expires_at) VALUES (${"t" + id}, ${id}, ${ago(-until)}::timestamptz)`);
+  check("no invitation: nothing to say", !(await ids(w)).includes("invitations"));
+  await invite("i1", 3, 4);
+  const f = await one(w, "invitations");
+  check("one that nobody answered yet and that still works: a look", f?.level === "look" && /^1 invitation to your team is waiting/.test(f.title) && !JSON.stringify(f).includes("example.test"), f);
+  await invite("i3", 60, -30);
+  await invite("i4", 60, 5, "revoked");
+  check("one that has run out, or was taken back, is no way in", (await one(w, "invitations"))?.title === f!.title);
+  await sql`UPDATE buzzy_team_invites SET expires_at = now() - interval '1 day'`;
+  check("only ones that have run out: nothing to do", (await one(w, "invitations"))?.level === "fine" && /^2 invitations to your team were never answered/.test((await one(w, "invitations"))!.title), await one(w, "invitations"));
 }
 {
   const w = "jon";
@@ -239,8 +306,13 @@ for (const [text, want] of [
   check("so is fine up to 7: what it covers, without what is on Never or never comes up", f?.level === "look" && f.says.includes("Offer what you're good at") && !f.says.includes("Share a board") && !f.says.includes("Swap") && !f.says.includes("private life") && !f.says.includes("Hand over a file"), f);
   await sql`INSERT INTO buzzy_scheduled_jobs (id, user_id, name, prompt) VALUES ('j1', ${w}, 'Weekly', 'x')`;
   check("a job that runs by itself is said, and that it only makes a draft", (await one(w, "jobs"))?.level === "fine" && (await one(w, "jobs"))!.says.includes("draft"));
+  const web = await one(w, "jobs-web");
+  check("and that it can go on the web while they are away: a look", web?.level === "look" && /1 repeating job can use the web/.test(web.title) && /Lockdown/.test(web.says) && web.link.href === "/buzzy/planner", web);
+  await mode(w, "lockdown");
+  check("in Lockdown it runs without the web, so that isn't said", (await ids(w)).includes("jobs") && !(await ids(w)).includes("jobs-web"));
+  await mode(w, "advocate");
   await sql`UPDATE buzzy_scheduled_jobs SET enabled = false`;
-  check("switched off, it is gone", !(await ids(w)).includes("jobs"));
+  check("switched off, both are gone", !(await ids(w)).some((i) => i.startsWith("jobs")));
 }
 
 // ── other people's things ────────────────────────────────────────────────

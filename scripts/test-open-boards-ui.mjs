@@ -205,7 +205,7 @@ await new Promise((r) => setTimeout(r, 50));
 ok(!walk(host2).some((n) => n.tag === "h2" || n.tag === "p") && textOf(host2).replace(/[ |]/g, "") === "", "nothing to show: no headings and no sentences above the wall");
 inst2.destroy();
 
-// What people in my business share with it comes under a heading of its own, by name (owner, 2026-12-23).
+// What people in my business share with it comes under a heading of its own, by name (decided 2026-12-23).
 routes["GET /api/buzzy/open-boards/business"] = { ok: true, boards: [{ handle: "h", board: "z", title: "Price list", owner: "Ana Maker", cards: 2, titles: [], mine: false }] };
 const hostB = fakeEl("div");
 const instB = win.BeeZillaOpenBoards.mount(hostB);

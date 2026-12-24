@@ -56,7 +56,7 @@ async function main() {
   check("nav.js LINKS carries the Planner", /\{ id: "planner", href: "\/buzzy\/planner", label: "Planner"[^}]*\}/.test(navSrc));
   check("the page knows which place it is", /data-bz-active="planner"/.test(plannerHtml));
   // The Planner is an extra place, so it lives under "More". Talk's row is one line with a
-  // More of its own (owner, 2026-12-23), and Scheduled is a tab in it: the same jobs. So the
+  // More of its own (decided 2026-12-23), and Scheduled is a tab in it: the same jobs. So the
   // row is `places: true` and the Planner is `more: true` only.
   check("nav.js puts the Planner under More", /\{ id: "planner"[^}]*\bmore: true\b/.test(navSrc));
   check("the Planner does not spend a line of Talk's places row", !/\bplaces: true\b/.test(/\{ id: "planner"[^}]*\}/.exec(navSrc)?.[0] ?? ""));

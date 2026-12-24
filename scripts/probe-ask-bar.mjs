@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The question bar and Privacy and approvals in a real browser, at 360, 390, 430 and 1366 wide (issue #874).
+ * The question bar and Privacy and approvals in a real browser, at 320, 360, 390, 430 and 1366 wide (issue #874).
  *
  * It needs no account and no database: it serves public/ from this checkout the way pages.nitro.ts does and
  * answers from the made-up server in ask-bar-made-up.mjs. What each press sends is checked without a browser
@@ -10,6 +10,8 @@
  *
  * env:   SHOTS       a folder for screenshots (none are made without it)
  *        CDP_URL     DevTools address of a running Chromium (optional)
+ *        CHROME_BIN  another Chromium than Playwright's own (optional)
+ *        WIDTHS      other widths than the usual ones, like "390,1280"
  * exit:  0 all checks passed, 1 a check failed, 2 there is no browser to run it with
  */
 import fs from "node:fs";
@@ -58,7 +60,7 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 let browser;
 try {
   const { chromium } = await import("playwright");
-  browser = process.env.CDP_URL ? await chromium.connectOverCDP(process.env.CDP_URL) : await chromium.launch({ headless: true, args: ["--no-sandbox"] });
+  browser = process.env.CDP_URL ? await chromium.connectOverCDP(process.env.CDP_URL) : await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, headless: true, args: ["--no-sandbox"] });
 } catch (e) {
   console.error("probe-ask-bar: no browser to run this with (" + String(e.message).split("\n")[0] + ")");
   server.close();
@@ -96,7 +98,7 @@ const hittable = (page, sel) => page.locator(sel).evaluateAll((all) => all.filte
   return at && (at === n || n.contains(at)) ? "" : (n.textContent || n.getAttribute("aria-label")).trim().slice(0, 40) + " is under " + (at ? at.tagName + "." + at.className : "nothing");
 }).filter(Boolean));
 
-for (const width of [360, 390, 430, 1366]) {
+for (const width of process.env.WIDTHS ? process.env.WIDTHS.split(",").map(Number) : [320, 360, 390, 430, 1366]) {
   const height = width < 640 ? 844 : 900;
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
   const page = await context.newPage();
@@ -230,6 +232,16 @@ for (const width of [360, 390, 430, 1366]) {
   await page.waitForTimeout(300);
   await shot("page-key");
   check(tag + "a new key is drawn whole", !(await faults(page, "#agents")).length, await faults(page, "#agents"));
+
+  // ── while Honey Drops are switched off ──
+  await fresh({ honey: false }, "/buzzy/privacy");
+  await page.waitForSelector("#paRules > li:nth-child(8)");
+  await page.waitForTimeout(400);
+  await page.locator("#paHoneyOff").scrollIntoViewIfNeeded();
+  await shot("page-honey-off");
+  check(tag + "switched off: one plain sentence, and no line for paying", /switched off/.test(await page.locator("#paHoneyOff").textContent()) && (await page.locator("#paRules > li").count()) === 8 && !(await faults(page, "#rules")).length, await faults(page, "#rules"));
+  await fresh({}, "/buzzy/privacy");
+  await page.waitForSelector("#paRules > li:nth-child(9)");
 
   // ── an address with a #part, and the row in the gear ──
   await page.goto("about:blank");

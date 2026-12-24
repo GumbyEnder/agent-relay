@@ -1,10 +1,8 @@
 /**
  * Signing something without seeing it: the Hive's passes and honey notes.
  *
- * Owner, 2026-12-23: "each time it goes to the cloud and asks something, like the Hive, sorry, it
- * actually uses a different anonymous user… There's no memory of um, the individual BeeZilla
- * install saying something on an individual's behalf. In fact, it shows up as a different BeeZilla
- * install each time. And a different user using it each time."
+ * Decided 2026-12-23: every request to the Hive looks as if it came from another person with another
+ * install, and nothing remembers what one BeeZilla said for somebody.
  *
  * A different name on every request is not enough by itself: whoever hands the names out could keep
  * a list of who got which. So the Hive signs passes and honey notes BLIND. The install makes a

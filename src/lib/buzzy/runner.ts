@@ -4,6 +4,8 @@ import { resolvePinLive, resolveReviewLive, providerOf, type ModelPin } from "./
 import { loadGraph } from "./graphs";
 import { costOf } from "./pricing";
 import { resolveRunArgs, runOrchStepTool } from "./orchRun";
+import { onTheirAi } from "./theirAi";
+import { newTurnId, withUsageTurn } from "./usageLedger";
 import { policyFor } from "./toolRegistry";
 
 /**
@@ -400,7 +402,8 @@ async function executeFrom(
               name: tool,
               args: resolved.args,
               upstream: context,
-              lockdown,
+              // Asked again for each step: Lockdown switched on during a long flow counts from here.
+              lockdown: lockdown || (await lockdownOn(userId)),
             });
 
       if (!outcome.ok) {
@@ -466,13 +469,15 @@ async function executeFrom(
           }
         }
 
-        const out = await chatCompletionFull(
+        // Whose AI answers is asked for each step: Lockdown switched on during a long flow counts from here.
+        // Outside a chat turn each step is counted in the usage ledger by itself; inside one it already is.
+        const out = await withUsageTurn({ userId, turnId: newTurnId() }, () => onTheirAi(sql, userId, () => chatCompletionFull(
           [
             { role: "system", content: ask.system },
             { role: "user", content: ask.user },
           ],
           { model, maxTokens: 900 },
-        );
+        )));
         if (!out.content || !out.content.trim()) throw new Error("the model returned nothing");
 
         // Real money: the gateway publishes per-token prices, so a cost is a

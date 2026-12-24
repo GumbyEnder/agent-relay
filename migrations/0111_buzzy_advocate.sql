@@ -1,8 +1,7 @@
 -- 0111 — BeeZilla working for you: what it may do, what it is after, and what came of it.
 --
--- Owner, 2026-12-23 (issue #874): "BeeZilla is an autonomous agent. That does things on your behalf.
--- In the background… that should be obvious to them. That has to be clear." And: "everything goes
--- through approval. By the human."
+-- Decided 2026-12-23 (issue #874): BeeZilla works for a person in the background, they can always see
+-- plainly that it does, and a person approves what it wants to do.
 --
 -- This is the person's own side of the Hive (the Hive's side is 0110 and knows no one). Everything
 -- here belongs to one account, is deleted with it (portability.ts) and stays on the computer in the
@@ -186,7 +185,7 @@ CREATE TABLE IF NOT EXISTS buzzy_approvals (
 CREATE INDEX IF NOT EXISTS buzzy_approvals_idx ON buzzy_approvals (user_id, status, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS buzzy_approvals_once_idx ON buzzy_approvals (user_id, dedupe) WHERE dedupe IS NOT NULL AND status = 'waiting';
 
--- The standing answers: "approve for me now, and approve for me generally" and "don't even ask".
+-- The standing answers: ask each time, always yes, or never.
 -- One row per kind of thing; the row '*' holds `up_to`: anything at that risk or lower needs no asking.
 CREATE TABLE IF NOT EXISTS buzzy_approval_rules (
   user_id    TEXT NOT NULL,
@@ -219,8 +218,8 @@ CREATE TABLE IF NOT EXISTS buzzy_getting_started (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- One board shared on its own (issue #874: "share with my business, share with the world, share via
--- link, those should all be open"). The mode is one main setting now; this is per board. A link is
+-- One board shared on its own (issue #874): with the business, with
+-- everyone, or by link. The mode is one main setting now; this is per board. A link is
 -- buzzy_page_shares (0064). `handle` is this board's own public name, so two shared boards of one
 -- person can't be tied together.
 CREATE TABLE IF NOT EXISTS buzzy_board_sharing (

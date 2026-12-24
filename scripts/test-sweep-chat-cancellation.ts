@@ -72,6 +72,28 @@ async function main() {
       console.log(`ok: mid-reply ${voice ? "voice" : "text"} disconnect closes the provider and rejects the partial answer`);
     }
 
+    // Live voice: talking over a reply ends it quietly with what was said; the same reply is
+    // still cancelled when the request itself went, even though both signals fire then.
+    for (const left of [false, true]) {
+      const turn = new AbortController(), over = new AbortController();
+      const closed = new Promise<void>((resolve) => { disconnected = resolve; });
+      const onText = () => { over.abort(); if (left) turn.abort(); };
+      const result = voiceCompletion(messages, { signal: turn.signal }, { signal: over.signal, keepPartial: true, onText });
+      if (left) await assert.rejects(result, cancelledTurn);
+      else assert.equal((await result).text, "partial");
+      await Promise.race([closed, delay(1500).then(() => { throw new Error("talked-over stream stayed open"); })]);
+      console.log(`ok: a Live reply ${left ? "whose request was dropped is cancelled" : "talked over keeps what was said, and closes the provider"}`);
+    }
+    {
+      const over = new AbortController();
+      over.abort();
+      const count = calls;
+      const quiet = await voiceCompletion(messages, {}, { signal: over.signal, keepPartial: true });
+      assert.equal(quiet.text, "");
+      assert.equal(calls, count, "talked over before it began: nothing is asked");
+      console.log("ok: a Live reply talked over before its first word is an empty one, not a failure");
+    }
+
     const aborted = new AbortController();
     aborted.abort();
     const count = calls;

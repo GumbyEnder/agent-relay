@@ -8,6 +8,8 @@
  */
 import { readFileSync } from "node:fs";
 delete process.env.DATABASE_URL;
+process.env.BZ_KEY_SEAL_SECRET = "only-for-this-test-0123456789abcdef"; // what is kept is sealed with it. Without one: test-sweep-hive-no-secret.ts
+process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
 const { standIn } = await import("./hive-stand-in");
 const model = await standIn();
 Object.assign(process.env, {
@@ -555,14 +557,14 @@ check("a card speaks about its own person, not about the reader's", noa.body ===
 // The same work showed nothing the last time: a real run asked five times over, a day apart, and nothing had changed.
 {
   const SAM = "sam_1";
-  await person(SAM, "Sam Orton", [["Write a birthday song"], ["Write a letter to the landlord about the heating"]]);
+  await person(SAM, "Sam Orton", [["Write a product text for the web shop"], ["Write a letter to the supplier about the late delivery"]]);
   await setShare(sql, SAM, { share: 10 });
   const ideas = () => model.asked.filter((x) => x.step === "ideas").length;
   const nextDay = async () => { await sql`UPDATE buzzy_advocate SET thought_on = NULL WHERE user_id = ${SAM}`; await sql`UPDATE buzzy_sessions SET updated_at = updated_at - interval '1 day' WHERE user_id = ${SAM}`; await round(SAM); };
   const n0 = ideas();
   await round(SAM); await nextDay(); await nextDay();
   const same = ideas() - n0;
-  await sql`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${SAM}, 'sess_sam_1_0', 'user', 'Make the second verse about her garden')`;
+  await sql`INSERT INTO buzzy_chat_messages (user_id, session_id, role, content) VALUES (${SAM}, 'sess_sam_1_0', 'user', 'Make the product text half as long')`;
   await nextDay();
   check("no ideas once is no ideas until there is new work", same === 1 && ideas() - n0 === 2, JSON.stringify([same, ideas() - n0]));
 }
@@ -653,11 +655,13 @@ check("and doesn't come back to the same one", (await A.talksOf(sql, PIA, true))
 // How they do it is in all they said about it, not only in the first lines.
 const LIV = "liv_1";
 await person(LIV, "Liv Aas", [
-  ["Make a poster for the market", "Start with the date, as big as it goes", "Then one drawing and nothing behind it", "Now read it from the other side of the room", "Take out every word that isn't needed", "My doctor says my blood pressure is too high"],
+  ["Make a poster for the market", "Start with the date, as big as it goes", "Then one drawing and nothing behind it", "Now read it from the other side of the room", "Take out every word that isn't needed"],
+  // One private line, and all of it stays out: what is left would still say whose it is.
+  ["Make a poster for the school fair", "Put the price in the corner of the poster", "My doctor says my blood pressure is too high"],
   ["What is the weather like today", "And what about tomorrow then", "And the day after that one", "And next week, will it rain"],
 ]);
 const how = (await A.workOf(sql, LIV, await (await import("../src/lib/buzzy/privacyFirst")).whoIs(sql, LIV), "Posters for a market")).text;
-check("a method is learned from everything they said about it, still without what is private", how.includes("Take out every word") && !/doctor|blood/.test(how) && !how.includes("will it rain"), how);
+check("a method is learned from everything they said about it, and a conversation with something private in it stays out whole", how.includes("Take out every word") && !/doctor|blood|school|corner/.test(how) && !how.includes("will it rain"), how);
 
 // ── Lockdown, and stopping ───────────────────────────────────────────────
 await setMode(sql, DAN, { mode: "lockdown" });

@@ -21,6 +21,7 @@
  */
 import { getSql } from "@/lib/db";
 import { imageModel } from "./art";
+import { sameModelNow } from "./llm";
 import { randomUUID } from "node:crypto";
 import { traceModel } from "./boardTrace";
 
@@ -355,6 +356,8 @@ async function lookOnce(
   if (bytes.byteLength > LOOK_BYTES_MAX) return kept ? done(kept.note, kept.model, true) : unlookable("too_big", "the picture is over 8 MB");
   const dataUrl = `data:${type};base64,${Buffer.from(bytes).toString("base64")}`;
 
+  // Several pictures are looked at one after another: Lockdown may have come on since the first.
+  if (await sameModelNow()) return kept ? done(kept.note, kept.model, true) : fail("lockdown", BLOCK_WHY.lockdown);
   const fetchImpl = opts.fetchImpl ?? ((url, init) => fetch(url, init));
   const timeoutMs = opts.timeoutMs ?? 25_000;
   let model = VISION_MODEL;
@@ -363,7 +366,7 @@ async function lookOnce(
   // The deployment's vision model is not there (renamed, or not on this provider):
   // the picture maker's own model reads pictures too.
   const fallback = env("BZ_VISION_FALLBACK_MODEL") || imageModel();
-  if (!got.ok && got.code !== "unreachable" && fallback && fallback !== model) {
+  if (!got.ok && got.code !== "unreachable" && fallback && fallback !== model && !(await sameModelNow())) {
     model = fallback;
     got = await askModel(model, dataUrl, question, fetchImpl, timeoutMs);
     if (got.ok || got.code === "no_text") opts.onProviderAnswer?.();

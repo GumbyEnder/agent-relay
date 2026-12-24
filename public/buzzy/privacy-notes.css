@@ -1,7 +1,6 @@
 /*
  * Privacy notes (privacy-notes.js): beside the Chat card on the Idea Board.
- * Owner, 2026-12-23: "We would have a red line that goes to, here's a warning… It's just a passive
- * background notification." So the LINE is red (the board's --ob-red) and the card stays calm.
+ * Decided 2026-12-23: a note warns, and asks for nothing. So the LINE is red (the board's --ob-red) and the card stays calm.
  */
 .bz-pn {
   box-sizing: border-box;
@@ -20,6 +19,17 @@
 .bz-pn .bz-pn-title { margin-bottom: 4px; font-size: 1.1rem; font-weight: 700; line-height: 1.3; }
 .bz-pn .bz-pn-body { color: #d5dae1; }
 .bz-pn-ico { flex: 0 0 auto; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: square; stroke-linejoin: miter; }
+
+/* The words may scroll; the buttons under them stay. */
+.bz-pn-stack .bz-pn { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
+.bz-pn-stack .bz-pn > * { flex: 0 0 auto; }
+.bz-pn-stack .bz-pn > .bz-pn-text { flex: 0 1 auto; min-height: 3em; overflow-y: auto; overscroll-behavior: contain; }
+/* Two notes share the height: their buttons stand side by side. */
+.bz-pn-stack .bz-pn:not(:only-child) { min-height: 168px; padding-block: 10px; }
+.bz-pn-stack .bz-pn:not(:only-child) .bz-pn-foot { display: flex; gap: 8px; }
+.bz-pn-stack .bz-pn:not(:only-child) .bz-pn-foot button { margin-top: 8px; padding-inline: 6px; }
+.bz-pn-stack .bz-pn:not(:only-child) .bz-pn-ok { flex: 0 0 auto; width: auto; padding-inline: 10px; }
+.bz-pn-stack .bz-pn:not(:only-child) .bz-pn-kind, .bz-pn-stack .bz-pn:not(:only-child) .bz-pn-how .bz-pn-ico { display: none; }
 
 /* Two quiet buttons: nothing here has to be pressed. (Talk's plain buttons are yellow.) */
 .bz-pn button, .bz-pn-strip button.bz-pn-bar {
@@ -63,6 +73,8 @@ button[aria-expanded="true"] > .bz-pn-ico-down { transform: rotate(180deg); }
 .bz-pn-strip { flex: 0 1 auto; min-height: 48px; max-height: 78%; display: flex; flex-direction: column; border-left: 3px solid var(--ob-red); border-bottom: 1px solid #2f343c; background: #15171b; }
 .bz-pn-strip button.bz-pn-bar { flex: 0 0 auto; justify-content: flex-start; margin: 0; border-color: transparent; background: transparent; text-align: left; }
 .bz-pn-strip .bz-pn-bar > span { flex: 1 1 auto; min-width: 0; }
+/* Closed it is one line, however wide the letters or narrow the phone; a press shows all of it. */
+.bz-pn-strip .bz-pn-bar[aria-expanded="false"] > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Opened, it is what you are reading: the conversation makes room, not the note. */
 .bz-pn-strip:has(> button[aria-expanded="true"]) { flex-shrink: 0; }
 .bz-pn-panel { min-height: 0; overflow-y: auto; }
@@ -71,3 +83,16 @@ button[aria-expanded="true"] > .bz-pn-ico-down { transform: rotate(180deg); }
 /* One note: the line above already says what it is. */
 .bz-pn-one .bz-pn { padding-top: 2px; }
 .bz-pn-one .bz-pn-kind, .bz-pn-one .bz-pn-title { display: none; }
+
+/* ── A key typed into the chat, held before it is sent (talk.html holdsKey) ── */
+.key-hold { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 8px 0 0; padding: 8px 12px; border: 1px solid var(--bz-status-red, #C45B5B); background: #15171b; color: #e8ebef; }
+.key-hold[hidden] { display: none; }
+.key-hold p { flex: 1 1 18rem; margin: 0; font-size: 0.88rem; line-height: 1.45; }
+.key-hold button {
+  flex: 0 0 auto; width: auto; min-width: 0; min-height: 44px; margin: 0; padding: 0 0.9rem; box-shadow: none; border: 1px solid #4a4f57;
+  background: #232931; color: #f2f2f2; font: inherit; font-size: 0.88rem; font-weight: 700; cursor: pointer;
+}
+.key-hold button:hover { background: #2d343e; }
+.key-hold button:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
+#keyHoldX { width: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+#keyHoldX svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; }

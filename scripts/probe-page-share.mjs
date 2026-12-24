@@ -80,7 +80,7 @@ const textOf = async (sel) => (await page.locator(sel).first().innerText().catch
 const checks = {};
 const note = (name, ok, detail) => { checks[name] = { ok: !!ok, detail }; };
 
-// Everyone starts on Advocate (owner, 2026-11-28); this walk is done in Open, chosen with the yes.
+// Everyone starts on Advocate (decided 2026-11-28); this walk is done in Open, chosen with the yes.
 const opened = await api("PUT", "/api/buzzy/privacy", { mode: "open", confirm: true });
 if (opened.status !== 200) throw new Error("could not choose Open: " + JSON.stringify(opened));
 await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "load" });
@@ -181,7 +181,7 @@ await page.locator("#bzCopy").click();
 await box().waitFor({ state: "visible" });
 await page.waitForFunction(() => /can't be shared right now/.test(document.querySelector(".pshare-box")?.innerText || ""), null, { timeout: 8000 });
 const adv = await textOf(".pshare-box");
-note("6: Lockdown says why, and how to switch", /nothing leaves BeeZilla/.test(adv) && /Switch to Advocate/.test(adv), adv);
+note("6: Lockdown says why, and how to switch", /pages are not shared/.test(adv) && /Switch to Advocate/.test(adv), adv);
 note("6: no Yes button is offered", (await page.getByRole("button", { name: "Yes, share this page" }).count()) === 0);
 await shot("6-lockdown");
 await page.keyboard.press("Escape");

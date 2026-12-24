@@ -1,15 +1,16 @@
 /**
  * What we believe an AI company does with what is sent to it, from its own published terms.
  *
- * Owner, 2026-12-23 (issue #874): "They're going to plug in an API key from Google, which trains on
- * your data… we should put that allegedly, we believe that way. The warnings are not getting us in
- * legal trouble. But we're giving clarity to the user."
+ * Decided 2026-12-23 (issue #874): somebody who connects an AI should know when its company may learn from
+ * what they send. We say it as what we believe, not as a fact, so that it is clear to the person and fair
+ * to the company.
  *
  * So this table is short on purpose:
  *   - a company is in it only when somebody read its terms, and the row says which ones and when;
  *   - every sentence that says what a company does carries "as we read"
  *     (scripts/test-sweep-privacy-notes.ts fails on one that doesn't);
- *   - a company that is not in it gets no note at all, never a guess.
+ *   - a company that is not in it gets the plain note (plainNote), which only says where the words go
+ *     and that its own terms apply, never a guess at what they say.
  * Terms change. Read them again before changing a date or a word here.
  */
 
@@ -35,8 +36,8 @@ export interface AiTerms {
 
 export const AI_TERMS: readonly AiTerms[] = [
   {
-    // The Gemini API answers on generativelanguage.googleapis.com; Google's other addresses end the same way.
-    host: /(^|\.)googleapis\.com$/i,
+    // The Gemini API's own address, and no other of Google's: its paid cloud has terms of its own, which nobody here read.
+    host: /^generativelanguage\.googleapis\.com$/i,
     name: "Google",
     believe:
       "If you're expecting privacy, this may not be private. As we read its terms, Google uses what you write to improve " +
@@ -76,8 +77,14 @@ export const AI_TERMS: readonly AiTerms[] = [
   },
 ];
 
-/** What we believe about whoever answers on this host, or null: no row means nothing is said. */
+/** What we believe about whoever answers on this host, or null: nobody here read its terms. */
 export function termsFor(host: string): AiTerms | null {
   const h = String(host ?? "").trim().toLowerCase();
   return AI_TERMS.find((t) => t.host.test(h)) ?? null;
 }
+
+/** The same for a company whose terms nobody here read: where the words go, and where to look. */
+export const plainNote = (name: string): Pick<AiTerms, "believe" | "makePrivate"> => ({
+  believe: `What you write goes to ${name} to be answered. What happens with it there is under ${name}'s own terms.`,
+  makePrivate: `We haven't read those terms, so we can't tell you what they say. Look in them for what is done with what you send, and for how long.`,
+});

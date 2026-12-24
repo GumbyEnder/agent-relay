@@ -2,9 +2,8 @@
  * Sharing one board (src/lib/buzzy/boardSharing.ts), on the real schema: with my business, with the
  * world, by link, each asked first and each gone at once.
  *
- * Owner, 2026-12-23: "We should allow people to share individual boards instead of having advocate
- * locked down and open on the board… share with my business, share with the world, share via link,
- * those should all be open."
+ * Decided 2026-12-23: a board can be shared by itself, whatever is true of the others, in Advocate as well
+ * as in Open.
  *
  * Run: npx tsx scripts/test-sweep-board-sharing.ts
  */
@@ -56,14 +55,14 @@ const other = await picture("ana");
 await conversation("s_cake", "ana", "My secret plan");
 await conversation("s_shed", "ana", "Shed");
 await conversation("s_empty", "ana", "Nothing yet");
-await put("ana", "s_cake", [card("cake", { title: "Birthday cake", body: "Three layers" }), card("photo", { kind: "photo", title: "The cake", url: `/api/buzzy/assets/${pic}`, contentType: "image/png" }), card("who", { kind: "person", title: "Aunt Rose, 82" })]);
+await put("ana", "s_cake", [card("cake", { title: "Birthday cake", body: "Three layers" }), card("photo", { kind: "photo", title: "The cake", url: `/api/buzzy/assets/${pic}`, contentType: "image/png" }), card("who", { kind: "person", title: "Aunt Rose, 82" }), card("how", { kind: "trace", title: "How it works", body: "Looked up the clinic" })]);
 await put("ana", "s_shed", [card("roof", { title: "Shed roof", url: `/api/buzzy/assets/${other}`, contentType: "image/png" })]);
 
 // ── at the start: nothing, and nothing without a yes ──
 let r = await share("ana", "GET", "s_cake");
 check("at first nothing is shared", r.status === 200 && !r.body.world.on && !r.body.business.on && !r.body.link.on, r.body);
 check("one person is in the business: only who is active", r.body.team === 1, r.body.team);
-check("the private card is not counted", r.body.cards === 2, r.body.cards);
+check("the private card and How it works are not counted", r.body.cards === 2, r.body.cards);
 r = await share("ana", "PUT", "s_cake", { world: true });
 check("the world asks first", r.status === 409 && r.body.code === "confirm_needed", r.body);
 check("the question says what shows", /Everyone signed in to BeeZilla will see this board: 2 cards and 1 file/.test(r.body.ask) && /Your name is not shown/.test(r.body.ask), r.body.ask);
@@ -87,7 +86,7 @@ check("Ben sees it, under Ana's whole name", bens.length === 1 && bens[0]!.owner
 check("it is named by its cards, never by the conversation", !JSON.stringify(bens).includes("secret"), bens);
 check("Ben can open it", (await looks("ben", bens[0]!)) === 200);
 const read = await boards("ben", "GET", `${bens[0]!.handle}/s_cake`);
-check("Who it serves never shows", !JSON.stringify(read.body).includes("Aunt Rose"), read.body);
+check("Who it serves never shows, nor How it works", !/Aunt Rose|How it works|clinic/.test(JSON.stringify(read.body)), read.body);
 for (const u of ["cat", "dan", "eve"]) {
   check(`${u} (not in the business) sees nothing`, !(await listed(u, "business")).length && !(await listed(u)).length && (await looks(u, bens[0]!)) === 404);
 }
@@ -183,11 +182,96 @@ check("and the window says so", !r.body.world.on && !r.body.world.can && !r.body
 r = await share("ana", "PUT", "s_cake", { world: true, confirm: true });
 check("the world is refused, with why", r.status === 409 && r.body.code === "cant_share" && /Lockdown is on/.test(r.body.error), r.body);
 check("off always works", (await share("ana", "PUT", "s_cake", { world: false })).status === 200);
+check("and so is the business", !(await (async () => { r = await share("ana", "GET", "s_cake"); return r.body.business.can || r.body.business.on; })()) && /Lockdown is on/.test(r.body.business.says), r.body.business);
+r = await share("ana", "PUT", "s_cake", { business: true, confirm: true });
+check("a yes for the business is refused, with why", r.status === 409 && r.body.code === "cant_share" && r.body.way === "business" && /Lockdown is on/.test(r.body.error), r.body);
+// A switch left on by something else than this route: the rule behind every list, board and file closes it by itself.
+await sql`UPDATE buzzy_board_sharing SET business_at = now(), world_at = now(), handle = ${before.handle} WHERE user_id = 'ana' AND session_id = 's_cake'`;
+check("a switch that is on all the same shows nothing in Lockdown", !(await listed("ben", "business")).length && !(await listed("ben")).length && (await looks("ben", before)) === 404 && (await looks("eve", before)) === 404 && (await file("ben", before.handle, "s_cake", pic)).status === 404);
+await setMode(sql, "ana", { mode: "lockdown" }, {});
 await setMode(sql, "ana", { mode: "advocate" }, {});
 check("nothing comes back by itself", !(await listed("eve")).length && !(await share("ana", "GET", "s_cake")).body.world.on && (await readPublicPage(sql, token)).status === 410);
 await setMode(sql, "finn", { mode: "lockdown" }, {});
 await share("ana", "PUT", "s_cake", { world: true, confirm: true });
 check("somebody in Lockdown is shown nothing", (await boards("finn", "GET", "")).status === 403 && (await boards("finn", "GET", "business")).status === 403);
+
+// ── Lockdown chosen at the very moment something is shared, and a mode that can't be read or isn't known ──
+/** The same database, with something done just before, or instead of, the statements that match. */
+type Do = () => Promise<void>;
+const meddled = (match: RegExp, act: Do, times = Infinity): typeof sql => {
+  let left = times;
+  const first = async (text: string) => { if (match.test(text) && left-- > 0) await act(); };
+  return Object.assign(
+    async (strings: TemplateStringsArray, ...values: unknown[]) => { await first(strings.join("?")); return sql(strings, ...values); },
+    { query: async (text: string, params?: unknown[]) => { await first(text); return sql.query(text, params); }, transaction: sql.transaction },
+  ) as unknown as typeof sql;
+};
+const on = async (u: string, b: string) => (await sql<{ n: number }>`SELECT count(*)::int AS n FROM buzzy_board_sharing WHERE user_id = ${u} AND session_id = ${b} AND (world_at IS NOT NULL OR business_at IS NOT NULL OR handle IS NOT NULL)`)[0]!.n > 0;
+const lock: Do = async () => { await setMode(sql, "ana", { mode: "lockdown" }, {}); };
+const yes = (db: typeof sql, body: Json) => boardSharingRoute(db, "ana", "PUT", "s_cake", { ...body, confirm: true }, new URLSearchParams(), {}) as Promise<{ status: number; body: Json }>;
+for (const way of ["business", "world"]) {
+  await setMode(sql, "ana", { mode: "advocate" }, {});
+  await share("ana", "PUT", "s_cake", { world: false, business: false });
+  r = await yes(meddled(/INSERT INTO buzzy_board_sharing/, lock, 1), { [way]: true });
+  check(`Lockdown just before the ${way} switch is written wins`, r.status === 409 && r.body.way === way && /Lockdown is on/.test(r.body.error) && !(await on("ana", "s_cake")), r.body);
+}
+await setMode(sql, "ana", { mode: "advocate" }, {});
+{
+  const late = await pageShareRoute(meddled(/INSERT INTO buzzy_page_shares/, lock, 1), "ana", "POST", "", new URLSearchParams(), { board: "s_shed", confirm: true }, {});
+  const kept = await sql<{ bytes: number; revoked_at: unknown }>`SELECT bytes, revoked_at FROM buzzy_page_shares WHERE user_id = 'ana' AND board_id = 's_shed'`;
+  check("and just before a link is written too: no link, and no copy kept", late.status === 409 && late.body.code === "privacy_lockdown" && kept.every((k) => k.revoked_at && !Number(k.bytes)), [late, kept]);
+}
+await setMode(sql, "ana", { mode: "advocate" }, {});
+const broken: Do = async () => { throw new Error("connection reset"); };
+r = await yes(meddled(/buzzy_privacy_mode WHERE/, broken), { business: true });
+check("a mode that can't be read shares nothing, and says so", r.status === 409 && /can't be read right now/.test(r.body.error) && !(await on("ana", "s_cake")), r.body);
+{
+  let reads = 0;
+  r = await yes(meddled(/buzzy_privacy_mode WHERE/, async () => { if (++reads > 1) await broken(); }), { business: true });
+  check("nor one that can't be read any more once the switch is written", reads > 1 && r.status === 409 && !(await on("ana", "s_cake")), [reads, r.body]);
+  const page = await pageShareRoute(meddled(/buzzy_privacy_mode WHERE/, broken), "ana", "POST", "", new URLSearchParams(), { board: "s_shed", confirm: true }, {});
+  check("nor a link", page.status === 409 && page.body.code === "mode_unread", page);
+}
+await share("ana", "PUT", "s_cake", { world: true, business: true, confirm: true });
+const both = (await listed("ben", "business"))[0]!;
+await sql.query("ALTER TABLE buzzy_privacy_mode DROP CONSTRAINT IF EXISTS buzzy_privacy_mode_mode_check");
+await sql`UPDATE buzzy_privacy_mode SET mode = 'fortress' WHERE user_id = 'ana'`;
+check("a mode nobody knows counts as Lockdown: nothing shows", (await looks("ben", both)) === 404 && (await looks("eve", both)) === 404 && !(await listed("eve")).length && !(await listed("ben", "business")).length);
+check("and nothing can be shared", (await share("ana", "PUT", "s_shed", { business: true, confirm: true })).body.code === "cant_share" && (await share("ana", "GET", "s_shed")).body.business.can === false && (await link("ana", "s_shed")).status === 409);
+await sql`UPDATE buzzy_privacy_mode SET mode = 'advocate' WHERE user_id = 'ana'`;
+
+// What they listed in the Orchestration Store is for Open only (storeListings.ts): any other mode ends it, and nothing brings it back.
+{
+  const { storeListingsRoute } = await import("../src/lib/buzzy/storeListings");
+  const shop = (who: string, method: string, rest = "", body?: unknown) => storeListingsRoute(sql, who, method, rest, new URLSearchParams(), body, {}) as Promise<{ status: number; body: Json }>;
+  await sql`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('s_shop', 'ana', 'Shop')`;
+  await sql`INSERT INTO buzzy_whiteboards (user_id, session_id, state, card_count) VALUES ('ana', 's_shop', ${JSON.stringify({ v: 2, cards: [{ id: "ar", kind: "area", title: "Price list", x: 0, y: 0, w: 400, h: 300 }, { id: "n1", kind: "note", title: "Two columns", x: 20, y: 20 }], links: [], view: { x: 0, y: 0, z: 1 } })}::jsonb, 2)`;
+  for (const to of ["advocate", "lockdown"]) {
+    await setMode(sql, "ana", { mode: "open", confirm: true }, {});
+    const made = await shop("ana", "POST", "", { board: "s_shop", area: "ar", confirm: true });
+    check(`listed in the store while Open (then ${to})`, made.status === 201 && (await shop("eve", "GET", made.body.listing?.id)).status === 200, made.body);
+    await setMode(sql, "ana", { mode: to }, {});
+    const row = (await sql<{ revoked_at: unknown; bytes: number; snapshot: unknown }>`SELECT revoked_at, bytes, snapshot::text AS snapshot FROM buzzy_store_listings WHERE id = ${made.body.listing.id}`)[0]!;
+    check(`${to} takes it off the store, its copy too`, (await shop("eve", "GET", made.body.listing.id)).status === 410 && !(await shop("eve", "GET")).body.listings.length && !!row.revoked_at && !Number(row.bytes) && row.snapshot === "{}", row);
+  }
+  await setMode(sql, "ana", { mode: "open", confirm: true }, {});
+  check("and Open again doesn't list it again", !(await shop("eve", "GET")).body.listings.length);
+  await setMode(sql, "ana", { mode: "advocate" }, {});
+}
+
+// The mode and what it ends are one statement: when the second half can't be done, neither is.
+for (const [from, to] of [["advocate", "lockdown"], ["open", "advocate"]] as const) {
+  await setMode(sql, "ana", { mode: from, confirm: true }, {});
+  await sql`UPDATE buzzy_board_sharing SET world_at = now(), business_at = now(), handle = ${both.handle} WHERE user_id = 'ana' AND session_id = 's_cake'`;
+  await sql.query("ALTER TABLE buzzy_board_sharing ADD CONSTRAINT no_ending CHECK (world_at IS NOT NULL OR user_id <> 'ana' OR session_id <> 's_cake')");
+  const went = await setMode(sql, "ana", { mode: to }, {}).then(() => true, () => false);
+  const mode = (await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = 'ana'`)[0]!.mode;
+  await sql.query("ALTER TABLE buzzy_board_sharing DROP CONSTRAINT no_ending");
+  check(`from ${from} to ${to}: the mode never changes without what it ends`, !went && mode === from, [went, mode]);
+  await setMode(sql, "ana", { mode: to }, {});
+  const left = (await sql<{ world_at: unknown; business_at: unknown }>`SELECT world_at, business_at FROM buzzy_board_sharing WHERE user_id = 'ana' AND session_id = 's_cake'`)[0]!;
+  check("and with it, it does", !left.world_at && !!left.business_at === (to === "advocate"), left);
+}
 
 // ── the end of a conversation, and the desktop app ──
 await sql`DELETE FROM buzzy_sessions WHERE id = 's_cake' AND user_id = 'ana'`;

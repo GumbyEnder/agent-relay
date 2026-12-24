@@ -1,12 +1,9 @@
-/* eslint-disable @typescript-eslint/no-require-imports -- .cjs smoke script: require() is the only module system node gives it */
-// Verifies the voice lane module end to end: streaming SSE parse, first text,
-// first audio, PCM byte count. Run from the repo root with the prod key env.
-const path = require("path");
-const jitiMod = require("jiti");
-const jiti = (jitiMod.createJiti ? jitiMod.createJiti(__filename) : jitiMod(__filename));
-const { voiceCompletion } = jiti(path.join(__dirname, "src/lib/buzzy/voice.ts"));
-
+// Verifies the voice lane end to end: the model BeeZilla would speak with, streaming SSE parse,
+// first text, first audio, PCM byte count. A real, paid call. Run from the repo root with the
+// provider's settings in the environment (BZ_CHAT_KEY, BZ_CHAT_BASE_URL, BZ_VOICE_MODEL):
+//   npx tsx scripts/voice-lane-smoke.cjs
 (async () => {
+  const { voiceCompletion } = await import("../src/lib/buzzy/voice.ts");
   const t0 = Date.now();
   let text = "";
   let audioChunks = 0;
@@ -24,7 +21,8 @@ const { voiceCompletion } = jiti(path.join(__dirname, "src/lib/buzzy/voice.ts"))
     },
   );
   console.log(JSON.stringify({
-    ok: true,
+    ok: res.audioBytes > 0,
+    model: res.model,
     wallMs: Date.now() - t0,
     firstTextMs: firstTextAt,
     firstAudioMs: firstAudioAt,

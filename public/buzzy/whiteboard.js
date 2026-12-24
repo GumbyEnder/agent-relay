@@ -167,6 +167,18 @@
     if (text != null) n.textContent = text;
     return n;
   }
+  // Media on another website loads only outside Lockdown (outside-media.js decides, for everything
+  // here that would load by itself). On a page without that file only this site's own loads.
+  var MEDIA = window.BeeZillaMedia || (function () {
+    function own(u) { return /^(?:\/(?![/\\])\S*|blob:\S+|data:[\s\S]+)$/i.test(String(u || "")); }
+    return {
+      mayLoad: own,
+      load: function (n, u) { if (!own(u)) return false; n.src = u; return true; },
+      held: function () { return el("span", "bz-held", "Not loaded: it is on another website."); },
+      release: function () {},
+      onChange: function () { return function () {}; },
+    };
+  })();
   // Orchestration cards (owner, 2026-11-24: orchestrate "on the normal whiteboard").
   ICONS.start = "M8 5v14l11-7z";
   ICONS.tool = "M14.7 6.3a4 4 0 00-5.2 5.2L3.8 17.2a1.6 1.6 0 002.3 2.3l5.7-5.7a4 4 0 005.2-5.2l-2.4 2.4-2.2-.5-.5-2.2z";
@@ -244,6 +256,43 @@
       far.forEach(function (c) { moves.push({ id: c.id, x: Math.round(x), y: Math.round(b.y2 + 80) }); x += sizeOf(c).w + 40; });
     }
     return moves;
+  }
+
+  // ── The bounding box ───────────────────────────────────────────────────────
+  // Decided 2026-12-23. The bounding box is the part of the canvas on screen when a board opens, with the
+  // Chat card in focus in it. The "How it works" box waits outside it, by default at the top left;
+  // only its yellow line comes in, and plugs into the Chat card.
+  // docs/decisions/the-bounding-box.md; scripts/test-bounding-box.mjs.
+  var HOW_SIDE = "left";       // the side "How it works" waits on: "left" or "right", nothing else to change
+  var HOW_GAP = 160;           // from the bounding box's edge to the "How it works" box
+  var HOW_RISE = 60;           // how far its top sits above the bounding box's top
+  var LINE_ROOM = 22;          // kept free beside the Chat card on that side, so the line always shows
+  var CHAT_LEAD = 0.3;         // the Chat card's share of the spare width: the line on one side, the work on the other
+  /** Where the Chat card sits on screen as a board opens (canvas pixels): `room` is what can be seen. */
+  function chatStart(room, size, side) {
+    var spare = Math.max(0, room.r - room.l - size.w), high = Math.max(0, room.b - room.t - size.h);
+    return {
+      x: Math.round((side || HOW_SIDE) === "right" ? room.r - size.w - spare * CHAT_LEAD : room.l + spare * CHAT_LEAD),
+      y: Math.round(room.t + Math.min(12, high)),
+    };
+  }
+  /** The bounding box, in the board's own coordinates: the whole canvas on screen with the Chat card at its start. */
+  function boundingBoxOf(chat, start, canvasSize) {
+    return { x: chat.x - start.x, y: chat.y - start.y, w: canvasSize.w, h: canvasSize.h };
+  }
+  function outsideBox(box, c, size) {
+    return c.x + size.w <= box.x || c.x >= box.x + box.w || c.y + size.h <= box.y || c.y >= box.y + box.h;
+  }
+  /** Where "How it works" goes: outside the bounding box, at its top, and past any card already there. */
+  function howSpot(box, size, others, side) {
+    var right = (side || HOW_SIDE) === "right";
+    var at = { x: Math.round(right ? box.x + box.w + HOW_GAP : box.x - HOW_GAP - size.w), y: Math.round(box.y - HOW_RISE) };
+    for (var i = 0; i < 40; i++) {
+      var hit = (others || []).filter(function (o) { return !outsideBox({ x: o.x - 24, y: o.y - 24, w: o.w + 48, h: o.h + 48 }, at, size); })[0];
+      if (!hit) break;
+      at.x = Math.round(right ? hit.x + hit.w + 40 : hit.x - size.w - 40);
+    }
+    return at;
   }
 
   // ── What the owner sees, for BeeZilla ──────────────────────────────────────
@@ -723,7 +772,7 @@
   // made from frames (Before, steps, After). Neither is a step of BeeZilla's main conversation.
   var ROLE = { agent: "agent", skill: "skill", memory: "skill", note: "note", chat: "chat", area: "area", person: "person", api: "node", browser: "node", ask: "ask", frames: "frames", trace: "trace" };
   var CHAT_ID = "chat";
-  // The "How it works" box: one per board, beside the Chat card (owner, 2026-12-08).
+  // The "How it works" box: one per board (decided 2026-12-08), outside the bounding box (2026-12-23).
   var TRACE_ID = "howitworks";
   var TRACE_LINE = "This is the output";
   // The box's own line says where a command's answer went. It is not something the person joined,
@@ -2974,6 +3023,24 @@
       setTimeout(function () { world.classList.remove("wb-glide"); }, 420);
     });
     canvas.appendChild(lost);
+    // The yellow line runs off the edge of what is seen: this names what is at its other end and
+    // goes there ("How it works" from the chat, "Back to chat" from the box).
+    var howTag = el("button", "wb-how-tag");
+    howTag.type = "button";
+    howTag.hidden = true;
+    var howTagTo = "";
+    ["pointerdown", "dblclick"].forEach(function (k) { howTag.addEventListener(k, function (e) { e.stopPropagation(); }); });
+    howTag.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var to = cardById(howTagTo);
+      if (!to) return;
+      world.classList.add("wb-glide");
+      if (to.id !== CHAT_ID) frame([to], to.id === TRACE_ID ? 2.5 : 1);
+      else goToBoundingBox();
+      setTimeout(function () { world.classList.remove("wb-glide"); }, 420);
+      if (to.id === TRACE_ID) say("How it works: the steps behind your last command.");
+    });
+    canvas.appendChild(howTag);
 
     var zoom = el("div", "wb-zoom");
     function zbtn(name, label, fn) {
@@ -3371,19 +3438,23 @@
     function anyInView() {
       var r = canvas.getBoundingClientRect();
       if (!r.width || !r.height) return true;
-      var seen = seenCanvas();
-      return state.cards.some(function (c) {
-        var n = nodes[c.id];
-        var w = (n ? n.offsetWidth : 180) * view.z, h = (n ? n.offsetHeight : 120) * view.z;
-        var x = c.x * view.z + view.x, y = c.y * view.z + view.y;
-        return x < r.width && x + w > 0 && y < seen.bottom && y + h > seen.top;
-      });
+      return state.cards.some(function (c) { return cardInSight(c, r, seenCanvas()); });
+    }
+    function cardInSight(c, r, seen) {
+      if (!c) return false;
+      r = r || canvas.getBoundingClientRect();
+      seen = seen || seenCanvas();
+      var n = nodes[c.id];
+      var w = (n ? n.offsetWidth : 180) * view.z, h = (n ? n.offsetHeight : 120) * view.z;
+      var x = c.x * view.z + view.x, y = c.y * view.z + view.y;
+      return x < r.width && x + w > 0 && y < seen.bottom && y + h > seen.top;
     }
     var lostAsk = 0;
     function checkLost() {
       if (lostAsk || typeof requestAnimationFrame !== "function") return;
       lostAsk = requestAnimationFrame(function () {
         lostAsk = 0;
+        placeHowTag();
         var n = state.cards.length;
         var out = n > 0 && !anyInView();
         lost.hidden = !out;
@@ -3393,6 +3464,105 @@
         var seen = seenCanvas();
         lost.style.top = Math.round(seen.top + (seen.bottom - seen.top) * 0.46) + "px";
       });
+    }
+
+    // ── The bounding box and the "How it works" box outside it (see boundingBoxOf) ─────
+    function sizeOfCard(c) { var n = nodes[c.id]; return { w: (n && n.offsetWidth) || 180, h: (n && n.offsetHeight) || 120 }; }
+    // Back to where a board opens: the bounding box, the Chat card in focus. False with no Chat card yet.
+    function goToBoundingBox() {
+      var c = cardById(CHAT_ID), n = c && nodes[c.id];
+      if (!n || !canvas.getBoundingClientRect().width) return false;
+      stopGlide();
+      view.z = 1;
+      sizeChat(c, n);
+      var at = chatStart(chatRoom(), sizeOfCard(c));
+      view.x = at.x - c.x;
+      view.y = at.y - c.y;
+      applyView();
+      persist();
+      return true;
+    }
+    // A new Chat card is placed while the board is still being laid out (the tools down the left can
+    // still measure as a row), so for its first moments it is put at its start again as the room
+    // settles. It ends when they touch the board or go to read "How it works".
+    var openingAt = 0;
+    function settleOpening() {
+      if (!openingAt) return;
+      if (Date.now() - openingAt > 1500 || steeredAt > openingAt || !cardById(CHAT_ID)) { openingAt = 0; return; }
+      if (watchingHow()) return;
+      var x = view.x, y = view.y;
+      if (goToBoundingBox() && (view.x !== x || view.y !== y)) { placeHowItWorks(); drawLinks(); }
+    }
+    canvas.addEventListener("pointerdown", function () { openingAt = 0; }, true);
+    function boundingBox() {
+      var c = cardById(CHAT_ID), r = canvas.getBoundingClientRect();
+      if (!c || !nodes[c.id] || !r.width) return null;
+      return boundingBoxOf(c, chatStart(chatRoom(), sizeOfCard(c)), { w: r.width, h: r.height });
+    }
+    // Where BeeZilla put the box is kept on it (autoX, autoY): somewhere else, the person moved it,
+    // and it stays where they put it.
+    function howIsOurs(c) { return !num(c.autoX) || !num(c.autoY) || (c.x === c.autoX && c.y === c.autoY); }
+    function setHowSpot(c, at) {
+      c.x = c.autoX = Math.round(at.x);
+      c.y = c.autoY = Math.round(at.y);
+      if (nodes[c.id]) place(c);
+    }
+    // As a board opens: a box still where BeeZilla put it goes outside the bounding box of this
+    // screen (a board first opened on a phone, or from when the box sat right of the Chat card).
+    function placeHowItWorks() {
+      var c = cardById(TRACE_ID), chat = cardById(CHAT_ID), box = c && boundingBox();
+      if (!box || !howIsOurs(c)) return false;
+      var size = sizeOfCard(c);
+      var rightSide = (c.x > chat.x) === (HOW_SIDE === "right");
+      if (num(c.autoX) && rightSide && outsideBox(box, c, size)) return false;
+      setHowSpot(c, howSpot(box, size, cardBoxes(TRACE_ID)));
+      drawLinks();
+      persist();
+      return true;
+    }
+    function cardBoxes(skipId) {
+      return state.cards.filter(function (c) { return c.id !== skipId; }).map(function (c) { var s = sizeOfCard(c); return { x: c.x, y: c.y, w: s.w, h: s.h }; });
+    }
+    // The person went to look at "How it works": nothing BeeZilla draws meanwhile pulls the view
+    // back, or the Chat card over to it.
+    function watchingHow() {
+      var c = cardById(TRACE_ID);
+      return !!c && cardInSight(c) && !cardInSight(cardById(CHAT_ID));
+    }
+    // The button where the yellow line leaves what is seen.
+    var howPath = null;          // the line itself, as last drawn
+    function placeHowTag() {
+      var how = cardById(TRACE_ID), l = how && state.links.filter(isOutputLine)[0], to = l && cardById(l.to);
+      var r = canvas.getBoundingClientRect(), seen = seenCanvas();
+      var sees = !!to && !!r.width && cardInSight(how, r, seen), chatSeen = !!to && !!r.width && cardInSight(to, r, seen);
+      if (!howPath || sees === chatSeen) { howTag.hidden = true; howTagTo = ""; return; }
+      var small = phone(), left = small ? 0 : (bar.offsetLeft || 0) + (bar.offsetWidth || 0) + 4;
+      howTagTo = sees ? to.id : TRACE_ID;
+      var says = sees ? "Back to chat" : "How it works";
+      if (howTag.textContent !== says) {
+        howTag.textContent = says;
+        howTag.setAttribute("aria-label", sees ? "Back to chat" : "How it works: go to the steps behind your last command");
+      }
+      howTag.hidden = false;
+      // Along the line from the card that is seen, to the last point still on screen.
+      var end = null, off = null, len = 0;
+      try {
+        len = howPath.getTotalLength();
+        for (var i = 0; i <= 60 && !off; i++) {
+          var p = howPath.getPointAtLength(len * (sees ? i : 60 - i) / 60);
+          var q = { x: p.x * view.z + view.x, y: p.y * view.z + view.y };
+          if (q.x >= left && q.x <= r.width && q.y >= seen.top && q.y <= seen.bottom) end = q;
+          else if (end) off = q;
+        }
+      } catch (_) { /* not laid out yet: placed on the next look */ }
+      if (!end) { howTag.hidden = true; return; }
+      off = off || end;
+      var side = off.x < left || off.x > r.width;
+      howTag.classList.toggle("wb-up", small && side);       // a phone has only the line's own strip beside the card
+      var w = howTag.offsetWidth, h = howTag.offsetHeight, edge = small ? 3 : 8;
+      var x = off.x < left ? left + edge : off.x > r.width ? r.width - w - edge : end.x + 12;
+      howTag.style.left = Math.round(clamp(x, left + edge, Math.max(left + edge, r.width - w - edge))) + "px";
+      howTag.style.top = Math.round(clamp(end.y + 12, seen.top + 8, Math.max(seen.top + 8, seen.bottom - h - edge))) + "px";
     }
 
     // ── What the owner sees right now, for BeeZilla (see viewOf) ─────────────────
@@ -3497,6 +3667,7 @@
     }
     function frame(list, maxZ, opening) {
       stopGlide();   // Fit everything and Show them land where they aim, not a glide's rest away
+      if (opening && goToBoundingBox()) return;   // a board with a Chat card opens on the bounding box
       var b = bounds(list);
       if (b && privacyNotes && list === state.cards) privacyNotes.reach(b);
       var r = canvas.getBoundingClientRect();
@@ -3538,6 +3709,7 @@
       var r = canvas.getBoundingClientRect();
       if (!n || !r.width) return;
       if (auto && Date.now() - steeredAt < 4000) return;
+      if (auto && watchingHow()) return;
       var w = n.offsetWidth * view.z, h = n.offsetHeight * view.z;
       var sx = c.x * view.z + view.x, sy = c.y * view.z + view.y;
       var m = 30, dx = 0, dy = 0;
@@ -3600,6 +3772,8 @@
       var left = rail ? Math.min(tr.right, b.right) - b.left + pad : pad;
       var vw = Math.min(b.width, Math.max(0, window.innerWidth - b.left));
       var vh = Math.min(b.height, Math.max(0, window.innerHeight - b.top));
+      // The strip beside the card where the yellow line from "How it works" comes in.
+      if (HOW_SIDE === "right") vw -= LINE_ROOM; else left += LINE_ROOM;
       // The settings dock (#bzDock: the gear and the live-mic pill, built by nav.js at the
       // document root, outside this board's subtree) floats over the bottom-right corner.
       // The canvas rect knows nothing about it, so on a phone — where the board runs to the
@@ -3640,6 +3814,7 @@
       var w = n.offsetWidth * room.z, h = n.offsetHeight * room.z;
       if (w > room.r - room.l || h > room.b - room.t) return;   // cannot fit at this zoom
       if (steeredAt && Date.now() - steeredAt < 1500) return;   // their fingers, their view
+      if (watchingHow()) return;                               // they are reading "How it works": the chat waits
       var sx = c.x * room.z + view.x, sy = c.y * room.z + view.y;
       var nx = Math.min(Math.max(sx, room.l), Math.max(room.l, room.r - w));
       var ny = Math.min(Math.max(sy, room.t), Math.max(room.t, room.b - h));
@@ -3653,9 +3828,12 @@
         checkLost();
         return;
       }
+      var how = cardById(TRACE_ID), wasX = c.x, wasY = c.y;
       c.x = Math.round((nx - view.x) / room.z);
       c.y = Math.round((ny - view.y) / room.z);
       place(c);
+      // "How it works" keeps its place outside the bounding box, which goes with the Chat card.
+      if (how && howIsOurs(how) && !cardInSight(how)) { setHowSpot(how, { x: how.x + c.x - wasX, y: how.y + c.y - wasY }); drawLinks(); }
       if (clearFlowCardsFromConversation(c)) drawLinks();
       persist();
       // The card is where it can be read again, so "Your card is out of sight" has to go.
@@ -3819,9 +3997,9 @@
         // the pointer is on the picture (owner, 2026-12-08).
         var wrap = el("div", "wb-imgwrap");
         var img = el("img", "wb-img");
-        img.src = c.url; img.alt = c.title || ""; img.loading = "lazy"; img.draggable = false;
+        img.alt = c.title || ""; img.loading = "lazy"; img.draggable = false;
         img.addEventListener("load", onGrown);
-        wrap.appendChild(img);
+        wrap.appendChild(MEDIA.load(img, c.url) ? img : MEDIA.held(c.url));
         if (picEditable(c) && c.state !== "running") {
           var eb = el("button", "wb-imgedit");
           eb.type = "button";
@@ -3843,12 +4021,13 @@
         n.appendChild(picForm[c.id] && picForm[c.id].mode !== "draw" ? picFormEl(c) : picPicker(c));
       } else if (k === "track") {
         var waveBox = el("div", "wb-wave");
-        if (c.url && c.state !== "running" && window.BeeZillaWave) waveBox.appendChild(window.BeeZillaWave.player(c.url, { title: c.title }));
+        if (c.url && c.state !== "running" && !MEDIA.mayLoad(c.url)) waveBox.appendChild(MEDIA.held(c.url, "sound"));
+        else if (c.url && c.state !== "running" && window.BeeZillaWave) waveBox.appendChild(window.BeeZillaWave.player(c.url, { title: c.title }));
         else if (window.BeeZillaWave) waveBox.appendChild(window.BeeZillaWave.placeholder(c.body || "Composing…"));
         n.appendChild(waveBox);
       } else if (k === "model") {
         var m = el("div", "wb-model");
-        if (c.thumb) { var t = el("img", "wb-img"); t.src = c.thumb; t.alt = ""; t.draggable = false; m.appendChild(t); }
+        if (c.thumb) { var t = el("img", "wb-img"); t.alt = ""; t.draggable = false; m.appendChild(MEDIA.load(t, c.thumb) ? t : MEDIA.held(c.thumb)); }
         else m.appendChild(icon("cube", "wb-cube" + (c.state === "running" ? " wb-spin" : "")));
         if (c.state === "running") m.appendChild(el("span", "wb-progress", c.body || "Building the 3D model…"));
         else if (c.url) {
@@ -4805,12 +4984,13 @@
         var img = new Image();
         var abs;
         try { abs = new URL(url, location.href); } catch (_) { reject(new Error("load")); return; }
+        if (!MEDIA.mayLoad(abs.href)) { reject(new Error("load")); return; }      // in Lockdown: not from another website
         if (abs.origin !== location.origin) img.crossOrigin = "anonymous";
         // A picture that never arrives must not hold up merging for good: 30 seconds, then it fails.
         var late = setTimeout(function () { reject(new Error("load")); img.src = ""; }, 30000);
         img.onload = function () { clearTimeout(late); resolve(img); };
         img.onerror = function () { clearTimeout(late); reject(new Error("load")); };
-        img.src = abs.href;
+        MEDIA.load(img, abs.href);
       });
     }
     function canvasBlob(cv, type, quality) {
@@ -5277,9 +5457,10 @@
         " L" + (q.x + 10) + "," + low + " C" + (q.x - 70) + "," + low + " " + (q.x - 70) + "," + q.y + " " + q.x + "," + q.y;
     }
     // What a line says ("yes", "approved", "again"), on a small pill at its middle.
-    function lineLabel(path, l, sel) {
+    // (`from`: that far along instead, so the "How it works" line's words stay beside its box.)
+    function lineLabel(path, l, sel, from) {
       try {
-        var mid = path.getPointAtLength(path.getTotalLength() / 2);
+        var mid = path.getPointAtLength(Math.min(path.getTotalLength() / 2, from || Infinity));
         var g = document.createElementNS(SVGNS, "g");
         g.setAttribute("class", "wb-llabel" + (sel ? " wb-sel" : ""));
         var box = document.createElementNS(SVGNS, "rect");
@@ -5305,7 +5486,9 @@
       return c && isStep(c) ? upstreamOf(c.id, state.cards, state.links) : { cards: {}, links: {} };
     }
     function drawLinks() {
-      Array.prototype.slice.call(svg.querySelectorAll(".wb-link:not(.wb-preview), .wb-hit, .wb-llabel")).forEach(function (p) { p.remove(); });
+      Array.prototype.slice.call(svg.querySelectorAll(".wb-link:not(.wb-preview), .wb-hit, .wb-llabel, .wb-plug")).forEach(function (p) { p.remove(); });
+      howPath = null;
+      checkLost();                 // the button on the yellow line follows it
       var lit = litFor();
       var feeding = {}, live = {};
       state.cards.forEach(function (c) {
@@ -5328,7 +5511,20 @@
         // The "How it works" box's line to the Chat card runs between their facing sides, wherever
         // either one has been moved (it is not a step of the work, so no loop back under them).
         var boxLine = (a.id === TRACE_ID || b.id === TRACE_ID) && !(l.fc && l.tc);
-        if (boxLine) { var pa = sidePoint(a, b), pb = sidePoint(b, a); d = curve(pa, pb, pa.dir, pa.h ? undefined : false); }
+        var plug = null;
+        if (boxLine) {
+          var pa = sidePoint(a, b), pb = sidePoint(b, a), sa = sizeOfCard(a), sb = sizeOfCard(b);
+          // Clear of each other side to side: always side to side, so the line plugs into the chat's side.
+          var dir = a.x + sa.w <= b.x ? 1 : a.x >= b.x + sb.w ? -1 : 0;
+          if (dir) {
+            pa = { x: dir > 0 ? a.x + sa.w : a.x, y: a.y + sa.h / 2, dir: dir, h: true };
+            // Half way down the card, or near the top of a short one: on the smallest phones the
+            // button on the line needs what is left under it.
+            pb = { x: dir > 0 ? b.x : b.x + sb.w, y: b.y + (isOutputLine(l) && sb.h < 170 ? Math.min(24, sb.h / 2) : sb.h / 2) };
+            if (isOutputLine(l)) { plug = { x: pb.x, y: pb.y, dir: dir }; pb.x -= dir * 13; }
+          }
+          d = curve(pa, pb, pa.dir, pa.h ? undefined : false);
+        }
         else if (l.fc && l.tc) d = curve(cornerXY(a, l.fc), cornerXY(b, l.tc));
         else if (goesBack(l, a, b)) d = backCurve(a, b);
         else d = flowCurve(portXY(a), inXY(b));
@@ -5338,9 +5534,18 @@
         p.setAttribute("class", "wb-link" + (feeding[l.id] ? " wb-feed" : " wb-plain") + (lit.links[l.id] ? " wb-lit" : "") +
           (sel ? " wb-sel" : "") + (l.fresh ? " wb-draw" : "") + (running ? " wb-live" : "") + (b.state === "failed" ? " wb-bad" : ""));
         p.setAttribute("d", d);
-        p.setAttribute("marker-end", "url(#" + arrowId + "-" + (sel ? "sel" : feeding[l.id] || lit.links[l.id] ? "feed" : "plain") + ")");
+        if (!plug) p.setAttribute("marker-end", "url(#" + arrowId + "-" + (sel ? "sel" : feeding[l.id] || lit.links[l.id] ? "feed" : "plain") + ")");
         svg.appendChild(p);
-        if (l.label || l.cond) lineLabel(p, l.label ? l : { label: String(l.cond).slice(0, 28) + (String(l.cond).length > 28 ? "…" : "") }, sel);
+        if (isOutputLine(l)) howPath = p;
+        if (plug) {
+          // A plug with two prongs, in the Chat card's side.
+          var pg = document.createElementNS(SVGNS, "path");
+          pg.setAttribute("class", "wb-plug" + (sel ? " wb-sel" : ""));
+          pg.setAttribute("d", "M-13,-7 h8 v3 h5 v2 h-5 v4 h5 v2 h-5 v3 h-8 z");
+          pg.setAttribute("transform", "translate(" + plug.x + "," + plug.y + ") scale(" + plug.dir + ",1)");
+          svg.appendChild(pg);
+        }
+        if (l.label || l.cond) lineLabel(p, l.label ? l : { label: String(l.cond).slice(0, 28) + (String(l.cond).length > 28 ? "…" : "") }, sel, isOutputLine(l) ? HOW_GAP / 2 : 0);
         if (sel) selPath = p;
         if (l.fresh) { delete l.fresh; }
         var hit = document.createElementNS(SVGNS, "path");
@@ -5496,8 +5701,8 @@
       a.title = f.t || "Open it";
       if (f.k === "image") {
         var im = el("img");
-        im.src = f.u; im.alt = f.t || ""; im.loading = "lazy"; im.draggable = false;
-        a.appendChild(im);
+        im.alt = f.t || ""; im.loading = "lazy"; im.draggable = false;
+        a.appendChild(MEDIA.load(im, f.u) ? im : MEDIA.held(f.u, "picture", true));
       } else a.textContent = f.t || "The file";
       a.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
       return a;
@@ -5663,11 +5868,19 @@
       box.addEventListener("input", function () {
         askDrafts[c.id] = box.value;
         if (!box.value) delete askDrafts[c.id];
+        keyHold.hidden = true;
       });
+      // What was typed looks like a key: it isn't sent, and this asks (key-check.js).
+      var keyHold = el("div", "wb-ask-alt");
+      keyHold.hidden = true;
+      function askIt() {
+        var K = window.BeeZillaKeyCheck, text = box.value;
+        if (askBusy[c.id] || !K || !K.hold(text, keyHold, function () { askSend(c, text); })) askSend(c, text);
+      }
       // Enter asks, Shift+Enter is a new line (Slashspace and every chat). Esc leaves the box; in a
       // chat just put down with nothing in it, Esc takes it away again.
       box.addEventListener("keydown", function (e) {
-        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); askSend(c, box.value); return; }
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); askIt(); return; }
         if (e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
@@ -5699,6 +5912,7 @@
       if (dictation && dictation.named === "ask:" + c.id) { speak.classList.add("on"); speak.lastChild.textContent = "Stop"; dictation.btn = speak; }
       row.appendChild(speak);
       form.appendChild(row);
+      form.appendChild(keyHold);
       // Just put down and nothing asked yet: it can still be what a let-go line used to make.
       if (freshAsk === c.id && !chat.m.length && !busy) {
         var alt = el("div", "wb-ask-alt");
@@ -5712,7 +5926,7 @@
         });
         form.appendChild(alt);
       }
-      form.addEventListener("submit", function (e) { e.preventDefault(); askSend(c, box.value); });
+      form.addEventListener("submit", function (e) { e.preventDefault(); askIt(); });
       // Inside the chat the pointer types, reads and selects words; the card moves by its top bar.
       [form, log].forEach(function (part) {
         part.addEventListener("pointerdown", function (e) {
@@ -5883,7 +6097,8 @@
             // The picture lines stay first (the server reads them off the top: takeBoardPictures, takeBoardSeen).
             boardInstructions: (function () {
               var marks = (/^(?:\[\[[^\n]*\]\]\n)*/.exec(ctx.text) || [""])[0];
-              return marks + earlier + ctx.text.slice(marks.length);
+              var K = window.BeeZillaKeyCheck, rest = earlier + ctx.text.slice(marks.length);
+              return marks + (K ? K.hide(rest) : rest);          // a key on a note isn't sent along
             })(),
             pictureIds: ctx.pictures.length ? ctx.pictures : undefined,
             privacy: typeof window.bzPrivacy === "function" ? window.bzPrivacy() : undefined,
@@ -6177,7 +6392,7 @@
         return;
       }
       if (window.bzPrivacy && window.bzPrivacy() === "lockdown") {
-        videoFailed(v, "Videos are off in Lockdown — nothing leaves BeeZilla.");
+        videoFailed(v, "Videos are off in Lockdown, because an outside video maker makes them.");
         return;
       }
       var attempt = uid();
@@ -6381,11 +6596,12 @@
       return { chat: chat, video: v };
     }
     function videoEl(url, label) {
+      if (!MEDIA.mayLoad(url)) return MEDIA.held(url, "video");
       var v = el("video", "wb-video");
       v.setAttribute("data-bz-player", ""); v.preload = "metadata"; v.playsInline = true;
       v.setAttribute("playsinline", "");
       // The first frame shows before it plays.
-      v.src = url + (String(url).indexOf("#") < 0 ? "#t=0.1" : "");
+      MEDIA.load(v, url + (String(url).indexOf("#") < 0 ? "#t=0.1" : ""));
       v.setAttribute("aria-label", label);
       v.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
       v.addEventListener("dblclick", function (e) { e.stopPropagation(); });
@@ -6414,7 +6630,7 @@
           shown = videoEl(c.url, "Video: " + (c.title || "the video"));
           n.appendChild(shown);
           mountPlayers(n);
-          n.appendChild(grabButton(c, shown));
+          if (MEDIA.mayLoad(c.url)) n.appendChild(grabButton(c, shown));
         } else n.appendChild(el("span", "wb-progress", c.body || "Rendering the video…"));
         return;
       }
@@ -6437,7 +6653,7 @@
       }
       n.appendChild(screen);
       mountPlayers(n);
-      if (shown) n.appendChild(grabButton(c, shown));
+      if (shown && MEDIA.mayLoad(c.url)) n.appendChild(grabButton(c, shown));
       // What it shows, when that is more than its name (the changes asked for since), small.
       if (c.body && (videoTitle(c.body) !== String(c.title || "") || /\.\s+Change:\s/.test(c.body))) n.appendChild(el("p", "wb-vwords", c.body));
       var chats = videoChats(c);
@@ -6832,8 +7048,8 @@
       var face = el("div", "wb-fr-face");
       if (pic) {
         var img = el("img", "wb-fr-img");
-        img.src = pic; img.alt = name; img.draggable = false; img.loading = "lazy";
-        face.appendChild(img);
+        img.alt = name; img.draggable = false; img.loading = "lazy";
+        face.appendChild(MEDIA.load(img, pic) ? img : MEDIA.held(pic, "picture", true));
         if (f.d && !f.u && fr.rl) face.appendChild(el("span", "wb-fr-tag", "Drawing"));
       }
       if (working) face.appendChild(el("span", "wb-fr-busy", adding ? "Adding the picture…" : job.say || "Making it…"));
@@ -7294,7 +7510,9 @@
           loadPicture(before).then(function (img) { keepUndo(); fitInto(img, true); st.dirty = true; }, function () { say("The frame before couldn't be opened."); });
         });
         tools.appendChild(startBtn);
-        onion.src = before;
+        // The frame before, showing through the sheet; Lockdown on or off while it is open redraws it.
+        st.behind = function () { MEDIA.release(stage); MEDIA.load(onion, before); };
+        st.behind();
       }
       function fitInto(img, clear) {
         var iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
@@ -7680,12 +7898,12 @@
             var k = kindOf(c);
             if (k === "image" && c.url) {
               var img = el("img", "wb-sell-thumb");
-              img.src = c.url; img.alt = ""; img.loading = "lazy"; img.draggable = false;
-              strip.appendChild(img);
+              img.alt = ""; img.loading = "lazy"; img.draggable = false;
+              strip.appendChild(MEDIA.load(img, c.url) ? img : MEDIA.held(c.url, "picture", true));
             } else if (c.thumb) {
               var t = el("img", "wb-sell-thumb");
-              t.src = c.thumb; t.alt = ""; t.draggable = false;
-              strip.appendChild(t);
+              t.alt = ""; t.draggable = false;
+              strip.appendChild(MEDIA.load(t, c.thumb) ? t : MEDIA.held(c.thumb, "picture", true));
             } else strip.appendChild(el("span", "wb-sell-chip", KIND_LABEL[k] || "File"));
           });
           sell.appendChild(strip);
@@ -7966,7 +8184,7 @@
       var pan = e.button === 1 || spaceDown || tool === "hand";
       // An area or the zoom tool works over the cards too: it never moves one.
       var overAll = pan || (e.button === 0 && (!!AREA_TOOLS[tool] || tool === "zoom"));
-      if (e.target.closest && e.target.closest(".wb-lost")) return;
+      if (e.target.closest && e.target.closest(".wb-lost, .wb-how-tag")) return;
       if (!overAll && e.target.closest && (e.target.closest(".wb-card") || e.target.closest(".wb-hit"))) return;
       canvas.focus({ preventScroll: true });
       stopDrawing();
@@ -9158,19 +9376,17 @@
     }
 
 
-    // ── How it works: each command's orchestration, live (owner, 2026-12-08) ────────────
-    // "whenever you use Bzilla … it shows the orchestration behind that command in real time in a
-    // small box." One box per board (TRACE_ID), beside the Chat card, with a line to it that says
-    // "This is the output". The turn's events (talk.html → voice-stage.js → here) go into it as they
+    // ── How it works: each command's orchestration, live (decided 2026-12-08) ──────────
+    // A command's steps show while they run. One box per board (TRACE_ID), outside the bounding
+    // box, with a line to the Chat card that says "This is the output". The turn's events (talk.html → voice-stage.js → here) go into it as they
     // come; board-trace.js draws it. ‹ › steps back through the last commands.
     var TRACE_W = 252;
     var traceTips = {};
     var traceRaf = 0;
     function traceData(c) { return window.BeeZillaTrace ? window.BeeZillaTrace.parse(c.trace) : { v: 1, i: -1, t: [] }; }
     function traceSpot() {
-      var chat = cardById(CHAT_ID), cn = chat && nodes[chat.id];
-      // Far enough right of the Chat card for the line between them to say "This is the output".
-      if (chat) return freeSpot(chat.x + (cn ? cn.offsetWidth : 360) + 170, chat.y, TRACE_W, 180);
+      var box = boundingBox();
+      if (box) return howSpot(box, { w: TRACE_W, h: 180 }, cardBoxes(TRACE_ID));
       var r = canvas.getBoundingClientRect();
       var p = r.width ? toWorld(r.left + r.width * 0.55, r.top + 40) : viewCentre();
       return freeSpot(p.x, p.y, TRACE_W, 180);
@@ -9202,6 +9418,8 @@
         var at = traceSpot();
         c = addCard({ kind: "trace", title: "How it works", exact: true }, at, true);
         if (!c) return null;
+        // No Chat card to place it by yet: it goes to its own place once there is one (conversation).
+        if (cardById(CHAT_ID)) setHowSpot(c, c);
       }
       var data = traceData(c);
       var turn = window.BeeZillaTrace.add(data, ev);
@@ -10179,6 +10397,26 @@
       }, 0);
     }
 
+    // Lockdown switched on or off while the board is open: the cards that show something from another
+    // website are drawn again, without it or with it. What the cards hold does not change.
+    function outside(c) { return kindOf(c) !== "chat" && /(?:^|[\s"'])(?:https?:)?\/\//i.test([c.url, c.thumb, c.chat, c.frames].join(" ")); }
+    var mediaOff = MEDIA.onChange(function () {
+      if (gone) return;
+      state.cards.filter(outside).forEach(function (c) {
+        if (!nodes[c.id]) return;
+        MEDIA.release(nodes[c.id]);
+        fillCard(nodes[c.id], c);
+      });
+      drawLinks();
+      if (!sell.hidden && sellStep === "examples" && sellCards().some(outside)) {
+        MEDIA.release(sell);
+        var had = sell.contains(document.activeElement);
+        paintSell();
+        if (had) focusFirst();
+      }
+      if (pad && pad.behind) pad.behind();
+    });
+
     // ── Talking into a card you're editing ────────────────────────────────
     // "you have to be able to double click on a skill and actually write in the skill
     // using voice as well. Everything should be voice activatable." The editor's
@@ -10186,6 +10424,19 @@
     // the browser can (Chrome, Edge, Safari), or a recording read by BeeZilla's own
     // transcription (Brave, Firefox, the desktop app).
     var dictation = null;
+    // The browser's speech service sends the sound to the browser's maker: only once the account has
+    // answered that it is not in Lockdown (privacy.js). Otherwise BeeZilla writes the words out.
+    function browserMayListen() {
+      return !!window.bzPrivacySure && window.bzPrivacySure() && window.bzPrivacy() !== "lockdown";
+    }
+    // In Lockdown with an own AI key there may be no voice they chose: the sentence that says so, or "".
+    function voiceOffSays() { return (window.bzVoiceOff && window.bzVoiceOff()) || ""; }
+    function dictationLeaves() {
+      if (dictation && dictation.leave && !browserMayListen()) dictation.leave();
+      if (dictation && voiceOffSays()) stopDictation();
+    }
+    window.addEventListener("bz:privacy", dictationLeaves);
+    window.addEventListener("bz:voice-off", dictationLeaves);
     function stopDictation() {
       var d = dictation;
       dictation = null;
@@ -10196,6 +10447,7 @@
     }
     function dictateInto(field, btn) {
       if (dictation) { stopDictation(); return; }
+      if (voiceOffSays()) { say(voiceOffSays(), 6000); return; }
       var base = field.value;
       // The box may have been drawn again while they spoke (a chat card redraws): the words, the
       // hint and the focus go to the one on screen now, found by its name, not to one that is gone.
@@ -10222,7 +10474,7 @@
       // "network" at once and nothing is heard (owner, 2026-12-08: "You should be able to voice
       // dictate to the chat"). There, and wherever that service fails, the words are recorded and
       // written out by BeeZilla instead (/api/buzzy/transcribe).
-      var noService = !!navigator.brave;
+      var noService = !!navigator.brave || !browserMayListen();
       if (SR && !noService) {
         var rec;
         try { rec = new SR(); } catch (_) { rec = null; }
@@ -10248,12 +10500,22 @@
             stopDictation();
           };
           rec.onend = function () { if (dictation && dictation.rec === rec) stopDictation(); };
-          dictation = { rec: rec, btn: btn, named: named };
+          // Lockdown chosen while they speak: the words so far stay, and the rest is recorded.
+          var leave = function () {
+            var was = dictation;
+            dictation = null;
+            rec.onresult = rec.onerror = rec.onend = null;
+            try { rec.abort(); } catch (_) { /* already stopped */ }
+            base = live().value;
+            record(was.btn);
+          };
+          dictation = { rec: rec, btn: btn, named: named, leave: leave };
           try { rec.start(); return; } catch (_) { dictation = null; }
         }
       }
       record(btn);
       function record(button) {
+        if (voiceOffSays()) { reset({ btn: button }); say(voiceOffSays(), 6000); return; }
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
           reset({ btn: button });
           say("This browser can't take dictation here. Talk to BeeZilla instead, or type.", 4200);
@@ -10289,7 +10551,7 @@
               return;
             }
             live().placeholder = "Writing out what you said…";
-            fetch("/api/buzzy/transcribe", { method: "POST", credentials: "same-origin", headers: { "Content-Type": (media.mimeType || "audio/webm").split(";")[0] }, body: blob })
+            fetch("/api/buzzy/transcribe" + (window.bzPrivacy && window.bzPrivacy() === "lockdown" ? "?privacy=lockdown" : ""), { method: "POST", credentials: "same-origin", headers: { "Content-Type": (media.mimeType || "audio/webm").split(";")[0] }, body: blob })
               .then(function (r) { return r.json(); })
               .then(function (j) {
                 live().placeholder = keep;
@@ -10879,7 +11141,7 @@
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ request: String(request || "").slice(0, 1500), map: words.text, known: Object.keys(words.ids) }),
+        body: JSON.stringify({ request: String(request || "").slice(0, 1500), map: window.BeeZillaKeyCheck ? window.BeeZillaKeyCheck.hide(words.text) : words.text, known: Object.keys(words.ids) }),
         signal: run.ctrl.signal,
       }).then(function (res) {
         if (!res.ok || !res.body) {
@@ -11427,7 +11689,7 @@
       save(key, state);
       // A board that arrives on an empty screen (another computer's, say) is framed to
       // fit, not left in a corner: openFit keeps a wide storyboard legible on arrival.
-      if (wasEmpty && state.cards.length) requestAnimationFrame(function () { openFit(); state.viewSet = true; });
+      if (wasEmpty && state.cards.length) requestAnimationFrame(function () { openFit(); state.viewSet = true; placeHowItWorks(); });
     }
 
     // ── Start ────────────────────────────────────────────────────────────
@@ -11455,7 +11717,8 @@
       if (state.cards.length && (!state.viewSet || back.length || !anyInView())) {
         if (!state.viewSet) openFit(); else fit();
         state.viewSet = true;
-      }
+      } else if (cardById(CHAT_ID) && !cardInSight(cardById(CHAT_ID))) goToBoundingBox();   // left while away from the chat: it opens on it
+      placeHowItWorks();
     });
     // The room the board has on screen changed (the window, or the page scrolled under it):
     // the rail, what opens beside it, and the bars over the board stay where they can be seen.
@@ -11480,6 +11743,7 @@
         // resized to 360 — card left 148 right 506; "Fit everything" fixed it, which is the
         // same frame() the resize never re-ran). A page first loaded at 360 always fit.
         var chat = cardById(CHAT_ID);
+        settleOpening();
         if (chat) keepChatInView(chat);
         checkLost();
       });
@@ -11529,7 +11793,7 @@
     }
     fitRail();
 
-    // Privacy notes, to the left of the Chat card with a red line to it (owner, 2026-12-23). Shown beside
+    // Privacy notes, to the left of the Chat card with a red line to it (decided 2026-12-23). Shown beside
     // the board's cards and never one of them: nothing of them is in `state` (privacy-notes.js).
     var privacyNotes = window.BeeZillaPrivacyNotes ? window.BeeZillaPrivacyNotes.mount({
       id: boardId, world: world, canvas: canvas, view: view, phone: phone, room: openArea, spot: freeSpot,
@@ -11616,17 +11880,27 @@
         }
         var r = canvas.getBoundingClientRect();
         if (!r.width) return false;            // not on screen yet: placed on the next look
-        // Its first place: left of everything already on the board, or the top-left of
-        // the part you can see. BeeZilla's steps are drawn to its right.
-        var b = bounds(state.cards), oa = openArea(), at;
+        // Its first place: left of everything already on the board, or in focus in the
+        // bounding box (chatStart). BeeZilla's steps are drawn to its right.
+        // (Nothing on it but "How it works" is nothing on it: that box waits outside the bounding box.)
+        var b = bounds(state.cards.filter(function (k) { return k.id !== TRACE_ID; })), room = chatRoom(), at;
         if (b) at = { x: b.x1 - 360 - COL_GAP / 2, y: b.y1, exact: true };
-        else at = toWorld(r.left + oa.x + 8, r.top + oa.y + 4);
+        else {
+          var start = chatStart(room, { w: Math.min(360, room.w) * room.z, h: Math.min(480, room.h) * room.z });
+          at = toWorld(r.left + start.x, r.top + start.y);
+          at.exact = true;
+        }
         var made = addCard({ kind: "chat", title: "Chat", exact: !!(at && at.exact) }, { x: at.x, y: at.y }, true);
         // It was put where you are looking: the board's first-look "fit everything"
         // must not move the view out from under it (the steps follow on its right).
         if (made) state.viewSet = true;
         if (made && b) reveal(made);
-        if (made) keepChatInView(made);
+        if (made) { keepChatInView(made); placeHowItWorks(); }
+        if (made && !b) {
+          openingAt = Date.now();
+          if (typeof requestAnimationFrame === "function") requestAnimationFrame(settleOpening);
+          setTimeout(settleOpening, 300);
+        }
         return !!made;
       },
       /** A drop that landed somewhere else (the drop strip): onto a free spot in view. */
@@ -11671,6 +11945,7 @@
         stopGlide();   // a wheel's glide still under way ends here, not on a board that is gone
         writeNow();
         gone = true;
+        mediaOff();
         if (eng.live && eng.live.state === state) eng.live = null;
         // Folded away or switched: the board still finishes saving to the account.
         if (state.sync.dirty && !eng.off) push(eng);
@@ -11793,6 +12068,8 @@
     frames: { plan: framePlan, refs: framesRefs, parse: framesOf, text: framesText, name: frameName },
     /** How much one wheel or pinch step zooms (scripts/test-board-zoom.ts). */
     zoomFactor: zoomFactor,
+    /** The bounding box and where "How it works" waits outside it (scripts/test-bounding-box.mjs). */
+    boundingBox: { side: HOW_SIDE, start: chatStart, of: boundingBoxOf, outside: outsideBox, howSpot: howSpot },
     /** Where cards that went far off the board come back to (scripts/test-board-zoom.ts). */
     strays: strays,
   };

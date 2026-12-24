@@ -1,7 +1,7 @@
 // The Share button on the Idea Board (public/buzzy/board-share.js), without a browser: a small
 // stand-in for the page runs the real script against made-up answers.
-//   - three ways, each with how it stands now and one sentence (owner, 2026-12-23: "share with my
-//     business, share with the world, share via link, those should all be open");
+//   - three ways, each with how it stands now and one sentence (decided 2026-12-23: with the
+//     business, with everyone, by link, and not only in Open);
 //   - sharing asks first, with the server's own words; stopping does not;
 //   - the privacy mode is off the board and one main setting (voice-stage.js, talk.html);
 //   - nothing closes on a press outside; the X and Esc do.
@@ -80,7 +80,7 @@ btn.on.click[0]();
 await wait();
 check("it opens for the board it stands on", sent[0] === "GET /api/buzzy/board-sharing/sess_1", sent[0]);
 check("three ways, all off, one sentence each", ["business", "world", "link"].every((w) => /Off/.test(row(w))) && /Your people can look/.test(row("business")), body.textContent);
-check("in the owner's words", /With my business/.test(body.textContent) && /With the world/.test(body.textContent) && /By link/.test(body.textContent));
+check("the three ways have their names", /With my business/.test(body.textContent) && /With the world/.test(body.textContent) && /By link/.test(body.textContent));
 check("it says the main setting and links to it", /Your main setting is Advocate/.test(body.textContent) && all(body).some((n) => n.tag === "a" && n.href === "/buzzy/privacy"));
 
 sent.length = 0;

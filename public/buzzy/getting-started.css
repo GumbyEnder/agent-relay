@@ -1,6 +1,6 @@
 /* Getting started (getting-started.js), and its first three pages (and one about the modes) on the download page.
    One idea a page: a picture, a few big words, one big button. Everything to read is 17px or more
-   and everything to press 44px or more (the owner has very low vision). The connected ">" shape of
+   and everything to press 44px or more (readable with low vision). The connected ">" shape of
    the steps, the modes and the shares is bz-chain in shapes.css. */
 .gs {
   --gs-line: #2A2A2A; --gs-panel: #141414; --gs-quiet: #242424; --gs-text: #E8E8E8; --gs-soft: #B4B4B4;
@@ -127,7 +127,7 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 
 /* a note beside a choice: what holds in Lockdown, what an AI company does with your words */
 .gs-note { padding: .8rem 1.1rem; background: #1D1804; border-left: 4px solid var(--gs-yellow); color: #F4E6B4; font-size: 1.0625rem; }
-.gs-bad { color: #FF9C93; font-weight: 600; }
+.gs-bad { color: #FF9C93; font-weight: 600; scroll-margin-top: 5.5rem; }
 
 /* a key of their own, in the step itself */
 .gs-key { display: grid; gap: .8rem; padding: 1.1rem 1.3rem 1.2rem; background: var(--gs-panel); border: 1px solid var(--gs-line); }
@@ -189,6 +189,8 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 .gs-field input::placeholder { color: #A8A8A8; }
 .gs-box .gs-send { flex: 0 0 auto; background: #3A3A3A; color: #fff; }
 .gs-box .gs-send:hover { background: var(--gs-yellow); color: #121212; }
+.gs-held { margin-top: .45rem !important; font-size: 1.0625rem; color: #FF9C93; overflow-wrap: anywhere; }
+.gs-held button { min-height: 44px !important; }
 .gs-hint { min-height: 1.5em; margin-top: .45rem !important; font-size: 1rem; color: var(--gs-soft); }
 
 /* ── those pages on the download page ── */
@@ -210,7 +212,7 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 .gs-three .gs-go { min-width: 10rem; }
 
 /* ── narrower: the box goes under the step ── */
-@media (min-width: 761px) and (max-width: 1240px) {
+@media (min-width: 761px) and (max-width: 1400px) {
   /* Three narrow parts: the face above the name, so that no name is cut by the point beside it. */
   .gs-modes .gs-mode-top { flex-direction: column; align-items: flex-start; gap: .3rem; }
   .gs-modes .gs-tick { right: 1.6rem; }
@@ -239,7 +241,7 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
   .gs-face { max-width: 7.5rem; }
   .gs-words { font-size: 1.1875rem; margin-top: .8rem; }
   .gs-modes { --bz-chain-tip: 14px; row-gap: 8px; }
-  .gs-modes > button { flex: 1 1 100%; padding-block: .9rem 1rem; }
+  .gs-modes > button { flex: 0 0 auto; padding-block: .9rem 1rem; }
   .gs-modes .gs-tick { right: 1.6rem; }
   .gs-pillars { grid-template-columns: minmax(0, 1fr); gap: .7rem; }
   .gs-shares { --bz-chain-tip: 10px; --bz-chain-gap: 3px; flex-wrap: nowrap; }
@@ -264,12 +266,20 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 }
 @media (max-width: 380px) {
   .gs-steps { --bz-chain-tip: 8px; }
+  /* Every step stays 36px wide or more, also with a wider font: the number of the one you are on is in the line above. */
+  #bzStart .gs-steps > button.is-now { padding-inline: calc(var(--bz-tip) + 4px); }
+  #bzStart .gs-steps > button.is-now .gs-num { display: none; }
   .gs-shares > button { font-size: 1.0625rem; }   /* six of them in 328px: “20%” needs every one of its 38 */
   .gs-box .gs-mic span { display: none; }
   .gs-three .gs-go { min-width: 8.5rem; }
 }
+@media (max-width: 350px) { #bzStart .gs-steps { margin-inline: -.75rem; } }   /* nearly to the edges of the page */
 @media (prefers-reduced-motion: no-preference) {
   .gs-step.is-new { animation: gs-in .22s ease-out; }
   @keyframes gs-in { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
 }
-@media (forced-colors: active) { .gs button, .gs-cell { border: 1px solid ButtonText !important; } }
+@media (forced-colors: active) {
+  .gs button, .gs-cell { border: 1px solid ButtonText !important; }
+  /* The system paints every fill the same: what is chosen, and the step you are on, by their edge. */
+  .gs button[aria-pressed="true"], .gs button[aria-current="step"] { border: 3px solid Highlight !important; }
+}

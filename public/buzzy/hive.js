@@ -1,8 +1,7 @@
 /* hive.js — the Hive page: a person's BeeZilla at work with other people's (issue #874).
  *
- * Owner, 2026-12-23: "the hive. The hive is going to start asking and revealing what people need and
- * how those people interact with each other." And: "it's figuring out what other people have that's
- * valuable, giving and exchanging and negotiating, and everything goes through approval. By the human."
+ * Decided 2026-12-23: the page lets a person see what people on the Hive need and offer, and how their
+ * BeeZillas deal with each other over it. Nothing is traded without a person's approval.
  *
  * Top to bottom, one thing at a time:
  *   1. One sentence that says what is going on, with the one button that fits it.
@@ -279,6 +278,10 @@
     }
     var honey = $("hvHoney"), has = S.hive && S.hive.honey ? num(S.hive.honey.wallet) : null;
     honey.hidden = !(has || num(S.hive && S.hive.honey && S.hive.honey.held)) || S.signedOut;   // no zero for someone who has none yet
+    // Switched off (hive/honeySwitch.ts): one sentence in place of the wallet, and what is still on its way home.
+    var gone = str(S.hive && S.hive.honey && S.hive.honey.off), coming = num(S.hive && S.hive.honey && S.hive.honey.held);
+    $("hvHoneyOff").hidden = !gone || S.signedOut;
+    if (gone) { honey.hidden = true; put($("hvHoneyOff"), gone + (coming ? " " + drops(coming) + " of yours " + (coming === 1 ? "is" : "are") + " still on the way to your wallet." : "")); }
     if (has !== null) {
       if (!honey.firstChild) add(honey, icon("drop"), el("span"));
       // All that is theirs. What was earned or came back as change reaches the wallet a little later (hiveSide.ts says why).
@@ -876,7 +879,7 @@
     if (have) {
       if (l.free) out.push("Free.");
       else if (num(l.honey)) out.push("It asks " + drops(l.honey) + ".");
-      if (l.swap) out.push("Or a swap for: " + l.swap);
+      if (l.swap) out.push((out.length ? "Or a swap" : "A swap") + " for: " + l.swap);
     } else if (num(l.honey)) out.push("It may offer up to " + drops(l.honey) + ".");
     return out.join(" ");
   }
