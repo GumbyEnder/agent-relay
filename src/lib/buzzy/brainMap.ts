@@ -19,6 +19,8 @@
  * yellow or red of the privacy modes, so a folder never reads as a mode.
  */
 
+import { namesPrivate } from "./privacySort";
+
 export type BranchId = "knowledge" | "systems" | "assets";
 export type Shape = "hexagon" | "circle" | "square" | "triangle";
 
@@ -72,6 +74,8 @@ export interface Subject {
   id: string;
   label: string;
   re: RegExp;
+  /** No new thing is filed here any more. What already is stays, and an agent's job may still name it. */
+  retired?: true;
 }
 
 /**
@@ -80,19 +84,22 @@ export interface Subject {
  * "home", "closing costs" before "money"). BeeZilla's own work is mostly jobs around the
  * house, so a fact is filed by the job it belongs to first (brain.ts): a kitchen remodel's
  * budget is under home, not under money.
+ *
+ * Legal, Money, Health and Family are retired: a folder with such a name says something about the
+ * person, so nothing new goes there by itself.
  */
 export const SUBJECTS: Subject[] = [
   { id: "web-design", label: "Web design", re: /\b(?:web\s*design\w*|web\s*sites?|websites?|landing\s*pages?|home\s*pages?|homepages?|web\s*pages?|webpages?|css|html|tailwind|wordpress|squarespace|webflow|wix|ui\s*design|ux)\b/i },
   { id: "programming", label: "Programming", re: /\b(?:cod(?:e|es|ing|ed)|coders?|programm\w*|software|debug\w*|bugs?|apis?|javascript|typescript|python|golang|rust|ruby|php|kotlin|swift\s*ui|sql|databases?|github|git|repos?|repository|deploy\w*|servers?|backend|back-end|frontend|front-end|devops|compil\w*|npm|node\.?js|react|vue|nuxt|next\.js|algorithms?|regex|stack\s*trace|error\s+messages?)\b/i },
   { id: "real-estate", label: "Real estate", re: /\b(?:real\s*estate|propert(?:y|ies)|landlords?|tenants?|rentals?|leases?|mortgages?|listings?|realtors?|escrow|closing\s*costs?|open\s*house)\b/i },
   { id: "home", label: "Home", re: /\b(?:kitchens?|bathrooms?|remodel\w*|renovat\w*|repairs?|plumb\w*|roof\w*|contractors?|flooring|floors?|cabinets?|countertops?|drywall|hvac|furnace|decks?|fences?|garages?|basements?|attics?|siding|landscap\w*|gardens?|gardening|lawns?|yards?|houses?|home|apartments?|furniture|chores?|cleaning|laundry|handyman)\b/i },
-  { id: "legal", label: "Legal", re: /\b(?:legal|law|lawyers?|attorneys?|contracts?|agreements?|privacy\s+polic\w*|nda|lawsuits?|court|compliance|licen[cs]es?|permits?|patents?|trademarks?|copyright)\b/i },
-  { id: "money", label: "Money", re: /\b(?:budgets?|money|financ\w*|tax(?:es)?|invoic\w*|bills?|billing|expenses?|bank\w*|payments?|payroll|savings?|invest\w*|accounting|bookkeeping|prices?|pricing|costs?|quotes?|estimates?|loans?|debts?|credit|crypto\w*|stocks?|retire\w*)\b/i },
-  { id: "health", label: "Health", re: /\b(?:health\w*|medical|doctors?|medic\w*|symptoms?|therap\w*|fitness|workouts?|exercis\w*|gym|diet\w*|nutrition|sleep\w*|meditat\w*|yoga|weight\s+loss|running|marathons?)\b/i },
+  { id: "legal", label: "Legal", retired: true, re: /\b(?:legal|law|lawyers?|attorneys?|contracts?|agreements?|privacy\s+polic\w*|nda|lawsuits?|court|compliance|licen[cs]es?|permits?|patents?|trademarks?|copyright)\b/i },
+  { id: "money", label: "Money", retired: true, re: /\b(?:budgets?|money|financ\w*|tax(?:es)?|invoic\w*|bills?|billing|expenses?|bank\w*|payments?|payroll|savings?|invest\w*|accounting|bookkeeping|prices?|pricing|costs?|quotes?|estimates?|loans?|debts?|credit|crypto\w*|stocks?|retire\w*)\b/i },
+  { id: "health", label: "Health", retired: true, re: /\b(?:health\w*|medical|doctors?|medic\w*|symptoms?|therap\w*|fitness|workouts?|exercis\w*|gym|diet\w*|nutrition|sleep\w*|meditat\w*|yoga|weight\s+loss|running|marathons?)\b/i },
   { id: "cooking", label: "Cooking", re: /\b(?:cook\w*|meals?|dinners?|lunch\w*|breakfasts?|bak(?:e|es|ing|er|ery)|foods?|menus?|groceries|grocery|snacks?)\b/i },
   { id: "travel", label: "Travel", re: /\b(?:travel\w*|trips?|vacations?|holidays?|flights?|hotels?|itinerar\w*|airbnb|passports?|visas?|cruises?|road\s*trips?)\b/i },
   { id: "events", label: "Events", re: /\b(?:events?|part(?:y|ies)|weddings?|birthdays?|anniversar\w*|celebrat\w*|conferences?|reunions?|baby\s+showers?|invitations?)\b/i },
-  { id: "family", label: "Family", re: /\b(?:kids?|child(?:ren)?|parent\w*|family|families|bab(?:y|ies)|toddlers?|teen\w*|daycare|mom|dad)\b/i },
+  { id: "family", label: "Family", retired: true, re: /\b(?:kids?|child(?:ren)?|parent\w*|family|families|bab(?:y|ies)|toddlers?|teen\w*|daycare|mom|dad)\b/i },
   { id: "pets", label: "Pets", re: /\b(?:pets?|dogs?|pupp(?:y|ies)|cats?|kittens?|vets?|veterinar\w*|aquariums?)\b/i },
   { id: "learning", label: "Learning", re: /\b(?:learn\w*|study\w*|studies|homework|school|class(?:es)?|courses?|lessons?|tutor\w*|exams?|education|spanish|french|german|japanese|chinese|italian)\b/i },
   { id: "music", label: "Music", re: /\b(?:music\w*|songs?|lullab(?:y|ies)|melod(?:y|ies)|beats?|playlists?|albums?|lyrics|guitar|piano|drums?|singing|bands?)\b/i },
@@ -111,12 +118,31 @@ export const GENERAL: Subject = { id: "general", label: "General", re: /$^/ };
 
 export const subjectById = (id: string): Subject | undefined => (id === GENERAL.id ? GENERAL : SUBJECTS.find((s) => s.id === id));
 
-/** The subject a text is about: the first one that matches, or "general". */
+/** The subject to file a text under: the first one in use that matches, or "general". */
 export function subjectOf(text: unknown): string {
-  const t = typeof text === "string" ? text : "";
-  if (!t.trim()) return GENERAL.id;
-  for (const s of SUBJECTS) if (s.re.test(t)) return s.id;
+  return subjectOfAny(text);
+}
+
+/** The same for several texts, tried in turn. Something private ends the search: it is "general". */
+export function subjectOfAny(...texts: unknown[]): string {
+  for (const text of texts) {
+    const t = typeof text === "string" ? text : "";
+    if (namesPrivate(t)) return GENERAL.id;
+    const s = SUBJECTS.find((x) => !x.retired && x.re.test(t));
+    if (s) return s.id;
+  }
   return GENERAL.id;
+}
+
+/** The subject of a job someone gives an agent, out of all of them: an agent for taxes works in money. */
+export function subjectOfJob(job: unknown): string {
+  const t = typeof job === "string" ? job : "";
+  return (SUBJECTS.find((s) => s.re.test(t)) ?? GENERAL).id;
+}
+
+/** Is this one of the places nothing new is filed in, or inside one? */
+export function inRetiredPlace(path: string): boolean {
+  return SUBJECTS.some((s) => s.retired && within(path, `knowledge/${s.id}`));
 }
 
 // ── Skills, filed by what they are useful for ───────────────────────────────
@@ -269,7 +295,7 @@ export const DOMAINS_MAX = 12;
 export function domainsForJob(job: unknown): string[] {
   const text = typeof job === "string" ? job.trim() : "";
   if (!text) return [];
-  const subject = subjectOf(text);
+  const subject = subjectOfJob(text);
   if (subject === GENERAL.id) return [`knowledge/${slug(text.replace(/^(?:my|our|the)\s+/i, ""))}`];
   const out = [`knowledge/${subject}`];
   if (purposeById(subject)) out.push(`systems/skills/${subject}`);
