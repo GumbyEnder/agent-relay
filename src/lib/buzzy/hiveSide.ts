@@ -18,10 +18,11 @@ import { randomBytes, randomInt } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import {
   HIVE_BASE, HiveClient, HiveNo, NOTE_VALUES, counterHere, doorHere, doorTo, firstHoney, honeyIn, newMask, notesFor,
-  type Answer, type CounterDoor, type Mask, type PublicKey, type Resumable, type Talk, type Token,
+  type Answer, type CounterDoor, type Mask, type PublicKey, type Resumable, type Token,
 } from "@/lib/hive/public";
 import { takeBack } from "./approvals";
 import { cloudUrl, isLocalRuntime } from "./cloudSync";
+import { readMode } from "./openBoards";
 import { openSecret, sealSecret } from "./userKeys";
 
 // ── which Hive ───────────────────────────────────────────────────────────
@@ -57,9 +58,21 @@ async function computerKey(sql: Sql, userId: string): Promise<string | null> {
   return openSecret(r[0]?.token_sealed);
 }
 
-export function hiveFor(sql: Sql, userId: string): HiveClient {
+/**
+ * The Hive, for one person. Every single request is checked before it leaves: in Lockdown none does,
+ * however far something had got when Lockdown was chosen. `leaving` is the one exception, for taking
+ * down what is up. `still` is for a round of the worker: once its turn is over it may not act any more.
+ */
+export function hiveFor(sql: Sql, userId: string, how: { leaving?: boolean; still?: () => Promise<boolean> } = {}): HiveClient {
   const at = hiveAddress();
-  return at ? new HiveClient(doorTo(at + HIVE_BASE), counterAt(at, () => computerKey(sql, userId))) : new HiveClient(doorHere(sql), counterHere(sql, userId));
+  const door = at ? doorTo(at + HIVE_BASE) : doorHere(sql);
+  const counter = at ? counterAt(at, () => computerKey(sql, userId)) : counterHere(sql, userId);
+  const stop = async (): Promise<Answer | null> => {
+    if (!how.leaving && (await readMode(sql, userId)).mode === "lockdown") return { status: 0, body: { ok: false, code: "lockdown", error: "Lockdown is on, so nothing goes to the Hive." } };
+    if (how.still && !(await how.still())) return { status: 0, body: { ok: false, code: "not_my_turn", error: "Another round took over." } };
+    return null;
+  };
+  return new HiveClient(async (req) => (await stop()) ?? door(req), async (what, body) => (await stop()) ?? counter(what, body));
 }
 
 // ── sealed things ────────────────────────────────────────────────────────
@@ -86,6 +99,11 @@ async function put(sql: Sql, userId: string, kind: Kind, what: unknown, more: { 
   return id;
 }
 const drop = (sql: Sql, userId: string, id: string) => sql`DELETE FROM buzzy_advocate_purse WHERE id = ${id} AND user_id = ${userId}`;
+/** Take notes out of the purse, all or none: another round may have taken one of them a moment ago, and one note can't pay twice. */
+async function takeOut(tx: Sql, userId: string, ids: string[]): Promise<void> {
+  const gone = await tx`DELETE FROM buzzy_advocate_purse WHERE id = ANY(${ids}) AND user_id = ${userId} AND kind = 'note' RETURNING 1`;
+  if (gone.length !== ids.length) throw new HiveNo("purse_changed", "Something else is using those Honey Drops right now. BeeZilla tries again by itself.", 0);
+}
 async function swapIn(sql: Sql, userId: string, gone: string, notes: Array<{ token: Token; worth: number }>, why: NoteWhy, waitMinutes = 0): Promise<void> {
   // The request is done and what it brought is kept in one step: never both, never neither.
   await sql.transaction!(async (tx) => {
@@ -153,40 +171,58 @@ type Pending =
 const worths = (r: Resumable, tokens: Token[]) => tokens.map((token, i) => ({ token, worth: r.notes[i]!.key.worth }));
 const minutesLater = () => (process.env.BZ_HIVE_BANK_AT_ONCE === "1" ? 0 : randomInt(10, 360));
 
-async function finish(sql: Sql, userId: string, hive: HiveClient, id: string, p: Pending): Promise<void> {
-  if (p.type === "draw") return swapIn(sql, userId, id, worths(p.r, await hive.resumeDraw(p.r)), "float");
-  if (p.type === "change") return swapIn(sql, userId, id, worths(p.r, await hive.resumeChange(p.r)), "float");
-  if (p.type === "collect") return swapIn(sql, userId, id, worths(p.r, await hive.resumeCollect(p.mask, p.r)), p.why, minutesLater());
-  if (p.type === "bank") { await hive.bankHoney(p.id, p.honey, p.why); await drop(sql, userId, id); return; }
-  // A payment that may or may not have gone through: the talk knows. In a deal that was called off before the
-  // payment got there, nothing is waiting for it and nothing is owed back, so the notes were never taken.
-  let talk: Talk;
-  try { ({ talk } = await hive.talk(p.mask, p.talk, 1_000_000)); } catch (e) {
-    if (!(e instanceof HiveNo) || e.code !== "no_talk") throw e;
-    // Forgotten there. Changing the notes for new ones shows whether they were used: used ones are refused.
-    await hive.change(p.honey.map((n) => n.token), p.honey.map((n) => n.worth), async (r) => {
-      await sql.transaction!(async (tx) => { await put(tx, userId, "pending", { type: "change", r } satisfies Pending); await drop(tx, userId, id); });
-    }).catch((x) => { if (!(x instanceof HiveNo)) throw x; });
-    return;
+/** Notes nobody can say are still good go to the wallet, one by one: the good ones arrive, and the Hive refuses the ones that were used. */
+async function sendHome(sql: Sql, userId: string, id: string, honey: Token[]): Promise<void> {
+  await sql.transaction!(async (tx) => {
+    for (const token of honey) await put(tx, userId, "pending", { type: "bank", id: randomBytes(18).toString("base64url"), honey: [token], why: "back" } satisfies Pending);
+    await drop(tx, userId, id);
+  });
+}
+/** Did a payment that got no answer arrive? The talk knows. "over": it can't arrive any more, and nothing shows that it did. */
+async function paidIn(hive: HiveClient, p: Pending & { type: "pay" }): Promise<"yes" | "not_yet" | "over"> {
+  try {
+    const { talk } = await hive.talk(p.mask, p.talk, 1_000_000);
+    if (!talk.deal) return "over";
+    if (talk.deal.state === "open") return talk.deal.waitingFor.includes(talk.you) ? "not_yet" : "yes";
+    // Called off: what was put in is owed back. Nothing owed says that nothing was put in, or that it was collected.
+    return talk.deal.state === "void" && !talk.deal.owed ? "over" : "yes";
+  } catch (e) {
+    if (e instanceof HiveNo && e.code === "no_talk") return "over";
+    throw e;
   }
-  const d = talk.deal;
-  const paid = d && (d.state === "void" ? d.owed > 0 : !(d.state === "open" && d.waitingFor.includes(talk.you)));
-  if (paid) await drop(sql, userId, id);
-  else await swapIn(sql, userId, id, p.honey, "float");
+}
+/** Finish one request. False: not yet. */
+async function finish(sql: Sql, userId: string, hive: HiveClient, id: string, p: Pending): Promise<boolean> {
+  if (p.type === "draw") await swapIn(sql, userId, id, worths(p.r, await hive.resumeDraw(p.r)), "float");
+  else if (p.type === "change") await swapIn(sql, userId, id, worths(p.r, await hive.resumeChange(p.r)), "float");
+  else if (p.type === "collect") await swapIn(sql, userId, id, worths(p.r, await hive.resumeCollect(p.mask, p.r)), p.why, minutesLater());
+  else if (p.type === "bank") { await hive.bankHoney(p.id, p.honey, p.why); await drop(sql, userId, id); }
+  else {
+    const paid = await paidIn(hive, p);
+    // Not yet: the same notes are sent again by payIn, never others beside them, so nothing is paid twice.
+    if (paid === "not_yet") return false;
+    if (paid === "yes") await drop(sql, userId, id);
+    else await sendHome(sql, userId, id, p.honey.map((h) => h.token));
+  }
+  return true;
 }
 /** Refusals after which the same request can never work: nothing is waiting there any more. */
-const OVER = new Set(["used_before", "collected", "nothing_owed", "honey_used", "no_talk", "not_enough_honey"]);
+const OVER = new Set(["used_before", "collected", "nothing_owed", "honey_used", "bad_honey", "no_talk", "not_enough_honey"]);
+/** One of the notes is no good: the others still are. */
+const BAD_NOTE = new Set(["honey_used", "bad_honey"]);
 /** Finish every money request that was sent and never answered. */
 export async function settleMoney(sql: Sql, userId: string, hive = hiveFor(sql, userId)): Promise<number> {
   const rows = await sql<{ id: string; sealed: string }>`
-    SELECT id, sealed FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind = 'pending' ORDER BY created_at LIMIT 20`;
+    SELECT id, sealed FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind = 'pending' ORDER BY created_at LIMIT 60`;
   let done = 0;
   for (const r of rows) {
     const p = open<Pending>(r.sealed);
     if (!p) { await drop(sql, userId, r.id); continue; }
-    try { await finish(sql, userId, hive, r.id, p); done += 1; } catch (e) {
-      if (e instanceof HiveNo && OVER.has(e.code) && p.type !== "pay") await drop(sql, userId, r.id);
-      else if (!(e instanceof HiveNo)) throw e;
+    try { if (await finish(sql, userId, hive, r.id, p)) done += 1; } catch (e) {
+      if (!(e instanceof HiveNo)) throw e;
+      const sent = p.type === "change" ? p.r.honey : p.type === "bank" ? p.honey : [];
+      if (BAD_NOTE.has(e.code) && (sent.length > 1 || (p.type === "change" && sent.length))) await sendHome(sql, userId, r.id, sent);
+      else if (OVER.has(e.code) && p.type !== "pay") await drop(sql, userId, r.id);
     }
   }
   return done;
@@ -251,7 +287,7 @@ async function gather(sql: Sql, userId: string, hive: HiveClient, amount: number
   const into = [...notesFor(amount), ...notesFor(total(from) - amount)];
   const got = await hive.change(from.map((n) => n.token), into, async (r) => {
     pending = await sql.transaction!(async (tx) => {
-      for (const n of from) await drop(tx, userId, n.id);
+      await takeOut(tx, userId, from.map((n) => n.id));
       return put(tx, userId, "pending", { type: "change", r } satisfies Pending);
     });
   });
@@ -261,16 +297,40 @@ async function gather(sql: Sql, userId: string, hive: HiveClient, amount: number
   return now;
 }
 
-/** Pay what was agreed in a talk. The notes leave the purse as 'pending' first and only go for good once the Hive has them. */
+/** A payment for this talk that was sent and never answered. */
+async function onItsWay(sql: Sql, userId: string, talk: string): Promise<{ id: string; p: Pending & { type: "pay" } } | null> {
+  const rows = await sql<{ id: string; sealed: string }>`SELECT id, sealed FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind = 'pending'`;
+  for (const r of rows) { const p = open<Pending>(r.sealed); if (p?.type === "pay" && p.talk === talk) return { id: r.id, p }; }
+  return null;
+}
+/**
+ * Pay what was agreed in a talk. The notes leave the purse as 'pending' first and only go for good once
+ * the Hive has them. When an earlier try got no answer, exactly those notes are sent again: the Hive
+ * takes them once, so however often this runs, it is paid once.
+ */
 export async function payIn(sql: Sql, userId: string, hive: HiveClient, mask: Mask, talk: string, amount: number) {
-  const notes = await gather(sql, userId, hive, amount);
-  const pending = await sql.transaction!(async (tx) => {
-    for (const n of notes) await drop(tx, userId, n.id);
-    return put(tx, userId, "pending", { type: "pay", talk, mask, honey: notes.map(({ token, worth }) => ({ token, worth })) } satisfies Pending);
-  });
-  const out = await hive.putHoney(mask, talk, notes.map((n) => n.token));
-  await drop(sql, userId, pending);
-  return out;
+  const before = await onItsWay(sql, userId, talk);
+  let id = before?.id ?? "";
+  let honey = before?.p.honey ?? [];
+  if (!before) {
+    const notes = await gather(sql, userId, hive, amount);
+    honey = notes.map(({ token, worth }) => ({ token, worth }));
+    id = await sql.transaction!(async (tx) => {
+      await takeOut(tx, userId, notes.map((n) => n.id));
+      return put(tx, userId, "pending", { type: "pay", talk, mask, honey } satisfies Pending);
+    });
+  }
+  try {
+    const out = await hive.putHoney(mask, talk, honey.map((h) => h.token));
+    await drop(sql, userId, id);
+    return out;
+  } catch (e) {
+    if (!(e instanceof HiveNo)) throw e;
+    // The earlier try did arrive, or another round was a moment faster: settleMoney finds out whose notes they were.
+    if (e.code === "nothing_to_put") { await sendHome(sql, userId, id, honey.map((h) => h.token)); return hive.talk(mask, talk); }
+    if (BAD_NOTE.has(e.code) || e.code === "wrong_amount") await sendHome(sql, userId, id, honey.map((h) => h.token));
+    throw e;
+  }
 }
 
 /** Collect what a talk owes: earned, or given back. It goes to the wallet later (bankWhatIsDue). */
@@ -294,7 +354,7 @@ export async function bankWhatIsDue(sql: Sql, userId: string, hive: HiveClient, 
     if (!honey.length) continue;
     const id = randomBytes(18).toString("base64url");
     const pending = await sql.transaction!(async (tx) => {
-      for (const r of rows) await drop(tx, userId, r.id);
+      await takeOut(tx, userId, rows.map((r) => r.id));
       return put(tx, userId, "pending", { type: "bank", id, honey, why } satisfies Pending);
     });
     await hive.bankHoney(id, honey, why);
@@ -309,24 +369,53 @@ export async function joinTheHive(sql: Sql, userId: string): Promise<number> {
   return hiveAddress() ? 0 : (await firstHoney(sql, userId)).given;
 }
 
-/** Take down everything of a person's on the Hive: on Lockdown, and before an account is deleted. Best effort: a card that can't be reached runs out by itself. */
+/** Refusals that say it isn't there any more, so there is nothing left to take down or to close. */
+const GONE = new Set(["no_card", "no_talk", "talk_over", "already_done"]);
+/** Take one card down. True once it is down; false when the Hive couldn't be reached, so somebody has to try again. */
+export async function takeCardDown(hive: HiveClient, mask: Mask, card: string | null): Promise<boolean> {
+  try {
+    // Without a card: it was sent, and the answer never came. The number it was sent with knows if it is up.
+    const id = card ?? (await hive.mine(mask)).card?.id;
+    if (id) await hive.takeDown(mask, id);
+    return true;
+  } catch (e) {
+    if (!(e instanceof HiveNo)) throw e;
+    return GONE.has(e.code);
+  }
+}
+/**
+ * Take down everything of a person's on the Hive: on Lockdown, and before an account is deleted. What
+ * can't be reached now stays written down, so the next try takes it down (and a card runs out by itself).
+ * Something already agreed is left alone: nothing more of theirs goes there, so it is called off after
+ * three days, and what they paid in can be collected when they are back.
+ */
 export async function leaveTheHive(sql: Sql, userId: string): Promise<number> {
-  const hive = hiveFor(sql, userId);
+  const hive = hiveFor(sql, userId, { leaving: true });
   let down = 0;
-  const goals = await sql<{ id: string; card: string; mask: string }>`
-    SELECT id, card, mask FROM buzzy_advocate_goals WHERE user_id = ${userId} AND card IS NOT NULL AND mask IS NOT NULL`;
+  const goals = await sql<{ id: string; card: string | null; mask: string }>`
+    SELECT id, card, mask FROM buzzy_advocate_goals WHERE user_id = ${userId} AND mask IS NOT NULL`;
   for (const g of goals) {
     const mask = openMask(g.mask);
-    if (!mask) continue;
-    try { await hive.takeDown(mask, g.card); down += 1; } catch (e) { if (!(e instanceof HiveNo)) throw e; }
-    await sql`UPDATE buzzy_advocate_goals SET card = NULL, updated_at = now() WHERE id = ${g.id} AND user_id = ${userId}`;
+    if (mask && !(await takeCardDown(hive, mask, g.card))) continue;
+    if (g.card) down += 1;
+    await sql`UPDATE buzzy_advocate_goals SET card = NULL, mask = NULL, updated_at = now() WHERE id = ${g.id} AND user_id = ${userId}`;
   }
   const talks = await sql<{ id: string; mask: string; approval_id: string | null }>`SELECT id, mask, approval_id FROM buzzy_advocate_talks WHERE user_id = ${userId} AND state IN ('talking', 'asking')`;
   await takeBack(sql, userId, talks.map((t) => t.approval_id), "That talk is over, so there is nothing to answer any more.");
   for (const t of talks) {
     const mask = openMask(t.mask);
-    if (mask) try { await hive.close(mask, t.id); } catch (e) { if (!(e instanceof HiveNo)) throw e; }
-    await sql`UPDATE buzzy_advocate_talks SET state = 'closed', updated_at = now() WHERE id = ${t.id} AND user_id = ${userId}`;
+    if (mask) {
+      try {
+        const id = t.id.startsWith("new_") ? (await hive.mine(mask)).talks[0]?.id : t.id;
+        if (id) await hive.close(mask, id);
+      } catch (e) {
+        if (!(e instanceof HiveNo)) throw e;
+        if (!GONE.has(e.code)) continue;
+      }
+    }
+    down += 1;
+    await sql`
+      UPDATE buzzy_advocate_talks SET state = 'closed', outcome = 'BeeZilla left the Hive.', updated_at = now() WHERE id = ${t.id} AND user_id = ${userId}`;
   }
   return down;
 }

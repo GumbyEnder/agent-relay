@@ -7,8 +7,8 @@
  * is renewed before every question to a model, and a round whose lease was taken stops. Three people at
  * a time per server, one round each.
  *
- * It costs nothing when there is nothing to do: one indexed query a minute, and nobody is in the table
- * until they choose a share or ask for something.
+ * It costs next to nothing when there is nothing to do: two small queries a minute, and nobody is in the
+ * table until they choose a share or ask for something.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
@@ -29,14 +29,30 @@ export function mayWork(e: Record<string, string | undefined> = process.env): bo
   return (e.BZ_ADVOCATE ?? "").trim().toLowerCase() !== "off" && (e.BZ_SURFACE ?? "").trim().toLowerCase() !== "console";
 }
 
-/** Claim the people whose turn it is. Whoever asks for them to be looked at again meanwhile (workNow) is not forgotten: that moves next_at, which is read at the end. */
+/**
+ * Lockdown doesn't wait for somebody's turn: whoever chose it and still has something up is due now, and
+ * is due again a minute later when the Hive couldn't be reached.
+ */
+export async function lockdownIsDue(sql: Sql): Promise<void> {
+  await sql`
+    UPDATE buzzy_advocate a SET next_at = now() FROM buzzy_privacy_mode m
+    WHERE m.user_id = a.user_id AND m.mode = 'lockdown' AND a.next_at > now()
+      AND (EXISTS (SELECT 1 FROM buzzy_advocate_goals g WHERE g.user_id = a.user_id AND g.mask IS NOT NULL)
+        OR EXISTS (SELECT 1 FROM buzzy_advocate_talks t WHERE t.user_id = a.user_id AND t.state IN ('talking', 'asking')))`;
+}
+/**
+ * Claim the people whose turn it is. Paused people too: what is agreed has to be finished, and what they
+ * asked for themselves goes on (advocateRound knows the difference). A lease that ran out with its row
+ * still on it is a server that stopped half way: that one is due as well, not only tomorrow.
+ * Whoever asks for them to be looked at again meanwhile (workNow) is not forgotten: that moves next_at, which is read at the end.
+ */
 export async function claim(sql: Sql, most: number, lease: string, only: string | null = null): Promise<string[]> {
   if (most < 1) return [];
   const rows = await sql<{ user_id: string }>`
     UPDATE buzzy_advocate SET lease = ${lease}, lease_until = now() + ${LEASE_MINUTES}::int * interval '1 minute', next_at = now() + interval '1 day'
     WHERE user_id IN (
       SELECT user_id FROM buzzy_advocate
-      WHERE next_at <= now() AND NOT paused AND (lease_until IS NULL OR lease_until < now()) AND (${only}::text IS NULL OR user_id = ${only})
+      WHERE (next_at <= now() OR lease IS NOT NULL) AND (lease_until IS NULL OR lease_until < now()) AND (${only}::text IS NULL OR user_id = ${only})
       ORDER BY next_at LIMIT ${most} FOR UPDATE SKIP LOCKED)
     RETURNING user_id`;
   return rows.map((r) => r.user_id);
@@ -89,6 +105,7 @@ export async function workOnce(only: string | null = null): Promise<number> {
     sweptAt = Date.now();
     await hiveSweep(sql).catch((e) => console.warn("[advocate] the Hive's sweep failed:", e instanceof Error ? e.message : e));
   }
+  if (!only) await lockdownIsDue(sql);
   const lease = randomBytes(9).toString("base64url");
   const people = await claim(sql, AT_ONCE - busy, lease, only);
   busy += people.length;
