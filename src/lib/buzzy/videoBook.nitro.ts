@@ -21,7 +21,7 @@ import { bookSummary, getBook, kick, listBooks, resumeBooks, resumeOnce } from "
 /** Their press of a button after seeing a finished scene: make the rest, not just the preview. */
 async function restApproved(sql: Awaited<ReturnType<typeof getSql>>, id: string, userId: string): Promise<void> {
   await sql`UPDATE buzzy_video_books SET data = data - 'previewFirst' - 'previewHeld'
-    WHERE id = ${id} AND user_id = ${userId} AND data->'scenes' @> '[{"state":"done"}]'::jsonb`;
+    WHERE id = ${id} AND user_id = ${userId} AND data->>'previewHeld' = 'true'`;
 }
 
 const json = (status: number, body: unknown) =>

@@ -542,9 +542,12 @@ export function isBookControl(words: string): boolean {
   return /^(?:please\s+)?(?:(?:go ahead|keep going|continue|resume|carry on)\s+(?:with\s+)?|(?:spend|add|set (?:the )?budget(?: to)?|make it|use|budget(?: is|:)?)\s*|(?:up to|at most|maximum|max|another)\s+)*(?:(?:\$\s*|USD\s*)\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|bucks|USD))(?:\s+(?:more|extra|on top|please))?$/i.test(text);
 }
 
-/** Once they have seen a finished scene, "keep going" or an amount means: make the rest. */
+/**
+ * Once it has stopped at the first scenes, "keep going" or an amount means: make the rest. Before that
+ * stop an amount only sets the budget, so the first three scenes still come first.
+ */
 export function approveRest(data: BookData): void {
-  if (!data.scenes.some((s) => s.state === "done")) return;
+  if (!data.previewHeld) return;
   delete data.previewFirst;
   delete data.previewHeld;
 }
@@ -558,7 +561,8 @@ export function approveRest(data: BookData): void {
 export async function noteFromPerson(sql: Sql, row: BookRow, words: string): Promise<{ budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean }> {
   const out: { budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean } = { queued: false };
   const said = budgetInWords(words);
-  if (said != null || asksToGo(words.trim())) approveRest(row.data);
+  // A question with a price in it ("why did it cost $2?") is not a go-ahead.
+  if (asksToGo(words.trim()) || (said != null && !HOLD_BACK.test(words) && (budgetOnly(words.trim()) || GO_WORDS.test(words)))) approveRest(row.data);
   if (said != null) {
     // "Add $10 more" adds to what is there; "spend up to $20" sets it (their words either way).
     const adds = /\b(?:add|another|more|extra|increase|raise|top\s*up|on top)\b/i.test(words) && row.budget_cents != null;
@@ -871,7 +875,8 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
     // budget is needed for the rest (the first minute is there to watch meanwhile).
     if (firstDone && row.budget_cents == null && !scene.afterVoiceEdit) {
       const ready = d.brief.format === "audiobook" ? "listen to" : "watch";
-      throw new Hold("budget", 0, `The first scene is ready to ${ready}. The rest would cost about ${dollars(restCost(row))} — waiting for the person's budget.`);
+      const next = d.previewFirst && d.scenes.length > PREVIEW_SCENES ? ` With a budget I'll make up to scene ${PREVIEW_SCENES}, then stop again.` : "";
+      throw new Hold("budget", 0, `The first scene is ready to ${ready}. The rest would cost about ${dollars(restCost(row))} — waiting for the person's budget.${next}`);
     }
     // Deep research is optional: preserve the full ending estimate plus already committed work.
     if (firstDone && !d.deepResearched && scene.state === "planned") {

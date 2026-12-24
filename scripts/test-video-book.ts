@@ -1460,6 +1460,11 @@ row = (await job.getBook(sql, started.id))!;
   ok("Roman Republic: quote explains both lengths, both costs and the ending before any continuation", /estimated to make a [\d.]+-minute book with its ending.*full 14 minutes.*cost about/.test(note), note);
   await job.noteFromPerson(sql,before,"$10");
   await job.settled(start.id);
+  const three = (await job.getBook(sql,start.id))!;
+  ok("Roman Republic: the $10 goes up to scene 3 first, then waits", three.status === "held" && three.data.previewHeld === true && three.data.scenes.filter((s)=>s.state === "done").length === 3,
+    {status:three.status, log:three.data.log.slice(-3)});
+  await job.noteFromPerson(sql,three,"keep going");
+  await job.settled(start.id);
   const after = (await job.getBook(sql,start.id))!;
   // The same-second race: the worker loaded the book, the person's "$10" was saved in the same second, and
   // the worker's next save must keep the person's budget (the worker never sets a budget itself).
@@ -1510,6 +1515,36 @@ row = (await job.getBook(sql, started.id))!;
   const after = (await job.getBook(sql, start.id))!;
   ok("'keep going' makes the rest", after.status === "done" && after.data.scenes.every((s) => s.state === "done") && !after.data.previewFirst && !after.data.previewHeld,
     { status: after.status, log: after.data.log.slice(-3) });
+}
+
+// With no budget said, the first scene comes on the starter amount; a budget then makes up to scene
+// three and stops again, so the first try is never the whole book.
+{
+  const w = "Make a video book on the end of the Roman Republic.";
+  const sid = `${sessionId}previewlater`;
+  await sql`INSERT INTO buzzy_sessions (id, user_id) VALUES (${sid}, ${userId}) ON CONFLICT DO NOTHING`;
+  const start = await job.startVideoBook({ userId, sessionId: sid, words: w, ask: VB.videoBookAsk(w)!, brief: { ...brief, title: "The End of the Roman Republic", minutes: 14, text: "", wants: null,
+    questions: brief.questions.filter((q) => !/how long|duration|length/i.test(q.ask)) } });
+  await job.settled(start.id);
+  const one = (await job.getBook(sql, start.id))!;
+  ok("with no budget it stops after the first scene and says a budget brings it to scene 3",
+    one.status === "held" && one.data.scenes.filter((s) => s.state === "done").length === 1 && /up to scene 3, then stop again/.test(one.data.log.at(-1)?.text ?? ""),
+    { status: one.status, log: one.data.log.slice(-3) });
+  await job.noteFromPerson(sql, one, "Spend up to $20.");
+  await job.settled(start.id);
+  const three = (await job.getBook(sql, start.id))!;
+  ok("a budget after scene 1 makes up to scene 3, then stops again",
+    three.status === "held" && three.data.previewHeld === true && three.data.scenes.filter((s) => s.state === "done").length === 3,
+    { status: three.status, done: three.data.scenes.filter((s) => s.state === "done").length, log: three.data.log.slice(-3) });
+  await job.noteFromPerson(sql, three, "why does the rest cost $9?");
+  await job.settled(start.id);
+  const asked = (await job.getBook(sql, start.id))!;
+  ok("a question with a price in it does not lift the stop", asked.status === "held" && asked.data.previewFirst === true &&
+    asked.data.scenes.filter((s) => s.state === "done").length === 3, { status: asked.status, log: asked.data.log.slice(-3) });
+  await job.noteFromPerson(sql, asked, "$25");
+  await job.settled(start.id);
+  const all = (await job.getBook(sql, start.id))!;
+  ok("an amount at that stop makes the rest", all.status === "done" && !all.data.previewFirst, { status: all.status, log: all.data.log.slice(-3) });
 }
 
 // A thrown vision lookup releases its reservation unless the provider already answered.
