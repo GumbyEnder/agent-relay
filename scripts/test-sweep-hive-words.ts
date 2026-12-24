@@ -4,6 +4,7 @@
  *
  * Run: npx tsx scripts/test-sweep-hive-words.ts
  */
+import { workMs } from "./work-ms";
 import { readFileSync } from "node:fs";
 delete process.env.DATABASE_URL;
 const { shorten, checkCard, checkOffer, LIMITS } = await import("../src/lib/hive/protocol");
@@ -38,8 +39,8 @@ check("it doesn't stop at the number of a step, at e.g., or at a heading with no
 check("shortened twice is shortened once", cuts.every((c) => shorten(c.cut, c.max) === c.cut));
 check("what fits stays as it is", shorten("Two words", 9) === "Two words" && shorten("", 9) === "" && shorten(null, 50) === "");
 check("one endless word still has an end", shorten("x".repeat(500), 50).length === 50);
-const t0 = Date.now(); shorten("a. ".repeat(200_000), 200_000); shorten(" ".repeat(400_000) + "b", 200_000); shorten("1".repeat(400_000), 200_000); shorten("\n# a".repeat(100_000), 200_000); shorten(".".repeat(400_000), 200_000); shorten("a?!".repeat(150_000), 200_000);
-check("something made to be slow isn't", Date.now() - t0 < 1500, Date.now() - t0);
+const ms = workMs(() => { shorten("a. ".repeat(200_000), 200_000); shorten(" ".repeat(400_000) + "b", 200_000); shorten("1".repeat(400_000), 200_000); shorten("\n# a".repeat(100_000), 200_000); shorten(".".repeat(400_000), 200_000); shorten("a?!".repeat(150_000), 200_000); });
+check("something made to be slow isn't", ms < 1500, ms);
 
 // ── on the Hive ──────────────────────────────────────────────────────────
 const LONG = "This way of working takes a busy sketch and makes it calm again ".repeat(40).trim();
