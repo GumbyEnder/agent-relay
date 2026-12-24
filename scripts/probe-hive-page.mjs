@@ -423,7 +423,9 @@ async function main() {
       }
       await page.keyboard.press("Escape");
       ok(!(await box.count()) && await page.evaluate(() => document.activeElement.getAttribute("data-talk") === "t_pay"), `${w}: Esc closes it and the keyboard is back at the cell`);
-      await page.locator('[data-goal="g_info"].hv-goal').click(); await p.shot("goal"); await page.locator(".hv-x").click();
+      await page.locator('[data-goal="g_info"].hv-goal').click(); await p.shot("goal");
+      ok(await page.evaluate(() => { const b = document.querySelector(".hv-box"), w = b.querySelector(".hv-box-body"); return w.scrollHeight <= w.clientHeight + 1 || b.getBoundingClientRect().height > innerHeight - 40; }), `${w}: a need's window is as tall as its words, whatever size a talk was given`);
+      await page.locator(".hv-x").click();
       await page.locator(".hv-skill-open").nth(2).click(); await page.waitForSelector(".hv-read"); await p.shot("skill"); await page.locator(".hv-x").click();
       await page.getByRole("button", { name: "Look around the Hive" }).click();
       await page.waitForSelector(".hv-card");

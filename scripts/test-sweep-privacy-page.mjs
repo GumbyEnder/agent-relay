@@ -126,8 +126,8 @@ const shown = (n) => !!n && n.getClientRects().length > 0;
 }
 // ── what needs no asking ─────────────────────────────────────────────────
 {
-  const w = await open();
-  check("every kind has a line", w.$$("#paRules > li").length === 12);
+  const w = await open({ personal: true });
+  check("every kind has a line", w.$$("#paRules > li").length === 9);
   check("a kind says its risk, a range too", w.rule("Pay Honey Drops").querySelector(".bzq-risk").getAttribute("aria-label") === "Risk 4 to 7 of 10");
   const web = w.rule("Search the web");
   w.press(web.querySelector('[data-rule="auto"]'));
@@ -142,14 +142,14 @@ const shown = (n) => !!n && n.getClientRects().length > 0;
   slider.focus();
   slider.dispatchEvent(new w.win.Event("input"));
   check("the slider says what it covers while it moves, before anything is saved",
-    w.text("#paUpToL") === "Fine up to risk 4" && w.text("#paUpToSays").includes("Look on the Hive") && w.text("#paUpToSays").includes("Pay Honey Drops (only when its risk is 4 or lower)") && !w.text("#paUpToSays").includes("Swap") && w.puts().length === 1, w.text("#paUpToSays"));
+    w.text("#paUpToL") === "Fine up to risk 4" && w.text("#paUpToSays").includes("Check your set-up for safety") && w.text("#paUpToSays").includes("Pay Honey Drops (only when its risk is 4 or lower)") && !w.text("#paUpToSays").includes("Swap") && w.puts().length === 1, w.text("#paUpToSays"));
   slider.dispatchEvent(new w.win.Event("change"));
   await w.pass(0);
   check("letting go saves it", w.puts().at(-1) === 'PUT approvals/rules {"upTo":4}' && w.text("#paUpToNote") === "Saved");
-  check("and a kind it covers says so, though its own answer is Ask me", w.rule("Look on the Hive").textContent.includes("Goes ahead without asking now"));
-  w.press(w.rule("Look on the Hive").querySelector('[data-rule="never"]'));
+  check("and a kind it covers says so, though its own answer is Ask me", w.rule("Check your set-up for safety").textContent.includes("Goes ahead without asking now"));
+  w.press(w.rule("Check your set-up for safety").querySelector('[data-rule="never"]'));
   await w.pass(0);
-  check("Never is stronger than the slider", !w.text("#paUpToSays").includes("Look on the Hive") && !w.rule("Look on the Hive").textContent.includes("Goes ahead"));
+  check("Never is stronger than the slider", !w.text("#paUpToSays").includes("Check your set-up for safety") && !w.rule("Check your set-up for safety").textContent.includes("Goes ahead"));
   w.server.refuse = { status: 409, body: { ok: false, error: "Not now." } };
   slider.value = "9";
   slider.dispatchEvent(new w.win.Event("change"));

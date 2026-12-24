@@ -181,8 +181,8 @@ html:has(#pvPage) #bzHead { position: static; }
 @media (max-width: 640px) {
   html:has(#bzAskBar.on) :is(#bzGear, .bz-totop) { display: none; }
   html:has(:is(#hive, #pvPage, #meanwhile:not([hidden]))) .bz-totop { display: none; }
-  html:has(:is(#hive, #pvPage, #meanwhile:not([hidden]))) #bzDock:not(:has(#bzMicLive:not([hidden]))) { top: 8px; bottom: auto; }
-  html:has(:is(#hive, #pvPage, #meanwhile:not([hidden]))) #bzDock:not(:has(#bzMicLive:not([hidden]))) #bzSettings { top: 60px; bottom: auto; }
+  html:has(:is(#hive, #pvPage, #meanwhile:not([hidden]))) #bzDock:not(:has(#bzMicLive:not([hidden]))) { top: 8px; bottom: auto; z-index: 801; }   /* over the pinned top line (800, nav.js), under every box */
+  html:has(:is(#hive, #pvPage, #meanwhile:not([hidden]))) #bzDock:not(:has(#bzMicLive:not([hidden]))) #bzSettings { top: calc(var(--bz-chrome-h, 52px) + 8px); bottom: auto; }
 }
 
 @media (max-width: 640px) {

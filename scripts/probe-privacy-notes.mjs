@@ -2,8 +2,8 @@
 // "Just like on the board, we have that how it works on the left side. We would have a red line that
 // goes to, here's a warning… It's just a passive background notification").
 //
-//   A. a Google key is saved in the real key window: the result says so, and under it, in calm words,
-//      what we believe Google does with what is sent and how to make it private. Nothing is blocked
+//   A. a Google key is saved in the real key window: the result says so, and in one line that a note about
+//      that company's terms will be on the board. The note itself is said once, there. Nothing is blocked
 //   B. the board: nothing before the first conversation; after it a small card to the LEFT of the Chat
 //      card with a red line to it, covering nothing, readable (16px) and pressable (44px)
 //   C. it is not a card of the board: not saved, not selected, nothing starts under it; it follows the
@@ -187,20 +187,11 @@ await page.selectOption(".ob-dialog [name=provider]", "custom");
 await page.fill(".ob-dialog [name=baseUrl]", GOOGLE);
 await page.fill(".ob-dialog [name=apiKey]", "stand-in-google-key-0001");
 await page.click(".ob-dialog button[type=submit]");
-await page.waitForSelector(".ob-key-note .bz-pn");
-await page.waitForTimeout(300);
-const key = await page.evaluate(() => {
-  const r = (n) => n.getBoundingClientRect();
-  const note = document.querySelector(".ob-key-note .bz-pn"), result = document.querySelector(".ob-key-msg");
-  return { result: result.textContent, words: note.innerText.replace(/\s+/g, " "), under: r(note).top >= r(result).bottom, go: document.querySelector(".ob-dialog button[type=submit]").disabled, buttons: note.querySelectorAll("button").length };
-});
+await page.waitForFunction(() => /Saved and working/.test(document.querySelector(".ob-key-msg").textContent));
+const key = await page.evaluate(() => ({ result: document.querySelector(".ob-key-msg").textContent, notes: document.querySelectorAll(".ob-dialog .bz-pn").length, go: document.querySelector(".ob-dialog button[type=submit]").disabled }));
 await shot(page, "1-key-window-1366");
-check("the key works, and the result says so first", /Saved and working/.test(key.result) && key.under, JSON.stringify(key));
-check("the note says how we read its terms, and which ones", /You plugged in Google/.test(key.words) && /As we read its terms, Google uses/.test(key.words) && /March 23, 2026/.test(key.words), key.words);
+check("the key works, and one line says that a note about its company will be on the board", /a note about this company's terms waits beside your board\.$/.test(key.result) && key.notes === 0, JSON.stringify(key));
 check("nothing is blocked", key.go === false);
-await page.click(".ob-key-note .bz-pn-how");
-check("how to make it private opens in place", /Turn on billing/.test(await page.innerText(".ob-key-note .bz-pn-fix")) && (await page.getAttribute(".ob-key-note .bz-pn-more", "href")) === "https://ai.google.dev/gemini-api/terms");
-await shot(page, "2-key-window-opened-1366");
 await page.keyboard.press("Escape");
 check("Esc closes the window as always", (await page.locator(".ob-dialog").count()) === 0);
 
@@ -215,7 +206,7 @@ await noteThere(page, "You plugged in Google");
 let v = await look(page);
 await shot(page, "3-board-1366");
 const [note] = v.notes;
-check("after the first conversation the note is there, once", v.notes.length === 1 && /As we read its terms, Google uses/.test(note.words), JSON.stringify(v.notes));
+check("after the first conversation the note is there, once", v.notes.length === 1 && /As we read its terms, Google uses/.test(note.words) && /March 23, 2026/.test(note.words), JSON.stringify(v.notes));
 check("it sits to the left of the Chat card", note.r < v.chat.l && note.t < v.chat.b && note.b > v.chat.t, JSON.stringify({ note, chat: v.chat }));
 check("a red line joins the two", v.lines === 1 && v.line.stroke === "rgb(224, 122, 122)" && Math.abs(v.line.r - v.chat.l) < 3 && Math.abs(v.line.l - note.r) < 12, JSON.stringify(v.line));
 check("it is wholly in sight, clear of the tools", note.l >= v.rail.r && note.t >= v.canvas.t && note.b <= v.canvas.b, JSON.stringify({ note, rail: v.rail, canvas: v.canvas }));

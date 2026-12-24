@@ -1,7 +1,7 @@
 // Getting started in a real browser (issue #874): the page as a person sees it, on every width, with
 // made-up answers from a small server inside this script. It checks what a picture can't prove by itself:
 // nothing is cut off or scrolls sideways, every button is 44px or taller, everything to read is 16px or
-// more, and the connected arrow buttons really lie in each other. Then the download page's three pages.
+// more, and the connected arrow buttons really lie in each other. Then the download page's four pages.
 //
 // usage: node scripts/probe-getting-started.mjs      (SHOTS=<folder> saves a picture of every step;
 //        BZ_PROBE_CDP=<DevTools URL> to reuse a browser)
@@ -22,7 +22,7 @@ const check = (name, ok, more = "") => { console.log(`${ok ? "ok   " : "FAIL "}$
 const STEPS = [["welcome", "Welcome"], ["privacy", "Privacy"], ["control", "You decide"], ["ai", "Your AI"], ["mode", "Mode"], ["share", "AI use"], ["hive", "The Hive"]];
 const NAMES = { 0: "Off", 3: "Basic", 7: "Significant", 10: "Very significant", 15: "Complex work", 20: "Generous" };
 const CHOICES = Object.entries(NAMES).map(([share, name]) => ({
-  share: Number(share), name, says: "For long, complicated work, and for earning as much as you can from what you're good at.",
+  share: Number(share), name, says: share === "0" ? "BeeZilla answers what you say in the moment, and does nothing by itself." : "For long, complicated work, and for earning as much as you can from what you're good at.",
   ...(share === "0" ? { warning: "At 0 BeeZilla isn't an agent that works for you behind the scenes. That probably makes it no better than any other AI agent out there." } : {}),
 }));
 const PILLARS = [["Efficiency", "Better results for less: BeeZilla looks for better ways to do what you already do."], ["Security", "With your yes, it checks that your set-up is safe and up to date."], ["Opportunity", "It finds people who can use what you're good at, for honey or in exchange."]].map(([name, says]) => ({ id: name.toLowerCase(), name, says }));
@@ -121,6 +121,9 @@ for (const [w, h] of [[360, 780], [390, 844], [430, 932], [1100, 800], [1366, 90
   await page.click("text=My own AI account"); await page.waitForSelector(".gs-key select");
   await look("4b-own-key"); await page.click(".gs-key .gs-side"); await next();
   await look("5-mode");
+  check(`${w}: the big button says what going on comes to`, (await page.innerText("#bzStart .gs-step > .gs-foot .gs-go")) === "Keep Advocate");
+  if (w > 760) check(`${w}: no mode's name reaches into the point beside it`, await page.evaluate(() => [...document.querySelectorAll(".gs-modes > button")].every((b) => { const r = document.createRange(); r.selectNodeContents(b.querySelector("b")); return r.getBoundingClientRect().right <= b.getBoundingClientRect().right - 26; })));
+  check(`${w}: the steps are one row`, await page.evaluate(() => new Set([...document.querySelectorAll(".gs-steps > *")].map((n) => Math.round(n.getBoundingClientRect().top))).size === 1));
   await page.click('.gs-modes [data-mode="open"]');
   await look("5b-open-asks");
   check(`${w}: Open changed nothing yet`, me.saved === false);
@@ -143,7 +146,7 @@ for (const [w, h] of [[360, 780], [390, 844], [430, 932], [1100, 800], [1366, 90
   await page.waitForSelector("#dl[data-starts-download]");
   check(`${w}: download: the pages wait for a press`, !(await page.isVisible("#meanwhile")));
   await Promise.all([page.waitForEvent("download"), page.click("#dl")]);
-  for (const name of ["d1", "d2", "d3"]) {
+  for (const name of ["d1", "d2", "d3", "d4"]) {
     await page.waitForTimeout(350);
     const bad = await faults(page, "#meanwhile");
     check(`${w}: download: ${name}`, !bad.length, bad.slice(0, 6).join("; "));

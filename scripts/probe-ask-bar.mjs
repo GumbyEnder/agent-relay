@@ -138,6 +138,8 @@ for (const width of [360, 390, 430, 1366]) {
   check(tag + "unfolded, it is drawn whole", !(await faults(page, "#bzAskBar")).length, await faults(page, "#bzAskBar"));
   check(tag + "unfolded, every answer can be pressed", !(await hittable(page, "#bzAskBar :is(button, a)")).length, await hittable(page, "#bzAskBar :is(button, a)"));
 
+  if (width < 640) check(tag + "and the gear lies on none of it", !(await page.locator("#bzGear").isVisible()));
+
   // ── put off with the keyboard: into BeeZilla's face, and back ──
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);
@@ -170,7 +172,7 @@ for (const width of [360, 390, 430, 1366]) {
 
   // ── Privacy and approvals ──
   await fresh({ asks: 2, calls: 12, lately: 8, checked: true }, "/buzzy/privacy");
-  await page.waitForSelector("#paRules > li:nth-child(12)", { timeout: 20_000 });
+  await page.waitForSelector("#paRules > li:nth-child(8)", { timeout: 20_000 });
   await page.waitForSelector("#paAsks .bzq-card");
   await page.locator("#paSafe button").click();   // what is fine unfolds, so that it is looked at too
   await page.waitForTimeout(600);
@@ -204,10 +206,14 @@ for (const width of [360, 390, 430, 1366]) {
   // ── an address with a #part, and the row in the gear ──
   await page.goto("about:blank");
   await page.goto(origin + "/buzzy/privacy#rules", { waitUntil: "load" });
-  await page.waitForSelector("#paRules > li:nth-child(12)");
+  await page.waitForSelector("#paRules > li:nth-child(8)");
   await page.waitForTimeout(1_500);
   const where = await page.evaluate(() => { const r = document.querySelector("#paRulesH").getBoundingClientRect(); return { top: r.top, under: document.querySelector("header.bz-chrome-head").getBoundingClientRect().bottom }; });
   check(tag + "#rules goes to that part, clear of the header", where.top >= where.under - 1 && where.top < height * 0.6, where);
+  if (width < 640) check(tag + "on a phone the gear is in the top line, over none of the page", await page.evaluate(() => {
+    const g = document.querySelector("#bzGear").getBoundingClientRect(), h = document.querySelector("header.bz-chrome-head").getBoundingClientRect(), f = [...document.querySelectorAll("header.bz-chrome-head :is(a, button)")].map((n) => n.getBoundingClientRect());
+    return g.top >= 0 && g.bottom <= h.bottom + 1 && !f.some((r) => r.width && r.left < g.right - 1 && r.right > g.left + 1 && r.top < g.bottom - 1 && r.bottom > g.top + 1);
+  }));
   await page.locator("#bzGear").click();
   const row = page.locator('#bzSettings a[href="/buzzy/privacy"]');
   await row.scrollIntoViewIfNeeded();

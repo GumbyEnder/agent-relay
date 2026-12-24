@@ -135,6 +135,9 @@ the top".
    where a dot says how many wait.
 3. It is not on the sign-in pages, getting started or a shared page, and not where the page lists the
    questions itself (Privacy and approvals, the Hive page). (`public/buzzy/ask-bar.js`)
+4. On a phone the settings gear waits while the bar is there: it lay on the end of its buttons. On pages that are
+   all reading (the Hive, Privacy and approvals) it stands in the site's top line, which has that corner free
+   (`ask-bar.css`). A new page of that kind joins that list.
 
 ## Critical: boxes and panels can be resized
 
