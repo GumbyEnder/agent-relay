@@ -443,11 +443,11 @@ export async function joinTheHive(sql: Sql, userId: string): Promise<number> {
 /** Refusals that say it isn't there any more, so there is nothing left to take down or to close. */
 const GONE = new Set(["no_card", "no_talk", "talk_over", "already_done"]);
 /** Take one card down. True once it is down; false when the Hive couldn't be reached, so somebody has to try again. */
-export async function takeCardDown(hive: HiveClient, mask: Mask, card: string | null): Promise<boolean> {
+export async function takeCardDown(hive: HiveClient, mask: Mask, card: string | null, talksGoOn = false): Promise<boolean> {
   try {
     // Without a card: it was sent, and the answer never came. The number it was sent with knows if it is up.
     const id = card ?? (await hive.mine(mask)).card?.id;
-    if (id) await hive.takeDown(mask, id);
+    if (id) await hive.takeDown(mask, id, talksGoOn);
     return true;
   } catch (e) {
     if (!(e instanceof HiveNo)) throw e;
@@ -458,11 +458,11 @@ export async function takeCardDown(hive: HiveClient, mask: Mask, card: string | 
  * Take a goal's card down and forget its number. While that was asked, a round may have written down the card it had just put up: forgetting
  * the number then left the card up for good (2 of 60 on Postgres). So the number is only forgotten with the card it was read with, else once more.
  */
-export async function cardIsDown(sql: Sql, userId: string, g: { id: string; card: string | null; mask: string | null }, hive: HiveClient): Promise<boolean> {
+export async function cardIsDown(sql: Sql, userId: string, g: { id: string; card: string | null; mask: string | null }, hive: HiveClient, talksGoOn = false): Promise<boolean> {
   let { card } = g;
   for (let i = 0; i < 3; i += 1) {
     const mask = openMask(g.mask);
-    if (mask && !(await takeCardDown(hive, mask, card))) return false;
+    if (mask && !(await takeCardDown(hive, mask, card, talksGoOn))) return false;
     const gone = await sql`
       UPDATE buzzy_advocate_goals SET card = NULL, mask = NULL, updated_at = now()
       WHERE id = ${g.id} AND user_id = ${userId} AND mask IS NOT DISTINCT FROM ${g.mask} AND card IS NOT DISTINCT FROM ${card} RETURNING 1`;

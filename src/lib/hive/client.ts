@@ -142,7 +142,8 @@ export class HiveClient {
   }
   /** `passes`: as many as a card costs (LIMITS.passesPerCard). */
   async putUp(as: Mask, passes: Token[], card: CardDraft): Promise<Card> { return (await this.send<{ card: Card }>("POST", "/cards", { pass: passes, card }, as)).card; }
-  async takeDown(as: Mask, card: string): Promise<void> { await this.send("DELETE", "/cards/" + card, undefined, as); }
+  /** `talksGoOn`: only the card goes. Else whoever is in a talk about it is left without a word, some days later as they see it. */
+  async takeDown(as: Mask, card: string, talksGoOn = false): Promise<void> { await this.send("DELETE", "/cards/" + card + (talksGoOn ? "?talks=stay" : ""), undefined, as); }
   /** `pass` is a report pass (getReportPass). An ordinary one is refused. */
   async report(pass: Token, card: string, why: string): Promise<void> { await this.send("POST", `/cards/${card}/report`, { pass, why }); }
   /** `hidden`: why the card isn't shown any more, in words for the person. Only when enough others reported it. */

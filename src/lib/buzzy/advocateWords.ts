@@ -36,10 +36,9 @@ const verbForYou = (v: string): string =>
   FOR_YOU[v] ?? (/^(?:this|thus|less|its|as|perhaps|plus)$/.test(v) || v.length < 4 ? v : /(?:ss|sh|ch|x|zz)es$/.test(v) ? v.slice(0, -2) : /[^aeiou]ies$/.test(v) ? v.slice(0, -3) + "y" : /[^su']s$/.test(v) ? v.slice(0, -1) : v);
 /** The numbers of the cards are between BeeZilla and its model: "card 1 adds nothing" said nothing to the person who read it. What speaks of one is left out. */
 const BY_NUMBER = /\bcards? ?#?[1-9]\b/i;
-const withoutNumbers = (s: string): string => !BY_NUMBER.test(s) ? s : s.split(/(?<=[.!?;])\s+/).filter((p) => !BY_NUMBER.test(p)).join(" ").replace(/;$/, ".");
+export const withoutNumbers = (s: string): string => !BY_NUMBER.test(s) ? s : s.split(/(?<=[.!?;])\s+/).filter((p) => !BY_NUMBER.test(p)).join(" ").replace(/;$/, ".");
 /** To a model they are "your person"; in a sentence they read themselves it is "you". "Your person always asks twice" is "You always ask twice". */
-export function forThem(model: string): string {
-  const s = withoutNumbers(model);
+export function forThem(s: string): string {
   // Only where they are who does something: in "it saves your person hours", the hours stay.
   const does = new RegExp(`(^|[.!?;:,–—“"(]\\s*|\\b(?:because|that|when|if|as|since|so|and|but|while|what|how|which|where)\\s+)(y)our person((?:\\s+(?:${HOW_OFTEN}))*\\s+)([\\p{Ll}']+)`, "giu");
   return s.replace(/\b(y)our person['’]s\b/gi, "$1our")

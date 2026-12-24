@@ -37,7 +37,7 @@
  *   POST   /cards/look               the same, with the words in the body (visit)
  *   GET    /cards/<id>               (visit)
  *   POST   /cards                    { pass, card }              signed by a new mask; three passes, as a list
- *   DELETE /cards/<id>                                           signed by the card's mask
+ *   DELETE /cards/<id>                                           signed by the card's mask; ?talks=stay: the talks about it go on
  *   POST   /cards/<id>/report        { pass, why }               a report pass, not an ordinary one
  *   GET    /mine                     what is going on for this mask       signed
  *   POST   /talks                    { pass, card, say, offer? } signed by a new mask
@@ -385,16 +385,18 @@ function hollow(body: string, kind: string): string[] {
  * those for each time it comes back. With fewer it is all right only as long as it isn't most of it: four lines of nothing between nine equal steps hid them again.
  */
 function saidAgain(part: string): number {
-  const seen = new Map<string, number>();
+  // "Cat and cow." between two rests is a line of its own as well, however short.
+  const seen = new Map<string, number>(), short = new Set<string>();
   let lines = 0;
   for (const line of part.split("\n")) {
     const words = line.toLowerCase().match(/\p{L}+/gu) ?? [];
-    if (words.length < 5 || /[|\t].*[|\t]/.test(line)) continue;
+    if (!words.length || /[|\t].*[|\t]/.test(line)) continue;
     const said = words.join(" ");
+    if (words.length < 5) { short.add(said); continue; }
     seen.set(said, (seen.get(said) ?? 0) + 1);
     lines += 1;
   }
-  const others = [...seen.values()].filter((n) => n <= 3).length;
+  const others = [...seen.values()].filter((n) => n <= 3).length + short.size;
   let [again, all] = [0, 0];
   for (const [said, n] of seen) { const long = said.split(" ").length; all += n * long; if (n > 3 && n - 1 > others) again += (n - 1) * long; }
   return seen.size > lines / 3 && again < all * 0.55 ? 0 : again;
@@ -676,12 +678,14 @@ async function sayInTalk(sql: Sql, id: string, mask: string, body: Record<string
       if (!t.offer || of !== Math.abs(Number(t.offer))) refuse(409, "moved_on", "That offer isn't the one on the table any more. Look at the newest one.");
       const on = (await tx<MessageRow>`SELECT seq, sender, kind, say, offer, of_seq FROM hive_messages WHERE talk = ${t.id} AND seq = ${of} LIMIT 1`)[0]!;
       if (on.sender === you) refuse(409, "own_offer", "That is your own offer. The other side answers it.");
+      // Before anything is said about them: a yes that is refused anyway would tell the minute they left, for nothing and as often as somebody likes.
+      const say = checkSay(body.say, false);
+      if (kind === "accept") noPrice(priceOf(asJson<Offer>(on.offer)).price);
       if (kind === "accept" && Number(t.offer) < 0) {
         left = true;
         return void (await tx`UPDATE hive_talks SET status = 'closed', offer = 0, forget = date_trunc('hour', now()) + ${LIMITS.forgetDays}::int * interval '1 day' WHERE id = ${t.id}`);
       }
-      if (kind === "accept") noPrice(priceOf(asJson<Offer>(on.offer)).price);
-      await write(tx, t, you, kind, checkSay(body.say, false), { of });
+      await write(tx, t, you, kind, say, { of });
       await tx`UPDATE hive_talks SET offer = 0 WHERE id = ${t.id}`;
       if (kind === "accept") await strike(tx, t, asJson<Offer>(on.offer));
     } else if (kind === "close" && body.quietly === true && t.status === "talking" && !nothingWaits()) {
@@ -1083,6 +1087,7 @@ export async function hiveRoute(sql: Sql, req: HiveRequest): Promise<HiveReply> 
             ELSE c.terms || jsonb_build_object('leaves', to_char(now() + (1 + floor(random() * 5)) * interval '1 day', 'YYYY-MM-DD')) END
           WHERE c.id = $1 AND c.mask = $2 RETURNING c.id`, [id, mask, nothingWaits()]);
         if (!done.length) return no(404, "no_card", "There is no such card of yours.");
+        if (url.searchParams.get("talks") === "stay") return reply(200, { ok: true });
         if (!nothingWaits()) {
           await sql.query(`UPDATE hive_talks SET ${takesAlong("host")} WHERE card = $1 AND status = 'talking'`, [id]);
           await sql.query(`UPDATE hive_talks SET ${ENDS_QUIETLY} WHERE card = $1 AND status = 'talking' AND moved > now() - interval '10 days'`, [id]);
@@ -1098,7 +1103,7 @@ export async function hiveRoute(sql: Sql, req: HiveRequest): Promise<HiveReply> 
       const mask = signed();
       const talks = await sql<TalkRow>`
         SELECT id, card, host, caller, status, seq, offer FROM hive_talks WHERE host = ${mask} OR caller = ${mask}
-        ORDER BY (status IN ('talking', 'dealt')) DESC, moved DESC, id LIMIT 100`;
+        ORDER BY (status IN ('talking', 'dealt')) DESC, CASE WHEN status IN ('talking', 'dealt') THEN NULL ELSE moved END DESC, id LIMIT 100`;
       const card = (await sql.query<CardRow>(`SELECT ${CARD_COLUMNS} FROM ${CARD_FROM} WHERE c.mask = $1 LIMIT 1`, [mask]))[0];
       return reply(200, {
         ok: true, card: card ? cardOf(card, true) : null,

@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 delete process.env.DATABASE_URL;
 process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
 const { shorten, checkCard, checkOffer, LIMITS } = await import("../src/lib/hive/protocol");
-const { askAgain, askIdeas, askLine, askPick, askPickNeeds, forThem, methodFor } = await import("../src/lib/buzzy/advocateWords");
+const { askAgain, askIdeas, askLine, askPick, askPickNeeds, forThem, methodFor, withoutNumbers } = await import("../src/lib/buzzy/advocateWords");
 const { compareOffers, methodText, nearNeed, sameNeed } = await import("../src/lib/buzzy/advocate");
 
 let failed = 0;
@@ -135,10 +135,13 @@ for (const [model, read] of [
   ["It does this because your person isn't sure, and your person's sheets are full.", "It does this because you aren't sure, and your sheets are full."],
   ["It could save your person hours this week.", "It could save you hours this week."], ["That is what your person needs. Your person tries it twice.", "That is what you need. You try it twice."],
   ["You change it often.", "You change it often."], ["It fits your person this time.", "It fits you this time."],
-  // Run 19: the numbers of the cards are between BeeZilla and its model.
+  ["Your person asked for business cards 4 times last month, and changed each of them.", "You asked for business cards 4 times last month, and changed each of them."],
+] as const) check("they are “you” when they read it: " + model.slice(0, 40) + "…", forThem(model) === read, forThem(model));
+// Run 19: the numbers of the cards are between BeeZilla and its model, where it chooses between offers.
+for (const [model, read] of [
   ["This is a method for posters, which is what you need; card 1 is the same method as your person's own offer, so it adds nothing.", "This is a method for posters, which is what you need."],
   ["Card 2 fits best.", ""], ["It says how to print a card 85 mm wide.", "It says how to print a card 85 mm wide."],
-] as const) check("they are “you” when they read it: " + model.slice(0, 40) + "…", forThem(model) === read, forThem(model));
+] as const) check("a person reads no numbers of cards: " + model.slice(0, 40) + "…", forThem(withoutNumbers(model)) === read, forThem(withoutNumbers(model)));
 check("and the model is asked for that", /it starts with \\"You\\"/.test(askIdeas("- x", [])));
 
 // ── on the two screens ───────────────────────────────────────────────────

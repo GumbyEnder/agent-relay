@@ -1,0 +1,136 @@
+/**
+ * Somebody offers a thing and says what they want for it, and that comes from somebody else (wishCame in src/lib/buzzy/advocate.ts). They are asked whether it may be free from now on.
+ * Here: every way that can go, as a fresh reviewer went through it on 2026-12-24. A yes counts for what was asked and for nothing else, a no is a no, and nobody can find out
+ * by asking who has what. The plain way, and the no: test-sweep-advocate-swaps.ts. With the Hive's real waiting times: test-sweep-hive-pace.ts.
+ *
+ * Run: npx tsx scripts/test-sweep-hive-wish.ts
+ */
+import { A, Hive, METHOD, S, answer, approvalsRoute, asks, check, end, freshPasses, goods, offers, person, post, round, saveSkill, skillById, sql, stranger, updateSkill } from "./hive-attack-kit";
+import { setMode } from "../src/lib/buzzy/openBoards";
+
+const none = new URLSearchParams(), WISH = "Cutting out backgrounds", TITLE = "Clean product photos with a phone";
+const CUTTING = METHOD.replace("Clean product photos", WISH).replace("Stand by a window in the morning and turn off every lamp in the room", "Zoom in until the edge of the background is as wide as a finger");
+const honey = (on: boolean) => { process.env.BZ_HIVE_HONEY = on ? "on" : "off"; };
+const comes = (who: string, title = WISH) => saveSkill(sql, who, { title, about: "Five steps with checks", body: CUTTING, source: "hive", topic: "pictures", words: "photo cut" });
+const goal = async (id: string) => { const [row] = await sql<{ user_id: string }>`SELECT user_id FROM buzzy_advocate_goals WHERE id = ${id}`; return (await A.goalById(sql, row!.user_id, id))!; };
+const terms = async (id: string) => (await sql<{ terms: { free: boolean; honey: number | null; swap: string | null } }>`SELECT c.terms FROM hive_cards c JOIN buzzy_advocate_goals g ON g.card = c.id WHERE g.id = ${id}`)[0]?.terms ?? null;
+/** The moment drawn by lot has come. */
+const today = (id: string) => sql`UPDATE buzzy_advocate_goals SET limits = jsonb_set(limits, '{came,at}', to_jsonb((now() - interval '1 minute')::text)) WHERE id = ${id}`;
+/** They said yes, and the card still waits for its moment. */
+async function saidYes(who: string, id: string) {
+  await comes(who); await round(who);
+  const [a] = await asks(who);
+  // As a round leaves it that has read the yes and drawn the moment.
+  await answer(who, "offer");
+  await sql`UPDATE buzzy_advocate_goals SET limits = jsonb_set(limits, '{came,at}', to_jsonb((now() + interval '1 day')::text)) WHERE id = ${id}`;
+  await round(who);
+  return a!;
+}
+
+// ── a yes counts for what was asked ──
+{
+  honey(true);
+  const IAN = await person("ian_wish", "Ian Falk"); await freshPasses();
+  const g = await offers(IAN, TITLE, null, METHOD, WISH);
+  const a = await saidYes(IAN, g.id);
+  check("with prices: the question says what he gets, and how low it may go", a.title === `May I offer this for 15 Honey Drops from now on: “${TITLE}”?` && /You would get 12 Honey Drops each time someone takes it\. If someone offers a little less than 15, I may take it\. I never take less than 9\./.test(a.why), a.why);
+  honey(false); await today(g.id); await round(IAN); await round(IAN);
+  const now = await goal(g.id), [again] = await asks(IAN);
+  check("Honey Drops are switched off before it changes: a yes to a price isn't one to giving it away, and he is asked again", !now.limits.free && (await terms(g.id))?.swap === WISH && again?.title === `May I offer this for free from now on: “${TITLE}”?`, [now.limits, await asks(IAN)]);
+
+  const ELA = await person("ela_wish", "Ela Brandt"); await freshPasses();
+  const h = await offers(ELA, TITLE, null, METHOD, WISH);
+  await saidYes(ELA, h.id);
+  honey(true); await today(h.id); await round(ELA); await round(ELA);
+  check("and switched on: a yes to giving it away isn't one to a price", (await terms(h.id))?.free === true && !(await terms(h.id))?.honey, await terms(h.id));
+  honey(false);
+}
+
+// ── they correct a word in it ──
+{
+  const change = async (who: string, id: string) => { const s = (await goal(id)).skillId!; await updateSkill(sql, who, s, { body: (await skillById(sql, who, s))!.body + "\n- Is the lens clean?\n" }); await round(who); await round(who); };
+  const NEL = await person("nel_wish", "Nel Harlan"); await freshPasses();
+  const g = await offers(NEL, TITLE, null, METHOD, WISH);
+  await comes(NEL); await round(NEL); await answer(NEL, "offer", "no"); await round(NEL);
+  await change(NEL, g.id);
+  check("after her no she corrects a word: there is nothing left to ask, and it isn't offered any more", (await goal(g.id)).state === "stopped" && !(await asks(NEL)).length, [(await goal(g.id)).state, await asks(NEL)]);
+
+  const YAN = await person("yan_wish", "Yan Okada"); await freshPasses();
+  const h = await offers(YAN, TITLE, null, METHOD, WISH);
+  await saidYes(YAN, h.id); await change(YAN, h.id);
+  const [q, ...more] = await asks(YAN);
+  check("after his yes: he is asked about the new words once, with the terms he said yes to", !more.length && !!q && /You changed it since you said yes/.test(q.why) && /You would give it away for free\./.test(q.why) && !q.why.includes("You would get something of theirs"), [q, more.length]);
+  await answer(YAN, "offer"); await round(YAN); await round(YAN);
+  check("and then it is there for free, without another question", (await terms(h.id))?.free === true && !(await asks(YAN)).length, [await terms(h.id), await asks(YAN)]);
+
+  const WIL = await person("wil_wish", "Wil Dekker"); await freshPasses();
+  await approvalsRoute(sql, WIL, "PUT", "rules", { category: "offer", rule: "auto" }, none);
+  const w = await offers(WIL, TITLE, null, METHOD, WISH);
+  await comes(WIL); await round(WIL); await change(WIL, w.id);
+  const waits = await asks(WIL);
+  check("while the question waits: one question for both, and a standing yes doesn't answer it", waits.length === 1 && /You have “Cutting out backgrounds” now/.test(waits[0]!.why) && /Others could then tell/.test(waits[0]!.why) && !(await terms(w.id)), [waits, await terms(w.id)]);
+}
+
+// ── Lockdown ──
+{
+  const LEA = await person("lea_wish", "Lea Ostrow"); await freshPasses();
+  const g = await offers(LEA, TITLE, null, METHOD, WISH), other = await offers(LEA, "Labels for jam jars", null, METHOD.replace("Clean product photos", "Labels for jam jars"), "A rota for a small cafe");
+  await comes(LEA);
+  // She changes the other one, so a round takes that card down first, and while it does she presses Lockdown.
+  await updateSkill(sql, LEA, other.skillId!, { body: (await skillById(sql, LEA, other.skillId!))!.body + "\n- Is the lid dry?\n" });
+  const door = Hive.doorHere(sql);
+  let pressed = false;
+  await round(LEA, new Hive.HiveClient(async (q) => { if (q.method === "DELETE" && !pressed) { pressed = true; await setMode(sql, LEA, { mode: "lockdown" }); } return door(q); }, Hive.counterHere(sql, LEA)));
+  check("Lockdown in the middle of a round isn't her no", pressed && !(await goal(g.id)).limits.came, (await goal(g.id)).limits);
+  await setMode(sql, LEA, { mode: "advocate" }); await round(LEA); await round(LEA);
+  check("and when she is back she is asked", (await asks(LEA)).some((a) => a.title.startsWith("May I offer this for free from now on")), await asks(LEA));
+  for (const a of await asks(LEA)) if (a.title.startsWith("May I offer this")) await approvalsRoute(sql, LEA, "POST", a.id, { answer: "no" }, none);
+  await round(LEA);
+  await setMode(sql, LEA, { mode: "lockdown" }); await S.leaveTheHive(sql, LEA); await setMode(sql, LEA, { mode: "advocate" });
+  await sql`DELETE FROM buzzy_advocate_use WHERE user_id = ${LEA} AND month LIKE 'pace:%'`;
+  await round(LEA); await round(LEA);
+  check("a no, and then Lockdown: it doesn't go up for another two weeks", (await goal(g.id)).state === "stopped" && !(await terms(g.id)), [(await goal(g.id)).state, await terms(g.id)]);
+}
+
+// ── others hide the card while the question waits ──
+{
+  const MIA = await person("mia_wish", "Mia Sorel"); await freshPasses();
+  const g = await offers(MIA, TITLE, null, METHOD, WISH);
+  await comes(MIA); await round(MIA);
+  const before = (await asks(MIA)).length;
+  await sql`UPDATE hive_cards SET status = 'hidden' WHERE id = ${(await goal(g.id)).card}`;
+  await round(MIA);
+  check("the card is hidden by others: the question about it goes too", before === 1 && !(await asks(MIA)).length, await asks(MIA));
+}
+
+// ── who has what is nobody's business ──
+{
+  const REX = await stranger("rex_wish");
+  const UMA = await person("uma_wish", "Uma Lindt"), VAL = await person("val_wish", "Val Orlow"); await freshPasses();
+  const ROTA = "A fair rota for a small cafe";
+  const mine = await offers(UMA, ROTA, null, METHOD.replace("Clean product photos", ROTA), "Something else");
+  const need = async (who: string, swap: string | null) => { await post(who, { side: "need", words: "Folding boxes from one sheet", ...(swap ? { swap } : {}) }); await round(who); return (await A.goalsOf(sql, who, ["on"])).find((x) => x.side === "need")!; };
+  const [hers, vals] = [await need(UMA, mine.title), await need(VAL, null)];
+  const said: string[][] = [];
+  for (const [who, g] of [[UMA, hers], [VAL, vals]] as const) {
+    const t = await REX.write(g.card!, "Your rota for my boxes?", { host: goods(ROTA), caller: goods("Folding boxes from one sheet", "Five steps with checks") });
+    for (let i = 0; i < 3; i += 1) await round(who);
+    said.push((await REX.hive.talk(t.mask, t.id)).messages.filter((m) => m.from === "host" && m.kind === "say").map((m) => m.say));
+  }
+  check("a stranger offers a swap for a rota at two needs: the one who has a rota says no word that the other doesn't", (await asks(UMA)).some((a) => a.category === "swap") && JSON.stringify(said[0]) === JSON.stringify(said[1]), said);
+
+  // Hers is free. Somebody offers the very thing she has for it. She is told, and he isn't.
+  const KIM = await person("kim_wish", "Kim Aster"); await freshPasses();
+  const g = await offers(KIM, TITLE, null, METHOD, WISH);
+  await sql`UPDATE buzzy_advocate_goals SET limits = limits || '{"free": true, "swap": null}'::jsonb WHERE id = ${g.id}`;
+  await comes(KIM);
+  const t = await REX.write((await goal(g.id)).card!, "Shall we swap?", { host: goods(TITLE), caller: goods(WISH, "Five steps with checks") });
+  await round(KIM);
+  const [q] = await asks(KIM);
+  check("she reads that she has something like it already", q?.category === "swap" && q.why.startsWith("You have something like it already. This may be the same once more."), q?.why);
+  await answer(KIM, "swap", "no"); await round(KIM);
+  const talk = (await REX.hive.talk(t.mask, t.id)).talk;
+  check("she says no to the swap, and he can have hers for nothing all the same", talk.status === "talking" && talk.offer?.by === "host" && "nothing" in talk.offer.offer.caller, talk.offer);
+  check("and not a word of it says what she has", !/already|same/i.test(JSON.stringify((await REX.hive.talk(t.mask, t.id)).messages.filter((m) => m.from === "host"))), (await REX.hive.talk(t.mask, t.id)).messages);
+}
+await end(/Ian\b|Falk|Ela\b|Brandt|Nel\b|Harlan|Yan\b|Okada|Wil\b|Dekker|Lea\b|Ostrow|Mia\b|Sorel|Uma\b|Lindt|Val\b|Orlow|Kim\b|Aster|people\.example/);

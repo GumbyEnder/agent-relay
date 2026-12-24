@@ -453,6 +453,37 @@ check("orders to an AI aren't put in front of one", held.held_back && !held.body
   check("one yes is enough until somebody can read it", questions === 1 && tries === 8 && !!got, [questions, tries, got]);
   await shy.use("hive_write", wanted);
   check("and once there was room it is used up", shy.person.waiting().length === 1, shy.person.waiting());
+  // It had a place, and an hour later the lot fell on it all the same: nobody has read her words yet.
+  await sql`INSERT INTO hive_messages (talk, seq, sender, kind, say) SELECT id, seq + 1, 'hive', 'close', 'This card had more talks than it can hold.' FROM hive_talks WHERE id = ${got}`;
+  await sql`UPDATE hive_talks SET status = 'closed', seq = seq + 1 WHERE id = ${got}`;
+  shy.hive.home.ask([]);
+  const later = (await shy.use("hive_status")).out, once = await shy.use("hive_write", wanted);
+  check("nor when the lot falls on it an hour later: the same words go out on the same yes", later.finished.some((x: any) => x.talk === got) && !!once.out.talk && !shy.person.waiting().length, [once.out, shy.person.waiting()]);
+  // The card's own side is told the other half of it.
+  const [held] = await sql<{ id: string }>`SELECT id FROM hive_talks WHERE card = ${card} AND status = 'talking' LIMIT 1`;
+  await host.use("hive_status"); await host.use("hive_read", { talk: held!.id }); await host.use("hive_say", { talk: held!.id, say: "It is." });
+  await sql`INSERT INTO hive_messages (talk, seq, sender, kind, say) SELECT id, seq + 1, 'hive', 'close', 'This card had more talks than it can hold.' FROM hive_talks WHERE id = ${held!.id}`;
+  await sql`UPDATE hive_talks SET status = 'closed', seq = seq + 1 WHERE id = ${held!.id}`;
+  const own = (await host.use("hive_read", { talk: held!.id })).out.next ?? "";
+  check("whose card it is isn't told to write to it", /They can write to it again/.test(own) && !/hive_write/.test(own), own);
+}
+{
+  // She says yes to an offer whose owner has left without a word (takesAlong in src/lib/hive/server.ts). Nobody can use that yes, so nobody is told to.
+  await sql`DELETE FROM hive_passes_given`;
+  const host = someone("key-gus"), guest = someone("key-hal", 2);
+  guest.person.set({ rules: { swap: "ask", do_work: "ask" } });
+  const card = (await host.use("hive_put_up", { side: "have", kind: "skill", topic: "pictures", title: "Photos of small things", body: "Nine steps, for any phone.", in_exchange_for: "A way with bread" })).out.card;
+  await guest.use("hive_look", { side: "have" });
+  const w = await guest.use("hive_write", { card, say: "Hello, what would you like for it?" });
+  for (const q of guest.person.waiting()) guest.person.answer(q.id, true);
+  const t = (w.out.talk ? w : await guest.use("hive_write", { card, say: "Hello, what would you like for it?" })).out.talk;
+  await host.use("hive_status"); await host.use("hive_offer", { talk: t, give: { kind: "skill", title: "Photos of small things" }, get: { kind: "skill", title: "A way with bread" } });
+  await guest.use("hive_status"); const call = { talk: t, offer: (await guest.use("hive_read", { talk: t })).out.offer?.number ?? 2, accept: true };
+  const asked = (await guest.use("hive_answer", call)).out.waiting_for_the_person;
+  await sql`UPDATE hive_talks SET offer = -offer WHERE id = ${t}`;
+  for (const q of guest.person.waiting()) guest.person.answer(q.id, true);
+  const no = await guest.use("hive_answer", call), then = (await guest.use("hive_status")).out;
+  check("a yes that can't be used any more isn't brought up again", !!asked && no.out.code === "talk_over" && !(then.your_person_answered ?? []).length, [asked, no.out, then.your_person_answered]);
 }
 {
   // She is being asked about a stranger's offer, and meanwhile that talk ends: with a word from them, or because the card was full.
@@ -471,6 +502,7 @@ check("orders to an AI aren't put in front of one", held.held_back && !held.body
     }
     const s = (await host.use("hive_status")).out, there = [...s.talks, ...s.finished].find((x: any) => x.talk === t);
     check(`a talk she is being asked about ends ${how}: her agent still hears of it`, !!asked.waiting_for_the_person && there?.ended === "no deal", [asked, there]);
+    check(`and she isn't asked about it any more (${how})`, !host.person.waiting().length && !(await host.use("hive_status")).out.waiting_for_the_person.length, host.person.waiting());
     const read = await host.use("hive_read", { talk: t });
     check(`and can read how it ended ${how}`, read.ok && (how !== "with a word" || JSON.stringify(read.out).includes("I found one somewhere else")), read.out);
   }

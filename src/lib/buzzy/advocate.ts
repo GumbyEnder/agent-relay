@@ -37,7 +37,7 @@ import {
 } from "./advocateGoods";
 import { advocateThinks, allowanceFor, readShare, tellWhat, workNow, worksByItself, type Cares, type Thought } from "./advocateShare";
 import { endWeb, lookOnTheWeb, type OnTheWeb } from "./advocateWeb";
-import { READS, WHO_YOU_ARE, askAgain, askCard, askIdeas, askLine, askMethod, askPick, askPickNeeds, askPrivate, askSwap, askWithout, forThem, isTrue, listOf, methodFor, namedPrivate, num, outOf100, type About, type Move } from "./advocateWords";
+import { READS, WHO_YOU_ARE, askAgain, askCard, askIdeas, askLine, askMethod, askPick, askPickNeeds, askPrivate, askSwap, askWithout, forThem, isTrue, listOf, methodFor, namedPrivate, num, outOf100, withoutNumbers, type About, type Move } from "./advocateWords";
 import { AGAIN, efficiencyRound } from "./efficiency";
 import {
   HiveNo, NOT_DRAWN, bankWhatIsDue, collectFrom, fewPasses, hiveFor, honeyOf, joinTheHive, leaveTheHive, newMask, cardIsDown, openMask, payIn, promisedHoney, sealMask, settleMoney, stockPasses, takeCardDown, takePasses, REST_MOST, type HiveClient, type Mask, type Token,
@@ -63,7 +63,7 @@ import { listSkills, removeSkill, saveSkill, skillById, skillCalled, updateSkill
 export interface Limits { honey: number | null; free: boolean; swap: string | null; least?: number; onlyFree?: boolean; print?: string; only?: string; words?: string | null; search?: string; web?: OnTheWeb; judged?: Record<string, number>; /** How often offers for it were judged today, and when last (chooseFor). */ offers?: { day: string; times: number; at: string };
   card?: Card; /** The recipe of theirs an offer is a copy of. */ from?: string; /** The person's own words, as they typed them: no model was there to make them general. */ raw?: boolean;
   /** They only asked a question. So they read these words first, whatever they said yes to before. */ read?: boolean;
-  /** What they wanted for it has come: the question whether it may be there for free now, when that happens after a yes, or that they said no (wishCame). */ came?: { ask: string; at?: string; no?: boolean };
+  /** What they wanted for it has come: the question whether it may be there for free now, when that happens after a yes, or that they said no (wishCame). `honey`: the price they were asked about, if there was one. */ came?: { ask: string; honey?: number | null; at?: string; no?: boolean };
   /** The searches for the same this one took the place of. What the person said no to there counts here too. */ instead?: string[] }
 export interface Goal {
   id: string; userId: string; side: "need" | "have"; kind: GoodsKind; topic: Topic; title: string; body: string; tags: string[]; why: string;
@@ -212,6 +212,8 @@ export class Round {
   usedPass = false;
   /** The person is there and waits for the answer. */
   present = false;
+  /** An offer of theirs changed its terms in this round (wishCame). */
+  changed = false;
   /** The last thought came back, twice, as something that can't be read. That is an answer of a kind: waiting doesn't change it. */
   unreadable = false;
   who!: Who;
@@ -401,6 +403,7 @@ async function putUp(r: Round, g: Goal): Promise<void> {
         await r.sql`UPDATE buzzy_advocate_goals SET mask = ${g.mask} WHERE id = ${g.id} AND user_id = ${r.userId} AND mask IS NULL AND card IS NULL`;
         throw e;
       }
+      await takeBack(r.sql, r.userId, [g.limits.came?.ask ?? null], "The Hive didn't take it, so there is nothing to answer any more.");
       await r.setGoal(g.id, { state: "stopped", mask: null, outcome: `The Hive didn't take it. ${e.message}` });
       return;
     }
@@ -418,8 +421,8 @@ async function putUp(r: Round, g: Goal): Promise<void> {
   await r.tell("put_up", g.side === "need" ? `Asked on the Hive, as ${card.by}: “${g.title}”.` : `Offered on the Hive, as ${card.by}: “${g.title}”.`, { goal: g.id });
 }
 /** Take its card down. False when the Hive can't be reached: the card stays written down, and the next round tries again. */
-export async function takeDownGoal(sql: Sql, userId: string, g: Goal, hive = hiveFor(sql, userId, { leaving: true })): Promise<boolean> {
-  if (!(await cardIsDown(sql, userId, g, hive))) return false;
+export async function takeDownGoal(sql: Sql, userId: string, g: Goal, hive = hiveFor(sql, userId, { leaving: true }), talksGoOn = false): Promise<boolean> {
+  if (!(await cardIsDown(sql, userId, g, hive, talksGoOn))) return false;
   g.card = g.mask = null;
   return true;
 }
@@ -439,17 +442,31 @@ async function stillAgreed(r: Round, g: Goal): Promise<boolean> {
   const gone = await recipeIsGone(r.sql, r.userId, g);
   if (skill && !gone && g.limits.print === wordsPrint(skill)) return true;
   if (!(await takeDownGoal(r.sql, r.userId, g, r.hive))) return false;
-  await takeBack(r.sql, r.userId, [g.limits.came?.ask ?? null], "It was about words that aren't the same any more.");
+  const came = g.limits.came, yes = came && saidYes(await askById(r.sql, r.userId, came.ask));
+  await takeBack(r.sql, r.userId, [came?.ask ?? null], "It was about words that aren't the same any more.");
+  const again = g.limits.print ? "You changed it since you said yes, so I'm asking again." : "";
   if (gone) await r.setGoal(g.id, { state: "stopped", outcome: "You deleted that recipe, so it isn't offered any more." });
   else if (!skill) await r.setGoal(g.id, { state: "stopped", outcome: "The skill it was about is gone." });
-  else await askToOffer(r, g, skill, g.limits.print ? "You changed it since you said yes, so I'm asking again." : "");
+  // Its wish has come, and they said no to other terms: then there is nothing left to ask.
+  else if (came?.no) await r.setGoal(g.id, { state: "stopped", outcome: wishIsHere(g) });
+  else if (came) {
+    // One question for both, the new words and the other terms. Unless they had said yes to these terms, no standing yes answers it.
+    const now = termsAsked(came), said = yes && !!now.honey === !!came.honey;
+    const wish = g.limits.swap;
+    g.limits = { ...g.limits, ...now };
+    await askToOffer(r, g, skill, said ? again : `${again} You have “${named(wish ?? "what you wanted for it")}” now, so nobody can take it for that any more. ${TELLS_OTHERS}`, !said);
+  } else await askToOffer(r, g, skill, again);
   return false;
 }
 
 /** After a yes to other terms the card changes so many hours later, by lot: each at a moment of its own, and none right after what their need brought. */
 const CHANGES_AFTER = [6, 72] as const;
-/** What is asked for it in a talk: from their yes on it is free there, or at the usual price, while the card itself still waits for its moment. */
-const termsNow = (g: Goal): Goal => (g.limits.came?.at ? { ...g, limits: { ...g.limits, ...usual() } } : g);
+/** The terms they were asked about, whatever is usual by now. A price that can't be asked any more isn't one. */
+const termsAsked = (came: NonNullable<Limits["came"]>) => (came.honey && honeyOn() ? USUAL : forNothing());
+/** What is asked for it in a talk: from their yes on it is free there, or at the price they said yes to, while the card itself still waits for its moment. */
+const termsNow = (g: Goal): Goal => (g.limits.came?.at ? { ...g, limits: { ...g.limits, ...termsAsked(g.limits.came) } } : g);
+const wishIsHere = (g: Goal): string => `You have “${named(g.limits.swap ?? "what you wanted for it")}” now, so this isn't offered any more.`;
+const TELLS_OTHERS = "Others could then tell that this offer and what you were looking for come from the same person. They still don't learn who you are.";
 /** Is this what they said they'd take for it? */
 const isWish = (g: Goal, x: { title: string; tags?: string[] }): boolean => !!g.limits.swap && (x.title === g.limits.swap || sameNeed({ title: x.title, tags: x.tags ?? [] }, { title: g.limits.swap, tags: [] }));
 /**
@@ -475,12 +492,20 @@ async function wishCame(r: Round, g: Goal): Promise<void> {
     const asked = await askFirst(r.sql, r.userId, {
       category: "offer", title: `May I offer this ${now.honey ? `for ${now.honey} Honey Drops` : "for free"} from now on: “${g.title}”?`,
       why: [`You have “${named(wish)}” now, and that is what you wanted for it. So nobody can take it the way it is.`,
-        `${now.honey ? `You would get ${now.honey - feeOf(now.honey)} Honey Drops each time someone takes it.` : "You would give it away for free."} Others could then tell that this offer and what you were looking for come from the same person. They still don't learn who you are.`,
+        `${now.honey ? `You would get ${now.honey - feeOf(now.honey)} Honey Drops each time someone takes it. ${lessThan(now.honey, now.least)}` : "You would give it away for free."} ${TELLS_OTHERS}`,
         "If you say no, it isn't offered any more once its two weeks are over."].join("\n\n"),
       leaves: [{ label: "What everyone on the Hive would see", text: cardWords({ ...g, limits: { ...g.limits, ...now } }) }, { label: "What someone gets when they take it", text: wordsOf(skill) }],
       each: true, does: "advocate.go", data: { goal: g.id }, dedupe: "came:" + g.id, yes: "Yes, offer it", no: "No thanks",
     });
-    return keep({ ask: asked.id, ...(asked.state === "refused" ? { no: true } : {}) });
+    // Refused without a question is Lockdown, a moment ago: that is nobody's no, and it is asked later.
+    if (!asked.id) return;
+    return keep({ ask: asked.id, honey: now.honey, ...(asked.state === "refused" ? { no: true } : {}) });
+  }
+  if (before.honey && !honeyOn()) {
+    // A yes to a price that can't be asked any more isn't one to giving it away. They are asked again.
+    await takeBack(r.sql, r.userId, [before.ask], HONEY_OFF);
+    g.limits = { ...g.limits, came: undefined };
+    return void (await r.setGoal(g.id, { limits: JSON.stringify(g.limits) }));
   }
   const ask = await askById(r.sql, r.userId, before.ask);
   if (ask?.status === "waiting") return;
@@ -491,9 +516,12 @@ async function wishCame(r: Round, g: Goal): Promise<void> {
     // Somebody may be waiting for it: it looks around again as soon as it may write to anybody.
     await r.sql`UPDATE buzzy_advocate_goals SET looked_at = NULL WHERE id = ${g.id} AND user_id = ${r.userId}`;
   }
-  // Not while somebody is about to take it.
-  if (Date.now() < Date.parse(at) || (await talksOf(r.sql, r.userId, true, g.id)).some((t) => t.state !== "talking") || !(await takeDownGoal(r.sql, r.userId, g, r.hive))) return;
-  g.limits = { ...g.limits, ...usual(), came: undefined };
+  // Not while somebody is about to take it, and one in a round: when no server ran at the moments drawn by lot, all of them would change in one second.
+  if (Date.now() < Date.parse(at) || r.changed || !(await r.pace.room("card", { goal: g.id }))) return;
+  // Only the card goes: whoever is in a talk about it has the new terms on the table already.
+  if ((await talksOf(r.sql, r.userId, true, g.id)).some((t) => t.state !== "talking") || !(await takeDownGoal(r.sql, r.userId, g, r.hive, true))) return;
+  r.changed = true;
+  g.limits = { ...g.limits, ...termsAsked(before), came: undefined };
   await r.setGoal(g.id, { limits: JSON.stringify(g.limits) });
 }
 /** Do they have now what they said they'd take for this? Not while it is still looked for: what came helps a little then. And what they had when they named it isn't what they meant. */
@@ -888,8 +916,8 @@ export function jumps(text: string): boolean {
 const OFFER_TALKS = "Everyone on the Hive has a BeeZilla, like you have me. If someone wants this, their BeeZilla writes to me and I answer. I never say who you are. Nothing else of yours goes out without your yes.";
 /** What happens to a lower offer, for somebody who never set that number: who decides, and what doesn't happen. "I say yes from 9 up" was understood by nobody. */
 export const lessThan = (honey: number, least: number): string => `If someone offers a little less than ${honey}, I may take it. I never take less than ${least}.`;
-/** May this go up, in these words? The person sees every one of them. */
-export async function askToOffer(r: Round, g: Goal, skill: Skill, again = ""): Promise<void> {
+/** May this go up, in these words? The person sees every one of them. `themselves`: these are other terms than they said yes to, so no standing yes answers it. */
+export async function askToOffer(r: Round, g: Goal, skill: Skill, again = "", themselves = false): Promise<void> {
   // Their own changes may have brought in what must not leave.
   const words = wordsOf(skill);
   const no = skill.kind === "recipe" ? goodsNo(skill) : null;
@@ -911,7 +939,7 @@ export async function askToOffer(r: Round, g: Goal, skill: Skill, again = ""): P
     why: [again, g.why || "Others could use it.", pay, OFFER_TALKS].filter(Boolean).join("\n\n"),
     leaves: [{ label: "What everyone on the Hive would see", text: cardWords(g) }, { label: "What someone gets when they take it", text: whole }],
     // A recipe's cards are the person's own words. With what may be a name in them, a yes to things like this isn't one to these.
-    each: skill.kind === "recipe" && [skill.title, ...words.split("\n")].some((l) => maybeNames(l).length > 0),
+    each: themselves || (skill.kind === "recipe" && [skill.title, ...words.split("\n")].some((l) => maybeNames(l).length > 0)),
     does: "advocate.go", data: { goal: g.id }, dedupe: "goal:" + g.id, yes: "Yes, offer it", no: "No thanks",
   });
   await answered(r, g, asked);
@@ -1045,7 +1073,7 @@ async function keepJudged(r: Round, g: Goal, said: Record<string, number>): Prom
  */
 export const WAS_FULL = "So many wrote to that one at the same time that the Hive ended this before anybody had read it.";
 const FULL_AGAIN = { times: 5, minutes: 3 * 60 };
-const NOT_OFFERED = "You don't offer it any more.";
+const NOT_OFFERED = "You don't offer it any more.", NOT_BY_ITSELF = "BeeZilla wasn't working by itself any more.";
 export const NEVER_ROOM = "So many write to that one that I never got through. I tried five times.";
 /** The talks there were about one card: may it be written to (again)? "no" when one of them ended for any other reason, or enough of them did for this one. */
 export function writesAgain(talks: OwnTalk[]): "now" | "later" | "no" {
@@ -1058,7 +1086,9 @@ export const endOf = (talks: OwnTalk[]): string => (talks[0]?.outcome === WAS_FU
 function metAlready(all: OwnTalk[], g: Goal): Set<string> {
   const replaced = g.side === "have" ? new Set(insteadOf(g).filter((id) => id !== g.id)) : new Set<string>();
   const by = new Map<string, OwnTalk[]>();
-  for (const t of all) if (t.state !== "closed" || !replaced.has(t.goalId) || t.outcome !== NOT_OFFERED) by.set(t.card.id, [...(by.get(t.card.id) ?? []), t]);
+  // Ended from this side, for a reason that has nothing to do with them. A no of theirs counts all the same.
+  const ours = (t: OwnTalk) => [NOT_OFFERED, NOT_BY_ITSELF, "BeeZilla left the Hive."].includes(t.outcome) && !t.messages.some((m) => m.from === other(t.you) && (m.kind === "decline" || m.kind === "close"));
+  for (const t of all) if (t.state !== "closed" || !replaced.has(t.goalId) || !ours(t)) by.set(t.card.id, [...(by.get(t.card.id) ?? []), t]);
   return new Set([...by].filter(([, talks]) => writesAgain(talks) !== "now").map(([card]) => card));
 }
 
@@ -1207,6 +1237,7 @@ async function whoWrote(r: Round, g: Goal): Promise<void> {
     // Several others reported it. Putting the same one up again would be going round them.
     await r.setGoal(g.id, { state: "stopped", outcome: "The Hive hid this card, because several others said something was wrong with it. Nothing else changes. You can change the words and put up a new one." });
     g.state = "stopped";
+    await takeBack(r.sql, r.userId, [g.limits.came?.ask ?? null], "The Hive hid this card, so there is nothing to answer any more.");
     // It was the person's own words, so they don't stay there. Not reached now: the next round tries again (sweepCards).
     await takeDownGoal(r.sql, r.userId, g, r.hive);
     return;
@@ -1214,7 +1245,7 @@ async function whoWrote(r: Round, g: Goal): Promise<void> {
   // Its two weeks are over (the Hive may have forgotten it altogether). A need nobody met goes up again; an offer too, as long as the person has it on.
   await r.setGoal(g.id, { card: null, mask: null });
   g.card = g.mask = null;
-  if (g.limits.came?.no) { await r.setGoal(g.id, { state: "stopped", outcome: `You have “${named(g.limits.swap ?? "what you wanted for it")}” now, so this isn't offered any more.` }); g.state = "stopped"; }
+  if (g.limits.came?.no) { await r.setGoal(g.id, { state: "stopped", outcome: wishIsHere(g) }); g.state = "stopped"; }
 }
 
 const lastFrom = (t: OwnTalk, who: TalkSide) => [...t.messages].reverse().find((m) => m.from === who);
@@ -1296,6 +1327,7 @@ const answeredAll = (t: OwnTalk) => { t.answered = t.seq; };
 async function oneWord(r: Round, t: OwnTalk, mask: Mask): Promise<void> {
   if (t.you === "host" && !t.messages.some((m) => m.from === "host")) r.heard(t, await r.hive.say(mask, t.id, "Thank you. I'm asking my person, and I come back to you."));
 }
+const NEW_TERMS = (g: Goal): string => (g.limits.free ? "My person gives it away for nothing now." : "My person asks for something else now.");
 async function stepSeller(r: Round, t: OwnTalk, goal: Goal, mask: Mask): Promise<void> {
   const v = t.talk!, g = termsNow(goal), came = goal.limits.came;
   const on = v.offer?.offer, gives = on?.[other(t.you)], forWish = !!on && !!gives && "goods" in gives && "goods" in on[t.you] && isWish(goal, gives.goods);
@@ -1305,12 +1337,14 @@ async function stepSeller(r: Round, t: OwnTalk, goal: Goal, mask: Mask): Promise
       await takeBack(r.sql, r.userId, [t.approvalId], "You have it already, so there is nothing to answer any more.");
       t.approvalId = null; t.asked = ""; t.gives = null; t.state = "talking";
     }
+    // As when anybody is asked and says no: first the one word, and the no at another turn.
+    if (came.no && on && v.offer!.by !== t.you && t.you === "host" && !t.messages.some((m) => m.from === "host")) return oneWord(r, t, mask);
     if (came.no) { r.heard(t, await r.hive.close(mask, t.id, "Thank you, but my person passes on this one.")); t.state = "closed"; t.outcome = "You have what you wanted for it, and said no to giving it away."; return; }
     // They are being asked. Whoever proposes a swap hears what everybody hears then, and to anybody else nothing is said that would tell more.
     if (!came.at) return on && v.offer!.by !== t.you ? oneWord(r, t, mask) : undefined;
     if (on && t.turns >= TURNS) { r.heard(t, await r.hive.close(mask, t.id, "I think that is all I can tell you. All the best.")); t.state = "closed"; return; }
     const now = on ? await sellersOffer(r, g, t.card, t.you) : null;
-    if (now) { r.heard(t, await r.hive.offer(mask, t.id, now, g.limits.free ? "My person gives it away for nothing now." : "My person asks for something else now.")); t.turns += 1; answeredAll(t); return; }
+    if (now) { r.heard(t, await r.hive.offer(mask, t.id, now, NEW_TERMS(g))); t.turns += 1; answeredAll(t); return; }
   }
   if (t.approvalId && (await answeredByPerson(r, t, g, mask))) return;
   if (v.offer && v.offer.by !== t.you && "goods" in v.offer.offer[other(t.you)] && "goods" in v.offer.offer[t.you]) {
@@ -1322,6 +1356,11 @@ async function stepSeller(r: Round, t: OwnTalk, goal: Goal, mask: Mask): Promise
   }
   const offer = await sellersOffer(r, g, t.card, t.you);
   if (!offer) { r.heard(t, await r.hive.close(mask, t.id, "Thank you, but there is nothing here my person could offer.")); t.state = "closed"; return; }
+  // Ours lies on the table for something back, and it has other terms since (wishCame). Nobody can take that one any more: here is the new one.
+  if (v.offer?.by === t.you && "goods" in v.offer.offer[other(t.you)] && !("goods" in offer[other(t.you)])) {
+    r.heard(t, await r.hive.offer(mask, t.id, offer, NEW_TERMS(g))); t.turns += 1; answeredAll(t);
+    return;
+  }
   if (v.offer && v.offer.by !== t.you) {
     // Within what the person said yes to? Then there is nothing to ask them.
     const theirs = v.offer.offer[other(t.you)];
@@ -1396,7 +1435,8 @@ async function answeredByPerson(r: Round, t: OwnTalk, g: Goal, mask: Mask): Prom
   const ask = await askById(r.sql, r.userId, t.approvalId!);
   if (ask?.status === "waiting") {
     if (on && t.asked === termsMark(on.offer)) {
-      await oneWord(r, t, mask);
+      // Not to somebody who wants a thing of theirs for what they need: whoever has no such thing says nothing, so this word alone would tell who has it.
+      if (!isBuyer(g) || !("goods" in on.offer[t.you])) await oneWord(r, t, mask);
       return true;
     }
     // The offer it is about is gone: that question can't be answered any more.
@@ -1417,7 +1457,12 @@ async function answeredByPerson(r: Round, t: OwnTalk, g: Goal, mask: Mask): Prom
   }
   if (on) r.heard(t, await r.hive.answer(mask, t.id, "decline", on.seq, "Thank you, but my person passes on this one."));
   if (isBuyer(g)) { r.heard(t, await r.hive.close(mask, t.id)); t.state = "closed"; t.outcome = whyNot(ask); }
-  else { t.approvalId = null; t.asked = NO_SWAP; t.gives = null; t.state = "talking"; }
+  else {
+    t.approvalId = null; t.asked = NO_SWAP; t.gives = null; t.state = "talking";
+    // No swap, and it is there for nothing all the same.
+    const free = on && g.limits.free ? await sellersOffer(r, g, t.card, t.you) : null;
+    if (free) { r.heard(t, await r.hive.offer(mask, t.id, free, "No swap, but you can have it for nothing.")); t.turns += 1; answeredAll(t); }
+  }
   return true;
 }
 
@@ -1433,9 +1478,11 @@ async function askToSwap(r: Round, t: OwnTalk, g: Goal, mask: Mask, skillId: str
     t.asked = NO_SWAP; t.turns += 1; answeredAll(t);
     return;
   }
+  // Said to the person only. To the other side everything goes on as with anybody, or they'd learn what this one has.
+  const has = theirs.goods.kind !== "work" && (await listSkills(r.sql, r.userId)).some((s) => s.source !== "yours" && s.kind !== "work" && (s.title === theirs.goods.title || sameNeed({ title: s.title, tags: [] }, { title: theirs.goods.title, tags: [] })));
   const asked = await askFirst(r.sql, r.userId, {
     category: "swap", title: `Shall I swap your “${skill.title}” for “${named(theirs.goods.title)}”?`,
-    why: [why, theirs.goods.about ? `They say it is: “${named(theirs.goods.about, 300)}”.` : "",
+    why: [has ? "You have something like it already. This may be the same once more." : "", why, theirs.goods.about ? `They say it is: “${named(theirs.goods.about, 300)}”.` : "",
       theirs.goods.kind === "work" ? "It is one finished piece. Before you swap I can see how long it is, but not read it." : "", "Both sides get it at the same moment."].filter(Boolean).join("\n\n"),
     leaves: [{ label: "What they would get", text: wordsOf(skill) }], does: "advocate.go", data: { goal: g.id, talk: t.id }, dedupe: "talk:" + t.id + ":" + t.talk!.offer!.seq, yes: "Yes, swap", no: "No thanks",
   });
@@ -1547,7 +1594,7 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
     // need and which card are one person's.
     const gives = one && (!onCards.has(one.id) || alike(g.limits.swap ?? "", one.title)) && safeToSend(wordsOf((await skillById(r.sql, r.userId, one.id))!), r.who).ok ? one.id : null;
     if ("goods" in mine && !gives) continue;
-    list.push({ talk: t.id, fit: outOf100(p.fit), honey, swap: "goods" in mine, record: t.card.side === "have" ? t.card.record : { taken: 0, worked: 0, returned: 0, stars: null, rated: 0 }, why: forThem(shorten(p.why, 250, false)), gives });
+    list.push({ talk: t.id, fit: outOf100(p.fit), honey, swap: "goods" in mine, record: t.card.side === "have" ? t.card.record : { taken: 0, worked: 0, returned: 0, stars: null, rated: 0 }, why: forThem(withoutNumbers(shorten(p.why, 250, false))), gives });
   }
   // "Nobody offered it for free yet" has to be true: no such offer in any talk about this, and no card that says free among them.
   const isFree = (t: OwnTalk) => (t.card.side === "have" && t.card.terms.free) || t.messages.some((m) => m.offer && m.from === other(t.you) && "nothing" in m.offer[t.you]);
@@ -1912,6 +1959,8 @@ export async function advocateRound(sql: Sql, userId: string, opts: { hive?: Hiv
     if (!now || now.state !== "on") continue;
     if (now.kind === "work" && !isBuyer(now)) { await gently(r, "a piece of work", () => stepWork(r, now)); continue; }
     if (now.limits.only) { await gently(r, "the one they asked about", async () => { if (await firstWord(r, now)) await onlyThat(r, now); }); continue; }
+    // They said no to other terms, and it is down (Lockdown, or its time is over): it doesn't go up again.
+    if (now.limits.came?.no && !now.card) { await r.setGoal(now.id, { state: "stopped", outcome: wishIsHere(now) }); continue; }
     if (r.noPasses) continue;
     if (!now.lookedAt || minutesSince(now.lookedAt) > LOOK_AGAIN_HOURS * 60) await gently(r, "looking around", () => lookFor(r, now));
     if (!now.card) await gently(r, "putting a card up", () => putUp(r, now));
@@ -1971,7 +2020,7 @@ async function endTalk(r: Round, t: OwnTalk, g: Goal): Promise<void> {
     if (!(e instanceof HiveNo) || (e.code !== "talk_over" && e.code !== "no_talk")) throw e;
   }
   if (t.talk?.deal) return stepTalk(r, t, g);
-  t.state = "closed"; t.outcome = "BeeZilla wasn't working by itself any more.";
+  t.state = "closed"; t.outcome = NOT_BY_ITSELF;
   await r.keepTalk(t);
 }
 /** They asked about one card, and its first word has to wait until nothing else of theirs is near. True once it is said, or can't be any more. */
