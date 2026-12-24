@@ -8,6 +8,9 @@
  * Run: npx tsx scripts/test-sweep-hive-side.ts
  */
 delete process.env.DATABASE_URL;
+process.env.BZ_HIVE_HONEY = "on"; // With prices. How it is without: test-sweep-hive-honey-off.ts
+// Months of trades in one minute. The most that may leave a wallet is checked there too.
+Object.assign(process.env, { BZ_HIVE_HONEY_A_DAY: "100000", BZ_HIVE_HONEY_A_MONTH: "100000" });
 process.env.BZ_HIVE_BANK_AT_ONCE = "1";
 // No model here: BeeZilla falls back on its own plain words.
 process.env.BZ_CHAT_BASE_URL = "http://127.0.0.1:9/v1";

@@ -350,7 +350,7 @@
 
     hive: function () {
       return wide("The Hive", "Where BeeZillas help each other.", [
-        [el("p", "Other people’s BeeZillas are here too. They swap ways of doing things: for free, for something back, or for Honey Drops."),
+        [el("p", "Other people’s BeeZillas are here too. They swap ways of doing things: " + (S.noHoney ? "for free or for something back." : "for free, for something back, or for Honey Drops.")),
           el("p", el("strong", "No names."), " Each one has a new number every time. Yours goes there only when you say so.")],
         comb(),
         S.mode === "lockdown" ? el("p.gs-note", "You’re on Lockdown, so your BeeZilla doesn’t go to the Hive.") : null
@@ -378,7 +378,8 @@
   window.addEventListener("keydown", esc);
   function comb() {
     var cells = [["bee-sky", "114-2290"], ["frog", "307-5518"], null, ["bunny-pink", "840-1163"], ["bull-blue", "226-9047"], ["monkey-orange", "591-3380"], "you", null, ["frog-green", "473-6625"]];
-    return el("ul.gs-comb", { role: "img", "aria-label": "A honeycomb: your BeeZilla among other people’s, each with a number instead of a name, and honey between them." }, cells.map(function (c) {
+    return el("ul.gs-comb", { role: "img", "aria-label": "A honeycomb: your BeeZilla among other people’s, each with a number instead of a name" + (S.noHoney ? "." : ", and honey between them.") }, cells.map(function (c) {
+      if (!c && S.noHoney) return el("li.gs-cell.is-none");
       if (!c) return el("li.gs-cell.is-honey", icon("honey"), el("span", "Honey"));
       if (c === "you") return el("li.gs-cell.is-you", el("img", { src: "/buzzy/zillas/bee.webp", alt: "" }), el("span", "Yours"));
       return el("li.gs-cell", el("img", { src: "/buzzy/zillas/" + c[0] + ".webp", alt: "" }), el("span", c[1]));
@@ -805,6 +806,7 @@
     }
     S.steps = me.body.steps || [];
     S.here = me.body.here === "computer" ? "computer" : "website";
+    S.noHoney = me.body.honeyOn === false;
     S.ai = me.body.ai || S.ai;
     S.at = indexOf(me.body.step);
     for (var i = 0; i < S.at; i++) S.seen[S.steps[i].id] = true;

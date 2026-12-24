@@ -22,7 +22,7 @@
  *   POST /api/buzzy/getting-started/read   { step, words } → that same answer out loud, for somebody who spoke (gettingStarted.nitro.ts)
  */
 import type { Sql } from "@/lib/db";
-import { firstHoney } from "@/lib/hive/public";
+import { HONEY_OFF, firstHoney, honeyOn } from "@/lib/hive/public";
 import { SHARES, type Share } from "./advocateShare";
 import { isLocalRuntime } from "./cloudSync";
 import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
@@ -189,7 +189,7 @@ export const READY: Record<StepId, Ready[]> = {
   hive: [
     {
       q: "Will people know it's me?",
-      a: "No name and no account goes along. Your BeeZilla has a new number every time, so nobody there can follow you from one talk to the next.",
+      a: "No name and no account goes along. Your BeeZilla has a new number every time, so nobody there can follow you by it.",
       sources: [
         { file: "src/lib/hive/mask.ts", symbol: "export function newMask" },
         { file: "docs/beezilla/HIVE.md", symbol: "Every card and every talk has its own fresh key pair" },
@@ -210,7 +210,15 @@ export const READY: Record<StepId, Ready[]> = {
     },
   ],
 };
-const readyFor = (step: StepId, here: Here): Ready[] => READY[step].filter((r) => !r.here || r.here === here);
+/** In place of what Honey Drops are for there, while they are switched off. */
+const ABOUT_HONEY = "What are Honey Drops?";
+export const HONEY_IS_OFF: Ready = {
+  q: ABOUT_HONEY,
+  a: `BeeZilla's own credits, not real money. ${HONEY_OFF}`,
+  sources: [{ file: "src/lib/hive/honeySwitch.ts", symbol: "Honey Drops are switched off on the Hive for now. Everything there is free or a swap." }],
+};
+const readyFor = (step: StepId, here: Here): Ready[] =>
+  READY[step].filter((r) => !r.here || r.here === here).map((r) => (r.q === ABOUT_HONEY && !honeyOn() ? HONEY_IS_OFF : r));
 
 const COMMON = new Set(("a an and are as at be by can could do does for from get has have how i if in into is it its me my of on or so that the " +
   "their there these they this to too up what when where which who why will with would you your beezilla about any not no don").split(" "));
@@ -426,7 +434,7 @@ export function startNote(step: unknown, message: string, here: Here = hereNow()
   const facts = [...readyFor(id, here), ...relevantAnswers(message, 3)].map((f) => `Q: ${f.q}\nA: ${f.a}`);
   return [
     `GETTING STARTED. This person is new. They are on the page that sets BeeZilla up, at step ${at + 1} of ${STEPS.length} (“${STEPS[at]!.name}”), and talk to you from there.`,
-    `What that step says: ${ON_THE_PAGE[id]}`,
+    `What that step says: ${id === "hive" && !honeyOn() ? `${ON_THE_PAGE.hive.replace(", for something in return or for Honey Drops", " or for something in return")} ${HONEY_OFF}` : ON_THE_PAGE[id]}`,
     "VERIFIED FACTS. Answer from these. If they don't cover it, say you are not sure; never guess about BeeZilla, and never promise.",
     ...facts,
     "HOW TO ANSWER: one to three short, plain sentences about what they asked, then stop. No lists, no headings: it may be read out loud. " +
@@ -474,6 +482,7 @@ async function view(sql: Sql, userId: string): Promise<Record<string, unknown>> 
     first: !row && (await isNewHere(sql, userId)),
     steps: STEPS.map((s) => ({ ...s, asks: readyFor(s.id, here).map(({ q, a }) => ({ q, a })) })),
     here,
+    honeyOn: honeyOn(),
     ai: await aiHere(sql, userId),
   };
 }

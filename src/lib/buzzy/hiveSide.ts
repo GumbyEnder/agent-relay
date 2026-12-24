@@ -215,6 +215,9 @@ async function finish(sql: Sql, userId: string, hive: HiveClient, id: string, p:
 }
 /** Refusals after which the same request can never work: nothing is waiting there any more. */
 const OVER = new Set(["used_before", "collected", "nothing_owed", "honey_used", "bad_honey", "no_talk", "not_enough_honey"]);
+/** Refusals that say the wallet let nothing out: switched off, or past what may leave it in a day or a month (hive/honeySwitch.ts). */
+const OVER_THE_MOST = new Set(["honey_day_over", "honey_month_over"]);
+export const NOT_DRAWN = new Set(["honey_off", ...OVER_THE_MOST]);
 /** One of the notes is no good: the others still are. */
 const BAD_NOTE = new Set(["honey_used", "bad_honey"]);
 /** Finish every money request that was sent and never answered. */
@@ -229,7 +232,7 @@ export async function settleMoney(sql: Sql, userId: string, hive = hiveFor(sql, 
       if (!(e instanceof HiveNo)) throw e;
       const sent = p.type === "change" ? p.r.honey : p.type === "bank" ? p.honey : [];
       if (BAD_NOTE.has(e.code) && (sent.length > 1 || (p.type === "change" && sent.length))) await sendHome(sql, userId, r.id, sent);
-      else if (OVER.has(e.code) && p.type !== "pay") await drop(sql, userId, r.id);
+      else if ((OVER.has(e.code) && p.type !== "pay") || (NOT_DRAWN.has(e.code) && p.type === "draw")) await drop(sql, userId, r.id);
     }
   }
   return done;
@@ -278,9 +281,9 @@ async function gather(sql: Sql, userId: string, hive: HiveClient, amount: number
         await swapIn(sql, userId, pending, got.map((token, i) => ({ token, worth: notesFor(drops)[i]! })), "float");
         break;
       } catch (e) {
-        if (!(e instanceof HiveNo && e.code === "not_enough_honey")) throw e;
-        if (pending) await drop(sql, userId, pending);
-        if (drops === need) throw e;
+        // Nothing left the wallet, so there is nothing to finish later.
+        if (pending && e instanceof HiveNo && (e.code === "not_enough_honey" || NOT_DRAWN.has(e.code))) await drop(sql, userId, pending);
+        if (!(e instanceof HiveNo && (e.code === "not_enough_honey" || OVER_THE_MOST.has(e.code))) || drops === need) throw e;
       }
     }
     notes = await held(sql, userId);
@@ -335,7 +338,7 @@ export async function payIn(sql: Sql, userId: string, hive: HiveClient, mask: Ma
     if (!(e instanceof HiveNo)) throw e;
     // The earlier try did arrive, or another round was a moment faster: settleMoney finds out whose notes they were.
     if (e.code === "nothing_to_put") { await sendHome(sql, userId, id, honey.map((h) => h.token)); return hive.talk(mask, talk); }
-    if (BAD_NOTE.has(e.code) || e.code === "wrong_amount") await sendHome(sql, userId, id, honey.map((h) => h.token));
+    if (BAD_NOTE.has(e.code) || e.code === "wrong_amount" || e.code === "honey_off") await sendHome(sql, userId, id, honey.map((h) => h.token));
     throw e;
   }
 }

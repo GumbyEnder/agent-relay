@@ -25,7 +25,7 @@
 import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import {
-  LIMITS, TOPICS, cautionsIn, checkCard, clean, feeOf, goodsPrint, maskNumber, ordersAnAi, other, sayOffer, shorten,
+  HONEY_OFF, LIMITS, TOPICS, cautionsIn, checkCard, clean, feeOf, goodsPrint, honeyMost, honeyOn, maskNumber, ordersAnAi, other, sayOffer, shorten,
   type Card, type CardDraft, type DealView, type GoodsKind, type Message, type Offer, type Part, type Talk, type TalkSide, type Topic,
 } from "@/lib/hive/public";
 import { askById, askFirst, takeBack, whenApproved, whenDeclined, type Ask } from "./approvals";
@@ -37,7 +37,7 @@ import { endWeb, lookOnTheWeb, type OnTheWeb } from "./advocateWeb";
 import { READS, WHO_YOU_ARE, askCard, askIdeas, askLine, askMethod, askPick, askPickNeeds, askWithout, methodFor, type About, type Move } from "./advocateWords";
 import { AGAIN, efficiencyRound } from "./efficiency";
 import {
-  HiveNo, bankWhatIsDue, collectFrom, hiveFor, honeyOf, joinTheHive, leaveTheHive, newMask, openMask, payIn, sealMask, settleMoney, stockPasses, takeCardDown, takePass, REST_MOST, type HiveClient, type Mask, type Token,
+  HiveNo, NOT_DRAWN, bankWhatIsDue, collectFrom, hiveFor, honeyOf, joinTheHive, leaveTheHive, newMask, openMask, payIn, sealMask, settleMoney, stockPasses, takeCardDown, takePass, REST_MOST, type HiveClient, type Mask, type Token,
 } from "./hiveSide";
 import { readMode } from "./openBoards";
 import { makeGeneral, privateIn, safeToSend, whoIs, workOnly, type Who } from "./privacyFirst";
@@ -169,6 +169,11 @@ const patienceMinutes = () => { const n = Number(process.env.BZ_ADVOCATE_PATIENC
 const PRICE = 15;
 /** What BeeZilla asks for something when the person didn't say. */
 const USUAL = { honey: PRICE, free: false, swap: null, least: Math.ceil(PRICE * 0.6) };
+/** The same while Honey Drops are switched off on the Hive (hive/honeySwitch.ts): there it is free, or a swap when they named one. */
+const forNothing = (swap: string | null = null, free = false) => ({ honey: null, free: free || !swap, swap, least: 1 });
+const usual = () => (honeyOn() ? USUAL : forNothing());
+/** Terms with a price in them, while there can be none. */
+const cantPay = (o: Offer): boolean => !honeyOn() && ("honey" in o.host || "honey" in o.caller);
 /** Swaps for one offer that wait for the person at once. The next one waits until these are answered. */
 const SWAPS_ASKED = 2;
 const minutesSince = (when: string): number => (Date.now() - new Date(when).getTime()) / 60_000;
@@ -281,7 +286,7 @@ const saidYes = (a: Ask | null): boolean => !!a && ["approved", "done", "failed"
 const draftOf = (g: Goal, goods: string | null = null): CardDraft => ({
   side: g.side, kind: g.kind, topic: g.topic, title: g.title, body: g.body, tags: g.tags, goods, days: 14,
   // A need is open to any offer unless the person set a price: BeeZilla compares them, and asks before it takes one.
-  terms: { free: g.limits.free, honey: g.limits.honey, swap: g.limits.swap, open: g.side === "need" && !g.limits.onlyFree },
+  terms: { free: g.limits.free, honey: honeyOn() ? g.limits.honey : null, swap: g.limits.swap, open: g.side === "need" && !g.limits.onlyFree },
 });
 /** The words of a card as the person sees them before they say yes: exactly what others would see. */
 export const cardWords = (g: Pick<Goal, "title" | "body" | "tags" | "limits" | "side">): string =>
@@ -425,7 +430,7 @@ async function think(r: Round): Promise<void> {
   if (open.filter((g) => g.state === "asking").length >= 2 || open.filter((g) => g.state === "on").length >= 5) return;
   const work = await workOf(sql, userId, r.who);
   // One conversation is not a habit. Nothing is guessed from it.
-  if (work.conversations < 2) return void (await ideaOfARecipe(r, USUAL));
+  if (work.conversations < 2) return void (await ideaOfARecipe(r, usual()));
   const skills = await listSkills(sql, userId);
   const known = [...open.map((g) => g.title), ...skills.map((s) => s.title)];
   const t = await r.think(askIdeas(work.text, known.slice(0, 20)), { maxTokens: 800 });
@@ -444,7 +449,7 @@ async function think(r: Round): Promise<void> {
     known.push(w.title);
     kept += 1;
   }
-  if (!kept && !(await ideaOfARecipe(r, USUAL)) && t) await r.tell("thought", "Looked over your recent work. Nothing stood out that needs a better way right now.");
+  if (!kept && !(await ideaOfARecipe(r, usual())) && t) await r.tell("thought", "Looked over your recent work. Nothing stood out that needs a better way right now.");
 }
 
 /** What the person's own numbers showed (efficiency.ts) becomes a need, asked about like every other idea. */
@@ -499,7 +504,7 @@ async function offerSkill(r: Round, n: { topic: Topic; title: string; body: stri
   const skill = (await skillById(sql, userId, saved.id)) ?? saved;
   const price = n.limits?.honey ?? null;
   // The least they'd take is a bit under a price BeeZilla thought of, and never under one they set.
-  const limits: Limits = { honey: PRICE, free: false, swap: null, ...n.limits, least: n.limits?.free ? 1 : price ?? Math.ceil(PRICE * 0.6), print: wordsPrint(skill) };
+  const limits: Limits = { ...usual(), ...n.limits, least: n.limits?.free || !honeyOn() ? 1 : price ?? USUAL.least, print: wordsPrint(skill) };
   const g = await addGoal(sql, userId, { ...n, side: "have", limits, skillId: skill.id, state: "asking" });
   await askToOffer(r, g, skill);
   return goalById(sql, userId, g.id);
@@ -516,13 +521,16 @@ export async function askToOffer(r: Round, g: Goal, skill: Skill, again = ""): P
   if (!safe.ok) return void (await r.setGoal(g.id, { state: "stopped", outcome: `It holds ${safe.found.join(" and ")}, so it stays here.` }));
   g.limits = { ...g.limits, print: wordsPrint(skill) };
   await r.setGoal(g.id, { state: "asking", approval_id: null, limits: JSON.stringify(g.limits) });
-  const { honey, least } = g.limits;
-  const pay = !honey ? "You would give it away for free."
+  const { honey, least, free, swap } = g.limits;
+  // Only for something back: a stranger gets to keep it, as in any other swap.
+  const only = !honey && !free && swap;
+  const pay = only ? `You would get something of theirs for it: “${named(swap)}”. I check it before I keep it.`
+    : !honey ? "You would give it away for free."
     : `You would get ${honey - feeOf(honey)} Honey Drops each time someone takes it: they pay ${honey}${feeOf(honey) ? `, and the Hive keeps ${feeOf(honey)}` : ""}.${least && least < honey ? ` If someone offers less, I won't go under a price of ${least}.` : ""}`;
   // What they get, without what the card above it says already: its name, and what it is about.
   const whole = [g.body.startsWith(skill.about.replace(/…$/, "")) ? "" : skill.about, words.replace(/^#\s+(.+)\n+/, (line, title: string) => (clean(title, 200, false) === skill.title ? "" : line))].filter(Boolean).join("\n\n");
   const asked = await askFirst(r.sql, r.userId, {
-    category: "offer", title: `You're good at this. May I offer it on the Hive: “${g.title}”?`,
+    category: "offer", ...(only ? { risk: 6 } : {}), title: `You're good at this. May I offer it on the Hive: “${g.title}”?`,
     why: [again, g.why || "Others could use it.", pay, OFFER_TALKS].filter(Boolean).join("\n\n"),
     leaves: [{ label: "What everyone on the Hive would see", text: cardWords(g) }, { label: "What someone gets when they take it", text: whole }],
     does: "advocate.go", data: { goal: g.id }, dedupe: "goal:" + g.id, yes: "Yes, offer it", no: "No thanks",
@@ -628,6 +636,7 @@ async function sellersOffer(r: Round, g: Goal, card: Card, me: TalkSide): Promis
   const mine = goodsPart(skill.kind, skill.title, skill.about);
   let theirs: Part;
   if (g.limits.free) theirs = { nothing: true };
+  else if (!honeyOn()) { if (!g.limits.swap) return null; theirs = goodsPart("skill", g.limits.swap, ""); }
   else if (!g.limits.honey) return null;
   else if (card.side === "have") theirs = { honey: g.limits.honey };
   else {
@@ -675,6 +684,19 @@ async function whoWrote(r: Round, g: Goal): Promise<void> {
 
 const lastFrom = (t: OwnTalk, who: TalkSide) => [...t.messages].reverse().find((m) => m.from === who);
 const isBuyer = (g: Goal) => g.side === "need";
+/**
+ * Something offered for a price, and Honey Drops were switched off since. Their yes was to that price, so it isn't given
+ * away instead: it comes down, and they hear why.
+ */
+async function noPriceNow(r: Round, g: Goal): Promise<boolean> {
+  if (honeyOn() || g.side !== "have" || !g.limits.honey) return false;
+  if (await takeDownGoal(r.sql, r.userId, g, r.hive)) {
+    await takeBack(r.sql, r.userId, [g.approvalId], HONEY_OFF);
+    await r.setGoal(g.id, { state: "stopped", outcome: `${HONEY_OFF} You offered this for a price, so I took it down. You can offer it again, for free or for something in return.` });
+    g.state = "stopped";
+  }
+  return true;
+}
 
 async function stepTalk(r: Round, t: OwnTalk, g: Goal): Promise<void> {
   if (t.id.startsWith(NEW_TALK) && !(await findTalk(r, t))) return;
@@ -696,6 +718,11 @@ async function stepTalk(r: Round, t: OwnTalk, g: Goal): Promise<void> {
     } else if (g.state !== "on") {
       r.heard(t, await r.hive.close(mask, t.id, isBuyer(g) ? "Thank you. My person is no longer looking for this." : "Thank you. My person no longer offers this."));
       t.state = "closed"; t.outcome ||= isBuyer(g) ? "You didn't need it any more." : "You don't offer it any more.";
+    } else if (v.offer && v.offer.by !== t.you && cantPay(v.offer.offer)) {
+      // On the table from before they were switched off. Whatever was said to it, it can't be done; the talk goes on, for free or a swap.
+      await takeBack(r.sql, r.userId, [t.approvalId], HONEY_OFF);
+      r.heard(t, await r.hive.answer(mask, t.id, "decline", v.offer.seq, "Honey Drops are switched off on the Hive right now. Could it be free, or a swap?"));
+      t.approvalId = null; t.asked = ""; t.gives = null; t.state = "talking"; t.turns += 1; answeredAll(t);
     } else if (isBuyer(g)) await stepBuyer(r, t, g, mask);
     else await stepSeller(r, t, g, mask);
   } finally {
@@ -882,6 +909,8 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
     if (!t || !(Number(p.fit) >= 50) || list.some((c) => c.talk === t.id)) continue;
     const mine = t.talk!.offer!.offer[t.you];
     const honey = "honey" in mine ? mine.honey : 0;
+    // More than may leave a wallet in a day can't be paid, whatever they'd say.
+    if (honey && (!honeyOn() || honey > honeyMost().day)) continue;
     if (honey && (g.limits.onlyFree || (g.limits.honey !== null && honey > g.limits.honey))) continue;
     if (purse.wallet !== null && honey > purse.wallet + purse.held) continue;
     // They want something of the person's for it: only if there is such a thing.
@@ -940,13 +969,14 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
   const theirs = d.offer[other(t.you)];
   if (d.state === "open") {
     t.state = "dealt";
-    if (!d.waitingFor.includes(t.you)) return;
+    if (!d.waitingFor.includes(t.you) && !cantPay(d.offer)) return;
     // Nothing of the person's is in yet, so it can still be called off. What the other side put in goes back to them.
     const callOff = async (say: string, outcome: string): Promise<void> => {
       r.heard(t, await r.hive.close(mask, t.id, say));
       t.outcome = outcome;
       return stepDeal(r, t, g, mask, t.talk!.deal!);
     };
+    if (cantPay(d.offer)) return callOff("I'm sorry, Honey Drops are switched off on the Hive right now, so I have to call it off.", `${HONEY_OFF} So I called it off. Nothing was handed over, and what was paid in goes back.`);
     if (g.state === "stopped") return callOff("I'm sorry, my person changed their mind.", "You stopped it, so I called it off. Nothing was paid or handed over.");
     if (d.look && (mustNot(d.look.cautions) || d.look.bytes < 100)) return callOff("This isn't what we agreed on, so I'd rather not.", "What they put in didn't look right, so I called it off. Nothing was paid or handed over.");
     if ("goods" in mine && mine.goods.kind === "work" && !t.gives) {
@@ -971,8 +1001,8 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
       if (!saidYes(ask) || ask!.honey < mine.honey) return callOff("I'm sorry, my person didn't agree to that.", "It cost more than you said yes to, so I called it off. Nothing was paid.");
       if (!d.look) return;
       try { r.heard(t, await payIn(r.sql, r.userId, r.hive, mask, t.id, mine.honey)); } catch (e) {
-        if (!(e instanceof HiveNo) || e.code !== "not_enough_honey") throw e;
-        return callOff("I'm sorry, I can't pay for it after all.", "There weren't enough Honey Drops left, so I called it off. Nothing was paid.");
+        if (!(e instanceof HiveNo) || (e.code !== "not_enough_honey" && !NOT_DRAWN.has(e.code))) throw e;
+        return callOff("I'm sorry, I can't pay for it after all.", e.code === "not_enough_honey" ? "There weren't enough Honey Drops left, so I called it off. Nothing was paid." : `${e.message} So I called it off. Nothing was paid.`);
       }
       await r.tell("paid", `Paid ${mine.honey} Honey Drops for “${"goods" in theirs ? theirs.goods.title : t.card.title}”. Now I check it. If it isn't what they promised, it goes back and you get them back.`, { goal: g.id, talk: t.id });
     }
@@ -1000,6 +1030,8 @@ async function stepDeal(r: Round, t: OwnTalk, g: Goal, mask: Mask, d: DealView):
   const thing = named("goods" in mine ? mine.goods.title : "goods" in theirs ? theirs.goods.title : t.card.title);
   // However it ended, the person is told, once, in a sentence that stands by itself.
   if (v.state === "void") {
+    // Called off by the Hive itself, a moment after they were switched off.
+    if (cantPay(v.offer)) t.outcome ||= `${HONEY_OFF} So it was called off. Nothing was handed over, and what was paid in goes back.`;
     await r.tell("called_off", `The trade about “${thing}” is off. ${t.outcome || ("honey" in mine ? "The other side called it off, so you didn't get it and it costs you nothing." : "The other side called it off. Nothing was handed over.")}`, { goal: g.id, talk: t.id });
     return finished(r, t, t.outcome || "It was called off.");
   }
@@ -1098,7 +1130,7 @@ export async function advocateRound(sql: Sql, userId: string, opts: { hive?: Hiv
   const byItself = await worksByItself(sql, userId);
 
   // What the person said yes or no to since the last round.
-  for (const g of await goalsOf(sql, userId, ["asking"])) await gently(r, "a question", () => heardBack(r, g, byItself));
+  for (const g of await goalsOf(sql, userId, ["asking"])) await gently(r, "a question", async () => { if (!(await noPriceNow(r, g))) await heardBack(r, g, byItself); });
   await gently(r, "cards that should be down", () => sweepCards(r));
   const all = await goalsOf(sql, userId, ["on"]);
   const mayGoOn = (g: Goal) => byItself || g.fromYou;
@@ -1106,7 +1138,7 @@ export async function advocateRound(sql: Sql, userId: string, opts: { hive?: Hiv
   const on: Goal[] = [];
   for (const g of all.filter(mayGoOn)) {
     if (g.side === "need") on.push(g);
-    else await gently(r, "what they offer", async () => { if (await stillAgreed(r, g)) on.push(g); });
+    else await gently(r, "what they offer", async () => { if (!(await noPriceNow(r, g)) && (await stillAgreed(r, g))) on.push(g); });
   }
   if (on.length) await joinTheHive(sql, userId);
 
@@ -1220,9 +1252,11 @@ export async function askForGoal(
   const r = new Round(sql, userId, hive, async () => true);
   r.who = await whoIs(sql, userId);
   const honey = q.honey && Number.isInteger(q.honey) && q.honey > 0 ? Math.min(LIMITS.honey, q.honey) : null;
+  if (honey && !honeyOn()) return { ok: false, code: "honey_off", error: `${HONEY_OFF} So leave the price out.` };
   const theirRecipe = q.side === "have" ? await recipeMeant(sql, userId, { words, recipe: q.recipe }) : null;
   if (theirRecipe) {
-    const out = await offerThisRecipe(r, theirRecipe, { honey: q.free ? null : honey ?? PRICE, free: q.free === true, swap: q.swap ? await r.sayable(q.swap, LIMITS.swap, { asked: true }) : null, least: q.free ? 1 : honey ?? USUAL.least });
+    const swap = q.swap ? await r.sayable(q.swap, LIMITS.swap, { asked: true }) : null;
+    const out = await offerThisRecipe(r, theirRecipe, honeyOn() ? { honey: q.free ? null : honey ?? PRICE, free: q.free === true, swap, least: q.free ? 1 : honey ?? USUAL.least } : forNothing(swap, q.free));
     if ("why" in out) return { ok: false, code: "not_offered", error: out.why };
     await workNow(sql, userId);
     const fresh = (await goalById(sql, userId, out.goal.id))!;
@@ -1238,7 +1272,7 @@ export async function askForGoal(
   const swap = q.swap ? await r.sayable(q.swap, LIMITS.swap, { asked: true }) : null;
   if (q.side === "have") {
     let g: Goal | null;
-    try { g = await offerSkill(r, { ...w, why: "You asked me to offer it.", fromYou: true, limits: { honey: q.free ? null : honey ?? PRICE, free: q.free === true, swap } }); } catch (e) {
+    try { g = await offerSkill(r, { ...w, why: "You asked me to offer it.", fromYou: true, limits: honeyOn() ? { honey: q.free ? null : honey ?? PRICE, free: q.free === true, swap } : forNothing(swap, q.free) }); } catch (e) {
       // They have as many skills as fit (skills.ts), and that is for them to know, in its words.
       if ((e as { code?: unknown }).code === "full") return { ok: false, code: "full", error: (e as Error).message };
       throw e;

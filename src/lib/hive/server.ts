@@ -51,6 +51,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { fingerprint } from "./blind";
+import { HONEY_OFF, HONEY_OFF_NO, honeyOn } from "./honeySwitch";
 import { publicKeys, signAll, worthOf } from "./keys";
 import { maskNumber, signedBy } from "./mask";
 import {
@@ -90,6 +91,9 @@ export async function inOne<T>(sql: Sql, fn: (tx: Sql) => Promise<T>): Promise<T
   if (!sql.transaction) throw new Error("The Hive needs a database that can do several things at once or none.");
   return sql.transaction(fn);
 }
+
+/** Switched off, nothing with a price gets past the door: not a card, an offer, a yes, or one side of a deal. */
+const noPrice = (price: number | null): void => { if (price && !honeyOn()) refuse(403, "honey_off", HONEY_OFF_NO); };
 
 // ── passes and notes: used once ──────────────────────────────────────────
 
@@ -144,7 +148,8 @@ function cardOf(r: CardRow, own = false): Card {
   return {
     id: r.id, mask: r.mask, by: "BeeZilla " + maskNumber(r.mask),
     side: r.side, kind: r.kind, topic: r.topic as Card["topic"], title: r.title, body: r.body, tags: r.tags ?? [],
-    terms: { ...asJson<CardTerms>(r.terms), open: asJson<CardTerms>(r.terms).open === true }, goods: r.goods,
+    // A price from before they were switched off is one nobody can pay.
+    terms: { ...asJson<CardTerms>(r.terms), open: asJson<CardTerms>(r.terms).open === true, ...(honeyOn() ? {} : { honey: null }) }, goods: r.goods,
     status: r.status === "hidden" && !own ? "closed" : r.status, day: r.day, until: r.until,
     record: {
       taken: Number(r.taken ?? 0), worked: Number(r.worked ?? 0), returned: Number(r.returned ?? 0),
@@ -174,6 +179,8 @@ async function listCards(sql: Sql, query: URLSearchParams): Promise<HiveReply> {
   if (topic && (TOPICS as readonly string[]).includes(topic)) add((n) => `c.topic = ${n}`, topic);
   const kind = query.get("kind");
   if (kind && (GOODS_KINDS as readonly string[]).includes(kind)) add((n) => `c.kind = ${n}`, kind);
+  // Up from before, and only for a price: there is nothing to do with it now.
+  if (!honeyOn()) where.push(`((c.terms->>'free')::boolean OR c.terms->>'swap' IS NOT NULL OR COALESCE((c.terms->>'open')::boolean, false))`);
   const words = searchWords(clean(query.get("q"), 400, false));
   let order = "c.day DESC, c.id";
   if (words) {
@@ -197,6 +204,7 @@ async function putUpCard(sql: Sql, mask: string, body: Record<string, unknown>):
   const card = checkCard(body.card);
   if (!card.ok) return no(400, card.code, card.error, card.found ? { found: card.found } : {});
   const c = card.value;
+  noPrice(c.terms.honey);
   return inOne(sql, async (tx) => {
     await freshMask(tx, mask);
     await spend(tx, "pass", body.pass);
@@ -476,6 +484,7 @@ async function makeRoom(tx: Sql, card: string): Promise<void> {
 async function startTalk(sql: Sql, mask: string, body: Record<string, unknown>): Promise<HiveReply> {
   const offer = body.offer === undefined || body.offer === null ? null : checkOffer(body.offer);
   if (offer && !offer.ok) return no(400, offer.code, offer.error, offer.found ? { found: offer.found } : {});
+  if (offer) noPrice(priceOf(offer.value).price);
   const made = await inOne(sql, async (tx) => {
     const card = await cardRow(tx, String(body.card ?? ""));
     if (!card || card.status !== "open") refuse(404, "no_card", "That card isn't up any more.");
@@ -506,6 +515,7 @@ async function sayInTalk(sql: Sql, id: string, mask: string, body: Record<string
   const kind = String(body.kind ?? "say");
   const offer = kind === "offer" ? checkOffer(body.offer) : null;
   if (offer && !offer.ok) return no(400, offer.code, offer.error, offer.found ? { found: offer.found } : {});
+  if (offer?.ok) noPrice(priceOf(offer.value).price);
   let from = 0;
   await inOne(sql, async (tx) => {
     const found = await talkRow(tx, id, mask, true);
@@ -535,6 +545,7 @@ async function sayInTalk(sql: Sql, id: string, mask: string, body: Record<string
       if (!t.offer || of !== Number(t.offer)) refuse(409, "moved_on", "That offer isn't the one on the table any more. Look at the newest one.");
       const on = (await tx<MessageRow>`SELECT seq, sender, kind, say, offer, of_seq FROM hive_messages WHERE talk = ${t.id} AND seq = ${of} LIMIT 1`)[0]!;
       if (on.sender === you) refuse(409, "own_offer", "That is your own offer. The other side answers it.");
+      if (kind === "accept") noPrice(priceOf(asJson<Offer>(on.offer)).price);
       await write(tx, t, you, kind, checkSay(body.say, false), { of });
       await tx`UPDATE hive_talks SET offer = 0 WHERE id = ${t.id}`;
       if (kind === "accept") await strike(tx, t, asJson<Offer>(on.offer));
@@ -602,6 +613,7 @@ async function putIn(sql: Sql, id: string, mask: string, body: Record<string, un
     if (!d) refuse(409, "no_deal", "Nothing has been agreed here yet.");
     if (d!.state !== "open" || d!.late) refuse(409, "deal_over", "This deal isn't open any more.");
     if (!waitingFor(d!).includes(you)) refuse(409, "nothing_to_put", "There is nothing left for you to put in.");
+    noPrice(d!.price);
     const mine = asJson<Offer>(d!.offer)[you];
     if ("honey" in mine) {
       const worth = await spend(tx, "honey", body.honey);
@@ -756,17 +768,21 @@ async function change(sql: Sql, body: Record<string, unknown>): Promise<HiveRepl
  * by the Hive itself at most once every few minutes when someone uses it.
  */
 export async function hiveSweep(sql: Sql): Promise<{ settled: number; forgotten: number }> {
-  const due = await sql<{ talk: string }>`SELECT talk FROM hive_deals WHERE state IN ('open', 'ready') AND settles <= now() ORDER BY settles LIMIT 100`;
+  // Switched off, a deal with a price that isn't done yet is called off at once: whoever paid in gets it back.
+  const off = !honeyOn();
+  const due = await sql<{ talk: string }>`
+    SELECT talk FROM hive_deals WHERE (state IN ('open', 'ready') AND settles <= now()) OR (${off} AND state = 'open' AND price > 0) ORDER BY settles LIMIT 100`;
   let settled = 0;
   for (const { talk } of due) {
     await inOne(sql, async (tx) => {
       const t = (await tx.query<TalkRow>(`SELECT id, card, host, caller, status, seq, offer FROM hive_talks WHERE id = $1 FOR UPDATE`, [talk]))[0];
       const d = await dealRow(tx, talk, true);
-      if (!t || !d || !d.late || (d.state !== "open" && d.state !== "ready")) return;
+      const stopped = off && d?.state === "open" && d.price > 0;
+      if (!t || !d || (!d.late && !stopped) || (d.state !== "open" && d.state !== "ready")) return;
       if (d.state === "ready") await keptBy(tx, t, d, "Three days went by, so it is kept. The Honey Drops can be collected.");
       else {
         await tx`UPDATE hive_deals SET state = 'void' WHERE id = ${d.id}`;
-        await end(tx, t, "done", "It wasn't put in within three days, so the deal is off. Anything put in goes back.");
+        await end(tx, t, "done", stopped ? "Honey Drops are switched off on the Hive for now, so the deal is off. Anything put in goes back." : "It wasn't put in within three days, so the deal is off. Anything put in goes back.");
       }
       settled += 1;
     });
@@ -861,7 +877,7 @@ export async function hiveRoute(sql: Sql, req: HiveRequest): Promise<HiveReply> 
 
     if (!parts.length) {
       if (method !== "GET") return no(405, "method_not_allowed", "Use GET.");
-      return reply(200, { ok: true, hive: HIVE_VERSION, keys: await publicKeys(sql), limits: LIMITS, topics: TOPICS, kinds: GOODS_KINDS, counts: await counts(sql) });
+      return reply(200, { ok: true, hive: HIVE_VERSION, keys: await publicKeys(sql), limits: LIMITS, topics: TOPICS, kinds: GOODS_KINDS, honey: { on: honeyOn(), says: honeyOn() ? "" : HONEY_OFF }, counts: await counts(sql) });
     }
     if (parts[0] === "visits" && parts.length === 1 && method === "POST") {
       const visit = randomBytes(24).toString("base64url");

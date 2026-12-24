@@ -175,6 +175,12 @@ const START = "/api/buzzy/getting-started", MODE = "/api/buzzy/privacy", SHARE =
   check("the second time no gift is mentioned", p.title() === "You’re ready." && !/Honey Drops/.test(p.root.textContent));
 }
 {
+  const on = await open({ step: "hive" });
+  check("the Hive's step says what is given for something", /or for Honey Drops\./.test(on.root.textContent));
+  const off = await open({ step: "hive", over: { "GET /api/buzzy/getting-started": () => ({ ok: true, step: "hive", done: false, first: false, here: "website", honeyOn: false, ai: { ready: true, own: false, ends: null }, steps: STEPS.map(([id, name]) => ({ id, name, asks: [] })) }) } });
+  check("switched off, it names no Honey Drops, in words or in the picture", /for free or for something back\./.test(off.root.textContent) && !/honey/i.test(off.root.textContent.replace(/honeycomb/gi, "")) && !/honey between/.test(off.q(".gs-comb").getAttribute("aria-label")) && off.root.querySelectorAll(".gs-cell").length === 9, off.root.textContent);
+}
+{
   const p = await open({ step: "share" });
   check("it goes on where they stopped", p.title().includes("How much AI use") && p.sent("PUT", START).length === 0);
   await p.press(".gs-go");
