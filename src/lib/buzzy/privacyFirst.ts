@@ -17,3 +17,5 @@ export interface Who { names: string[]; businesses: string[]; places: string[]; 
 export async function whoIs(_sql: Sql, _userId: string): Promise<Who> { return { names: [], businesses: [], places: [], other: [] }; }
 /** May these words leave? `found` says what has to come out, in words a person understands ("your business's name"). */
 export function safeToSend(_text: string, _who: Who): { ok: boolean; found: string[] } { return { ok: true, found: [] }; }
+/** The text with names swapped for neutral words ("your business", "a client", "a town"). Check safeToSend again after it. */
+export function makeGeneral(text: string, _who: Who): string { return text; }

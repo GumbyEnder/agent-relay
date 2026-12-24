@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS buzzy_advocate_goals (
   state      TEXT NOT NULL DEFAULT 'idea' CHECK (state IN ('idea', 'asking', 'on', 'done', 'stopped')),
   card       TEXT,
   mask       TEXT,
+  approval_id TEXT,
   looked_at  TIMESTAMPTZ,
   outcome    TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
