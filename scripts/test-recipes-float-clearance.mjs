@@ -122,14 +122,21 @@ async function newPage(browser, w, h) {
   return { page, pageErrors };
 }
 
+// Open a place the way a person does: in the row of places, or under More when the row has no room for it on a phone
+// (docs/decisions/a-down-arrow-for-more.md; places.js marks the row once it is measured).
+async function openPlace(page, tab, name) {
+  await page.waitForSelector(`[data-tab="${tab}"]`, { state: "attached" });
+  await page.waitForFunction((t) => document.querySelector(`[data-tab="${t}"]`)?.offsetParent || document.querySelector(".bz-places-more")?.offsetParent, tab, { timeout: 8000 });
+  if (await page.isVisible(`[data-tab="${tab}"]`)) return page.click(`[data-tab="${tab}"]`);
+  await page.click(".bz-places-more");
+  await page.click(`.bz-more-list > *:text-is("${name}")`);
+}
+
 async function runPane(browser, w, h) {
   const label = w + "x" + h + " talk pane";
   const { page, pageErrors } = await newPage(browser, w, h);
   await page.goto(origin + "/buzzy/talk", { waitUntil: "domcontentloaded" });
-  // Recipes waits under More (owner, 24 December 2026: "Where recipes is now, there should be the more button").
-  await page.waitForSelector("#bzPlaces[data-fit] .bz-places-more", { state: "visible" });
-  await page.click(".bz-places-more");
-  await page.click('.bz-more-list > button:has-text("Recipes")');
+  await openPlace(page, "recipes", "Recipes");
   await page.waitForSelector(".ob-ready .ob-item", { timeout: 8000 });
   const gear = await page.$("#bzGear");
   assert.ok(gear, label + ": nav.js must inject the settings gear (#bzGear) — harness geometry is wrong without it");
