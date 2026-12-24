@@ -1277,6 +1277,8 @@
       opacity: 0; transition: opacity 0.12s;
     }
     .rw-item:hover .rw-tools, .rw-item:focus-within .rw-tools { opacity: 1; }
+    /* On a phone the settings gear floats over the right edge: these buttons stay to its left. */
+    @media (max-width: 640px) { .rw-tools { right: 3rem; background: #121212; } }
     .rw-rename, .rw-delete {
       background: transparent; border: 1px solid #2A2A2A; color: #888;
       border-radius: 5px; padding: 0 0.4rem; font-size: 0.75rem; cursor: pointer; line-height: 1.5;

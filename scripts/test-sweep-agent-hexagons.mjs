@@ -58,5 +58,11 @@ for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
   }
 }
 
+// 4. A phone's rail (#bzAgentsTab) is a solid strip, so it stays under the page's two bars: a window that
+//    opens from them reaches over it (the rail hid the left of the Privacy window, 2026-12-23).
+const rail = Number((css.match(/#bzAgentsTab\s*\{[^}]*?z-index:\s*(\d+)/) || [])[1]);
+const bars = [(read("oneboard.css").match(/\.bz-head\s*\{[^}]*?z-index:\s*(\d+)/) || [])[1], (nav.match(/header:has\(#bzChrome\)\{[^}]*?z-index:(\d+)/) || [])[1]].map(Number);
+ok(rail > 0 && bars.every((z) => z > rail), `the rail (${rail}) lies under both bars (${bars.join(", ")})`);
+
 console.log(fails ? `${fails} of ${checks} checks failed` : `agent hexagons: ${checks} checks passed`);
 process.exit(fails ? 1 : 0);

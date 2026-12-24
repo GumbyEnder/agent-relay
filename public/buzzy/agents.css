@@ -481,7 +481,9 @@ html.bz-agents-open #bzAgents .bzag-edge { display: block; }
     left: 0;
     top: 0;
     bottom: 0;
-    z-index: 43;
+    /* Under the page's two bars (nav.js: 40 and 41): a window that opens from them, such as Privacy,
+       reaches to the left edge and must lie over this strip. */
+    z-index: 39;
     box-sizing: border-box;
     display: flex;
     align-items: flex-start;
