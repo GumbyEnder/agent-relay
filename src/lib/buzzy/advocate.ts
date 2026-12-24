@@ -524,7 +524,9 @@ export function alike(a: string, b: string, least = 1): boolean {
 /** Words that say how somebody wants something, not what it is. */
 const HOW = /^(?:that|this|with|from|into|your|their|need|want|work|working|make|making|easier|easy|better|faster|quick|quicker|quickly|simple|simpler|ready|follow|method|recipe|every|less|more|time|some|somebody|someone|good)$/;
 type Named = { title: string; tags: string[] };
-const SAYS_NO_THING = /^(?:an?|the|my|our|your|their|for|of|to|in|on|at|and|or|is|are|be|me|it|its|do|does|doing|get|getting|way|ways|with|by|as|from|into|up|out|that|this|how)$/;
+const SAYS_NO_THING = new RegExp("^(?:an?|the|my|our|your|their|for|of|to|in|on|at|and|or|is|are|be|me|it|its|do|does|doing|get|getting|way|ways|with|by|as|from|into|up|out|that|this|how" +
+  // "Posters that can be read from across the road" (BeeZilla's idea) and "A way to make posters people can read from the road" (hers, twenty seconds later).
+  "|can|could|will|people|person|anyone|anybody|everyone|everybody|others?|across|over|under|through|between|about|around|near|along|off|using)$");
 /** Every word that says something, the short ones too: gym, bar, dog, cat, 10, C# and C++. */
 const everyWord = (s: string): Set<string> => new Set((s.toLowerCase().match(/[\p{L}\p{N}]+[+#]*/gu) ?? []).filter((w) => !SAYS_NO_THING.test(w) && !HOW.test(w)).map((w) => (w.length > 3 ? w.replace(/s$/, "") : w)));
 /** The front of a title, that names what is wanted: “A weekly menu” of “A weekly menu for a small bakery”. */
@@ -593,6 +595,22 @@ async function oneSearchEach(r: Round): Promise<void> {
     await talksGoOn(r.sql, r.userId, goes, stays);
     await endGoal(r.sql, r.userId, goes, `I'm looking for this already: “${stays.title}”.`, "I'm looking for the same thing already, so this question is gone.", r.hive);
     gone.add(goes.id);
+  }
+}
+/**
+ * One thing they're good at, one offer. BeeZilla's own idea of it and what they offer themselves can be written down in the same minute: in a real run
+ * a rota method went up twice, once for the posters she wanted for it and once for nothing. Theirs stays, with what they want for it.
+ */
+async function oneOfferEach(r: Round): Promise<void> {
+  const open = (await goalsOf(r.sql, r.userId, ["asking", "on"])).filter((g) => g.side === "have" && g.kind === "skill")
+    .sort((a, b) => Number(b.fromYou) - Number(a.fromYou) || a.createdAt.localeCompare(b.createdAt));
+  const gone = new Set<string>();
+  for (const [i, a] of open.entries()) for (const b of open.slice(i + 1)) {
+    if (gone.has(a.id) || gone.has(b.id) || b.fromYou || !sameNeed(a, b) || (await inTheMiddle(r.sql, r.userId, b))) continue;
+    const outcome = `${a.fromYou ? "You offer this yourself" : "I offer this already"}: “${a.title}”.`;
+    await endGoal(r.sql, r.userId, b, outcome, "The same thing is offered already, so this question is gone.", r.hive);
+    await stopIdea(r, b, outcome);
+    gone.add(b.id);
   }
 }
 const asTopic = (v: unknown): Topic => ((TOPICS as readonly string[]).includes(String(v)) ? (v as Topic) : "other");
@@ -768,6 +786,8 @@ async function offerSkill(r: Round, n: { topic: Topic; title: string; body: stri
       : `Wrote down how you do “${n.title}”, but there was no AI to look it over for private things. So I don't offer it this time.`);
     return { why };
   }
+  // They offered the same themselves while this was written down.
+  if (!n.fromYou && (await goalsOf(sql, userId, ["asking", "on"])).some((g) => g.side === "have" && g.kind === "skill" && sameNeed(g, n))) return null;
   const text = m.text;
   const saved = await saveSkill(sql, userId, { title: n.title, about: n.body, body: text, source: "yours", topic: n.topic, words: n.tags.join(" ") });
   // As it is kept, to the letter: those are the words the person says yes to.
@@ -1705,6 +1725,7 @@ export async function advocateRound(sql: Sql, userId: string, opts: { hive?: Hiv
   const byItself = await worksByItself(sql, userId);
 
   await gently(r, "one search each", () => oneSearchEach(r));
+  await gently(r, "one offer each", () => oneOfferEach(r));
   // What the person said yes or no to since the last round.
   for (const g of await goalsOf(sql, userId, ["asking"])) await gently(r, "a question", async () => { if (!(await noPriceNow(r, g))) await heardBack(r, g, byItself); });
   await gently(r, "cards that should be down", () => sweepCards(r));
@@ -1875,6 +1896,7 @@ export async function askForGoal(
     }
     if (!out) return { ok: false, code: "not_written", error: r.mute || "I couldn't write that down well enough to offer it. Tell me a bit more about how you do it." };
     if ("why" in out) return { ok: false, code: "not_written", error: out.why };
+    await gently(r, "one offer each", () => oneOfferEach(r));
     return nowOffered(sql, userId, out.goal.id, (title) => `I wrote down how you do “${title}”.`);
   }
   const read = q.ask === true || !t;
