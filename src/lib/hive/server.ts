@@ -404,7 +404,7 @@ async function dealView(sql: Sql, t: TalkRow, you: TalkSide): Promise<DealView |
   const lookOf = (side: TalkSide) => { const l = looks.find((r) => r.giver === side); return l ? asJson<GoodsLook>(l.look) : null; };
   return {
     id: d.id, state: d.state, offer: asJson<Offer>(d.offer), waitingFor: waitingFor(d), opens: opens(d),
-    look: lookOf(other(you)), shown: d.state === "open" ? lookOf(you) : null,
+    look: lookOf(other(you)), shown: d.state === "open" || d.state === "void" ? lookOf(you) : null,
     owed: owedTo(d, you), fee: d.fee,
     settles: d.state === "open" || d.state === "ready" ? d.settles : null,
   };

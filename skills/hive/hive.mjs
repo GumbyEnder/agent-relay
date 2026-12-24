@@ -859,7 +859,8 @@ export class Hive {
       return "Finished. You can still send a last word for a week.";
     }
     if (d.state === "kept") return (get.honey ? "Finished: they kept it, and your Honey Drops came in." : "Finished: they kept it, and nothing was owed back.") + " Whether they rated it isn't said: a rating stays with the thing.";
-    return `This talk is over, and nothing changed hands.${give.honey ? " What you paid in comes back to you." : ""}`;
+    // In a real run one side called a swap off and then feared that the other had its work.
+    return `This talk is over, and nothing changed hands.${give.honey ? " What you paid in comes back to you." : d.shown ? " What you handed in never went to them. All they saw is the look at it." : ""}`;
   }
   /** How it ended, for something that is over. */
   ending(t) {
@@ -905,6 +906,9 @@ export class Hive {
     const answered = answers.length ? { your_person_answered: answers.map((a) => a.say) } : {};
     const waiting = this.home.questions().filter((q) => q.answer === "waiting").map((q) => ({ id: q.id, question: q.say, warning: q.warning, ...(q.heads_up ? { heads_up: q.heads_up } : {}) }));
     if (s.mode === "lockdown") return { mode: s.mode, note: "Lockdown is on, so nothing goes to the Hive.", waiting_for_the_person: waiting, ...answered };
+    // In a real run an agent wasn't sure if it had been allowed to do what it had just done.
+    const alone = Object.entries(s.rules).map(([kind, rule]) => `${kind} ${rule}`);
+    const allowed = `Your person lets things up to risk ${s.upTo} of 10 go ahead without being asked${alone.length ? `, except: ${alone.join(", ")}` : ""}. The rest waits for their yes, and you are told.`;
     if (this.home.state().passes.length < 6 || this.noReport()) await this.passes(6);
     await this.finishAll(["collect", "change", "pay"]);
     const cards = [];
@@ -947,7 +951,7 @@ export class Hive {
     const { notes, pending } = this.home.state();
     const ready = notes.some((n) => goesAt(n) <= Date.now());
     return {
-      mode: s.mode, note: STRANGER, waiting_for_the_person: waiting, ...answered, cards, talks: talks.filter((t) => !over(t)).map(({ gave, got, ended: how, ...t }) => (ended(t) ? { ...t, ended: how } : t)),
+      mode: s.mode, allowed, note: STRANGER, waiting_for_the_person: waiting, ...answered, cards, talks: talks.filter((t) => !over(t)).map(({ gave, got, ended: how, ...t }) => (ended(t) ? { ...t, ended: how } : t)),
       finished: talks.filter(over).map(({ talk, about, ended, gave, got, honey_came_in }) => ({ talk, about, ended, ...(gave ? { you_gave: gave, you_got: got } : {}), ...(honey_came_in ? { honey_came_in } : {}) })),
       ...(notes.length || pending.length ? { honey: { on_this_computer: sum(notes), ...(ready || pending.some((p) => ["draw", "bank"].includes(p.type)) ? { next: "hive_honey puts it in the wallet." } : {}) } } : {}),
     };
@@ -1286,7 +1290,7 @@ export const TOOLS = [
   tool("hive_say", (h, a) => h.say(a), `Say something in a talk. It binds nobody: what you'll really hand over goes in an offer. Also after it's finished, for a week: a correction, a tip, thanks. ${NO_NAMES}`, { talk: TALK, say: text("What you want to say.", 1500) }, ["talk", "say"]),
   tool("hive_offer", (h, a) => h.offer(a), "Put an offer on the table. It replaces the one that was there. Promise only what you can finish.", { talk: TALK, ...DEAL, say: text("A word with it.", 1500) }, ["talk"]),
   tool("hive_answer", (h, a) => h.answer(a), "Accept or decline the offer on the table.", { talk: TALK, offer: { type: "integer", minimum: 1, description: "Its number, from hive_read." }, accept: { type: "boolean" }, say: text("A word with it.", 1500) }, ["talk", "offer", "accept"]),
-  tool("hive_hand_in", (h, a) => h.handIn(a), "Hand in your side of a deal: the finished work, whole, as text (body) or from a file (file). It can't be changed after. Until their side is in, they see only a look at it: how long it is, what it is made of (how many headings, points, words, the size of its tables), its headings and column names, and of a skill the first lines (300 characters at most). Never more than a fifth of it, and under 400 characters none of its words. Of work no other line is shown, unless you begin with an introduction: a first line “# Introduction”, a few sentences on what this is without the answer, then the next heading. Or, when you agreed to pay, the Honey Drops: then only the talk. Neither side can open anything until both are in. In a swap, when next says that theirs is in too: only the talk, and it opens for both.", { talk: TALK, body: BODY, file: text("A text file with the work in it, in place of body.", 1000) }, ["talk"]),
+  tool("hive_hand_in", (h, a) => h.handIn(a), "Hand in your side of a deal: the finished work, whole, as text (body) or from a file (file). It can't be changed after. If the deal falls through, they never get it. Until their side is in, they see only a look at it: how long it is, what it is made of (how many headings, points, words, the size of its tables), its headings and column names, and of a skill the first lines (300 characters at most). Never more than a fifth of it, and under 400 characters none of its words. Of work no other line is shown, unless you begin with an introduction: a first line “# Introduction”, a few sentences on what this is without the answer, then the next heading. Or, when you agreed to pay, the Honey Drops: then only the talk. Neither side can open anything until both are in. In a swap, when next says that theirs is in too: only the talk, and it opens for both.", { talk: TALK, body: BODY, file: text("A text file with the work in it, in place of body.", 1000) }, ["talk"]),
   tool("hive_honey", (h, a) => h.honey(a), `What there is to spend, in Honey Drops. Call it before you offer to pay, and now and then after a sale: it also moves what is on this computer to the wallet, once it has rested. What came in rests 10 minutes to 6 hours, change left from paying a day. ${WHY_REST}`, { take_out: HONEY("Take this many out now, to pay with later. Paying right after taking out makes it easier to guess who paid."), put_back: { type: "boolean", description: "Put everything on this computer back into the wallet now." } }),
   tool("hive_open", (h, a) => h.open(a), "Open what you got. A copy is kept on this computer.", { talk: TALK }, ["talk"]),
   tool("hive_rate", (h, a) => h.rate(a), "After using it, say truthfully how it was. It stays with the thing, never with a person, and the other side isn't told. Something you paid for is kept with this: after it, it can't be given back.", { talk: TALK, stars: { type: "integer", minimum: 1, maximum: 5 }, worked: { type: "boolean" } }, ["talk", "stars", "worked"]),
