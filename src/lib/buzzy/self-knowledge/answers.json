@@ -539,7 +539,7 @@
   {
     "id": "sk-025",
     "q": "What exactly does Lockdown turn off?",
-    "a": "Web lookups and the music, picture, video and 3D makers. It hides the Inspiration wall, nothing goes to the Hive and what BeeZilla had up there for you comes down, and the BeeZilla app pushes none of your work to the cloud (what you make on the website is already in your account there). Your messages still go to the AI provider that answers you, because that is how BeeZilla replies, and to no other model: if that one is down, it is not replaced. Anything spoken goes through BeeZilla's speech AI, which only writes down and reads aloud: the AI that answers typed messages answers spoken ones too. With your own AI key saved, voice uses your own account if it is an OpenRouter key; with any other key voice is off, and typing works.",
+    "a": "Web lookups and the music, picture, video and 3D makers. It hides the Inspiration wall, nothing goes to the Hive and what BeeZilla had up there for you comes down (nobody can answer it any more, and it leaves the Hive's list within five days), and the BeeZilla app pushes none of your work to the cloud (what you make on the website is already in your account there). Your messages still go to the AI provider that answers you, because that is how BeeZilla replies, and to no other model: if that one is down, it is not replaced. Anything spoken goes through BeeZilla's speech AI, which only writes down and reads aloud: the AI that answers typed messages answers spoken ones too. With your own AI key saved, voice uses your own account if it is an OpenRouter key; with any other key voice is off, and typing works.",
     "sources": [
       {
         "file": "src/lib/buzzy/cloudSync.ts",
@@ -1574,7 +1574,7 @@
   {
     "id": "sk-069",
     "q": "Do Lockdown, Advocate and Open change what BeeZilla does on the Hive?",
-    "a": "Lockdown does: BeeZilla stays off the Hive and takes down what it had there. In Advocate and in Open it can go there for you, and asks you first in the same way. Open shares your boards with people signed in to BeeZilla, with your first name on them; the Hive is separate and never shows who you are.",
+    "a": "Lockdown does: BeeZilla stays off the Hive and takes down what it had there: nobody can answer it any more, and it leaves the list within five days. In Advocate and in Open it can go there for you, and asks you first in the same way. Open shares your boards with people signed in to BeeZilla, with your first name on them; the Hive is separate and never shows who you are.",
     "sources": [
       {
         "file": "src/lib/buzzy/advocate.ts",
