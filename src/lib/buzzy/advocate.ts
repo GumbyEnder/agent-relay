@@ -34,7 +34,7 @@ import {
 } from "./advocateGoods";
 import { advocateThinks, allowanceFor, readShare, tellWhat, workNow, worksByItself, type Cares, type Thought } from "./advocateShare";
 import { endWeb, lookOnTheWeb, type OnTheWeb } from "./advocateWeb";
-import { READS, WHO_YOU_ARE, askCard, askIdeas, askAgain, askLine, askMethod, askPick, askPickNeeds, askWithout, methodFor, type About, type Move } from "./advocateWords";
+import { READS, WHO_YOU_ARE, askAgain, askCard, askIdeas, askLine, askMethod, askPick, askPickNeeds, askWithout, forThem, methodFor, type About, type Move } from "./advocateWords";
 import { AGAIN, efficiencyRound } from "./efficiency";
 import {
   HiveNo, bankWhatIsDue, collectFrom, hiveFor, honeyOf, joinTheHive, leaveTheHive, newMask, openMask, payIn, sealMask, settleMoney, stockPasses, takeCardDown, takePasses, REST_MOST, type HiveClient, type Mask, type Token,
@@ -403,11 +403,11 @@ export async function workOf(sql: Sql, userId: string, who: Who, about = ""): Pr
 }
 
 const wordsIn = (s: string) => new Set((s.toLowerCase().match(/\p{L}{4,}/gu) ?? []).map((w) => w.replace(/s$/, "")));
-/** Are these two about the same thing? Used so an idea is not had twice. */
-export function alike(a: string, b: string): boolean {
+/** Are these two about the same thing? Used so an idea is not had twice. `least`: how many words they have to share. */
+export function alike(a: string, b: string, least = 1): boolean {
   const [x, y] = [wordsIn(a), wordsIn(b)];
   const both = [...x].filter((w) => y.has(w)).length;
-  return both > 0 && both / Math.min(x.size || 1, y.size || 1) >= 0.6;
+  return both >= least && both / Math.min(x.size || 1, y.size || 1) >= 0.6;
 }
 /** Words that say how somebody wants something, not what it is. */
 const HOW = /^(?:that|this|with|from|into|your|their|need|want|work|working|make|making|easier|easy|better|faster|quick|quicker|quickly|simple|simpler|ready|follow|method|recipe|every|less|more|time|some|somebody|someone|good)$/;
@@ -491,20 +491,23 @@ async function think(r: Round): Promise<void> {
   if (work.conversations < 2) return void (await ideaOfARecipe(r, USUAL));
   const skills = await listSkills(sql, userId);
   const known = [...open.map((g) => g.title), ...skills.map((s) => s.title)];
+  // A small model gives the same thing another name: "Newsletter writing guide", and a few minutes later "Simple newsletter
+  // template". The words others would find it with are the same then.
+  const again = (side: string, tags: string[]) => open.some((g) => g.side === side && alike(g.tags.join(" "), tags.join(" "), 3));
   // The same work showed nothing the last time: then asking again only costs. How long ago something was is no change.
   const same = "ideas:" + createHash("sha256").update(JSON.stringify([work.text.replace(/, (?:today|\d+ days ago)/g, ""), known])).digest("hex").slice(0, 32);
   if ((await sql`SELECT 1 FROM buzzy_advocate_use WHERE user_id = ${userId} AND month = ${same}`).length) return void (await ideaOfARecipe(r, USUAL));
-  const t = await r.think(askIdeas(work.text, known.slice(0, 20)), { maxTokens: 800 });
+  const t = await r.think(askIdeas(work.text, [...open.map((g) => g.title + (g.tags.length ? ` (${g.tags.join(", ")})` : "")), ...skills.map((s) => s.title)].slice(0, 20)), { maxTokens: 800 });
   const ideas = (Array.isArray(t?.json.ideas) ? t.json.ideas : []) as Array<Record<string, unknown>>;
   // Thinking takes a while. What the person asked for themselves meanwhile is no idea any more.
   known.push(...(await goalsOf(sql, userId, ["asking", "on"])).map((g) => g.title));
   let kept = 0;
   for (const i of ideas.slice(0, 2)) {
     const side = i.side === "have" ? "have" : i.side === "need" ? "need" : null;
-    if (!side || known.some((k) => alike(k, String(i.title ?? "")))) continue;
+    if (!side || known.some((k) => alike(k, String(i.title ?? ""))) || again(side, asTags(i.tags))) continue;
     const w = await wordsFor(r, { title: i.title, body: i.body, topic: i.topic, tags: i.tags }, side);
     if (!w) { await r.tell("kept_back", "Had an idea, but it couldn't be said without giving something about you away. It stays here."); continue; }
-    const why = shorten(i.why, 300, false);
+    const why = forThem(shorten(i.why, 300, false));
     if (side === "need") {
       if ((await goalsOf(sql, userId, ["asking", "on"])).some((g) => isSearch(g) && sameNeed(g, w))) continue;
       const g = await addGoal(sql, userId, { ...w, side, why, fromYou: false, limits: { honey: null, free: true, swap: null, ...searchWords(i.search) }, state: "asking" });
@@ -1074,7 +1077,7 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
     // They want something of the person's for it: only if there is such a thing.
     const gives = "goods" in mine ? (await skillCalled(r.sql, r.userId, mine.goods.title, mine.goods.about))?.id ?? null : null;
     if ("goods" in mine && !gives) continue;
-    list.push({ talk: t.id, fit: Math.min(100, Number(p.fit)), honey, swap: "goods" in mine, record: t.card.side === "have" ? t.card.record : { taken: 0, worked: 0, returned: 0, stars: null, rated: 0 }, why: shorten(p.why, 250, false), gives });
+    list.push({ talk: t.id, fit: Math.min(100, Number(p.fit)), honey, swap: "goods" in mine, record: t.card.side === "have" ? t.card.record : { taken: 0, worked: 0, returned: 0, stars: null, rated: 0 }, why: forThem(shorten(p.why, 250, false)), gives });
   }
   // "Nobody offered it for free yet" has to be true: no such offer in any talk about this, and no card that says free among them.
   const isFree = (t: OwnTalk) => (t.card.side === "have" && t.card.terms.free) || t.messages.some((m) => m.offer && m.from === other(t.you) && "nothing" in m.offer[t.you]);
@@ -1230,7 +1233,7 @@ async function takeIn(r: Round, t: OwnTalk, g: Goal, mask: Mask): Promise<boolea
   }
   const good = Math.max(0, Math.min(100, Number(v?.json.good) || 0));
   const safe = v?.json.safe === true;
-  const why = shorten(v ? v.json.why : givenUp ? "My AI couldn't tell what it is." : no ?? cautions.find((c) => REFUSE.has(c)), 200, false);
+  const why = forThem(shorten(v ? v.json.why : givenUp ? "My AI couldn't tell what it is." : no ?? cautions.find((c) => REFUSE.has(c)), 200, false));
   const paid = "honey" in t.talk!.deal!.offer[t.you] ? (t.talk!.deal!.offer[t.you] as { honey: number }).honey : 0;
   if (!safe || good < (paid ? GOOD.paid : GOOD.kept)) {
     const said = givenUp ? why : safe ? `It wasn't what was promised. ${why}` : `It wasn't safe to use. ${why}`;
@@ -1247,7 +1250,7 @@ async function takeIn(r: Round, t: OwnTalk, g: Goal, mask: Mask): Promise<boolea
   // A round that stopped right here kept it already.
   const had = (await listSkills(r.sql, r.userId)).find((s) => s.source === "hive" && s.fingerprint === goods.fingerprint);
   const skill = had ?? await saveSkill(r.sql, r.userId, {
-    title: goods.title, about: shorten(v!.json.about, 280, false) || t.card.title, body: goods.body, source: "hive", topic: g.topic, kind: goods.kind,
+    title: goods.title, about: forThem(shorten(v!.json.about, 280, false)) || t.card.title, body: goods.body, source: "hive", topic: g.topic, kind: goods.kind,
     words: [shorten(v!.json.words, 120, false), ...g.tags].join(" "), fingerprint: goods.fingerprint, paid,
     cautions: goods.body.length > READS ? [...cautions, "It is long, and BeeZilla only read the first part closely."] : cautions,
     ...(await keptAs(r, goods)),

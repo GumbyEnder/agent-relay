@@ -513,6 +513,23 @@ const kimSkills = (await listSkills(sql, KIM)).length;
 await answerAsk(sql, KIM, (await asks(KIM))[0]!.id, "no"); await round(KIM);
 check("a no to an idea of BeeZilla's own leaves nothing behind", kimSkills === 1 && (await listSkills(sql, KIM)).length === 0);
 
+// Two live rounds each offered the same method a second time, under another name, a few minutes later.
+{
+  const LEA = "lea_1";
+  await person(LEA, "Lea Brun", [["Write the club newsletter"], ["The April newsletter, please"]]);
+  await setShare(sql, LEA, { share: 10 });
+  const idea = (side: string, title: string, tags: string[]) => ({ side, topic: "writing", title, body: "A short text in three steps, for any club that writes to its members.", tags, why: "You do this often, and it works." });
+  model.next.set("ideas", [JSON.stringify({ ideas: [idea("have", "Newsletter writing guide", ["newsletter", "writing", "simple", "guide"])] })]);
+  await round(LEA);
+  await answerAsk(sql, LEA, (await asks(LEA))[0]!.id, "once"); await round(LEA);
+  await sql`UPDATE buzzy_advocate SET thought_on = NULL WHERE user_id = ${LEA}`;
+  model.next.set("ideas", [JSON.stringify({ ideas: [idea("have", "Three-part template for clubs", ["newsletter", "writing", "template", "simple", "structure"]), idea("need", "Reading aloud to find rough spots", ["editing", "reading", "clarity"])] })]);
+  await round(LEA);
+  const now = await asks(LEA);
+  check("the same thing under another name isn't brought up again, and another thing is", now.length === 1 && /Reading aloud/.test(now[0]!.title), JSON.stringify(now.map((q) => q.title)));
+  check("the model was told what there is already, with the words it is found by", /- Newsletter writing guide \(newsletter, writing, simple, guide\)/.test(model.asked.filter((x) => x.step === "ideas").at(-1)!.prompt));
+}
+
 // What a model calls them ("your person") is nothing a stranger should read about somebody else.
 const NOA = "noa_1";
 await person(NOA, "Noa Berg", [["Make an infographic from this spreadsheet", "again, simpler"], ["The May infographic", "make it simpler"]]);

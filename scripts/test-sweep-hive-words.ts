@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 delete process.env.DATABASE_URL;
 const { shorten, checkCard, checkOffer, LIMITS } = await import("../src/lib/hive/protocol");
-const { askAgain, askLine, askPick, askPickNeeds, methodFor } = await import("../src/lib/buzzy/advocateWords");
+const { askAgain, askIdeas, askLine, askPick, askPickNeeds, forThem, methodFor } = await import("../src/lib/buzzy/advocateWords");
 const { compareOffers, methodText, sameNeed } = await import("../src/lib/buzzy/advocate");
 
 let failed = 0;
@@ -115,6 +115,17 @@ for (const other of [
   { title: "Short, honest shop texts for boards and spoons", tags: ["shop", "text", "wood"] }, { title: "A price list for a market stall", tags: ["price", "list", "market", "stall"] },
   { title: "A plan for a week of newsletters", tags: ["plan", "newsletter", "week"] }, { title: "Packing parcels so nothing breaks", tags: ["packing", "parcel", "post"] },
 ]) check(`“${other.title}” is another`, !sameNeed(idea, other) && !sameNeed(asked, other));
+
+// ── said to the person themselves ─────────────────────────────────────────
+// A strong model in a live round told Mara: "Your person has asked for the same kind of newsletter several times."
+for (const [model, read] of [
+  ["Your person has asked for the same kind of newsletter several times, and most requests needed changes.", "You have asked for the same kind of newsletter several times, and most requests needed changes."],
+  ["Your person always keeps three numbers and never watches the rest.", "You always keep three numbers and never watches the rest."],
+  ["It does this because your person isn't sure, and your person's sheets are full.", "It does this because you aren't sure, and your sheets are full."],
+  ["It could save your person hours this week.", "It could save you hours this week."], ["That is what your person needs. Your person tries it twice.", "That is what you need. You try it twice."],
+  ["You change it often.", "You change it often."], ["It fits your person this time.", "It fits you this time."],
+] as const) check("they are “you” when they read it: " + model.slice(0, 40) + "…", forThem(model) === read, forThem(model));
+check("and the model is asked for that", /it starts with \\"You\\"/.test(askIdeas("- x", [])));
 
 // ── on the two screens ───────────────────────────────────────────────────
 const parts = ["ask-bar.js", "hive.js"].map((f) => / {2}function firstLines\(text, long\) \{[\s\S]*?\n {2}\}\n/.exec(readFileSync(new URL(`../public/buzzy/${f}`, import.meta.url), "utf8"))?.[0] ?? "");
