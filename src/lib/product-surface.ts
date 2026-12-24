@@ -27,8 +27,15 @@ export type Surface = ProductSurface;
 
 export type SurfaceDecision =
   | { kind: "allow" }
+  | { kind: "front-page" }
   | { kind: "redirect"; to: string; status: 301 | 302 }
   | { kind: "deny"; status: 404; reason: string };
+
+/**
+ * The main address. Its front door is the page with the pictures
+ * (`public/front/beezilla.html`, the page from `GumbyEnder/beezilla-webpage`), not Talk.
+ */
+export const FRONT_PAGE_HOST = "beezilla.net";
 
 /**
  * Paths the consumer service may serve. Anything else is not BeeZilla's.
@@ -117,6 +124,12 @@ export function decideSurface(input: SurfaceInput): SurfaceDecision {
     }
     if (isConsumerPath(pathname)) return { kind: "allow" };
     if (isHealthPath(pathname)) return { kind: "allow" };
+    // `beezilla.net/` shows the front page (owner, 21 and 24 December 2026) until the
+    // domain moves to its own static service and stops reaching this app. Reads of the
+    // bare apex only: app.beezilla.net still opens Talk.
+    if (host === FRONT_PAGE_HOST && pathname === "/" && (method === "GET" || method === "HEAD")) {
+      return { kind: "front-page" };
+    }
     // `/` and everything that is not a BeeZilla surface: the consumer front door.
     return { kind: "redirect", to: "/buzzy/talk", status: 302 };
   }
