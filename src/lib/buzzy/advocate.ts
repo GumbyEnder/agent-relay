@@ -183,6 +183,9 @@ const SWAPS_ASKED = 2;
 const minutesSince = (when: string): number => (Date.now() - new Date(when).getTime()) / 60_000;
 
 export interface RoundResult { did: string[]; nextMinutes: number }
+/** Is one of these names in it, however it is written: "for baxter", "Baxters", "BAXTER"? */
+const holdsOne = (text: string, names: ReadonlySet<string>): boolean => (text.toLowerCase().match(/\p{L}+/gu) ?? []).some((w) => names.has(w) || names.has(w.replace(/s$/, "")));
+
 export class Round {
   did: string[] = [];
   thoughts = 0;
@@ -238,7 +241,7 @@ export class Round {
     // The Hive refuses words that give an AI orders. A model that was talked into some doesn't get to try again and again.
     if (!t || ordersAnAi(t)) return null;
     // What gives them away, and names nobody told BeeZilla about: who "Baxter & Sons" is, it can't know, only that it is somebody.
-    const named = (s: string): boolean => namesIn(s).length > 0 || (!!names?.size && (s.match(/\p{Lu}[\p{L}-]+/gu) ?? []).some((w) => names.has(w.toLowerCase())));
+    const named = (s: string): boolean => namesIn(s).length > 0 || (!!names?.size && holdsOne(s, names));
     const inIt = (s: string): string[] => [...safeToSend(s, this.who).found, ...(named(s) ? ["a name (of somebody, a company or a place)"] : [])];
     const found = inIt(t);
     if (!found.length) return t;
@@ -493,6 +496,9 @@ export function sameNeed(a: Named, b: Named): boolean {
   if (!within(everyWord(whatFor(a.title)), everyWord(whatFor(b.title)))) return false;
   const [x, y, s, t] = [about(a.title), about(b.title), about(a.title, ...a.tags), about(b.title, ...b.tags)];
   if (x.size && x.size === y.size && inBoth(x, y) === x.size) return true;
+  // The same but for one word: a plan for a stall in winter and one for a stall in summer are two.
+  const [e, f] = [everyWord(a.title), everyWord(b.title)];
+  if (e.size > 2 && e.size === f.size && inBoth(e, f) === e.size - 1) return false;
   return inBoth(x, y) >= 2 && inBoth(x, y) / Math.min(x.size, y.size) >= 0.5 && inBoth(s, t) >= 3 && inBoth(s, t) / Math.min(s.size, t.size) >= 0.5;
 }
 /** Not one need, but close enough that two questions about them side by side read like the same one twice. Being wrong here only costs a wait. */
@@ -577,7 +583,7 @@ export async function wordsFor(r: Round, raw: { title: unknown; body: unknown; t
   const body = await r.sayable(forStrangers(shorten(raw.body, 700)), 700, { asked, names });
   if (!title || !body) return null;
   // One by one, and side by side: a name can be two harmless words.
-  let tags = asTags(raw.tags).filter((t) => safeToSend(t, r.who).ok && !t.split(/[\s-]+/).some((w) => names.has(w)));
+  let tags = asTags(raw.tags).filter((t) => safeToSend(t, r.who).ok && !holdsOne(t, names));
   if (!safeToSend(tags.join(" "), r.who).ok) tags = [];
   const card = checkCard({ side, kind, topic: asTopic(raw.topic), title, body, tags, terms: { free: true, honey: null, swap: null } });
   return card.ok ? { topic: card.value.topic, title: card.value.title, body: card.value.body, tags: card.value.tags } : null;
@@ -702,7 +708,7 @@ async function offerSkill(r: Round, n: { topic: Topic; title: string; body: stri
     m = await look(askAgain(m.text, m.wrong));
     // Told to say one step differently, a model left it out, and four of five steps went up for sale.
     const now = m?.ok ? partsOf(m.text) : first;
-    if (m?.ok && (now.steps < first.steps || now.headings < first.headings)) m = { ok: false, text: m.text, wrong: [{ words: "", why: LEFT_OUT }] };
+    if (m?.ok && (now.steps < first.steps || now.headings < first.headings || (now.numbered > 0 && now.numbered < first.numbered))) m = { ok: false, text: m.text, wrong: [{ words: "", why: LEFT_OUT }] };
   }
   if (!m) return null;
   if (!m.ok) {
@@ -728,7 +734,7 @@ async function offerSkill(r: Round, n: { topic: Topic; title: string; body: stri
 }
 const LEFT_OUT = "a step was left out", TOO_SHORT = "it is too short to work by";
 /** How much there is of a method: a version with fewer headings or steps than the one before lost something. */
-const partsOf = (text: string): { headings: number; steps: number } => ({ headings: (text.match(/^\s{0,3}#{1,6}\s+\S/gm) ?? []).length, steps: (text.match(/^\s{0,6}(?:\d{1,3}[.)]|[-*•])\s+\S/gm) ?? []).length });
+const partsOf = (text: string): { headings: number; steps: number; numbered: number } => ({ numbered: (text.match(/^\s{0,6}\d{1,3}[.)]\s+\S/gm) ?? []).length, headings: (text.match(/^\s{0,3}#{1,6}\s+\S/gm) ?? []).length, steps: (text.match(/^\s{0,6}(?:\d{1,3}[.)]|[-*•])\s+\S/gm) ?? []).length });
 /** Do the numbers of its steps begin in the middle, or jump? Then one is missing. They may begin again under another heading. */
 export function jumps(text: string): boolean {
   let last = 0;

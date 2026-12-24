@@ -76,7 +76,7 @@ const OFFER = /\b(?:offer|sell|share|trade|swap|give away|put up|lend) (?:out )?
 const OFFERS_IT = /\b(?:offer|sell|trade|swap)\b/;
 const WAITING = /\bwhat(?:'s| is| are|'re)? (?:you )?(?:waiting (?:for|on) (?:me|my)|waiting for (?:from )?me)\b|\bwhat are you waiting (?:for|on)\b[^.?!]*\b(?:me|my)\b|\bwhat (?:needs|do you need) (?:my|from me|me to) ?(?:yes|answer|approval|approve|ok|okay|decide|say)?\b|\bwhat (?:do|should) i (?:have to |need to )?(?:approve|say yes to|decide)(?= (?:for you|today|now|on the hive)\b|[ .?!]*$)|\b(?:any|got any) (?:questions|approvals) (?:for|from) me\b|\bwaiting for my (?:yes|answer|approval|ok|okay)\b/;
 /** Said not to: "I don't want you to find a better way to do my invoices". */
-const NOT_THAT = /\b(?:don't|do not|didn't|did not|can't|cannot|couldn't|won't|never|no need to|not|without) (?:\w+ ){0,4}?(?:find|look|search|hunt|get|show|offer|sell|trade|share|swap|put)(?:ting|ing)?\b/;
+const NOT_THAT = /\b(?:don't|do not|didn't|did not|can't|cannot|couldn't|won't|never|no need to|not|without) (?:\w+ ){0,4}?(?:find|look|search|hunt|get|show|offer|sell|trade|share|swap|put)(?:ting|ing)?\b|\b(?:stop|quit) (?:trying to )?(?:find|look|search|hunt)(?:ing)?\b/;
 /** "Why don't you find me a better way" is an order all the same. */
 const polite = (m: string): string => m.replace(/\bwhy (?:don't|do not) (?:you|we)\b/g, "please");
 
@@ -85,7 +85,7 @@ const polite = (m: string): string => m.replace(/\bwhy (?:don't|do not) (?:you|w
  * selling my logo method". A real person said the first three, and only heard of the switch for everything.
  */
 const LOOKS = "(?:looking|look|searching|search|hunting)";
-const STOP_LOOKING = `(?:stop|quit|cancel|end|call off|no need to|don't|do not) (?:keep |the |my |your |that |this |all )*${LOOKS}`;
+const STOP_LOOKING = `(?:stop|quit|cancel|end|call off|no need to|(?:don't|do not)(?: (?:have|need) to)?) (?:keep |the |my |your |that |this |all )*${LOOKS}`;
 const STOP = new RegExp(
   // Nothing behind it, or one of it, or for me: then there is nothing else it could be about.
   `\\b${STOP_LOOKING}(?: for (?:one|it|that|this|those|them|me|any|anything|any more))?(?: (?:now|please|then|any ?more))*(?=$|[.,!?;])` +
@@ -100,10 +100,12 @@ const STOP_OFFER = /\b(?:stop|quit|no longer|don't|do not) (?:offer(?:ing)?|sell
 /** What is up there comes down, whichever of the two it is. */
 const TAKE_DOWN = /\b(?:take|remove|delete|withdraw|pull|get) (?:my|our|that|the|it)\b[^.?!]{0,60}\b(?:off|down from|from) the hive\b/;
 /** "Stop." and nothing else. What it means is what BeeZilla spoke of a moment before. */
-const STOP_IT = /^(?:(?:ok|okay|please|just|no|oh|beezilla|hey|you can|can you|could you|i said|now)[ ,.!]+)*(?:stop|cancel|quit)(?: (?:it|that|this|that one|this one))?(?: (?:now|please|then|for now|any ?more))*(?=$|\s*[.,!;])/;
+const STOP_IT = /^(?:(?:ok|okay|please|just|no|oh|beezilla|hey|you can|can you|could you|i said|now|enough|that's enough|never mind|forget it)[ ,.!]+)*(?:(?:stop|cancel|quit)(?: (?:it|that|this|that one|this one))?|(?:drop|end|forget) (?:it|that|this)|call (?:it|that) off)(?: (?:now|please|then|for now|any ?more))*(?=$|\s*[.,!;])/;
 const STOPPING = "(?:stop|quit|cancel|end|switch|turn|shut|remove|withdraw)(?:ped|ping|ing|ed)?\\b";
-/** The same words, asking or saying not to: "don't stop looking…", "why did you stop looking…?" In a test both ended the search. */
-const NO_STOP = new RegExp(`\\b(?:don't|do not|never|didn't|did not|not|without) (?:\\w+ ){0,3}?${STOPPING}|\\b(?:why|when|how come|what if|what happens (?:if|when))(?: \\w+){0,3}? ${STOPPING}|\\bdid you (?:\\w+ )?${STOPPING}|\\b(?:should|shall) (?:i|we) (?:\\w+ )?${STOPPING}`);
+/** Not today, or only under a condition: "stop it tomorrow". "Stop looking for a plan for tomorrow" says which one. */
+const NOT_NOW = "(?:if (?!possible|you (?:can|don't))|(?<!\\bfor )(?:tomorrow|later|tonight|next (?:week|month)|not (?:yet|now|today)))\\b";
+/** The same words, asking, telling or saying not to: "don't stop looking…", "have you stopped looking…?" In a test they ended the search. */
+const NO_STOP = new RegExp(`\\b(?:don't|do not|never|didn't|did not|won't|wouldn't|shouldn't|no need to|not|without) (?:\\w+ ){0,3}?${STOPPING}|\\b(?:why|when|how come|what if|what happens (?:if|when))(?: \\w+){0,3}? ${STOPPING}|\\b(?:did|have|are) you (?:\\w+ ){0,3}?${STOPPING}|\\b(?:is|was|has) (?:it|the|my|that)\\b[^.?!]{0,80}\\b(?:stopped|cancel{1,2}ed|ended)\\b|\\bwho (?:\\w+ )?${STOPPING}|\\bif (?:you|i|we|it) (?:\\w+ )?${STOPPING}|\\bwould it\\b[^.?!]{0,40}\\b${STOPPING}|(?<!\\bi )\\b(?:said|says|told (?:me|you|us)|asked (?:me|you|us))(?: to)? ${STOPPING}|\\b${STOPPING}[^.?!]*\\b${NOT_NOW}|\\b(?:should|shall) (?:i|we) (?:\\w+ )?${STOPPING}`);
 /** `loosely`: "stop looking at me" too. That is enough only when the Hive is named, or a model called for it. */
 const saysStop = (m: string, loosely: boolean): boolean => !NO_STOP.test(m) && [STOP, STOP_THIS, STOP_OFFER, TAKE_DOWN, STOP_IT, ...(loosely ? [STOP_ANY] : [])].some((r) => r.test(m));
 
@@ -111,7 +113,9 @@ const ASKING_FIRST = "^(?:(?:hey|hi|so|and|ok|okay|but|beezilla)[ ,]+)*";
 /** They ask BeeZilla something; they don't tell it to go and look. */
 const ASKS_ONLY = new RegExp(
   `\\b(?:is|are|isn't|aren't|was) there\\b|\\bthere (?:must|has to|should|might|could) be\\b|(?<!\\b(?:see|check|look|out) )\\bif there(?:'s| is| are)\\b|\\bknow(?: of)? (?:me |us )?(?:a |an |any |some )?(?:much |even )?${BETTER}` +
-  `|\\bshow (?:me |us )|${ASKING_FIRST}(?:how|where|when|why|who|what|which|do|does|did|have|has|could i|can i|should i)\\b`,
+  `|\\bshow (?:me |us )|${ASKING_FIRST}(?:how|where|when|why|who|what|which|do|does|did|have|has)\\b` +
+  // "Will I ever find…?", "Is it hard to find…?", "My boss told me to find…": nobody told BeeZilla to go.
+  `|${ASKING_FIRST}(?:is|are|am|was|will|would|could|can|should|shall|might)\\b(?! (?:you|someone|somebody|anyone|anybody|beezilla|the hive)\\b)|\\b(?:wants|told (?:me|us)|asked (?:me|us)|asks (?:me|us)|expects (?:me|us)|tried|trying|managed) to (?:find|look|search|get)\\b`,
 );
 const TELLS_IT_TO = "\\b(?:find|look for|search for|hunt for|look into|get) (?:me |us |out )?(?:if there(?:'s| is) )?(?:a |an |any |some )?(?:much |even )?" + BETTER +
   "|\\b(?:look|ask|search|check|go|try)\\b[^.?!]{0,60}\\b(?:the|your|our) hive\\b";
@@ -308,7 +312,7 @@ const START = "(?:(?:oh|um+|uh+|well|hmm+|ok|okay|alright|right|so|beezilla|hey)
 const YES = new RegExp(`^${START}(?:yes|yeah|yep|yup|sure|ok|okay|absolutely|definitely|of course|please do|go ahead|go for it|do it|do that|approve(?:d| it| that| this)?|i approve|sounds good|that's fine|fine|fine by me|i agree|agreed|say yes|let's do it)(?=$|[ ,.!:;-])`);
 /** A no to this question: "no", "please don't", "I don't want it", "don't buy it". "Don't make slides" and "No picture, a 3D model" are about other work. */
 const DO_IT = "(?:do|get|buy|take|offer|sell|swap|trade|pay|send|put|share|accept|spend)";
-const NO = new RegExp(`^${START}(?:no thanks|no thank you|no way|no need(?: for (?:it|that|this))?|no|nope|nah|not interested|not really|not (?:this|that)(?: one| time)?|(?:please )?(?:don't|do not|never)(?: ${DO_IT}(?: (?:it|that|this|them|that one|this one))?)?|decline(?:d| it| that)?|reject(?: it| that)?|refuse|say no|i'd rather not|rather not|i don't (?:want|need|like)(?: (?:it|that|this|them|one|any|that one|this one|to ${DO_IT}\\b[^,.!?;:]{0,40}|to))?|skip (?:it|that|this))` +
+const NO = new RegExp(`^${START}(?:no thanks|no thank you|no way|no need(?: for (?:it|that|this))?|no(?:,? no)*|nope|nah|not interested|not really|not (?:this|that)(?: one| time)?|(?:please )?(?:don't|do not|never)(?: ${DO_IT}(?: (?:it|that|this|them|that one|this one))?)?|decline(?:d| it| that)?|reject(?: it| that)?|refuse|say no|i'd rather not|rather not|i don't (?:want|need|like)(?: (?:it|that|this|them|one|any|that one|this one|to ${DO_IT}\\b[^,.!?;:]{0,40}|to))?|skip (?:it|that|this)(?: one)?|(?:leave|forget|drop) (?:it|that|this)|(?:i'll )?pass(?: on (?:it|that|this))?|better not|not worth it|(?:absolutely|definitely|certainly|of course|surely) not)` +
   "(?=$|[,.!:;)]|\\s*[–—-]\\s|\\s+(?:please|thanks|thank you|beezilla|for me|at all|sorry|today|really|it's|that's|i|too)\\b)");
 /** And behind it something else for BeeZilla to do: then the message is about that. */
 const AN_ORDER = /^(?:(?:but|and|just|please|instead|rather|then|so|can you|could you|will you|would you|you can|let's|i want|i need|i'd like|we need) )*(?:make|draw|write|create|show|tell|give|send|find|look|search|get|use|try|change|add|put|plan|help|explain|translate|summari[sz]e|fix|check|read|open|start|design|build|edit|list|compare|calculate|remind|call|book|schedule|turn|convert|prepare|finish|continue|do|sing|record|animate|print|rewrite|save)\b|\binstead\b/;
@@ -338,15 +342,17 @@ export function onlyWaits(message: string): boolean {
 
 const THAT_ONE = "(?:that one|this one|it|that|this|them)";
 /** A yes by itself. */
-const A_YES = new RegExp(`^(?:yes|yeah|yep|yup|sure|absolutely|definitely|of course|please do|go ahead|go for it|do ${THAT_ONE}|(?:get|take|buy|offer|sell|swap|make|send)(?: me| us)? ${THAT_ONE}|put it up|i approve|approved?(?: ${THAT_ONE})?|sounds good|i agree|agreed|say yes|let's do (?:it|that)|let's go|you (?:can|may)|i want (?:it|that)|i'd (?:like|love) (?:it|that)|i would like (?:it|that))(?![\\p{L}\\p{N}'])`, "u");
+const A_YES = new RegExp(`^(?:yes|yeah|yep|yup|sure(?: thing)?|absolutely|definitely|of course|please do|go ahead|go for it|do ${THAT_ONE}|(?:get|take|buy|offer|sell|swap|make|send)(?: me| us)? ${THAT_ONE}|put it up|i approve|approved?(?: ${THAT_ONE})?|sounds (?:good|great|perfect)|go on then|that works|works for me|by all means|i agree|agreed|say yes|let's (?:do|get|take|buy) ${THAT_ONE}|i'll (?:take|have|buy) ${THAT_ONE}|let's go|you (?:can|may)|i want (?:it|that)|i'd (?:like|love) (?:it|that)|i would like (?:it|that))(?![\\p{L}\\p{N}'])`, "u");
 /** What may stand beside one without making it something else: a thank you, a little word. */
-const BESIDE = /^(?:ok|okay|alright|oh|um+|uh+|well|hmm+|so|beezilla|hey|please|thanks|thank you|for me|for us|then|now|that's (?:fine|ok|okay|good|great)|it's (?:fine|ok|okay)|fine(?: by me| with me)?|great|perfect)(?![\p{L}\p{N}'])/u;
+const BESIDE = /^(?:ok|okay|alright|oh|um+|uh+|well|hmm+|so|beezilla|hey|please|pls|thanks(?: a lot| so much)?|thank you(?: (?:so|very) much)?|for me|for us|then|now|why not|i do(?=\s*(?:$|[,.!;]))|very good|that's (?:fine|ok|okay|good|great)(?: by me| with me)?|it's (?:fine|ok|okay)|fine(?: by me| with me)?|great|perfect)(?![\p{L}\p{N}'])/u;
 /** "The invoices one" says which they mean, when those are words of the question. "The free one" and "the other one" are other ones. */
 const THE_ONE = /^(?:to )?(?:the|that|this) ([^,.!?;:]{1,40}?) one(?![\p{L}\p{N}'])/u;
 /** Said alone, these are a yes to a question. "Ok thanks" may just as well be a goodbye, and "that's okay" a no thank you. */
 const JUST_THAT = /^(?:ok|okay|alright|that's fine|fine(?: by me| with me)?|great|perfect)(?:[ ,.!]+(?:then|please|beezilla))*[ .!]*$/;
-/** The price, said back: "yes, for 40 is fine". */
-const PRICE = /^(?:(?:for|pay) )?(?:the )?(\d[\d,.]*\d|\d)(?: honey drops?| drops?)?(?: is (?:fine|ok|okay|good|alright))?(?![\p{L}\p{N}'])/u;
+/** Money, a share or less of it: “yes, for $40” and “yes, -10” are about something else than 40 Honey Drops. */
+const MONEY = /[$€£¥%]|(?<![\p{L}\p{N}])[-−]\d/u;
+/** The price, said back: "yes, for 40 is fine". "40 photos" is none. */
+const PRICE = /^(?:(?:for|pay) )?(?:the )?(\d[\d,.]*\d|\d)(?: honey drops?| drops?)?(?: is (?:fine|ok|okay|good|alright))?(?![\p{L}\p{N}']|\s+(?!(?:please|pls|thanks|thank|then|for|now|ok|okay|on|honey|it's|that's|go|sure|yes|great|perfect|fine)\b)[\p{L}])/u;
 /**
  * Words that change what is agreed, or say nothing about which one. A stranger can put any word in the name of what they sell: "Yes, for 5
  * Honey Drops" paid 40 for “Product photos in 5 steps”, and "I want it for free" paid 40 for “Stress-free product photos”.
@@ -363,10 +369,11 @@ const CHANGES_IT = new Set((
  * in it, or with a number that isn't the price.
  */
 export function whatTheySaid(message: string, title = "", honey?: number): "yes" | "no" | null {
-  const m = plain(message);
+  // "Yes, why not?" asks nothing.
+  const m = plain(message).replace(/^((?:yes|yeah|yep|sure|ok|okay)\b[^?]{0,20}) why not\?[ .!]*$/, "$1");
   if (/^(?:(?:👍|👌|✅)(?:\p{Emoji_Modifier}|\uFE0F|\s)*)+$/u.test(m)) return "yes";
   if (/^(?:(?:👎|❌)(?:\p{Emoji_Modifier}|\uFE0F|\s)*)+$/u.test(m)) return "no";
-  if (!m || m.length > 200 || m.includes("?") || NOT_A_NO.test(m)) return null;
+  if (!m || m.length > 200 || m.includes("?") || MONEY.test(m) || NOT_A_NO.test(m)) return null;
   const no = PLAIN_NO.exec(m);
   if (LATER.test(m) && (!no || NO_BUT_LATER.test(m.slice(no[0].length)))) return null;
   const said = NO.exec(m);
@@ -382,7 +389,7 @@ export function whatTheySaid(message: string, title = "", honey?: number): "yes"
     if (!rest) return yes ? "yes" : null;
     const go = A_YES.exec(rest)?.[0];
     const price = yes ? PRICE.exec(rest) : null;
-    if (price && Number(price[1]!.replace(/[,.]/g, "")) !== honey) return null;
+    if (price && Number(price[1]!.replace(/[,.](?=\d{3}(?!\d))/g, "")) !== honey) return null;
     // After the yes, words of the question's own title: "yes, offer my newsletter recipe".
     const word = yes ? /^[\p{L}\p{N}']+/u.exec(rest)?.[0] : undefined;
     const part = go ?? price?.[0] ?? BESIDE.exec(rest)?.[0] ?? which(rest) ?? (word && known.has(bare(word)) ? word : undefined);
@@ -391,8 +398,13 @@ export function whatTheySaid(message: string, title = "", honey?: number): "yes"
     rest = rest.slice(part.length);
   }
 }
+/** "Yes, sell it" to a question about buying is about something else, and so is "yes, buy it" to one about offering. */
+const OTHER_WAY: Partial<Record<Ask["category"], RegExp>> = { spend_honey: /\b(?:sell|offer|swap|make|send)\b/, take_free: /\b(?:sell|offer|swap|make|send)\b/, offer: /\b(?:buy|get|take|swap|make)\b/, swap: /\b(?:buy|sell)\b/ };
 /** The same, to this very question: at its price, and "for free" only when it is. */
-const saidTo = (ask: Ask, message: string): "yes" | "no" | null => whatTheySaid(message, ask.title, ask.category === "take_free" ? 0 : ask.honey || undefined);
+const saidTo = (ask: Ask, message: string): "yes" | "no" | null => {
+  const said = whatTheySaid(message, ask.title, ask.category === "take_free" ? 0 : ask.honey || undefined);
+  return said === "yes" && OTHER_WAY[ask.category]?.test(` ${bare(message)} `.replace(` ${bare(ask.title)} `, " ")) ? null : said;
+};
 /** Worth a look at what waits for them. */
 const soundsLikeAnAnswer = (m: string): boolean => YES.test(m) || NO.test(m) || LATER.test(m) || whatTheySaid(m) !== null;
 
@@ -404,18 +416,36 @@ const JUST_ASKING = new Set("shall should may can could would do does is are wil
 const DOES_IT: Partial<Record<Ask["category"], string>> = {
   spend_honey: "get take buy pay", take_free: "get take", offer: "offer put up sell", ask_hive: "look ask search put up", look_web: "look search web", swap: "swap trade give", do_work: "make", set_up: "set up", security_check: "check",
 };
+const ownWords = (asks: readonly Ask[]): Set<string> => new Set(asks.flatMap((a) => [...bare(a.title).split(" "), ...(DOES_IT[a.category] ?? "").split(" ")]));
 const questionsIn = (text: string): string[] => text.split(/(?<=[?!.…])/).filter((s) => s.includes("?") && /[\p{L}\p{N}]/u.test(s));
 function justAsks(question: string, asks: readonly Ask[]): boolean {
   if (asks.some((a) => [a.title, a.why, ...a.leaves.map((l) => l.text)].some((t) => holds(t, question)))) return true;
-  const own = new Set(asks.flatMap((a) => [...bare(a.title).split(" "), ...(DOES_IT[a.category] ?? "").split(" ")]));
+  // "Or shall I say no?", "Would you like me to drop it?": a yes to that isn't one to this.
+  if (/\b(?:not|never|no|don't|drop (?:it|that|this|them))\b/.test(question.replace(/\b(?:yes or no|no or yes|or not)\b/g, ""))) return false;
+  const own = ownWords(asks);
   return bare(question).replace(/\b(?:or not|what do you think|let me know)\b/g, "").split(" ").every((w) => !w || JUST_ASKING.has(w) || own.has(w));
 }
+/** What stands behind the title of a question, the last time it is there. */
+function behind(ask: Ask, lastReply: string): string {
+  const text = lastReply.replace(/\s+/g, " "), words = [...text.matchAll(/[\p{L}\p{N}]+/gu)], title = bare(ask.title).split(" ");
+  for (let i = words.length - title.length; i >= 0; i -= 1) if (title.every((w, k) => words[i + k]![0].toLowerCase() === w)) { const x = words[i + title.length - 1]!; return text.slice(x.index + x[0].length); }
+  return "";
+}
+/**
+ * Is it asked there, or only spoken of? "That can wait. “I found … Shall I get it?” stays on the page." has the whole question in it, and an "ok"
+ * to that paid 40 Honey Drops in a test: there the sentence goes on behind it. A title that asks nothing by itself needs a question behind it.
+ */
+function isAsked(ask: Ask, lastReply: string): boolean {
+  const rest = behind(ask, lastReply), next = /^[^\p{L}\p{N}]*([^.?!]*)([.?!]|$)/u.exec(rest)!;
+  if (next[2] !== "?" && /^\p{Ll}/u.test(next[1]!) && !/^(?:yes or no|ok)\b/.test(next[1]!)) return false;
+  return ask.title.includes("?") || /^[^\p{L}\p{N}?]*\?/u.test(rest) || questionsIn(rest).length > 0;
+}
+/** "I can write the letter to Tom now", "Say yes and I'll send it to Tom": asked without a question mark, and a yes may be to that. */
+const PROPOSES = /\b(?:i can|i could|i'll|i will|i'd|want me to|let me know|tell me|say (?:yes|the word|so))\b(?!')[^.?!]*?\b(make|draw|write|create|send|find|look|search|plan|translate|summari[sz]e|draft|design|build|edit|change|add|book|schedule|call|remind|prepare|finish|record|animate|print|rewrite|drop|sell|offer|buy)\b/;
 /** What BeeZilla asked behind this question that isn't about it: "… Shall I get it? And shall I put your market list in a table now?" A yes is to that. */
 function askedAfter(ask: Ask, lastReply: string): string[] {
-  const text = plain(lastReply), words = [...text.matchAll(/[\p{L}\p{N}]+/gu)], title = bare(ask.title).split(" ");
-  let end = 0;
-  for (let i = words.length - title.length; i >= 0 && !end; i -= 1) if (title.every((w, k) => words[i + k]![0] === w)) { const x = words[i + title.length - 1]!; end = x.index + x[0].length; }
-  return questionsIn(text.slice(end)).filter((q) => !justAsks(q, [ask]));
+  const text = plain(behind(ask, lastReply)), own = ownWords([ask]);
+  return [...questionsIn(text).filter((q) => !justAsks(q, [ask])), ...text.split(/(?<=[?!.…])/).filter((x) => !x.includes("?") && !own.has(PROPOSES.exec(x)?.[1] ?? "") && PROPOSES.test(x))];
 }
 
 export type Which = { ask: Ask } | { none: "not_asked" | "which_one" | "other_question"; asks: Ask[] };
@@ -427,6 +457,7 @@ export function whichAsk(asks: readonly Ask[], message: string, lastReply: strin
   const last = String(lastReply ?? "");
   const shown = last.includes("?") ? asks.filter((a) => holds(last, a.title)) : [];
   if (!shown.length) return { none: "not_asked", asks: [...asks] };
+  if (!shown.some((a) => isAsked(a, last))) return { none: "other_question", asks: shown };
   const after = shown.length === 1 ? askedAfter(shown[0]!, last) : [];
   if (shown.length === 1 && !after.length) return { ask: shown[0]! };
   // A word that stands in the other question too names neither.
@@ -531,7 +562,7 @@ export async function doTheHive(
   }
   if (action === "stop") {
     const m = polite(plain(turn.message));
-    if (NO_STOP.test(m)) return { message: "use_the_hive (stop): nothing was stopped, because they didn't tell you to: they ask about it, or want it to go on. Answer what they asked. To see what is going on there, use action status.", errorCode: "not_told" };
+    if (NO_STOP.test(m)) return { message: "use_the_hive (stop): nothing was stopped, because they didn't tell you to do it now: they ask about it, or want it to go on, or stopped later. Answer what they asked. To see what is going on there, use action status.", errorCode: "not_told" };
     const on = await does.onNowForTalk(sql, userId);
     let it = whatToStop(on, turn.message, String(args.what ?? ""), String(turn.lastReply ?? ""));
     // Their words didn't say stop so that code could hear it, and don't name it either: then they are asked, whatever the model made of them.
@@ -567,7 +598,7 @@ export async function doTheHive(
       return which.none === "which_one"
         ? { message: `use_the_hive (answer): nothing was answered, because it isn't clear which question they meant. Ask them, with the titles.\n${questionBlock(which.asks)}`, errorCode: "which_one" }
         : which.none === "other_question"
-        ? { message: `use_the_hive (answer): nothing was answered, because you asked them something else after this question, and their ${said} is to that. Do as they said there. This one is still open: put it to them in a reply of its own.\n${questionBlock(which.asks.slice(0, 1))}`, errorCode: "other_question" }
+        ? { message: `use_the_hive (answer): nothing was answered, because you asked them something else after this question, or only spoke of it, and their ${said} is to that. Do as they said there. This one is still open: put it to them in a reply of its own.\n${questionBlock(which.asks.slice(0, 1))}`, errorCode: "other_question" }
         : { message: `use_the_hive (answer): nothing was answered, because your last reply didn't put a waiting question to them. Put this one to them now, with its title and its words exactly, and ask yes or no.\n${questionBlock(which.asks.slice(0, 1))}`, errorCode: "not_asked" };
     }
     if (said === "yes") {

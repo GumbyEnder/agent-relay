@@ -255,6 +255,8 @@ const SHORT = "Cut it out with the eraser, slowly, then look at it again in the 
   for (const title of ["Turn a PDF into a Word file", "Turn a Word file into a PDF", "A C# style guide", "A C++ style guide"]) { model.next.set("card", [JSON.stringify({ topic: "other", title, body: title + ".", tags: [] })]); await post(turned, { side: "need", words: title }); }
   check("so are a PDF into Word and Word into a PDF, and C# and C++", (await A.goalsOf(sql, turned, ["on"])).length === 4, (await A.goalsOf(sql, turned)).map((g) => [g.title, g.outcome]));
   await say("The poster for the gym", ["poster", "gym"]);
+  const stall = { side: "need" as const, topic: "planning" as const, body: "I need a plan.", tags: ["market", "stall", "plan"] };
+  check("a plan for a stall in winter isn't one for a stall in summer", !A.sameNeed({ ...stall, title: "A plan for a market stall in winter" }, { ...stall, title: "A plan for a market stall in summer" }));
   check("the same said again is one", (await A.goalsOf(sql, BEA, ["on"])).length === 4);
   // Written down twice at the same moment (two windows, a press that came twice).
   await A.addGoal(sql, BEA, { side: "need", topic: "other", title: "A poster for the gym", body: "I need a poster for the gym.", tags: ["poster", "gym"], why: "", fromYou: true, limits: { honey: null, free: true, swap: null }, state: "on" });
@@ -301,11 +303,13 @@ const SHORT = "Cut it out with the eraser, slowly, then look at it again in the 
 // ── names made of everyday words, and names in a title ───────────────────
 {
   const { namesIn, maybeNames } = await import("../src/lib/buzzy/privacyFirst");
-  const NAMES = ["late invoices from Jack Miller", "a reminder for Mark Taylor and Rose Walker", "a card for Frank Baker's shop", "a sign for Miller & Cook", "late invoices from Miller since March", "Jack Miller still owes us for March", "Late Invoice Reminders For Jack Miller"];
+  const NAMES = ["late invoices from Jack Miller", "a reminder for Mark Taylor and Rose Walker", "a card for Frank Baker's shop", "a sign for Miller & Cook", "late invoices from Miller since March", "Jack Miller still owes us for March", "Late Invoice Reminders For Jack Miller", "Mrs Baker cancelled twice"];
   const NONE = ["Cut thin vinyl on my Cricut without tearing it", "Open it in Canva, press Save, then Print", "Use a Mason jar for the flowers", "Mark Day 1 in the calendar", "Black & White photos for the menu", "Salt & Pepper shakers", "the May Sale poster", "Art Price List For Galleries", "Mark the price on each tag", "a Kindle cover for a short story", "in the Golden Hour before sunset", "Hope this helps"];
   check("a name made of everyday words is a name", NAMES.every((s) => namesIn(s).length), NAMES.filter((s) => !namesIn(s).length));
   check("and a machine, a button or a colour isn't", NONE.every((s) => !namesIn(s).length), NONE.map((s) => [s, namesIn(s)]).filter(([, n]) => n!.length));
   check("where nobody can tell, that is said", maybeNames("Compare Baxter Prices").includes("Baxter") && !maybeNames("Check the prices").length);
+  const begins = ["Baxter still owes for March.", "Miller hasn't paid since March", "Smith's bill is open", "Rose always pays late"], work = ["Pick five dishes that are in season", "Mark the ones that are sold out", "Bill the client at the end of the month", "Hope it goes well", "Print it on my Epson"];
+  check("so is a name a sentence begins with", begins.every((s) => maybeNames(s).length) && work.every((s) => !maybeNames(s).length), [begins.filter((s) => !maybeNames(s).length), work.filter((s) => maybeNames(s).length)]);
 
   await freshPasses();
   const waits: number[] = [];
@@ -323,7 +327,12 @@ const SHORT = "Cut it out with the eraser, slowly, then look at it again in the 
   model.next.set("card", [JSON.stringify({ topic: "business", title: "Late Invoice Reminders For Baxter", body: "I need a better way to remind Baxter about late invoices, friendly at first.", tags: ["invoices", "baxter"] })]);
   model.next.set("without", Array(4).fill(JSON.stringify({ text: "I need a better way to remind a customer about late invoices, friendly at first." })));
   await post(TIA, { side: "need", words: "a better way to remind Baxter about late invoices" });
+  const LOW = await person("tia_3", "Tia Holm");
+  model.next.set("card", [JSON.stringify({ topic: "business", title: "Late invoice reminders for baxter", body: "I need a better way to remind a customer, friendly at first.", tags: ["invoices", "baxters"] })]);
+  model.next.set("without", Array(4).fill(JSON.stringify({ text: "Friendly reminders about late invoices" })));
+  await post(LOW, { side: "need", words: "a better way to remind Baxter about late invoices" });
   model.next.delete("without");
+  check("nor in small letters", !/baxter/i.test(JSON.stringify((await A.goalsOf(sql, LOW)).map((g) => [g.title, g.body, g.tags]))), await A.goalsOf(sql, LOW));
   await round(TIA);
   const up = await sql<{ title: string; tags: unknown }>`SELECT title, tags FROM hive_cards WHERE title ILIKE '%late invoice%' ORDER BY id DESC`;
   check("a name noticed in the text doesn't stay in a title With Capitals", up.length > 0 && !/baxter/i.test(JSON.stringify(up)), up);
@@ -343,6 +352,9 @@ const SHORT = "Cut it out with the eraser, slowly, then look at it again in the 
   const out = await post(VIK, { side: "have", words: "clean product photos with a phone" });
   await round(VIK);
   check("told to say one step differently, the model leaves it out: then it isn't offered", out.status === 409 && !(await A.goalsOf(sql, VIK)).length, out.body);
+  const fewer = METHOD.split("\n").filter((l) => !l.startsWith("1. ")).map((l) => l.replace(/^(\d)\./, (_all, d: string) => `${Number(d) - 1}.`)).join("\n") + "\n- The colours look right.";
+  model.next.set("method", [named, fewer]);
+  check("nor when it numbers them anew and adds a line somewhere else", (await post(VIK, { side: "have", words: "clean product photos with a phone" })).status === 409);
   model.next.set("method", [named, named]);
   const why = await post(VIK, { side: "have", words: "clean product photos with a phone" });
   model.next.delete("method");
