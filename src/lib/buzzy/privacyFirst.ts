@@ -14,6 +14,8 @@
  *     "I live at"). One of those is enough (SURE).
  *   - Other words need somebody they are about (I, my, my son), and words of work (client, invoice,
  *     flyer) weigh against them (WORDS, and the sums in `sort`).
+ *   - Most private things are said without a word for them ("she packed her things"). Signs of it are
+ *     added up, and one word of work takes them away again (SIGNS).
  *   - When it stays unclear, private wins. Being wrong that way costs a title or a note; being wrong
  *     the other way makes a record of somebody's life.
  * No model and no network: it runs on every message. Long text is read in short pieces, so that no
@@ -95,6 +97,7 @@ const MY_KIN = `\\b${MY} (?:(?!own\\b)[a-z-]+ ){0,2}?(?:${KIN})\\b`;
 const SOMEONE = `(?:${KIN}|friend|best friend|partner|coworker|co-worker|colleague|boss|manager|assistant|employee|neighbou?r|roommate|flatmate|client|customer|tenant|landlord|student|teacher|buddy|mate|guys?|amie?|amig[oa]|jefe|jefa|chef|patron|collegue)`;
 
 const ILLNESS = any(
+  "hot fl(?:u|a)sh(?:es)?|on the spectrum|tremors?|weed|edibles|drug test|palpitations|incontinen\\w+|constipat\\w+|diarrh?oea|cramps|hangover|erections?|erectile|stds|warts|lice|bipolar|tinnitus|vertigo|sciatica|hernia|eczema|psoriasis|acne|shingles|period pain|ovulat\\w+|menstrua\\w+|morning sickness|antihistamines?|paracetamol|aspirin|vapes?|vaping",
   "diabet[ei][cs]?|diabetics?|cancers?|tumou?rs?|leuk(?:a)?emia|lymphoma|melanoma|chemo(?:therapy)?|radiotherapy|asthma|asthmatic|epilep(?:sy|tic)|seizures?|stroke|migraines?|dementia|alzheimer'?s|parkinson'?s|multiple sclerosis|lupus|crohn'?s|colitis|ibs|arthritis|fibromyalgia|endometriosis|pcos|menopause|thyroid|hypertension|blood (?:pressure|sugar|tests?|type|clots?)|cholesterol|anemi[ac]|hiv|aids|hepatitis|herpes|chlamydia|std|sti|covid|pneumonia|kidney|liver|miscarriages?|abortions?|ivf|infertil\\w+|fertility|pregnan(?:t|cy)|postpartum|vasectomy|iud|birth control",
   "depress(?:ion|ed)|anxiety|anx(?:ie|ei)ty|panic attacks?|bipolar|schizo\\w+|ptsd|ocd|adhd|add diagnosis|autis(?:m|tic)|asperger'?s|eating disorder|anorexi[ac]|bulimi[ac]|suicid\\w+|self[- ]harm\\w*|psychosis|psychiatr\\w+|therap(?:y|ist)s?|counsell?or|insomnia|burn(?:ed|t)?[- ]?out|addict(?:ion|ed)?|alcoholi(?:c|sm)|rehab|detox|overdos\\w+|sober|sobriety|relaps\\w+|withdrawals?",
   "surger(?:y|ies)|biopsy|mri|x-?ray|ultrasound|colonoscopy|mammogram|diagnos\\w+|symptoms?|prescriptions?|medications?|meds|antidepressants?|antibiotics?|painkillers?|insulin|inhaler|chronic pain|disabilit(?:y|ies)|wheelchair|hearing aids?|prosthe\\w+|allerg(?:y|ies)|dialysis|transplant|hospital(?:i[sz]ed)?|a&e|the er|emergency room|my doctor|gp|dermatologist|cardiologist|oncologist|gyn(?:a?e)?cologist|rash|fever|nausea|dizz(?:y|iness)|vomit\\w*|hemorrhoids|haemorrhoids|ulcers?",
@@ -108,21 +111,23 @@ const PARTY = "(?:republican|democrat|conservative|liberal|labour|tory|green|soc
 const LEANING = "(?:gay|lesbian|bi|bisexual|queer|trans|transgender|non-?binary|asexual|pansexual|homo|lesbienne|lesbiana|bisexuel(?:le)?|homosexual|homosexuel(?:le)?)";
 const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)";
 const DATE = `(?:\\d{1,2}(?:st|nd|rd|th|er)?(?: of| de)?[ -]${MONTH}|${MONTH} \\d{1,2}(?:st|nd|rd|th)?|\\d{1,4}[/.-]\\d{1,2}[/.-]\\d{1,4})`;
-const ID = "(?:ssn|social security|social insurance|national insurance|passport|driver'?s? licen[cs]e|driving licen[cs]e|licen[cs]e (?:number|no)|health card|medicare|tax id|national id|id (?:number|card)|sin number|nino|numero de securite sociale|passeport|carte d'identite|dni|pasaporte)";
+const ID = "(?:ssn|insurance number|social security|social insurance|national insurance|passport|driver'?s? licen[cs]e|driving licen[cs]e|licen[cs]e (?:number|no)|health card|medicare|tax id|national id|id (?:number|card)|sin number|nino|national number|numero de securite sociale|passeport|carte d'identite|dni|pasaporte)";
 
 /** Said like this, it is about somebody's life, whatever else is in the sentence. */
 const SURE: ReadonlyArray<[PrivateTopic, string[]]> = [
   ["secret", [
     // Naming a password is work ("the password field"); giving one is not.
     "\\b(?:password|passcode|pass ?phrase|passwd|pwd|pin(?: code| number)?|(?:alarm|door|gate|entry|safe|garage|security|access|lock) code|api key|secret key|access token|recovery (?:phrase|key)|seed phrase|mot de passe|contrasena|clave)\\b(?: (?:for|to|of|on|at|de|du|del|pour) [^.!?:=]{1,40}?)?(?: is| was|'s|:| =| es| est|=)[ ]{0,2}(?!(?:broken|wrong|too|not|required|missing|hidden|case|short|long|weak|strong|the|a|an|on|in|at|to|for|from|set|stored|saved|expired|invalid|optional|shown|never|always|also|now|only|visible|used|being|working|incorrect|good|bad|important|where|what|how|why|under|empty|needed|sent|there|here|safe)\\b)[^\\s]{3,}",
+    "\\bcode (?:for|to) (?:\\w+ ){0,2}(?:banking|bank|phone|account|laptop|card) (?:is |: ?)?[a-z]{0,3}\\d{3,}", "\\blog ?in (?:as|with) \\S{2,40} (?:with|and|/) \\S*\\d",
     "\\b(?:sk|pk|ghp|gho|ghs|xox[abp]|akia|bz1|bzd1?)[-_][a-z0-9_-]{8,}", "\\bakia[0-9a-z]{12,}\\b", "-----begin [a-z0-9 ]{0,20}private key",
     `\\b(?:code|combination|codigo) (?:for|to|of|de|del|du) (?:the |my |our |la |el )?(?:${any("gate|door|alarm|house|safe|building|garage|lockbox|flat|puerta|porte|casa")}) (?:is |es |est )?\\d{3,}`,
+    "\\b(?:wi-?fi|safe|vault|lock|alarm)(?: is|:) {0,2}(?=[^\\s]*\\d)[a-z0-9-]{4,}",
     "\\b(?:keys?|spare key) (?:is|are) (?:under|behind|in|inside|hidden|on top)\\b",
   ]],
   ["identity", [
     `\\b(?:my|his|her|their|our|mi|mon|ma) (?:[a-z]+ ){0,1}(?:${ID})\\b`, `\\b${ID}(?: number| no)?(?: is|:|,)? {0,2}[a-z]{0,3}\\d{4,}`,
     "(?<![\\d.-])\\d{3}[- ]\\d{2}[- ]\\d{4}(?![\\d-])",
-    `\\b(?:born|nee?|naci|date of birth|birthdate|birthday|dob|d\\.o\\.b|date de naissance|fecha de nacimiento)\\b[^.!?]{0,20}?${DATE}`, "\\bmy (?:date of birth|birthdate|dob|birthday)\\b", "\\bma date de naissance\\b", "\\bmi fecha de nacimiento\\b",
+    `\\b(?:born|nee?|naci|date of birth|birthdate|birthday|dob|d\\.o\\.b|date de naissance|fecha de nacimiento)\\b[^.!?]{0,20}?${DATE}`, "\\bmy (?:date of birth|birthdate|dob|birthday)\\b", "\\bma date de naissance\\b", "\\bmaiden name (?:is|was)\\b", "\\b(?:she|he) was born in \\d{4}\\b", "\\bmi fecha de nacimiento\\b",
     `\\bi was born (?:in|on)\\b`,
   ]],
   ["health", [
@@ -144,6 +149,7 @@ const SURE: ReadonlyArray<[PrivateTopic, string[]]> = [
     `\\b(?:estoy|tengo|me siento|sufro|padezco|tuve|esta|tiene|me han)(?: \\w+){0,3} (?:${any("embarazada|enferm[oa]|deprimid[oa]|ansiedad|depresion|cancer|diabetes|diagnosticad\\w+|vih|un aborto|asma|epilepsia|dolor(?:es)?|alcoholic[oa]|hospital")})\\b`, "\\bme (?:diagnosticaron|operan|operaron|duele\\w*|hospitalizaron|recetaron)\\b", "\\bno puedo dormir\\b", "\\bmis? (?:medic[oa]|psicolog[oa]|psiquiatra|pastillas|medicacion|embarazo|depresion|ansiedad|cancer|operacion|regla)\\b",
   ]],
   ["family", [
+    `\\blost (?:his|her|their|my|our) (?:${KIN})\\b`, `\\bwhose (?:${KIN}) (?:has |just )?(?:died|passed|is dying|left)\\b`, "\\bmy (?:\\w+ )?ex\\b(?! (?:libris|client|employer))",
     `\\b(?:tell|told|telling|say to|to) the (?:kids|children)\\b[^.!?]{0,30}(?:we're|divorc|separat|died|moving|cancer)`,
     `\\b(?:we're|we are|i'm|im|i am|getting|got|filing for|filed for|after (?:my|our|the)|since (?:my|our|the)|going through (?:a|an|my|our|the)(?: \\w+)?|want a|my|our|been) (?:divorc(?:e|ed|ing)|separat(?:ed|ing|ion)|custody|break-?up|marriage)\\b(?! (?:firm|law|lawyers?|coach|attorney|practice|client|blog|site|counsell?or'?s? (?:site|logo)))`,
     `${MY_KIN}(?:'s)?(?: and i)?(?: \\w+){0,4} (?:${any("died|dying|dead|death|passed(?: away)?|funeral|eulogy|divorc\\w*|separat\\w+|custody|hates? me|won't (?:talk|speak|answer|call|eat|go|sign)|(?:hasn't|haven't|not) sp(?:oken|eaking)|cut me off|left (?:me|us|when)|prison|jail|suspended|expelled|bullied|bullying|snuck|sneak\\w*|fight(?:ing)?|argu\\w+|fought|abus\\w+|hit me|yell\\w*|drunk|furious|angry with me|borrowed|cheat\\w*|anniversary|wedding|birthday")})\\b`,
@@ -169,7 +175,7 @@ const SURE: ReadonlyArray<[PrivateTopic, string[]]> = [
     "\\b(?:my|our) (?:home |new |house |street |mailing |personal |full )?address(?: is|:| =)", "\\b(?:i|we)(?:'ve)? (?:\\w+ ){0,1}live (?:at|on|in|alone|by myself|near|next to|across|above|behind|with)\\b", "\\bi live\\b(?= (?:\\w+ ){0,3}(?:street|lane|road|alone))", "\\bwhere i live\\b", "\\bliving (?:alone|by myself)\\b",
     `\\b(?:house|flat|apartment|place|home) (?:is|will be|'ll be|sits|stands|would be) (?:\\w+ )?empty\\b`, "\\b(?:nobody|no one|noone|no-one)(?:'s| is|'ll be| will be)? (?:\\w+ ){0,1}(?:home|in|at (?:home|our|my|the) (?:place|house|flat)?|there)\\b", "\\bhome alone\\b", "\\balone (?:at home|in the house|until)\\b",
     "\\bwe(?:'re| are|'ll be| will be|'re going)(?: \\w+){0,1} (?:away|out of town|on (?:holiday|vacation)) (?:from|until|till|for|next|this|all)\\b", "\\bi(?:'?m| am|'ll be| will be)(?: \\w+){0,1} (?:away|out of town) (?:from|until|till|for|next|this|all)\\b", "\\b(?:to|at|outside|near) my (?:new |old )?(?:flat|apartment|house|home|door)\\b(?! (?:page|screen|office|business|depot))", "\\bmy (?:kids|son|daughter|children)(?: \\w+){0,2} walks? home\\b",
-    "\\b(?:i|we)(?: just)? moved (?:in|to|into|out)\\b(?! (?:to )?(?:the |a )?(?:new )?(?:office|shop|template|server|host|platform|version))", "\\bmy (?:neighbou?rs?|landlord|landlady|roommates?|flatmates?|street|neighbou?rhood)\\b(?! (?:is a client|runs|owns|wants a (?:logo|flyer|sign)))", "\\b(?:the )?spare key\\b",
+    "\\b(?:i|we)(?: just)? moved (?:in|to|into|out)\\b(?! (?:to )?(?:the |a )?(?:new )?(?:office|shop|template|server|host|platform|version))", "\\bmy (?:neighbou?rs?|landlady|roommates?|flatmates?|street|neighbou?rhood)\\b(?! (?:is a client|runs|owns|wants a (?:logo|flyer|sign)))", "\\b(?:the )?spare key\\b",
     "\\bj'habite\\b", "\\bmon adresse\\b", "\\bchez moi\\b", "\\b(?:vivo (?:en|sol[oa]|con)|mi direccion|mi casa (?:esta|estara))\\b", "\\bla casa (?:esta|estara) (?:vacia|sola)\\b", "\\bla maison (?:est|sera) vide\\b",
   ]],
   ["love", [
@@ -180,7 +186,7 @@ const SURE: ReadonlyArray<[PrivateTopic, string[]]> = [
   ]],
   ["law", [
     `\\b(?:i|we|he|she|they)(?:'ve|'m|'s|m)?(?: (?:was|were|got|have|been|being|am|just|almost|nearly|is|are|getting)){0,3} (?:charged with|arrested|sued|convicted|indicted|deported|evicted|fined|subpoenaed|detained|sentenced|caught (?:stealing|shoplifting|speeding|driving)|pulled over)\\b`,
-    "\\b(?:suing|sued|sue|charging|prosecut\\w+|deport(?:ing)?|evict(?:ing)?|press(?:ing)? charges against|report me to|blackmail\\w*|stalking|harass(?:ing|ed)?) (?:me|us)\\b", "\\breport(?:ing)? me\\b", "\\b(?:i'?m|i am|we're|she's|he's|they're|is|was) (?:\\w+ )?(?:undocumented|on (?:probation|parole|bail)|an illegal|here illegally|seeking asylum|an? (?:asylum seeker|refugee|felon|ex-con))\\b", "\\b(?:got|get|a|have|my|his|her) (?:a )?(?:dui|dwi|criminal record|restraining order|summons|felony|court date|arrest record)\\b(?! (?:lawyers?|attorneys?|firm|law|page|template|form))", "\\brestraining order\\b(?= (?:against|on))",
+    "\\b(?:suing|sued|sue|charging|prosecut\\w+|deport(?:ing)?|evict(?:ing)?|press(?:ing)? charges against|report me to|blackmail\\w*|stalking|harass(?:ing|ed)?) (?:me|us)\\b", "\\breport(?:ing)? me\\b", "\\b(?:i'?m|i am|we're|she's|he's|they're|is|was) (?:\\w+ )?(?:undocumented|on (?:probation|parole|bail)|an illegal|here illegally|seeking asylum|an? (?:asylum seeker|refugee|felon|ex-con))\\b", "\\b(?:got|get|a|have|my|his|her) (?:a )?(?:dui|dwi|criminal record|restraining order|summons|felony|court date|arrest record)\\b(?! (?:lawyers?|attorneys?|firm|law|page|template|form))", "\\brestraining order\\b(?= (?:against|on))", "\\bankle (?:monitor|tag|bracelet)\\b",
     "\\bmy (?:\\w+ )?(?:probation|parole|bail|visa|green card|immigration|asylum|residency|citizenship|work permit|criminal record|court (?:date|case|hearing)|hearing is|lawyer|solicitor|public defender|arrest|conviction|trial is|plea)\\b(?! (?:client|page|template))",
     "\\bi(?:'ve|ve)?(?: \\w+){0,2} (?:stole|shoplifted|lied (?:on|to the|about)|forged|faked|embezzled|drove drunk|(?:didn't|did not|never|haven't) (?:declared?|report(?:ed)?|pa(?:y|id)) (?:\\w+ ){0,4}(?:tax(?:es)?|income|cash|it)|hit (?:a|someone) (?:and|with)|broke the law|cheated on my taxes|t(?:ook|ake) (?:money|cash) from|been (?:working|paid) (?:off the books|under the table|illegally))\\b", "\\bplead(?:ing)? (?:not )?guilty\\b", "\\b(?:the )?(?:police|cops|ice|fbi) (?:want|wants|came|called|are|is|took|showed|stopped|searched|questioned|have|keep)\\b(?: \\w+){0,4} (?:me|us|my|our)\\b", "\\bwithout (?:a|my) (?:licen[cs]e|work permit|papers)\\b",
     "\\b(?:sans[- ]papiers|garde a vue|titre de sejour|mon avocate?|mon proces|no tengo papeles|sin papeles|mi abogad[oa]|me detuvieron|me arrestaron|me han denunciado|me denunciaron|mi (?:visado|juicio)|ma condamnation)\\b", "\\bj'ai (?:ete arretee?|vole|menti)\\b", "\\bla police (?:m'|me |veut me)",
@@ -217,9 +223,61 @@ const MADE = any(
 );
 /** Words of doing business. */
 const TRADE = any(
-  "clients?|customers?|business(?:es)?|compan(?:y|ies)|shops?|stores?|brands?|suppliers?|vendors?|agency|agencies|startups?|firms?|bakery|bakeries|salons?|garage|cafes?|restaurants?|studios?|gyms?|clinics?|practice|pharmacy|charity|nonprofit|marketing|sales|sells?|selling|launch(?:ing)?|products?|wholesale|retail|contractors?|freelanc\\w+|audience|readers|subscribers|patients|attendees|members'?|conference|trade show|deliverables?|b2b|kpis?|revenue|per hour|hourly|designers?|photographers?|realtor|plumb(?:er|ing)|catering|landscaping|runs a|run a|owns a|own a|nurses?|dentist|churches|project",
+  "does the books|front desk|list of jobs|clients?|customers?|business(?:es)?|compan(?:y|ies)|shops?|stores?|brands?|suppliers?|vendors?|agency|agencies|startups?|firms?|bakery|bakeries|salons?|garage|cafes?|restaurants?|studios?|gyms?|clinics?|practice|pharmacy|charity|nonprofit|marketing|sales|sells?|selling|launch(?:ing)?|products?|wholesale|retail|contractors?|freelanc\\w+|audience|readers|subscribers|patients|attendees|members'?|conference|trade show|deliverables?|b2b|kpis?|revenue|per hour|hourly|designers?|photographers?|realtor|plumb(?:er|ing)|catering|landscaping|runs a|run a|owns a|own a|nurses?|dentist|churches|project",
   "clientes?|clientas?|empresas?|negocios?|tiendas?|entreprises?|magasin|restaurante?s?|farmacia|clinica|pharmacie",
 );
+/** Words of any desk: they say what a sentence is about when no client and no flyer is in it. */
+const DESK = any(
+  "meetings?|agenda|files?|folders?|layouts?|versions?|e-?mails?|inbox|drafts?|drawings?|measurements|budgets?|deadlines?|schedules?|servers?|buttons?|excel|word doc|pdf|fonts?|colou?rs?|headlines?|contracts?|orders?|shipping|stock|inventory|pricing|prices?|proofs?|prototypes?|features?|bugs?|tooltip|report|data|numbers|column|table|sheets?|print(?:er|ing)?|ink|installer|tools|materials|warranty|org chart|jobs?|interview questions|bookkeep\\w+|payroll|receipts?|vat|sales tax|tax return|scene|poem|characters?|plot|essay|recipe|playlist|wallpaper|tutorial|definition|sentence|paragraph|wording|typos?|spelling|workshop|warehouse|showroom|office space|van|crew|shift|suppliers?|instructions|manual|link|domain|hosting|database|api|screen|search results",
+  "fichiers?|reunion|delai|commande|tableau|document|texte|couleur|archivos?|hoja|reunion|plazo|pedido|documento|texto|dos paginas|version|color|precio|prix",
+);
+/**
+ * Most private things are said without the word for them: "she packed her things while I was at work".
+ * These are the signs of it. Each says little by itself ("he" is also the client), so they are added up,
+ * and any word of work counts against them.
+ */
+const SIGNS: ReadonlyArray<[PrivateTopic, number, string]> = [
+  // Kept from others: whatever it is, it is not ours to write down.
+  ["family", 1.5, any(
+    "(?:nobody|no one|noone) (?:else )?(?:knows|has noticed|noticed|can know|must know|believes me)|(?:haven't|have not|havent|never|didn't|can't|cannot|couldn't|don't want to) (?:\\w+ ){0,1}(?:told|tell) (?:anyone|anybody|him|her|them|my \\w+)|(?:don't|dont|do not|please don't) (?:ever )?tell (?:anyone|my|him|her)|(?:if|when|before|until) (?:they|he|she|anyone|someone) finds? out|hiding (?:it|this|that) from|kept it (?:a )?secret|say it out loud|between (?:you and me|us)|behind (?:my|his|her) back",
+    "personne ne (?:le )?sait|n'ose pas (?:le )?(?:dire|parler)|ne le dis a personne|sans le dire|nadie (?:lo )?sabe|no se lo he (?:dicho|contado)|no (?:se )?lo digas|a escondidas",
+  )],
+  ["family", 1, any(
+    "i'?m? ?(?:am )?(?:so |really |very |just |too )?(?:scared|afraid|ashamed|guilty|lonely|terrified|heartbroken|devastated|embarrassed|jealous|grieving|miserable|desperate|exhausted all the time|worried sick|falling apart|at my wits' end|not coping|losing hope)|scares me|i (?:regret|resent|cried|cry|sobbed|broke down|blame myself|can't cope|can't forgive|can't stop thinking|don't recogni[sz]e myself|feel (?:guilty|ashamed|trapped|alone|lonely|sick about|awful|like a failure|betrayed|invisible))|(?:crying|tears)|miss (?:him|her|them|you)|hates? (?:me|him|her)|heartbreak|breaks my heart|can't (?:take|do) (?:it|this) any ?more",
+    "j'ai (?:peur|honte)|je (?:pleure|culpabilise|regrette)|me manque|tengo miedo|me da (?:miedo|verguenza)|no puedo (?:mas|dejar de llorar)|llor(?:o|ar|ando)|me siento (?:sol[oa]|culpable)|extrano a|lo echo de menos|la echo de menos",
+  )],
+  // People leaving, coming back, hurting each other
+  ["family", 1, any(
+    "(?:moved|moving|walked|kicked|threw|storm\\w+) (?:me |him |her )?out|packed (?:her|his|my|their) (?:things|bags|stuff)|(?:left|leave|leaving|hit|hits|slapped|pushed|threatened|screamed at|yelled at|shouted at|blocked|betrayed|lied to|forgave|forgive) (?:me|him|her|us)|(?:took|take|taking|see|lose|losing) (?:away )?(?:my |the |our )?(?:kids|children|boys|girls|baby)|the (?:kids|children|boys|girls|baby|twins|dog and)|my (?:youngest|oldest|eldest|firstborn|little one|middle one|late|own (?:kids|flesh))|(?:sent|sends) home from school|(?:back|away) from school|after school|bedtime|raising (?:him|her|them)|single (?:mom|mum|dad|mother|father|parent)|having (?:children|kids|a baby)|isn't (?:coming|mine)|(?:doesn't|don't|didn't) recogni[sz]e (?:me|us)|every (?:second|other) weekend|stopped talking|my own flesh|a stranger|raised (?:him|her|them)|want another one|won't speak|don't speak|not speaking|hasn't called|stopped calling|father died|mother died|(?:dad|mom|mum|gran|grandpa|grandma|nan) (?:fell|is|was|has|can't|won't|keeps|isn't|died|needs)|passed away|funeral|the (?:ashes|coffin|grave|will)|cemetery|stay with (?:him|her) for|for the (?:kids|children)'?s? sake|because of the (?:children|kids)|foster|social (?:services|worker)|estranged|he drinks|she drinks|drinking again|care home|nursing home",
+    "partie? avec|quittee?|les (?:enfants|petits)|m'a (?:quittee?|frappee?|menti)|los ninos|se fue|me (?:dejo|pego|grito|mintio)|esta en la carcel|hermano|hermana|a l'ecole",
+  )],
+  ["love", 1, any(
+    "(?:only|just|stay|still) (?:want to be |be )?friends|swiped|freeze every time|have a thing for|like someone|likes me|hotel|(?:texts|texted|texting|messaged|calls|called) me (?:at|late|every night|drunk|again)|(?:messages|texts|pictures|photos|perfume|lipstick) (?:on|from) (?:his|her|another)|another (?:woman|man|girl|guy)|other woman|(?:she|he)'s (?:engaged|married|taken|not into me)|(?:i'?m|we're|we are|i am) (?:\\w+ )?(?:engaged|married|getting married|single|on a break)|on a break|cheating|(?:don't|doesn't|didn't|no longer|still|never) love (?:me|him|her|each other)|i love (?:him|her)|love (?:him|her) (?:any ?more|back)|slept (?:with|together|over|on the sofa)|sleeps? in (?:separate|another|the spare)|been with (?:anyone|someone|him|her|a (?:man|woman))|virgin|kissed|kiss|went over|came over|spent the night|stayed the night|hook(?:ed)? up|our first (?:date|kiss|night)|marry (?:me|him|her)|feelings for|flirt\\w*|naked|nudes?|intima(?:te|cy)|attracted to|moving in together",
+    "m'a trompee?|me engano|por otr[oa]|une autre femme|un autre homme|je l'aime|la amo|lo amo|beso|embrassee?",
+  )],
+  ["health", 1, any(
+    "results (?:came|are|come) (?:back|in)|calories?|weigh myself|a donor|my system|nerves|(?:off|away|in) for (?:treatment|tests|an operation|a scan)|treatments?|lie down|the pain|test (?:is|was|came) (?:back )?(?:positive|negative)|palpitations|period is late|diet(?:ing)?|feel (?:huge|fat|ugly|dizzy|faint)|in remission|hospital bed|carer|respite|appetite|came back (?:positive|negative|clear|abnormal)|tested positive|the (?:doctors?|nurses?|specialist|consultant|surgeon|midwife|gp|hospital|clinic) (?:says?|said|thinks?|told|wants?|gave|found|called|won't|can't|put|keeps)|(?:doctor|hospital|hospice|ward|icu|er|intensive care|ambulance|waiting room|chemo|dialysis)|(?:can't|cant|couldn't|haven't|don't|stopped|stop|barely|hardly) (?:\\w+ )?(?:sleep|slept|sleeping|eat|eaten|eating|left the bed|left the house|get up|breathe|feel my)|throw(?:ing)? up|bleed(?:ing)?|blood|pee|poop|my periods?|(?:the|my) pill|taking (?:them|my|the) ?(?:pills|meds|tablets)?|stopped taking|side effects?|(?:shake|shaking|trembling)|\\d+ (?:kilos|pounds|kg|lbs)|pass(?:ed)? out|faint(?:ed|ing)?|collapsed|lump|swollen|it (?:hurts|burns|itches|aches)(?! to (?:see|watch|look))|hurts when|(?:months|weeks) to live|six months, maybe|forget(?:ting)? (?:words|names|things)|(?:born|came) (?:at \\d+ weeks|early|premature)|\\d+ weeks (?:along|pregnant)|(?:days|weeks|months|years) (?:clean|sober|without a (?:drink|cigarette))|had a drink|a drink since|drink(?:ing)? (?:every|at|alone|again|too)|hungover|high again|using again|smok(?:e|ing) again|hurting myself|panic|nightmares|voices|flashbacks|binge\\w*|purg(?:e|ing)|scars|limp|crutches|walker|stairlift|catheter|stoma|puberty|testosterone|estrogen|hormones|memory is going|waking up at|up all night|wheelchair",
+    "resultats? (?:de|du)|test est (?:positif|negatif)|medecin|hopital|je bois|je ne (?:dors|mange) plus|saigne|vomi\\w*|ca fait mal|sin (?:comer|dormir|beber|fumar)|no (?:duermo|como)|sangr\\w+|me duele|resultados|bebo|hopital|clinique m'a",
+  )],
+  ["health", 1, "is it (?:normal|bad|dangerous) (?:to|if|that|when)|is it (?:safe|ok|okay) (?:to (?:take|drink|eat|sleep|stop|mix|have)|if|that)|should i (?:be worried|see (?:a|someone)|go to the)|does it hurt|what happens if i (?:stop|don't|keep)|how long after"],
+  ["law", 1, any(
+    "let me out|locked up|inside for|hold (?:a|the|his) bag|after (?:two|three|four|a few) (?:beers|drinks)|alcohol|officers?|the cops|police|took (?:my|his|her) (?:statement|phone|passport|fingerprints)|the border|ankle monitor|tag on my|electronic tag|parole|custod\\w+|(?:drove|drive|driving) (?:off|away|drunk|without)|got caught|they caught (?:me|him|her)|get(?:ting)? caught|in trouble|(?:signed|faked|copied) (?:his|her|their) (?:name|signature)|asking questions|lied (?:to|about|on)|stole|steal(?:ing)?|hit a (?:parked|car|cyclist|dog)|court|judge|jury|witness|testify|the hearing|bailiffs?|warrant|papers (?:ran|run) out|overstay\\w*|deport\\w*|cash in hand|under the table|off the books|confess\\w*|i did it|cell",
+    "prison|carcel|garde a vue|la police|policia|juicio|juez|tribunal|sans permis|sin permiso",
+  )],
+  ["money_trouble", 1, any(
+    "skip (?:\\w+ )?bills?|bills? (?:can|do) i skip|nowhere to (?:go|live|sleep)|who else to ask|the bank said no|(?:hundred|dollars|euros|pounds|quid|\\d) left (?:and|until|till|for)|cut(?:ting)? off (?:our|my|the) (?:electricity|power|gas|water|heating|phone|internet)|(?:electricity|power|gas|water|heating) (?:was |got |is |has been )?(?:cut|shut|turned) off|gambl\\w+|(?:lost|bet) (?:it|everything|all of it) (?:all )?(?:on|at)|loan shark|pawn\\w*|borrow(?:ed|ing)? (?:money|from (?:my|a|him|her))|put aside|to get through the month|end of the month|can't afford|cant afford|skip(?:ping|ped)? meals|school lunch|food stamps|sleep(?:ing)? in (?:my|the|our) car|on the street|sofa surfing|shelter|repossess\\w*|bailiffs|final notice|payday|lost (?:my|his|her) job|let me go|got fired|no work since|welfare|unemployment|i'm broke|minimum payment",
+    "coupe l'electricite|fin du mois|decouvert|fin de mes|(?:me|nos) cortaron|la luz|pedir ayuda|sin trabajo|perdi (?:mi|el) (?:trabajo|empleo)|prestado",
+  )],
+  ["home", 1, any(
+    "drops? (?:them|him|her) (?:off )?at|nobody's in|behind the bin|the school bus|on my own|by myself (?:all|at|in|until)|(?:doesn't|don't|won't|never|not|isn't) lock(?:ed)?|unlocked|left open|back (?:window|door)|side door|front door|alone in the (?:house|flat)|in the house|the house|my bedroom|our (?:street|building|neighbou?rhood|house|flat|place)|get back at|nobody's (?:home|in)|out all (?:night|week|day)|away all (?:week|weekend)|follow(?:s|ed|ing) me home|knows where i live|outside my (?:house|window|door)",
+    "vivo sol[oa]|puerta de atras|no cierra|la casa|chez (?:nous|moi)|la porte|ferme mal|seule? a la maison",
+  )],
+  ["religion", 1, "god|pray(?:s|ed|ing|er|ers)?|church|mosque|synagogue|temple|the priest|the pastor|the imam|the rabbi|sinn?(?:ed|er|ful)?|heaven|hell|cremat\\w+|a sin|disown\\w*|eat pork|blessing|marry us|holy|faith|soul|messe|dieu|dios|misa|iglesia"],
+  ["politics", 1, "voted|which way i vote\\w*|vote for|the government|the regime|petition|candidate|door to door|protest\\w*|the march|the rally|activist|the party meeting|watching (?:people|me|us)|the war|refugees|the union|strike|elections?|gobierno|gouvernement|votado?"],
+  // When: a life goes on at night and on Sundays
+  ["family", 0.5, "last night|tonight|at night|every (?:night|evening|morning)|\\d ?am\\b|yesterday|(?:on|since|last) (?:friday|saturday|sunday)|christmas|for years|since (?:june|july|then|he|she|the)|any ?more|hier|dimanche|tous les soirs|anoche|ayer|cada noche"],
+  ["family", 0.5, "he|she|him|her|his|hers|elle|il|lui|ella|lo|la"],
+];
 /** "Write…", "Make…": somebody asks for a thing, first word. */
 const ORDER = "^\\W*(?:please |pls |can you |can u |could you |now )?(?:write|make|design|draft|create|build|translate|outline|summari[sz]e|redesign|redo|compare|explain|generate|prepare|put|add|fix|find|draw|set|turn|give|describe|list|research|edit|ecris|faites|fais|prepare|traduis|haz|escribe|disena|necesito un|necesito una)\\b";
 
@@ -229,6 +287,9 @@ const WORDS_RE = WORDS.map(([topic, p]) => [topic, word(p)] as const);
 const NOT_THAT_RE = word(NOT_THAT);
 const MADE_RE = word(MADE);
 const TRADE_RE = word(TRADE);
+const PERSON_RE = word("he|she|him|her");
+const DESK_RE = word(DESK);
+const SIGNS_RE = SIGNS.map(([topic, weight, p]) => [topic, weight, word(p)] as const);
 const ORDER_RE = new RegExp(ORDER);
 const MY_KIN_RE = new RegExp(MY_KIN + "|(?<!(?:a|the|every|busy|new|for|soccer) )(?<![a-z'])(?:mom|mum|dad|grandma|grandpa|granny|nana)(?:'s)?(?= (?:is|was|has|had|keeps|won't|can't|wants|died|moved|called|needs|and i|dementia|cancer|moved|getting|just|got|still|never|always|thinks|said))");
 const SELF_RE = new RegExp(`(?<![a-z0-9'])(?:${I}|me|my|mine|myself|us|our|ours|je|j'\\w+|moi|mon|ma|mes|yo|mi|mis|me|soy|estoy|tengo)(?![a-z0-9'])`);
@@ -264,6 +325,31 @@ function sort(s: string, near: boolean): PrivateFind[] {
       const m = first(re, plain);
       if (m) out.push({ topic, words: m });
     }
+  }
+  if (!out.length && !some) {
+    let sum = (self ? 0.5 : near ? 0.25 : 0) - against - count(DESK_RE, plain);
+    let best: { topic: PrivateTopic; words: string; weight: number } | null = null;
+    const someone = first(PERSON_RE, plain);
+    // A plain question about an illness or the police, with no work in it: nobody says who it is for.
+    if (sum > -1) for (const [topic, re] of WORDS_RE) {
+      const m = first(re, plain);
+      if (!m || /^symptoms?$/.test(m)) continue;
+      const weight = topic === "health" ? 1.5 : 1;
+      sum += weight + (s.includes("?") ? 0.5 : 0);
+      best = { topic, words: m, weight };
+      break;
+    }
+    const already = best?.topic;
+    if (sum > -2) for (const [topic, weight, re] of SIGNS_RE) {
+      if (topic === already) continue;
+      const m = first(re, plain);
+      if (!m) continue;
+      sum += weight >= 1 && count(re, plain) > 1 ? weight * 1.5 : weight;
+      if (!best || weight > best.weight) best = { topic, words: m, weight };
+    }
+    // Somebody and them, and not one word of work: unclear, so private.
+    if (self && someone && sum >= 1 && (!best || best.weight < 1)) best = { topic: "family", words: someone, weight: 1.5 };
+    if (best && best.weight >= 1 && sum >= (best.weight === 1.5 && someone ? 1 : 1.5)) out.push({ topic: best.topic, words: best.words });
   }
   return out;
 }
