@@ -90,7 +90,7 @@ export async function readModelPrefs(sql: Sql, userId: string): Promise<ModelPre
       from bz_usage
       where user_id = ${userId}
         and scope = 'inference' and status = 'ok'
-        and code in ('ask_bzilla', 'ask_agent')
+        and code in ('ask_bzilla', 'ask_agent', 'advocate')
         and created_at >= date_trunc('month', now())
     ) completions
   `) as Array<{ usd: unknown; unpriced: unknown }>;

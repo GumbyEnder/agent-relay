@@ -46,6 +46,15 @@ export function withLlmOverride<T>(o: LlmOverride | null | undefined, fn: () => 
   return o && o.baseUrl && o.apiKey ? overrideStore.run(o, fn) : fn();
 }
 
+/**
+ * Run fn on exactly this key, or with null on the deployment's, whatever turn it was started from.
+ * For work BeeZilla does by itself (advocateShare.ts): withLlmOverride(null, …) leaves an outer key in
+ * place, so work woken by one person's turn would have run on that person's key.
+ */
+export function onlyOnKey<T>(o: LlmOverride | null, fn: () => Promise<T>): Promise<T> {
+  return overrideStore.run((o && o.baseUrl && o.apiKey ? o : undefined) as LlmOverride, fn);
+}
+
 /** True while the current turn is running on the person's own key. */
 export function usingOwnKey(): boolean {
   return !!overrideStore.getStore();
