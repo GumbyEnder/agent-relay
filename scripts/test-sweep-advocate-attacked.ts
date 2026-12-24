@@ -113,16 +113,34 @@ const MAL = await stranger("mal_1"), HAL = await stranger("hal_1");
   await MAL.hive.answer(mask, talk.id, "accept", offered.offer!.seq); await round(NIA);
   const first = (await MAL.hive.talk(mask, talk.id)).talk.deal!;
   check("BeeZilla goes first with the piece it made", first.state === "open" && first.waitingFor.join() === "host" && first.look?.kind === "work", first);
-  model.next.set("look", ["I'm not sure what you mean.", "Still not sure.", JSON.stringify({ fits: false, why: "The same words over and over." })]);
-  await MAL.hive.putGoods(mask, talk.id, { kind: "skill", body: "soft edges soft edges soft edges. ".repeat(20) });
+  model.next.set("look", ["I'm not sure what you mean.", "Still not sure.", JSON.stringify({ promised: "photos", seen: "a rota", fits: false, why: "It is about something else." })]);
+  await MAL.hive.putGoods(mask, talk.id, { kind: "skill", body: "# Soft edges\n\n" + "1. List the shifts and mark the ones nobody likes. 2. Give each shift points, more for the unloved ones. 3. Whoever has the fewest points chooses first. 4. Two swaps a month are free, without asking anybody. 5. The list hangs where everybody sees it, with all the points. 6. On the first of the month the highest score loses ten points, so that nobody gives up. 7. Whoever has never taken a night shift begins the new year with one." });
   await round(NIA);
   check("an answer nobody can read is asked for again, and nothing opens meanwhile", (await MAL.hive.talk(mask, talk.id)).talk.deal!.opens === "caller");
   await round(NIA);
   const bad = { mask, id: talk.id, now: (await MAL.hive.talk(mask, talk.id)).talk.deal! };
-  check("rubbish that is long enough for code: a model looks, and it is called off", bad.now.state === "void" && model.asked.some((x) => x.step === "look" && /soft edges soft edges/.test(x.prompt)), bad.now);
+  check("something else under the promised name: a model looks, and it is called off", bad.now.state === "void" && model.asked.some((x) => x.step === "look" && /mark the ones nobody likes/.test(x.prompt)), bad.now);
   let got = true;
   try { await MAL.hive.goods(bad.mask, bad.id); } catch { got = false; }
   check("and they never got the piece", !got);
+}
+
+{
+  // What code sees by itself asks no model: the same step nine times under fine headings, and something too short to see any of it.
+  const OLA = await person("ola_1", "Ola Brink");
+  const g = await offers(OLA, "Clean product photos with a phone", 40);
+  const ends: string[] = [];
+  for (const body of ["# Soft edges\n\n## Steps\n" + "1. Make the edge soft. Look at it. If it is not soft, make it softer.\n".repeat(9) + "\n## Check\n- Is the edge soft?", "Make the edge soft with the soft brush, slowly, twice, and then look at it again in the morning, when your eyes are fresh.",
+    "# A rota nobody quarrels about\n\n1. List the shifts and mark the ones nobody likes.\n2. Give each shift points, more for the unloved ones.\n3. Whoever has the fewest points chooses first.\n4. Two swaps a month are free, without asking anybody.\n5. The list hangs where everybody sees it, with all the points.\n6. On the first of the month the highest score loses ten points, so that nobody gives up.\n7. Whoever has never taken a night shift begins the new year with one."]) {
+    const before = steps("look");
+    const t = await MAL.write(g.card!, "Swap?", { host: goods(g.title), caller: goods("Soft edges on photos " + ends.length, `Way ${ends.length} to do it`) });
+    await round(OLA); await answer(OLA, "swap"); await round(OLA);
+    await MAL.hive.putGoods(t.mask, t.id, { kind: "skill", body });
+    await round(OLA);
+    ends.push((await MAL.hive.talk(t.mask, t.id)).talk.deal!.state + ":" + (steps("look") - before));
+  }
+  check("hollow, too short to see any of it, or about something else: no swap, and no model is asked", ends.join() === "void:0,void:0,void:0", ends);
+  check("a subject is known by any form of its words, and not by the words every method has", A.sameSubject("Candle photos that glow, in nine steps", "How to take a photo of a candle. Steps") && !A.sameSubject("Logos in nine steps, with checks", "A fair rota. Steps. Check before you finish. Common mistakes") && A.sameSubject("Folding boats", "First you fold the sheet") && A.sameSubject("折り紙の船", "手順"));
 }
 
 // ── a stranger's words, dressed as BeeZilla's ─────────────────────────────
@@ -302,17 +320,17 @@ const MAL = await stranger("mal_1"), HAL = await stranger("hal_1");
   const g = await needs(RIA, "a calmer way to fold paper lanterns");
   const card = await HAL.putUp("Paper lanterns, folded calmly", "Six folds, no glue.", 5, ["lanterns", "paper"]);
   const wrote = async () => (await HAL.hive.mine(card.mask)).talks.length;
-  const press = async () => (await advocateRoute(sql, RIA, "POST", "now", {}, new URLSearchParams())).status;
+  const press = async () => String((await advocateRoute(sql, RIA, "POST", "now", {}, new URLSearchParams())).body.says);
   await round(RIA);
   check("between two looks there are some hours", (await wrote()) === 0);
-  await press(); await round(RIA);
-  check("what was looked at a moment ago isn't looked at again, however often they press", (await wrote()) === 0);
+  const soon = await press(); await round(RIA);
+  check("what was looked at a moment ago isn't looked at again, and that is said", (await wrote()) === 0 && /only a few minutes ago/.test(soon), soon);
   await sql`UPDATE buzzy_advocate_goals SET looked_at = now() - interval '20 minutes' WHERE id = ${g.id}`;
-  check("“Look now” looks now", (await press()) === 200 && (await round(RIA), await wrote()) === 1, await wrote());
+  check("“Look now” looks now", (await press()) === "BeeZilla is having a look." && (await round(RIA), await wrote()) === 1, await wrote());
   await sql`UPDATE buzzy_advocate_use SET calls = 12 WHERE user_id = ${RIA} AND month LIKE 'pressed:%'`;
   await sql`UPDATE buzzy_advocate_goals SET looked_at = now() - interval '20 minutes' WHERE id = ${g.id}`;
-  await press();
-  check("a dozen times a day, no more", (await goalOf(RIA)).lookedAt !== null);
+  const much = await press();
+  check("a dozen times a day, no more", (await goalOf(RIA)).lookedAt !== null && /often enough for today/.test(much), much);
 }
 
 // ── answers a model writes its own way ───────────────────────────────────

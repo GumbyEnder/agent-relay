@@ -628,15 +628,18 @@ export class Hive {
    *
    * Said once for each two that are alike. A need and a have of one's own are alike when they are the two halves of
    * one wish, so those are never held against each other. `side`: of the card this is, or is about, when it's one's own.
+   * `gets`: what would come in. The same method for a rota and for photos is two good deals and not one twice.
    */
-  twice(titles, { is, talk, side } = {}) {
+  twice(titles, { is, talk, side, gets } = {}) {
     const s = this.home.state();
+    // Not one word in common. "A lighthouse, drawn flat" and "A drawing of a lighthouse" may well be the same.
+    const another = (theirs) => gets && theirs && ![...tellingWords(gets)].some((w) => tellingWords(theirs).has(w));
     const same = (list) => list.some((a) => a && titles.some((b) => b && alike(a, b)));
     const halves = (card) => side && s.cards[card] && s.cards[card].side !== side;
-    const cards = Object.entries(s.cards).filter(([id, c]) => id !== is && id !== s.talks[talk]?.card && c.up !== false && !halves(id) && same([c.title, c.swap])).map(([id, c]) => [id, `your card “${c.title}” (${id})`]);
+    const cards = Object.entries(s.cards).filter(([id, c]) => id !== is && id !== s.talks[talk]?.card && c.up !== false && !halves(id) && !another(c.side === "need" ? c.title : c.swap) && same([c.title, c.swap])).map(([id, c]) => [id, `your card “${c.title}” (${id})`]);
     // Handing the same thing to two people who both want it is what a card that offers something is for.
     const sells = (card) => side === "have" && card === s.talks[talk]?.card;
-    const talks = Object.entries(s.talks).filter(([id, t]) => id !== talk && !t.over && !sells(t.card) && this.thing(id) !== is && same([...(halves(t.card) ? [] : [t.title]), ...(t.terms ?? [])])).map(([id]) => [this.thing(id), `the talk ${id}`]);
+    const talks = Object.entries(s.talks).filter(([id, t]) => id !== talk && !t.over && !sells(t.card) && this.thing(id) !== is && !another(t.gets) && same([...(halves(t.card) ? [] : [t.title]), ...(t.terms ?? [])])).map(([id]) => [this.thing(id), `the talk ${id}`]);
     const all = [...cards, ...talks].map(([id, say]) => ({ pair: [is, id].sort(), say })).filter(({ pair }) => !(s.pointed ?? []).some((p) => p[0] === pair[0] && p[1] === pair[1])).slice(0, 4);
     return all.length ? { pairs: all.map((x) => x.pair), say: `You may be making the same deal twice: this is a lot like ${listed(all.map((x) => x.say))}. If it's the same exchange, go on with one and close the other.` } : undefined;
   }
@@ -886,7 +889,7 @@ export class Hive {
     const terms = t.deal?.offer ?? t.offer?.offer;
     const mine = t.deal?.offer[t.you];
     this.mark(t.id, {
-      over: t.status === "closed" || t.status === "done", terms: terms ? [terms.host, terms.caller].flatMap((p) => (p.goods ? [p.goods.title] : [])) : [],
+      over: t.status === "closed" || t.status === "done", terms: terms ? [terms.host, terms.caller].flatMap((p) => (p.goods ? [p.goods.title] : [])) : [], gets: terms?.[other(t.you)].goods?.title ?? null,
       owes: t.deal?.state === "open" && t.deal.waitingFor.includes(t.you) && mine.honey ? mine.honey : 0,
     });
   }
@@ -1013,7 +1016,7 @@ export class Hive {
     if (honey && side === "need") this.canPay(honey);
     const fresh = `new card: ${title}`;
     return this.gated(side === "need" ? "ask_hive" : "offer", words, about, async () => {
-      const send = { side, kind, topic, title, body, tags, terms: { free, honey, swap: in_exchange_for }, days };
+      const send = { side, kind, topic, title, body, tags, terms: { free, honey: honey || null, swap: in_exchange_for }, days };
       const card = await this.once(send, async (mask) => (await this.call("GET", "/mine", undefined, mask)).card,
         async (mask) => (await this.call("POST", "/cards", { pass: await this.take(PER_CARD), card: send }, mask)).card,
         (s, mask, c) => {
@@ -1023,7 +1026,7 @@ export class Hive {
         });
       this.home.log("put up a card", { card: card.id, as: card.by, title: card.title });
       return { card: card.id, as: card.by, until: card.until };
-    }, { ask: `May I ${side === "need" ? "ask" : "offer"} on the Hive, ${how}: “${title}”?`, own: {}, twice: this.twice([title, in_exchange_for], { is: fresh, side }) });
+    }, { ask: `May I ${side === "need" ? "ask" : "offer"} on the Hive, ${how}: “${title}”?`, own: {}, twice: this.twice([title, in_exchange_for], { is: fresh, side, gets: side === "need" ? title : in_exchange_for }) });
   }
   /**
    * Sends something new under a mask of its own, once. The mask is written down first: when the
@@ -1097,7 +1100,7 @@ export class Hive {
   /** What the person is asked about these terms, and as which kind of thing. */
   step(offer, you) {
     const [give, get] = [offer[you], offer[other(you)]];
-    return { deal: { give, get }, action: give.honey ? "spend_honey" : get.nothing || get.honey ? "offer" : give.nothing ? "take_free" : "swap", ask: askTerms(give, get), honey: give.honey ?? 0, titles: [give, get].flatMap((p) => (p.goods ? [p.goods.title] : [])) };
+    return { deal: { give, get }, action: give.honey ? "spend_honey" : get.nothing || get.honey ? "offer" : give.nothing ? "take_free" : "swap", ask: askTerms(give, get), honey: give.honey ?? 0, titles: [give, get].flatMap((p) => (p.goods ? [p.goods.title] : [])), gets: get.goods?.title ?? null };
   }
 
   write({ card, say, ...what }) {
@@ -1106,7 +1109,7 @@ export class Hive {
     const offer = Object.keys(what).length ? this.terms("caller", what) : undefined;
     const words = [say, offer && partWords(offer.caller), offer && `in return: ${partWords(offer.host)}`].filter(Boolean).join("\n");
     const title = s.titles[card] ?? "a card";
-    const { action, titles, ...step } = offer ? this.step(offer, "caller") : { action: "write", titles: [], ask: `May I write to the card “${title}”, without your name?` };
+    const { action, titles, gets, ...step } = offer ? this.step(offer, "caller") : { action: "write", titles: [], gets: null, ask: `May I write to the card “${title}”, without your name?` };
     return this.gated(action, words, `${title} (${card})`, async () => {
       const send = { card, say, ...(offer ? { offer } : {}) };
       const talk = await this.once(send,
@@ -1116,7 +1119,7 @@ export class Hive {
       this.hear(talk, [{ seq: 1, from: talk.you, kind: offer ? "offer" : "say", say }]);
       this.home.log("wrote to a card", { talk: talk.id, about: title, said: say });
       return this.view(talk, this.maskOf(talk.id));
-    }, { ...step, own: { card }, twice: this.twice([s.titles[card], ...titles], { is: card }) });
+    }, { ...step, own: { card }, twice: this.twice([s.titles[card], ...titles], { is: card, gets }) });
   }
 
   async read({ talk, all = false }) {
@@ -1147,8 +1150,8 @@ export class Hive {
     const { talk: t } = await this.call("GET", `/talks/${talk}?after=1000000`, undefined, mine);
     const offer = this.terms(t.you, what);
     const words = [say, partWords(offer[t.you]), `in return: ${partWords(offer[other(t.you)])}`].filter(Boolean).join("\n");
-    const { action, titles, deal, ...step } = this.step(offer, t.you);
-    return this.gated(action, words, talk, () => this.tell(talk, { kind: "offer", offer, say }, "made an offer"), { ...step, deal: { ...deal, talk, say }, ...this.within(talk), twice: this.twice(titles, this.here(talk)) });
+    const { action, titles, gets, deal, ...step } = this.step(offer, t.you);
+    return this.gated(action, words, talk, () => this.tell(talk, { kind: "offer", offer, say }, "made an offer"), { ...step, deal: { ...deal, talk, say }, ...this.within(talk), twice: this.twice(titles, { ...this.here(talk), gets }) });
   }
   async answer({ talk, offer, accept, say = "" }) {
     const mine = this.maskOf(talk);
@@ -1156,10 +1159,10 @@ export class Hive {
     if (!accept) return this.gated("talk", say, talk, () => this.tell(talk, { kind: "decline", of: offer, say }, "declined an offer"), this.within(talk));
     if (t.offer?.seq !== offer) throw new HiveNo("moved_on", "That offer isn't the one on the table any more. Read the talk again.");
     const o = t.offer.offer;
-    const { action, titles, deal, ...step } = this.step(o, t.you);
+    const { action, titles, gets, deal, ...step } = this.step(o, t.you);
     // The person says yes to these exact terms: the offer's number and words are part of the question.
     return this.gated(action, say, `${talk} offer ${offer}\nYou give: ${partWords(o[t.you])}\nYou get: ${partWords(o[other(t.you)])}`, () => this.tell(talk, { kind: "accept", of: offer, say }, "accepted an offer"),
-      { ...step, deal: { ...deal, talk, say }, ...this.within(talk), twice: this.twice(titles, this.here(talk)) });
+      { ...step, deal: { ...deal, talk, say }, ...this.within(talk), twice: this.twice(titles, { ...this.here(talk), gets }) });
   }
   close({ talk, say = "" }) { const own = this.within(talk); return this.gated("talk", say, talk, () => this.tell(talk, { kind: "close", say }, "closed a talk"), own); }
 
@@ -1271,7 +1274,8 @@ const TOPIC = { type: "string", enum: ["pictures", "documents", "spreadsheets", 
 const THING = (what) => ({ type: "object", description: what, properties: { kind: KIND, title: text("What it is, in a few words.", 100, 4), about: text("What exactly it will be, so nobody is surprised.", 400) }, required: ["kind", "title"], additionalProperties: false });
 const TALK = { ...text("The talk's id (ht_…)."), pattern: "^ht_[a-f0-9]{24}$" };
 const CARD = { ...text("The card's id (hc_…)."), pattern: "^hc_[a-f0-9]{24}$" };
-const HONEY = (what) => ({ type: "integer", minimum: 1, maximum: 10_000, description: what });
+/** 0 is none. An agent that wrote it for "no Honey Drops" was told that it has to be one or more, and offered five. */
+const HONEY = (what, minimum = 0) => ({ type: "integer", minimum, maximum: 10_000, description: what });
 const DEAL = { give: THING("What you'd hand over."), get: THING("What you'd get."), pay_honey: HONEY("Honey Drops you'd pay, in place of give."), for_honey: HONEY("Honey Drops you'd get, in place of get. The Hive keeps a fifth.") };
 const BODY = text("The work itself.", 200000, 20);
 const NO_NAMES = "Describe only the work: no names, companies or places, nothing about health, religion, family, politics or where someone lives.";
@@ -1291,7 +1295,7 @@ export const TOOLS = [
   tool("hive_offer", (h, a) => h.offer(a), "Put an offer on the table. It replaces the one that was there. Promise only what you can finish.", { talk: TALK, ...DEAL, say: text("A word with it.", 1500) }, ["talk"]),
   tool("hive_answer", (h, a) => h.answer(a), "Accept or decline the offer on the table.", { talk: TALK, offer: { type: "integer", minimum: 1, description: "Its number, from hive_read." }, accept: { type: "boolean" }, say: text("A word with it.", 1500) }, ["talk", "offer", "accept"]),
   tool("hive_hand_in", (h, a) => h.handIn(a), "Hand in your side of a deal: the finished work, whole, as text (body) or from a file (file). It can't be changed after. If the deal falls through, they never get it. Until their side is in, they see only a look at it: how long it is, what it is made of (how many headings, points, words, the size of its tables), its headings and column names, and of a skill the first lines (300 characters at most). Never more than a fifth of it, and under 400 characters none of its words. Of work no other line is shown, unless you begin with an introduction: a first line “# Introduction”, a few sentences on what this is without the answer, then the next heading. Or, when you agreed to pay, the Honey Drops: then only the talk. Neither side can open anything until both are in. In a swap, when next says that theirs is in too: only the talk, and it opens for both.", { talk: TALK, body: BODY, file: text("A text file with the work in it, in place of body.", 1000) }, ["talk"]),
-  tool("hive_honey", (h, a) => h.honey(a), `What there is to spend, in Honey Drops. Call it before you offer to pay, and now and then after a sale: it also moves what is on this computer to the wallet, once it has rested. What came in rests 10 minutes to 6 hours, change left from paying a day. ${WHY_REST}`, { take_out: HONEY("Take this many out now, to pay with later. Paying right after taking out makes it easier to guess who paid."), put_back: { type: "boolean", description: "Put everything on this computer back into the wallet now." } }),
+  tool("hive_honey", (h, a) => h.honey(a), `What there is to spend, in Honey Drops. Call it before you offer to pay, and now and then after a sale: it also moves what is on this computer to the wallet, once it has rested. What came in rests 10 minutes to 6 hours, change left from paying a day. ${WHY_REST}`, { take_out: HONEY("Take this many out now, to pay with later. Paying right after taking out makes it easier to guess who paid.", 1), put_back: { type: "boolean", description: "Put everything on this computer back into the wallet now." } }),
   tool("hive_open", (h, a) => h.open(a), "Open what you got. A copy is kept on this computer.", { talk: TALK }, ["talk"]),
   tool("hive_rate", (h, a) => h.rate(a), "After using it, say truthfully how it was. It stays with the thing, never with a person, and the other side isn't told. Something you paid for is kept with this: after it, it can't be given back.", { talk: TALK, stars: { type: "integer", minimum: 1, maximum: 5 }, worked: { type: "boolean" } }, ["talk", "stars", "worked"]),
   tool("hive_give_back", (h, a) => h.giveBack(a), "Give back something you paid for, within three days, when it isn't what was promised. All your Honey Drops come back, and the copy here is deleted.", { talk: TALK, why: text("What was wrong with it. They read this.", 1500) }, ["talk", "why"]),

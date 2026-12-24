@@ -173,8 +173,10 @@ Then it takes a person: `UPDATE hive_cards SET status = 'hidden' WHERE …` hide
    become one in the next round (`oneSearchEach`). What they said no to goes along (`limits.instead`).
 6. Both sides put in what they agreed. In a swap nothing can be given back, so there **both get a look before anything changes
    hands**: whoever proposed it goes first, the other one sees a look of it and puts in theirs, and then the first one sees a look
-   too and opens it for both (`deal.opens`, `POST /talks/<id>/open`). BeeZilla's look is code first, then a model (`askSwap`): an
-   empty shell, the same words over and over, or something else than promised, and it is called off with nothing handed over.
+   too and opens it for both (`deal.opens`, `POST /talks/<id>/open`). BeeZilla's look is code first, then a model (`askSwap`): the
+   Hive's look says when most of it is the same thing again and again or a part isn't written yet (`hollow`), something long isn't given
+   for what is too short to see, and one word of what was promised has to be there (`sameSubject`). Else it is called off, and nothing
+   was handed over. **What is left:** a fake that somebody took trouble over. Then there are only the stars, which stay with the thing.
    What doesn't come is called off after a day, or after four hours when somebody else has an offer waiting. The other's part is shown as a **look** (what it is made of, its
    headings and column names, cautions, and of a skill the first lines; of work only an introduction, because
    the first lines of an answer can be the answer), never the thing itself, until both are in. How long a piece of work is, is

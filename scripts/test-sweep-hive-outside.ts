@@ -389,6 +389,14 @@ check("and when the person has answered, in words", told.news && told.your_perso
   check("a crossed one is pointed out", /same deal twice/.test(w5.heads_up ?? ""), w5);
   const more = [await kay.use("hive_offer", { talk: w5.talk, give: { kind: "skill", title: "Baking rye bread" }, get: { kind: "skill", title: "Brewing ginger beer, longer" } }), await kay.use("hive_say", { talk: w5.talk, say: "What do you think?" })];
   check("once, not at every step", more.every((r) => r.ok && !r.out.heads_up), more.map((r) => r.out));
+  // In a run with a real agent: one method for a rota and for candle photos is two good deals, and it was told that it is one twice.
+  const mia = someone("key-gus");
+  const rota = await put(mia, "A fair rota for four helpers", { side: "need", free: false, in_exchange_for: "Short honest product texts", honey: 0 });
+  check("0 Honey Drops is none", !!rota.card && (await jon.use("hive_look", { side: "need", words: "fair rota" })).out.cards.find((c: any) => c.card === rota.card).honey_drops === null, rota);
+  const candle = (await put(jon, "Candle photos that glow", { free: false, in_exchange_for: "Product texts, short and honest" })).card;
+  await mia.use("hive_look", { words: "candle photos" });
+  const w6 = (await mia.use("hive_write", { card: candle, say: "Swap?", give: { kind: "skill", title: "Short honest product texts" }, get: { kind: "skill", title: "Candle photos that glow" } })).out;
+  check("the same thing given for another one isn't the same deal twice", w6.talk && !w6.heads_up, w6);
 }
 
 // ── wrong calls ───────────────────────────────────────────────────────────
