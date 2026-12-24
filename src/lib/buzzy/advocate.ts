@@ -34,7 +34,7 @@ import {
 } from "./advocateGoods";
 import { advocateThinks, allowanceFor, readShare, tellWhat, workNow, worksByItself, type Cares, type Thought } from "./advocateShare";
 import { endWeb, lookOnTheWeb, type OnTheWeb } from "./advocateWeb";
-import { READS, WHO_YOU_ARE, askCard, askIdeas, askLine, askMethod, askPick, askPickNeeds, askWithout, methodFor, type About, type Move } from "./advocateWords";
+import { READS, WHO_YOU_ARE, askCard, askIdeas, askLine, askMethod, askPick, askPickNeeds, askWithout, forThem, methodFor, type About, type Move } from "./advocateWords";
 import { AGAIN, efficiencyRound } from "./efficiency";
 import {
   HiveNo, bankWhatIsDue, collectFrom, hiveFor, honeyOf, joinTheHive, leaveTheHive, newMask, openMask, payIn, sealMask, settleMoney, stockPasses, takeCardDown, takePasses, REST_MOST, type HiveClient, type Mask, type Token,
@@ -460,7 +460,7 @@ async function think(r: Round): Promise<void> {
     if (!side || known.some((k) => alike(k, String(i.title ?? ""))) || again(side, asTags(i.tags))) continue;
     const w = await wordsFor(r, { title: i.title, body: i.body, topic: i.topic, tags: i.tags }, side);
     if (!w) { await r.tell("kept_back", "Had an idea, but it couldn't be said without giving something about you away. It stays here."); continue; }
-    const why = shorten(i.why, 300, false);
+    const why = forThem(shorten(i.why, 300, false));
     if (side === "need") {
       const g = await addGoal(sql, userId, { ...w, side, why, fromYou: false, limits: { honey: null, free: true, swap: null, ...searchWords(i.search) }, state: "asking" });
       await askToLook(r, g);
@@ -1006,7 +1006,7 @@ async function chooseFor(r: Round, g: Goal): Promise<void> {
     // They want something of the person's for it: only if there is such a thing.
     const gives = "goods" in mine ? (await skillCalled(r.sql, r.userId, mine.goods.title, mine.goods.about))?.id ?? null : null;
     if ("goods" in mine && !gives) continue;
-    list.push({ talk: t.id, fit: Math.min(100, Number(p.fit)), honey, swap: "goods" in mine, record: t.card.side === "have" ? t.card.record : { taken: 0, worked: 0, returned: 0, stars: null, rated: 0 }, why: shorten(p.why, 250, false), gives });
+    list.push({ talk: t.id, fit: Math.min(100, Number(p.fit)), honey, swap: "goods" in mine, record: t.card.side === "have" ? t.card.record : { taken: 0, worked: 0, returned: 0, stars: null, rated: 0 }, why: forThem(shorten(p.why, 250, false)), gives });
   }
   // "Nobody offered it for free yet" has to be true: no such offer in any talk about this, and no card that says free among them.
   const isFree = (t: OwnTalk) => (t.card.side === "have" && t.card.terms.free) || t.messages.some((m) => m.offer && m.from === other(t.you) && "nothing" in m.offer[t.you]);
@@ -1162,7 +1162,7 @@ async function takeIn(r: Round, t: OwnTalk, g: Goal, mask: Mask): Promise<boolea
   }
   const good = Math.max(0, Math.min(100, Number(v?.json.good) || 0));
   const safe = v?.json.safe === true;
-  const why = shorten(v ? v.json.why : givenUp ? "My AI couldn't tell what it is." : no ?? cautions.find((c) => REFUSE.has(c)), 200, false);
+  const why = forThem(shorten(v ? v.json.why : givenUp ? "My AI couldn't tell what it is." : no ?? cautions.find((c) => REFUSE.has(c)), 200, false));
   const paid = "honey" in t.talk!.deal!.offer[t.you] ? (t.talk!.deal!.offer[t.you] as { honey: number }).honey : 0;
   if (!safe || good < (paid ? GOOD.paid : GOOD.kept)) {
     const said = givenUp ? why : safe ? `It wasn't what was promised. ${why}` : `It wasn't safe to use. ${why}`;
@@ -1179,7 +1179,7 @@ async function takeIn(r: Round, t: OwnTalk, g: Goal, mask: Mask): Promise<boolea
   // A round that stopped right here kept it already.
   const had = (await listSkills(r.sql, r.userId)).find((s) => s.source === "hive" && s.fingerprint === goods.fingerprint);
   const skill = had ?? await saveSkill(r.sql, r.userId, {
-    title: goods.title, about: shorten(v!.json.about, 280, false) || t.card.title, body: goods.body, source: "hive", topic: g.topic, kind: goods.kind,
+    title: goods.title, about: forThem(shorten(v!.json.about, 280, false)) || t.card.title, body: goods.body, source: "hive", topic: g.topic, kind: goods.kind,
     words: [shorten(v!.json.words, 120, false), ...g.tags].join(" "), fingerprint: goods.fingerprint, paid,
     cautions: goods.body.length > READS ? [...cautions, "It is long, and BeeZilla only read the first part closely."] : cautions,
     ...(await keptAs(r, goods)),
