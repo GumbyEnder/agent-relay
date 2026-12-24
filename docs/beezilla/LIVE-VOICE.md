@@ -1,8 +1,6 @@
 # Two ways to talk: dictation and Live voice
 
-> "You know how there's a dictation version and there's a full duplex version of voice? See if
-> you can get both those versions running with Bzilla based on everything we have and the APIs
-> we have." (owner, 2026-12-23)
+BeeZilla has both: dictation, and a full duplex conversation, on the providers we already use.
 
 | | Dictation (**Talk to BeeZilla**) | Live voice (**Live**, the wave button) |
 |---|---|---|
@@ -32,6 +30,8 @@ Live runs stays there too.
   dies away as soon as it is turned down.
 - **A noise that never stops** (a fan, a road): after five seconds without a pause it is transcribed
   once. No words in it, and it is learned; each time that happens again the next look waits twice as long.
+  A cough, a door or a quick "stop" the transcriber missed (under 0.7 s) is not learned, so saying it again
+  doesn't have to be louder.
 - **You press Mute right after a sentence:** the sentence still goes.
 - **One tab listens at a time.** Starting either voice in a tab ends it in the others, or two BeeZillas
   would answer each other.
@@ -135,6 +135,12 @@ stop on 2027-05-07.
 Tests: `node scripts/test-live-voice.mjs` (the rules, on made-up sound) and `node
 scripts/probe-live-voice.mjs` (both modes against the built server, and what goes wrong in a real
 conversation; the page half needs Chrome).
-They use stand-ins, so they do not show how well a real room's echo is cancelled or how long a
+`node scripts/probe-live-room.mjs` is the one about sound, run by hand (Chrome and `espeak-ng`): spoken
+sentences in a room that hums, with the reply leaking into the microphone and nothing cancelling it,
+then the same in Lockdown. On 2026-12-24 it passed with no leak and with 0.12 of the reply leaking: a
+sentence went 0.9 s after its last word, the reply was silent within a second of somebody talking over it, no word was
+lost at either end, and five short "stop"s of five stopped it. With a leak as loud as the person (0.3)
+it still takes sentences, but can stop for its own voice.
+All of them use stand-ins, so they do not show how well a real room's echo is cancelled or how long a
 real reply takes. Before it goes live: one conversation on laptop speakers, one on a phone, and
 one with a Bluetooth headset.
