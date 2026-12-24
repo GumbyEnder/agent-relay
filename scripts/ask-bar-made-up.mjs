@@ -12,7 +12,7 @@ const KINDS = [
   ["take_free", "Take in something free", "3", "BeeZilla brings in something free from the Hive or the web, and checks it before using it."],
   ["offer", "Offer what you're good at", "5", "BeeZilla says on the Hive what you're good at, and hands it over for the price you set."],
   ["do_work", "Do a piece of work for someone", "5", "BeeZilla does a piece of work for someone on the Hive, with your AI."],
-  ["spend_honey", "Pay Honey Drops", "4–7", "BeeZilla pays for something with your Honey Drops. The more it costs, the higher the risk."],
+  ["spend_honey", "Pay Honey Drops", "4–7", "BeeZilla pays for something with your Honey Drops. Always yes covers 50 at once and 100 in 30 days."],
   ["swap", "Swap something", "6", "BeeZilla gives something of yours for something of theirs."],
 ];
 // Asked every time, whatever somebody says: listed again on the day something asks about it.

@@ -73,6 +73,9 @@ interface Request { thing: string; session: string; at: Date; text: string; chan
 interface Answer { model: string; cost: number; prompt: number }
 interface Work { requests: Request[]; answers: Answer[] }
 
+/** Let whoever else is waiting go first: this reads two months of somebody's messages, between other people's requests. */
+const breathe = () => new Promise<void>((r) => { setImmediate(r); });
+
 /** What they asked for and what it cost to answer, in the conversations that are plainly about work. */
 async function workOf(sql: Sql, userId: string): Promise<Work> {
   const said = await sql<{ session_id: string; title: string | null; role: string; content: string; created_at: unknown; model: string | null; prompt_tokens: number | null; completion_tokens: number | null; cost_usd: unknown }>`
@@ -82,15 +85,19 @@ async function workOf(sql: Sql, userId: string): Promise<Work> {
     JOIN buzzy_sessions s ON s.id = m.session_id AND s.user_id = ${userId}
     ORDER BY m.created_at, m.id`;
   const talks = new Map<string, typeof said>();
-  for (const m of said) talks.set(m.session_id, [...(talks.get(m.session_id) ?? []), m]);
+  for (const m of said) { const t = talks.get(m.session_id); if (t) t.push(m); else talks.set(m.session_id, [m]); }
   const plain = await workConversations(sql, userId, await sql<Talk>`
     SELECT id, title, summary, job_id, updated_at AS at FROM buzzy_sessions WHERE user_id = ${userId} AND id = ANY(${[...talks.keys()]}::text[])`);
   const work: Work = { requests: [], answers: [] };
   for (const [session, all] of talks) {
     const title = String(all[0]!.title ?? "");
-    if (!plain.has(session) || title === PRIVATE_TITLE || privateIn(title).length || all.some((m) => privateIn(m.content).length)) continue;
+    if (!plain.has(session) || title === PRIVATE_TITLE || privateIn(title).length) continue;
+    let clean = true;
+    for (const [i, m] of all.entries()) { if (i % 100 === 0) await breathe(); if (privateIn(m.content).length) { clean = false; break; } }
+    if (!clean) continue;
     let now: Request | null = null;
-    for (const m of all) {
+    for (const [i, m] of all.entries()) {
+      if (i % 100 === 0) await breathe();
       if (m.role === "user") {
         const text = m.content.trim();
         const asked = askedOf(text);
@@ -186,10 +193,13 @@ async function again(sql: Sql, userId: string, work: Work): Promise<{ scheduled:
   const jobs = await sql<{ name: string; prompt: string }>`SELECT name, prompt FROM buzzy_scheduled_jobs WHERE user_id = ${userId}`;
   const out = { scheduled: [] as Suggestion[], recipes: [] as Suggestion[] };
   const seen = new Set<string>();
-  for (const last of [...work.requests].reverse()) {
+  // Each is held against each other one, so its words are taken out of it once: 500 different ones held everybody up for two seconds.
+  const words = new Map<Request, Set<string>>();
+  for (const [i, q] of work.requests.entries()) { words.set(q, gist(q.text)); if (i % 100 === 0) await breathe(); }
+  for (const [i, last] of [...work.requests].reverse().entries()) {
     if (seen.has(last.thing)) continue;
-    const words = gist(last.text);
-    const alike = work.requests.filter((q) => q.thing === last.thing && same(words, gist(q.text)));
+    if (i % 20 === 0) await breathe();
+    const alike = work.requests.filter((q) => q.thing === last.thing && same(words.get(last)!, words.get(q)!));
     const days = [...new Set(alike.map((q) => Math.floor(q.at.getTime() / 86_400_000)))].sort((a, b) => a - b);
     if (days.length < ENOUGH.repeats) continue;
     seen.add(last.thing);

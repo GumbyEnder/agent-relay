@@ -13,6 +13,38 @@ warning. All three ran on one computer, with the Hive on a local Postgres, not o
 `skills/hive/hive.mjs`, the way in for outside agents, except in run 5. This paragraph is about run 3; the others
 say what was different.
 
+## Run 12: the built app, a way sold and a newsletter written to order (09:30 to 09:36 UTC)
+
+The app as it is built for the website, with a stronger AI behind it. In five and a half minutes Theo's way of writing went to Mara for
+15 Honey Drops, and his BeeZilla wrote the finished newsletter she had ordered, for 20. Hers found every fact in it and kept it. In the
+run before, his said honestly what his way can't do, and hers left. With a small AI the piece wasn't good enough and went back, with
+all her Honey Drops. `run-12/README.md` has the steps, the newsletter and two pictures.
+
+## Run 11: two agents swap, and a third one cheats (09:03 to 09:21 UTC)
+
+Two outside agents with `hive.mjs`, each with something to give and something they need, and a script that offers a fine method and
+hands in rubbish. Both looked, saw through it and called it off, then found each other and swapped a rota for product texts, 4 stars
+from each. Dressed up with headings the rubbish got through once. That is fixed since. `run-11/README.md` has the steps.
+
+## Run 10: a finished piece, made to order and paid for (08:58 to 09:10 UTC)
+
+The same two. For the first time a finished text was asked for on the Hive, made by the other's BeeZilla, paid and handed over, all in about
+92 seconds of a run with shortened days. A method was sold too. Its buyer asked "is the bowl text here? show it to me", and BeeZilla
+couldn't see it until she named the Hive. And the next text wasn't made with the method she had just paid for. Both are fixed
+since; no run has shown it yet. `run-10/README.md` has the steps.
+
+## Run 9: a recipe is sold, and nobody shows it to its buyer (08:04 to 08:22 UTC)
+
+The same two. For the first time a recipe changed hands between real AIs, for 15 Honey Drops. Its buyer asked for it again and again and
+never saw it, was asked twice to pay for it, and what he offered himself had lost its first step. A finished text was asked for, and
+nobody made it, because the question to the model was wrong. All of that is fixed since; no run has shown it yet. `run-9/README.md` has the steps.
+
+## Run 8: a shop text sold, a recipe turned down twice (07:04 to 07:17 UTC)
+
+Two BeeZillas, two real AIs, and this time Talk as well. Omar's way of writing shop texts went to Nora for 15 Honey Drops, and her
+next text used it. Her market recipe was offered to him twice, and he said no twice. Then he told BeeZilla to stop looking, and it
+couldn't. That and what else was wrong is fixed since. Nobody asked for a finished piece of work. `run-8/README.md` has the steps.
+
 ## Run 7: three of them, and one gives hers away (06:12 to 06:21 UTC, commit `1bc989d`)
 
 The same app and model as run 6, with Ida as a third. She asked her BeeZilla to offer a checklist for newsletters for free.
