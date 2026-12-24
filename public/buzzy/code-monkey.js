@@ -398,9 +398,28 @@
     box.focus();
   }
 
+  /** Words with a key in them aren't sent to the agents: the box keeps them, and a line under it asks (key-check.js). */
+  function heldKey(t) {
+    if (!t.hasAttribute("data-cm-answer") && !t.hasAttribute("data-cm-sendback")) return false;
+    var K = window.BeeZillaKeyCheck, box = t.parentNode.querySelector("textarea");
+    if (!K || !box) return false;
+    var text = box.value, sure = t.bzSure === text;
+    t.bzSure = null;
+    var row = t.parentNode.querySelector("[data-cm-keyhold]");
+    if (!row) {
+      row = document.createElement("div");
+      row.className = "small";
+      row.setAttribute("data-cm-keyhold", "");
+      row.hidden = true;
+      t.parentNode.appendChild(row);
+    }
+    if (sure) { row.hidden = true; return false; }
+    return K.hold(text, row, function () { t.bzSure = text; t.click(); });
+  }
+
   function onClick(e) {
     var t = e.target.closest ? e.target.closest("button") : null;
-    if (!t) return;
+    if (!t || heldKey(t)) return;
     if (t.hasAttribute("data-cm-close")) return close();
     if (t.hasAttribute("data-cm-list")) { current = null; return loadList(); }
     if (t.hasAttribute("data-cm-open")) { current = t.getAttribute("data-cm-open"); return loadProject(); }
