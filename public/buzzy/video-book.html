@@ -38,7 +38,7 @@
     .sub { margin: 0 0 1rem; color: var(--bz-muted); font-size: 0.92rem; }
     .muted { color: var(--bz-muted); font-size: 0.86rem; }
     .hidden { display: none !important; }
-    #player { border: 1px solid var(--bz-line); background: #000; }
+    #player { background: #000; }
     .acts { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 1rem 0 0.4rem; }
     /* The save row reserves the gear column, the convention the browse History rows (browse.css
        #714) and the library search row (CR-73) use: #bzGear is 44px (nav.js:355) and the dock
@@ -51,22 +51,19 @@
     @media (max-width: 640px) {
       .acts { padding-right: 60px; }
     }
-    button.btn, a.btn { font: inherit; font-weight: 600; font-size: 0.9rem; padding: 0.5rem 1rem; border: 1px solid var(--bz-yellow); background: var(--bz-yellow); color: #0A0A0A; cursor: pointer; text-decoration: none; display: inline-block; }
-    button.btn.alt, a.btn.alt { background: transparent; color: var(--bz-text); border-color: #3a3a3a; }
-    button.btn:disabled { opacity: .55; cursor: default; }
     .status { min-height: 1.4em; font-size: 0.9rem; color: #D6D6D6; }
     .status.bad { color: var(--bz-bad); }
     .facts { margin-top: 1.4rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.8rem; }
-    .fact { background: var(--bz-panel); border: 1px solid var(--bz-line); padding: 0.7rem 0.9rem; }
+    .fact { background-color: var(--bz-panel); padding: 0.8rem 1.1rem; }
     .fact b { display: block; color: #fff; font-size: 0.8rem; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 0.2rem; }
-    ul.books { list-style: none; margin: 0; padding: 0; }
-    ul.books li { border-top: 1px solid #222; padding: 0.8rem 0; display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-    ul.books a { color: #fff; font-weight: 650; text-decoration: none; }
-    ul.books a:hover { color: var(--bz-yellow); }
   </style>
 <link rel="stylesheet" href="/buzzy/nav.css" />
 <link rel="stylesheet" href="/buzzy/shapes.css" />
+<link rel="stylesheet" href="/buzzy/icons.css" />
+<link rel="stylesheet" href="/buzzy/buttons.css" />
+<link rel="stylesheet" href="/buzzy/inspiration.css" />
 <script src="/buzzy/shapes.js" defer></script>
+<script src="/buzzy/buttons.js" defer></script>
 </head>
 <body>
   <header>
@@ -83,11 +80,11 @@
         <a href="/buzzy/recipes" data-nav="recipes">Recipes</a>
         <a href="/buzzy/landing" class="account-link" id="accountLink" aria-label="Account"></a>
       </nav>
-      <!-- This page's own places: nav.js moves them into the strip under the header. -->
+      <!-- This page's own places: nav.js moves them into the strip under the header, as buttons. -->
       <nav aria-label="Video book places">
-        <a href="/buzzy/talk">Talk</a>
-        <a href="/buzzy/library">Library</a>
-        <a href="/buzzy/video-book">Video books</a>
+        <a href="/buzzy/talk" data-bz-icon="mic">Talk</a>
+        <a href="/buzzy/library" data-bz-icon="books">Library</a>
+        <a href="/buzzy/video-book" data-bz-icon="kind-book" id="allBooks">Video books</a>
       </nav>
     </div>
   </header>
@@ -95,7 +92,7 @@
     <section id="one" class="hidden">
       <h1 id="title">Book</h1>
       <p class="sub" id="sub"></p>
-      <div id="player"></div>
+      <div id="player" class="bz-cut-box"></div>
       <div class="acts">
         <button class="btn" id="saveMp4" type="button">Save as MP4</button>
         <button class="btn alt" id="saveAudio" type="button">Save the audiobook</button>
@@ -114,11 +111,13 @@
     <section id="all" class="hidden">
       <h1>Your books</h1>
       <p class="sub">Ask BeeZilla in Talk for an audiobook or a video book.</p>
-      <ul class="books" id="books"></ul>
+      <!-- The same cards as Inspiration's (inspiration.js). -->
+      <div class="insp-theme"><div class="insp-grid" id="books"></div></div>
     </section>
   </main>
   <script src="/buzzy/videobook-motion.js"></script>
   <script src="/buzzy/videobook.js"></script>
+  <script src="/buzzy/inspiration.js"></script>
   <script>
   (function () {
     "use strict";
@@ -147,21 +146,10 @@
 
     if (!/^vb_[A-Za-z0-9]{6,20}$/.test(id || "")) {
       $("all").classList.remove("hidden");
+      $("allBooks").setAttribute("aria-current", "page");
       get("/api/buzzy/video-books").then(function (j) {
-        var ul = $("books");
-        if (!j.books.length) { var li = document.createElement("li"); li.textContent = "None yet."; ul.appendChild(li); return; }
-        j.books.forEach(function (b) {
-          var li = document.createElement("li");
-          var a = document.createElement("a");
-          a.href = "/buzzy/video-book?id=" + encodeURIComponent(b.id);
-          a.textContent = b.title || (b.format === "audiobook" ? "Audiobook" : "Video book");
-          var s = document.createElement("span");
-          s.className = "muted";
-          s.textContent = b.line;
-          li.appendChild(a);
-          li.appendChild(s);
-          ul.appendChild(li);
-        });
+        if (!j.books.length) $("books").textContent = "None yet.";
+        j.books.forEach(function (b) { $("books").appendChild(BeeZillaInspiration.parts.book(b)); });
       }).catch(function (e) { $("books").textContent = e.message; });
       return;
     }
@@ -181,6 +169,7 @@
       var kindLabel = b.format === "audiobook" ? "Audiobook" : "Video book";
       $("title").textContent = b.title || kindLabel;
       document.title = "BeeZilla — " + (b.title || kindLabel);
+      $("saveMp4").classList.toggle("alt", !!b.previewHeld);   // while a book waits for a yes, that is its one main button
       var length = t && t.complete && Number.isFinite(t.duration) ? minutes(t.duration)
         : b.status === "done" ? "" : "about " + b.minutes + " min";
       $("sub").textContent = [

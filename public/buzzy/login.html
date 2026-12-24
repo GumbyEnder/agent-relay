@@ -30,7 +30,7 @@
       text-transform: uppercase; font-weight: 800;
     }
     main { flex: 1; display: grid; place-items: center; padding: 2rem 1.5rem; }
-    .card { width: 100%; max-width: 420px; }
+    .signin { width: 100%; max-width: 420px; }
     .mascot { width: 84px; height: 84px; object-fit: contain; display: block; margin: 0 auto 1rem; }
     h1 { font-size: 1.5rem; font-weight: 800; margin: 0 0 0.35rem; text-align: center; }
     .sub { color: #9a9a9a; font-size: 0.92rem; text-align: center; margin: 0 0 1.5rem; line-height: 1.5; }
@@ -46,24 +46,10 @@
     .field-error { color: #ffb4b4; font-size: 0.85rem; margin: -0.5rem 0 0.9rem; min-height: 0; }
     .field-error:empty { display: none; }
     button.primary, button.secondary {
-      width: 100%; padding: 0.8rem 1rem; border-radius: 8px; font-size: 1rem;
-      font-weight: 700; cursor: pointer; margin-bottom: 0.7rem;
+      width: 100%; cursor: pointer; margin-bottom: 0.7rem;
     }
-    button.primary { background: var(--bz-accent); color: var(--bz-accent-ink); border: 1px solid var(--bz-accent); }
     button.primary:disabled, button.secondary:disabled { opacity: 0.6; cursor: default; }
-    button.secondary { background: transparent; color: #fff; border: 1px solid #3a3a3a; }
-    button.secondary:hover { border-color: var(--bz-accent); color: var(--bzag-text, var(--bz-accent)); }
-    button.link {
-      display: block; margin: 0.2rem auto 0; padding: 0.4rem; border: 0; background: none;
-      color: #9a9a9a; font-size: 0.88rem; cursor: pointer; text-decoration: underline;
-      text-underline-offset: 3px;
-    }
-    button.link:hover { color: var(--bzag-text, var(--bz-accent)); }
-    button.toggle {
-      border: 0; background: none; color: #9a9a9a; font-size: 0.8rem; font-weight: 600;
-      cursor: pointer; padding: 0 0 0.35rem;
-    }
-    button.toggle:hover { color: var(--bzag-text, var(--bz-accent)); }
+    button.link { display: flex; margin: 0.2rem auto 0; }
     .msg { display: none; padding: 0.75rem 0.85rem; border-radius: 8px; font-size: 0.88rem; margin-bottom: 1rem; line-height: 1.45; }
     .msg.show { display: block; }
     .msg.error { background: #2a1214; border: 1px solid #5b1f24; color: #ffb4b4; }
@@ -85,7 +71,7 @@
   </header>
 
   <main>
-    <div class="card">
+    <div class="signin">
       <img class="mascot" src="/buzzy/brand/revision6_expressions_16-smiling.png" alt="BeeZilla mascot" />
       <h1 id="title">Sign in / Register</h1>
       <p class="sub" id="subtitle">Put in your email to continue.</p>

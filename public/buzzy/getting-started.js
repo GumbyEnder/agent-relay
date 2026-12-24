@@ -39,7 +39,7 @@
   };
 
   // ── small helpers ────────────────────────────────────────────────────────
-  // el("p.gs-small", "words") or el("button.gs-go", { type: "button" }, child, "words")
+  // el("p.gs-small", "words") or el("button.primary.gs-go", { type: "button" }, child, "words")
   function el(what) {
     var bits = what.split("."), n = document.createElement(bits[0]), i = 1;
     if (bits.length > 1) n.className = bits.slice(1).join(" ");
@@ -146,7 +146,7 @@
   function stepRow(steps, at, go, seen) {
     return el("div.gs-steps.bz-chain", { role: "group", "aria-label": "Steps" }, steps.map(function (s, i) {
       var done = i !== at && (i < at || (seen && seen[s[0]]));
-      return el("button" + (i === at ? ".is-now" : done ? ".is-done" : ""), {
+      return el("button" + (i === at ? ".is-now.on" : done ? ".is-done" : ""), {
         "aria-current": i === at ? "step" : null, title: s[1],
         "aria-label": "Step " + (i + 1) + " of " + steps.length + ": " + s[1] + (done ? ", done" : ""),
         on: function () { go(i); }
@@ -169,7 +169,7 @@
         stepRow(READ_NAMES, at, function (i) { at = i; draw(true); }),
         el("div.gs-step.is-new", PAGES[READ_NAMES[at][0]](), el("div.gs-foot",
           at ? el("button.gs-side", { on: function () { at -= 1; draw(true); } }, "Back") : null,
-          last ? el("button.gs-go", { on: close }, "Done") : el("button.gs-go", { on: function () { at += 1; draw(true); } }, "Next"),
+          last ? el("button.primary.gs-go", { on: close }, "Done") : el("button.primary.gs-go", { on: function () { at += 1; draw(true); } }, "Next"),
           last ? null : el("button.gs-side", { on: close }, "Close")))
       ]);
       if (focus) takeFocus(host);
@@ -384,7 +384,7 @@
       el("h3", { id: "gsAsk", tabindex: "-1" }, "Share your boards with everyone?"),
       el("p", S.confirm || "Everyone signed in to BeeZilla will be able to see your boards and what is on them."),
       el("div.gs-foot",
-        el("button.gs-go.gs-yes", { on: function () { told(saveMode({ mode: "open", confirm: true })); } }, "Yes, share my boards"),
+        el("button.primary.pp-yes.gs-go.gs-yes", { on: function () { told(saveMode({ mode: "open", confirm: true })); } }, "Yes, share my boards"),
         el("button.gs-side", { on: notOpen }, "Not now")));
     return box;
   }
@@ -434,7 +434,7 @@
     var model = el("input", { name: "model", type: "text", autocomplete: "off", spellcheck: "false", placeholder: "The name that company uses" });
     var addressRow = el("label", { hidden: true }, el("span", "Its address"), address);
     var msg = el("p.gs-small", { role: "status" }, "Your key is locked away and never shown again.");
-    var go = el("button.gs-go", { type: "submit" }, "Test and save");
+    var go = el("button.primary.gs-go", { type: "submit" }, "Test and save");
     who.addEventListener("change", function () { addressRow.hidden = who.value !== "custom"; });
     var form = el("form.gs-key", { novalidate: true }, el("label", el("span", "Company"), who), addressRow, el("label", el("span", "Key"), key),
       el("label", el("span", "Model (you can leave this empty)"), model), msg, el("div.gs-foot", go, el("button.gs-side", { on: function () { S.keyOpen = false; draw(false); } }, "Cancel")));
@@ -777,15 +777,15 @@
     ]);
   }
   function foot() {
-    if (S.ended) return el("div.gs-foot", el("a.gs-go.btn", { href: "/buzzy/talk" }, "Talk to BeeZilla"));
+    if (S.ended) return el("div.gs-foot", el("a.primary.gs-go", { href: "/buzzy/talk" }, "Talk to BeeZilla"));
     return el("div.gs-foot",
       S.at ? el("button.gs-side", { on: function () { goTo(S.at - 1); } }, "Back") : null,
-      S.signedIn ? el("button.gs-side.gs-mic-go.bz-hex-icon", { "aria-pressed": "false", on: function () {
+      S.signedIn ? el("button.gs-side.gs-mic-go", { "aria-pressed": "false", on: function () {
         var t = root.querySelector(".gs-talk");
         if (t && !mic && !(aloud && aloud.heard)) t.scrollIntoView({ block: "end" });
         toggleMic();
       } }, icon("mic", "gs-i-mic"), icon("stop", "gs-i-stop")) : null,
-      el("button.gs-go" + (undecided() ? ".is-skip" : ""), { on: function () { if (mustPick()) nudge(); else next(); } }, goWords()));
+      el((undecided() ? "button.gs-go.is-skip" : "button.primary.gs-go"), { on: function () { if (mustPick()) nudge(); else next(); } }, goWords()));
   }
   /** `fresh`: another step, so the focus goes to its title. Otherwise a press changed this one: the box keeps its words. */
   function draw(fresh) {

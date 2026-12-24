@@ -158,7 +158,9 @@ for (const width of WIDTHS) {
   page.on("pageerror", (e) => problems.push(String(e).slice(0, 160)));
   await page.route(/openpanel\.dev/, (r) => r.abort()); // a probe is not a visit
   const pressElsewhere = async () => {
-    await page.mouse.click(Math.max(2, Math.round(width / 12)), 6);
+    // On the page itself: a phone's agents rail, at the left edge, is one tall button.
+    const rail = await page.evaluate(() => document.getElementById("bzAgentsTab")?.getBoundingClientRect().right || 0);
+    await page.mouse.click(Math.max(Math.round(rail) + 8, Math.round(width / 12)), 6);
     await page.waitForTimeout(250);
   };
 
@@ -234,7 +236,7 @@ for (const width of WIDTHS) {
   const who2 = await signedIn(page);
   check(width, "signed in on /buzzy/recipes", who2.path === "/buzzy/recipes" && who2.status === 200, who2);
 
-  const buy = page.locator("#shelf button.buy", { hasText: "Buy →" }).first();
+  const buy = page.locator("#shelf button.buy", { hasText: "Buy" }).first();
   if (await buy.count()) {
     await buy.click();
     await page.waitForSelector(".bz-modal", { state: "visible" });
@@ -248,7 +250,7 @@ for (const width of WIDTHS) {
     await page.keyboard.press("Escape");
     await page.waitForTimeout(250);
     check(width, "Esc closes the purchase dialog", !(await present(page, ".bz-modal")));
-    await page.locator("#shelf button.buy", { hasText: "Buy →" }).first().click();
+    await page.locator("#shelf button.buy", { hasText: "Buy" }).first().click();
     await page.waitForSelector(".bz-modal", { state: "visible" });
     await page.click(".bz-modal .cancel");
     await page.waitForTimeout(250);
@@ -258,7 +260,7 @@ for (const width of WIDTHS) {
   }
 
   // The owned recipe: claim the free one first.
-  const claim = page.locator("#shelf button.buy", { hasText: "Claim it →" }).first();
+  const claim = page.locator("#shelf button.buy", { hasText: "Claim it" }).first();
   if (await claim.count()) {
     await claim.click();
     await page.waitForTimeout(1500);
@@ -266,7 +268,7 @@ for (const width of WIDTHS) {
     await page.waitForSelector("#shelf button.buy", { timeout: 20000 });
     await page.waitForTimeout(600);
   }
-  const use = page.locator("#shelf button.buy", { hasText: "Use this recipe →" }).first();
+  const use = page.locator("#shelf button.buy", { hasText: "Use this recipe" }).first();
   if (await use.count()) {
     await use.click();
     await page.waitForSelector(".bz-modal", { state: "visible" });

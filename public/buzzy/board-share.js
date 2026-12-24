@@ -21,7 +21,6 @@
 
   var FOCUSABLE = "a[href], button:not([disabled]), [tabindex]:not([tabindex='-1'])";
   var MODE = { advocate: "Advocate", lockdown: "Lockdown", open: "Open" };
-  var SHARE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v8h14v-8"/></svg>';
   // Fixed drawings of our own: the only markup in this file.
   var WAYS = [
     { id: "business", name: "With my business", yes: "Yes, share it", ask: "Share with your business?",
@@ -162,9 +161,9 @@
       li.appendChild(words);
       var b = null;
       if (way.id === "link") {
-        if (w.on || w.can) b = button(w.on ? "See the link" : "Make a link", w.on ? "" : "bsh-go", function () { link(s); });
+        if (w.on || w.can) b = button(w.on ? "See the link" : "Make a link", w.on ? "" : "primary bsh-go", function () { link(s); });
       } else if (w.on && !w.all) b = button("Stop sharing", "bsh-stop", function () { change(s, way, false); });
-      else if (!w.on && w.can) b = button("Share", "bsh-go", function () { ask(s, way); });
+      else if (!w.on && w.can) b = button("Share", "primary bsh-go", function () { ask(s, way); });
       if (b) {
         // Read out alone, "Share" says too little.
         b.setAttribute("aria-label", b.textContent + ": " + way.name.toLowerCase());
@@ -190,7 +189,7 @@
     clear(s.body);
     s.body.appendChild(make("p", "bsh-ask", s.now[way.id].ask || ""));
     var row = make("div", "bsh-row");
-    var yes = button(way.yes, "bsh-go", function () { change(s, way, true); });
+    var yes = button(way.yes, "primary bsh-go", function () { change(s, way, true); });
     var no = button("Not now", "", function () { list(s, way.id); });
     row.appendChild(yes);
     row.appendChild(no);
@@ -245,7 +244,7 @@
       clear(s.body);
       s.body.appendChild(make("p", "bsh-ask", trouble(res)));
       var row = make("div", "bsh-row");
-      var again = button("Try again", "bsh-go", function () { s.say("Trying again…"); load(s); });
+      var again = button("Try again", "primary bsh-go", function () { s.say("Trying again…"); load(s); });
       row.appendChild(again);
       row.appendChild(button("Close", "", s.close));
       s.body.appendChild(row);
@@ -258,7 +257,7 @@
     button: function (boardId) {
       var b = make("button", "wb-btn wb-share");
       b.type = "button";
-      b.innerHTML = SHARE;
+      b.setAttribute("data-bz-icon", "share");
       b.appendChild(make("span", "", "Share"));
       b.title = "Share this board with your business, with the world, or by link";
       b.setAttribute("aria-haspopup", "dialog");

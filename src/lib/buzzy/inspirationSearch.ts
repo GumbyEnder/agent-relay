@@ -21,6 +21,7 @@
 import type { Sql } from "@/lib/db";
 import { findStartingBoards, STARTING_BOARD_MAX_CARDS } from "./starterBoards";
 import { searchTagged } from "./tags";
+import { MADE_NAME } from "./fileNames";
 
 export const SEARCH_INSPIRATION_TOOL = {
   type: "function",
@@ -119,7 +120,7 @@ export async function searchInspiration(sql: Sql, userId: string, query: string)
     for (const f of files) {
       hits.push({
         source: "Your Library",
-        title: /^(?:art|music|video|model|model3d|clip|track)-\d{4}-\d\d-\d\d/i.test(f.filename) ? `A ${f.kind || "file"} you made` : f.filename,
+        title: f.title || (MADE_NAME.test(f.filename) ? `A ${f.kind || "file"} you made` : f.filename),
         about: (f.description || `A ${f.kind || "file"} in your Library.`).slice(0, 200),
       });
     }

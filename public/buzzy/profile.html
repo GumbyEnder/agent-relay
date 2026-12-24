@@ -71,16 +71,6 @@
     textarea { min-height: 64px; resize: vertical; }
     input:focus, textarea:focus { outline: none; border-color: var(--bz-yellow); }
     .origin { color: #777; font-size: 0.78rem; margin-top: 0.2rem; }
-    button {
-      font: inherit; padding: 0.6rem 1.2rem; border: 1px solid var(--bz-yellow);
-      background: var(--bz-yellow); color: var(--bz-black); cursor: pointer;
-      font-weight: 600; font-size: 0.88rem; border-radius: 4px;
-      transition: background 0.15s, transform 0.1s;
-    }
-    button:hover { border-color: var(--bz-hover-line, #fff); }   /* the same yellow, a white line: never another yellow (owner, 2026-12-23) */
-    button:active { transform: scale(0.98); }
-    button.secondary { background: transparent; color: var(--bz-yellow); border: 1px solid #444; }
-    button.secondary:hover { border-color: var(--bz-yellow); background: color-mix(in srgb, var(--bz-accent) 8%, transparent); }
     button:disabled { opacity: 0.35; cursor: not-allowed; }
     .reuse-item { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.5rem 0; border-bottom: 1px solid #222; }
     .reuse-item input { width: auto; margin-top: 0.2rem; }
@@ -270,7 +260,7 @@
       return "<div class='card'><h2>How BeeZilla answers</h2>" +
         "<p class='muted'>These apply to every conversation and every job. They are limits, not suggestions — a model that cannot honour one is not used.</p>" +
         degraded + modelControls() +
-        "<div class='row'><button id='saveModel'>Save answer settings</button>" +
+        "<div class='row'><button class='primary' id='saveModel'>Save answer settings</button>" +
         "<button id='resetModel' class='secondary'>Use the defaults</button></div>" +
         "<div class='status' id='modelStatus'></div></div>";
     }
@@ -392,7 +382,7 @@
         "<textarea id='bk_voice' maxlength='280' placeholder='Warm and plain. No exclamation marks.'>" +
         escapeHtml(b.voice || "") + "</textarea></label>" +
         "<div class='bk-preview' id='bkPreview'></div>" +
-        "<div class='row'><button id='saveBrand'>Save brand kit</button>" +
+        "<div class='row'><button class='primary' id='saveBrand'>Save brand kit</button>" +
         "<button id='clearBrand' class='secondary'>Remove brand kit</button></div>" +
         "<div class='status' id='brandStatus'></div></div>";
     }
@@ -545,7 +535,7 @@
         "<h1>About your business</h1>" +
         "<p>Optional. Tell BeeZilla a little about your business once, and it can reuse those details on future jobs so you don't retype them. You can skip this entirely — it never blocks starting a job.</p>" +
         "<div class='card'><h2>Your details</h2>" + form +
-        "<div class='row'><button id='save'>Save</button><button id='skip' class='secondary'>Skip for now</button></div>" +
+        "<div class='row'><button class='primary' id='save'>Save</button><button id='skip' class='secondary'>Skip for now</button></div>" +
         "<div class='status' id='saveStatus'></div></div>" +
         brandCard() +
         "<div class='card'><h2>Reuse these on a new job</h2>" +
@@ -666,7 +656,7 @@
     ])
       .then(render)
       .catch(function (e) {
-        $("<h1>About your business</h1><p class='muted'>" + escapeHtml(e.message) + "</p><p>Please sign in to set up your business profile.</p><div class='row'><a href='/buzzy/landing'><button>Sign in</button></a></div>");
+        $("<h1>About your business</h1><p class='muted'>" + escapeHtml(e.message) + "</p><p>Please sign in to set up your business profile.</p><div class='row'><a href='/buzzy/landing'><button class='primary'>Sign in</button></a></div>");
       });
   </script>
 </body>

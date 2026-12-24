@@ -90,7 +90,8 @@ import { honchoAvailable } from "./honcho";
 import { getModeReply as getPrivacyModeReply, setMode as setPrivacyMode } from "./openBoards";
 import { validateGraph, saveGraph, listGraphs, loadGraph, saveOrchestrationGraph, listGraphRevisions, loadGraphRevision, deleteGraph } from "./graphs";
 import { parseGraphDetailPath } from "./orchestration";
-import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
+import { generateMusic, makeSong, musicConfigured, storeAudio, storeSong } from "./music";
+import { fileTitleOf } from "./fileNames";
 import { conversationPictures } from "./chatPictures";
 import { conversationIsHere, finishDeletion, startAgainIfGone } from "./deleteConversation";
 import { recordPolledVideoState } from "./videoPoll";
@@ -143,7 +144,8 @@ import {
   setPlan,
   type PlanName,
 } from "./entitlements";
-import { deliveryEnabled, mailGate } from "./mailGate";
+import { deliveryEnabled, mailGate, recordMailSent } from "./mailGate";
+import { deliverOutboundMail } from "./mailSender";
 import {
   conversationWindowFor,
   contextState,
@@ -1661,7 +1663,7 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 400);
       return { ok: false, error: "Send JSON: { prompt, seconds }.", code: "bad_json" };
     }
-    const r = await gatedMusic(user.id, String(body.prompt || ""), (Number(body.seconds) || 20) * 1000);
+    const r = await makeSong(user.id, String(body.prompt || ""), (Number(body.seconds) || 20) * 1000);
     if (!r.ok) {
       // 402 is the account's plan, not the caller's mistake — keep that status.
       setResponseStatus(
@@ -1678,14 +1680,14 @@ export default defineEventHandler(async (event) => {
       );
       return { ok: false, error: r.error, code: r.code };
     }
-    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-    const stored = await storeAudio(user.id, r.bytes!, `music-${stamp}.mp3`, r.contentType || "audio/mpeg");
+    const stored = await storeSong(user.id, r);
     return {
       ok: true,
       asset: {
         id: stored.id,
         url: `/api/buzzy/assets/${stored.id}`,
-        name: `music-${stamp}.mp3`,
+        name: r.file,
+        title: r.title,
         bytes: stored.bytes,
         type: "audio/mpeg",
       },
@@ -1825,26 +1827,37 @@ export default defineEventHandler(async (event) => {
     // limit the newest files must be the ones that come back. Path order stays
     // the default for the folder views that rely on it.
     const newest = qs.get("order") === "newest";
+    // ?kind=audio: Inspiration's filters reach work older than the first page of everything.
+    const kind = /^(?:photo|video|audio|3d|document)$/.test(qs.get("kind") ?? "") ? qs.get("kind")! : "";
     const sql = await getSql();
     const totals = await sql<{ files: string; total_bytes: string }>`
       SELECT COUNT(*)::text AS files, COALESCE(SUM(bytes), 0)::text AS total_bytes
-      FROM buzzy_assets WHERE user_id = ${user.id}
+      FROM buzzy_assets a WHERE user_id = ${user.id}
         AND (${prefix} = '' OR rel_path LIKE ${prefix + "%"})
+        AND (${kind} = '' OR ${kind} = CASE WHEN a.content_type LIKE 'image/%' THEN 'photo' WHEN a.content_type LIKE 'video/%' THEN 'video'
+          WHEN a.content_type LIKE 'audio/%' THEN 'audio' WHEN a.content_type LIKE 'model/%' OR a.filename ~* '\\.(glb|gltf|obj|usdz)$' THEN '3d' ELSE 'document' END)
     `;
     // The Library must name the work, not the file. A list of "music-2026-11-07-
     // 06-20-07.mp3" tells the owner nothing about which conversation produced it,
     // so join the job and carry its title alongside the row (same defect class as
-    // the desktop issue where the column itself was missing).
+    // the desktop issue where the column itself was missing). `title` is what to call a file whose
+    // own name says nothing (fileNames.ts); `agent_id` is the bot whose conversation it came from.
     const rows = await sql<{
       id: number; filename: string; rel_path: string; content_type: string | null;
-      bytes: number; created_at: string; job_id: string | null; session_id: string | null; job_title: string | null;
+      bytes: number; created_at: string; job_id: string | null; session_id: string | null; job_title: string | null; agent_id: string | null;
+      description: string | null; tags: string | null;
     }>`
       SELECT a.id, a.filename, a.rel_path, a.content_type, a.bytes, a.created_at,
-             a.job_id, a.session_id, j.title AS job_title
+             a.job_id, a.session_id, j.title AS job_title, s.agent_id,
+             t.description, CASE WHEN a.content_type LIKE 'audio/%' THEN t.tags END AS tags
       FROM buzzy_assets a
+      LEFT JOIN buzzy_asset_tags t ON t.asset_id = a.id
       LEFT JOIN buzzy_jobs j ON j.id = a.job_id
+      LEFT JOIN buzzy_sessions s ON s.id = a.session_id AND s.user_id = a.user_id
       WHERE a.user_id = ${user.id}
         AND (${prefix} = '' OR a.rel_path LIKE ${prefix + "%"})
+        AND (${kind} = '' OR ${kind} = CASE WHEN a.content_type LIKE 'image/%' THEN 'photo' WHEN a.content_type LIKE 'video/%' THEN 'video'
+          WHEN a.content_type LIKE 'audio/%' THEN 'audio' WHEN a.content_type LIKE 'model/%' OR a.filename ~* '\\.(glb|gltf|obj|usdz)$' THEN '3d' ELSE 'document' END)
       ORDER BY (CASE WHEN ${newest}::boolean THEN a.created_at END) DESC NULLS LAST,
                (CASE WHEN ${newest}::boolean THEN a.id END) DESC NULLS LAST,
                a.rel_path ASC
@@ -1856,7 +1869,7 @@ export default defineEventHandler(async (event) => {
       totalBytes: Number(totals[0]?.total_bytes ?? 0),
       limit: want,
       offset,
-      items: rows,
+      items: rows.map(({ description, tags, ...row }) => ({ ...row, title: fileTitleOf(row.filename, { description, tags }) || null })),
     };
   }
 
@@ -2193,7 +2206,8 @@ export default defineEventHandler(async (event) => {
       if (b && typeof b === "object" && b.spec && typeof b.spec === "object") {
         try {
           const saved = await saveOrchestrationGraph(user.id, b.spec);
-          return { ok: true, id: saved.id, version: saved.version, spec: saved.spec };
+          return { ok: true, id: saved.id, version: saved.version, spec: saved.spec,
+                   armed: saved.arm?.armed ?? 0, arm_reason: saved.arm?.reason ?? null };
         } catch (e) {
           setResponseStatus(event, 400);
           const err = e as Error & { code?: string; issues?: unknown };
@@ -3297,7 +3311,7 @@ export default defineEventHandler(async (event) => {
     const sql = await getSql();
     const due = await dueScheduledJobs(sql, 3);
     const results: ScheduledOutcome[] = [];
-    for (const job of due) results.push(await runScheduledJob(sql, job, { turn: chatLoop }));
+    for (const job of due) results.push(await runScheduledJob(sql, job, { turn: chatLoop, start: startRun }));
     return { ok: true, ran: results.length, results };
   }
 
@@ -5043,16 +5057,19 @@ export default defineEventHandler(async (event) => {
     // The conversation each was written in, so Inspiration can show a picture made there. Only in the
     // person's own list: someone on a team is not told the account owner's conversations.
     const jobIds = acting.accountId === user.id ? [...new Set(rows.map((row) => String(row.job_id ?? "")).filter(Boolean))] : [];
-    const writtenIn = jobIds.length ? await sql<{ job_id: string; session_id: string }>`
-      SELECT DISTINCT ON (job_id) job_id, session_id FROM buzzy_chat_messages
-      WHERE user_id = ${user.id} AND job_id = ANY(${jobIds}::text[]) AND session_id <> ''
-      ORDER BY job_id, created_at DESC
+    const writtenIn = jobIds.length ? await sql<{ job_id: string; session_id: string; agent_id: string | null }>`
+      SELECT DISTINCT ON (m.job_id) m.job_id, m.session_id, s.agent_id FROM buzzy_chat_messages m
+      LEFT JOIN buzzy_sessions s ON s.id = m.session_id AND s.user_id = m.user_id
+      WHERE m.user_id = ${user.id} AND m.job_id = ANY(${jobIds}::text[]) AND m.session_id <> ''
+      ORDER BY m.job_id, m.created_at DESC
     ` : [];
-    const sessionOf = new Map(writtenIn.map((m) => [m.job_id, m.session_id]));
+    const sessionOf = new Map(writtenIn.map((m) => [m.job_id, m]));
     return {
       documents: rows.map((row) => ({
         ...row,
-        session_id: sessionOf.get(String(row.job_id ?? "")) ?? null,
+        session_id: sessionOf.get(String(row.job_id ?? ""))?.session_id ?? null,
+        // The bot whose conversation that was (null: BeeZilla's own): the Library shows its face.
+        agent_id: sessionOf.get(String(row.job_id ?? ""))?.agent_id ?? null,
         original_format: documentArtifactFormat(String(row.original_content_type ?? "")),
       })),
     };
@@ -6859,6 +6876,20 @@ export default defineEventHandler(async (event) => {
       return { error: "That action isn't on your account.", code: "not_found" };
     }
     const action = rows[0];
+    // A decided action is decided: approving twice must not send twice (the cap
+    // counts sends, not approvals) and must not rewrite the receipt on the row.
+    if (action.status === "sent" || action.status === "cancelled") {
+      setResponseStatus(event, 409);
+      return {
+        error: action.status === "sent"
+          ? "This was already sent — the receipt on it stands."
+          : "This approval was cancelled — preview the document again to send it.",
+        code: "already_decided",
+        status: action.status,
+      };
+    }
+    // BZ-F034: sending is authorized by role or an explicit delegation, in the
+    // acting account's scope — never merely because the caller is signed in.
     const spaces = await sql<{ company_id: string | null }>`
       SELECT j.company_id FROM buzzy_documents d
       LEFT JOIN buzzy_jobs j ON j.id = d.job_id AND j.user_id = d.user_id
@@ -6891,47 +6922,112 @@ export default defineEventHandler(async (event) => {
         code: "stale_action",
       };
     }
-    // Delivery: no outbound mail channel is configured for this deployment.
-    // Say so explicitly — a receipt that claims sending would be a lie.
-    //
-    // CR-42 (#596): the decision now comes from mailGate.ts — plan ceiling
+    // CR-42 (#596): the decision comes from mailGate.ts — plan ceiling
     // (`PLANS[plan].mailSendsPerDay`, counted in bz_usage over a rolling 24 h) and
     // an allowlist of the person's own address plus CONFIRMED directory entries.
-    // A share link is not mail and does not go through that gate. Delivery itself
-    // is still off: `deliveryEnabled()` is false unless BZ_MAIL_DELIVERY=1, and
-    // this build has the gate without the sender, so the receipt says which one it
-    // hit rather than a blanket "no channel".
+    // A share link is not mail and does not go through that gate.
+    //
+    // Delivery itself stays off until the owner switches it on
+    // (BZ_MAIL_DELIVERY=1) — that is an ops decision, not a code one. When the
+    // gate passes AND delivery is on, mailSender.ts delivers for real and the
+    // receipt says so; every other path records exactly why nothing was sent.
     const mail = action.kind === "email"
-      ? await mailGate(sql as never, { userId: acting.accountId, to: action.recipient, selfAddress: user.email ?? null })
+      ? await mailGate(sql as never, { userId: acting.accountId, to: action.recipient, selfAddress: user.email ?? null, by: user.id })
       : null;
-    const gateCode: string = mail
-      ? (!mail.ok ? String(mail.code) : !deliveryEnabled() ? "delivery_off" : "sender_not_wired")
-      : "no_delivery_channel";
-    const receipt = {
-      result: "not_sent",
-      code: gateCode,
-      reason: mail && !mail.ok
-        ? mail.error
-        : mail
-          ? !deliveryEnabled()
-            ? "delivery is off on this deployment (BZ_MAIL_DELIVERY is not 1) — nothing was sent"
-            : "this build has the allowlist and the cap but no sender — nothing was sent"
-          : "no delivery channel configured for this deployment",
-      target: action.recipient,
-      version: action.version,
-      ...(mail ? { plan: mail.plan, used: mail.used ?? null, limit: mail.limit ?? null } : {}),
-      at: new Date().toISOString(),
+    let status: "blocked" | "sent" = "blocked";
+    let receipt: {
+      result: "not_sent" | "sent";
+      code: string;
+      reason: string;
+      target: string;
+      version: number;
+      plan?: string;
+      used?: number | null;
+      limit?: number | null;
+      transport?: string;
+      messageId?: string;
+      at: string;
     };
+    const mailMeta = mail ? { plan: mail.plan, used: mail.used ?? null, limit: mail.limit ?? null } : {};
+    if (!mail) {
+      receipt = {
+        result: "not_sent",
+        code: "no_delivery_channel",
+        reason: "no delivery channel configured for this deployment",
+        target: action.recipient,
+        version: action.version,
+        at: new Date().toISOString(),
+      };
+    } else if (!mail.ok) {
+      receipt = {
+        result: "not_sent",
+        code: String(mail.code),
+        reason: mail.error ?? "the mail gate refused this send",
+        target: action.recipient,
+        version: action.version,
+        ...mailMeta,
+        at: new Date().toISOString(),
+      };
+    } else if (!deliveryEnabled()) {
+      receipt = {
+        result: "not_sent",
+        code: "delivery_off",
+        reason: "delivery is off on this deployment (BZ_MAIL_DELIVERY is not 1) — nothing was sent",
+        target: action.recipient,
+        version: action.version,
+        ...mailMeta,
+        at: new Date().toISOString(),
+      };
+    } else {
+      // The gate passed and delivery is on: send for real, or record honestly.
+      const body = await sql<{ content: string }>`
+        SELECT content FROM buzzy_document_versions
+        WHERE doc_id = ${action.doc_id} AND version = ${action.version} LIMIT 1
+      `;
+      const started = Date.now();
+      const send = await deliverOutboundMail({
+        to: action.recipient,
+        subject: docs[0]?.title ? `BeeZilla: ${docs[0].title}` : "A document from BeeZilla",
+        text: body[0]?.content ?? "",
+      });
+      if (send.ok) {
+        await recordMailSent(sql as never, { userId: acting.accountId, ms: Date.now() - started });
+        status = "sent";
+        receipt = {
+          result: "sent",
+          code: "sent",
+          reason: `delivered over ${send.transport}`,
+          target: action.recipient,
+          version: action.version,
+          ...mailMeta,
+          transport: send.transport,
+          ...(send.messageId ? { messageId: send.messageId } : {}),
+          at: new Date().toISOString(),
+        };
+      } else {
+        receipt = {
+          result: "not_sent",
+          code: send.code,
+          reason: send.error,
+          target: action.recipient,
+          version: action.version,
+          ...mailMeta,
+          at: new Date().toISOString(),
+        };
+      }
+    }
     await sql`
-      UPDATE buzzy_outbound_actions SET status = 'blocked', decided_at = now(),
+      UPDATE buzzy_outbound_actions SET status = ${status}, decided_at = now(),
         receipt = ${JSON.stringify(receipt)}::jsonb
       WHERE id = ${action.id} AND user_id = ${acting.accountId}
     `;
     return {
       ok: true,
-      action: { ...action, status: "blocked" },
+      action: { ...action, status },
       receipt,
-      note: `Approved — but nothing was sent: ${receipt.reason}.`,
+      note: status === "sent"
+        ? `Sent to ${action.recipient}.`
+        : `Approved — but nothing was sent: ${receipt.reason}.`,
     };
   }
 

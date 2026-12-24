@@ -71,6 +71,7 @@ export default defineEventHandler(async (event) => {
   if (method === "POST") {
     try { body = await event.req.json(); } catch { /* an empty body is fine for these */ }
   }
-  const out = await openBoardsRoute(await getSql(), user.id, method, which, body);
+  const before = new URLSearchParams((event.path ?? "").split("?")[1] ?? "").get("before") ?? "";
+  const out = await openBoardsRoute(await getSql(), user.id, method, which, body, process.env, before);
   return json(out.status, out.body);
 });

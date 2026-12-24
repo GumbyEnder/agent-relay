@@ -18,6 +18,8 @@ export interface DueJob {
   day_of_month?: number | null;
   at_minute?: number | null;
   time_zone?: string | null;
+  /** The orchestration this job is the cron arm of (CR-43 #597); null: a prompt job. */
+  graph_id?: string | null;
 }
 
 /** Jobs due to run now. */
@@ -33,7 +35,7 @@ export async function dueScheduledJobs(sql: any, limit = 5): Promise<DueJob[]> {
       FOR UPDATE SKIP LOCKED
     )
     RETURNING job.id, job.user_id, job.company_id, job.name, job.prompt, job.cadence,
-              job.day_of_week, job.day_of_month, job.at_minute, job.time_zone
+              job.day_of_week, job.day_of_month, job.at_minute, job.time_zone, job.graph_id
   `) as DueJob[];
 }
 
@@ -417,6 +419,12 @@ export async function createScheduledJob(
     anchor?: ScheduleAnchor | null;
     /** The Zilla agent it belongs to (checked by the caller as the person's own); null = BeeZilla. */
     agentId?: string | null;
+    /**
+     * The orchestration this job is the cron arm of (CR-43 #597); null: a prompt job.
+     * Set by syncOrchestratedArm inside the save transaction — the cron runner fires
+     * these through startRun instead of the prompt path.
+     */
+    graphId?: string | null;
   },
 ): Promise<CreateScheduleResult> {
   const name = normalizeScheduleName(input.name);
@@ -451,17 +459,17 @@ export async function createScheduledJob(
   const rows = nextRunAt
     ? await sql`
         INSERT INTO buzzy_scheduled_jobs
-          (id, user_id, company_id, name, prompt, cadence, next_run_at,
-           day_of_week, day_of_month, at_minute, time_zone, agent_id)
-        VALUES (${id}, ${userId}, ${input.companyId ?? null}, ${name}, ${prompt}, ${cadence},
-                ${nextRunAt.toISOString()}::timestamptz,
-                ${anchor!.dayOfWeek}, ${anchor!.dayOfMonth}, ${anchor!.atMinute}, ${anchor!.timeZone}, ${agentId})
+             (id, user_id, company_id, name, prompt, cadence, next_run_at,
+              day_of_week, day_of_month, at_minute, time_zone, agent_id, graph_id)
+            VALUES (${id}, ${userId}, ${input.companyId ?? null}, ${name}, ${prompt}, ${cadence},
+                    ${nextRunAt.toISOString()}::timestamptz,
+                    ${anchor!.dayOfWeek}, ${anchor!.dayOfMonth}, ${anchor!.atMinute}, ${anchor!.timeZone}, ${agentId}, ${input.graphId ?? null})
         RETURNING id, name, cadence, next_run_at, day_of_week, day_of_month, at_minute, time_zone
       `
     : await sql`
-        INSERT INTO buzzy_scheduled_jobs (id, user_id, company_id, name, prompt, cadence, next_run_at, agent_id)
-        VALUES (${id}, ${userId}, ${input.companyId ?? null}, ${name}, ${prompt}, ${cadence},
-                now() + (${firstRunDays(cadence)} || ' days')::interval, ${agentId})
+        INSERT INTO buzzy_scheduled_jobs (id, user_id, company_id, name, prompt, cadence, next_run_at, agent_id, graph_id)
+            VALUES (${id}, ${userId}, ${input.companyId ?? null}, ${name}, ${prompt}, ${cadence},
+                    now() + (${firstRunDays(cadence)} || ' days')::interval, ${agentId}, ${input.graphId ?? null})
         RETURNING id, name, cadence, next_run_at, day_of_week, day_of_month, at_minute, time_zone
       `;
   const row = rows[0];

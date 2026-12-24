@@ -5,6 +5,10 @@ const read = p => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const css = read('public/buzzy/shapes.css');
 const nav = read('public/buzzy/nav.js');
 const talk = read('public/buzzy/talk.html');
+// The one button (buttons.css): what it takes in, and its list of what is not a button.
+const buttonHead = read('public/buzzy/buttons.css').replace(/\/\*[\s\S]*?\*\//g, '').match(/\n:where\((button, [\s\S]*?)\):not\(:where\(([\s\S]*?)\)\)\s*\{/);
+assert.ok(buttonHead, 'buttons.css: one rule says what a button is and what is not one');
+const [, isButton, notButton] = buttonHead;
 const stripped = s => s.replace(/\/\*[\s\S]*?\*\//g, '');
 assert.match(css, /color-scheme:\s*dark/);
 assert.match(css, /scrollbar-color:\s*#6e6e76\s+transparent/i);
@@ -30,20 +34,23 @@ assert.match(css, /padding-inline:\s*calc\(var\(--bz-tip\)\s*\+\s*var\(--bz-cont
 assert.match(css, /\.talk-btn\s*\{\s*--bz-tip:\s*14px/);
 assert.match(css, /@media\s*\(max-width:\s*640px\)\s*\{\s*\.talk-btn\s*\{\s*--bz-tip:\s*10px/, 'zero-font-size phone Talk control keeps visible tips');
 assert.match(nav, /\/buzzy\/shapes\.css/);
-assert.match(nav, /el\.getAttribute\("href"\) === "\/buzzy\/shapes\.css"/, 'shared geometry must survive soft navigation');
-assert.match(css, /#micBtn\.talk-btn\s*\{[\s\S]*?width:\s*2\.9rem[\s\S]*?clip-path:\s*var\(--bz-hex, polygon\(50% 0%,93\.3013%/, 'phone Talk is a compact regular hexagon');
+// The shape, the buttons and their icons are on every page nav.js is on, and stay when a page is swapped in.
+const sharedSheets = nav.match(/var SHARED = (\[[^\]]*\]);\s*function isShared\(el\) \{ return SHARED\.indexOf\(el\.getAttribute\("href"\)\) >= 0; \}/);
+assert.ok(sharedSheets, 'the sheets every page shares are named once');
+for (const sheet of ['shapes', 'buttons', 'icons']) assert.ok(JSON.parse(sharedSheets[1]).includes(`/buzzy/${sheet}.css`), `${sheet}.css must survive soft navigation`);
+assert.match(css, /#micBtn\.talk-btn\s*\{[\s\S]*?width:\s*3rem[\s\S]*?clip-path:\s*var\(--bz-hex, polygon\(50% 0%,93\.3013%/, 'phone Talk is a compact regular hexagon');
 assert.match(nav, /#bzChrome \.bz-account\{[^}]*overflow:hidden;\s*text-overflow:ellipsis/, 'long account names cannot overlap Feedback');
 assert.match(css, /inset:\s*1\.5px;[\s\S]*?clip-path:\s*inherit/, 'outlined controls need an inset shaped fill');
-assert.match(css, /\[role="tab"\][\s\S]*?clip-path:\s*none\s*!important/, 'text tabs remain boxless');
+assert.match(notButton, /\.bz-tabs > \*, \.bz-places > \*/, "the menu's words remain boxless");
 const shapeScript = read('public/buzzy/shapes.js');
 assert.match(shapeScript, /Math\.min\(h, w \* 2 \/ SQ3\)[\s\S]*?W = H \* SQ3 \/ 2/, 'non-square icon hexagons are sized H = min(h, w*2/sqrt3), W = H*sqrt3/2');
 assert.match(shapeScript, /SQ3 = Math\.sqrt\(3\)/);
 assert.match(shapeScript, /setProperty\('--bz-hex', hexPolygon/, 'shapes.js sets --bz-hex for non-square boxes');
 assert.match(shapeScript, /new ResizeObserver\(function \(entries\) \{ fitHexes/, 'one ResizeObserver refits icon hexagons');
-assert.doesNotMatch(css, /\[role="button"\]/, 'unboxed role buttons and resize grips are not shaped');
+assert.doesNotMatch(isButton, /\[role="button"\]/, 'unboxed role buttons and resize grips are not shaped');
 assert.match(shapeScript, /border' \+ side \+ 'Width/, 'outlines follow computed borders');
 assert.match(shapeScript, /stroke-width','5'[\s\S]*stroke-width','2'/, 'keyboard focus uses a contrasting two-colour ring');
-assert.match(talk, /\[role="button"\]:not\(\.bz-rs\)/, 'phone hit-area rules exclude grips');
+assert.match(talk, /\[role="button"\]:not\(button, \.bz-rs\)/, 'phone hit-area rules exclude grips, and buttons (buttons.css sizes those)');
 for (const f of ['public/buzzy/oneboard.css', 'public/buzzy/browse.css', 'public/buzzy/brain.css']) {
   assert.doesNotMatch(stripped(read(f)), /#(?:ffc107|ffd54f|ffb300|ffd40d|b8591f)\b/i, `${f}: fixed interface accent`);
 }
@@ -82,7 +89,7 @@ assert.match(agentScript, /fillFaces: fillFaces/, 'the strip lends the faces of 
 assert.match(nav, /BeeZillaPanelQueue[\s\S]*register/, 'queued panel registrations are drained');
 assert.match(talk, /BeeZillaPanelQueue[\s\S]*closeSessionsDrawer/, 'direct Talk load queues sessions');
 assert.match(read('public/buzzy/brain.js'), /if \(full && p\) root\.classList\.add\("bzb-show-right"\)/, 'all folder opens reveal the phone tree');
-assert.match(read('public/buzzy/brain.css'), /\.bzb \.mem-remembered \.rf-btn\s*\{/, 'Remembered controls restore their style inside the explorer');
+assert.match(read('public/buzzy/brain.css'), /\.bzb button:where\(\.bzb-row, [^)]*\) \{ all: unset;/, "the explorer's reset is for its rows alone, so Remembered's buttons stay buttons");
 assert.doesNotMatch(read('public/buzzy/code-monkey.css'), /max-width:\s*32vw\s*!important/, 'Workshop can grow past its starting width');
 assert.match(read('public/buzzy/nav.css'), /--bz-accent:\s*#ffc107/i, 'accent exists before injected styles load');
 assert.match(agentScript, /root\.style\.setProperty\("--bzag-text", readable\(c\)\)/, 'agent text uses a contrast-adjusted colour');
@@ -97,7 +104,7 @@ assert.match(shapeScript, /toggleAttribute\('data-bz-arrow', job\.arrow\)/, 'a d
 assert.match(css, /select\[data-bz-arrow\] \{ border-inline-end: var\(--bz-tip\) solid transparent !important; --bz-tip-end: 1px; \}/, 'and its arrow sits clear of the point, in the padding it had');
 assert.match(shapeScript, /\['position', '0px 0px'\], \['size', 'auto'\]\][\s\S]{0,220}list\[i % list\.length\]/, 'the outline never shifts the page\'s own background layers (it swapped the halves of the company drop-down\'s arrow)');
 assert.match(shapeScript, /selector \+ ', select, \[role=/, 'selects receive the focus ring');
-assert.match(css, /\.bzb-row,/, 'tree rows retain their indent');
+assert.match(notButton, /\.bzb-row,/, 'tree rows retain their indent');
 assert.match(agentScript, /BeeZillaPanels\.open\("drawer"\)/, 'drawer closes open sheets');
 const workshop = read('public/buzzy/code-monkey.js');
 assert.match(workshop, /getComputedStyle\(panel\)\.position !== "fixed"/, 'do not reserve width from the unstyled first-open block');
@@ -105,7 +112,7 @@ assert.match(workshop, /bzcm-head-actions[\s\S]*data-cm-list/, 'Workshop actions
 assert.match(workshop, /panel\.classList\.add\("is-open"\);[\s\S]*?reservePanelWidth\(\);[\s\S]*?classList\.add\("bz-workshop-open"\)/, 'reserve measured Workshop width before applying the page column');
 // Do not let a later page override the shared geometry with a higher-specificity
 // important declaration; ordinary old radius declarations are neutralized by it.
-for (const f of readdirSync(new URL('../public/buzzy/', import.meta.url)).filter(f => /\.(?:css|html)$/.test(f) && f !== 'shapes.css')) {
+for (const f of readdirSync(new URL('../public/buzzy/', import.meta.url)).filter(f => /\.(?:css|html)$/.test(f) && f !== 'shapes.css' && f !== 'buttons.css')) {
   const source = stripped(read(`public/buzzy/${f}`));
   assert.doesNotMatch(source, /border-radius\s*:[^;{}]*!important/i, `${f}: important radius overrides shared controls`);
   assert.doesNotMatch(source, /clip-path\s*:[^;{}]*!important/i, `${f}: important clip overrides shared controls`);

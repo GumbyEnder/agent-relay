@@ -114,6 +114,9 @@ const page = await boards("eve", "GET", `${cake.handle}/s_cake`);
 check("opening it says no name either", page.status === 200 && !/Ana|Maker|secret|Aunt Rose|"ana"/.test(JSON.stringify(page.body)), page.body);
 check("Eve can see its picture", (await file("eve", cake.handle, "s_cake", pic)).status === 200);
 check("Ben is told once, under her name", (await listed("ben")).every((b) => b.board !== "s_cake") && (await listed("ben", "business")).length === 1);
+const front = (await boards("ben", "GET", "")).body;
+check("on Ben's Inspiration it is under From your team, by name, and the one she shared with the world only is not told as hers",
+  front.inTeam && front.team.map((b: Json) => `${b.board} ${b.owner}`).join() === "s_cake Ana Maker" && front.boards.some((b: Json) => b.board === "s_shed" && b.owner === "A BeeZilla member"), front);
 check("Ana sees it as hers", (await listed("ana")).some((b) => b.board === "s_cake" && b.mine));
 
 // ── build on it, and send changes back ──

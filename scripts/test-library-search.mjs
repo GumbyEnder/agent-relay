@@ -144,7 +144,7 @@ if (sliceStart > -1 && escHtmlM && escAttrM) {
     { id: "orphan-77", job: null, docs: [{ name: "unrelated.md", createdAt: Date.now() }] },
   ];
   const sandbox = {
-    console, Date, Math, JSON, Object, String, Number, Array,
+    console, Date, Math, JSON, Object, String, Number, Array, window: {},
     docsFocusJob: null, docsOpenFolder: null, docsOpenDoc: null, docsOpenServerDoc: null,
     jobTitle: (j) => (j && j.title) || "Job",
     jobComplete: () => false,

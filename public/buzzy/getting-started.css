@@ -7,29 +7,24 @@
   --gs-red: #FF8A80; --gs-yellow: #FFC107; --gs-green: #5FD38D;
   font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color: var(--gs-text); font-size: 1.125rem; line-height: 1.5; -webkit-font-smoothing: antialiased;
+  /* The one button (buttons.css), as big as low vision needs it. */
+  --btn-h: 3rem; --btn-words: 1.0625rem; --btn-icon: 1.25rem;
 }
 .gs, .gs * { box-sizing: border-box; }
 body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 #bzStart { max-width: 1260px; margin: 0 auto; padding: 1.25rem 1.5rem 2rem; }
 .gs [hidden] { display: none !important; }
 .gs :is(h1, h2, h3, p) { margin: 0; }
-/* (Zero specificity for .gs, so a button's own size and weight below win.) */
-:where(.gs) button { font: inherit; cursor: pointer; }
 .gs a { color: var(--gs-yellow); }
 
 /* ── the steps, across the top ── */
 .gs-top { display: flex; align-items: center; gap: 1rem; margin-bottom: 1.6rem; }
-.gs-steps { flex: 1 1 auto; min-width: 0; }
-.gs-steps > button {
-  flex: 1 1 auto; gap: .5rem; border: 0; min-height: 48px; font-size: 1rem; font-weight: 650;
-  background: #1D1D1D; color: #C4C4C4; white-space: nowrap;
-}
-.gs-steps > button:hover { background: #2E2E2E; color: #fff; }
-.gs-steps > button.is-done { background: #3A2E05; color: #FFD95A; }
-.gs-steps > button.is-done:hover { background: #4B3B06; }
-.gs-steps > button.is-now { background: var(--gs-yellow); color: #121212; font-weight: 800; }
+.gs-steps { flex: 1 1 auto; min-width: 0; --btn-words: 1rem; --btn-icon: 1.05rem; }
+/* Each says its number, and a tick once it is done: that is its sign. */
+:is(.gs-steps, .gs-shares) > button[data-bz-ico]::before { display: none; }
+.gs-steps > button { flex: 1 1 auto; white-space: nowrap; }
 .gs-num { font-variant-numeric: tabular-nums; }
-.gs-steps svg { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 3; }
+.gs-steps svg { fill: none; stroke: currentColor; stroke-width: 3; }
 .gs-count { display: none; }
 
 /* ── the page of a step, and the box to talk in beside it ── */
@@ -55,17 +50,8 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 
 /* ── the buttons under it ── */
 .gs-foot { display: flex; align-items: center; gap: .9rem; }
-.gs-go, .gs-side {
-  display: inline-flex; align-items: center; justify-content: center; gap: .6rem; border: 0; text-decoration: none; font-weight: 700;
-}
-.gs-go { min-height: 60px; min-width: 15rem; border: 2px solid var(--gs-yellow); font-size: 1.3rem !important; background: var(--gs-yellow); color: #121212 !important; --bz-tip: 18px; }
-/* One yellow everywhere: under the pointer it keeps its colour and takes a white line. */
-.gs-go:hover { border-color: var(--bz-hover-line, #fff); }
-.gs-go.is-skip { border-color: #2E2E2E; background: #2E2E2E; color: #fff !important; font-weight: 650; }
-.gs-go.is-skip:hover { background: #3C3C3C; }
-.gs-side { min-height: 48px; font-size: 1.0625rem !important; background: #1D1D1D; color: #E0E0E0 !important; font-weight: 600; }
-.gs-side:hover { background: #2E2E2E; color: #fff !important; }
-.gs-go:disabled, .gs-side:disabled { opacity: .6; cursor: progress; }
+.gs-go { --btn-h: 3.75rem; --btn-words: 1.3rem; min-width: 15rem; }
+.gs-go:disabled, .gs-side:disabled { cursor: progress; }
 .gs-mic-go { display: none; }
 
 /* ── choices ── */
@@ -106,21 +92,17 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 .gs-modes > button.is-off { opacity: .62; }
 
 /* Open's question: green, as everywhere (privacy.css). Nothing is shared before its Yes. */
-.gs-ask { padding: 1.1rem 1.3rem 1.2rem; background: #0E1A13; border: 2px solid #2E9E5B; }
+.gs-ask { padding: 1.1rem 1.3rem 1.2rem; background: #0E1A13; --cut-line: #2E9E5B; }
 .gs-ask h3 { font-size: 1.35rem; color: #fff; line-height: 1.25; }
 .gs-ask p { margin-top: .5rem; }
 .gs-ask .gs-foot { margin-top: 1rem; flex-wrap: wrap; }
-.gs-ask .gs-yes { border-color: #45B874; background: #45B874; color: #121212 !important; }
-.gs-ask .gs-yes:hover { border-color: #fff; }
 
 /* how much AI use: what for, how much, and what that number means */
 .gs-pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.4rem; margin: .2rem 0 .3rem; }
 .gs-pillars > div { border-top: 3px solid var(--gs-yellow); padding-top: .6rem; font-size: 1.0625rem; line-height: 1.42; }
 .gs-pillars b { display: block; color: #fff; font-size: 1.2rem; }
-.gs-shares { --bz-chain-tip: 18px; }
-.gs-shares > button { min-height: 60px; border: 0; background: var(--gs-quiet); color: #fff; font-size: 1.35rem; font-weight: 750; font-variant-numeric: tabular-nums; }
-.gs-shares > button:hover { background: #383838; }
-.gs-shares > button[aria-pressed="true"] { background: var(--gs-yellow); color: #121212; }
+.gs-shares { --bz-chain-tip: 18px; --btn-h: 3.75rem; --btn-words: 1.35rem; }
+.gs-shares > button { font-variant-numeric: tabular-nums; }
 .gs-means { min-height: 6.4rem; }
 .gs-means b { display: block; color: #fff; font-size: 1.3rem; }
 .gs-means .gs-warning { margin-top: .45rem; padding-left: .9rem; border-left: 4px solid #FF8A80; color: #FFD0CB; }
@@ -130,7 +112,7 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 .gs-bad { color: #FF9C93; font-weight: 600; scroll-margin-top: 5.5rem; }
 
 /* a key of their own, in the step itself */
-.gs-key { display: grid; gap: .8rem; padding: 1.1rem 1.3rem 1.2rem; background: var(--gs-panel); border: 1px solid var(--gs-line); }
+.gs-key { display: grid; gap: .8rem; padding: 1.1rem 1.3rem 1.2rem; background: var(--gs-panel); }
 .gs-key label { display: grid; gap: .3rem; }
 .gs-key label > span { color: #fff; font-weight: 600; font-size: 1.0625rem; }
 .gs-key :is(input, select) { width: 100%; min-width: 0; min-height: 50px; background: #1D1D1D; color: #fff; border: 1px solid #5A5A5A; font: inherit; font-size: 1.0625rem; padding-inline: 1.1rem; }
@@ -161,7 +143,7 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 .gs-sum b[data-mode="open"] { color: var(--gs-green); }
 
 /* ── Talk about this ── */
-.gs-talk { display: flex; flex-direction: column; min-height: 0; background: var(--gs-panel); border: 1px solid var(--gs-line); border-top: 3px solid var(--gs-yellow); padding: 1rem 1rem 1.1rem; }
+.gs-talk { display: flex; flex-direction: column; min-height: 0; background: var(--gs-panel); --cut-line: var(--gs-yellow); padding: 1rem 1rem 1.1rem; }
 .gs-talk h2 { font-size: 1.25rem; color: #fff; line-height: 1.3; }
 .gs-talk-say { color: var(--gs-soft); font-size: 1.0625rem; margin-top: .2rem !important; }
 .gs-log { flex: 1 1 auto; min-height: 0; max-height: min(24rem, 46vh); overflow-y: auto; display: grid; gap: .7rem; align-content: start; margin: .9rem 0; }
@@ -172,25 +154,20 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 .gs-line.is-bee img { width: 34px; height: 34px; object-fit: contain; }
 .gs-qs { display: grid; gap: .5rem; margin: .9rem 0; }
 .gs-log:not(:empty) + .gs-qs { margin-top: 0; }
-.gs-qs button { min-height: 48px; padding-block: .6rem; border: 0; background: #242424; color: #F2F2F2; font-size: 1.0625rem; line-height: 1.3; text-align: left; white-space: normal; }
-.gs-qs button:hover { background: #343434; }
-.gs-box { margin-top: auto; flex-wrap: nowrap; --bz-chain-tip: 12px; }
-.gs .gs-box > * { min-height: 52px; border: 0; }
-.gs-box .gs-mic { flex: 0 0 auto; gap: .45rem; background: #3A2E05; color: #FFD95A; font-weight: 700; font-size: 1.0625rem; }
-.gs-box .gs-mic:hover { background: #4B3B06; }
+.gs-qs button { white-space: normal; }
+.gs-box { margin-top: auto; flex-wrap: nowrap; --bz-chain-tip: 12px; --btn-h: 3.25rem; }
+.gs-box .gs-mic { flex: 0 0 auto; }
 /* Speak is Stop while it listens and while BeeZilla talks: a square, as on any player. */
 .gs-i-stop, [aria-pressed="true"] > .gs-i-mic { display: none; }
 [aria-pressed="true"] > .gs-i-stop { display: block; }
-.gs-mic svg, .gs-send svg, .gs-mic-go svg { width: 1.35rem; height: 1.35rem; fill: currentColor; }
-.gs-mic[aria-pressed="true"], .gs-mic-go[aria-pressed="true"] { background: var(--gs-yellow) !important; color: #121212 !important; }
+.gs-mic svg, .gs-send svg, .gs-mic-go svg { fill: currentColor; }
 .gs-box .gs-field { flex: 1 1 auto; min-width: 0; background: #2A2A2A; }
 .gs-box .gs-field:focus-within { background: #343434; box-shadow: inset 0 -3px 0 var(--gs-yellow); }
 .gs-field input { width: 100%; min-width: 0; height: 100%; border: 0; background: transparent; color: #fff; font: inherit; font-size: 1.0625rem; padding: 0; outline: none; }
 .gs-field input::placeholder { color: #A8A8A8; }
-.gs-box .gs-send { flex: 0 0 auto; background: #3A3A3A; color: #fff; }
-.gs-box .gs-send:hover { background: var(--gs-yellow); color: #121212; }
+/* The last part of the row: out on the right like the others, in on the left, and no regular hexagon. */
+.gs-box .gs-send[data-bz-only] { flex: 0 0 auto; }
 .gs-held { margin-top: .45rem !important; font-size: 1.0625rem; color: #FF9C93; overflow-wrap: anywhere; }
-.gs-held button { min-height: 44px !important; }
 .gs-hint { min-height: 1.5em; margin-top: .45rem !important; font-size: 1rem; color: var(--gs-soft); }
 
 /* ── those pages on the download page ── */
@@ -227,9 +204,9 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
   /* No room for seven names: only the step you are on says its name, the others their number. */
   .gs-top { display: grid; grid-template-columns: 1fr auto; gap: .5rem .8rem; margin-bottom: 1.2rem; }
   .gs-count { display: block; align-self: center; font-size: 1.0625rem; color: var(--gs-soft); }
-  .gs-steps { grid-column: 1 / -1; grid-row: 2; --bz-chain-tip: 10px; --bz-chain-gap: 3px; flex-wrap: nowrap; }
-  .gs-steps > button { flex: 1 1 0; min-width: 0; min-height: 46px; padding-inline: calc(var(--bz-tip) + 1px); }
-  .gs-steps > button.is-now { flex: 1 0 auto; padding-inline: calc(var(--bz-tip) + .45rem); }
+  .gs-steps { grid-column: 1 / -1; grid-row: 2; --bz-chain-tip: 10px; --bz-chain-gap: 3px; --btn-room: 1px; flex-wrap: nowrap; }
+.gs-steps > button { flex: 1 1 auto; white-space: nowrap; }
+  .gs-steps > button.is-now { --btn-room: .45rem; flex: 1 0 auto; }
   .gs-steps > button:not(.is-now) .gs-name { display: none; }
   .gs-body, .gs-body.is-alone { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
   .gs-step { min-height: 0; }
@@ -244,8 +221,7 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
   .gs-modes > button { flex: 0 0 auto; padding-block: .9rem 1rem; }
   .gs-modes .gs-tick { right: 1.6rem; }
   .gs-pillars { grid-template-columns: minmax(0, 1fr); gap: .7rem; }
-  .gs-shares { --bz-chain-tip: 10px; --bz-chain-gap: 3px; flex-wrap: nowrap; }
-  .gs-shares > button { padding-inline: calc(var(--bz-tip) + 1px); font-size: 1.125rem; min-height: 56px; }
+  .gs-shares { --bz-chain-tip: 10px; --bz-chain-gap: 3px; --btn-room: 1px; --btn-h: 3.5rem; --btn-words: 1.125rem; flex-wrap: nowrap; }
   .gs-pick, .gs-info { gap: .8rem; }
   .gs-pick img, .gs-info img { width: 48px; height: 48px; }
   /* three, two, three: the ninth cell has no place in that */
@@ -257,9 +233,9 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
   .gs-cell:nth-child(9) { display: none; }
   /* The way on stays under the thumb: Back, Talk and the big one. */
   #bzStart .gs-step > .gs-foot { position: fixed; z-index: 30; inset: auto 0 0; margin: 0; padding: .6rem 1rem calc(.6rem + env(safe-area-inset-bottom)); gap: .6rem; background: #0A0A0A; border-top: 1px solid var(--gs-line); }
-  #bzStart .gs-step > .gs-foot .gs-go { flex: 1 1 auto; min-width: 0; min-height: 56px; font-size: 1.2rem !important; line-height: 1.2; --bz-tip: 14px; }
-  #bzStart .gs-step > .gs-foot .gs-side { flex: 0 0 auto; min-height: 56px; }
-  #bzStart .gs-step > .gs-foot .gs-mic-go { display: inline-flex; width: 56px; padding: 0; background: #3A2E05; color: #FFD95A !important; }
+  #bzStart .gs-step > .gs-foot .gs-go { flex: 1 1 auto; min-width: 0; --btn-h: 3.5rem; --btn-words: 1.2rem; }
+  #bzStart .gs-step > .gs-foot .gs-side { flex: 0 0 auto; --btn-h: 3.5rem; }
+  #bzStart .gs-step > .gs-foot .gs-mic-go { display: inline-flex; }
   /* With the keyboard up (nav.js says so) it must not stand on the box they are typing in. */
   html.bz-kb #bzStart .gs-step > .gs-foot { position: static; padding-inline: 0; }
   .gs-log { max-height: none; }
@@ -267,23 +243,22 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 @media (max-width: 380px) {
   .gs-steps { --bz-chain-tip: 8px; }
   /* Every step stays 36px wide or more, also with a wider font: the number of the one you are on is in the line above. */
-  #bzStart .gs-steps > button.is-now { padding-inline: calc(var(--bz-tip) + 4px); }
-  #bzStart .gs-steps > button.is-now .gs-num { display: none; }
-  .gs-shares > button { font-size: 1.0625rem; }   /* six of them in 328px: “20%” needs every one of its 38 */
+  #bzStart .gs-steps > button.is-now { --btn-room: 4px; }
+  #bzStart .gs-steps > button.is-now .gs-num { display: none; }   /* six of them in 328px: “20%” needs every one of its 38 */
+  .gs-shares { --btn-words: 1.0625rem; }   /* six of them in 328px: “20%” needs every one of its 38 */
   .gs-box .gs-mic span { display: none; }
   .gs-three .gs-go { min-width: 8.5rem; }
 }
 @media (max-width: 350px) {
   /* To the edges of the page, with a thinner gap: “You decide” leaves the six beside it 36px each. */
   #bzStart .gs-steps { margin-inline: -1rem; --bz-chain-gap: 2px; }
-  #bzStart .gs-steps > button.is-now { padding-inline: calc(var(--bz-tip) + 2px); }
+  #bzStart .gs-steps > button.is-now { --btn-room: 2px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .gs-step.is-new { animation: gs-in .22s ease-out; }
   @keyframes gs-in { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
 }
 @media (forced-colors: active) {
-  .gs button, .gs-cell { border: 1px solid ButtonText !important; }
+  .gs-cell { border: 1px solid ButtonText !important; }
   /* The system paints every fill the same: what is chosen, and the step you are on, by their edge. */
-  .gs button[aria-pressed="true"], .gs button[aria-current="step"] { border: 3px solid Highlight !important; }
 }

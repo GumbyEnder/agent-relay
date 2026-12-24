@@ -26,21 +26,7 @@
 }
 .pshare-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 8px; }
 .pshare-title { margin: 0; font-size: 1.15rem; line-height: 1.3; color: #f2f2f2; font-weight: 700; }
-.pshare-x {
-  flex: 0 0 auto;
-  min-height: 0;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border-radius: 50%;
-  border: 1px solid #333;
-  background: transparent;
-  color: #ddd;
-  font-size: 0.95rem;
-  line-height: 1;
-  cursor: pointer;
-}
-.pshare-x:hover { background: #222; }
+.pshare-x { flex: 0 0 auto; }
 .pshare-x:disabled { opacity: 0.4; cursor: default; }
 .pshare-x:focus-visible, .pshare-btn:focus-visible, .pshare-link:focus-visible, .pshare-tick:focus-visible {
   outline: 2px solid var(--bz-accent);
@@ -74,24 +60,8 @@
 .pshare-block-desc { font-size: 0.76rem; line-height: 1.4; color: #9a9a9a; }
 
 .pshare-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 6px 0 0; }
-.pshare-btn {
-  min-height: 0;
-  padding: 0.55rem 1.1rem;
-  border-radius: 999px;
-  border: 1px solid #3a3a3a;
-  background: transparent;
-  color: #e6e6e6;
-  font: inherit;
-  font-size: 0.9rem;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.pshare-btn:hover { background: #1f1f1f; }
-.pshare-btn:disabled { opacity: 0.45; cursor: default; }
-.pshare-primary { background: var(--bz-accent); border-color: var(--bz-accent); color: var(--bz-accent-ink); font-weight: 700; }
-.pshare-primary:hover { background: var(--bz-accent); }
+.pshare-btn { white-space: nowrap; }
 .pshare-danger { color: #ff8a80; border-color: #6b2a2d; }
-.pshare-danger:hover { background: #2a1214; }
 
 .pshare-linkrow { display: flex; gap: 8px; align-items: stretch; }
 .pshare-link {

@@ -543,6 +543,12 @@ check(
   ),
 );
 check(
+  "…and passes when the reply names them in the asserted order",
+  verdict({ replyOrder: ["Madrid", "Berlin"] }, [
+    turn("Madrid first, then Berlin."),
+  ]).length === 0,
+);
+check(
   "noToolLimit bites on a turn that died on the tool cap",
   bites({ noToolLimit: true }, [turn("", { code: "tool_limit" })], "noToolLimit"),
 );

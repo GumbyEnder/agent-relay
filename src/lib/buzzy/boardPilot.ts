@@ -128,6 +128,15 @@ function mergeStep(verb: string, rest: string): BoardStep | null {
   return { do: "board", value: "merge", target: obj, say: `Merge ${quote(obj)} into one` };
 }
 
+/**
+ * CR-40 (#594), answer (b): the board writes a MODEL may propose on a chat turn — one
+ * verb, and the page performs it beside the person on the same road a spoken "add a
+ * note" takes. Everything else stays behind the person's own words (RULES below) or,
+ * for edit and remove, an Allow per verb (the `ask: true` gates below). A verb off
+ * this list is refused in words, never silently downgraded to a note.
+ */
+export const BOARD_WRITE_VERBS = ["note"] as const;
+
 const RULES: Rule[] = [
   // ── Seeing the board ─────────────────────────────────────────────────
   {
@@ -435,6 +444,72 @@ export function closedBoardStep(body: string): BoardStep | null {
     if (hit) return rule.make(hit);
   }
   return null;
+}
+
+/**
+ * CR-40's grounding, as the memo words it: the turn's own words must name the board
+ * or a card, so a note never appears on a turn about nothing. cardPhrase() is the
+ * module's own naming of cards; the bare words "card"/"note" cover the ticket's own
+ * sentence ("add a card for the budget risk"), which names a card without ending in
+ * one. A mention of neither is not grounding.
+ */
+const BOARD_MENTION = new RegExp(BOARD, "i");
+const CARD_MENTION = /\b(?:cards?|notes?)\b/i;
+function wordsNameABoardOrCard(words: string | undefined): boolean {
+  const w = String(words || "");
+  return BOARD_MENTION.test(w) || CARD_MENTION.test(w) || cardPhrase(w) != null;
+}
+
+/**
+ * CR-40 (#594), answer (b): a model-proposed board write, as the step the page runs.
+ * The whitelist is BOARD_WRITE_VERBS and nothing else — the same road a spoken
+ * "add a note" takes ({do:"board"} → pilot.js → whiteboard.js act "note"), the same
+ * scale as add_idea_board_card (a title of two to six words, one optional sentence),
+ * and the turn's own words must name the board or a card. Nothing is written here:
+ * the step rides response.actions to the client, so the board keeps one writer and
+ * Ctrl/⌘+Z takes the note back. Edit and remove are not here — they wait for an
+ * Allow per verb, and a verb off the list is refused in words, not downgraded.
+ */
+export function modelBoardStep(
+  verb: string,
+  args: { title?: unknown; body?: unknown },
+  words: string | undefined,
+): { ok: true; step: BoardStep } | { ok: false; reason: string } {
+  if (!(BOARD_WRITE_VERBS as readonly string[]).includes(verb)) {
+    return {
+      ok: false,
+      reason:
+        `A chat turn may only add a note to the board — "${verb}" is not on the list, and ` +
+        "edit or remove still needs the person's own Allow.",
+    };
+  }
+  const title = cap(clean(String(args.title ?? "")));
+  if (!title) return { ok: false, reason: "The note needs a title — two to six words." };
+  if (title.split(/\s+/).length > 6) {
+    return { ok: false, reason: "The note's title runs past six words; keep it to the finding." };
+  }
+  const body = clean(String(args.body ?? ""));
+  if ((body.match(/[.!?]+/g) || []).length > 1) {
+    return { ok: false, reason: "The note's body is more than one sentence; keep the detail to one." };
+  }
+  if (!wordsNameABoardOrCard(words)) {
+    return {
+      ok: false,
+      reason:
+        "The turn never named the board or a card, so no card goes on it — ask which card " +
+        "they mean before adding one.",
+    };
+  }
+  return {
+    ok: true,
+    step: {
+      do: "board",
+      value: "note",
+      title,
+      text: body || undefined,
+      say: body ? `Add a note: ${quote(title)} — ${body}` : `Add a note: ${quote(title)}`,
+    },
+  };
 }
 
 /** One clause of what the person said, as a board step, or null. */

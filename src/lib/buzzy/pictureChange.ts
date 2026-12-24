@@ -18,6 +18,7 @@
  *    words that asked for it, so "the second picture" or "that song" means something
  *    (`madeThingsSection`). No file names: the model repeats whatever name it is handed.
  */
+import { isSongFile } from "./songNames";
 
 /** One file this conversation made or was given (a buzzy_assets row). */
 export interface MadeThing {
@@ -126,7 +127,7 @@ function kindOf(t: MadeThing): string {
   const type = String(t.contentType || "").toLowerCase();
   const name = String(t.filename || "").toLowerCase();
   if (type.startsWith("image/")) return name.startsWith("art-") ? "A picture BeeZilla made" : "A picture";
-  if (type.startsWith("audio/")) return name.startsWith("music-") ? "A song BeeZilla made" : "Audio";
+  if (type.startsWith("audio/")) return isSongFile(name) ? "A song BeeZilla made" : "Audio";
   if (type.startsWith("video/")) return "A video";
   if (/gltf|glb|model\//.test(type) || /\.(glb|gltf|obj|fbx|usdz)$/.test(name)) return "A 3D model";
   if (type === "application/pdf" || /\.(pdf|docx?|md|txt)$/.test(name)) return "A document";

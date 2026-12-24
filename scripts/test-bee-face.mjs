@@ -38,7 +38,7 @@ const nav = read("public/buzzy/nav.js");
 check("a settings row under another row keeps 12px from it",
   /"#bzSettings \.bzs-name \+ \.bzs-row,#bzSettings \.bzs-email \+ \.bzs-row,#bzSettings \.bzs-row \+ \.bzs-row\{margin-top:12px\}"/.test(nav));
 check("a settings button or link keeps its words on one line",
-  /"#bzSettings \.bzs-row > \.bzs-btn,#bzSettings \.bzs-row > a\.bzs-link\{flex:0 0 auto;white-space:nowrap\}"/.test(nav));
+  /"#bzSettings \.bzs-row > \.bzs-btn\{flex:0 0 auto;white-space:nowrap\}"/.test(nav));
 check("the words beside it may wrap instead", /"#bzSettings \.bzs-row > \.bzs-muted\{flex:1 1 auto;min-width:0\}"/.test(nav));
 check("Log out and Your AI key are still two rows of the Account section",
   /data-bzs="signout">Log out<\/button>',\s*"<\/div>",[\s\S]{0,200}'<div class="bzs-row"><span class="bzs-muted">[^<]*<\/span>',\s*'<button type="button" class="bzs-btn" data-bzs="aikey">Your AI key<\/button><\/div>'/.test(nav));

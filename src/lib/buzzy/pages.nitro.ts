@@ -441,11 +441,23 @@ export default defineEventHandler(async (event) => {
   // the bar painted with a sheet-metal white "More" button and every menu item
   // running together as unstyled text. Same seam as nav.js: one link, every page,
   // last in <head> so it wins ties against the page's own inline <style>.
+  // The FIRST </head>: Talk and Library also write one inside a script, for the Word file they export.
   if (!page.includes("/buzzy/nav.css")) {
-    const at = page.lastIndexOf("</head>");
+    const at = page.indexOf("</head>");
     if (at > 0) {
       page = page.slice(0, at) + '<link rel="stylesheet" href="/buzzy/nav.css" />' + page.slice(at);
     }
+  }
+  // The shared look goes in the <head> of every page, so no button is painted before it has its one shape
+  // (buttons.css; owner, 23 December 2026: "that one way has got to be the only way"). nav.js used to add
+  // shapes.css once it ran, after the first paint.
+  {
+    const at = page.indexOf("</head>");
+    const shared = [
+      ...["shapes.css", "icons.css", "buttons.css"].map((f) => ({ url: `/buzzy/${f}`, tag: `<link rel="stylesheet" href="/buzzy/${f}" />` })),
+      ...["shapes.js", "buttons.js"].map((f) => ({ url: `/buzzy/${f}`, tag: `<script src="/buzzy/${f}" defer></script>` })),
+    ].filter((x) => !page.includes(x.url)).map((x) => x.tag).join("");
+    if (at > 0 && shared) page = page.slice(0, at) + shared + page.slice(at);
   }
   // Analytics rides the same serve-time seam as nav.js, and is skipped when the
   // page already carries the snippet so a double-include cannot double-count.

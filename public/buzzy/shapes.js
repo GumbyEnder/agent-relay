@@ -1,12 +1,13 @@
-/* Complete the outline on controls with computed borders and keep keyboard focus
-   above the fill layer. Resize handles and unboxed role=button rows are untouched. */
+/* Draws the outline of search boxes, text boxes and drop-downs, whose points cut a CSS border off, and the
+   keyboard focus ring over buttons. Buttons draw themselves with CSS alone (buttons.css). Resize handles and
+   unboxed role=button rows are untouched. */
 (function () {
   'use strict';
   var selector = 'button, a[class*="btn"], a[class*="button"], a[class*="chip"], [data-bz-shaped-button]';
   // Icon hexagons must be REGULAR (owner, 2026-12-08). shapes.css draws a regular one in a square box
   // with no script; in any other box it reads --bz-hex, an exact pixel polygon set here. Keep this
-  // list in step with the icon rule in shapes.css (the labelled pills are elongated on purpose).
-  var iconSelector = 'button:has(> svg:only-child), button:has(> img:only-child), button[aria-label*="Close"], button[aria-label*="close"], button[aria-label*="Zoom"], button[aria-label*="zoom"], .talk-icon, .bzcm-x, .bzap-x, .bzh-x, #bzGear, .wb-tool, .wb-zoom button, #toolbar .tool, #micBtn.talk-btn, .bz-hex-icon, .bz-totop';
+  // list in step with the icon rule in shapes.css. Icon buttons are always square (buttons.css).
+  var iconSelector = '#micBtn.talk-btn, .bz-hex-icon';
   var SQ3 = Math.sqrt(3);
   function r2(n) { return Math.round(n * 100) / 100; }
   // Regular pointy-top hexagon centred in a w x h box: height H = min(h, w*2/sqrt3), width H*sqrt3/2.
@@ -30,7 +31,7 @@
     try {
       if (root.matches(iconSelector)) watchHex(root);
       root.querySelectorAll(iconSelector).forEach(watchHex);
-    } catch { /* a browser without :has(): the square fallback in shapes.css still applies */ }
+    } catch { /* the square fallback in shapes.css still applies */ }
   }
   // Reads first, writes after, so a batch costs one style recalculation, never one per button.
   function fitHexes(els) {
@@ -42,8 +43,7 @@
     plan.forEach(function (p) {
       if (p.drawn && p.w > 0 && p.h > 0 && Math.abs(p.w - p.h) > 0.5) {
         p.el.style.setProperty('--bz-hex', hexPolygon(p.w, p.h));
-        p.el.style.setProperty('--bz-hex-in', hexPolygon(p.w - 3, p.h - 3));
-      } else { p.el.style.removeProperty('--bz-hex'); p.el.style.removeProperty('--bz-hex-in'); }
+      } else p.el.style.removeProperty('--bz-hex');
     });
   }
   function queueHexes(els) {
@@ -61,29 +61,6 @@
       if (color && color !== 'transparent' && !/^rgba\([^)]*,\s*(?:0|0?\.\d+)\s*\)$/.test(color)) return color;
     }
     return getComputedStyle(document.documentElement).colorScheme === 'light' ? '#fff' : '#141414';
-  }
-  function outline(el) {
-    if (!el.isConnected || el.hasAttribute('data-bz-outline')) return;
-    // Capture the destination styles, never an in-flight hover/agent transition.
-    var oldTransition = el.style.getPropertyValue('transition');
-    var oldPriority = el.style.getPropertyPriority('transition');
-    el.style.setProperty('transition', 'none', 'important');
-    var s = getComputedStyle(el);
-    void s.transitionDuration;
-    var edge = ['Top','Right','Bottom','Left'].find(function (side) {
-      return parseFloat(s['border' + side + 'Width']) > 0 && !/^(none|hidden)$/.test(s['border' + side + 'Style']) && s['border' + side + 'Color'] !== 'rgba(0, 0, 0, 0)';
-    });
-    if (s.clipPath !== 'none' && edge) {
-      el.style.setProperty('--bz-outline-fill', s.backgroundColor);
-      el.style.setProperty('--bz-outline-image', s.backgroundImage);
-      el.style.setProperty('--bz-outline-underlay', opaqueBackground(el));
-      el.style.setProperty('--bz-outline-stroke', s['border' + edge + 'Color']);
-      if (s.position === 'static') el.style.setProperty('position', 'relative', 'important');
-      el.setAttribute('data-bz-outline', '');
-      void getComputedStyle(el).backgroundColor;
-    }
-    if (oldTransition) el.style.setProperty('transition', oldTransition, oldPriority);
-    else el.style.removeProperty('transition');
   }
   // Search boxes and text boxes are hexagons like the buttons (owner, 2026-12-16: "make it so that the
   // search box is the same shape as one of those buttons"; 2026-12-21: "This should be the same for text
@@ -233,20 +210,17 @@
   }
   function scan(root) {
     if (root.nodeType !== 1) return;
-    if (root.matches(selector)) outline(root);
     watchHexes(root);
-    root.querySelectorAll(selector).forEach(outline);
     var boxes = Array.from(root.querySelectorAll(fieldSelector + ', ' + textSelector));
     if (root.matches(fieldSelector + ', ' + textSelector)) boxes.push(root);
     if (boxes.length) shapeFields(boxes);
   }
-  // Captured outline colours go stale whenever the styles behind them change: re-read ALL of them
-  // (scan alone skips controls already marked). A microtask, not a frame: it runs right after the
+  // Captured outline colours go stale whenever the styles behind them change: re-read ALL of them.
+  // A microtask, not a frame: it runs right after the
   // change that queued it (e.g. paint() setting the accent), even in a tab that draws no frames.
   var refreshQueued = false;
   function refresh() {
     refreshQueued = false;
-    document.querySelectorAll('[data-bz-outline]').forEach(function (el) { el.removeAttribute('data-bz-outline'); });
     scan(document.documentElement);
   }
   function scheduleRefresh() {
@@ -263,14 +237,11 @@
     // The agent's colour (paint() in agents.js) sets data-bz-agent and the accent variables together.
     new MutationObserver(scheduleRefresh).observe(document.documentElement, {attributes:true, attributeFilter:['data-bz-agent']});
     new MutationObserver(function (records) {
-      var changed = new Set(), boxes = [];
-      records.forEach(function (record) { if (record.target.matches(selector + ', ' + fieldSelector + ', ' + textSelector)) changed.add(record.target); });
-      records.forEach(function (r) { try { if (r.target.matches(iconSelector)) watchHex(r.target); } catch { /* no :has() */ } });
-      queueHexes(Array.from(new Set(records.map(function (r) { return r.target; }))).filter(function (el) { try { return el.matches(iconSelector); } catch { return false; } }));
-      changed.forEach(function (el) {
-        if (el.matches(fieldSelector + ', ' + textSelector)) boxes.push(el);
-        else { el.removeAttribute('data-bz-outline'); outline(el); }
-      });
+      var changed = Array.from(new Set(records.map(function (record) { return record.target; })));
+      var hexes = changed.filter(function (el) { return el.matches(iconSelector); });
+      var boxes = changed.filter(function (el) { return el.matches(fieldSelector + ', ' + textSelector); });
+      hexes.forEach(watchHex);
+      if (hexes.length) queueHexes(hexes);
       if (boxes.length) shapeFields(boxes);
     }).observe(document.documentElement, {attributes:true, subtree:true, attributeFilter:['class','aria-pressed','aria-selected','aria-checked','aria-expanded','disabled','aria-invalid']});
   }
@@ -282,7 +253,6 @@
   }, true);
   window.addEventListener('load', scheduleRefresh);
   if (highContrast.addEventListener) highContrast.addEventListener('change', scheduleRefresh);
-  // Re-evaluate on interaction so a hover/focus border and fill are preserved.
   ['pointerover','pointerout','focusin','focusout'].forEach(function (type) {
     document.addEventListener(type, function (event) {
       if (!event.target.closest) return;
@@ -294,10 +264,6 @@
         if (type.indexOf('focus') === 0 || !box.contains(event.relatedTarget)) boxes.push(box);
       }
       if (boxes.length) requestAnimationFrame(function () { shapeFields(boxes); });
-      var el = event.target.closest('[data-bz-outline]');
-      if (!el) return;
-      el.removeAttribute('data-bz-outline');
-      requestAnimationFrame(function () { outline(el); });
     }, true);
   });
   // A part of a connected row (.bz-chain in shapes.css) goes in on the left and out on the right, so its
@@ -336,9 +302,8 @@
       // The same regular geometry as the clip, inset by pad (square boxes match the percent polygon).
       else if (pctHex.test(s.clipPath) || (el.style.getPropertyValue('--bz-hex') !== '' && s.clipPath.indexOf('calc(') < 0)) points = hexPoints(w - 2*pad, h - 2*pad, pad, pad);
       else {
-        var tip = parseFloat(s.getPropertyValue('--bz-tip')) || 10;
-        if (s.getPropertyValue('--bz-tip').trim().endsWith('em')) tip *= parseFloat(s.fontSize);
-        tip = Math.min(w/2, tip + 3);
+        // How deep the points are, from the shape itself: its first corner.
+        var corner = /^polygon\((?:evenodd, )?([\d.]+)px/.exec(s.clipPath), tip = Math.min(w/2, (corner ? parseFloat(corner[1]) : 10) + 3);
         points = [[tip,pad],[w-tip,pad],[w-pad,h/2],[w-tip,h-pad],[tip,h-pad],[pad,h/2]];
       }
       var value = points.map(function (p) { return p.join(','); }).join(' ');

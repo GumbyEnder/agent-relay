@@ -99,10 +99,7 @@
     @media (max-width: 1100px) { .experts-grid { grid-template-columns: repeat(2, 1fr); } }
     @media (max-width: 640px) { .experts-grid { grid-template-columns: 1fr; } }
     .expert-card {
-      background: var(--bz-panel);
-      border: 1px solid #2A2A2A;
-      border-top: 3px solid var(--bz-yellow);
-      border-radius: 6px;
+      background-color: var(--bz-panel);
       padding: 1.25rem;
       display: flex;
       flex-direction: column;
@@ -124,20 +121,6 @@
       align-self: flex-start;
       margin-top: 0.3rem;
     }
-    button {
-      font: inherit;
-      padding: 0.55rem 1.1rem;
-      border: 1px solid var(--bz-yellow);
-      background: var(--bz-yellow);
-      color: var(--bz-black);
-      cursor: pointer;
-      font-weight: 600;
-      font-size: 0.85rem;
-      border-radius: 4px;
-      transition: background 0.15s, transform 0.1s;
-    }
-    button:hover { border-color: var(--bz-hover-line, #fff); }   /* the same yellow, a white line: never another yellow (owner, 2026-12-23) */
-    button:active { transform: scale(0.98); }
   
     .account-menu {
       position: absolute;
@@ -156,8 +139,6 @@
     .account-menu .am-email { font-size: 0.75rem; color: #888; margin: 0.15rem 0 0.6rem; word-break: break-all; }
     .account-menu .am-signout {
       width: 100%;
-      font-size: 0.8rem;
-      padding: 0.4rem 0.6rem;
     }
     .header-inner, header { position: relative; }
 </style>
@@ -238,14 +219,13 @@
     })();
   </script>
   <style>
-    .expert-card { cursor: pointer; transition: border-color 0.12s, transform 0.12s; }
-    .expert-card:hover, .expert-card:focus-visible { border-color: var(--bz-yellow); transform: translateY(-1px); outline: none; }
+    .expert-card { cursor: pointer; }
+    .expert-card:focus-visible { outline: none; }   /* its line lights up instead (shapes.css, Panels) */
     .expert-icon { font-size: 1.15rem; margin-right: 0.15rem; vertical-align: -0.05em; color: var(--bz-yellow); }
     .expert-icon .bz-line-ico { display: inline-block; vertical-align: -0.18em; }
     .expert-detail h1 .expert-icon { font-size: 1.6rem; }
     .view-hint { color: var(--bz-yellow); font-size: 0.78rem; font-weight: 600; margin-top: auto; }
-    .back-link { background: none; border: none; color: var(--bz-yellow); cursor: pointer; font-size: 0.9rem; font-weight: 600; padding: 0; margin: 0 0 1rem; }
-    .back-link:hover { text-decoration: underline; }
+    .back-link { margin: 0 0 1rem; }
     .expert-detail { background: var(--bz-panel); border: 1px solid #2A2A2A; border-top: 3px solid var(--bz-yellow); border-radius: 6px; padding: 1.75rem; max-width: 720px; }
     .expert-detail h1 { margin: 0 0 0.25rem; font-size: 1.5rem; color: var(--bz-yellow); }
     .expert-detail .detail-blurb { color: #C8C8C8; margin: 0 0 1.5rem; max-width: 60ch; }
@@ -286,7 +266,7 @@
         if (!e) return;
         var skills = e.skills.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("");
         root.innerHTML =
-          '<button type="button" class="back-link" id="backExperts">&larr; All experts</button>' +
+          '<button type="button" class="back-link" id="backExperts">All experts</button>' +
           '<div class="expert-detail">' +
             '<h1><span class="expert-icon">' + (ICONS[e.id] || ICONS.other || "") + '</span> ' + esc(e.name) + '</h1>' +
             '<p class="detail-blurb">' + esc(e.blurb) + '</p>' +

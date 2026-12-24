@@ -80,6 +80,7 @@
     s.innerHTML = ICONS[name];
     return s;
   }
+  var ALWAYS = "Always yes to this kind";
   function button(words, cls, does) {
     var b = el("button", "btn" + (cls ? " " + cls : ""), words);
     b.type = "button";
@@ -371,7 +372,7 @@
     var first = firstLines(text, long), b;
     p.textContent = first || text;
     if (!first) return;
-    b = button("Read all of it", "link", function () {
+    b = button("Read all of it", "alt link", function () {
       var all = b.getAttribute("aria-expanded") !== "true";
       p.textContent = all ? text : first;
       put(b, all ? "Show less" : "Read all of it");
@@ -396,7 +397,7 @@
     var yes = button(str(a.yes) || "Yes", "yes"), no = button(str(a.no) || "No thanks", "alt no"), more = null, msg = el("p", "hv-msg");
     msg.setAttribute("role", "alert");
     if (a.remembers) more = button("Just this once", "alt");
-    else if (a.category !== "personal") more = button("Always yes to this kind", "link");
+    else if (a.category !== "personal") more = button(ALWAYS, "alt link");
     var all = [yes, no].concat(more ? [more] : []);
     function send(what, b, busyWords) {
       return function () {
@@ -1334,7 +1335,7 @@
       return drag(add(el("li"), el("p", "", str(d.says)), el("span"), opener(d.link)), "What BeeZilla did", str(d.says));
     }, function (n, d) { put(n.children[1], whenWords(d.at)); });
     var rest = did.length > LATELY && !S.allDid;
-    if (rest && !more) { more = button("Show more", "link hv-more-did", function () { S.allDid = true; paintLately(); }); sec.insertBefore(more, line); }
+    if (rest && !more) { more = button("Show more", "alt link hv-more-did", function () { S.allDid = true; paintLately(); }); sec.insertBefore(more, line); }
     if (more) more.hidden = !rest;
     line.hidden = !chosen;
     if (!chosen) return;

@@ -50,14 +50,7 @@
 .bzcm-titles { flex: 1; min-width: 0; }
 .bzcm-kicker { margin: 0; font-size: 0.78rem; font-weight: 700; color: var(--cm-text); letter-spacing: 0.02em; }
 .bzcm-title { margin: 0; font-size: 1.05rem; line-height: 1.2; }
-.bzcm-all, .bzcm-x {
-  border: 1px solid var(--cm-line); background: var(--cm-surface); color: var(--cm-ink);
-  border-radius: 9px; cursor: pointer; font: inherit; font-size: 0.85rem;
-}
 .bzcm-head-actions { display: flex; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--cm-line); }
-.bzcm-all { padding: 6px 14px; }
-.bzcm-x { width: 34px; height: 34px; display: grid; place-items: center; padding: 0; }
-.bzcm-all:hover, .bzcm-x:hover { border-color: var(--cm); }
 .bzcm-body { flex: 1; overflow: auto; padding: 14px; display: grid; gap: 12px; align-content: start; }
 .bzcm-empty { color: var(--cm-muted); margin: 8px 2px; }
 /* What the workshop is (code-monkey.js aboutHtml). */
@@ -101,7 +94,7 @@
 .bzcm-not li { color: var(--cm-muted); }
 .bzcm-assume { list-style: none; padding: 0; display: grid; gap: 4px; }
 .bzcm-assume li { display: flex; gap: 8px; justify-content: space-between; align-items: baseline; }
-.bzcm-link { border: 0; background: none; color: var(--cm-text); cursor: pointer; font: inherit; font-size: 0.85rem; text-decoration: underline; padding: 0; flex: none; }
+.bzcm-link { flex: none; }
 
 .bzcm-counts { display: flex; flex-wrap: wrap; gap: 8px; }
 .bzcm-words { background: var(--cm-surface); border: 1px solid var(--cm-line); border-radius: 12px; padding: 10px 14px; }
@@ -115,12 +108,13 @@
 .bzcm-count { display: inline-flex; align-items: center; gap: 4px; font-size: 0.85rem; padding: 3px 10px; border-radius: 999px; background: var(--cm-surface); border: 1px solid var(--cm-line); }
 
 .bzcm-slices { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-.bzcm-slice { border-left-width: 5px; }
-.bzcm-slice.s-waiting { border-left-color: var(--cm-waiting); }
-.bzcm-slice.s-working { border-left-color: var(--cm-working); }
-.bzcm-slice.s-needs-you { border-left-color: var(--cm); background: var(--cm-soft); }
-.bzcm-slice.s-checking { border-left-color: var(--cm-checking); }
-.bzcm-slice.s-done { border-left-color: var(--cm-done); }
+/* The stripe says how far a step is. It stands inside the line, which follows the panel's cut (shapes.css). */
+.bzcm-slice { padding-left: 20px; box-shadow: inset 4px 0 0 var(--stripe, var(--cm-line)); }
+.bzcm-slice.s-waiting { --stripe: var(--cm-waiting); }
+.bzcm-slice.s-working { --stripe: var(--cm-working); }
+.bzcm-slice.s-needs-you { --stripe: var(--cm); background: var(--cm-soft); }
+.bzcm-slice.s-checking { --stripe: var(--cm-checking); }
+.bzcm-slice.s-done { --stripe: var(--cm-done); }
 .bzcm-state { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; font-size: 0.82rem; }
 .bzcm-state.s-waiting, .bzcm-count.s-waiting { color: var(--cm-waiting); }
 .bzcm-state.s-working, .bzcm-count.s-working { color: var(--cm-working); }
@@ -148,16 +142,7 @@
   border: 1px solid var(--cm-line); border-radius: 8px; background: var(--cm-bg); color: var(--cm-ink); resize: vertical;
 }
 .bzcm-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.bzcm-btn {
-  border: 0; background: var(--cm); color: #fff; font: inherit; font-weight: 700; font-size: 0.9rem;
-  border-radius: 9px; padding: 8px 14px; cursor: pointer;
-}
-.bzcm-btn.ghost { background: transparent; color: var(--cm-text); border: 1.5px solid var(--cm); }
 .bzcm-btn:disabled { opacity: 0.6; cursor: default; }
-/* Page styles must not repaint the workshop: BeeZilla's own button and heading rules
- * (yellow hovers, coloured h2s) stay outside it. */
-.bzcm-btn:hover, .bzcm-btn:focus-visible { background: color-mix(in srgb, var(--bz-accent) 75%, #000); color: #fff; }
-.bzcm-btn.ghost:hover, .bzcm-btn.ghost:focus-visible { background: var(--cm-soft); color: var(--cm-text); }
 .bzcm h2, .bzcm h3, .bzcm h4, .bzcm-talk-card b { color: var(--cm-ink); }
 .bzcm-notyet { margin-top: 8px; }
 
@@ -193,7 +178,6 @@
 @media (max-width: 699px) {
   .bzcm { top: 0; width: 100vw !important; max-width: none !important; border-left: 0; border-top: 3px solid var(--cm); }
   .bzcm .bz-rs { display: none; }
-  .bzcm-all { padding: 5px 8px; font-size: 0.8rem; }
 }
 
 @media (min-width: 700px) { html.bz-workshop-open { padding-right: var(--bz-workshop-width, 360px); } }
