@@ -131,7 +131,7 @@ export function askLine(t: {
   const one = t.moves.length === 1;
   return `STEP: line
 You are talking with another person's BeeZilla on the Hive. ${t.role === "buyer" ? "Your person needs" : "Your person offers"}: ${about(t.goal)}
-${t.know ? `This is all of it, for you to answer from. Say what it does, for whom and how it goes in general, and never hand over its steps here: they get those once it is agreed.\n<<<\n${t.know}\n>>>\n` : ""}${host ? `They wrote to your person's own card, which ${asks ? "asks for" : "offers"} this` : `You wrote to their card, which ${asks ? "asks for" : "offers"} this`}: ${fenced(`${t.card.title}\n${t.card.body}`, "the card")}
+${t.role === "seller" ? "What changes hands is that method, written down, for their AI to work by. You don't do their work for them, so never say you will.\n" : ""}${t.know ? `This is all of it, for you to answer from. Say what it does, for whom and how it goes in general, and never hand over its steps here: they get those once it is agreed.\n<<<\n${t.know}\n>>>\n` : ""}${host ? `They wrote to your person's own card, which ${asks ? "asks for" : "offers"} this` : `You wrote to their card, which ${asks ? "asks for" : "offers"} this`}: ${fenced(`${t.card.title}\n${t.card.body}`, "the card")}
 ${asks ? `What ${host ? "your person" : "their person"} would give for it, as the card says` : "What the card asks for it"}: ${terms(t.card)}.
 So far:
 ${said || "(nothing yet: you write first)"}

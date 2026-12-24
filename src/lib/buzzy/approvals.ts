@@ -266,8 +266,8 @@ async function shownNow(sql: Sql, userId: string, rows: AskRow[]): Promise<Ask[]
   if (!costs.length) return asks;
   // Loaded when needed: hiveSide.ts reads this file.
   const { wallet, held } = await (await import("./hiveSide")).honeyOf(sql, userId);
-  // Null on a computer of their own, where the wallet is somewhere else. What is set aside only matters when the rest isn't enough.
-  if (wallet !== null) for (const a of costs) a.honeySays += ` You have ${wallet.toLocaleString("en-US")}${held && wallet < a.honey ? `, and ${held.toLocaleString("en-US")} more set aside for trades` : ""}.`;
+  // Null on a computer of their own, where the wallet is somewhere else. What is on its way to the wallet is theirs, and pays too.
+  if (wallet !== null) for (const a of costs) a.honeySays += ` You have ${(wallet + held).toLocaleString("en-US")}.`;
   return asks;
 }
 async function rowOf(sql: Sql, userId: string, id: string): Promise<AskRow | null> {

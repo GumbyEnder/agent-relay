@@ -284,7 +284,7 @@ for (const [kind, [says, more, act, sections]] of Object.entries(SAYS)) {
   ok(card("a_pay").querySelector(".hv-risk").title === "1 means nobody could learn anything about you from it, and 10 means it is private.", "what the number means is the server's own sentence", card("a_pay").querySelector(".hv-risk").title);
   ok(p.button("Always yes to this kind", card("a_pay")) && !p.button("Just this once", card("a_pay")) && p.button("Just this once", card("a_contract")) && !p.button("Always yes", card("a_contract")), "the small third button is the one that fits the risk");
   ok(card("a_contract").textContent.includes("Yes also covers the next ones like this. You can change that in Privacy and approvals.") && !card("a_pay").textContent.includes("also covers"), "a Yes that settles the next ones too says so beside the button, and only then");
-  ok(card("a_pay").textContent.includes("The risk: your Honey Drops go to a stranger") && card("a_pay").textContent.split("You have 340.").length === 2 && card("a_pay").textContent.includes("own credits, not money"), "what the risk is, what Honey Drops are and what they have, each once", card("a_pay").textContent);
+  ok(card("a_pay").textContent.includes("The risk: your Honey Drops go to a stranger") && card("a_pay").textContent.split("You have 352.").length === 2 && card("a_pay").textContent.includes("own credits, not money"), "what the risk is, what Honey Drops are and what they have, each once", card("a_pay").textContent);
   const method = "## Steps\n" + Array.from({ length: 40 }, (_, i) => `${i + 1}. Do this one thing with care.`).join("\n");
   const long = await page("busy", { change: (w) => { w.asks = [{ ...w.asks[0], leaves: [{ label: "What someone gets", text: method }] }]; } }), leafText = () => long.$("#hvAskList .hv-leaf p").textContent;
   ok(leafText().endsWith("care.") && leafText().length < 500 && method.startsWith(leafText()), "a long method shows its first lines, whole", leafText());
@@ -426,7 +426,7 @@ for (const [kind, [says, more, act, sections]] of Object.entries(SAYS)) {
   const p = await page("paused");
   await p.press("Start again");
   ok(p.asked("PUT", "advocate")[0].body.paused === false && p.text("#hvSays") === "Your BeeZilla is talking to 3 others.", "Start again starts it again");
-  ok(p.text("#hvHoney") === "340 Honey Drops" && p.$("#hvHoney").attrs.href === "/buzzy/wallet", "the wallet stands at the top right");
+  ok(p.text("#hvHoney") === "352 Honey Drops" && p.$("#hvHoney").attrs.href === "/buzzy/wallet" && /12 of them are still on the way to your wallet\./.test(p.$("#hvHoney").title), "all of their Honey Drops stand at the top right, with what is still on its way", p.text("#hvHoney") + " | " + p.$("#hvHoney").title);
   await p.press("Look now");
   ok(p.asked("POST", "advocate/now").length === 1 && p.text("#hvMore") === "BeeZilla is having a look.", "Look now says what happens");
   const none = await page("not_chosen", { change: (w) => { w.wallet = w.held = 0; } });

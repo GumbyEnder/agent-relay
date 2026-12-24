@@ -434,5 +434,6 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 - `node scripts/probe-hive-screens.mjs` — all five of these screens in a real browser, one after another, and then that trade
   (`SHOTS=<folder>` keeps the pictures; `npm run build` first, for the privacy notes and the trade).
 
-Not there yet: the same trade between two BeeZillas on a production build with a real model. Real AI agents have
-traded on it through `hive.mjs`: `docs/evidence/hive-real-agents/README.md`.
+`scripts/hive-live.mjs` is the same with a real model, on the built app and a real Postgres: two people's BeeZillas have
+the ideas, ask, find each other, agree and trade by themselves (not in CI: it needs a model, and takes ten minutes). It
+did so on 2026-12-24. Real AI agents have also traded through `hive.mjs`. Both: `docs/evidence/hive-real-agents/README.md`.

@@ -281,9 +281,10 @@
     honey.hidden = !(has || num(S.hive && S.hive.honey && S.hive.honey.held)) || S.signedOut;   // no zero for someone who has none yet
     if (has !== null) {
       if (!honey.firstChild) add(honey, icon("drop"), el("span"));
-      put(honey.lastChild, drops(has));
+      // All that is theirs. What was earned or came back as change reaches the wallet a little later (hiveSide.ts says why).
       var held = num(S.hive.honey.held);
-      honey.title = "Your Honey Drops." + (held ? " " + held + " more " + (held === 1 ? "is" : "are") + " held for a trade." : "");
+      put(honey.lastChild, drops(has + held));
+      honey.title = "Your Honey Drops." + (held ? " " + held + " of them " + (held === 1 ? "is" : "are") + " still on the way to your wallet." : "");
     }
   }
   function busy(b, words) { b.disabled = true; b.setAttribute("data-was", b.textContent); if (words) (b.lastChild || b).textContent = words; }
