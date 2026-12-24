@@ -129,6 +129,18 @@ things have a relationship, we show that by having an indented and outdented ver
    the box grows. On a phone that button is a regular hexagon, so there is no point to take in. Everything new that fits rule 1 uses it.
    What was there before changes when it is next worked on, not all at once.
 
+## Critical: getting started says only what is so
+
+1. A mode has to be picked before the steps after it open. Nothing is ticked beforehand; Advocate stands
+   in the middle and is marked as recommended. "Skip for now" always leaves, with nothing chosen.
+2. No number is recommended for the AI use. The step says that above 0 BeeZilla reads their recent work with
+   the AI that answers them, and that at 0 it does nothing for them between conversations.
+3. Lockdown says what it can't change: who gets what they write, who hears what they say, and that the
+   website keeps their work in their account.
+4. An aim is called an aim ("is meant to", "can miss some"), never a guarantee.
+5. It opens by itself only on a copy of BeeZilla that sets `BZ_SETUP_FIRST_VISIT=1`, once, for somebody new.
+   Otherwise it is behind the gear.
+
 ## Critical: BeeZilla asks in a bar at the top
 
 Owner, 2026-12-23: "I have a question for you about this. And we can click OK to answer. Maybe that's

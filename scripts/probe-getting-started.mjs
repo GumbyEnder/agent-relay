@@ -126,7 +126,10 @@ for (const [w, h] of [[320, 640], [360, 780], [390, 844], [430, 932], [1100, 800
   await page.click("text=My own AI account"); await page.waitForSelector(".gs-key select");
   await look("4b-own-key"); await page.click(".gs-key .gs-side"); await next();
   await look("5-mode");
-  check(`${w}: the big button says what going on comes to`, (await page.innerText("#bzStart .gs-step > .gs-foot .gs-go")) === "Keep Advocate");
+  check(`${w}: the big button says that one has to be picked`, (await page.innerText("#bzStart .gs-step > .gs-foot .gs-go")) === "Pick one");
+  await next();
+  await look("5a-mode-first");
+  check(`${w}: and going on without one stays, with the reminder in sight`, await page.evaluate(() => { const r = document.querySelector(".gs-modes").getBoundingClientRect(); return !!document.querySelector(".gs-bad") && r.top < innerHeight && r.bottom > 0; }));
   if (w > 760) check(`${w}: no mode's name reaches into the point beside it`, await page.evaluate(() => [...document.querySelectorAll(".gs-modes > button")].every((b) => { const r = document.createRange(); r.selectNodeContents(b.querySelector("b")); return r.getBoundingClientRect().right <= b.getBoundingClientRect().right - 26; })));
   check(`${w}: the steps are one row`, await page.evaluate(() => new Set([...document.querySelectorAll(".gs-steps > *")].map((n) => Math.round(n.getBoundingClientRect().top))).size === 1));
   await page.click('.gs-modes [data-mode="open"]');
@@ -136,6 +139,7 @@ for (const [w, h] of [[320, 640], [360, 780], [390, 844], [430, 932], [1100, 800
   await page.fill(".gs-field input", "put me on lockdown"); await page.press(".gs-field input", "Enter");
   await page.waitForSelector('.gs-modes [data-mode="lockdown"][aria-pressed="true"]');
   await look("5c-lockdown-said");
+  check(`${w}: the tick doesn't lie on the mode's name`, await page.evaluate(() => { const b = document.querySelector('.gs-modes [aria-pressed="true"]'), r = document.createRange(); r.selectNodeContents(b.querySelector("b")); const n = r.getBoundingClientRect(), t = b.querySelector(".gs-tick").getBoundingClientRect(); return t.left >= n.right || t.bottom <= n.top || t.top >= n.bottom; }));
   await page.focus('.gs-modes [data-mode="advocate"]'); await page.keyboard.press("Enter");
   await next();
   await look("6-ai-use");

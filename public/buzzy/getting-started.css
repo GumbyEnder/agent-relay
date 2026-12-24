@@ -210,7 +210,7 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 .gs-three .gs-go { min-width: 10rem; }
 
 /* ── narrower: the box goes under the step ── */
-@media (min-width: 761px) and (max-width: 1240px) {
+@media (min-width: 761px) and (max-width: 1400px) {
   /* Three narrow parts: the face above the name, so that no name is cut by the point beside it. */
   .gs-modes .gs-mode-top { flex-direction: column; align-items: flex-start; gap: .3rem; }
   .gs-modes .gs-tick { right: 1.6rem; }
