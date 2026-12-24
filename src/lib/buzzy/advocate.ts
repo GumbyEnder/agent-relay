@@ -26,7 +26,7 @@ import { createHash, randomBytes, randomInt } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import {
   LIMITS, TOPICS, cautionsIn, checkCard, clean, feeOf, goodsPrint, lookAt, maskNumber, ordersAnAi, other, sayOffer, shorten,
-  type Card, type CardDraft, type DealView, type GoodsKind, type GoodsLook, type Message, type Offer, type Part, type Talk, type TalkSide, type Topic,
+  type Card, type CardDraft, type DealView, type GoodsKind, type Message, type Offer, type Part, type Talk, type TalkSide, type Topic,
 } from "@/lib/hive/public";
 import { askById, askFirst, cameOf, takeBack, whenApproved, whenDeclined, type Ask } from "./approvals";
 import {
@@ -1385,8 +1385,8 @@ export const TWICE = "It would have brought you the same thing a second time, so
  * number ends for both, and never the two of them. The other side may have put theirs in while this round was at the first of the two: then
  * the next round sees it, and whoever has it by then doesn't open the other one.
  */
-async function comesTwice(r: Round, t: OwnTalk, look: GoodsLook): Promise<boolean> {
-  const mark = (l: GoodsLook) => JSON.stringify([l.kind, l.bytes, l.shape ?? "", l.parts, l.start]);
+async function comesTwice(r: Round, t: OwnTalk, look: NonNullable<DealView["look"]>): Promise<boolean> {
+  const mark = (l: typeof look) => JSON.stringify([l.kind, l.bytes, l.shape ?? "", l.parts, l.start]);
   if (!look.start && !look.parts.length) return false;
   const same = mark(look);
   if ((await talksOf(r.sql, r.userId, true)).some((x) => x.id < t.id && x.state === "dealt" && x.talk?.deal?.look && mark(x.talk.deal.look) === same)) return true;
