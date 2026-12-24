@@ -156,6 +156,17 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
     yield* csv("zilla_talk.csv", rows(`SELECT id::text AS id, created_at, session_id, from_name, to_name, kind, body FROM buzzy_hive_messages
       WHERE user_id = $1 AND id > $2::bigint ORDER BY id::bigint LIMIT $3`, ["0"], ["id"], 1, true),
     (m) => ({ time: m.created_at instanceof Date ? m.created_at.toISOString() : m.created_at, conversation: m.session_id ?? "", from: m.from_name, to: m.to_name, kind: m.kind, text: m.body }), true);
+    // BeeZilla working for them (0111): their skills whole, what they were asked and answered, and
+    // what it did, in the sentences they saw.
+    yield* csv("skills.csv", rows(`SELECT id, title, about, topic, kind, source, active, used, paid, earned, body, created_at FROM buzzy_skills
+      WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], 1, true),
+    (s) => ({ title: s.title, about: s.about, topic: s.topic, kind: s.kind, from: s.source === "hive" ? "the Hive" : "you", on: s.active ? "yes" : "no", used: s.used, honey_paid: s.paid, honey_earned: s.earned, text: s.body, created_at: s.created_at }), true);
+    yield* csv("approvals.csv", rows(`SELECT id, category, risk, title, why, leaves, honey, status, decided_by, outcome, created_at, decided_at FROM buzzy_approvals
+      WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], PAGE_ROWS, true),
+    (a) => ({ asked: a.created_at, kind: a.category, risk: a.risk, question: a.title, why: a.why, what_would_leave: typeof a.leaves === "string" ? a.leaves : JSON.stringify(a.leaves ?? []), honey: a.honey, answer: a.status, by: a.decided_by ?? "", answered: a.decided_at ?? "", outcome: a.outcome }), true);
+    yield* csv("what_beezilla_did.csv", rows(`SELECT id::text AS id, at, what, says FROM buzzy_advocate_log
+      WHERE user_id = $1 AND id > $2::bigint ORDER BY id::bigint LIMIT $3`, ["0"], ["id"], PAGE_ROWS, true),
+    (l) => ({ time: l.at instanceof Date ? l.at.toISOString() : l.at, what: l.what, text: l.says }), true);
 
     // CR-67 (#745): what their turns spent, newest first — numbers only: this table has no column
     // that could hold a message. An older database without the table exports no file at all,
@@ -360,6 +371,24 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_agent_colonies: "DELETE FROM buzzy_agent_colonies WHERE user_id = $1 RETURNING 1",
   // What the agents asked each other and what came back (0083), in every conversation.
   buzzy_hive_messages: "DELETE FROM buzzy_hive_messages WHERE user_id = $1 RETURNING 1",
+  // BeeZilla working for the person (0111): what it was after, the talks it had on the Hive and the
+  // one-time keys it had them with, its passes and notes, what it asked and was told, the skills
+  // they have, and the keys they gave other agents. The Hive's own tables (0110) hold nothing that
+  // says whose anything is, so there is nothing of theirs there to find; their cards are taken down
+  // before this runs (hiveSide.ts leaveTheHive).
+  buzzy_advocate: "DELETE FROM buzzy_advocate WHERE user_id = $1 RETURNING 1",
+  buzzy_advocate_use: "DELETE FROM buzzy_advocate_use WHERE user_id = $1 RETURNING 1",
+  buzzy_advocate_log: "DELETE FROM buzzy_advocate_log WHERE user_id = $1 RETURNING 1",
+  buzzy_advocate_talks: "DELETE FROM buzzy_advocate_talks WHERE user_id = $1 RETURNING 1",
+  buzzy_advocate_goals: "DELETE FROM buzzy_advocate_goals WHERE user_id = $1 RETURNING 1",
+  buzzy_advocate_purse: "DELETE FROM buzzy_advocate_purse WHERE user_id = $1 RETURNING 1",
+  buzzy_skills: "DELETE FROM buzzy_skills WHERE user_id = $1 RETURNING 1",
+  buzzy_approvals: "DELETE FROM buzzy_approvals WHERE user_id = $1 RETURNING 1",
+  buzzy_approval_rules: "DELETE FROM buzzy_approval_rules WHERE user_id = $1 RETURNING 1",
+  buzzy_hive_agent_keys: "DELETE FROM buzzy_hive_agent_keys WHERE user_id = $1 RETURNING 1",
+  buzzy_getting_started: "DELETE FROM buzzy_getting_started WHERE user_id = $1 RETURNING 1",
+  buzzy_privacy_notes: "DELETE FROM buzzy_privacy_notes WHERE user_id = $1 RETURNING 1",
+  buzzy_board_sharing: "DELETE FROM buzzy_board_sharing WHERE user_id = $1 RETURNING 1",
   // The brain (0084): where the person and the tidy filed things, the folders they made, which
   // folders their turns were about, when it was last tidied, and the marker for Code Monkey.
   buzzy_brain_places: "DELETE FROM buzzy_brain_places WHERE user_id = $1 RETURNING 1",
