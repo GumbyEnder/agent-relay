@@ -307,6 +307,12 @@ async function main() {
   check("FIXTURE D: another account's asset is refused", refused.ok === false, refused.ok ? "ok" : "");
   check("…with the named code not_found", refused.ok === false && refused.code === "not_found", refused.ok === false ? refused.code : "");
 
+  // The other resolution path: readTable also takes a FILENAME, and a name is
+  // not a secret. The lookup is user-scoped, so the same file referenced by
+  // name must answer not_found exactly like its id does — no cells, no hint.
+  const refusedByName = await readTable(sql, USER, `other-${run}.csv`);
+  check("FIXTURE D: another account's file is refused by name, not just by id", refusedByName.ok === false && refusedByName.code === "not_found", refusedByName.ok ? "ok" : refusedByName.code);
+
   // With no payload from that read, the guard has nothing to vouch from — and a
   // figure quoting the refused file is unsourced like any other: on a turn that
   // DID read its own table, it is stripped exactly like an invented one.
@@ -319,6 +325,36 @@ async function main() {
     mixed.text.includes("842") && !mixed.text.includes("77,777") && mixed.stripped.includes("77,777"),
     mixed.text,
   );
+
+  // ── FIXTURE G: the committed fixture workbook — start path, one test ─────
+  // scripts/fixtures/cr46-budget.csv is the table a person drops into the job.
+  // Read it off disk, parse it with the real parser, and pin BOTH halves of the
+  // CR-46 start path here: a question answered from a KNOWN cell survives the
+  // figure guard, and an invented figure from the same file is caught at the
+  // token. One source of truth — the committed CSV.
+  const fsp = await import("node:fs/promises");
+  const gBytes = new Uint8Array(await fsp.readFile(new URL("./fixtures/cr46-budget.csv", import.meta.url)));
+  let gParsed: Awaited<ReturnType<typeof parseTableBytes>> | null = null;
+  try {
+    gParsed = await parseTableBytes(gBytes, "cr46-budget.csv", "text/csv");
+  } catch {
+    gParsed = null;
+  }
+  check("FIXTURE G: the committed fixture CSV parses", !!gParsed);
+  if (gParsed) {
+    const gPayload: TablePayload = { headers: gParsed.headers, rows: gParsed.rows, rowCount: gParsed.rows.length };
+    check("…with the known cells intact", gPayload.rows.length === 2 && gPayload.rows[0][1] === "1,250.75" && gPayload.rows[1][1] === "842", JSON.stringify(gPayload.rows));
+    const gKnown = stripUnverifiedTableFigures("In cr46-budget.csv, Widget is listed at $1,250.75 and Gadget at 842. The table holds 2 rows.", {
+      tables: [gPayload],
+      inJourney: true,
+    });
+    check("…a question answered from a known cell survives the guard", gKnown.stripped.length === 0 && gKnown.text.includes("1,250.75"), gKnown.text);
+    const gMade = stripUnverifiedTableFigures("Widget is 1,250.75 in your file, but the projected total is 9,999.99.", {
+      tables: [gPayload],
+      inJourney: true,
+    });
+    check("…an invented figure from the same file is removed at the token", gMade.text.includes("1,250.75") && !gMade.text.includes("9,999") && gMade.stripped.includes("9,999.99"), gMade.text);
+  }
 
   // ── The tool surface across the journey's rounds (review 16728) ──────────
   // The journey is read → compute → deliver. The renderer must survive a round
