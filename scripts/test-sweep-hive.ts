@@ -227,9 +227,32 @@ const drawFive = async (who: HiveClientT) => who.drawHoney(5);
   const t = await talkFor(swap, "have", ana, ben, ["ben", "ana"]);
   await ben.putGoods(t.host, t.id, { kind: "skill", body: SKILL });
   await no("in a swap neither has it until both are in", "not_yet", () => ana.goods(t.caller, t.id));
-  const r = await ana.putGoods(t.caller, t.id, { kind: "skill", body: "# Logos\n\nThree directions from one sentence, then a sheet." });
-  check("then both do, at once", r.talk.deal?.state === "kept" && (await ana.goods(t.caller, t.id)).goods.body === SKILL.trim() && (await ben.goods(t.host, t.id)).goods.body.startsWith("# Logos"));
+  await no("and nobody opens anything alone", "not_your_turn", () => ben.openBoth(t.host, t.id));
+  await sql`UPDATE hive_deals SET settles = date_trunc('hour', now()) + interval '2 hours' WHERE talk = ${t.id}`;
+  const both = await ana.putGoods(t.caller, t.id, { kind: "skill", body: "# Logos\n\nThree directions from one sentence, then a sheet." });
+  check("both are in: whoever went first looks, before it changes hands", both.talk.deal?.state === "open" && both.talk.deal.opens === "host" && !both.talk.deal.waitingFor.length && (await ben.talk(t.host, t.id)).talk.deal?.look?.title === "One-page infographics", both.talk.deal);
+  check("and has a day for it, however late the other one was", new Date(both.talk.deal!.settles!).getTime() - Date.now() > 22 * 3_600_000, both.talk.deal?.settles);
+  await no("until then nobody has it", "not_yet", () => ana.goods(t.caller, t.id));
+  await no("nor the one who looks", "not_yet", () => ben.goods(t.host, t.id));
+  await no("the second one saw a look before, so it isn't theirs to open", "not_your_turn", () => ana.openBoth(t.caller, t.id));
+  const r = await ben.openBoth(t.host, t.id);
+  check("asked again because the answer got lost, it is the same", (await ben.openBoth(t.host, t.id)).talk.deal?.state === "kept");
+  check("then both do, at once", r.talk.deal?.state === "kept" && r.talk.deal.opens === null && (await ana.goods(t.caller, t.id)).goods.body === SKILL.trim() && (await ben.goods(t.host, t.id)).goods.body.startsWith("# Logos"));
   check("a swap is said the same from each side", sayOffer(swap, "caller") === "You get “Three logo directions” for “One-page infographics”." && sayOffer(swap, "host") === "You get “One-page infographics” for “Three logo directions”.");
+}
+{
+  // Rubbish for a good method: whoever went first sees it in time, and calls it off.
+  const swap: Offer = { host: { goods: { kind: "skill", title: "Three logo directions", about: "" } }, caller: { goods: { kind: "skill", title: "One-page infographics", about: "" } } };
+  const talks = [await talkFor(swap, "have", ana, ben, ["ben", "ana"]), await talkFor(swap, "have", ana, ben, ["ben", "ana"])];
+  for (const t of talks) { await ben.putGoods(t.host, t.id, { kind: "skill", body: SKILL }); await ana.putGoods(t.caller, t.id, { kind: "skill", body: "no no no no no no no no no no no no" }); }
+  const off = await ben.close(talks[0]!.host, talks[0]!.id, "That isn't it.");
+  await no("called off after that look: it never changed hands", "not_yet", () => ana.goods(talks[0]!.caller, talks[0]!.id));
+  check("for neither side", off.talk.deal?.state === "void");
+  await sql`UPDATE hive_deals SET settles = now() - interval '1 hour' WHERE talk = ${talks[1]!.id}`;
+  await no("too late to open", "deal_over", () => ben.openBoth(talks[1]!.host, talks[1]!.id));
+  await hiveSweep(sql);
+  const over = await ana.talk(talks[1]!.caller, talks[1]!.id);
+  check("never opened: it is off, and neither side got anything", over.talk.deal?.state === "void" && /Neither side got anything/.test(over.messages.at(-1)!.say), over.messages.at(-1));
 }
 {
   const free: Offer = { host: { goods: { kind: "skill", title: "Three logo directions", about: "" } }, caller: { nothing: true } };

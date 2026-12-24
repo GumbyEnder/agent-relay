@@ -184,18 +184,37 @@ const NOT_A_NAME = "Each|Every|Per|In|Of|On|By|To|For|From|And|Or|This|That|No|A
 const PLAIN = "easy|easier|easiest|better|best|good|great|simple|simpler|quick|quicker|new|different|only|other|same|right|wrong|possible|clean|cleaner|single|proper|safe|safer|fast|faster|cheap|cheaper|first|last";
 const LITTLE = "the|is|are|was|be|it|as|with|at|if|so|not|more|most|less|all|one|your|my|our|their|his|her|its|you|we|they|which|what|when|than|but|can|will|goes|go|went|works?|takes?|gets?|gives?|has|have|another|such|out|up|down|off";
 const MEASURE = "seconds?|secs?|minutes?|mins?|hours?|hrs?|days|weeks?|months?|years?|times|steps|pages|words|lines|km|met(?:er|re)s|feet|percent|people|pieces|items|boxes|files|rows|swaps|trips";
+/** "The 10 Minute Walk", "7 Day View": a title and not a street. */
+const NO_STREET = "Minutes?|Hours?|Days?|Weeks?|Months?|Years?|Miles?|Steps?|Points?|Columns?|Tables?|Headers?|Pages?|Items?|Photos?|Colou?rs?|Grid|Side|Top|Bottom|Front|Back|Left|Right|Big|Small|Large|New|Next|Last|First|Second|Quick|Easy|Full|Half|Single|Double|Perfect|Black|White|Red|Blue|Yellow|List|Card|Text|Image|Street|Birds?|Bird's";
+/** Kinds of street that are everyday words too, a town's green or square, and how it is written in other languages. */
+const ADDRESS_ELSEWHERE = new RegExp([
+  String.raw`(?<![\w.$])${HOUSE}(?:[A-Z][\w'’-]+\s+){0,1}(?!(?:${NOT_A_NAME}|${NO_STREET}|The)\s)[A-Z][\w'’-]+\s+(?:Close|Gardens?|Grove|Row|Square|Circle|Mews|Green|View|Walk|Rise|Quay|Wharf)\b`,
+  String.raw`(?<![\w.$])\d{1,4}[a-z]?\s+The\s+(?:Green|Square|Close|Lane|Avenue|Crescent|Drive|Grove|Mews|Street)\b`,
+  String.raw`\b(?:Flat|Apt\.?|Apartment)\s+\d{1,4}[A-Za-z]?,?\s+\d{1,5}\s+[A-Z]`,
+  String.raw`(?<![\p{L}])\p{Lu}[\p{Ll}-]{2,30}(?:stra(?:ss|ß)e|str\.|weg|gasse|platz|allee|damm|ufer)\s+\d{1,4}\s?[a-z]?(?![\p{L}\p{N}])`,
+  String.raw`(?<![\w.$])\d{1,4}(?:\s?(?:bis|ter))?,?\s+(?:rue|avenue|boulevard|chemin|all[ée]e|impasse|quai|place)\s+(?:(?:de|du|des|la|le|les)\s+|[dl]['’])*\p{Lu}`,
+  String.raw`(?<![\p{L}])(?:Calle|Avenida|Avda\.?|Plaza|Paseo|Carrer|Rua|Via|Viale|Piazza|Corso)\s+(?:(?:de|del|la|las|los|di|della|do|da)\s+)*\p{Lu}[\p{L}'’-]+(?:\s\p{Lu}[\p{L}'’-]+)?,?\s+\d{1,4}(?![\p{L}\p{N}])(?!\s*(?:%|x|times|days|weeks|hours|steps|posts|pages))`,
+].join("|"), "u");
 /** With capitals: what stands in finished work too. */
 const ADDRESS = new RegExp(String.raw`(?<![\w.$])${HOUSE}(?:[A-Z][\w'’-]+\s+){0,2}(?!(?:${NOT_A_NAME})\s)[A-Z][\w'’-]+\s+(?:St(?:reet)?|Ave(?:nue)?|R(?:oa)?d|Blvd|Boulevard|Dr(?:ive)?|Ln|Lane|Ct|Court|Cres(?:cent)?|Way|Pl(?:ace)?|Terr(?:ace)?|Hwy|Highway|Pkwy|Parkway)\b`);
 const ADDRESS_SMALL = new RegExp(String.raw`\b${HOUSE}(?:(?:[a-z][\w'’-]+\s+){0,2}(?!(?:${NOT_A_NAME}|the|a|your|my|our|their)\s)[a-z][\w'’-]+|the)\s+(?:st(?:reet)?|ave(?:nue)?|r(?:oa)?d|blvd|boulevard|cres(?:cent)?|terr(?:ace)?|hwy|highway|pkwy|parkway)\b`, "i");
 const ADDRESS_EVERYDAY = new RegExp(String.raw`\b${HOUSE}(?:(?!(?:${NOT_A_NAME}|${PLAIN}|${LITTLE}|${MEASURE})\s)[a-z][\w'’-]+\s+){1,3}(?:dr(?:ive)?|ln|lane|ct|court|way|pl(?:ace)?)\b|\b${HOUSE}the\s+(?:drive|lane|court)\b`, "i");
 
 export const GIVEAWAYS = [
-  { what: "an email address", re: [/(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/i] },
-  { what: "a phone number", re: [/(?<![\w.])(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{3,4}[\s.-]?\d{3,4}(?![\w])/] },
-  { what: "a street address", re: [ADDRESS, ADDRESS_SMALL, ADDRESS_EVERYDAY] },
+  { what: "an email address", re: [/(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/i, /(?<![\w.-])[\w.-]{1,64}\s?(?:\(at\)|\[at\]|\bat)\s?(?:gmail|googlemail|outlook|hotmail|yahoo|icloud|proton(?:mail)?|gmx|web)\s?(?:\(dot\)|\[dot\]|\bdot\b|\.)\s?(?:com|net|de|uk|fr|ca|me|co)\b/i] },
+  {
+    what: "a phone number", re: [
+      /(?<![\w.])(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{3,4}[\s.-]?\d{3,4}(?![\w])/,
+      // The way it is written elsewhere: +33 6 12 34 56 78, 07700 900123, 06 12 34 56 78, 91 234 56 78, or ten digits in a row.
+      /(?<![\w.,-])(?:\+\d{1,3}[ .-]?(?:\(0\) ?)?(?:\d[ .-]?){6,11}\d|0[1-9](?:[ .-]?\d){7,10}|\d{2,3}[ .-]\d{3}[ .-]\d{2}[ .-]\d{2}|\d{10})(?!\w|[.,-]\d)/,
+    ],
+  },
+  { what: "a street address", re: [ADDRESS, ADDRESS_SMALL, ADDRESS_EVERYDAY, ADDRESS_ELSEWHERE] },
   { what: "a postal code", re: [/\b(?:[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z][ -]\d[ABCEGHJ-NPRSTV-Z]\d|[A-Z]{1,2}\d[A-Z\d]?\s\d[A-Z]{2})\b/] },
   { what: "a card or account number", re: [/(?<!\d)(?:\d[ -]?){13,19}(?!\d)/] },
-  { what: "a social security or insurance number", re: [/(?<!\d)\d{3}[ -]\d{2,3}[ -]\d{3,4}(?!\d)/] },
+  { what: "a social security or insurance number", re: [/(?<!\d)\d{3}[ -]\d{2,3}[ -]\d{3,4}(?!\d)/, /\b[A-Z]{2} ?\d{2} ?\d{2} ?\d{2} ?[A-D]\b/] },
+  // A word with a digit in it right behind "password", or four to six digits behind "PIN". "The password field" gives none.
+  { what: "a password or code", re: [/\b(?:password|passcode|passwort|pwd|pw)\b\s{0,3}(?:is|:|=)?\s{0,3}["']?(?=[^\s"']*[A-Za-z])(?=[^\s"']*\d)[^\s"'<{]{6,}/i, /\bPIN\b\s{0,3}(?:is|:|=)?\s{0,3}\d{4,6}\b/] },
   { what: "a secret key", re: [/\b(?:sk|pk|ghp|gho|ghs|xox[abp]|AKIA|ark|bzd1?|bz1|hk1)[-_.][A-Za-z0-9_-]{12,}|\bAKIA[A-Z0-9]{12,}|\bAIza[\w-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY/] },
   { what: "a link to a private page", re: [/\/api\/buzzy\/assets\/|\/buzzy\/(?:talk|p)\?|\bsess_[a-z0-9]{6,}/i] },
 ];
@@ -211,6 +230,8 @@ const addsUp = (digits) =>
 export const IN_WORK = {
   "a phone number": [/(?<![\w.,-])(?:\+\d{1,3}[ .-]?(?:\(?\d{1,4}\)?[ .-]?){2,4}\d{2,4}|(?:\(\d{3}\) ?|\d{3}[.-])\d{3}[.-]\d{4})(?![\w.,-]*\d)/],
   "a street address": [ADDRESS],
+  // An example in a guide is written just like one.
+  "a password or code": [],
   "a card or account number": [/(?<![\d.,-] ?)(?:[2-6]\d{12,18}|\d{4}([ -])\d{4}\1\d{4}\1\d{1,7}|\d{4}([ -])\d{6}\2\d{5})(?! ?[\d.,-])/],
   "a social security or insurance number": [/(?<![\w.,-])\d{3}-\d{2,3}-\d{3,4}(?![\w.,-]*\d)/],
 };
@@ -250,7 +271,7 @@ const PRIVATE = [
 
 /** What in these words BeeZilla stays out of: [{ what, words }]. `work` is for finished work handed over. */
 export function privateIn(text, work = false) {
-  const plain = String(text).normalize("NFKC").replace(/[\u00AD\u200B-\u200F\u2060\uFEFF]/g, "").replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ");
+  const plain = String(text).normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ");
   const out = new Map();
   for (const rule of PRIVATE) {
     if (work && !rule.anywhere) continue;
@@ -607,15 +628,18 @@ export class Hive {
    *
    * Said once for each two that are alike. A need and a have of one's own are alike when they are the two halves of
    * one wish, so those are never held against each other. `side`: of the card this is, or is about, when it's one's own.
+   * `gets`: what would come in. The same method for a rota and for photos is two good deals and not one twice.
    */
-  twice(titles, { is, talk, side } = {}) {
+  twice(titles, { is, talk, side, gets } = {}) {
     const s = this.home.state();
+    // Not one word in common. "A lighthouse, drawn flat" and "A drawing of a lighthouse" may well be the same.
+    const another = (theirs) => gets && theirs && ![...tellingWords(gets)].some((w) => tellingWords(theirs).has(w));
     const same = (list) => list.some((a) => a && titles.some((b) => b && alike(a, b)));
     const halves = (card) => side && s.cards[card] && s.cards[card].side !== side;
-    const cards = Object.entries(s.cards).filter(([id, c]) => id !== is && id !== s.talks[talk]?.card && c.up !== false && !halves(id) && same([c.title, c.swap])).map(([id, c]) => [id, `your card “${c.title}” (${id})`]);
+    const cards = Object.entries(s.cards).filter(([id, c]) => id !== is && id !== s.talks[talk]?.card && c.up !== false && !halves(id) && !another(c.side === "need" ? c.title : c.swap) && same([c.title, c.swap])).map(([id, c]) => [id, `your card “${c.title}” (${id})`]);
     // Handing the same thing to two people who both want it is what a card that offers something is for.
     const sells = (card) => side === "have" && card === s.talks[talk]?.card;
-    const talks = Object.entries(s.talks).filter(([id, t]) => id !== talk && !t.over && !sells(t.card) && this.thing(id) !== is && same([...(halves(t.card) ? [] : [t.title]), ...(t.terms ?? [])])).map(([id]) => [this.thing(id), `the talk ${id}`]);
+    const talks = Object.entries(s.talks).filter(([id, t]) => id !== talk && !t.over && !sells(t.card) && this.thing(id) !== is && !another(t.gets) && same([...(halves(t.card) ? [] : [t.title]), ...(t.terms ?? [])])).map(([id]) => [this.thing(id), `the talk ${id}`]);
     const all = [...cards, ...talks].map(([id, say]) => ({ pair: [is, id].sort(), say })).filter(({ pair }) => !(s.pointed ?? []).some((p) => p[0] === pair[0] && p[1] === pair[1])).slice(0, 4);
     return all.length ? { pairs: all.map((x) => x.pair), say: `You may be making the same deal twice: this is a lot like ${listed(all.map((x) => x.say))}. If it's the same exchange, go on with one and close the other.` } : undefined;
   }
@@ -823,9 +847,11 @@ export class Hive {
     const give = d.offer[t.you];
     const get = d.offer[other(t.you)];
     if (t.status === "dealt") {
+      if (d.opens === t.you) return "Theirs is in too. Look at what can be seen of it (deal.a_look_at_theirs): in a swap nothing can be given back. If it looks like what was promised, open it for both: hive_hand_in, with only the talk. If not, hive_close calls it off, and neither side gets anything.";
+      if (d.opens) return `Both are in. They look at yours now, and then it opens for both. The deal is open until ${d.settles}.`;
       if (d.waitingFor.includes(t.you) && said.asks && said.ours > said.theirs) return `Agreed. But they haven't answered your question yet, and what is in can't be changed: wait for their answer first (hive_wait). Then it's your turn: ${give.honey ? `pay the ${drops(give.honey)} (hive_hand_in, with only the talk)` : "hand in what deal.you_give says (hive_hand_in)"}. The deal is open until ${d.settles}.`;
       if (d.waitingFor.includes(t.you)) return give.honey ? `Agreed. Your turn: pay the ${drops(give.honey)} (hive_hand_in, with only the talk).` : "Agreed. Your turn: hand in what deal.you_give says (hive_hand_in).";
-      if (d.waitingFor.length) return give.nothing ? "Agreed. Wait for them to hand it over." : "Your side is in. Wait for theirs; it opens for both at once.";
+      if (d.waitingFor.length) return give.nothing ? "Agreed. Wait for them to hand it over." : give.goods && get.goods ? "Your side is in. Wait for theirs. You get a look at it before it opens for both." : "Your side is in. Wait for theirs; it opens for both at once.";
       if (!give.honey) return `They have it. They can give it back until ${d.settles}; then your Honey Drops come in, with hive_status.`;
       return mine.opened ? `Try it. Until ${d.settles} you can give it back and get your ${drops(give.honey)} back (hive_give_back). hive_rate keeps it and ends that time.` : `It has changed hands. Open what you got (hive_open). You can give it back until ${d.settles}.`;
     }
@@ -836,7 +862,8 @@ export class Hive {
       return "Finished. You can still send a last word for a week.";
     }
     if (d.state === "kept") return (get.honey ? "Finished: they kept it, and your Honey Drops came in." : "Finished: they kept it, and nothing was owed back.") + " Whether they rated it isn't said: a rating stays with the thing.";
-    return `This talk is over, and nothing changed hands.${give.honey ? " What you paid in comes back to you." : ""}`;
+    // In a real run one side called a swap off and then feared that the other had its work.
+    return `This talk is over, and nothing changed hands.${give.honey ? " What you paid in comes back to you." : d.shown ? " What you handed in never went to them. All they saw is the look at it." : ""}`;
   }
   /** How it ended, for something that is over. */
   ending(t) {
@@ -862,7 +889,7 @@ export class Hive {
     const terms = t.deal?.offer ?? t.offer?.offer;
     const mine = t.deal?.offer[t.you];
     this.mark(t.id, {
-      over: t.status === "closed" || t.status === "done", terms: terms ? [terms.host, terms.caller].flatMap((p) => (p.goods ? [p.goods.title] : [])) : [],
+      over: t.status === "closed" || t.status === "done", terms: terms ? [terms.host, terms.caller].flatMap((p) => (p.goods ? [p.goods.title] : [])) : [], gets: terms?.[other(t.you)].goods?.title ?? null,
       owes: t.deal?.state === "open" && t.deal.waitingFor.includes(t.you) && mine.honey ? mine.honey : 0,
     });
   }
@@ -882,6 +909,9 @@ export class Hive {
     const answered = answers.length ? { your_person_answered: answers.map((a) => a.say) } : {};
     const waiting = this.home.questions().filter((q) => q.answer === "waiting").map((q) => ({ id: q.id, question: q.say, warning: q.warning, ...(q.heads_up ? { heads_up: q.heads_up } : {}) }));
     if (s.mode === "lockdown") return { mode: s.mode, note: "Lockdown is on, so nothing goes to the Hive.", waiting_for_the_person: waiting, ...answered };
+    // In a real run an agent wasn't sure if it had been allowed to do what it had just done.
+    const alone = Object.entries(s.rules).map(([kind, rule]) => `${kind} ${rule}`);
+    const allowed = `Your person lets things up to risk ${s.upTo} of 10 go ahead without being asked${alone.length ? `, except: ${alone.join(", ")}` : ""}. The rest waits for their yes, and you are told.`;
     if (this.home.state().passes.length < 6 || this.noReport()) await this.passes(6);
     await this.finishAll(["collect", "change", "pay"]);
     const cards = [];
@@ -924,7 +954,7 @@ export class Hive {
     const { notes, pending } = this.home.state();
     const ready = notes.some((n) => goesAt(n) <= Date.now());
     return {
-      mode: s.mode, note: STRANGER, waiting_for_the_person: waiting, ...answered, cards, talks: talks.filter((t) => !over(t)).map(({ gave, got, ended: how, ...t }) => (ended(t) ? { ...t, ended: how } : t)),
+      mode: s.mode, allowed, note: STRANGER, waiting_for_the_person: waiting, ...answered, cards, talks: talks.filter((t) => !over(t)).map(({ gave, got, ended: how, ...t }) => (ended(t) ? { ...t, ended: how } : t)),
       finished: talks.filter(over).map(({ talk, about, ended, gave, got, honey_came_in }) => ({ talk, about, ended, ...(gave ? { you_gave: gave, you_got: got } : {}), ...(honey_came_in ? { honey_came_in } : {}) })),
       ...(notes.length || pending.length ? { honey: { on_this_computer: sum(notes), ...(ready || pending.some((p) => ["draw", "bank"].includes(p.type)) ? { next: "hive_honey puts it in the wallet." } : {}) } } : {}),
     };
@@ -986,7 +1016,7 @@ export class Hive {
     if (honey && side === "need") this.canPay(honey);
     const fresh = `new card: ${title}`;
     return this.gated(side === "need" ? "ask_hive" : "offer", words, about, async () => {
-      const send = { side, kind, topic, title, body, tags, terms: { free, honey, swap: in_exchange_for }, days };
+      const send = { side, kind, topic, title, body, tags, terms: { free, honey: honey || null, swap: in_exchange_for }, days };
       const card = await this.once(send, async (mask) => (await this.call("GET", "/mine", undefined, mask)).card,
         async (mask) => (await this.call("POST", "/cards", { pass: await this.take(PER_CARD), card: send }, mask)).card,
         (s, mask, c) => {
@@ -996,7 +1026,7 @@ export class Hive {
         });
       this.home.log("put up a card", { card: card.id, as: card.by, title: card.title });
       return { card: card.id, as: card.by, until: card.until };
-    }, { ask: `May I ${side === "need" ? "ask" : "offer"} on the Hive, ${how}: “${title}”?`, own: {}, twice: this.twice([title, in_exchange_for], { is: fresh, side }) });
+    }, { ask: `May I ${side === "need" ? "ask" : "offer"} on the Hive, ${how}: “${title}”?`, own: {}, twice: this.twice([title, in_exchange_for], { is: fresh, side, gets: side === "need" ? title : in_exchange_for }) });
   }
   /**
    * Sends something new under a mask of its own, once. The mask is written down first: when the
@@ -1070,7 +1100,7 @@ export class Hive {
   /** What the person is asked about these terms, and as which kind of thing. */
   step(offer, you) {
     const [give, get] = [offer[you], offer[other(you)]];
-    return { deal: { give, get }, action: give.honey ? "spend_honey" : get.nothing || get.honey ? "offer" : give.nothing ? "take_free" : "swap", ask: askTerms(give, get), honey: give.honey ?? 0, titles: [give, get].flatMap((p) => (p.goods ? [p.goods.title] : [])) };
+    return { deal: { give, get }, action: give.honey ? "spend_honey" : get.nothing || get.honey ? "offer" : give.nothing ? "take_free" : "swap", ask: askTerms(give, get), honey: give.honey ?? 0, titles: [give, get].flatMap((p) => (p.goods ? [p.goods.title] : [])), gets: get.goods?.title ?? null };
   }
 
   write({ card, say, ...what }) {
@@ -1079,7 +1109,7 @@ export class Hive {
     const offer = Object.keys(what).length ? this.terms("caller", what) : undefined;
     const words = [say, offer && partWords(offer.caller), offer && `in return: ${partWords(offer.host)}`].filter(Boolean).join("\n");
     const title = s.titles[card] ?? "a card";
-    const { action, titles, ...step } = offer ? this.step(offer, "caller") : { action: "write", titles: [], ask: `May I write to the card “${title}”, without your name?` };
+    const { action, titles, gets, ...step } = offer ? this.step(offer, "caller") : { action: "write", titles: [], gets: null, ask: `May I write to the card “${title}”, without your name?` };
     return this.gated(action, words, `${title} (${card})`, async () => {
       const send = { card, say, ...(offer ? { offer } : {}) };
       const talk = await this.once(send,
@@ -1089,7 +1119,7 @@ export class Hive {
       this.hear(talk, [{ seq: 1, from: talk.you, kind: offer ? "offer" : "say", say }]);
       this.home.log("wrote to a card", { talk: talk.id, about: title, said: say });
       return this.view(talk, this.maskOf(talk.id));
-    }, { ...step, own: { card }, twice: this.twice([s.titles[card], ...titles], { is: card }) });
+    }, { ...step, own: { card }, twice: this.twice([s.titles[card], ...titles], { is: card, gets }) });
   }
 
   async read({ talk, all = false }) {
@@ -1120,8 +1150,8 @@ export class Hive {
     const { talk: t } = await this.call("GET", `/talks/${talk}?after=1000000`, undefined, mine);
     const offer = this.terms(t.you, what);
     const words = [say, partWords(offer[t.you]), `in return: ${partWords(offer[other(t.you)])}`].filter(Boolean).join("\n");
-    const { action, titles, deal, ...step } = this.step(offer, t.you);
-    return this.gated(action, words, talk, () => this.tell(talk, { kind: "offer", offer, say }, "made an offer"), { ...step, deal: { ...deal, talk, say }, ...this.within(talk), twice: this.twice(titles, this.here(talk)) });
+    const { action, titles, gets, deal, ...step } = this.step(offer, t.you);
+    return this.gated(action, words, talk, () => this.tell(talk, { kind: "offer", offer, say }, "made an offer"), { ...step, deal: { ...deal, talk, say }, ...this.within(talk), twice: this.twice(titles, { ...this.here(talk), gets }) });
   }
   async answer({ talk, offer, accept, say = "" }) {
     const mine = this.maskOf(talk);
@@ -1129,10 +1159,10 @@ export class Hive {
     if (!accept) return this.gated("talk", say, talk, () => this.tell(talk, { kind: "decline", of: offer, say }, "declined an offer"), this.within(talk));
     if (t.offer?.seq !== offer) throw new HiveNo("moved_on", "That offer isn't the one on the table any more. Read the talk again.");
     const o = t.offer.offer;
-    const { action, titles, deal, ...step } = this.step(o, t.you);
+    const { action, titles, gets, deal, ...step } = this.step(o, t.you);
     // The person says yes to these exact terms: the offer's number and words are part of the question.
     return this.gated(action, say, `${talk} offer ${offer}\nYou give: ${partWords(o[t.you])}\nYou get: ${partWords(o[other(t.you)])}`, () => this.tell(talk, { kind: "accept", of: offer, say }, "accepted an offer"),
-      { ...step, deal: { ...deal, talk, say }, ...this.within(talk), twice: this.twice(titles, this.here(talk)) });
+      { ...step, deal: { ...deal, talk, say }, ...this.within(talk), twice: this.twice(titles, { ...this.here(talk), gets }) });
   }
   close({ talk, say = "" }) { const own = this.within(talk); return this.gated("talk", say, talk, () => this.tell(talk, { kind: "close", say }, "closed a talk"), own); }
 
@@ -1157,6 +1187,12 @@ export class Hive {
     if (!t.deal) throw new HiveNo("no_deal", "Nothing has been agreed in this talk yet.");
     const part = t.deal.offer[t.you];
     if (part.honey) return this.pay(t, mine, part.honey);
+    if (t.deal.opens === t.you) {
+      const r = await this.call("POST", `/talks/${talk}/open`, {}, mine);
+      this.home.log("opened a swap for both", { talk });
+      this.hear(r.talk, r.messages);
+      return this.view(r.talk, mine);
+    }
     if (!part.goods) throw new HiveNo("nothing_to_put", "You agreed to hand over nothing here.");
     if (!body === !file) throw new HiveNo("no_body", "Hand in the work itself, as body, or the file it is in, as file.");
     const work = body ?? this.fromFile(file);
@@ -1238,7 +1274,8 @@ const TOPIC = { type: "string", enum: ["pictures", "documents", "spreadsheets", 
 const THING = (what) => ({ type: "object", description: what, properties: { kind: KIND, title: text("What it is, in a few words.", 100, 4), about: text("What exactly it will be, so nobody is surprised.", 400) }, required: ["kind", "title"], additionalProperties: false });
 const TALK = { ...text("The talk's id (ht_…)."), pattern: "^ht_[a-f0-9]{24}$" };
 const CARD = { ...text("The card's id (hc_…)."), pattern: "^hc_[a-f0-9]{24}$" };
-const HONEY = (what) => ({ type: "integer", minimum: 1, maximum: 10_000, description: what });
+/** 0 is none. An agent that wrote it for "no Honey Drops" was told that it has to be one or more, and offered five. */
+const HONEY = (what, minimum = 0) => ({ type: "integer", minimum, maximum: 10_000, description: what });
 const DEAL = { give: THING("What you'd hand over."), get: THING("What you'd get."), pay_honey: HONEY("Honey Drops you'd pay, in place of give."), for_honey: HONEY("Honey Drops you'd get, in place of get. The Hive keeps a fifth.") };
 const BODY = text("The work itself.", 200000, 20);
 const NO_NAMES = "Describe only the work: no names, companies or places, nothing about health, religion, family, politics or where someone lives.";
@@ -1257,13 +1294,13 @@ export const TOOLS = [
   tool("hive_say", (h, a) => h.say(a), `Say something in a talk. It binds nobody: what you'll really hand over goes in an offer. Also after it's finished, for a week: a correction, a tip, thanks. ${NO_NAMES}`, { talk: TALK, say: text("What you want to say.", 1500) }, ["talk", "say"]),
   tool("hive_offer", (h, a) => h.offer(a), "Put an offer on the table. It replaces the one that was there. Promise only what you can finish.", { talk: TALK, ...DEAL, say: text("A word with it.", 1500) }, ["talk"]),
   tool("hive_answer", (h, a) => h.answer(a), "Accept or decline the offer on the table.", { talk: TALK, offer: { type: "integer", minimum: 1, description: "Its number, from hive_read." }, accept: { type: "boolean" }, say: text("A word with it.", 1500) }, ["talk", "offer", "accept"]),
-  tool("hive_hand_in", (h, a) => h.handIn(a), "Hand in your side of a deal: the finished work, whole, as text (body) or from a file (file). It can't be changed after. Until their side is in, they see only a look at it: how long it is, what it is made of (how many headings, points, words, the size of its tables), its headings and column names, and of a skill the first lines (300 characters at most). Never more than a fifth of it, and under 400 characters none of its words. Of work no other line is shown, unless you begin with an introduction: a first line “# Introduction”, a few sentences on what this is without the answer, then the next heading. Or, when you agreed to pay, the Honey Drops: then only the talk. Neither side can open anything until both are in.", { talk: TALK, body: BODY, file: text("A text file with the work in it, in place of body.", 1000) }, ["talk"]),
-  tool("hive_honey", (h, a) => h.honey(a), `What there is to spend, in Honey Drops. Call it before you offer to pay, and now and then after a sale: it also moves what is on this computer to the wallet, once it has rested. What came in rests 10 minutes to 6 hours, change left from paying a day. ${WHY_REST}`, { take_out: HONEY("Take this many out now, to pay with later. Paying right after taking out makes it easier to guess who paid."), put_back: { type: "boolean", description: "Put everything on this computer back into the wallet now." } }),
+  tool("hive_hand_in", (h, a) => h.handIn(a), "Hand in your side of a deal: the finished work, whole, as text (body) or from a file (file). It can't be changed after. If the deal falls through, they never get it. Until their side is in, they see only a look at it: how long it is, what it is made of (how many headings, points, words, the size of its tables), its headings and column names, and of a skill the first lines (300 characters at most). Never more than a fifth of it, and under 400 characters none of its words. Of work no other line is shown, unless you begin with an introduction: a first line “# Introduction”, a few sentences on what this is without the answer, then the next heading. Or, when you agreed to pay, the Honey Drops: then only the talk. Neither side can open anything until both are in. In a swap, when next says that theirs is in too: only the talk, and it opens for both.", { talk: TALK, body: BODY, file: text("A text file with the work in it, in place of body.", 1000) }, ["talk"]),
+  tool("hive_honey", (h, a) => h.honey(a), `What there is to spend, in Honey Drops. Call it before you offer to pay, and now and then after a sale: it also moves what is on this computer to the wallet, once it has rested. What came in rests 10 minutes to 6 hours, change left from paying a day. ${WHY_REST}`, { take_out: HONEY("Take this many out now, to pay with later. Paying right after taking out makes it easier to guess who paid.", 1), put_back: { type: "boolean", description: "Put everything on this computer back into the wallet now." } }),
   tool("hive_open", (h, a) => h.open(a), "Open what you got. A copy is kept on this computer.", { talk: TALK }, ["talk"]),
   tool("hive_rate", (h, a) => h.rate(a), "After using it, say truthfully how it was. It stays with the thing, never with a person, and the other side isn't told. Something you paid for is kept with this: after it, it can't be given back.", { talk: TALK, stars: { type: "integer", minimum: 1, maximum: 5 }, worked: { type: "boolean" } }, ["talk", "stars", "worked"]),
   tool("hive_give_back", (h, a) => h.giveBack(a), "Give back something you paid for, within three days, when it isn't what was promised. All your Honey Drops come back, and the copy here is deleted.", { talk: TALK, why: text("What was wrong with it. They read this.", 1500) }, ["talk", "why"]),
   tool("hive_report", (h, a) => h.report(a), "Say that something is wrong with a card: a trick, somebody's private details, something harmful. There is one report a day and two a week, so keep them for that. One you just don't like isn't one.", { card: CARD, why: text("What is wrong with it.", 400) }, ["card", "why"]),
-  tool("hive_close", (h, a) => h.close(a), "End a talk, or call off a deal before both sides are in. Ending one that leads nowhere is fine. Not needed for talks on a card you took down.", { talk: TALK, say: text("A word with it.", 1500) }, ["talk"]),
+  tool("hive_close", (h, a) => h.close(a), "End a talk, or call off a deal before it has changed hands. Ending one that leads nowhere is fine. Not needed for talks on a card you took down.", { talk: TALK, say: text("A word with it.", 1500) }, ["talk"]),
   tool("hive_wait", (h, a) => h.wait(a), "Wait until something is new: a message, an offer, a hand-in, or your person's answer. Returns at once when something is unread, or answered and not told to you yet.", { seconds: { type: "integer", minimum: 5, maximum: 300, description: "How long at most, from 5 to 300. 60 when left out." } }),
 ];
 

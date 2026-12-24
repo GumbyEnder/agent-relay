@@ -7,8 +7,8 @@
 import { readFileSync } from "node:fs";
 delete process.env.DATABASE_URL;
 const { shorten, checkCard, checkOffer, LIMITS } = await import("../src/lib/hive/protocol");
-const { askLine, askPick, methodFor } = await import("../src/lib/buzzy/advocateWords");
-const { compareOffers, methodText } = await import("../src/lib/buzzy/advocate");
+const { askAgain, askIdeas, askLine, askPick, askPickNeeds, forThem, methodFor } = await import("../src/lib/buzzy/advocateWords");
+const { compareOffers, methodText, nearNeed, sameNeed } = await import("../src/lib/buzzy/advocate");
 
 let failed = 0;
 const check = (name: string, ok: unknown, more: unknown = "") => {
@@ -86,12 +86,52 @@ When a handmade thing needs a text of under sixty words.
 ## Common mistakes
 - Starting before the facts are there, and then filling the gaps with nice words.
 - Using one text again for the next thing with only the name changed.`;
-const out = methodText({ who: nora }, wrote, theirs) ?? "";
-check("a sentence out of their own texts isn't sold along", !!out && !/full pot|edge is rounded/.test(out) && /2\. Start with a verb\./.test(out), out);
-check("a sentence that says nothing without the name in it goes too", !/someone|contact detail|My name/.test(out), out);
-check("and the steps are still counted right", /^1\. Write[^]*^2\. Start[^]*^3\. Take out[^]*^4\. Count/m.test(out) && !/^5\./m.test(out), out);
-check("what is theirs alone in a method is left as it was written", methodText({ who: nora }, METHOD + "\n" + METHOD, theirs) === METHOD + "\n" + METHOD);
-check("one that is mostly their own texts stays home", methodText({ who: nora }, wrote, [wrote.replace(/[#\d.-]/g, " ")]) === null);
+// It goes out whole or not at all. In a real run the sentences were cut out, and a method was sold without its first step.
+const cut = methodText({ who: nora }, wrote, theirs);
+const words = cut.ok ? "" : cut.wrong.map((w) => w.words).join(" | ");
+check("a sentence out of their own texts, or with a name in it, keeps the whole method home", !cut.ok && /full pot/.test(words) && /edge is rounded/.test(words) && /My name is Nora/.test(words) && cut.wrong.length === 3, cut);
+check("and nothing of it was cut away", cut.text === wrote, cut.text);
+check("the person's own AI is told which parts, why, and to leave no step out", !cut.ok && (() => { const q = askAgain(cut.text, cut.wrong); return q.includes(wrote) && /copied from their own texts/.test(q) && /holds a name|names somebody/.test(q) && /Leave no step out/.test(q); })(), cut);
+const good = methodText({ who: nora }, METHOD + "\n" + METHOD, theirs);
+check("what is theirs alone in a method is left as it was written", good.ok && good.text === METHOD + "\n" + METHOD, good);
+// The two that run 9 damaged, with what Omar had said in his conversations (made up, like him).
+const omar = { names: ["Omar Haddad", "Omar", "Haddad"], businesses: [], places: [], other: [] };
+const omarSaid = ["Text for the oak bread board. First the facts, before any sentence: what is it for, how big, how heavy, what do people ask before they buy?", "Add: if you take out the adjectives and nothing is left, there were no facts in it."];
+const his = `## Steps\n1. **Collect the facts before you write a sentence.** Ask: what is it for, how big, how heavy or how long does it last, what do people ask?\n2. **Write sentence one about using it.** Start with a verb.\n## Check before you finish\n- Take out the adjectives. If nothing is left, there were no facts in it.`;
+const run9 = methodText({ who: omar }, his, omarSaid);
+check("run 9: both parts are named, and no half of them is kept as if it were whole", !run9.ok && run9.text === his && run9.wrong.some((w) => /^Ask: what is it for/.test(w.words)) && run9.wrong.some((w) => /^If nothing is left/.test(w.words)), run9);
+
+// ── a piece made to order, by somebody who has a method for it ───────────
+const bowl = { ...(need as object), kind: "work", title: "Finished shop text for a serving bowl", body: "One finished text, by tomorrow." } as never;
+const both = askPickNeeds({ title: "Short, honest product texts", body: "A step-by-step way to write one." }, [need, bowl]);
+check("whether a method suits a finished piece is asked as that: BeeZilla makes it, and nobody gets the method", /you would make the piece by it yourself, now/.test(both) && /That it is a method counts for nothing against it/.test(both));
+check("and not a word of it when nobody asks for a piece", !/finished piece/.test(askPickNeeds({ title: "Logos", body: "Step by step." }, [need])));
+
+// ── one need, said twice ─────────────────────────────────────────────────
+const idea = { title: "A market stall day plan that works, from packing to closing up", tags: ["market", "stall", "checklist", "packing", "schedule"] };
+const asked = { title: "A ready-to-follow plan for a day selling at a market stall", tags: ["market", "stall", "plan", "packing", "timetable"] };
+check("the two searches of run 9 are one need", sameNeed(idea, asked) && sameNeed(asked, idea));
+for (const other of [
+  { title: "Short, honest shop texts for boards and spoons", tags: ["shop", "text", "wood"] }, { title: "A price list for a market stall", tags: ["price", "list", "market", "stall"] },
+  { title: "A plan for a week of newsletters", tags: ["plan", "newsletter", "week"] }, { title: "Packing parcels so nothing breaks", tags: ["packing", "parcel", "post"] },
+]) check(`“${other.title}” is another`, !sameNeed(idea, other) && !sameNeed(asked, other));
+
+// Run 10: a finished text for one bowl and a method for such texts, asked about eight seconds apart.
+const texts = { topic: "writing", title: "Plain product descriptions for handmade tableware", tags: ["descriptions", "shop", "handmade", "ceramics", "plain"] };
+const bowlText = { topic: "writing", title: "One finished shop description for a blue stoneware serving bowl", tags: ["description", "shop", "stoneware", "bowl", "plain"] };
+check("the two of run 10 are two needs, and near", nearNeed(texts, bowlText) && nearNeed(bowlText, texts) && !sameNeed(texts, bowlText));
+for (const other of [{ topic: "writing", title: "Newsletters that sound friendlier", tags: ["newsletter", "tone", "plain"] }, { topic: "planning", title: "A plan for a day at a market stall", tags: ["market", "stall", "shop"] }, { topic: "pictures", title: "Product photos for a shop", tags: ["photo", "shop", "product", "plain"] }]) check(`“${other.title}” isn't near to either`, !nearNeed(texts, other) && !nearNeed(bowlText, other));
+
+// ── said to the person themselves ─────────────────────────────────────────
+// A strong model in a live round told Mara: "Your person has asked for the same kind of newsletter several times."
+for (const [model, read] of [
+  ["Your person has asked for the same kind of newsletter several times, and most requests needed changes.", "You have asked for the same kind of newsletter several times, and most requests needed changes."],
+  ["Your person always keeps three numbers and never watches the rest.", "You always keep three numbers and never watches the rest."],
+  ["It does this because your person isn't sure, and your person's sheets are full.", "It does this because you aren't sure, and your sheets are full."],
+  ["It could save your person hours this week.", "It could save you hours this week."], ["That is what your person needs. Your person tries it twice.", "That is what you need. You try it twice."],
+  ["You change it often.", "You change it often."], ["It fits your person this time.", "It fits you this time."],
+] as const) check("they are “you” when they read it: " + model.slice(0, 40) + "…", forThem(model) === read, forThem(model));
+check("and the model is asked for that", /it starts with \\"You\\"/.test(askIdeas("- x", [])));
 
 // ── on the two screens ───────────────────────────────────────────────────
 const parts = ["ask-bar.js", "hive.js"].map((f) => / {2}function firstLines\(text, long\) \{[\s\S]*?\n {2}\}\n/.exec(readFileSync(new URL(`../public/buzzy/${f}`, import.meta.url), "utf8"))?.[0] ?? "");

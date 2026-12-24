@@ -3331,6 +3331,9 @@
     // /buzzy/talk?ask=<id>: "Talk about it", from a question BeeZilla asked (ask-bar.js).
     var ask = params && params.get ? params.get("ask") : null;
     if (ask && window.BeeZillaAsk) window.BeeZillaAsk.talk(ask);
+    // /buzzy/talk?recipe=<id>: that recipe of theirs under Recipes, unfolded to read (browse.js).
+    var recipe = params && params.get ? params.get("recipe") : null;
+    if (recipe && window.bzShowRecipe) window.bzShowRecipe(recipe);
   }
 
   function go(href, opts) {

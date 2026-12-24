@@ -267,6 +267,25 @@ export async function honeyOf(sql: Sql, userId: string): Promise<{ wallet: numbe
   return { wallet: hiveAddress() ? null : await honeyIn(sql, userId), held: Number(h[0]?.n ?? 0) };
 }
 
+/**
+ * What they said yes to paying and hasn't been paid yet. It still lies in the wallet or the purse, and it isn't free to promise again: in a
+ * real run two questions of 15 came a few seconds apart, and the second said "You have 100".
+ */
+export async function promisedHoney(sql: Sql, userId: string): Promise<number> {
+  const rows = await sql<{ id: string; you: string; honey: number; talk: unknown }>`
+    SELECT t.id, t.you, a.honey, t.talk->'deal' AS talk FROM buzzy_advocate_talks t JOIN buzzy_approvals a ON a.id = t.approval_id AND a.user_id = t.user_id
+    WHERE t.user_id = ${userId} AND t.state IN ('asking', 'dealt') AND a.honey > 0 AND a.status IN ('approved', 'done')`;
+  if (!rows.length) return 0;
+  const sent = new Set((await sql<{ sealed: string }>`SELECT sealed FROM buzzy_advocate_purse WHERE user_id = ${userId} AND kind = 'pending'`)
+    .flatMap((r) => { const p = open<Pending>(r.sealed); return p?.type === "pay" ? [p.talk] : []; }));
+  return rows.reduce((sum, r) => {
+    const deal = (typeof r.talk === "string" ? JSON.parse(r.talk) : r.talk) as { state?: string; waitingFor?: string[] } | null;
+    // Paid, or sent a moment ago: then it has left the wallet already. No deal yet: the yes hasn't been passed on.
+    const paid = sent.has(r.id) || (!!deal && (deal.state !== "open" || !deal.waitingFor?.includes(r.you)));
+    return paid ? sum : sum + Number(r.honey);
+  }, 0);
+}
+
 /** What is taken out of the wallet for an amount: round ones, the roundest first, so that the wallet's own list doesn't say what the price was. */
 const outOfTheWallet = (need: number): number[] =>
   [...new Set([NOTE_VALUES.find((v) => v >= Math.max(10, need)) ?? Math.ceil(need / 1000) * 1000, Math.ceil(need / 10) * 10, need])];

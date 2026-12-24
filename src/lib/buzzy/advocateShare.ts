@@ -29,6 +29,7 @@
  */
 import type { Sql } from "@/lib/db";
 import { shorten } from "@/lib/hive/public";
+import { opensAt } from "./boardRecipes";
 import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
 import { GIVES, gaveThisMonth, giveThisMonth, givenFor, poolOn } from "./generousPool";
 import { chatCompletionFull, onlyOnKey } from "./llm";
@@ -76,8 +77,8 @@ export const MOST_CALLS = 2000;
 /** The person's own day is theirs: from this part of it on, BeeZilla waits. */
 const STEP_ASIDE = 0.7;
 const AHEAD_DAYS = 3;
-/** Small AI calls in a day for what they asked for and BeeZilla goes on with by itself, and for answering whoever writes to a card of theirs. */
-export const A_DAY = { asked: 60, answering: 40 } as const;
+/** Small AI calls in a day for what they asked for and BeeZilla goes on with by itself, and for answering whoever writes to a card of theirs. `pressed`: how often "Look now" looks again. */
+export const A_DAY = { asked: 60, answering: 40, pressed: 12 } as const;
 const TIMEOUT_MS = Math.max(5_000, Number(process.env.BZ_ADVOCATE_TIMEOUT_MS) || 120_000);
 
 const isShare = (v: unknown): v is Share => (SHARES as readonly number[]).includes(Number(v)) && v !== null && v !== "";
@@ -294,10 +295,16 @@ export async function tellWhat(sql: Sql, userId: string, what: string, says: str
     DELETE FROM buzzy_advocate_log WHERE user_id = ${userId}
       AND id < (SELECT min(id) FROM (SELECT id FROM buzzy_advocate_log WHERE user_id = ${userId} ORDER BY id DESC LIMIT 500) newest)`;
 }
-export async function lately(sql: Sql, userId: string, most = 20): Promise<Array<{ at: string; what: string; says: string }>> {
-  const rows = await sql<{ at: unknown; what: string; says: string }>`
-    SELECT at, what, says FROM buzzy_advocate_log WHERE user_id = ${userId} ORDER BY id DESC LIMIT ${most}`;
-  return rows.map((r) => ({ at: new Date(String(r.at)).toISOString(), what: r.what, says: r.says }));
+export async function lately(sql: Sql, userId: string, most = 20): Promise<Array<{ at: string; what: string; says: string; link?: { label: string; href: string } }>> {
+  // Something they got is still there, or it isn't: only then can it be opened.
+  const rows = await sql<{ at: unknown; what: string; says: string; skill: string | null; kind: string; fingerprint: string | null }>`
+    SELECT l.at, l.what, l.says, s.id AS skill, s.kind, s.fingerprint FROM buzzy_advocate_log l
+    LEFT JOIN buzzy_advocate_talks t ON l.what = 'got' AND t.user_id = l.user_id AND t.id = l.talk_id
+    LEFT JOIN buzzy_skills s ON s.user_id = l.user_id AND s.id = t.skill_id
+    WHERE l.user_id = ${userId} ORDER BY l.id DESC LIMIT ${most}`;
+  return rows.map((r) => ({
+    at: new Date(String(r.at)).toISOString(), what: r.what, says: r.says, ...(r.skill ? { link: opensAt(userId, { id: r.skill, kind: r.kind, fingerprint: r.fingerprint }) } : {}),
+  }));
 }
 
 // ── the settings ─────────────────────────────────────────────────────────
@@ -381,8 +388,16 @@ export const advocateRoute: PersonRoute = async (sql, userId, method, rest, body
     if (method !== "POST") return wrongMethod("POST");
     const a = await allowanceFor(sql, userId);
     if (a.status !== "working") return said(409, a.status, a.says);
+    // Their press means now, not when the hours between two looks are over. A few times a day, and what was looked at a moment ago stays.
+    let says = "BeeZilla has looked often enough for today. It goes on by itself.";
+    if (await oneMoreToday(sql, userId, "pressed")) {
+      const again = await sql`UPDATE buzzy_advocate_goals SET looked_at = NULL WHERE user_id = ${userId} AND state = 'on' AND looked_at < now() - interval '10 minutes' RETURNING 1`;
+      const justNow = await sql`SELECT 1 FROM buzzy_advocate_goals WHERE user_id = ${userId} AND state = 'on' AND looked_at IS NOT NULL LIMIT 1`;
+      says = !again.length && justNow.length ? "BeeZilla looked around only a few minutes ago. Press again in ten minutes if you like." : "BeeZilla is having a look.";
+      await sql`UPDATE buzzy_advocate SET thought_on = NULL WHERE user_id = ${userId}`;
+    }
     await workNow(sql, userId);
-    return reply(200, { ok: true, says: "BeeZilla is having a look." });
+    return reply(200, { ok: true, says });
   }
   return notFound();
 };

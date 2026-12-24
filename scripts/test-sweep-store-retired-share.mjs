@@ -21,8 +21,13 @@ if (shareOptions) {
 // The retired values are recognised and displayed, not silently dropped.
 pin("RETIRED_SHARE marks drops and honey", /var RETIRED_SHARE = \{ drops: true, honey: true \};/.test(s));
 pin("saved choices keep their labels", /var SHARE_LABEL = \{ drops: "Honey Drops", honey: "Honey", open: "Open source" \};/.test(s));
-pin("area tag says no longer offered for retired saves", /RETIRED_SHARE\[c\.share\] \? " · no longer offered" : " · coming soon"/.test(s));
+// #604/CR-50: the store opened — an open-source area says whether it is listed
+// ("· listed") or waiting ("· ready to list"); the coming-soon promise is gone.
+pin("area tag says no longer offered for retired saves, listed / ready to list for open ones",
+  /RETIRED_SHARE\[c\.share\] \? " · no longer offered" : c\.listingId \? " · listed" : " · ready to list"/.test(s));
 pin("saved step names the retired choice and asks again", /saved before this option was removed — choose again/.test(s));
+pin("no coming-soon promise left in the sell flow",
+  !/wb-soon", "Coming soon"/.test(s) && !/wb-soon", "Soon"/.test(s) && !/" · coming soon"/.test(s));
 
 // The header comment no longer promises the money trades.
 const header = s.slice(0, s.indexOf("var SHARE_LABEL"));

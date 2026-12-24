@@ -77,6 +77,8 @@ export interface NewAsk {
   no?: string;
   /** The same question is never waiting twice. */
   dedupe?: string;
+  /** Asked even when they said "always yes" to this kind: that yes was to BeeZilla's careful words, and these are something else. */
+  each?: boolean;
 }
 export type Handler = (sql: Sql, userId: string, data: Record<string, unknown>, ask: Ask) => Promise<string>;
 
@@ -272,10 +274,11 @@ async function shownNow(sql: Sql, userId: string, rows: AskRow[]): Promise<Ask[]
   const about = asks.filter((a) => a.status === "waiting" && a.honeySays);
   if (!about.length) return asks;
   // Loaded when needed: hiveSide.ts reads this file.
-  const { wallet, held } = await (await import("./hiveSide")).honeyOf(sql, userId);
+  const side = await import("./hiveSide");
+  const [{ wallet, held }, promised] = [await side.honeyOf(sql, userId), await side.promisedHoney(sql, userId)];
   // Null on a computer of their own, where the wallet is somewhere else. What is on its way to the wallet is theirs, and pays too.
   // Somebody who has none yet isn't told "0" when they are only offered some.
-  if (wallet !== null) for (const a of about) if (a.honey || wallet + held) a.honeySays += ` You have ${(wallet + held).toLocaleString("en-US")}.`;
+  if (wallet !== null) for (const a of about) if (a.honey || wallet + held) a.honeySays += ` You have ${Math.max(0, wallet + held - promised).toLocaleString("en-US")}${promised ? ` left. Another ${promised.toLocaleString("en-US")} are set aside for what you said yes to already` : ""}.`;
   return asks;
 }
 async function rowOf(sql: Sql, userId: string, id: string): Promise<AskRow | null> {
@@ -367,6 +370,10 @@ export async function expireAsks(sql: Sql, userId: string): Promise<number> {
   await tellNo(sql, userId, rows);
   return rows.length;
 }
+/** What came of a yes, once it is known: until then its line among the answered ones only says "I'm on it." */
+export async function cameOf(sql: Sql, userId: string, id: string | null, outcome: string): Promise<void> {
+  if (id) await sql`UPDATE buzzy_approvals SET outcome = ${shorten(outcome, 1000)} WHERE id = ${id} AND user_id = ${userId} AND status = 'done'`;
+}
 /**
  * Take back a question that is about nothing any more: the talk ended, the offer changed, the person
  * stopped it. A yes to it would do nothing. For whoever asked, so whenDeclined doesn't run.
@@ -423,7 +430,8 @@ export async function askFirst(sql: Sql, userId: string, ask: NewAsk): Promise<{
       SELECT id FROM buzzy_approvals WHERE user_id = ${userId} AND dedupe = ${q.dedupe} AND status = 'waiting' LIMIT 1`)[0];
     if (same) return { state: "waiting", id: same.id };
     const { rules, upTo } = await standingAnswers(sql, userId);
-    const state = decide(rules, upTo, q.category, q.risk);
+    const standing = decide(rules, upTo, q.category, q.risk);
+    const state = standing === "approved" && ask.each ? "waiting" : standing;
     if (state === "refused") return { state, id: await refuse(sql, userId, q) };
     const row = await write(sql, userId, q, state);
     if (!row) continue; // Somebody asked the very same thing a moment ago: find that one.

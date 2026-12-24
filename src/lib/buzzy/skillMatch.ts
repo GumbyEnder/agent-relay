@@ -263,6 +263,8 @@ export interface Asked {
   vague: boolean;
   /** What is to be done with a thing that is there already: "translate" in "translate this invoice". */
   doing?: string[];
+  /** The doing words themselves: "do", "write". */
+  how?: string[];
 }
 
 const MAKING = "word|phrase|make|remake|create|recreate|design|redesign|draw|sketch|paint|illustrate|write|rewrite|draft|compose|build|rebuild|prepare|produce|generate|develop|craft|record|film|shoot|animate|put together|come up with|whip up|set up|lay out|write up|work on|do|plan|outline|assemble|compile|start|finish|try|print";
@@ -333,10 +335,12 @@ export function askedOf(message: string): Asked {
   const asked: string[] = [];
   const around: string[] = [];
   const doing: string[] = [];
+  const how: string[] = [];
   let work = false;
   let vague = false;
   const take = (rest: string, verb: string): void => {
     work = true;
+    how.push(verb);
     const o = objectOf(rest, verb);
     if (POINTS_BACK.test(o.asked.trim()) || !unitsOf(o.asked).some(strong)) vague = true;
     asked.push(o.asked);
@@ -393,7 +397,7 @@ export function askedOf(message: string): Asked {
       take(bare, "make");
     } else around.push(s);
   }
-  return { work, asked: asked.flatMap(unitsOf), around: around.flatMap(unitsOf), vague, doing };
+  return { work, asked: asked.flatMap(unitsOf), around: around.flatMap(unitsOf), vague, doing, how };
 }
 
 /** Does it ask for something to be made or done? */
@@ -402,10 +406,14 @@ export const asksForWork = (message: string): boolean => askedOf(message).work;
 // ── does this skill fit ──────────────────────────────────────────────────
 
 /** What of a skill says when to use it. */
-export interface Described { title: string; about: string; words: string; topic: string }
+export interface Described {
+  title: string; about: string; words: string; topic: string;
+  /** What they were looking for when they got it on the Hive, in the words of that search: its title and tags, and then the rest of it. */
+  gotFor?: { title: string; body: string } | null;
+}
 
 const LEAD_IN = /^(?:(?:how (?:to|i|we)|(?:a|an|the|my|our)|(?:better|faster|quick|quicker|easy|easier|simple|good|clean|smart|proven|repeatable|reliable)|(?:way|method|trick|guide|recipe|system|steps?|process|approach|checklist|template|routine)s?(?: (?:to|for|of))?)\s+)+/;
-interface Read { head: Unit[]; tail: Unit[]; words: Unit[]; about: Unit[]; topic: string }
+interface Read { head: Unit[]; tail: Unit[]; words: Unit[]; about: Unit[]; topic: string; makes: string[] }
 /** The title up to "for", "from", "with"… is what the skill makes; the rest of it is detail. */
 function readSkill(s: Described): Read {
   const title = plain(s.title);
@@ -418,7 +426,10 @@ function readSkill(s: Described): Read {
   let tail = unitsOf(t.slice(cut));
   // Nothing in the first half says anything ("My Monday thing, for…"): the whole title is what it says.
   if (!head.some(strong)) { head = [...head, ...tail]; tail = []; }
-  return { head, tail, words: unitsOf(s.words), about: unitsOf(s.about), topic: s.topic };
+  // A stranger's title may name nothing that is on the list ("Short, honest shop texts"). What it was got for often does.
+  const things = (units: Unit[]) => units.filter((u) => u.thing).map((u) => u.thing!);
+  const named = things(head);
+  return { head, tail, words: unitsOf(s.words), about: unitsOf(s.about), topic: s.topic, makes: named.length || !s.gotFor ? named : things(unitsOf(s.gotFor.title)) };
 }
 
 /** At least this much in common, and see `anchored`. One thing asked for by name is 3. */
@@ -429,7 +440,7 @@ export function fitOf(ask: Asked, skill: Described): { score: number; hits: Set<
   const none = { score: 0, hits: new Set<string>() };
   if (!ask.work) return none;
   const s = readSkill(skill);
-  const makes = s.head.filter((u) => u.thing).map((u) => u.thing!);
+  const makes = s.makes;
   // What they want made. When they point back ("can you fix it?") it is whatever the message is about.
   const named = ask.asked.filter((u) => u.thing).map((u) => u.thing!);
   const wants = named.length ? named : ask.vague ? ask.around.filter((u) => u.thing).map((u) => u.thing!) : [];
@@ -502,7 +513,28 @@ export function fitOf(ask: Asked, skill: Described): { score: number; hits: Set<
   // Or the very thing they ask for, named among the words that say when to use it.
   const listed = s.words.some((u) => u.thing && !THING.get(u.thing)!.coarse && (named.includes(u.thing) || (!named.length && ask.around.some((a) => a.thing === u.thing))));
   const anchored = inHead.length > 0 || (listed && !(named.length && makes.length && !named.some((n) => makes.includes(n)) && strongHits.size < 2)) || strongHits.size >= (makes.length ? 3 : 2);
-  return score >= ENOUGH && anchored ? { score, hits: strongHits } : none;
+  if (score >= ENOUGH && anchored) return { score, hits: strongHits };
+  return forWhatItWasGot(ask, skill) ?? none;
+}
+
+/** Orders that make or write something, or only say "do": "fix the mug" and "photograph the mug" are other work. */
+const MAKES_WORDS = /^(?:do|write|rewrite|draft|make|finish|prepare|create|start|try|add)$/;
+/**
+ * "Now do the mug for the shop too", from somebody who got a way of writing shop texts because they looked for "descriptions for
+ * handmade plates, bowls, mugs and vases". Nothing in its title says mug, and in a real run it stayed out of the very text it was
+ * bought for. So when they ask for one of the things their own search named, by name, and at least one more of its words stands beside
+ * it, it fits. As strict as the rest: only an order that makes something, and never when they name another kind of thing to be made.
+ */
+function forWhatItWasGot(ask: Asked, skill: Described): { score: number; hits: Set<string> } | null {
+  if (!skill.gotFor || !ask.how?.some((v) => MAKES_WORDS.test(v))) return null;
+  if ([...ask.asked, ...ask.around].some((u) => u.thing && !unitsOf(skill.gotFor!.title).some((g) => g.thing && akin(g.thing, u.thing!)))) return null;
+  const units = unitsOf(`${skill.gotFor.title}\n${skill.gotFor.body}\n${skill.words}`);
+  const its = new Set(units.filter((u) => u.s >= 2).map((u) => u.k));
+  const strongIn = (units: Unit[]) => new Set(units.filter((u) => u.s >= 2 && its.has(u.k)).map((u) => u.k));
+  const asked = strongIn(ask.asked), all = new Set([...asked, ...strongIn(ask.around)]);
+  // "The text for the vase in my shop": what is asked for is only called what the search called it, and the thing stands behind it.
+  const called = ask.asked.length > 0 && ask.asked.every((u) => units.some((x) => x.k === u.k));
+  return (asked.size || called) && all.size >= 2 ? { score: ENOUGH + (all.size - 2) * 0.5, hits: all } : null;
 }
 
 /**

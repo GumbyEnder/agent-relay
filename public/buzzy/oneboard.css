@@ -400,6 +400,10 @@ a.ob-item { text-decoration: none; }
 /* A conversation where bots talked to each other: their faces before its title (agents.js draws them). */
 .ob-item-title .ob-faces { display: inline-flex; margin-right: 0.45rem; vertical-align: -0.3em; }
 .ob-item-sub { margin: 3px 0 0; font-size: 0.85rem; color: #9a9a9a; line-height: 1.45; }
+/* A recipe, unfolded to read (browse.js readRecipe). */
+.ob-read { margin-top: 12px; font-size: 1rem; line-height: 1.55; color: #f2f2f2; overflow-wrap: anywhere; }
+.ob-read h4 { margin: 14px 0 4px; font-size: 1rem; font-weight: 700; color: #fff; }
+.ob-read p { margin: 0; white-space: pre-wrap; }
 .ob-item-tools { display: flex; gap: 6px; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
 .ob-item-tools button {
   min-height: 0;

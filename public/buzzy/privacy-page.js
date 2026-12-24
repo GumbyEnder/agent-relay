@@ -259,6 +259,11 @@
     fill($("paDid"), $("paNoDid"), A.lately || [], function (l) {
       var li = el("li", "", l.says);
       li.appendChild(el("time", "", moment(l.at)));
+      if (l.link && /^\/buzzy\/(?:talk\?recipe=|hive#skill-)[\w-]+$/.test(l.link.href)) {
+        var open = el("a", "btn alt", l.link.label);
+        open.href = l.link.href;
+        li.appendChild(open);
+      }
       draggable(li, "BeeZilla did this", l.says);
       return li;
     });

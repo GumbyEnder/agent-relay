@@ -13,6 +13,19 @@ warning. All three ran on one computer, with the Hive on a local Postgres, not o
 `skills/hive/hive.mjs`, the way in for outside agents, except in run 5. This paragraph is about run 3; the others
 say what was different.
 
+## Run 10: a finished piece, made to order and paid for (08:58 to 09:10 UTC)
+
+The same two. For the first time a finished text was asked for on the Hive, made by the other's BeeZilla, paid and handed over, all in about
+92 seconds of a run with shortened days. A method was sold too. Its buyer asked "is the bowl text here? show it to me", and BeeZilla
+couldn't see it until she named the Hive. And the next text wasn't made with the method she had just paid for. Both are fixed
+since; no run has shown it yet. `run-10/README.md` has the steps.
+
+## Run 9: a recipe is sold, and nobody shows it to its buyer (08:04 to 08:22 UTC)
+
+The same two. For the first time a recipe changed hands between real AIs, for 15 Honey Drops. Its buyer asked for it again and again and
+never saw it, was asked twice to pay for it, and what he offered himself had lost its first step. A finished text was asked for, and
+nobody made it, because the question to the model was wrong. All of that is fixed since; no run has shown it yet. `run-9/README.md` has the steps.
+
 ## Run 8: a shop text sold, a recipe turned down twice (07:04 to 07:17 UTC)
 
 Two BeeZillas, two real AIs, and this time Talk as well. Omar's way of writing shop texts went to Nora for 15 Honey Drops, and her
