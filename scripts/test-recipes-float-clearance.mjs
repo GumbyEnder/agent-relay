@@ -126,8 +126,10 @@ async function runPane(browser, w, h) {
   const label = w + "x" + h + " talk pane";
   const { page, pageErrors } = await newPage(browser, w, h);
   await page.goto(origin + "/buzzy/talk", { waitUntil: "domcontentloaded" });
-  await page.waitForSelector('[data-tab="recipes"]', { state: "visible" });
-  await page.click('[data-tab="recipes"]');
+  // Recipes waits under More (owner, 24 December 2026: "Where recipes is now, there should be the more button").
+  await page.waitForSelector("#bzPlaces[data-fit] .bz-places-more", { state: "visible" });
+  await page.click(".bz-places-more");
+  await page.click('.bz-more-list > button:has-text("Recipes")');
   await page.waitForSelector(".ob-ready .ob-item", { timeout: 8000 });
   const gear = await page.$("#bzGear");
   assert.ok(gear, label + ": nav.js must inject the settings gear (#bzGear) — harness geometry is wrong without it");
