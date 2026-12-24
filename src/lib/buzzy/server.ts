@@ -6795,8 +6795,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // rename, so a busy chat could sort below a stale one. The summary keeps the
   // list readable — refreshed every few messages, never blocking this turn.
   if (turnSessionId) {
-    await touchSession(sql, turnSessionId, userId);
-    void maybeSummarizeSession(sql, turnSessionId, userId);
+    // Deleted while this turn ran: nothing to label (chat.nitro.ts clears what the turn left).
+    if (await touchSession(sql, turnSessionId, userId)) {
+      void maybeSummarizeSession(sql, turnSessionId, userId);
+    }
   }
 
   // ── Sync to Honcho (off the critical path) ─────────────────────────

@@ -1992,6 +1992,8 @@ export async function drawBoard(sql: Sql, row: BookRow): Promise<void> {
   const boardId = row.session_id;
   const prefix = cardPrefix(row.id);
   for (let attempt = 0; attempt < 4; attempt++) {
+    // Deleted with its conversation while a step ran: it must not bring the board back.
+    if (!(await getBook(sql, row.id, row.user_id))) return;
     const stored = await getWhiteboard(sql, row.user_id, boardId);
     const state = (stored?.state ?? { v: 2, cards: [], links: [], view: { x: 0, y: 0, z: 1 } }) as { cards: WhiteboardCard[]; links: WhiteboardLink[]; view: { x: number; y: number; z: number }; viewSet?: true };
     const mine = new Map(state.cards.filter((c) => String(c.id).startsWith(prefix)).map((c) => [String(c.id), c]));

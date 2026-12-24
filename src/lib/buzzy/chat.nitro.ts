@@ -89,6 +89,7 @@ import { validateGraph, saveGraph, listGraphs, loadGraph, saveOrchestrationGraph
 import { parseGraphDetailPath } from "./orchestration";
 import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
 import { conversationPictures } from "./chatPictures";
+import { conversationIsHere, finishDeletion, startAgainIfGone } from "./deleteConversation";
 import { recordPolledVideoState } from "./videoPoll";
 import { storeImage } from "./art";
 import { fetchBoardPicture } from "./boardPicture";
@@ -2456,6 +2457,11 @@ export default defineEventHandler(async (event) => {
       } catch { /* memory is additive — never block the chat */ }
     }
 
+    // Deleted in another tab or on another computer while this page was still on it: it goes on in a
+    // new, empty conversation. Known to be there now, it is looked for again when the turn ends.
+    if (sessionId) await startAgainIfGone(sql, userId, sessionId);
+    let answeringIn: string | null = sessionId && (await conversationIsHere(sql, userId, sessionId)) ? sessionId : null;
+
     // The brain (brain.ts): which folder this turn is about, and who is speaking, so an agent's
     // panel can show the folders it often works in and a folder its recent conversations.
     // One small write; it never throws, and a message about nothing in particular writes nothing.
@@ -2546,7 +2552,16 @@ export default defineEventHandler(async (event) => {
         // In the BeeZilla app on a computer, the folder of files follows (localFolder.ts): this chat
         // and anything it made are written there a little later, off the turn's path.
         mirrorSoon(sql, userId);
+        // Sent without a conversation: the turn made its own (server.ts).
+        if (!sessionId) answeringIn = (result as { sessionId?: string }).sessionId ?? null;
         return result;
+      }).finally(async () => {
+        // The person deleted this conversation while it was answering: what the turn wrote since
+        // goes with it. After the last write of the turn, however the turn ended.
+        if (answeringIn) {
+          await finishDeletion(sql, userId, answeringIn).catch((err) =>
+            console.warn("[buzzy/conversations] clearing after a turn failed:", err instanceof Error ? err.message : err));
+        }
       });
 
     // ── Voice lane: text + audio streamed as Server-Sent Events ────────

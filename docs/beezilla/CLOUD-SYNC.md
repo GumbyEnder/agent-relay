@@ -52,7 +52,11 @@ A row that cannot be applied yet (its conversation has not come down, a file fai
 kind there and is tried again next round (rows that hang off it wait for it by themselves; other
 kinds go on); after three rounds, counted with the cursor so a restart does not reset them, it is
 left out and the Cloud page says so. Something removed here is left out on purpose and never
-comes back. Where an agent or colony sits in the list (`pos`) stays this computer's own.
+comes back. Deleting a conversation in History (`deleteConversation.ts`) keeps its pairs in
+`buzzy_sync_map` for that reason, and empties what they held of it: a version of the cloud's waiting
+to be picked, and any waiting question about pushing it, go with it. It reaches one side only: the
+copy in the cloud, on other computers and in the BeeZilla folder stays, and the question says so
+before the yes. Where an agent or colony sits in the list (`pos`) stays this computer's own.
 `buzzy_sync_map` pairs each row's key here with its key in the cloud:
 
 - New in the cloud → written here (files fetched by `GET /file/:id`, checked against their sha256).

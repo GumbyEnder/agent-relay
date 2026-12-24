@@ -32,15 +32,21 @@ const REFRESH_EVERY = 2;
 /** How much transcript the summariser sees (tail-weighted). */
 const TRANSCRIPT_CHARS = 8000;
 
-/** Mark the conversation as active. Cheap single-row write. */
-export async function touchSession(sql: any, sessionId: string, userId: string): Promise<void> {
+/**
+ * Mark the conversation as active. Cheap single-row write. False: it is not there (deleted while
+ * the turn ran). A write that failed says nothing about that, so it counts as there.
+ */
+export async function touchSession(sql: any, sessionId: string, userId: string): Promise<boolean> {
   try {
-    await sql`
+    const rows = await sql`
       UPDATE buzzy_sessions SET updated_at = now()
       WHERE id = ${sessionId} AND user_id = ${userId}
+      RETURNING id
     `;
+    return rows.length > 0;
   } catch (err) {
     console.warn("[buzzy/sessions] touch failed:", err instanceof Error ? err.message : err);
+    return true;
   }
 }
 
