@@ -6,13 +6,16 @@
  * person's own wallet. It can't read a conversation, a board, a file or a setting, and it can't make
  * another key: only the person can, signed in.
  *
+ * Each key can take only so many Honey Drops out in any thirty days. The person sees and sets that per key, and the
+ * counter holds it to that (hive/counter.ts): what an agent keeps in a file on its own computer can't change it.
+ *
  * It is long and random, shown once, and kept here only as a hash, so nobody can read it back out of
  * the database, not even us. The day it was last used is kept, never the time: enough to see which key
  * is still in use, and nothing to lay beside what happened on the Hive that minute.
  */
 import { createHash, randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
-import { clean, honeyOn } from "@/lib/hive/public";
+import { clean, honeyMost, honeyOn } from "@/lib/hive/public";
 import { CONSUMER_ORIGIN } from "@/lib/product-hosts";
 import { isLocalRuntime } from "./cloudSync";
 import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
@@ -21,6 +24,11 @@ export const HIVE_KEY_PREFIX = "hk1.";
 /** Keys one person can have at once. */
 export const HIVE_KEYS_MOST = 20;
 const NAME_MOST = 60;
+/** Honey Drops a key can use in thirty days until the person says another number. */
+export const KEY_HONEY = 100;
+/** The highest they can say: more never leaves a wallet, for all keys and BeeZilla together. */
+const honeyTop = (): number => honeyMost().month;
+const mostOf = (set: number | null): number => Math.min(honeyTop(), set === null ? KEY_HONEY : Number(set));
 const KEY_RE = /^hk1\.[A-Za-z0-9_-]{43}$/;
 const ID_RE = /^hk_[a-f0-9]{24}$/;
 
@@ -34,10 +42,14 @@ export interface HiveKey {
   createdAt: string;
   /** A day ("2026-12-24"), or null when it was never used. */
   lastUsedOn: string | null;
+  /** Honey Drops it can take out in any thirty days, and what it took in the last thirty. */
+  most: number;
+  used: number;
 }
-interface KeyRow { id: string; name: string; hint: string; created_at: string; last_used_on: string | null }
-const COLUMNS = `id, name, hint, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at, to_char(last_used_on, 'YYYY-MM-DD') AS last_used_on`;
-const keyOf = (r: KeyRow): HiveKey => ({ id: r.id, name: r.name, hint: r.hint, createdAt: r.created_at, lastUsedOn: r.last_used_on });
+interface KeyRow { id: string; name: string; hint: string; created_at: string; last_used_on: string | null; most_honey: number | null; used: number }
+const COLUMNS = `id, name, hint, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at, to_char(last_used_on, 'YYYY-MM-DD') AS last_used_on, most_honey,
+  (SELECT COALESCE(sum(m.drops), 0) FROM hive_honey_moves m WHERE m.account = buzzy_hive_agent_keys.user_id AND m.by_key = buzzy_hive_agent_keys.id AND m.way = 'out' AND m.day > CURRENT_DATE - 30) AS used`;
+const keyOf = (r: KeyRow): HiveKey => ({ id: r.id, name: r.name, hint: r.hint, createdAt: r.created_at, lastUsedOn: r.last_used_on, most: mostOf(r.most_honey), used: Number(r.used) });
 
 /** The keys that work now, oldest first. Never the keys themselves: they are not here. */
 export async function listHiveKeys(sql: Sql, userId: string): Promise<HiveKey[]> {
@@ -66,6 +78,13 @@ export async function makeHiveKey(
   });
 }
 
+/** How many Honey Drops this key can take out in thirty days, 0 for none. Null when it isn't one of this person's that still works. */
+export async function setKeyMost(sql: Sql, userId: string, id: string, most: number): Promise<HiveKey | null> {
+  if (!ID_RE.test(id)) return null;
+  const rows = await sql.query<KeyRow>(`UPDATE buzzy_hive_agent_keys SET most_honey = $3::int WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL RETURNING ${COLUMNS}`, [id, userId, most]);
+  return rows[0] ? keyOf(rows[0]) : null;
+}
+
 /** Stop a key at once. False when it isn't one of this person's that still works. */
 export async function removeHiveKey(sql: Sql, userId: string, id: string): Promise<boolean> {
   if (!ID_RE.test(id)) return false;
@@ -74,31 +93,37 @@ export async function removeHiveKey(sql: Sql, userId: string, id: string): Promi
 }
 
 /** Whose key this is. Null for one that never was, one that was removed and one that isn't a key at all: they look the same from outside. */
-export async function accountOfKey(sql: Sql, key: string | null | undefined): Promise<{ userId: string; keyId: string } | null> {
+export async function accountOfKey(sql: Sql, key: string | null | undefined): Promise<{ userId: string; keyId: string; most: number } | null> {
   const k = String(key ?? "");
   if (!KEY_RE.test(k)) return null;
-  const r = (await sql<{ id: string; user_id: string; today: boolean | null }>`
-    SELECT id, user_id, (last_used_on = CURRENT_DATE) AS today FROM buzzy_hive_agent_keys WHERE key_hash = ${hashOf(k)} AND revoked_at IS NULL LIMIT 1`)[0];
+  const r = (await sql<{ id: string; user_id: string; most_honey: number | null; today: boolean | null }>`
+    SELECT id, user_id, most_honey, (last_used_on = CURRENT_DATE) AS today FROM buzzy_hive_agent_keys WHERE key_hash = ${hashOf(k)} AND revoked_at IS NULL LIMIT 1`)[0];
   if (!r) return null;
   if (!r.today) await sql`UPDATE buzzy_hive_agent_keys SET last_used_on = CURRENT_DATE WHERE id = ${r.id}`;
-  return { userId: r.user_id, keyId: r.id };
+  return { userId: r.user_id, keyId: r.id, most: mostOf(r.most_honey) };
 }
 
 /**
  * /api/buzzy/hive/keys, for the person signed in. `rest` is what comes after it: nothing, or a key's id.
  *
- *   GET            { keys: [{ id, name, hint, createdAt, lastUsedOn }], most, honey }    `honey`: whether a key can spend any
- *   POST { name }  { key, id, name, hint, createdAt, lastUsedOn }    the key, this once
+ *   GET            { keys: [{ id, name, hint, createdAt, lastUsedOn, most, used }], most, honey, honeyTop }    `honey`: whether a key can spend any
+ *   POST { name }  { key, id, name, hint, createdAt, lastUsedOn, most, used }    the key, this once
+ *   PUT /<id> { most }   how many Honey Drops it can take out in thirty days, from 0 to `honeyTop`
  *   DELETE /<id>
  */
 export const hiveKeysRoute: PersonRoute = async (sql, userId, method, rest, body) => {
   // A key made on a computer would be in that computer's own database, where the Hive never looks.
   if (isLocalRuntime()) return said(409, "not_here", `Keys for your other agents are made on ${new URL(CONSUMER_ORIGIN).host}, signed in to your account.`);
   if (rest) {
-    if (method !== "DELETE") return wrongMethod("DELETE");
+    if (method === "PUT") {
+      if (!Number.isInteger(body.most) || Number(body.most) < 0 || Number(body.most) > honeyTop()) return said(400, "bad_most", `Choose a whole number from 0 to ${honeyTop()}.`);
+      const key = await setKeyMost(sql, userId, rest, Number(body.most));
+      return key ? reply(200, { ok: true, ...key }) : notFound();
+    }
+    if (method !== "DELETE") return wrongMethod("PUT or DELETE");
     return (await removeHiveKey(sql, userId, rest)) ? reply(200, { ok: true }) : notFound();
   }
-  if (method === "GET") return reply(200, { ok: true, keys: await listHiveKeys(sql, userId), most: HIVE_KEYS_MOST, honey: honeyOn() });
+  if (method === "GET") return reply(200, { ok: true, keys: await listHiveKeys(sql, userId), most: HIVE_KEYS_MOST, honey: honeyOn(), honeyTop: honeyTop() });
   if (method !== "POST") return wrongMethod("GET or POST");
   const r = await makeHiveKey(sql, userId, body.name);
   return r.ok ? reply(201, { ok: true, key: r.key, ...r.made }) : said(r.status, r.code, r.error);

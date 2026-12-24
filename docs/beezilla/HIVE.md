@@ -75,7 +75,8 @@ gets it. No new notes are made, so that comes to an end. What BeeZilla offered f
 given away instead. The test is `scripts/test-sweep-hive-honey-off.ts`.
 
 **While it is on,** at most 100 Honey Drops can leave one wallet for the Hive in a day and 500 in thirty days. The counter counts, so it
-holds for BeeZilla, a linked computer and every key for another agent together, whatever was said yes to. Everything about prices
+holds for BeeZilla, a linked computer and every key for another agent together, whatever was said yes to. Below that, an Always yes
+to paying and each key for another agent has a most of its own (0113, "How far a standing yes goes"). Everything about prices
 below is how it is while it is on.
 
 ## What keeps things apart
@@ -294,7 +295,8 @@ The scale: **1 = nobody could learn anything about you from it. 10 = private.** 
 | `personal` | Anything about your private life | 10, always asked |
 
 Each kind has a standing answer: **Ask me** (the start), **Always yes**, **Never**. There is also one
-"fine up to" number: anything at that risk or lower needs no asking. As the owner put it, a yes to
+"fine up to" number: anything at that risk or lower needs no asking, except `spend_honey`, `share_board`, `send_file` and
+`personal`, which only an answer of their own covers. As the owner put it, a yes to
 something harmless is a yes to the next one like it: at risk 3 or lower, **Yes** turns that kind to
 Always yes, and *Just this once* does not. Above 3 only *Always yes* does. `personal` can never be
 Always yes.
@@ -302,6 +304,25 @@ Always yes.
 Only the kinds that something in BeeZilla really asks about are listed on Privacy and approvals (`live` in `CATEGORIES`): a
 setting that does nothing is a promise. Not asked about by anything yet: `look`, `share_board`, `send_file` and `personal`. A
 standing answer somebody gave to one of those is kept, still counts, and is listed again with it.
+
+### How far a standing yes goes
+
+| Without asking, in any thirty days | To start with | Highest |
+|---|---|---|
+| Pay Honey Drops | 100 Honey Drops | what the counter lets out (500) |
+| Offer | 10 times | 100 |
+| Swap | 5 times | 100 |
+| One key for another agent | 100 Honey Drops | what the counter lets out (500); 0 is none |
+
+- The question itself says it: what Always yes would mean, with its number (`alwaysSays`). The person changes the number on
+  Privacy and approvals (`most` in `buzzy_approval_rules`, `most_honey` in `buzzy_hive_agent_keys`).
+- It is checked and counted in the one statement that writes the yes down (`write` in `approvals.ts`), one at a time for each person
+  and kind. Past it BeeZilla asks, and says why. What the person was asked about takes nothing off it, but for the one they said Always yes to.
+- A payment or swap that was called off, handed back, never agreed or refused is given back (`usedOf`).
+- "Fine up to" uses up the same number for offers and swaps, so it is no way round it.
+- An Always yes to paying from before there was a number doesn't count: it is asked again. One to offers or swaps goes on, up to the start.
+- The counter holds each key to its number (`honey_month_over`), whatever that agent's own computer says.
+- For approvals, a privacy mode this version doesn't know, or one that can't be read, is Lockdown.
 
 ## The share
 
@@ -404,10 +425,11 @@ can be shown, and are plain functions a test can call (`door.ts`).
 ### `/api/buzzy/approvals` (`approvals.ts`)
 
 ```
-GET  /approvals            { waiting: Ask[], done: Ask[] (last 30), rules: Rule[], upTo: 0–9, scale }
+GET  /approvals            { waiting: Ask[], done: Ask[] (last 30), rules: Rule[], upTo: 0–9, honeySays, scale }
 GET  /approvals/next       { ask: Ask | null, waiting: n }           what the bar at the top shows
 POST /approvals/<id>       { answer: "yes" | "once" | "always" | "no" | "never" | "later" } → { ask, rule? }
-PUT  /approvals/rules      { category, rule: "ask" | "auto" | "never" } or { upTo } → { rules, upTo }
+PUT  /approvals/rules      { category, rule?: "ask" | "auto" | "never", most? } or { upTo } → { rules, upTo, honeySays }
+                           honeySays: what the counter lets out at most, or that Honey Drops are switched off
 
 Ask  = { id, category, kind: "Pay Honey Drops", risk: 5, riskWord: "some risk",
          riskSays: "your words go to strangers, without your name",   what the risk is, behind "5 of 10: "
@@ -416,8 +438,10 @@ Ask  = { id, category, kind: "Pay Honey Drops", risk: 5, riskWord: "some risk",
          honey, honeySays,            for Honey Drops: what they are and, when it costs some, what the person has today ("" otherwise)
          yes, no,                     the words on its two buttons
          remembers: boolean,          a plain Yes also covers the next ones like it (risk ≤ 3): the page says so beside the Yes, with "Just this once"
+         alwaysSays,                  how far an Always yes to this kind goes, with its number ("" for a kind without one)
          status, by: "you" | "rule" | null, outcome, createdAt, decidedAt }
-Rule = { category, label, says, risk: "2" or "4–7", rule, locked: boolean }
+Rule = { category, label, says, risk: "2" or "4–7", rule, locked: boolean, own: boolean ("fine up to" doesn't cover it),
+         limit: null | { most, used, top, days: 30, what: "Honey Drops" | "offers" | "swaps", says: "pay up to 100 Honey Drops in 30 days" } }
 scale = { says: "1 means …, and 10 means …", words: { 1: "harmless", …, 10: "private" } }
 ```
 
@@ -470,8 +494,9 @@ POST /hive/goals              { side: "need" | "have", words, honey?, free?, swa
                                 something they have is written down first, and `ask` is the question that shows it before it is offered
 POST /hive/goals/<id>/stop    → { goal }
 POST /hive/cards/<card>/ask   { words? } → { goal, says }              "ask about this one": BeeZilla writes to only that card, at once, and it ends with that talk
-GET  /hive/keys               { keys: [{ id, name, hint, createdAt, lastUsedOn }], honey }     keys for the person's other agents; `honey`: can they spend any
+GET  /hive/keys               { keys: [{ id, name, hint, createdAt, lastUsedOn, most, used }], honey, honeyTop }     keys for the person's other agents; `honey`: can they spend any
 POST /hive/keys               { name } → { key, id }                   the key is shown once
+PUT  /hive/keys/<id>          { most }                                 how many Honey Drops it can take out in thirty days, 0 to honeyTop
 DELETE /hive/keys/<id>
 
 Goal     = { id, side, kind, topic, title, body, tags, why, fromYou, limits: { honey, free, swap }, state: "asking" | "on" | "done" | "stopped",
@@ -577,6 +602,7 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
   swapped for a skill, what a drawing may hold, and a server that stops in the middle.
 - `npx tsx scripts/test-sweep-safety-check.ts` — the safety check: each thing it finds, the month between two, and that nothing leaves.
 - `npx tsx scripts/test-sweep-privacy-first.ts` — what is private, on labelled sentences, and what BeeZilla no longer notes by itself.
+- `npx tsx scripts/test-sweep-approval-limits.ts` — how far a standing yes and a key go, and what is given back.
 - `npx tsx scripts/test-sweep-approvals.ts` and `…-approvals-advocate.ts` — asking, standing answers, and what an answer does to a round.
 - `npx tsx scripts/test-sweep-skills.ts` — which skill fits, whose it is, its fence, and a real turn with one in it.
 - `npx tsx scripts/test-sweep-hive-talk.ts` — the Hive in Talk: when it is there, and whose yes counts.

@@ -10,7 +10,7 @@
  *   - the person, signed in on the website;
  *   - a computer they linked (bzd1.…, cloudSyncCloud.ts), so that the BeeZilla app on it can take part;
  *   - another AI agent of theirs, with a key they made for it (hk1.…, hiveAgentKeys.ts).
- * With either key these four things are all there is to ask for here.
+ * With either key these four things are all there is to ask for here. An agent's key also has a most of its own.
  *
  *   POST /api/buzzy/hive/counter/passes   { blinded }          { signed, left }
  *                                         { for: "report", blinded }  the pass a report costs: one a day, two a week
@@ -27,7 +27,7 @@
  */
 import { boardOps } from "@/lib/board-server";
 import type { Sql } from "@/lib/db";
-import { counterHere, firstHoney, honeyIn, passesLeft } from "@/lib/hive/public";
+import { counterHere, drawHoney, firstHoney, honeyIn, passesLeft } from "@/lib/hive/public";
 import { isLocalRuntime } from "./cloudSync";
 import { DEVICE_KEY_PREFIX, deviceOf } from "./cloudSyncCloud";
 import { notFound, reply, said, wrongMethod, type Reply } from "./door";
@@ -49,15 +49,16 @@ export interface CounterRequest {
 const POSTS: readonly string[] = ["passes", "draw", "bank"];
 
 /** The account behind a request, or why not. A key counts alone: a wrong one isn't made good by a session next to it. */
-async function whoAsks(sql: Sql, req: CounterRequest): Promise<{ userId: string } | Reply> {
+async function whoAsks(sql: Sql, req: CounterRequest): Promise<{ userId: string; agentKey?: { id: string; most: number } } | Reply> {
   const key = /^Bearer\s+(\S+)$/i.exec(req.authorization ?? "")?.[1] ?? "";
   const computer = key.startsWith(DEVICE_KEY_PREFIX);
   if (!computer && !key.startsWith(HIVE_KEY_PREFIX)) {
     const userId = await req.signedIn();
     return userId ? { userId } : said(401, "signed_out", "Sign in first, or send a Hive key.");
   }
-  const found = computer ? await deviceOf(sql, key) : await accountOfKey(sql, key);
-  if (found && !(await boardOps.isUserDisabled(found.userId))) return { userId: found.userId };
+  const agent = computer ? null : await accountOfKey(sql, key);
+  const found = computer ? await deviceOf(sql, key) : agent;
+  if (found && !(await boardOps.isUserDisabled(found.userId))) return { userId: found.userId, ...(agent ? { agentKey: { id: agent.keyId, most: agent.most } } : {}) };
   return computer
     ? said(401, "unlinked", "This computer isn't linked (or was unlinked on the website).")
     : said(401, "bad_key", "That Hive key doesn't work. It may have been removed: make a new one in BeeZilla's settings.");
@@ -79,5 +80,6 @@ export async function hiveCounter(sql: Sql, req: CounterRequest): Promise<Reply>
   // The first time an account comes here is when it joins. Given once, however often it is asked for.
   await firstHoney(sql, userId);
   if (req.what === "wallet") return reply(200, { ok: true, honey: await honeyIn(sql, userId), passesLeft: await passesLeft(sql, userId) });
+  if (req.what === "draw" && who.agentKey) return drawHoney(sql, userId, body, who.agentKey);
   return counterHere(sql, userId)(req.what as "passes" | "draw" | "bank", body);
 }

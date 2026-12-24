@@ -18,16 +18,20 @@
  * And whatever else was said:
  *   - in Lockdown nothing that leaves is asked or done, and a yes to a question from before is refused;
  *   - what is private is asked every time. No standing answer covers it;
+ *   - "fine up to" never pays, shares a board, hands over a file or touches private life: each of those
+ *     needs an answer of its own;
+ *   - a standing yes to paying, offering or swapping goes only so far in thirty days (MOSTS). The person
+ *     sets how far, and past it BeeZilla asks;
  *   - a yes is a yes to the words that were shown. When a kind becomes "Always yes", other questions of
  *     that kind go on waiting, because each of them shows different words.
  *
- * The shapes a page uses: docs/beezilla/HIVE.md. The test: scripts/test-sweep-approvals.ts.
+ * The shapes a page uses: docs/beezilla/HIVE.md. The test: scripts/test-sweep-approvals.ts,
+ * and how far a standing yes goes: scripts/test-sweep-approval-limits.ts.
  */
 import { createHash, randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
-import { HONEY_OFF, HiveNo, LIMITS, clean, honeyOn, shorten } from "@/lib/hive/public";
+import { HONEY_OFF, HiveNo, LIMITS, clean, honeyMost, honeyOn, shorten } from "@/lib/hive/public";
 import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
-import { readMode } from "./openBoards";
 
 export type CategoryId =
   | "look" | "security_check" | "set_up" | "look_web" | "ask_hive" | "take_free" | "offer" | "do_work" | "spend_honey" | "swap"
@@ -56,6 +60,8 @@ export interface Ask {
   no: string;
   /** A plain Yes also covers the next ones like it. */
   remembers: boolean;
+  /** How far an Always yes to this kind goes, with its number, for the kinds that have a most. Else "". */
+  alwaysSays: string;
   status: AskStatus;
   by: "you" | "rule" | null;
   outcome: string;
@@ -95,6 +101,8 @@ export interface Category {
   leavesHome: boolean;
   /** Asked every time: it can never be "Always yes". */
   locked: boolean;
+  /** Only an answer about this very kind covers it: "fine up to" never does. */
+  own?: true;
   /**
    * Something in BeeZilla really asks about this today (askFirst). Only these are listed on Privacy and
    * approvals: a setting that does nothing is a promise. A standing answer to another kind is kept, still
@@ -112,11 +120,11 @@ export const CATEGORIES: readonly Category[] = [
   { id: "take_free", label: "Take in something free", risk: 3, leavesHome: true, locked: false, live: true, says: "BeeZilla brings in something free from the Hive or the web, and checks it before using it.", danger: "something a stranger made comes in, and BeeZilla checks it before using it" },
   { id: "offer", label: "Offer what you're good at", risk: 5, leavesHome: true, locked: false, live: true, says: "BeeZilla says on the Hive what you're good at, and hands it over for the price you set.", danger: "your words go to strangers, without your name" },
   { id: "do_work", label: "Do a piece of work for someone", risk: 5, leavesHome: true, locked: false, live: true, says: "BeeZilla does a piece of work for someone on the Hive, with your AI.", danger: "a stranger gets the work, without your name, and it uses some of your AI" },
-  { id: "spend_honey", label: "Pay Honey Drops", risk: 4, leavesHome: true, locked: false, live: true, says: "BeeZilla pays for something with your Honey Drops. The more it costs, the higher the risk.", danger: "your Honey Drops go to a stranger, for something you haven't tried yet" },
+  { id: "spend_honey", label: "Pay Honey Drops", risk: 4, leavesHome: true, locked: false, own: true, live: true, says: "BeeZilla pays for something with your Honey Drops. The more it costs, the higher the risk.", danger: "your Honey Drops go to a stranger, for something you haven't tried yet" },
   { id: "swap", label: "Swap something", risk: 6, leavesHome: true, locked: false, live: true, says: "BeeZilla gives something of yours for something of theirs.", danger: "a stranger gets to keep something of yours" },
-  { id: "share_board", label: "Share a board", risk: 7, leavesHome: true, locked: false, live: false, says: "BeeZilla lets other people see one of your boards.", danger: "other people see what is on your board" },
-  { id: "send_file", label: "Hand over a file or picture", risk: 8, leavesHome: true, locked: false, live: false, says: "BeeZilla gives someone a file or picture of yours.", danger: "a stranger gets to keep your file" },
-  { id: "personal", label: "Anything about your private life", risk: 10, leavesHome: true, locked: true, live: false, says: "Your health, family, faith, politics or home: BeeZilla asks about these every time.", danger: "it says something about your private life" },
+  { id: "share_board", label: "Share a board", risk: 7, leavesHome: true, locked: false, own: true, live: false, says: "BeeZilla lets other people see one of your boards.", danger: "other people see what is on your board" },
+  { id: "send_file", label: "Hand over a file or picture", risk: 8, leavesHome: true, locked: false, own: true, live: false, says: "BeeZilla gives someone a file or picture of yours.", danger: "a stranger gets to keep your file" },
+  { id: "personal", label: "Anything about your private life", risk: 10, leavesHome: true, locked: true, own: true, live: false, says: "Your health, family, faith, politics or home: BeeZilla asks about these every time.", danger: "it says something about your private life" },
 ];
 const KINDS = new Map<string, Category>(CATEGORIES.map((c) => [c.id, c]));
 /** A question of a kind this version doesn't know is held to the strictest rules there are. */
@@ -163,26 +171,57 @@ const remembers = (kind: Category, risk: number): boolean => risk <= NO_BIG_DEAL
 
 export interface Standing {
   rules: Partial<Record<CategoryId, Rule>>;
-  /** "Fine up to": anything at this risk or lower needs no asking. 0 is nothing. */
+  /** "Fine up to": anything at this risk or lower needs no asking, but for the kinds that need an answer of their own. 0 is nothing. */
   upTo: number;
+  /** The most they set themselves for thirty days. */
+  most: Partial<Record<CategoryId, number>>;
 }
+/**
+ * The kinds of which only so much goes ahead without asking in any thirty days, by whatever standing answer.
+ * `start` holds until the person sets a number, and is what a first Always yes means.
+ */
+const MOSTS: Partial<Record<CategoryId, { start: number; top: () => number; what: string; does: (n: string) => string }>> = {
+  spend_honey: { start: 100, top: () => Math.max(1, honeyMost().month), what: "Honey Drops", does: (n) => `pay up to ${n} Honey Drops` },
+  offer: { start: 10, top: () => 100, what: "offers", does: (n) => `offer up to ${n} things` },
+  swap: { start: 5, top: () => 100, what: "swaps", does: (n) => `swap up to ${n} things` },
+};
+const MOST_DAYS = 30;
+/** How many of a kind they allow now, or null for a kind without a most. */
+function mostOf(category: string, set: Standing["most"]): number | null {
+  const m = MOSTS[category as CategoryId];
+  return m ? Math.min(m.top(), set[category as CategoryId] ?? m.start) : null;
+}
+/** "pay up to 100 Honey Drops in 30 days" */
+const soFar = (category: string, most: number): string => `${MOSTS[category as CategoryId]!.does(most.toLocaleString("en-US"))} in ${MOST_DAYS} days`;
 /** The row of buzzy_approval_rules that holds "fine up to", for all kinds at once. */
 const ALL_KINDS = "*";
 /** What this person said once and for all. Before they say anything: ask about everything. */
 export async function standingAnswers(sql: Sql, userId: string): Promise<Standing> {
-  const rows = await sql<{ category: string; rule: Rule; up_to: number }>`
-    SELECT category, rule, up_to FROM buzzy_approval_rules WHERE user_id = ${userId}`;
-  const standing: Standing = { rules: {}, upTo: 0 };
+  const rows = await sql<{ category: string; rule: Rule; up_to: number; most: number | null }>`
+    SELECT category, rule, up_to, most FROM buzzy_approval_rules WHERE user_id = ${userId}`;
+  const standing: Standing = { rules: {}, upTo: 0, most: {} };
   for (const r of rows) {
     if (r.category === ALL_KINDS) standing.upTo = Number(r.up_to);
-    else if (KINDS.has(r.category)) standing.rules[r.category as CategoryId] = r.rule === "auto" && kindOf(r.category).locked ? "ask" : r.rule;
+    else if (KINDS.has(r.category)) {
+      const id = r.category as CategoryId;
+      // A yes to paying without a number was given before there was one. That was never a yes to a hundred, so it is asked again.
+      standing.rules[id] = r.rule === "auto" && (kindOf(id).locked || (id === "spend_honey" && r.most === null)) ? "ask" : r.rule;
+      if (r.most !== null) standing.most[id] = Number(r.most);
+    }
   }
   return standing;
 }
-async function setRule(sql: Sql, userId: string, category: string, rule: Rule): Promise<void> {
+/**
+ * Keep an answer, a most, or both. An Always yes to a kind that has a most always gets one: the number they set before, or its start.
+ * A number alone is no yes: under one to paying that doesn't count any more (standingAnswers), it doesn't make it count again.
+ */
+async function setRule(sql: Sql, userId: string, category: string, rule: Rule | null, most: number | null = null): Promise<void> {
+  const start = rule === "auto" ? mostOf(category, {}) : null;
   await sql`
-    INSERT INTO buzzy_approval_rules (user_id, category, rule) VALUES (${userId}, ${category}, ${rule})
-    ON CONFLICT (user_id, category) DO UPDATE SET rule = EXCLUDED.rule, updated_at = now()`;
+    INSERT INTO buzzy_approval_rules (user_id, category, rule, most) VALUES (${userId}, ${category}, ${rule ?? "ask"}, COALESCE(${most}::int, ${start}::int))
+    ON CONFLICT (user_id, category) DO UPDATE SET
+      rule = COALESCE(${rule}::text, CASE WHEN buzzy_approval_rules.category = 'spend_honey' AND buzzy_approval_rules.most IS NULL AND buzzy_approval_rules.rule = 'auto' THEN 'ask' ELSE buzzy_approval_rules.rule END),
+      most = COALESCE(${most}::int, buzzy_approval_rules.most, ${start}::int), updated_at = now()`;
 }
 
 /** What the standing answers say about a thing of this kind and risk. */
@@ -190,21 +229,52 @@ export function decide(rules: Standing["rules"], upTo: number, category: Categor
   const rule = rules[category] ?? "ask";
   if (rule === "never") return "refused";
   if (kindOf(category).locked) return "waiting";
-  return rule === "auto" || risk <= upTo ? "approved" : "waiting";
+  return rule === "auto" || (risk <= upTo && !kindOf(category).own) ? "approved" : "waiting";
 }
 
 /** Paying, while Honey Drops are switched off on the Hive: never asked, never done, not listed. A standing answer to it is kept. */
 const cantHappen = (category: string): boolean => category === "spend_honey" && !honeyOn();
 const FREE_OR_SWAP = "BeeZilla says on the Hive what you're good at, and hands it over for free or in a swap, as you say.";
 /** One line of the list under Settings. */
-export interface RuleLine { category: CategoryId; label: string; says: string; risk: string; rule: Rule; locked: boolean }
-function lineOf(kind: Category, rule: Rule = "ask"): RuleLine {
-  const risks = (kind.id === "spend_honey" ? [kind.risk, PAYING_MORE] : [kind.risk]).map(RISK_WORDS.shown).sort((a, b) => a - b);
-  return { category: kind.id, label: kind.label, says: kind.id === "offer" && !honeyOn() ? FREE_OR_SWAP : kind.says, risk: risks.join("–"), rule, locked: kind.locked };
+export interface RuleLine {
+  category: CategoryId; label: string; says: string; risk: string; rule: Rule; locked: boolean;
+  /** "Fine up to" doesn't cover it. */
+  own: boolean;
+  /** For a kind that has a most: how many of `what` go ahead without asking in `days` days, how many did, the highest it can be set, and that in a sentence. */
+  limit: { most: number; used: number; top: number; days: number; what: string; says: string } | null;
 }
-async function settingsOf(sql: Sql, userId: string): Promise<{ rules: RuleLine[]; upTo: number }> {
-  const { rules, upTo } = await standingAnswers(sql, userId);
-  return { rules: CATEGORIES.filter((c) => c.live && !cantHappen(c.id)).map((c) => lineOf(c, rules[c.id])), upTo: upTo && RISK_WORDS.shown(upTo) };
+function lineOf(kind: Category, { rules, most }: Standing, used: Partial<Record<string, number>>): RuleLine {
+  const n = mostOf(kind.id, most);
+  const risks = (kind.id === "spend_honey" ? [kind.risk, PAYING_MORE] : [kind.risk]).map(RISK_WORDS.shown).sort((a, b) => a - b);
+  return { category: kind.id, label: kind.label, says: kind.id === "offer" && !honeyOn() ? FREE_OR_SWAP : kind.says, risk: risks.join("–"), rule: rules[kind.id] ?? "ask", locked: kind.locked, own: kind.own === true,
+    limit: n === null ? null : { most: n, used: used[kind.id] ?? 0, top: MOSTS[kind.id]!.top(), days: MOST_DAYS, what: MOSTS[kind.id]!.what, says: soFar(kind.id, n) } };
+}
+/**
+ * What standing answers have used of each most in the last thirty days. First what nothing came of is given back:
+ * a payment or a swap that was called off, handed back or never agreed, and one whose terms changed, so that
+ * no talk goes on with that yes (it has an hour to be taken up: advocate.ts writes the talk just after asking).
+ */
+async function usedOf(sql: Sql, userId: string): Promise<Partial<Record<string, number>>> {
+  await sql`
+    UPDATE buzzy_approvals a SET counts = 0
+    WHERE a.user_id = ${userId} AND a.counts > 0 AND a.category IN ('spend_honey', 'swap') AND a.does = 'advocate.go' AND (
+      EXISTS (SELECT 1 FROM buzzy_advocate_talks t WHERE t.user_id = a.user_id AND t.approval_id = a.id
+        AND (t.talk #>> '{deal,state}' IN ('void', 'returned') OR (t.state = 'closed' AND t.talk #>> '{deal,state}' IS NULL)))
+      OR (a.decided_at < now() - interval '1 hour' AND NOT EXISTS (SELECT 1 FROM buzzy_advocate_talks t WHERE t.user_id = a.user_id AND t.approval_id = a.id)))`;
+  const rows = await sql<{ category: string; n: number }>`
+    SELECT category, sum(counts) AS n FROM buzzy_approvals
+    WHERE user_id = ${userId} AND counts > 0 AND decided_at > now() - ${MOST_DAYS}::int * interval '1 day' GROUP BY category`;
+  return Object.fromEntries(rows.map((r) => [r.category, Number(r.n)]));
+}
+/** Said once under the list: how it is with Honey Drops as a whole. */
+const aboutHoney = (): string => {
+  const { day, month } = honeyMost();
+  return honeyOn() ? `Whatever you choose here, at most ${day} Honey Drops can go to the Hive in a day, and ${month} in 30 days.` : HONEY_OFF;
+};
+async function settingsOf(sql: Sql, userId: string): Promise<{ rules: RuleLine[]; upTo: number; honeySays: string }> {
+  const used = await usedOf(sql, userId);
+  const standing = await standingAnswers(sql, userId);
+  return { rules: CATEGORIES.filter((c) => c.live && !cantHappen(c.id)).map((c) => lineOf(c, standing, used)), upTo: standing.upTo && RISK_WORDS.shown(standing.upTo), honeySays: aboutHoney() };
 }
 
 // ── what a yes does ──────────────────────────────────────────────────────
@@ -264,7 +334,7 @@ function askOf(r: AskRow): Ask {
   const cutOff = r.status === "approved" && Date.now() - at(r.decided_at).getTime() > CUT_OFF_MS;
   return {
     id: r.id, category: kind.id, kind: kind.label, risk, riskWord: RISK_WORDS.words[risk]!, riskSays: kind.danger, title: r.title, why: r.why,
-    leaves: parsed(r.leaves, []), honey: r.honey, honeySays: r.honey || /\bHoney Drops?\b/.test(`${r.title} ${r.why}`) ? WHAT_HONEY_IS : "", yes: r.yes, no: r.no, remembers: remembers(kind, r.risk),
+    leaves: parsed(r.leaves, []), honey: r.honey, honeySays: r.honey || /\bHoney Drops?\b/.test(`${r.title} ${r.why}`) ? WHAT_HONEY_IS : "", yes: r.yes, no: r.no, remembers: remembers(kind, r.risk), alwaysSays: "",
     status: cutOff ? "failed" : r.status, by: r.decided_by, outcome: cutOff ? SAYS.cutOff : r.outcome,
     createdAt: at(r.created_at).toISOString(), decidedAt: r.decided_at ? at(r.decided_at).toISOString() : null,
   };
@@ -272,6 +342,11 @@ function askOf(r: AskRow): Ask {
 /** The questions as the person sees them now: one that costs something says what they have today, not what they had when it was asked. */
 async function shownNow(sql: Sql, userId: string, rows: AskRow[]): Promise<Ask[]> {
   const asks = rows.map(askOf);
+  const limited = asks.filter((a) => a.status === "waiting" && MOSTS[a.category]);
+  if (limited.length) {
+    const { most } = await standingAnswers(sql, userId);
+    for (const a of limited) a.alwaysSays = `Always yes lets BeeZilla ${soFar(a.category, mostOf(a.category, most)!)} without asking, this one included. Past that it asks again. You can change the number in Privacy and approvals.`;
+  }
   const costs = asks.filter((a) => a.status === "waiting" && a.honey > 0);
   if (!costs.length) return asks;
   // Loaded when needed: hiveSide.ts reads this file.
@@ -284,7 +359,16 @@ async function rowOf(sql: Sql, userId: string, id: string): Promise<AskRow | nul
   if (!ASK_ID.test(id)) return null;
   return (await sql<AskRow>`SELECT * FROM buzzy_approvals WHERE id = ${id} AND user_id = ${userId} LIMIT 1`)[0] ?? null;
 }
-const inLockdown = async (sql: Sql, userId: string): Promise<boolean> => (await readMode(sql, userId)).mode === "lockdown";
+/** Lockdown, a mode this version doesn't know, or one that can't be read: then nothing leaves. Nobody chose one yet: Advocate. */
+async function inLockdown(sql: Sql, userId: string): Promise<boolean> {
+  try {
+    const mode = (await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${userId} LIMIT 1`)[0]?.mode;
+    return mode !== undefined && mode !== "advocate" && mode !== "open";
+  } catch (e) {
+    console.warn("[approvals] the mode can't be read, so nothing leaves:", e instanceof Error ? e.message : e);
+    return true;
+  }
+}
 
 /** A mistake in the code that asks: said loudly, where it was made, before anybody is asked anything. */
 function must(ok: unknown, what: string): asserts ok {
@@ -321,16 +405,48 @@ function checked(ask: NewAsk) {
 }
 type Checked = ReturnType<typeof checked>;
 
-/** Write a question down: waiting, or answered already by a standing answer. Null: the same one is waiting (buzzy_approvals_once_idx). */
+/** What one of these takes of its kind's most. */
+const costOf = (category: string, honey: number): number => (!MOSTS[category as CategoryId] ? 0 : category === "spend_honey" ? honey : 1);
+
+/**
+ * Write a question down: waiting, or answered already by a standing answer. Null: the same one is waiting
+ * (buzzy_approvals_once_idx), or a yes would go past the most.
+ *
+ * That is looked at and counted in this one statement, and by one at a time for each person and kind (goAhead), so
+ * two at the same moment can't both take what is left. A most that isn't there refuses a payment: `start` is null for it.
+ */
 async function write(sql: Sql, userId: string, q: Checked, status: "waiting" | "approved" | "declined", outcome = ""): Promise<AskRow | null> {
   const byRule = status !== "waiting";
+  const counts = status === "approved" ? costOf(q.category, q.honey) : 0;
+  const paying = q.category === "spend_honey";
+  const [start, top] = [paying ? null : MOSTS[q.category]?.start ?? null, MOSTS[q.category]?.top() ?? null];
   const rows = await sql<AskRow>`
-    INSERT INTO buzzy_approvals (id, user_id, category, risk, title, why, leaves, honey, yes, no, does, data, dedupe, status, outcome, decided_by, decided_at)
-    VALUES (${"ask_" + randomBytes(12).toString("hex")}, ${userId}, ${q.category}, ${q.risk}, ${q.title}, ${q.why}, ${JSON.stringify(q.leaves)}::jsonb, ${q.honey},
-      ${q.yes}, ${q.no}, ${q.does}, ${q.data}::jsonb, ${q.dedupe}, ${status}, ${outcome}, ${byRule ? "rule" : null}, CASE WHEN ${byRule} THEN now() END)
+    INSERT INTO buzzy_approvals (id, user_id, category, risk, title, why, leaves, honey, yes, no, does, data, dedupe, status, outcome, decided_by, decided_at, counts)
+    SELECT ${"ask_" + randomBytes(12).toString("hex")}, ${userId}::text, ${q.category}::text, ${q.risk}::int, ${q.title}, ${q.why}, ${JSON.stringify(q.leaves)}::jsonb, ${q.honey}::int,
+      ${q.yes}, ${q.no}, ${q.does}, ${q.data}::jsonb, ${q.dedupe}::text, ${status}::text, ${outcome}, ${byRule ? "rule" : null}::text, CASE WHEN ${byRule}::boolean THEN now() END, ${counts}::int
+    WHERE ${counts}::int = 0 OR ${counts}::int
+        + (SELECT COALESCE(sum(u.counts), 0) FROM buzzy_approvals u WHERE u.user_id = ${userId}::text AND u.category = ${q.category}::text AND u.counts > 0
+            AND u.decided_at > now() - ${MOST_DAYS}::int * interval '1 day')
+      <= LEAST(${top}::int, COALESCE((SELECT r.most FROM buzzy_approval_rules r WHERE r.user_id = ${userId}::text AND r.category = ${q.category}::text AND (NOT ${paying}::boolean OR r.rule = 'auto')), ${start}::int))
     ON CONFLICT (user_id, dedupe) WHERE dedupe IS NOT NULL AND status = 'waiting' DO NOTHING
     RETURNING *`;
   return rows[0] ?? null;
+}
+/** What uses up a most waits here for its turn, one at a time for each person and kind, until the transaction ends. */
+const myTurn = (tx: Sql, userId: string, category: string) => tx`SELECT pg_advisory_xact_lock(hashtextextended(${`approvals:${category}:${userId}`}, 0))`;
+/** A standing yes, written down and counted. Null: the same question is waiting, or it would go past the most. */
+async function goAhead(sql: Sql, userId: string, q: Checked): Promise<AskRow | null> {
+  if (!MOSTS[q.category]) return write(sql, userId, q, "approved");
+  await usedOf(sql, userId); // Gives back first what nothing came of.
+  return sql.transaction!(async (tx) => {
+    await myTurn(tx, userId, q.category);
+    return write(tx, userId, q, "approved");
+  });
+}
+/** The question about one that would go past the most says so, whole. */
+function pastTheMost(q: Checked, most: number, used: number): Checked {
+  const says = `Without asking I may ${soFar(q.category, most)}. It is ${used.toLocaleString("en-US")} so far, so I ask you about this one.`;
+  return { ...q, why: [shorten(q.why, 990 - says.length), says].filter(Boolean).join("\n\n") };
 }
 
 /** Do what the yes was for. Only whoever changed the row to 'approved' comes here, so it happens once. */
@@ -349,7 +465,7 @@ async function carryOut(sql: Sql, userId: string, row: AskRow): Promise<AskRow> 
     }
   }
   const rows = await sql<AskRow>`
-    UPDATE buzzy_approvals SET status = ${status}, outcome = ${outcome} WHERE id = ${row.id} AND user_id = ${userId} RETURNING *`;
+    UPDATE buzzy_approvals SET status = ${status}, outcome = ${outcome}, counts = CASE WHEN ${status === "failed"}::boolean THEN 0 ELSE counts END WHERE id = ${row.id} AND user_id = ${userId} RETURNING *`;
   return rows[0] ?? { ...row, status, outcome };
 }
 /** Tell whoever asked that it isn't happening. Whatever goes wrong there changes nothing about the answer. */
@@ -423,15 +539,20 @@ export async function askFirst(sql: Sql, userId: string, ask: NewAsk): Promise<{
   const q = checked(ask);
   if (cantHappen(q.category) || (kindOf(q.category).leavesHome && (await inLockdown(sql, userId)))) return { state: "refused", id: "" };
   await expireAsks(sql, userId);
-  for (let round = 0; round < 3; round += 1) {
+  let past = false;
+  for (let round = 0; round < 4; round += 1) {
     const same = q.dedupe && (await sql<{ id: string }>`
       SELECT id FROM buzzy_approvals WHERE user_id = ${userId} AND dedupe = ${q.dedupe} AND status = 'waiting' LIMIT 1`)[0];
     if (same) return { state: "waiting", id: same.id };
-    const { rules, upTo } = await standingAnswers(sql, userId);
-    const state = decide(rules, upTo, q.category, q.risk);
-    if (state === "refused") return { state, id: await refuse(sql, userId, q) };
-    const row = await write(sql, userId, q, state);
-    if (!row) continue; // Somebody asked the very same thing a moment ago: find that one.
+    const { rules, upTo, most } = await standingAnswers(sql, userId);
+    // A number about risk says nothing about paying, under whatever name the payment comes.
+    const says = decide(rules, q.honey ? 0 : upTo, q.category, q.risk);
+    if (says === "refused") return { state: says, id: await refuse(sql, userId, q) };
+    const state: "approved" | "waiting" = past ? "waiting" : says;
+    const row: AskRow | null = state === "approved" ? await goAhead(sql, userId, q)
+      : await write(sql, userId, past && says === "approved" ? pastTheMost(q, mostOf(q.category, most)!, (await usedOf(sql, userId))[q.category] ?? 0) : q, "waiting");
+    // Somebody asked the very same thing a moment ago: find that one. Or a yes would go past the most: then it is asked.
+    if (!row) { past = state === "approved" && !!MOSTS[q.category]; continue; }
     if (state === "approved") await carryOut(sql, userId, row);
     else await makeRoom(sql, userId, row.id);
     return { state, id: row.id };
@@ -508,8 +629,10 @@ export async function answerAsk(
   if (yes && kind.leavesHome && (await inLockdown(sql, userId))) return no("lockdown", "Lockdown is on, so this can't be done. Choose another mode first.");
   const rule: Rule | null = answer === "never" ? "never" : answer === "always" || (answer === "yes" && remembers(kind, asked.risk)) ? "auto" : null;
   const claimed = await sql.transaction(async (tx) => {
+    if (rule === "auto" && MOSTS[kind.id]) await myTurn(tx, userId, kind.id);
     const rows = await tx<AskRow>`
-      UPDATE buzzy_approvals SET status = ${yes ? "approved" : "declined"}, decided_by = 'you', decided_at = now()
+      UPDATE buzzy_approvals SET status = ${yes ? "approved" : "declined"}, decided_by = 'you', decided_at = now(),
+        counts = ${rule === "auto" ? costOf(asked.category, asked.honey) : 0}::int
       WHERE id = ${id} AND user_id = ${userId} AND status = 'waiting' RETURNING *`;
     if (rows[0] && rule) await setRule(tx, userId, asked.category, rule);
     return rows[0];
@@ -520,7 +643,7 @@ export async function answerAsk(
   if (yes) row = await carryOut(sql, userId, claimed);
   else await tellNo(sql, userId, [claimed]);
   if (rule === "never") await neverMind(sql, userId, asked.category);
-  return { ok: true, ask: askOf(row), ...(rule ? { rule: lineOf(kind, rule) } : {}) };
+  return { ok: true, ask: askOf(row), ...(rule ? { rule: lineOf(kind, await standingAnswers(sql, userId), await usedOf(sql, userId)) } : {}) };
 }
 
 /**
@@ -539,7 +662,7 @@ export function askAnswerSentence(ask: Ask, rule?: RuleLine): string {
     expired: ended(ask.outcome || SAYS.tooLate),
   }[ask.status];
   if (!rule || rule.rule === "ask") return line;
-  return `${line} ${rule.rule === "auto" ? "From now on I won't ask first about this kind of thing" : "I won't ask about this kind of thing again"}: ${rule.label}.`;
+  return `${line} ${rule.rule === "auto" ? `From now on I won't ask first about this kind of thing${rule.limit ? `, and may ${rule.limit.says}` : ""}` : "I won't ask about this kind of thing again"}: ${rule.label}.`;
 }
 
 // ── the page's door ──────────────────────────────────────────────────────
@@ -547,16 +670,21 @@ export function askAnswerSentence(ask: Ask, rule?: RuleLine): string {
 const isRule = (v: unknown): v is Rule => v === "ask" || v === "auto" || v === "never";
 async function changeSettings(sql: Sql, userId: string, body: Record<string, unknown>) {
   const has = (k: string) => Object.hasOwn(body, k);
-  if (!has("category") && !has("rule") && !has("upTo")) return said(400, "nothing_to_change", "Send category and rule, or upTo.");
-  if (has("category") || has("rule")) {
+  if (!has("category") && !has("rule") && !has("most") && !has("upTo")) return said(400, "nothing_to_change", "Send category with rule or most, or upTo.");
+  if (has("category") || has("rule") || has("most")) {
     if (typeof body.category !== "string" || !KINDS.has(body.category)) return said(400, "bad_category", "There is no such kind of thing.");
-    if (!isRule(body.rule)) return said(400, "bad_rule", "rule is ask, auto or never.");
+    if (!isRule(body.rule) && (has("rule") || !has("most"))) return said(400, "bad_rule", "rule is ask, auto or never.");
     if (body.rule === "auto" && kindOf(body.category).locked) return said(409, alwaysAsked().code, alwaysAsked().error);
+    if (has("most")) {
+      const top = MOSTS[body.category as CategoryId]?.top();
+      if (!top) return said(400, "no_most", "This kind has no number to set.");
+      if (!Number.isInteger(body.most) || Number(body.most) < 1 || Number(body.most) > top) return said(400, "bad_most", `Choose a whole number from 1 to ${top}.`);
+    }
   }
   const upTo = has("upTo") && Number.isInteger(body.upTo) ? Number(body.upTo) && RISK_WORDS.shown(Number(body.upTo)) : NaN;
   if (has("upTo") && !(upTo >= 0 && upTo <= 9)) return said(400, "bad_up_to", "upTo is a whole number from 0 to 9.");
-  if (isRule(body.rule)) {
-    await setRule(sql, userId, String(body.category), body.rule);
+  if (isRule(body.rule) || has("most")) {
+    await setRule(sql, userId, String(body.category), isRule(body.rule) ? body.rule : null, has("most") ? Number(body.most) : null);
     if (body.rule === "never") await neverMind(sql, userId, String(body.category));
   }
   if (has("upTo")) {
@@ -571,7 +699,7 @@ async function changeSettings(sql: Sql, userId: string, body: Record<string, unk
  *   GET  /api/buzzy/approvals          what waits, the last 30 answers, the standing answers, and what the numbers mean
  *   GET  /api/buzzy/approvals/next     the one question to bring up now, and how many wait
  *   POST /api/buzzy/approvals/<id>     { answer }
- *   PUT  /api/buzzy/approvals/rules    { category, rule } or { upTo }
+ *   PUT  /api/buzzy/approvals/rules    { category, rule?, most? } or { upTo }
  */
 export const approvalsRoute: PersonRoute = async (sql, userId, method, rest, body) => {
   if (rest === "") {
