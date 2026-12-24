@@ -9,13 +9,15 @@ background. The owner's words are in the issue, word for word; this page says ho
 
 ## Being built now (2026-12-24; this part goes when it is done)
 
-Two Claude sessions work on this at once. So nobody builds the same thing twice:
+Two Claude sessions work on this. The session "gracious-dijkstra" stopped at 04:15 UTC when its use ran out, and the
+owner asked the other one to go on with its jobs. So nobody builds the same thing twice:
 
 | Part | Who | Where |
 |---|---|---|
-| The Hive itself, the advocate (agent, worker, share, `hivePerson.ts`), approvals, privacy first, privacy notes, skills and the Talk tool, the Hive page, the question bar, Privacy and approvals, getting started, the More arrow, sharing one board, the counter and agent keys | session "gracious-dijkstra" | branch `claude/gracious-dijkstra-p0xk4g` |
-| Outside agents: `skills/hive/hive.mjs`, `SKILL.md`, their test | the other session | branch `claude/hive-outside-agents` (merged here) |
-| **Free to take:** the security check (third pillar), Honey Drops in `hive.mjs`, the pages while the desktop app downloads and the desktop line (`feat/local-runtime`), a generous pool for new people's first talk | nobody yet | |
+| The Hive itself, the advocate (agent, worker, share, `hivePerson.ts`) | built by "gracious-dijkstra" | in this branch |
+| Taken over at 04:45 UTC, from what its helpers had already written: approvals, privacy first, privacy notes, skills and the Talk tool, the Hive page, the question bar, Privacy and approvals, getting started, the More arrow, sharing one board, the counter and agent keys, the advocate's own test | the other session | branch `claude/hive-outside-agents` |
+| Outside agents: `skills/hive/hive.mjs`, `SKILL.md`, Honey Drops in it, their tests | the other session | branch `claude/hive-outside-agents` |
+| **Free to take:** the security check (third pillar), the pages while the desktop app downloads and the desktop line (`feat/local-runtime`), a generous pool for new people's first talk | nobody yet | |
 
 ## In one breath
 

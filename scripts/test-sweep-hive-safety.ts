@@ -43,7 +43,7 @@ const ann = new HiveClient(door, counterHere(sql, "user_ann_safe"));
 const bob = new HiveClient(door, counterHere(sql, "user_bob_safe"));
 const passes = { ann: await ann.getPasses(30), bob: await bob.getPasses(30) };
 const pass = (who: "ann" | "bob") => passes[who].pop()!;
-const need: CardDraft = { side: "need", kind: "skill", topic: "business", title: "A way to plan a workshop day", body: "Timings, breaks and what to do when it runs late.", tags: [], terms: { free: true, honey: 20, swap: "a budget sheet" } };
+const need: CardDraft = { side: "need", kind: "skill", topic: "business", title: "A way to plan a workshop day", body: "Timings, breaks and what to do when it runs late.", tags: [], terms: { free: true, honey: 20, swap: "a budget sheet", open: false } };
 const goods = (title: string, about = "") => ({ goods: { kind: "skill" as const, title, about } });
 
 // ── a card is not a place to give orders ──────────────────────────────────
