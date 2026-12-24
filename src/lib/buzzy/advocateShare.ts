@@ -22,6 +22,7 @@
  * advocateThinks() is the only way the advocate reaches a model. scripts/test-sweep-advocate-share.ts.
  */
 import type { Sql } from "@/lib/db";
+import { shorten } from "@/lib/hive/public";
 import { notFound, reply, said, wrongMethod, type PersonRoute } from "./door";
 import { chatCompletionFull, onlyOnKey } from "./llm";
 import { selectModel } from "./modelPolicy";
@@ -226,7 +227,7 @@ async function oneCall(
 
 /** Write down one thing BeeZilla did, in a sentence for the person. Only the newest 500 are kept. */
 export async function tellWhat(sql: Sql, userId: string, what: string, says: string, at: { goal?: string | null; talk?: string | null } = {}): Promise<void> {
-  await sql`INSERT INTO buzzy_advocate_log (user_id, what, says, goal_id, talk_id) VALUES (${userId}, ${what}, ${says.slice(0, 500)}, ${at.goal ?? null}, ${at.talk ?? null})`;
+  await sql`INSERT INTO buzzy_advocate_log (user_id, what, says, goal_id, talk_id) VALUES (${userId}, ${what}, ${shorten(says, 500)}, ${at.goal ?? null}, ${at.talk ?? null})`;
   await sql`
     DELETE FROM buzzy_advocate_log WHERE user_id = ${userId}
       AND id < (SELECT min(id) FROM (SELECT id FROM buzzy_advocate_log WHERE user_id = ${userId} ORDER BY id DESC LIMIT 500) newest)`;

@@ -100,6 +100,39 @@
     return mark;
   }
 
+  /**
+   * The first lines of something long, whole: they end with a line or a sentence, never in the middle of a word.
+   * "" when it is short enough to show as it is. (hive.js has the same.)
+   */
+  function firstLines(text, long) {
+    var lines = text.split("\n"), most = Math.round(long * 0.6), first = "";
+    if (text.length <= long && lines.length <= 14) return "";
+    for (var i = 0; i < lines.length && i < 9 && (first.length < 80 || first.length + lines[i].length < most); i++) first += (i ? "\n" : "") + lines[i];
+    if (first.length > most) {
+      var part = first.slice(0, most), whole = /^[\s\S]*[.!?…]["'”’)]*(?=\s)/.exec(part);
+      first = whole ? whole[0] : part.replace(/\s+\S*$/, "") + "…";
+    }
+    return first.replace(/\n\s*\d{1,3}\.$/, "").replace(/(?:\n+#{1,6} [^\n]*)+\s*$/, "").replace(/\s+$/, "");
+  }
+  /** Words that would leave, in `box`. Long ones show their first lines, and the rest is one press away. */
+  function words(box, text) {
+    var first = firstLines(text, 700), p = el("p", "", first || text);
+    box.appendChild(p);
+    if (!first) return box;
+    var more = button("soft", "Read all of it", function () {
+      var all = more.getAttribute("aria-expanded") !== "true";
+      p.textContent = all ? text : first;
+      more.textContent = all ? "Show less" : "Read all of it";
+      more.setAttribute("aria-expanded", String(all));
+    });
+    more.setAttribute("aria-expanded", "false");
+    box.appendChild(more);
+    return box;
+  }
+  /** What a plain Yes settles besides this one. Always in words beside the button: nobody should find out afterwards. */
+  var ALSO = "Yes also covers the next ones like this. You can change that in Privacy and approvals.";
+  function sentence(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) + (/[.!?…]$/.test(s) ? "" : ".") : ""; }
+
   /** Why, exactly what others would see, the price, the risk, and every answer. `pick` gets the one pressed. */
   function details(a, pick, later) {
     var d = el("div", "bzq-more");
@@ -110,21 +143,23 @@
     box.appendChild(el("p", "bzq-h", "What others will see"));
     if (leaves.length) {
       var sheet = el("dl", "bzq-sheet");
-      leaves.forEach(function (l) { sheet.appendChild(el("dt", "", l.label)); sheet.appendChild(el("dd", "", l.text)); });
+      leaves.forEach(function (l) { sheet.appendChild(el("dt", "", l.label)); sheet.appendChild(words(el("dd"), String(l.text || ""))); });
       box.appendChild(sheet);
       box.appendChild(el("p", "bzq-small", "Only these words leave, exactly as they are here."));
     } else box.appendChild(el("p", "bzq-small", "Nothing. No words of yours leave."));
     d.appendChild(box);
 
     var facts = el("ul", "bzq-facts");
-    function fact(name, value) {
+    function fact(name, value, says) {
       var li = el("li");
       li.appendChild(el("span", "k", name));
       li.appendChild(typeof value === "string" ? el("b", "", value) : value);
+      if (says) li.appendChild(el("span", "bzq-says", says));
       facts.appendChild(li);
     }
-    if (a.honey > 0) fact("Price", Number(a.honey).toLocaleString() + (a.honey === 1 ? " Honey Drop" : " Honey Drops"));
-    fact("Risk", risk(a.risk, a.riskWord));
+    if (a.honey > 0) fact("Price", Number(a.honey).toLocaleString() + (a.honey === 1 ? " Honey Drop" : " Honey Drops"), a.honeySays);
+    else if (a.honeySays) fact("Honey Drops", a.honeySays.replace(/^Honey Drops are /, ""));
+    fact("Risk", risk(a.risk, a.riskWord), sentence(a.riskSays));
     if (a.kind) fact("Kind", a.kind);
     d.appendChild(facts);
 
@@ -132,7 +167,7 @@
     main.appendChild(button("yes", a.yes || "Yes", function () { pick("yes"); }));
     main.appendChild(button("no", a.no || "No", function () { pick("no"); }));
     d.appendChild(main);
-    if (a.remembers) d.appendChild(el("p", "bzq-small", "Yes also covers the next ones like this. You can change that any time."));
+    if (a.remembers) d.appendChild(el("p", "bzq-also", ALSO));
 
     var more = el("div", "bzq-acts");
     if (a.remembers) more.appendChild(button("soft", "Just this once", function () { pick("once"); }));
@@ -269,9 +304,15 @@
       else {
         acts.appendChild(button("yes", a.yes || "Yes", function () { pick("yes"); }));
         acts.appendChild(button("no", a.no || "No", function () { pick("no"); }));
+        if (a.remembers) acts.appendChild(button("soft", "Just this once", function () { pick("once"); }));
         acts.appendChild(button("soft", "Why?", unfold));
       }
-      row.appendChild(acts);
+      if (!needsLook(a)) {
+        var side = el("div", "bzq-side");
+        side.appendChild(acts);
+        side.appendChild(el("p", "bzq-also", ALSO));
+        row.appendChild(side);
+      } else row.appendChild(acts);
     } else if (view === "open") row.appendChild(details(a, pick, true));
     else if (came.rule) {
       var note = el("div", "bzq-acts");
@@ -523,8 +564,9 @@
     var lines = ["You'd like to talk about this question of mine:", "**" + a.title + "**"];
     if (a.why) lines.push(a.why);
     if (a.leaves && a.leaves.length) lines.push("What others would see:\n" + a.leaves.map(function (l) { return l.label + ": " + l.text; }).join("\n"));
-    if (a.honey > 0) lines.push("It would cost " + a.honey + " Honey Drops.");
-    lines.push("The risk is " + a.risk + " of 10" + (a.riskWord ? " (" + a.riskWord + ")" : "") + ". What would you like to know? You can answer it any time by pressing my face at the top.");
+    if (a.honey > 0) lines.push("It would cost " + a.honey + " Honey Drops." + (a.honeySays ? " " + a.honeySays : ""));
+    else if (a.honeySays) lines.push(a.honeySays);
+    lines.push("The risk is " + a.risk + " of 10" + (a.riskWord ? " (" + a.riskWord + ")" : "") + (a.riskSays ? ": " + a.riskSays : "") + ". What would you like to know? You can answer it any time by pressing my face at the top.");
     return lines.join("\n\n");
   }
   function talk(id) {

@@ -11,6 +11,7 @@
  * nothing.
  */
 import type { Sql } from "@/lib/db";
+import { shorten } from "@/lib/hive/public";
 import type * as Approvals from "./approvals";
 import type { Ask } from "./approvals";
 import type * as HivePerson from "./hivePerson";
@@ -172,6 +173,8 @@ function questionBlock(asks: readonly Ask[]): string {
     `${i + 1}. Title: ${a.title}`,
     a.why ? `Why: ${a.why}` : "",
     a.honey ? `Costs: ${a.honey} Honey Drops` : "",
+    a.honeySays,
+    a.riskSays ? `Risk: ${a.risk} of 10, ${a.riskWord}: ${a.riskSays}` : "",
     ...a.leaves.map((l) => (l.text.length > SHOWN_IN_TALK ? `${l.label}: too long to read out here; it is on the page ${PAGE}` : `${l.label}: “${l.text}”`)),
   ].filter(Boolean).join("\n")).join("\n\n"), { label: "questions waiting for the person" });
 }
@@ -185,7 +188,7 @@ export async function doTheHive(
   if (turn.lockdown) return { message: "use_the_hive: Lockdown is on, so nothing goes to the Hive. Tell them so in one sentence.", errorCode: "lockdown" };
   const action = String(args.action ?? "");
   if (action === "find" || action === "offer") {
-    const words = String(args.what ?? "").replace(/\s+/g, " ").trim().slice(0, 600) || turn.message.replace(/\s+/g, " ").trim().slice(0, 600);
+    const words = shorten(args.what, 600, false) || shorten(turn.message, 600, false);
     const out = await does.askForGoal(sql, userId, { side: action === "find" ? "need" : "have", words });
     return out.ok
       ? { message: `use_the_hive (${action}) started. Tell them, in your own words: ${out.says} Nothing has been found or agreed yet.` }

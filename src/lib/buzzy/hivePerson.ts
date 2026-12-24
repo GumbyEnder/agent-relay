@@ -185,14 +185,34 @@ export async function askForGoal(sql: Sql, userId: string, q: { side: "need" | "
   const out = await startGoal(sql, userId, q);
   return out.ok ? { ok: true, says: out.says } : out;
 }
+/**
+ * How the last trade ended, in one plain sentence. The log says it with the other side's title in it, or with why a
+ * model liked it; here only the person's own words are used, so what they got is named by what they were looking for.
+ */
+async function lastTrade(sql: Sql, userId: string, called: (goal: string | null) => string): Promise<string | null> {
+  const [last] = await sql<{ what: string; says: string; goal_id: string | null; talk_id: string | null }>`
+    SELECT what, says, goal_id, talk_id FROM buzzy_advocate_log
+    WHERE user_id = ${userId} AND what IN ('got', 'not_kept', 'called_off', 'earned', 'gave', 'given_back') ORDER BY id DESC LIMIT 1`;
+  if (!last) return null;
+  // These three name only what the person offers themselves.
+  if (last.what === "earned" || last.what === "gave" || last.what === "given_back") return `The last trade: ${last.says}`;
+  const t = last.talk_id ? await talkById(sql, userId, last.talk_id) : null;
+  const deal = t?.talk?.deal;
+  const gave = t && deal ? deal.offer[t.you] : null;
+  const paid = gave && "honey" in gave ? gave.honey : 0;
+  const about = called(last.goal_id);
+  if (last.what === "got") return `The last trade: you got something for ${about}${paid ? `, for ${paid} Honey Drops` : gave && "nothing" in gave ? ", for free" : ", in a swap"}. BeeZilla uses it the next time it fits.`;
+  if (last.what === "called_off") return `The last trade, about ${about}, was called off. Nothing was paid or handed over.`;
+  return `The last trade, about ${about}: what came in wasn't right, so BeeZilla didn't keep it.${deal?.state === "returned" ? ` It went back, and you get your ${paid} Honey Drops back.` : ""}`;
+}
 /** What it is doing on the Hive, in sentences BeeZilla can say. Words of strangers are not in here: a card the person asked about is only named as that. */
 export async function hiveStatusForTalk(sql: Sql, userId: string): Promise<{ says: string; lines: string[] }> {
   const o = (await overview(sql, userId)).body as { says: string; goals: ReturnType<typeof goalView>[]; honey: { wallet: number | null; earned: number } };
   const called = (g: ReturnType<typeof goalView>) => (g.seen ? "something you saw on the Hive" : `“${g.title}”`);
   const lines = o.goals.filter((g) => g.state === "on" || g.state === "asking").slice(0, 6).map((g) =>
     `${g.side === "need" ? "Looking for" : "Offering"} ${called(g)}${g.state === "asking" ? " (waiting for your yes)" : g.talks ? `, in ${g.talks} talk${g.talks === 1 ? "" : "s"}` : ""}.`);
-  const done = o.goals.find((g) => g.state === "done");
-  if (done) lines.push(`Last thing that worked out: ${called(done)}.`);
+  const ended = await lastTrade(sql, userId, (id) => { const g = o.goals.find((x) => x.id === id); return g ? called(g) : "something"; });
+  if (ended) lines.push(ended);
   if (o.honey.earned) lines.push(`Earned so far: ${o.honey.earned} Honey Drops.`);
   return { says: o.says, lines };
 }
