@@ -29,6 +29,13 @@ everything."
    (its Talk button, the open place in the row, links and focus rings: Code Monkey is #B8591F).
    Fixed meanings never change colour: the privacy modes stay green, yellow and red, and a warning
    stays yellow, whoever is talking.
+   One exception, asked for by the owner (2026-12-23): a **privacy note** is joined to the Chat card by a
+   red LINE. "Just like on the board, we have that how it works on the left side. We would have a red line
+   that goes to, here's a warning… It's just a passive background notification… it won't stop you, because
+   the choice is always yours." So only the line is red. The card stays calm and grey, to the left of the
+   Chat card (on a phone, one line at the top of it that opens), never more than two, and gone for good
+   after "Got it". It never blocks anything, never says what looked private, and is never one of the
+   board's own cards: not saved, not shared, not joined to a step (`privacy-notes.js`, `privacyNotes.ts`).
 4. Shortcuts are welcome; a shortcut alone is not. A summary, a lit folder or "Works here" is a
    quick way in, and the same thing can always be reached and understood step by step from
    `brain`. Explain what the automatic parts do, in a sentence, where they act (the tidy says when

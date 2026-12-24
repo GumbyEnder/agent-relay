@@ -63,6 +63,7 @@ import { jobAccess } from "./jobAccess";
 import { cleanBoardView } from "./boardView";
 import { withLlmOverride } from "./llm";
 import { overrideFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
+import { noteForKey } from "./privacyNotes";
 import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags";
 import { searchWork, validateSearchQuery } from "./searchWork";
 import { displayJobStatus, seedFirstQuestion } from "./jobLifecycle";
@@ -4251,7 +4252,8 @@ export default defineEventHandler(async (event) => {
             : "The provider didn't answer.";
         }
       }
-      return { ok: true, key: saved.summary, works, problem };
+      // What we believe its company does with what is sent, said once, right here (privacyNotes.ts).
+      return { ok: true, key: saved.summary, works, problem, note: await noteForKey(sql, user.id) };
     }
     if (method === "DELETE") {
       await deleteKey(sql, user.id);

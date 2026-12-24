@@ -1,0 +1,71 @@
+/*
+ * Privacy notes (privacy-notes.js): beside the Chat card on the Idea Board, and in the AI key window.
+ * Owner, 2026-12-23: "We would have a red line that goes to, here's a warning… It's just a passive
+ * background notification." So the LINE is red (the board's --ob-red) and the card stays calm.
+ */
+.bz-pn {
+  box-sizing: border-box;
+  padding: 12px 14px 14px;
+  background: #15171b;
+  border: 1px solid #2f343c;
+  color: #f2f2f2;
+  font-size: 1rem;
+  line-height: 1.45;
+  text-align: left;
+  user-select: text;
+  cursor: default;
+}
+.bz-pn p { margin: 0; }
+.bz-pn .bz-pn-kind { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; color: #a9b0ba; font-weight: 600; }
+.bz-pn .bz-pn-title { margin-bottom: 4px; font-size: 1.1rem; font-weight: 700; line-height: 1.3; }
+.bz-pn .bz-pn-body { color: #d5dae1; }
+.bz-pn-ico { flex: 0 0 auto; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: square; stroke-linejoin: miter; }
+
+/* Two quiet buttons: nothing here has to be pressed. (Talk's plain buttons are yellow.) */
+.bz-pn button, .bz-pn-strip button.bz-pn-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  margin: 10px 0 0;
+  padding-block: 8px;
+  background: #1d2026;
+  border: 1px solid #59616c;
+  color: #f2f2f2;
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.bz-pn button:hover, .bz-pn-strip button.bz-pn-bar:hover { background: #2a2e36; color: #fff; }
+.bz-pn-ico-down { transition: transform 0.15s; }
+button[aria-expanded="true"] > .bz-pn-ico-down { transform: rotate(180deg); }
+.bz-pn-fix { display: grid; gap: 8px; margin-top: 10px; color: #d5dae1; }
+.bz-pn-fix[hidden], .bz-pn-panel[hidden] { display: none; }
+.bz-pn-fix a.bz-pn-more { display: inline-flex; align-items: center; justify-self: start; min-height: 44px; color: var(--bzag-text, var(--bz-accent)); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.bz-pn-fix p { overflow-wrap: anywhere; }
+
+/* On the board, to the left of the Chat card. The width is WIDE in privacy-notes.js. */
+.bz-pn-stack { position: absolute; width: 280px; display: flex; flex-direction: column; gap: 14px; }
+.bz-pn-stack[hidden] { display: none; }
+.bz-pn-stack .bz-pn { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); }
+.bz-pn-lines { overflow: visible; }
+.bz-pn-line { fill: none; stroke: var(--ob-red); stroke-width: 2.5; }
+.bz-pn-tip { fill: var(--ob-red); }
+@media (prefers-reduced-motion: no-preference) {
+  .bz-pn-stack .bz-pn { animation: bzPnIn 0.35s ease-out; }
+  @keyframes bzPnIn { from { opacity: 0; } to { opacity: 1; } }
+}
+
+/* No room beside it (a phone): one line at the top of the Chat card, which opens. The red line runs down its side. */
+.bz-pn-strip { flex: 0 1 auto; min-height: 48px; max-height: 78%; display: flex; flex-direction: column; border-left: 3px solid var(--ob-red); border-bottom: 1px solid #2f343c; background: #15171b; }
+.bz-pn-strip button.bz-pn-bar { flex: 0 0 auto; justify-content: flex-start; margin: 0; border-color: transparent; background: transparent; text-align: left; }
+.bz-pn-strip .bz-pn-bar > span { flex: 1 1 auto; min-width: 0; }
+.bz-pn-panel { min-height: 0; overflow-y: auto; }
+.bz-pn-panel .bz-pn { border: 0; background: transparent; }
+.bz-pn-panel .bz-pn + .bz-pn { border-top: 1px solid #2f343c; }
+/* One note: the line above already says what it is. */
+.bz-pn-one .bz-pn { padding-top: 2px; }
+.bz-pn-one .bz-pn-kind, .bz-pn-one .bz-pn-title { display: none; }
