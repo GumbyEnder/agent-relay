@@ -45,14 +45,17 @@ const pitchOf = (say) => Number(Object.keys(SENTENCES).find((k) => SENTENCES[k] 
 function transcript(wav) {
   const rate = wav.readUInt32LE(24), n = (wav.length - 44) >> 1, win = Math.round(rate * 0.05);
   const heard = [];
-  let last = 0, count = 0;
+  // A busy machine drops a moment of a tone. The same sentence counts again only after 200 ms without it.
+  let last = 0, count = 0, saying = 0, away = 0;
   for (let at = 0; at + win <= n; at += win) {
     let sq = 0, cross = 0, prev = 0;
     for (let i = at; i < at + win; i++) { const v = wav.readInt16LE(44 + i * 2); sq += v * v; if (prev < 0 && v >= 0) cross++; prev = v; }
     const pitch = Math.sqrt(sq / win) > 700 ? Math.round(cross / 0.05 / 100) * 100 : 0;
     count = pitch && pitch === last ? count + 1 : 1;
     last = pitch;
-    if (pitch && count === 4 && SENTENCES[pitch]) heard.push(SENTENCES[pitch]);
+    away = pitch === saying ? 0 : away + 1;
+    if (away === 4) saying = 0;
+    if (pitch && count === 4 && pitch !== saying && SENTENCES[pitch]) { heard.push(SENTENCES[pitch]); saying = pitch; away = 0; }
   }
   return heard.join(" ") || "SILENCE";
 }
