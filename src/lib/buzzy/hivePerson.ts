@@ -50,8 +50,9 @@ function talkView(t: OwnTalk, title: string) {
     last: last ? { from: who(last.from, t.you), say: sayLine(last, t.you) } : null, outcome: t.outcome, updatedAt: t.updatedAt,
   };
 }
-/** `theyFirst`: in a swap whoever proposed it puts theirs in first, and BeeZilla waits for that when it said yes. */
-function dealSays(d: DealView, you: TalkSide, theyFirst: boolean): string {
+/** `proposed`: in a swap whoever proposed it puts theirs in first, and BeeZilla waits for that when it said yes. It pays only once there is something to pay for, too. */
+function dealSays(d: DealView, you: TalkSide, proposed: boolean): string {
+  const theyFirst = proposed || "honey" in d.offer[you];
   const terms = sayOffer(d.offer, you);
   if (d.opens) return `Agreed. ${terms} Both sides are in. ${d.opens === you ? "BeeZilla looks at theirs, and then it changes hands." : "They look at yours, and then it changes hands."}`;
   if (d.state === "open") return d.waitingFor.includes(you) && !(theyFirst && d.waitingFor.length > 1) ? `Agreed. ${terms} Your side goes in next.` : `Agreed. ${terms} Waiting for the other side.`;

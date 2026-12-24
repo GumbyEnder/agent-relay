@@ -148,6 +148,42 @@ check("“later” is neither, and is known as that", ["not now", "ok, I'll thin
   check("a clear answer is passed on, and anything else is left to the model that reads it", turn("yes please").sure && turn("no").sure && turn("ok, I'll think about it").why === "answer" && !turn("ok, I'll think about it").sure);
 }
 
+// ── said in other words, tried once more ─────────────────────────────────
+{
+  const title = "I found “Product photos in five steps” for 40 Honey Drops. Shall I get it?", buy = question("ap_buy", title, { honey: 40 }), sell = question("ap_sell", "May I offer it on the Hive: “Product photos in five steps”?", { category: "offer", honey: 0 });
+  const heard = async (message: string, lastReply: string, q = buy): Promise<string> => {
+    let how = "none";
+    const does: typeof H.hiveDoes = { ...H.hiveDoes, waitingAsks: async () => [q], answerAsk: async (_s, _u, _i, a) => { how = a; return { ok: true, ask: q }; } };
+    await H.doTheHive(sql, "u_talk", { action: "answer", yes_or_no: "yes" }, { message, lastReply }, does);
+    return how;
+  };
+  const wrong = async (want: string, list: string[], q = buy) => { const out: string[] = []; for (const m of list) if ((await heard(m, `From the Hive: ${q.title}`, q)) !== want) out.push(m); return out; };
+  let off = await wrong("yes", ["Sure thing", "Let's get it", "I'll take it", "Sounds great", "That works", "Works for me", "By all means", "Yes, that's fine by me", "Yes I do", "Sure, why not?", "yes, thank you so much", "yes for 40"]);
+  check("a yes in other everyday words is one", !off.length, off);
+  off = await wrong("no", ["Leave it.", "Forget it", "I'll pass", "Pass on that", "Better not", "Not worth it", "Absolutely not", "no no no", "Skip that one", "Drop it"]);
+  check("and so is a no", !off.length, off);
+  off = await wrong("none", ["Yes, for $40", "Yes, 40 photos", "yes, 40%", "yes, -40", "Yes, sell it", "yes, swap it", "Yes, make that", "I'll take it up with my husband", "Leave it open", "Pass it on to Tom", "That works if it's cheaper", "yes, for 4.0", "Yes, why not the free one?", "Yes, I do photos"]);
+  check("money, another number, another thing to do with it: neither", !off.length, off);
+  off = await wrong("none", ["Yes, buy it", "yes, get it"], sell);
+  check("nor is a yes to buying one to offering", !off.length && (await heard("Yes, offer it", sell.title, sell)) === "yes", off);
+  // The whole question stood in "it stays on the page", and "ok" paid 40.
+  const spokenOf = [`OK, that can wait. “${title}” stays on the page.`, `You asked what is open: “${title}”, and it waits for you.`, `“${title}” is on the page. I can write the letter to Tom now.`, `${title} I can also draft the letter to Tom for you.`, `${title}\n\nSay yes and I'll send the letter to Tom.`, `${title} Or shall I say no?`, `Yesterday I asked “${title}”, and you said no.`];
+  off = []; for (const last of spokenOf) for (const m of ["ok", "yes please"]) if ((await heard(m, last)) !== "none") off.push(m + " | " + last);
+  check("a question that is only spoken of, or that something else was asked behind, isn't answered", !off.length, off);
+  off = []; for (const last of [title, `**${title}** Yes or no?`, `${title} I'll get it as soon as you say yes.`, `${title} There is a free one too, but it fits less well.`, `From the Hive: “${title}” You have 100 Honey Drops.`]) if ((await heard("ok", last)) !== "yes") off.push(last);
+  check("and one that is asked is", !off.length, off);
+  const go = ["My boss told me to find a better way to do my invoices", "I tried to find a better way to do my invoices", "Will I ever find a better way to do my invoices?", "Is it hard to find a better way to do my invoices?", "Should we find a better way to do our invoices?", "Stop trying to find a better way to do my invoices", "Tom wants to find a better way to do my invoices"].filter((m) => { const t = H.theHiveOffer({ message: m }); return t.why === "find" && (t.sure || !H.onlyAsks(m)); });
+  check("nobody told BeeZilla to go and look: nothing goes up unread", !go.length, go);
+  const plan = isOn("go_plan", "need", "A plan for a day at a market stall");
+  const stops = async (message: string, lastReply = "") => { let n = 0; await H.doTheHive(sql, "u_talk", { action: "stop", what: "market plan" }, { message, lastReply }, { ...H.hiveDoes, onNowForTalk: async () => [plan], stopForTalk: async () => { n += 1; return true; } }); return n === 1; };
+  off = []; for (const m of ["Have you stopped looking for my market plan?", "Is the search for my market plan stopped?", "Are you going to stop looking for my market plan?", "I hope you won't stop looking for my market plan", "you shouldn't stop the market plan search", "Who stopped my market plan?", "Tom said stop the market plan", "stop the market plan search tomorrow, not today", "Will you stop looking for my market plan if I pay?"]) if (await stops(m)) off.push(m);
+  check("asking about a stop, or saying later, stops nothing", !off.length, off);
+  off = []; for (const m of ["Will you stop looking for that market plan please", "you don't have to look for a market plan any more", "why are you still looking for a market plan? stop it", "stop looking for a plan for tomorrow's market"]) if (!(await stops(m))) off.push(m);
+  check("and a plain one does", !off.length, off);
+  const lost = ["Drop it", "End it", "Call it off", "Enough, stop.", "forget it, stop"].filter((m) => H.theHiveOffer({ message: m, lastReply: `I'm still looking on the Hive for “${plan.title}”.` }, { asks: [], on: [plan], going: [] }).why !== "stop");
+  check("also in fewer words, right after BeeZilla spoke of it", !lost.length, lost);
+}
+
 // ── a question is not an order ───────────────────────────────────────────
 const QUESTIONS = ["Is there a better way to ask my boss for a raise?", "is there an easier way to write my resignation letter?", "Are there easier ways to learn my times tables?", "Is there a smarter way to hide my tattoo for the interview?", "is there a better way to organise my pills for the week", "Isn't there a faster way to do our payroll before March?", "Do you know a better way to pack my van?"];
 QUESTIONS.push("Do you know if there's a better way to ask my boss for a raise?", "How do I find a better way to ask my boss for a raise?", "Where can I find an easier way to write my resignation letter?", "Can you show me a quicker way to boil my eggs?", "Is there a better way to do my invoices on the Hive?");
@@ -305,7 +341,7 @@ await sql`INSERT INTO buzzy_sessions (id, user_id, title) VALUES ('sess_hive_tal
 const turn = async (message: string, more: Record<string, unknown> = {}) => {
   calls.length = 0; answered = [];
   const out = await server.chatLoop({ userId: "u_talk", jobId: null, sessionId: "sess_hive_talk", message, mode: "chat", agent: null, ...more } as never) as { ok: boolean; reply?: string };
-  return { ok: out.ok, reply: String(out.reply ?? ""), first: calls.find((c) => c.tools.length) ?? calls.at(-1)! };
+  return { ok: out.ok, reply: String(out.reply ?? ""), first: calls.find((c) => c.tools.length) ?? calls.find((c) => c.system.includes("THEIR HIVE") && c.all.includes(message)) ?? calls.at(-1)! };
 };
 {
   // Right after a reply with the Hive in it, an ordinary request with "tomorrow" in it drew nothing, and a yes to something else started a search.

@@ -428,7 +428,7 @@ for (const [kind, [says, more, act, sections]] of Object.entries(SAYS)) {
     ok(bare && [bare.src, file.href].every((u) => decodeURIComponent(u).includes('<svg xmlns="http://www.w3.org/2000/svg" viewBox=')), "a drawing without the line that says it is one gets it, on the page and in the file", bare && bare.src);
     e.root.remove();
     // A table is read, and copied, as a table: "| Rye | **4.50** |" went into her price list like that.
-    const t = await page("busy", { change: (x) => { x.skills = [{ ...x.skills[0], id: "s_table", title: "Prices for the stall", kind: "work", active: false, body: "# Prices for the stall\n\n| Bread | Price |\n|---|---|\n| Rye | **4.50** |\n| Spelt | 5.20 |\n\nWrite the prices **large**, 3 * 4 cm.\n- one <b>sign</b>\n- two" }]; } });
+    const t = await page("busy", { change: (x) => { x.skills = [{ ...x.skills[0], id: "s_table", title: "Prices for the stall", kind: "work", active: false, body: "# Prices for the stall\n\n| Bread | Price |\n|-|-|\n| Rye | **4.50** |\n| Spelt | 5.20 |\n\nWrite the prices **large**, 3 * 4 cm.\n- one <b>sign</b>\n- two" }]; } });
     const copied = [];
     t.nav.clipboard = { writeText: async (w) => { copied.push(w); } };
     await t.press("Read it", t.$(".hv-skill"));

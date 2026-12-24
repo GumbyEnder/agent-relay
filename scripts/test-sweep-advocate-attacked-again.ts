@@ -118,6 +118,27 @@ const SHORT = "Cut it out with the eraser, slowly, then look at it again in the 
     left.push(`${up?.status}:${(await A.goalById(sql, who, g.id))!.mask ? "key" : ""}`);
   }
   check("a card that went up in that moment comes down again", left.join() === "closed:,closed:", left);
+
+  // A moment later: whoever takes it down has asked and found no card, and before the number is forgotten the round writes the card down. On Postgres 2 of 60 stayed up.
+  const who = await person("pia_3", "Pia Reyes");
+  const g = await A.addGoal(sql, who, { side: "need", topic: "other", title: "A calmer way to fold lanterns, late", body: "I need a calmer way to do this.", tags: ["lantern"], why: "", fromYou: true, limits: { honey: null, free: true, swap: null }, state: "on" });
+  const real = S.hiveFor(sql, who, { leaving: true });
+  let [down, asked] = [Promise.resolve(false), (): void => {}];
+  const slow = new Proxy(real, { get: (o, k) => (k === "mine" ? async (...a: Parameters<typeof real.mine>) => {
+    const found = await real.mine(...a);
+    asked();
+    for (let i = 0; i < 200 && !(await A.goalById(sql, who, g.id))!.card; i += 1) await new Promise((ok) => setTimeout(ok, 5));
+    return found;
+  } : Reflect.get(o, k)) });
+  await round(who, new Proxy(real, { get: (o, k) => (k === "putUp" ? async (...a: Parameters<typeof real.putUp>) => {
+    const none = new Promise<void>((ok) => { asked = ok; });
+    down = A.takeDownGoal(sql, who, (await A.goalById(sql, who, g.id))!, slow);
+    await none;
+    return real.putUp(...a);
+  } : Reflect.get(o, k)) }));
+  await down;
+  const [late] = await sql<{ status: string }>`SELECT status FROM hive_cards WHERE title = ${g.title}`;
+  check("and one written down while its number was being forgotten", late?.status === "closed" && !(await A.goalById(sql, who, g.id))!.mask, [late, down]);
 }
 
 // ── a swap that is nearly done ───────────────────────────────────────────
@@ -133,6 +154,17 @@ const SHORT = "Cut it out with the eraser, slowly, then look at it again in the 
   await round(NIA); await round(NIA);
   const answers = (await MAL.hive.talk(t.mask, t.id)).messages.filter((m) => m.from === "host" && m.kind === "say" && /the way you think fits best/.test(m.say)).length;
   check("a question after the yes gets one answer, and no model is needed for it", answers === 1 && steps("line") === lines, [answers, steps("line") - lines]);
+  // The question can come with the yes itself.
+  const PIP = await person("pip_2", "Pip Vance");
+  const sells = await offers(PIP, "Clean product photos with a phone", 15);
+  const b = await HAL.write(sells.card!, "What would you like for it?");
+  model.next.set("line", [JSON.stringify({ do: "offer", say: "Here is what I can offer." })]);
+  await round(PIP);
+  model.next.delete("line");
+  await HAL.hive.answer(b.mask, b.id, "accept", (await HAL.hive.talk(b.mask, b.id)).talk.offer!.seq, "Yes, gladly. Does it work for shoes too?");
+  await round(PIP); await round(PIP);
+  const said = (await HAL.hive.talk(b.mask, b.id)).messages.filter((m) => m.from === "host" && m.kind === "say").map((m) => m.say);
+  check("and so does one that came with the yes itself", said.filter((x) => /can't add anything/.test(x)).length === 1, said);
   await MAL.hive.putGoods(t.mask, t.id, { kind: "skill", body: METHOD.replace("Clean product photos", "Soft edges on photos").replaceAll("product", "photo") });
   await round(NIA);
   await sql`UPDATE hive_deals SET settles = settles - interval '50 hours' WHERE talk = ${t.id}`;
@@ -221,7 +253,12 @@ const SHORT = "Cut it out with the eraser, slowly, then look at it again in the 
   const say = async (title: string, tags: string[]) => { model.next.set("card", [JSON.stringify({ topic: "other", title, body: `I need ${title.toLowerCase()}.`, tags })]); return post(BEA, { side: "need", words: title }); };
   for (const [title, tags] of [["A poster for the gym", ["poster", "gym"]], ["A poster for the bar", ["poster", "bar"]], ["A weekly newsletter for a small bakery in town", ["newsletter"]], ["A weekly menu for a small bakery in town", ["menu"]]] as const) await say(title, [...tags]);
   check("a poster for the gym and one for the bar are two, and so are a newsletter and a menu", (await A.goalsOf(sql, BEA, ["on"])).length === 4, (await A.goalsOf(sql, BEA, ["on"])).map((g) => g.title));
+  const turned = await person("bea_3", "Bea Holm");
+  for (const title of ["Turn a PDF into a Word file", "Turn a Word file into a PDF", "A C# style guide", "A C++ style guide"]) { model.next.set("card", [JSON.stringify({ topic: "other", title, body: title + ".", tags: [] })]); await post(turned, { side: "need", words: title }); }
+  check("so are a PDF into Word and Word into a PDF, and C# and C++", (await A.goalsOf(sql, turned, ["on"])).length === 4, (await A.goalsOf(sql, turned)).map((g) => [g.title, g.outcome]));
   await say("The poster for the gym", ["poster", "gym"]);
+  const stall = { side: "need" as const, topic: "planning" as const, body: "I need a plan.", tags: ["market", "stall", "plan"] };
+  check("a plan for a stall in winter isn't one for a stall in summer", !A.sameNeed({ ...stall, title: "A plan for a market stall in winter" }, { ...stall, title: "A plan for a market stall in summer" }));
   check("the same said again is one", (await A.goalsOf(sql, BEA, ["on"])).length === 4);
   // Written down twice at the same moment (two windows, a press that came twice).
   await A.addGoal(sql, BEA, { side: "need", topic: "other", title: "A poster for the gym", body: "I need a poster for the gym.", tags: ["poster", "gym"], why: "", fromYou: true, limits: { honey: null, free: true, swap: null }, state: "on" });
@@ -231,8 +268,9 @@ const SHORT = "Cut it out with the eraser, slowly, then look at it again in the 
   const MIA = await person("mia_2", "Mia Falk");
   const g = await needs(MIA, "better product photos with my phone");
   const t = await MAL.write(g.card!, "Just that, and free.", { host: { nothing: true }, caller: goods("Photos by a window", "Better product photos with a phone") });
-  model.next.set("pick", [`{"pick":[{"card":1,"fit":92}]}`, `{"picks":"card 1 fits very well (92)"}`]);
-  await round(MIA); await round(MIA);
+  const odd = [`{"pick":[{"card":1,"fit":92}]}`, `{"picks":"card 1 fits very well (92)"}`, `{"picks":["card 1 fits (92)"]}`, `{"picks":[{"card":0,"fit":92}]}`];
+  model.next.set("pick", [...odd]);
+  for (let i = 0; i < odd.length; i += 1) await round(MIA);
   model.next.delete("pick");
   check("an answer in the wrong form is no judgement: a good offer isn't sent away for it", (await A.talkById(sql, MIA, t.id))!.state === "talking", (await A.talkById(sql, MIA, t.id))!.outcome);
   await round(MIA);
@@ -242,24 +280,38 @@ const SHORT = "Cut it out with the eraser, slowly, then look at it again in the 
   const ZOE = await person("zoe_2", "Zoe Bright", 10);
   const up = await HAL.putUp("A market stall day plan", "A plan for a whole day at a market stall, hour by hour.", 20, ["market", "stall", "plan"]);
   const idea = await A.addGoal(sql, ZOE, { side: "need", topic: "planning", title: "A market stall day plan that works, from packing to closing up", body: "I need a plan for a day at a market stall.", tags: ["market", "stall", "plan"], why: "You asked three times.", fromYou: false, limits: { honey: null, free: true, swap: null }, state: "on" });
-  model.next.set("pick", [JSON.stringify({ picks: [{ card: 1, fit: 95, why: "It is just that." }] })]);
+  model.next.set("pick", Array(4).fill(JSON.stringify({ picks: [{ card: 1, fit: 95, why: "It is just that." }] })));
   await round(ZOE);
   const wrote = (await A.talksOf(sql, ZOE, true, idea.id)).filter((x) => x.card.id === up.card.id);
   model.next.set("card", [JSON.stringify({ topic: "planning", title: "A ready-to-follow plan for a day selling at a market stall", body: "I need a plan for a day at a market stall.", tags: ["market", "stall", "plan"] })]);
   await post(ZOE, { side: "need", words: "a ready plan for a day selling at a market stall" });
   const hers = (await A.goalsOf(sql, ZOE, ["on"]))[0]!;
   check("the talk with the only seller goes on when she asks for it herself", wrote.length === 1 && (await A.talksOf(sql, ZOE, true, hers.id)).some((x) => x.id === wrote[0]!.id && x.state === "talking"), [wrote.length, hers.title, (await A.talksOf(sql, ZOE)).map((x) => [x.goalId, x.state, x.outcome])]);
+
+  // Both written down in the same minute: then a round makes them one, and the same goes for that.
+  await freshPasses();
+  await sql`UPDATE hive_cards SET status = 'closed'`;
+  const ZED = await person("zed_2", "Zed Bright", 10);
+  const other = await HAL.putUp("A market stall day plan, hour by hour", "A plan for a whole day at a market stall.", 20, ["market", "stall", "plan"]);
+  const one = { side: "need" as const, topic: "planning" as const, body: "I need a plan for a day at a market stall.", tags: ["market", "stall", "plan"], why: "", limits: { honey: null, free: true, swap: null }, state: "on" as const };
+  await A.addGoal(sql, ZED, { ...one, title: idea.title, fromYou: false });
+  await round(ZED);
+  const mine = await A.addGoal(sql, ZED, { ...one, title: hers.title, fromYou: true });
+  await round(ZED);
+  check("and when a round makes the two one", (await A.talksOf(sql, ZED, true, mine.id)).some((x) => x.card.id === other.card.id && x.state === "talking"), (await A.talksOf(sql, ZED)).map((x) => [x.goalId === mine.id, x.state, x.outcome]));
   model.next.delete("pick"); model.next.delete("card");
 }
 
 // ── names made of everyday words, and names in a title ───────────────────
 {
   const { namesIn, maybeNames } = await import("../src/lib/buzzy/privacyFirst");
-  const NAMES = ["late invoices from Jack Miller", "a reminder for Mark Taylor and Rose Walker", "a card for Frank Baker's shop", "a sign for Miller & Cook", "late invoices from Miller since March", "Jack Miller still owes us for March", "Late Invoice Reminders For Jack Miller"];
+  const NAMES = ["late invoices from Jack Miller", "a reminder for Mark Taylor and Rose Walker", "a card for Frank Baker's shop", "a sign for Miller & Cook", "late invoices from Miller since March", "Jack Miller still owes us for March", "Late Invoice Reminders For Jack Miller", "Mrs Baker cancelled twice"];
   const NONE = ["Cut thin vinyl on my Cricut without tearing it", "Open it in Canva, press Save, then Print", "Use a Mason jar for the flowers", "Mark Day 1 in the calendar", "Black & White photos for the menu", "Salt & Pepper shakers", "the May Sale poster", "Art Price List For Galleries", "Mark the price on each tag", "a Kindle cover for a short story", "in the Golden Hour before sunset", "Hope this helps"];
   check("a name made of everyday words is a name", NAMES.every((s) => namesIn(s).length), NAMES.filter((s) => !namesIn(s).length));
   check("and a machine, a button or a colour isn't", NONE.every((s) => !namesIn(s).length), NONE.map((s) => [s, namesIn(s)]).filter(([, n]) => n!.length));
   check("where nobody can tell, that is said", maybeNames("Compare Baxter Prices").includes("Baxter") && !maybeNames("Check the prices").length);
+  const begins = ["Baxter still owes for March.", "Miller hasn't paid since March", "Smith's bill is open", "Rose always pays late"], work = ["Pick five dishes that are in season", "Mark the ones that are sold out", "Bill the client at the end of the month", "Hope it goes well", "Print it on my Epson"];
+  check("so is a name a sentence begins with", begins.every((s) => maybeNames(s).length) && work.every((s) => !maybeNames(s).length), [begins.filter((s) => !maybeNames(s).length), work.filter((s) => maybeNames(s).length)]);
 
   await freshPasses();
   const waits: number[] = [];
@@ -277,7 +329,12 @@ const SHORT = "Cut it out with the eraser, slowly, then look at it again in the 
   model.next.set("card", [JSON.stringify({ topic: "business", title: "Late Invoice Reminders For Baxter", body: "I need a better way to remind Baxter about late invoices, friendly at first.", tags: ["invoices", "baxter"] })]);
   model.next.set("without", Array(4).fill(JSON.stringify({ text: "I need a better way to remind a customer about late invoices, friendly at first." })));
   await post(TIA, { side: "need", words: "a better way to remind Baxter about late invoices" });
+  const LOW = await person("tia_3", "Tia Holm");
+  model.next.set("card", [JSON.stringify({ topic: "business", title: "Late invoice reminders for baxter", body: "I need a better way to remind a customer, friendly at first.", tags: ["invoices", "baxters"] })]);
+  model.next.set("without", Array(4).fill(JSON.stringify({ text: "Friendly reminders about late invoices" })));
+  await post(LOW, { side: "need", words: "a better way to remind Baxter about late invoices" });
   model.next.delete("without");
+  check("nor in small letters", !/baxter/i.test(JSON.stringify((await A.goalsOf(sql, LOW)).map((g) => [g.title, g.body, g.tags]))), await A.goalsOf(sql, LOW));
   await round(TIA);
   const up = await sql<{ title: string; tags: unknown }>`SELECT title, tags FROM hive_cards WHERE title ILIKE '%late invoice%' ORDER BY id DESC`;
   check("a name noticed in the text doesn't stay in a title With Capitals", up.length > 0 && !/baxter/i.test(JSON.stringify(up)), up);
@@ -297,6 +354,9 @@ const SHORT = "Cut it out with the eraser, slowly, then look at it again in the 
   const out = await post(VIK, { side: "have", words: "clean product photos with a phone" });
   await round(VIK);
   check("told to say one step differently, the model leaves it out: then it isn't offered", out.status === 409 && !(await A.goalsOf(sql, VIK)).length, out.body);
+  const fewer = METHOD.split("\n").filter((l) => !l.startsWith("1. ")).map((l) => l.replace(/^(\d)\./, (_all, d: string) => `${Number(d) - 1}.`)).join("\n") + "\n- The colours look right.";
+  model.next.set("method", [named, fewer]);
+  check("nor when it numbers them anew and adds a line somewhere else", (await post(VIK, { side: "have", words: "clean product photos with a phone" })).status === 409);
   model.next.set("method", [named, named]);
   const why = await post(VIK, { side: "have", words: "clean product photos with a phone" });
   model.next.delete("method");
@@ -342,5 +402,10 @@ const SHORT = "Cut it out with the eraser, slowly, then look at it again in the 
   await round(OLE); await answer(OLE, "swap"); await round(OLE);
   const page = (await hivePersonRoute(sql, OLE, "GET", "talks/" + t.id, {}, new URLSearchParams())).body as { talk: { deal: { says: string } } };
   check("while BeeZilla waits for theirs, the page doesn't say that hers goes in next", /Waiting for the other side/.test(page.talk.deal.says), page.talk.deal.says);
+  const need = await needs(OLE, "soft edges on cut-out photos");
+  const buys = await HAL.write(need.card!, "Just that.", { host: { honey: 20 }, caller: goods("Soft edges on cut-out photos", "Five steps") });
+  await round(OLE); await answer(OLE, "spend_honey"); await round(OLE);
+  const paying = (await hivePersonRoute(sql, OLE, "GET", "talks/" + buys.id, {}, new URLSearchParams())).body as typeof page;
+  check("nor when it pays only once theirs is there", /for 20 Honey Drops.*Waiting for the other side/.test(paying.talk.deal.says), paying.talk.deal.says);
 }
 await end(/Brink|Lund|Holm|Abara|Marin|Quint|Cole|Reyes|Vance|Soto|Falk|Bright|Berg|Adeyemi|Baxter|Miller|people\.example/);

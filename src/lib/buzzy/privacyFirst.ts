@@ -713,7 +713,7 @@ const KNOWN_NAMES = new Set((
   "quickbooks xero freshbooks sage datev lexware calendly typeform eventbrite booking airbnb uber tripadvisor yelp maps earth analytics ads search " +
   "openai chatgpt gpt claude anthropic gemini mistral llama deepseek qwen ollama copilot perplexity midjourney codex cursor hermes " +
   // What people own and make things with: "cut vinyl on my Cricut" lost the one word others would find it by.
-  "cricut silhouette cameo glowforge prusa bambu ender dremel makita bosch dewalt ryobi festool singer janome bernina overlock kindle kobo wacom gopro dji garmin fitbit strava nintendo switch playstation xbox minecraft roblox fortnite pokemon steam unity unreal godot scratch " +
+  "cricut silhouette cameo glowforge epson canon brother sony samsung nikon polaroid logitech lenovo zebra dyson velcro tupperware sharpie mod podge pentel copic moleskine stabilo fiskars crayola ziploc vellum loom scrivener reaper tyvek prusa bambu ender dremel makita bosch dewalt ryobi festool singer janome bernina overlock kindle kobo wacom gopro dji garmin fitbit strava nintendo switch playstation xbox minecraft roblox fortnite pokemon steam unity unreal godot scratch " +
   "alexa siri sonos roomba thermomix kitchenaid nespresso crockpot ikea playmobil duplo macbook imac chromebook thinkpad airpods duolingo anki quizlet kahoot classroom moodle blackboard udemy coursera patreon substack gumroad kickstarter vinted depop poshmark craigslist kleinanzeigen aliexpress netflix audible ravelry " +
   "python javascript typescript java kotlin swift rust ruby php perl scala react vue angular svelte django flask rails laravel node docker kubernetes postgres mysql sqlite mongo redis arduino raspberry pi lego " +
   // Words a sentence begins with, when one stands inside another: for example "What do you have planned?" was held to name somebody called What.
@@ -763,6 +763,8 @@ export function namesIn(text: string): string[] {
   const out = new Set<string>();
   for (const p of pieces(t)) {
     const s = t.slice(p.from, p.to), words = wordsWithPlace(s), title = allCapitals(s, words);
+    // "Mrs Baker cancelled twice": nobody says that of a baker.
+    words.forEach((x, i) => { if (/^(?:Mr|Mrs|Ms|Miss|Dr)$/.test(x.w) && words[i + 1]?.big && words[i + 1]!.at - x.at - x.w.length <= 2) out.add(words[i + 1]!.w.replace(/'s$/, "")); });
     words.forEach((x, i) => { if (twoTogether(s, x, words[i + 1], title)) for (const y of [x, words[i + 1]!]) out.add(y.w.replace(/'s$/, "")); });
     if (title) continue;
     words.forEach((x, i) => {
@@ -779,11 +781,19 @@ export function namesIn(text: string): string[] {
   }
   return [...out];
 }
-/** Words that may be a name in a line where every word has a capital, so that nobody can tell: "Compare Baxter Prices". The person can. */
+/** What is said of somebody: "Rose still owes us", "Jack's order". "Rose petals" and "Mark the price" aren't. */
+const OF_SOMEBODY = /^(?:'s|\s(?:still|hasn't|hadn't|owes|owed|didn't|never|always|paid|pays|said|says|wants|wanted|ordered|cancelled|canceled|has paid|isn't paying)\b)/;
+/**
+ * Words that may be a name where nobody can tell: in a line where every word has a capital ("Compare Baxter Prices"), and at the start of a
+ * sentence ("Baxter still owes for March", "Miller hasn't paid"). The person can.
+ */
 export function maybeNames(text: string): string[] {
   const t = String(text ?? "").normalize("NFC").replace(/[’‘]/g, "'");
   return [...new Set([...namesIn(t), ...pieces(t).flatMap((p) => {
-    const s = t.slice(p.from, p.to), words = wordsWithPlace(s);
+    const s = t.slice(p.from, p.to), words = wordsWithPlace(s), first = words[0];
+    const w = first ? fold(first.w).replace(/'s$/, "") : "", behind = first ? (/'s$/.exec(first.w)?.[0] ?? "") + s.slice(first.at + first.w.length) : "";
+    const starts = first && /^\p{Lu}\p{L}{2,}/u.test(first.w) && (!known(first.w) || FIRST.has(w) || FAMILY.has(w)) && OF_SOMEBODY.test(behind) ? [first.w.replace(/'s$/, "")] : [];
+    if (starts.length) return starts;
     // In a line of two or three words there is no telling either.
     return allCapitals(s, words) || (words.length <= 3 && words.filter((x) => x.big).length > 1) ? words.filter((x) => x.big && !known(x.w)).map((x) => x.w.replace(/'s$/, "")) : [];
   })])];
