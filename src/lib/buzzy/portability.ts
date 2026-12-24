@@ -167,6 +167,11 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
     yield* csv("what_beezilla_did.csv", rows(`SELECT id::text AS id, at, what, says FROM buzzy_advocate_log
       WHERE user_id = $1 AND id > $2::bigint ORDER BY id::bigint LIMIT $3`, ["0"], ["id"], PAGE_ROWS, true),
     (l) => ({ time: l.at instanceof Date ? l.at.toISOString() : l.at, what: l.what, text: l.says }), true);
+    // What the last safety check found (0112), a line for each thing.
+    yield* csv("safety_check.csv", rows(`SELECT f.n AS id, a.safety->>'at' AS at, f.v->>'level' AS level, f.v->>'title' AS title, f.v->>'says' AS says
+      FROM buzzy_advocate a CROSS JOIN LATERAL jsonb_array_elements(a.safety->'findings') WITH ORDINALITY AS f(v, n)
+      WHERE a.user_id = $1 AND jsonb_typeof(a.safety->'findings') = 'array' AND f.n > $2::bigint ORDER BY f.n LIMIT $3`, ["0"], ["id"], PAGE_ROWS, true),
+    (f) => ({ checked: f.at, level: f.level, what: f.title, text: f.says }), true);
 
     // CR-67 (#745): what their turns spent, newest first — numbers only: this table has no column
     // that could hold a message. An older database without the table exports no file at all,

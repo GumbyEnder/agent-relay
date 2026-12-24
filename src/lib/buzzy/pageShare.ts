@@ -234,6 +234,14 @@ export async function liveFor(sql: Sql, userId: string, boardId: string): Promis
   return rows[0] ?? null;
 }
 
+/** Every link of this person's that opens now, with the copy it shows: what the safety check looks at (safetyCheck.ts). */
+export async function openLinks(sql: Sql, userId: string): Promise<Array<{ title: string; search_blocked: boolean; updated_at: unknown; snapshot: unknown }>> {
+  return await sql.query(`
+    SELECT s.title, s.search_blocked, s.updated_at, s.snapshot
+    FROM buzzy_page_shares s LEFT JOIN buzzy_privacy_mode p ON p.user_id = s.user_id
+    WHERE s.user_id = $1 AND ${OPENS} ORDER BY s.updated_at LIMIT ${MAX_LIVE_SHARES}`, [userId]);
+}
+
 function boardOf(raw: unknown): string {
   const s = typeof raw === "string" ? raw.trim() : "";
   return BOARD_ID.test(s) ? s : SCRATCH_BOARD;

@@ -169,12 +169,13 @@ for (const width of [360, 390, 430, 1366]) {
   }));
 
   // ── Privacy and approvals ──
-  await fresh({ asks: 2, calls: 12, lately: 8 }, "/buzzy/privacy");
+  await fresh({ asks: 2, calls: 12, lately: 8, checked: true }, "/buzzy/privacy");
   await page.waitForSelector("#paRules > li:nth-child(12)", { timeout: 20_000 });
   await page.waitForSelector("#paAsks .bzq-card");
+  await page.locator("#paSafe button").click();   // what is fine unfolds, so that it is looked at too
   await page.waitForTimeout(600);
   await shot("page", true);
-  for (const part of ["mode", "share", "asks", "rules", "did", "agents"]) {
+  for (const part of ["mode", "share", "asks", "rules", "safety", "did", "agents"]) {
     check(tag + `#${part} is drawn whole`, !(await faults(page, "#" + part)).length, await faults(page, "#" + part));
     check(tag + `#${part}: everything can be pressed`, !(await hittable(page, `#${part} :is(button, a, select, input)`)).length, await hittable(page, `#${part} :is(button, a, select, input)`));
   }

@@ -17,7 +17,8 @@ owner asked the other one to go on with its jobs. So nobody builds the same thin
 | The Hive itself, the advocate (agent, worker, share, `hivePerson.ts`) | built by "gracious-dijkstra" | in this branch |
 | Taken over at 04:45 UTC, from what its helpers had already written: approvals, privacy first, privacy notes, skills and the Talk tool, the Hive page, the question bar, Privacy and approvals, getting started, the More arrow, sharing one board, the counter and agent keys, the advocate's own test | the other session | branch `claude/hive-outside-agents` |
 | Outside agents: `skills/hive/hive.mjs`, `SKILL.md`, Honey Drops in it, their tests | the other session | branch `claude/hive-outside-agents` |
-| **Free to take:** the security check (third pillar), the pages while the desktop app downloads and the desktop line (`feat/local-runtime`), a generous pool for new people's first talk | nobody yet | |
+| The safety check (third pillar) | the other session | branch `claude/hive-outside-agents` |
+| **Free to take:** the pages while the desktop app downloads and the desktop line (`feat/local-runtime`), a generous pool for new people's first talk | nobody yet | |
 
 ## In one breath
 
@@ -39,6 +40,7 @@ talking to each other. That stays in sessions: `BEEZILLA-SCREEN-RULES.md`, "Bots
  advocateShare.ts  how much AI use it may spend        counter.ts  passes and Honey Drops: the only door
  advocate.ts       the agent itself: thinks, talks                  that knows an account, and it never
  advocateWorker.ts when it works                                    sees a card, a talk or a deal
+ safetyCheck.ts    is the set-up still safe
  hiveSide.ts       its masks, passes and notes  ──►    client.ts   the one client, for everyone
  hivePerson.ts     what the person sees                public.ts   the one file BeeZilla may import
 ```
@@ -172,6 +174,30 @@ they asked for isn't taken from the share, but what BeeZilla goes on with by its
 Generous gives a quarter of its share to a pool that helps new people get started (only ever BeeZilla's own
 plan use, never a person's own key: open question 2).
 
+## The safety check
+
+The third pillar. "I'd like to do a security check of your whole install. And they can say, I'm yes, or they can say approve,
+generally speaking. And then it will go ahead and do these checks in the background for them automatically." (owner)
+
+`safetyCheck.ts` reads the account's own rows, in code. No model, no network: nothing leaves, so it takes nothing from the
+share and works in Lockdown too. It only says what it finds, each with the one place where the person can change it. It never
+changes anything, and never repeats what was written: a board is called by its name only when that name isn't private.
+
+| What it looks at | Fix | Have a look |
+|---|---|---|
+| Shared boards, page links, document links | a key or password on one; private words on one; a document link in Lockdown (Lockdown doesn't close those) | Open; boards shared with everyone; links open for 90 days, or that search engines may list; talk of passwords |
+| Documents and skills they made | a key or password; something loaded or sent over `http:` | a program or window from another site; a caution on a skill from the Hive |
+| Their own AI key | | what its company does with it (`aiTerms.ts`); a key of more than a year |
+| Keys for other agents, linked computers, servers | | not used for 60 days (keys) or 90 (the others) |
+| The team | | people who can send or share in their name |
+| Standing answers | | a kind of risk 5 or more that goes ahead without asking |
+
+It runs when the person presses **Check now** (Privacy and approvals, `#safety`), and by itself once a month when the share is
+above 0 and not paused. By itself it goes through `askFirst` (`security_check`): it asks, not on the day they chose their
+share, and a plain yes covers the next months. The last result is kept in `buzzy_advocate.safety` (0112).
+
+What it finds is what it can see. A key in a picture, or a password in a conversation that isn't shared, it doesn't find.
+
 ## In a conversation
 
 - **Asking for it** (`hiveTools.ts`, the tool `use_the_hive`). "Find me a better way to…", "offer my way of…", "what are you
@@ -230,6 +256,8 @@ GET /advocate   { share, chosen, paused, renewsOn, choices: [{ share, name, says
                   lately: [{ at, what, says }] }
 PUT /advocate   { share?, paused?, renewsOn? } → the same
 POST /advocate/now   work now instead of later → { ok, says }
+GET  /advocate/safety   { checkedAt: null | time, says, rhythm, findings: [{ id, level: "fix" | "look" | "fine", title, says, link: { label, href } }] }
+POST /advocate/safety   the same, after checking now (`safetyCheck.ts`; works at share 0 and in Lockdown)
 ```
 
 ### `/api/buzzy/hive` (`hivePerson.ts`)
@@ -336,6 +364,7 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 - `npx tsx scripts/test-sweep-advocate-share.ts` — how much AI use it may spend.
 - `npx tsx scripts/test-sweep-advocate.ts` — two people's BeeZillas trade, with a stand-in model
   (`hive-stand-in.ts`), and everything a stranger, a bad line or a server that stops could do to that.
+- `npx tsx scripts/test-sweep-safety-check.ts` — the safety check: each thing it finds, the month between two, and that nothing leaves.
 - `npx tsx scripts/test-sweep-privacy-first.ts` — what is private, on labelled sentences, and what BeeZilla no longer notes by itself.
 - `npx tsx scripts/test-sweep-approvals.ts` and `…-approvals-advocate.ts` — asking, standing answers, and what an answer does to a round.
 - `npx tsx scripts/test-sweep-skills.ts` — which skill fits, whose it is, its fence, and a real turn with one in it.

@@ -37,7 +37,7 @@ export const ASKS = {
   }),
 };
 
-export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks = 2, local = false, signedOut = false, notBuilt = false } = {}) {
+export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks = 2, checked = false, local = false, signedOut = false, notBuilt = false } = {}) {
   const S = {
     mode: "advocate", share, chosen, calls, paused: false, renewsOn: null, upTo: 0, rules: {}, keys: [], done: [], later: [],
     waiting: [ASKS.honey, ASKS.card, ASKS.simple].slice(0, asks),
@@ -76,6 +76,15 @@ export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks =
     });
   };
   const rules = () => ({ rules: KINDS.map(([category, label, risk, says]) => ({ category, label, says, risk, rule: S.rules[category] ?? "ask", locked: category === "personal" })), upTo: S.upTo });
+  const FOUND = [
+    { id: "shared-secret", level: "fix", title: "Something you share may hold a password or a key", says: "It is on “Van wrap”. Take it off, and then change that password or key: somebody may have seen it already. To stop sharing, open that conversation in Talk and press Share on its board.", link: { label: "Open Talk", href: "/buzzy/talk" } },
+    { id: "standing", level: "look", title: "BeeZilla may do 2 bigger things without asking you", says: "You said yes once and for all to: Pay Honey Drops and Swap something. These reach other people or cost Honey Drops. Is that still what you want?", link: { label: "What BeeZilla may do without asking", href: "/buzzy/privacy#rules" } },
+    { id: "ways-in", level: "fine", title: "No keys, computers or servers are linked", says: "Only you can get in, by signing in.", link: { label: "Other agents", href: "/buzzy/privacy#agents" } },
+    { id: "jobs", level: "fine", title: "2 jobs run by themselves", says: "What they make waits for you as a draft. Nothing is sent by itself.", link: { label: "Open the Planner", href: "/buzzy/planner" } },
+  ];
+  S.checkedAt = checked ? at(30) : null;
+  const safety = () => ok({ checkedAt: S.checkedAt, says: S.checkedAt ? "1 thing to fix, and 1 to look at." : "", findings: S.checkedAt ? FOUND : [],
+    rhythm: S.rules.security_check === "never" ? "BeeZilla never does this by itself: you said Never." : "BeeZilla asks you about this once a month." });
   const server = {
     state: S,
     /** Set to { status, body } and every change is answered with that. */
@@ -89,6 +98,10 @@ export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks =
         if (body.mode === "open" && !body.confirm) return { status: 409, body: { ok: false, code: "confirm_needed", confirm: S.confirm, error: "Open shares your boards with everyone. Nothing is shared until you say yes.", mode: S.mode } };
         S.mode = body.mode;
         return ok({ mode: S.mode, sharing: S.mode === "open" });
+      }
+      if (p === "advocate/safety") {
+        if (method === "POST") S.checkedAt = at(0);
+        return safety();
       }
       if (p === "advocate") {
         if (method === "PUT") { Object.assign(S, body); if (body.share !== undefined) Object.assign(S, { chosen: true, paused: false }); }
