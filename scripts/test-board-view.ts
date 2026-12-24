@@ -260,7 +260,7 @@ ok("the Talk page sends the view with each turn, frozen as speech starts", () =>
     "taken first as the turn is sent, before sending changes the board");
   truthy(/boardView: boardView,/.test(talk), "and sent with the turn");
   truthy(/if \(rms > SPEECH_RMS\) \{ if \(!speechSeen\) bzSpeechHeard\(\);/.test(talk), "the recorder lane marks the first loud frame");
-  truthy(/if \(rms > 0\.02\) \{ if \(!capState\.speechSeen\) bzSpeechHeard\(\);/.test(talk), "the recogniser lane's clip too");
+  truthy(/if \(rms > SPEECH_RMS\) \{ if \(!capState\.speechSeen\) bzSpeechHeard\(\);/.test(talk), "the recogniser lane's clip too");
   truthy(/voice\.firstInterimAt = performance\.now\(\);\s*bzSpeechHeard\(\);/.test(talk), "and the recogniser's first words");
   // BZ024 keeps late words with their original draft. Exercise the actual
   // handlers: only words owned by the current draft may freeze its board view.
