@@ -140,12 +140,12 @@ test("container mode creates and reuses a private volume encryption key", () => 
 test("Compose and Quadlet map a persistent service and keep the image healthcheck", () => {
   const compose = read("container/compose.yaml");
   for (const regex of [
-    /^services:\n  beezilla:/m, /^    image: .*ghcr\.io\/gumbyender\/beezilla:latest/m,
-    /^    volumes:\n      - beezilla-data:\/var\/lib\/beezilla$/m,
-    /^    ports:\n(?:      #.*\n)*      - "127\.0\.0\.1:7331:7331"$/m,
-    /^    restart: unless-stopped$/m, /^    stop_grace_period: 45s$/m,
-    /^    healthcheck:\n      interval: 30s\n      timeout: 5s\n      start_period: 90s\n      retries: 3$/m,
-    /^volumes:\n  beezilla-data:$/m,
+    /^services:\n {2}beezilla:/m, /^ {4}image: .*ghcr\.io\/gumbyender\/beezilla:latest/m,
+    /^ {4}volumes:\n {6}- beezilla-data:\/var\/lib\/beezilla$/m,
+    /^ {4}ports:\n(?: {6}#.*\n)* {6}- "127\.0\.0\.1:7331:7331"$/m,
+    /^ {4}restart: unless-stopped$/m, /^ {4}stop_grace_period: 45s$/m,
+    /^ {4}healthcheck:\n {6}interval: 30s\n {6}timeout: 5s\n {6}start_period: 90s\n {6}retries: 3$/m,
+    /^volumes:\n {2}beezilla-data:$/m,
   ]) assert.match(compose, regex);
   assert.match(compose, /bypass UFW/);
   assert.doesNotMatch(compose, /^\s+test:/m);

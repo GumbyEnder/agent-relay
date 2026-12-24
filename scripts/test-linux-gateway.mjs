@@ -691,7 +691,7 @@ async function scriptLayer() {
         return { status: mode, json: async () => ({ ok: true, data: {} }) };
       },
       BroadcastChannel: class {
-        constructor(name) { assert.equal(name, "beezilla-connect"); listener = this; }
+        constructor(name) { assert.equal(name, "beezilla-connect"); listener = { onmessage: (event) => this.onmessage(event) }; }
         close() {}
       },
       setTimeout: () => 1, clearTimeout: () => {},

@@ -153,7 +153,7 @@ if (!existsSync(APP)) {
       // nothing. Counting rows hid exactly that.
       pins = rows.filter((r) => r && typeof r.publicKey === "string" && r.publicKey.trim() !== "").length;
     }
-  } catch {}
+  } catch { /* missing or unreadable: pins stays -1 and the check below fails */ }
   const pinDetail = `${pins >= 0 ? pins : "?"} usable of ${pinRows} row(s)`;
   check("the publisher pin file is staged", pins >= 0, pins >= 0 ? pinDetail : "missing/unreadable");
   if (allowZeroPins) {
