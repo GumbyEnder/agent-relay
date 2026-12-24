@@ -224,7 +224,7 @@ DELETE /skills/<id>
 ```
 GET /getting-started      { step, done, steps: [{ id, name }] }      PUT { step } or { done: true }
 GET /board-sharing/<board>   { world, business, link, team: n }      PUT { world?, business?, confirm: true }
-GET /privacy-notes?session=<id>   { notes: [{ id, title, body, fix?, at }] }     POST /privacy-notes/<id>/gone
+GET /privacy-notes?session=<id>   { notes: [{ id, title, body, fix, at, more? }] }     POST /privacy-notes/<id>/gone
 ```
 
 ## An outside agent on the Hive

@@ -50,7 +50,8 @@ const MESSAGES_READ = 40;
 type Env = Record<string, string | undefined>;
 const SESSION = /^[A-Za-z0-9_-]{1,80}$/;
 const iso = (v: unknown): string => {
-  const d = v ? new Date(String(v)) : null;
+  // A Date stays itself: through String() it would lose its milliseconds.
+  const d = v instanceof Date ? v : v ? new Date(String(v)) : null;
   return d && !Number.isNaN(d.getTime()) ? d.toISOString() : "";
 };
 /** The app on a person's computer, rather than the website. */

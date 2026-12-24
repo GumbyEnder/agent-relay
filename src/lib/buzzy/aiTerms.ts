@@ -60,8 +60,8 @@ export const AI_TERMS: readonly AiTerms[] = [
     host: /(^|\.)openrouter\.ai$/i,
     name: "OpenRouter",
     believe:
-      "OpenRouter passes what you write on to other AI companies, each with its own rules. As we read its guide, some of " +
-      "them may use it to train their AI, if the training setting in your OpenRouter account allows that.",
+      "As we read its guide, OpenRouter passes what you write on to other AI companies. Some of them, as we read it, may " +
+      "use it to train their AI, if the training setting in your OpenRouter account allows that.",
     makePrivate: [
       "In your OpenRouter account, open the privacy settings and turn training off. As we read its guide, it then leaves out the companies that train on what you write.",
       "As we read it, paid models and free models each have their own setting. Turn off both.",
