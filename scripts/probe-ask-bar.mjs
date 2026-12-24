@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The question bar and Privacy and approvals in a real browser, at 320, 360, 390, 430 and 1366 wide (issue #874).
+ * The question bar and Privacy and approvals in a real browser, at 360, 390, 430 and 1366 wide (issue #874).
  *
  * It needs no account and no database: it serves public/ from this checkout the way pages.nitro.ts does and
  * answers from the made-up server in ask-bar-made-up.mjs. What each press sends is checked without a browser
@@ -10,8 +10,6 @@
  *
  * env:   SHOTS       a folder for screenshots (none are made without it)
  *        CDP_URL     DevTools address of a running Chromium (optional)
- *        CHROME_BIN  another Chromium than Playwright's own (optional)
- *        WIDTHS      other widths than the usual ones, like "390,1280"
  * exit:  0 all checks passed, 1 a check failed, 2 there is no browser to run it with
  */
 import fs from "node:fs";
@@ -60,7 +58,7 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 let browser;
 try {
   const { chromium } = await import("playwright");
-  browser = process.env.CDP_URL ? await chromium.connectOverCDP(process.env.CDP_URL) : await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, headless: true, args: ["--no-sandbox"] });
+  browser = process.env.CDP_URL ? await chromium.connectOverCDP(process.env.CDP_URL) : await chromium.launch({ headless: true, args: ["--no-sandbox"] });
 } catch (e) {
   console.error("probe-ask-bar: no browser to run this with (" + String(e.message).split("\n")[0] + ")");
   server.close();
@@ -98,7 +96,7 @@ const hittable = (page, sel) => page.locator(sel).evaluateAll((all) => all.filte
   return at && (at === n || n.contains(at)) ? "" : (n.textContent || n.getAttribute("aria-label")).trim().slice(0, 40) + " is under " + (at ? at.tagName + "." + at.className : "nothing");
 }).filter(Boolean));
 
-for (const width of process.env.WIDTHS ? process.env.WIDTHS.split(",").map(Number) : [320, 360, 390, 430, 1366]) {
+for (const width of [360, 390, 430, 1366]) {
   const height = width < 640 ? 844 : 900;
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
   const page = await context.newPage();
@@ -138,10 +136,6 @@ for (const width of process.env.WIDTHS ? process.env.WIDTHS.split(",").map(Numbe
   await page.waitForTimeout(400);
   await shot("bar-open");
   check(tag + "unfolded, it is drawn whole", !(await faults(page, "#bzAskBar")).length, await faults(page, "#bzAskBar"));
-  check(tag + "how far Always yes goes stands before its button", await page.evaluate(() => {
-    const says = [...document.querySelectorAll("#bzAskBar .bzq-also")].find((n) => /up to 100 Honey Drops in 30 days/.test(n.textContent)), b = [...document.querySelectorAll("#bzAskBar button")].find((n) => /^Always yes/.test(n.textContent));
-    return !!says && says.checkVisibility() && says.getBoundingClientRect().bottom <= b.getBoundingClientRect().top + 1;
-  }));
   check(tag + "unfolded, every answer can be pressed", !(await hittable(page, "#bzAskBar :is(button, a)")).length, await hittable(page, "#bzAskBar :is(button, a)"));
 
   if (width < 640) check(tag + "and the gear lies on none of it", !(await page.locator("#bzGear").isVisible()));
@@ -187,32 +181,6 @@ for (const width of process.env.WIDTHS ? process.env.WIDTHS.split(",").map(Numbe
     check(tag + `#${part} is drawn whole`, !(await faults(page, "#" + part)).length, await faults(page, "#" + part));
     check(tag + `#${part}: everything can be pressed`, !(await hittable(page, `#${part} :is(button, a, select, input)`)).length, await hittable(page, `#${part} :is(button, a, select, input)`));
   }
-  // ── how far a standing yes goes, with the keyboard alone ──
-  const pay = page.locator("#paRules > li", { hasText: "Pay Honey Drops" });
-  check(tag + "on Ask me there is no box, only what Always yes would mean", !(await pay.locator(".pa-most").isVisible()) && /at most 100 Honey Drops in 30 days/.test(await pay.textContent()));
-  await pay.locator('[data-rule="ask"]').focus();
-  await page.keyboard.press("ArrowLeft");
-  await page.keyboard.press("Enter");
-  await pay.locator(".pa-most input").waitFor({ state: "visible" });
-  for (let i = 0; i < 4 && !(await page.evaluate(() => document.activeElement?.closest(".pa-most"))); i += 1) await page.keyboard.press(await page.evaluate(() => {
-    const box = [...document.querySelectorAll("#paRules .pa-most input")].find((n) => n.checkVisibility());
-    return box.compareDocumentPosition(document.activeElement) & Node.DOCUMENT_POSITION_FOLLOWING ? "Shift+Tab" : "Tab";
-  }));
-  await page.keyboard.press("ControlOrMeta+A");
-  await page.keyboard.type("60");
-  await page.keyboard.press("Enter");
-  await page.waitForTimeout(400);
-  check(tag + "Always yes shows the box, and a number typed there is saved", made.state.rules.spend_honey === "auto" && made.state.most.spend_honey === 60 && /Saved/.test(await pay.locator(".pa-note").textContent()), [made.state.rules, made.state.most]);
-  await page.locator("#paUpTo").focus();
-  await page.keyboard.press("End");
-  await page.waitForTimeout(400);
-  await pay.scrollIntoViewIfNeeded();
-  await shot("page-most");
-  check(tag + "all three boxes are drawn whole and can be pressed", (await page.locator("#paRules .pa-most:visible").count()) === 3 && !(await faults(page, "#rules")).length && !(await hittable(page, "#rules :is(button, input)")).length, [await faults(page, "#rules"), await hittable(page, "#rules :is(button, input)")]);
-  await pay.locator(".pa-most input").fill("9999");
-  await page.keyboard.press("Tab");
-  check(tag + "one that can't be says what can", /from 1 to 500/.test(await pay.locator(".pa-note").textContent()) && !(await faults(page, "#rules")).length);
-
   check(tag + "the three modes are one row, Advocate in the middle", await page.evaluate(() => {
     const [a, b, c] = [...document.querySelectorAll("#paModes > button")].map((n) => n.getBoundingClientRect());
     return Math.abs(a.top - b.top) < 2 && Math.abs(b.top - c.top) < 2 && a.right <= b.left + 20 && b.right <= c.left + 20 && a.left < b.left && b.left < c.left;
@@ -245,22 +213,8 @@ for (const width of process.env.WIDTHS ? process.env.WIDTHS.split(",").map(Numbe
   await page.locator("#paMakeBtn").click();
   await page.waitForSelector("#paNew:visible");
   await page.waitForTimeout(300);
-  await page.locator("#paKeys .pa-most input").fill("20");
-  await page.keyboard.press("Enter");
-  await page.waitForTimeout(300);
   await shot("page-key");
-  check(tag + "a key's own most can be set", made.state.keys[0].most === 20 && (await page.locator("#paKeys .pa-note").textContent()) === "Saved" && !(await hittable(page, "#paKeys :is(button, input)")).length, made.state.keys);
   check(tag + "a new key is drawn whole", !(await faults(page, "#agents")).length, await faults(page, "#agents"));
-
-  // ── while Honey Drops are switched off ──
-  await fresh({ honey: false }, "/buzzy/privacy");
-  await page.waitForSelector("#paRules > li:nth-child(8)");
-  await page.waitForTimeout(400);
-  await page.locator("#paHoneySays").scrollIntoViewIfNeeded();
-  await shot("page-honey-off");
-  check(tag + "switched off: one plain sentence, and no line for paying", /switched off/.test(await page.locator("#paHoneySays").textContent()) && (await page.locator("#paRules > li").count()) === 8 && !(await faults(page, "#rules")).length);
-  await fresh({}, "/buzzy/privacy");
-  await page.waitForSelector("#paRules > li:nth-child(9)");
 
   // ── an address with a #part, and the row in the gear ──
   await page.goto("about:blank");

@@ -170,12 +170,9 @@
     if (a.remembers) d.appendChild(el("p", "bzq-also", ALSO));
 
     var more = el("div", "bzq-acts");
-    var always = !a.remembers && a.risk < 10 && a.category !== "personal";
-    // How far it would go, with its number (approvals.ts): read before the button, not found out after.
-    if (always && a.alwaysSays) d.appendChild(el("p", "bzq-also", a.alwaysSays));
     if (a.remembers) more.appendChild(button("soft", "Just this once", function () { pick("once"); }));
     // Something about their private life is asked every time (docs/beezilla/HIVE.md).
-    else if (always) more.appendChild(button("soft", "Always yes to this kind", function () { pick("always"); }));
+    else if (a.risk < 10 && a.category !== "personal") more.appendChild(button("soft", "Always yes to this kind", function () { pick("always"); }));
     var talkLink = el("a", "bzq-btn soft", "Talk about it");
     talkLink.href = "/buzzy/talk?ask=" + encodeURIComponent(a.id);
     more.appendChild(talkLink);
@@ -217,7 +214,7 @@
     return {
       mood: a.status === "failed" ? "trouble" : no ? "idle" : "listening",
       text: a.outcome || (a.status === "failed" ? "That didn't work this time." : no ? "OK, BeeZilla won't." : "OK, BeeZilla is on it."),
-      rule: !rule || rule.rule !== "auto" ? "" : rule.limit ? "From now on BeeZilla may " + rule.limit.says + " without asking." : "From now on BeeZilla does this kind without asking.",
+      rule: rule && rule.rule === "auto" ? "From now on BeeZilla does this kind without asking." : "",
     };
   }
   /** Tell every list of questions on the page (this bar, Privacy and approvals) to look again. */

@@ -10,7 +10,7 @@
  *   - the person, signed in on the website;
  *   - a computer they linked (bzd1.…, cloudSyncCloud.ts), so that the BeeZilla app on it can take part;
  *   - another AI agent of theirs, with a key they made for it (hk1.…, hiveAgentKeys.ts).
- * With either key these four things are all there is to ask for here. An agent's key also has a most of its own.
+ * With either key these four things are all there is to ask for here.
  *
  *   POST /api/buzzy/hive/counter/passes   { blinded }          { signed, left }
  *                                         { for: "report", blinded }  the pass a report costs: one a day, two a week
@@ -27,7 +27,7 @@
  */
 import { boardOps } from "@/lib/board-server";
 import type { Sql } from "@/lib/db";
-import { counterHere, drawHoney, firstHoney, honeyIn, passesLeft } from "@/lib/hive/public";
+import { counterHere, firstHoney, honeyIn, oneEach, onlySoMany, passesLeft } from "@/lib/hive/public";
 import { isLocalRuntime } from "./cloudSync";
 import { DEVICE_KEY_PREFIX, deviceOf } from "./cloudSyncCloud";
 import { notFound, reply, said, wrongMethod, type Reply } from "./door";
@@ -47,18 +47,22 @@ export interface CounterRequest {
 }
 
 const POSTS: readonly string[] = ["passes", "draw", "bank"];
+/**
+ * An account's requests go one after the other: they all need its one wallet, and a hundred at once would each hold one of
+ * the website's few database connections while they wait for it. And of everybody's together only two at a time.
+ */
+const perAccount = oneEach(8), atOnce = onlySoMany(2, 100);
 
 /** The account behind a request, or why not. A key counts alone: a wrong one isn't made good by a session next to it. */
-async function whoAsks(sql: Sql, req: CounterRequest): Promise<{ userId: string; agentKey?: { id: string; most: number } } | Reply> {
+async function whoAsks(sql: Sql, req: CounterRequest): Promise<{ userId: string } | Reply> {
   const key = /^Bearer\s+(\S+)$/i.exec(req.authorization ?? "")?.[1] ?? "";
   const computer = key.startsWith(DEVICE_KEY_PREFIX);
   if (!computer && !key.startsWith(HIVE_KEY_PREFIX)) {
     const userId = await req.signedIn();
     return userId ? { userId } : said(401, "signed_out", "Sign in first, or send a Hive key.");
   }
-  const agent = computer ? null : await accountOfKey(sql, key);
-  const found = computer ? await deviceOf(sql, key) : agent;
-  if (found && !(await boardOps.isUserDisabled(found.userId))) return { userId: found.userId, ...(agent ? { agentKey: { id: agent.keyId, most: agent.most } } : {}) };
+  const found = computer ? await deviceOf(sql, key) : await accountOfKey(sql, key);
+  if (found && !(await boardOps.isUserDisabled(found.userId))) return { userId: found.userId };
   return computer
     ? said(401, "unlinked", "This computer isn't linked (or was unlinked on the website).")
     : said(401, "bad_key", "That Hive key doesn't work. It may have been removed: make a new one in BeeZilla's settings.");
@@ -71,15 +75,18 @@ export async function hiveCounter(sql: Sql, req: CounterRequest): Promise<Reply>
   if (req.method !== method) return wrongMethod(method);
   const who = await whoAsks(sql, req);
   if ("status" in who) return who;
-  const { userId } = who;
-  if (req.what !== "bank" && (await readMode(sql, userId)).mode === "lockdown") {
-    return said(403, "lockdown", "Lockdown is on, so nothing goes to the Hive. Honey Drops can still be put back.");
-  }
+  // Read before it stands in line: a slow sender holds nobody up.
   const body = await req.body();
   if (!body) return said(400, "bad_body", "That couldn't be read.");
+  return (await perAccount(who.userId, () => atOnce(() => served(sql, who.userId, req.what, body))))
+    ?? said(503, "busy", "The counter is very busy. Try again in a moment.");
+}
+async function served(sql: Sql, userId: string, what: string, body: Record<string, unknown>): Promise<Reply> {
+  if (what !== "bank" && (await readMode(sql, userId)).mode === "lockdown") {
+    return said(403, "lockdown", "Lockdown is on, so nothing goes to the Hive. Honey Drops can still be put back.");
+  }
   // The first time an account comes here is when it joins. Given once, however often it is asked for.
   await firstHoney(sql, userId);
-  if (req.what === "wallet") return reply(200, { ok: true, honey: await honeyIn(sql, userId), passesLeft: await passesLeft(sql, userId) });
-  if (req.what === "draw" && who.agentKey) return drawHoney(sql, userId, body, who.agentKey);
-  return counterHere(sql, userId)(req.what as "passes" | "draw" | "bank", body);
+  if (what === "wallet") return reply(200, { ok: true, honey: await honeyIn(sql, userId), passesLeft: await passesLeft(sql, userId) });
+  return counterHere(sql, userId)(what as "passes" | "draw" | "bank", body);
 }

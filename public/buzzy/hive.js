@@ -286,9 +286,10 @@
     if (has !== null) {
       if (!honey.firstChild) add(honey, icon("drop"), el("span"));
       // All that is theirs. What was earned or came back as change reaches the wallet a little later (hiveSide.ts says why).
-      var held = num(S.hive.honey.held);
-      put(honey.lastChild, drops(has + held));
-      honey.title = "Your Honey Drops." + (held ? " " + held + " of them " + (held === 1 ? "is" : "are") + " still on the way to your wallet." : "");
+      // What they said yes to paying is still in the wallet, and no longer free to give.
+      var held = num(S.hive.honey.held), promised = Math.min(num(S.hive.honey.promised), has + held);
+      put(honey.lastChild, drops(has + held - promised));
+      honey.title = "Your Honey Drops." + (held ? " " + held + " of them " + (held === 1 ? "is" : "are") + " still on the way to your wallet." : "") + (promised ? " Another " + promised + " are set aside for what you said yes to." : "");
     }
   }
   function busy(b, words) { b.disabled = true; b.setAttribute("data-was", b.textContent); if (words) (b.lastChild || b).textContent = words; }
@@ -890,6 +891,22 @@
     b.refresh = function () { var now = clusters().filter(function (x) { return x.goal.id === id; })[0]; if (now) showGoal(b, now); };
     showGoal(b, c);
   }
+  /** Where something they got can be read: a skill opens right here, a recipe in Talk. */
+  function opener(link) {
+    var href = link ? str(link.href) : "", skill = /^\/buzzy\/hive#skill-([\w-]+)$/.exec(href);
+    if (!skill && !/^\/buzzy\/talk\?recipe=[\w-]+$/.test(href)) return null;
+    if (skill) return button(str(link.label), "alt hv-open", function (b) { openSkill(skill[1], b); });
+    var a = el("a", "btn alt hv-open", str(link.label));
+    a.href = href;
+    return a;
+  }
+  /** /buzzy/hive#skill-<id>, once: a link in Talk to something BeeZilla got. */
+  function fromAddress() {
+    var at = window.location, id = at ? /^#skill-([\w-]+)$/.exec(at.hash) : null;
+    if (!id || !alive() || !/^\/buzzy\/hive\/?$/.test(at.pathname)) return;
+    try { history.replaceState(history.state, "", "/buzzy/hive"); } catch (_) { /* best effort */ }
+    openSkill(id[1], root);
+  }
   function part(name, words) { return words ? add(el("div", "hv-part"), el("h3", "", name), el("p", "", words)) : null; }
   function showGoal(b, c) {
     var g = c.goal, w = goalWords(g, c.talks.filter(going).length), print = JSON.stringify([g, c.talks.map(talkPrint)]);
@@ -898,7 +915,7 @@
     var held = b.body.contains(document.activeElement) && document.activeElement !== b.body;
     put(b.title, str(g.title));
     add(clear(b.body), add(el("p", "hv-kind"), el("b", "", sideWord(g)), add(el("span", "hv-state"), icon(w[1]), el("span", "", w[0]))),
-      part("What came of it", str(g.outcome)),
+      part("What came of it", str(g.outcome)), opener(g.got),
       part(g.up ? "What others see" : "What it says", str(g.body)),
       part("Why", str(g.why)),
       part("The price", limitWords(g)));
@@ -1141,7 +1158,9 @@
       return;
     }
     match(box, S.skills, function (s) { return s.id; }, function (s) {
-      var n = el("div", "hv-skill"), open = el("div", "hv-skill-open"), sw = button("", "alt hv-onoff", function (b) { turn(S.skills.filter(function (x) { return x.id === s.id; })[0] || s, b); });
+      // A finished piece is there to be read. On or off means nothing for it: BeeZilla never works by it.
+      var n = el("div", "hv-skill"), open = el("div", "hv-skill-open"), sw = s.kind === "work" ? button("Read it", "alt hv-onoff", function (b) { openSkill(s.id, b); })
+        : button("", "alt hv-onoff", function (b) { turn(S.skills.filter(function (x) { return x.id === s.id; })[0] || s, b); });
       add(open, el("b"), el("span", "hv-skill-about"), el("span", "hv-skill-facts"));
       open.setAttribute("aria-haspopup", "dialog");
       pressable(open, function () { openSkill(s.id, open); });
@@ -1151,8 +1170,9 @@
       put(o.children[0], str(s.title));
       put(o.children[1], str(s.about));
       put(o.children[2], skillFacts(s));
-      n.classList.toggle("is-off", !s.active);
-      if (!sw.disabled) paintSwitch(sw, s);
+      n.classList.toggle("is-off", !s.active && s.kind !== "work");
+      if (s.kind === "work") sw.setAttribute("aria-label", "Read “" + str(s.title) + "”");
+      else if (!sw.disabled) paintSwitch(sw, s);
       drag(n, s.title, str(s.about) + "\n\n" + skillFacts(s));
     });
   }
@@ -1188,10 +1208,15 @@
         if (str(k.about)) b.body.appendChild(el("p", "hv-lead", str(k.about)));
         b.body.appendChild(el("p", "hv-small", skillFacts(k)));
         if (care.length) add(b.body, add(el("div", "hv-care"), el("b", "", "Good to know"), el("p", "", care.join(" "))));
-        b.body.appendChild(reading(str(k.body), str(k.title)));
+        var piece = k.kind === "work", drawing = piece && DRAWING.test(str(k.body)) ? "data:image/svg+xml;charset=utf-8," + encodeURIComponent(str(k.body)) : "";
+        b.body.appendChild(drawing ? picture(drawing, k) : reading(str(k.body), str(k.title)));
         b.foot.hidden = false;
-        clear(b.foot).appendChild(button("Remove this skill", "alt", function () {
-          askTwice(b.foot, "Remove “" + str(k.title) + "” for good? Turning it off keeps it.", "Remove it", "Keep it", function () {
+        clear(b.foot);
+        // A finished piece was got to be used: its words go to the clipboard, a drawing to a file.
+        if (drawing) b.foot.appendChild(saving(drawing, str(k.title)));
+        else if (piece) b.foot.appendChild(button("Copy it", "", function (x) { copyWords(str(k.body), x, b.body.querySelector(".hv-read")); }));
+        b.foot.appendChild(button(piece ? "Remove it" : "Remove this skill", "alt", function () {
+          askTwice(b.foot, "Remove “" + str(k.title) + "” for good?" + (k.kind === "work" ? "" : " Turning it off keeps it."), "Remove it", "Keep it", function () {
             return call("DELETE", "skills/" + enc(id)).then(function (x) {
               if (x.ok && alive()) { S.skills = list(S.skills).filter(function (y) { return y.id !== id; }); if (BOX === b) closeBox(); paintSkills(); load().then(plan); }
               return x;
@@ -1201,6 +1226,32 @@
       });
     }
     read();
+  }
+  var DRAWING = /^\s*(?:<\?xml[^>]{0,200}>\s*)?(?:<!--[^>]{0,400}>\s*)?<svg[\s>]/i;
+  /** A drawing somebody made, as a picture. In an img nothing in it can run or load anything. When it can't be shown, its words are. */
+  function picture(src, k) {
+    var box = el("div", "hv-read is-picture"), img = el("img");
+    img.alt = str(k.title);
+    img.addEventListener("error", function () { if (box.parentNode) box.parentNode.replaceChild(reading(str(k.body), str(k.title)), box); });
+    img.src = src;
+    return add(box, img);
+  }
+  function saving(src, title) {
+    var a = el("a", "btn", "Save it");
+    a.href = src;
+    a.setAttribute("download", (title.replace(/[^\p{L}\p{N} ._-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60) || "Drawing") + ".svg");
+    return a;
+  }
+  /** Where the browser has no clipboard, or doesn't let the page use it, the words are marked, so that copying them is one step. */
+  function copyWords(words, b, box) {
+    function said(t, ms) { put(b, t); setTimeout(function () { if (b.isConnected) put(b, "Copy it"); }, ms); }
+    function byHand() {
+      var all = box && document.createRange && window.getSelection ? document.createRange() : null;
+      if (all) { all.selectNodeContents(box); window.getSelection().removeAllRanges(); window.getSelection().addRange(all); }
+      said(all ? "Marked: copy it now" : "Mark the words and copy them", 6000);
+    }
+    if (!navigator.clipboard || !navigator.clipboard.writeText) return byHand();
+    navigator.clipboard.writeText(words).then(function () { said("Copied", 2500); }, byHand);
   }
   /** A skill's own words, with its headings and lists as such. Text goes in as text: links stay words, nothing in it can run. */
   function reading(words, title) {
@@ -1233,7 +1284,7 @@
     if (sec.hidden) return;
     $("hvLatelyH").hidden = $("hvDid").hidden = !did.length;
     match($("hvDid"), S.allDid ? did : did.slice(0, LATELY), function (d) { return str(d.at) + str(d.says); }, function (d) {
-      return drag(add(el("li"), el("p", "", str(d.says)), el("span")), "What BeeZilla did", str(d.says));
+      return drag(add(el("li"), el("p", "", str(d.says)), el("span"), opener(d.link)), "What BeeZilla did", str(d.says));
     }, function (n, d) { put(n.children[1], whenWords(d.at)); });
     var rest = did.length > LATELY && !S.allDid;
     if (rest && !more) { more = button("Show more", "link hv-more-did", function () { S.allDid = true; paintLately(); }); sec.insertBefore(more, line); }
@@ -1269,7 +1320,7 @@
   function tellAsks() { telling = true; try { window.dispatchEvent(new CustomEvent("bz:asks")); } catch { /* old browsers */ } telling = false; }
   function asksChanged() { if (!alive()) stop(); else if (!telling) load().then(plan); }
   function modeChanged() { if (!alive()) stop(); else load().then(plan); }
-  function left() { if (!alive()) stop(); }
+  function left() { if (!alive()) stop(); else fromAddress(); }
   function stop() {
     clearTimeout(timer);
     clearTimeout(noteTimer);
@@ -1288,5 +1339,5 @@
   window.addEventListener("bz:privacy", modeChanged);
   window.addEventListener("bz:asks", asksChanged);
   window.addEventListener("bz:page", left);
-  load().then(plan);
+  load().then(plan).then(fromAddress);
 })();

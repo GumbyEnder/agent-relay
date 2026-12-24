@@ -12,27 +12,22 @@ const KINDS = [
   ["take_free", "Take in something free", "3", "BeeZilla brings in something free from the Hive or the web, and checks it before using it."],
   ["offer", "Offer what you're good at", "5", "BeeZilla says on the Hive what you're good at, and hands it over for the price you set."],
   ["do_work", "Do a piece of work for someone", "5", "BeeZilla does a piece of work for someone on the Hive, with your AI."],
-  ["spend_honey", "Pay Honey Drops", "4–7", "BeeZilla pays for something with your Honey Drops. The more it costs, the higher the risk."],
+  ["spend_honey", "Pay Honey Drops", "4–7", "BeeZilla pays for something with your Honey Drops. Always yes covers 50 at once and 100 in 30 days."],
   ["swap", "Swap something", "6", "BeeZilla gives something of yours for something of theirs."],
 ];
 // Asked every time, whatever somebody says: listed again on the day something asks about it.
 const PERSONAL = ["personal", "Anything about your private life", "10", "Your health, family, faith, politics or home: BeeZilla asks about these every time."];
-// Paying, and what is only listed the day something asks about it: "fine up to" never covers those.
-const OWN = new Set(["spend_honey", "share_board", "send_file", "personal"]);
-/** How far a standing yes goes in thirty days (MOSTS in approvals.ts): to start with, at most, and in words. */
-const MOSTS = { spend_honey: [100, 500, "Honey Drops", (n) => `pay up to ${n} Honey Drops in 30 days`], offer: [10, 100, "offers", (n) => `offer up to ${n} things in 30 days`], swap: [5, 100, "swaps", (n) => `swap up to ${n} things in 30 days`] };
-const always = (category, n) => `Always yes lets BeeZilla ${MOSTS[category][3](n)} without asking, this one included. Past that it asks again. You can change the number in Privacy and approvals.`;
 const at = (hours) => new Date(Date.UTC(2026, 11, 24, 9) - hours * 3_600_000).toISOString();
 const ask = (n, more) => ({
   id: "ask_" + String(n).padStart(24, "0"), category: "look", kind: "Look on the Hive", risk: 2, riskWord: "almost harmless", riskSays: "the Hive sees what BeeZilla looks for, but not who is asking",
   title: "Shall I look for a better way to write your invoices?", why: "You wrote four this week, and each took about twenty minutes.",
-  leaves: [], honey: 0, honeySays: "", yes: "Yes", no: "No thanks", remembers: true, alwaysSays: "", status: "waiting", by: null, outcome: "", createdAt: at(n), decidedAt: null, ...more,
+  leaves: [], honey: 0, honeySays: "", yes: "Yes", no: "No thanks", remembers: true, status: "waiting", by: null, outcome: "", createdAt: at(n), decidedAt: null, ...more,
 });
 export const ASKS = {
   simple: ask(1, {}),
   honey: ask(2, {
     category: "spend_honey", kind: "Pay Honey Drops", risk: 5, riskWord: "some risk", riskSays: "your Honey Drops go to a stranger, for something you haven't tried yet", title: "Pay 40 Honey Drops for a ready-made invoice template?",
-    why: "It does what you spend an hour on each week. Three people used it, and all three kept it.", honey: 40, honeySays: "Honey Drops are BeeZilla's own credits, not money. You have 95.", yes: "Pay 40", remembers: false, alwaysSays: always("spend_honey", 100),
+    why: "It does what you spend an hour on each week. Three people used it, and all three kept it.", honey: 40, honeySays: "Honey Drops are BeeZilla's own credits, not money. You have 95.", yes: "Pay 40", remembers: false,
     leaves: [{ label: "What I would answer them", text: "Yes, 40 Honey Drops is fine. We would use it for small jobs: a few lines each, with tax.\nCan it add a due date?" }],
   }),
   card: ask(3, {
@@ -45,7 +40,7 @@ export const ASKS = {
 export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks = 2, checked = false, own = false, local = false, signedOut = false, notBuilt = false, personal = false, honey = true } = {}) {
   const S = {
     honey,
-    mode: "advocate", share, chosen, calls, paused: false, renewsOn: null, planSize: null, cares: null, upTo: 0, rules: {}, most: {}, used: { spend_honey: 40 }, keys: [], done: [], later: [],
+    mode: "advocate", share, chosen, calls, paused: false, renewsOn: null, planSize: null, cares: null, upTo: 0, rules: {}, keys: [], done: [], later: [],
     waiting: [ASKS.honey, ASKS.card, ASKS.simple].slice(0, asks),
     words: {
       advocate: "BeeZilla looks for opportunities for collaboration between your account and others, to your benefit.",
@@ -87,18 +82,7 @@ export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks =
       lately: Array.from({ length: lately }, (_, i) => ({ at: at(i * 7 + 1), what: "look", says: i % 2 ? "Looked at how you write quotes, and found nothing better." : "Found two people on the Hive who plan delivery rounds the way you do." })),
     });
   };
-  const limitOf = (category) => {
-    if (!MOSTS[category]) return null;
-    const [start, top, what, says] = MOSTS[category], most = S.most[category] ?? start;
-    return { most, used: S.used[category] ?? 0, top, days: 30, what, says: says(most) };
-  };
-  const rules = () => ({
-    rules: [...KINDS, ...(personal ? [PERSONAL] : [])].filter(([category]) => S.honey || category !== "spend_honey").map(([category, label, risk, says]) => ({
-      category, label, says, risk, rule: S.rules[category] ?? "ask", locked: category === "personal", own: OWN.has(category), limit: limitOf(category),
-    })),
-    upTo: S.upTo,
-    honeySays: S.honey ? "Whatever you choose here, at most 100 Honey Drops can go to the Hive in a day, and 500 in 30 days." : "Honey Drops are switched off on the Hive for now. Everything there is free or a swap.",
-  });
+  const rules = () => ({ rules: [...KINDS, ...(personal ? [PERSONAL] : [])].map(([category, label, risk, says]) => ({ category, label, says, risk, rule: S.rules[category] ?? "ask", locked: category === "personal" })), upTo: S.upTo });
   const FOUND = [
     { id: "shared-secret", level: "fix", title: "Something you share may hold a password or a key", says: "It is on “Van wrap”. Take it off, and then change that password or key: somebody may have seen it already. To stop sharing, open that conversation in Talk and press Share on its board.", link: { label: "Open Talk", href: "/buzzy/talk" } },
     { id: "standing", level: "look", title: "BeeZilla may do 2 bigger things without asking you", says: "You said yes once and for all to: Pay Honey Drops and Swap something. These reach other people or cost Honey Drops. Is that still what you want?", link: { label: "What BeeZilla may do without asking", href: "/buzzy/privacy#rules" } },
@@ -135,16 +119,7 @@ export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks =
         const rest = p.slice("approvals/".length);
         if (rest === "") return ok({ waiting: S.waiting, done: S.done, ...rules(), scale: { says: "1 means nobody could learn anything about you from it, and 10 means it is private.", words: {} } });
         if (rest === "next") return ok({ ask: S.waiting.find((a) => !S.later.includes(a.id)) ?? null, waiting: S.waiting.length });
-        if (rest === "rules") {
-          if (body.most !== undefined) {
-            const top = MOSTS[body.category][1];
-            if (!Number.isInteger(body.most) || body.most < 1 || body.most > top) return no(400, "bad_most", `Choose a whole number from 1 to ${top}.`);
-            S.most[body.category] = body.most;
-          }
-          if (body.rule) S.rules[body.category] = body.rule;
-          if (body.upTo !== undefined) S.upTo = body.upTo;
-          return ok(rules());
-        }
+        if (rest === "rules") { if (body.category) S.rules[body.category] = body.rule; if (body.upTo !== undefined) S.upTo = body.upTo; return ok(rules()); }
         const a = S.waiting.find((x) => x.id === rest);
         if (!a) return no(409, "answered", "This was answered already.");
         if (body.answer === "later") { S.later.push(a.id); return ok({ ask: a }); }
@@ -158,15 +133,10 @@ export function madeUp({ share = 7, chosen = true, calls = 0, lately = 2, asks =
       }
       if (p.startsWith("hive/keys")) {
         if (local) return no(409, "not_here", "Keys for your other agents are made on app.example, signed in to your account.");
-        if (method === "GET") return ok({ keys: S.keys, most: 20, honey: S.honey, honeyTop: 500 });
+        if (method === "GET") return ok({ keys: S.keys, most: 20, honey: S.honey });
         if (method === "DELETE") { S.keys = S.keys.filter((k) => !p.endsWith(k.id)); return ok({}); }
-        if (method === "PUT") {
-          const k = S.keys.find((x) => p.endsWith(x.id));
-          if (!Number.isInteger(body.most) || body.most < 0 || body.most > 500) return no(400, "bad_most", "Choose a whole number from 0 to 500.");
-          return ok(Object.assign(k, { most: body.most }));
-        }
         const key = "hk1." + "made-up-key-for-the-tests-only-0000000".padEnd(39, "0") + "wxyz";
-        const made = { id: "hk_" + String(S.keys.length + 1).padStart(24, "0"), name: body.name, hint: "wxyz", createdAt: at(0), lastUsedOn: null, most: 100, used: 0 };
+        const made = { id: "hk_" + String(S.keys.length + 1).padStart(24, "0"), name: body.name, hint: "wxyz", createdAt: at(0), lastUsedOn: null };
         S.keys.push(made);
         return { status: 201, body: { ok: true, key, ...made } };
       }

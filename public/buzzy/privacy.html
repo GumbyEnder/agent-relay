@@ -102,13 +102,6 @@
     .pa-rules .pa-note { grid-column: 1 / -1; min-height: 0; margin: 0; }
     .pa-rules .pa-note:empty { display: none; }
 
-    /* How far a standing yes goes: a number in a sentence. */
-    .pa-most { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; color: #FFFFFF; }
-    .pa .pa-most input { width: 96px; padding: 0 12px; text-align: right; }
-    .pa .pa-most input[aria-invalid="true"] { border: 2px solid #FFB4AB; }
-    .pa-rules + .pa-honey { padding-top: 16px; border-top: 1px solid #262626; }
-    .pa-honey:empty { display: none; }
-
     /* ── The safety check: a word says how it stands, the bar beside it only repeats it ── */
     .pa-safe-says { margin-top: 14px !important; font-size: 18px; color: #FFFFFF; }
     .pa-safe-says b { display: block; }
@@ -130,9 +123,6 @@
     .pa-list > li:first-child { border-top: 0; }
     .pa-list time, .pa-list small { display: block; font-size: 16px; color: #BDBDBD; }
     .pa-keys > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; }
-    .pa-keys .pa-most, .pa-keys .pa-note { flex: 1 1 100%; margin-top: 0; }
-    .pa-keys .pa-note:empty { display: none; }
-    .pa-keys .pa-note { min-height: 0; }
     .pa-make { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; margin-top: 16px; }
     .pa-make > div { flex: 1 1 260px; max-width: 420px; }
     .pa-make label { display: block; margin-bottom: 6px; font-weight: 700; }
@@ -273,7 +263,6 @@
             <p class="pa-note" id="paUpToNote" role="status"></p>
           </div>
           <ul class="pa-rules" id="paRules"></ul>
-          <p class="pa-honey" id="paHoneySays"></p>
         </div>
       </section>
 
@@ -307,7 +296,7 @@
 
       <section class="pa-part" id="agents" aria-labelledby="paAgentsH">
         <h2 id="paAgentsH">Other agents</h2>
-        <p class="pa-lede">Do you use another AI agent, like Claude Code or Codex? With a key it can use the Hive for you. The key opens nothing else in your account. <span id="paKeyHoney">It can use your Honey Drops, so give it only to an agent you trust. You set how many for each key, once it is made.</span></p>
+        <p class="pa-lede">Do you use another AI agent, like Claude Code or Codex? With a key it can use the Hive for you. The key opens nothing else in your account. <span id="paKeyHoney">It can use your Honey Drops, so give it only to an agent you trust.</span></p>
         <ul class="pa-list pa-keys" id="paKeys"></ul>
         <form class="pa-make" id="paMake">
           <div><label for="paName">Which agent is it for?</label><input type="text" id="paName" maxlength="60" autocomplete="off" placeholder="Claude Code on my laptop" /></div>

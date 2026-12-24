@@ -571,6 +571,17 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/art.nitro.ts",
               },
               {
+                // The Orchestration Store's listing side (#604 / CR-50): open-source
+                // orchestration listings, signed in only, no public door. Before the
+                // wildcards below, like page shares.
+                route: "/api/buzzy/store-listings",
+                handler: "./src/lib/buzzy/storeListings.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/store-listings/**",
+                handler: "./src/lib/buzzy/storeListings.nitro.ts",
+              },
+              {
                 // Sharing a page, only after the person says yes: their own side (preview,
                 // share, turn off) and the one public address, /buzzy/p/<token>. Before
                 // the wildcards below, so the page handler never serves it.

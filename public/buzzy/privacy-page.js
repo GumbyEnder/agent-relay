@@ -7,7 +7,7 @@
  *   #rules   what needs no asking           PUT     /api/buzzy/approvals/rules
  *   #safety  the safety check               GET/POST /api/buzzy/advocate/safety (safetyCheck.ts)
  *   #did     what it did, the last answers  (the two above)
- *   #agents  keys for other agents          GET/POST/PUT/DELETE /api/buzzy/hive/keys
+ *   #agents  keys for other agents          GET/POST/DELETE /api/buzzy/hive/keys
  *
  * Every change is shown at once, saved at once, and says "Saved" beside it. When the server says no, it goes
  * back to what it was and the server's own sentence says why. Each part stands alone: one that can't be read
@@ -102,45 +102,6 @@
       b.setAttribute("aria-checked", is ? "true" : "false");
       b.tabIndex = is || (!on && b === all[0]) ? 0 : -1;
     });
-  }
-  /**
-   * "Without asking, at most [100] Honey Drops in 30 days. 40 so far." Saved like everything here: when the box
-   * is left or Enter is pressed. `of()` says how it stands now: { most, used, top, what }. `save(n)` sends it.
-   */
-  var boxes = 0;
-  function mostBox(name, least, words, of, at, save) {
-    var box = el("div", "pa-most"), id = "paMost" + (boxes += 1), field = el("input"), used = el("span", "pa-quiet");
-    var before = el("label", "", words), after = el("span", "", of().what + " in 30 days.");
-    before.setAttribute("for", id);
-    field.type = "text";
-    field.id = id;
-    after.id = id + "w";
-    field.setAttribute("inputmode", "numeric");
-    field.setAttribute("autocomplete", "off");
-    field.setAttribute("maxlength", "5");
-    field.setAttribute("aria-label", name + ": " + words);
-    field.setAttribute("aria-describedby", after.id);
-    box.appendChild(before);
-    box.appendChild(field);
-    box.appendChild(after);
-    box.appendChild(used);
-    function wrong(on) { if (on) field.setAttribute("aria-invalid", "true"); else field.removeAttribute("aria-invalid"); }
-    /** `back`: also over what stands in it, after a refusal. */
-    box.bzPaint = function (back) {
-      var now = of();
-      if (back || (document.activeElement !== field && !field.hasAttribute("aria-invalid"))) { field.value = String(now.most); wrong(false); }
-      used.textContent = Number(now.used).toLocaleString() + " so far.";
-    };
-    field.addEventListener("change", function () {
-      var n = /^\s*\d+\s*$/.test(field.value) ? Number(field.value) : NaN, now = of();
-      var ok = n >= least && n <= now.top;
-      wrong(!ok);
-      if (!ok) { note(at, "Choose a whole number from " + least + " to " + now.top + ".", true); return; }
-      note(at, "");
-      if (n !== now.most) save(n, box);
-    });
-    box.bzPaint(true);
-    return box;
   }
   /** Things a person sees can be put on the Idea Board (docs/BEEZILLA-SCREEN-RULES.md). */
   function draggable(li, title, body) {
@@ -298,6 +259,11 @@
     fill($("paDid"), $("paNoDid"), A.lately || [], function (l) {
       var li = el("li", "", l.says);
       li.appendChild(el("time", "", moment(l.at)));
+      if (l.link && /^\/buzzy\/(?:talk\?recipe=|hive#skill-)[\w-]+$/.test(l.link.href)) {
+        var open = el("a", "btn alt", l.link.label);
+        open.href = l.link.href;
+        li.appendChild(open);
+      }
       draggable(li, "BeeZilla did this", l.says);
       return li;
     });
@@ -393,21 +359,16 @@
   /** In a sentence: what "fine up to" this number lets through. */
   function upToSays(n) {
     if (!n) return "BeeZilla asks before anything, except the kinds you set to Always yes.";
-    var pays = P.rules.some(function (k) { return k.category === "spend_honey"; });
-    var never = " This never covers " + (pays ? "paying Honey Drops, " : "") + "sharing a board, handing over a file or anything about your private life.";
-    var covers = P.rules.filter(function (k) { return !k.locked && !k.own && k.rule !== "never" && lowest(k) <= n; });
-    if (!covers.length) return "None of these kinds is risk " + n + " or lower, so BeeZilla still asks." + never;
+    var covers = P.rules.filter(function (k) { return !k.locked && k.rule !== "never" && lowest(k) <= n; });
+    if (!covers.length) return "None of these kinds is risk " + n + " or lower, so BeeZilla still asks.";
     return "BeeZilla goes ahead without asking with: " + list(covers.map(function (k) {
       return k.label + (highest(k) > n ? " (only when its risk is " + n + " or lower)" : "");
-    })) + "." + never;
+    })) + ".";
   }
-  /** Does the slider's number let this kind through, at least at its lowest risk? */
-  function slides(k) { return k.rule === "ask" && !k.locked && !k.own && !!P.upTo && lowest(k) <= P.upTo; }
   /** What a kind's own answer leaves unsaid, in a few words. */
   function ruleSays(k) {
     if (k.locked) return "This can't be set to Always yes.";
-    if (k.rule === "ask" && !slides(k) && k.limit) return "Always yes would mean at most " + k.limit.most.toLocaleString() + " " + k.limit.what + " in " + k.limit.days + " days.";
-    if (!slides(k)) return "";
+    if (k.rule !== "ask" || !P.upTo || lowest(k) > P.upTo) return "";
     return highest(k) <= P.upTo ? "Goes ahead without asking now: you said risk " + P.upTo + " or lower is fine."
       : "Goes ahead without asking when its risk is " + P.upTo + " or lower.";
   }
@@ -418,7 +379,6 @@
   }
   function paintRules(ask) {
     var ul = $("paRules");
-    $("paHoneySays").textContent = P.honeySays || "";
     $("paScale").textContent = "Every kind of thing has a risk from 1 to 10. " + ((P.scale && P.scale.says) || "");
     $("paRulesIn").hidden = false;
     if (document.activeElement !== $("paUpTo")) $("paUpTo").value = String(P.upTo || 0);
@@ -431,8 +391,6 @@
       var li = ul.children[i];
       mark(li.querySelector(".pa-row"), li.querySelector('[data-rule="' + k.rule + '"]'));
       li.querySelector(".pa-covered").textContent = ruleSays(k);
-      var most = li.querySelector(".pa-most");
-      if (most) { most.hidden = k.rule !== "auto" && !slides(k); most.bzPaint(); }
     });
   }
   function ruleLine(k, ask) {
@@ -457,22 +415,20 @@
     li.appendChild(row);
     var said = el("p", "pa-note");
     said.setAttribute("role", "status");
-    function put(more) { P.rules = P.rules.map(function (x) { return x.category === k.category ? Object.assign({}, x, more) : x; }); }
-    function mine() { return P.rules.filter(function (x) { return x.category === k.category; })[0] || k; }
-    if (k.limit) what.appendChild(mostBox(k.label, 1, "Without asking, at most", function () { return mine().limit; }, said, function (n, box) {
-      putRules({ category: k.category, most: n }, said, function () { put({ limit: Object.assign({}, mine().limit, { most: n }) }); }, function () { box.bzPaint(true); });
-    }));
     li.appendChild(said);
     choices(row, function (b) {
       var rule = b.getAttribute("data-rule");
-      if (mine().rule === rule) return;
-      putRules({ category: k.category, rule: rule }, said, function () { put({ rule: rule }); });
+      var now = P.rules.filter(function (x) { return x.category === k.category; })[0];
+      if (!now || now.rule === rule) return;
+      putRules({ category: k.category, rule: rule }, said, function () {
+        P.rules = P.rules.map(function (x) { return x.category === k.category ? Object.assign({}, x, { rule: rule }) : x; });
+      });
     });
     return li;
   }
   /** Changes wait for each other, so that two quick ones can't be shown in the wrong order. */
   var line = Promise.resolve();
-  function putRules(change, at, show, refused) {
+  function putRules(change, at, show) {
     line = line.then(function () {
       var was = { rules: P.rules, upTo: P.upTo };
       show();
@@ -482,8 +438,6 @@
         var now = r.ok ? r.body : was;
         if (now.rules) P.rules = now.rules;
         if (now.upTo !== undefined) P.upTo = now.upTo;
-        if (r.ok && r.body.honeySays !== undefined) P.honeySays = r.body.honeySays;
-        if (!r.ok && refused) refused();
         if (!r.ok) $("paUpTo").value = String(P.upTo || 0);
         whenAsk(paintRules);
         if (out(r)) return;
@@ -597,14 +551,12 @@
   });
 
   // ── 7. keys for other agents ─────────────────────────────────────────────
-  var keyTop = 0;            // the most a key can be given; 0 while Honey Drops are switched off
   function loadKeys() {
     return api("GET", "hive/keys").then(function (r) {
       if (out(r)) return;
       $("paMake").hidden = !r.ok;
       if (!r.ok) { note($("paKeysNote"), why(r), true); return; }
       if (r.body.honey === false) $("paKeyHoney").textContent = "Give it only to an agent you trust.";
-      keyTop = r.body.honey === false ? 0 : r.body.honeyTop || 0;
       paintKeys(r.body.keys || []);
     });
   }
@@ -617,19 +569,6 @@
       what.appendChild(el("small", "", "Ends in " + k.hint + ". " + (k.lastUsedOn ? "Last used " + day(k.lastUsedOn) + "." : "Not used yet.")));
       li.appendChild(what);
       li.appendChild(remover(k, li));
-      if (keyTop && k.most !== undefined) {
-        var said = el("p", "pa-note");
-        said.setAttribute("role", "status");
-        li.appendChild(mostBox(k.name, 0, "It can use at most", function () { return { most: k.most, used: k.used || 0, top: keyTop, what: "Honey Drops" }; }, said, function (n, box) {
-          api("PUT", "hive/keys/" + encodeURIComponent(k.id), { most: n }).then(function (r) {
-            if (out(r)) return;
-            if (r.ok) { k.most = r.body.most; k.used = r.body.used; }
-            box.bzPaint(!r.ok);
-            note(said, r.ok ? "Saved" : why(r), !r.ok);
-          });
-        }));
-        li.appendChild(said);
-      }
       ul.appendChild(li);
     });
   }
