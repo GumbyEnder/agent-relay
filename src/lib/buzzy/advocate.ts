@@ -394,7 +394,8 @@ export async function workOf(sql: Sql, userId: string, who: Who, about = ""): Pr
     const title = privateIn(s.title).length ? "" : shorten(makeGeneral(workOnly(s.title).text, who), 100, false);
     const words = fine.map((m) => shorten(makeGeneral(m, who), about ? 400 : 220, false)).filter((m) => m.length > 8);
     if (!words.length) continue;
-    const again = fine.filter((m) => AGAIN.test(m.trim())).length;
+    // What comes first changes nothing: "Same recipe as always for the June newsletter" was told as "asked 1 time, 1 of them to change it".
+    const again = mine.slice(1).filter((m) => !privateIn(m).length && AGAIN.test(m.trim())).length;
     const made = docs.filter((d) => s.job_id && d.job_id === s.job_id && !privateIn(d.title).length);
     const have = new Set(((title + " " + words.join(" ")).toLowerCase().match(/\p{L}{4,}/gu) ?? []).map((w) => w.replace(/s$/, "")));
     const score = [...want].filter((w) => have.has(w)).length;

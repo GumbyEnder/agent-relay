@@ -1155,7 +1155,9 @@
       return;
     }
     match(box, S.skills, function (s) { return s.id; }, function (s) {
-      var n = el("div", "hv-skill"), open = el("div", "hv-skill-open"), sw = button("", "alt hv-onoff", function (b) { turn(S.skills.filter(function (x) { return x.id === s.id; })[0] || s, b); });
+      // A finished piece is there to be read. On or off means nothing for it: BeeZilla never works by it.
+      var n = el("div", "hv-skill"), open = el("div", "hv-skill-open"), sw = s.kind === "work" ? button("Read it", "alt hv-onoff", function (b) { openSkill(s.id, b); })
+        : button("", "alt hv-onoff", function (b) { turn(S.skills.filter(function (x) { return x.id === s.id; })[0] || s, b); });
       add(open, el("b"), el("span", "hv-skill-about"), el("span", "hv-skill-facts"));
       open.setAttribute("aria-haspopup", "dialog");
       pressable(open, function () { openSkill(s.id, open); });
@@ -1165,8 +1167,9 @@
       put(o.children[0], str(s.title));
       put(o.children[1], str(s.about));
       put(o.children[2], skillFacts(s));
-      n.classList.toggle("is-off", !s.active);
-      if (!sw.disabled) paintSwitch(sw, s);
+      n.classList.toggle("is-off", !s.active && s.kind !== "work");
+      if (s.kind === "work") sw.setAttribute("aria-label", "Read “" + str(s.title) + "”");
+      else if (!sw.disabled) paintSwitch(sw, s);
       drag(n, s.title, str(s.about) + "\n\n" + skillFacts(s));
     });
   }
@@ -1202,10 +1205,15 @@
         if (str(k.about)) b.body.appendChild(el("p", "hv-lead", str(k.about)));
         b.body.appendChild(el("p", "hv-small", skillFacts(k)));
         if (care.length) add(b.body, add(el("div", "hv-care"), el("b", "", "Good to know"), el("p", "", care.join(" "))));
-        b.body.appendChild(reading(str(k.body), str(k.title)));
+        var piece = k.kind === "work", drawing = piece && DRAWING.test(str(k.body)) ? "data:image/svg+xml;charset=utf-8," + encodeURIComponent(str(k.body)) : "";
+        b.body.appendChild(drawing ? picture(drawing, k) : reading(str(k.body), str(k.title)));
         b.foot.hidden = false;
-        clear(b.foot).appendChild(button("Remove this skill", "alt", function () {
-          askTwice(b.foot, "Remove “" + str(k.title) + "” for good? Turning it off keeps it.", "Remove it", "Keep it", function () {
+        clear(b.foot);
+        // A finished piece was got to be used: its words go to the clipboard, a drawing to a file.
+        if (drawing) b.foot.appendChild(saving(drawing, str(k.title)));
+        else if (piece) b.foot.appendChild(button("Copy it", "", function (x) { copyWords(str(k.body), x, b.body.querySelector(".hv-read")); }));
+        b.foot.appendChild(button(piece ? "Remove it" : "Remove this skill", "alt", function () {
+          askTwice(b.foot, "Remove “" + str(k.title) + "” for good?" + (k.kind === "work" ? "" : " Turning it off keeps it."), "Remove it", "Keep it", function () {
             return call("DELETE", "skills/" + enc(id)).then(function (x) {
               if (x.ok && alive()) { S.skills = list(S.skills).filter(function (y) { return y.id !== id; }); if (BOX === b) closeBox(); paintSkills(); load().then(plan); }
               return x;
@@ -1215,6 +1223,32 @@
       });
     }
     read();
+  }
+  var DRAWING = /^\s*(?:<\?xml[^>]{0,200}>\s*)?(?:<!--[^>]{0,400}>\s*)?<svg[\s>]/i;
+  /** A drawing somebody made, as a picture. In an img nothing in it can run or load anything. When it can't be shown, its words are. */
+  function picture(src, k) {
+    var box = el("div", "hv-read is-picture"), img = el("img");
+    img.alt = str(k.title);
+    img.addEventListener("error", function () { if (box.parentNode) box.parentNode.replaceChild(reading(str(k.body), str(k.title)), box); });
+    img.src = src;
+    return add(box, img);
+  }
+  function saving(src, title) {
+    var a = el("a", "btn", "Save it");
+    a.href = src;
+    a.setAttribute("download", (title.replace(/[^\p{L}\p{N} ._-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60) || "Drawing") + ".svg");
+    return a;
+  }
+  /** Where the browser has no clipboard, or doesn't let the page use it, the words are marked, so that copying them is one step. */
+  function copyWords(words, b, box) {
+    function said(t, ms) { put(b, t); setTimeout(function () { if (b.isConnected) put(b, "Copy it"); }, ms); }
+    function byHand() {
+      var all = box && document.createRange && window.getSelection ? document.createRange() : null;
+      if (all) { all.selectNodeContents(box); window.getSelection().removeAllRanges(); window.getSelection().addRange(all); }
+      said(all ? "Marked: copy it now" : "Mark the words and copy them", 6000);
+    }
+    if (!navigator.clipboard || !navigator.clipboard.writeText) return byHand();
+    navigator.clipboard.writeText(words).then(function () { said("Copied", 2500); }, byHand);
   }
   /** A skill's own words, with its headings and lists as such. Text goes in as text: links stay words, nothing in it can run. */
   function reading(words, title) {

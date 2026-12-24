@@ -18,6 +18,7 @@
  * And whatever else was said:
  *   - in Lockdown nothing that leaves is asked or done, and a yes to a question from before is refused;
  *   - what is private is asked every time. No standing answer covers it;
+ *   - a standing yes to paying is good for so much and no more (STANDING_HONEY). Above that they are asked again;
  *   - a yes is a yes to the words that were shown. When a kind becomes "Always yes", other questions of
  *     that kind go on waiting, because each of them shows different words.
  *
@@ -114,7 +115,7 @@ export const CATEGORIES: readonly Category[] = [
   { id: "take_free", label: "Take in something free", risk: 3, leavesHome: true, locked: false, live: true, says: "BeeZilla brings in something free from the Hive or the web, and checks it before using it.", danger: "a stranger made it, so it may be no good. BeeZilla checks it before it uses it" },
   { id: "offer", label: "Offer what you're good at", risk: 5, leavesHome: true, locked: false, live: true, says: "BeeZilla says on the Hive what you're good at, and hands it over for the price you set.", danger: "strangers read these words and can keep them. Your name isn't on them" },
   { id: "do_work", label: "Do a piece of work for someone", risk: 5, leavesHome: true, locked: false, live: true, says: "BeeZilla does a piece of work for someone on the Hive, with your AI.", danger: "it uses some of your AI, and a stranger keeps the work. Your name isn't on it" },
-  { id: "spend_honey", label: "Pay Honey Drops", risk: 4, leavesHome: true, locked: false, live: true, says: "BeeZilla pays for something with your Honey Drops. The more it costs, the higher the risk.", danger: "you pay before you have tried it, and it may help you less than it says" },
+  { id: "spend_honey", label: "Pay Honey Drops", risk: 4, leavesHome: true, locked: false, live: true, says: "BeeZilla pays for something with your Honey Drops. Always yes covers 50 at once and 100 in 30 days.", danger: "you pay before you have tried it, and it may help you less than it says" },
   { id: "swap", label: "Swap something", risk: 6, leavesHome: true, locked: false, live: true, says: "BeeZilla gives something of yours for something of theirs.", danger: "a stranger keeps something of yours, and what you get may help you less than it says" },
   { id: "share_board", label: "Share a board", risk: 7, leavesHome: true, locked: false, live: false, says: "BeeZilla lets other people see one of your boards.", danger: "other people see what is on your board" },
   { id: "send_file", label: "Hand over a file or picture", risk: 8, leavesHome: true, locked: false, live: false, says: "BeeZilla gives someone a file or picture of yours.", danger: "a stranger gets to keep your file" },
@@ -193,6 +194,20 @@ export function decide(rules: Standing["rules"], upTo: number, category: Categor
   if (rule === "never") return "refused";
   if (kindOf(category).locked) return "waiting";
   return rule === "auto" || risk <= upTo ? "approved" : "waiting";
+}
+
+/**
+ * What a standing yes covers when it costs Honey Drops: this much for one thing, and this much in thirty days, whichever way it was
+ * given (Always yes, or "fine up to"). Without a number, one stranger with something that fits and is dear could empty a wallet in a
+ * minute. Not the owner's numbers: he hasn't named any (docs/beezilla/HIVE.md, "Still open").
+ */
+export const STANDING_HONEY = { once: 50, month: 100 } as const;
+async function overStanding(sql: Sql, userId: string, honey: number): Promise<boolean> {
+  if (honey > STANDING_HONEY.once) return true;
+  const [paid] = await sql<{ n: number }>`
+    SELECT COALESCE(sum(honey), 0) AS n FROM buzzy_approvals
+    WHERE user_id = ${userId} AND category = 'spend_honey' AND decided_by = 'rule' AND status IN ('approved', 'done') AND created_at > now() - interval '30 days'`;
+  return Number(paid!.n) + honey > STANDING_HONEY.month;
 }
 
 /** One line of the list under Settings. */
@@ -431,9 +446,10 @@ export async function askFirst(sql: Sql, userId: string, ask: NewAsk): Promise<{
     if (same) return { state: "waiting", id: same.id };
     const { rules, upTo } = await standingAnswers(sql, userId);
     const standing = decide(rules, upTo, q.category, q.risk);
-    const state = standing === "approved" && ask.each ? "waiting" : standing;
+    const over = standing === "approved" && q.category === "spend_honey" && (await overStanding(sql, userId, q.honey));
+    const state = standing === "approved" && (ask.each || over) ? "waiting" : standing;
     if (state === "refused") return { state, id: await refuse(sql, userId, q) };
-    const row = await write(sql, userId, q, state);
+    const row = await write(sql, userId, over ? { ...q, why: shorten(q.why, 850) + `\n\nYou let me pay by myself up to ${STANDING_HONEY.once} Honey Drops at once and ${STANDING_HONEY.month} in 30 days. This goes over it, so I'm asking.` } : q, state);
     if (!row) continue; // Somebody asked the very same thing a moment ago: find that one.
     if (state === "approved") await carryOut(sql, userId, row);
     else await makeRoom(sql, userId, row.id);

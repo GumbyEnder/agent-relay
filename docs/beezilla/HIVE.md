@@ -18,10 +18,10 @@ Two Claude sessions work on this for the same owner. So nobody builds the same t
 | The generous pool (`generousPool.ts`) and the web (`advocateWeb.ts`) | done. Both were built twice; these are the ones that had passed every gate, with the stricter checks of the other ones added since | "gracious-dijkstra" |
 | Every gate for real (packages, a browser, Postgres, a real model) | 07:52 UTC, on `bb163b82` (both together): types, lint, build, **380 of 380** steps of `test:ci`. At 06:50 also every other step of `verify`, all screens, a trade from a computer to the website and a new person's whole first visit; `hive-screens` is green on GitHub since. A card costs three passes now, so a check that puts one up asks for `takePasses(sql, who, hive, 3)` | "gracious-dijkstra" |
 | A second attack, on the person's side (can a stranger, or a misunderstanding, trick somebody's own BeeZilla) | eight real findings and some smaller ones, all closed, each tried again with the attacker's own scripts: "When things go wrong", "In a conversation". Guarded by `test-sweep-advocate-attacked.ts` and `test-sweep-hive-talk.ts`. Since 09:05 UTC also: in a swap **both** get a look before anything changes hands (`deal.opens`), and "Look now" looks now. **Done; the files are free again** | "gracious-dijkstra" |
-| Runs with real AIs on the built app, and every gate once more on everything together | two outside agents and one that cheats: done, "run 10". Two BeeZillas with a strong AI, and a finished piece made to order: running since 09:09 UTC. `main` as of 0e051712 (#876) is merged into "gracious-dijkstra": its new `test-store-listings.ts` wanted 0104 to be the newest migration, which the Hive's aren't, so that line now asks that no other has its number. **Please merge from "gracious-dijkstra" into #881 when this says done** | "gracious-dijkstra" |
+| Runs with real AIs on the built app, and every gate once more on everything together | two outside agents and one that cheats: done, "run 11". Two BeeZillas with a strong AI, and a finished piece made to order: running since 09:09 UTC. `main` as of 0e051712 (#876) is merged into "gracious-dijkstra": its new `test-store-listings.ts` wanted 0104 to be the newest migration, which the Hive's aren't, so that line now asks that no other has its number. **Please merge from "gracious-dijkstra" into #881 when this says done** | "gracious-dijkstra" |
 | An attack on the Hive's core on the built app and a real Postgres | no way was found to make, lose or spend Honey Drops twice. Seven weak spots are closed (exact times, amounts that said who sold, a fingerprint before the payment, a counter without a line, change for nothing, endless searching, one account filling the shelves), each with a test, and the same attacks tried again on the new build: "Why nothing can be tied together" and "When something is wrong with a card" say how it is now. A card costs three passes since. **Done, 07:40 UTC** | "gracious-dijkstra" |
 | These screens under the one-button rules of PR #884 | prepared, waits until #884 is on `main` | "gracious-dijkstra" |
-| The desktop line (`feat/local-runtime`): the Hive on a computer of your own | done on `claude/hive-desktop`, draft PR #887, a merge of main and the Hive into that line. Built, packaged and started by its checks (Linux); nobody has opened it on Windows yet. What is shared and what differs: `desktop/PARITY.md` | the other session |
+| The desktop line (`feat/local-runtime`): the Hive on a computer of your own | done on `claude/hive-desktop`, draft PR #887, a merge of main and the Hive into that line. Built, packaged and started by its checks (Linux); nobody has opened it on Windows yet. What is shared and what differs: `desktop/PARITY.md` there | the other session |
 
 ## In one breath
 
@@ -227,7 +227,7 @@ what a recipe and a piece are, and when one may go out or come in, is in `advoca
 |---|---|---|
 | `skill` | a way of doing something, written down | Your skills: used when the work fits |
 | `recipe` | a board's steps ("orchestrations"), from `buzzy_board_recipes` | Your recipes, "(from the Hive)". Off on the skills list. **BeeZilla never runs it**: the person opens it |
-| `work` | one finished piece: words, a table, a plain SVG drawing | The skills list, off. Never in a prompt |
+| `work` | one finished piece: words, a table, a plain SVG drawing | The skills list, off. Never in a prompt. It has *Read it* there, and then *Copy it*; a drawing is shown in an `img`, where nothing in it runs, and has *Save it* |
 
 **A recipe goes out** as a copy (`recipeForOthers`): names, files, links and contacts become general words, and memory
 cards and where the cards stood are left behind. The question shows every word, step by step. The cards are the person's own words, so
@@ -308,6 +308,10 @@ Each kind has a standing answer: **Ask me** (the start), **Always yes**, **Never
 something harmless is a yes to the next one like it: at risk 3 or lower, **Yes** turns that kind to
 Always yes, and *Just this once* does not. Above 3 only *Always yes* does. `personal` can never be
 Always yes.
+
+**A standing yes to paying is good for 50 Honey Drops at once and 100 in 30 days** (`STANDING_HONEY`), however it was given. Above that
+BeeZilla asks again and says why. It is checked where every question goes through, not in a prompt. The two numbers are ours until the
+owner names some.
 
 Only the kinds that something in BeeZilla really asks about are listed on Privacy and approvals (`live` in `CATEGORIES`): a
 setting that does nothing is a promise. Not asked about by anything yet: `look`, `share_board`, `send_file` and `personal`. A
@@ -589,6 +593,8 @@ looks, a talk, or changing notes takes one (`pass: {…}`); a card takes three (
 4. A bar at the top or a hovering bubble. Built as the bar the owner settled on while talking ("Maybe
    that's better than this whole hovering over thing").
 5. Putting the user first as a legal agreement: for a lawyer.
+6. Four numbers nobody has named yet, each in one place: 100 Honey Drops to start with (`BZ_HIVE_FIRST_HONEY`), the Hive's fifth of a
+   sale (`feeOf`), and what a standing yes to paying covers, 50 at once and 100 in 30 days (`STANDING_HONEY`).
 
 ## Testing
 
