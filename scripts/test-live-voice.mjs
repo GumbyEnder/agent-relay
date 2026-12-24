@@ -104,6 +104,9 @@ await test("a cough or a door over the reply: it carries on", async () => {
   c.live.playing(true);
   await c.quiet(1200); await c.speak(320); await c.quiet(500);
   assert.deepEqual(c.log, ["volume:0.25", "volume:1"]);
+  // The next word doesn't have to be louder for it, even when the reply is a long one.
+  await c.speak(320, 0.04); await c.quiet(500);
+  assert.equal(c.clips.length, 2, "a quieter word after the door is still heard");
   const click = talk([]);
   await click.speak(120); await click.quiet(600);
   assert.equal(click.clips.length, 0, "a click is never transcribed");
@@ -203,6 +206,9 @@ await test("a noise that never stops is given up on within seconds, and an open 
   d.live.playing(true);
   await d.sound(1000, 0.03);
   assert.ok(!d.live.state().held, `${d.log}`);
+  // It stops while BeeZilla talks: the bar comes down again without waiting for the reply to end.
+  await d.quiet(3000);
+  assert.ok(d.live.state().threshold < 0.03, `${d.live.state().threshold}`);
   // Words after five seconds without a pause are words, not noise.
   const e = talk(["I was thinking that", "I was thinking that we need a flyer."]);
   await e.speak(9000); await e.quiet(700);

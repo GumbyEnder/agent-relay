@@ -274,8 +274,8 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
   .gs-three .gs-go { min-width: 8.5rem; }
 }
 @media (max-width: 350px) {
-  /* Nearly to the edges of the page, and closer together: in the fallback font "You decide" is 9px wider, and the others were 34px then. */
-  #bzStart .gs-steps { margin-inline: -.9rem; --bz-chain-gap: 2px; }
+  /* To the edges of the page, with a thinner gap: “You decide” leaves the six beside it 36px each. */
+  #bzStart .gs-steps { margin-inline: -1rem; --bz-chain-gap: 2px; }
   #bzStart .gs-steps > button.is-now { padding-inline: calc(var(--bz-tip) + 2px); }
 }
 @media (prefers-reduced-motion: no-preference) {
