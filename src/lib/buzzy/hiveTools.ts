@@ -114,6 +114,7 @@ export const USE_THE_HIVE_TOOL = {
       properties: {
         action: { type: "string", enum: ["find", "offer", "status", "answer"] },
         what: { type: "string", description: "For find and offer: what it is about, in general words, without names or anything private." },
+        piece: { type: "boolean", description: "For find: true only when they want one finished piece made for them (a text, a table, a simple drawing) instead of a way to do it." },
         which: { type: "string", description: "For answer: the title of the question they answered." },
         yes_or_no: { type: "string", enum: ["yes", "no"], description: "For answer: what they said." },
       },
@@ -181,15 +182,17 @@ function questionBlock(asks: readonly Ask[]): string {
 
 export async function doTheHive(
   sql: Sql, userId: string,
-  args: { action?: unknown; what?: unknown; which?: unknown; yes_or_no?: unknown },
+  args: { action?: unknown; what?: unknown; piece?: unknown; which?: unknown; yes_or_no?: unknown },
   turn: { message: string; lastReply?: string | null; lockdown?: boolean },
   does: HiveDoes = hiveDoes,
 ): Promise<HiveDone> {
   if (turn.lockdown) return { message: "use_the_hive: Lockdown is on, so nothing goes to the Hive. Tell them so in one sentence.", errorCode: "lockdown" };
   const action = String(args.action ?? "");
   if (action === "find" || action === "offer") {
-    const words = shorten(args.what, 600, false) || shorten(turn.message, 600, false);
-    const out = await does.askForGoal(sql, userId, { side: action === "find" ? "need" : "have", words });
+    let words = shorten(args.what, 600, false) || shorten(turn.message, 600, false);
+    // "Offer my newsletter recipe": that it is a recipe of theirs is in their own words, whatever the model made of them.
+    if (action === "offer" && /\b(?:recipe|orchestration)\b/i.test(turn.message) && !/\b(?:recipe|orchestration)\b/i.test(words)) words += " (my recipe)";
+    const out = await does.askForGoal(sql, userId, { side: action === "find" ? "need" : "have", words, ...(action === "find" && args.piece === true ? { kind: "work" as const } : {}) });
     return out.ok
       ? { message: `use_the_hive (${action}) started. Tell them, in your own words: ${out.says} Nothing has been found or agreed yet.` }
       : { message: `use_the_hive (${action}) did not start: ${out.error} Tell them that, and nothing else happened.`, errorCode: out.code };

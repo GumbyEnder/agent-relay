@@ -156,6 +156,7 @@ export const hivePersonRoute: PersonRoute = async (sql, userId, method, rest, bo
       const out = await startGoal(sql, userId, {
         side: body.side, words: String(body.words ?? ""), honey: body.honey === undefined || body.honey === null || body.honey === "" ? null : Number(body.honey),
         free: body.free === true, swap: typeof body.swap === "string" ? body.swap : null,
+        kind: body.kind === "work" || body.kind === "recipe" ? body.kind : undefined, recipe: typeof body.recipe === "string" ? body.recipe : null,
       });
       return out.ok ? reply(201, { ok: true, goal: goalView(out.goal, []), ask: out.ask, says: out.says }) : said(409, out.code, out.error);
     }
@@ -181,7 +182,7 @@ export const hivePersonRoute: PersonRoute = async (sql, userId, method, rest, bo
 
 // ── for BeeZilla in a conversation (hiveTools.ts) ────────────────────────
 
-export async function askForGoal(sql: Sql, userId: string, q: { side: "need" | "have"; words: string }): Promise<{ ok: true; says: string } | { ok: false; code: string; error: string }> {
+export async function askForGoal(sql: Sql, userId: string, q: { side: "need" | "have"; words: string; kind?: "work" }): Promise<{ ok: true; says: string } | { ok: false; code: string; error: string }> {
   const out = await startGoal(sql, userId, q);
   return out.ok ? { ok: true, says: out.says } : out;
 }
@@ -200,8 +201,10 @@ async function lastTrade(sql: Sql, userId: string, called: (goal: string | null)
   const deal = t?.talk?.deal;
   const gave = t && deal ? deal.offer[t.you] : null;
   const paid = gave && "honey" in gave ? gave.honey : 0;
+  const got = t && deal ? deal.offer[t.you === "host" ? "caller" : "host"] : null;
+  const gotWhat = got && "goods" in got ? got.goods.kind : "skill";
   const about = called(last.goal_id);
-  if (last.what === "got") return `The last trade: you got something for ${about}${paid ? `, for ${paid} Honey Drops` : gave && "nothing" in gave ? ", for free" : ", in a swap"}. BeeZilla uses it the next time it fits.`;
+  if (last.what === "got") return `The last trade: you got something for ${about}${paid ? `, for ${paid} Honey Drops` : gave && "nothing" in gave ? ", for free" : ", in a swap"}. ${gotWhat === "work" ? "It is a finished piece, with their skills." : gotWhat === "recipe" ? "It is with their recipes, and only they open it." : "BeeZilla uses it the next time it fits."}`;
   if (last.what === "called_off") return `The last trade, about ${about}, was called off. Nothing was paid or handed over.`;
   return `The last trade, about ${about}: what came in wasn't right, so BeeZilla didn't keep it.${deal?.state === "returned" ? ` It went back, and you get your ${paid} Honey Drops back.` : ""}`;
 }

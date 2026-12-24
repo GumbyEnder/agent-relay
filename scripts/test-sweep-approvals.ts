@@ -68,9 +68,7 @@ check("only the security check and setting something up stay home", A.CATEGORIES
   const lib = new URL("../src/lib/buzzy/", import.meta.url);
   const asked = new Set(readdirSync(lib).filter((f) => f.endsWith(".ts") && f !== "approvals.ts").map((f) => readFileSync(new URL(f, lib), "utf8")).filter((t) => /\baskFirst\(/.test(t))
     .flatMap((t) => [...t.matchAll(/\bcategory: ([^,\n]+)/g)].flatMap((m) => [...m[1]!.matchAll(/"(\w+)"/g)].map((x) => x[1]!))));
-  // Being built on 2026-12-24: take a name out of here once it is there.
-  const coming = ["do_work"];
-  const wrongly = A.CATEGORIES.filter((c) => c.live !== asked.has(c.id) && !(c.live && coming.includes(c.id))).map((c) => c.id);
+  const wrongly = A.CATEGORIES.filter((c) => c.live !== asked.has(c.id)).map((c) => c.id);
   check("only what something really asks about is live", wrongly.length === 0, { wrongly, asked: [...asked] });
   check("the manual names the ones that are not", A.CATEGORIES.filter((c) => !c.live).every((c) => /Not asked about by anything yet: ([^.]+)\./.exec(manual.replace(/\s+/g, " "))![1]!.includes("`" + c.id + "`")));
 }

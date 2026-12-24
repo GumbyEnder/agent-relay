@@ -246,7 +246,7 @@ check("orders to an AI aren't put in front of one", held.held_back && !held.body
   await sql`INSERT INTO hive_messages (talk, seq, sender, kind, say) VALUES (${w.talk}, 2, 'hive', 'close', 'This card had more talks than it can hold.')`;
   const next = (await owner.use("hive_status")).out.finished.concat((await owner.use("hive_read", { talk: w.talk })).out);
   check("one that had to make room is told so, and that it can write again", JSON.stringify(next).includes("more talks than it can hold, and nobody had answered"), next);
-  check("talks that ended before they were read aren't put on the list", !(await eve.use("hive_status")).out.talks.concat((await eve.use("hive_status")).out.finished).some((t: any) => /^ht_e/.test(t.talk)));
+  check("talks that ended before they were read aren't put on the list", !(await eve.use("hive_status")).out.talks.concat((await eve.use("hive_status")).out.finished).some((t: any) => /^ht_e{12}/.test(t.talk)));
   await sql`DELETE FROM hive_talks WHERE caller LIKE 'crowd%'`;
 }
 
