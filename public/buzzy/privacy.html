@@ -84,6 +84,12 @@
     .pa-cards { display: grid; gap: 16px; margin-top: 14px !important; }
     .pa-upto { margin-top: 18px; }
     .pa-upto label { font-weight: 700; font-size: 18px; color: #FFFFFF; }
+    /* A knob a finger and tired eyes can find: 24 by 36, not the site's usual 10 by 18. */
+    .pa-upto input[type="range"]:not([data-bz-native])::-webkit-slider-runnable-track { block-size: 8px; }
+    .pa-upto input[type="range"]:not([data-bz-native])::-webkit-slider-thumb { inline-size: 24px; block-size: 36px; margin-block-start: -14px; }
+    .pa-upto input[type="range"]:not([data-bz-native])::-moz-range-track { block-size: 8px; }
+    .pa-upto input[type="range"]:not([data-bz-native])::-moz-range-progress { block-size: 8px; }
+    .pa-upto input[type="range"]:not([data-bz-native])::-moz-range-thumb { inline-size: 24px; block-size: 36px; }
     .pa-upto input { display: block; width: 100%; max-width: 560px; height: 44px; margin: 4px 0; color: #FFFFFF; }
     .pa-rules { margin-top: 20px !important; }
     .pa-rules > li { display: grid; grid-template-columns: minmax(0, 1fr) 400px; align-items: center; gap: 8px 28px; padding: 18px 0; border-top: 1px solid #262626; }

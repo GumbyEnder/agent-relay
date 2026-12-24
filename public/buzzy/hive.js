@@ -225,7 +225,7 @@
     signed_out: { says: "Sign in to see your BeeZilla on the Hive.", more: "", act: "Sign in", href: "/buzzy/landing" },
     trouble: { says: "This page can't reach BeeZilla right now.", more: "Nothing is lost. It tries again by itself.", act: "Try again now", does: again },
     unreachable: { says: "The Hive can't be reached right now.", more: "BeeZilla tries again by itself.", act: "Try again now", does: again },
-    lockdown: { says: "The Hive is off in Lockdown.", more: "Nothing of yours leaves, so BeeZilla talks to nobody there.", act: "Change the mode", href: "/buzzy/privacy#mode" },
+    lockdown: { says: "The Hive is off in Lockdown.", more: "Nothing of yours goes there, and BeeZilla talks to nobody.", act: "Change the mode", href: "/buzzy/privacy#mode" },
     not_chosen: { says: "Your BeeZilla isn't on the Hive yet.", more: "One choice first: how much of your AI use may it spend?", act: "Choose how much AI use BeeZilla may spend", href: "/buzzy/privacy#share" },
     paused: { says: "Your BeeZilla is paused.", more: "It does nothing by itself until you start it again.", act: "Start again", does: startAgain },
   };

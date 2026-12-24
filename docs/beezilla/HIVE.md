@@ -295,4 +295,8 @@ In Lockdown it gives nothing out, whoever asks; putting Honey Drops back still w
 - `npx tsx scripts/test-sweep-advocate.ts` — two people's BeeZillas trade, with a stand-in model.
 - `node scripts/test-sweep-ask-bar.mjs`, `node scripts/test-sweep-privacy-page.mjs` — the question bar and
   Privacy and approvals: what each press does. `node scripts/probe-ask-bar.mjs` looks at them in a browser.
+- `node scripts/test-sweep-hive-page.mjs`, `…-getting-started-page.mjs`, `…-privacy-notes-page.mjs`, `…-board-share-ui.mjs`,
+  `…-places-row.mjs` — the other screens, without a browser.
+- `node scripts/probe-hive-screens.mjs` — all five of these screens in a real browser, one after another (`SHOTS=<folder>` keeps
+  the pictures; `npm run build` first, for the privacy notes).
 - `node scripts/hive-live.mjs` — the same on a production build with a real model.

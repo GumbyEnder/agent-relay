@@ -117,9 +117,24 @@ things have a relationship, we show that by having an indented and outdented ver
    parts equally wide. The first part starts flat. Two to seven parts, any kind of element, 44px tall
    or more. A row that runs out of room goes on below, and its first part keeps its indent, so it
    still reads as going on. The keyboard's focus ring follows the shape (`shapes.js`).
-4. Today: the mode switch (Lockdown · Advocate · Open), the steps of getting started, its choices of
-   how much AI use, and its microphone and the box beside it. Everything new that fits rule 1 uses it.
+4. Today: the mode switch (Lockdown · Advocate · Open) everywhere it stands, the choices of how much
+   AI use, Always yes · Ask me · Never, the steps of getting started, its microphone and the box beside
+   it, and what people have or need on the Hive page. Everything new that fits rule 1 uses it.
    What was there before changes when it is next worked on, not all at once.
+
+## Critical: BeeZilla asks in a bar at the top
+
+Owner, 2026-12-23: "I have a question for you about this. And we can click OK to answer. Maybe that's
+better than this whole hovering over thing. We just move the whole website down, we have a little bar at
+the top".
+
+1. One question at a time, in a bar above the header that moves the page down and never covers it. A
+   simple one has its Yes and No there; one that sends words, costs Honey Drops or has risk 4 or more
+   has OK, which unfolds exactly what others will see.
+2. It never interrupts typing, talking or an open box. Later, its X or Esc puts it into BeeZilla's face,
+   where a dot says how many wait.
+3. It is not on the sign-in pages, getting started or a shared page, and not where the page lists the
+   questions itself (Privacy and approvals, the Hive page). (`public/buzzy/ask-bar.js`)
 
 ## Critical: boxes and panels can be resized
 

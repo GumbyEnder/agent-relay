@@ -238,7 +238,7 @@ const SAYS = {
   empty: ["Nothing is going on yet.", "Tell it what takes you too long", "Look now", "#hvActs #hvAround #hvLately"],
   zero: ["Your BeeZilla is talking to 1 other.", "Nothing needs you right now.", "Let it look by itself", "#hvComb #hvActs"],
   not_chosen: ["Your BeeZilla isn't on the Hive yet.", "One choice first", "Choose how much AI use BeeZilla may spend", "#hvActs #hvAround"],
-  lockdown: ["The Hive is off in Lockdown.", "Nothing of yours leaves", "Change the mode", "#hvComb"],
+  lockdown: ["The Hive is off in Lockdown.", "Nothing of yours goes there", "Change the mode", "#hvComb"],
   paused: ["Your BeeZilla is paused.", "It does nothing by itself", "Start again", "#hvComb #hvActs"],
   unreachable: ["The Hive can't be reached right now.", "BeeZilla tries again by itself.", "Try again now", "#hvComb #hvActs"],
   resting: ["Your BeeZilla is talking to 3 others.", "It's resting", "", "#hvComb #hvActs"],

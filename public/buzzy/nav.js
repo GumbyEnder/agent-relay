@@ -391,7 +391,7 @@
       "#bzSettings .bzs-close:hover{color:var(--bzag-text, var(--bz-accent));background:#1c1c1c}",
       "#bzSettings .bzs-sec{padding:12px 0;border-top:1px solid #232323}",
       "#bzSettings .bzs-sec:last-child{padding-bottom:0}",
-      "#bzSettings .bzs-h{margin:0 0 8px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#8d8d8d}",
+      "#bzSettings .bzs-h{margin:0 0 6px;font-size:14px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#b5b5b5}",
       "#bzSettings .bzs-name{font-size:15px;font-weight:600;color:#f2f2f2;word-break:break-word}",
       "#bzSettings .bzs-email{font-size:13px;color:#9a9a9a;margin-top:2px;word-break:break-all}",
       "#bzSettings .bzs-row{display:flex;align-items:center;justify-content:space-between;gap:10px}",
@@ -401,7 +401,7 @@
       "#bzSettings .bzs-name + .bzs-row,#bzSettings .bzs-email + .bzs-row,#bzSettings .bzs-row + .bzs-row{margin-top:12px}",
       "#bzSettings .bzs-row > .bzs-btn,#bzSettings .bzs-row > a.bzs-link{flex:0 0 auto;white-space:nowrap}",
       "#bzSettings .bzs-row > .bzs-muted{flex:1 1 auto;min-width:0}",
-      "#bzSettings a.bzs-link{color:var(--bzag-text, var(--bz-accent));text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap}",
+      "#bzSettings a.bzs-link{display:inline-flex;align-items:center;min-height:44px;color:var(--bzag-text, var(--bz-accent));text-decoration:none;font-size:16px;font-weight:600;white-space:nowrap}",
       "#bzSettings a.bzs-link:hover{text-decoration:underline}",
       "#bzSettings .bzs-btn{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:0;min-width:0;margin:0;box-shadow:none;padding:6px 12px;border-radius:8px;border:1px solid #333;background:#1b1b1b;color:#e8e8e8;font:inherit;font-size:13px;font-weight:600;text-decoration:none;cursor:pointer}",
       "#bzSettings .bzs-btn:hover{border-color:var(--bz-accent);color:var(--bzag-text, var(--bz-accent));background:#1b1b1b}",
@@ -420,7 +420,7 @@
       "#bzSettings .bzs-bar.low span{background:#ff7a59}",
       "#bzSettings .bzs-note{margin:10px 0 0;font-size:12px;color:#7d7d7d}",
       "#bzSettings .bzs-honey{font-size:15px;font-weight:700;color:var(--bzag-text, var(--bz-accent))}",
-      "#bzSettings .bzs-muted{font-size:13px;color:#9a9a9a;margin:0}",
+      "#bzSettings .bzs-muted{font-size:16px;line-height:1.4;color:#bdbdbd;margin:0}",
       // Phone width: the corner insets match the 16px page gutter, and the panel's
       // buttons grow to thumb size (Talk asks for 48px targets on a phone).
       "@media (max-width:640px){#bzDock{right:16px;bottom:16px}#bzSettings{right:16px;bottom:72px;max-height:calc(100vh - 100px)}#bzSettings .bzs-close{width:40px;height:40px}#bzSettings .bzs-btn{min-height:40px;padding:8px 14px}#bzMicLive button{height:32px}}",
@@ -531,7 +531,7 @@
       // under "More", and the link row is hidden on every page that carries the
       // website's header (html.bz-has-head #bzNav) — so "More" was a menu nobody
       // could open and the Planner had no visible door at all (room 14074).
-      "#bzChrome .account-menu .am-link{display:block;margin:0 0 .6rem;color:var(--bzag-text,var(--bz-accent));font-size:.82rem;font-weight:600;text-decoration:none;white-space:nowrap}",
+      "#bzChrome .account-menu .am-link{display:flex;align-items:center;min-height:44px;margin:0;color:var(--bzag-text,var(--bz-accent));font-size:1rem;font-weight:600;text-decoration:none;white-space:nowrap}",
       "#bzChrome .account-menu .am-link:hover{text-decoration:underline}",
       "#bzChrome .account-menu .am-signout{width:100%;font-size:.8rem;padding:.4rem .6rem;background:#1b1b1b;color:#e8e8e8;border:1px solid #333;border-radius:6px;cursor:pointer}",
       ".bz-chrome-scroll::-webkit-scrollbar{display:none}",

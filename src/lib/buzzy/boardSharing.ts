@@ -44,7 +44,7 @@ export const SAYS = {
   lockdown: "Lockdown is on, so nothing goes outside. Change your main setting first.",
   empty: "Put something on the board first.",
   first: "Say something to BeeZilla first. Then this board can be shared.",
-  noTeam: "Nobody is in your business here yet. Invite them first: Share on a document, then Selected team.",
+  noTeam: "Nobody is in your business here yet. Invite them first: press your name at the top, then Team account.",
   world: "Everyone signed in to BeeZilla can look at it and build on a copy.",
   open: "Open is on, so all your boards are shared with everyone.",
   link: "Anyone with the link can read a copy of this board and its conversation.",
