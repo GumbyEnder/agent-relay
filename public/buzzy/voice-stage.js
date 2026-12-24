@@ -272,7 +272,7 @@
       nb.addEventListener("click", function () { fresh.click(); });
       tools.insertBefore(nb, tools.firstChild);
     }
-    // Beside the board's own buttons: the paper clip (the real one, so its listeners come along)
+    // Beside the board's own buttons: Live voice and the paper clip (the real ones, so their listeners come along)
     // and Share, for this board. The privacy mode is NOT here: "right now we have that button on the
     // board itself. That should probably be a fundamental setting, not on each board. We should
     // allow people to share individual boards" (owner, 2026-12-23). It stays in the Talk bar, out of
@@ -281,6 +281,7 @@
     if (tools) {
       var near = document.createElement("span");
       near.className = "wb-near";
+      if (liveBtn) near.appendChild(liveBtn);
       if (clip) near.appendChild(clip);
       if (window.BeeZillaBoardShare) near.appendChild(window.BeeZillaBoardShare.button(function () { return boardKey; }));
       tools.insertBefore(near, tools.firstChild);
@@ -292,6 +293,7 @@
     var clip = board.root.querySelector(".wb-near > #paperToggle");
     var extras = composer.querySelector(".talk-extras");
     if (clip && extras) extras.insertBefore(clip, extras.firstChild);
+    if (liveBtn && extras) extras.insertBefore(liveBtn, extras.firstChild);
     if (start) start.appendChild(composer);
     if (threadCol && parking) parking.appendChild(threadCol);
     try { board.destroy(); } catch (_) { /* best effort */ }
