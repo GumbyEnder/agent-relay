@@ -106,7 +106,7 @@ export BZ_KEY_SEAL_SECRET="$(openssl rand -hex 32)"   # once; keep it and set th
 `startup.sh` makes a new `BETTER_AUTH_SECRET` at every start when none is set, so a key saved
 there stops opening at the next start: set `BZ_KEY_SEAL_SECRET` (or `BETTER_AUTH_SECRET`) yourself.
 The BeeZilla app on a computer needs no setting: it makes its own secret in its data folder, in the
-file `key-seal`. Leave that file where it is, and out of any copy of the database you pass on.
+file `key-seal`, and locks new keys with that one even when one of these is set. Leave that file where it is, and out of any copy of the database you pass on.
 
 ## First operator flow (core)
 

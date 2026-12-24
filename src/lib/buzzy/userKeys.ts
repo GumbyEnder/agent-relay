@@ -82,9 +82,13 @@ function installSecret(make: boolean): string | null {
   try { return read(); } catch { return null; }
 }
 
-/** What new keys are sealed with, or null when this install has no secret of its own. */
+/**
+ * What new keys are sealed with, or null when this install has no secret of its own. The app on a
+ * computer uses its own file first: what starts it passes the shell's settings on, and a secret
+ * that happened to be set there may be gone at the next start. The website has only its settings.
+ */
 function sealSource(): string | null {
-  return setSecrets().find((s) => !PRINTED_SECRETS.includes(s)) ?? installSecret(true);
+  return installSecret(true) ?? setSecrets().find((s) => !PRINTED_SECRETS.includes(s)) ?? null;
 }
 
 /** Can a key be kept here at all? Asked before one is taken in or asked for. */

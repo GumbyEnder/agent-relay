@@ -125,6 +125,47 @@ test("the app on a computer makes its own secret, once, readable by its owner on
   });
 });
 
+test("in the app on a computer a key is locked with the app's own file, not with a secret the shell passed on", async () => {
+  for (const name of ["BZ_KEY_SEAL_SECRET", "BETTER_AUTH_SECRET", "AUTH_SECRET"]) {
+    const dir = folder();
+    // Locked before this rule, while the shell happened to carry a secret.
+    const old = sealedBefore("sk-old", "from-the-shell");
+    const stored = await having({ ...inApp(dir), [name]: "from-the-shell" }, async () => {
+      assert.equal(openSecret(old), "sk-old");
+      assert.deepEqual(readdirSync(dir), [], "opening makes nothing");
+      const got = await save();
+      assert.equal(got.r.ok, true);
+      assert.deepEqual(readdirSync(dir), ["key-seal"], name);
+      assert.equal(openSecret(old), "sk-old", "still opens while that secret is set");
+      return got.stored[0]!;
+    });
+    // The next start comes from somewhere else: no secret, or another one.
+    await having(inApp(dir), () => assert.equal(openSecret(stored), "sk-their-own-key-1234", name));
+    await having({ ...inApp(dir), [name]: "another-one" }, () => assert.equal(openSecret(stored), "sk-their-own-key-1234", name));
+  }
+});
+
+test("in the app, a secret that is set still counts when its own file can't be used", async () => {
+  const dir = folder();
+  writeFileSync(join(dir, "key-seal"), "short");
+  await having({ ...inApp(dir), BZ_KEY_SEAL_SECRET: "a-real-secret" }, async () => {
+    const { r, stored } = await save();
+    assert.equal(r.ok, true);
+    assert.equal(openSecret(stored[0]), "sk-their-own-key-1234");
+  });
+  assert.equal(readFileSync(join(dir, "key-seal"), "utf8"), "short");
+});
+
+test("on the website and a self-hosted server the secret that is set is the one used, and no file is made", async () => {
+  for (const runtime of [{}, { BZ_RUNTIME: "cloud" }]) {
+    const dir = folder();
+    const env = { ...runtime, BZ_DATA_DIR: dir, BETTER_AUTH_SECRET: "the-website-secret" };
+    const stored = await having(env, async () => (await save()).stored[0]!);
+    assert.deepEqual(readdirSync(dir), []);
+    await having({ BETTER_AUTH_SECRET: "the-website-secret" }, () => assert.equal(openSecret(stored), "sk-their-own-key-1234"));
+  }
+});
+
 test("processes that save at the same moment agree on one secret", async () => {
   const dir = folder();
   const at = Date.now() + 2500;
