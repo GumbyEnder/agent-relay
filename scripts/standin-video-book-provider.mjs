@@ -221,6 +221,8 @@ const server = createServer((req, res) => {
     if (DELAY) await new Promise((r) => setTimeout(r, DELAY));
     const url = req.url || "";
     if (req.method === "GET" && /\/models$/.test(url)) return sendJson(res, 200, { data: [{ id: "stand-in" }] });
+    // The browser check (probe-video-book.mjs) confirms it is talking to this stand-in, at its delay.
+    if (req.method === "GET" && /\/probe-config$/.test(url)) return sendJson(res, 200, { videoBookStandin: true, delayMs: DELAY });
     let body = {};
     try { body = raw ? JSON.parse(raw) : {}; } catch { body = {}; }
     if (req.method === "POST" && /\/music$/.test(url)) {
