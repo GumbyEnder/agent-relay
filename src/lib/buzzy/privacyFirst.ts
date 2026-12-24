@@ -545,7 +545,7 @@ export async function whoIs(sql: Sql, userId: string): Promise<Who> {
   for (const m of notes.matchAll(/(?<=[\p{L}\d,"'“] ["'“]?)\p{Lu}[\p{L}'’-]+(?: (?:& )?\p{Lu}[\p{L}'’-]+){0,3}/gu)) {
     const w = tokensOf(m[0]);
     if (w.every(isEveryday)) continue;
-    put(businesses, m[0].replace(/['’]s$/, ""));
+    business(m[0].replace(/['’]s$/, ""));
   }
   for (const m of notes.matchAll(/(?<![\w@])@[\w.]{3,40}/g)) put(other, m[0].slice(1).replace(/\.$/, ""));
   return { names: [...names], businesses: [...businesses], places: [...places], other: [...other] };
