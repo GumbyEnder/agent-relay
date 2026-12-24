@@ -397,6 +397,11 @@
 .wb-body-text.wb-empty { color: #7f8690; font-style: italic; }
 .wb-err { margin: 6px 0 0; font-size: 0.8rem; color: var(--ob-red); }
 .wb-img { display: block; width: 100%; height: auto; max-height: 220px; object-fit: cover; margin-top: 8px; border-radius: 8px; background: #0e0f12; }
+/* A picture on another website that isn't loaded (Lockdown, outside-media.js): its site's name, and why. */
+.bz-held { display: flex; flex-direction: column; gap: 2px; min-width: 0; box-sizing: border-box; margin-top: 8px; padding: 10px 12px; border: 1px dashed #4a505a; background: #0e0f12; color: #aeb4bd; font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; }
+.bz-held b { color: #e6e8ec; font-weight: 600; }
+.bz-held-s { justify-content: center; width: 88px; height: 66px; margin-top: 0; padding: 4px 6px; overflow: hidden; font-size: 0.7rem; line-height: 1.25; }
+.wb-fr-face .bz-held-s { width: 100%; height: 100%; }
 .wb-glyph { display: inline-flex; align-items: center; justify-content: center; margin-top: 8px; width: 44px; height: 52px; border-radius: 6px; color: #fff; font-weight: 800; font-size: 1.1rem; }
 .wb-g-document { background: linear-gradient(135deg, #2b7cd3, #185abd); }
 .wb-g-sheet { background: linear-gradient(135deg, #21a366, #107c41); }

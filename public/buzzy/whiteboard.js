@@ -165,6 +165,18 @@
     if (text != null) n.textContent = text;
     return n;
   }
+  // Media on another website loads only outside Lockdown (outside-media.js decides, for everything
+  // here that would load by itself). On a page without that file only this site's own loads.
+  var MEDIA = window.BeeZillaMedia || (function () {
+    function own(u) { return /^(?:\/(?![\/\\])\S*|blob:\S+|data:[\s\S]+)$/i.test(String(u || "")); }
+    return {
+      mayLoad: own,
+      load: function (n, u) { if (!own(u)) return false; n.src = u; return true; },
+      held: function () { return el("span", "bz-held", "Not loaded: it is on another website."); },
+      release: function () {},
+      onChange: function () { return function () {}; },
+    };
+  })();
   // Orchestration cards (owner, 2026-11-24: orchestrate "on the normal whiteboard").
   ICONS.start = "M8 5v14l11-7z";
   ICONS.tool = "M14.7 6.3a4 4 0 00-5.2 5.2L3.8 17.2a1.6 1.6 0 002.3 2.3l5.7-5.7a4 4 0 005.2-5.2l-2.4 2.4-2.2-.5-.5-2.2z";
@@ -3983,9 +3995,9 @@
         // the pointer is on the picture (owner, 2026-12-08).
         var wrap = el("div", "wb-imgwrap");
         var img = el("img", "wb-img");
-        img.src = c.url; img.alt = c.title || ""; img.loading = "lazy"; img.draggable = false;
+        img.alt = c.title || ""; img.loading = "lazy"; img.draggable = false;
         img.addEventListener("load", onGrown);
-        wrap.appendChild(img);
+        wrap.appendChild(MEDIA.load(img, c.url) ? img : MEDIA.held(c.url));
         if (picEditable(c) && c.state !== "running") {
           var eb = el("button", "wb-imgedit");
           eb.type = "button";
@@ -4007,12 +4019,13 @@
         n.appendChild(picForm[c.id] && picForm[c.id].mode !== "draw" ? picFormEl(c) : picPicker(c));
       } else if (k === "track") {
         var waveBox = el("div", "wb-wave");
-        if (c.url && c.state !== "running" && window.BeeZillaWave) waveBox.appendChild(window.BeeZillaWave.player(c.url, { title: c.title }));
+        if (c.url && c.state !== "running" && !MEDIA.mayLoad(c.url)) waveBox.appendChild(MEDIA.held(c.url, "sound"));
+        else if (c.url && c.state !== "running" && window.BeeZillaWave) waveBox.appendChild(window.BeeZillaWave.player(c.url, { title: c.title }));
         else if (window.BeeZillaWave) waveBox.appendChild(window.BeeZillaWave.placeholder(c.body || "Composing…"));
         n.appendChild(waveBox);
       } else if (k === "model") {
         var m = el("div", "wb-model");
-        if (c.thumb) { var t = el("img", "wb-img"); t.src = c.thumb; t.alt = ""; t.draggable = false; m.appendChild(t); }
+        if (c.thumb) { var t = el("img", "wb-img"); t.alt = ""; t.draggable = false; m.appendChild(MEDIA.load(t, c.thumb) ? t : MEDIA.held(c.thumb)); }
         else m.appendChild(icon("cube", "wb-cube" + (c.state === "running" ? " wb-spin" : "")));
         if (c.state === "running") m.appendChild(el("span", "wb-progress", c.body || "Building the 3D model…"));
         else if (c.url) {
@@ -4969,12 +4982,13 @@
         var img = new Image();
         var abs;
         try { abs = new URL(url, location.href); } catch (_) { reject(new Error("load")); return; }
+        if (!MEDIA.mayLoad(abs.href)) { reject(new Error("load")); return; }      // in Lockdown: not from another website
         if (abs.origin !== location.origin) img.crossOrigin = "anonymous";
         // A picture that never arrives must not hold up merging for good: 30 seconds, then it fails.
         var late = setTimeout(function () { reject(new Error("load")); img.src = ""; }, 30000);
         img.onload = function () { clearTimeout(late); resolve(img); };
         img.onerror = function () { clearTimeout(late); reject(new Error("load")); };
-        img.src = abs.href;
+        MEDIA.load(img, abs.href);
       });
     }
     function canvasBlob(cv, type, quality) {
@@ -5684,8 +5698,8 @@
       a.title = f.t || "Open it";
       if (f.k === "image") {
         var im = el("img");
-        im.src = f.u; im.alt = f.t || ""; im.loading = "lazy"; im.draggable = false;
-        a.appendChild(im);
+        im.alt = f.t || ""; im.loading = "lazy"; im.draggable = false;
+        a.appendChild(MEDIA.load(im, f.u) ? im : MEDIA.held(f.u, "picture", true));
       } else a.textContent = f.t || "The file";
       a.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
       return a;
@@ -6569,11 +6583,12 @@
       return { chat: chat, video: v };
     }
     function videoEl(url, label) {
+      if (!MEDIA.mayLoad(url)) return MEDIA.held(url, "video");
       var v = el("video", "wb-video");
       v.setAttribute("data-bz-player", ""); v.preload = "metadata"; v.playsInline = true;
       v.setAttribute("playsinline", "");
       // The first frame shows before it plays.
-      v.src = url + (String(url).indexOf("#") < 0 ? "#t=0.1" : "");
+      MEDIA.load(v, url + (String(url).indexOf("#") < 0 ? "#t=0.1" : ""));
       v.setAttribute("aria-label", label);
       v.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
       v.addEventListener("dblclick", function (e) { e.stopPropagation(); });
@@ -6602,7 +6617,7 @@
           shown = videoEl(c.url, "Video: " + (c.title || "the video"));
           n.appendChild(shown);
           mountPlayers(n);
-          n.appendChild(grabButton(c, shown));
+          if (MEDIA.mayLoad(c.url)) n.appendChild(grabButton(c, shown));
         } else n.appendChild(el("span", "wb-progress", c.body || "Rendering the video…"));
         return;
       }
@@ -6625,7 +6640,7 @@
       }
       n.appendChild(screen);
       mountPlayers(n);
-      if (shown) n.appendChild(grabButton(c, shown));
+      if (shown && MEDIA.mayLoad(c.url)) n.appendChild(grabButton(c, shown));
       // What it shows, when that is more than its name (the changes asked for since), small.
       if (c.body && (videoTitle(c.body) !== String(c.title || "") || /\.\s+Change:\s/.test(c.body))) n.appendChild(el("p", "wb-vwords", c.body));
       var chats = videoChats(c);
@@ -6984,8 +6999,8 @@
       var face = el("div", "wb-fr-face");
       if (pic) {
         var img = el("img", "wb-fr-img");
-        img.src = pic; img.alt = name; img.draggable = false; img.loading = "lazy";
-        face.appendChild(img);
+        img.alt = name; img.draggable = false; img.loading = "lazy";
+        face.appendChild(MEDIA.load(img, pic) ? img : MEDIA.held(pic, "picture", true));
         if (f.d && !f.u && fr.rl) face.appendChild(el("span", "wb-fr-tag", "Drawing"));
       }
       if (working) face.appendChild(el("span", "wb-fr-busy", adding ? "Adding the picture…" : job.say || "Making it…"));
@@ -7446,7 +7461,9 @@
           loadPicture(before).then(function (img) { keepUndo(); fitInto(img, true); st.dirty = true; }, function () { say("The frame before couldn't be opened."); });
         });
         tools.appendChild(startBtn);
-        onion.src = before;
+        // The frame before, showing through the sheet; Lockdown on or off while it is open redraws it.
+        st.behind = function () { MEDIA.release(stage); MEDIA.load(onion, before); };
+        st.behind();
       }
       function fitInto(img, clear) {
         var iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
@@ -7824,12 +7841,12 @@
             var k = kindOf(c);
             if (k === "image" && c.url) {
               var img = el("img", "wb-sell-thumb");
-              img.src = c.url; img.alt = ""; img.loading = "lazy"; img.draggable = false;
-              strip.appendChild(img);
+              img.alt = ""; img.loading = "lazy"; img.draggable = false;
+              strip.appendChild(MEDIA.load(img, c.url) ? img : MEDIA.held(c.url, "picture", true));
             } else if (c.thumb) {
               var t = el("img", "wb-sell-thumb");
-              t.src = c.thumb; t.alt = ""; t.draggable = false;
-              strip.appendChild(t);
+              t.alt = ""; t.draggable = false;
+              strip.appendChild(MEDIA.load(t, c.thumb) ? t : MEDIA.held(c.thumb, "picture", true));
             } else strip.appendChild(el("span", "wb-sell-chip", KIND_LABEL[k] || "File"));
           });
           sell.appendChild(strip);
@@ -10201,6 +10218,26 @@
       }, 0);
     }
 
+    // Lockdown switched on or off while the board is open: the cards that show something from another
+    // website are drawn again, without it or with it. What the cards hold does not change.
+    function outside(c) { return kindOf(c) !== "chat" && /(?:^|[\s"'])(?:https?:)?\/\//i.test([c.url, c.thumb, c.chat, c.frames].join(" ")); }
+    var mediaOff = MEDIA.onChange(function () {
+      if (gone) return;
+      state.cards.filter(outside).forEach(function (c) {
+        if (!nodes[c.id]) return;
+        MEDIA.release(nodes[c.id]);
+        fillCard(nodes[c.id], c);
+      });
+      drawLinks();
+      if (!sell.hidden && sellStep === "examples" && sellCards().some(outside)) {
+        MEDIA.release(sell);
+        var had = sell.contains(document.activeElement);
+        paintSell();
+        if (had) focusFirst();
+      }
+      if (pad && pad.behind) pad.behind();
+    });
+
     // ── Talking into a card you're editing ────────────────────────────────
     // "you have to be able to double click on a skill and actually write in the skill
     // using voice as well. Everything should be voice activatable." The editor's
@@ -11706,6 +11743,7 @@
         stopGlide();   // a wheel's glide still under way ends here, not on a board that is gone
         writeNow();
         gone = true;
+        mediaOff();
         if (eng.live && eng.live.state === state) eng.live = null;
         // Folded away or switched: the board still finishes saving to the account.
         if (state.sync.dirty && !eng.off) push(eng);

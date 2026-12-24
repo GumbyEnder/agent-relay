@@ -469,3 +469,7 @@ Answer yes to each, or fix it:
     typed when the page around it is pressed?
 13. Can every box and panel be resized by a side or a corner?
 14. Do controls that belong together fold into each other, point into dent, and only those?
+15. Does it load a picture, sound or video from another website by itself? Then it goes through
+    `public/buzzy/outside-media.js`, which loads nothing in Lockdown (or before the mode is
+    known) and says whose picture it is instead. The address stays saved.
+    `scripts/test-sweep-lockdown-outside-media.mjs` checks the board, its viewers and Code Monkey.
