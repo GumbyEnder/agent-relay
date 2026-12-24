@@ -228,6 +228,35 @@ const misquote = verifyReply("The total came to $2,100.", {
 expect("the verifier flags the misquoted total instead of patching it", misquote.unverified.some((i) => i.kind === "money"), true);
 expect("…and pinCalculatorFigures still pins it to the calculator's result", pinCalculatorFigures(misquote.text, [CALC]), "The total came to $2,105.25.");
 
+// ── CR-62 slice 4: the audit's money class (#740) ───────────────────────────
+// 12 of the 15 unbacked money flags in the live report-mode logs were the model
+// doing arithmetic on figures the evidence did back ("$485 a month" → "$5,820
+// for the year"). A derived total is arithmetically right, so the pass keeps it
+// as written and notes it — never marks a correct total unconfirmed.
+const derivedAnnual = verifyReply("That comes to $5,820 for the year.", {
+  ownerText: ["the storage plan is $485 a month"],
+  today: TODAY,
+}, "enforce");
+expect("an annualized total is not unverified", derivedAnnual.unverified.filter((i) => i.kind === "money").length, 0);
+expect("…the item is kept, noted as derived", derivedAnnual.items.find((i) => i.kind === "money")?.action, "note");
+expect("…the reply is untouched — a derived total is not a wrong total", derivedAnnual.text, "That comes to $5,820 for the year.");
+expect("…the log names the derivation", derivedAnnual.log.some((l) => l.includes("485 × 12 = 5820")), true);
+const derivedSum = verifyReply("Parts and labour come to $350 altogether.", {
+  ownerText: ["$200 for parts and $150 for labour"],
+  today: TODAY,
+}, "enforce");
+expect("a sum of two grounded figures is grounded-with-note", derivedSum.items.find((i) => i.kind === "money")?.action, "note");
+const unreachable = verifyReply("That comes to $5,900 for the year.", {
+  ownerText: ["the storage plan is $485 a month"],
+  today: TODAY,
+}, "enforce");
+expect("a figure no arithmetic reaches is still marked", unreachable.text, "That comes to $5,900 (unconfirmed) for the year.");
+const exactFigure = verifyReply("The plan is $485 a month.", {
+  ownerText: ["the plan is $485 a month"],
+  today: TODAY,
+}, "enforce");
+expect("an exact match is still a plain pass, not a note", exactFigure.items.find((i) => i.kind === "money")?.action, "pass");
+
 const cited = verifyReply("The file has three columns: name, amount, date.\n\nSource: https://docs.python.org/3/library/csv.html", {
   ownerText: ["Read my quote.csv and summarise it."],
   today: TODAY,
