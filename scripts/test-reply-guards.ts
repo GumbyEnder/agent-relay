@@ -9,7 +9,7 @@
  * Run: npx tsx scripts/test-reply-guards.ts
  */
 import { readFileSync } from "node:fs";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, replyNamesSearchWorkHit, nameSearchWorkHit } from "../src/lib/buzzy/replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, replyNamesSearchWorkHit, nameSearchWorkHit } from "../src/lib/buzzy/replyGuards";
 import { searchWorkNameRetryMessages } from "../src/lib/buzzy/chatToolFollowup";
 import { asksForComparison } from "../src/lib/buzzy/calc";
 import { doorFieldQuestion } from "../src/lib/buzzy/oneMode";
@@ -1469,6 +1469,27 @@ expect(
   expect("the gap becomes |A − B| of the calculator's totals", pinCalculatorFigures("Leasing totals $43,200 and buying $33,000, so the gap is $10,000.", [{ expression: "720*60", value: 43200 }, { expression: "42000+1800*5-18000", value: 33000 }]), "Leasing totals $43,200 and buying $33,000, so the gap is $10,200.");
   expect("a correct gap is untouched", pinCalculatorFigures("Leasing totals $43,200 and buying $33,000, so the gap is $10,200.", [{ expression: "720*60", value: 43200 }, { expression: "42000+1800*5-18000", value: 33000 }]), "Leasing totals $43,200 and buying $33,000, so the gap is $10,200.");
   expect("three exact totals is ambiguous and left alone", pinCalculatorFigures("A is $10, B is $20, C is $30, so the gap is $5.", [{ expression: "a", value: 10 }, { expression: "b", value: 20 }, { expression: "c", value: 30 }]), "A is $10, B is $20, C is $30, so the gap is $5.");
+}
+
+// #915 (live-datasheet-clean-sheet, 2 of 5 runs never stated the total): the
+// tool result hands the model the figure and the guard makes stating it
+// mandatory — pinCalculatorFigures repairs a misquote, it cannot insert.
+{
+  console.log("#915 — the sheet's computed total is stated even when the model omits it:");
+  expect(
+    "an omitted total gains one short sentence",
+    stateComputedSheetTotal("Here is the sheet — three line items, priced.", "$2,500.49"),
+    "Here is the sheet — three line items, priced.\n\nThe total is $2,500.49.",
+  );
+  expect(
+    "a reply that already states the exact figure is untouched",
+    stateComputedSheetTotal("The total is $2,500.49.", "$2,500.49"),
+    "The total is $2,500.49.",
+  );
+  expect("a reply stating the figure inside a longer answer is untouched", stateComputedSheetTotal("Sheet ready. The total is $2,500.49 across three line items.", "$2,500.49"), "Sheet ready. The total is $2,500.49 across three line items.");
+  expect("no sheet this turn, nothing appended", stateComputedSheetTotal("No sheet needed here.", null), "No sheet needed here.");
+  expect("an empty reply is just the sentence", stateComputedSheetTotal("", "$2,500.49"), "The total is $2,500.49.");
+  expect("trailing whitespace does not double the blank line", stateComputedSheetTotal("Done.  ", "$1,200"), "Done.\n\nThe total is $1,200.");
 }
 
 // H-10: the comparison ask detector (calc.ts) — every leg's total comes from
