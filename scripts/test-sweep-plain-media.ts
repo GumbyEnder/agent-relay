@@ -43,7 +43,9 @@ out = plainMedia(Buffer.concat([START, exif(8, "II"), tables, frame, drawing, EN
 check("JPEG: also from a camera that writes the other way round", JSON.stringify(imageSize(Buffer.from(out!))) === '{"w":20,"h":40}' && !text(out).includes("GPS"));
 out = plainMedia(Buffer.concat([START, tables, frame, drawing, END]), "image/jpeg");
 check("JPEG: one without notes stays the same", out && Buffer.compare(Buffer.from(out), Buffer.concat([START, tables, frame, drawing, END])) === 0);
-for (const [what, b] of [["cut off", photo.subarray(0, photo.length - second.length - 20)], ["not a JPEG", Buffer.from("hello, this is no picture at all")], ["empty", Buffer.alloc(0)], ["with a length that lies", Buffer.concat([START, Buffer.from([0xff, 0xe1, 0xff, 0xff, 1, 2])])]] as const) {
+out = plainMedia(photo.subarray(0, photo.length - second.length - 5), "image/jpeg");
+check("JPEG: one cut off in the middle of its drawing keeps what is there, says nothing about where, and gets an end", out && !text(out).includes("104.6189") && text(out).endsWith("\u00ff\u00d9") && text(out).includes(text(tables)));
+for (const [what, b] of [["cut off before its drawing", photo.subarray(0, photo.length - second.length - drawing.length - 12)], ["not a JPEG", Buffer.from("hello, this is no picture at all")], ["empty", Buffer.alloc(0)], ["with a length that lies", Buffer.concat([START, Buffer.from([0xff, 0xe1, 0xff, 0xff, 1, 2])])]] as const) {
   check(`JPEG: ${what} is not passed on`, plainMedia(b, "image/jpeg") === null);
 }
 

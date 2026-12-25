@@ -608,6 +608,32 @@ await ok("the desktop app says sharing works on beezilla.net", async () => {
   assert.equal(r.body.code, "not_available_here");
 });
 
+await ok("a photo on a shared board doesn't say where it was taken: not to look at, not in a copy, and it comes home as it was", async () => {
+  const seg = (m: number, b: Buffer) => { const h = Buffer.from([0xff, m, 0, 0]); h.writeUInt16BE(b.length + 2, 2); return Buffer.concat([h, b]); };
+  const HOME = "50.4452N 104.6189W", exif = seg(0xe1, Buffer.from("Exif\0\0MM\0*\0\0\0\b\0\0GPS " + HOME, "latin1"));
+  const photo = Buffer.concat([Buffer.from([0xff, 0xd8]), exif, seg(0xda, Buffer.alloc(10, 3)), Buffer.from("the drawing", "latin1"), Buffer.from([0xff, 0xd9])]);
+  await person("vic", "Vic"); await person("wen", "Wen");
+  await session("s_vic", "vic", "Garden"); await goOpen("vic");
+  const pic = Number(((await db.query("INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, content_type, bytes, body) VALUES ('vic', 'vic-photo', 'garden.jpg', 'garden.jpg', 'image/jpeg', $1, $2) RETURNING id", [photo.length, photo])).rows[0] as { id: number }).id);
+  await saveBoard("vic", "s_vic", [card("g1", { kind: "photo", title: "My garden", url: `/api/buzzy/assets/${pic}`, contentType: "image/jpeg" })]);
+  const h = await handleOf("vic"), said = (b: Uint8Array | null) => Buffer.from(b ?? []).toString("latin1");
+  const seen = await readFile(sql, "wen", `${h}/s_vic/files/${pic}`, {});
+  assert.ok(seen.status === 200 && said(seen.body).includes("the drawing") && !said(seen.body).includes("104.6189"), "looked at");
+  const built = (await route("wen", "POST", `${h}/s_vic/build`)).body.build as { id: string; board: string };
+  const copies = (await db.query("SELECT id, body, bytes FROM buzzy_assets WHERE user_id = 'wen'")).rows as Array<{ id: number; body: Uint8Array; bytes: number }>;
+  assert.ok(copies.length === 1 && !said(copies[0]!.body).includes("104.6189") && Number(copies[0]!.bytes) === copies[0]!.body.length, "copied");
+  const mine = (await wb.getWhiteboard(sql, "wen", built.board))!;
+  await saveBoard("wen", built.board, mine.state.cards.map((c) => ({ ...c, title: "My garden in June" })));
+  const sent = await route("wen", "POST", `builds/${built.id}/send`, {});
+  assert.equal(sent.status, 201, JSON.stringify(sent.body));
+  const change = ((await route("vic", "GET", "changes")).body.incoming as Array<{ id: string }>)[0]!.id;
+  assert.equal((await route("vic", "POST", `changes/${change}/accept`)).status, 200);
+  const home = (await wb.getWhiteboard(sql, "vic", "s_vic"))!.state.cards;
+  assert.deepEqual(home.map((c) => [c.title, c.url]), [["My garden in June", `/api/buzzy/assets/${pic}`]], "the better title, on Vic's own photo");
+  assert.equal(((await db.query("SELECT count(*)::int AS n FROM buzzy_assets WHERE user_id = 'vic'")).rows[0] as { n: number }).n, 1, "and no second copy of it in his Library");
+  await setMode(sql, "vic", { mode: "advocate" });
+});
+
 await ok("page links: Advocate and Open may share one (after the question), Lockdown refuses", async () => {
   // Decided 2026-12-23: a link can be made in Advocate too. Until then only Open could.
   assert.equal((await mayShare(sql, "nobody-yet", {})).ok, true);
