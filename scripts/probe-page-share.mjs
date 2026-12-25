@@ -17,6 +17,7 @@ import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
+const { PNG } = require("pngjs");
 
 const ORIGIN = (process.argv[2] || "http://127.0.0.1:8080").replace(/\/+$/, "");
 const MAIL_LOG = process.env.BZ_MAIL_LOG || ".data/outbound-mail.jsonl";
@@ -87,12 +88,19 @@ note("0: nothing chosen, so the mode is Advocate and nothing is shared", start.j
 await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "load" });
 await page.waitForFunction(() => window.BeeZillaShell && window.bzAddToBoard && window.BeeZillaPageShare && document.getElementById("bzChrome"), null, { timeout: 25000 });
 await settle(800);
-// Something on the board, saved to the account (a copy is built from the account's rows).
+// Something on the board, saved to the account (a copy is built from the account's rows): a note, and a picture.
+const window_ = new PNG({ width: 320, height: 200 });
+for (let i = 0; i < window_.data.length; i += 4) window_.data.set(i / 4 / 320 > 80 && i / 4 / 320 < 120 ? [30, 30, 30, 255] : [255, 193, 7, 255], i);
+const stored = await context.request.fetch(ORIGIN + "/api/buzzy/assets", { method: "POST", data: PNG.sync.write(window_), headers: { "content-type": "image/png", "x-bz-path": "shop-window.png" } });
+const up = await stored.json().catch(() => ({}));
+const picture = up.id || up.asset?.id;
+if (!picture) throw new Error("the picture was not stored: " + JSON.stringify(up).slice(0, 200));
 await page.evaluate(() => window.bzAddToBoard({ kind: "note", title: "Probe note", body: "hello <b>world</b> from the probe" }));
+await page.evaluate((id) => window.bzAddToBoard({ kind: "photo", title: "shop-window.png", url: "/api/buzzy/assets/" + id, contentType: "image/png" }), picture);
 await page.waitForFunction(() => document.documentElement.classList.contains("ob-open"), null, { timeout: 8000 });
 for (let i = 0; i < 40; i++) {
   const pre = await api("GET", "/api/buzzy/page-shares/preview?board=talk");
-  if (pre.json && pre.json.canShare) break;
+  if (pre.json && pre.json.canShare && /2 cards, with 1 picture/.test(JSON.stringify(pre.json.includes))) break;
   await settle(300);
 }
 await page.evaluate(() => window.scrollTo(0, 0));
@@ -105,7 +113,7 @@ const askText = await textOf(".pshare-box");
 note("1: the window opens as a dialog", await page.evaluate(() => { const b = document.querySelector(".pshare-box"); return b && b.getAttribute("role") === "dialog" && b.getAttribute("aria-modal") === "true"; }));
 note("1: it says anyone with the link, and by searching the internet", /anyone who has the link/i.test(askText) && /searching the internet/i.test(askText), askText.slice(0, 200));
 note("1: it says everything on this page becomes readable, no sign-in", /everything on this page/i.test(askText) && /no sign-in/i.test(askText));
-note("1: it lists what a link shows, with numbers", /Your Idea Board/.test(askText) && /\b1 card\b/.test(askText), askText);
+note("1: it lists what a link shows, with numbers", /Your Idea Board/.test(askText) && /\b2 cards, with 1 picture\b/.test(askText), askText);
 note("1: it says what is left out", /Left out:.*Memory.*Library.*account details/i.test(askText), askText);
 note("1: Block searches is ticked by default", await page.locator(".pshare-tick").isChecked());
 note("1: the safe button has focus", await page.evaluate(() => document.activeElement && document.activeElement.textContent === "Cancel"));
@@ -141,7 +149,7 @@ await page.locator(".pshare-link").waitFor({ timeout: 10000 });
 const link = await page.locator(".pshare-link").inputValue();
 note("3: the link is an address on this site", new RegExp("^" + ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "/buzzy/p/ps_[A-Za-z0-9_-]{43}$").test(link), link);
 note("3: the QR code is drawn", (await page.locator(".pshare-qr svg").count()) === 1 && (await page.locator(".pshare-qr").isVisible()));
-note("3: the window says it is shared and what went in", /This page is shared/.test(await textOf(".pshare-box")) && /In the copy: your idea board \(1 card\)/i.test(await textOf(".pshare-box")), await textOf(".pshare-box"));
+note("3: the window says it is shared and what went in", /This page is shared/.test(await textOf(".pshare-box")) && /In the copy: your idea board \(2 cards, with 1 picture\)/i.test(await textOf(".pshare-box")), await textOf(".pshare-box"));
 note("3: it says searches are blocked", /Searches are blocked/.test(await textOf(".pshare-box")));
 await shot("3-shared-qr");
 const seen = await stranger(new URL(link).pathname);
@@ -150,6 +158,24 @@ note("3: its markup was not run", seen.text.includes("hello &lt;b&gt;world&lt;/b
 note("3: the header tells search engines to keep out", /noindex/.test(seen.robots || "") && /nofollow/.test(seen.robots || ""), seen.robots);
 note("3: so does the page itself", /<meta name="robots" content="noindex, nofollow, noarchive, nosnippet">/.test(seen.text));
 note("3: a visitor is given no cookie", !seen.cookie);
+// The page as a visitor sees it, on a phone, in a browser that has never been here.
+const visitor = await (await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 })).newPage();
+await visitor.goto(link, { waitUntil: "load" });
+const drawn = await visitor.evaluate(async () => {
+  const i = document.querySelector(".card img");
+  if (!i) return null;
+  i.scrollIntoView();
+  for (let k = 0; k < 50 && !i.complete; k++) await new Promise((r) => setTimeout(r, 100));
+  return { w: i.naturalWidth, h: i.naturalHeight, src: i.getAttribute("src"), wide: document.scrollingElement.scrollWidth <= innerWidth };
+});
+note("3: the visitor sees the picture, and nothing is wider than the phone", drawn && drawn.w === 320 && drawn.h === 200 && drawn.wide, JSON.stringify(drawn));
+if (SHOT) await visitor.screenshot({ path: path.join(SHOT, "3-visitor.png"), fullPage: true });
+const picAt = drawn ? drawn.src : "/none";
+const bare = await fetch(ORIGIN + picAt);
+note("3: the picture tells search engines to keep out too", bare.status === 200 && /noindex/.test(bare.headers.get("x-robots-tag") || "") && bare.headers.get("content-type") === "image/png");
+const piece = await fetch(ORIGIN + picAt, { headers: { range: "bytes=0-7" } });
+note("3: a piece of a file can be asked for (iPhones play nothing without it)", piece.status === 206 && (await piece.arrayBuffer()).byteLength === 8, String(piece.status));
+note("3: another file of the account is not there", (await fetch(ORIGIN + picAt.replace(/\d+$/, (d) => String(Number(d) + 1)))).status === 404);
 const still = await api("GET", "/api/buzzy/privacy");
 note("3: sharing one board did not switch Open on", still.json && still.json.mode === "advocate" && still.json.sharing === false, JSON.stringify(still.json));
 
@@ -173,6 +199,7 @@ await page.waitForFunction(() => /No longer shared/.test(document.querySelector(
 const gone = await stranger(new URL(link).pathname);
 note("5: the address is turned off (410) and still keeps search engines out", gone.status === 410 && /noindex/.test(gone.robots || ""), String(gone.status));
 note("5: the copy is gone from it", !gone.text.includes("Probe note"));
+note("5: and so is the picture", (await fetch(ORIGIN + picAt)).status === 404);
 await shot("5-stopped");
 await page.locator(".pshare-btn", { hasText: "Close" }).click();
 await settle(300);

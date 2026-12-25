@@ -515,6 +515,8 @@ what you know with a company or a group of people."
 
 1. Each way works by itself. Sharing one board never needs Open, and choosing Open is a choice about everything.
 2. Each asks first and says what will be seen, and by whom. Stopping works at once.
+   The page behind a QR code shows the board's pictures, songs and videos themselves, not their file names, and
+   never where a photo was taken (`src/lib/buzzy/plainMedia.ts`).
 3. Lockdown stops all three.
 4. Privacy is a setting, so its button does not belong on a board (owner, 2026-12-24: "that advocate button is
    going to the settings. So you choose your general setting. Then you can open up a particular board using the
