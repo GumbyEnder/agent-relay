@@ -8686,6 +8686,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           metrics.turnMs = Math.round(performance.now() - sendStarted);
         }
 
+        // Jobs BeeZilla passed down to their own boards: their cards go on the board of the
+        // conversation that asked, and they start there (sub-boards.js).
+        if (data && data.subBoards && window.BeeZillaSubBoards) window.BeeZillaSubBoards.take(data.subBoards, turnSession);
         // They moved on while this turn was answering: it belongs to the conversation it
         // was asked in (stored there by the server, in History). A 3D model it started
         // is still followed to the end, out of sight, so the file reaches their Library.
@@ -9476,6 +9479,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // Hooks for the browse half (browse.js): open a chat from a search result, and
     // put a suggested prompt into the Talk bar without sending it.
     window.bzOpenSession = function (sess, stillWanted) { openSession(sess, stillWanted); };
+    // For sub-boards.js: a sub-board's job is sent with the same choices as anything typed here,
+    // and its one-line result joins the conversation on screen.
+    window.bzTurnSettings = function () {
+      var zone;
+      try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (_) { zone = undefined; }
+      return { model: selectedModel(), privacy: window.bzPrivacy ? window.bzPrivacy() : undefined, companyId: activeCompanyId(), jobId: chatState.jobId || null, timeZone: zone };
+    };
+    window.bzNote = function (text) {
+      chatState.messages.push({ role: "assistant", content: String(text || "") });
+      renderChatMessages();
+      announceChatReply(String(text || ""));
+    };
     window.bzPrompt = function (text) {
       var el = document.getElementById("chatInput");
       if (!el) return;
@@ -9864,6 +9879,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 <script src="/buzzy/whiteboard.js"></script>
 <script src="/buzzy/board-nodes.js"></script>
 <script src="/buzzy/voice-stage.js"></script>
+<script src="/buzzy/sub-boards.js"></script>
 <script src="/buzzy/browse.js"></script>
 <script src="/buzzy/places.js"></script>
 <script src="/buzzy/pilot.js"></script>
