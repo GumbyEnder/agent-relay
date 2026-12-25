@@ -25,7 +25,7 @@
  * person's own rows (never from what the browser sends): the cards on the Idea Board in
  * front of them and the conversation beside it, as text, and the numbers of the pictures, songs
  * and videos on those cards. Those files, and no others, are served beside the page
- * (/buzzy/p/<token>/files/<id>) while the link opens, without where they were taken
+ * (/buzzy/p/<token>/files/<id>) while the link opens, without where, when and with what they were made
  * (plainMedia.ts); a board without its pictures is not that board (owner, 2026-12-25: "there is a
  * QR code on each board where you can share the individual board"). So what is public is what the
  * window listed; later changes stay private until they choose Update. Left out, and said so in the
@@ -46,7 +46,7 @@ import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { getWhiteboard, ownsBoard, SCRATCH_BOARD } from "./whiteboards";
 import { CONSUMER_HOST_LABEL, readMode, staysPrivate } from "./openBoards";
-import { PLAIN_TYPE, plainMedia } from "./plainMedia";
+import { PLAIN_TYPE, plainMedia, type PlainMedia } from "./plainMedia";
 
 /** Live links one person may hold at once: a public host is not free storage. */
 export const MAX_LIVE_SHARES = 20;
@@ -498,22 +498,46 @@ export async function readPublicPage(sql: Sql, token: string): Promise<PublicRea
   return { status: 200, searchBlocked: o.blocked, html: renderSharedPage(o.snapshot, o.blocked, "/buzzy/p/" + token) };
 }
 
+/**
+ * The files asked for last, cleaned, for a few minutes: a phone asks for one video in dozens of pieces, and anybody can
+ * press a public address as often as they like. It is only ever asked for a file that may be seen at that moment.
+ */
+const RECENT_MS = 5 * 60_000, RECENT_BYTES = 80 * 1024 * 1024;
+const recent = new Map<string, { until: number; bytes: number; file: Promise<PlainMedia | null> }>();
+function cleaned(sql: Sql, owner: string, id: number): Promise<PlainMedia | null> {
+  const now = Date.now(), key = `${owner} ${id}`;
+  for (const [k, v] of recent) if (v.until < now) recent.delete(k);
+  const had = recent.get(key);
+  if (had) return had.file;
+  const file = (async () => {
+    const r = (await sql<{ content_type: string | null; body: Buffer | Uint8Array }>`SELECT content_type, body FROM buzzy_assets WHERE id = ${id} AND user_id = ${owner} LIMIT 1`)[0];
+    return r ? plainMedia(new Uint8Array(r.body), typeOf(r.content_type)) : null;
+  })();
+  const entry = { until: now + RECENT_MS, bytes: 0, file };
+  recent.set(key, entry);
+  file.then((f) => {
+    entry.bytes = f?.body.byteLength ?? 0;
+    let sum = 0;
+    for (const [k, v] of [...recent].reverse()) if ((sum += v.bytes) > RECENT_BYTES && v !== entry) recent.delete(k);
+  }, () => recent.delete(key));
+  return file;
+}
+
 export interface PublicFile { type: string; searchBlocked: boolean; body: Uint8Array }
 /** A picture, song or video that is on the page behind this address right now, without where it was taken. Else null. */
 export async function readPublicFile(sql: Sql, token: string, id: number): Promise<PublicFile | null> {
   const o = await opened(sql, token);
   if (typeof o === "number" || !o.snapshot.cards.some((c) => c.file === id && !staysPrivate(c))) return null;
-  const r = (await sql<{ content_type: string | null; body: Buffer | Uint8Array }>`
-    SELECT content_type, body FROM buzzy_assets WHERE id = ${id} AND user_id = ${o.owner} AND bytes <= ${MAX_PUBLIC_FILE_BYTES} LIMIT 1`)[0];
-  const type = typeOf(r?.content_type);
-  const body = r ? plainMedia(new Uint8Array(r.body), type) : null;
-  return body ? { type, searchBlocked: o.blocked, body } : null;
+  // Is it still in its owner's Library? Asked each time, and without reading it.
+  const there = await sql`SELECT 1 FROM buzzy_assets WHERE id = ${id} AND user_id = ${o.owner} AND bytes <= ${MAX_PUBLIC_FILE_BYTES} LIMIT 1`;
+  const f = there.length ? await cleaned(sql, o.owner, id) : null;
+  return f ? { ...f, searchBlocked: o.blocked } : null;
 }
 /** A file is shown in place, never run, and says to a crawler what its page says. */
 export const publicFileHeaders = (f: PublicFile): Record<string, string> => ({
   "content-type": f.type, "content-disposition": "inline", "x-content-type-options": "nosniff", "cache-control": "private, no-store",
   "x-robots-tag": f.searchBlocked ? "noindex, nofollow, noarchive, nosnippet" : "index, follow",
-  "content-security-policy": "default-src 'none'; sandbox", "referrer-policy": "no-referrer", "cross-origin-resource-policy": "same-origin",
+  "content-security-policy": "default-src 'none'; sandbox; frame-ancestors 'none'", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "cross-origin-resource-policy": "same-origin",
 });
 
 /** The headers that tell a crawler what to do, and keep the page from being framed or leaked on. */
