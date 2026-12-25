@@ -2118,3 +2118,26 @@ export function nameSearchWorkHit(
   const line = `I found it: "${title}" — your ${kind}. ${where}`;
   return { text: body ? `${body}\n\n${line}` : line, changed: true };
 }
+
+/**
+ * #915: a sheet's total is renderer-computed, and the tool result already
+ * hands the model the figure ("Computed total: $2,500.49 — state this exact
+ * figure in your reply", the render_sheet branch in server.ts). Live CR-60
+ * runs of live-datasheet-clean-sheet (5 runs, 2026-12-24) still proved the
+ * instruction unreliable: every run called render_sheet AND calculate, and
+ * 2 of 5 replies never stated $2,500.49. pinCalculatorFigures repairs a
+ * MISQUOTED total; it cannot insert one that is absent.
+ *
+ * When the reply never states the figure in the exact shape the judge reads,
+ * one short sentence states it. The figure is the sheet file's own total row
+ * — tool output, never invention. The caller formats (formatUsdFigure) and
+ * passes the string, keeping this module import-free so its test suite stays
+ * light.
+ */
+export function stateComputedSheetTotal(reply: string, figure: string | null): string {
+  if (!figure) return reply;
+  if (reply.includes(figure)) return reply;
+  const base = String(reply ?? "").trimEnd();
+  const sentence = `The total is ${figure}.`;
+  return base ? `${base}\n\n${sentence}` : sentence;
+}

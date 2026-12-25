@@ -81,15 +81,27 @@
   background-size: 24px 24px, auto;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.03), inset 0 0 90px rgba(0, 0, 0, 0.28);
 }
-.wb-canvas:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bz-accent) 50.0%, transparent); }
+/* The highlight is a line of its own that runs round the frame's cut corner. An inset shadow is a rectangle:
+   the frame cut its corner away and nothing ran along the slant (owner, 24 December 2026: "the highlight doesn't
+   reach the edge cut in the bottom right. It pretends the box is still going"). --wb-corner is that cut, as
+   deep as it reaches into the board; --wb-hl the line's colour (none unless the board is lit). */
+.wb-canvas::after {
+  --w: var(--wb-hl-w, 2px); --c: var(--wb-corner, 0px); --k: calc(var(--c) + 0.414 * var(--w));
+  content: ""; position: absolute; inset: 0; z-index: 60; pointer-events: none; background: var(--wb-hl, transparent);
+  clip-path: polygon(evenodd, 0 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%, 0 0,
+    var(--w) var(--w), calc(100% - var(--w)) var(--w), calc(100% - var(--w)) calc(100% - var(--k)), calc(100% - var(--k)) calc(100% - var(--w)), var(--w) calc(100% - var(--w)), var(--w) var(--w));
+}
+/* In Talk's frame (shapes.css cuts it 18px) the board's edge is the frame's edge. */
+.ob-board .wb-canvas { --wb-corner: 18px; }
+.wb-canvas:focus-visible { --wb-hl: color-mix(in srgb, var(--bz-accent) 50.0%, transparent); }
 .wb-canvas.wb-hand { cursor: grab; }
 .wb-canvas.wb-panning { cursor: grabbing; }
 .wb-canvas.wb-placing { cursor: crosshair; }
 /* Pressed: the board has the wheel (whiteboard.js holdWheel). A quiet yellow edge says
    a scroll now moves the board, not the page. */
-.wb-panel.wb-wheel .wb-canvas:not(:focus-visible) { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bz-accent) 35.0%, transparent), inset 0 0 90px rgba(0, 0, 0, 0.28); }
-.wb-panel.wb-target .wb-canvas { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bz-accent) 55.0%, transparent); }
-.wb-panel.wb-over .wb-canvas { box-shadow: inset 0 0 0 3px var(--ob-yellow), inset 0 0 60px color-mix(in srgb, var(--bz-accent) 18.0%, transparent); }
+.wb-panel.wb-wheel .wb-canvas:not(:focus-visible) { --wb-hl: color-mix(in srgb, var(--bz-accent) 35.0%, transparent); }
+.wb-panel.wb-target .wb-canvas { --wb-hl: color-mix(in srgb, var(--bz-accent) 55.0%, transparent); }
+.wb-panel.wb-over .wb-canvas { --wb-hl: var(--ob-yellow); --wb-hl-w: 3px; box-shadow: inset 0 0 60px color-mix(in srgb, var(--bz-accent) 18.0%, transparent); }
 /* A layer of its own only while the view is moving (whiteboard.js applyView): once it settles the
    browser draws the board again at the new zoom, so words stay sharp zoomed in (the "How it works"
    box is read at up to 800%). A layer kept for good is drawn once at its first zoom and blurs. */

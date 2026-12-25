@@ -110,6 +110,11 @@ export const PUSH_NO = "Not now";
  * What BeeZilla (and every Zilla agent, which speaks with BeeZilla's persona) is told on every
  * turn, so it knows where things live and says so plainly. The owner: "the agents should know
  * that and make that clear to the user".
+ *
+ * The website branch has a case the app never does: the file they ask about was never brought
+ * here at all. Then the answer must offer the website's own intake (paper clip, drop on the
+ * chat, paste) instead of sending them to the app's Push to the cloud — that button only moves
+ * things FROM the app (daily E2E H-05, Dec 25).
  */
 export function whereThingsLiveNote(local: boolean): string {
   if (local) {
@@ -128,7 +133,11 @@ export function whereThingsLiveNote(local: boolean): string {
     "also comes down by itself to any computer they linked to it (the BeeZilla app). What they make in the app on a " +
     "computer stays on that computer until they push it to the cloud from there, so if they ask about something they " +
     "made in the app that you cannot see here, tell them it may still be only on that computer and that they can push " +
-    "it from the app (ask BeeZilla there, or use Push to the cloud on the Cloud page)."
+    "it from the app (ask BeeZilla there, or use Push to the cloud on the Cloud page). " +
+    "But when the file or document they ask about is not here because they never brought it, do NOT send them to the " +
+    "app: this website takes files directly. Offer the ways to bring it in here — the paper clip on Talk, dropping the " +
+    "file on the chat, or pasting its text into the message box — and say you will read it right here. Push to the " +
+    "cloud only moves things FROM the app to the website; it is not how a new file arrives."
   );
 }
 

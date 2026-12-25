@@ -78,6 +78,7 @@ export interface IncludeLine { key: "board" | "conversation"; label: string; det
 
 /** Said in the window, word for word, and held true by test-page-share.ts. */
 export const NOT_INCLUDED = [
+  "your other boards",
   "pictures, music, 3D models, files and drawings (only their names show)",
   "your Memory and your Library",
   "the “Who it serves” and “How it works” cards",
@@ -221,9 +222,11 @@ const shareOf = (r: Row) => ({
 /**
  * Does this link open right now? Never in Lockdown. In Advocate only a link made, or shared again,
  * since the person chose Advocate: one from their time in Open stopped when they left it ("Leave Open
- * any time and sharing stops at once", openBoards.ts), and it must not come back by itself.
+ * any time and sharing stops at once", openBoards.ts), and it must not come back by itself. Nor may one
+ * of somebody who never chose a mode, from the days when Open was where everyone started (to 1 December).
  */
-const OPENS = `(s.revoked_at IS NULL AND (p.mode IS NULL OR p.mode = 'open' OR (p.mode = 'advocate' AND s.updated_at >= p.updated_at)))`;
+const OPENS = `(s.revoked_at IS NULL AND (p.mode = 'open' OR (COALESCE(p.mode, 'advocate') = 'advocate'
+  AND s.updated_at >= COALESCE(p.updated_at, '2026-12-02T00:00:00Z'::timestamptz))))`;
 
 /** The link of this board that opens now, if there is one (boardSharing.ts shows it too). */
 export async function liveFor(sql: Sql, userId: string, boardId: string): Promise<Row | null> {

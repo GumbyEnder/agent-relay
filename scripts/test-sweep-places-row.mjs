@@ -94,13 +94,16 @@ const items = () => menu().querySelector(".bz-more-list").children;
 const key = (k) => document.listeners.slice().forEach(([t, f]) => t === "keydown" && f({ key: k, preventDefault() {}, stopPropagation() {} }));
 
 at(1318);
-check("a wide screen: every tab, then Hive, then More", seen().join() === "Inspiration,History,Scheduled,Library,Memory,Experts,Recipes,Hive,More", seen().join());
+// Since 24 December 2026 Recipes is under More ("Where recipes is now, there should be the more button"); Hive is in
+// the row once the Hive is.
+const HIVE = everything.includes("Hive"), H = HIVE ? ["Hive"] : [];
+check("a wide screen: the tabs to Experts, then Hive, then More where Recipes was", seen().join() === ["Inspiration", "History", "Scheduled", "Library", "Memory", "Experts", ...H, "More"].join(), seen().join());
 const last = () => { const r = more.getBoundingClientRect(); return r.right <= rowWidth - PAD(); };
 for (const w of [328, 358, 398, 700, 992, 1318]) {
   at(w);
   const vis = seen();
   check(`${w}px: one line, nothing past the edge`, last(), vis.join());
-  check(`${w}px: Inspiration first, Hive and More last`, vis[0] === "Inspiration" && vis.slice(-2).join() === "Hive,More", vis.join());
+  check(`${w}px: Inspiration first, Hive and More last, Recipes under More`, vis[0] === "Inspiration" && vis.slice(-H.length - 1).join() === [...H, "More"].join() && !vis.includes("Recipes"), vis.join());
   more.click();
   const under = items().map((n) => n.textContent);
   check(`${w}px: every place is in the row or under More, once`, [...vis.slice(0, -1), ...under].sort().join() === [...everything].sort().join(), [...vis, "|", ...under].join());
@@ -113,11 +116,10 @@ check("they come back when there is room", seen().length > small);
 
 // A 320px phone, with the agents' strip and the gear's column taken off.
 at(250);
-check("250px: smaller words before a place goes", "data-tight" in row.attrs && seen().join() === "Inspiration,Hive,More" && last(), seen().join());
+check("250px: smaller words before a place goes", (!HIVE || "data-tight" in row.attrs) && seen().join() === ["Inspiration", ...H, "More"].join() && last(), seen().join());
 at(220);
 check("220px: then Hive goes, and Inspiration stays", seen().join() === "Inspiration,More" && last(), seen().join());
-light("hive");
-check("on the Hive page, Hive stays", seen().join() === "Hive,More" && last(), seen().join());
+if (HIVE) { light("hive"); check("on the Hive page, Hive stays", seen().join() === "Hive,More" && last(), seen().join()); }
 light("capabilities");
 at(170);
 check("a name longer than the row is cut, never past the edge", seen().join() === "What BeeZilla can do" && last() && /^What BeeZilla can do, you are here/.test(more.attrs["aria-label"]), seen().join());
