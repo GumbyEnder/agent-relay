@@ -110,7 +110,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, type SearchWorkFoundHit } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, type SearchWorkFoundHit } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
@@ -4030,6 +4030,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   /** The priced table's text when the turn rendered a sheet: the proposal's
    *  line-item checks must read the sheet, not only the prose document. */
   let renderedSheetText: string | null = null;
+  /** #915: the sheet's renderer-computed total, in the exact shape the CR-60
+   *  judge reads, when this turn rendered one. The reply must state it, and
+   *  the guard after the figure-stripping pass makes that deterministic —
+   *  live runs omitted it in 2 of 5 despite the tool result asking for it. */
+  let renderedSheetTotal: string | null = null;
   let renderedDocTitle: string | null = null;
   // The "How it works" box: the model writing (or speaking) the answer, with every tool round under it.
   let replySpan = traceStep("Pick the model", "Model policy: your settings, the kind of work and the budget");
@@ -5384,13 +5389,20 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                 contentType: result.contentType ?? "application/octet-stream",
               };
               // #908: the sheet's total is renderer-computed, so the model
-              // never sees the arithmetic. Hand it the figure in the shape the
-              // eval judges and tell it to say it — the CR-60 case checks the
-              // reply for exactly this number.
-              const totalClause =
+              // never sees the arithmetic. Hand it the figure in the shape
+              // the eval judges and tell it to say it — the CR-60 case checks
+              // the reply for exactly this number.
+              // #915: remember the figure too — 2 of 5 live runs still left
+              // it out of the reply, so the guard after the figure-stripping
+              // pass states it when the model drops it.
+              const sheetTotal =
                 tc.name === "render_sheet" && typeof result.total === "number"
-                  ? ` Computed total: ${formatUsdFigure(result.total)} — state this exact figure in your reply.`
-                  : "";
+                  ? formatUsdFigure(result.total)
+                  : null;
+              if (sheetTotal) renderedSheetTotal = sheetTotal;
+              const totalClause = sheetTotal
+                ? ` Computed total: ${sheetTotal} — state this exact figure in your reply.`
+                : "";
               return {
                 message: `${tc.name} succeeded: ${result.filename} (${result.bytes.length} bytes).${totalClause} The file is ready and waiting for the owner's approval. Reply to the owner now — do not call a tool again.`,
                 bytes: result.bytes.length,
@@ -6605,6 +6617,22 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     if (guarded.text !== cleanReply) {
       console.warn("[buzzy/data-sheet] stripped unsourced figures:", guarded.stripped.join(", "));
       cleanReply = guarded.text;
+    }
+  }
+  // ── #915: the sheet's computed total is stated, every run ──
+  // Live CR-60 (live-datasheet-clean-sheet): the model called render_sheet AND
+  // calculate on all five runs, and two replies still never said $2,500.49.
+  // The tool result hands it the figure (#908) and pinCalculatorFigures repairs
+  // a misquote, but neither can INSERT an absent one. The figure is the sheet
+  // file's own total row — tool output, never invention — so when the reply
+  // omits it, one short sentence states it. Placed AFTER the figure-stripping
+  // pass so the sentence cannot itself be stripped as unverified.
+  {
+    const stated = stateComputedSheetTotal(cleanReply, renderedSheetTotal);
+    if (stated !== cleanReply) {
+      console.warn("[buzzy/data-sheet] reply omitted the computed sheet total — stated it");
+      noteGuardIfChanged(trace, "sheet_total_stated", cleanReply, stated);
+      cleanReply = stated;
     }
   }
   // ── #847: a fabricated file link or completion claim with no artifact never ships ──
