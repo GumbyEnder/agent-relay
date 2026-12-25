@@ -8026,6 +8026,8 @@
       e.stopPropagation();
     }
     document.addEventListener("contextmenu", noRightMenu, true);
+    function newPress() { rightAt = 0; }     // what the last press brought along is over: a box pressed now has its own menu
+    document.addEventListener("pointerdown", newPress, true);
     canvas.addEventListener("pointerdown", function (e) {
       // The hand (or Space, or the middle button) moves the board from anywhere on it, the
       // cards included (owner, 2026-12-05: "the hand tool should allow people to move around
@@ -8236,7 +8238,6 @@
       holdWheel(true);
     }, true);
     function pressedOffBoard(e) {
-      rightAt = 0;                                   // a new press: what the last one brought along is over (noRightMenu)
       if (!root.contains(e.target)) holdWheel(false);
     }
     document.addEventListener("pointerdown", pressedOffBoard, true);
@@ -11775,6 +11776,7 @@
         document.removeEventListener("drop", dragFinished);
         document.removeEventListener("pointerdown", pressedOffBoard, true);
         document.removeEventListener("contextmenu", noRightMenu, true);
+        document.removeEventListener("pointerdown", newPress, true);
         window.removeEventListener("resize", onRoom);
         window.removeEventListener("scroll", onRoom, true);
         document.removeEventListener("keydown", flyEsc);
