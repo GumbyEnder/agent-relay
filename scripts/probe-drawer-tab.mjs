@@ -264,10 +264,17 @@ try {
     await page.evaluate(() => document.querySelector("#talkShare")?.click());
     await page.waitForSelector(".bsh-box", { timeout: 5000 });
     await page.waitForTimeout(300);
+    // On the smallest phone the window is taller than the screen and its backdrop scrolls, so each height is
+    // looked at where it can be seen: the top and the middle first, then the end.
     const pop = await page.evaluate(() => {
-      const p = document.querySelector(".bsh-box"), b = p.getBoundingClientRect();
+      const p = document.querySelector(".bsh-box"), back = p.closest(".bsh-back");
       const on = (x, y) => { const e = document.elementFromPoint(x, y); return !!e && p.contains(e); };
-      return { l: +b.left.toFixed(1), r: +b.right.toFixed(1), whole: [b.top + 8, (b.top + b.bottom) / 2, b.bottom - 8].every((y) => on(b.left + 8, y) && on(b.right - 8, y)) };   // 8px in: two corners are cut by 14
+      const edges = (yOf) => { const b = p.getBoundingClientRect(), y = yOf(b); return on(b.left + 8, y) && on(b.right - 8, y); };   // 8px in: two corners are cut by 14
+      back.scrollTop = 0;
+      const upper = edges((b) => b.top + 8) && edges((b) => (b.top + b.bottom) / 2);
+      back.scrollTop = back.scrollHeight;
+      const b = p.getBoundingClientRect();
+      return { l: +b.left.toFixed(1), r: +b.right.toFixed(1), whole: upper && edges((e) => e.bottom - 8) };
     });
     if (!pop.whole) fail(`${vp.w}x${vp.h} talk: something covers an edge of the open Share window (${pop.l}..${pop.r})`);
     else console.log(`  ok   the Share window (${pop.l}..${pop.r}) lies over the rail, whole`);
