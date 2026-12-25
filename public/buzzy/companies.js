@@ -85,6 +85,7 @@
       ".bz-co-persons{list-style:none;margin:0.8rem 0 0;padding:0}" +
       ".bz-co-persons li{display:flex;flex-wrap:wrap;gap:0.4rem 0.5rem;align-items:center;padding:0.6rem 0;border-top:1px solid #2A2A2A}" +
       ".bz-co-persons .bz-co-who{flex:1 1 16rem;min-width:0;display:flex;flex-direction:column;color:#C9CDD2;overflow-wrap:anywhere}" +
+      ".bz-co-acts{display:flex;flex-wrap:wrap;gap:0.5rem;margin-left:auto}" +   // its buttons stay together
       ".bz-co-boards{margin:0;padding-left:1.2rem;color:#C9CDD2}" +
       ".bz-co-people .bz-co-err{font-size:1rem;color:#ff9a9a}" +
       ".bz-co-details{margin:0.4rem 0 0.8rem}" +
@@ -230,12 +231,13 @@
         (one.joined ? "Joined " + esc(day(one.since)) : one.link ? "Not joined yet" : "Not joined. The link has run out.");
     }
     html += "</span></span>";
+    html += '<span class="bz-co-acts">';
     if (asking) {
       return html + '<button type="button" class="primary" data-person-act="out">Yes, remove</button>' +
-        '<button type="button" data-person-act="keep">Cancel</button></li>';
+        '<button type="button" data-person-act="keep">Cancel</button></span></li>';
     }
     if (!one.joined) html += one.link ? '<button type="button" data-person-act="copy">Copy link</button>' : '<button type="button" data-bz-icon="link" data-person-act="again">New link</button>';
-    return html + '<button type="button" data-bz-icon="bin" data-person-act="remove" aria-label="Remove ' + esc(who) + '">Remove</button></li>';
+    return html + '<button type="button" data-bz-icon="bin" data-person-act="remove" aria-label="Remove ' + esc(who) + '">Remove</button></span></li>';
   }
   function peopleHtml(company) {
     var p = people && people.id === company.id ? people : { list: null, boards: [], draft: "" };
@@ -264,9 +266,9 @@
     return '<section class="bz-co-card"><div class="bz-co-card-inner bz-co-people"><h2>You were added to</h2><ul class="bz-co-persons">' + joined.map(function (c) {
       var asks = leaving === c.id;
       return '<li data-joined="' + esc(c.id) + '"><span class="bz-co-who"><b>' + esc(c.name) + "</b><span>" +
-        (asks ? "You stop seeing what is shared with it." : esc(c.owner)) + "</span></span>" +
+        (asks ? "You stop seeing what is shared with it." : esc(c.owner)) + '</span></span><span class="bz-co-acts">' +
         (asks ? '<button type="button" class="primary" data-bz-icon="signout" data-joined-act="out">Yes, leave</button><button type="button" data-joined-act="stay">Cancel</button>'
-          : '<button type="button" data-joined-act="see">See what they share</button><button type="button" data-bz-icon="signout" data-joined-act="leave" aria-label="Leave ' + esc(c.name) + '">Leave</button>') + "</li>";
+          : '<button type="button" data-joined-act="see">See what they share</button><button type="button" data-bz-icon="signout" data-joined-act="leave" aria-label="Leave ' + esc(c.name) + '">Leave</button>') + "</span></li>";
     }).join("") + "</ul></div></section>";
   }
 
