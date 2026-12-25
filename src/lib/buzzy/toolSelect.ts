@@ -53,7 +53,7 @@ import { asksToManageSchedule } from "./scheduleJob";
 import { asksToSearchWork } from "./searchWork";
 import { asksToReadTable } from "./tableRead";
 import { asksForPaperDates } from "./timeCheck";
-import { askOverPastedContent, asksForThePastedLink, asksForTheWeb, needsWebPrepass, personWordsOutsidePaste } from "./webPrepass";
+import { askOverPastedContent, asksForThePastedLink, asksForTheWeb, forbidsTheWeb, needsWebPrepass, personWordsOutsidePaste } from "./webPrepass";
 
 /**
  * The tools that reach the live web from a chat turn. Kept in step with
@@ -446,12 +446,21 @@ export function selectTools(turn: ToolSelectTurn): ToolSelection {
   // Defect 1 (room 16905): an ask that points back at the pasted link ("read the
   // link", "the link above", "that URL") is a web ask with no URL of its own.
   const webAsk = asksForTheWeb(judgedAsk) || asksForThePastedLink(judgedAsk) || prepassWanted;
-  const webBarred = material && !webAsk;
+  // The negated-web guard (room #19085): an explicit no-web instruction — in the
+  // person's own words OR inside the pasted material ("do not browse the web") —
+  // bars the web the same way "no web ask" does. judgedAsk holds only the person's
+  // words (H-01), so a ban sitting inside the paste is read here, off the whole
+  // turn. Reading a ban is the safe direction: it can only withdraw the web,
+  // never arm it.
+  const webForbids = forbidsTheWeb(str(turn.message));
+  const webBarred = material && (!webAsk || webForbids);
   if (material) {
     reasons.push(
-      webAsk
-        ? "material in hand, and the turn asks the web in words: the web tools stay"
-        : "material in hand and no web ask: web_search, read_web_page, fetch_website and lookup_market_rate withdrawn, web pre-pass off",
+      webForbids
+        ? "material in hand and the turn or its paste explicitly forbids the web: web_search, read_web_page, fetch_website and lookup_market_rate withdrawn, web pre-pass off"
+        : webAsk
+          ? "material in hand, and the turn asks the web in words: the web tools stay"
+          : "material in hand and no web ask: web_search, read_web_page, fetch_website and lookup_market_rate withdrawn, web pre-pass off",
     );
   }
 
