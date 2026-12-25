@@ -320,7 +320,7 @@ await ok("its pictures, songs and videos are on the page, and only those: not an
   const png = PNG.sync.write(Object.assign(new PNG({ width: 2, height: 2 }), {}));
   const store = async (user: string, type: string, body: Buffer) => Number(((await db.query("INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, content_type, bytes, body) VALUES ($1, $2, 'f', 'f', $3, $4, $5) RETURNING id",
     [user, "sha-" + Math.random(), type, body.length, body])).rows[0] as { id: number }).id);
-  const [pic, song, doc, other, hers] = [await store("u7", "image/png", png), await store("u7", "audio/mpeg", Buffer.from("ID3 la la la")), await store("u7", "application/pdf", Buffer.from("%PDF secret")), await store("u7", "image/png", png), await store("u8", "image/png", png)];
+  const [pic, song, doc, other, hers] = [await store("u7", "image/png", png), await store("u7", "audio/mpeg", Buffer.from("\u00ff\u00fb\u0090\u0000la la la", "latin1")), await store("u7", "application/pdf", Buffer.from("%PDF secret")), await store("u7", "image/png", png), await store("u8", "image/png", png)];
   const at = (id: number) => `/api/buzzy/assets/${id}`;
   await saveBoard("u7", "talk", [
     card("p1", { kind: "photo", title: "shop-window.png", url: at(pic), contentType: "image/png" }), card("p2", { kind: "photo", title: "The window <again>", url: at(pic), contentType: "image/png" }),
@@ -350,6 +350,9 @@ await ok("its pictures, songs and videos are on the page, and only those: not an
   assert.equal(await file(token, pic), null, "in Lockdown no file opens either");
   await mode("u7", "open");
   assert.ok(await file(token, pic));
+  await db.query("DELETE FROM buzzy_assets WHERE id = $1", [song]);
+  assert.equal(await file(token, song), null, "one thrown out of the Library is gone from the page at once");
+  assert.equal(publicFileHeaders(f)["x-frame-options"], "DENY");
   await route("u7", "DELETE", share.id);
   assert.equal(await file(token, pic), null, "stopping the page stops its files");
 });
