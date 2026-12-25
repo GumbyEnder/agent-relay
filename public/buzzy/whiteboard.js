@@ -4054,6 +4054,7 @@
       checkLost();
     }
     function rebuild() {
+      closeMenu();
       if (side.parentNode !== sideHome) sideHome.appendChild(side);   // never thrown out with a card
       Object.keys(nodes).forEach(function (id) { nodes[id].remove(); });
       nodes = {};
@@ -8235,6 +8236,7 @@
       holdWheel(true);
     }, true);
     function pressedOffBoard(e) {
+      rightAt = 0;                                   // a new press: what the last one brought along is over (noRightMenu)
       if (!root.contains(e.target)) holdWheel(false);
     }
     document.addEventListener("pointerdown", pressedOffBoard, true);
@@ -8502,7 +8504,7 @@
     var floats = typeof menu.showPopover === "function";
     if (floats) menu.setAttribute("popover", "manual");
     body.appendChild(menu);
-    var menuOf = null;                     // { id: the card's, or "" for the board; by: the button it came from }
+    var menuOf = null;                     // { id: the card's, or "" for the board; by: the button it came from; cards: all it is about }
     function rightPan(e) {
       stopGlide();
       var sx = e.clientX, sy = e.clientY, ox = view.x, oy = view.y, moved = false;
@@ -8561,7 +8563,13 @@
       b.appendChild(el("span", null, label));
       if (keys) b.appendChild(el("kbd", null, keys));
       b.disabled = !!off;
-      b.addEventListener("click", function () { closeMenu(true); fn(); });
+      b.addEventListener("click", function () {
+        // About the cards it was opened for, whatever was pressed on the board in the meantime.
+        var mine = menuOf.cards.map(function (k) { return cardById(k.id); }).filter(Boolean);
+        closeMenu(true);
+        if (mine.length) selectOnly(mine);
+        fn();
+      });
       menu.appendChild(b);
       return b;
     }
@@ -8628,7 +8636,7 @@
         if (folderHere) menuItem("Show the BeeZilla folder", "", function () { showInFolder("root"); });
       }
       menu.setAttribute("aria-label", c ? "What you can do with " + (list.length > 1 ? "these cards" : "this card") : "The board");
-      menuOf = { id: c ? c.id : "", by: by || (c ? nodes[c.id].bzMenuBtn : boardBtn) };
+      menuOf = { id: c ? c.id : "", by: by || (c ? nodes[c.id].bzMenuBtn : boardBtn), cards: c ? list : [] };
       menuOf.by.setAttribute("aria-expanded", "true");
       menu.hidden = false;
       if (floats) menu.showPopover();
@@ -8670,6 +8678,7 @@
     function menuKeys(e) {
       if (menu.hidden) return;
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(true); return; }
+      if (!menu.contains(document.activeElement)) return;      // the arrows belong to the box someone is in
       var items = Array.prototype.slice.call(menu.querySelectorAll(".wb-menu-item:not([disabled])"));
       var i = items.indexOf(document.activeElement);
       var to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : null;
@@ -11779,6 +11788,7 @@
         stopBuild();   // folded away mid-build: what is up is saved now, nothing more arrives
         stopDictation();   // a box that was listening is gone with the board: the microphone stops
         stopGlide();   // a wheel's glide still under way ends here, not on a board that is gone
+        closeMenu();   // it listens to the whole page's keys
         writeNow();
         gone = true;
         if (eng.live && eng.live.state === state) eng.live = null;

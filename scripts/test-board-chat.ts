@@ -371,6 +371,10 @@ ok("the right button only moves the board: no menu, held or clicked; a card's me
   truthy(pan.length > 200 && !/openMenu/.test(pan), "letting go of the right button opens nothing");
   const heard = source.slice(source.indexOf('canvas.addEventListener("contextmenu"'), source.indexOf("function cardButton("));
   truthy(/if \(e\.button === 2\) return;[\s\S]*openMenu\(/.test(heard), "what is left is a finger held down and a screen reader");
+  // The menu is about the cards it was opened for, keeps to its own keys, and doesn't outlive a board drawn anew or folded away.
+  truthy(/menuOf\.cards\.map\([\s\S]{0,160}closeMenu\(true\);\s*if \(mine\.length\) selectOnly\(mine\);/.test(source), "its cards");
+  truthy(/if \(!menu\.contains\(document\.activeElement\)\) return;/.test(source), "its keys");
+  truthy(/function rebuild\(\) \{\s*closeMenu\(\);/.test(source) && /destroy: function \(\) \{[\s\S]{0,2600}closeMenu\(\);/.test(source), "its end");
   // Every kind of card goes through fillCard, so every kind has the button.
   truthy(/function fillCard\(n, c\) \{[\s\S]{0,400}cardButton\(n, c\);/.test(source), "every card has its dots");
   eq((source.match(/openMenu\(/g) || []).length, 4, "openMenu: itself, any three dots (opensMenu), a held finger or a screen reader, the menu key:");

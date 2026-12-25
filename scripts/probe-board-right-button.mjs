@@ -139,6 +139,9 @@ for (const [name, from] of places) {
   check("let go over the Talk box: no menu there either", (await late(...talk)) && !(await state()).menu);
   await page.waitForTimeout(1200);
   check("a second later the Talk box has its own menu again (spelling, paste)", !(await late(...talk)));
+  await drag(from, 10, 0); await asked();
+  await page.mouse.click(...talk); await page.mouse.click(...talk, { button: "right" });
+  check("  at once, when it is pressed itself", (await asked()).every((x) => x === false));
   await page.evaluate(() => [...document.querySelectorAll(".wb-zbtn")].find((b) => /^Fit/.test(b.title)).click());
   await page.waitForTimeout(400); await asked();
 }
@@ -217,6 +220,33 @@ for (const z of [100, 50]) {
   await page.keyboard.press("Escape"); await page.locator(".wb-canvas").press("Escape");
 }
 
+{
+  await page.locator(".wb-zlabel").click(); await page.waitForTimeout(300);
+  const note = page.locator(".wb-card.wb-k-note").first(), step = page.locator(".wb-card.wb-k-skill").first();
+  const show = async (c) => { const b = await c.boundingBox(), cv = await page.locator(".wb-canvas").boundingBox(), f = await free(); await drag(f, cv.x + 420 - b.x, cv.y + 150 - b.y); await page.waitForTimeout(100); };
+  const reopen = async () => { await page.locator(".wb-canvas").press("Escape"); await note.locator(":scope > .wb-cardmenu").click(); await page.waitForTimeout(150); };
+  await show(note);
+  await reopen();
+  await page.locator("#chatInput").click(); await page.keyboard.type("ab"); await page.keyboard.press("ArrowLeft"); await page.keyboard.press("Home"); await page.keyboard.press("ArrowDown");
+  check("with the menu open, a box someone writes in keeps its keys", (await state()).menu && (await page.evaluate(() => document.activeElement.id)) === "chatInput");
+  await page.keyboard.press("Escape"); await page.locator("#chatInput").fill("");
+  await reopen();
+  const spot = await step.evaluate((n) => {        // of the other card, where the menu doesn't lie over it
+    const r = n.getBoundingClientRect();
+    for (let x = r.right - 8; x > r.left; x -= 6) for (let y = r.bottom - 18; y > r.top + 36; y -= 6) { const e = document.elementFromPoint(x, y); if (e && n.contains(e) && !e.closest("button, .wb-handle")) return [x, y]; }
+    return null;
+  });
+  await page.mouse.click(...spot); await page.waitForTimeout(150);
+  check("another card can be pressed with the menu open", (await state()).menu && (await step.evaluate((n) => n.classList.contains("wb-on"))));
+  await page.locator(".wb-menu-item", { hasText: "Remove" }).click(); await page.waitForTimeout(200);
+  check("  and Remove takes the card whose menu it is", (await note.count()) === 0 && (await step.count()) === 1);
+  await page.locator('.wb-zbtn[aria-label^="Undo"]').click(); await page.waitForTimeout(300);
+  await reopen();
+  await page.locator('.wb-zbtn[aria-label^="Redo"]').click(); await page.waitForTimeout(300);
+  check("undo and redo close it: the board is drawn anew", !(await state()).menu);
+  await page.locator('.wb-zbtn[aria-label^="Undo"]').click(); await page.waitForTimeout(300);
+}
+
 console.log("\n6. Keys, a held finger, the board's own");
 await page.locator(".wb-zlabel").click(); await page.waitForTimeout(300);
 await page.locator(".wb-card.wb-k-note").first().focus();
@@ -240,6 +270,13 @@ await page.locator(".wb-selmore").click(); await page.waitForTimeout(150);
   await page.locator(".wb-selmore").click();
   check("  and close it again", !(await state()).menu);
 }
+
+await page.locator(".wb-canvas").press("Escape"); await page.locator(".wb-zmore").click(); await page.waitForTimeout(100);
+const left = await page.evaluate(() => {
+  window.BeeZillaWhiteboard.current().destroy();
+  return document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+});
+check("the board folded away with its menu open leaves nothing behind", left && !(await page.locator(".wb-menu").count()));
 
 console.log("\n7. A phone");
 const phone = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
