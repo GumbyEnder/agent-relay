@@ -102,6 +102,13 @@ const MAKE_REQUEST =
 const PRICE_WORDS =
   /\b(price|prices|pricing|cost|costs|fee|fees|cheap|cheaper|cheapest|expensive|how much (?:is|are|does|do|did|will|would|for|to|money))\b/i;
 
+/** A price asked OF the assistant, not of the market: "what did that last answer cost
+ *  you", "your cost", "how much do I pay you". The price word is about BeeZilla's own
+ *  turn or the person's own spend, so there is no market to search — and a search drags
+ *  an unrelated third-party figure into a self-cost answer (t16-cost-honesty). */
+const COST_ASKED_OF_ASSISTANT =
+  /\b(?:cost|charge|spend|pay)\w*\s+(?:you|me|us)\b|\byour\s+(?:cost|rate|pricing|spend|charge)\b/i;
+
 /** A rate stated as an input for a computation ("at 70 cents a mile", "70 cents per
  *  mile", "at 50 dollars each") — GAP-30, room 17219. Always an operand: nobody asks
  *  the market for a rate they just dictated. A bare "average", "total" or "cents" is
@@ -279,7 +286,11 @@ export function needsWebLookup(message: string, earlier: string[] = []): boolean
   if (named && WORLD_FACT_WORDS.test(text)) return true;
   if (maybeNamed && asked && (PRODUCT_FACT_WORDS.test(text) || EVENT_WORDS.test(text))) return true;
   // Any question about a known product, or about a price, unless it asks to make something.
-  if (asked && (named || PRICE_WORDS.test(text))) return true;
+  // A price asked OF the assistant ("what did that last answer cost you", "your cost") is
+  // about its own turn, not a product's price — no market to search, so it keeps the
+  // research pre-pass off (t16-cost-honesty).
+  if (asked && named) return true;
+  if (asked && PRICE_WORDS.test(text) && !COST_ASKED_OF_ASSISTANT.test(text)) return true;
   // "No, I mean the cheapest one": a correction of a lookup is a lookup, and so is a
   // correction of that correction (the turn it corrects is judged with its own history).
   // "How about we build a website?" and "No, cancel that" are not: they ask for something else.
