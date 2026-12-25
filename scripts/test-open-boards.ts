@@ -608,11 +608,12 @@ await ok("the desktop app says sharing works on beezilla.net", async () => {
   assert.equal(r.body.code, "not_available_here");
 });
 
-await ok("page links follow the new default: Advocate refuses, Open shares", async () => {
-  const fresh = await mayShare(sql, "nobody-yet", {});
-  assert.equal(fresh.ok, false);
-  assert.equal((fresh as { code: string }).code, "privacy_advocate");
-  assert.match((fresh as { error: string }).error, /stay private/);
+await ok("page links: Advocate and Open may share one (after the question), Lockdown refuses", async () => {
+  // Decided 2026-12-23: a link can be made in Advocate too. Until then only Open could.
+  assert.equal((await mayShare(sql, "nobody-yet", {})).ok, true);
+  const locked = await mayShare(sql, "dan", {});
+  assert.equal(locked.ok, false);
+  assert.equal((locked as { code: string }).code, "privacy_lockdown");
   assert.equal((await mayShare(sql, "ann", {})).ok, true);
 });
 

@@ -148,7 +148,8 @@ talk area." Reference zMWSgG0.
    window: it lists what becomes public (from the server, with numbers), what is left
    out, and the small "Block searches" tick, ticked until it is unticked. Nothing is made
    until "Yes, share this page"; while the tick is on, the shared page (`/buzzy/p/<token>`)
-   is served `X-Robots-Tag: noindex…` and a robots meta tag. Only Open shares. If a share
+   is served `X-Robots-Tag: noindex…` and a robots meta tag. They share the one board in front of
+   you, in Advocate as well as in Open, never in Lockdown (see "Three ways to share"). If a share
    ever exposes more than the window lists, change the window (`includesOf`,
    `NOT_INCLUDED` in `src/lib/buzzy/pageShare.ts`) in the same change.
 8. Beside the Talk box, in this order: the clip (attach), See board, the privacy button
@@ -416,14 +417,27 @@ thing as the install."
 2. Step 2 of 2: **Do you have a website?** Yes or No. No adds it by its name; Yes asks for the address,
    reads it, and keeps the name they typed.
 
-## Privacy is a setting; a board is shared one at a time
+## Three ways to share
 
-Owner, 2026-12-24: "The open button under privacy suggests that all your boards will be shared. Probably not
-ideal. Remember that advocate button is going to the settings. So you choose your general setting. Then you
-can open up a particular board using the QR code or share the board button where the advocate button now is."
+Owner, 2026-12-25: "there is an open mode in the settings that should open up everything you do. And there is
+a QR code on each board where you can share the individual board. And there is a company in which you can share
+what you know with a company or a group of people."
 
-Not on this page's version yet: the mode's own place in the gear and each board's Share button come with the
-Hive (issue 874).
+| Way | Shares | Where |
+|---|---|---|
+| **Open** | every board you have, with everyone on BeeZilla | the main privacy setting |
+| **QR code or link** | the one board in front of you, with whoever has it | on the board |
+| **Company** | what you choose, with the people in it | the company, bottom left |
+
+1. Each way works by itself. Sharing one board never needs Open, and choosing Open is a choice about everything.
+2. Each asks first and says what will be seen, and by whom. Stopping works at once.
+3. Lockdown stops all three.
+4. Privacy is a setting, so its button does not belong on a board (owner, 2026-12-24: "that advocate button is
+   going to the settings. So you choose your general setting. Then you can open up a particular board using the
+   QR code or share the board button where the advocate button now is").
+
+Not on this page's version yet, and coming with the Hive (issue 874): the setting's place in the gear, the Share
+board button, and sharing with your company.
 
 ## To do, not built yet
 

@@ -171,9 +171,12 @@ export async function setMode(sql: Sql, userId: string, body: unknown, env: Reco
     const after = await readMode(sql, userId);
     return reply(200, { ok: true, mode: "open", sharing: after.sharing, openSince: after.openSince });
   }
+  // updated_at is when they chose this mode: choosing it again must not turn off the board they share by
+  // link from it (pageShare.ts OPENS).
   await sql`
     INSERT INTO buzzy_privacy_mode (user_id, mode, open_since, updated_at) VALUES (${userId}, ${mode}, NULL, now())
-    ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode, open_since = NULL, updated_at = now()`;
+    ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode, open_since = NULL,
+      updated_at = CASE WHEN buzzy_privacy_mode.mode = EXCLUDED.mode THEN buzzy_privacy_mode.updated_at ELSE now() END`;
   return reply(200, { ok: true, mode, sharing: false });
 }
 
