@@ -34,6 +34,12 @@ import { readFileSync } from "node:fs";
 import { getSql } from "@/lib/db";
 import * as searchWorkModule from "@/lib/buzzy/searchWork";
 import type { SearchMyWorkResult } from "@/lib/buzzy/searchWork";
+import {
+  stripBracketBlanks,
+  settleFabricatedArtifactClaims,
+  hasFabricatedArtifactClaim,
+  labelledDocumentLinks,
+} from "@/lib/buzzy/replyGuards";
 
 // Named-imported defensively: run this guard against MAIN's source too (the
 // watched-red pass), where significantWords does not exist yet — a missing
@@ -337,6 +343,56 @@ async function main() {
     await searchMyWork(sql, USER, { query: "pricing summary" });
   }
   check("three searches with retries leave every row count and updated_at as it was", (await snapshot()) === before, before);
+
+  // ── 6b. #922 — W-04 turn 2: "point me to it" after turn 1 saved the file ──
+  // The walk's turn 2 asked where the document turn 1 had produced and saved
+  // now was. The honest-emptied-reply guard read "this turn delivered nothing"
+  // and denied the save — but the file IS in the Library, and search_my_work
+  // can point at it. Hermetic, on the real rows: the ask is a recall ask, the
+  // recall carries the job id the Library link needs, the pointer sentence the
+  // server appends survives every guard between the reply and the bubble, and
+  // the server wiring that makes all that true is pinned like the rest.
+  const turn2 = "Where is my Q3 pricing sheet for the bakery? Point me to it.";
+  check("#922: the turn-2 pointer ask is a recall ask", asksToSearchWork(turn2), "detector returned false");
+  const recalled = await searchMyWork(sql, USER, { query: "Q3 pricing plan" });
+  const recalledHit = hitsOf(recalled).find((h) => h.id === TARGET_DOC);
+  check(
+    "#922: the recall finds turn 1's document with the job the link needs",
+    !!recalledHit && recalledHit.type === "document" && recalledHit.jobId === JOB,
+    recalledHit ? JSON.stringify({ type: recalledHit.type, jobId: recalledHit.jobId }) : "no hit",
+  );
+  {
+    // The exact sentence shape server.ts appends for a recalled job document.
+    const pointer = `I found it. You can open the saved copy here: [q3-bakery-pricing-plan](/buzzy/library?job=${encodeURIComponent(JOB)}).`;
+    check("#922: the bracket guard leaves the labelled link alone", stripBracketBlanks(pointer) === pointer);
+    const settled = settleFabricatedArtifactClaims(pointer, { artifactProduced: false });
+    check(
+      "#922: the settle leaves the pointer reply alone",
+      !settled.changed && !settled.fallbackUsed,
+      JSON.stringify(settled),
+    );
+    check(
+      "#922: the fabricated-claim guard does not fire on the pointer",
+      !hasFabricatedArtifactClaim(pointer, { artifactProduced: false }),
+    );
+    check("#922: the document-link guard leaves the Library link alone", labelledDocumentLinks(pointer) === pointer);
+  }
+  check(
+    "#922: the recall records the job-linked documents at function scope",
+    /const recalledLibraryDocs: \{ title: string; jobId: string \}\[\] = \[\];/.test(serverSrc) &&
+      /recalledLibraryDocs\.push\(\{ title: h\.title, jobId: h\.jobId \}\);/.test(serverSrc),
+  );
+  check(
+    "#922: the emptied-reply guard stands down when a linkable copy was recalled",
+    /deliveryClaimIsFalse\(\{ document: deliversThisTurn, audio: Boolean\(renderedAudio\), image: Boolean\(renderedImage\) \}\) &&[\s\S]{0,700}?recalledLibraryDocs\.length === 0/.test(
+      serverSrc,
+    ),
+  );
+  check(
+    "#922: the reply points at the Library row with a labelled link",
+    /recalledLibraryDocs\.length > 0 && !finalReply\.includes\("\/buzzy\/library\?job="\)/.test(serverSrc) &&
+      /\/buzzy\/library\?job=\$\{encodeURIComponent\(top\.jobId\)\}/.test(serverSrc),
+  );
 
   // ── 7. the module's own promises still hold ───────────────────────────
   const moduleSrc = src("src/lib/buzzy/searchWork.ts");

@@ -4038,6 +4038,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   let renderedDocTitle: string | null = null;
   // The "How it works" box: the model writing (or speaking) the answer, with every tool round under it.
   let replySpan = traceStep("Pick the model", "Model policy: your settings, the kind of work and the budget");
+  // #922: documents search_my_work recalled THIS turn that belong to a job.
+  // Declared at function scope, ahead of the tool loop's try, because the push
+  // happens inside runToolCall's closure and the read happens after the
+  // catch — in the delivery-claim guard below. When this is non-empty the
+  // person CAN be pointed at the Library row, so the honest-emptied-reply
+  // guard must not deny a save that an earlier turn really made.
+  const recalledLibraryDocs: { title: string; jobId: string }[] = [];
   try {
     // BZ-F012 / BZ-F041 / BZ-F043: versioned, reasoned model-selection policy.
     // The operator's saved controls are read here (ownership-scoped to this
@@ -4685,6 +4692,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                   // #880: remember what was found — the reply guard holds the
                   // final answer against these titles.
                   searchWorkFound.push({ title: h.title, type: h.type });
+                  // #922: a recalled document with a job behind it is linkable —
+                  // remember it so the reply can point at the Library row
+                  // instead of the emptied-reply disclaimer denying the save.
+                  if (h.type === "document" && typeof h.jobId === "string" && h.jobId) {
+                    recalledLibraryDocs.push({ title: h.title, jobId: h.jobId });
+                  }
                   const when = h.updatedAt instanceof Date ? h.updatedAt : new Date(String(h.updatedAt ?? ""));
                   return {
                     ref,
@@ -6133,7 +6146,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           : "Music isn't configured on this deployment, so no track can be produced here.");
   } else if (
     claimsDelivery(finalReply) &&
-    deliveryClaimIsFalse({ document: deliversThisTurn, audio: Boolean(renderedAudio), image: Boolean(renderedImage) })
+    deliveryClaimIsFalse({ document: deliversThisTurn, audio: Boolean(renderedAudio), image: Boolean(renderedImage) }) &&
+    // #922: the guard's premise is "this turn delivered nothing, so the claim
+    // is false" — but a turn-2 "point me to it" ask recalls the EARLIER turn's
+    // document through search_my_work, and that document IS in the Library.
+    // When the search found a linkable copy this turn, the save claim is true:
+    // the reply below routes the person to the Library row instead of denying
+    // the save. Same shape as the !renderedImage carve-out one medium over.
+    recalledLibraryDocs.length === 0
   ) {
     // 16177 minor ("vegetarian", 16172 QA): a memory save IS a save.
     // "Remember that I'm vegetarian" answered "I've saved that" — true, the
@@ -6177,6 +6197,17 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       );
       finalReply = kept || deliveryDisclaimer(reason);
     }
+  }
+  // #922: the turn-2 "point me to it" ask. search_my_work recalled a document
+  // that belongs to a job, so the Library row is reachable — hand the person
+  // the working link instead of letting an earlier turn's silence read as "no
+  // file". Labelled markdown link (W3: a label and a link, never a path in a
+  // sentence); the shape is inert to the bracket, settle and fabricated-claim
+  // guards below, measured before it shipped. Only when the reply does not
+  // already carry a Library link for this turn.
+  if (recalledLibraryDocs.length > 0 && !finalReply.includes("/buzzy/library?job=")) {
+    const top = recalledLibraryDocs[0];
+    finalReply = `${finalReply.replace(/\s+$/, "")}\n\nYou can open the saved copy here: [${top.title.replace(/[[\]]/g, "")}](/buzzy/library?job=${encodeURIComponent(top.jobId)}).`;
   }
   finalReply = bookProgress.restore(finalReply);
   if (bookOwnsTurn) finalReply = plainBookReply(bookResult?.replyText ?? finalReply);
