@@ -75,6 +75,7 @@
     [/^(orchestrate|auto.layout)/, "flow"], [/^what beezilla/, "bulb"], [/^(honey|drops|wallet)/, "drop"], [/^more\b/, "dots"],
     // the privacy modes
     [/^advocate/, "shield"], [/^lockdown/, "lock"],
+    [/^recent$/, "clock"], [/^by topic/, "list"],   // an agent's history, two ways to see it
     // drawing and flows
     [/^(mermaid|agent)/, "flow"], [/^(json|yaml|code)/, "code"], [/^fit/, "fit"], [/^(grid)/, "grid"], [/^(rulers?|canvas)/, "panel"],
     [/^(eraser)/, "tool-eraser"], [/^(select all|selected)/, "tool-selrect"], [/^(fill)/, "tool-fill"], [/^(flip)/, "swap"],

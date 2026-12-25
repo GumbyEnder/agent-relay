@@ -1102,6 +1102,19 @@ row = (await job.getBook(sql, started.id))!;
   await job.settled(s2.id);
   const r2 = (await job.getBook(sql, s2.id))!;
   ok("sound only makes no pictures", r2.data.spend.pictures === 0 && r2.data.scenes[0]!.state === "done", { spend: r2.data.spend, status: r2.status });
+  // Owner, 24 Dec 2026: "None of the books seem to have any video component". A sound-only book gets its
+  // pictures on the person's press; its voices and music are kept, and nothing is spent before the press.
+  const cost = job.addPicturesCost(r2);
+  ok("a finished sound-only book says what its pictures would cost", cost != null && cost > 0, { cost, status: r2.status });
+  const voicesBefore = JSON.stringify(r2.data.scenes.map((s) => s.beats.map((b) => b.voice?.assetId)));
+  const added = structuredClone(r2);
+  ok("their press adds pictures", await job.addPictures(sql, added) === true);
+  job.kick(s2.id);
+  await job.settled(s2.id);
+  const r3 = (await job.getBook(sql, s2.id))!;
+  ok("…it is a video book now, with a picture for every shot", r3.data.brief.format === "videobook" && r3.data.scenes.flatMap((s) => s.shots).length > 0 && r3.data.scenes.flatMap((s) => s.shots).every((x) => !!x.picture), { status: r3.status, held: r3.held_for, log: r3.data.log.slice(-4) });
+  ok("…the voices are the ones it already had", JSON.stringify(r3.data.scenes.map((s) => s.beats.map((b) => b.voice?.assetId))) === voicesBefore);
+  ok("…and there is nothing left to add", job.addPicturesCost(r3) === null);
   const stopped = await job.noteFromPerson(sql, r2, "stop");
   ok("'stop' stops it", stopped.stopped === true && (await job.getBook(sql, s2.id))!.status === "stopped");
 }

@@ -609,7 +609,7 @@ async function openTalk(browser, cookie, origin, vp, pageErrors) {
  * question — no API call the page would not make.
  */
 async function startBrief(page) {
-  await page.click('#bzTabs [data-tab="recipes"]');
+  await page.evaluate(() => document.querySelector('#bzTabs [data-tab="recipes"]').click());   // it waits under More
   const card = '[data-start-recipe="research-brief"]';
   await page.waitForSelector(card, { timeout: 25000 });
   const title = await page.textContent('[data-journey="research-brief"] .ob-item-title');

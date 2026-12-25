@@ -99,6 +99,7 @@
         <a class="btn alt" id="saveVtt" href="#">Save captions (.vtt)</a>
         <button class="btn alt hidden" id="stopSave" type="button">Stop saving</button>
         <button class="btn hidden" id="makeRest" type="button">Make the rest</button>
+        <button class="btn hidden" id="addPictures" type="button">Add pictures</button>
       </div>
       <p class="status" id="status" role="status" aria-live="polite"></p>
       <div class="facts">
@@ -186,6 +187,9 @@
       $("missing").textContent = missing.join(" · ");
       $("makeRest").classList.toggle("hidden", !b.previewHeld);
       $("makeRest").textContent = "Make the rest (about " + money(b.rest) + ")";
+      // A book made sound only: its pictures can be added, with the amount on the button.
+      $("addPictures").classList.toggle("hidden", b.addPictures == null);
+      $("addPictures").textContent = "Add pictures (about " + money(b.addPictures) + ")";
     }
     function poll() {
       if (dead) return;
@@ -256,6 +260,20 @@
           poll();
         })
         .catch(function () { $("makeRest").disabled = false; setStatus("That didn't work. Try again.", true); });
+    });
+    $("addPictures").addEventListener("click", function () {
+      $("addPictures").disabled = true;
+      fetch("/api/buzzy/video-books/" + encodeURIComponent(id), { method: "POST", credentials: "same-origin",
+        headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "pictures" }) })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          $("addPictures").disabled = false;
+          if (!j.ok) { setStatus(j.error || "That didn't work. Try again.", true); return; }
+          $("addPictures").classList.add("hidden");
+          setStatus("Making the pictures now.");
+          poll();
+        })
+        .catch(function () { $("addPictures").disabled = false; setStatus("That didn't work. Try again.", true); });
     });
     document.addEventListener("keydown", function (e) { if (e.key === "Escape" && saving) saving.abort(); });
 

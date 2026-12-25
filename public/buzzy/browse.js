@@ -1533,7 +1533,8 @@
   });
   tabs.addEventListener("keydown", function (e) {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-    var all = Array.prototype.slice.call(tabs.querySelectorAll("[data-tab]"));
+    // Only the tabs in sight: the others are under More (places.js).
+    var all = Array.prototype.slice.call(tabs.querySelectorAll("[data-tab]")).filter(function (b) { return !b.hidden; });
     var at = all.findIndex(function (b) { return b === document.activeElement; });
     if (at < 0) at = all.findIndex(function (b) { return b.getAttribute("data-tab") === current; });
     var next = all[(at + (e.key === "ArrowRight" ? 1 : all.length - 1)) % all.length];

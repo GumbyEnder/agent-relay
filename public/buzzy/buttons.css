@@ -7,7 +7,11 @@
  * emoji on the side is just going to be standard across the board. … So we have the main button, the lesser
  * button."
  *
- *   main     class="primary"      Feedback's size and shape, Talk's gradient. What you most likely came to press.
+ * Flat (owner, 24 December 2026: "I've decided that I'm wrong about the gradients. I think everything should go
+ * back to being flat, except for the talk to beezilla or talk to code monkey or whatever button. It's just a
+ * special highlight for that button").
+ *
+ *   main     class="primary"      Feedback's size and shape, filled flat. What you most likely came to press.
  *   lesser   nothing needed       The same button, dark, with a thin line and its words in the accent.
  *
  * A choice that is on (aria-pressed, aria-checked or aria-selected "true", aria-current="page", or .on) wears the main look. A button
@@ -28,14 +32,11 @@
   --btn-line: 1.5px;
   --btn-dark: #141414;  /* what a lesser button is filled with */
 }
-/* Talk's gradient: a shine from top to bottom. --btn-tone is the accent, but for a button whose colour has a
-   meaning of its own (the privacy modes, privacy.css). */
+/* What fills the main button: one flat colour. --btn-tone is the accent, but for a button whose colour has a
+   meaning of its own (the privacy modes, privacy.css). Only the Talk button has a shine (calm.css, agents.css). */
 :where(:root, button, a, [data-bz-shaped-button]) {
   --btn-tone: var(--bz-accent);
-  --btn-main: linear-gradient(180deg,
-    color-mix(in srgb, var(--btn-tone) 72%, #ffffff) 0%,
-    var(--btn-tone) 55%,
-    color-mix(in srgb, var(--btn-tone) 86%, #000000) 100%);
+  --btn-main: var(--btn-tone);
 }
 :root[data-theme="light"] { --btn-dark: #ffffff; }
 /* A finger needs more room than a pointer. */
@@ -59,12 +60,14 @@
     /* A whole row, card or line of a list you press. */
     .bzb-row, .bzb-shortcut, .bzb-crumb, .bzb-worker, .bzb-ex-name, .bzb-ex-chev, .bz-crumb, .bz-result, .ob-item,
     .bzap-chat, .bzap-folder, .bzap-worker, .bzcm-proj, .wb-fly-item, .wb-menu-item, .wb-sell-opt, .brief-bar-btn,
-    .expert-card, .am-link, .wb-pickpic button,
+    .expert-card, .am-link, .wb-pickpic button, .bz-more-list > *, .bz-pn-bar, .gs-modes > button, .gs-pick,
     /* Faces and colours you pick. */
     .bzag-item, .bzag-add, .bzag-toggle, .bzag-pick, .bzag-sw, .bzag-emo, #bzAgentsTab, .bz-hist-bot,
     .wb-sk-ink, .wb-menu-colours button, #palette button, .star,
     /* Handles you drag, the round microphone of a call. */
-    .bz-rs, .handle, .vs-mic)) {
+    .bz-rs, .handle, .vs-mic,
+    /* The edge of the Hive's window above the helpers; the words that stand upright beside a board. */
+    .bzag-peek, .wb-how-tag.wb-up)) {
   --bz-tip: calc(var(--btn-h) * .2887);   /* 60 degree points: half a regular hexagon at each end */
   --btn-fill: var(--btn-dark);
   --btn-ink: var(--bzag-text, var(--bz-accent));
@@ -158,6 +161,9 @@
     max-inline-size: var(--btn-h) !important;
     block-size: var(--btn-h) !important;
     padding: 0 !important;
+    /* No gap: the sign it was written with is still there, hidden, and a gap before it pushed every icon left
+       of the middle (owner, 24 December 2026: "They are on the left instead of centered"). */
+    gap: 0 !important;
     clip-path: polygon(50% 0%,93.3013% 25%,93.3013% 75%,50% 100%,6.6987% 75%,6.6987% 25%) !important;
   }
   &:where([data-bz-only][data-bz-ico]:not([data-bz-ico="own"])) { font-size: 0 !important; }
@@ -173,8 +179,9 @@
   &:where([data-bz-short][data-bz-only]) .pv-icons > svg:nth-of-type(n + 2) { display: none; }   /* room for one sign */
   /* The two that float in the corner of the screen keep a finger's size there. */
   &:where(#bzGear, .bz-totop) { --btn-h: 2.75rem; --btn-icon: 1.35rem; }
-  /* The board's tools show the letter of their key under the icon, where there is a keyboard. */
-  @media (min-width: 761px) { &:where(.wb-tool) { --btn-h: 2.5rem; } }
+  /* The board's tools show the letter of their key under the icon, where there is a keyboard; the two stand
+     together in the middle (the letter's own line has room under it, which pushed them low). */
+  @media (min-width: 761px) { &:where(.wb-tool) { --btn-h: 2.5rem; padding-bottom: 4px !important; } }
 
   /* ── Under the pointer: a filled button takes a white line, a lesser one lights up. Never another yellow. ── */
   &:where(:hover, [aria-expanded="true"], .wb-imgwrap:hover > .wb-imgedit):not(:where(:disabled, [aria-disabled="true"])) {
