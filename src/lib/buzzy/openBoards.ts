@@ -526,11 +526,11 @@ const maySee = (owner: string, board: string, viewer: string) =>
   `(${inOpen(owner)} OR EXISTS (SELECT 1 FROM buzzy_board_sharing s WHERE s.user_id = ${owner} AND s.session_id = ${board} AND (${inWorld("s")} OR ${inBusiness("s", viewer)})))`;
 /**
  * May `viewer` be told whose board it is? People in Open share under their name, and a team knows whose
- * the boards are that are shared with it. A board shared with the world on its own says nobody's name,
- * to somebody on the owner's team as little as to a stranger, also afterwards, on the copies people made.
+ * the boards are that are shared with it. Nobody else is told, also afterwards, on the copies people made:
+ * not once the owner stopped sharing it, left Open, or deleted the board or the account.
  */
 const mayName = (owner: string, board: string, viewer: string) =>
-  `(${inOpen(owner)} OR NOT EXISTS (SELECT 1 FROM buzzy_board_sharing s WHERE s.user_id = ${owner} AND s.session_id = ${board} AND NOT ${inBusiness("s", viewer)}))`;
+  `(${inOpen(owner)} OR EXISTS (SELECT 1 FROM buzzy_board_sharing s WHERE s.user_id = ${owner} AND s.session_id = ${board} AND ${inBusiness("s", viewer)}))`;
 /** A board shared on its own is a conversation's: once that is gone, so is the sharing. */
 const ofConversation = "JOIN buzzy_sessions c ON c.id = w.session_id AND c.user_id = w.user_id";
 
