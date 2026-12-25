@@ -22,6 +22,7 @@ and the memo is deleted or marked superseded.
 
 | Decision | Date |
 |---|---|
+| [A company is who you share with](a-company-is-who-you-share-with.md) | 2026-12-25 |
 | [One row of places, and More](one-row-of-places.md) | 2026-12-23 |
 | [The mode is one setting; each board has a Share button](share-one-board.md) | 2026-12-23 |
 | [Lockdown reaches only the AI that answers](lockdown-reaches-only-the-ai-that-answers.md) (implementation choice) | 2026-12-24 |

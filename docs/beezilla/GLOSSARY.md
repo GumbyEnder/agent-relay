@@ -38,6 +38,7 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **scheduled job** | A repeating instruction BeeZilla runs for one person (daily, weekly or monthly); every run lands as a draft for approval, never a sent thing | "reminder" for the stored thing (a reminder is what the person asks for), "cron job" |
 | **job** | A piece of work BeeZilla keeps (`buzzy_jobs`): a conversation's project, a document, a coding project | "task" |
 | **Library** | Where finished work lives, every version kept | "Work tab" |
+| **company** | Any group a person gives a name: a business, a club, a family. It is who they work for and who they share with: the people in it see the boards shared with it, and nothing else of the account (`companyPeople.ts`) | "business", "workspace", "organisation" in UI copy |
 | **Team account** | The account chosen in the account menu or Share → Selected team: My account or an active team. The browser remembers it for team management, document review and outbound approvals. Joining a team never changes the choice; profile, billing and other personal settings remain yours | "company", "colony" for an account |
 | **recipe** | A saved, re-runnable chain of steps made on the Idea Board | "workflow", "template" in UI copy |
 | **Honey Drops** | BeeZilla's credits; the place where they live is called **Honey** | "credits", "tokens" in UI copy |

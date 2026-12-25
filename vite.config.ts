@@ -699,6 +699,15 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/boardSharing.nitro.ts",
               },
               {
+                // Who is in a company, and joining or leaving one (companyPeople.ts). Before the wildcard.
+                route: "/api/buzzy/company-people",
+                handler: "./src/lib/buzzy/companyPeople.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/company-people/**",
+                handler: "./src/lib/buzzy/companyPeople.nitro.ts",
+              },
+              {
                 // Privacy notes on the board (privacyNotes.ts). Issue #874. Before the wildcard.
                 route: "/api/buzzy/privacy-notes",
                 handler: "./src/lib/buzzy/privacyNotes.nitro.ts",

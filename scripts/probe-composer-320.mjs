@@ -35,7 +35,7 @@ const measure = () => {
     usable: Math.round(r.width - parseFloat(tcs.paddingLeft) - parseFloat(tcs.paddingRight)),
     fieldW: Math.round(r.width),
     bar: rect("#talkBar"), mic: rect("#micBtn"), extras: rect(".talk-extras"),
-    paper: rect("#paperToggle"), privacy: rect("#privacyBtn"), send: rect(".talk-send"),
+    paper: rect("#paperToggle"), share: rect("#talkShare"), send: rect(".talk-send"),
     actions: rect(".talk-actions"), field: rect(".talk-field"),
     barPadding: getComputedStyle(document.querySelector("#talkBar")).padding,
     fieldPad: getComputedStyle(document.querySelector(".talk-field")).padding,

@@ -502,6 +502,8 @@ thing as the install."
    company, but any group, association or business that you’d like to share content with."
 2. Step 2 of 2: **Do you have a website?** Yes or No. No adds it by its name; Yes asks for the address,
    reads it, and keeps the name they typed.
+3. While it is being added only that step shows. Then comes who is in it: **People**, where the owner of the company
+   adds somebody by email and gets a link to hand them. It says plainly that no email went out.
 
 ## Three ways to share
 
@@ -513,11 +515,13 @@ what you know with a company or a group of people."
 |---|---|---|
 | **Open** | every board you have, with everyone on BeeZilla | the main privacy setting, in the gear |
 | **QR code or link** | the one board in front of you, with whoever has it | Share board |
-| **Company** | what you choose, with the people in it | the company, bottom left |
+| **Company** | what you choose, with the people in it and nobody else | Share board; who is in it: the company, bottom left |
 
 1. Each way works by itself. Sharing one board never needs Open, and choosing Open is a choice about everything.
 2. Each asks first and says what will be seen, and by whom. Stopping works at once.
 3. Lockdown stops all three.
+   Each company has its own line in Share board, by its name; one never sees what another one is shown
+   ([decision](decisions/a-company-is-who-you-share-with.md)).
 4. Privacy is a setting, so its button does not belong on a board (owner, 2026-12-24: "that advocate button is
    going to the settings. So you choose your general setting. Then you can open up a particular board using the
    QR code or share the board button where the advocate button now is").

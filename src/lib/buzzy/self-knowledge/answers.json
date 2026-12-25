@@ -489,7 +489,7 @@
   {
     "id": "sk-023",
     "q": "Who can see my work?",
-    "a": "Only you and the teammates you invite, unless you share it: a public link, a board you share, or Open mode, and you can turn each of those off. On the Hive, others see only the words you said yes to or asked BeeZilla to put there, and never your name.",
+    "a": "Only you and the teammates you invite to your team account, unless you share it: a public link, a board you share (by QR code, with a company, or with everyone), or Open mode, and you can turn each of those off. On the Hive, others see only the words you said yes to or asked BeeZilla to put there, and never your name.",
     "sources": [
       {
         "file": "src/lib/buzzy/chat.nitro.ts",
@@ -1613,5 +1613,28 @@
       "website",
       "desktop"
     ]
+  },
+  {
+    "id": "sk-070",
+    "q": "How do I share with my company or a group of people?",
+    "a": "Give the group a name: press the company at the bottom left, then Add a company. Under People, add each person by email and send them the link you get, because BeeZilla does not email them. Then press Share board on a board and choose Share next to the company's name. They can look at that board and build on a copy, and they see nothing else of yours. Each company sees only what you share with it, and everybody in it can share boards of their own with it too.",
+    "sources": [
+      {
+        "file": "public/buzzy/companies.js",
+        "symbol": "Add someone by email"
+      },
+      {
+        "file": "src/lib/buzzy/companyPeople.ts",
+        "symbol": "Being in a company shows a person the boards shared with that company"
+      },
+      {
+        "file": "public/buzzy/board-share.js",
+        "symbol": "With a company or group"
+      }
+    ],
+    "surfaces": [
+      "website"
+    ],
+    "limits": "They cannot work on your own board at the same time as you yet: they build on a copy and send their changes back. In Lockdown nothing is shared with a company."
   }
 ]

@@ -63,7 +63,8 @@ export const GOES: Record<string, string> = {
   buzzy_store_listings: `UPDATE buzzy_store_listings
     SET revoked_at = COALESCE(revoked_at, now()), snapshot = '{}'::jsonb, bytes = 0
     WHERE user_id = $1 AND board_id = $2::text`,
-  // Shared with the business or with everyone: not any more, and its public name is gone.
+  // Shared with a company, the business or with everyone: not any more, and its public name is gone.
+  buzzy_board_companies: "DELETE FROM buzzy_board_companies WHERE user_id = $1 AND session_id = $2::text",
   buzzy_board_sharing: "DELETE FROM buzzy_board_sharing WHERE user_id = $1 AND session_id = $2::text",
   // Privacy notes they saw beside it. One kind has the conversation's id in its own name.
   buzzy_privacy_notes: "DELETE FROM buzzy_privacy_notes WHERE user_id = $1 AND (session_id = $2::text OR note = 'private:' || $2::text)",
@@ -173,7 +174,8 @@ export async function whatDeletingDoes(sql: Sql, userId: string, id: string, loc
       (SELECT count(*) FROM buzzy_papers WHERE user_id = $1 AND session_id = $2::text AND job_id IS NULL) AS papers,
       (SELECT count(*) FROM buzzy_page_shares WHERE user_id = $1 AND board_id = $2::text AND revoked_at IS NULL) AS pages,
       (SELECT count(*) FROM buzzy_store_listings WHERE user_id = $1 AND board_id = $2::text AND revoked_at IS NULL) AS listed,
-      (SELECT count(*) FROM buzzy_board_sharing WHERE user_id = $1 AND session_id = $2::text AND (world_at IS NOT NULL OR business_at IS NOT NULL)) AS shared,
+      (SELECT count(*) FROM buzzy_board_sharing WHERE user_id = $1 AND session_id = $2::text AND (world_at IS NOT NULL OR business_at IS NOT NULL))
+        + (SELECT count(*) FROM buzzy_board_companies WHERE user_id = $1 AND session_id = $2::text) AS shared,
       (SELECT count(*) FROM buzzy_approvals a WHERE ${ASKED_WITH_ITS_WORDS}) AS asked,
       (SELECT count(*) FROM buzzy_advocate_goals WHERE user_id = $1) + (SELECT count(*) FROM buzzy_skills WHERE user_id = $1) AS on_hive,
       (SELECT count(*) FROM buzzy_board_changes WHERE status <> 'replaced' AND
@@ -207,7 +209,7 @@ export async function whatDeletingDoes(sql: Sql, userId: string, id: string, loc
   }
   if (has("pages")) goes.push("Its public page: the link stops working");
   if (has("listed")) goes.push(`${n(has("listed"), "listing")} in the Orchestration Store`);
-  if (has("shared")) goes.push("Sharing its board with your business or with everyone");
+  if (has("shared")) goes.push("Sharing its board with a company, your business or everyone");
   if (has("asked")) goes.push(`${n(has("asked"), "question")} BeeZilla asked you with your words from it`);
   if (has("changes")) goes.push(`${n(has("changes"), "change")} sent to its board or from it`);
 

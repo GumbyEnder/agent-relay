@@ -968,8 +968,11 @@
       var api = window.BZCompanies;
       var known = !!api && api.ready();
       var name = (known && api.active() && api.active().name) || "";
+      var into = known && !name && api.joined ? api.joined()[0] : null;   // none of my own: the one I was added to
+      if (into) name = into.name;
       nameEl.textContent = name || (known ? "No company" : "Company");
-      sel.title = name ? "You are working for " + name + ". Press to change it or add another." : "Which company you are working for";
+      sel.title = into ? "You were added to " + name + ". Press to see it, or to add a company of your own."
+        : name ? "You are working for " + name + ". Press to change it, add people or add another." : "Which company you are working for";
       Array.prototype.forEach.call(document.querySelectorAll("#bzAgentsTab .bz-co-mark"), function (m) { letter(m, name); });
       letter(mark, name);
     }
@@ -987,10 +990,11 @@
       var list = api.list() || [];
       var activeId = api.activeId();
       sel.innerHTML = "";
+      var others = api.joined ? api.joined() : [];
       if (!list.length) {
         var o = document.createElement("option");
         o.value = "";
-        o.textContent = "No company yet";
+        o.textContent = others.length ? others[0].name : "No company yet";
         sel.appendChild(o);
       }
       list.forEach(function (c) {
@@ -1000,10 +1004,16 @@
         if (c.id === activeId) o.selected = true;
         sel.appendChild(o);
       });
-      var add = document.createElement("option");
-      add.value = "__add";
-      add.textContent = "＋ Add a company…";
-      sel.appendChild(add);
+      function more(value, words) {
+        var o = document.createElement("option");
+        o.value = value;
+        o.textContent = words;
+        sel.appendChild(o);
+      }
+      var now = api.active();
+      if (now) more("__people", "People in " + (now.name || "this company") + "…");   // who you share with (companies.js)
+      if (others.length) more("__joined", "Companies you were added to…");
+      more("__add", "＋ Add a company…");
       sel.disabled = false;
       paintMarks();
       if (window.BZCompanies.onChange && !sel._wired) {
@@ -1014,10 +1024,11 @@
 
     sel.addEventListener("change", function () {
       var id = sel.value;
-      if (id === "__add") {
+      if (/^__/.test(id)) {
         var co = window.BZCompanies;
         sel.value = (co && co.activeId()) || "";   // still the company you were in, until there is a new one
-        if (co && co.openAdd) co.openAdd(sel);
+        var open = co && (id === "__add" ? co.openAdd : id === "__people" ? co.openPeople : co.openJoined);
+        if (open) open(sel);
         return;
       }
       var api = window.BZCompanies;

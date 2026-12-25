@@ -98,7 +98,7 @@ await sql`UPDATE buzzy_team_members SET status = 'revoked' WHERE id = 'tm_ben'`;
 check("out of the business means out, at once", !(await listed("ben", "business")).length && (await looks("ben", bens[0]!)) === 404 && (await file("ben", bens[0]!.handle, "s_cake", pic)).status === 404);
 await sql`UPDATE buzzy_team_members SET status = 'active' WHERE id = 'tm_ben'`;
 check("the other board of hers is still private", (await boards("ben", "GET", `${bens[0]!.handle}/s_shed`)).status === 404);
-check("nobody in Eve's business: it says so", /Nobody is in your business/.test((await (async () => { await conversation("s_eve", "eve", "E"); await put("eve", "s_eve", [card("e")]); return share("eve", "PUT", "s_eve", { business: true, confirm: true }); })()).body.error));
+check("nobody on Eve's team: it says so", /Nobody is on your team/.test((await (async () => { await conversation("s_eve", "eve", "E"); await put("eve", "s_eve", [card("e")]); return share("eve", "PUT", "s_eve", { business: true, confirm: true }); })()).body.error));
 
 // ── the world ──
 r = await share("ana", "PUT", "s_cake", { world: true, confirm: true });

@@ -167,7 +167,7 @@ for (const width of WIDTHS) {
   // ---- Talk: settings panel, privacy pop-up, AI key dialog ----
   await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "domcontentloaded" });
   await page.waitForSelector("#bzGear", { timeout: 20000 });
-  await page.waitForSelector("#privacyBtn");
+  await page.waitForSelector("#privacyBtn", { state: "attached" });
   await page.waitForTimeout(1200);
   const who = await signedIn(page);
   const [vw, cw, sw] = await vp(page);
@@ -190,8 +190,9 @@ for (const width of WIDTHS) {
   await page.waitForTimeout(250);
   check(width, "the settings panel's X closes it", !(await shown(page, "#bzSettings")));
 
-  // The privacy pop-up.
-  await page.click("#privacyBtn");
+  // The privacy pop-up, in the settings panel since 24 December 2026.
+  await page.click("#bzGear");
+  await page.click("#bzSettings #privacyBtn");
   await page.waitForSelector("#privacyPop:not(.hidden)");
   await pressElsewhere();
   check(width, "outside press leaves the privacy pop-up open", await present(page, "#privacyPop:not(.hidden)"));
@@ -205,6 +206,7 @@ for (const width of WIDTHS) {
   await page.keyboard.press("Escape");
   await page.waitForTimeout(250);
   check(width, "Esc closes the privacy pop-up (after focus moved)", !(await present(page, "#privacyPop:not(.hidden)")));
+  if (await shown(page, "#bzSettings")) await page.click("#bzSettings .bzs-close");
 
   // The AI key dialog, with something typed in it. The value is deliberately not
   // key-shaped: the question is whether a stray press loses typed text, not whether a

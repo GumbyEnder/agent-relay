@@ -687,9 +687,11 @@ GET /getting-started      { step, done, first, here: "website" | "computer", hon
 PUT /getting-started      { step } or { done: true } → the same; done adds honey: { given, balance } | null
 POST /getting-started/say { step, words } → { choice, says, answer, asks, then? }      which button those words name; it presses nothing
 POST /getting-started/read { step, words } → that answer as sound (event-stream: audio { b64, format }, done), for somebody who spoke
-GET /board-sharing/<board>   { mode, cards, team: n, world: Way, business: Way, link: Way }      PUT { world?, business?, confirm: true } → the same
+GET /board-sharing/<board>   { mode, cards, team: n, world: Way, business: Way, link: Way, companies: [Way + { id, name, people, waiting }] }
+                             PUT { world?, business?, confirm: true } or { company: <id>, on, confirm: true } → the same
                              Way = { on, since, can, says, ask, all?, url? }      without confirm: 409 { code: "confirm_needed", ask }
-GET /open-boards/business    { boards }      what people share with the business I am in, with whose it is
+GET /company-people/<company>   { company, people: [{ id, email, name, joined, since, link }], boards }      companyPeople.ts has the rest
+GET /open-boards/business    { boards }      what people share with a company or the business I am in, with whose it is
 GET /privacy-notes?session=<id>   { notes: [{ id, title, body, fix, at, more? }] }     POST /privacy-notes/<id>/gone
 ```
 

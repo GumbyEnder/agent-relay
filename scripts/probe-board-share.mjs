@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * The board's Share button and the row of places with its More, in a real browser.
+ * The board's Share button, the people in a company, and the row of places with its More, in a real browser.
  *
- * Decided 2026-12-23: a board can be shared by itself, from the board, with the business, with everyone or
- * by link, in Advocate as well as in Open. And the row of places ends in a menu for what doesn't fit.
+ * A board can be shared by itself, from the board: by QR code or link, with one of the person's companies, or with
+ * everyone, in Advocate as well as in Open (2026-12-23 and 25). And the row of places ends in a menu for what doesn't fit.
  *
  * It serves public/ from this checkout on a port of its own and answers the few APIs with made-up
  * data: no account, no database, no network. The server's own rules are in
- * scripts/test-sweep-board-sharing.ts.
+ * scripts/test-sweep-board-sharing.ts and scripts/test-sweep-company-people.ts.
  *
  * env:   SHOTS            a folder for the screenshots (none are saved without it)
  *        PLAYWRIGHT_DIR   a folder whose node_modules holds playwright (default: this repo)
@@ -33,11 +33,17 @@ try {
 // ── made-up answers ──
 const way = (says, ask) => ({ on: false, since: "", can: true, says, ask });
 let sharing;
+const LINK = "/buzzy/join?company=ci_" + "a".repeat(40);
+let inBread;
 const fresh = () => ({
-  ok: true, board: "talk", mode: "advocate", cards: 6, team: 4,
+  ok: true, board: "talk", mode: "advocate", cards: 6, team: 0,
   world: way("Everyone signed in to BeeZilla can look at it and build on a copy.", "Everyone signed in to BeeZilla will see this board: 6 cards and 2 files (pictures, music, videos, 3D models), and what you add later. They can build on a copy. Your name is not shown. Your conversation stays private."),
-  business: way("The people in your business (4 people now) can look at it and build on a copy.", "The people in your business (4 people now, and anyone you add later) will see this board: 6 cards, and what you add later. They see it is yours. Your conversation stays private."),
+  business: { ...way("", ""), can: false },
   link: way("Anyone with the link can read a copy of this board and its conversation.", ""),
+  companies: [
+    { ...way("The people in it can look at it and build on a copy.", "The people in Harbour Bread (4 people now, and anyone you add later) will see this board: 6 cards, and what you add later. They see it is yours. Your conversation stays private."), id: "co_bread000", name: "Harbour Bread", people: 4, waiting: 0 },
+    { ...way("Nobody is in it yet. Add the people first.", ""), can: false, id: "co_choir000", name: "Church choir", people: 0, waiting: 0 },
+  ],
 });
 const puts = [];
 const server = http.createServer((req, res) => {
@@ -53,7 +59,23 @@ const server = http.createServer((req, res) => {
       const b = JSON.parse(text || "{}");
       puts.push(b);
       for (const w of ["world", "business"]) if (b[w] !== undefined) sharing[w] = { ...sharing[w], on: b[w], since: b[w] ? "2026-12-23T12:00:00Z" : "" };
+      if (b.company) sharing.companies = sharing.companies.map((c) => (c.id === b.company ? { ...c, on: b.on, since: b.on ? "2026-12-25T12:00:00Z" : "" } : c));
       json(sharing);
+    });
+    return undefined;
+  }
+  if (u.pathname === "/api/buzzy/companies") return json({ companies: sharing.companies.map((c) => ({ id: c.id, name: c.name, lines: [] })) });
+  if (u.pathname === "/api/buzzy/company-people") return json({ ok: true, companies: [] });
+  const one = /^\/api\/buzzy\/company-people\/(co_[a-z0-9]+)(\/cp_[a-f0-9]+)?$/.exec(u.pathname);
+  if (one) {
+    if (req.method === "DELETE") { inBread = inBread.filter((p) => "/" + p.id !== one[2]); return json({ ok: true }); }
+    if (req.method === "GET") return json({ ok: true, company: { id: one[1], name: "" }, people: one[1] === "co_bread000" ? inBread : [], boards: [] });
+    let text = "";
+    req.on("data", (c) => { text += c; });
+    req.on("end", () => {
+      const person = { id: "cp_00000000000000ff", email: JSON.parse(text).email, name: "", joined: false, since: "2026-12-25T12:00:00Z", link: LINK };
+      inBread.push(person);
+      json({ ok: true, person, days: 7 }, 201);
     });
     return undefined;
   }
@@ -89,6 +111,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN |
 
 for (const [width, height] of [[360, 780], [390, 844], [430, 932], [1024, 768], [1366, 900]]) {
   sharing = fresh();
+  inBread = [{ id: "cp_0000000000000001", email: "ben@harbourbread.example", name: "Ben Baker", joined: true, since: "2026-12-20T12:00:00Z", link: "" }];
   puts.length = 0;
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce", serviceWorkers: "block" });
   page.setDefaultTimeout(8000);
@@ -164,7 +187,7 @@ for (const [width, height] of [[360, 780], [390, 844], [430, 932], [1024, 768], 
       const parts = [...n.querySelectorAll("p, h2, h3, button, a")];
       return { l: b.left, r: b.right, spill: n.scrollWidth - n.clientWidth, small: parts.filter((p) => parseFloat(getComputedStyle(p).fontSize) < 16 && !p.matches("[data-bz-only]") /* a drawn sign: no letters to read */).map((p) => p.textContent), low: [...n.querySelectorAll("button")].filter((x) => x.getBoundingClientRect().height < 43.5).length, ways: [...n.querySelectorAll(".bsh-name")].map((h) => h.textContent) };
     });
-    check(say("three ways to share"), win.ways.join() === "With my business,With the world,By link", win);
+    check(say("the QR code first, then each company by its name, then the world"), win.ways.join() === "By QR code or link,With Harbour Bread,With Church choir,With the world", win);
     check(say("the window fits, words 16px, buttons 44px"), win.l >= 0 && win.r <= width && win.spill <= 1 && !win.small.length && !win.low, win);
     await shot("share");
     await page.locator('[data-way="world"] .bsh-btn').click();
@@ -172,17 +195,55 @@ for (const [width, height] of [[360, 780], [390, 844], [430, 932], [1024, 768], 
     await shot("share-ask");
     await page.keyboard.press("Escape");
     check(say("Esc is Not now"), (await box.isVisible()) && /Off/.test(await page.locator('[data-way="world"]').innerText()) && puts.length === 0);
-    await page.locator('[data-way="business"] .bsh-btn').click();
+    const bread = '[data-way="company:co_bread000"]';
+    await page.locator(bread + " .bsh-btn").click();
     await page.locator(".bsh-go", { hasText: "Yes, share it" }).click();
-    await page.locator('[data-way="business"].is-on').waitFor();
-    check(say("yes shares it, and it says since when and with how many"), /On since .*4 people/.test(await page.locator('[data-way="business"]').innerText()) && JSON.stringify(puts) === '[{"business":true,"confirm":true}]', puts);
+    await page.locator(bread + ".is-on").waitFor();
+    check(say("yes shares it with that company, and it says since when and with how many"), /On since .*4 people/.test(await page.locator(bread).innerText()) && JSON.stringify(puts) === '[{"company":"co_bread000","on":true,"confirm":true}]', puts);
     await shot("shared");
     await page.mouse.click(3, height - 3);
     check(say("a press outside leaves it open"), await box.isVisible());
     await page.locator('[data-way="link"] .bsh-btn').click();
     await page.locator(".pshare-box").waitFor();
-    check(say("By link opens the window that was already there"), (await box.count()) === 0);
+    check(say("QR code opens the window that was already there"), (await box.count()) === 0);
     await page.keyboard.press("Escape");
+
+    // ── who is in a company ──
+    await share.click();
+    await page.locator('[data-way="company:co_choir000"] .bsh-btn', { hasText: "Add people" }).click();
+    const co = page.locator("#bzCoWindow");
+    await co.getByText("People in Church choir").waitFor();
+    await co.getByText("Nobody is in it yet").waitFor();
+    check(say("nobody in it yet: Share leads to adding them"), (await box.count()) === 0 && /Nobody is in it yet/.test(await co.innerText()), await co.innerText());
+    check(say("looking who is in another company doesn't switch the one you work for"), (await page.evaluate(() => window.BZCompanies.activeId())) === "co_bread000" && (await co.locator(".bz-co-tab.is-on").innerText()).trim() === "Church choir");
+    await co.locator(".bz-co-tab", { hasText: "Harbour Bread" }).click();
+    await co.getByText("Ben Baker").waitFor();
+    await co.locator('input[name="email"]').fill("new@harbourbread.example");
+    await co.locator(".bz-co-person-form button").click();
+    await co.locator(".bz-co-invite").waitFor();
+    check(say("adding someone gives a link to hand them, and says no email went out"), (await co.locator(".bz-co-linkrow input").inputValue()) === origin + LINK && /BeeZilla sent no email/.test(await co.innerText()), await co.innerText());
+    const seen = await co.evaluate((n) => {
+      const b = n.getBoundingClientRect(), all = [...n.querySelectorAll(".bz-co-people button, .bz-co-people input")].map((x) => x.getBoundingClientRect());
+      const pair = [".bz-co-person-form input", ".bz-co-person-form button"].map((q) => n.querySelector(q).getBoundingClientRect());
+      return { l: b.left, r: b.right, t: b.top, b: b.bottom, spill: n.querySelector(".bz-co-win-body").scrollWidth - n.querySelector(".bz-co-win-body").clientWidth,
+        out: all.filter((x) => x.left < b.left || x.right > b.right).length, level: pair[0].bottom <= pair[1].top || Math.abs(pair[0].height - pair[1].height) < 2,
+        small: [...n.querySelectorAll(".bz-co-people p, .bz-co-people b, .bz-co-people label, .bz-co-who span")].filter((x) => parseFloat(getComputedStyle(x).fontSize) < 16).length, cut: getComputedStyle(n).clipPath.startsWith("polygon") };
+    });
+    check(say("the company window fits, its words are 16px, and its corners are cut"), seen.l >= 0 && seen.t >= 0 && seen.r <= width && seen.b <= height && seen.spill <= 1 && !seen.out && seen.level && !seen.small && seen.cut, seen);
+    await shot("people");
+    const rows = co.locator(".bz-co-persons li");
+    await rows.filter({ hasText: "Ben Baker" }).getByRole("button", { name: "Remove" }).click();
+    check(say("removing somebody asks first"), /They stop seeing what you share with Harbour Bread/.test(await co.innerText()) && inBread.length === 2, inBread);
+    await co.getByRole("button", { name: "Yes, remove" }).click();
+    await page.waitForFunction(() => !/Ben Baker/.test(document.getElementById("bzCoWindow").innerText));
+    check(say("then they are out"), inBread.length === 1 && (await rows.count()) === 1, inBread);
+    await page.mouse.click(width - 3, 3);
+    check(say("a press outside leaves the company window open"), await co.isVisible());
+    await page.evaluate(() => window.BZCompanies.openPeople(null, "co_elsewhere"));
+    await co.getByText("That company isn't on your account any more.").waitFor();
+    check(say("a company it doesn't know never opens another one in its place"), (await co.locator(".bz-co-people").count()) === 0, await co.innerText());
+    await page.keyboard.press("Escape");
+    check(say("Esc closes the company window"), !(await co.isVisible()));
 
     // ── folded: Share board is where the mode was; the mode is in Settings (24 December 2026) ──
     await page.locator(".wb-fold").click();
@@ -201,6 +262,14 @@ for (const [width, height] of [[360, 780], [390, 844], [430, 932], [1024, 768], 
     r = await row();
     check(say("on What BeeZilla can do, More says so and is lit"), r.more === "What BeeZilla can do" && r.seen.every((s) => s.r <= r.right + 1), r);
     await shot("on-a-page-under-more");
+    // The mode's switch wears its own colours there too: that page doesn't load Talk's style sheets.
+    await page.locator("#bzGear").click();
+    await page.locator("#bzSettings #privacyBtn").click();
+    const tones = await page.evaluate(() => ["lockdown", "advocate", "open"].map((m) => getComputedStyle(document.querySelector(`#bzSettings .pp-slider button[data-mode="${m}"]`)).getPropertyValue("--btn-tone").trim().toUpperCase()));
+    check(say("in Settings the three modes keep their colours on every page"), tones.join() === "#FF8A80,#FFC107,#5FD38D", tones);
+    await shot("mode-on-another-page");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
     check(say("no sideways scroll"), (await sideways()) <= 1, await sideways());
     check(say("no errors on the page"), !errors.length, errors);
   } catch (e) {

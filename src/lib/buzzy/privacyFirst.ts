@@ -603,7 +603,11 @@ export async function whoIs(sql: Sql, userId: string): Promise<Who> {
     rowsOf(() => sql<{ kind: string; name: string; contact: unknown }>`SELECT kind, name, contact FROM buzzy_contacts WHERE user_id = ${userId} ORDER BY updated_at DESC LIMIT 1000`),
     rowsOf(() => sql<{ email: string; name: string | null }>`
       SELECT t.email, u.name FROM buzzy_team_members t LEFT JOIN "user" u ON u.id = t.member_user_id
-      WHERE t.owner_user_id = ${userId} LIMIT 200`),
+      WHERE t.owner_user_id = ${userId}
+      UNION SELECT p.email, u.name FROM buzzy_company_people p LEFT JOIN "user" u ON u.id = p.member_user_id
+      WHERE p.owner_user_id = ${userId}
+      UNION SELECT u.email, u.name FROM buzzy_company_people p JOIN "user" u ON u.id = p.owner_user_id
+      WHERE p.member_user_id = ${userId} LIMIT 400`),
     rowsOf(() => sql<{ fact_key: string; label: string; value: string }>`SELECT fact_key, label, value FROM buzzy_company_facts WHERE user_id = ${userId} LIMIT 500`),
     getProfile(sql, userId).catch(() => null),
   ]);
