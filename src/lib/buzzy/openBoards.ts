@@ -406,17 +406,18 @@ export interface FileRead { status: number; type: string; filename: string; body
 const noFile = (status = 404, error = "That file isn't shared."): FileRead => ({ status, type: "", filename: "", body: null, error });
 
 /**
- * One of a person's files as it goes to somebody else: without where and with what it was taken (plainMedia.ts).
- * What is left out makes it a file of its own, with a checksum of its own. A 3D model, or a kind that can't be
- * cleaned, goes as it is stored.
+ * One of a person's files as it goes to somebody else: without where, when and with what it was made (plainMedia.ts).
+ * What is left out makes it a file of its own, with a checksum of its own. What may still say where, or isn't what
+ * its label says, stays home; a 3D model goes as it is stored.
  */
 async function fileRow(sql: Sql, userId: string, id: number) {
   const rows = await sql<{ filename: string; content_type: string | null; body: Buffer | Uint8Array; sha256: string; bytes: number }>`
     SELECT filename, content_type, body, sha256, bytes FROM buzzy_assets WHERE id = ${id} AND user_id = ${userId} LIMIT 1`;
   const r = rows[0];
   if (!r || !SHAREABLE_TYPE.test(typeOf(r.content_type))) return null;
-  const body = new Uint8Array(r.body), clean = plainMedia(body, typeOf(r.content_type));
-  if (!clean || (clean.byteLength === body.byteLength && Buffer.compare(clean, body) === 0)) return r;
+  const body = new Uint8Array(r.body), clean = plainMedia(body, typeOf(r.content_type))?.body;
+  if (!clean) return PLAIN_TYPE.test(typeOf(r.content_type)) ? null : r;
+  if (clean.byteLength === body.byteLength && Buffer.compare(clean, body) === 0) return r;
   return { ...r, body: Buffer.from(clean), bytes: clean.byteLength, sha256: createHash("sha256").update(clean).digest("hex") };
 }
 

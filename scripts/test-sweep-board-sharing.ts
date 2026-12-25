@@ -39,9 +39,10 @@ await member("tm_cat", "cat", "invited");
 await member("tm_dan", "dan", "revoked");
 
 let sha = 0;
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");   // one pixel: only a real picture is passed on
 const picture = async (u: string) => Number((await sql<{ id: number }>`
   INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, content_type, bytes, body)
-  VALUES (${u}, ${"sha" + ++sha}, 'cake.png', 'cake.png', 'image/png', 4, ${Buffer.from([1, 2, 3, 4])}) RETURNING id`)[0]!.id);
+  VALUES (${u}, ${"sha" + ++sha}, 'cake.png', 'cake.png', 'image/png', ${PNG.length}, ${PNG}) RETURNING id`)[0]!.id);
 const conversation = (id: string, u: string, title: string) => sql`INSERT INTO buzzy_sessions (id, user_id, title) VALUES (${id}, ${u}, ${title})`;
 const card = (id: string, more: Json = {}) => ({ id, kind: "note", title: id, body: "", url: "", x: 0, y: 0, ...more });
 const put = async (u: string, id: string, cards: Json[]) => {
