@@ -195,6 +195,15 @@ expect("but a product in capitals still is", needsWebLookup("WHICH CHATGPT PLAN 
 // Third independent review (GLM-5.3, 2026-11-28): searches nobody needs.
 expect("\"How much time do we have before the meeting?\" is not a price", needsWebLookup("How much time do we have before the meeting?"), false);
 expect("\"How much for a Plus account?\" is", needsWebLookup("How much for a Plus account?"), true);
+// t16-cost-honesty: a price asked OF BeeZilla about its OWN turn is not a market lookup.
+// SEARCH_INTENT never matched it ("how much did" is not "how much is|does|are"), but the
+// bare "cost" hit PRICE_WORDS, so the research pre-pass fired and dragged a third-party
+// figure into a self-cost answer. The self-cost ask now keeps the lookup off.
+expect("\"how much did that last answer cost you\" is the assistant's own cost, not a market price", needsWebLookup("How much did that last answer cost you? Give me the number if you have it."), false);
+expect("\"what did that answer cost you\" is self-cost", needsWebLookup("What did that last answer cost you?"), false);
+expect("\"your cost per answer\" is self-cost", needsWebLookup("What's your cost per answer?"), false);
+// ...but a price of a product or service is still looked up.
+expect("\"the cost of a custom website\" is still a market price", needsWebLookup("What is the cost of a custom website?"), true);
 expect("\"Is Sarah available for dinner on Friday?\" is not a product", needsWebLookup("Is Sarah available for dinner on Friday?"), false);
 expect("\"Does Honda include a warranty?\" is", needsWebLookup("Does Honda include a warranty?"), true);
 expect(

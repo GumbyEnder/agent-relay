@@ -163,7 +163,7 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
 .bz-cut-box { position: relative; border: 0; }
 .bz-cut-box::after {
   --c: var(--bz-cut, 18px); --w: var(--cut-w, 1px); --i: calc(var(--c) + 0.41 * var(--w));
-  content: ""; position: absolute; inset: 0; z-index: 1; background: var(--cut-line, #3a3a3a); pointer-events: none;
+  content: ""; position: absolute; inset: 0; z-index: 5; background: var(--cut-line, #3a3a3a); pointer-events: none;
   clip-path: polygon(evenodd,
     var(--c) 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%, 0 var(--c), var(--c) 0,
     var(--i) var(--w), calc(100% - var(--w)) var(--w), calc(100% - var(--w)) calc(100% - var(--i)), calc(100% - var(--i)) calc(100% - var(--w)), var(--w) calc(100% - var(--w)), var(--w) var(--i), var(--i) var(--w));

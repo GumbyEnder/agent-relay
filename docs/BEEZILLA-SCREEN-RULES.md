@@ -7,6 +7,18 @@ It joins three sources: the owner's own words about BeeZilla, the interface less
 from the owner's games (Unbearable, Gone Dark / Cozy Driver, Mech Arena), and Miro's
 standard ways of working, which people already know.
 
+## Critical: two rules for every change
+
+Owner, 2026-12-24:
+
+1. **Don't invent what exists.** "If you're going to do anything, don't reinvent the wheel. Instead, you
+   should try to figure out how it's been done before and do that exact thing." Find the known pattern
+   (a "More" menu at the end of a row, an installer's steps, a standard icon shape) and build that.
+2. **Look at it.** "Really feels like every time we do a code pass on something like this, we should do a
+   visual pass as well. Because this is like a common issue." Every screen change is photographed and looked
+   at, wide and on a phone, before it is called done. `scripts/probe-one-button.mjs` measures that what
+   stands in a hexagon is in its middle.
+
 ## Critical: findable, logical, and yours (the design philosophy)
 
 Owner, 2026-11-23: "I strongly believe that we should be making the user interface as clear to
@@ -183,11 +195,13 @@ talk area." Reference zMWSgG0.
    on Sketch opens the board above Sketch, and Sketch stays where it is.
 3. The row of places is one line that ends in More, because it had filled up (decided 2026-12-23): the tabs
    people use most, then Hive, then More, which holds the rest and whatever does not fit.
-   About a word's width between labels; it is measured, it never wraps and never scrolls.
-   The page you are on is always named in the row, on More when it lives there. On the
-   narrowest phones the words get smaller first, then Hive goes, and Inspiration last. More
-   closes on a choice, its X or Esc. (`public/buzzy/places.js`,
-   `docs/decisions/one-row-of-places.md`.)
+   **More stands where Recipes did** (owner, 2026-12-24: "Where recipes is now, there should be the more
+   button, so we don't have 2 lanes of buttons. Or any time on any screen size when it gets too much, there
+   should be the more button."): a wide screen shows Inspiration, History, Scheduled, Library, Memory,
+   Experts, Hive, More. About a word's width between labels; it is measured, it never wraps and never scrolls.
+   The page you are on is always named in the row, on More when it lives there. On the narrowest phones the
+   words get smaller first, then Hive goes, and Inspiration last. More closes on a choice, its X or Esc.
+   (`public/buzzy/places.js`, `docs/decisions/one-row-of-places.md`.)
 4. Each visit opens on a blank page: a new conversation, the board folded and empty,
    Inspiration under the row. The board opens when the person talks, sends, or puts
    something on it. Older conversations are one click away in History.
@@ -240,7 +254,7 @@ Owner, 2026-11-18, in order of the page:
 6. "The search bar is underneath… it searches both inspiration and your own stuff."
    One search. Pictures show as pictures, music always with a waveform.
 7. "Put the top menu below everything else." The places sit under the search, never
-   on top (2026-12-23: one line, then More).
+   on top (one line that ends in More).
 8. "We don't need to have a difference between chat and work." One bar, one
    conversation. BeeZilla asks about the end result before building something big,
    points out what already exists, and cuts to the chase when asked.
@@ -435,18 +449,24 @@ And having a little emoji on the side is just going to be standard across the bo
 have hard edges… So we have the main button, the lesser button." The whole decision:
 [one button, hard-edged icons, panels with two corners cut](decisions/one-button-and-cut-panels.md).
 
-1. **Main button** (`class="primary"`): the Feedback button's size and shape, the Talk button's gradient.
+0. **Flat** (owner, 2026-12-24: "I've decided that I'm wrong about the gradients. I think everything should
+   go back to being flat, except for the talk to beezilla or talk to code monkey or whatever button. It's just
+   a special highlight for that button"). Only the Talk button has a shine.
+1. **Main button** (`class="primary"`): the Feedback button's size and shape, filled flat.
    One in a row at most, for what the person most likely came to press. A choice that is on wears it too.
 2. **Lesser button** (write nothing): the same button, dark, with a thin line and its words in the accent.
 3. **An icon in front of the words, on every one.** It comes from the button's own words; name it with
    `data-bz-icon="save"` where that guesses wrong. Never type a sign (×, →, ＋) into a label. No words: a
-   small hexagon.
+   small hexagon, with its icon **exactly in the middle** (owner, 2026-12-24: "They are on the left instead
+   of centered… check everything that is within a hexagon").
 4. **A page places its buttons and never styles them.** `buttons.css` overrules a page's colours, heights,
    padding and fonts. 32px high, 44px on a phone.
    A row of tools that doesn't fit a phone gets `class="bz-swipe"`: one line you swipe, its main button
    first (Tab goes through it in that order too). Any other row wraps. A button is never cut off, down to 320px wide.
 5. **Panel:** a box with its top left and bottom right corners cut and its line following the cut. A new kind
-   of box joins the list "Panels" in `shapes.css`.
+   of box joins the list "Panels" in `shapes.css`. A highlight follows the cut too, and nothing inside the box
+   lies over its line (owner, 2026-12-24: "the highlight doesn't reach the edge cut in the bottom right. It
+   pretends the box is still going").
 6. **Icons:** straight lines and sharp corners, a hexagon where others draw a circle. Add one to
    `public/buzzy/icons/bz-icons.svg` and run `node scripts/build-icons.mjs`.
 7. **A colour to pick** is a small hexagon too, `--pot` high (28px, 40px on a phone), with a white line round
@@ -466,6 +486,34 @@ each, with the greater community just going infinitely long." The whole decision
 3. Everything has a name a person can hook onto. A song is genre / main instrument / vocals or instrumental
    ("Lo-fi / piano / instrumental"), never "Music 2026-12-22".
 4. What BeeZilla finished is there, a book too, not only the pieces it was made of.
+5. A book has pictures that move, not only sound (owner, 2026-12-24: "None of the books seem to have any video
+   component to them, which is not ideal at all"). New books are made with them; one made sound only offers
+   **Add pictures** on its page, with the amount on the button, and nothing is spent before the press.
+
+## Adding a company
+
+Owner, 2026-12-24: "a lot of companies are not going to have a website. I would start with a name, not a
+website. And just ask, do you have a website, yes or no? As part of a flow, and then show the same flow
+thing as the install."
+
+1. Step 1 of 2: **Name of your company**, and under it: "This does not need to be an official registered
+   company, but any group, association or business that you’d like to share content with."
+2. Step 2 of 2: **Do you have a website?** Yes or No. No adds it by its name; Yes asks for the address,
+   reads it, and keeps the name they typed.
+
+## Privacy is a setting; a board is shared one at a time
+
+Owner, 2026-12-24: "The open button under privacy suggests that all your boards will be shared. Probably not
+ideal. Remember that advocate button is going to the settings. So you choose your general setting. Then you
+can open up a particular board using the QR code or share the board button where the advocate button now is."
+
+Not on this page's version yet: the mode's own place in the gear and each board's Share button come with the
+Hive (issue 874).
+
+## To do, not built yet
+
+- [ ] **All boards are multiplayer.** Anyone added to your company works on them with you (owner, 2026-12-24:
+  "All boards have to be multiplayer, by the way. Anyone added to your company.").
 
 ## Miro's ways, used by default
 

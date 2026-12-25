@@ -2039,7 +2039,7 @@ async function foldInbox(row: BookRow): Promise<void> {
   }
   // Only their own words turn the pictures off ("make it an audiobook" still has pictures here).
   if (br.format === "audiobook" && d.brief.format !== "audiobook" && notes.some((n) => soundOnlyAsked(n.words))) { d.brief.format = "audiobook"; changes.push("sound only"); }
-  if (br.format === "videobook" && d.brief.format === "audiobook" && artConfigured()) { d.brief.format = "videobook"; changes.push("video book"); }
+  if (br.format === "videobook" && d.brief.format === "audiobook" && artConfigured()) { d.brief.format = "videobook"; backToPictures(d); changes.push("video book"); }
   const pl = (j.pillars ?? {}) as Record<string, unknown>;
   for (const k of ["look", "feel", "music", "writing", "era"] as const) {
     if (typeof pl[k] === "string" && String(pl[k]).trim()) {
@@ -2300,6 +2300,49 @@ function bookProblems(row: BookRow): string[] {
   return missing.slice(-6);
 }
 
+// ── Pictures for a book made sound only ──────────────────────────────────────────────────────
+// Owner, 24 December 2026: "None of the books seem to have any video component to them, which is not ideal at
+// all." A sound-only book keeps its words, voices and music; on the person's press each scene goes back to the
+// picture step, and it becomes a video book.
+
+/** Scenes already past the picture step go back to it (a sound-only book skips it). */
+function backToPictures(d: BookData): void {
+  for (const sc of d.scenes) {
+    if ((sc.state === "pictured" || sc.state === "done") && (!sc.shots.length || sc.shots.some((s) => !s.picture))) sc.state = "voiced";
+  }
+}
+
+function withPictures(data: BookData): BookData {
+  const copy = structuredClone(data);
+  copy.brief.format = "videobook";
+  backToPictures(copy);
+  return copy;
+}
+
+/** About what its pictures would cost, or null when none can be added (it has them, or nothing is made yet). */
+export function addPicturesCost(row: BookRow): number | null {
+  if (row.data.brief.format !== "audiobook" || row.status === "running" || !row.data.scenes.length || !artConfigured()) return null;
+  return quoteRemaining(withPictures(row.data), Infinity, priceTable()).fullRemaining;
+}
+
+export async function addPictures(sql: Sql, row: BookRow): Promise<boolean> {
+  const cost = addPicturesCost(row);
+  if (cost == null) return false;
+  row.data = withPictures(row.data);
+  delete row.data.pictureFailures;
+  delete row.data.previewFirst;
+  delete row.data.previewHeld;
+  // The button names the amount, so the press is their yes to spending that much more (as "add" is).
+  row.budget_cents = Math.max(row.budget_cents ?? 0, Math.ceil((budgetOf(row).spent + cost) * 100));
+  row.status = "running";
+  row.held_for = null;
+  row.resume_at = null;
+  row.error = null;
+  log(row.data, "Adding pictures to this book, as you asked.");
+  await saveRow(sql, row);
+  return true;
+}
+
 export async function bookSummary(sql: Sql, row: BookRow) {
   const b = budgetOf(row);
   const p = bookProgress(row);
@@ -2323,6 +2366,7 @@ export async function bookSummary(sql: Sql, row: BookRow) {
     ceiling: b.ceiling,
     budgetIsTheirs: b.theirs,
     rest: restCost(row),
+    addPictures: addPicturesCost(row),
     boardRev: board.length ? Number(board[0]!.rev) : null,
     sessionId: row.session_id,
     questions: row.data.questions.filter((q) => !q.answer).map((q) => ({ id: q.id, ask: q.ask, options: q.options })),
