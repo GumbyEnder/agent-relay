@@ -2403,6 +2403,7 @@
     function takePrivacy() {
       var holder = document.querySelector(".talk-privacy"), mode = q("#bzsMode");
       if (!holder || holder.parentElement === mode.parentElement) return;
+      holder.classList.add("bz-talk-own");   // on other pages Talk's styles reach only its header and what wears this
       mode.parentElement.insertBefore(holder, mode.nextSibling);
       var more = holder.querySelector(".pp-more");
       if (more) more.remove();   // the panel has its own way to Privacy and approvals, just below
