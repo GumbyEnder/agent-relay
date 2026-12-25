@@ -20,11 +20,20 @@ assert.equal(await status(), 410, 'leaving Open stops it');
 // Shared again while in Advocate (allowed since 2026-12-23).
 await sql`UPDATE buzzy_page_shares SET updated_at = now() WHERE id = 'pgs_1'`;
 assert.equal(await status(), 200, 'Advocate: a link made there opens');
+await go('advocate');
+assert.equal(await status(), 200, 'choosing Advocate again turns nothing off');
 await sql`UPDATE buzzy_privacy_mode SET mode = 'lockdown' WHERE user_id = 'owner'`;
 assert.equal(await status(), 410, 'Lockdown: no link opens, whatever its date');
 await go('lockdown');
 await go('advocate');
 assert.equal(await status(), 410, 'after Lockdown it stays off');
+// Somebody who never chose a mode is in Advocate. A link from when everyone still started in Open stays off;
+// one made since opens.
+await sql`DELETE FROM buzzy_privacy_mode WHERE user_id = 'owner'`;
+await sql`UPDATE buzzy_page_shares SET updated_at = '2026-11-25T12:00:00Z' WHERE id = 'pgs_1'`;
+assert.equal(await status(), 410, 'no mode chosen: an old link does not come back by itself');
+await sql`UPDATE buzzy_page_shares SET updated_at = now() WHERE id = 'pgs_1'`;
+assert.equal(await status(), 200, 'no mode chosen: a link made now opens');
 await (await getPglite()).close();
 console.log('ok   shared pages follow the mode');
 process.exit(0);

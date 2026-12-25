@@ -3,11 +3,12 @@
 //   1. Copy page link opens a window; nothing is made. It says anyone with the link, or who finds
 //      it by searching the internet; it lists what a link shows; "Block searches" is ticked.
 //   2. Esc and the X close it; a click outside does not. Still nothing is made.
-//   3. QR code → Yes: the window shows the link and its QR code. A visitor with NO cookie reads the
-//      page, and it tells search engines to keep out (header AND meta tag).
+//   3. QR code → Yes, in Advocate (Open is for everything at once, not needed for one board): the window
+//      shows the link and its QR code. A visitor with NO cookie reads the page, and it tells search
+//      engines to keep out (header AND meta tag).
 //   4. Untick Block searches → Update: index, follow. Tick it again → noindex again.
 //   5. Stop sharing: the address answers 410 (noindex) and the copy is gone.
-//   6. Advocate refuses and says how to switch; nothing is made.
+//   6. Lockdown refuses and says how to switch; nothing is made.
 //   7. It opens, styled, from another page (Library); a corner drags to resize.
 // usage: node scripts/probe-page-share.mjs [origin]   (BZ_PROBE_CDP=<DevTools URL> to reuse a browser;
 //        BZ_SHOT=<folder> writes a picture of each state; sign-in as in probe-bee-home.mjs)
@@ -80,9 +81,9 @@ const textOf = async (sel) => (await page.locator(sel).first().innerText().catch
 const checks = {};
 const note = (name, ok, detail) => { checks[name] = { ok: !!ok, detail }; };
 
-// Everyone starts on Advocate (decided 2026-11-28); this walk is done in Open, chosen with the yes.
-const opened = await api("PUT", "/api/buzzy/privacy", { mode: "open", confirm: true });
-if (opened.status !== 200) throw new Error("could not choose Open: " + JSON.stringify(opened));
+// Somebody new, who chose nothing: that is Advocate. One board is shared from there; nothing else opens.
+const start = await api("GET", "/api/buzzy/privacy");
+note("0: nothing chosen, so the mode is Advocate and nothing is shared", start.json && start.json.mode === "advocate" && start.json.sharing === false, JSON.stringify(start.json));
 await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "load" });
 await page.waitForFunction(() => window.BeeZillaShell && window.bzAddToBoard && window.BeeZillaPageShare && document.getElementById("bzChrome"), null, { timeout: 25000 });
 await settle(800);
@@ -149,6 +150,8 @@ note("3: its markup was not run", seen.text.includes("hello &lt;b&gt;world&lt;/b
 note("3: the header tells search engines to keep out", /noindex/.test(seen.robots || "") && /nofollow/.test(seen.robots || ""), seen.robots);
 note("3: so does the page itself", /<meta name="robots" content="noindex, nofollow, noarchive, nosnippet">/.test(seen.text));
 note("3: a visitor is given no cookie", !seen.cookie);
+const still = await api("GET", "/api/buzzy/privacy");
+note("3: sharing one board did not switch Open on", still.json && still.json.mode === "advocate" && still.json.sharing === false, JSON.stringify(still.json));
 
 // 4. Untick → Update: index, follow; tick again → noindex
 await page.locator(".pshare-tick").uncheck();
@@ -187,8 +190,8 @@ await shot("6-lockdown");
 await page.keyboard.press("Escape");
 const advPost = await api("POST", "/api/buzzy/page-shares", { board: "talk", confirm: true });
 note("6: the server refuses too", advPost.status === 409 && advPost.json.code === "privacy_lockdown");
-await api("PUT", "/api/buzzy/privacy", { mode: "open", confirm: true });
-await page.evaluate(() => { try { localStorage.setItem("bz.privacy", "open"); } catch (_) { /* storage can be off; the server value still stands */ } });
+await api("PUT", "/api/buzzy/privacy", { mode: "advocate" });
+await page.evaluate(() => { try { localStorage.setItem("bz.privacy", "advocate"); } catch (_) { /* storage can be off; the server value still stands */ } });
 
 // 7. From another page, styled; a corner resizes
 await page.evaluate(() => window.BeeZillaShell.go("/buzzy/library"));
