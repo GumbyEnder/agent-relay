@@ -519,6 +519,8 @@ what you know with a company or a group of people."
 
 1. Each way works by itself. Sharing one board never needs Open, and choosing Open is a choice about everything.
 2. Each asks first and says what will be seen, and by whom. Stopping works at once.
+   The page behind a QR code shows the board's pictures, songs and videos themselves, not their file names, and
+   never where a photo was taken (`src/lib/buzzy/plainMedia.ts`).
 3. Lockdown stops all three.
    Each company has its own line in Share board, by its name; one never sees what another one is shown
    ([decision](decisions/a-company-is-who-you-share-with.md)).

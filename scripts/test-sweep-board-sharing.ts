@@ -154,6 +154,19 @@ await share("ana", "PUT", "s_cake", { world: true, confirm: true });
 const again = (await listed("eve")).find((b) => b.board === "s_cake")!;
 check("shared again it has a new handle, and the old one stays dead", again.handle !== cake.handle && (await looks("eve", cake)) === 404 && (await looks("eve", again)) === 200);
 
+// ── deleted, it says as little as before ──
+{
+  const { deleteConversation } = await import("../src/lib/buzzy/deleteConversation");
+  await conversation("s_gone", "ana", "Gone soon");
+  await put("ana", "s_gone", [card("gone", { title: "A board for the world" })]);
+  await share("ana", "PUT", "s_gone", { world: true, confirm: true });
+  const there = (await listed("eve")).find((b) => b.board === "s_gone")!;
+  await boards("eve", "POST", `${there.handle}/s_gone/build`);
+  await deleteConversation(sql, "ana", "s_gone");
+  const kept = (await boards("eve", "GET", "builds")).body.builds as Json[];
+  check("deleting a board shared with the world doesn't tell whose it was", kept.length === 2 && !/Ana|Maker/.test(JSON.stringify(kept)), kept);
+}
+
 // ── a link ──
 const link = async (u: string, board: string) => pageShareRoute(sql, u, "POST", "", new URLSearchParams(), { board, confirm: true }, {}) as Promise<{ status: number; body: Json }>;
 let l = await link("ana", "s_cake");
