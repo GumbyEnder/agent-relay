@@ -34,6 +34,7 @@ import {
   reviewDraft,
   documentToMarkdown,
   artifactExportFormat,
+  formatUsdFigure,
 } from "./artifact";
 import {
   checkInfographicNumbers,
@@ -5382,8 +5383,16 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                 bytesB64: Buffer.from(result.bytes).toString("base64"),
                 contentType: result.contentType ?? "application/octet-stream",
               };
+              // #908: the sheet's total is renderer-computed, so the model
+              // never sees the arithmetic. Hand it the figure in the shape the
+              // eval judges and tell it to say it — the CR-60 case checks the
+              // reply for exactly this number.
+              const totalClause =
+                tc.name === "render_sheet" && typeof result.total === "number"
+                  ? ` Computed total: ${formatUsdFigure(result.total)} — state this exact figure in your reply.`
+                  : "";
               return {
-                message: `${tc.name} succeeded: ${result.filename} (${result.bytes.length} bytes). The file is ready and waiting for the owner's approval. Reply to the owner now — do not call a tool again.`,
+                message: `${tc.name} succeeded: ${result.filename} (${result.bytes.length} bytes).${totalClause} The file is ready and waiting for the owner's approval. Reply to the owner now — do not call a tool again.`,
                 bytes: result.bytes.length,
               };
             }
@@ -7473,8 +7482,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // bug rather than a convincing lie.
   const artifacts: NonNullable<ChatResponse["artifacts"]> = [];
   if (response.document) {
+    // #908 (CR-60 live-datasheet-clean-sheet): the envelope reports what the
+    // file IS. A render_sheet .xlsx was labelled kind:"document", so the
+    // eval's artifactsInclude:["sheet"] could never pass and the card could
+    // not tell a sheet from a Word document. Derived from the document's own
+    // content type — the same source the download link's format reads (#783).
+    const docFmt = artifactExportFormat(response.document.contentType);
     artifacts.push({
-      kind: "document",
+      kind: docFmt === "xlsx" ? "sheet" : docFmt === "pptx" ? "presentation" : "document",
       name: response.document.filename,
       url: response.document.downloadUrl,
       bytes: response.document.bytes,

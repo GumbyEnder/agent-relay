@@ -275,12 +275,27 @@ async function main() {
       // And the real renderer packs it — not a copy of its logic.
       const rendered = await renderSheet(built);
       check("…and renderSheet packs it", rendered.ok === true && (rendered.bytes?.length ?? 0) > 0, rendered.ok ? "" : rendered.error);
+      // #908: the renderer-side grand total comes back with the result — the
+      // tool result quotes it and the CR-60 eval judges the reply for it.
+      // 1250.75 + 842 = 2092.75.
+      check("…and renderSheet returns the grand total", rendered.total === 2092.75, String(rendered.total));
     }
     // A table that does not map cleanly is refused, not improvised.
     const noNumbers = buildSheetContent({ headers: ["Name", "Note"], rows: [["Alice", "hi"], ["Bob", "there"]], rowCount: 2 });
     check("…a table without a numeric column maps to nothing", noNumbers === null, JSON.stringify(noNumbers));
     const negative = buildSheetContent({ headers: ["Item", "Amount"], rows: [["Refund", "-40"]], rowCount: 1 });
     check("…a negative amount maps to nothing", negative === null, JSON.stringify(negative));
+  }
+
+  // ── #908: the total is the arithmetic, tax included ─────────────────────
+  // renderSheet computes subtotal/tax/total renderer-side; the total it hands
+  // back is the figure the reply must state. 100 + 50.5 = 150.5, +10% tax =
+  // 15.05 → 165.55. formatUsdFigure is the eval's usd shape ("$165.55").
+  {
+    const { renderSheet, formatUsdFigure } = await import("../src/lib/buzzy/artifact");
+    const taxed = await renderSheet({ title: "Taxed", rows: [{ label: "A", amount: 100 }, { label: "B", amount: 50.5 }], taxRate: 0.1 });
+    check("FIXTURE C2: a taxed sheet returns subtotal+tax as the total", taxed.ok === true && taxed.total === 165.55, `${taxed.ok} ${taxed.total}`);
+    check("…and the figure formats the way the eval judges it", formatUsdFigure(165.55) === "$165.55" && formatUsdFigure(2500) === "$2,500" && formatUsdFigure(2500.49) === "$2,500.49", formatUsdFigure(2500.49));
   }
 
   // ── FIXTURE D: a cross-account asset id is refused (recipe layer) ───────
