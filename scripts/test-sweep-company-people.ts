@@ -41,8 +41,9 @@ const BREAD = "co_bread000", CHOIR = "co_choir000", OTHER = "co_other000";
 await company(BREAD, "ana", "Harbour Bread");
 await company(CHOIR, "ana", "Church choir");
 await company(OTHER, "eve", "Eve's own");
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");   // one pixel: only a real picture is passed on
 const pic = Number((await sql<{ id: number }>`INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, content_type, bytes, body)
-  VALUES ('ana', 'sha1', 'cake.png', 'cake.png', 'image/png', 4, ${Buffer.from([1, 2, 3, 4])}) RETURNING id`)[0]!.id);
+  VALUES ('ana', 'sha1', 'cake.png', 'cake.png', 'image/png', ${PNG.length}, ${PNG}) RETURNING id`)[0]!.id);
 const card = (id: string, more: Json = {}) => ({ id, kind: "note", title: id, body: "", url: "", x: 0, y: 0, ...more });
 const put = async (u: string, id: string, title: string, cards: Json[]) => {
   await sql`INSERT INTO buzzy_sessions (id, user_id, title) VALUES (${id}, ${u}, ${title}) ON CONFLICT DO NOTHING`;
