@@ -41,8 +41,7 @@ function jpeg(b: Buffer): Buffer | null {
     if (marker === 0xd9) {
       // The end of the picture. What some phones put after it (a second picture, with notes of its own) stays behind.
       keep.push(b.subarray(i, i + 2));
-      if (turn > 1 && turn <= 8) keep.splice(1, 0, onlyTheTurn(turn));
-      return Buffer.concat(keep);
+      break;
     }
     if (i + 4 > b.length) return null;
     const len = b.readUInt16BE(i + 2);
@@ -51,13 +50,20 @@ function jpeg(b: Buffer): Buffer | null {
     if (marker === 0xe1 && turn === 1) turn = turnOf(b, i, len);
     if (marker === 0xda) {   // the drawing itself: everything up to the next mark that isn't part of it
       while (end + 1 < b.length && !(b[end] === 0xff && b[end + 1] !== 0 && !(b[end + 1]! >= 0xd0 && b[end + 1]! <= 0xd7) && b[end + 1] !== 0xff)) end++;
+      if (end + 1 >= b.length) {   // cut off in the middle of the drawing: what is there still shows, and gets its end back
+        keep.push(b.subarray(i, b.length), Buffer.from([0xff, 0xd9]));
+        break;
+      }
     }
     // Of the notes only what the colours need is kept: JFIF, a colour profile, Adobe's own mark.
     const note = (marker >= 0xe0 && marker <= 0xef) || marker === 0xfe;
     if (!note || marker === 0xe0 || marker === 0xee || (marker === 0xe2 && ascii(b, i + 4, 11) === "ICC_PROFILE")) keep.push(b.subarray(i, end));
     i = end;
   }
-  return null;
+  const last = keep[keep.length - 1]!;
+  if (keep.length < 2 || last.length !== 2 || last[1] !== 0xd9) return null;   // it never came to an end
+  if (turn > 1 && turn <= 8) keep.splice(1, 0, onlyTheTurn(turn));
+  return Buffer.concat(keep);
 }
 
 function png(b: Buffer): Buffer | null {
