@@ -26,7 +26,12 @@
 
 import { asksToReadTable } from "./tableRead";
 import { asksToOpenItem } from "./openItem";
-import { needsWebLookup } from "./voiceTools";
+// forbidsTheWeb lives in voiceTools (this module imports it — the reverse
+// would be a cycle) and is re-exported here so every reader of the web
+// decision keeps one import site.
+import { forbidsTheWeb, needsWebLookup } from "./voiceTools";
+
+export { forbidsTheWeb };
 
 /** A note that was asked to be written from research ("save the current price…"). */
 const RESEARCH_WORDS =
@@ -197,6 +202,11 @@ export function asksTheLiveWorldThisTurn(message: string): boolean {
 export function asksForTheWeb(message: string): boolean {
   const m = String(message || "");
   if (!m.trim()) return false;
+  // The negated phrasing of the ask: "do not browse the web" contains every
+  // trigger word above while asking for the opposite. An explicit prohibition
+  // is not a web ask — the tools do not stay for it, the pre-pass does not
+  // fire for it, and no Source line is earned from it (room #19085).
+  if (forbidsTheWeb(m)) return false;
   if (ASKS_THE_WEB.test(judgedText(m))) return true;
   return asksTheLiveWorldThisTurn(m);
 }
@@ -476,6 +486,12 @@ export function needsWebPrepass(opts: WebPrepassInput): boolean {
   // and a spoken turn never appends a Source line (server.ts gates that on text).
   if (opts.surface === "voice") return true;
   if (opts.surface !== "text") return false;
+  // The negated-web guard: an explicit no-web instruction — in the person's own
+  // words OR inside the pasted material ("do not browse the web") — keeps the
+  // research pre-pass off for this turn. Reading a ban off the paste is the safe
+  // direction: it can only withdraw the web, never arm it. H-01's lesson stands
+  // for the other direction — the paste is never read as an ASK.
+  if (forbidsTheWeb(opts.message)) return false;
   // The file answers this turn: nothing was opened but the person's own table or item.
   if (readsOwnFileThisTurn(opts.message)) return false;
   // H-01 (room 15720): a make-request over pasted content is judged on its ask.
