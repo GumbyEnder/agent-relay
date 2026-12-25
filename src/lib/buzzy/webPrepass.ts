@@ -257,6 +257,17 @@ const NOTE_LINE = /^\s*(?:[-*•–—]|\d+[.)]\s|#{1,4}\s|\[[^\]]+\])/;
 /** "Raj: chase the Chinon quote" — a labelled line, the shape of sync notes. */
 const LABELLED_LINE = /^[A-Za-z][A-Za-z0-9 &'/.-]{0,40}:\s+\S/;
 /**
+ * #907 (CR-60, h18-supplier-email-source + live-bogus-source-line): the header
+ * of a pasted email — "From: dana@northfield.co", "Subject: Invoice 4471".
+ * A header line is the cue an email carries instead of three note lines, so it
+ * arms the paste gate at ANY length: an email plus a one-line ask is four
+ * lines, and the invoice email's two header lines never reached the old
+ * three-cue bar. Without this the ask judged the whole blob, the link inside
+ * the email flipped the web, and the turn read the customer's own invoice page
+ * and printed a Source: line nobody asked for.
+ */
+const EMAIL_HEADER_LINE = /^[ \t]*(?:from|subject|sent|date|sender|reply-to)\s*:\s+\S/i;
+/**
  * Defect 3 (room 16905): the paste does not need a blank line before the
  * question. Notes then "What did we decide?" on the next line is ONE paragraph
  * to a blank-line split, so the ask was read as material and the URL inside the
@@ -303,11 +314,16 @@ function pasteParagraphsIfNotesShaped(message: string): string[] | null {
   const m = String(message || "").trim();
   if (!m) return null;
   const lines = m.split("\n");
-  if (lines.length < 5) return null;
+  // #907: an email is a paste at any length — "From:/Subject:" is the cue it
+  // carries instead of three note lines, and an email plus a one-line ask is
+  // four lines (live-bogus-source-line). The email's own header lines arm the
+  // gate; the note-shape bars below only apply when there is no email header.
+  const emailCued = lines.some((l) => EMAIL_HEADER_LINE.test(l));
+  if (!emailCued && lines.length < 5) return null;
   const cued = lines.filter((l) => NOTE_LINE.test(l) || LABELLED_LINE.test(l)).length;
   // A messy paste is not always bulleted: a long many-line message counts too,
   // as long as some line carries a paste cue.
-  if (cued < 3 && !(lines.length >= 8 && cued >= 1)) return null;
+  if (!emailCued && cued < 3 && !(lines.length >= 8 && cued >= 1)) return null;
   const paragraphs = m.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
   // Defect 3 (room 16905): the ask does not need a blank line before it. Peel
   // the person's own trailing ask lines off the material first, so a paste that
@@ -331,6 +347,14 @@ function splitTrailingAsk(paragraphs: string[]): void {
   if (idx < 0) return;
   const last = paragraphs[idx];
   if (!isPasteParagraph(last)) return;
+  // #907: an email is material whole. Its body lines end in questions aimed at
+  // the email's RECIPIENT ("can you confirm you got it?"), which the peel below
+  // would read as the person's ask and lift OUT of the material — putting the
+  // email's own link back into the judged words (D1b's shape, and the live
+  // bogus-Source-line regression). The person's words on an email turn are a
+  // paragraph of their own — a leading request or a trailing question after a
+  // blank line — never a line peeled off the email itself.
+  if (last.split("\n").some((l) => EMAIL_HEADER_LINE.test(l))) return;
   const lines = last.split("\n");
   let start = lines.length;
   while (start > 1 && lines.length - start < 3) {
@@ -357,8 +381,42 @@ function splitTrailingAsk(paragraphs: string[]): void {
  */
 function isPasteParagraph(p: string): boolean {
   const lines = p.split("\n").map((l) => l.trim()).filter(Boolean);
-  const cued = lines.filter((l) => NOTE_LINE.test(l) || LABELLED_LINE.test(l)).length;
+  const cued = lines.filter((l) => NOTE_LINE.test(l) || LABELLED_LINE.test(l) || EMAIL_HEADER_LINE.test(l)).length;
   return cued >= 1 || p.replace(/\s+/g, " ").length > 400;
+}
+
+/**
+ * #907: is this paragraph the person talking? A question mark at the end, or
+ * an ask opener ("what do i owe…", "turn this into…") — the shape a trailing
+ * question over a pasted email has. Used only inside an email-shaped turn to
+ * find where the email block ends: the body's own prose is not ask-shaped, and
+ * the person's words around the email are.
+ */
+function isAskShapedParagraph(p: string): boolean {
+  return ASK_SHAPED_LINE.test(p);
+}
+
+/**
+ * #907: the person's own paragraphs — what every web judgment reads. On a
+ * notes paste that is the prose outside the note-shaped blocks; on an
+ * EMAIL-shaped turn it is the prose outside the email block, and the email
+ * block is the run from its first header line through the body that follows
+ * it (the h18 invoice email: header paragraph, then "Hi, invoice 4471 … the
+ * line items are at https://…" — prose with no cue line, which the old
+ * isPasteParagraph read as the person's own words, so the customer's own
+ * invoice link went to read_web_page). The block stops at the first ask-shaped
+ * paragraph: the person's question AFTER the email is their words, the email's
+ * own questions inside it are material.
+ */
+function ownParagraphs(paragraphs: string[]): string[] {
+  if (paragraphs.some((p) => EMAIL_HEADER_LINE.test(p))) {
+    const first = paragraphs.findIndex((p) => EMAIL_HEADER_LINE.test(p));
+    let end = first;
+    while (end + 1 < paragraphs.length && !isAskShapedParagraph(paragraphs[end + 1])) end++;
+    const block = new Set(paragraphs.slice(first, end + 1));
+    return paragraphs.filter((p) => !block.has(p) && !isPasteParagraph(p));
+  }
+  return paragraphs.filter((p) => !isPasteParagraph(p));
 }
 
 export function askOverPastedContent(message: string): string | null {
@@ -369,7 +427,9 @@ export function askOverPastedContent(message: string): string | null {
   // The ask is read ONLY outside the paste (Bug B, room 16871): a make verb
   // inside the material ("the Q4 report draft") never marks its own paragraph
   // as the ask, and a link inside the material never reads as a web ask.
-  const own = paragraphs.filter((p) => !isPasteParagraph(p));
+  // #907: on an email-shaped turn the body after the header block is the
+  // email's material, not the person's words (ownParagraphs).
+  const own = ownParagraphs(paragraphs);
   const asking = own.filter((p) => p.length <= 400 && PASTE_ASK.test(p));
   if (asking.length) {
     // The ask must be a minority of the words: a request with a bullet or two
@@ -399,7 +459,7 @@ export function personWordsOutsidePaste(message: string): string | null {
   if (!m) return null;
   const pasteAsk = askOverPastedContent(m);
   if (pasteAsk == null) return null;
-  const own = (pasteParagraphsIfNotesShaped(m) ?? []).filter((p) => !isPasteParagraph(p));
+  const own = ownParagraphs(pasteParagraphsIfNotesShaped(m) ?? []);
   const askLines = new Set(pasteAsk.split("\n"));
   const extra = own.filter((p) => !askLines.has(p));
   const judged = [pasteAsk, ...extra].join("\n").trim();
