@@ -110,7 +110,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, type SearchWorkFoundHit } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateSheetTotal, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, type SearchWorkFoundHit } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
@@ -4030,6 +4030,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   /** The priced table's text when the turn rendered a sheet: the proposal's
    *  line-item checks must read the sheet, not only the prose document. */
   let renderedSheetText: string | null = null;
+  // #915: the renderer-computed total of THIS turn's sheet, formatted the way
+  // the eval judges it. The reply must state it; the guard below holds it to
+  // that when the model drops the figure (2 of 5 live runs did).
+  let renderedSheetFigure: string | null = null;
   let renderedDocTitle: string | null = null;
   // The "How it works" box: the model writing (or speaking) the answer, with every tool round under it.
   let replySpan = traceStep("Pick the model", "Model policy: your settings, the kind of work and the budget");
@@ -5387,9 +5391,18 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
               // never sees the arithmetic. Hand it the figure in the shape the
               // eval judges and tell it to say it — the CR-60 case checks the
               // reply for exactly this number.
+              // #915: also retain the figure for this turn, so the guard at
+              // finalization states it deterministically when the model drops it.
+              const sheetTotal =
+                tc.name === "render_sheet" && typeof result.total === "number" &&
+                Number.isFinite(result.total) && result.total > 0
+                  ? result.total
+                  : null;
+              const sheetFigure = sheetTotal !== null ? formatUsdFigure(sheetTotal) : null;
+              if (sheetFigure !== null) renderedSheetFigure = sheetFigure;
               const totalClause =
-                tc.name === "render_sheet" && typeof result.total === "number"
-                  ? ` Computed total: ${formatUsdFigure(result.total)} — state this exact figure in your reply.`
+                sheetFigure !== null
+                  ? ` Computed total: ${sheetFigure} — state this exact figure in your reply.`
                   : "";
               return {
                 message: `${tc.name} succeeded: ${result.filename} (${result.bytes.length} bytes).${totalClause} The file is ready and waiting for the owner's approval. Reply to the owner now — do not call a tool again.`,
@@ -6474,6 +6487,17 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     const pinned = pinCalculatorFigures(cleanReply, calcResults);
     noteGuardIfChanged(trace, "calculator_figures", cleanReply, pinned);
     if (pinned !== cleanReply) cleanReply = pinned;
+  }
+  // #915 (CR-60): the sheet turn's computed total must be STATED in the reply.
+  // The tool result already hands the model the exact figure (#908), but on 2 of
+  // 5 live runs the reply still dropped it — the same reply-discipline gap #911
+  // had. This is the deterministic half: if render_sheet computed a total and the
+  // reply never states that figure, append it. The figure is the renderer's own
+  // (formatUsdFigure), so the reply confirms the number the sheet holds.
+  if (renderedSheetFigure !== null) {
+    const stated = stateSheetTotal(cleanReply, renderedSheetFigure);
+    noteGuardIfChanged(trace, "sheet_total", cleanReply, stated);
+    if (stated !== cleanReply) cleanReply = stated;
   }
   // H-06 (room 15720, flaky 4 of 5): "make it friendlier and mention tuesday"
   // invented "Tuesday, December 24th" — a Thursday in 2026. The guard below

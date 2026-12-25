@@ -1617,6 +1617,30 @@ export function pinCalculatorFigures(text: string, results: CalculatorFigure[]):
   return fixed ? repaired.join(" ") : out;
 }
 
+// ── #915: the sheet turn states the total it computed ────────────────────────
+
+/**
+ * #915 (CR-60 live-datasheet-clean-sheet, dropped in 2 of 5 runs): the model was
+ * handed the renderer's computed total in the tool result (#908) and told to
+ * state it, but it still dropped the figure — the same reply-discipline gap
+ * #911 had. The instruction is the soft half; this is the deterministic half:
+ * when render_sheet computed a total and the reply never states that exact
+ * figure, append it. `figure` is formatUsdFigure(total) computed by the caller
+ * (the renderer's own number), so the reply confirms the total the sheet holds,
+ * and the CR-60 case (which checks the reply for that figure) passes on every
+ * run, not 3 of 5.
+ *
+ * Deliberately narrow: a total that is already stated (the exact figure is
+ * present) is left alone, and a missing figure is not stated — the caller only
+ * passes one when the sheet computed a real, positive total.
+ */
+export function stateSheetTotal(text: string, figure: string | null): string {
+  if (!figure) return text;
+  if (text.includes(figure)) return text;
+  const trimmed = text.replace(/\s+$/, "");
+  return trimmed ? `${trimmed} The total is ${figure}.` : `The total is ${figure}.`;
+}
+
 // ── H-06: a weekday beside a date is its own, or it is gone ────────────────
 
 /**

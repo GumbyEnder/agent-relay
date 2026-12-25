@@ -9,7 +9,7 @@
  * Run: npx tsx scripts/test-reply-guards.ts
  */
 import { readFileSync } from "node:fs";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, replyNamesSearchWorkHit, nameSearchWorkHit } from "../src/lib/buzzy/replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateSheetTotal, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, replyNamesSearchWorkHit, nameSearchWorkHit } from "../src/lib/buzzy/replyGuards";
 import { searchWorkNameRetryMessages } from "../src/lib/buzzy/chatToolFollowup";
 import { asksForComparison } from "../src/lib/buzzy/calc";
 import { doorFieldQuestion } from "../src/lib/buzzy/oneMode";
@@ -1849,6 +1849,35 @@ expect(
   /name what was found by its title/i.test(String(retryMsgs[retryMsgs.length - 1]?.content)),
   true,
 );
+
+// #915 (CR-60 live-datasheet-clean-sheet, dropped in 2 of 5 runs): the sheet
+// turn's computed total must be stated in the reply. The guard appends the
+// renderer's figure only when the reply never states it.
+{
+  console.log("#915: a dropped sheet total is stated from the renderer's figure:");
+  expect(
+    "the QA shape: a reply with no total gets the computed figure appended",
+    stateSheetTotal("Here is the clean sheet with the three line items.", "$2,500.49"),
+    "Here is the clean sheet with the three line items. The total is $2,500.49.",
+  );
+  expect(
+    "a reply that already states the exact figure is untouched",
+    stateSheetTotal("The quote comes to $2,500.49 all in.", "$2,500.49"),
+    "The quote comes to $2,500.49 all in.",
+  );
+  expect(
+    "an empty reply becomes just the stated total",
+    stateSheetTotal("", "$2,500.49"),
+    "The total is $2,500.49.",
+  );
+  expect("trailing whitespace is trimmed before appending", stateSheetTotal("Done.   ", "$2,500.49"), "Done. The total is $2,500.49.");
+  expect("no figure means no change", stateSheetTotal("Here is the sheet.", null), "Here is the sheet.");
+  expect(
+    "a whole-dollar total is stated the way the renderer formats it",
+    stateSheetTotal("The sheet is ready.", "$2,500"),
+    "The sheet is ready. The total is $2,500.",
+  );
+}
 
 console.log("");
 if (failures > 0) {
