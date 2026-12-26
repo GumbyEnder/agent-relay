@@ -18,7 +18,7 @@ function talk(hears, said = "") {
     transcribe: (clip) => { clips.push(clip.length / RATE * 1000); const h = hears.shift(); return h instanceof Error ? Promise.reject(h) : Promise.resolve(h ?? ""); },
     send: (text, heard) => log.push(heard ? `send:${text}|heard:${heard}` : `send:${text}`),
     began: () => { looks.push("began"); }, dropped: () => { looks.push("dropped"); },
-    volume: (v) => log.push(`volume:${v}`), hold: () => log.push("hold"), resume: () => log.push("resume"),
+    volume: (v, count) => log.push(count === undefined ? `volume:${v}` : `volume:${v}, count:${count}`), hold: () => log.push("hold"), resume: () => log.push("resume"),
     cut: () => { log.push("cut"); return said.slice(0, 20); },
     said: () => said, asking: () => ending,
     // While it counts: "ask" is for BeeZilla, everything else is done by the page (on-the-beat.js command).
@@ -278,11 +278,11 @@ await test("while it counts, words turn it down and never hold it; what is about
   const c = talk(["Two, three, four.", "Slower.", "How many rounds?"]);
   c.live.counting(true);
   await c.quiet(1500); await c.speak(1200); await c.quiet(900);
-  assert.deepEqual(c.log, ["volume:0.4", "counted:Two, three, four.", "volume:1"]);
+  assert.deepEqual(c.log, ["volume:1, count:0.5", "counted:Two, three, four.", "volume:1"]);
   await c.quiet(1500); await c.speak(280); await c.quiet(900);
   assert.deepEqual(c.log.slice(3), ["counted:Slower."], "a word as short as a count turns nothing down");
-  await c.quiet(1500); await c.speak(900); await c.quiet(1000);
-  assert.deepEqual(c.log.slice(4), ["volume:0.4", "counted:How many rounds?", "volume:1", "send:How many rounds?"]);
+  await c.quiet(1500); await c.speak(1200); await c.quiet(1000);
+  assert.deepEqual(c.log.slice(4), ["volume:1, count:0.5", "counted:How many rounds?", "volume:1", "send:How many rounds?"]);
   assert.ok(!c.log.includes("hold") && !c.log.includes("cut"));
 });
 
@@ -290,7 +290,7 @@ await test("BeeZilla answers over the count: talking over that ends the answer, 
   const c = talk(["Wait, what do you mean?", "Stop."], "You have done three rounds so far");
   c.live.counting(true); c.live.playing(true);
   await c.quiet(1200); await c.speak(900); await c.quiet(1000);
-  assert.deepEqual(c.log, ["volume:0.4", "volume:0", "counted:Wait, what do you mean?", "cut", "at the end:Wait, what do you mean?", "volume:1", "send:Wait, what do you mean?|heard:You have done three "]);
+  assert.deepEqual(c.log, ["volume:0.4, count:1", "volume:0, count:1", "counted:Wait, what do you mean?", "cut", "at the end:Wait, what do you mean?", "volume:1", "send:Wait, what do you mean?|heard:You have done three "]);
   assert.equal(c.live.state().counting, true);
   c.live.busy(false); c.live.playing(true);
   await c.quiet(1200); await c.speak(320); await c.quiet(900);
@@ -310,14 +310,14 @@ await test("its own counts, given back by the room, turn nothing down; somebody 
   await d.quiet(1000);
   for (let i = 0; i < 3; i++) { d.own(true); await d.speak(560); d.own(false); await d.speak(440); }
   await d.quiet(1000);
-  assert.deepEqual(d.log, ["volume:0.4", "counted:How many rounds have we done?", "volume:1", "send:How many rounds have we done?"]);
+  assert.deepEqual(d.log, ["volume:1, count:0.5", "counted:How many rounds have we done?", "volume:1", "send:How many rounds have we done?"]);
 });
 
 await test("its opening line, given back by the room, is silent for a moment and goes on: no turn, nothing ended", async () => {
   const c = talk(["Box breathing. Breathe all the way out."], "Box breathing. Breathe all the way out. And breathe normally. Well done.");
   c.live.counting(true); c.live.playing(true);
   await c.quiet(1200); await c.speak(1000, 0.1); await c.quiet(900);
-  assert.deepEqual(c.log, ["volume:0.4", "volume:0", "volume:1"]);
+  assert.deepEqual(c.log, ["volume:0.4, count:1", "volume:0, count:1", "volume:1"]);
   assert.deepEqual([c.live.state().counting, c.live.state().playing], [true, true]);
 });
 
@@ -373,11 +373,27 @@ await test("“okay, stop. Please stop.”: the second half is not a message", a
   assert.equal(c.log.at(-1), "send:What's the time?");
 });
 
-await test("somebody counting along turns it down once and not again; the late crumbs of an echo never add up", async () => {
+await test("“okay, stop”, a breath, “please stop”: said in one go, the rest is no message either", async () => {
+  // The first answer arrives while they are still talking: the count ends then, and what is left is only the second half.
+  const c = talk([]), answers = ["Okay, stop.", "Please stop."], late = [];
+  c.live.counting(true);
+  c.host.counted = (text) => { if (!/stop/i.test(text)) return "ask"; if (c.live.state().counting) c.live.counting(false); return ""; };
+  c.host.transcribe = () => new Promise((ok) => late.push(() => ok(answers.shift() ?? "")));
+  await c.quiet(1000); await c.speak(500); await c.quiet(340); await c.speak(200);
+  late.shift()(); await c.speak(300);
+  assert.equal(c.live.state().counting, false);
+  await c.quiet(340); late.splice(0).forEach((f) => f()); await c.quiet(1500); late.splice(0).forEach((f) => f()); await c.quiet(500);
+  assert.ok(!c.log.some((l) => l.startsWith("send")), `${c.log}`);
+});
+
+await test("somebody counting along doesn't turn it down; the late crumbs of an echo never add up", async () => {
   const c = talk(Array(30).fill("two, three"), "in two three four hold two three four out two three four");
   c.live.counting(true);
   for (let i = 0; i < 6; i++) { await c.quiet(700); await c.speak(600); await c.quiet(700); }
-  assert.equal(c.log.filter((l) => l === "volume:0.4").length, 1, `${c.log}`);
+  assert.ok(!c.log.some((l) => /volume/.test(l)), `${c.log}`);
+  // A whole phrase in one breath: once at most, until it knows what they are doing.
+  for (let i = 0; i < 4; i++) { await c.quiet(700); await c.speak(1500); await c.quiet(900); }
+  assert.ok(c.log.filter((l) => l === "volume:1, count:0.5").length <= 1, `${c.log}`);
   // The room gives each count back 60 ms longer than the page expects, and the transcriber takes its time.
   const d = talk([]);
   d.live.counting(true);

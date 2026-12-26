@@ -41,11 +41,14 @@ export interface BeatSet {
 
 /**
  * What the page is sent: the words of the opening line as its sound sets out, so that it knows them when the microphone
- * hears them back; then the words to put on the beat, or that there will be none.
+ * hears them back; then the words to put on the beat, or that there will be none; or that the count that is on has to end.
  */
-export type BeatEvent = BeatSet | { says: string } | { failed: true };
+export type BeatEvent = BeatSet | { says: string } | { failed: true } | { stop: true };
 
 const TRIES = 2, TAKE_MS = 15_000, KEEP = 120, AT_ONCE = 6;
+
+/** The voices there are. Another name would only fill the memory with words nobody can say. */
+const VOICES = new Set(["alloy", "ash", "ballad", "cedar", "coral", "echo", "fable", "marin", "nova", "onyx", "sage", "shimmer", "verse"]);
 
 const kept = new Map<string, Promise<unknown>>();
 async function keep<T>(key: string, make: () => Promise<T>): Promise<T> {
@@ -172,8 +175,7 @@ export async function beatSet(
   say: Say,
   opts: { voice?: string; speak?: VoiceHandlers["onAudio"] } = {},
 ): Promise<BeatSet> {
-  // A voice has a short name ("alloy"). Anything else is not one, and would only fill the memory for the words.
-  const { speak } = opts, voice = /^[a-z]{2,20}$/i.test(opts.voice ?? "") ? opts.voice!.toLowerCase() : undefined;
+  const { speak } = opts, voice = VOICES.has(opts.voice ?? "") ? opts.voice : undefined;
   let sent = false;
   const opening = !plan.lead ? Promise.resolve(null) : line(plan.lead, say, voice, speak && ((b64, format) => { sent = true; speak(b64, format); })).then((l) => {
     // Kept from last time: it goes out in one piece.

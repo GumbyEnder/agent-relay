@@ -35,8 +35,9 @@
     longClip: 25000,       // a turn longer than this is transcribed in pieces
     nudge: 120000,         // nobody has spoken: say the microphone is still on
     end: 300000,           // nobody has spoken for five minutes: end by itself
-    voice: 320,            // while it counts: this much of a VOICE makes room for it. A breath has none, and one
+    voice: 320,            // while it counts: this much of a VOICE is somebody talking. A breath has none, and one
                            // count coming back through the speakers has less
+    room: 900,             // …and after this much, in one go, the count makes room for it
     breath: 900,           // while it counts: a longer sound without any voice in it is a breath, and nobody is asked
   };
   var VOICED = 0.5;        // how much a frame repeats itself, 0 to 1, for it to be a voice (Praat's own line is 0.45)
@@ -109,7 +110,7 @@
    *   transcribe(samples, rate) → Promise<string>   "" when nothing was said; rejects on failure
    *   send(text, heard)         → a turn starts; `heard` is where the last reply was cut off, or ""
    *   began(), dropped()        they started to speak; it came to nothing (a cough, a mm-hm)
-   *   volume(0..1, count), hold(), resume()         the reply's sound; `count`: another loudness for the counting under it
+   *   volume(0..1, count), hold(), resume()         the reply's sound; `count`: the loudness of the counting under it
    *   cut() → string            stop the reply and its turn; answers what was heard of it
    *   said(counts) → string     the words of the reply now playing; true: and the counts under it
    *   asking() → bool           the reply is on its last words, and they are a question
@@ -333,11 +334,13 @@
       } else u.quiet += ms;
 
       if (counting) {
-        // The beat is never held. It makes room for a voice, and a reply spoken over it goes silent at once. Whether
-        // that ends it is for their words to say: it may be the reply itself, come back through the room.
-        // (Somebody who counts along is not asking for room, unless it turns into more than counts.)
-        if (u.theirs >= T.voice * (along ? 4 : 1) && !ducked) { ducked = true; host.volume(0.4); }
-        if (u.over && playing && u.theirs >= T.hold && !hushed) { hushed = true; host.volume(0, 0.4); }
+        // The beat is never held. A reply spoken over it is turned down, then silent; whether that ends it is for their
+        // words to say, since it may be the reply itself, come back through the room. The count makes room for somebody
+        // who really talks. Counting along is not that.
+        if (u.over && playing) {
+          if (u.theirs >= T.voice && !ducked) { ducked = true; host.volume(0.4, 1); }
+          if (u.theirs >= T.hold && !hushed) { hushed = true; host.volume(0, 1); }
+        } else if (u.theirs >= T.room * (along ? 3 : 1) && !ducked) { ducked = true; host.volume(1, 0.5); }
       } else if (u.over && playing) {
         if (u.speech >= T.duck && !ducked) { ducked = true; host.volume(0.25); }
         if (u.speech >= T.hold && !held) { held = true; host.hold(); }

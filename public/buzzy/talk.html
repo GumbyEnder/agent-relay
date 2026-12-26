@@ -4575,6 +4575,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // First only the words of its opening line, whose sound is on its way: heard back through the room, they are nobody's.
       if (set && set.says) { voice.beatSays = set.says; return; }
       voice.beatSays = "";
+      // BeeZilla heard that they are not well: what it says goes on, the count doesn't come back.
+      if (set && set.stop) { stopBeat(); return; }
       if (set && set.failed) {
         var sorry = "I can't count out loud right now. Please ask me again in a moment.";
         chatState.messages.push({ role: "assistant", content: sorry });

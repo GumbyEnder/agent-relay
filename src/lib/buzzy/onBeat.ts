@@ -70,13 +70,21 @@ export function plain(message: string): string {
  * (While it counts, the page stops for these words and more: on-the-beat.js UNWELL.)
  */
 const UNWELL = new RegExp(String.raw`\b(?:dizz(?:y|iness)|light ?headed(?:ness)?|woozy|faint(?:ing|ed)?|(?:pass|black)(?:ing|ed)? out|` +
-  String.raw`(?:can't|cannot|can not|couldn't|hard(?:er)? to|hard time|trouble|struggling to|hurts to) (?:\w+ ){0,2}(?:breathe|breathing)|(?:can't|cannot|can not|not) (?:\w+ ){0,2}(?:catch|get(?:ting)?|take) (?:\w+ )?(?:breath|air)|` +
-  String.raw`(?:short|shortness|out) of breath|wheez\w+|suffocat\w+|chok(?:e|ing)|hyperventilat\w+|(?:asthma|heart) attack|a stroke|seizure|overdos\w+|numb(?:ness)?|tingl\w+|collaps\w+|dying|going to die|` +
-  String.raw`chest (?:\w+ ){0,3}(?:pains?|hurts?|hurting|tight(?:ness)?|pressure)|(?:pains?|tight(?:ness)?|pressure|hurts?) (?:\w+ ){0,3}chest|(?:i'm|i am|i feel|feeling) (?:\w+ ){0,2}(?:sick|ill|unwell)|nause\w+|throw(?:ing)? up|vomit\w*|bleeding|` +
+  String.raw`(?:can't|cannot|can not|couldn't|hard(?:er)? to|hard time|trouble|struggling to|hurts to) (?:(?:seem|to|really|even|properly|quite|fully|hardly|barely|just) ){0,3}(?:breathe|breathing)|(?:can't|cannot|can not|not) (?:(?:seem|to|really|even|quite|just) ){0,2}(?:catch|get(?:ting)?|take) (?:\w+ )?(?:breath|air)|` +
+  String.raw`(?:short|shortness|out) of breath|wheez\w+|suffocat\w+|chok(?:e|ing)|hyperventilat\w+|(?:asthma|heart) attack|a stroke|seizure|overdos\w+|numb(?:ness)?|tingl\w+|collaps\w+|dying(?! to\b| for\b| of (?:laughter|boredom))|going to die(?! of)|` +
+  String.raw`chest (?:\w+ ){0,3}(?:pains?|hurts?|hurting|tight(?:ness)?|pressure)|(?:pains?|tight(?:ness)?|pressure|hurts?) (?:\w+ ){0,3}chest|(?:i'm|i am|i feel|feeling|be) (?:\w+ ){0,2}(?:sick|ill|unwell)(?! of\b| and tired\b)|nause\w+|throw(?:ing)? up|vomit\w*|bleeding|` +
   String.raw`(?:kill|hurt|harm|cut) myself|suicid\w*|want to die|end (?:my life|it all)|911|ambulance|an emergency)\b`);
 /** Said by somebody who is frightened. Breathing with them is what helps, but a kind word comes first (beatAfter). */
 const SCARED = new RegExp(String.raw`\b(?:(?:panic|anxiety) attack|panick(?:ing|y)|having a panic|scared|terrified|frightened|afraid|freaking out|shaking|trembling|crying|losing (?:it|control)|heart (?:is |keeps |won't stop )?(?:racing|pounding|beating (?:\w+ )?fast)|` +
   String.raw`(?:i'm|i am) (?:\w+ )?not (?:\w+ )?(?:ok|okay|well|alright|good)|(?:i feel|i'm feeling|feeling) (?:\w+ ){0,2}(?:terrible|awful|horrible|weird|strange|wrong|bad))\b`);
+/**
+ * What they say about themselves, and the everyday states that a count may start for at once. No list holds every way of
+ * being unwell ("my lips are blue", "I'm pregnant"), so anything else they say about themselves is answered first, by an AI
+ * that understands it and can say no (beatAfter, beatDeclined).
+ */
+const ABOUT_ME = /\b(?:i'm|i am|i feel|i felt|i've|i have|i had|i get|i got|i keep|i can't|i cannot|i can barely|i just|my (?!breath|name|turn|voice|way|own|side|screen))\b/;
+const EVERYDAY = new RegExp(String.raw`\b(?:stress\w*|anxi\w+|nerv\w+|tens\w+|tired|exhausted|overwhelm\w*|worr\w+|upset|angry|mad|sad|lonely|restless|wired|bored|busy|distracted|frustrat\w+|annoyed|irritat\w+|calm\w*|relax\w*|unwind|focus\w*|concentrat\w*|` +
+  String.raw`sleep\w*|asleep|awake|bed|day|night|week|morning|meeting|call|exam|test|interview|flight|presentation|speech|class|work\w*|job|boss|kids?|traffic|deadline|ready|back|here|home|free|good|fine|okay|great|happy|excited|curious|new|beginner|dying to|sick of|a (?:minute|moment|second|few|couple)|\d+ (?:minutes?|hours?|seconds?))\b`);
 export const unwell = (message: string): boolean => UNWELL.test(plain(message.slice(0, 2000)));
 export const scared = (message: string): boolean => SCARED.test(plain(message.slice(0, 2000)));
 
@@ -121,7 +129,7 @@ const LETS = /\b(?:please|let's|lets|let us|can (?:we|you)|could (?:we|you)|star
 const WANT = /\b(?:i|we) (?:really |just )?(?:want|need|could use|would (?:like|love))\b|\b(?:i'd|we'd) (?:like|love)\b|\b(?:can|could|will) you\b.*\b(?:rounds?|minutes?|counted|counting|timing|out loud|aloud)\b/;
 const LEARN = /\b(?:know|learn|hear|read|understand|talk|ask|share|teach|recommend|about|part of|to be)\b/;
 /** Not now. Looked for after the name of it: "a meeting in ten minutes, can we do box breathing?" is now. */
-const AT_A_TIME = String.raw`(?:later(?: on)?|tonight|tomorrow(?: \w+)?|this (?:evening|afternoon|weekend)|next (?:week|time|month)|some ?day|one day|when (?:i get|i wake|i go|i am|i'm) ?(?:\w+ ?){0,3}|(?:at )?\d+ (?:am|pm|o'clock)|` +
+const AT_A_TIME = String.raw`(?:later(?: on)?|tonight|tomorrow(?: \w+)?|this (?:evening|afternoon|weekend)|next (?:week|time|month)|some ?day|one day|when (?:i get (?:home|back|there|up|to)|i wake|i go|(?:i am|i'm) (?:home|back|there|done|finished|awake|free|in bed))(?: \w+)?|(?:at )?\d+ (?:am|pm|o'clock)|` +
   String.raw`in (?:an hour|a (?:bit|while)|\d+ (?:minutes?|hours?))|after (?:my|the|this|that|work|lunch|dinner|breakfast|school|class|practice)(?: \w+)?)`;
 const LATER = new RegExp(String.raw`\b${AT_A_TIME}(?: |$)`);
 /** …or before it, as a word of its own: "later, guide me through box breathing", "tonight guide me through …". */
@@ -274,6 +282,9 @@ const YES = /^(?:(?:oh |um |uh |well |okay |ok )*)(?:yes|yeah|yep|yup|sure|ok|ok
 const YES_BUT = /\b(?:not (?:now|yet|today)|later|tomorrow|tonight|what|why|how (?!about)|(?<!tell me )when|where|who|which|tell (?!me when)|explain|first|in a (?:bit|minute|moment|second)|wait|don't)\b/;
 const OFFER = /(?:shall|should|can|could|may) (?:i|we)\b|would you like|do you want|want (?:me )?to|let's|ready to|how about|we (?:can|could)|i (?:can|could)/;
 const DO_IT = /\b(?:try|do|start|begin|lead|guide|walk|give) (?:it|that|one|this|you|us|some|a (?:round|few))\b|\btogether\b|\bwith (?:me|you)\b/;
+/** A yes, and at most how they want the breathing. */
+const onlyYes = (t: string): boolean => t.replace(/\btell me when(?: it's| it is| we're| you're| to)? \w+/g, " ").split(" ").every((w) => !w || onlyNamed(w) || onlyAgain(w) || YES_WORDS.has(w) || EVERYDAY.test(w));
+const YES_WORDS = new Set("oh um uh well yes yeah yep yup sure ok okay ahead sounds good great absolutely definitely course i'd i'm like love that would ready but change instead really very much need want so am feel feeling a an the bit little".split(" "));
 const isNamed = (t: string): boolean => PATTERNS.some((p) => p.is.test(t)) || ANY_BREATHING.test(t);
 
 function accepted(t: string, lastReply: string): BeatPlan | null {
@@ -296,7 +307,7 @@ function accepted(t: string, lastReply: string): BeatPlan | null {
 // ── Something else in the same breath ───────────────────────────────────────
 const pieces = (message: string): string[] => String(message).split(/[.!?;,\n]+|\s(?:and then|then|after that|afterwards|also|and|but)\s/i).map(plain).filter(Boolean);
 const ABOUT_IT = /\b(?:breath\w*|inhale|exhale|hold(?:ing|s)?|rounds?|counts?|counting|seconds?|minutes?|pace|beat|timing|tempo|loud|slow\w*|fast\w*|rhythm|numbers?)\b/;
-const ELSE_ASKED = new RegExp(FIRST + String.raw`(?:what|what's|whats|why|who|when|where|which|how (?!about)|is (?!(?:that|it|this) (?:ok|okay|fine|alright|all right|possible))|are|does|did|do you|have you|should|tell me (?!when\b|to\b)|explain|describe|define)\b`);
+const ELSE_ASKED = new RegExp(FIRST + String.raw`(?:what|what's|whats|why|who|when (?!i\b|i'm\b)|where|which|how (?!about)|is (?!(?:that|it|this) (?:ok|okay|fine|alright|all right|possible))|are|does|did|do you|have you|should|tell me (?!when\b|to\b)|explain|describe|define)\b`);
 const ELSE_DONE = new RegExp(FIRST + String.raw`(?:(?:can|could|will|would) (?:you|we) |please |i (?:want|need) (?:you )?to |i'd like (?:you )?to )*` +
   String.raw`(?:show|give|send|write|draft|email|text|call|message|remind|play|sing|make (?!it\b|sure\b)|create|build|draw|design|find|search|look|google|open|close|check|read|translate|book|order|buy|schedule|add|remove|delete|save|turn|set|post|share|print|summari[sz]e|calculate|compare|recommend|suggest|put|list|plan|research|update|fix|record)\b`);
 
@@ -308,15 +319,18 @@ function reading(message: string, opts: { now?: BeatNow | null; lastReply?: stri
   if (!t || UNWELL.test(t)) return null;
   const all = pieces(message);
   // Not to be read in the whole of it? Then in the piece that asks for it: "write me a poem, then guide me through …".
-  const one = all.map((p, i) => (now?.on ? changed(p, now, t) : isNamed(p) && (LEAD_US.test(p) || !i) ? planFor(p, now) : null)).find(Boolean);
-  const plan = planFor(t, now) ?? one ?? accepted(t, opts.lastReply ?? "");
+  const orders = (p: string, i: number): boolean => LEAD_US.test(p) || !i || (!MADE.test(t) && (LETS.test(p) || LEAD.test(p)));
+  const one = all.map((p, i) => (now?.on ? changed(p, now, t) : isNamed(p) && orders(p, i) ? planFor(p, now) : null)).find(Boolean);
+  const asked = planFor(t, now) ?? one, plan = asked ?? accepted(t, opts.lastReply ?? "");
   if (!plan) return null;
   const named = (p: string) => PATTERNS.map((x) => x.is.exec(p)).find(Boolean);
   if (all.some((p) => (LATER_FIRST.test(p) || LATER.test(p.slice(named(p)?.index ?? p.length))) && !/\bnow\b/.test(p))) return null;
   // The name alone is an order only when it comes first: "make a video. Box breathing, four rounds" is about the video.
   const asks = (p: string, i: number): boolean => LEAD_US.test(p) || ((!!now?.on || !i || LETS.test(p) || LEAD.test(p)) && !!planFor(p, now));
   const rest = all.filter((p, i) => !asks(p, i));
-  if (!now?.on && SCARED.test(t)) return { plan, also: true };
+  if (!now?.on && (SCARED.test(t) || (ABOUT_ME.test(t) && !EVERYDAY.test(t)))) return { plan, also: true };
+  // "Yes, with a joke at the end": something in the yes that isn't about the breathing.
+  if (!asked && !onlyYes(t)) return { plan, also: true };
   if (!rest.some((p) => ELSE_ASKED.test(p) || (ELSE_DONE.test(p) && !ABOUT_IT.test(p)))) return { plan, also: false };
   // "What can I do, maybe box breathing?" is a question: only when a piece of it asks to be led is it both.
   return rest.length < all.length && plan.kind === "breathing" ? { plan, also: true } : null;
@@ -361,7 +375,8 @@ export function beatNote(now: BeatNow | null | undefined): string {
   return now.on
     ? `YOU ARE LEADING ${name.toUpperCase()} RIGHT NOW (${done}). The counting is done for you, exactly on time; it goes quiet while you speak and comes ` +
       "back on the beat by itself. Answer what they said in one short sentence, calmly, and stop there: never count, never start or end the exercise yourself. " +
-      "You can't change it either; when they want it different, tell them the words that do it: \"slower\", \"make it five\", \"in for four, out for six\", \"last round\" or \"stop\"."
+      "You can't change it either; when they want it different, tell them the words that do it: \"slower\", \"make it five\", \"in for four, out for six\", \"last round\" or \"stop\". " +
+      "Only if what they say may mean that they are ill, hurt or in danger, begin with exactly these words: \"Let's stop here.\" The counting ends then. Tell them to breathe normally, and to get help if it is serious."
     : `You have just led ${name.toLowerCase()} with them (${done}); it is over now. If they say they are unwell, dizzy or short of breath: tell them ` +
       "to breathe normally and sit down, and to get help if it doesn't pass; offer no more breathing exercises.";
 }
@@ -371,12 +386,17 @@ export function beatAfterNote(plan: BeatPlan | null | undefined, message = ""): 
   if (!plan) return "";
   if (scared(message)) {
     return `They are frightened, and they ask for ${plan.name.toLowerCase()}. Say one or two short, warm sentences: you are with them, and this passes. If their chest hurts or they can't get air, they ` +
-      "should call for help. Then stop: the counting is done for you, it starts by itself the moment your answer ends. Don't announce, explain or count it.";
+      `should call for help. Then stop: the counting is done for you, it starts by itself the moment your answer ends. Don't announce, explain or count it. ${DECLINE}`;
   }
   return (plan.lead ? `They also ask for ${plan.name.toLowerCase()}. That is done for you: it starts by itself, with its own opening line, the moment your answer ends. `
     : "They also ask for the counting to be different. That is done for you, the moment your answer ends. ") +
-    "So do the rest of what they ask now, briefly, and don't announce, explain or count the breathing unless they ask what it is.";
+    `So answer the rest of what they say now, briefly, and don't announce, explain or count the breathing unless they ask what it is. ${DECLINE}`;
 }
+/** No list knows every way of being unwell. The AI does, and these words of its own keep the count from starting, or end the one that is on. */
+const DECLINE = "Only if holding the breath may not be safe for them now (they may be ill, hurt, driving, in water, pregnant, or have a heart or lung condition), begin with exactly these words: " +
+  "\"Let's not do that now.\" Then say what to do instead, and nothing will start.";
+export const beatDeclined = (reply: string): boolean => /\blet['’]?s not (?:do|start|try|hold)\b/i.test(String(reply ?? "").slice(0, 400));
+export const beatEnds = (reply: string): boolean => /\blet['’]?s (?:stop|pause) (?:here|now|this|the|for)\b|\bcall (?:911|999|112|emergency|an ambulance)\b/i.test(String(reply ?? "").slice(0, 400));
 
 /** The rule every spoken turn gets: a voice can't keep time, so it never tries. */
 export const NEVER_COUNT_YOURSELF =

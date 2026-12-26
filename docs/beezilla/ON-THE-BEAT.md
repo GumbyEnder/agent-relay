@@ -67,9 +67,9 @@ and nobody hears it. A change takes back the words that have not begun and lays 
 the old grid.
 
 **The beat never waits.** While BeeZilla answers a question the count is silent but goes on, and is back at the
-start of the next part. A voice in the microphone turns the count down; a breath doesn't, because it does not
-repeat itself 75 to 400 times a second the way a voice does. A long sound with no voice in it isn't even sent
-to the transcriber.
+start of the next part. It makes room for somebody who really talks, a second or so of voice in one go; a breath is no
+voice, because it does not repeat itself 75 to 400 times a second the way a voice does. A long sound with no voice in it
+isn't even sent to the transcriber.
 
 **The microphone hears the count too**, when the browser's echo canceller misses some of it. The page knows to the
 millisecond when it says a word, so a voice heard only then turns nothing down. What was only counted along is let go
@@ -88,8 +88,19 @@ of at once instead of waiting for a pause, so "stop" is heard in the middle of i
 - **Together with something else:** "tell me what it does, then guide me through it" is answered first, by the AI, and
   the count starts the moment that answer ends (`beatAfter`).
 
-"What is box breathing?", "write a box breathing script" and "I'll do some box breathing later" are ordinary turns. So is
-everything somebody says who is dizzy or faint, has pain in the chest or can't get air (`UNWELL`), whatever else they ask.
+"What is box breathing?", "write a box breathing script" and "I'll do some box breathing later" are ordinary turns.
+
+## Who is not counted for
+
+Holding the breath is not for everybody, so this comes before everything else a sentence asks for:
+
+- Somebody dizzy or faint, with pain in the chest or without air is answered, never counted for (`UNWELL` in `onBeat.ts`),
+  and the same words end a count that is on (`UNWELL` in `on-the-beat.js`).
+- Somebody frightened gets a kind word first (`SCARED`), and then it starts.
+- No list holds every way of being unwell: "my lips are blue", "I'm pregnant", "I'm driving". Whatever else people say
+  about themselves is answered first, by the AI, and it can say no: its words "Let's not do that now." keep the count from
+  starting, and "Let's stop here." end one that is on (`beatDeclined`, `beatEnds`). Being stressed, tired or busy is no
+  reason to wait (`EVERYDAY`).
 
 ## Good to know
 

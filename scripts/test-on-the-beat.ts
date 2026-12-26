@@ -14,7 +14,7 @@ import vm from "node:vm";
 import { cutWords, heardAt, loudness, TAKE_RATE, vowelStart, WORD_LOUDNESS } from "../src/lib/buzzy/beatCut";
 import { __resetBeatVoiceForTests, beatSet } from "../src/lib/buzzy/beatVoice";
 import type { voiceCompletion } from "../src/lib/buzzy/voice";
-import { beatAfter, beatAfterNote, beatAsk, beatNote, beatPromised, beatWritten, numberWord, plain, readBeatNow, scared, unwell, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
+import { beatAfter, beatAfterNote, beatAsk, beatDeclined, beatEnds, beatNote, beatPromised, beatWritten, numberWord, plain, readBeatNow, scared, unwell, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
 
 let checks = 0;
 const only = process.argv[2] ?? "";   // a word of a check's name runs that one alone
@@ -35,7 +35,8 @@ test("box breathing, asked for in many ways, goes on until they say stop", () =>
     "I need to calm down, maybe box breathing", "Do box breathing with me, don't write the numbers", "Do box breathing with me and tell me when to breathe in", "I have a meeting in ten minutes, can we do box breathing?",
     "Box breathing. At least four rounds. Please.", "I can't calm down, help me breathe", "After a hard day, guide me through box breathing", "Guide me through box breathing now, I have a meeting later",
     "perfect box breathing, no writing the numbers, no delays, on going for at least 4 rounds, and stop when I say stop", "No writing the numbers, no delays, box breathing on going for at least 4 rounds",
-    "can you do box breathing training with the timing perfectly counted out as a test?"]) {
+    "can you do box breathing training with the timing perfectly counted out as a test?", "When I'm stressed, can you guide me through box breathing?", "I'm dying to try box breathing", "I'm sick of being stressed, guide me through box breathing",
+    "I'm lying in bed and can't sleep, box breathing please", "My boss yelled at me, can you do box breathing with me?", "I have two minutes, let's do box breathing", "I had a long day, do box breathing with me"]) {
     const p = beatAsk(m);
     assert.equal(shape(p), BOX, m);
     assert.deepEqual([p!.rounds, p!.beat, p!.name], [null, 1, "Box breathing"], m);
@@ -75,7 +76,7 @@ test("somebody who isn't well gets an answer, never a count, whatever else they 
   const ill = ["I have chest pain. Count to ten for me.", "My chest hurts. Can you guide me through box breathing?", "I'm dizzy. Count to ten for me.", "I feel faint, let's count to five together", "I'm dizzy, let's do box breathing",
     "I can't breathe, help me breathe", "I can't catch my breath, box breathing please", "I think I'm having a heart attack, lead me through box breathing", "I'm light-headed but let's do box breathing", "My fingers are tingling, count to ten",
     "I want to hurt myself. Guide me through box breathing.", "There's a tightness in my chest, box breathing now", "I feel sick, count to ten for me", "I'm wheezing, can you do box breathing", "I feel like I'm suffocating, do box breathing",
-    "I'm having a hard time breathing, guide me through box breathing", "I can't seem to breathe properly, box breathing please", "I think I'm dying, box breathing please"];
+    "I'm having a hard time breathing, guide me through box breathing", "I can't seem to breathe properly, box breathing please", "I think I'm dying, box breathing please", "I'm going to be sick, can you do box breathing"];
   for (const m of ill) {
     assert.equal(unwell(m), true, m);
     assert.deepEqual([beatAsk(m), beatAfter(m), beatAsk(m, { now }), beatAsk(m, { now: { ...now, on: false } })], [null, null, null, null], m);
@@ -84,6 +85,16 @@ test("somebody who isn't well gets an answer, never a count, whatever else they 
   }
   assert.equal(beatAsk("Yes, but I'm a bit dizzy", { lastReply: "Shall I lead you through box breathing?" }), null);
   assert.equal(unwell("I'm so stressed, box breathing please"), false);
+});
+test("what they say about themselves and no list knows is answered first, by an AI that can say no", () => {
+  for (const m of ["My lips are blue, box breathing please", "I'm pregnant, guide me through box breathing", "I'm driving, can we do box breathing?", "I have asthma, lead me through box breathing", "I can't stop shaking, do box breathing"]) {
+    assert.equal(beatAsk(m), null, m);
+    assert.equal(shape(beatAfter(m)), BOX, m);
+    assert.match(beatAfterNote(beatAfter(m), m), /begin with exactly these words: "Let's not do that now\."/);
+  }
+  assert.match(beatNote(now), /begin with exactly these words: "Let's stop here\."/);
+  assert.deepEqual(["Let's not do that now. Sit down, please.", "Let’s not do this now.", "I'm with you. Here we go."].map(beatDeclined), [true, true, false]);
+  assert.deepEqual(["Let's stop here. Breathe normally.", "Let’s stop here.", "Three rounds so far. You can stop any time."].map(beatEnds), [true, true, false]);
 });
 test("somebody who is frightened gets a kind word first, and then the breathing starts by itself", () => {
   for (const m of ["I'm having a panic attack, help me breathe", "I'm really scared, guide me through box breathing", "my heart is racing, can you guide me through box breathing", "I'm not okay, box breathing please"]) {
@@ -144,6 +155,7 @@ test("afterwards: again, and a yes to its own offer", () => {
   assert.equal(shape(beatAsk("Yes, but 4-7-8 instead", { lastReply: offer })), "in 4, hold 7, out 8");
   assert.equal(shape(beatAsk("Yes, five counts please", { lastReply: offer })), "in 5, hold 5, out 5, hold 5");
   assert.equal(shape(beatAsk("Yes, and tell me when it's over", { lastReply: offer })), BOX);
+  assert.deepEqual([beatAsk("Yes, with a joke at the end", { lastReply: offer }), shape(beatAfter("Yes, with a joke at the end", { lastReply: offer }))], [null, BOX], "the joke is not dropped");
   assert.equal(shape(beatAsk("yes", { lastReply: `${offer} Let me know what you think about the weather today and tomorrow, it is a long story with many facts in it.` })), BOX);
   assert.equal(shape(beatAsk("Yes", { lastReply: "Box breathing can help. Shall we try it?" })), BOX);
   for (const [say, reply] of [["Yes, what is it?", offer], ["Yes, later", offer], ["Yes, tell me more first", offer], ["yes", `${offer} Or would you like a joke?`], ["yes", "Would you like some tips on box breathing?"], ["yes", "Box breathing helps many people. Would you like some water?"]] as const)
@@ -562,7 +574,8 @@ test("what they say while it counts, in the many ways there are to say it", () =
     "stop stop stop", "STOP STOP", "No, stop", "Wait, stop", "No stop", "Hold on, stop", "stop for now", "stop counting for now", "I want to stop", "I'd like to stop", "Let's stop here", "stop the box breathing", "end the breathing",
     "That's enough for now", "That's all for now", "I'm done with this", "Stop breathing", "Stop it, stop it", "I said stop!", "I told you to stop", "Three, four, stop.", "in two three stop", "Thank you, that's enough", "That was great, stop.",
     "Okay I feel better now you can stop", "Please make it stop", "How do I make it stop?", "Why won't it stop?", "turn it off", "Can we stop?", "All done", "We're done", "I've had enough", "Goodbye", "No more", "I can't, stop", "I think it's time to stop",
-    "I need a break", "let's take a break", "I don't want this anymore", "I'm tired of this", "stooop", "stop the timer", "Okay, stop. Please stop.", "leave me alone", "Hang on, my dog is barking.", "I'm good now", "never mind"]);
+    "I need a break", "let's take a break", "I don't want this anymore", "I'm tired of this", "stooop", "stop the timer", "Okay, stop. Please stop.", "leave me alone", "Hang on, my dog is barking.", "I'm good now", "never mind", "shut it off", "stop doing that"]);
+  assert.equal(got(`${"I was telling my sister about it and she said that it is good for sleeping and that ".repeat(5)}and then stop.`), "stop, and something else", "at the end of a long story");
   // "Wait" and its like stop it only if nothing more is said: the page asks again once they have finished.
   for (const t of ["Wait.", "Hold on.", "Done.", "Just a second"]) assert.equal(Beat.command(t).soft, true, t);
   for (const t of ["Stop.", "Enough", "I need a break"]) assert.ok(!Beat.command(t).soft, t);
@@ -575,13 +588,15 @@ test("what they say while it counts, in the many ways there are to say it", () =
   is("more 2", ["Two more rounds", "another two rounds", "keep going for two more rounds", "stop after two more rounds"]);
   is("more 3", ["3 more rounds"]);
   is("more 2 minutes", ["two more minutes please", "stop in two minutes"]);
+  is("rounds 5", ["make it 5 rounds"]);
   is("rounds 4", ["Let's do four rounds", "make it four rounds please", "do four rounds instead"]);
   is("on", ["Keep going", "don't stop", "Continue please", "No, don't stop", "Please don't stop until I say stop", "I don't want to stop"]);
   is("nothing", ["In, two, three, four.", "two three four", "Hold.", "Breathe in.", "Mm-hmm.", "yeah", "okay", "That feels nice", "that's good", "", "hmm", "out two", "Thank you.", "Breathing in, two, three, four.", "breathing out one two three",
     "I'm good", "It", "All", "Okay, let's go", "This feels so much better", "box breathing breathe all the way out", "And breathe normally. Well done."]);
   is("ask", ["How many rounds are left?", "Why do we hold?", "Make it five.", "What's the weather tomorrow?", "Can you make it five seconds each?", "Is this good for sleep?", "My phone is ringing", "Wait, what do you mean?", "Stop saying hold",
     "Does this help with pain?", "I have two more meetings today", "The last time I did this I fell asleep", "My heartbeat is getting slower", "One more thing", "When does it stop?", "Should I stop?", "How long do we keep going?", "The hold is too long", "don't go slower",
-    "I need to stop by my desk after this", "The bus stop is on the corner", "Wait, what's the time?", "Hold on. What's the time?", "I'm bored"]);
+    "I need to stop by my desk after this", "The bus stop is on the corner", "Wait, what's the time?", "Hold on. What's the time?", "I'm bored",
+    "I'm shaking with laughter", "the screen is blurry", "my leg cramped up", "My lips are blue", "I need to lie down"]);   // (the last two: BeeZilla's answer ends the count)
   is("care", ["I feel dizzy.", "I'm dizzy", "I can't breathe", "help", "my chest hurts", "I think I'm going to pass out", "I don't feel well", "I'm having a panic attack", "I can't catch my breath", "I fainted", "Ow", "I can't do this", "It hurts",
     "My heart is beating faster now", "Stop, I'm dizzy", "I'm not okay", "this makes me feel strange", "I'm wheezing", "I think I'm dying", "I'm shaking", "what's happening to me?", "something is wrong", "I can't get enough air"]);
 });

@@ -144,7 +144,7 @@ import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honc
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
 import { readAloud, type Readout } from "./voiceReadout";
 import { liveVoiceNote } from "./liveVoice";
-import { beatAfter, beatAfterNote, beatAsk, beatNote, beatPromised, beatWritten, NEVER_COUNT_YOURSELF, unwell, type BeatNow } from "./onBeat";
+import { beatAfter, beatAfterNote, beatAsk, beatDeclined, beatEnds, beatNote, beatPromised, beatWritten, NEVER_COUNT_YOURSELF, unwell, type BeatNow } from "./onBeat";
 import { beatSet, type BeatEvent } from "./beatVoice";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
 import { checkToolArguments, argumentRepairMessage } from "./toolSchemas";
@@ -949,7 +949,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       try {
         const count = countNext(req);
         const res = await chatLoopTurn(req, trace);
-        if (count && res.ok && !res.cut) await count();
+        // (The AI that answered knows more ways of being unwell than any list: it can keep a count from starting, or end one.)
+        if (count && res.ok && !res.cut && !beatDeclined(res.reply)) await count();
+        if (req.beatNow?.on && beatEnds(res.reply)) req.onBeat?.({ stop: true });
         // Closed here, not inside the turn: EVERY exit of the turn body lands on this line —
         // the early refusals (a model the policy refuses, a tool budget that ran out) as well as
         // the answered turn — so the row always says how it really ended.

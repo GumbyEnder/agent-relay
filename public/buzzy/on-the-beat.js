@@ -31,7 +31,7 @@
   function among(list) { var has = new Set(list.split(" ")); return function (w) { return has.has(w); }; }
   /** Words that change nothing about an order. */
   var PLAIN = among("no nope nah ok okay yes yeah yep please now and so but hey hi beezilla bee zilla alright all right well um umm uh uhh oh ah just maybe can could would will you we we're i i'm i'd i'll i've want wanna need like to let's lets let us me " +
-    "it this that that's it's there here for the a an my of with very much really actually already then thanks thank have had be is was bit little while moment minute second sec today think time gonna going go do get give make good great enough " +
+    "it this that that's it's there here for the a an my of with very much really actually already then thanks thank have had be is was bit little while moment minute second sec today think time gonna going go do doing get give make good great enough " +
     "count counting voice box breathing breath breathe exercise session training practice talking speaking thing everything whole both again more round rounds instead only total altogether timer sound noise audio numbers fine okay's");
   /** The count itself: they count along, or its own words come back through the room. */
   var COUNTED = /^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|\d+|in|out|hold(?:ing)?|breath(?:e|es|ing)?|inhal(?:e|ing)|exhal(?:e|ing)|and|to|too|for|rest|box|slowly|through|nose|mouth|deep|deeply|normally)$/;
@@ -41,20 +41,24 @@
   var HUM = /^(?:m+h*m+|m+|h+m+|u+h+|a+h+|o+h+|z+|s+h+)$/;
 
   // Somebody who isn't well: nothing goes on over that. In a question about breathing the softer words mean nothing.
-  var UNWELL = new RegExp("\\b(?:dizz(?:y|iness)|woozy|light ?headed|faint(?:ing|ed)?|(?:pass|black)(?:ing|ed)? out|(?:can't|cannot|can not|couldn't|hard(?:er)? to|hard time|trouble|struggling to|hurts to) (?:\\w+ ){0,2}(?:breathe|breathing)|" +
-    "(?:can't|cannot|can not|not) (?:\\w+ ){0,2}(?:catch|get(?:ting)?|take) (?:\\w+ )?(?:breath|air)|not enough air|(?:short|out) of breath|wheez\\w+|suffocat\\w+|chok(?:e|ing)|hyperventilat\\w+|inhaler|(?:asthma|heart|panic|anxiety) attack|panick(?:ing|y)|having a stroke|seizure|numb\\w*|tingl\\w+|" +
-    "dying|gonna die|going to die|shaking|trembling|sweating|collaps\\w+|falling over|cramp\\w*|blurr\\w+|seeing (?:spots|stars|double)|bleeding|happening to me|something(?:'s| is) wrong|wrong with me|too much for me|" +
+  // (These end the count at once. No list holds them all: for the rest BeeZilla's answer can end it, onBeat.ts beatEnds.)
+  var UNWELL = new RegExp("\\b(?:dizz(?:y|iness)|woozy|light ?headed|faint(?:ing|ed)?|(?:pass|black)(?:ing|ed)? out|(?:can't|cannot|can not|couldn't|hard(?:er)? to|hard time|trouble|struggling to|hurts to) (?:(?:seem|to|really|even|properly|quite|fully|hardly|barely|just) ){0,3}(?:breathe|breathing)|" +
+    "(?:can't|cannot|can not|not) (?:(?:seem|to|really|even|quite|just) ){0,2}(?:catch|get(?:ting)?|take) (?:\\w+ )?(?:breath|air)|not enough air|(?:short|out) of breath|wheez\\w+|suffocat\\w+|chok(?:e|ing)|hyperventilat\\w+|inhaler|(?:asthma|heart|panic|anxiety) attack|panick(?:ing|y)|having a stroke|seizure|numb\\w*|tingl\\w+|" +
+    "dying(?! to\\b| for\\b)|gonna die|going to die|shaking|trembling|collaps\\w+|falling over|(?:vision|eyes|everything)(?: is| are|'s)? (?:going |getting )?(?:blurry|dark|black)|seeing (?:spots|stars|double)|bleeding|happening to me|something(?:'s| is) wrong|wrong with me|too much for me|" +
     "(?:room|everything|everything's|head|head's) (?:is )?spinning|heart (?:is |was |keeps )?(?:racing|pounding|hurts?|beating (?:so |too |really |very )?(?:fast\\w*|hard\\w*))|palpitations|nause\\w+|throw(?:ing)? up|vomit\\w*|emergency|ambulance|call (?:911|for help|a doctor)|" +
-    "(?:i'm|i am) (?:\\w+ )?(?:sick|ill|unwell|scared|afraid|frightened|terrified|in pain|shaky|weak|not (?:ok|okay|well|alright|good))|feel(?:s|ing)? (?:\\w+ ){0,2}(?:sick|ill|unwell|weird|strange|funny|off|bad|awful|terrible|horrible|worse|wrong|weak|shaky|scared)|" +
+    "(?:i'm|i am|to be|gonna be) (?:\\w+ )?(?:sick(?! of\\b| and tired\\b)|ill|unwell|scared|afraid|frightened|terrified|in pain|shaky|weak|not (?:ok|okay|well|alright|good))|feel(?:s|ing)? (?:\\w+ ){0,2}(?:sick|ill|unwell|weird|strange|funny|off|bad|awful|terrible|horrible|worse|wrong|weak|shaky|scared)|" +
     "(?:don't|doesn't|not|isn't) (?:feel|feeling) (?:\\w+ )?(?:ok|okay|well|good|right|great|myself)|i (?:can't|cannot) (?:do (?:this|it)|go on|continue|take (?:this|it)|keep going))\\b");
   var HURTS = /\b(?:hurts?|hurting|pains?|ow+|ouch|chest|sick|scared|asthma)\b/;
   var HELP = /^(?:(?:please|somebody|someone|oh|god|beezilla) )*help(?: me)?(?: please| me)*$|\bi need help\b|\bget (?:me )?help\b/;
+
+  /** "I'm shaking with laughter." */
+  var LAUGHING = /\b(?:laugh\w*|giggl\w*|kidding|joking)\b/;
 
   /** A question, or an "if" or a "don't": then the word that matters is not an order. */
   var ASKS = /^(?:(?:and|so|but|hey|okay|ok|wait|um|uh|well|beezilla|sorry) )*(?:what|what's|whats|when|when's|where|who|why|how (?!about)|how's|which|is|isn't|are|aren't|was|were|does|did|do (?:i|you|we|they)|should|will (?:it|this|that|i)|am i|if)\b/;
   var TURNED = /\b(?:don't|do not|never|not|without|can't|cannot|doesn't|didn't|won't|until|till|unless|if|when|before|how|why)\b/;
 
-  var STOP = new RegExp("\\b(?:st(?:o+|ah?)p+|stopp?ing|quit|halt|cancel|abort|exit|shut up|shut it|hush|no more|enough|(?:turn|switch|shut) (?:it |this |that )?off|shut (?:it |this )?down|cut it out|knock it off|leave me alone|" +
+  var STOP = new RegExp("\\b(?:st(?:o+|ah?)p+|stopp?ing|quit|halt|cancel|abort|exit|(?:turn|switch|shut) (?:it |this |that )?off|shut (?:it |this )?down|shut up|shut it|hush|no more|enough|cut it out|knock it off|leave me alone|" +
     "(?:take|need|have|want) (?:a|another) (?:\\w+ )?(?:break|rest|pause)|(?:don't|do not) want (?:this|it|that|to (?:do|hear) (?:this|it|that)|to (?:go on|continue))(?: any ?more)?|(?:tired|sick) of (?:this|it|that))\\b|^(?:top|off)$");
   /** The same word about something else. */
   var OTHER_STOP = /\b(?:bus|pit|full|truck|tram|train|next|last) stops?\b|\bstop(?:ping)? by\b/g;
@@ -137,8 +141,12 @@
   function command(text) {
     var all = words(text), t = all.join(" ");
     if (!all.length) return { do: "nothing" };
-    if (all.length > 60) return { do: "ask" };
-    if (UNWELL.test(t) || HELP.test(t) || (HURTS.test(t) && !(ASKS.test(t) && !/\b(?:i|i'm|my|me)\b/.test(t)))) return { do: "care" };
+    if (all.length > 60) {
+      // A long story: only its last words can be about the count ("… and then stop").
+      var last = command(words(String(text).split(/[.!?,;:]+/).filter(function (p) { return words(p).length; }).pop()).slice(-8).join(" "));
+      return last.do === "care" ? last : { do: last.do === "stop" && !last.soft ? "stop" : "ask", ask: last.do === "stop" && !last.soft };
+    }
+    if (!LAUGHING.test(t) && (UNWELL.test(t) || HELP.test(t) || (HURTS.test(t) && !(ASKS.test(t) && !/\b(?:i|i'm|my|me)\b/.test(t))))) return { do: "care" };
     // "That was lovely. Stop. What's the time?": each piece of it by itself, too.
     var whole = piece(all), rest = false, found = null;
     var parts = String(text).split(/[.!?,;:\u2026\u2013\u2014]+|\s-\s/).map(words).filter(function (w) { return w.length; });
