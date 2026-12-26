@@ -48,6 +48,7 @@ globalThis.fetch = (input, init) => {
 };
 
 const VB = await import("../src/lib/buzzy/videoBook");
+const { budgetInWords } = await import("../src/lib/buzzy/videoBookJob");
 
 console.log("the prices a person is told:");
 {
@@ -58,19 +59,29 @@ console.log("the prices a person is told:");
   ok("no full video is offered where it can't be made, no pictures where there are none", VB.bookOffers(est, { pictures: true, canMove: false, wants: "movie" }).map((w) => w.format).join() === "videobook,audiobook" && VB.bookOffers(est, { pictures: false, canMove: true, wants: null }).map((w) => w.format).join() === "audiobook");
   ok("asked for sound only, sound only is offered", VB.bookOffers(est, { pictures: true, canMove: true, wants: "audiobook" }).length === 1);
   const [pictures, movie, sound] = three as [typeof three[0], typeof three[0], typeof three[0]];
-  const pick = (words: string, amount: number | null = null) => { const p = VB.pickOffer(words, three, amount); return p === "no" ? "no" : p ? `${p.format} ${p.dollars}` : null; };
-  const said: Array<[string, number | null, string | null]> = [
-    [`Make it with pictures for $${pictures!.dollars}.`, pictures!.dollars, `videobook ${pictures!.dollars}`],
-    [`Make it as a full video for $${movie!.dollars}.`, movie!.dollars, `movie ${movie!.dollars}`],
-    [`Make it as sound only for $${sound!.dollars}.`, sound!.dollars, `audiobook ${sound!.dollars}`],
-    ["the full video please", null, `movie ${movie!.dollars}`], ["with pictures", null, `videobook ${pictures!.dollars}`], ["just the audio", null, `audiobook ${sound!.dollars}`],
-    ["yes", null, `videobook ${pictures!.dollars}`], ["Ok, go ahead", null, `videobook ${pictures!.dollars}`], ["Yes please, make it now!", null, `videobook ${pictures!.dollars}`], ["make it 3 minutes", null, null], ["yes but make it longer", null, null], ["the second one", null, `movie ${movie!.dollars}`],
-    [`the $${movie!.dollars} one`, movie!.dollars, `movie ${movie!.dollars}`], ["$20", 20, "movie 20"], [`$${pictures!.dollars}`, pictures!.dollars, `videobook ${pictures!.dollars}`],
-    ["no thanks", null, "no"], ["Not now", null, "no"], ["cancel", null, "no"],
-    ["What does the full video look like?", null, null], ["Why is it $7?", 7, null], ["it's for my grandchildren", null, null], ["make Dora's coat blue", null, null], ["$0.10", 0.1, null],
+  // As the job reads them.
+  const pick = (words: string, ways = three) => {
+    const p = VB.pickOffer(words, ways, budgetInWords(words));
+    return p === "no" ? "no" : !p ? null : "less" in p ? `less ${p.less}` : `${p.format} ${p.dollars}`;
+  };
+  const P = `videobook ${pictures!.dollars}`, M = `movie ${movie!.dollars}`, S = `audiobook ${sound!.dollars}`;
+  const said: Array<[string | null, string[]]> = [
+    [P, [`Make it with pictures for $${pictures!.dollars}.`, "with pictures", "pictures please", "Ok, go ahead", "yes please, make it now!", "go ahead", "No problem, go ahead", `$${pictures!.dollars}`, "the first one", "I'd like the version with pictures"]],
+    [M, [`Make it as a full video for $${movie!.dollars}.`, "the full video please", "I want the full video", "the second one", `the $${movie!.dollars} one`, "Can you make it a full video?"]],
+    [S, [`Make it as sound only for $${sound!.dollars}.`, "just the audio", "no pictures, just the sound", "don't make a video, sound only"]],
+    // They name the way they don't want too.
+    [P, ["no full video, pictures please", "not the full video, the one with pictures", "pictures, not the video"]],
+    ["movie 20", ["$20", "spend up to $20"]],
+    // Too little for that way: nothing starts.
+    ["less videobook", ["pictures $1", "$1"]], ["less movie", ["full video for $4"]],
+    ["no", ["no thanks", "Not now", "cancel", "No."]],
+    // Nothing starts on these.
+    [null, ["yes", "ok", "sure", "thanks", "great", "perfect", "now", "Thank you!", "What does the full video look like?", "Why is it $7?", "how long does the video take?", "it's for my grandchildren", "make Dora's coat blue", "make it 3 minutes",
+      "yes but make it longer", "The boy finds $20 under his bed", "the pictures should be dark", "put pictures of bees in it", "The first scene is at the beach", "I like pictures of the sea", "my son made the video", "the last one was better"]],
   ];
-  const wrong = said.filter(([w, a, want]) => pick(w, a) !== want).map(([w, a]) => [w, pick(w, a)]);
-  ok(`${said.length} answers to a price: picks, prices, yes, no, and what is none of them`, wrong.length === 0, wrong);
+  const wrong = said.flatMap(([want, list]) => list.filter((w) => pick(w) !== want).map((w) => [w, pick(w), want]));
+  ok(`${said.reduce((n, [, l]) => n + l.length, 0)} answers to a price: picks, prices, too little, no, and what is none of them`, wrong.length === 0, wrong);
+  ok("with one way to choose, a yes is a yes", ["yes", "ok", "Sure, thanks", "yes please"].every((w) => pick(w, [sound!]) === S) && pick("thanks", [sound!]) === null);
 }
 
 console.log("nothing is made before one is picked:");
@@ -98,6 +109,10 @@ const say = async (message: string, sessionId: string) => {
   ok("a question starts nothing; the prices stay", question.row?.status === "held" && asked.row?.status === "held" && Boolean(asked.row.data.offer) && paid() === 0 && (question.result?.choice?.options.length ?? 0) === 2, [question.turn?.kind, asked.result?.replyText]);
   const longer = await say("make it 3 minutes", s);
   ok("a new length gives new prices, still unspent", longer.row?.status === "held" && longer.row.data.offer!.ways[0]!.dollars > order.row!.data.offer!.ways[0]!.dollars && /new/.test(longer.result?.replyText ?? "") && paid() === 0, [longer.row?.data.offer?.ways, longer.result?.replyText]);
+  const story = await say("The boy finds $20 under his bed", s), yes = await say("yes", s);
+  ok("an amount from the story picks nothing, and a bare yes to two ways starts nothing", story.row?.status === "held" && yes.row?.status === "held" && Boolean(yes.row.data.offer) && paid() === 0, [story.row?.status, yes.turn?.kind, yes.row?.status]);
+  const little = await say("pictures for $2", s);
+  ok("too little for that way: nothing starts, and it says what it can be for that", little.row?.status === "held" && Boolean(little.row.data.offer) && /For \$2 it can be about .* with pictures|isn't enough/.test(little.result?.replyText ?? "") && paid() === 0 && (little.result?.choice?.options.length ?? 0) === 2, [little.row?.data.offer?.ways, little.result?.replyText]);
   const no = await say("no thanks", s);
   ok("a no ends it, and nothing was spent", no.row?.status === "stopped" && /won't make it/.test(no.result?.replyText ?? "") && paid() === 0, no.result?.replyText);
   const again = await say("Make me an audiobook about Dora and her kite", s);
@@ -149,6 +164,15 @@ console.log("the full video:");
   await job.settled(film.id);
   const back = (await job.getBook(sql, film.id))!;
   ok("after a restart the pieces already asked for are fetched, not asked for again", back.status === "done" && clips().length === before && back.data.spend.clipSeconds === spent && back.data.scenes[0]!.shots.every((x) => VB.clipOf(x)?.url), [back.status, clips().length - before]);
+  // Sent, and the answer never came: it may have been paid for, so it is not sent again, and it stays counted.
+  const lost = structuredClone(back.data), first = lost.scenes[0]!.shots[0]!;
+  first.clip = { of: first.picture!.assetId, seconds: first.clip!.seconds, asked: true };
+  lost.scenes[0]!.state = "voiced";
+  await sql`UPDATE buzzy_video_books SET data = ${JSON.stringify(lost)}::jsonb, status = 'running', lease_until = NULL WHERE id = ${film.id}`;
+  job.kick(film.id);
+  await job.settled(film.id);
+  const after = (await job.getBook(sql, film.id))!;
+  ok("a piece that was sent and never answered is not sent and paid for a second time", after.status === "done" && clips().length === before && Boolean(after.data.scenes[0]!.shots[0]!.clip?.failed) && after.data.spend.clipSeconds === spent, [after.status, clips().length - before, after.data.scenes[0]!.shots[0]!.clip, after.data.spend.clipSeconds, spent]);
   // The maker won't take one: that picture stays a picture, and its video is not counted.
   const refused = structuredClone(back.data), one = refused.scenes[0]!.shots[1]!;
   refused.spend.clipSeconds -= one.clip!.seconds;

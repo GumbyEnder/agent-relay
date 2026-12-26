@@ -338,28 +338,44 @@ export const OFFER_WORDS: Record<BookFormat, { button: string; says: string; as:
   audiobook: { button: "Sound only", says: "Sound only, no pictures", as: "as sound only" },
 };
 
+/** "go ahead", "yes, make it": said to a price it means the first way. A bare "yes" or "ok" only when there is one way to choose. */
+const GO_FIRST = /\b(?:go ahead|go for it|do it|make it|start(?: it)?|keep going|let['’]?s (?:do it|go))\b/i;
+const YES = /\b(?:yes|yeah|yep|yup|ok(?:ay)?|sure|please do|sounds good)\b/i;
+const ONLY_YES = /^(?:(?:yes|yeah|yep|yup|ok(?:ay)?|sure|please(?: do)?|go ahead|go for it|do it|make it|start(?: it)?|keep going|let['’]?s (?:do it|go)|sounds good|no problem|perfect|great|good|nice|now|then|thanks|thank you)(?:[\s,.!]+|$))+$/i;
+/** "no full video", "not the pictures": a way they don't want. */
+const NOT_THAT = /\b(?:no|not|without|instead of|rather than|don['’]?t (?:want|need|make|do)|skip|forget)\s+(?:(?:the|a|any|it|as|with|in|one|full|real|moving|whole)\s+){0,4}(?:videos?|movies?|films?|pictures?|sound|audio)(?:\s+only)?\b/gi;
+const THE_VIDEO = /\b(?:full|real|moving|whole)[\s-]+(?:length\s+)?(?:video|movie|film)\b|\b(?:movie|the video(?: one)?)\b/i;
+const NTH = /\b(first|1st|second|2nd|third|3rd|last)\b/i;
+/** What a pick is made of: a way, an amount, and little words. Anything more ("the pictures should be dark") is a wish. */
+const OF_A_PICK = new RegExp([
+  THE_VIDEO.source, NTH.source, String.raw`\b(?:pictures?|sound|audio)\b`, String.raw`\$\s*\d[\d,.]*|\b[\w-]+\s+(?:dollars?|bucks)\b`,
+  String.raw`\b(?:please|yes|yeah|ok(?:ay)?|sure|the|an?|ones?|way|option|version|make|do|it|this|that|as|with|for|in|at|go|ahead|i|we|want|need|like|take|choose|pick|let['’]?s|us|me|can|could|you|would|will|be|and|but|then|now|thanks|thank|great|good|perfect|just|only|instead|to|have|prefer|rather|spend|up|most|max|problem|no|d|ll)\b`,
+].join("|"), "gi");
+
 /**
- * Which way did they pick? Their own words: the way's name, its price, or a yes (the first way). An amount
- * alone takes the richest way that fits it. "no": they don't want it. null: they said something else.
+ * What did they answer to the prices? A way they picked, by its name, its price or its place, or a go-ahead (the
+ * first way). "less": they named a way or an amount, and the amount is under its price: nothing starts, the ways
+ * are priced again. "no": they don't want it. null: they said something else, and nothing starts.
+ * `amount` is any they named: it counts only in words that are nothing but a pick, never one from their story.
  */
-export function pickOffer(words: string, ways: BookOffer[], amount: number | null): BookOffer | "no" | null {
+export function pickOffer(words: string, ways: BookOffer[], amount: number | null): BookOffer | { less: BookFormat; dollars: number } | "no" | null {
   const t = String(words ?? "").replace(/\s+/g, " ").trim(), find = (f: BookFormat) => ways.find((w) => w.format === f) ?? null;
-  if (/^(?:please )?(?:no|nope|not now|never ?mind|forget it|cancel|stop|neither|none)\b.{0,40}$/i.test(t) && !/\b(?:pictures?|video)\b/i.test(t)) return "no";
-  if (!t || t.length > 200 || /\?\s*$/.test(t) && !/^(?:can|could|would|will) you\b/i.test(t)) return null;
-  const priced = amount == null ? null : ways.find((w) => Math.abs(w.dollars - amount) < 0.005) ?? null;
-  const named = soundOnlyAsked(t) ? find("audiobook")
-    : /\b(?:full|real|moving|whole)[\s-]+(?:length\s+)?(?:video|movie|film)\b|\b(?:movie|the video(?: one)?)\b/i.test(t) ? find("movie")
-    : /\bpictures?\b/i.test(t) ? find("videobook")
-    : /\b(?:first|1st)\b/i.test(t) ? ways[0]! : /\b(?:second|2nd)\b/i.test(t) ? ways[1] ?? null : /\b(?:third|3rd|last)\b/i.test(t) ? ways.at(-1)! : null;
-  if (named) return amount != null && amount > named.dollars ? { ...named, dollars: amount } : named;
+  if (!t || t.length > 200) return null;
+  const wanted = t.replace(NOT_THAT, " ").trim(), sound = soundOnlyAsked(t);
+  if (/^(?:please )?(?:no|nope|not now|never ?mind|forget it|cancel|stop|neither|none)\b(?!\s+(?:problem|worries|doubt))/i.test(t)
+    && !/\b(?:pictures?|videos?|movie|film|sound|audio)\b/i.test(wanted) && !GO_FIRST.test(t) && !sound) return "no";
+  if (/\?\s*$/.test(t) && !/^(?:can|could|would|will) you\b/i.test(t)) return null;
+  if (ONLY_YES.test(t)) return GO_FIRST.test(t) || ways.length === 1 && YES.test(t) ? ways[0]! : null;
+  if (/[\p{L}\d]/u.test(wanted.replace(OF_A_PICK, " "))) return null;
+  const nth = NTH.exec(wanted)?.[1]?.toLowerCase();
+  const named = sound ? find("audiobook") : THE_VIDEO.test(wanted) ? find("movie") : /\bpictures?\b/i.test(wanted) ? find("videobook")
+    : !nth ? null : (/^(?:first|1st)$/.test(nth) ? ways[0] : /^(?:second|2nd)$/.test(nth) ? ways[1] : /^(?:third|3rd)$/.test(nth) ? ways[2] : ways.at(-1)) ?? null;
+  if (named) return amount == null ? named : amount < named.dollars - 0.005 ? { less: named.format, dollars: amount } : { ...named, dollars: amount };
+  if (amount == null) return null;
+  const priced = ways.find((w) => Math.abs(w.dollars - amount) < 0.005);
   if (priced) return priced;
-  const short = t.split(" ").length <= 8;
-  if (amount != null && short) {
-    const fits = ways.filter((w) => w.format !== "audiobook" && w.dollars <= amount).sort((a, b) => b.dollars - a.dollars)[0] ?? (ways.length === 1 && ways[0]!.dollars <= amount ? ways[0]! : null);
-    return fits && { ...fits, dollars: amount };
-  }
-  // A yes and nothing else: "make it 3 minutes" is a wish.
-  return short && /^(?:(?:yes|yeah|yep|yup|ok(?:ay)?|sure|please|go ahead|go for it|go on|go|keep going|do it|make it|start(?: it)?|sounds good|perfect|great|good|let['’]?s (?:do it|go)|now|then|thanks|thank you)(?:[\s,.!]+|$))+$/i.test(t) ? ways[0]! : null;
+  const fits = ways.filter((w) => (w.format !== "audiobook" || ways.length === 1) && w.dollars <= amount).sort((x, y) => y.dollars - x.dollars)[0];
+  return fits ? { ...fits, dollars: amount } : { less: ways[0]!.format, dollars: amount };
 }
 
 export interface SpendLine { pictures: number; looks: number; voiceSeconds: number; musicSeconds: number; clipSeconds: number; searches: number; planningCalls: number }
@@ -552,7 +568,7 @@ export interface Shot {
   picture?: MadeFile & { w?: number; h?: number };
   failed?: string;
   /** The picture as a short piece of real video (a full video): asked for (`job`), made (`url`) or not (`failed`). */
-  clip?: { of: number; seconds: number; job?: string; assetId?: number; url?: string; failed?: string };
+  clip?: { of: number; seconds: number; /** Sent, no answer yet: it may have been paid for, so it is never sent again. */ asked?: boolean; job?: string; assetId?: number; url?: string; failed?: string };
 }
 
 /** The clip of the picture that is there now: a picture made again needs a clip of its own. */

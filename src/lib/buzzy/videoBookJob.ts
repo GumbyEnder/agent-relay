@@ -46,7 +46,7 @@ import { getBrandKit } from "./profile";
 import { guardedPublicFetch, normalizeWebsiteUrl } from "./website";
 import { getWhiteboard, saveWhiteboard, cleanWhiteboard, type WhiteboardCard, type WhiteboardLink } from "./whiteboards";
 import { amountsIn } from "./budget";
-import { clipConfigured, fetchClip, readClip, startClip } from "./clip";
+import { clipCaps, clipConfigured, fetchClip, readClip, startClip } from "./clip";
 import { compactExactScenes, exactSceneCount, quoteStateAtWordBoundaries } from "./videoBookExactPlan";
 import type { SourceSpeechContext } from "./videoBook";
 import {
@@ -613,7 +613,7 @@ export function approveRest(data: BookData): void {
  * goes into the book's inbox and the worker folds it in at the next step (a model reads it against the
  * plan and says what to change).
  */
-export interface Noted { budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean; chosen?: BookOffer; declined?: boolean; repriced?: boolean }
+export interface Noted { budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean; chosen?: BookOffer; declined?: boolean; repriced?: boolean; tooLittle?: BookOffer }
 
 /** Words said while the price is still open: a pick starts it, a no closes it, a new length prices it again; the rest is kept for when it starts. */
 async function noteOnOffer(sql: Sql, row: BookRow, words: string, open: OpenOffer): Promise<Noted> {
@@ -623,6 +623,13 @@ async function noteOnOffer(sql: Sql, row: BookRow, words: string, open: OpenOffe
     row.status = "stopped";
     row.held_for = null;
     out.declined = true;
+  } else if (pick && "less" in pick) {
+    // Too little for that way: nothing starts. An own story can be shorter for it; a text to be read can't.
+    const sizing = { characters: open.characters, objects: open.objects }, prices = { ...priceTable(), ...(row.data.musicOff ? { musicPerMinute: 0 } : {}) };
+    const minutes = open.fixedLength ? row.data.brief.minutes : fitMinutes(pick.less, pick.dollars / 1.2, { minutes: row.data.brief.minutes, ...sizing }, prices);
+    const ways = bookOffers(estimateFormats({ minutes, ...sizing, fixedLength: open.fixedLength }, prices), { pictures: open.ways.some((w) => w.format !== "audiobook"), canMove: open.canMove, wants: open.ways[0]!.format });
+    out.tooLittle = { format: pick.less, dollars: pick.dollars };
+    if (ways.find((w) => w.format === pick.less)!.dollars <= pick.dollars) { row.data.brief.minutes = minutes; open.ways = ways; out.repriced = true; }
   } else if (pick) {
     delete row.data.offer;
     row.data.brief.format = pick.format;
@@ -1920,7 +1927,7 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
       await pictureShot(sql, row, sc, shot, i);
       return i % 3 === 2 || i === sc.shots.length - 1;
     }
-    if (d.brief.format === "movie" && sc.shots.some((s) => s.picture && (!clipOf(s) || clipOf(s)!.job))) {
+    if (d.brief.format === "movie" && sc.shots.some((s) => s.picture && (!clipOf(s) || clipOf(s)!.job || clipOf(s)!.asked))) {
       await beginBookStage(sql, row, `scene:${sc.n}:clips`);
       await moveShots(sql, row, sc);
       return true;
@@ -1994,22 +2001,29 @@ async function moveShots(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
   const d = row.data, price = priceTable().clipPerSecond;
   timeScenes(d.scenes);
   const moves = planMoves(sc.shots.map((s) => ({ scene: sc.n, move: s.move.type === "pan" ? null : s.move })));
-  const fail = (s: Shot, why: string) => {
-    if (s.clip) d.spend.clipSeconds -= s.clip.seconds;   // nothing is charged for a video that wasn't made
+  const fail = (s: Shot, why: string, charged = false) => {
+    if (s.clip && !charged) d.spend.clipSeconds -= s.clip.seconds;   // nothing is charged for a video that wasn't made
     s.clip = { of: s.picture!.assetId, seconds: 0, failed: why.slice(0, 200) };
     log(d, `Scene ${sc.n}, picture ${sc.shots.indexOf(s) + 1} stays a picture (${why.slice(0, 160)}).`);
   };
+  const lengths = (await clipCaps()).durations ?? undefined;
   for (const s of sc.shots) {
+    // Sent before a restart and never answered: it may have been paid for, so it isn't sent again.
+    if (clipOf(s)?.asked) { fail(s, "the video maker never answered", true); continue; }
     if (!s.picture || clipOf(s)) continue;
-    const seconds = clipLength((s.end ?? 0) - (s.start ?? 0) + CROSSFADE);
-    if (!canSpend(budgetOf(row), seconds * price)) { delete s.clip; fail(s, "its video would pass the price you picked"); continue; }
+    const seconds = clipLength((s.end ?? 0) - (s.start ?? 0) + CROSSFADE, lengths);
+    delete s.clip;
+    if (!canSpend(budgetOf(row), seconds * price)) { fail(s, "its video would pass the price you picked"); continue; }
     const first = await assetDataUrl(sql, row.user_id, s.picture.assetId);
-    const type = moves[sc.shots.indexOf(s)]!.type === "pull" ? "pull" : "push";
-    s.clip = { of: s.picture.assetId, seconds };
+    if (!first) { fail(s, "its picture couldn't be read"); continue; }
+    s.clip = { of: s.picture.assetId, seconds, asked: true };
     d.spend.clipSeconds += seconds;
-    const asked = await startClip({ scene: clipWords(s, type), firstFrame: first ?? undefined, seconds, aspect: "16:9", audio: false });
+    await mergeAndSave(sql, row);   // written down and counted before it is sent
+    const asked = await startClip({ scene: clipWords(s, moves[sc.shots.indexOf(s)]!.type === "pull" ? "pull" : "push"), firstFrame: first, seconds, aspect: "16:9", audio: false });
     if (!asked.ok) {
-      if (["refused", "invalid_input", "bad_picture"].includes(asked.code)) { fail(s, asked.error); await mergeAndSave(sql, row); continue; }
+      // No answer, or one without a job: it may be running and paid for all the same.
+      const unsure = asked.code === "bad_response" || asked.code === "unreachable" && /time|abort/i.test(asked.error);
+      if (unsure || ["refused", "invalid_input", "bad_picture", "no_first_frame"].includes(asked.code)) { fail(s, asked.error, unsure); await mergeAndSave(sql, row); continue; }
       // Busy, out of reach or out of credit: wait and try again rather than hand over less than was picked.
       d.spend.clipSeconds -= seconds;
       delete s.clip;

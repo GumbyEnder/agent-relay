@@ -216,7 +216,7 @@ export function offerReply(title: string, length: string, ways: BookOffer[], lea
       lead,
       `"${title}" is about ${length}.`,
       one ? `${OFFER_WORDS[ways[0]!.format].says}, it costs ${dollars(ways[0]!.dollars)} at most. Shall I make it?` : `I can make it ${ways.length === 2 ? "two" : "three"} ways:\n${each.join("\n")}`,
-      one ? "Nothing is made before you say yes." : "Each price is the most it can cost. Nothing is made before you pick one.",
+      one ? "Nothing is made before you say yes." : `Each price is the most it can cost. Nothing is made before you pick one; "go ahead" takes the first.`,
     ].filter(Boolean).join(one ? " " : "\n"),
     choice: {
       kind: "question",
@@ -356,10 +356,11 @@ export async function runBookTurn(opts: {
   if (applied.declined) return { note: "\n\nThey don't want the book that was offered. Nothing was made and nothing was spent.", replyText: "All right, I won't make it. Nothing was spent on it.", bookAccepted: true };
   if (row.data.offer) {
     const d = row.data, length = lengthWords(d.brief.minutes);
-    const again = offerReply(d.brief.title, length, d.offer!.ways, applied.repriced ? "I've changed the length, so the prices are new." : applied.queued ? "I've kept that for when I make it." : "");
+    const again = offerReply(d.brief.title, length, d.offer!.ways, applied.tooLittle ? applied.repriced ? `For ${dollars(applied.tooLittle.dollars)} it can be about ${length} ${OFFER_WORDS[applied.tooLittle.format].as}.` : `${dollars(applied.tooLittle.dollars)} isn't enough to make it ${OFFER_WORDS[applied.tooLittle.format].as}.`
+      : applied.repriced ? "I've changed the length, so the prices are new." : applied.queued ? "I've kept that for when I make it." : "");
     // A question ("What does the full video look like?") is answered by the model; the prices stay under it.
     const stands = HOW_IT_STANDS.test(opts.message) ? again.replyText : undefined;
-    return { note: `${skill}${bookContextBlock(row)}\nAnswer their question in a few plain sentences, then remind them to pick one.`, choice: again.choice, ...(applied.queued || stands ? { replyText: applied.queued ? again.replyText : `I haven't made it yet. ${again.replyText}` } : {}), bookAccepted: applied.queued };
+    return { note: `${skill}${bookContextBlock(row)}\nAnswer their question in a few plain sentences, then remind them to pick one.`, choice: again.choice, ...(applied.queued || applied.tooLittle || stands ? { replyText: applied.queued || applied.tooLittle ? again.replyText : `I haven't made it yet. ${again.replyText}` } : {}), bookAccepted: applied.queued };
   }
   const what = [
     applied.budget != null ? `Their budget is now ${dollars(applied.budget)} (their own words). ${continuationBudgetNote(row)}` : "",

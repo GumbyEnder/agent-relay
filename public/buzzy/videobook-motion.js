@@ -96,7 +96,9 @@
       var sharp = clamp(base.w / 1920 * SOFTEST, 1.2, FACE_CLOSEST);
       close = Math.min(clamp(FACE_FILL * base.h / (focus.h * ih), 1.2, sharp), Math.max(zmax, least));
       // A face that nearly fills the picture: the camera moves as far as the whole face allows, and no further.
-      close = Math.min(close, Math.max(1, 0.995 * Math.min(base.h / (focus.h * ih), base.w / (focus.w * iw))));
+      // One that can't be whole in the film's shape (a square picture) still gets a small move, never a still.
+      var whole = 0.995 * Math.min(base.h / (focus.h * ih), base.w / (focus.w * iw));
+      close = whole >= 1.03 ? Math.min(close, whole) : least;
     } else {
       ratio = Math.exp(PLACE_SPEED * seconds);
       close = clamp(zmax, least, PLACE_CLOSEST);   // still moves when the focus fills the picture; its edge may touch
