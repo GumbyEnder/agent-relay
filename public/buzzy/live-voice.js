@@ -29,6 +29,7 @@
     done: 600,             // quiet that ends a finished sentence
     normal: 900,           // quiet that ends anything else
     unfinished: 1700,      // quiet allowed after "and", "um" or a comma
+    after: 4000,           // "stop, stop!" goes on for this long after the count has stopped
     lasting: 700,          // sound with no words has to last this long to be the room's own
     noWords: 5000,         // sound this long with no pause and no words yet: ask whether it is words at all
     longClip: 25000,       // a turn longer than this is transcribed in pieces
@@ -112,10 +113,10 @@
    *   cut() → string            stop the reply and its turn; answers what was heard of it
    *   said(counts) → string     the words of the reply now playing; true: and the counts under it
    *   asking() → bool           the reply is on its last words, and they are a question
-   *   counted(text, early) → string   while it counts: "" when nothing is left to do about these words (counting
-   *                             along, or "slower", done already), "ask" when BeeZilla has to answer them, "both" when
-   *                             something was done and something is left to answer, "care" when they are not well.
-   *                             `early`: they have not finished yet, or it was done before
+   *   counted(text, early) → string   while it counts, and for a moment after: "" when nothing is left to do about these
+   *                             words (counting along, or "slower", done already), "ask" when BeeZilla has to answer
+   *                             them, "care" when they are not well. `early`: they may go on, so only what no further
+   *                             word can change is done; "wait" is for the end
    *   sounding() → bool         while it counts: a count can be heard right now, so this may be its own voice
    *   paint(state, caption)     listening | hearing | thinking | speaking | counting | held | muted | off
    *   say(message)              one line for the person
@@ -125,6 +126,8 @@
     var on = true, muted = false;
     var playing = false, busy = false, held = false, ducked = false, hushed = false;
     var counting = false;    // BeeZilla counts on the beat; `playing` is still only a reply
+    var since = Infinity;    // ms since it stopped
+    var along = false;       // the last words were counts: somebody counts along, or the room gives them back
     var floor = 0.004, overMin = OVER_REPLY_MIN, playedMs = 0;
     var ring = [], ringMs = 0, run = 0;
     var u = null;            // the utterance being said now
@@ -141,7 +144,7 @@
       return Math.max(base, overMin * (playing && playedMs < 1000 ? 1.5 : 1));
     }
     function paint(caption) {
-      var state = !on ? "off" : muted ? "muted" : u && u.speech >= T.speech && (!counting || u.theirs >= T.voice) ? (held ? "held" : "hearing")
+      var state = !on ? "off" : muted ? "muted" : u && u.speech >= T.speech && (!counting || u.most >= T.voice) ? (held ? "held" : "hearing")
         : playing ? "speaking" : busy && !counting ? "thinking" : counting ? "counting" : "listening";
       var key = state + "|" + (caption || (u && u.text) || waiting);
       if (key === painted) return;
@@ -158,7 +161,8 @@
     // pieces already cut off, `now` is the clip still growing.
     function open() {
       u = { id: ++seq, chunks: ring, ms: ringMs, rate: 0, speech: run, quiet: 0, loudest: 0, over: playing,
-            voiced: 0, theirs: 0, cut: 0, both: false,    // while it counts: how much of it is a voice, and how much of that can't be BeeZilla's own
+            // while it counts: how much of it is a voice, and how much of that, in one go, can't be BeeZilla's own
+            voiced: 0, theirs: 0, most: 0, cut: 0,
             parts: [], now: "", text: "", version: 0, asked: -1, answered: -1, nowAt: -1, probed: false };
       host.began();
       ring = []; ringMs = 0;
@@ -174,7 +178,7 @@
 
     function ask() {
       var mine = u, version = u.version, part = null;
-      var had = { cut: u.cut, chunks: u.chunks.length, ms: u.ms, speech: u.speech, voiced: u.voiced, theirs: u.theirs };
+      var had = { cut: u.cut, chunks: u.chunks.length, ms: u.ms, speech: u.speech, voiced: u.voiced };
       var n = 0, i;
       for (i = 0; i < u.chunks.length; i++) n += u.chunks[i].length;
       var clip = new Float32Array(n), at = 0;
@@ -201,7 +205,7 @@
         if (!on || u !== mine || u.cut !== had.cut) return;
         failures++;
         // A lost connection doesn't end a count: it needs none.
-        var meant = !counting || u.theirs >= T.voice;
+        var meant = !counting || u.most >= T.voice;
         drop();
         if (counting) { if (meant) host.say("I didn't catch that. Say it again?"); return; }
         if (failures >= 3) end("BeeZilla can't hear you right now. Live voice is off; typing still works.");
@@ -215,11 +219,13 @@
       if (!own && host.counted(text, true)) { u.text = text; paint(); return; }   // something to answer: once they have finished
       if (!counting && (playing || held)) stopReply();
       u.chunks.splice(0, had.chunks);
-      ["ms", "speech", "voiced", "theirs"].forEach(function (k) { u[k] = Math.max(0, u[k] - had[k]); });
+      ["ms", "speech", "voiced"].forEach(function (k) { u[k] = Math.max(0, u[k] - had[k]); });
+      along = isCount(text);
       u.cut++;   // an answer still on its way has these words in it too
       u.now = u.text = ""; u.probed = false; u.asked = u.answered = -1;
       paint();
     }
+    function isCount(text) { return isEchoBit(text, host.said(true)) || isEcho(text, host.said(true)); }
     // Every word said so far is in.
     function allIn() { return u.answered === u.version && u.parts.every(function (p) { return p.text !== null; }); }
 
@@ -229,16 +235,17 @@
       if (!u.text) { noise(); return; }
       if (u.over && (isEcho(u.text, host.said()) || (u.speech < T.hold && isEchoBit(u.text, host.said())))) { overMin = Math.min(OVER_REPLY_MAX, overMin * 1.6); drop(); return; }
       if ((playing || busy) && isGoOn(u.text) && !(playing && host.asking())) { drop(); return; }
-      if (counting) {
+      if (counting || since < T.after) {
         // Counting along, "slower", "stop": done. Anything else is a turn like any other, and the count goes on under it.
         // Transcribers make words out of breath now and then ("thank you", "thanks for watching"). Without a voice
         // in it, only what stops or steers the count is believed; that much can be whispered.
-        var todo = host.counted(u.text, u.both);
-        if (todo === "both") u.both = true;   // they may go on, and all of it is read again: "slower" is done once
-        if (!todo || (todo !== "care" && u.voiced < 120)) {
+        var todo = host.counted(u.text, true);
+        along = counting && !todo && isCount(u.text);
+        u.order = todo === "wait";
+        if (!todo || (todo === "ask" && counting && u.voiced < 120)) {
           // Its own counts coming back: ask for a little more before listening again. Only a little, and not when it was
           // somebody counting along: a quiet "stop" has to be heard.
-          if (u.theirs < 160 && (isEchoBit(u.text, host.said(true)) || isEcho(u.text, host.said(true)))) overMin = Math.min(0.03, overMin * 1.25);
+          if (along && u.most < 160) overMin = Math.min(0.03, overMin * 1.25);
           // "Stop" ended the count: what BeeZilla was saying over it ends as well.
           if (!counting && (playing || held)) stopReply();
           drop();
@@ -249,7 +256,7 @@
         // Words, and not listening noises: the person has the floor.
         u.over = false;
         stopReply();
-        if (isHush(u.text)) { drop(); return; }
+        if (!counting && isHush(u.text)) { drop(); return; }
       }
       paint();
       settle();
@@ -265,7 +272,10 @@
 
     // The words are in and the pause has lasted: this is a turn.
     function settle() {
-      if (!u || !u.text || !allIn() || u.quiet < pauseFor(u.text)) return;
+      // (An order is short, and "hold on" doesn't end in the middle of a sentence.)
+      if (!u || !u.text || !allIn() || u.quiet < (counting && u.order ? T.normal : pauseFor(u.text))) return;
+      // Now that they have finished: "wait", "two more rounds", and the "slower" of "slower, and how many is that?"
+      if (counting && !host.counted(u.text)) { if (!counting && (playing || held)) stopReply(); drop(); return; }
       var text = u.text;
       u = null; run = 0;
       letGo();
@@ -296,6 +306,7 @@
       var bar = threshold();
       var loud = rms > (u ? bar * 0.7 : bar);
       if (playing && !held) playedMs += ms;
+      if (!counting) since += ms;
 
       if (!u) {
         ring.push(samples); ringMs += ms;
@@ -314,7 +325,8 @@
       u.chunks.push(samples); u.ms += ms;
       if (loud) {
         u.speech += ms;
-        if (counting && voiced(samples, rate) >= VOICED) { u.voiced += ms; if (!(host.sounding && host.sounding())) u.theirs += ms; }
+        if (u.quiet >= 250) u.theirs = 0;   // crumbs of an echo, one after each count, are not a sentence
+        if (counting && voiced(samples, rate) >= VOICED) { u.voiced += ms; if (!(host.sounding && host.sounding())) u.most = Math.max(u.most, u.theirs += ms); }
         u.loudest = Math.max(u.loudest, rms);
         if (u.asked === u.version) u.version++;   // carried on: the words asked for are not all of them
         u.quiet = 0;
@@ -323,7 +335,8 @@
       if (counting) {
         // The beat is never held. It makes room for a voice, and a reply spoken over it goes silent at once. Whether
         // that ends it is for their words to say: it may be the reply itself, come back through the room.
-        if (u.theirs >= T.voice && !ducked) { ducked = true; host.volume(0.4); }
+        // (Somebody who counts along is not asking for room, unless it turns into more than counts.)
+        if (u.theirs >= T.voice * (along ? 4 : 1) && !ducked) { ducked = true; host.volume(0.4); }
         if (u.over && playing && u.theirs >= T.hold && !hushed) { hushed = true; host.volume(0, 0.4); }
       } else if (u.over && playing) {
         if (u.speech >= T.duck && !ducked) { ducked = true; host.volume(0.25); }
@@ -373,6 +386,7 @@
       counting: function (yes) {
         if (!on || counting === yes) return;
         counting = yes; idle = 0;
+        since = yes ? Infinity : 0; along = false;
         // Whatever held the opening line lets go: from here on nothing stands still.
         if (yes && held) { held = false; host.resume(); }
         if (!yes) letGo();

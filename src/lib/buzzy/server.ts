@@ -3934,7 +3934,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   if (req.live) afterNotes.push(liveVoiceNote(req.live.heard));
   const breathing = breathingNext(req);
   if (req.onBeat && (surface === "voice" || breathing || req.beatNow)) {
-    afterNotes.push([beatNote(req.beatNow), beatAfterNote(breathing), surface === "voice" ? NEVER_COUNT_YOURSELF : ""].filter(Boolean).join("\n"));
+    afterNotes.push([beatNote(req.beatNow), beatAfterNote(breathing, message), surface === "voice" ? NEVER_COUNT_YOURSELF : ""].filter(Boolean).join("\n"));
   }
   if (afterNotes.length) messages.push({ role: "system", content: afterNotes.join("\n\n") });
   // CR-63 (#741): the prompt version — a HASH of the instructions exactly as they are about

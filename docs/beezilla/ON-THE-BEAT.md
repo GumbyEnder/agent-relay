@@ -23,9 +23,17 @@ press of anything:
 `scripts/probe-box-breathing.mjs` runs exactly this against the built server in a real browser, records what
 the page plays, and measures the recording. `scripts/test-on-the-beat.ts` holds the rules.
 
-Measured on 2026-12-26, five rounds and on, on GitHub's computers: 83 counts, the worst 1.2 ms from its second, no
-drift, 1.3 s from the end of the sentence to the first sound. With real spoken words from three free voices in place
-of the made-up one, judged by a second way of finding where a word is heard: the worst 5 to 11 ms, no drift.
+Measured on 2026-12-26, five rounds and on, on GitHub's computers: 82 counts, the worst 1.0 ms from its second, no
+drift, 0.9 s from the end of the sentence to the first sound.
+
+**BeeZilla's real voice** (`gpt-audio-mini`, "alloy"), asked on beezilla.net the same day: 17 of 17 phrases came out as
+separate words that can be cut, seven and eight counts too, each whole phrase within about two seconds. Laid out as
+four rounds, all 64 counts were understood by BeeZilla's own transcriber, and the worst was 14 ms off, judged by a
+second way of finding where a word is heard. It taught two things that a made-up voice can't:
+
+- Told to stay silent between the words, it says "silence". So it is told to pause.
+- The *t* of its "two" is as loud as the vowel and lasts an eighth of a second. So a vowel starts where the voice does,
+  not where the sound does (`vowelStart`).
 
 ## Why the voice model doesn't do it
 
@@ -90,6 +98,8 @@ everything somebody says who is dizzy or faint, has pain in the chest or can't g
 - The words are kept in the server's memory. After a restart the first person waits for them behind the opening
   line (two to four calls to the voice, less than a cent); after that it starts at once and costs nothing. A take that is
   only good enough, with a drawn-out word for example, is used once and not kept.
+- **Another voice model** (`BZ_VOICE_MODEL`) has to be tried on this first: its habits decide how clean the words are.
+  Ask it for the parts as `beatVoice.ts` does and run the probe with `--takes <folder>`.
 - English only so far: the words of the patterns are in `onBeat.ts`.
 - The one line in the conversation says what every careful guide says about holding the breath: if you get dizzy, stop
   and breathe normally.
@@ -98,5 +108,5 @@ everything somebody says who is dizzy or faint, has pain in the chest or can't g
 
 ## Not proven here
 
-The stand-in voice of the probe is made of tones. How well the real voice model speaks single words apart, and how
-a real room sounds with a loudspeaker counting into the microphone, shows only on the live site.
+How a real room sounds with a loudspeaker counting into the microphone, a phone, and a Bluetooth headset show only on the
+live site.

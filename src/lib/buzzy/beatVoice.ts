@@ -172,7 +172,8 @@ export async function beatSet(
   say: Say,
   opts: { voice?: string; speak?: VoiceHandlers["onAudio"] } = {},
 ): Promise<BeatSet> {
-  const { voice, speak } = opts;
+  // A voice has a short name ("alloy"). Anything else is not one, and would only fill the memory for the words.
+  const { speak } = opts, voice = /^[a-z]{2,20}$/i.test(opts.voice ?? "") ? opts.voice!.toLowerCase() : undefined;
   let sent = false;
   const opening = !plan.lead ? Promise.resolve(null) : line(plan.lead, say, voice, speak && ((b64, format) => { sent = true; speak(b64, format); })).then((l) => {
     // Kept from last time: it goes out in one piece.
