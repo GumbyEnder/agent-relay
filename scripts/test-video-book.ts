@@ -1627,6 +1627,10 @@ row = (await job.getBook(sql, started.id))!;
     const read = async (message: string, lockdown = false) => { const before = asked(); const turn = await bookTurnKind({ userId, sessionId: "sess_vb_none", message, clipAsked: false, lockdown }); return [turn?.kind ?? null, asked() - before]; };
     const cases = [await read("Great, now make the audiobook"), await read("Can we turn this into an audiobook?"), await read("audiobook has no sound"), await read("Great, now make the audiobook", true), await read("Make me an audiobook about bees"), await read("Is there an audiobook of Ruth?")];
     ok("unclear words are read by the model: its yes orders, its no does not, and in Lockdown nothing is asked or ordered", JSON.stringify(cases) === JSON.stringify([["start", 1], ["start", 1], [null, 1], [null, 0], ["start", 0], [null, 0]]), cases);
+    await at("done");
+    const here = async (message: string) => (await bookTurnKind({ userId, sessionId: "sess_vb_faces", message, clipAsked: false, classifyEdit: async () => true }))?.kind ?? null;
+    const more = [await here("It is lovely, thank you. Now make me another audiobook, about bees."), await here("Make it a documentary."), await here("The audiobook has no sound")];
+    ok("where a book is, another one is a new book, and \"it\" is the one that is there", JSON.stringify(more) === JSON.stringify(["start", "note", "note"]), more);
     await sql`UPDATE buzzy_video_books SET data = ${JSON.stringify(kite.data)}::jsonb, status = 'done', budget_cents = NULL WHERE id = ${start.id}`;
   }
   const tl = VB.buildTimeline(kite.id, kite.data);

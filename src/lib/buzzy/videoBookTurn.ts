@@ -52,11 +52,15 @@ export async function bookOrClip(topic: string, message: string, lockdown = fals
   return byWords;
 }
 
-/** Words that name a book without clearly ordering one: the model reads them. No answer is a no: it would cost money. */
-export async function clearlyOrders(message: string, lockdown = false): Promise<boolean> {
+/**
+ * Words that name a book without plainly ordering one: the model reads them. No answer is a no: it would
+ * cost money. `have`: the book this conversation has already, which is what "it" and "this" mean then.
+ */
+export async function clearlyOrders(message: string, lockdown = false, have = ""): Promise<boolean> {
   if (lockdown) return false;
+  const words = have ? `They already have one here: ${JSON.stringify(have.slice(0, 120))}. "It", "this" and "the audiobook" mean that one.\nTheir words now: ${bothEnds(message)}` : bothEnds(message);
   try {
-    const a = await chatCompletion([{ role: "system", content: ORDER_QUESTION }, { role: "user", content: bothEnds(message) }], { maxTokens: 4, temperature: 0, timeoutMs: 6000, retry: false });
+    const a = await chatCompletion([{ role: "system", content: ORDER_QUESTION }, { role: "user", content: words }], { maxTokens: 4, temperature: 0, timeoutMs: 6000, retry: false });
     return /^\W*yes\b/i.test(a.trim());
   } catch {
     return false;
@@ -124,6 +128,8 @@ export async function bookTurnKind(opts: { userId: string; sessionId: string | n
     if (live && control) return { kind: "note", row };
     // "Is it finished?" where a book was made: the record knows.
     if (asksSomething(message) && HOW_IT_STANDS.test(message)) return { kind: "note", row };
+    // "Lovely! Now make me another audiobook, about bees": a new one, not a change to this one.
+    if (ask?.unclear && !separate && await clearlyOrders(message, opts.lockdown, row.title)) return { kind: "start", ask: { ...ask, sure: true, unclear: undefined } };
     if (existingTarget || BOOK_MEDIA.test(message)) return { kind: "note", row };
     if (separate) return null;
     const names = (row.data.cast ?? []).map(c => c.name).filter(Boolean).slice(0, 14);
