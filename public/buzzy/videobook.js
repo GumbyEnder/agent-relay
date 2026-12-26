@@ -37,8 +37,9 @@
       if (img) {
         var iw = img.naturalWidth || img.videoWidth || img.width, ih = img.naturalHeight || img.videoHeight || img.height;
         if (iw && ih) {
-          var motionEnd = s.motionEnd == null ? s.end : s.motionEnd;
-          var c = window.BeeZillaMotion.cropAt(s.move, clamp((time - s.start) / Math.max(0.001, motionEnd + fade - s.start), 0, 1), iw, ih, w, h);
+          // The camera moves for as long as the picture is up, the fade into the next one too: it never waits.
+          // A piece of real video makes its own move: it is shown as it is.
+          var c = isFilm(img) ? window.BeeZillaMotion.coverRect(iw, ih, w, h) : window.BeeZillaMotion.cropAt(s.move, clamp((time - s.start) / Math.max(0.001, end - s.start), 0, 1), iw, ih, w, h);
           if (!painted) ctx.globalAlpha = 1;
           ctx.drawImage(img, c.x, c.y, c.w, c.h, 0, 0, w, h);
           painted = true;
@@ -67,7 +68,39 @@
     }
     ctx.restore();
   }
+  // A full video: a shot has a short piece of real video that starts from its picture (shot.clip).
+  function isFilm(img) { return !!img && img.tagName === "VIDEO"; }
+  function until(el, name, signal, ms) {
+    return new Promise(function (done, fail) {
+      var timer = setTimeout(function () { end(new Error("The video took too long to load.")); }, ms);
+      function end(e) { clearTimeout(timer); el.removeEventListener(name, good); el.removeEventListener("error", bad); if (signal) signal.removeEventListener("abort", stop); if (e) fail(e); else done(); }
+      function good() { end(); } function bad() { end(new Error("The video could not be read.")); } function stop() { end(new DOMException("Export stopped.", "AbortError")); }
+      el.addEventListener(name, good); el.addEventListener("error", bad); if (signal) signal.addEventListener("abort", stop);
+    });
+  }
+  async function film(s, signal) {
+    var r = await fetch(s.clip.url, { credentials: "same-origin", signal: signal });
+    if (!r.ok) throw new Error("Video could not be loaded.");
+    var url = URL.createObjectURL(await r.blob()), v = document.createElement("video");
+    v.muted = true; v.playsInline = true; v.preload = "auto";
+    v.close = function () { v.pause(); v.removeAttribute("src"); v.load(); URL.revokeObjectURL(url); };
+    var ready = until(v, "loadeddata", signal, 20000);
+    v.src = url;
+    try { await ready; } catch (e) { v.close(); throw e; }
+    return v;
+  }
+  // Where in its video a shot is at this moment. A video shorter than the shot runs a little slower, so it lasts to the end of the fade.
+  function filmAt(v, s, time, last) {
+    var up = Math.max(0.1, s.end - s.start + (last ? 0 : Number(s.fade) || 0)), long = v.duration || s.clip.seconds || up, rate = Math.min(1, long / up);
+    return { rate: rate, at: clamp((time - s.start) * rate, 0, Math.max(0, long - 0.04)), shown: time >= s.start && time < s.start + up };
+  }
+  async function seekFilm(v, at, signal) {
+    if (Math.abs(v.currentTime - at) < 0.002 && !v.seeking) return;
+    var there = until(v, "seeked", signal, 8000); v.currentTime = at; await there;
+  }
   async function picture(s, signal) {
+    // Without its video a shot still has its picture.
+    if (s.clip && s.clip.url) { try { return await film(s, signal); } catch (_) { abort(signal); } }
     var r = await fetch(s.url, { credentials: "same-origin", signal: signal });
     if (!r.ok) throw new Error("Picture could not be loaded.");
     return createImageBitmap(await r.blob());
@@ -201,7 +234,20 @@
     for (var i = 0; i < configs.length; i++) try { if ((await AudioEncoder.isConfigSupported(configs[i])).supported) return configs[i]; } catch (_) { /* not available here */ }
     return null;
   }
-  function waitQueue(enc, signal) { return new Promise(function (resolve, reject) { function check() { try { abort(signal); if (enc.encodeQueueSize <= 6) resolve(); else setTimeout(check, 5); } catch (e) { reject(e); } } check(); }); }
+  // The encoder says when it has room; a timer alone would crawl in a tab that isn't in front.
+  function waitQueue(enc, signal) {
+    return new Promise(function (resolve, reject) {
+      var timer = 0;
+      function over(how, value) { clearTimeout(timer); if (enc.removeEventListener) enc.removeEventListener("dequeue", check); how(value); }
+      function check() {
+        clearTimeout(timer);
+        try { abort(signal); } catch (e) { over(reject, e); return; }
+        if (enc.encodeQueueSize <= 6 || enc.state === "closed") over(resolve); else timer = setTimeout(check, 5);
+      }
+      if (enc.addEventListener) enc.addEventListener("dequeue", check);
+      check();
+    });
+  }
   // One AAC or Opus encoder fed the mix chunk by chunk, with timestamps that run on across chunks.
   function audioEncoderFor(config, muxer) {
     var failure = null;
@@ -262,17 +308,21 @@
     abort(signal); report("finishing", 1);
     return { blob: new Blob([wavHeader(frames)].concat(parts), { type: "audio/wav" }), type: "audio/wav", name: filename(t) + ".wav" };
   }
+  /** 5 Mbit/s, or as much as keeps the whole file under `maxBytes` (slow zooms over pictures stay clear at far less). */
+  function bitrateFor(t, maxBytes) {
+    return maxBytes ? Math.round(clamp(maxBytes * 8 * 0.9 / Math.max(1, duration(t)) - 200000, 900000, 5000000)) : 5000000;
+  }
   async function exportMp4(t, options) {
     options = options || {}; var signal = options.signal, report = reporter(options.onProgress);
     if (!window.VideoEncoder || !window.VideoFrame) throw new Error("This browser can't save videos. Try Chrome, Edge or Brave on a computer.");
     var fps = Number(t.fps) || 30, vc = null, sizes = [[1920, 1080], [1280, 720]], codecs = ["avc1.640028", "avc1.4d0028", "avc1.42e028"];
     for (var si = 0; si < sizes.length && !vc; si++) for (var ci = 0; ci < codecs.length && !vc; ci++) {
-      var candidate = { codec: codecs[ci], width: sizes[si][0], height: sizes[si][1], bitrate: 5000000, framerate: fps, latencyMode: "quality", avc: { format: "avc" } };
+      var candidate = { codec: codecs[ci], width: sizes[si][0], height: sizes[si][1], bitrate: bitrateFor(t, options.maxBytes), framerate: fps, latencyMode: "quality", avc: { format: "avc" } };
       try { if ((await VideoEncoder.isConfigSupported(candidate)).supported) vc = candidate; } catch (_) { /* not available here */ }
     }
     if (!vc) throw new Error("This browser cannot encode this video. Try Chrome, Edge or Brave on a computer.");
     var ac = await audioConfig(); if (!ac) throw new Error("This browser cannot encode the video's sound.");
-    var lib = await import("/buzzy/vendor/mp4-muxer/mp4-muxer.mjs"), writable = null, target, enc, images = {}, failure, finalized = false;
+    var lib = await import("/buzzy/vendor/mp4-muxer/mp4-muxer.mjs"), writable = null, target, enc, images = {}, failure, finalized = false, missing = 0;
     try {
       if (options.fileHandle) { writable = await options.fileHandle.createWritable(); target = new lib.FileSystemWritableFileStreamTarget(writable); }
       else target = new lib.ArrayBufferTarget();
@@ -289,8 +339,12 @@
         abort(signal); if (failure) throw failure; var time = k / fps;
         for (var j = 0; j < shots.length; j++) {
           var shot = shots[j], end = shot.end + (j === shots.length - 1 ? 0 : (shot.fade || 0));
-          if (shot.start <= time + 1 / fps && end > time && !attempted[shot.id]) { attempted[shot.id] = true; try { images[shot.id] = await picture(shot, signal); } catch (e) { abort(signal); } }
+          if (shot.start <= time + 1 / fps && end > time && !attempted[shot.id]) { attempted[shot.id] = true;
+            for (var go = 0; go < 2 && !images[shot.id]; go++) try { images[shot.id] = await picture(shot, signal); } catch (e) { abort(signal); }
+            if (!images[shot.id] || (shot.clip && shot.clip.url && !isFilm(images[shot.id]))) missing++;
+          }
           if (end <= time && images[shot.id]) { images[shot.id].close(); delete images[shot.id]; }
+          if (isFilm(images[shot.id])) { var spot = filmAt(images[shot.id], shot, time, j === shots.length - 1); if (spot.shown) await seekFilm(images[shot.id], spot.at, signal); }
         }
         drawFrame(ctx, t, images, time, vc.width, vc.height, { captions: false });
         var frame = new VideoFrame(canvas, { timestamp: Math.round(time * 1000000), duration: Math.round(1000000 / fps) });
@@ -299,12 +353,62 @@
       }
       report("finishing", 0); await enc.flush(); abort(signal); if (failure) throw failure; muxer.finalize();
       if (writable) await writable.close(); finalized = true; report("finishing", 1);
-      return { blob: writable ? undefined : new Blob([target.buffer], { type: "video/mp4" }), savedToFile: !!writable, width: vc.width, height: vc.height, codec: vc.codec, audioCodec: ac.codec };
+      return { blob: writable ? undefined : new Blob([target.buffer], { type: "video/mp4" }), savedToFile: !!writable, width: vc.width, height: vc.height, codec: vc.codec, audioCodec: ac.codec, missing: missing };
     } finally {
       if (enc && enc.state !== "closed") enc.close(); Object.keys(images).forEach(function (id) { images[id].close(); });
       if (writable && !finalized) { try { await writable.abort(); } catch (_) { /* not available here */ } }
     }
   }
+  // Owner, 26 December 2026: "why 0 videos in my beezilla history then?" The pieces of a book were in the Library and
+  // the finished film was not: it only existed while somebody watched it. So the page that is open when a book is
+  // finished makes the film (or the audiobook's one sound file) and puts it in the Library, once for each version.
+  var LIBRARY_BYTES = 24 * 1024 * 1024, KEEP_SECONDS = 180, keeping = {}, line = Promise.resolve();
+  function versionOf(t) {
+    var text = JSON.stringify([t.shots, t.voice, t.music, t.duration, window.BeeZillaMotion && window.BeeZillaMotion.FACE_SPEED]), h = 5381;
+    for (var i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+    return "v1-" + h.toString(36) + "-" + text.length.toString(36);
+  }
+  /** Is this book's film put in the Library by itself? Not a long one: the Library takes 25 MB a file. */
+  function keeps(t) { return !!t && !!t.complete && duration(t) > 0 && duration(t) <= KEEP_SECONDS; }
+  /** Resolves to "kept" when it was put there now, "there" when it already was, "" when this one can't be. One film at a time. */
+  function keep(book, t, say) {
+    if (!book || !keeps(t) || book.status !== "done") return Promise.resolve("");
+    var version = versionOf(t), mark = "bz_film_" + book.id + "_" + version;
+    if (book.film && book.film.version === version) return Promise.resolve("there");
+    if (keeping[book.id]) return keeping[book.id];
+    try { if (localStorage.getItem(mark)) return Promise.resolve(""); } catch (_) { /* storage blocked */ }
+    var alone = function () {
+      return navigator.locks && navigator.locks.request ? navigator.locks.request("bz-film", {}, function () { return make(book, t, version, mark, say); }) : make(book, t, version, mark, say);
+    };
+    var out = keeping[book.id] = line.then(alone).catch(function () { return ""; });
+    line = out;
+    return out.then(function (how) {
+      delete keeping[book.id];
+      if (how) book.film = { version: version };
+      return how;
+    });
+  }
+  async function make(book, t, version, mark, say) {
+    var sound = book.format === "audiobook", api = "/api/buzzy/video-books/" + encodeURIComponent(book.id);
+    // Another tab may have made it while this one waited.
+    var now = await fetch(api, { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : {}; });
+    if (!now.book || now.book.status !== "done") return "";
+    if (now.book.film && now.book.film.version === version) return "there";
+    var made = null, tell = function (p) { if (say) say("Putting the finished video in your Library… " + (p.phase === "pictures" ? Math.round(p.done * 100) + "%" : "")); };
+    for (var room = LIBRARY_BYTES; room > LIBRARY_BYTES / 2 && (!made || made.blob.size > LIBRARY_BYTES); room *= 0.7) made = sound ? await exportAudio(t, {}) : await exportMp4(t, { maxBytes: room, onProgress: tell });
+    // A film with a picture missing is not the finished one: the next visit tries again.
+    if (!made.blob || made.missing) return "";
+    if (made.blob.size > LIBRARY_BYTES) { try { localStorage.setItem(mark, "too big"); } catch (_) { /* storage blocked */ } return ""; }
+    var name = filename(t) + (sound ? made.type === "audio/mp4" ? ".m4a" : ".wav" : ".mp4");
+    var r = await fetch("/api/buzzy/assets", { method: "POST", credentials: "same-origin", body: made.blob,
+      headers: { "content-type": sound ? made.type : "video/mp4", "x-bz-path": encodeName("Finished books/" + name), "x-bz-note": sound ? "The finished audiobook" : "The finished video of the book" } });
+    var j = await r.json().catch(function () { return {}; });
+    if (!r.ok || !j.id) return "";
+    var noted = await fetch(api, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "film", asset: j.id, version: version }) });
+    return noted.ok ? "kept" : "";
+  }
+  // A header takes plain letters only.
+  function encodeName(name) { return name.normalize("NFKD").replace(/[\u2010-\u2015]/g, "-").replace(/[^\x20-\x7e]/g, "").replace(/\s+/g, " ").trim(); }
   // The player's own look: dark, square corners (the owner's design rules), its buttons styled here
   // so the page's own button style (and shapes.js, which reads a button's border once) never reaches them.
   var styled = false;
@@ -345,8 +449,19 @@
     function notify() { if (options.onState) options.onState({ playing: playing, time: now(), loading: loading, error: error }); }
     function fmt(n) { n = Math.floor(Math.max(0, n)); return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0"); }
     function stopSources() { sources.forEach(function (s) { try { s.stop(); } catch (_) { /* not available here */ } }); sources = []; }
+    // Real video runs along with the sound while it plays, and stands at the right moment when it doesn't.
+    function films(time) {
+      (timeline.shots || []).forEach(function (s, i) {
+        var v = images[s.id]; if (!isFilm(v)) return;
+        var spot = filmAt(v, s, time, i === timeline.shots.length - 1);
+        if (!spot.shown || !playing) { if (!v.paused) v.pause(); if (spot.shown && !v.seeking && Math.abs(v.currentTime - spot.at) > 0.05) v.currentTime = spot.at; return; }
+        if (v.paused) { v.playbackRate = spot.rate; v.currentTime = spot.at; var p = v.play(); if (p && p.catch) p.catch(function () { /* the next frame tries again */ }); }
+        else if (!v.seeking && Math.abs(v.currentTime - spot.at) > 0.3) v.currentTime = spot.at;
+      });
+    }
     function render() {
       if (!timeline || destroyed) return; var time = now(), end = duration(timeline);
+      films(time);
       drawFrame(canvas.getContext("2d"), timeline, images, time === end && end ? Math.max(0, end - 0.00001) : time, canvas.width, canvas.height, { captions: cc });
       clock.textContent = fmt(time) + " / " + fmt(end); if (scrub) { scrub.max = String(end); scrub.value = String(time); }
       playButton.textContent = playing ? "Pause" : audioOnly ? "Listen" : "Play"; if (ccButton) { ccButton.setAttribute("aria-pressed", String(cc)); ccButton.textContent = cc ? "CC on" : "CC off"; }
@@ -362,7 +477,7 @@
       Object.keys(wanted).forEach(function (id) {
         if (images[id] || pending[id] || failed[id]) return;
         var shot = wanted[id]; pending[id] = picture(shot).then(function (img) {
-          delete pending[id]; if (destroyed || !timeline || (timeline.shots || []).indexOf(shot) < 0 || shot.end + (shot.fade || 0) < now() - 10 || shot.start > now() + 40) img.close(); else images[id] = img;
+          delete pending[id]; if (destroyed || !timeline || (timeline.shots || []).indexOf(shot) < 0 || shot.end + (shot.fade || 0) < now() - 10 || shot.start > now() + 40) img.close(); else { images[id] = img; if (isFilm(img)) img.addEventListener("seeked", function () { if (!playing) render(); }); }
           render();
         }).catch(function () { delete pending[id]; failed[id] = true; render(); });
       });
@@ -416,5 +531,5 @@
     }
     return { play: play, pause: pause, seek: seek, refresh: refresh, setAudioOnly: setAudioOnly, destroy: function () { pause(); destroyed = true; Object.keys(images).forEach(function (id) { images[id].close(); }); if (audio) audio.close(); wrapper.remove(); }, get time() { return now(); }, get playing() { return playing; } };
   }
-  window.BeeZillaVideoBook = { mount: mount, load: load, vtt: vtt, drawFrame: drawFrame, exportAudio: exportAudio, exportMp4: exportMp4, filename: filename, levelled: levelled, audioEncoderFor: audioEncoderFor };
+  window.BeeZillaVideoBook = { mount: mount, load: load, vtt: vtt, drawFrame: drawFrame, exportAudio: exportAudio, exportMp4: exportMp4, keep: keep, keeps: keeps, versionOf: versionOf, bitrateFor: bitrateFor, filename: filename, levelled: levelled, audioEncoderFor: audioEncoderFor };
 })();

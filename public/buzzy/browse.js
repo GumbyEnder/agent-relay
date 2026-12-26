@@ -865,7 +865,7 @@
   // hard edges and are the same on every computer.
   var HIST_ICON = {
     chat: "kind-chat", plans: "calendar", email: "mail", writing: "kind-doc", research: "search", code: "code", pictures: "brush",
-    music: "kind-audio", money: "card", learning: "books", shopping: "cart", travel: "expert-travel", health: "heart", home: "home"
+    video: "kind-video", music: "kind-audio", money: "card", learning: "books", shopping: "cart", travel: "expert-travel", health: "heart", home: "home"
   };
   function paintHistCats(h) {
     var present = histPresent(h);

@@ -249,6 +249,10 @@ function sendJson(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
+let clipCount = 0;
+let refusals = 0;   // POST /refuse-pictures {"n": 3}: the next pictures are turned away with 402
+let unusable = { after: 0, n: 0 };   // POST /unusable-pictures {"after": 1, "n": 2}: then two scene pictures come back as words, no picture
+const clipAsked = new Map();
 const server = createServer((req, res) => {
   let raw = "";
   req.on("data", (c) => { raw += c; });
@@ -260,6 +264,20 @@ const server = createServer((req, res) => {
     if (req.method === "GET" && /\/probe-config$/.test(url)) return sendJson(res, 200, { videoBookStandin: true, delayMs: DELAY });
     let body = {};
     try { body = raw ? JSON.parse(raw) : {}; } catch { body = {}; }
+    if (req.method === "POST" && /\/refuse-pictures$/.test(url)) { refusals = Number(body.n) || 0; return sendJson(res, 200, { ok: true }); }
+    if (req.method === "POST" && /\/unusable-pictures$/.test(url)) { unusable = { after: Number(body.after) || 0, n: Number(body.n) || 0 }; return sendJson(res, 200, { ok: true }); }
+    if (refusals > 0 && req.method === "POST" && Array.isArray(body.modalities) && body.modalities.includes("image")) { refusals--; note({ kind: "refused-image" }); return sendJson(res, 402, { error: { message: "no credit" } }); }
+    // The maker of real video (clip.ts, the openrouter shape): a job, ready when it is asked about a second time.
+    const clip = /\/videos(?:\/([\w-]+)(\/content)?)?$/.exec(url);
+    if (clip && req.method === "POST") {
+      if (/FAILCLIP/.test(body.prompt || "")) { note({ kind: "clip", refused: true }); return sendJson(res, 403, { error: { message: "not this one" } }); }
+      const id = "job-" + (++clipCount);
+      clipAsked.set(id, 0);
+      note({ kind: "clip", id, seconds: body.duration, aspect: body.aspect_ratio, audio: body.generate_audio, firstFrame: (body.frame_images || []).length === 1 && /^data:image\//.test(body.frame_images[0].image_url.url), prompt: String(body.prompt || "").slice(0, 700) });
+      return sendJson(res, 200, { id, status: "pending" });
+    }
+    if (clip && clip[2]) { res.writeHead(200, { "content-type": "video/mp4" }); return res.end(Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypmp42"), Buffer.alloc(3000, clip[1].length), Buffer.from(clip[1])])); }
+    if (clip && clip[1]) { const seen = (clipAsked.get(clip[1]) ?? 0) + 1; clipAsked.set(clip[1], seen); return sendJson(res, 200, seen > 1 ? { id: clip[1], status: "completed" } : { id: clip[1], status: "in_progress" }); }
     if (req.method === "POST" && /\/music$/.test(url)) {
       const seconds = Math.max(3, Math.min(30, Number(body.seconds) || 10));
       note({ kind: "music", instrumental: body.instrumental === true, seconds: Number(body.seconds) || 0, prompt: String(body.prompt || "").slice(0, 200) });
@@ -276,6 +294,7 @@ const server = createServer((req, res) => {
         const prompt = msgs.map(textOf).join(" ");
         const sheetFor = (/^(?:Character|Reference) sheet for ([^,.\n]+)/.exec(prompt.trim()) || [])[1] || "";
         note({ kind: "image", n: pictureCount, refs, imageConfig: body.image_config || null, sheet: Boolean(sheetFor), sheetFor, scene: (/Scene: ([^.\n]+)/.exec(prompt) || [])[1] || "", prompt: prompt.slice(0, 300) });
+        if (!sheetFor && unusable.n > 0 && unusable.after-- <= 0) { unusable.n--; return sendJson(res, 200, { choices: [{ message: { role: "assistant", content: "I can't draw that." }, finish_reason: "stop" }] }); }
         const imageNumber = pictureCount;
         if (LARGE_PICTURE_PROBE) await new Promise(resolve => setTimeout(resolve, 20_000));
         return sendJson(res, 200, { choices: [{ message: { role: "assistant", content: "",

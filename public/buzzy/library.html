@@ -1584,6 +1584,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // name (3D models, plain uploads).
     function fwTypeOf(i) {
       if (i.kind === "graph") return "flows";
+      if (i.kind === "book") return i.sound ? "sound" : "videos";
       if (i.sheet) return "spreadsheets";
       if (i.kind === "image") return "images";
       if (i.kind === "video") return "videos";
@@ -1637,7 +1638,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       return hay.some((h) => h && String(h).toLowerCase().indexOf(q) !== -1);
     }
 
-    const FW_LABEL = { doc: "Document", audio: "Audio", image: "Picture", video: "Video", model: "3D model", file: "File", graph: "Board flow" };
+    const FW_LABEL = { doc: "Document", audio: "Audio", image: "Picture", video: "Video", model: "3D model", file: "File", graph: "Board flow", book: "Video" };
     // Line icons from the shared sprite (icons/bz-icons.svg), drawn in the colour of the text around them.
     function bzIco(id, px) {
       return '<svg class="bz-line-ico" viewBox="0 0 24 24" width="' + px + '" height="' + px + '" fill="none" stroke="currentColor" ' +
@@ -1692,8 +1693,27 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // graphsBody (CR-73): the owner's saved orchestration graphs — board flows
     // are graphs, not files, so they join the same newest-first list here and
     // get "Open in Orchestrate" on their card instead of a Download link.
-    function fwBuild(assetsBody, docsBody, graphsBody, companyJobs) {
+    // booksBody: finished audiobooks and video books. Owner, 26 December 2026: "libary only has audio": the pieces of a
+    // book were listed and the book was not. It is one card that plays in its own player, however long it is; once its
+    // film is a file here (videobook.js keep), the file is the card.
+    function fwBuild(assetsBody, docsBody, graphsBody, companyJobs, booksBody) {
       const items = [];
+      const files = new Set(((assetsBody && assetsBody.items) || []).map((a) => String(a && a.id)));
+      ((booksBody && booksBody.books) || []).forEach((b) => {
+        if (!b || !b.id || b.status !== "done" || (b.film && files.has(String(b.film.assetId)))) return;
+        items.push({
+          key: "b:" + b.id,
+          kind: "book",
+          jobId: null,
+          title: String(b.title || "").trim() || "Untitled audiobook",
+          sound: b.format === "audiobook",
+          seconds: Number(b.madeSeconds) || 0,
+          cover: String(b.cover || ""),
+          url: "/buzzy/video-book?id=" + encodeURIComponent(b.id),
+          status: "",
+          when: fwWhen(b.updatedAt),
+        });
+      });
       ((docsBody && docsBody.documents) || []).forEach((d) => {
         if (!d || !d.id) return;
         items.push({
@@ -1758,6 +1778,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function fwCard(i) {
       const src = escAttr(i.url || "");
       const preview =
+        i.kind === "book" ? (i.cover ? "<a href=\"" + src + "\" tabindex=\"-1\" aria-hidden=\"true\"><img class=\"bz-cut\" loading=\"lazy\" src=\"" + escAttr(i.cover) + "\" alt=\"\" /></a>"
+          : "<div class=\"fw-tile\" aria-hidden=\"true\">" + FW_ICON.audio + "</div>") :
         i.kind === "image" ? "<img class=\"bz-cut\" loading=\"lazy\" src=\"" + src + "\" alt=\"" + escAttr(i.title) + "\" />" :
         // The first frame shows before it plays (preload="none" left a black box).
         i.kind === "video" ? "<video data-bz-player playsinline preload=\"metadata\" src=\"" + src + (src.indexOf("#") < 0 ? "#t=0.1" : "") + "\"></video>" :
@@ -1767,7 +1789,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // the card's action opens the orchestration editor (see fwCard).
         i.kind === "graph" ? "<div class=\"fw-tile fw-doc\">" + escHtml((i.nodes || 0) + (i.nodes === 1 ? " step" : " steps")) + "</div>" :
         "<div class=\"fw-tile\" aria-hidden=\"true\">" + (FW_ICON[i.kind] || FW_ICON.file) + "</div>";
-      const bits = [FW_LABEL[i.kind] || "File"];
+      const bits = [i.kind === "book" && i.sound ? "Audiobook" : FW_LABEL[i.kind] || "File"];
+      if (i.seconds) bits.push(Math.floor(i.seconds / 60) + ":" + String(Math.round(i.seconds % 60)).padStart(2, "0"));
       if (i.kind === "doc" && FW_STATUS[i.status]) bits.push(FW_STATUS[i.status]);
       if (i.when) bits.push(fwDate(i.when));
       const keep = i.jobId
@@ -1779,6 +1802,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // CR-73: graphs are opened in the orchestration editor, never downloaded —
         // there is no file to hand over, and ?graph= is that page's boot param.
         ? "<button type=\"button\" class=\"secondary fw-flow\" data-key=\"" + escAttr(i.key) + "\">Open in Orchestrate</button>"
+        : i.kind === "book"
+        ? "<a class=\"btn-secondary\" data-bz-icon=\"" + (i.sound ? "speaker" : "play") + "\" href=\"" + src + "\">" + (i.sound ? "Listen" : "Watch") + "</a>"
         : "<a class=\"fw-dl btn-secondary\" href=\"" + src + "\" download=\"" + escAttr(i.fileName || i.title) + "\">Download</a>";
       return "<article class=\"fw-card kind-" + i.kind + (fwFocused(i) ? " fw-focus" : "") + "\">" +
           "<div class=\"fw-preview\">" + preview + "</div>" +
@@ -1961,10 +1986,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // and the Board-flows chip stays hidden at zero count.
         settle(get("/api/buzzy/graphs?limit=200")),
         companyJobs,
+        settle(get("/api/buzzy/video-books")),
       ]).then((r) => {
         const host = document.getElementById("finishedWork");
         if (!host) return; // navigated away before the lists arrived
-        const assets = r[0], docs = r[1], graphs = r[2], jobs = r[3];
+        const assets = r[0], docs = r[1], graphs = r[2], jobs = r[3], books = r[4];
         if (!assets.ok && !docs.ok) {
           host.innerHTML = "<p class=\"muted\">" + (assets.e === 401 || docs.e === 401
             ? "Sign in to see what BeeZilla finished for you."
@@ -1972,10 +1998,29 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           return;
         }
         const scopeLost = !!(co && !jobs);
-        fwItems = fwBuild(assets.ok ? assets.v : null, docs.ok ? docs.v : null, graphs.ok ? graphs.v : null, scopeLost ? null : jobs);
+        fwItems = fwBuild(assets.ok ? assets.v : null, docs.ok ? docs.v : null, graphs.ok ? graphs.v : null, scopeLost ? null : jobs, books.ok ? books.v : null);
         fwLoaded = true; // fwApplyQuery may render the list from now on
         renderFinished(host, fwItems, scopeLost ? "Showing work from all your companies." : "");
+        fwMakeFilms(co, (books.ok && books.v.books) || []);
       });
+    }
+
+    // A book that was finished while no page was open has no film here yet: this page makes it from its pictures and
+    // voices (videobook.js keep), the newest three, one after the other. Owner, 26 December 2026: "libary only has audio".
+    let fwFilmsTried = false;
+    async function fwMakeFilms(co, all) {
+      const books = all.filter((b) => b.status === "done" && !b.film && b.madeSeconds > 0 && b.madeSeconds <= 175).slice(0, 3);
+      if (fwFilmsTried || !books.length) return;
+      fwFilmsTried = true;
+      try {
+        for (const src of ["/buzzy/videobook-motion.js", "/buzzy/videobook.js"]) {
+          await new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+        }
+        for (const b of books) {
+          const t = await BeeZillaVideoBook.load("/api/buzzy/video-books/" + encodeURIComponent(b.id) + "/timeline");
+          if ((await BeeZillaVideoBook.keep(b, t)) === "kept") loadFinishedWork(co);
+        }
+      } catch (_) { /* the book's own page and Talk try again */ }
     }
 
     // "Keep working on it": the conversation that made this piece, opened in
