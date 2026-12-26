@@ -1,0 +1,83 @@
+# On the beat: BeeZilla counts out loud in exact time
+
+Say "guide me through box breathing" and BeeZilla does it by voice: *in, two, three, four, hold, two, three,
+four, out, two, three, four, hold, two, three, four*, every count on its second, round after round, until
+you say stop. Nothing is written but one line without a number. With Live voice on you can talk the whole
+time ([LIVE-VOICE.md](LIVE-VOICE.md)).
+
+## The test it has to pass
+
+Decided 2026-12-26: perfect box breathing, by voice, at least four rounds. After one spoken sentence and no
+press of anything:
+
+1. Every word is there, in order, for four rounds and more.
+2. Every word is heard within 20 ms of its second, the last as well as the first. People notice about 25.
+3. There is no gap, not between the parts and not between the rounds.
+4. No count is written.
+5. Breathing into the microphone, a cough, "mm-hm" and counting along change nothing.
+6. "Slower" and "make it five" are done on the beat; a question is answered and the count comes back on
+   its old beat; "stop" is silence.
+7. A page that hangs, a tab in the background and a lost connection change nothing.
+
+`scripts/probe-box-breathing.mjs` runs exactly this against the built server in a real browser, records what
+the page plays, and measures the recording. `scripts/test-on-the-beat.ts` holds the rules.
+
+## Why the voice model doesn't do it
+
+None can be trusted with time. On [Game-Time](https://arxiv.org/html/2509.26388v1) (2025) spoken models
+fail at tempo and timed answers that people find easy, and no published run of any of them holds 64 counts
+on the second. Ours, `gpt-audio-mini`, also stops after 400 tokens. So the voice says the words, and a
+clock says when. Every spoken turn is told so (`NEVER_COUNT_YOURSELF`): it offers to lead, it never counts.
+
+## How it works
+
+| Step | Where |
+|---|---|
+| Is this asking to be paced? Which pattern, how many counts, how fast, how long | `src/lib/buzzy/onBeat.ts` (`beatAsk`), before any AI is asked |
+| BeeZilla's voice says each part once, as one phrase; bad takes are said again; good ones are kept | `src/lib/buzzy/beatVoice.ts` |
+| The phrase is cut into words, evened in loudness, and each word's moment is found | `src/lib/buzzy/beatCut.ts` |
+| The page gets the words in one `beat` event of the turn's stream and hands them to the sound card more than a minute ahead | `public/buzzy/on-the-beat.js` |
+| What is said meanwhile: a breath, a control word, or something to answer | `command` there, and `counting` in `public/buzzy/live-voice.js` |
+
+**A word is heard later than it starts.** "Four" opens with a long *f*; put its first sample on the beat and it
+sounds late. The rule is Marcus's (1981): 0.65 of the way from the first sound to the vowel, plus a quarter
+of the rest. On the nine digits that Morton, Marcus and Frankish had people line up by ear
+([1976, figure 1](https://johnmorton.co.uk/wp-content/uploads/2014/11/1976-p-centres.pdf)) it is right to about
+10 ms, where the start of the sound and the start of the vowel miss by up to 80. People notice about 25 ms at
+one beat a second ([Friberg and Sundberg, 1995](https://www.diva-portal.org/smash/get/diva2%3A1246561/FULLTEXT01.pdf)).
+
+**The sound card owns the time.** Each word gets its exact moment, `start + n beats`, never "a second after the
+last one", so nothing adds up. Timers on the page only top up the next minute; they can be late by a lot
+and nobody hears it. A change takes back the words that have not begun and lays them out anew from a beat of
+the old grid.
+
+**The beat never waits.** While BeeZilla answers a question the count is silent but goes on, and is back at the
+start of the next part. A voice in the microphone turns the count down; a breath doesn't, because it does not
+repeat itself 75 to 400 times a second the way a voice does. A long sound with no voice in it isn't even sent
+to the transcriber.
+
+## What people can say
+
+- **Patterns:** box (also square, tactical, combat), 4-7-8, triangle, even or coherent breathing, their own
+  ("in for four, hold for two, out for six"), and plain counting up or down to sixty.
+- **How long:** a number of rounds or minutes; with none it goes on until they stop it, ten minutes at most.
+- **While it counts:** stop, slower, faster, last round, two more, keep going, make it five. Anything else is an
+  ordinary turn, told that it is in the middle of a session.
+- **After it:** "again", "start again but slower". And "yes" to BeeZilla's own offer.
+
+"What is box breathing?" and "write a box breathing script" are ordinary turns.
+
+## Good to know
+
+- Works without Live voice too: asked in dictation or in writing, it speaks, and Pause, Interrupt or End voice stops it.
+- A phone's screen stays on while it counts. If a call or a lock stops the sound for more than a second, that round
+  starts again from its top.
+- The words are kept in the server's memory. After a restart the first person waits for them behind the opening
+  line (two to four calls to the voice, less than a cent); after that it starts at once and costs nothing.
+- English only so far: the words of the patterns are in `onBeat.ts`.
+- Not a medical device. The opening line asks nothing of anybody; whoever feels dizzy says stop, or says so and is answered.
+
+## Not proven here
+
+The stand-in voice of the probe is made of tones. How well the real voice model speaks single words apart, and how
+a real room sounds with a loudspeaker counting into the microphone, shows only on the live site.

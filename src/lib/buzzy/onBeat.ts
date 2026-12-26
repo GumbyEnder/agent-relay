@@ -1,0 +1,290 @@
+/**
+ * On the beat: BeeZilla counts out loud in exact time (docs/beezilla/ON-THE-BEAT.md).
+ *
+ * No voice model can be trusted to keep time by itself: it says "in, two, three, four" as fast as it
+ * likes. So a turn that asks to be paced is not left to it. This file reads what was asked (which
+ * pattern, how many counts, how fast, how long) and answers with a plan; beatVoice.ts has BeeZilla's
+ * own voice say the words, and the page (public/buzzy/on-the-beat.js) puts each word on its beat by
+ * the sound card's clock while the microphone stays open.
+ *
+ * Words only: no network, no page, no clock.
+ */
+
+export interface BeatPlan {
+  kind: "breathing" | "count";
+  /** What it is called, as said and written: "Box breathing". */
+  name: string;
+  /** Seconds from one word to the next. */
+  beat: number;
+  /** One round: its parts, each with one word for every beat. */
+  parts: string[][];
+  /** null: it goes on until they say stop (the page ends it after LONGEST_SECONDS). */
+  rounds: number | null;
+  /** Said before the first beat. */
+  lead: string;
+  /** Said on the beat after the last one, or "" for nothing. */
+  end: string;
+}
+
+/** What the page says about a session that is on, or has just ended, with the next thing they say. */
+export interface BeatNow {
+  on: boolean;
+  /** The plan the page was given for it. */
+  plan: BeatPlan;
+  /** Whole rounds done. */
+  rounds: number;
+  seconds: number;
+  /** Seconds a count: they may have asked for slower since. */
+  beat: number;
+}
+
+/** A session nobody ends is ended after ten minutes. */
+export const LONGEST_SECONDS = 600;
+const FASTEST = 0.6, SLOWEST = 2, MOST_COUNTS = 12, HIGHEST = 60;
+
+const ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen",
+  "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+const TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty"];
+export function numberWord(n: number): string {
+  if (n < 20) return ONES[n]!;
+  return n % 10 ? `${TENS[Math.floor(n / 10)]}-${ONES[n % 10]}` : TENS[n / 10]!;
+}
+
+/** Their words, lower case, with every spoken number up to ninety-nine as digits: "four seven eight" is "4 7 8". */
+export function plain(message: string): string {
+  let t = ` ${String(message ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/(\d)\s*[-–—x×/]\s*(?=\d)/g, "$1 ").replace(/(\d)(?:\s+by\s+)(?=\d)/g, "$1 ").replace(/[^\p{L}\p{N}'.? ]+/gu, " ")} `;
+  t = t.replace(/\.(?!\d)/g, " ").replace(/\?/g, " ? ");
+  const units = ONES.slice(1, 10).join("|"), tens = TENS.slice(2).concat("seventy", "eighty", "ninety");
+  t = t.replace(new RegExp(`\\b(${tens.join("|")}) (${units})\\b`, "g"), (_, a: string, b: string) => String((tens.indexOf(a) + 2) * 10 + ONES.indexOf(b)));
+  t = t.replace(new RegExp(`\\b(${tens.join("|")})\\b`, "g"), (a) => String((tens.indexOf(a) + 2) * 10));
+  t = t.replace(new RegExp(`\\b(${ONES.slice(1).join("|")})\\b`, "g"), (a) => String(ONES.indexOf(a)));
+  return t.replace(/\s+/g, " ").trim();
+}
+
+// ── What is asked for ───────────────────────────────────────────────────────
+
+/** "box breathing", and what a transcriber makes of it ("box breeding", "boxed breath"). */
+const BREATHING = String.raw`br(?:ea|ee)(?:th(?:e|s|ing|ings|work)?|ding)`;
+const BOX = new RegExp(String.raw`\b(?:box(?:ed|es)?|square|4 square|tactical|combat|navy seals?|4 4 4 4|4 4) ${BREATHING}\b|\bbreathe? (?:in )?(?:a |the )?(?:box|square)\b|\b4 4 4 4\b`);
+const PATTERNS: Array<{ is: RegExp; name: string; parts: Array<[string, number]>; beat?: number; rounds?: number }> = [
+  { is: BOX, name: "Box breathing", parts: [["in", 4], ["hold", 4], ["out", 4], ["hold", 4]] },
+  { is: new RegExp(String.raw`\b4 7 8\b|\b478\b|\brelaxing breath\b`), name: "Four seven eight breathing", parts: [["in", 4], ["hold", 7], ["out", 8]], rounds: 4 },
+  { is: new RegExp(String.raw`\btriangle ${BREATHING}\b`), name: "Triangle breathing", parts: [["in", 4], ["hold", 4], ["out", 4]] },
+  { is: new RegExp(String.raw`\b(?:coheren(?:t|ce)|resonan(?:t|ce)|equal|even|balanced) ${BREATHING}\b`), name: "Even breathing", parts: [["in", 5], ["out", 5]] },
+];
+const ANY_BREATHING = new RegExp(String.raw`\b${BREATHING} (?:exercises?|sessions?|practice|routine|techniques?|drills?|training|with me|together|for me)\b|\bbreathe with me\b|\bhelp me (?:to )?(?:breathe|calm down|slow down my breath(?:ing)?)\b|\b(?:pace|guide|lead|coach|count|time) my breath(?:s|ing)?\b`);
+
+/** Asking to be led, not told: a verb of doing it now, or the name and little else. */
+const LEAD = /\b(?:guide|lead|walk|take|coach|talk|count|pace|run|start|begin|do|does|doing|try|practi[cs]e|let's|lets|let us|give|go|ready|help|time|with me|together|train(?:ing)?|session|again|now|please)\b/;
+/** They want something written, made or arranged about it, not to breathe. */
+const MADE = /\b(?:write|draft|compose|songs?|music|track|lyrics|videos?|animations?|gifs?|images?|pictures?|posters?|infographics?|diagrams?|charts?|apps?|websites?|web page|pages?|documents?|docs?|pdfs?|flyers?|brochures?|articles?|essays?|blog|posts?|scripts?|lists?|cards?|remind(?:er)?s?|schedul(?:e|ed|ing)|calendar|planner|every (?:day|morning|night|evening|week|monday)|tomorrow|story|stories|book|audiobook|recipe|email|slides?|presentation|research|look up|search)\b/;
+/** Questions about it, and talk about having done it. */
+const ABOUT = /^(?:hey |hi |okay |ok |so |and |but |well |um |uh |beezilla )*(?:what|what's|whats|why|who|when|where|which|how (?!about)|is|isn't|are|does|did|do you know|do you think|tell me|explain|describe|define|i (?:did|tried|used|do|have|love|like|hate|heard|read|was|am|usually|always|already)|my|it|that|this|they|we did|we were|don't|do not|never|no )\b/;
+const ABOUT_BUT_LEAD = /\b(?:guide|lead|walk|take|coach|count|pace) (?:me|us)\b|\b(?:do|try|start) (?:it|this|that|one|some|a round|box)?.{0,24}\b(?:with me|together|now)\b/;
+
+const STOP_TALK = /\b(?:don't|do not|stop|without|no more|instead of) (?:the |doing |do |counting |any )*(?:box|breath|count)/;
+
+function partsOf(list: Array<[string, number]>): string[][] {
+  return list.map(([say, counts]) => [say, ...Array.from({ length: counts - 1 }, (_, i) => numberWord(i + 2))]);
+}
+const COUNTING = "Counting", TOGETHER = "Breathing together";
+const secondsOf = (parts: string[][], beat: number): number => parts.reduce((n, p) => n + p.length, 0) * beat;
+
+/** "in for 4, hold for 4, out for 6, hold for 2": the pattern they spell out themselves. */
+function spelledOut(t: string): Array<[string, number]> | null {
+  const out: Array<[string, number]> = [];
+  const re = /\b(breathe in|breath in|inhale|in|hold(?: it| your breath)?|pause|breathe out|breath out|exhale|out)\b(?: (?:for|to|a|the|count|counts|of|slowly|deeply|through|your|nose|mouth|and|then|again)){0,6} (\d+)\b/g;
+  for (const m of t.matchAll(re)) {
+    const n = Number(m[2]);
+    if (n < 1 || n > MOST_COUNTS) return null;
+    const say = /hold|pause/.test(m[1]!) ? "hold" : /out|exhale/.test(m[1]!) ? "out" : "in";
+    // Said again from the top ("… and then in for 4 again"): one round is what comes before.
+    if (out.length > 1 && say === out[0]![0]) break;
+    out.push([say, n]);
+  }
+  const has = (w: string) => out.some(([s]) => s === w);
+  return out.length >= 2 && has("in") && has("out") ? out : null;
+}
+
+function howLong(t: string, parts: string[][], beat: number, usual: number | null): number | null {
+  const most = Math.max(1, Math.floor(LONGEST_SECONDS / secondsOf(parts, beat)));
+  if (/\b(?:until|till|til) i (?:say|tell)|\bkeep (?:going|it going)\b|\bnon ?stop\b|\bcontinuous(?:ly)?\b|\bongoing\b|\bon going\b|\bforever\b/.test(t)) return null;
+  const n = t.match(/(\bat least |\bminimum (?:of )?|\bor more\b)?(?:\b)(\d+)( or more)? (?:full |complete |more |whole )?(?:rounds?|times|cycles?|sets?|reps?|breaths|boxes)\b/);
+  // "At least four rounds" has no end in it: it goes on, and four is no reason to stop.
+  if (n) return n[1] || n[3] ? null : Math.min(most, Math.max(1, Number(n[2])));
+  const one = t.match(/\b(?:a|1|just 1|one) (?:single |quick |full )?round\b/);
+  if (one) return 1;
+  const m = t.match(/\bfor (?:about |around )?(?:(\d+)|a|half a|a couple of|a few) (minutes?|mins?)\b/);
+  if (m) {
+    const minutes = m[1] ? Number(m[1]) : /half/.test(m[0]) ? 0.5 : /couple/.test(m[0]) ? 2 : /few/.test(m[0]) ? 3 : 1;
+    return Math.min(most, Math.max(1, Math.round((minutes * 60) / secondsOf(parts, beat))));
+  }
+  return usual;
+}
+
+/** Seconds a count: a second, unless they ask for slower or faster. */
+function howFast(t: string, usual = 1): number {
+  const s = t.match(/\b(\d+(?:\.\d+)?|half a|a half) seconds? (?:per|a|for each|for every|between) (?:count|beat|number|each)/);
+  if (s) return clampBeat(/half/.test(s[1]!) ? 0.5 : Number(s[1]));
+  if (/\b(?:slow(?:ly|er)?|gentle|gently)\b/.test(t)) return usual * 1.25;
+  if (/\b(?:fast(?:er)?|quick(?:er)?)\b/.test(t)) return usual * 0.8;
+  return usual;
+}
+const clampBeat = (b: number): number => Math.min(SLOWEST, Math.max(FASTEST, b));
+
+/** "five seconds each", "count to six on every side": the same number for every part. */
+function everyPart(t: string): number | null {
+  const m = t.match(/\b(\d+) (?:seconds?|counts?|beats?)(?: (?:each|on|per|a|for|every|instead|long|side|part|phase)\b|$)/) ??
+    t.match(/\b(?:make it|do it|go(?: up| down)? to|change (?:it )?to|try|use|counts? (?:of|to)|up to|down to) (\d+)(?: (?:seconds?|counts?|instead|now|each|please|on|per|a|every|for)\b|$)/);
+  const n = m ? Number(m[1]) : 0;
+  return n >= 2 && n <= MOST_COUNTS ? n : null;
+}
+
+const READY = "Ready? Here we go.", ENDING = "And breathe normally. Well done.";
+const leadFor = (name: string): string => (name === COUNTING ? READY : `${name}. Sit easy, drop your shoulders, and let your breath out.`);
+
+function breathing(name: string, list: Array<[string, number]>, t: string, rounds: number | null, beat = 1): BeatPlan {
+  const parts = partsOf(list), pace = clampBeat(howFast(t, beat));
+  return {
+    kind: "breathing", name, beat: pace, parts, rounds: howLong(t, parts, pace, rounds),
+    lead: leadFor(name),
+    end: ENDING,
+  };
+}
+
+function counting(t: string): BeatPlan | null {
+  // "Count me down from 10", "count to twenty with me", "count out 30 seconds". Never "count the words" or "count on me".
+  const m = /\bcount(?:ing)?\b(?: (?:me|with me|for me|us|out|loud|aloud|slowly|quickly|up|down|back|backwards?|off|it|a|the|please|numbers?|seconds?))*(?: (from) (\d+)(?: (?:down |up )?to (\d+))?| (?:to|till|until|up to) (\d+)| (\d+) seconds?\b)/.exec(t);
+  if (!m) return null;
+  const downward = /\bcount(?:ing)?\b.{0,24}\b(?:down|backwards?)\b/.test(t);
+  let from = m[1] ? Number(m[2]) : downward ? Number(m[4] ?? m[5]) : 1;
+  let to = m[1] ? (m[3] !== undefined ? Number(m[3]) : downward ? 1 : NaN) : downward ? 1 : Number(m[4] ?? m[5]);
+  if (/\bto (?:0|zero)\b/.test(t) && downward) to = 1;
+  if (![from, to].every((n) => Number.isInteger(n) && n >= 1 && n <= HIGHEST) || from === to) return null;
+  if (downward && from < to) [from, to] = [to, from];
+  const words: string[] = [];
+  for (let n = from; from < to ? n <= to : n >= to; n += from < to ? 1 : -1) words.push(numberWord(n));
+  // Fives are one breath of the voice each, so a long count sounds like a person's.
+  const parts: string[][] = [];
+  for (let i = 0; i < words.length; i += 5) parts.push(words.slice(i, i + 5));
+  return { kind: "count", name: COUNTING, beat: clampBeat(howFast(t)), parts, rounds: 1, lead: READY, end: "" };
+}
+
+/** They ask for the pattern that is on, or was a moment ago, to be different or to come again. */
+function changed(t: string, now: BeatNow): BeatPlan | null {
+  const before = now.plan;
+  if (t.split(" ").length > 14) return null;
+  const again = /\b(?:again|1 more time|once more|another (?:1|round)|keep going|go on|continue|carry on|resume|restart|start (?:over|again|it)|back to (?:it|the)|more)\b/.test(t);
+  const lead = now.on ? "" : before.lead || leadFor(before.name);
+  if (before.kind === "count") return !now.on && again ? { ...before, beat: clampBeat(howFast(t, before.beat)), lead } : null;
+  const same = everyPart(t), own = spelledOut(t);
+  const beat = clampBeat(howFast(t, now.beat || before.beat));
+  if (!own && !same && !(again && !now.on)) return null;
+  const list = own ?? before.parts.map((p): [string, number] => [p[0]!, same ?? p.length]);
+  const parts = partsOf(list);
+  return { ...before, beat, parts, rounds: howLong(t, parts, beat, before.rounds), lead };
+}
+
+function planFor(t: string, now: BeatNow | null, sure = false): BeatPlan | null {
+  const long = t.split(" ").length;
+  if (long > 60) return null;
+  if (now) {
+    const c = changed(t, now);
+    if (c) return c;
+  }
+  const made = MADE.test(t) && !/\b(?:guide|lead|walk|coach) (?:me|us)\b/.test(t);
+  if (STOP_TALK.test(t)) return null;
+  const count = made ? null : counting(t);
+  if (count && !new RegExp(BREATHING).test(t)) return count;
+  const own = spelledOut(t);
+  const pattern = PATTERNS.find((p) => p.is.test(t));
+  const named = !!pattern || ANY_BREATHING.test(t);
+  if (!named && !(own && (LEAD.test(t) || new RegExp(BREATHING).test(t)))) return null;
+  if (made) return null;
+  if (!sure) {
+    if ((ABOUT.test(t) || /\?$/.test(t) && /^(?:what|why|how|is|are|does|who|when|where)\b/.test(t)) && !ABOUT_BUT_LEAD.test(t)) return null;
+    // The name alone is an order ("box breathing, four rounds"); in a longer sentence somebody has to be asked to do it.
+    if (!LEAD.test(t) && !own && long > 9) return null;
+  }
+  const base = pattern ?? PATTERNS[0]!;
+  const every = everyPart(t);
+  const list: Array<[string, number]> = own ?? base.parts.map(([say, n]) => [say, every && base === PATTERNS[0] ? every : n]);
+  return breathing(own && !pattern ? TOGETHER : base.name, list, t, base.rounds ?? null, base.beat);
+}
+
+/** "Shall I lead you through box breathing?" "Yes please." The last reply asked, and they said yes. */
+const YES = /^(?:(?:oh |um |uh |well |okay |ok )*)(?:yes|yeah|yep|yup|sure|ok|okay|please|please do|go ahead|let's do (?:it|that)|let's go|do it|sounds good|absolutely|definitely|of course|i'd like that|i would|ready|i'm ready|start|go)\b/;
+const OFFER = /(?:shall|should|can|could|may) (?:i|we)\b|would you like|do you want|want (?:me )?to|let's|ready to|how about|we (?:can|could)|i (?:can|could)/;
+
+/**
+ * The plan a message asks for, or null when it asks for none. `now`: the session that is on or has just
+ * ended; `lastReply`: what BeeZilla said before this, for a yes to its own offer.
+ */
+export function beatAsk(message: string, opts: { now?: BeatNow | null; lastReply?: string } = {}): BeatPlan | null {
+  const t = plain(message);
+  if (!t) return null;
+  const direct = planFor(t, opts.now ?? null);
+  if (direct) return direct;
+  const reply = plain(opts.lastReply ?? "");
+  if (reply && YES.test(t) && t.split(" ").length <= 12) {
+    // The offer is the last thing it said: the last 40 words are enough, and older ones are not an offer any more.
+    const tail = reply.split(" ").slice(-40).join(" ");
+    if (OFFER.test(tail) && (PATTERNS.some((p) => p.is.test(tail)) || ANY_BREATHING.test(tail) || /\bcount(?:ing)? (?:\w+ ){0,3}(?:down|to \d)/.test(tail))) {
+      const offered = planFor(tail, null, true);
+      if (offered) return { ...offered, rounds: howLong(t, offered.parts, offered.beat, offered.rounds) };
+    }
+  }
+  return null;
+}
+
+/** BeeZilla said it is starting one ("Let's do box breathing together."): then it has to happen. */
+export function beatPromised(reply: string): BeatPlan | null {
+  const raw = String(reply ?? "").trim();
+  if (!raw || /\?["'”’)]*$/.test(raw)) return null;
+  const t = plain(raw).split(" ").slice(-30).join(" ");
+  if (!/\b(?:let's (?:do|start|begin|try|breathe)|here we go|i'll (?:guide|lead|count|pace|walk)|we'll (?:do|start|begin)|starting now|follow my (?:voice|count))\b/.test(t)) return null;
+  if (!PATTERNS.some((p) => p.is.test(t)) && !ANY_BREATHING.test(t)) return null;
+  return planFor(t, null, true);
+}
+
+/** What stands in the conversation for a session. No count and no number is ever written. */
+export function beatWritten(plan: BeatPlan): string {
+  return plan.kind === "count"
+    ? "Counting out loud. Say “stop” any time."
+    : `${plan.name}, out loud. Say “stop”, “slower” or “faster” any time.`;
+}
+
+/** Told to the AI that answers when they say something else while it counts, or right after. */
+export function beatNote(now: BeatNow | null | undefined): string {
+  if (!now) return "";
+  const { name } = now.plan;
+  const done = `${now.rounds} full round${now.rounds === 1 ? "" : "s"} done, ${Math.round(now.seconds)} seconds so far`;
+  return now.on
+    ? `YOU ARE LEADING ${name.toUpperCase()} RIGHT NOW (${done}). The counting is done for you, exactly on time; it goes quiet while you speak and comes ` +
+      "back on the beat by itself. Answer what they said in one short sentence, calmly, and stop there: never count, never start or end the exercise yourself."
+    : `You have just led ${name.toLowerCase()} with them (${done}); it is over now.`;
+}
+
+/** The rule every spoken turn gets: a voice can't keep time, so it never tries. */
+export const NEVER_COUNT_YOURSELF =
+  "KEEPING TIME: you can't time your own voice, so never count out seconds, breaths or repetitions yourself. When being paced would help them " +
+  "(breathing, calming down, counting), offer it in one sentence, for example \"Shall I lead you through box breathing?\". When they say yes it starts by itself, exactly on the second.";
+
+const NAMES = new Set([...PATTERNS.map((p) => p.name), COUNTING, TOGETHER]);
+const WORDS = new Set(["in", "hold", "out", ...Array.from({ length: HIGHEST }, (_, i) => numberWord(i + 1))]);
+
+/** What the page sends back about a session (BeatNow), or null. Only our own names and words get through. */
+export function readBeatNow(raw: unknown): BeatNow | null {
+  const r = raw as { on?: unknown; plan?: Partial<BeatPlan>; rounds?: unknown; seconds?: unknown; beat?: unknown } | null;
+  const p = r && typeof r === "object" ? r.plan : null;
+  if (!r || !p || typeof p !== "object" || typeof p.name !== "string" || !NAMES.has(p.name)) return null;
+  const parts = p.parts;
+  if (!Array.isArray(parts) || !parts.length || parts.length > 12) return null;
+  if (!parts.every((x) => Array.isArray(x) && x.length > 0 && x.length <= MOST_COUNTS && x.every((w) => typeof w === "string" && WORDS.has(w)))) return null;
+  const number = (v: unknown, most: number): number => Math.min(most, Math.max(0, Number(v) || 0));
+  const kind = p.name === COUNTING ? "count" : "breathing";
+  return {
+    on: r.on === true, rounds: Math.floor(number(r.rounds, 1000)), seconds: number(r.seconds, 3600), beat: clampBeat(Number(r.beat) || 1),
+    plan: { kind, name: p.name, beat: clampBeat(Number(p.beat) || 1), parts, rounds: p.rounds == null ? null : Math.max(1, Math.floor(number(p.rounds, 1000))), lead: "", end: kind === "count" ? "" : ENDING },
+  };
+}
