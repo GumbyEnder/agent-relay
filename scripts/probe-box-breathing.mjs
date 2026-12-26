@@ -479,7 +479,7 @@ async function changes(cookie) {
   await p.say("Tell me what box breathing does, then guide me through it.");
   await until("the answer first", async () => (await p.live())?.playing, 10000);
   assert.equal(await p.beat(), null, "first the answer");
-  assert.match(answers().at(-1).messages.map((m) => m.content).join("\n"), /They also ask for box breathing/);
+  assert.match(answers().at(-1).messages.map((m) => m.content).join("\n"), /They also ask for box breathing\. You don't do that part/);
   await until("the count after the answer", async () => (await p.beat())?.count >= 0, 20000);
   ok("“tell me what it does, then guide me through it” is answered, and then it counts");
   // Not well, in words that are on no list: an AI hears it, the count ends, and BeeZilla answers.

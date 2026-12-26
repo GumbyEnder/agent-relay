@@ -144,7 +144,7 @@ import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honc
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
 import { readAloud, type Readout } from "./voiceReadout";
 import { liveVoiceNote } from "./liveVoice";
-import { beatAfter, beatAfterNote, beatAsk, BEAT_CARE, BEAT_UNSURE, beatDeclined, beatDoubt, beatEnds, beatNote, beatPromised, beatWritten, mayBeUnwell, NEVER_COUNT_YOURSELF, onlyScared, toldOfThem, unwell, type BeatNow, type BeatPlan } from "./onBeat";
+import { beatAfter, beatAfterNote, beatAsk, BEAT_CARE, BEAT_UNSURE, beatDoubt, beatEnds, beatNote, beatPromised, beatWritten, mayBeUnwell, NEVER_COUNT_YOURSELF, onlyScared, toldOfThem, unwell, UNWELL_NOTE, type BeatNow, type BeatPlan } from "./onBeat";
 import { breathingIsFine } from "./beatCare";
 import { beatSet, type BeatEvent } from "./beatVoice";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
@@ -952,7 +952,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         // While it counts, whatever they say is heard with one more ear: somebody who isn't well is not counted for any longer.
         const over = req.onBeat && req.beatNow?.on ? mayBreathe(req).then((fine) => { if (!(fine ?? !mayBeUnwell(req.message))) req.onBeat!({ stop: true }); }) : null;
         const res = await chatLoopTurn(req, trace, next);
-        if (next.count && res.ok && !res.cut && !beatDeclined(res.reply)) await next.count();
+        if (next.count && res.ok && !res.cut) await next.count();
         await over;
         if (req.beatNow?.on && beatEnds(res.reply)) req.onBeat?.({ stop: true });
         // Closed here, not inside the turn: EVERY exit of the turn body lands on this line —
@@ -3959,8 +3959,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: { count?: 
     messages[0] = { role: "system", content: String(messages[0]!.content) + "\n\n" + goReminder(surface === "voice", printWanted) };
   }
   if (req.live) afterNotes.push(liveVoiceNote(req.live.heard));
-  if (req.onBeat && (surface === "voice" || breathing || beatAsked || req.beatNow)) {
-    afterNotes.push([beatNote(req.beatNow), beatAfterNote(breathing, message), beatAsked && !beat ? ((await mayBreathe(req)) === false ? BEAT_CARE : BEAT_UNSURE) : "", surface === "voice" ? NEVER_COUNT_YOURSELF : ""].filter(Boolean).join("\n"));
+  const ill = unwell(message) ? UNWELL_NOTE : "";
+  if (req.onBeat && (surface === "voice" || breathing || beatAsked || req.beatNow || ill)) {
+    afterNotes.push([beatNote(req.beatNow), beatAfterNote(breathing, message), beatAsked && !beat ? ((await mayBreathe(req)) === false ? BEAT_CARE : BEAT_UNSURE) : "", ill, surface === "voice" ? NEVER_COUNT_YOURSELF : ""].filter(Boolean).join("\n"));
   }
   if (afterNotes.length) messages.push({ role: "system", content: afterNotes.join("\n\n") });
   // CR-63 (#741): the prompt version — a HASH of the instructions exactly as they are about
@@ -4277,7 +4278,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: { count?: 
       }
       // It said that it is starting one ("Let's do box breathing together."), so it does, right after these words. Never for
       // somebody who has just said that they are not well.
-      const promised = req.onBeat && !req.beatNow?.on && !breathing && !beatAsked && !unwell(message) && !beatDoubt(message) && !beatDeclined(spoken.text) ? beatPromised(spoken.text) : null;
+      const promised = req.onBeat && !req.beatNow?.on && !breathing && !beatAsked && !unwell(message) && !beatDoubt(message) ? beatPromised(spoken.text) : null;
       if (promised) {
         beatReady = beatSet({ ...promised, lead: "" }, voiceCompletion, { voice: req.voiceName }).then(
           (set) => { if (!speech.signal?.aborted) req.onBeat!(set); },
