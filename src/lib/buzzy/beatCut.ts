@@ -123,15 +123,20 @@ const MAX_GAIN_DB = 10, AIR = 0.03, TAIL = 0.09;
 
 interface Stretch { from: number; to: number }
 
-/** Stretches of sound in 5 ms steps, louder than `under` dB below the loudest moment, gaps under 60 ms closed. */
-function stretches(x: Float32Array, rate: number, under: number): Stretch[] {
+/** The level in dB of every 5 ms, and the loudest of them. */
+interface Levels { level: number[]; step: number; top: number }
+function levels(x: Float32Array, rate: number): Levels {
   const step = Math.round(rate * 0.005), level: number[] = [];
   for (let i = 0; i + step <= x.length; i += step) {
     let s = 0;
     for (let k = i; k < i + step; k++) s += x[k]! * x[k]!;
     level.push(10 * Math.log10(s / step + 1e-12));
   }
-  const top = level.reduce((m, v) => Math.max(m, v), -120);
+  return { level, step, top: level.reduce((m, v) => Math.max(m, v), -120) };
+}
+
+/** Stretches of sound louder than `under` dB below the loudest moment, gaps under 60 ms closed. */
+function stretches({ level, step, top }: Levels, under: number): Stretch[] {
   if (top < -50) return [];
   const out: Stretch[] = [];
   let quiet = Infinity;
@@ -142,6 +147,15 @@ function stretches(x: Float32Array, rate: number, under: number): Stretch[] {
     quiet = 0;
   });
   return out;
+}
+
+/**
+ * How far under the loudest moment the hush between the words lies: a voice comes with air, or a room. A word's soft
+ * edges are only as wide as they stand out from that; taken for part of the word, it would move where the word is heard.
+ */
+function hushUnder({ level, step, top }: Levels, rate: number, words: Stretch[]): number {
+  const near = rate * 0.06, still = level.filter((_, i) => words.every((w) => (i + 1) * step < w.from - near || i * step > w.to + near)).sort((a, b) => a - b);
+  return still.length < 8 ? Infinity : top - still[Math.floor(still.length * 0.8)]! - 6;
 }
 
 /**
@@ -168,10 +182,11 @@ export function cutWords(pcm: Int16Array, n: number, rate = TAKE_RATE): WordCut[
   if (n < 1 || pcm.length < rate * 0.1) return null;
   const x = new Float32Array(pcm.length);
   for (let i = 0; i < pcm.length; i++) x[i] = pcm[i]! / 32768;
+  const all = levels(x, rate);
   // Soft consonants first (the f of "four" is 35 dB under its vowel); less and less of them when words touch.
   let found: Stretch[] | null = null;
   for (const under of [40, 34, 28, 23]) {
-    const s = wordLike(stretches(x, rate, under), rate);
+    const s = wordLike(stretches(all, under), rate);
     if (s.length < n) continue;
     // Too many pieces: a word with a stop in it ("eight", "six") falls apart. Join across the smallest gaps, as long
     // as those are clearly smaller than the pauses that stay.
@@ -191,7 +206,7 @@ export function cutWords(pcm: Int16Array, n: number, rate = TAKE_RATE): WordCut[
   if (!found) return null;
   // A word found at 23 dB may have lost its soft consonant: its edges are where it is 46 dB under the loudest moment, as
   // long as that stays on its own side of the pause. Its end, for the beat, is where it has fallen by 34 dB: a tail isn't heard.
-  const soft = stretches(x, rate, 46), firm = stretches(x, rate, 34);
+  const hush = hushUnder(all, rate, found), soft = stretches(all, Math.min(46, hush)), firm = stretches(all, Math.min(34, hush));
   const words = found.map((w, i) => {
     const whole = soft.find((s) => s.from <= w.from && s.to >= w.to), body = firm.filter((s) => s.from < w.to && s.to > w.from);
     const before = i ? found![i - 1]!.to : 0, after = i + 1 < found!.length ? found![i + 1]!.from : x.length;

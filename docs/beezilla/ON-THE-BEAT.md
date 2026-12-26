@@ -16,8 +16,9 @@ press of anything:
 4. No count is written.
 5. Breathing into the microphone, a cough, "mm-hm" and counting along change nothing.
 6. "Slower" and "make it five" are done on the beat; a question is answered and the count comes back on
-   its old beat; "stop" is silence.
+   its old beat; "stop" is silence, however it is said, also by somebody who is counting along.
 7. A page that hangs, a tab in the background and a lost connection change nothing.
+8. Somebody who says that they are not well is answered. No count starts for them, and one that is on stops.
 
 `scripts/probe-box-breathing.mjs` runs exactly this against the built server in a real browser, records what
 the page plays, and measures the recording. `scripts/test-on-the-beat.ts` holds the rules.
@@ -60,26 +61,35 @@ start of the next part. A voice in the microphone turns the count down; a breath
 repeat itself 75 to 400 times a second the way a voice does. A long sound with no voice in it isn't even sent
 to the transcriber.
 
+**The microphone hears the count too**, when the browser's echo canceller misses some of it. The page knows to the
+millisecond when it says a word, so a voice heard only then turns nothing down. What was only counted along is let go
+of at once instead of waiting for a pause, so "stop" is heard in the middle of it.
+
 ## What people can say
 
 - **Patterns:** box (also square, tactical, combat), 4-7-8, triangle, even or coherent breathing, their own
   ("in for four, hold for two, out for six"), and plain counting up or down to sixty.
 - **How long:** a number of rounds or minutes; with none it goes on until they stop it, ten minutes at most.
-- **While it counts:** stop, slower, faster, last round, two more, keep going, make it five. Anything else is an
-  ordinary turn, told that it is in the middle of a session. "I'm dizzy" or "I can't breathe" stops the count, and
-  BeeZilla answers.
-- **After it:** "again", "start again but slower". And "yes" to BeeZilla's own offer.
+- **While it counts:** stop, slower, faster, last round, two more, stop in two minutes, keep going, make it five, said
+  or written, in whatever words (`command` looks for the word that matters and for anything around it that changes what
+  it means: "don't stop", "when does it stop?", "stop saying hold"). Anything else is an ordinary turn, told that it is
+  in the middle of a session. "I'm dizzy" or "I can't breathe" stops the count, and BeeZilla answers.
+- **After it:** "again", "start again but slower". And "yes" to BeeZilla's own offer, also "yes, but make it five".
+- **Together with something else:** "tell me what it does, then guide me through it" is answered first, by the AI, and
+  the count starts the moment that answer ends (`beatAfter`).
 
-"What is box breathing?" and "write a box breathing script" are ordinary turns.
+"What is box breathing?", "write a box breathing script" and "I'll do some box breathing later" are ordinary turns. So is
+everything somebody says who is dizzy or faint, has pain in the chest or can't get air (`UNWELL`), whatever else they ask.
 
 ## Good to know
 
-- Works without Live voice too: asked in dictation or in writing, it speaks. The Talk button ends it: Pause in dictation,
-  and Stop when no microphone is on.
+- Works without Live voice too: asked in dictation or in writing, it speaks. The Talk button is Stop for as long as it
+  counts.
 - A phone's screen stays on while it counts. If a call or a lock stops the sound for more than a second, that round
   starts again from its top.
 - The words are kept in the server's memory. After a restart the first person waits for them behind the opening
-  line (two to four calls to the voice, less than a cent); after that it starts at once and costs nothing.
+  line (two to four calls to the voice, less than a cent); after that it starts at once and costs nothing. A take that is
+  only good enough, with a drawn-out word for example, is used once and not kept.
 - English only so far: the words of the patterns are in `onBeat.ts`.
 - The one line in the conversation says what every careful guide says about holding the breath: if you get dizzy, stop
   and breathe normally.
