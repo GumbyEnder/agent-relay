@@ -238,7 +238,11 @@
     return bytes;
   }
   // A file name can't hold a colon: "Ruth 1:14–18" is saved as "Ruth 1.14-18", never "Ruth 11418".
-  function filename(t) { return (String(t.title || "Video book").replace(/[\u2010-\u2015\u2212]/g, "-").replace(/(\d):(?=\d)/g, "$1.").replace(/(?!(?<=\d)\.(?=\d))[^\p{L}\p{N} -]/gu, "").replace(/\s+/g, " ").slice(0, 80).trim() || "Video book"); }
+  function filename(t) {
+    // (\uE000 stands for the point between two digits while every other sign goes; no lookbehind, for older iPhones.)
+    return String(t.title || "").replace(/[\u2010-\u2015\u2212]/g, "-").replace(/(\d)[:.](?=\d)/g, "$1\uE000")
+      .replace(/[^\p{L}\p{N}\uE000 -]/gu, "").replace(/\uE000/g, ".").replace(/\s+/g, " ").slice(0, 80).trim() || "Video book";
+  }
   async function exportAudio(t, options) {
     options = options || {}; var report = reporter(options.onProgress), signal = options.signal;
     var config = await audioConfig(); abort(signal);
