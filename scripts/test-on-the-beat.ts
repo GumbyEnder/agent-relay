@@ -37,7 +37,7 @@ test("box breathing, asked for in many ways, goes on until they say stop", () =>
     "Box breathing. At least four rounds. Please.", "I can't calm down, help me breathe", "After a hard day, guide me through box breathing", "Guide me through box breathing now, I have a meeting later",
     "perfect box breathing, no writing the numbers, no delays, on going for at least 4 rounds, and stop when I say stop", "No writing the numbers, no delays, box breathing on going for at least 4 rounds",
     "can you do box breathing training with the timing perfectly counted out as a test?", "When I'm stressed, can you guide me through box breathing?", "I'm dying to try box breathing", "I'm sick of being stressed, guide me through box breathing",
-    "I'm lying in bed and can't sleep, box breathing please", "My boss yelled at me, can you do box breathing with me?", "I have two minutes, let's do box breathing", "I had a long day, do box breathing with me"]) {
+    "I'm lying in bed and can't sleep, box breathing please", "My boss yelled at me, can you do box breathing with me?", "I have two minutes, let's do box breathing", "I had a long day, do box breathing with me", "My phone is dying, guide me through box breathing"]) {
     const p = beatAsk(m);
     assert.equal(shape(p), BOX, m);
     assert.deepEqual([p!.rounds, p!.beat, p!.name], [null, 1, "Box breathing"], m);

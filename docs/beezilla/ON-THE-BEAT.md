@@ -98,10 +98,13 @@ Holding the breath is not for everybody, so this comes before everything else a 
 - Somebody dizzy or faint, with pain in the chest or without air is answered, never counted for (`UNWELL` in `onBeat.ts`),
   and the same words end a count that is on (`UNWELL` in `on-the-beat.js`).
 - Somebody frightened gets a kind word first (`SCARED`), and then it starts.
-- No list holds every way of being unwell: "my lips are blue", "I'm pregnant", "I'm driving". Whatever else people say
-  about themselves is answered first, by the AI, and it can say no: its words "Let's not do that now." keep the count from
-  starting, and "Let's stop here." end one that is on (`beatDeclined`, `beatEnds`). Being stressed, tired or busy is no
-  reason to wait (`EVERYDAY`).
+- No list holds every way of being unwell, and none tells "my lips are blue" from "my coffee is cold". So when somebody
+  says anything about themselves that isn't plainly everyday, now or just before, one short question goes to the small AI
+  (`beatCare.ts`: is it fine for them to hold their breath?), and the count starts on its FINE, about half a second later.
+  Being stressed, tired or busy needs no question (`EVERYDAY`). While it counts, everything they say is asked about, and
+  BETTERNOT ends the count. No answer means no count, except for somebody frightened. In Lockdown nobody else is asked.
+- The AI that answers can say no as well: "Let's not do that now." keeps a count from starting, and "Let's stop here." ends
+  one (`beatDeclined`, `beatEnds`).
 
 ## Good to know
 

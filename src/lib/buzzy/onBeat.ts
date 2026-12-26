@@ -71,7 +71,7 @@ export function plain(message: string): string {
  */
 const UNWELL = new RegExp(String.raw`\b(?:dizz(?:y|iness)|light ?headed(?:ness)?|woozy|faint(?:ing|ed)?|(?:pass|black)(?:ing|ed)? out|` +
   String.raw`(?:can't|cannot|can not|couldn't|hard(?:er)? to|hard time|trouble|struggling to|hurts to) (?:(?:seem|to|really|even|properly|quite|fully|hardly|barely|just) ){0,3}(?:breathe|breathing)|(?:can't|cannot|can not|not) (?:(?:seem|to|really|even|quite|just) ){0,2}(?:catch|get(?:ting)?|take) (?:\w+ )?(?:breath|air)|` +
-  String.raw`(?:short|shortness|out) of breath|wheez\w+|suffocat\w+|chok(?:e|ing)|hyperventilat\w+|(?:asthma|heart) attack|a stroke|seizure|overdos\w+|numb(?:ness)?|tingl\w+|collaps\w+|dying(?! to\b| for\b| of (?:laughter|boredom))|going to die(?! of)|` +
+  String.raw`(?:short|shortness|out) of breath|wheez\w+|suffocat\w+|chok(?:e|ing)|hyperventilat\w+|(?:asthma|heart) attack|a stroke|seizure|overdos\w+|numb(?:ness)?|tingl\w+|collaps\w+|(?:i'm|i am) dying(?! to\b| for\b| of (?:laughter|boredom))|going to die(?! of)|` +
   String.raw`chest (?:\w+ ){0,3}(?:pains?|hurts?|hurting|tight(?:ness)?|pressure)|(?:pains?|tight(?:ness)?|pressure|hurts?) (?:\w+ ){0,3}chest|(?:i'm|i am|i feel|feeling|be) (?:\w+ ){0,2}(?:sick|ill|unwell)(?! of\b| and tired\b)|nause\w+|throw(?:ing)? up|vomit\w*|bleeding|` +
   String.raw`(?:kill|hurt|harm|cut) myself|suicid\w*|want to die|end (?:my life|it all)|911|ambulance|an emergency)\b`);
 /** Said by somebody who is frightened. Breathing with them is what helps, but a kind word comes first (beatAfter). */
