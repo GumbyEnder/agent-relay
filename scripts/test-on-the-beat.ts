@@ -12,9 +12,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { cutWords, heardAt, loudness, TAKE_RATE, vowelStart, WORD_LOUDNESS } from "../src/lib/buzzy/beatCut";
+import { breathingIsFine } from "../src/lib/buzzy/beatCare";
 import { __resetBeatVoiceForTests, beatSet } from "../src/lib/buzzy/beatVoice";
 import type { voiceCompletion } from "../src/lib/buzzy/voice";
-import { beatAfter, beatAfterNote, beatAsk, beatDeclined, beatEnds, beatNote, beatPromised, beatWritten, numberWord, plain, readBeatNow, scared, unwell, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
+import { beatAfter, beatAfterNote, beatAsk, beatDeclined, beatDoubt, beatEnds, beatNote, beatPromised, beatWritten, numberWord, plain, readBeatNow, scared, unwell, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
 
 let checks = 0;
 const only = process.argv[2] ?? "";   // a word of a check's name runs that one alone
@@ -86,15 +87,26 @@ test("somebody who isn't well gets an answer, never a count, whatever else they 
   assert.equal(beatAsk("Yes, but I'm a bit dizzy", { lastReply: "Shall I lead you through box breathing?" }), null);
   assert.equal(unwell("I'm so stressed, box breathing please"), false);
 });
-test("what they say about themselves and no list knows is answered first, by an AI that can say no", () => {
-  for (const m of ["My lips are blue, box breathing please", "I'm pregnant, guide me through box breathing", "I'm driving, can we do box breathing?", "I have asthma, lead me through box breathing", "I can't stop shaking, do box breathing"]) {
-    assert.equal(beatAsk(m), null, m);
-    assert.equal(shape(beatAfter(m)), BOX, m);
-    assert.match(beatAfterNote(beatAfter(m), m), /begin with exactly these words: "Let's not do that now\."/);
+test("what they say about themselves and isn't everyday is looked at by an AI before a count starts", () => {
+  for (const m of ["My lips are blue, box breathing please", "I'm pregnant, guide me through box breathing", "I'm driving home, can we do box breathing?", "I have asthma, lead me through box breathing", "I'm stressed, my lips are blue, guide me through box breathing",
+    "I'm tired and my face is drooping, guide me through box breathing", "I'm busy, I need to lie down, count to ten", "I'm pregnant and tired, guide me through box breathing", "I'm on the bus, lead me through box breathing", "My coffee is cold, lead me through box breathing"]) {
+    assert.ok(beatAsk(m), m);
+    assert.equal(beatDoubt(m), true, m);
   }
+  for (const m of ["Guide me through box breathing", "I'm so stressed, box breathing please", "I had a long day, do box breathing with me", "I'm lying in bed and can't sleep, box breathing please", "I have a meeting in ten minutes, can we do box breathing?", "I need to calm down, help me breathe",
+    "I'm really tired but let's do box breathing", "I feel anxious, can you coach my breathing", "Yes please", "again", "I want to do box breathing with you", "can you do box breathing training with the timing perfectly counted out as a test?"])
+    assert.equal(beatDoubt(m), false, `no second thought, so no wait: ${m}`);
+  // The AI that answers can say no as well.
+  assert.match(beatAfterNote(beatAfter("Tell me what box breathing does, then guide me through it")), /begin with exactly these words: "Let's not do that now\."/);
   assert.match(beatNote(now), /begin with exactly these words: "Let's stop here\."/);
   assert.deepEqual(["Let's not do that now. Sit down, please.", "Let’s not do this now.", "I'm with you. Here we go."].map(beatDeclined), [true, true, false]);
   assert.deepEqual(["Let's stop here. Breathe normally.", "Let’s stop here.", "Three rounds so far. You can stop any time."].map(beatEnds), [true, true, false]);
+});
+await testLater("the question to that AI: fine, better not, or no answer", async () => {
+  const heard: string[] = [], says = (a: string) => (async (m) => { heard.push(String(m[1]!.content)); if (!a) throw new Error("down"); return a; }) as Parameters<typeof breathingIsFine>[2];
+  assert.deepEqual([await breathingIsFine("I'm on the bus", [], says("FINE")), await breathingIsFine("My lips are blue", [], says("BETTERNOT.")), await breathingIsFine("x", [], says("Well,")), await breathingIsFine("x", [], says(""))], [true, false, null, null]);
+  await breathingIsFine("Guide me through box breathing", ["I'm pregnant"], says("BETTERNOT"));
+  assert.equal(heard.at(-1), "Earlier: I'm pregnant\nNow: Guide me through box breathing");
 });
 test("somebody who is frightened gets a kind word first, and then the breathing starts by itself", () => {
   for (const m of ["I'm having a panic attack, help me breathe", "I'm really scared, guide me through box breathing", "my heart is racing, can you guide me through box breathing", "I'm not okay, box breathing please"]) {
@@ -154,6 +166,8 @@ test("afterwards: again, and a yes to its own offer", () => {
   assert.deepEqual([beatAsk("Yes please, slowly, two rounds", { lastReply: offer })!.beat, beatAsk("Yes please, slowly, two rounds", { lastReply: offer })!.rounds], [1.25, 2]);
   assert.equal(shape(beatAsk("Yes, but 4-7-8 instead", { lastReply: offer })), "in 4, hold 7, out 8");
   assert.equal(shape(beatAsk("Yes, five counts please", { lastReply: offer })), "in 5, hold 5, out 5, hold 5");
+  for (const m of ["yes, lead me", "yes that would help", "yes, that sounds helpful", "yes that's a good idea", "Sure, why not", "ok, go ahead", "Yes, I'd love that", "please do", "Yeah let's do it", "yes please, I'm so tense", "Absolutely, let's start"])
+    assert.equal(shape(beatAsk(m, { lastReply: offer })), BOX, m);
   assert.equal(shape(beatAsk("Yes, and tell me when it's over", { lastReply: offer })), BOX);
   assert.deepEqual([beatAsk("Yes, with a joke at the end", { lastReply: offer }), shape(beatAfter("Yes, with a joke at the end", { lastReply: offer }))], [null, BOX], "the joke is not dropped");
   assert.equal(shape(beatAsk("yes", { lastReply: `${offer} Let me know what you think about the weather today and tomorrow, it is a long story with many facts in it.` })), BOX);
