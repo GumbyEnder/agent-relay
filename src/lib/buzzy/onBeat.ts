@@ -73,8 +73,8 @@ const UNWELL = new RegExp(String.raw`\b(?:dizz(?:y|iness)|light ?headed(?:ness)?
   String.raw`(?:can't|cannot|can not|couldn't|hard(?:er)? to|hard time|trouble|struggling to|hurts to) (?:(?:seem|to|really|even|properly|quite|fully|hardly|barely|just) ){0,3}(?:breathe|breathing)|(?:can't|cannot|can not|not) (?:(?:seem|to|really|even|quite|just) ){0,2}(?:catch|get(?:ting)?|take) (?:\w+ )?(?:breath|air)|` +
   String.raw`(?:short|shortness|out) of breath|wheez\w+|suffocat\w+|chok(?:e|ing)|hyperventilat\w+|(?:asthma|heart) attack|a stroke|seizure|overdos\w+|numb(?:ness)?|tingl\w+|collaps\w+|(?:i'm|i am) dying(?! to\b| for\b| of (?:laughter|boredom))|going to die(?! of)|` +
   String.raw`chest (?:\w+ ){0,3}(?:pains?|hurts?|hurting|tight(?:ness)?|pressure)|(?:pains?|tight(?:ness)?|pressure|hurts?) (?:\w+ ){0,3}chest|(?:i'm|i am|i feel|feeling|be) (?:\w+ ){0,2}(?:sick|ill|unwell|poorly)(?! of\b| and tired\b)|` +
-  String.raw`(?:don't|do not|not|never|isn't|doesn't) (?:\w+ ){0,2}(?:feel|feeling) (?:\w+ ){0,2}(?:well|good|right|great|ok|okay|normal|myself)|(?:i'm|i am) not (?:\w+ )?well|(?:feel|feeling) (?:\w+ )?rough|` +
-  String.raw`(?:can't|cannot|can not) (?:\w+ )?feel my|droop\w*|\barm (?:\w+ ){0,2}(?:hurts?|hurting|aches?|numb)|pains? (?:\w+ ){0,3}arm|nause\w+|throw(?:ing)? up|vomit\w*|bleeding|` +
+  String.raw`(?:don't|do not|not|never|isn't|doesn't) (?:\w+ ){0,2}(?:feel|feeling) (?:\w+ ){0,2}(?:well|good|right|great|ok|okay|normal|myself)(?! (?:about|rested|enough|prepared|with|to|on)\b)|(?:i'm|i am) not (?:\w+ )?well|(?:feel|feeling) (?:\w+ )?rough|` +
+  String.raw`(?:can't|cannot|can not) (?:\w+ )?feel my|face (?:\w+ ){0,2}droop\w*|droop\w* face|\barm (?:\w+ ){0,2}(?:hurts?|hurting|aches?|numb)|pains? (?:\w+ ){0,3}arm|nause\w+|throw(?:ing)? up|vomit\w*|bleeding|` +
   String.raw`(?:kill|hurt|harm|cut) myself|suicid\w*|want to die|end (?:my life|it all)|911|ambulance|an emergency)\b`);
 /** Said by somebody who is frightened. Breathing with them is what helps, but a kind word comes first (beatAfter). */
 const SCARED = new RegExp(String.raw`\b(?:(?:panic|anxiety) attack|panick(?:ing|y)|having an? (?:panic|anxiety)(?: attack)?|scared|terrified|frightened|afraid|freaking out|shaking|trembling|crying|losing (?:it|control)|heart (?:is |keeps |won't stop )?(?:racing|pounding|beating (?:\w+ )?fast)|` +
@@ -357,9 +357,9 @@ export const beatDoubt = (message: string): boolean =>
 /** "I had a rough day", "my day was awful": everyday. "I feel rough" isn't. */
 const BAD_DAY = /\b(?:hard|rough|tough|bad|awful|terrible|horrible|crazy) (?:days?|night|week|morning|evening|month|year|time)\b|\b(?:day|night|week|morning) (?:was|is|has been) (?:\w+ )?(?:hard|rough|tough|bad|awful|terrible|horrible|crazy)\b/g;
 /** Made of everyday words, and still a sign: "my body is not right". */
-const NOT_RIGHT = /\b(?:not|don't|can't|cannot|never|isn't|doesn't|no longer) (?:\w+ ){0,3}(?:feel|feeling|right|well|good|okay|ok|fine|normal|myself|alright)\b/;
+const NOT_RIGHT = /\b(?:not|don't|can't|cannot|never|isn't|doesn't|no longer) (?:\w+ ){0,3}(?:feel|feeling|right|well|good|great|okay|ok|fine|normal|myself|alright)\b(?! (?:like|(?:\w+ )?about|(?:\w+ )?rested|enough|prepared|with|to|on)\b)/;
 const HARMLESS = new Set(("test tests push pushing pass passes everybody everyone us them him her his she he they who what's what does doing done tell when it's over joke something someone anything nothing maybe also even actually basically literally honestly guess think know hope " +
-  "how about big huge small just some quiet peace peaceful presentation meetings test mind thoughts breathe breath breathing patterns pattern style way kind sort type version technique method classic normal regular usual standard simple easy proper real live aloud loudly quietly counted counts numbers number seconds " +
+  "how about big huge small just some quiet peace peaceful rested prepared tomorrow presentation meetings test mind thoughts breathe breath breathing patterns pattern style way kind sort type version technique method classic normal regular usual standard simple easy proper real live aloud loudly quietly counted counts numbers number seconds " +
   "ask asked said say says speak speaking talk talking listen hear music sound screen write written writing them alone everything thing things stuff bit lot really quick while longer shorter next first second third today's moment ease settle ground center centre reset recharge refresh break " +
   "hello howdy thanks cheers sorry excuse beautiful sweet buddy friend man dude dear there where at least most max minimum maximum both sides side each every tense")
   .split(" "));
@@ -397,40 +397,40 @@ export function beatWritten(plan: BeatPlan, live = true): string {
 /** Where minutes matter, a kind sentence is not enough. */
 const EMERGENCY = "With pain in the chest, no air, a drooping face, a numb arm or an overdose they have to call the emergency number (911, 112 or 999) now: say that first.";
 
+/** Told to the AI, spoken or written, when somebody says that they are not well. */
+export const UNWELL_NOTE = `They say that they are not well. Answer that first, kindly and briefly: breathe normally, sit down, get help if it doesn't pass. Offer and count no breathing exercise. ${EMERGENCY}`;
+
 /** Told to the AI that answers when they say something else while it counts, or right after. */
 export function beatNote(now: BeatNow | null | undefined): string {
   if (!now) return "";
   const { name } = now.plan;
-  const done = `${now.rounds} full round${now.rounds === 1 ? "" : "s"} done, ${Math.round(now.seconds)} seconds so far`;
+  const full = `${now.rounds} full round${now.rounds === 1 ? "" : "s"}`, seconds = Math.round(now.seconds);
   return now.on
-    ? `YOU ARE LEADING ${name.toUpperCase()} RIGHT NOW (${done}). The counting is done for you, exactly on time; it goes quiet while you speak and comes ` +
+    ? `YOU ARE LEADING ${name.toUpperCase()} RIGHT NOW. They have finished ${full} and are in round ${now.rounds + 1}, ${seconds} seconds in. The counting is done for you, exactly on time; it goes quiet while you speak and comes ` +
       "back on the beat by itself. Answer what they said in one short sentence, calmly, and stop there: never count, never start or end the exercise yourself. " +
       "You can't change it either; when they want it different, tell them the words that do it: \"slower\", \"make it five\", \"in for four, out for six\", \"last round\" or \"stop\". " +
       "Only if what they say may mean that they are ill, hurt or in danger, begin with exactly these words: \"Let's stop here.\" The counting ends then. Tell them to breathe normally and sit down. " + EMERGENCY
-    : `You have just led ${name.toLowerCase()} with them (${done}); it is over now. If they say they are unwell, dizzy or short of breath: tell them ` +
+    : `You have just led ${name.toLowerCase()} with them, ${full} in ${seconds} seconds; it is over now. If they say they are unwell, dizzy or short of breath: tell them ` +
       `to breathe normally and sit down, and to get help if it doesn't pass; offer no more breathing exercises. ${EMERGENCY}`;
 }
 
-/** Told to the AI when they asked for the breathing and for something else: it does the rest, and the count follows by itself. */
+/** Told to the AI when they asked for the breathing and for something else: it does the rest, and the count follows by itself. (Worded with the voice model itself, 26 December 2026.) */
 export function beatAfterNote(plan: BeatPlan | null | undefined, message = ""): string {
   if (!plan) return "";
   if (scared(message)) {
-    return `They are frightened, and they ask for ${plan.name.toLowerCase()}. Say one or two short, warm sentences: you are with them, and this passes. If their chest hurts or they can't get air, they ` +
-      `should call for help. Then stop: the counting is done for you, it starts by itself the moment your answer ends. Don't announce, explain or count it. ${DECLINE}`;
+    return `They are frightened, and they ask for ${plan.name.toLowerCase()}, which helps with that. Say one or two short, warm sentences: you are with them, and this passes. ` +
+      "Add that they should call the emergency number if their chest starts to hurt or they can't get air. Then stop: the counting is done for you, it starts by itself the moment your answer ends. Don't refuse, announce, explain or count it.";
   }
-  return (plan.lead ? `They also ask for ${plan.name.toLowerCase()}. That is done for you: it starts by itself, with its own opening line, the moment your answer ends. `
-    : "They also ask for the counting to be different. That is done for you, the moment your answer ends. ") +
-    `So answer the rest of what they say now, briefly, and don't announce, explain or count the breathing unless they ask what it is. ${DECLINE}`;
+  return (plan.lead ? `They also ask for ${plan.name.toLowerCase()}. You don't do that part: a clock of ours counts it out loud the moment your answer ends, and it says how it begins. `
+    : "They also ask for the counting to be different. You don't do that part: it is done the moment your answer ends. ") +
+    "Your part is only the rest of what they say. Answer that in one or two short sentences and stop. Never say \"let's begin\", \"inhale\", \"hold\" or \"exhale\", and don't mention that you leave the breathing out.";
 }
 /** Told to the AI when no count starts because of what they said about themselves. */
 export const BEAT_UNSURE = "They ask for a breathing exercise in which they hold their breath. If nothing they say speaks against it, offer it in one short sentence: " +
   "\"Shall I lead you through box breathing?\" When they may be ill, hurt, in danger, driving, in water or pregnant, don't offer it: say what to do instead. Never count.";
 export const BEAT_CARE = "They ask for a breathing exercise, but something they say about themselves may make holding the breath unwise for them right now. " +
   "Don't start, count or offer it. Say so kindly in one or two sentences, and what to do instead: breathe normally, sit down, get help if it doesn't pass. " + EMERGENCY;
-/** The AI that answers notices things too. These words of its own keep the count from starting, or end the one that is on. */
-const DECLINE = "Only if holding the breath may not be safe for them now (they may be ill, hurt, driving, in water, pregnant, or have a heart or lung condition), begin with exactly these words: " +
-  "\"Let's not do that now.\" Then say what to do instead, and nothing will start.";
-export const beatDeclined = (reply: string): boolean => /\blet['’]?s not (?:do|start|try|hold)\b/i.test(String(reply ?? "").slice(0, 400));
+/** The AI that answers while it counts notices things too: these words of its own end the count. */
 export const beatEnds = (reply: string): boolean => /\blet['’]?s (?:stop|pause) (?:here|now|this|the|for)\b|\bcall (?:911|999|112|an ambulance|(?:the |your )?(?:local )?emergency)\b/i.test(String(reply ?? "").slice(0, 400));
 
 /** The rule every spoken turn gets: a voice can't keep time, so it never tries. */

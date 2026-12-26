@@ -106,8 +106,9 @@ Holding the breath is not for everybody, so this comes before everything else a 
 - When the small AI takes more than a second, the AI that answers is asked as well. Without any answer nothing starts (somebody
   frightened is the exception) and BeeZilla offers it instead; a yes to that starts it. A count that is on ends at a strange
   remark, not at a question. In Lockdown nobody else is asked, so it is the same there.
-- The AI that answers can say no as well: "Let's not do that now." keeps a count from starting, and "Let's stop here." ends
-  one (`beatDeclined`, `beatEnds`).
+- The AI that answers in the middle of a count can end it as well, with its words "Let's stop here." (`beatEnds`).
+- Where minutes matter (pain in the chest, no air, a drooping face, an overdose) every note to the AI has it say first to call
+  the emergency number (`EMERGENCY`). Tried with the voice model on 26 December 2026: it does.
 
 ## Good to know
 
