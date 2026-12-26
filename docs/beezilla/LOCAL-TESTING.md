@@ -147,3 +147,25 @@ cleanly and CI runs on the merge.
 
 Before pushing a doc or CSS change that other open PRs also touch, check it merges:
 `git merge-tree --write-tree --name-only <yours> origin/<theirs>` (exit 0 = clean).
+
+## The Hive at its own pace, without waiting a day
+
+On the Hive a new card shows from the next day, and hours lie between two things one person's BeeZilla does there
+(`src/lib/buzzy/hivePace.ts`), so that nobody can tell by the minute who is who. None of that can be switched off in a production build. To try
+it with a real model anyway, move the clock: `HIVE_LIVE_CLOCK` in `scripts/hive-live.mjs` moves it on to the next moment something is due,
+whenever nobody is at work. The model answers in real time. The database has to follow the same file, so it is one of its own:
+
+```bash
+apt-get install -y faketime                       # libfaketime
+D=/var/tmp/hiveclock; mkdir -p $D; echo +0 > $D/now; chmod 666 $D/now; chown -R postgres $D
+export FAKE="LD_PRELOAD=/usr/lib/x86_64-linux-gnu/faketime/libfaketimeMT.so.1 FAKETIME_TIMESTAMP_FILE=$D/now FAKETIME_NO_CACHE=1 FAKETIME_DONT_FAKE_MONOTONIC=1 DONT_FAKE_MONOTONIC=1"
+PG=/usr/lib/postgresql/16/bin
+su postgres -c "$PG/initdb -D $D/data -A trust -U postgres && env $FAKE $PG/pg_ctl -D $D/data -l $D/log -o '-p 5498 -k $D -c listen_addresses=127.0.0.1' start"
+psql -h 127.0.0.1 -p 5498 -U postgres -c 'create database hive_live'
+
+HIVE_LIVE_SWAP=1 HIVE_LIVE_CLOCK=$D/now DATABASE_URL=postgres://postgres@127.0.0.1:5498/hive_live \
+BZ_CHAT_BASE_URL=http://127.0.0.1:8301/v1 BZ_CHAT_KEY=x BZ_CHAT_MODEL=… node scripts/hive-live.mjs
+```
+
+Runs 14 and 15 in `docs/evidence/hive-real-agents` were made like this: a swap between two BeeZillas took 15 hours of that clock and 8 minutes.
+`hive.mjs` can follow the same clock: put `env $FAKE` before it, and move the file on by hand from one day to the next (`echo +86400 > $D/now`).

@@ -196,6 +196,8 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   /* what floats over a board */
   .wb-toolbar, .wb-zoom, .wb-keylist, .wb-history, .wb-editor, .wb-sketchbar, .wb-buildbar, .wb-attach, .wb-areabar, .wb-area-bar, .wb-fpad,
   .wb-selbar, .wb-toast,
+  /* the Hive, the share window, More, getting started, a question, a privacy note */
+  .hv-ask, .hv-act, .hv-card, .hv-skill, .hv-came, .hv-box, .bzh-msg, .bsh-box, .bz-more-menu-own, .gs-pick, .gs-ask, .gs-key, .gs-talk, .bzq-card, .bz-pn-stack .bz-pn,
   #zoomHud, #canvasHint, #minimap
 ) {
   --c: var(--bz-cut, 14px); --l: var(--cut-line, var(--panel-line));
@@ -264,6 +266,16 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
 }
 .bz-search, .talk-field { --bz-tip: 14px; }
 @media (max-width: 640px) { .bz-search { --bz-tip: 12px; } .talk-field { --bz-tip: 10px; } }
+/* The Talk button and the box it fills belong together, so they fold into each other like a chain
+   (decided 2026-12-23): the button's point lies in a notch of the box, as deep as the point and as tall as the button, however tall the box grows. On a phone the button is a regular hexagon
+   with an upright side, so there is no point to take in. shapes.js draws the box's line along the same notch. */
+@media (min-width: 641px) {
+  .talk-btn + .talk-field {
+    margin-inline-start: calc(4px - var(--bz-tip) - .6rem);   /* 4px apart, as in a chain; .6rem is the bar's gap (talk.html) */
+    padding-inline-start: calc(var(--bz-tip) + .95rem);
+    clip-path: polygon(0 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, 0 100%, 0 var(--tb-h), var(--bz-tip) calc(var(--tb-h) / 2)) !important;
+  }
+}
 /* The smallest phones: shallow points and a thin margin, so the hint keeps its whole sentence; a wider
    margin once there are several lines, since the first and last sit beside the slants. */
 @media (max-width: 400px) {
@@ -317,6 +329,57 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
     padding-inline: 0 !important; justify-content: center; gap: 0;
     clip-path: var(--bz-hex, polygon(50% 0%,93.3013% 25%,93.3013% 75%,50% 100%,6.6987% 75%,6.6987% 25%)) !important;
   }
+}
+
+/* Things that belong together fold into each other (decided 2026-12-23): a point that lies in a
+   notch shows that two parts are connected. Put bz-chain on the row
+   that holds them: every part after the first is cut in exactly as deep as the point before it, and they lie
+   in each other with a thin gap between. The row's own two ends point outward, like a button on its own
+   ("Start with BeeZilla"), so the whole row is one shape (decided 2026-12-23). It works for two to seven parts of any kind (a
+   button, a link, a box round a field). A row with no room left goes on below, and its first part keeps its
+   indent, so it still reads as going on. bz-chain-even gives every part the same width; --bz-chain-tip on
+   the row is how deep the points are. Parts that stand under each other on a phone
+   (bz-chain-upright-phone) are each a whole button, outward on both sides. The rule for when to use it: docs/BEEZILLA-SCREEN-RULES.md.
+   A part that is a button is THE button (buttons.css): its height, colours, letters, icon and line come from there,
+   and the part that is on wears the main look. This only says how the parts fit, and leads the line along the notch. */
+/* How deep, how far apart and whether it may wrap is the row's own to say: zero specificity, because this
+   sheet is loaded after a page's own. */
+:where(.bz-chain) { --bz-chain-tip: 14px; --bz-chain-gap: 4px; flex-wrap: wrap; row-gap: 6px; }
+.bz-chain {
+  display: flex; align-items: stretch;
+  padding-inline-start: calc(var(--bz-chain-tip) - var(--bz-chain-gap));
+}
+.bz-chain > * {
+  --bz-tip: var(--bz-chain-tip);
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  min-height: var(--btn-h, 2rem); margin: 0; margin-inline-start: calc(var(--bz-chain-gap) - var(--bz-chain-tip));
+  padding: .3em calc(var(--bz-tip) + .5em);
+  clip-path: polygon(0 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, 0 100%, var(--bz-tip) 50%) !important;
+}
+.bz-chain > :first-child { clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important; }
+/* The button's line, along the notch instead of round a point: --i and --p are buttons.css's. */
+.bz-chain > * + *::after {
+  --n: calc(1.732 * var(--w));
+  clip-path: polygon(evenodd,
+    0 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, 0 100%, var(--bz-tip) 50%, 0 0,
+    var(--n) var(--w), calc(100% - var(--i)) var(--w), calc(100% - var(--p)) 50%, calc(100% - var(--i)) calc(100% - var(--w)), var(--n) calc(100% - var(--w)), calc(var(--bz-tip) + var(--p)) 50%, var(--n) var(--w)) !important;
+}
+.bz-chain-even > * { flex: 1 1 0; min-width: 0; }
+@media (max-width: 760px) {
+  .bz-chain-upright-phone { flex-direction: column; flex-wrap: nowrap; }
+  .bz-chain-upright-phone > * + * {
+    clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important;
+  }
+  .bz-chain-upright-phone > * + *::after {
+    clip-path: polygon(evenodd,
+      var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%, var(--bz-tip) 0,
+      var(--i) var(--w), calc(100% - var(--i)) var(--w), calc(100% - var(--p)) 50%, calc(100% - var(--i)) calc(100% - var(--w)), var(--i) calc(100% - var(--w)), var(--p) 50%, var(--i) var(--w)) !important;
+  }
+}
+/* High-contrast mode repaints every fill the same, and an indent drawn by its fill is gone: plain boxes. */
+@media (forced-colors: active) {
+  .bz-chain { padding-inline-start: 0; column-gap: 4px; }
+  .bz-chain > *, .bz-chain > :first-child, .bz-chain > * + * { clip-path: none !important; margin-inline-start: 0; }
 }
 
 /* Words start beyond the points. */

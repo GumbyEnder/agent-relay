@@ -8,6 +8,7 @@
 import { defineEventHandler, getMethod } from "h3";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
+import { fromOurPages } from "./door";
 import { fileHeaders, isFilePath, openBoardsRoute, readFile } from "./openBoards";
 
 const json = (status: number, body: unknown) =>
@@ -32,7 +33,9 @@ export default defineEventHandler(async (event) => {
   const rest = /^\/api\/buzzy\/open-boards(?:\/(.*))?$/.exec(path);
   if (!rest) return json(404, { ok: false, error: "Not found", code: "not_found" });
 
-  const user = await getSessionUserFromHeaders(headersFromEvent(event));
+  const headers = headersFromEvent(event);
+  if (method !== "GET" && method !== "HEAD" && !fromOurPages(headers)) return json(403, { ok: false, error: "That request came from another site.", code: "bad_origin" });
+  const user = await getSessionUserFromHeaders(headers);
   if (!user) return json(401, { ok: false, error: "Sign in required", code: "signed_out" });
 
   let which = rest[1] ?? "";

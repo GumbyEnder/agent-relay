@@ -26,7 +26,7 @@
  * when someone opens the link, so what is public is what the window listed; later changes
  * stay private until they choose Update. Left out, and said so in the window: pictures,
  * music, 3D models, files and drawings (only their names show), the Memory and the Library,
- * the "Who it serves" card, and anything about the account.
+ * the "Who it serves" and "How it works" cards, and anything about the account.
  *
  * The "Block searches" tick is on unless the request says `searchBlocked: false`. While it
  * is on the page is served `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet` and says
@@ -81,7 +81,7 @@ export const NOT_INCLUDED = [
   "your other boards",
   "pictures, music, 3D models, files and drawings (only their names show)",
   "your Memory and your Library",
-  "the “Who it serves” card",
+  "the “Who it serves” and “How it works” cards",
   "your account details",
 ];
 
@@ -129,9 +129,9 @@ export async function buildSnapshot(sql: Sql, userId: string, boardId: string, n
   }
   const stored = await getWhiteboard(sql, userId, boardId);
   const raw = (stored?.state?.cards ?? []).filter((c) => !staysPrivate(c));
-  const lines = stored?.state?.links ?? [];
   const titleOf = new Map<string, string>();
   for (const c of raw) titleOf.set(String(c.id), clip(c.title, 200));
+  const lines = (stored?.state?.links ?? []).filter((l) => titleOf.has(String(l.from)) && titleOf.has(String(l.to)));
   const cards: SharedCard[] = raw.slice(0, MAX_CARDS)
     .map((c) => {
       const id = String(c.id);
@@ -228,13 +228,21 @@ const shareOf = (r: Row) => ({
 const OPENS = `(s.revoked_at IS NULL AND (p.mode = 'open' OR (COALESCE(p.mode, 'advocate') = 'advocate'
   AND s.updated_at >= COALESCE(p.updated_at, '2026-12-02T00:00:00Z'::timestamptz))))`;
 
-/** The link of this board that opens now, if there is one. */
-async function liveFor(sql: Sql, userId: string, boardId: string): Promise<Row | null> {
+/** The link of this board that opens now, if there is one (boardSharing.ts shows it too). */
+export async function liveFor(sql: Sql, userId: string, boardId: string): Promise<Row | null> {
   const rows = await sql.query(`
     SELECT s.id, s.token, s.search_blocked, s.created_at, s.updated_at, s.title, s.board_id
     FROM buzzy_page_shares s LEFT JOIN buzzy_privacy_mode p ON p.user_id = s.user_id
     WHERE s.user_id = $1 AND s.board_id = $2 AND ${OPENS} LIMIT 1`, [userId, boardId]) as unknown as Row[];
   return rows[0] ?? null;
+}
+
+/** Every link of this person's that opens now, with the copy it shows: what the safety check looks at (safetyCheck.ts). */
+export async function openLinks(sql: Sql, userId: string): Promise<Array<{ title: string; search_blocked: boolean; updated_at: unknown; snapshot: unknown }>> {
+  return await sql.query(`
+    SELECT s.title, s.search_blocked, s.updated_at, s.snapshot
+    FROM buzzy_page_shares s LEFT JOIN buzzy_privacy_mode p ON p.user_id = s.user_id
+    WHERE s.user_id = $1 AND ${OPENS} ORDER BY s.updated_at LIMIT ${MAX_LIVE_SHARES}`, [userId]);
 }
 
 function boardOf(raw: unknown): string {
@@ -395,7 +403,7 @@ function shell(title: string, searchBlocked: boolean, inner: string): string {
 
 /** A shared page as HTML. Every word from the person goes through esc(); links are web addresses only. */
 export function renderSharedPage(s: PageSnapshot, searchBlocked: boolean): string {
-  // Copies made before 23 December 2026 can still hold it: it is not drawn either.
+  // Copies made before 24 December 2026 can still hold what stays private: it is not drawn either.
   const cards = s.cards.filter((c) => !staysPrivate(c)).map((c) =>
     '<li class="card">' +
     `<span class="kind">${esc(c.kind)}</span>` +

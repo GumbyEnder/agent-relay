@@ -218,7 +218,22 @@
         var next = params.get("next");
         return safeNext(next) ? next : "/buzzy/talk";
       }
-      function enter() { window.location.replace(destination()); }
+      // Somebody new is taken through getting started, once (gettingStarted.ts says who: never anyone who
+      // already uses BeeZilla). It never holds the door: no answer in time, or any other answer, is Talk,
+      // and a page they were on their way to comes first.
+      var NEW_HERE_MS = 1500;
+      var entering = false;
+      function enter() {
+        if (entering) return;
+        entering = true;
+        var to = destination(), gone = false;
+        function go(where) { if (!gone) { gone = true; window.location.replace(where); } }
+        if (to !== "/buzzy/talk") { go(to); return; }
+        setTimeout(function () { go(to); }, NEW_HERE_MS);
+        api("GET", "/api/buzzy/getting-started")
+          .then(function (res) { go(res.ok && res.data.first === true ? "/buzzy/getting-started" : to); })
+          .catch(function () { go(to); });
+      }
       function afterLinkURL() {
         var next = params.get("next");
         var url = "/buzzy/login?step=password";

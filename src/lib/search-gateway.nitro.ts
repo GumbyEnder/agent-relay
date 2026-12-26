@@ -8,6 +8,7 @@
  *
  *   200  Brave-shaped JSON (web.results[]) — the client already knows how to read it,
  *        so there is exactly one parser in the product
+ *   403  the account is in Lockdown
  *   401  no/invalid token, wrong scope, or expired
  *   405  not a GET
  *   429  upstream rate limit (passed through so the client can say so)
@@ -18,7 +19,8 @@
  * Brave is logged by count only, never by query text.
  */
 import { defineEventHandler, getQuery } from "h3";
-import { verifyInferenceToken } from "./buzzy/public";
+import { getSql } from "./db";
+import { LOCKDOWN_CODE, LOCKDOWN_WHERE, lockdownNow, verifyInferenceToken } from "./buzzy/public";
 
 const MAX_QUERY_CHARS = 400;
 const MAX_COUNT = 10;
@@ -60,6 +62,10 @@ export default defineEventHandler(async (event) => {
   if (!q) return json(400, { ok: false, code: "bad_request", error: "q is required" });
   if (q.length > MAX_QUERY_CHARS) {
     return json(400, { ok: false, code: "bad_request", error: `q must be under ${MAX_QUERY_CHARS} characters` });
+  }
+
+  if (await getSql().then((sql) => lockdownNow(sql, String(verified.claims?.sub ?? "")), () => true)) {
+    return json(403, { ok: false, code: LOCKDOWN_CODE, error: `Web search is off in Lockdown. ${LOCKDOWN_WHERE}` });
   }
 
   const count = Math.max(1, Math.min(MAX_COUNT, Number.parseInt(String(query.count ?? "5"), 10) || 5));

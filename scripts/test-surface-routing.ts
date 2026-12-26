@@ -91,6 +91,8 @@ const cases: Case[] = [
   { name: "buzzy service · /api/inference/chat", surface: "buzzy", host: RAILWAY, path: "/api/inference/chat", want: "allow" },
   { name: "buzzy service · desktop mint /api/inference-token", surface: "buzzy", host: RAILWAY, path: "/api/inference-token", want: "allow" },
   { name: "buzzy service · /api/recipes", surface: "buzzy", host: RAILWAY, path: "/api/recipes", want: "allow" },
+  { name: "buzzy service · the Hive", surface: "buzzy", host: RAILWAY, path: "/api/hive/v1/cards", want: "allow" },
+  { name: "all · consumer host · the Hive", surface: "all", host: CONSUMER, path: "/api/hive/v1", want: "allow" },
   { name: "buzzy service · healthcheck MUST pass", surface: "buzzy", host: RAILWAY, path: "/api/agent/health", want: "allow" },
   { name: "buzzy service · board page refused", surface: "buzzy", host: RAILWAY, path: "/boards", want: "404 deny" },
   { name: "buzzy service · board API refused", surface: "buzzy", host: RAILWAY, path: "/api/agent/boards", want: "404 deny" },

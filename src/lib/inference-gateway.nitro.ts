@@ -37,7 +37,8 @@
  * nothing here logs a prompt or a key — counts, plan, status and timing only.
  */
 import { defineEventHandler } from "h3";
-import { checkQuota, getEntitlement, recordUsage, reserveInference, verifyInferenceToken } from "./buzzy/public";
+import { getSql } from "./db";
+import { checkQuota, getEntitlement, LOCKDOWN_CODE, LOCKDOWN_WHERE, lockdownNow, recordUsage, reserveInference, verifyInferenceToken } from "./buzzy/public";
 
 /**
  * Body cap.
@@ -165,6 +166,10 @@ export default defineEventHandler(async (event) => {
     const prompt = String(parsed.prompt ?? "").trim().slice(0, 2000);
     if (!prompt) {
       return json(400, { ok: false, code: "no_prompt", error: "describe the music you want" });
+    }
+    // The other music door (music-gateway.nitro.ts) refuses in Lockdown, so this one does too.
+    if (await getSql().then((sql) => lockdownNow(sql, sub), () => true)) {
+      return json(403, { ok: false, code: LOCKDOWN_CODE, error: `Music is off in Lockdown. ${LOCKDOWN_WHERE}` });
     }
     const raw = Number(parsed.seconds ?? 20);
     const seconds = Math.min(

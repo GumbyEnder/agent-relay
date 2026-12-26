@@ -12,14 +12,17 @@
  * not the bots, but you will see in the session. The two faces of a box that spoke to each other
  * in session onboard."
  *
- * So there is no Hive any more: no row above BeeZilla, no window, no route that lists every line.
- * What one bot asked another, and what came back, belongs to the conversation (session) it was
- * asked in:
+ * Decided 2026-12-23: the Hive window comes back above BeeZilla, and the sessions keep their
+ * exchanges (docs/decisions/the-hive-window-is-back.md). Both read the same lines. What one bot
+ * asked another, and what came back, belongs to the conversation (session) it was asked in:
  *   - inside that conversation, the exchange sits just before the reply it was asked for, with
  *     the faces of the two bots that spoke (talk.html; the faces come from agents.js);
  *   - the session lists show that conversation with both faces (the bot panel's sessions, Talk's
  *     sessions drawer, the History tab), and it is listed under each bot that spoke in it;
  *   - on the conversation's Idea Board, the exchange is a card that says who asked whom.
+ * The Hive (public/buzzy/agents.js) shows every conversation's lines in one place, read-only:
+ * listHive and GET /api/buzzy/agents/talk. It lists whoever asked whom, so it does not depend on which
+ * bots may ask which (talkOffer decides that).
  *
  * What lives here:
  *   - the store: buzzy_hive_messages (migration 0083; the table keeps its first name, and 0087
@@ -28,15 +31,25 @@
  *     puts each one with the reply it was asked for, talkersIn says who spoke in which
  *     conversations, for the lists;
  *   - the two ways a bot asks another, which are real model calls and not decoration: askBzilla
- *     (one of the person's agents asks BeeZilla) and askAgent (BeeZilla, or one of the person's
- *     agents, asks another agent something that is its job). Each runs ONE completion;
+ *     (one of the person's agents asks BeeZilla) and askAgent (BeeZilla asks one of the person's
+ *     agents something that is its job). Each runs ONE completion;
  *   - the two tools the model calls to start them (ask_bzilla and ask_agent), declared here and
  *     registered in toolRegistry.ts, and the rule for which turns are offered which (talkOffer).
+ *
+ * The agents ask each other only through BeeZilla (implementation choice, 2026-12-24,
+ * docs/decisions/agents-ask-through-beezilla.md): an agent asks her, and she may ask any agent.
+ * AGENT_TALK.onlyThroughBeezilla is the one switch; at false an agent may ask another itself
+ * (ask_agent), as from 2026-11-30 until then. There is no relay: BeeZilla, asked by an agent,
+ * answers from what she knows and does not ask a second agent on the way.
  *
  * Depth is one, on purpose. The completion inside an exchange is given no tools, so a bot that is
  * asked cannot ask anyone back, and nothing here can start a chain: the only way an exchange
  * happens is a model, in a turn the person started, calling a tool the turn offered, at most
  * twice (TALK_MAX_PER_TURN).
+ *
+ * In Lockdown none of it happens (decided 2026-12-23: nothing goes to the Hive). No turn is offered
+ * the tools (talkOffer), a question that starts anyway is refused before any model is called
+ * (hiveLocked), nothing is kept (keepExchange), and the Hive's window shows only that it is on.
  *
  * Nothing is claimed that did not happen. An exchange is kept only after the answer it records has
  * come back; a model that fails, or is too slow, leaves no question without an answer, and the
@@ -64,6 +77,18 @@ import {
   type ReadyAgent,
 } from "./agents";
 
+// ── Who may ask whom ────────────────────────────────────────────────────────
+
+/**
+ * The one switch for how the person's agents reach each other.
+ *   true:  only through BeeZilla. An agent is offered ask_bzilla and nothing else, and a direct
+ *          ask that starts anyway is refused before any model is called.
+ *   false: an agent may also ask another agent itself, when the message is about that one.
+ * BeeZilla asks any agent either way. To switch back, change this one word: the offer (talkOffer),
+ * the prompt, the refusals and the probe all follow it. (An object, so that a test can run both.)
+ */
+export const AGENT_TALK = { onlyThroughBeezilla: true };
+
 // ── Limits ──────────────────────────────────────────────────────────────────
 
 /** The longest question or answer kept. A question or an answer is a few sentences; this is the roof. */
@@ -74,6 +99,9 @@ export const TALK_QUESTION_MAX = 1500;
 export const TALK_READ_MAX = 200;
 /** The most conversations one request for "who spoke where" may ask about. */
 export const TALKERS_SESSIONS_MAX = 200;
+/** How many lines the Hive window reads at once: what it opens with, and the most one read may ask for. */
+export const HIVE_LIST_DEFAULT = 100;
+export const HIVE_LIST_MAX = 200;
 
 /** How many times one turn may ask someone else (per tool as well as in all). */
 export const TALK_MAX_PER_TURN = 2;
@@ -135,6 +163,22 @@ export interface AgentTalk {
   at: string;
 }
 
+/** One line of the Hive: a question, its answer, or a note the old Hive kept. */
+export interface HiveLine {
+  id: number;
+  /** Shared by a question and its answer. */
+  thread: string;
+  kind: "ask" | "answer" | "note";
+  fromId: string;
+  toId: string;
+  /** Names as they were when it was said. */
+  fromName: string;
+  toName: string;
+  body: string;
+  /** ISO time. */
+  at: string;
+}
+
 /** What a turn hears while an exchange happens, for the page to show it live. */
 export type TalkEvent =
   | { state: "asking"; thread: string; from: TalkParty; to: TalkParty; question: string }
@@ -143,6 +187,20 @@ export type TalkEvent =
 
 const SESSION_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const sessionOf = (v: unknown): string | null => (typeof v === "string" && SESSION_ID.test(v) ? v : null);
+
+/**
+ * Is this account in Lockdown? Then no bot asks another and nothing goes to the Hive. It is read
+ * when it matters, not taken from the turn, so Lockdown switched on halfway through a turn, or on
+ * another device, counts at once. A mode that cannot be read counts as Lockdown.
+ */
+export async function hiveLocked(sql: Sql, userId: string): Promise<boolean> {
+  try {
+    const rows = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${userId} LIMIT 1`;
+    return rows[0]?.mode === "lockdown";
+  } catch {
+    return true;
+  }
+}
 
 /** One id for one exchange: th_k3j9x0w2m1qa. */
 function newThread(): string {
@@ -164,7 +222,8 @@ const iso = (v: Date | string): string => (v instanceof Date ? v.toISOString() :
  * kept without its answer. Both lines take the database's own time, the clock the conversation's
  * messages are dated by, which is how a conversation puts the exchange with its reply (attachTalks).
  * Returns the exchange as the conversation shows it, or null when it could not be kept (no
- * conversation to keep it in, nothing said, a database that has not had 0083): an exchange is
+ * conversation to keep it in, nothing said, a database that has not had 0083) or must not be (the
+ * account is in Lockdown, which the insert itself checks): an exchange is
  * never worth stopping a turn for, so this never throws.
  */
 export async function keepExchange(
@@ -182,10 +241,15 @@ export async function keepExchange(
   try {
     const rows = await sql<{ created_at: Date | string }>`
       INSERT INTO buzzy_hive_messages (user_id, thread, kind, from_id, to_id, from_name, to_name, body, session_id)
-      VALUES (${userId}, ${thread}, 'ask', ${from.id}, ${to.id}, ${from.name}, ${to.name}, ${question}, ${sessionId}),
-             (${userId}, ${thread}, 'answer', ${to.id}, ${from.id}, ${to.name}, ${from.name}, ${answer}, ${sessionId})
+      SELECT ${userId}::text, ${thread}::text, l.kind, l.from_id, l.to_id, l.from_name, l.to_name, l.body, ${sessionId}::text
+        FROM (VALUES (1, 'ask'::text, ${from.id}::text, ${to.id}::text, ${from.name}::text, ${to.name}::text, ${question}::text),
+                     (2, 'answer'::text, ${to.id}::text, ${from.id}::text, ${to.name}::text, ${from.name}::text, ${answer}::text)
+             ) AS l(n, kind, from_id, to_id, from_name, to_name, body)
+       WHERE NOT EXISTS (SELECT 1 FROM buzzy_privacy_mode p WHERE p.user_id = ${userId}::text AND p.mode = 'lockdown')
+       ORDER BY l.n
       RETURNING created_at
     `;
+    if (!rows.length) return null;                       // Lockdown: nothing goes to the Hive
     const at = rows[0]?.created_at;
     return {
       thread,
@@ -264,6 +328,54 @@ export async function talksIn(sql: Sql, userId: string, sessionId: string): Prom
     console.warn("[buzzy/agent-talk] a conversation's exchanges could not be read:", err instanceof Error ? err.message : err);
     return [];
   }
+}
+
+const wholeNumber = (v: unknown): number | null => {
+  const n = typeof v === "string" && /^\d{1,15}$/.test(v) ? Number(v) : typeof v === "number" ? v : NaN;
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+};
+
+/**
+ * The Hive's lines from every conversation of one person, oldest first: the newest ones, or the
+ * ones after `after` (what an open window asks for every few seconds). Reading only: a line is
+ * written by keepExchange and by nothing else, and no request can add one.
+ */
+export async function listHive(
+  sql: Sql,
+  userId: string,
+  opts: { after?: unknown; limit?: unknown } = {},
+): Promise<HiveLine[]> {
+  const limit = Math.min(wholeNumber(opts.limit) || HIVE_LIST_DEFAULT, HIVE_LIST_MAX);
+  const after = wholeNumber(opts.after);
+  const rows = after !== null
+    ? await sql<LineRow>`
+        SELECT id, thread, kind, from_id, to_id, from_name, to_name, body, created_at
+        FROM buzzy_hive_messages
+        WHERE user_id = ${userId} AND id > ${after}
+        ORDER BY id ASC
+        LIMIT ${limit}
+      `
+    : await sql<LineRow>`
+        SELECT id, thread, kind, from_id, to_id, from_name, to_name, body, created_at FROM (
+          SELECT id, thread, kind, from_id, to_id, from_name, to_name, body, created_at
+          FROM buzzy_hive_messages
+          WHERE user_id = ${userId}
+          ORDER BY id DESC
+          LIMIT ${limit}
+        ) latest
+        ORDER BY id ASC
+      `;
+  return rows.map((r) => ({
+    id: Number(r.id),
+    thread: r.thread,
+    kind: r.kind as HiveLine["kind"],
+    fromId: r.from_id,
+    toId: r.to_id,
+    fromName: r.from_name,
+    toName: r.to_name,
+    body: r.body,
+    at: iso(r.created_at),
+  }));
 }
 
 const timeOf = (v: unknown): number => {
@@ -461,10 +573,11 @@ function about(text: string, said: Set<string>, a: ReadyAgent): boolean {
  *   - ask_agent, when the person has other agents with a job AND the message is about one of them:
  *     it names one (a whole word, any case; the name without "zilla" counts too) or shares a
  *     significant word with its job (four letters or more, not a stop word, plural and singular
- *     the same). In BeeZilla's own turn the other agents are all of them; in an agent's turn they
- *     are every agent but itself, and only an agent that has a job may ask. So bots speak with one
- *     another, not only through BeeZilla (owner, 2026-11-30: "Make it so that bots can speak with
- *     one another"). A plain turn is offered neither and is exactly what it was before.
+ *     the same). In BeeZilla's own turn the other agents are all of them. An agent's turn is offered
+ *     it only while AGENT_TALK.onlyThroughBeezilla is false; then they are every agent but itself,
+ *     and only an agent that has a job may ask. While it is true the agent is told to ask BeeZilla
+ *     about them instead (aboutAgents, agents.ts askThroughBeezillaBlock). A plain turn is offered
+ *     neither and is exactly what it was before.
  *   - neither, on a spoken turn that will run on the voice lane: that lane has no tools at all,
  *     and forcing it onto the text lane for a possible question would slow every spoken
  *     conversation with an agent to the speed of a tool turn.
@@ -476,16 +589,27 @@ export function talkOffer(input: {
   ready: ReadyAgent[];
   message: string;
   spoken?: boolean;
+  /** The turn is in Lockdown: no bot asks another. */
+  lockdown?: boolean;
 }): TalkOffer {
   const none: TalkOffer = { askBzilla: false, askAgent: false };
-  if (input.spoken) return none;
+  if (input.spoken || input.lockdown) return none;
   const speaker = input.agent ?? null;
   if (speaker && !speaker.role) return none;
-  const others = (input.ready ?? []).filter((a) => a && a.name && a.role && !(speaker && isSelf(a, speaker)));
+  const mayAskAgents = !speaker || !AGENT_TALK.onlyThroughBeezilla;
+  return { askBzilla: Boolean(speaker), askAgent: mayAskAgents && aboutAgents(input).length > 0 };
+}
+
+/** The person's agents the message is about, never the one speaking: it names them, or shares a word with their job. */
+export function aboutAgents(input: {
+  agent?: Pick<AgentTurn, "id" | "name"> | null;
+  ready: ReadyAgent[];
+  message: string;
+}): ReadyAgent[] {
+  const speaker = input.agent ?? null;
   const text = String(input.message ?? "").replace(/\s+/g, " ");
   const said = jobWords(text);
-  const askAgent = others.length > 0 && others.some((a) => about(text, said, a));
-  return { askBzilla: Boolean(speaker), askAgent };
+  return (input.ready ?? []).filter((a) => a && a.name && a.role && !(speaker && isSelf(a, speaker)) && about(text, said, a));
 }
 
 /** Is this one of the person's agents the speaker itself? By id when both have one, else by name. */
@@ -574,6 +698,13 @@ export type Delegation =
   | { ok: false; code: string; message: string };
 
 const refused = (code: string, message: string): Delegation => ({ ok: false, code, message });
+
+const lockedOut = (): Delegation =>
+  refused(
+    "lockdown",
+    "Lockdown is on, so the person's agents and BeeZilla do not ask each other and nothing goes to the Hive. " +
+      "Nobody has been asked. The privacy control on the Talk bar switches it back.",
+  );
 
 /** `names`, at most `max` of them, and "and 3 more" for the rest. */
 function nameList(names: string[], max: number): string {
@@ -680,6 +811,7 @@ export async function askBzilla(
 ): Promise<Delegation> {
   const question = cleanBody(args.question, TALK_QUESTION_MAX);
   if (!question) return refused("no_question", "There was no question to pass on. Say what you need from BeeZilla, in a sentence or two.");
+  if (await hiveLocked(sql, userId)) return lockedOut();
   const asker = partyOf(args.agent);
   const job = oneLine(args.agent.role, ROLE_MAX);
 
@@ -703,6 +835,10 @@ export async function askBzilla(
       "ask_failed",
       "BeeZilla could not be reached just now, so there is no answer to pass on. Tell the person you could not ask her, and do not guess what she would say.",
     );
+  }
+  if (await hiveLocked(sql, userId)) {                   // switched on while she was answering
+    tell(args.onTalk, { state: "failed", thread, from: asker, to: BEEZILLA, question });
+    return lockedOut();
   }
   const talk = await keepExchange(sql, userId, { thread, from: asker, to: BEEZILLA, question, answer: text, sessionId: args.sessionId });
   tell(args.onTalk, { state: "answered", thread, from: asker, to: BEEZILLA, question, answer: text });
@@ -793,8 +929,8 @@ async function findReadyAgent(
 }
 
 /**
- * BeeZilla, or one of the person's agents (`asker`), asks another of the person's agents something
- * that is its job. `agentRef` is whatever the asker called it (findReadyAgent says how it is
+ * BeeZilla asks one of the person's agents something that is its job. An agent asking (`asker`) is
+ * refused, and pointed to BeeZilla, while AGENT_TALK.onlyThroughBeezilla is true. `agentRef` is whatever the asker called it (findReadyAgent says how it is
  * matched; an agent never finds itself). The agent answers from its own prompt, the same persona
  * and job it speaks with in its own conversations, put the question by the asker, in a few
  * sentences. It has no tools here, and it does not see its own conversations: what it can answer
@@ -819,7 +955,15 @@ export async function askAgent(
 ): Promise<Delegation> {
   const question = cleanBody(args.question, TALK_QUESTION_MAX);
   if (!question) return refused("no_question", "There was no question to ask. Say what you want to know from the agent, in a sentence or two.");
+  if (await hiveLocked(sql, userId)) return lockedOut();
   const asking = args.asker ?? null;
+  if (asking && AGENT_TALK.onlyThroughBeezilla) {
+    return refused(
+      "through_beezilla",
+      "The person's agents ask each other only through BeeZilla. Nobody has been asked. Ask BeeZilla instead: call ask_bzilla " +
+        "with your question and the name of the agent it is about.",
+    );
+  }
   const found = await findReadyAgent(sql, userId, args.agentRef, asking?.id ?? null);
   if (!found.ok) return refused(found.code, found.message);
   const agent = found.agent;
@@ -846,6 +990,10 @@ export async function askAgent(
       "ask_failed",
       `${agent.name} could not be reached just now, so there is no answer to pass on. Tell the person you could not ask it, and do not guess what it would say.`,
     );
+  }
+  if (await hiveLocked(sql, userId)) {                   // switched on while it was answering
+    tell(args.onTalk, { state: "failed", thread, from, to: replier, question });
+    return lockedOut();
   }
   const talk = await keepExchange(sql, userId, { thread, from, to: replier, question, answer: text, sessionId: args.sessionId });
   tell(args.onTalk, { state: "answered", thread, from, to: replier, question, answer: text });

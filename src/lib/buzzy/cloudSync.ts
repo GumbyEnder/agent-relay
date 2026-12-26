@@ -26,9 +26,13 @@
  *     "Push to the cloud?" question) and the person's own press of "Yes, push it" under
  *     BeeZilla's offer in a conversation. scripts/test-cloud-sync-guard.mjs fails the build if
  *     anything else calls it.
+ *   - NOTHING UP IN LOCKDOWN. pushUnits refuses, a push already running stops before its next
+ *     request, BeeZilla says so instead of asking, and the website takes nothing for an account
+ *     that is in Lockdown there. What comes down is not touched.
  */
 import { createHash } from "node:crypto";
 import { CONSUMER_ORIGIN } from "@/lib/product-hosts";
+import { LOCKDOWN_WHERE } from "./lockdown";
 
 // ── Which side this process is ─────────────────────────────────────────────
 
@@ -87,6 +91,15 @@ export const NEVER_OVERWRITTEN =
 /** On the website, when someone asks to push something to the cloud. */
 export const ALREADY_THE_CLOUD =
   "This is already the cloud: what you make on the website is in your BeeZilla account, and it comes down by itself to every computer you linked to it. To put something from the BeeZilla app on your computer here, ask BeeZilla in the app to push it, or use Push to the cloud on the app's Cloud page.";
+
+/** On a computer in Lockdown: why nothing goes up, and where to change that. */
+export const PUSH_OFF =
+  `Lockdown is on, so nothing goes to the cloud: what you make here stays on this computer. What you make on the website still comes down. ${LOCKDOWN_WHERE}`;
+/** Lockdown came on while a push was running. */
+export const PUSH_CUT_SHORT = "Lockdown came on before everything went, so the rest stays on this computer";
+/** The website's answer to a push when the account is in Lockdown there (the app keeps its own mode). */
+export const PUSH_OFF_THERE =
+  "Your BeeZilla account on the website is in Lockdown, so it takes nothing from a computer. Everything stays here. The privacy button on the website's Talk bar switches it back.";
 
 /** The question before anything goes up (the page and the offer in a conversation). */
 export const PUSH_QUESTION = "Push this to the cloud?";

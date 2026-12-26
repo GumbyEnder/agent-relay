@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1000" font-family="Helvetica, Arial, sans-serif" role="img" aria-label="How a letter travels from post box to door in eight steps. It is sorted twice: by town, then by street.">
+<rect width="800" height="1000" fill="#ffffff"/>
+<text x="40" y="66" font-size="34" font-weight="700" fill="#1f2933" text-anchor="start">Your letter is sorted twice:</text>
+<text x="40" y="108" font-size="34" font-weight="700" fill="#1f2933" text-anchor="start">by town, then by street</text>
+<text x="40" y="144" font-size="20" font-weight="400" fill="#5b6670" text-anchor="start">Post box to front door in eight steps</text>
+<rect x="40" y="180" width="720" height="210" rx="12" fill="#2b6cb0" fill-opacity="0.10"/>
+<text x="64" y="261" font-size="26" font-weight="700" fill="#2b6cb0" text-anchor="start">Collect</text>
+<path d="M262 252H442" stroke="#2b6cb0" stroke-width="8" fill="none"/>
+<path d="M476 252H542V413H262V458" stroke="#5b6670" stroke-width="4" fill="none"/>
+<path d="M252 454h20l-10 16z" fill="#5b6670"/>
+<circle cx="262" cy="252" r="32" fill="#ffffff" stroke="#2b6cb0" stroke-width="4"/>
+<text x="262" y="263" font-size="32" font-weight="700" fill="#2b6cb0" text-anchor="middle">1</text>
+<text x="262" y="324" font-size="22" font-weight="700" fill="#1f2933" text-anchor="middle">Post it</text>
+<text x="262" y="352" font-size="17" font-weight="400" fill="#1f2933" text-anchor="middle">in a post box</text>
+<circle cx="442" cy="252" r="32" fill="#ffffff" stroke="#2b6cb0" stroke-width="4"/>
+<text x="442" y="263" font-size="32" font-weight="700" fill="#2b6cb0" text-anchor="middle">2</text>
+<text x="442" y="324" font-size="22" font-weight="700" fill="#1f2933" text-anchor="middle">Pick it up</text>
+<text x="442" y="352" font-size="17" font-weight="400" fill="#1f2933" text-anchor="middle">by van</text>
+<rect x="40" y="436" width="720" height="210" rx="12" fill="#2f7d4f" fill-opacity="0.10"/>
+<text x="64" y="517" font-size="26" font-weight="700" fill="#2f7d4f" text-anchor="start">Send</text>
+<path d="M262 508H622" stroke="#2f7d4f" stroke-width="8" fill="none"/>
+<path d="M656 508H722V669H262V714" stroke="#5b6670" stroke-width="4" fill="none"/>
+<path d="M252 710h20l-10 16z" fill="#5b6670"/>
+<circle cx="262" cy="508" r="32" fill="#ffffff" stroke="#2f7d4f" stroke-width="4"/>
+<text x="262" y="519" font-size="32" font-weight="700" fill="#2f7d4f" text-anchor="middle">3</text>
+<text x="262" y="580" font-size="22" font-weight="700" fill="#1f2933" text-anchor="middle">Mark it</text>
+<text x="262" y="608" font-size="17" font-weight="400" fill="#1f2933" text-anchor="middle">cancel the stamp</text>
+<circle cx="442" cy="508" r="34" fill="#2f7d4f" stroke="#2f7d4f" stroke-width="0"/>
+<text x="442" y="519" font-size="32" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+<text x="442" y="580" font-size="22" font-weight="700" fill="#1f2933" text-anchor="middle">Sort it</text>
+<text x="442" y="608" font-size="17" font-weight="700" fill="#1f2933" text-anchor="middle">by town</text>
+<circle cx="622" cy="508" r="32" fill="#ffffff" stroke="#2f7d4f" stroke-width="4"/>
+<text x="622" y="519" font-size="32" font-weight="700" fill="#2f7d4f" text-anchor="middle">5</text>
+<text x="622" y="580" font-size="22" font-weight="700" fill="#1f2933" text-anchor="middle">Move it</text>
+<text x="622" y="608" font-size="17" font-weight="400" fill="#1f2933" text-anchor="middle">to the local office</text>
+<rect x="40" y="692" width="720" height="210" rx="12" fill="#b83f12" fill-opacity="0.10"/>
+<text x="64" y="773" font-size="26" font-weight="700" fill="#b83f12" text-anchor="start">Deliver</text>
+<path d="M262 764H622" stroke="#b83f12" stroke-width="8" fill="none"/>
+<circle cx="262" cy="764" r="34" fill="#b83f12" stroke="#b83f12" stroke-width="0"/>
+<text x="262" y="775" font-size="32" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
+<text x="262" y="836" font-size="22" font-weight="700" fill="#1f2933" text-anchor="middle">Sort it</text>
+<text x="262" y="864" font-size="17" font-weight="700" fill="#1f2933" text-anchor="middle">by street</text>
+<circle cx="442" cy="764" r="32" fill="#ffffff" stroke="#b83f12" stroke-width="4"/>
+<text x="442" y="775" font-size="32" font-weight="700" fill="#b83f12" text-anchor="middle">7</text>
+<text x="442" y="836" font-size="22" font-weight="700" fill="#1f2933" text-anchor="middle">Carry it</text>
+<text x="442" y="864" font-size="17" font-weight="400" fill="#1f2933" text-anchor="middle">round the streets</text>
+<circle cx="622" cy="764" r="32" fill="#ffffff" stroke="#b83f12" stroke-width="4"/>
+<text x="622" y="775" font-size="32" font-weight="700" fill="#b83f12" text-anchor="middle">8</text>
+<text x="622" y="836" font-size="22" font-weight="700" fill="#1f2933" text-anchor="middle">Drop it</text>
+<text x="622" y="864" font-size="17" font-weight="400" fill="#1f2933" text-anchor="middle">through your door</text>
+<text x="40" y="952" font-size="14" font-weight="400" fill="#5b6670" text-anchor="start">Simplified. The order can differ from country to country.</text>
+</svg>

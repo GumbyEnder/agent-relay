@@ -8,13 +8,15 @@ await db.exec(`
   CREATE TABLE buzzy_privacy_mode (user_id text PRIMARY KEY, mode text, open_since timestamptz, open_handle text);
   CREATE TABLE "user" (id text PRIMARY KEY, name text);
   CREATE TABLE buzzy_sessions (id text, user_id text, title text);
-  CREATE TABLE buzzy_board_builds (id text, user_id text, board_id text, source_user_id text, source_title text, source_state jsonb, created_at timestamptz);
+  CREATE TABLE buzzy_board_builds (id text, user_id text, board_id text, source_user_id text, source_board_id text, source_title text, source_state jsonb, created_at timestamptz);
   CREATE TABLE buzzy_board_changes (id text, build_id text, status text, summary text, updated_at timestamptz);
+  CREATE TABLE buzzy_board_sharing (user_id text, session_id text, world_at timestamptz, business_at timestamptz, handle text);
+  CREATE TABLE buzzy_team_members (owner_user_id text, member_user_id text, status text);
   CREATE TABLE buzzy_whiteboards (user_id text, session_id text, state jsonb, updated_at timestamptz);
   INSERT INTO "user" VALUES ('owner', 'Owner Name');
-  INSERT INTO buzzy_privacy_mode VALUES ('owner', 'open', '2020-01-01', NULL);
+  INSERT INTO buzzy_privacy_mode VALUES ('owner', 'open', '2020-01-01', 'oh_0');
   INSERT INTO buzzy_sessions SELECT 'board' || n, 'builder', CASE WHEN n = 1 THEN '' ELSE 'Title ' || n END FROM generate_series(1,100) n;
-  INSERT INTO buzzy_board_builds SELECT 'build' || n, 'builder', 'board' || n, CASE WHEN n = 2 THEN 'missing' ELSE 'owner' END, 'Source ' || n, '{"large":"state"}', '2020-01-01'::timestamptz + n * interval '1 day' FROM generate_series(1,100) n;
+  INSERT INTO buzzy_board_builds SELECT 'build' || n, 'builder', 'board' || n, CASE WHEN n = 2 THEN 'missing' ELSE 'owner' END, 'src' || n, 'Source ' || n, '{"large":"state"}', '2020-01-01'::timestamptz + n * interval '1 day' FROM generate_series(1,100) n;
   INSERT INTO buzzy_board_changes VALUES
     ('old', 'build1', 'accepted', 'old summary', '2020-01-01'),
     ('new', 'build1', 'declined', 'new summary', '2020-01-02'),
@@ -31,6 +33,7 @@ const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
   queries.push(text);
   return db.query(text, values).then((r) => r.rows);
 }) as unknown as Sql;
+sql.query = (async (text: string, values: unknown[] = []) => { queries.push(text); return (await db.query(text, values)).rows; }) as unknown as Sql["query"];
 const result = await openBoardsRoute(sql, "builder", "GET", "builds", null, {});
 assert.equal(result.status, 200);
 const builds = result.body.builds as Record<string, unknown>[];

@@ -30,9 +30,9 @@ const markup = `
     <button type="button" id="privacyBtn" class="privacy-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="privacyPop" aria-label="Privacy"><span class="pv-icons"></span></button>
     <div class="privacy-pop hidden" id="privacyPop" role="dialog" aria-label="Privacy">
       <div class="pp-head"><strong>Privacy</strong></div>
-      <div class="pp-slider" role="radiogroup" aria-label="Privacy mode">
-        <button type="button" role="radio" data-mode="advocate" aria-checked="false">Advocate</button>
+      <div class="pp-slider bz-chain bz-chain-even" role="radiogroup" aria-label="Privacy mode">
         <button type="button" role="radio" data-mode="lockdown" aria-checked="false">Lockdown</button>
+        <button type="button" role="radio" data-mode="advocate" aria-checked="false">Advocate</button>
         <button type="button" role="radio" data-mode="open" aria-checked="false">Open</button>
       </div>
       <p class="pp-desc" id="privacyDesc">Your boards and work are shared with everyone, so they can build on your work and send you back positive changes.</p>
@@ -91,12 +91,15 @@ for (const theme of ["dark", "light"]) {
     const cs = (el, p, part) => getComputedStyle(el, part)[p];
     const btn = document.getElementById("privacyBtn"), chip = document.getElementById("privacyChip");
     const sel = document.querySelector('.pp-slider button[data-mode="' + m + '"]');
+    const others = [...document.querySelectorAll('.pp-slider button:not([data-mode="' + m + '"])')];
     return {
       btnColor: cs(btn, "color"), btnLine: cs(btn, "backgroundColor", "::after"),
       btnOutline: cs(btn, "outlineColor"), btnOutlineStyle: cs(btn, "outlineStyle"),
       chipLine: cs(chip, "backgroundColor", "::after"), chipText: cs(chip, "color"),
       // A main button's gradient: its own colour is the middle stop.
       chosenFill: (/((?:rgba?|color)\([^)]*\)) 55%/.exec(cs(sel, "backgroundImage")) || [])[1] || "",
+      // The other two are lesser buttons: no mode colour fills them.
+      otherFills: others.map((b) => cs(b, "backgroundImage")),
     };
   }, mode);
 
@@ -138,6 +141,7 @@ for (const theme of ["dark", "light"]) {
     c = await colors(mode);
     note(theme, mode, "button with the picker open", family(c.btnColor), want);
     note(theme, mode, "the chosen one in the picker", family(c.chosenFill), want);
+    note(theme, mode, "the other two in the picker", c.otherFills.join("+"), "none+none");
     if (process.env.BZ_SHOT && mode === "open") {
       mkdirSync(process.env.BZ_SHOT, { recursive: true });
       await page.screenshot({ path: path.join(process.env.BZ_SHOT, `modes-${theme}-open-picker.png`) });
@@ -224,7 +228,7 @@ if (ORIGIN) {
         // choose the mode the way a person does: open the picker, press the mode
         await lp.mouse.move(5, 5);
         if (await lp.locator("#privacyPop.hidden").count()) await lp.locator("#privacyBtn").click();
-        // the button, not the slider (it carries the chosen mode too, so Advocate, everyone's
+        // the button, not the switch (it carries the chosen mode too, so Advocate, everyone's
         // starting mode, would match both)
         await lp.locator(`#privacyPop button[data-mode="${mode}"]`).click();
         // Open asks first: answer the confirm panel the way a person does.

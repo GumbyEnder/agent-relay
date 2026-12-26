@@ -8,7 +8,7 @@ console.log("PASS send-guard");
 import vm from 'node:vm';
 let resolveSession, requests=0;
 const input={value:'hello'};
-const context={document:{getElementById:()=>input}, chatEpoch:0, chatState:{sessionId:null}, bzTakeView:()=>null, readThisBody:()=>null, ensureChatSession:()=>{requests++;return new Promise(r=>{resolveSession=r;});}};
+const context={voice:{}, document:{getElementById:()=>input}, chatEpoch:0, chatState:{sessionId:null}, bzTakeView:()=>null, readThisBody:()=>null, ensureChatSession:()=>{requests++;return new Promise(r=>{resolveSession=r;});}};
 vm.createContext(context);
 vm.runInContext(source.slice(source.indexOf('    var chatSendInFlight = false;'),source.indexOf('    // ── Plan handed over from Orchestrate')),context);
 const a=context.sendChatMessage(), b=context.sendChatMessage();

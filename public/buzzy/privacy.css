@@ -1,15 +1,15 @@
-/* The privacy control on the Talk bar (privacy.js). */
+/* The privacy control on the Talk bar (privacy.js), and the same three choices on Privacy and approvals. */
 .talk-privacy { position: relative; flex: 0 0 auto; align-self: flex-start; }
 /* The button, the three choices and the small pill are ordinary buttons (buttons.css). The modes keep their
    own colours in EVERY state (owner, 2026-11-21: "open should be green, advocate should be yellow, lockdown
    should be red. But right now, the open icon is yellow…"), whatever colour the bot you talk to has: one
    colour for each mode here, and its words, its line, its glow under the pointer and its focus ring all come
    from that. */
-:is(.privacy-btn, .privacy-chip, .pp-slider button)[data-mode="open"] { --btn-ink: #5FD38D; --btn-tone: #5FD38D; }
-:is(.privacy-btn, .privacy-chip, .pp-slider button)[data-mode="advocate"] { --btn-ink: #FFC107; --btn-tone: #FFC107; }
-:is(.privacy-btn, .privacy-chip, .pp-slider button)[data-mode="lockdown"] { --btn-ink: #FF8A80; --btn-tone: #FF8A80; }
-:is(.privacy-btn, .privacy-chip, .pp-slider button):focus-visible { outline: 2px solid var(--btn-ink); }
-.pp-slider button[aria-checked="true"], .pp-yes { --btn-ink: #121212; }   /* filled with its colour, so its words are dark */
+:is(.privacy-btn, .privacy-chip, .pp-slider button, .pa-modes button)[data-mode="open"] { --btn-ink: #5FD38D; --btn-tone: #5FD38D; }
+:is(.privacy-btn, .privacy-chip, .pp-slider button, .pa-modes button)[data-mode="advocate"] { --btn-ink: #FFC107; --btn-tone: #FFC107; }
+:is(.privacy-btn, .privacy-chip, .pp-slider button, .pa-modes button)[data-mode="lockdown"] { --btn-ink: #FF8A80; --btn-tone: #FF8A80; }
+:is(.privacy-btn, .privacy-chip, .pp-slider button, .pa-modes button):focus-visible { outline: 2px solid var(--btn-ink); }
+.pp-slider button[aria-checked="true"], .pa-modes button[aria-checked="true"], .pp-yes { --btn-ink: #121212; }   /* filled with its colour, so its words are dark */
 .pp-yes { --btn-tone: #5FD38D; }
 .pv-icons { display: inline-flex; align-items: center; gap: 0.3rem; }
 .pv-icons svg { width: var(--btn-icon, 1rem); height: var(--btn-icon, 1rem); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: square; stroke-linejoin: miter; }
@@ -52,18 +52,26 @@
 .pp-head strong { color: #F2F2F2; font-size: 0.98rem; }
 .pp-tools { display: inline-flex; gap: 0.2rem; }
 
-/* The three choices, side by side; the chosen one is filled with its colour. Close in, so that the last one is
-   whole in wide letters too, and under each other where the window is too narrow for all three. */
-.pp-slider { display: grid; grid-template-columns: repeat(3, auto); gap: 6px; --btn-room: .2em; --btn-gap: .3rem; }
-@media (max-width: 430px) { .pp-slider { grid-template-columns: 1fr; } }
-/* What the chosen mode does, in the owner's words: big enough to read without leaning in. */
+/* One switch of three parts that interlock (bz-chain, shapes.css), in the order of how much they share, Advocate in
+   the middle; the chosen one is filled with its colour. Close in, so that the last one is whole in wide letters too. */
+.pp-slider { --bz-chain-tip: 10px; --btn-room: .2em; --btn-gap: .3rem; }
+/* The two long names get what the short one can spare. */
+.pp-slider button[data-mode="open"] { flex-grow: 0.75; }
+/* The smallest phones have room for the names alone; each mode's sign is on the button that opened this. */
+@media (max-width: 380px) { .pp-slider { --bz-chain-tip: 8px; --btn-icon: 0px; --btn-gap: 0px; } }
+/* What the chosen mode does: big enough to read without leaning in. */
 .pp-desc { margin: 0.75rem 0.15rem 0; color: #E0E0E0; font-size: 1rem; line-height: 1.5; }
+.pp-more { display: inline-flex; align-items: center; min-height: 44px; margin: 0.35rem 0.15rem 0; color: #F2F2F2; font-size: 1rem; text-decoration: underline; text-underline-offset: 3px; }
+.pp-more:hover, .pp-more:focus-visible { color: #fff; text-decoration-thickness: 2px; }
 
 /* Minimised, the mode stays in view as a small button under the Talk bar. */
 .privacy-chip.hidden { display: none; }
 
+/* In high contrast the system paints all three the same: the one that is on has the thick edge (as on privacy.html). */
+@media (forced-colors: active) { .pp-slider button[aria-checked="true"] { outline: 3px solid Highlight; outline-offset: -3px; } }
+
 /* ── The light theme: the same three colours, darker so they read on a light page ───────────
-   (the picker itself stays a dark card, so its choices need no second set). */
+   (the picker itself stays a dark card, so its switch needs no second set). */
 :root[data-theme="light"] :is(.privacy-btn, .privacy-chip)[data-mode="open"] { --btn-ink: #1E7B45; }
 :root[data-theme="light"] :is(.privacy-btn, .privacy-chip)[data-mode="advocate"] { --btn-ink: #8A6D00; }
 :root[data-theme="light"] :is(.privacy-btn, .privacy-chip)[data-mode="lockdown"] { --btn-ink: #C62828; }

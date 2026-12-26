@@ -1,0 +1,14 @@
+60 people, each with one thing to offer and one they need. The app is up.
+… 6 hours: 0 of 60 have what they need (92 s here)
+… 12 hours: 50 of 60 have what they need (183 s here)
+… 18 hours: 56 of 60 have what they need (274 s here)
+ok   everybody got what they need
+     half of them within 8 hours, the last one after 24. 364 s of this computer for 24 hours of 60 people.
+ok   once, and the right thing
+     deals: [{"state":"kept","n":55},{"state":"void","n":7}]
+     Questions for one person: 4 (half of them), 5 at most. To the model for one person: 8, 11 at most ({"card":120,"?":76,"method":60,"private":60,"pick":268,"line":178,"check":63,"look":23}).
+ok   nothing in the 12 tables of the Hive says who anybody is
+ok   nothing failed inside the app
+     The app took 206 MB at most.
+
+all passed

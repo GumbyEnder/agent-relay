@@ -65,6 +65,14 @@ assert(
 const binaries = readdirSync(pub).filter((f) => /\.(exe|msi|dmg|AppImage|zip)$/i.test(f));
 assert(binaries.length === 0, `public/buzzy carries installer bytes: ${binaries.join(", ")}`);
 
+// ── while it downloads: what BeeZilla stands for ─────────────────────────
+// Issue #874: three pages to read, opened by a press that really starts a download, and by nothing else.
+assert(/<section[^>]*id="meanwhile"[^>]*\bhidden\b/.test(page) && page.includes('src="/buzzy/getting-started.js"') && page.includes('href="/buzzy/getting-started.css"'),
+  "the pages to read while it downloads are gone, or show before a download was pressed");
+assert((page.match(/setAttribute\("data-starts-download", ""\)/g) ?? []).length === 2 && page.includes('closest("a[data-starts-download]")'),
+  "only the Windows installer and the Linux packages may open them, never the Releases link");
+assert(/window\.bzPhilosophy = function/.test(readFileSync(join(pub, "getting-started.js"), "utf8")), "getting-started.js no longer lends its three pages");
+
 // ── one nav, in both places ──────────────────────────────────────────────
 assert(
   /href="\/buzzy\/download" data-nav="download"/.test(pagesSrc),
@@ -110,10 +118,11 @@ for (const l of navLinks) {
 }
 
 // The places row is a SUBSET of the nav's extras: `more: true` puts a link under
-// "More", `places: true` also puts it in Talk's row. The row is chrome and holds
-// seven — an eighth anchor wrapped to another line at 390 (room 14002) — so an
-// extra joins "More" first and the row only when something leaves it. Download is
-// in the row by id even though it is not collapsed under "More".
+// "More", `places: true` also puts it in Talk's row. The row is one line since
+// 2026-12-23, and what has no room is in a menu at its end: Hive
+// stands beside the tabs and the others wait under the row's own More (places.js,
+// test-sweep-places-row.mjs). Download is in the row by id even though it is not
+// marked `more: true`.
 const firstExtra = navLinks.findIndex((l) => l.more);
 assert(firstExtra > 0, "nav.js LINKS marks no entry `more: true` — there are no extras to place");
 const mainIds = navLinks.slice(0, firstExtra).map((l) => l.id);
@@ -165,15 +174,16 @@ assert(
   "a direct load of Talk never calls paintPlacesRow() — the row would stay whatever the markup shipped",
 );
 
-// Exactly the seven the row can hold, in nav order: the six `places: true` extras
+// Exactly these eight, in nav order, Hive first: the seven `places: true` extras
 // plus Download. The five main places are #bzTabs tabs, not place anchors, and an
 // extra that is only `more: true` (the Planner) is reachable under More and does
 // not spend a line of phone chrome.
 const builtPlaces = navLinks.filter((l) => l.places || l.id === "download").map((l) => l.id);
 assert(
-  builtPlaces.length === 7,
-  `buildPlacesRow would put ${builtPlaces.length} places in the row (${builtPlaces.join(",")}), not 7`,
+  builtPlaces.length === 8,
+  `buildPlacesRow would put ${builtPlaces.length} places in the row (${builtPlaces.join(",")}), not 8`,
 );
+assert(builtPlaces[0] === "hive", `Hive is not the first of the places (${builtPlaces.join(",")}) — it is the one that stays in sight beside the tabs`);
 assert(
   builtPlaces.join(",") === expectedPlaces.join(","),
   `buildPlacesRow would build (${builtPlaces.join(",")}) but the row expects (${expectedPlaces.join(",")})`,

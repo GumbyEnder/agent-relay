@@ -212,8 +212,9 @@ ok(!/You're in Open|Switch to Open|Nobody is sharing|BeeZilla looks here|BeeZill
 ok(
   calls.includes("GET /api/buzzy/open-boards/changes") && calls.includes("GET /api/buzzy/open-boards") &&
     calls.includes("GET /api/buzzy/open-boards/builds") && !calls.some((c) => c.includes("opportunities")),
-  "Open mode asks changes, boards and builds only",
+  "Open mode asks changes, boards and builds, not opportunities",
 );
+ok(!calls.some((c) => /\/business$/.test(c)), "what my business shares comes with the list, so nothing more is asked for it");
 
 // BZ009: the server refuses an oversized copy. Keep its explanation visible,
 // allow a retry, and never announce success or open a nonexistent conversation.
@@ -254,6 +255,14 @@ ok(/You're not in a team yet\./.test(empty.text("team")) && !empty.cards("team")
 ok(empty.cards("history").length > 0 && empty.cards("history").every((c) => c.attrs["data-kind"] === "idea"), "From your history starts you off with ideas");
 ok(/Nothing[^|]* yet\./.test(empty.text("community")) && !/looks here/.test(empty.text("community")) && !/People share these/.test(empty.text("community")), "an empty community says so in a few words");
 empty.destroy();
+
+// What people share with the business I am in stands under From your team, by name (decided 2026-12-23).
+const noBoards = routes["GET /api/buzzy/open-boards"];
+routes["GET /api/buzzy/open-boards"] = { ...noBoards, inTeam: true, team: [{ handle: "h", board: "z", title: "Price list", owner: "Ana Maker", cards: 2, titles: [], kinds: [], mine: false }] };
+const biz = await open();
+ok(/Ana Maker \| Shared by/.test(biz.text("team")) && /Price list/.test(biz.text("team")) && !/Price list/.test(biz.text("community")), "a board shared with my business shows, with whose it is");
+biz.destroy();
+routes["GET /api/buzzy/open-boards"] = noBoards;
 
 // Advocate with two shared boards that match, one of them also in the list of all shared boards.
 const PIC = "/api/buzzy/open-boards/oh_1/s_1/files/7";

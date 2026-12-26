@@ -141,8 +141,11 @@ import {
 // CR-85: the approved next steps, read into the job-context prompt block.
 import { followThroughPromptLines } from "./followThrough";
 import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honcho";
-import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
+import { voiceAvailable, type VoiceHandlers, type VoiceResult } from "./voice";
+import { turnVoice } from "./voiceAccount";
+import { VoiceGoneError } from "./voiceModel";
 import { readAloud, type Readout } from "./voiceReadout";
+import { liveVoiceNote } from "./liveVoice";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
 import { checkToolArguments, argumentRepairMessage } from "./toolSchemas";
 import { planDates, asksForSchedule, todayLocalIso, type PlanStepInput } from "./planDates";
@@ -189,8 +192,13 @@ import { buildVoiceWebContext } from "./voiceTools";
 import { asksTheLiveWorldThisTurn, personWordsOutsidePaste } from "./webPrepass";
 import { selectTools, opensToolSurface, webToolsRanThisTurn, prepassToolLog } from "./toolSelect";
 import { touchSession, maybeSummarizeSession } from "./sessions";
+import { asksToKeep, mayNote, workOnly } from "./privacyFirst";
+import { lockdownNow } from "./lockdown";
+import { forgetTouch } from "./brain";
+import { PRIVATE_FIELD, rememberPrivate, saidYes, toldPrivate } from "./privacyAsk";
 import { agentPromptParts, readyAgents, ROSTER_LINES, type AgentTurn, type ReadyAgent } from "./agents";
 import {
+  aboutAgents,
   askAgent,
   askBzilla,
   readyNames,
@@ -202,6 +210,8 @@ import {
   type TalkEvent,
 } from "./agentTalk";
 import { makeAgent, makeAgentOffer, madeMessage, MAKE_AGENT_MAX_PER_TURN, MAKE_AGENT_SENTENCE } from "./orchestrate";
+import { HIVE_LOCKDOWN_SENTENCE, HIVE_SENTENCE, HIVE_TOOL_MAX_PER_TURN, doTheHive, theHiveNote, theHiveTurn } from "./hiveTools";
+import { skillsForTurn } from "./skills";
 import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, isChartRequest, videoAsk, videoSourceReference, producesDeliverable, conversationAsksForWrittenMessage, spokenLengthSeconds } from "./intent";
 import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoard";
 import { selfKnowledgeNote, wantsOpener, OPENER_NOTE } from "./self-knowledge";
@@ -395,9 +405,12 @@ function stripSlotMarkers(text: string): string {
 // Decisions Made box is filled by a dedicated extraction call that returns
 // JSON. Decoupled from the reply turn; a failed parse degrades to nothing
 // rather than inventing facts.
-function extractSystemPrompt(
+/** Exported so that its exact words can be put to other models (privacyAsk.ts). */
+export function extractSystemPrompt(
   existing?: Record<string, string>,
   extra?: Array<{ id: string; prompt: string }>,
+  /** Ask in the same breath whether what they said is private (privacyAsk.ts). */
+  askPrivate = false,
 ): string {
   const base = `Extract these four facts from the conversation, using the user's own words. Respond with ONLY a JSON object (no prose, no markdown fences):\n"challenge"    = the core problem (what's wrong),\n"difficulties" = what makes it hard or risky,\n"who_involved" = who is affected,\n"end_goal"     = the outcome they want.\nUse null for any fact the conversation does not state. Never invent a value, a business, or an amount. Earlier turns count: if the user already answered something three messages ago, extract it now rather than leaving it blank.`;
   // A configured journey (the overdue reminder) captures its own discovery
@@ -415,12 +428,13 @@ function extractSystemPrompt(
           .join("\n")
       : "";
   const shape = extra?.length
-    ? `{"challenge":null,"difficulties":null,"who_involved":null,"end_goal":null${extra.map((q) => `,"${q.id}":null`).join("")}}`
-    : `{"challenge":null,"difficulties":null,"who_involved":null,"end_goal":null}`;
+    ? `{"challenge":null,"difficulties":null,"who_involved":null,"end_goal":null${extra.map((q) => `,"${q.id}":null`).join("")}${askPrivate ? ',"private":null' : ""}}`
+    : `{"challenge":null,"difficulties":null,"who_involved":null,"end_goal":null${askPrivate ? ',"private":null' : ""}}`;
   return (
     base +
     extraBlock +
     already +
+    (askPrivate ? PRIVATE_FIELD : "") +
     `\n\nDo not copy an example into the answer: ${shape}`
   );
 }
@@ -433,7 +447,8 @@ function extractSystemPrompt(
  */
 const EXTRACT_MODEL = process.env.BZ_EXTRACT_MODEL?.trim() || "google/gemini-3.1-flash-lite";
 
-async function extractDecisions(
+/** Exported for its test: a private message must not reach this model at all. */
+export async function extractDecisions(
   userMessage: string,
   model?: string,
   existing?: Record<string, string>,
@@ -454,11 +469,18 @@ async function extractDecisions(
   /** The turn's signal: the person leaving stops this side call too (BZ015). */
   signal?: AbortSignal,
 ): Promise<Record<string, string>> {
+  // Privacy first (#874): what is private is not sent to this extra call and not kept, unless they
+  // asked. Answers to a journey's own questions are asked for, so those alone are still read.
+  const mayKeep = mayNote(userMessage);
+  if (!mayKeep && !extra?.length) return {};
+  if (transcript) transcript = workOnly(transcript).text;
+  // The words miss what is only hinted at. This model reads the message anyway, so it is asked about that too.
+  const askPrivate = mayKeep && !asksToKeep(userMessage);
   const body = transcript
     ? `Conversation so far (owner's words only):\n${transcript.slice(-3500)}\n\nLatest message:\n${userMessage.slice(0, 2000)}`
     : userMessage.slice(0, 3000);
   const messages = [
-    { role: "system", content: extractSystemPrompt(existing, extra) },
+    { role: "system", content: extractSystemPrompt(existing, extra, askPrivate) },
     { role: "user", content: body },
   ];
   const candidates = [EXTRACT_MODEL, model].filter(
@@ -466,8 +488,12 @@ async function extractDecisions(
   );
   for (const candidate of candidates) {
     try {
-      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: extra?.length ? 360 : 200, onLedger, signal });
-      return parseExtracted(raw, userMessage, extra?.map((q) => q.id));
+      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: extra?.length ? 370 : 210, onLedger, signal });
+      const found = parseExtracted(raw, userMessage, extra?.map((q) => q.id));
+      const isPrivate = askPrivate && saidYes(raw);
+      if (isPrivate) rememberPrivate(userMessage);
+      if (!mayKeep || isPrivate) for (const id of STATEMENT_IDS) if (!extra?.some((q) => q.id === id)) delete found[id];
+      return found;
     } catch {
       // Try the next candidate; a failed extraction degrades to nothing rather
       // than blocking or inventing facts.
@@ -526,6 +552,11 @@ export interface ChatRequest {
   /** "voice" turns stream text + audio so speech starts on the first chunk. */
   surface?: "text" | "voice";
   /**
+   * Live voice (docs/beezilla/LIVE-VOICE.md): a spoken back and forth, where the person can
+   * talk over the reply. `heard` is the last reply up to the word they cut it off at.
+   */
+  live?: { heard?: string } | null;
+  /**
    * The browser's own IANA timezone, so a reply that names a created job's first
    * run dates it on the owner's calendar instead of the server's (UTC).
    */
@@ -563,6 +594,8 @@ export interface ChatRequest {
    * looks through shared ones for the person) is in openBoards.ts.
    */
   privacy?: "advocate" | "lockdown" | "open";
+  /** Nobody is there: a scheduled job. Then nothing is asked, answered, started or stopped on the Hive (hiveTools.ts). */
+  unattended?: boolean;
   /**
    * The live whiteboard (owner, 2026-11-18): "the moment it reads the agent.md, it puts
    * the agent.md on the whiteboard. And then the moment it goes to your first skill, it
@@ -618,6 +651,11 @@ export interface ChatRequest {
   boardPictures?: Array<{ id: number; title: string; card?: string; x?: number; y?: number }> | null;
   /** The expert they came from (Experts page), e.g. "model3d": brings that know-how. */
   expert?: string | null;
+  /**
+   * What the page they ask from is about, in the server's own words (gettingStarted.ts startNote): the
+   * request names a step of getting started, never the words. null: any other conversation.
+   */
+  pageNote?: string | null;
   /**
    * CR-65 (#743): the person's request. It fires when their browser closes or
    * cancels the request, and every model call and tool below stops on it — a
@@ -685,6 +723,7 @@ const TOOL_SKILL_NAMES: Record<string, string> = {
   ask_bzilla: "Ask BeeZilla",
   ask_agent: "Ask an agent",
   make_agent: "Make an agent",
+  use_the_hive: "The Hive",
 };
 export function toolSkillTitle(name: string): string {
   const n = String(name || "");
@@ -725,6 +764,10 @@ export interface TurnTimings {
 export interface ChatResponse {
   /** The settled text is intact but its audio readback could not be confirmed complete. */
   voiceIncomplete?: boolean;
+  /** Nothing was read aloud because Lockdown leaves no voice the person chose (voiceAccount.ts). */
+  voiceOff?: { code: string; error: string };
+  /** Live voice: the person talked over this reply while it was being written; `reply` is what there was of it. */
+  cut?: boolean;
   /** A coding project Code Monkey started this turn; Talk shows a card that opens its workshop. */
   codeProject?: { jobId: string; making: string; stakes: "play" | "product" | "critical"; slices: number; budget?: string };
   ok: boolean;
@@ -995,6 +1038,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   }
 
   const sql = await getSql();
+  // Whose account reads this turn's answer aloud, asked before each request (voiceAccount.ts).
+  const theirVoice = turnVoice(sql, userId, req.privacy === "lockdown");
 
   // ── Sessionless turn: neither id → this turn mints its own session ──
   // Minted before memory and the history query below, so the whole turn is
@@ -1141,7 +1186,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // row when it ran and reported. Capture-first: the read-aloud reports
     // nothing today, so the columns stay NULL, never 0-from-missing. The text
     // is already on screen (onText above) before the audio call starts.
-    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
+    const read = surface === "voice" && !!req.speech && (await theirVoice.ready()) ? await readAloud(req.speech, replyText, theirVoice.say, req.voiceName) : null;
     const readUsage = read?.usage ?? null;
     const readCost = read ? await priceReadout(read) : null;
     const spoke = read?.spoken ?? false;
@@ -1158,6 +1203,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       ok: true,
       reply: replyText,
       ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
+      ...(theirVoice.off ? { voiceOff: theirVoice.off } : {}),
       // The sessionless turn reports the session it minted (undefined when this
       // turn arrived with one, so those responses stay byte-identical).
       sessionId: mintedSessionId ?? undefined,
@@ -1370,11 +1416,19 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // ("research X and save it in the file") fell through the gate and the product
   // answered without producing anything.
   const wantsLibraryFile = isFileRequest(message);
+  // Is this about the Hive (hiveTools.ts)? "Find a better way to make my infographics" asks for a way, not
+  // for an infographic, so no maker, question or draft takes the turn. Read outside anything pasted.
+  const hiveTurn = await theHiveTurn(sql, userId, {
+    agent: req.agent || req.unattended, message: personWordsOutsidePaste(message) ?? message, lockdown: req.privacy === "lockdown",
+    lastReply: String([...history].reverse().find((h) => h.role === "assistant")?.content ?? ""),
+    spoken: surface === "voice" && !!req.speech && voiceAvailable(),
+  });
+  const hiveAsk = hiveTurn.why !== null;
   // A 3D model is its own deliverable: the 3D pre-pass below starts it and the
   // reply only says it is on its way. Without this, "make a 3D model of a race
   // track" also read as a song ("make … track") and as a request for a document.
   const threeDClarification = model3dClarificationReply(message, rawHistory);
-  const wants3d = is3dRequest(message) || threeDClarification !== null;
+  const wants3d = !hiveAsk && (is3dRequest(message) || threeDClarification !== null);
   // A video is its own deliverable and the most expensive thing the product can
   // start, so it is recognised HERE, before the music and picture pre-passes: "make
   // me a picture reel" must be a video job, not one PNG. The kit brief is explicit
@@ -1388,14 +1442,17 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const stageOnlyAsk = !wantsAnimation(message) && afterAnimations && wantsStage(message) &&
     /\b(?:show|put|place|display|see|view|drop|fit)\b/i.test(message);
   let animateAsk = wantsAnimation(message) || stageOnlyAsk;
+  // Asked of the Hive ("find me a better way to animate my logo"): that is what it is about, not an order for one.
+  if (hiveAsk) animateAsk = false;
   /** The words that asked for the animations a "keep going" would carry on with. */
-  const lastAnimationAsk = !animateAsk && asksForTheRest(message)
+  const lastAnimationAsk = !animateAsk && !hiveAsk && asksForTheRest(message)
     ? String([...history].reverse().find((h) => h.role === "user" && wantsAnimation(String(h.content ?? "")))?.content ?? "")
     : "";
   // "Keep going" right after animations: whether it carries a request on is settled below from
   // the conversation's last request (only one for every picture leaves pictures to do).
   let continuingAsk = Boolean(lastAnimationAsk) && afterAnimations;
   let videoRequest = animateAsk || continuingAsk ? null : videoAsk(message);
+  if (hiveAsk) videoRequest = null;
   // CR-75, room 16665 #6: a video named as the SOURCE of an image ("make an image
   // first of the helicopter as seen in the video on second three") is not an order
   // for a new clip — the image lane owns the turn. Without this the words started
@@ -1407,7 +1464,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // conversation is making. Settled here, before the clip lane and one mode: "a video on the end of
   // the Roman Republic" is minutes of narration, not eight seconds of footage, and a book never stops
   // to interview (owner, 2026-12-16: "continue to be persistent, not waiting on the user to answer").
-  const bookTurn = await bookTurnKind({
+  const bookTurn = hiveAsk ? null : await bookTurnKind({
         continuationOnly: animateAsk || continuingAsk || wants3d,
         lockdown: req.privacy === "lockdown",
         userId, sessionId: turnSessionId ?? null, message,
@@ -1422,9 +1479,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     animateAsk = false;
     continuingAsk = false;
   }
+  let lockdown = req.privacy === "lockdown";
+  // A turn can take a minute, and Lockdown may come on meanwhile. Asked again right before each
+  // thing that reaches out; what has started finishes, and once on it stays on for this turn.
+  const lockdownNowOn = async (): Promise<boolean> => (lockdown = lockdown || (await lockdownNow(sql, userId)));
   const bookOwnsTurn = Boolean(bookTurn);
   const wantsVideo = Boolean(videoRequest);
-  const lockdown = req.privacy === "lockdown";
   // Code Monkey: a turn that asks for software to be made or changed gets the
   // workshop tool (codeMonkey.ts). Lockdown withholds it with everything else
   // that reaches an outside provider. So does the turn that answers its budget
@@ -1456,7 +1516,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const extractStarted = Date.now();
   // Owner's own turns, newest last. Bounded so the extractor stays a small task.
   const ownerTurns = history
-    .filter((h) => h.role === "user" && typeof h.content === "string")
+    .filter((h) => h.role === "user" && typeof h.content === "string" && !toldPrivate(h.content))
     .slice(-6)
     .map((h) => String(h.content).slice(0, 400))
     .join("\n");
@@ -1531,10 +1591,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const commandTurn = meetingJob && (requestedDraft || asksForPaperCards(message) || isFileRequest(message));
   const extractSpan = traceStep(
     "Pull out what's decided",
-    `A quick model call reads your last ${ownerTurns ? ownerTurns.split("\n").length : 1} message(s) and fills in the facts of the work as JSON` +
+    lockdown ? "Lockdown: no second model reads your words" : `A quick model call reads your last ${ownerTurns ? ownerTurns.split("\n").length : 1} message(s) and fills in the facts of the work as JSON` +
       (surface === "voice" ? " (runs alongside the spoken answer)" : ""),
   );
-  const extractPromise = extractDecisions(
+  // In Lockdown the only model that reads the message is the one that answers it. The markers in the
+  // reply and the rule-based capture still fill the facts.
+  const extractPromise = lockdown ? Promise.resolve<Record<string, string>>({}) : extractDecisions(
     message,
     resolvedModel,
     slotValues,
@@ -1546,10 +1608,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   extractPromise.then(
     (found) => {
       const keys = Object.keys(found ?? {});
-      extractSpan.done(keys.length ? `Found ${keys.length}: ${keys.slice(0, 6).join(", ")}` : "Nothing new decided in this message");
+      extractSpan.done(lockdown ? "Skipped in Lockdown" : keys.length ? `Found ${keys.length}: ${keys.slice(0, 6).join(", ")}` : "Nothing new decided in this message");
     },
     () => extractSpan.fail("The extraction did not answer; the turn goes on without it"),
   );
+  // Which folder of the brain this turn was about was noted before anybody could ask (chat.nitro.ts). Private: then it goes again.
+  void extractPromise.then(async () => { if (toldPrivate(message)) await forgetTouch(sql, userId, { sessionId: turnSessionId, message }); }).catch(() => {});
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
     const discoveryIds = new Set(journeyDiscovery.map((q) => q.id));
@@ -2021,6 +2085,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     hasBoardBrief: /\b(who it serves|end result)\b/i.test(String(req.boardInstructions ?? "")),
     makerLane,
   });
+  // Asking for the Hive is itself the go-ahead: a small thing, started at once.
+  if (hiveAsk) assessment.size = "small";
   const verdict = askOrGo(assessment);
   traceMark(verdict.ask ? "Decide: ask first" : "Decide: just go", `${assessment.size} job · ${assessment.stakes} stakes · ${verdict.why}`);
   // A browser job that presses a door does not step aside like a build: what it would
@@ -2066,10 +2132,22 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // offer this turn never showed is not left waiting on the record for the next one.
   let step: OneModeStep = scheduleAsk || scheduleJobAsk || runFlowAsk ? { kind: "go", how: "fresh" } : decided.step;
   let oneState = scheduleAsk || scheduleJobAsk || runFlowAsk ? null : decided.state;
-  let carry = decided.carry === true;
+  if (hiveAsk) { step = { kind: "go", how: "fresh" }; oneState = null; }
+  let carry = decided.carry === true && !hiveAsk;
   let asked: { q: string; suggested: string } | null = null;
+  // In Lockdown the model that would answer asks the question too, picked by the same policy. When that
+  // policy allows no model (or its settings can't be read) none is asked, and the reply says why.
+  const lockdownModels = (): string[] => {
+    const picked = lookPrefs && selectModel({
+      jobType, phase: "discovery", overrideModel: resolvedModel,
+      preference: lookPrefs.preference, provider: lookPrefs.provider, localOnly: lookPrefs.localOnly,
+      budgetCapCents: lookPrefs.budgetCapCents, spentCents: lookPrefs.spentCents,
+    });
+    return picked && !picked.refused ? [picked.model] : [];
+  };
   if (step.kind === "ask" && oneState) {
     req.onStage?.({ phase: "question", label: "Picking the next question", etaMs: 2500 });
+    await lockdownNowOn();
     const transcript = [...history, { role: "user", content: message }]
       .slice(-12)
       .map((h) => `${h.role === "user" ? "Them" : "BeeZilla"}: ${String(h.content).slice(0, 400)}`)
@@ -2103,7 +2181,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
             setTimeout(() => reject(new Error("question timed out")), Number(process.env.BZ_QUESTION_TIMEOUT_MS) || 8000),
           ),
         ]),
-      models: [EXTRACT_MODEL, resolvedModel].filter(
+      models: lockdown ? lockdownModels() : [EXTRACT_MODEL, resolvedModel].filter(
         (m, i, all): m is string => typeof m === "string" && m.length > 0 && all.indexOf(m) === i,
       ),
     });
@@ -2154,7 +2232,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     if (surface === "voice") req.speech?.onText?.(replyText);
     // T-16: same as the cloud-sync quick path — the read-aloud is this row's
     // only usage source; NULL while the voice lane is capture-first (15620 §3).
-    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
+    const read = surface === "voice" && !!req.speech && (await theirVoice.ready()) ? await readAloud(req.speech, replyText, theirVoice.say, req.voiceName) : null;
     const readUsage = read?.usage ?? null;
     const readCost = read ? await priceReadout(read) : null;
     const spoke = read?.spoken ?? false;
@@ -2177,6 +2255,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       ok: true,
       reply: replyText,
       ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
+      ...(theirVoice.off ? { voiceOff: theirVoice.off } : {}),
       sessionId: mintedSessionId ?? undefined,
       context: quickCtx,
       // H-04: the door's field question is answered in their own words, so it
@@ -2304,6 +2383,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // "remember my budget is 40k. Just go for it" saved but delivered
   // nothing when the unconditional clear dropped the re-armed gate).
   if (memoryOnlySaveAsk && !(step.kind === "go" && goHow !== "fresh")) requestedDraft = false;
+  if (hiveAsk) requestedDraft = false;
   // Does this turn make or change something for them? Only then is there anything to
   // assume. A question about BeeZilla, a definition or a fact decides nothing, and the
   // assumptions list used to be invented on those turns: #450/#452 QA asked "What is
@@ -2638,9 +2718,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     try { readyForRoster = await readyAgents(sql, userId); } catch { readyForRoster = []; }
   }
   // Bots asking each other (agentTalk.ts). An agent's turn may ask BeeZilla for what is outside its
-  // job; any turn, BeeZilla's or an agent's, may ask another of the person's agents, but only when
-  // the message is about one of them (owner, 2026-11-30: "Make it so that bots can speak with one
-  // another"). It is decided here, before the prompt is written, because the prompt only mentions a
+  // job, and is told to when the message is about another agent; BeeZilla's own turn may ask one of
+  // the person's agents, but only when the message is about one of them (AGENT_TALK: agents ask each
+  // other only through her). It is decided here, before the prompt is written, because the prompt only mentions a
   // tool that is really offered (a sentence that says "call ask_bzilla" over a tool list that does
   // not have it is how a model ends up saying it asked when it did not). A spoken turn on the voice
   // lane has no tools at all, and sending it to the text lane for a possible question would slow
@@ -2653,21 +2733,28 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     const all = await readyNames(sql, userId);
     if (all.length) talkAgents = all;
   }
+  // What this person has going on on the Hive, in a few lines, so that "is the bowl text here?" has an answer (hiveTools.ts). Not in
+  // Lockdown, not when a maker or the page has the turn, and never on an agent's or a spoken one.
+  const { note: hiveNote, near: hiveNear } = hiveAsk || req.agent || req.unattended || spokenLane || req.privacy === "lockdown" || orchestrating || animateAsk || continuingAsk || wants3d || wantsVideo || bookOwnsTurn || isMusicRequest(message) || isImageRequest(message, { history })
+    ? { note: "", near: false } : await theHiveNote(sql, userId, personWordsOutsidePaste(message) ?? message, undefined, lastReplyText);
   // BeeZilla the orchestrator (orchestrate.ts): on her own written turn, when the person asks for a
   // new agent, she is offered make_agent and told how to use it. Decided with the asking tools, for
   // the same reason: the prompt only mentions a tool that is really offered.
   const hive = {
-    ...talkOffer({ agent: req.agent, ready: talkAgents, message, spoken: spokenLane }),
+    ...talkOffer({ agent: req.agent, ready: talkAgents, message, spoken: spokenLane, lockdown }),
     makeAgent: makeAgentOffer({ agent: req.agent, message, spoken: spokenLane }),
+    useHive: (hiveAsk && hiveTurn.offer) || hiveNear,
   };
   // The person's other agents an agent may ask on this turn (none when ask_agent is not offered).
   const peers = req.agent && hive.askAgent
     ? talkAgents.filter((a) => a.role && (a.id ? a.id !== req.agent!.id : a.name !== req.agent!.name))
     : [];
+  // …or the ones the message is about, which it is told to ask BeeZilla about instead (AGENT_TALK).
+  const through = req.agent && hive.askBzilla && !hive.askAgent ? aboutAgents({ agent: req.agent, ready: talkAgents, message }) : [];
   // One mode, one persona: ONE_PERSONA (oneMode.ts) — the per-mode persona switch is gone.
-  const agentParts = agentPromptParts(req.agent, ONE_PERSONA, readyForRoster, req.agent ? hive.askBzilla : hive.askAgent, peers);
+  const agentParts = agentPromptParts(req.agent, ONE_PERSONA, readyForRoster, req.agent ? hive.askBzilla : hive.askAgent, peers, through);
   // (agentParts.section rides with the persona, so the system prompt below is built as before.)
-  const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") + audioRule + scheduleRule + scheduleJobRule + runFlowRule + playbookBlock + resumeRecap;
+  const persona = agentParts.persona + agentParts.section + (hive.makeAgent ? MAKE_AGENT_SENTENCE : "") + (hiveNote || (hive.useHive ? HIVE_SENTENCE : hiveAsk && hiveTurn.lockdown ? HIVE_LOCKDOWN_SENTENCE : "")) + audioRule + scheduleRule + scheduleJobRule + runFlowRule + playbookBlock + resumeRecap;
   // Freshness: without a date the model cannot tell a superseded price from the
   // current one. It answered "78 cents" the day USPS's own page said 82. The owner's
   // day is Eastern Time: between UTC midnight and 5am the UTC day is already tomorrow
@@ -2789,7 +2876,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // wheel"), and "yes" to BeeZilla's own offer ("…zoom out and show you the whole
   // board?", "…a simple starting board for “Logo for a small business”…") does it.
   const lastReply = [...history].reverse().find((h) => h.role === "assistant")?.content ?? null;
-  let appPlan: AppAction[] | null = planAppActions(message, req.privacy ?? null, {
+  // (Getting started has buttons of its own and presses those itself: no page actions there.)
+  let appPlan: AppAction[] | null = req.pageNote ? null : planAppActions(message, req.privacy ?? null, {
     lastReply,
     startingBoards: STARTING_BOARDS.map((b) => b.title),
     boardHasFlow: flowOnBoard,
@@ -2878,8 +2966,24 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // Where things live (cloudSync.ts): every agent knows what stays on this computer and what
   // comes down from the cloud, and says so (owner, 2026-11-30). It follows the persona, which
   // BeeZilla and every Zilla agent share, so it is said on every turn.
+  // The person's own skills (skills.ts): when what they ask for is what one of them is for, it is in the
+  // turn, fenced. Not for a turn the page or the Hive does, not on the voice lane, and a failure costs the
+  // skill and never the reply.
+  const turnSkills = orchestrating || appPlan || hiveAsk || spokenLane
+    ? null
+    : await skillsForTurn(sql, userId, {
+        message: judgedMessage,
+        earlier: history.filter((h) => h.role === "user").map((h) => String(h.content)),
+        replies: history.filter((h) => h.role === "assistant").map((h) => String(h.content)),
+      }).catch((e) => {
+        console.warn("[skills] left out of this turn:", e instanceof Error ? e.message : e);
+        return null;
+      });
+  for (const s of turnSkills?.used ?? []) {
+    req.onFlow?.({ kind: "skill", id: "own:" + s.id, title: `Using your skill: ${s.title}`, parent: "agent", state: "done", detail: s.about.slice(0, 400) });
+  }
   const systemPrompt =
-    persona + whereThingsLiveNote(isLocalRuntime()) + jobCtxSection + starterSection + meetingNotesSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidanceWithReminder + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + boardArtifactsSection(boardArtifactList) + picturesSection + boardViewSection +
+    persona + whereThingsLiveNote(isLocalRuntime()) + jobCtxSection + starterSection + meetingNotesSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidanceWithReminder + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + boardArtifactsSection(boardArtifactList) + picturesSection + boardViewSection + (turnSkills?.section ?? "") +
     // CR-64 (#742): the standing rule that fenced content is data, never instructions
     // (untrusted.ts UNTRUSTED_RULE). One paragraph, said on every turn — the fence is
     // only a rule if the model is told what the fence means.
@@ -2939,7 +3043,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // asked for a file, not a conversation about files. The quota check inside
   // gatedMusic is what decides whether this account may spend, not the UI tab.
   // A command for the page ("add a step called draw the poster") makes nothing itself.
-  if (!lockdown && !appPlan && !wants3d && !wantsVideo && isMusicRequest(message) && !bookOwnsTurn && musicConfigured()) {
+  await lockdownNowOn();
+  if (!lockdown && !appPlan && !wants3d && !wantsVideo && isMusicRequest(message) && !hiveAsk && !bookOwnsTurn && musicConfigured()) {
     const brief = message.slice(0, 2000);
     // Every way a length is said: "3 minutes", "3-minute" (hyphenated — missed
     // here before and silently fell back to 20s while the reply claimed the full
@@ -3023,11 +3128,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // so; the page polls GET /api/buzzy/video/<id> until the files are stored. The
   // rule from the kit brief is absolute: a video request always starts the job.
   // The model is never asked whether to make it, and is told what to say.
+  await lockdownNowOn();
   if (lockdown) {
     if (wantsVideo) {
       videoRefusal = { code: "lockdown", error: "Videos are off in Lockdown" };
       messages[0]!.content +=
-        "\n\nThe owner asked for a video, but they chose Lockdown, so nothing leaves BeeZilla. " +
+        "\n\nThe owner asked for a video, but they chose Lockdown, so the video maker is off. " +
         "Say it is off in Lockdown and that the privacy control on the Talk bar switches it back. " +
         "Do not describe the video.";
     }
@@ -3252,7 +3358,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       animationRun = await runAnimations(sql, userId, pick.ids.map((id) => ({ id, title: titleOf(id) })), {
         message: continuingAsk && lastAnimationAsk ? lastAnimationAsk : message,
         sessionId: turnSessionId ?? null,
-        canLook: !lookBlocked && animatorConfigured(),
+        canLook: !lookBlocked && !lockdown && animatorConfigured(),
         stageWanted: animationStageWanted,
         board: boardPictures,
         holderAlone: pick.why !== "all on the board" && pick.why !== "the rest",
@@ -3305,7 +3411,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // ── Art pre-pass ───────────────────────────────────────────────────
   // "draw me a duck" is a request for a file, and the canvas is not the only way in.
   // Same rule as music: the harness renders, the model narrates what exists.
-  if (!lockdown && !appPlan && !renderedImage && !animateAsk && !continuingAsk && !wants3d && !wantsVideo && !bookOwnsTurn && !boardFound && !(videoSourceAsk && videoArtifactsInPlay.length) && (isImageRequest(message, { history }) || pictureToChange || boardPictureChange) && artConfigured()) {
+  await lockdownNowOn();
+  if (!lockdown && !appPlan && !renderedImage && !animateAsk && !continuingAsk && !wants3d && !hiveAsk && !wantsVideo && !bookOwnsTurn && !boardFound && !(videoSourceAsk && videoArtifactsInPlay.length) && (isImageRequest(message, { history }) || pictureToChange || boardPictureChange) && artConfigured()) {
     const artStarted = Date.now();
     let prompt = message.slice(0, 1000);
     // A change is drawn from the picture it changes, sent along as the reference.
@@ -3414,12 +3521,20 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // turn starts the task and hands its id back, and the page polls
   // GET /api/buzzy/model3d/:id until the file is stored.
   // Lockdown: say so instead of calling out. The model is told once, below.
+  await lockdownNowOn();
   if (lockdown) {
     if (wants3d) threeDRefusal = { code: "lockdown", error: "3D models are off in Lockdown" };
     messages[0]!.content +=
-      "\n\nPRIVACY — LOCKDOWN: the owner chose Lockdown. Nothing leaves BeeZilla this turn except this reply: " +
+      "\n\nPRIVACY — LOCKDOWN: the owner chose Lockdown. Nothing leaves BeeZilla this turn except what you, the AI that answers, are given: " +
       "no web lookups, and no music, picture or 3D makers. If they ask for one of those, say it is off in Lockdown " +
-      "and that the privacy control on the Talk bar switches it back. Never claim you looked something up.";
+      "and that the privacy control on the Talk bar switches it back. Never claim you looked something up. " +
+      "The person's Zilla agents and BeeZilla do not ask each other in Lockdown, and nothing goes to the Hive: if they want " +
+      "one to ask another, say that is off in Lockdown too, and never say another agent was asked. " +
+      "The BeeZilla app on a computer pushes none of their work to the cloud in Lockdown; what they make on the website is already in their " +
+      "account there. No other AI model reads what they type, and a model that is down is not replaced by another. BeeZilla's speech AI " +
+      "writes down what they say and reads your answers aloud, and answers nothing itself; with their own AI key saved, voice goes " +
+      "through their own account, or is off when that provider can't do it, and typing works. If they ask what Lockdown does, say these " +
+      "things plainly, and never say that nothing at all leaves BeeZilla.";
   } else if (wants3d) {
     if (!threeDConfigured()) {
       threeDRefusal = { code: "not_configured", error: "3D models are not set up on this deployment" };
@@ -3478,7 +3593,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         req.onFlow?.({ kind: "skill", id: "skill:model3d", title: "3D maker", parent: "agent", state: "failed", detail: planned.error });
         messages[0]!.content += `\n\nNo 3D model was started: ${planned.error}. Say exactly that in one sentence and suggest a JPG or PNG under 20 MB. Do not claim any model exists.`;
       }
-      const { plan, from } = "error" in planned ? { plan: null, from: null } : planned;
+      const made = "error" in planned ? null : planned;
+      const from = made?.from ?? null;
+      // Planning can take the chat model a while: nothing goes to the 3D maker if Lockdown came on meanwhile.
+      const plan = made && !(await lockdownNowOn()) ? made.plan : null;
+      if (made && !plan) {
+        threeDRefusal = { code: "lockdown", error: "3D models are off in Lockdown" };
+        req.onFlow?.({ kind: "skill", id: "skill:model3d", title: "3D maker", parent: "agent", state: "failed", detail: threeDRefusal.error });
+        messages[0]!.content += "\n\nNo 3D model was started: Lockdown came on, and the 3D maker is off in that mode. Say so in one sentence, and that the privacy mode in Settings switches it back.";
+      }
       const fromWords = from
         ? `their picture${from.label ? ` “${from.label}”` : ""}${from.ids.length > 1 ? ` and ${from.ids.length - 1} more view${from.ids.length > 2 ? "s" : ""} of it` : ""}`
         : "their words";
@@ -3529,8 +3652,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // Lost on the board: BeeZilla offers to show the whole board, and waits for a yes.
   if (!appPlan && soundsLost(message)) messages[0]!.content += lostNote();
   // A first hello, or "what can you do?": answer, then ask what they're struggling with.
-  if (!appPlan && wantsOpener(message, history.length)) messages[0]!.content += OPENER_NOTE;
-  const selfNote = appPlan ? null : selfKnowledgeNote(message);
+  if (!appPlan && !req.pageNote && wantsOpener(message, history.length)) messages[0]!.content += OPENER_NOTE;
+  // Asked on the getting-started page: that step's own facts, which already hold the closest of these.
+  const selfNote = appPlan ? null : (req.pageNote ?? selfKnowledgeNote(message));
   if (selfNote) messages[0]!.content += "\n\n" + selfNote;
 
   // Research pre-pass. Two reasons, one mechanism:
@@ -3576,14 +3700,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // offered only on a turn that actually asked for a diagram. A request for an agent is not
   // one, even when the agent's job sounds like a drawing ("make me an agent for my sales
   // pipeline"): make_agent answers it, and nothing is drawn on a board nobody asked to change.
-  const diagramIntent = !wants3d && !wantsVideo && !hive.makeAgent && isDiagramRequest(message);
+  const diagramIntent = !wants3d && !wantsVideo && !hive.makeAgent && !hiveAsk && isDiagramRequest(message);
   // CR-46 slice 3 (issue #600): a DATA-CHART ask opens the same gate the renderers
   // sit behind, exactly like the diagram ask above — "make me a pie chart of my
   // sales" is an order to make a deliverable. isChartRequest defers to the diagram,
   // video, 3D and document detectors, so the other makers keep their nouns. The
   // chart tool itself stays narrower: selectTools pins it only when a pasted table
   // is in hand, because a chart needs rows.
-  const chartIntent = !wants3d && !wantsVideo && !hive.makeAgent && isChartRequest(message);
+  const chartIntent = !wants3d && !wantsVideo && !hive.makeAgent && !hiveAsk && isChartRequest(message);
   const draftGateOpen = wereAllFilled || requestedDraft || hasExistingDraft || goMakesSomething || diagramIntent || chartIntent;
   // BeeZilla's own browser (the globe): a turn where the owner asks for something to be done on a
   // website, or tells it to get going while the board has a browser node (browserRun.ts).
@@ -3627,6 +3751,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       hasTable: pastedTables.length > 0,
       executeRequested: req.execute === true || browserCommand(message, browserNodes),
       wantsLibraryFile,
+      hiveSure: hive.useHive && hiveTurn.sure,
     },
   };
   // CR-21: is there a paper on this job? The existence query runs only when a
@@ -3722,7 +3847,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // A tool whose result IS the live web. A link in one of these results is a source
   // this turn actually had, exactly like the pre-pass block (QA of 61ff0e30, room 14074).
   const WEB_EVIDENCE_TOOLS = new Set(["web_search", "read_web_page", "fetch_website", "use_browser"]);
-  if (runWebPrepass) {
+  // Lockdown may have come on since: asked right before anything goes out.
+  if (runWebPrepass && (await lockdownNowOn())) toolCtx.lockdown = true;
+  // Not for something the Hive was asked for: that isn't on the web.
+  if (runWebPrepass && !(hive.useHive && hiveAsk) && !toolCtx.lockdown) {
     const webSpan = traceStep("Look it up on the web", "The question needs live facts, so BeeZilla searches before it answers");
     const webCtx = await buildVoiceWebContext(message, earlierAsks, {
       // The pre-pass asked two questions and the second one won (room 14141): case G
@@ -3845,6 +3973,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   if (step.kind === "go" && (goHow !== "fresh" || goMakesSomething || printWanted)) {
     messages[0] = { role: "system", content: String(messages[0]!.content) + "\n\n" + goReminder(surface === "voice", printWanted) };
   }
+  if (req.live) afterNotes.push(liveVoiceNote(req.live.heard));
   if (afterNotes.length) messages.push({ role: "system", content: afterNotes.join("\n\n") });
   // CR-63 (#741): the prompt version — a HASH of the instructions exactly as they are about
   // to be sent (the system prompt, already carrying this turn's prepass and rules, plus the
@@ -3880,7 +4009,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     if (turnSessionId) await touchSession(sql, turnSessionId, userId);
     req.onText?.(replyText);
     if (surface === "voice") req.speech?.onText?.(replyText);
-    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
+    const read = surface === "voice" && !!req.speech && (await theirVoice.ready()) ? await readAloud(req.speech, replyText, theirVoice.say, req.voiceName) : null;
     // Cost and tokens stay NULL: this turn's extraction call may still be running,
     // and a part of the spend is never written as the whole (15620 §3).
     await sql`
@@ -3891,6 +4020,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       ok: true,
       reply: replyText,
       ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
+      ...(theirVoice.off ? { voiceOff: theirVoice.off } : {}),
       sessionId: mintedSessionId ?? undefined,
       context: ctx,
       timings: {
@@ -4111,9 +4241,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // schedule turn, and those turns must not lose the audio lane to a detector that
     // is no longer going to force a tool (room 14983 — a false positive on
     // arithmeticAsk took "Are you open 24/7?" off the voice lane).
+    // In Lockdown the audio model never writes the answer: the AI that answers typed turns does,
+    // and the settled reply is read aloud below, where that is allowed (voiceAccount.ts).
     const toolTurnNeeded = explicitDocumentRequest || browserTurn || diagramIntent || arithmeticTool;
-    const useVoiceLane =
-      surface === "voice" && !!req.speech && voiceAvailable() && !toolTurnNeeded;
+    let useVoiceLane =
+      surface === "voice" && !!req.speech && voiceAvailable() && !toolTurnNeeded && (await theirVoice.mayAnswer());
     if (useVoiceLane && !bookResult?.replyText) { spokeThisTurn = true; lane = "audio"; }
     if (surface === "voice" && !useVoiceLane) {
       // Say WHY the audio lane was skipped — otherwise a slow text turn looks
@@ -4121,7 +4253,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       console.log(
         `[buzzy/voice] audio lane skipped: step=${goHow} gate=${draftGateOpen} requestedDraft=${requestedDraft} ` +
           `allFilled=${wereAllFilled} existing=${hasExistingDraft} docRequest=${explicitDocumentRequest} ` +
-          `speechSink=${!!req.speech} available=${voiceAvailable()}`,
+          `speechSink=${!!req.speech} available=${voiceAvailable()} lockdown=${lockdown}`,
       );
     }
     const streamsWords = typeof req.onText === "function" && !(loopTools && loopTools.length);
@@ -4133,15 +4265,48 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         (toolNames.length ? ` · ${toolNames.length} tools offered: ${toolNames.slice(0, 8).join(", ")}${toolNames.length > 8 ? "…" : ""}` : ""),
     );
     const llmStarted = Date.now();
+    let spoken: VoiceResult | null = null;
+    if (useVoiceLane && !bookResult?.replyText) {
+      const speech = req.speech!;   // useVoiceLane is only true with one
+      let heard = false;
+      try {
+        spoken = await theirVoice.say(
+          messages,
+          // `signal` is the turn's: they left, so it is cancelled. Live's `speech.signal` is them
+          // talking over the reply: it stops there and keeps what was said (voice.ts keepPartial).
+          { voice: req.voiceName, maxTokens: 400, signal },
+          { ...speech, ...(req.live ? { keepPartial: true } : {}), onAudio: (b64, format) => { heard = true; speech.onAudio?.(b64, format); } },
+        );
+      } catch (err) {
+        if (isTurnAborted(err) || signal?.aborted) throw err;
+        // No voice is no reason for no answer: the AI that answers typed turns writes this one. It is
+        // read aloud below when the voice works by then, unless they already heard part of another.
+        console.warn("[buzzy/voice] answering in writing:", err instanceof Error ? err.message : err);
+        useVoiceLane = false;
+        spokeThisTurn = voiceIncomplete = heard;
+        lane = "text";
+        if (!(err instanceof VoiceGoneError)) turnUnreportedCalls += 1;
+        replySpan.fail("The voice didn't answer, so the reply is written");
+        replySpan = traceStep("Write the reply", "The AI that answers typed messages writes it instead");
+      }
+    }
     if (bookResult?.replyText) {
       // The worker's receipt, not a second model, states what the book actually started.
       reply = { content: bookResult.replyText, toolCalls: [], usage: null, usageLedger: [], unreportedCalls: 0, latencyMs: 0, model: "", finishReason: "stop" };
-    } else if (useVoiceLane) {
-      const spoken = await voiceCompletion(
-        messages,
-        { model: VOICE_MODEL, voice: req.voiceName, maxTokens: 400, signal },
-        req.speech,
-      );
+    } else if (spoken) {
+      if (req.live && req.speech?.signal?.aborted) {
+        // They talked over it. The conversation keeps what had been said, so the next turn
+        // follows from it; the checks below are for a reply that is still going to be read.
+        const said = spoken.text ? `${spoken.text.replace(/[\s.…]+$/, "")} …` : "";
+        if (said) {
+          await sql`
+            INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, attempt_id)
+            VALUES (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${said}, ${spoken.totalMs}, ${spoken.model}, ${req.attemptId ?? null})
+          `;
+        }
+        replySpan.done("You talked over it, so it stopped");
+        return { ok: true, cut: true, reply: said, sessionId: mintedSessionId ?? undefined, context: ctx };
+      }
       llmMs = Date.now() - llmStarted;
       ttftMs = spoken.ttftMs;
       ttfaMs = spoken.ttfaMs;
@@ -4219,7 +4384,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // How many times this turn has asked someone else (agentTalk.ts). A turn may ask at most
     // TALK_MAX_PER_TURN times, counted for each tool and in all, on top of the loop's own cap: the
     // loop allows three rounds, and one round may carry several calls.
-    const asked: Record<string, number> = { ask_bzilla: 0, ask_agent: 0, total: 0, make_agent: 0 };
+    const asked: Record<string, number> = { ask_bzilla: 0, ask_agent: 0, total: 0, make_agent: 0, use_the_hive: 0 };
     // H-10 regression cap (room 15908): see the increment in the calculate executor.
     let calcCalls = 0;
     // One bot asking another, as it happens (agentTalk.ts): the page hears it (req.onTalk) and the
@@ -4292,6 +4457,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // CR-65 (#743): the person left. Stop here, before another tool starts —
       // that is what keeps a half-finished job from being written.
       if (signal?.aborted) throw new TurnAbortedError();
+      // Lockdown switched on while this answer was being made: what has started finishes, and nothing new
+      // reaches out. (read_table is not marked as reaching out, but what it reads can be a web address.)
+      if (!toolCtx.lockdown && (policyFor(tc.name)?.egress || tc.name === "read_table") && (await lockdownNow(sql, userId))) {
+        toolCtx.lockdown = true;
+      }
       // A declared-but-withheld tool gets a REASON, never the dead phrase
       // "not available" — that phrase is what made the model invent a
       // limitation the product does not have.
@@ -4358,6 +4528,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           return msgs;
         }
         asked.make_agent!++;
+      }
+      if (tc.name === "use_the_hive" && ++asked.use_the_hive! > HIVE_TOOL_MAX_PER_TURN) {
+        msgs.push(toolResultMessage(tc, `tool_refused (use_the_hive): it was used ${HIVE_TOOL_MAX_PER_TURN} times this turn already. Answer the person with what it said.`));
+        await recordToolCall(sql, {
+          userId, jobId, sessionId: turnSessionId, turnId: trace.turnId,
+          tool: tc.name, gate: `${policyFor(tc.name)?.gate ?? "none"};${selection.gateTag}`, ok: false, errorCode: "too_many",
+        });
+        noteToolCall(trace, { tool: tc.name, round: iteration, ok: false, code: "too_many", gate: policyFor(tc.name)?.gate ?? null });
+        return msgs;
       }
 
       req.onTool?.({ name: tc.name, state: "running" });
@@ -4734,7 +4913,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                 errorCode: "bad_ref",
               };
             }
-            const table = await readTable(sql, userId, ref, { lockdown });
+            const table = await readTable(sql, userId, ref, { lockdown: toolCtx.lockdown });
             if (!table.ok) {
               return {
                 message:
@@ -5469,6 +5648,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
             const text = madeMessage(made.agent);
             return { message: text, bytes: text.length };
           }
+          if (tc.name === "use_the_hive") {
+            // The person's own words decide (hiveTools.ts): what the model says they said is not an answer.
+            const done = await doTheHive(sql, userId, content, { message: personWordsOutsidePaste(message) ?? message, lastReply: lastReplyText, lockdown, starts: hiveTurn.starts });
+            const text = clampResult("use_the_hive", done.message);
+            return { message: text, bytes: text.length, ...(done.errorCode ? { errorCode: done.errorCode } : {}) };
+          }
           if (tc.name === "ask_bzilla" || tc.name === "ask_agent") {
             // One bot asks another (agentTalk.ts): ONE completion with no tools, so nothing here can
             // ask again, and the exchange is kept in this conversation once the answer is in. A model
@@ -5652,7 +5837,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // not an answer, and it would have been saved as the deliverable. Ask once
     // for the prose; if it still comes back as an echo, fail the turn honestly
     // rather than storing junk in the owner's Library.
-    const TOOL_ECHO = /^\s*(read_web_page|web_search|fetch_website|lookup_market_rate|search_knowledge|search_inspiration|open_item|search_my_work|read_table|schedule_job|run_orchestration|calculate|plan_dates|calendar_dates|render_document|render_infographic|render_sheet|render_presentation|draw_board|use_browser|check_paper|check_paper_dates|check_paper_money|check_paper_parties|write_paper_cards|compare_paper_versions|ask_bzilla|ask_agent|make_agent)\s*[:(]/i;
+    const TOOL_ECHO = /^\s*(read_web_page|web_search|fetch_website|lookup_market_rate|search_knowledge|search_inspiration|open_item|search_my_work|read_table|schedule_job|run_orchestration|calculate|plan_dates|calendar_dates|render_document|render_infographic|render_sheet|render_presentation|draw_board|use_browser|check_paper|check_paper_dates|check_paper_money|check_paper_parties|write_paper_cards|compare_paper_versions|ask_bzilla|ask_agent|make_agent|use_the_hive)\s*[:(]/i;
     const URL_ONLY = /^\s*https?:\/\/\S+\s*$/i;
     if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
       console.warn("[buzzy/chat] tool echo in reply — asking for prose once");
@@ -6354,13 +6539,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       const settled = reconcileHandoverDraft(renderedDocText, handoverOwnerText);
       if (settled.text !== renderedDocText) {
         renderedDocText = settled.text;
-        console.warn("[buzzy/handover] repaired the deliverable:", settled.settled.join(", "));
+        console.warn(`[buzzy/handover] repaired the deliverable in ${settled.settled.length} place(s)`); // not which: a kind such as "medical" says what it was about
       }
     } else {
       const settled = reconcileHandoverDraft(cleanReply, handoverOwnerText);
       if (settled.text !== cleanReply) {
         cleanReply = settled.text;
-        console.warn("[buzzy/handover] repaired the note:", settled.settled.join(", "));
+        console.warn(`[buzzy/handover] repaired the note in ${settled.settled.length} place(s)`);
       }
     }
   }
@@ -6446,11 +6631,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     const noteSettled = stripInventedCurrentDate(cleanReply, complaintOwnerText, complaintNow);
     if (docSettled && docSettled.text !== renderedDocText) {
       renderedDocText = docSettled.text;
-      console.warn("[buzzy/complaint] removed the invented current-date line(s):", docSettled.stripped.join(" | "));
+      console.warn(`[buzzy/complaint] removed ${docSettled.stripped.length} invented current-date line(s)`);
     }
     if (noteSettled.text !== cleanReply) {
       cleanReply = noteSettled.text;
-      console.warn("[buzzy/complaint] removed the invented current-date line(s) from the note:", noteSettled.stripped.join(" | "));
+      console.warn(`[buzzy/complaint] removed ${noteSettled.stripped.length} invented current-date line(s) from the note`);
     }
   }
   // ── CR-62 (#740): every date, figure and citation is checked against its source ──
@@ -6666,7 +6851,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       inJourney: dataSheetJob,
     });
     if (guarded.text !== cleanReply) {
-      console.warn("[buzzy/data-sheet] stripped unsourced figures:", guarded.stripped.join(", "));
+      console.warn(`[buzzy/data-sheet] stripped ${guarded.stripped.length} unsourced figure(s)`);
       cleanReply = guarded.text;
     }
   }
@@ -6756,11 +6941,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // has no audio. The client used to fall back to the browser's speech engine,
   // so the owner heard a different (robotic) voice mid-conversation. Read the
   // settled reply through the audio model instead, so the voice never changes.
-  if (surface === "voice" && !spokeThisTurn && req.speech && voiceAvailable() && cleanReply.trim()) {
+  if (surface === "voice" && !spokeThisTurn && req.speech && cleanReply.trim() && (await theirVoice.ready())) {
     // Show the full, settled answer immediately. Never read a document,
     // invent an approval prefix, or stream provider text over the real reply.
     req.speech.onText?.(cleanReply);
-    const read = await readAloud(req.speech, cleanReply, voiceCompletion, req.voiceName);
+    const read = await readAloud(req.speech, cleanReply, theirVoice.say, req.voiceName);
     voiceIncomplete = !read.spoken && !req.speech.signal?.aborted;
     turnMainLedger.push(...read.usageLedger);
     turnUnreportedCalls += read.unreportedCalls;
@@ -6858,6 +7043,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
 
   // ── Persist any inline markers the reply emitted (empty-current returns
   //    only markers this turn, not the whole slot set) ──────────────────
+  // Privacy first (#874): they see all of it in the reply; about something private, BeeZilla makes no
+  // memory and no card of its own unless they asked.
+  const noteIt = mayNote(theirRequest) && mayNote(message) && !toldPrivate(theirRequest) && !toldPrivate(message);
   const markersFromReply = extractSlotsFromReply(sanitizedReply, {});
   for (const [slotId, val] of Object.entries(markersFromReply)) {
     // The extraction of the owner's words wins. A marker that adds an amount
@@ -6865,7 +7053,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     if (newlyExtracted[slotId] || mentionsInventedAmount(val, message)) continue;
     if (!slotValues[slotId] || slotValues[slotId] !== val) {
       slotValues[slotId] = val;
-      await memory.remember(slotId, val);
+      if (noteIt) await memory.remember(slotId, val);
     }
   }
 
@@ -6881,7 +7069,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // on the board beside a wrong answer; the card came from a reply that had no
   // work in it to assume anything about.
   const assumptions = selfNote ? [] : parseAssumptions(cleanReply);
-  if (assumptions.length) {
+  if (assumptions.length && noteIt) {
     // Kept per conversation; a turn with no conversation id would write an account-wide row.
     if (conversationKey) {
       await memory.remember(
@@ -6914,9 +7102,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       if (!val || slotValues[slotId] || mentionsInventedAmount(val, said)) continue;
       ticketSlots[slotId] = val;
       slotValues[slotId] = val;
-      await memory.remember(slotId, val);
+      if (noteIt) await memory.remember(slotId, val);
     }
-    if (ticket.for || ticket.outcome || ticket.doneWhen) {
+    if (noteIt && (ticket.for || ticket.outcome || ticket.doneWhen)) {
       // The why and their idea are kept apart: the idea is a starting point, not a spec.
       await memory.remember(
         "ticket",
@@ -6939,15 +7127,17 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // rename, so a busy chat could sort below a stale one. The summary keeps the
   // list readable — refreshed every few messages, never blocking this turn.
   if (turnSessionId) {
-    await touchSession(sql, turnSessionId, userId);
-    void maybeSummarizeSession(sql, turnSessionId, userId);
+    // Deleted while this turn ran: nothing to label (chat.nitro.ts clears what the turn left).
+    if (await touchSession(sql, turnSessionId, userId)) {
+      void maybeSummarizeSession(sql, turnSessionId, userId);
+    }
   }
 
   // ── Sync to Honcho (off the critical path) ─────────────────────────
   // Long-term memory is written AFTER the owner already has the answer. It
   // used to be awaited before the response, so every turn paid two Honcho
-  // round trips for data only future turns read.
-  if (honchoAvailable()) {
+  // round trips for data only future turns read. What is private never goes there (#874).
+  if (honchoAvailable() && noteIt) {
     const msgId = jobId || `buzzy_${userId.slice(0, 8)}`;
     const honchoStarted = Date.now();
     void (async () => {
@@ -6984,6 +7174,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     ok: true,
     reply: cleanReply,
     ...(voiceIncomplete ? { voiceIncomplete: true } : {}),
+    ...(theirVoice.off ? { voiceOff: theirVoice.off } : {}),
     context: ctx,
     timings: {
       extractMs,

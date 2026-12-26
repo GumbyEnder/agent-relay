@@ -315,6 +315,18 @@ await ok("\"Who it serves\" never goes out with a link, not even with one made b
   assert.ok(old.html.includes("Loose idea") && !old.html.includes("Moosomin"), "an older copy that holds it does not show it");
 });
 
+await ok("nor does \"How it works\", and neither it nor its lines are counted", async () => {
+  await saveBoard("u5", "talk", [card("h1", { kind: "trace", title: "How it works", body: "Looked up the Moosomin office" }), card("t1", { title: "Loose idea" }), card("t2", { title: "Second idea" })],
+    [{ id: "l1", from: "h1", to: "t1" }, { id: "l2", from: "t1", to: "t2" }]);
+  const pre = await route("u5", "GET", "preview", undefined, "board=talk");
+  assert.equal((pre.body.includes as Array<{ detail: string }>)[0]!.detail, "2 cards and 1 line between them");
+  assert.ok((pre.body.notIncluded as string[]).some((t) => /How it works/.test(t)), "the window says so");
+  const token = tokenOf(((await route("u5", "POST", "", { board: "talk", confirm: true })).body.share as { url: string }).url);
+  assert.ok(!/Moosomin|How it works/.test((await readPublicPage(sql, token)).html));
+  const kept = await db.query("SELECT snapshot::text AS t FROM buzzy_page_shares WHERE token = $1", [token]);
+  assert.ok(!/Moosomin|How it works/.test((kept.rows[0] as { t: string }).t), "nor is it in the copy that is kept");
+});
+
 await ok("a page too big to read is refused", async () => {
   await session("sess_huge", "u6");
   const cards = Array.from({ length: 160 }, (_, i) => card("h" + i, { title: "t" + i, body: "x".repeat(4000), y: i }));

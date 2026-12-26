@@ -10,7 +10,7 @@
  * person sees and uses it, on the Inspiration page. `el` gets what waits for an answer:
  *   Changes sent to you  (See what changes · Accept · Decline)     every mode; without panels, nothing else
  * and the boards go into the page's three panels (inspiration.js), beside the person's own work:
- *   From your team                boards the people in your team share
+ *   From your team                boards the people in your team share, and those shared with your business
  *   From your history             boards you built on  (Open · Send back)
  *   From the greater community    everyone else's  (Look · Build on it), without end; in Advocate the
  *                                 ones that match your own work come first and say why

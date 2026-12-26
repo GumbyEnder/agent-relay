@@ -22,11 +22,19 @@ and the memo is deleted or marked superseded.
 
 | Decision | Date |
 |---|---|
+| [One row of places, and More](one-row-of-places.md) | 2026-12-23 |
+| [The mode is one setting; each board has a Share button](share-one-board.md) | 2026-12-23 |
+| [Lockdown reaches only the AI that answers](lockdown-reaches-only-the-ai-that-answers.md) (implementation choice) | 2026-12-24 |
+| [No key is saved without a real secret](no-key-is-saved-without-a-real-secret.md) (implementation choice) | 2026-12-24 |
+| [Private conversations are sorted out before Advocate compares](the-modes-do-what-they-say.md#sorting-before-advocate-compares-2026-12-24-implementation-choice) (implementation choice) | 2026-12-24 |
 | [One button, hard-edged icons, panels with two corners cut](one-button-and-cut-panels.md) | 2026-12-23 |
 | [Inspiration in three panels: your team, your history, the greater community](inspiration-in-three-panels.md) | 2026-12-23 |
 | [The right button only moves the board; a card's menu is behind its three dots](the-right-button-only-moves-the-board.md) | 2026-12-25 |
 | [An idea in, a finished video book out](a-video-book-from-an-idea.md) | 2026-12-16 |
 | [BeeZilla runs on Linux servers, feature for feature with the Windows app](beezilla-runs-on-linux-servers.md) | 2026-12-10 |
+| [The bounding box: where a board opens, and "How it works" outside it](the-bounding-box.md) | 2026-12-23 |
+| [The Hive window is back, above the Zillas](the-hive-window-is-back.md) | 2026-12-23 |
+| [The agents ask each other through BeeZilla](agents-ask-through-beezilla.md) (implementation choice) | 2026-12-24 |
 | [Revoked sessions stop on the next request](revoked-sessions-stop-on-the-next-request.md) (BZ027 implementation choice) | 2026-12-10 |
 | [Music reserves its allowance before generation](music-reserves-its-allowance-before-generation.md) (BZ021 implementation choice) | 2026-12-10 |
 | [Scheduled is a tab, per bot, with the bots switchable right there](scheduled-tab.md) | 2026-12-08 |
