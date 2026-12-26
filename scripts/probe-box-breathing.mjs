@@ -256,6 +256,9 @@ async function open(cookie, live = true) {
   await ctx.addCookies([{ name, value: value.join("="), url: ORIGIN }]);
   const p = await ctx.newPage();
   p.errors = [];
+  // What this page sends to BeeZilla. (Three people are at it at the same time, so the stand-in's own list is no measure for one.)
+  p.turns = 0;
+  p.on("request", (r) => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/buzzy/chat") p.turns++; });
   p.on("pageerror", (e) => p.errors.push(e.message));
   await p.route((u) => u.origin !== ORIGIN, (r) => r.abort());
   await p.addInitScript(`{
@@ -328,7 +331,6 @@ async function steady(cookie) {
   await at(46); await p.context().setOffline(false);
   await at(ROUNDS * 16 - 0.6);
   const screen = await reply() + "\n" + (await written(p)).split("\n").slice(-2).join("\n");
-  const sent = seen.voice.length;
   await at(ROUNDS * 16 + 1.6);   // it does not stop after four
   const state = await p.beat();
   await p.say("Stop.", 450);
@@ -357,7 +359,7 @@ async function steady(cookie) {
   assert.equal(state.rounds, ROUNDS);
   assert.ok(seen.asr.includes("Two, three, four.") && seen.asr.includes("Mm-hmm."), `it heard them: ${seen.asr}`);
   assert.equal(await p.locator("#chatMessages .bubble.me").count(), 1, "one message: nothing else was taken for one");
-  assert.equal(sent, seen.voice.length, "nothing more was said, and nothing asked of the voice");
+  assert.equal(p.turns, 1, "nothing more was sent");
   ok("breath, a cough, counting along, mm-hm, a page that hangs and a lost connection changed nothing");
   assert.ok(silent < 1500, `${silent} ms`);
   ok("“stop” is silence");
@@ -407,12 +409,12 @@ async function otherWays(cookie) {
   await p.click("#chatSend");
   await beating("the count, once more");
   await until("the composer", () => p.locator("#chatInput").isEnabled());
-  const asked = seen.voice.length, write = async (text) => { await p.fill("#chatInput", text); await p.click("#chatSend"); };
+  const asked = p.turns, write = async (text) => { await p.fill("#chatInput", text); await p.click("#chatSend"); };
   await write("a bit slower please");
   await until("a slower beat, asked in writing", async () => Math.abs((await p.beat()).beat - 1.2) < 1e-6, 5000);
   await write("ok, I want to stop for now");
   await over("silence after a written stop");
-  assert.equal(seen.voice.length, asked, "nobody was asked");
+  assert.equal(p.turns, asked, "nobody was asked");
   assert.match((await written(p)), /ok, I want to stop for now[\s\S]*Stopped\.|Stopped\.[\s\S]*ok, I want to stop for now/);
   ok("“slower” and “stop” in writing are done at once");
   await write("again");

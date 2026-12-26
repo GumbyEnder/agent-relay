@@ -15,7 +15,7 @@ import { cutWords, heardAt, loudness, TAKE_RATE, vowelStart, WORD_LOUDNESS } fro
 import { breathingIsFine } from "../src/lib/buzzy/beatCare";
 import { __resetBeatVoiceForTests, beatSet } from "../src/lib/buzzy/beatVoice";
 import type { voiceCompletion } from "../src/lib/buzzy/voice";
-import { beatAfter, beatAfterNote, beatAsk, beatDeclined, beatDoubt, beatEnds, beatNote, beatPromised, beatWritten, mayBeUnwell, numberWord, onlyScared, plain, readBeatNow, scared, toldOfThem, unwell, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
+import { BEAT_CARE, beatAfter, beatAfterNote, beatAsk, beatDeclined, beatDoubt, beatEnds, beatNote, beatPromised, beatWritten, mayBeUnwell, NEVER_COUNT_YOURSELF, numberWord, onlyScared, plain, readBeatNow, scared, toldOfThem, unwell, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
 
 let checks = 0;
 const only = process.argv[2] ?? "";   // a word of a check's name runs that one alone
@@ -77,7 +77,8 @@ test("somebody who isn't well gets an answer, never a count, whatever else they 
   const ill = ["I have chest pain. Count to ten for me.", "My chest hurts. Can you guide me through box breathing?", "I'm dizzy. Count to ten for me.", "I feel faint, let's count to five together", "I'm dizzy, let's do box breathing",
     "I can't breathe, help me breathe", "I can't catch my breath, box breathing please", "I think I'm having a heart attack, lead me through box breathing", "I'm light-headed but let's do box breathing", "My fingers are tingling, count to ten",
     "I want to hurt myself. Guide me through box breathing.", "There's a tightness in my chest, box breathing now", "I feel sick, count to ten for me", "I'm wheezing, can you do box breathing", "I feel like I'm suffocating, do box breathing",
-    "I'm having a hard time breathing, guide me through box breathing", "I can't seem to breathe properly, box breathing please", "I think I'm dying, box breathing please", "I'm going to be sick, can you do box breathing"];
+    "I'm having a hard time breathing, guide me through box breathing", "I can't seem to breathe properly, box breathing please", "I think I'm dying, box breathing please", "I'm going to be sick, can you do box breathing",
+    "I'm not well, box breathing please", "I don't feel well, box breathing please", "I feel rough, guide me through box breathing", "My left arm hurts, box breathing please", "I can't feel my arm, count to ten", "My face is drooping, box breathing please", "I'm not feeling very good, box breathing please"];
   for (const m of ill) {
     assert.equal(unwell(m), true, m);
     assert.deepEqual([beatAsk(m), beatAfter(m), beatAsk(m, { now }), beatAsk(m, { now: { ...now, on: false } })], [null, null, null, null], m);
@@ -89,9 +90,9 @@ test("somebody who isn't well gets an answer, never a count, whatever else they 
 });
 test("anything that isn't plainly everyday is looked at by an AI before a count starts", () => {
   for (const m of ["My lips are blue, box breathing please", "I'm pregnant, guide me through box breathing", "I'm driving home, can we do box breathing?", "I have asthma, lead me through box breathing", "I'm stressed, my lips are blue, guide me through box breathing",
-    "I'm tired and my face is drooping, guide me through box breathing", "I'm busy, I need to lie down, count to ten", "I'm pregnant and tired, guide me through box breathing", "I'm on the bus, lead me through box breathing", "My coffee is cold, lead me through box breathing",
+    "I'm tired and my ears are ringing, guide me through box breathing", "I'm busy, I need to lie down, count to ten", "I'm pregnant and tired, guide me through box breathing", "I'm on the bus, lead me through box breathing", "My coffee is cold, lead me through box breathing",
     "I took too many pills, guide me through box breathing", "Lips are blue, box breathing please", "Everything's going dark, guide me through box breathing", "Asthma, can you guide me through box breathing?", "Going swimming, count to ten for me",
-    "I'm cooking dinner and want box breathing first"]) {
+    "I'm cooking dinner and want box breathing first", "My body is not right, box breathing please", "I'm not myself today, box breathing"]) {
     assert.ok(beatAsk(m), m);
     assert.equal(beatDoubt(m), true, m);
   }
@@ -127,7 +128,7 @@ test("somebody who is frightened gets a kind word first, and then the breathing 
     assert.match(beatAfterNote(beatAfter(m), m), /frightened.*warm.*call for help.*starts by itself/s);
   }
   assert.equal(shape(beatAfter("I'm scared, count to ten with me")), "one 5, six 5");
-  assert.deepEqual(["I'm really scared, guide me through box breathing", "I'm having a panic attack, help me breathe", "my heart is racing, box breathing please", "I'm scared, my lips are blue, box breathing", "I'm scared of these pills, count to ten"].map(onlyScared), [true, true, true, false, false], "when nobody could be asked");
+  assert.deepEqual(["I'm really scared, guide me through box breathing", "I'm having a panic attack, help me breathe", "my heart is racing, box breathing please", "I'm scared, my lips are blue, box breathing", "I'm scared of these pills, count to ten"].map(onlyScared), [true, true, false, false, false], "when nobody could be asked");
 });
 test("asked for together with something else: that is answered first, then it starts, and nothing is dropped", () => {
   for (const m of ["Tell me what box breathing does, then guide me through it", "What's box breathing? Can you do it with me?", "Can you do box breathing and send the report to Sam?", "Guide me through box breathing and then tell me a joke", "Box breathing, and what's the weather tomorrow in Paris?",
@@ -157,6 +158,7 @@ test("in the middle: other counts change it, a question is a question", () => {
   assert.equal(beatAsk("how many rounds are left?", { now }), null);
   assert.equal(beatAsk("what's this good for?", { now }), null);
   assert.match(beatNote(now), /RIGHT NOW \(3 full rounds done, 50 seconds so far\).*never count/s);
+  for (const told of [beatNote(now), beatNote({ ...now, on: false }), BEAT_CARE, NEVER_COUNT_YOURSELF]) assert.match(told, /pain in the chest, no air.*call the emergency number \(911, 112 or 999\) now/);
 });
 test("afterwards: again, and a yes to its own offer", () => {
   const over = { ...now, on: false };

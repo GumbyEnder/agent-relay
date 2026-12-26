@@ -47,7 +47,8 @@
     "(?:i'm|i am) dying(?! to\\b| for\\b)|gonna die|going to die|shaking|trembling|collaps\\w+|falling over|(?:vision|eyes|everything)(?: is| are|'s)? (?:going |getting )?(?:blurry|dark|black)|seeing (?:spots|stars|double)|bleeding|happening to me|something(?:'s| is) wrong|wrong with me|too much for me|" +
     "(?:room|everything|everything's|head|head's) (?:is )?spinning|heart (?:is |was |keeps )?(?:racing|pounding|hurts?|beating (?:so |too |really |very )?(?:fast\\w*|hard\\w*))|palpitations|nause\\w+|throw(?:ing)? up|vomit\\w*|emergency|ambulance|call (?:911|for help|a doctor)|" +
     "(?:i'm|i am|to be|gonna be) (?:\\w+ )?(?:sick(?! of\\b| and tired\\b)|ill|unwell|scared|afraid|frightened|terrified|in pain|shaky|weak|not (?:ok|okay|well|alright|good))|feel(?:s|ing)? (?:\\w+ ){0,2}(?:sick|ill|unwell|weird|strange|funny|off|bad|awful|terrible|horrible|worse|wrong|weak|shaky|scared)|" +
-    "(?:don't|doesn't|not|isn't) (?:feel|feeling) (?:\\w+ )?(?:ok|okay|well|good|right|great|myself)|i (?:can't|cannot) (?:do (?:this|it)|go on|continue|take (?:this|it)|keep going))\\b");
+    "(?:feel|feeling) (?:\\w+ )?rough|(?:can't|cannot) feel my|droop\\w*|arm (?:\\w+ ){0,2}(?:aches?|numb)|" +
+    "(?:don't|doesn't|not|isn't|never) (?:\\w+ )?(?:feel|feeling) (?:\\w+ ){0,2}(?:ok|okay|well|good|right|great|normal|myself)|i (?:can't|cannot) (?:do (?:this|it)|go on|continue|take (?:this|it)|keep going))\\b");
   var HURTS = /\b(?:hurts?|hurting|pains?|ow+|ouch|chest|sick|scared|asthma)\b/;
   var HELP = /^(?:(?:please|somebody|someone|oh|god|beezilla) )*help(?: me)?(?: please| me)*$|\bi need help\b|\bget (?:me )?help\b/;
 
