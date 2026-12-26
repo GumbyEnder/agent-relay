@@ -4589,6 +4589,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       bargeDisarm();   // dictation's gate would take the first breath for an interruption
       if (voice.live) voice.live.counting(true);
       keepAwake();
+      // A browser that won't let this page make a sound: say so, instead of counting in silence.
+      var mine = voice.beat;
+      setTimeout(function () {
+        if (voice.beat !== mine || ctx.state === "running" || voice.held || document.hidden) return;
+        stopBeat();
+        stageNote("Your browser kept the sound off. Press Live or Talk to " + talkWho() + " once, then ask again.");
+      }, 2500);
       setAvatarState("speaking");
       startLevelLoop();
       paintVoice();
@@ -8737,6 +8744,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (chatSendInFlight) return;
       chatSendInFlight = true;
       if (voice.live) voice.live.busy(true);
+      // Asked in writing to count out loud: a phone lets a page make sound only from a press, and this is it.
+      else if (/breath|count/i.test(text) && typeof ensureAudio === "function") {
+        var heardFrom = ensureAudio();
+        if (heardFrom && heardFrom.state !== "running" && !voice.held) { try { heardFrom.resume(); } catch (_) {} }
+      }
       const turnEpoch = chatEpoch;
       try {
       // What they are looking at on the Idea Board: taken first, before sending changes
