@@ -144,7 +144,7 @@ import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honc
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
 import { readAloud, type Readout } from "./voiceReadout";
 import { liveVoiceNote } from "./liveVoice";
-import { atRisk, beatAfter, beatAfterNote, beatAsk, BEAT_CARE, BEAT_MAYBE, BEAT_UNSURE, beatDoubt, beatEnds, beatMentioned, beatNote, beatPromised, beatWritten, mayBeUnwell, NEVER_COUNT_YOURSELF, onlyScared, toldOfThem, unwell, UNWELL_NOTE, type BeatNow, type BeatPlan } from "./onBeat";
+import { beatAfter, beatAfterNote, beatAsk, BEAT_CARE, BEAT_MAYBE, BEAT_UNSURE, beatDoubt, beatEnds, beatMentioned, beatNote, beatPromised, beatWritten, despair, DESPAIR_NOTE, mayBeUnwell, NEVER_COUNT_YOURSELF, onlyScared, speaksAgainst, toldOfThem, unwell, UNWELL_NOTE, type BeatNow, type BeatPlan } from "./onBeat";
 import { breathingIsFine } from "./beatCare";
 import { beatSet, type BeatEvent } from "./beatVoice";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
@@ -992,8 +992,6 @@ function mayBreathe(req: ChatRequest, before: string[] = []): Promise<boolean | 
   careAsked.set(req, asked);
   return asked;
 }
-/** What they said of themselves that speaks against it by itself. */
-const speaksAgainst = (m: string): boolean => unwell(m) || atRisk(m);
 /**
  * A count may start: nothing they say about themselves, now or before, speaks against it. When nobody answers, only fear is no
  * reason to wait, or a yes to BeeZilla's offer: it knew what they had said when it offered.
@@ -3980,7 +3978,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
     messages[0] = { role: "system", content: String(messages[0]!.content) + "\n\n" + goReminder(surface === "voice", printWanted) };
   }
   if (req.live) afterNotes.push(liveVoiceNote(req.live.heard));
-  const ill = unwell(message) ? UNWELL_NOTE : "";
+  const ill = despair(message) ? DESPAIR_NOTE : unwell(message) ? UNWELL_NOTE : "";
   if (req.onBeat && (surface === "voice" || breathing || maybe || notCounted || req.beatNow || ill)) {
     afterNotes.push([beatNote(req.beatNow), beatAfterNote(breathing, message), maybe ? BEAT_MAYBE : "", notCounted ? ((await mayBreathe(req)) === false || [message, ...justBefore].some(speaksAgainst) ? BEAT_CARE : BEAT_UNSURE) : "", ill, surface === "voice" ? NEVER_COUNT_YOURSELF : ""].filter(Boolean).join("\n"));
   }

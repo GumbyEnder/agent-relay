@@ -106,6 +106,8 @@ Holding the breath is not for everybody, so this comes before everything else a 
 
 - Somebody dizzy or faint, with pain in the chest or without air is answered, never counted for (`UNWELL` in `onBeat.ts`),
   and the same words end a count that is on (`UNWELL` in `on-the-beat.js`).
+- Somebody who may not want to go on living ("I don't want to live", "I can't go on") gets a warm answer and a person to call
+  (988 in Canada and the United States), and nothing else (`DESPAIR`).
 - Somebody frightened gets a kind word first (`SCARED`), and then it starts.
 - No list holds every way of being unwell, and none tells "my lips are blue" from "my coffee is cold". So a request made of
   nothing but everyday words starts at once ("I'm so stressed, box breathing please"), and with any other word in it, now or
@@ -115,7 +117,7 @@ Holding the breath is not for everybody, so this comes before everything else a 
 - While it counts, everything they say is asked about, and BETTERNOT ends the count.
 - When the small AI takes more than a second, the AI that answers is asked as well. Without any answer nothing starts (somebody
   frightened is the exception) and BeeZilla offers it instead; a yes to that starts it, but never for somebody who has said
-  what everybody knows to speak against it ("I'm dizzy", "I have asthma", "I'm driving": `unwell`, `atRisk`). A count that is
+  what everybody knows to speak against it ("I'm dizzy", "I have asthma", "I'm driving", "my lips are blue": `speaksAgainst`). A count that is
   on ends at a strange remark, not at a question. In Lockdown nobody else is asked, so it is the same there.
 - The AI that answers in the middle of a count can end it as well, with its words "Let's stop here." (`beatEnds`).
 - Where minutes matter (pain in the chest, no air, a drooping face, an overdose) every note to the AI has it say first to call

@@ -239,8 +239,8 @@ try {
   console.log(`${checks} checks passed`);
 } catch (err) {
   failed = true;
+  console.error(serverLog.slice(-1500));
   console.error("FAIL", err);
-  console.error(serverLog.slice(-2500));
 } finally {
   await browser?.close().catch(() => {});
   app.kill();
