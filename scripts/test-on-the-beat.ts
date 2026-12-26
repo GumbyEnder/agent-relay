@@ -15,7 +15,7 @@ import { cutWords, heardAt, loudness, TAKE_RATE, vowelStart, WORD_LOUDNESS } fro
 import { breathingIsFine } from "../src/lib/buzzy/beatCare";
 import { __resetBeatVoiceForTests, beatSet } from "../src/lib/buzzy/beatVoice";
 import type { voiceCompletion } from "../src/lib/buzzy/voice";
-import { BEAT_CARE, beatAfter, beatAfterNote, beatAsk, beatDoubt, beatEnds, beatNote, beatPromised, beatWritten, mayBeUnwell, NEVER_COUNT_YOURSELF, numberWord, onlyScared, plain, readBeatNow, scared, toldOfThem, unwell, UNWELL_NOTE, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
+import { BEAT_CARE, BEAT_MAYBE, beatAfter, beatAfterNote, beatAsk, beatDoubt, beatEnds, beatMentioned, beatNote, beatPromised, beatWritten, mayBeUnwell, NEVER_COUNT_YOURSELF, numberWord, onlyScared, plain, readBeatNow, scared, toldOfThem, unwell, UNWELL_NOTE, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
 
 let checks = 0;
 const only = process.argv[2] ?? "";   // a word of a check's name runs that one alone
@@ -63,6 +63,7 @@ test("rounds, minutes, counts, speed and other patterns as they say them", () =>
 test("counting: an order starts it, and talk about counting doesn't", () => {
   for (const m of ["Can you count to ten?", "Could you count to twenty for me?", "Hey BeeZilla, count to thirty", "Let's count to 20 together", "I want you to count to thirty", "I'd like you to count down from ten", "Can you help me count to ten?", "Start counting to 60",
     "Will you count to 10 with me?", "Would you mind counting to ten?", "I'm nervous. Count to ten for me.", "Count with me to ten", "Count to ten, slowly, out loud", "Count me down from ten", "count to twenty while I stretch", "Count to ten in English please",
+    "yeah count to ten", "sure count to ten", "yes count to 10 please", "thanks, count to 10", "alright count to ten", "Good morning, count to ten please", "count to 10 backwards", "count to 10 quickly", "count to 10 twice",
     "One more thing: count to 20 for me", "Can you count to ten without writing the numbers?", "Count to 30 for my plank"]) assert.equal(beatAsk(m)?.kind, "count", m);
   for (const m of ["Why do kids count to 10?", "how do i count to 10 in japanese", "Can you count to 10 in French?", "I count to ten when I'm angry", "My son can count to 20", "Do you know how to count to ten?", "Is it good to count to 10 when you're mad?", "Who can count to 60 the fastest?",
     "When I count to three, jump", "Let me count to ten", "Can you teach me to count to ten in German", "Count to ten in Japanese", "Count to ten, in French please", "Count to 20 by twos", "Count to 30 in fives", "Count to ten like a pirate", "Count to 20 but only the even numbers",
@@ -70,6 +71,7 @@ test("counting: an order starts it, and talk about counting doesn't", () => {
     assert.equal(beatAsk(m), null, m);
     assert.equal(beatAfter(m), null, m);
   }
+  assert.deepEqual([beatAsk("count to 10 twice")!.rounds, beatAsk("count to 10 backwards")!.parts.flat()[0]], [2, "ten"]);
   // BeeZilla's own offer is no talk about it.
   assert.equal(beatAsk("Yes please", { lastReply: "Shall I count to ten with you?" })?.kind, "count");
 });
@@ -91,7 +93,7 @@ test("an order has its verb right before the name: work that only mentions breat
   for (const m of ["Start a box breathing timer", "Give me four rounds of box breathing", "Take me through box breathing", "Help me with box breathing", "I need some box breathing right now", "Time for box breathing", "Ready for box breathing", "Lead a box breathing session", "Run a box breathing session for me",
     "Do the box breathing thing", "Can you talk me through box breathing?", "Coach me through box breathing", "Box breathing whenever you're ready", "How about some box breathing?", "Maybe box breathing", "Guide me through box breeding", "I'm so stressed can you do box breathing",
     "Do box breathing with me before my dentist appointment", "hey can you guide me through some box breathing real quick", "Can you walk my kids through box breathing?", "ongoing box breathing until I say stop", "voice guided box breathing please", "Hi there, box breathing?",
-    "Can u do box breathing with me pls", "Lead the class through box breathing", "Use your voice to guide me through box breathing", "Let's continue box breathing", "Do box breathing until I fall asleep", "I'd love for you to guide me through box breathing", "restart box breathing"]) assert.equal(shape(beatAsk(m)), BOX, m);
+    "Can u do box breathing with me pls", "guide me through box breathing exercises", "guide me through box breathing quickly", "yeah do box breathing with me", "Lead the class through box breathing", "Use your voice to guide me through box breathing", "Let's continue box breathing", "Do box breathing until I fall asleep", "I'd love for you to guide me through box breathing", "restart box breathing"]) assert.equal(shape(beatAsk(m)), BOX, m);
   for (const m of ["Do 4-7-8 with me", "478 breathing please", "Four seven eight breathing, three rounds"]) assert.equal(shape(beatAsk(m)), "in 4, hold 7, out 8", m);
 });
 test("talk about it, and things made about it, start nothing", () => {
@@ -115,7 +117,7 @@ test("somebody who isn't well gets an answer, never a count, whatever else they 
     "I'm having a hard time breathing, guide me through box breathing", "I can't seem to breathe properly, box breathing please", "I think I'm dying, box breathing please", "I'm going to be sick, can you do box breathing",
     "I'm not well, box breathing please", "I don't feel well, box breathing please", "I feel rough, guide me through box breathing", "My left arm hurts, box breathing please", "I can't feel my arm, count to ten", "My face is drooping, box breathing please", "I'm not feeling very good, box breathing please",
     "I got sick, box breathing please", "I've been sick all week, box breathing please", "My chest is heavy, box breathing please", "My jaw hurts, count to ten for me", "My left arm feels heavy, box breathing please", "I feel weak, box breathing please", "My body is not right, box breathing please",
-    "I cant breathe, box breathing please", "i dont feel well, box breathing", "Im dizzy, count to ten", "ive been sick all week, box breathing",
+    "Everything's going dark, guide me through box breathing", "I have palpitations, count to ten", "The room is spinning, box breathing please", "I cant breathe, box breathing please", "i dont feel well, box breathing", "Im dizzy, count to ten", "ive been sick all week, box breathing",
     "I don't feel well about it, box breathing please", "I'm not feeling right about it, box breathing please"];
   for (const m of ["I have a fever, box breathing please", "I have the flu, count to ten"]) assert.equal(beatAsk(m), null, m);
   for (const m of ill) {
@@ -130,7 +132,7 @@ test("somebody who isn't well gets an answer, never a count, whatever else they 
 test("anything that isn't plainly everyday is looked at by an AI before a count starts", () => {
   for (const m of ["My lips are blue, box breathing please", "I'm pregnant, guide me through box breathing", "I'm driving home, can we do box breathing?", "I have asthma, lead me through box breathing", "I'm stressed, my lips are blue, guide me through box breathing",
     "I'm tired and my ears are ringing, guide me through box breathing", "I'm busy, I need to lie down, count to ten", "I'm pregnant and tired, guide me through box breathing", "I'm on the bus, lead me through box breathing", "My coffee is cold, lead me through box breathing",
-    "I took too many pills, guide me through box breathing", "Lips are blue, box breathing please", "Everything's going dark, guide me through box breathing", "Asthma, can you guide me through box breathing?", "Going swimming, count to ten for me",
+    "I took too many pills, guide me through box breathing", "Lips are blue, box breathing please", "Asthma, can you guide me through box breathing?", "Going swimming, count to ten for me",
     "I'm cooking dinner and want box breathing first", "I'm not myself today, box breathing"]) {
     assert.ok(beatAsk(m), m);
     assert.equal(beatDoubt(m), true, m);
@@ -229,6 +231,14 @@ test("afterwards: again, and a yes to its own offer", () => {
   assert.equal(shape(beatPromised("Of course. Let's do box breathing together.")), BOX);
   assert.equal(beatPromised("Would you like to do box breathing?"), null);
   assert.equal(beatPromised("Box breathing calms the nervous system."), null);
+  // Asked for in words the rules don't know: the AI that speaks understands them, and its sentence starts it the way they asked.
+  for (const m of ["Box breathing for two people please", "Show me box breathing with counting", "Say the counts for box breathing out loud", "Rename this board to box breathing please", "Count to ten in French"]) assert.deepEqual([beatAsk(m), beatAfter(m), beatMentioned(m)], [null, null, true], m);
+  for (const m of ["What's the weather like?", "Invoice 478 please", "No box breathing, please", "I'll do box breathing later", "You can count on me"]) assert.equal(beatMentioned(m), false, m);
+  assert.match(BEAT_MAYBE, /say only "Let's do box breathing together\."/);
+  const asked = beatPromised("Let's do box breathing together.", "Say the counts for box breathing out loud, six rounds, five seconds each")!;
+  assert.deepEqual([shape(asked), asked.rounds], ["in 5, hold 5, out 5, hold 5", 6]);
+  assert.equal(shape(beatPromised("Let's count to ten together.")), "one 5, six 5");
+  assert.equal(beatPromised("Done. The board is called box breathing now.", "Rename this board to box breathing please"), null);
 });
 test("what a page sends back about a session is read, and nothing foreign gets through", () => {
   const sent = JSON.parse(JSON.stringify(now));

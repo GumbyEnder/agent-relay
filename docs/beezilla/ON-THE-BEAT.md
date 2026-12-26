@@ -23,8 +23,9 @@ press of anything:
 `scripts/probe-box-breathing.mjs` runs exactly this against the built server in a real browser, records what
 the page plays, and measures the recording. `scripts/test-on-the-beat.ts` holds the rules.
 
-Measured on 2026-12-26, five rounds and on, on GitHub's computers: 82 counts, the worst a millisecond or less from its
-second in every run, no drift, about a second from the end of the sentence to the first sound.
+Measured on 2026-12-26, five rounds and on, on GitHub's computers, with made-up words whose moment is known exactly: 82
+counts, the worst a millisecond or less from its second in every run, no drift, about a second from the end of the sentence
+to the first sound. (Real words add what nobody can know to the millisecond: when they are heard. See below.)
 
 **BeeZilla's real voice** (`gpt-audio-mini`, "alloy"), asked on beezilla.net the same day: 17 of 17 phrases came out as
 separate words that can be cut, seven and eight counts too, each whole phrase within about two seconds. Laid out as
@@ -91,7 +92,9 @@ of at once instead of waiting for a pause, so "stop" is heard in the middle of i
   the count starts the moment that answer ends (`beatAfter`).
 
 An order has its verb right before the name ("guide me through", "can you do", "let's try"), or it is the name and everyday
-words (`ordered`). "Rename this board to box breathing please" is a job, and "invoice 478" is an invoice.
+words (`ordered`). "Rename this board to box breathing please" is a job, and "invoice 478" is an invoice. No list knows every way
+to ask, so when it is named in any other words out loud, the AI that answers decides: for an order it says "Let's do box
+breathing together." and that sentence starts it (`BEAT_MAYBE`, `beatPromised`).
 
 "What is box breathing?", "write a box breathing script", "I'll do some box breathing later", "why do kids count to ten?" and
 "count to ten in French" are ordinary turns.

@@ -71,7 +71,7 @@ export function plain(message: string): string {
  */
 const UNWELL = new RegExp(String.raw`\b(?:dizz(?:y|iness)|light ?headed(?:ness)?|woozy|faint(?:ing|ed)?|(?:pass|black)(?:ing|ed)? out|` +
   String.raw`(?:can't|cannot|can not|couldn't|hard(?:er)? to|hard time|trouble|struggling to|hurts to) (?:(?:seem|to|really|even|properly|quite|fully|hardly|barely|just) ){0,3}(?:breathe|breathing)|(?:can't|cannot|can not|not) (?:(?:seem|to|really|even|quite|just) ){0,2}(?:catch|get(?:ting)?|take) (?:\w+ )?(?:breath|air)|` +
-  String.raw`(?:short|shortness|out) of breath|wheez\w+|suffocat\w+|chok(?:e|ing)|hyperventilat\w+|(?:asthma|heart) attack|a stroke|seizure|overdos\w+|numb(?:ness)?|tingl\w+|collaps\w+|(?:i'm|i am) dying(?! to\b| for\b| of (?:laughter|boredom))|going to die(?! of)|` +
+  String.raw`(?:short|shortness|out) of breath|wheez\w+|suffocat\w+|chok(?:e|ing)|hyperventilat\w+|palpitations?|inhaler|not enough air|(?:vision|eyes|everything)(?: is| are|'s)? (?:going |getting )?(?:blurry|dark|black)|seeing (?:spots|stars|double)|(?:room|everything|everything's|head|head's) (?:is )?spinning|(?:asthma|heart) attack|a stroke|seizure|overdos\w+|numb(?:ness)?|tingl\w+|collaps\w+|(?:i'm|i am) dying(?! to\b| for\b| of (?:laughter|boredom))|going to die(?! of)|` +
   String.raw`my chest(?! of\b)|chest (?:\w+ ){0,3}(?:pains?|hurts?|hurting|tight(?:ness)?|pressure)|jaw (?:\w+ ){0,2}(?:hurts?|hurting|aches?|numb|tight)|my (?:body|heart|head) (?:\w+ ){0,2}not right|(?:pains?|tight(?:ness)?|pressure|hurts?) (?:\w+ ){0,3}chest|(?:i'm|i am|i feel|feeling|be|been|got|getting|was) (?:\w+ ){0,2}(?:sick|ill|unwell|poorly)(?! of\b| and tired\b)|(?:i'm|i am|i feel|feeling) (?:\w+ ){0,2}(?:weak|shaky)(?! about\b)|\b(?:fever|flu|covid|pneumonia|concussion|migraine)|` +
   String.raw`(?:don't|do not|not|never|isn't|doesn't) (?:\w+ ){0,2}(?:feel|feeling) (?:\w+ ){0,2}(?:(?:well|right|normal|myself)(?! (?:rested|prepared|enough)\b)|(?:good|great|ok|okay)(?! (?:about|enough|with|to|on)\b))|(?:i'm|i am) not (?:\w+ )?well(?! (?:prepared|rested|read|versed|known)\b)|(?:feel|feeling) (?:\w+ )?rough|` +
   String.raw`(?:can't|cannot|can not) (?:\w+ )?feel my|face (?:\w+ ){0,2}droop\w*|droop\w* face|\barm (?:\w+ ){0,3}(?:hurts?|hurting|aches?|numb|heavy|weak)|pains? (?:\w+ ){0,3}arm|nause\w+|throw(?:ing)? up|vomit\w*|bleeding|` +
@@ -114,7 +114,7 @@ const MADE = /\b(?:write|draft|compose|songs?|music|track|lyrics|videos?|animati
 /** They want to know something about it. */
 const TOLD = /\b(?:benefits?|tips?|information|info|instructions?|steps?|history|origins?|facts?|science|scientific|stud(?:y|ies)|evidence|differences?|examples?|ideas?|meaning|definition|overview|summary|pros|cons|risks?|dangers?|side effects?|advice|opinion|thoughts)\b/;
 /** A question about it, and talk about it. Either can still end in "… guide me through it", and talk in "… can we do it?" */
-const FIRST = String.raw`^(?:hey |hi |okay |ok |so |and |but |well |um |uh |beezilla )*`;
+const FIRST = String.raw`^(?:(?:hey|hi|hello|there|good (?:morning|afternoon|evening)|okay|ok|alright|all right|right|yes|yeah|yep|yup|sure|no|nah|thanks|thank you|great|good|cool|perfect|nice|awesome|fine|sorry|excuse me|please|so|and|but|well|um+|uh+|er|oh|ah|hm+|like|actually|beezilla|bee zilla) )*`;
 const QUESTION = new RegExp(FIRST + String.raw`(?:what|what's|whats|why|who|when|where|which|how (?!about)|is|isn't|are|does|did|do you|have you|has|should|would|will|may|might|(?:can|could) (?!we\b|you\b)|tell me|explain|describe|define|don't|do not|never)\b`);
 const TALK = new RegExp(FIRST + String.raw`(?:i (?:did|tried|used|do|have|love|like|hate|heard|read|was|am|usually|always|already|can't|cannot|don't|won't|never|will|might|should|plan|guess|wonder)|i'll|i'm (?:not|going to|gonna)|my|it|that|this|they|he|she|people|someone|everyone|we did|we were|no)\b|\b${BREATHING} (?:is|was|helps?|helped|works?|worked|makes?|made|feels?|felt|seems?|can)\b`);
 const LEAD_US = /\b(?:guide|lead|walk|take|coach|count|pace) (?:me|us)\b|\bhelp me (?:to )?breathe\b|\bbreathe with me\b|\b(?:do|try|start) (?:it|this|that|one|some|a round|box)?.{0,24}\b(?:with me|together|now)\b/;
@@ -160,7 +160,7 @@ const ORDER_IT = new RegExp(String.raw`(?:^|\byou (?:\w+ )?to |(?:^| )(?!(?:he|s
 /** Softer: "I need", "time for", "how about", or the name and nothing before it. Then every word of it has to be an everyday one. */
 const WISHED = new RegExp(String.raw`(?:^|\b(?:want|need|like|love|(?:ready|time|up|mood|here|go) for|please|now|let's|lets|let us|how about|what about|maybe|ready|ok|okay|yes|so|could use|push) )${SOME}`);
 /** What can follow the name in an order. "Box breathing cushions" are for sale. */
-const AFTER_NAME = new Set("with for while real super all when whenever until till before after because since so and or if as at in on to from of me us together once twice today timer counter metronome guide meditation bro mate buddy friend honey dude man bee thanks thank like instead first right really maybe during i i'm i've we my it's".split(" "));
+const AFTER_NAME = new Set("exercises sessions techniques drills quickly with for while real super all when whenever until till before after because since so and or if as at in on to from of me us together once twice today timer counter metronome guide meditation bro mate buddy friend honey dude man bee thanks thank like instead first right really maybe during i i'm i've we my it's".split(" "));
 const LED_NUMBERS = /\b(?:guide|lead|walk|coach) (?:me|us)\b|\b(?:4 7 8|478|4 4 4 4)\b.{0,12}\b(?:with me|with us|together)\b/;
 interface Named { pattern?: (typeof PATTERNS)[number]; from: number; to: number }
 /** Where a sentence names it. `near`: it is about breathing already, so "4-7-8" needs no other word. */
@@ -286,7 +286,8 @@ function counting(t: string): BeatPlan | null {
   // Fives are one breath of the voice each, so a long count sounds like a person's.
   const parts: string[][] = [];
   for (let i = 0; i < words.length; i += 5) parts.push(words.slice(i, i + 5));
-  return { kind: "count", name: COUNTING, beat: clampBeat(howFast(t)), parts, rounds: 1, lead: READY, end: "" };
+  const beat = clampBeat(howFast(t)), often = /\btwice\b/.test(t) ? 2 : Number(/\b(\d+) times\b/.exec(t)?.[1] ?? 1);
+  return { kind: "count", name: COUNTING, beat, parts, rounds: Math.max(1, Math.min(often, Math.floor(LONGEST_SECONDS / secondsOf(parts, beat)))), lead: READY, end: "" };
 }
 
 /** The same once more: one of these phrases, and no word in the sentence that is about anything else. */
@@ -423,7 +424,7 @@ const NOT_RIGHT = /\b(?:not|don't|can't|cannot|never|isn't|doesn't|no longer) (?
 const HARMLESS = new Set(("test tests push pushing pass passes everybody everyone us them him her his she he they who what's what does doing done tell when it's over joke something someone anything nothing maybe also even actually basically literally honestly guess think know hope " +
   "how about big huge small just some quiet peace peaceful rested prepared tomorrow presentation meetings test mind thoughts breathe breath breathing patterns pattern style way kind sort type version technique method classic normal regular usual standard simple easy proper real live aloud loudly quietly counted counts numbers number seconds " +
   "ask asked said say says speak speaking talk talking listen hear music sound screen write written writing them alone everything thing things stuff bit lot really quick while longer shorter next first second third today's moment ease settle ground center centre reset recharge refresh break " +
-  "without wait waiting hello howdy thanks cheers sorry excuse beautiful sweet buddy friend man dude bro mate dear there where at least most max minimum maximum both sides side each every tense")
+  "without wait waiting backwards backward quickly twice hello howdy thanks cheers sorry excuse beautiful sweet buddy friend man dude bro mate dear there where at least most max minimum maximum both sides side each every tense")
   .split(" "));
 /** Frightened, and nothing else that is strange: "I'm scared, box breathing please", not "I'm scared, my lips are blue". */
 export const onlyScared = (message: string): boolean => scared(message) && !/\bheart\b/i.test(message) && !beatDoubt(plain(message).replace(new RegExp(SCARED.source, "g"), " "));
@@ -439,14 +440,22 @@ export function beatAfter(message: string, opts: { now?: BeatNow | null; lastRep
   return r?.also ? r.plan : null;
 }
 
-/** BeeZilla said it is starting one ("Let's do box breathing together."): then it has to happen. */
-export function beatPromised(reply: string): BeatPlan | null {
+/** They name it, and not in a way that is plainly an order or plainly none: the AI that answers knows which it is (BEAT_MAYBE). */
+export function beatMentioned(message: string): boolean {
+  if (!message || message.length > 800) return false;
+  const t = plain(message);
+  return !STOP_TALK.test(t) && !LATER.test(t) && (isNamed(t) || !!counting(t) || !!spelledOut(t));
+}
+
+/** BeeZilla said it is starting one ("Let's do box breathing together."): then it has to happen, the way they asked for it. */
+export function beatPromised(reply: string, message = ""): BeatPlan | null {
   const raw = String(reply ?? "").trim();
   if (!raw || /\?["'”’)]*$/.test(raw)) return null;
   const t = plain(raw).split(" ").slice(-30).join(" ");
-  if (!/\b(?:let's (?:do|start|begin|try|breathe)|here we go|i'll (?:guide|lead|count|pace|walk)|we'll (?:do|start|begin)|starting now|follow my (?:voice|count))\b/.test(t)) return null;
-  if (!isNamed(t)) return null;
-  return planFor(t, null, true);
+  if (!/\b(?:let's (?:do|start|begin|try|breathe|count)|here we go|i'll (?:guide|lead|count|pace|walk)|we'll (?:do|start|begin)|starting now|follow my (?:voice|count))\b/.test(t)) return null;
+  if (!isNamed(t) && !counting(t)) return null;
+  const theirs = message && message.length <= 800 && beatMentioned(message) ? planFor(plain(message), null, true) : null;
+  return theirs ?? planFor(t, null, true);
 }
 
 /** What stands in the conversation for a session. No count and no number is ever written. `live`: the microphone is open, so they can say it. */
@@ -487,6 +496,9 @@ export function beatAfterNote(plan: BeatPlan | null | undefined, message = ""): 
     : "They also ask for the counting to be different. You don't do that part: it is done the moment your answer ends. ") +
     "Your part is only the rest of what they say. Answer that in one or two short sentences and stop. Never say \"let's begin\", \"inhale\", \"hold\" or \"exhale\", and don't mention that you leave the breathing out.";
 }
+/** Told to the AI that speaks when they name it in words the rules above don't know: it understands them, and its own sentence starts the count. */
+export const BEAT_MAYBE = "They mention a breathing exercise or counting. If they ask you to lead it out loud now, say only \"Let's do box breathing together.\" (with the name they gave it, or \"Let's count to ten together.\") and stop there: " +
+  "the counting starts by itself right after. If they want anything else, do that, and don't say that sentence.";
 /** Told to the AI when no count starts because of what they said about themselves. */
 export const BEAT_UNSURE = "They ask for a breathing exercise in which they hold their breath. If nothing they say speaks against it, offer it in one short sentence: " +
   "\"Shall I lead you through box breathing?\" When they may be ill, hurt, in danger, driving, in water or pregnant, don't offer it: say what to do instead. Never count.";

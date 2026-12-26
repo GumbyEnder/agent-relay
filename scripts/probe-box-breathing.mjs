@@ -46,7 +46,7 @@ const SENTENCES = {
   300: "Guide me through box breathing.", 400: "Slower.", 500: "How many rounds have we done?", 600: "Two, three, four.",
   700: "Mm-hmm.", 800: "Stop.", 900: "Make it five.", 1000: "Tell me what box breathing does, then guide me through it.",
   1100: "I'm dizzy. Count to ten for me.", 1200: "Three, four, stop.", 1300: "My lips are blue.", 1400: "I'm on the bus, guide me through box breathing.",
-  1500: "I'm pregnant, guide me through box breathing.", 1600: "I'm so tense.", 1700: "Yes, with a joke at the end.", 1800: "Yes please.",
+  1500: "I'm pregnant, guide me through box breathing.", 1600: "I'm so tense.", 1700: "Yes, with a joke at the end.", 1800: "Yes please.", 1900: "Box breathing for two people please.",
 };
 const pitchOf = (say) => Number(Object.keys(SENTENCES).find((k) => SENTENCES[k] === say));
 function transcript(wav) {
@@ -108,7 +108,8 @@ const provider = createServer((req, res) => {
     }
     if (body.modalities?.includes("audio")) {
       const system = String(body.messages[0].content), read = /Read the last assistant message/.test(system);
-      const text = read ? body.messages.at(-2).content : /so tense/.test(String(body.messages.filter((m) => m.role === "user").at(-1)?.content)) ? "Shall I lead you through box breathing?" : REPLY;
+      const text = read ? body.messages.at(-2).content : /so tense/.test(String(body.messages.filter((m) => m.role === "user").at(-1)?.content)) ? "Shall I lead you through box breathing?"
+        : /They mention a breathing exercise/.test(JSON.stringify(body.messages)) ? "Let's do box breathing together." : REPLY;
       seen.voice.push({ text, read, messages: body.messages });
       const all = spoken(system, text);
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -543,6 +544,12 @@ async function changes(cookie) {
   await until("the joke", async () => (await p.live())?.playing, 12000);
   await until("the count after a yes", async () => (await p.beat())?.count >= 0, 20000);
   ok("a yes to BeeZilla's own offer, with a wish in it, gets both");
+  // In words no rule knows BeeZilla's own AI understands it, and its sentence starts the count.
+  await p.evaluate(() => document.getElementById("newChatBtn")?.click());
+  await sleep(2500); await p.say("Box breathing for two people please.");
+  await until("the count BeeZilla announced", async () => (await p.beat())?.count >= 0, 20000);
+  assert.match(answers().at(-1).messages.map((m) => m.content).join("\n"), /They mention a breathing exercise/);
+  ok("asked in words no rule knows, BeeZilla's own answer starts it");
   assert.deepEqual(p.errors, []);
   await p.context().close();
 }
