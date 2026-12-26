@@ -802,7 +802,7 @@ const REFUSED_RETRY_MS = Number(process.env.BZ_VB_REFUSED_RETRY_MS) || 10 * 60_0
 const REFUSED_LIMIT = 80;   // about half a day
 class FailedPictureAttempt extends Error {
   /** Turned away before anything was made or paid for (no credit, out of reach, an error of theirs). */
-  constructor(message: string, public refused = false) { super(message); }
+  constructor(message: string | undefined, public refused = false) { super(message); }
 }
 
 function pictureFailed(row: BookRow, context: string, cause: unknown): string {
@@ -955,7 +955,9 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
     return false;
   }
   const firstDone = d.scenes.some((s) => s.state === "done");
-  if (firstDone && row.budget_cents != null && d.scenes.some((s) => s.state !== "done")) {
+  // One take: a plan that came out bigger than the price is fitted to it before the first picture, not halfway.
+  const untouched = d.scenes.every((s) => s.state === "planned" && !s.beats.length && !s.shots.length);
+  if ((firstDone || untouched) && row.budget_cents != null && d.scenes.some((s) => s.state !== "done")) {
     const b = budgetOf(row);
     const fit = quoteRemaining(d, b.left, priceTable());
     if (fit.scenes !== d.scenes) {

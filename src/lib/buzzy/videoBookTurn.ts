@@ -296,7 +296,7 @@ export async function runBookTurn(opts: {
     const replyText = [
       `I started your ${kind}. The full ${kind} is about ${length} and is estimated to cost ${dollars(chosenCost)}.`,
       started.fixedSeconds != null ? "The narration uses the source text without an added introduction." : "",
-      started.budget != null ? `Your spending limit is ${dollars(started.budget)}. I'll show you the first ${PREVIEW_SCENES} scenes before I make any more.`
+      started.budget != null ? `Your spending limit is ${dollars(started.budget)}. ${started.starter > 0 ? `I'll show you the first ${PREVIEW_SCENES} scenes before I make any more.` : "I'm making all of it in one go."}`
         : fitsStarter ? `That fits in the ${dollars(started.starter)} starter amount, so I'm making all of it now. ${audioOnly ? "" : "The character sheets come first, then the scenes; watch them appear on your Idea Board."}`.trim()
         : started.starter > 0 ? `The ${dollars(started.starter)} starter amount covers the first scene. Choose a budget to continue after that.`
         : "Choose a budget to start making it.",

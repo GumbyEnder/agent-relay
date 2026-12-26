@@ -17,7 +17,7 @@ export function quoteRemaining(data: BookData, left: number, prices: PriceTable)
   const scenes = data.scenes;
   const average = data.brief.minutes / Math.max(1, scenes.length);
   const tailStart = scenes.findIndex((s) => s.state === "planned" && !s.beats.length && !s.shots.length && !s.music);
-  const eligible = data.brief.source.kind === "original" && tailStart > 0 &&
+  const eligible = data.brief.source.kind === "original" && tailStart >= 0 &&
     scenes.slice(tailStart).every((s) => s.state === "planned" && !s.passage && !s.beats.length && !s.shots.length && !s.music);
   const groupCount = new Map(data.cast.map((c) => [c.id, Math.max(1, c.groupVoices?.length ?? 0)]));
   const ensembleMembers = new Set(data.cast.filter(c => !c.group && (c.kind === "person" || c.kind === "creature")).map(c => c.id));
@@ -54,7 +54,7 @@ export function quoteRemaining(data: BookData, left: number, prices: PriceTable)
   const made = kept.reduce((t, scene) => t + minutesOf(scene, average), 0);
   const tail = scenes.slice(tailStart);
   let best: RefitQuote | undefined;
-  for (let count = tail.length - 1; count >= 1; count--) {
+  for (let count = tail.length - (kept.length ? 1 : 0); count >= 1; count--) {
     const compact = Array.from({ length: count }, (_, i) => {
       const chunk = tail.slice(Math.floor(i * tail.length / count), Math.floor((i + 1) * tail.length / count));
       const last = chunk.at(-1)!;
@@ -62,7 +62,8 @@ export function quoteRemaining(data: BookData, left: number, prices: PriceTable)
       return { ...last, n: kept.length + i + 1, summary, cast: [...new Set(chunk.flatMap((s) => s.cast))] };
     });
     // Keep the original pacing, but if fixed upfront costs are high, also consider half-minute episodes.
-    for (const perScene of [average, average / 2].filter((m) => m >= 0.25)) {
+    // Many tiny scenes: the same length told in fewer.
+    for (const perScene of [average, average / 2, (fullMinutes - made) / count].filter((m) => m >= 0.25)) {
       const plan = [...kept, ...compact.map((scene) => ({ ...scene, plannedSeconds: 60 * perScene }))];
       const minutes = round2(made + count * perScene);
       const cost = rawCost(plan, minutes);
