@@ -276,7 +276,8 @@ export function beatNote(now: BeatNow | null | undefined): string {
   return now.on
     ? `YOU ARE LEADING ${name.toUpperCase()} RIGHT NOW (${done}). The counting is done for you, exactly on time; it goes quiet while you speak and comes ` +
       "back on the beat by itself. Answer what they said in one short sentence, calmly, and stop there: never count, never start or end the exercise yourself."
-    : `You have just led ${name.toLowerCase()} with them (${done}); it is over now.`;
+    : `You have just led ${name.toLowerCase()} with them (${done}); it is over now. If they say they are unwell, dizzy or short of breath: tell them ` +
+      "to breathe normally and sit down, and to get help if it doesn't pass; offer no more breathing exercises.";
 }
 
 /** The rule every spoken turn gets: a voice can't keep time, so it never tries. */

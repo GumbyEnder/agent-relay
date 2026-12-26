@@ -221,7 +221,6 @@
           drop();
           return;
         }
-        if (!on) return;
       }
       if (u.over && (playing || held)) {
         // Words, and not listening noises: the person has the floor.
