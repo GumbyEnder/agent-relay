@@ -90,6 +90,9 @@ of at once instead of waiting for a pause, so "stop" is heard in the middle of i
 - **Together with something else:** "tell me what it does, then guide me through it" is answered first, by the AI, and
   the count starts the moment that answer ends (`beatAfter`).
 
+An order has its verb right before the name ("guide me through", "can you do", "let's try"), or it is the name and everyday
+words (`ordered`). "Rename this board to box breathing please" is a job, and "invoice 478" is an invoice.
+
 "What is box breathing?", "write a box breathing script", "I'll do some box breathing later", "why do kids count to ten?" and
 "count to ten in French" are ordinary turns.
 

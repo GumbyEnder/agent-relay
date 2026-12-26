@@ -73,6 +73,23 @@ test("counting: an order starts it, and talk about counting doesn't", () => {
   // BeeZilla's own offer is no talk about it.
   assert.equal(beatAsk("Yes please", { lastReply: "Shall I count to ten with you?" })?.kind, "count");
 });
+test("an order has its verb right before the name: work that only mentions breathing starts nothing", () => {
+  for (const m of ["Rename this board to box breathing please", "Please translate box breathing into Cree", "Delete the box breathing note please", "Give me a box breathing handout", "Give box breathing a try in the newsletter", "Start a box breathing business with me",
+    "Start a box breathing group on Tuesdays", "Run ads for my box breathing class", "Take box breathing off the board", "Help me teach box breathing to kids", "Help me name my box breathing class", "Change the title to box breathing please", "Give me a quote for a box breathing retreat",
+    "Lead a box breathing workshop for my team", "Now fix the box breathing text", "Please don't say box breathing", "The session was on box breathing", "Give my client box breathing homework", "Ready for the box breathing talk", "Go to the box breathing board",
+    "Send box breathing to the printer please", "I want to sell box breathing cushions", "I need box breathing for my client file", "Let's rename box breathing", "Let's talk about box breathing", "Let's plan a box breathing day", "Can we add box breathing now?",
+    // The same words and numbers about something else.
+    "Invoice 478 please", "Take route 478 home", "Start with invoice 478", "The code is 4 7 8, try it again", "What's 4 + 7 + 8? Do it now please", "My shift pattern is 4 4 4 4, can you help me plan my week?", "Can you run 4x4x4x4 for me", "Leave it in for 10 minutes and out for 5, go",
+    "Bring the dog in for 5 minutes and out for 10 minutes please", "I'm out for 4 days, count me in for 5 please", "Square breading for the fish, start now", "Try the combat breathing mask from amazon", "Help me breathe new life into my business", "Start the breeding program",
+    "Help me plan a breeding session for the goats now", "Do some breeding"]) {
+    assert.equal(beatAsk(m), null, m);
+    assert.equal(beatAfter(m), null, m);
+  }
+  for (const m of ["Start a box breathing timer", "Give me four rounds of box breathing", "Take me through box breathing", "Help me with box breathing", "I need some box breathing right now", "Time for box breathing", "Ready for box breathing", "Lead a box breathing session", "Run a box breathing session for me",
+    "Do the box breathing thing", "Can you talk me through box breathing?", "Coach me through box breathing", "Box breathing whenever you're ready", "How about some box breathing?", "Maybe box breathing", "Guide me through box breeding", "I'm so stressed can you do box breathing",
+    "Do box breathing with me before my dentist appointment"]) assert.equal(shape(beatAsk(m)), BOX, m);
+  for (const m of ["Do 4-7-8 with me", "478 breathing please", "Four seven eight breathing, three rounds"]) assert.equal(shape(beatAsk(m)), "in 4, hold 7, out 8", m);
+});
 test("talk about it, and things made about it, start nothing", () => {
   for (const m of ["What is box breathing?", "Why does box breathing work?", "How do you do box breathing?", "Write me a box breathing script", "Make a video about box breathing",
     "I did box breathing this morning and it was great", "Remind me to do box breathing every morning", "Count the words in this document", "Is box breathing safe for people with asthma?",

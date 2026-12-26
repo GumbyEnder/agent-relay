@@ -92,20 +92,23 @@ export const unwell = (message: string): boolean => UNWELL.test(plain(message.sl
 export const scared = (message: string): boolean => SCARED.test(plain(message.slice(0, 2000)));
 
 /** "box breathing", and what a transcriber makes of it ("box breeding", "boxed breath"). */
-const BREATHING = String.raw`br(?:ea|ee)(?:th(?:e|s|ing|ings|work)?|ding)`;
-const BOX = new RegExp(String.raw`\b(?:box(?:ed|es)?|square|4 square|tactical|combat|navy seals?|4 4 4 4|4 4) ${BREATHING}\b|\bbreathe? (?:in )?(?:a |the )?(?:box|square)\b|\b4 4 4 4\b`);
-const PATTERNS: Array<{ is: RegExp; name: string; parts: Array<[string, number]>; beat?: number; rounds?: number }> = [
-  { is: BOX, name: "Box breathing", parts: [["in", 4], ["hold", 4], ["out", 4], ["hold", 4]] },
-  { is: new RegExp(String.raw`\b4 7 8\b|\b478\b|\brelaxing breath\b`), name: "Four seven eight breathing", parts: [["in", 4], ["hold", 7], ["out", 8]], rounds: 4 },
+const BREATHING = String.raw`br(?:ea|ee)th(?:e|s|ing|ings|work)?`;
+const BOX = new RegExp(String.raw`\bbox(?:ed|es)? (?:${BREATHING}|br(?:ea|ee)ding)\b|\b(?:square|4 square|tactical|combat|navy seals?|4 4 4 4|4 4) ${BREATHING}\b|\bbreathe? (?:in )?(?:a |the )?(?:box|square)\b`);
+/** `numbers`: they name it only beside a word about breathing or "guide me", because an invoice can have the number 478 too. */
+const PATTERNS: Array<{ is: RegExp; numbers?: RegExp; name: string; parts: Array<[string, number]>; beat?: number; rounds?: number }> = [
+  { is: BOX, numbers: /\b4 4 4 4\b/, name: "Box breathing", parts: [["in", 4], ["hold", 4], ["out", 4], ["hold", 4]] },
+  { is: /\brelaxing breath\b/, numbers: /\b4 7 8\b|\b478\b/, name: "Four seven eight breathing", parts: [["in", 4], ["hold", 7], ["out", 8]], rounds: 4 },
   { is: new RegExp(String.raw`\btriangle ${BREATHING}\b`), name: "Triangle breathing", parts: [["in", 4], ["hold", 4], ["out", 4]] },
   { is: new RegExp(String.raw`\b(?:coheren(?:t|ce)|resonan(?:t|ce)|equal|even|balanced) ${BREATHING}\b`), name: "Even breathing", parts: [["in", 5], ["out", 5]] },
 ];
-/** Breathing with them, no pattern named. ("Breathing exercises" in the plural is a list somebody wants to hear about.) */
-const ANY_BREATHING = new RegExp(String.raw`\b${BREATHING} (?:exercise|session|practice|routine|drill|training|thing|technique|with me|together|for me|exercises with me)\b|\bbreathe with me\b|` +
-  String.raw`\bhelp me (?:to )?(?:breathe|slow (?:down )?my breath(?:ing)?)\b|\b(?:pace|guide|lead|coach|count|time) my breath(?:s|ing)?\b|\b(?:do|start|through) (?:some |a few |the |your )?${BREATHING}(?: exercises)?$`);
+/** "A breathing exercise": breathing with them, no pattern named. ("Breathing exercises" in the plural is a list somebody wants to hear about.) */
+const EXERCISE = new RegExp(String.raw`\b${BREATHING} (?:(?:exercise|session|practice|routine|drill|training|thing|technique)\b|exercises(?= with me\b))`);
+/** The same said as a whole: "breathe with me", "help me breathe". */
+const ANY_BREATHING = new RegExp(String.raw`${EXERCISE.source}|\b${BREATHING} (?:with me|together|for me)\b|` +
+  String.raw`\bhelp me (?:to )?(?:breathe|slow (?:down )?my breath(?:ing)?)\b(?! (?:new )?life\b)|\b(?:pace|guide|lead|coach|count|time) my breath(?:s|ing)?\b|\b(?:do|start|through) (?:some |a few |the |your )?${BREATHING}(?: exercises)?$`);
 
 /** Asking to be led, not told: a verb of doing it now, or the name and little else. */
-const LEAD = /\b(?:guide|lead|walk|take|coach|talk|count|pace|run|start|begin|do|does|doing|try|practi[cs]e|let's|lets|let us|give|go|ready|help|time|with me|together|train(?:ing)?|session|again|now|please)\b/;
+const LEAD = /\b(?:guide|lead|walk|take|coach|talk|count|pace|run|play|repeat|start|begin|do|does|doing|try|practi[cs]e|let's|lets|let us|give|go|ready|help|time|with me|together|train(?:ing)?|session|again|now|please)\b/;
 /** They want something written, made or arranged about it, not to breathe. */
 const MADE = /\b(?:write|draft|compose|songs?|music|track|lyrics|videos?|animations?|gifs?|images?|pictures?|posters?|infographics?|diagrams?|charts?|apps?|websites?|web page|pages?|documents?|docs?|pdfs?|flyers?|brochures?|articles?|essays?|blog|posts?|scripts?|lists?|cards?|remind(?:er)?s?|schedul(?:e|ed|ing)|calendar|planner|story|stories|book|audiobook|recipe|email|slides?|presentation|research|look up|search)\b/;
 /** They want to know something about it. */
@@ -120,23 +123,62 @@ const onlyWords = (list: string): ((t: string) => boolean) => {
   const known = new Set(list.split(" "));
   return (t) => t.split(" ").every((w) => known.has(w) || /^\d+(?:\.\d+)?$/.test(w) || BREATHING_WORD.test(w));
 };
-const BREATHING_WORD = new RegExp(`^${BREATHING}$`);
+const BREATHING_WORD = new RegExp(`^(?:${BREATHING}|br(?:ea|ee)ding)$`);
+const SAYS_BREATH = /\bbr(?:ea|ee)th|\b(?:in|ex)hal/;
 /** The name of it and nothing but how long, how fast and how many. */
 const onlyNamed = onlyWords("ok okay hey hi beezilla some a an the quick short long little slow slower slowly fast faster gentle gently deep box boxed square tactical combat navy seal seals " +
   "triangle coherent resonant resonance equal even balanced relaxing exercise session training practice drill routine round rounds set sets cycle cycles time times minute minutes min mins " +
   "second seconds count counts beat beats counted counting each per side every for of at least with and in inhale exhale hold pause out loud until till i say stop timing perfect perfectly " +
   "guided voice ongoing on going no not writing written number numbers delay delays gap gaps more or full ? " +
-  "when then end voice by your calm calmly soft softly low clear clearly nice nicely time timed exact exactly precisely sync steady steadily keep continuous continuously nonstop non forever loop repeat repeating be me my us you do make just only also so");
+  "how about maybe whenever you're bro mate buddy friend when then end voice by your calm calmly soft softly low clear clearly nice nicely time timed exact exactly precisely sync steady steadily keep continuous continuously nonstop non forever loop repeat repeating be me my us you do make just only also so");
 const LETS = /\b(?:please|let's|lets|let us|can (?:we|you)|could (?:we|you)|start|begin|now|ready)\b/;
 /** "I want box breathing", or "can you …" with how it should be counted: an order too, unless they want to hear about it. */
 const WANT = /\b(?:i|we) (?:really |just )?(?:want|need|could use|would (?:like|love))\b|(?:^|\b(?:and|but|just) )(?:want|need)\b|\b(?:i'd|we'd) (?:like|love)\b|\b(?:can|could|will) you\b.*\b(?:rounds?|minutes?|counted|counting|timing|out loud|aloud)\b/;
 const LEARN = /\b(?:know|learn|hear|read|understand|talk|ask|share|teach|recommend|about|part of|to be)\b/;
 /** Not now. Looked for after the name of it: "a meeting in ten minutes, can we do box breathing?" is now. */
-const AT_A_TIME = String.raw`(?:later(?: on)?|tonight|tomorrow(?: \w+)?|this (?:evening|afternoon|weekend)|next (?:week|time|month)|some ?day|one day|when (?:i get (?:home|back|there|up|to)|i wake|i go|(?:i am|i'm) (?:home|back|there|done|finished|awake|free|in bed))(?: \w+)?|(?:at )?\d+ (?:am|pm|o'clock)|every (?:day|morning|night|evening|week|\w+day)|` +
+const AT_A_TIME = String.raw`(?:later(?: on)?|tonight|tomorrow(?: \w+)?|this (?:evening|afternoon|weekend)|next (?:week|time|month)|some ?day|one day|when (?:i get (?:home|back|there|up|to)|i wake|i go|(?:i am|i'm) (?:home|back|there|done|finished|awake|free|in bed))(?: \w+)?|(?:at )?\d+ (?:am|pm|o'clock)|every (?:day|morning|night|evening|week|\w+day)|on (?:mon|tues|wednes|thurs|fri|satur|sun)days?|` +
   String.raw`in (?:an hour|a (?:bit|while)|\d+ (?:minutes?|hours?))|after (?:my|the|this|that|work|lunch|dinner|breakfast|school|class|practice)(?: \w+)?)`;
 const LATER = new RegExp(String.raw`\b${AT_A_TIME}(?: |$)`);
 /** …or before it, as a word of its own: "later, guide me through box breathing", "tonight guide me through …". */
 const LATER_FIRST = new RegExp(FIRST + String.raw`(?:but |maybe |not now )*${AT_A_TIME} ?(?:$|(?:please |can you |could you |let's |i want to )*(?:guide|lead|walk|take|coach|do|start|count)\b)`);
+
+// ── Is it an order? ─────────────────────────────────────────────────────────
+// "Rename this board to box breathing please" names it too. An order has its verb right before the name.
+/** Between the verb and the name: "guide me through [four slow rounds of] box breathing". */
+const SOME = String.raw`(?:(?:a|an|the|some|one|another|that|this|my|our|your|few|couple|of|\d+(?:\.\d+)?|rounds?|minutes?|mins?|seconds?|sets?|cycles?|times?|session|exercise|quick|short|little|bit|nice|good|great|slow|slowly|gentle|calm|calming|long|full|more|` +
+  String.raw`basic|simple|proper|guided|perfect|real|classic|normal|regular|usual|relaxing|deep|timed|easy|just|again|now|please|round|whole|first|daily|something|anything|like|maybe|perhaps|and|then) )*$`;
+const DOING = String.raw`(?:do|doing|try|trying|start|starting|begin|beginning|practi[cs]e|practi[cs]ing|repeat|continue|resume|play|run|lead|guide|have|use|give (?:me|us)|go (?:with|for|through|into)|(?:start|begin|help|go on|continue) with)`;
+/** "Guide me through", wherever it stands, but not "she can guide me through". */
+const LED = new RegExp(String.raw`(?:^|\byou (?:\w+ )?to |(?:^| )(?!(?:he|she|it|they|that|which|who|to|will|would|can|could|should|must|may|might|does|did|don't|not) )\S+ )(?:guide|lead|walk|take|coach|talk|run|bring|count|pace|help) (?:me|us)(?: (?:and|with) \w+)? ` +
+  String.raw`(?:(?:through|thru|in|into|with|to|do|doing|by|start|try|practi[cs]e) )*${SOME}`);
+/** "Can you do", "let's try", "please start", wherever it stands; or the order begins with the verb. */
+const ASKED = new RegExp(String.raw`(?:${FIRST}(?:(?:please|now|just|then|quick|quickly|first|also|maybe|go ahead|i'm ready|ready) )*|\b(?:(?:can|could|will|would|won't|shall|how about) (?:you|we)|let's|lets|let us|please|(?:want|need|like|love|dying|keen|hoping|ready|time) (?:you )?to) (?:(?:please|just|maybe|now|all|both|help me|help us|to) )*)${DOING} ${SOME}`);
+/** "What's box breathing? Can you do it with me?": named in one piece, ordered in the next. */
+const ORDER_IT = new RegExp(String.raw`(?:^|\byou (?:\w+ )?to |(?:^| )(?!(?:he|she|it|they|that|which|who|to|will|would|can|could|should|must|may|might|does|did|don't|not) )\S+ )(?:guide|lead|walk|take|coach|talk) (?:me|us) through (?:it|that|this|one|some|a round|a session)\b|` +
+  String.raw`\b(?:do|try|start|practi[cs]e) (?:it|that|this|one|some|a round|a session)\b.{0,24}\b(?:with me|with us|together|now|for me|please)\b|\blet's (?:do|try|start) (?:it|that|this|one|some)\b`);
+/** Softer: "I need", "time for", "how about", or the name and nothing before it. Then every word of it has to be an everyday one. */
+const WISHED = new RegExp(String.raw`(?:^|\b(?:want|need|like|love|for|with|please|now|let's|lets|let us|how about|what about|maybe|ready|ok|okay|yes|so|could use|push) )${SOME}`);
+/** What can follow the name in an order. "Box breathing cushions" are for sale. */
+const AFTER_NAME = new Set("with for while when whenever until till before after because since so and or if as at in on to from of me us together once twice today timer counter metronome guide meditation bro mate buddy friend honey dude man bee thanks thank like instead first right really maybe during i i'm i've we my it's".split(" "));
+const LED_NUMBERS = /\b(?:guide|lead|walk|coach) (?:me|us)\b|\b(?:4 7 8|478|4 4 4 4)\b.{0,12}\b(?:with me|with us|together)\b/;
+interface Named { pattern?: (typeof PATTERNS)[number]; from: number; to: number }
+/** Where a sentence names it. `near`: it is about breathing already, so "4-7-8" needs no other word. */
+function nameIn(t: string, near = false): Named | null {
+  for (const pattern of PATTERNS) {
+    const m = pattern.is.exec(t) ?? (pattern.numbers && (near || SAYS_BREATH.test(t) || LED_NUMBERS.test(t)) ? pattern.numbers.exec(t) : null);
+    if (m) return { pattern, from: m.index, to: m.index + m[0].length };
+  }
+  const m = EXERCISE.exec(t);
+  return m && { from: m.index, to: m.index + m[0].length };
+}
+const everydayAll = (t: string): boolean => t.split(" ").every((w) => !w || w === "?" || everyday(w));
+function ordered(t: string, near: boolean): boolean {
+  const n = nameIn(t, near);
+  if (!n) return ANY_BREATHING.test(t) || (!!spelledOut(t) && (LEAD_US.test(t) || everydayAll(t)));
+  const before = t.slice(0, n.from), next = t.slice(n.to).trim().split(" ")[0]!;
+  if (next && next !== "?" && !AFTER_NAME.has(next) && !onlyNamed(next) && !onlyAgain(next)) return false;
+  return LED.test(before) || ASKED.test(before) || (/\b(?:with (?:me|us)|together)\b/.test(t.slice(n.to)) && new RegExp(String.raw`\b${DOING} ${SOME}`).test(before)) || (WISHED.test(before) && everydayAll(t));
+}
 
 const STOP_TALK = /\b(?:don't|do not|stop|without|no more|no|not|instead of) (?:the |doing |do |counting |any )*(?:box|breath|count)/;
 
@@ -153,6 +195,8 @@ function spelledOut(t: string): Array<[string, number]> | null {
   for (const m of t.matchAll(re)) {
     const n = Number(m[2]);
     if (n < 1 || n > MOST_COUNTS) return null;
+    // "Take the dog in for 5 minutes and out for 10": no breath is that long.
+    if (/^ (?:minutes?|mins?|hours?|hrs?|days?|nights?|weeks?|months?|years?|people|persons?|guests?|dollars?|percent|am|pm|o'clock|miles?|km|feet|times)\b/.test(t.slice(m.index + m[0].length))) return null;
     const say = /hold|pause/.test(m[1]!) ? "hold" : /out|exhale/.test(m[1]!) ? "out" : "in";
     // Said again from the top ("… and then in for 4 again"): one round is what comes before.
     if ((out.length > 1 && say === out[0]![0]) || out.length === MOST_PARTS) break;
@@ -280,15 +324,16 @@ function planFor(t: string, now: BeatNow | null, sure = false, said = [t]): Beat
   const count = made ? null : counting(t);
   if (count && !new RegExp(BREATHING).test(t)) return sure || (said.some((p) => COUNT_ORDER.test(p) && !!counting(p)) && !COUNT_ELSE.test(t)) ? count : null;
   const own = spelledOut(t);
-  const pattern = PATTERNS.find((p) => p.is.test(t));
+  const near = sure || !!now?.on, pattern = nameIn(t, near)?.pattern;
   const named = !!pattern || ANY_BREATHING.test(t);
-  if (!named && !(own && (LEAD.test(t) || new RegExp(BREATHING).test(t)))) return null;
+  if (!named && !(own && (LEAD.test(t) || SAYS_BREATH.test(t)))) return null;
   if (made) return null;
   if (!sure) {
     if (QUESTION.test(t) && !LEAD_US.test(t)) return null;
     if (TALK.test(t) && !LEAD_US.test(t) && !LETS.test(t) && !onlyNamed(t)) return null;
     // The name alone is an order ("box breathing, four rounds"); in any other sentence somebody has to be asked to do it.
     if (!LEAD.test(t) && !own && !onlyNamed(t) && !(WANT.test(t) && !LEARN.test(t))) return null;
+    if (![t, ...said].some((p) => ordered(p, near) || (!isNamed(p) && ORDER_IT.test(p)))) return null;
   }
   const base = pattern ?? PATTERNS[0]!;
   const every = everyPart(t);
@@ -304,7 +349,7 @@ const DO_IT = /\b(?:try|do|start|begin|lead|guide|walk|give) (?:it|that|one|this
 /** A yes, and at most how they want the breathing. */
 const onlyYes = (t: string): boolean => t.replace(/\btell me when(?: it's| it is| we're| you're| to)? \w+/g, " ").split(" ").every((w) => !w || onlyNamed(w) || onlyAgain(w) || YES_WORDS.has(w) || EVERYDAY.has(w) || ORDERS.has(w));
 const YES_WORDS = new Set("yes yeah yep yup sure ahead sounds absolutely definitely course ready change instead really helpful helps helping idea that's perfect awesome nice wonderful amazing lovely cool alright totally thank thanks will may if why".split(" "));
-const isNamed = (t: string): boolean => PATTERNS.some((p) => p.is.test(t)) || ANY_BREATHING.test(t);
+const isNamed = (t: string): boolean => !!nameIn(t) || ANY_BREATHING.test(t);
 
 function accepted(t: string, lastReply: string): BeatPlan | null {
   if (!YES.test(t) || YES_BUT.test(t) || t.split(" ").length > 14) return null;
@@ -316,7 +361,7 @@ function accepted(t: string, lastReply: string): BeatPlan | null {
       // "Box breathing can help. Shall we try it?"
       if (!isNamed(offer) && DO_IT.test(offer) && i > 0) offer = plain(`${said[i - 1]} ${said[i]}`);
       const plan = planFor(offer, null, true);
-      if (plan) return (PATTERNS.some((p) => p.is.test(t)) && planFor(t, null, true)) || (plan.kind === "count" ? plan : adjusted(t, plan));
+      if (plan) return (!!nameIn(t, true)?.pattern && planFor(t, null, true)) || (plan.kind === "count" ? plan : adjusted(t, plan));
     }
     if (/\?["'”’)]*\s*$/.test(said[i]!)) return null;
   }
@@ -343,8 +388,7 @@ function reading(message: string, opts: { now?: BeatNow | null; lastReply?: stri
   const one = all.map((p, i) => (now?.on ? changed(p, now, t) : isNamed(p) && orders(p, i) ? planFor(p, now) : null)).find(Boolean);
   const asked = planFor(t, now, false, all) ?? one, plan = asked ?? accepted(t, opts.lastReply ?? "");
   if (!plan) return null;
-  const named = (p: string) => PATTERNS.map((x) => x.is.exec(p)).find(Boolean);
-  if (all.some((p) => (LATER_FIRST.test(p) || LATER.test(p.slice(named(p)?.index ?? p.length))) && !/\bnow\b/.test(p))) return null;
+  if (all.some((p) => (LATER_FIRST.test(p) || LATER.test(p.slice(nameIn(p)?.from ?? p.length))) && !/\bnow\b/.test(p))) return null;
   // The name alone is an order only when it comes first: "make a video. Box breathing, four rounds" is about the video.
   const asks = (p: string, i: number): boolean => LEAD_US.test(p) || ((!!now?.on || !i || LETS.test(p) || LEAD.test(p)) && !!planFor(p, now));
   const rest = all.filter((p, i) => !asks(p, i));
@@ -378,7 +422,7 @@ const NOT_RIGHT = /\b(?:not|don't|can't|cannot|never|isn't|doesn't|no longer) (?
 const HARMLESS = new Set(("test tests push pushing pass passes everybody everyone us them him her his she he they who what's what does doing done tell when it's over joke something someone anything nothing maybe also even actually basically literally honestly guess think know hope " +
   "how about big huge small just some quiet peace peaceful rested prepared tomorrow presentation meetings test mind thoughts breathe breath breathing patterns pattern style way kind sort type version technique method classic normal regular usual standard simple easy proper real live aloud loudly quietly counted counts numbers number seconds " +
   "ask asked said say says speak speaking talk talking listen hear music sound screen write written writing them alone everything thing things stuff bit lot really quick while longer shorter next first second third today's moment ease settle ground center centre reset recharge refresh break " +
-  "without hello howdy thanks cheers sorry excuse beautiful sweet buddy friend man dude dear there where at least most max minimum maximum both sides side each every tense")
+  "without wait waiting hello howdy thanks cheers sorry excuse beautiful sweet buddy friend man dude bro mate dear there where at least most max minimum maximum both sides side each every tense")
   .split(" "));
 /** Frightened, and nothing else that is strange: "I'm scared, box breathing please", not "I'm scared, my lips are blue". */
 export const onlyScared = (message: string): boolean => scared(message) && !/\bheart\b/i.test(message) && !beatDoubt(plain(message).replace(new RegExp(SCARED.source, "g"), " "));
@@ -400,7 +444,7 @@ export function beatPromised(reply: string): BeatPlan | null {
   if (!raw || /\?["'”’)]*$/.test(raw)) return null;
   const t = plain(raw).split(" ").slice(-30).join(" ");
   if (!/\b(?:let's (?:do|start|begin|try|breathe)|here we go|i'll (?:guide|lead|count|pace|walk)|we'll (?:do|start|begin)|starting now|follow my (?:voice|count))\b/.test(t)) return null;
-  if (!PATTERNS.some((p) => p.is.test(t)) && !ANY_BREATHING.test(t)) return null;
+  if (!isNamed(t)) return null;
   return planFor(t, null, true);
 }
 
