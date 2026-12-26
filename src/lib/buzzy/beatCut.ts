@@ -167,7 +167,7 @@ export function cutWords(pcm: Int16Array, n: number, rate = TAKE_RATE): WordCut[
       s.splice(at, 2, { from: s[at]!.from, to: s[at + 1]!.to });
     }
     const pauses = s.slice(1).map((v, i) => v.from - s[i]!.to);
-    if (pauses.some((p) => p < rate * 0.07)) continue;
+    if (pauses.some((p) => p < rate * 0.1)) continue;
     if (s.some((v) => v.to - v.from > rate * 0.95)) continue;
     found = s;
     break;
