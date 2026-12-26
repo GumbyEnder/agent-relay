@@ -98,11 +98,14 @@ Holding the breath is not for everybody, so this comes before everything else a 
 - Somebody dizzy or faint, with pain in the chest or without air is answered, never counted for (`UNWELL` in `onBeat.ts`),
   and the same words end a count that is on (`UNWELL` in `on-the-beat.js`).
 - Somebody frightened gets a kind word first (`SCARED`), and then it starts.
-- No list holds every way of being unwell, and none tells "my lips are blue" from "my coffee is cold". So when somebody
-  says anything about themselves that isn't plainly everyday, now or just before, one short question goes to the small AI
-  (`beatCare.ts`: is it fine for them to hold their breath?), and the count starts on its FINE, about half a second later.
-  Being stressed, tired or busy needs no question (`EVERYDAY`). While it counts, everything they say is asked about, and
-  BETTERNOT ends the count. No answer means no count, except for somebody frightened. In Lockdown nobody else is asked.
+- No list holds every way of being unwell, and none tells "my lips are blue" from "my coffee is cold". So a request made of
+  nothing but everyday words starts at once ("I'm so stressed, box breathing please"), and with any other word in it, now or
+  in their last two messages, one short question goes to the small AI first (`beatCare.ts`: is it fine for them to hold
+  their breath?). The count starts on its FINE, about half a second later.
+- While it counts, everything they say is asked about, and BETTERNOT ends the count.
+- When the small AI takes more than a second, the AI that answers is asked as well. Without any answer nothing starts (somebody
+  frightened is the exception), BeeZilla offers it instead, and a count ends if they spoke of themselves. In Lockdown nobody
+  else is asked, so it is the same there.
 - The AI that answers can say no as well: "Let's not do that now." keeps a count from starting, and "Let's stop here." ends
   one (`beatDeclined`, `beatEnds`).
 

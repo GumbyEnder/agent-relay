@@ -37,7 +37,7 @@ test("box breathing, asked for in many ways, goes on until they say stop", () =>
     "Box breathing. At least four rounds. Please.", "I can't calm down, help me breathe", "After a hard day, guide me through box breathing", "Guide me through box breathing now, I have a meeting later",
     "perfect box breathing, no writing the numbers, no delays, on going for at least 4 rounds, and stop when I say stop", "No writing the numbers, no delays, box breathing on going for at least 4 rounds",
     "can you do box breathing training with the timing perfectly counted out as a test?", "When I'm stressed, can you guide me through box breathing?", "I'm dying to try box breathing", "I'm sick of being stressed, guide me through box breathing",
-    "I'm lying in bed and can't sleep, box breathing please", "My boss yelled at me, can you do box breathing with me?", "I have two minutes, let's do box breathing", "I had a long day, do box breathing with me", "My phone is dying, guide me through box breathing"]) {
+    "I'm lying in bed and can't sleep, box breathing please", "My boss yelled at me, can you do box breathing with me?", "I have two minutes, let's do box breathing", "I had a long day, do box breathing with me", "My phone is dying, guide me through box breathing", "I'm nervous about tomorrow, box breathing please"]) {
     const p = beatAsk(m);
     assert.equal(shape(p), BOX, m);
     assert.deepEqual([p!.rounds, p!.beat, p!.name], [null, 1, "Box breathing"], m);
@@ -87,14 +87,18 @@ test("somebody who isn't well gets an answer, never a count, whatever else they 
   assert.equal(beatAsk("Yes, but I'm a bit dizzy", { lastReply: "Shall I lead you through box breathing?" }), null);
   assert.equal(unwell("I'm so stressed, box breathing please"), false);
 });
-test("what they say about themselves and isn't everyday is looked at by an AI before a count starts", () => {
+test("anything that isn't plainly everyday is looked at by an AI before a count starts", () => {
   for (const m of ["My lips are blue, box breathing please", "I'm pregnant, guide me through box breathing", "I'm driving home, can we do box breathing?", "I have asthma, lead me through box breathing", "I'm stressed, my lips are blue, guide me through box breathing",
-    "I'm tired and my face is drooping, guide me through box breathing", "I'm busy, I need to lie down, count to ten", "I'm pregnant and tired, guide me through box breathing", "I'm on the bus, lead me through box breathing", "My coffee is cold, lead me through box breathing"]) {
+    "I'm tired and my face is drooping, guide me through box breathing", "I'm busy, I need to lie down, count to ten", "I'm pregnant and tired, guide me through box breathing", "I'm on the bus, lead me through box breathing", "My coffee is cold, lead me through box breathing",
+    "I took too many pills, guide me through box breathing", "Lips are blue, box breathing please", "Everything's going dark, guide me through box breathing", "Asthma, can you guide me through box breathing?", "Going swimming, count to ten for me",
+    "I'm cooking dinner and want box breathing first"]) {
     assert.ok(beatAsk(m), m);
     assert.equal(beatDoubt(m), true, m);
   }
   for (const m of ["Guide me through box breathing", "I'm so stressed, box breathing please", "I had a long day, do box breathing with me", "I'm lying in bed and can't sleep, box breathing please", "I have a meeting in ten minutes, can we do box breathing?", "I need to calm down, help me breathe",
-    "I'm really tired but let's do box breathing", "I feel anxious, can you coach my breathing", "Yes please", "again", "I want to do box breathing with you", "can you do box breathing training with the timing perfectly counted out as a test?"])
+    "I'm really tired but let's do box breathing", "I feel anxious, can you coach my breathing", "Yes please", "again", "How about we do box breathing", "Hey BeeZilla, can you do box breathing with me? No writing the numbers, no delays, ongoing for at least four rounds.",
+    "perfect box breathing, no writing the numbers, no delays, on going for at least 4 rounds, and stop when I say stop", "Do 4-7-8 breathing with me", "Breathe in for four, hold for four, out for six, can you count that for me?", "Count down from 20 slowly", "I'm so nervous before my presentation, box breathing",
+    "I have a big exam in an hour, do box breathing with me", "do that breathing thing with me", "Hi, I'm feeling overwhelmed, box breathing please", "Lead me through box breathing for three minutes", "I want to do box breathing with you", "can you do box breathing training with the timing perfectly counted out as a test?"])
     assert.equal(beatDoubt(m), false, `no second thought, so no wait: ${m}`);
   // The AI that answers can say no as well.
   assert.match(beatAfterNote(beatAfter("Tell me what box breathing does, then guide me through it")), /begin with exactly these words: "Let's not do that now\."/);
@@ -105,6 +109,11 @@ test("what they say about themselves and isn't everyday is looked at by an AI be
 await testLater("the question to that AI: fine, better not, or no answer", async () => {
   const heard: string[] = [], says = (a: string) => (async (m) => { heard.push(String(m[1]!.content)); if (!a) throw new Error("down"); return a; }) as Parameters<typeof breathingIsFine>[2];
   assert.deepEqual([await breathingIsFine("I'm on the bus", [], says("FINE")), await breathingIsFine("My lips are blue", [], says("BETTERNOT.")), await breathingIsFine("x", [], says("Well,")), await breathingIsFine("x", [], says(""))], [true, false, null, null]);
+  assert.deepEqual([await breathingIsFine("x", [], says("Not fine")), await breathingIsFine("x", [], says("NO"))], [false, false]);
+  // The small one is away or slow: the other AI answers.
+  const asked: Array<string | undefined> = [], away = (async (_m, o) => { asked.push(o?.model); if (o?.model) throw new Error("down"); return "FINE"; }) as Parameters<typeof breathingIsFine>[2];
+  assert.equal(await breathingIsFine("I'm on the bus", [], away), true);
+  assert.deepEqual([asked.length, asked[1]], [2, undefined]);
   await breathingIsFine("Guide me through box breathing", ["I'm pregnant"], says("BETTERNOT"));
   assert.equal(heard.at(-1), "Earlier: I'm pregnant\nNow: Guide me through box breathing");
 });
@@ -166,7 +175,7 @@ test("afterwards: again, and a yes to its own offer", () => {
   assert.deepEqual([beatAsk("Yes please, slowly, two rounds", { lastReply: offer })!.beat, beatAsk("Yes please, slowly, two rounds", { lastReply: offer })!.rounds], [1.25, 2]);
   assert.equal(shape(beatAsk("Yes, but 4-7-8 instead", { lastReply: offer })), "in 4, hold 7, out 8");
   assert.equal(shape(beatAsk("Yes, five counts please", { lastReply: offer })), "in 5, hold 5, out 5, hold 5");
-  for (const m of ["yes, lead me", "yes that would help", "yes, that sounds helpful", "yes that's a good idea", "Sure, why not", "ok, go ahead", "Yes, I'd love that", "please do", "Yeah let's do it", "yes please, I'm so tense", "Absolutely, let's start"])
+  for (const m of ["yes, lead me", "yes that would help", "yes, that sounds helpful", "yes that's a good idea", "Sure, why not", "ok, go ahead", "Yes, I'd love that", "please do", "Yeah let's do it", "yes please, I'm so tense", "Absolutely, let's start", "yes, but I have a cold"])
     assert.equal(shape(beatAsk(m, { lastReply: offer })), BOX, m);
   assert.equal(shape(beatAsk("Yes, and tell me when it's over", { lastReply: offer })), BOX);
   assert.deepEqual([beatAsk("Yes, with a joke at the end", { lastReply: offer }), shape(beatAfter("Yes, with a joke at the end", { lastReply: offer }))], [null, BOX], "the joke is not dropped");

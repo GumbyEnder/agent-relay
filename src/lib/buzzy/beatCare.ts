@@ -14,13 +14,19 @@ const QUESTION =
   "their age, being at home, at work or on a bus, questions, small talk, and anything that is about somebody else. " +
   "Go by everything they say, also earlier. Reply with one word. FINE, or BETTERNOT.";
 
+const read = (a: string): boolean | null => (/^\W*fine\b/i.test(a) ? true : /^\W*(?:better|not?\b|un)/i.test(a) ? false : null);
+
 /** true: fine. false: better not. null: nobody answered in time. `before`: what they said just before this. */
 export async function breathingIsFine(message: string, before: string[] = [], ask: typeof chatCompletion = chatCompletion): Promise<boolean | null> {
   const said = [...before.map((m) => `Earlier: ${m.slice(0, 400)}`), `${before.length ? "Now: " : ""}${message.slice(0, 800)}`].join("\n");
-  try {
-    const a = await ask([{ role: "system", content: QUESTION }, { role: "user", content: said }], { model: MODEL, maxTokens: 6, temperature: 0, timeoutMs: 3000, retry: false });
-    return /^\W*fine\b/i.test(a) ? true : /^\W*better/i.test(a) ? false : null;
-  } catch {
-    return null;
-  }
+  let known = false;
+  const one = async (model: string | undefined, after: number): Promise<boolean> => {
+    if (after) await new Promise((r) => setTimeout(r, after));
+    const v = known ? null : read(await ask([{ role: "system", content: QUESTION }, { role: "user", content: said }], { model, maxTokens: 6, temperature: 0, timeoutMs: 3000, retry: false }));
+    if (v === null) throw new Error("no answer");
+    known = true;
+    return v;
+  };
+  // The small one first. When it takes its time, or is away, the AI that answers everything else is asked as well.
+  return Promise.any([one(MODEL, 0), one(undefined, 1200)]).catch(() => null);
 }
