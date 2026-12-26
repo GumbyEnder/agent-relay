@@ -88,6 +88,9 @@ console.log("pictures of people:");
   ok("a second picture without a face becomes the face of someone in the scene", empty.map((s) => s.size).join() === "wide,face,detail" && empty[1]!.focusWords === "Ruth's face", empty.map((s) => [s.size, s.focusWords]));
   const both = VB.shotsFromBeats({ id: "s1", beats: [beat("b1", { size: "face", cast: ["ruth", "naomi"], focus: "Naomi and Ruth" })] }, [], undefined, people);
   ok("a close picture of two is of the one who speaks", both[0]!.size === "face" && both[0]!.focusWords === "Ruth's face", both);
+  const trio = [...people, { id: "orpah", name: "Orpah" }].reverse();   // Orpah, Naomi, Ruth
+  const gone = VB.shotsFromBeats({ id: "s1", beats: [beat("b1", { size: "medium", cast: ["orpah", "naomi"], focus: "Orpah and Naomi" }), beat("b2", { cast: ["ruth", "naomi"], focus: "Naomi's face" }), beat("b3", {}), beat("b4", {})] }, [], undefined, trio);
+  ok("the listener is who was seen last, not somebody who left the scene", gone.at(-1)!.focusWords === "Naomi's face", gone.map((s) => [s.size, s.focusWords]));
   const old = VB.shotsFromBeats({ id: "s1", beats: [beat("b1", {}), beat("b2", {})] });
   ok("without people to name, the plan stays as it was", old[1]!.cast.length === 0 && old[1]!.size == null, old);
 
@@ -118,6 +121,10 @@ console.log("looking over a picture:");
   ok("a painting in a book of photographs is made again, in a watercolour book it is right", /must be a real photograph/.test(VB.pictureFault(drawn, "realistic cinematic photographs")) && VB.pictureFault(drawn, "storybook watercolour") === "");
   ok("a sheet without its enlarged head is made again", /enlarged head is missing/.test(VB.pictureFault({ ...drawn, kind: "photo" }, "realistic film", true)));
   ok("a look that couldn't be read changes nothing", VB.pictureFault(VB.cleanCheck(null), "realistic film", true) === "" && VB.aimAt(VB.cleanCheck(null), { focusWords: "Ruth's face", cast: [] }, people).focus === null);
+  const { lookPrompt } = await import("../src/lib/buzzy/vision");
+  const cast = ["Ruth", "Naomi", "Orpah", "Boaz"].map((name) => ({ id: name.toLowerCase(), name, kind: "person" as const, look: "word ".repeat(120), head: "", speaks: true, gender: "any" as const, age: "" }));
+  const long = lookPrompt(job.__test.shotQuestion({ id: "x", beats: [], prompt: "", cast: [], focusWords: "f".repeat(120), move: { type: "push" } }, cast, cast));
+  ok("the whole question reaches BeeZilla's eyes, with four people in it", long.endsWith("faults is [] when there are none.") && long.includes("Boaz ("), long.slice(-80));
   const older = VB.cleanCheck({ x: 0.36, y: 0.27, w: 0.08, h: 0.18 });
   ok("an answer in the old shape still gives the camera its place", older.main?.x === 0.36);
   ok("books made before this get the camera too: their focus was a face", VB.onAFace({ type: "push", focus: { x: 0.36, y: 0.27, w: 0.08, h: 0.18 } }) && !VB.onAFace({ type: "push", focus: null }) && !VB.onAFace({ type: "push", focus: { x: 0.5, y: 0.5, w: 0.9, h: 0.8 } }));
@@ -158,7 +165,7 @@ console.log("as loud at the end as at the start:");
   const speech = new Float32Array(rate).map((_, i) => (i > 20_000 && i < 21_000 ? 0.75 : 0.1) * Math.sin((2 * Math.PI * 180 * i) / rate));
   const out = Book.levelled(speech, 1.8, rate);
   const peak = out.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
-  ok(`a loud word is held under −1.5 dB (${peak.toFixed(3)}) and the rest stays as loud as it was meant to be`, peak <= 0.8401 && Math.abs(loud(out.subarray(0, 12_000)) / loud(speech.subarray(0, 12_000)) - 1.8) < 0.01);
+  ok(`a loud word is held under −1.9 dB (${peak.toFixed(3)}) and the rest stays as loud as it was meant to be`, peak <= 0.8001 && Math.abs(loud(out.subarray(0, 12_000)) / loud(speech.subarray(0, 12_000)) - 1.8) < 0.01);
   ok('"Ruth 1:14-18" is saved as "Ruth 1.14-18", not "Ruth 114-18"', Book.filename({ title: "Ruth 1:14-18 — Whither Thou Goest" }) === "Ruth 1.14-18 Whither Thou Goest", Book.filename({ title: "Ruth 1:14-18 — Whither Thou Goest" }));
   ok("a name of only signs still has a name", Book.filename({ title: "…!?" }) === "Video book" && Book.filename({ title: "Dr. Who? No. 5" }) === "Dr Who No 5", Book.filename({ title: "Dr. Who? No. 5" }));
 }

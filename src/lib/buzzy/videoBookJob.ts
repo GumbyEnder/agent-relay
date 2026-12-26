@@ -2127,6 +2127,8 @@ async function foldInbox(row: BookRow): Promise<void> {
       changes.push(k);
     }
   }
+  // Their new look is painted: the rule that every picture is a photograph goes with the old one.
+  if (paintedLook(d.pillars.look)) d.pillars.rules = d.pillars.rules.filter((r) => r !== PHOTO_RULE);
   if (Array.isArray(pl.palette) && pl.palette.length) d.pillars.palette = pl.palette.map((x) => String(x).slice(0, 40)).slice(0, 6);
   if (Array.isArray(pl.rules)) d.pillars.rules = [...new Set([...d.pillars.rules, ...pl.rules.map((x) => String(x).slice(0, 200))])].slice(0, 12);
   const castChanges = Array.isArray(j.cast) ? j.cast.filter((c): c is Record<string, unknown> => !!c && typeof c === "object") : [];

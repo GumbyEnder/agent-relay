@@ -87,7 +87,7 @@
     for (var c = 0; c < buffer.numberOfChannels; c++) out.push(buffer.getChannelData(c));
     return out;
   }
-  var PEAK = 0.84;   // -1.5 dB: the loudest a voice may get, so nothing is ever cut off flat
+  var PEAK = 0.8;   // -1.9 dB: the loudest a voice may get; with the music under it the whole stays below -1.5 dB
   // `data` made louder (or quieter) by `level`, with its peaks held under PEAK: the gain dips over the
   // 4 ms before a peak and comes back over 80 ms, so a loud word stays clean and the line stays loud.
   function levelled(data, level, rate) {

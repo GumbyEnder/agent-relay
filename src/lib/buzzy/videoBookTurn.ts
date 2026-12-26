@@ -166,7 +166,7 @@ function wholeLength(minutes: number, fixedSeconds: number | null): string {
 function asksSomething(message: string): boolean {
   const m = message.trim();
   if (/^(?:please\s+)?(?:can|could|would|will)\s+you\b/i.test(m)) return /^(?:please\s+)?(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:tell|say|explain|show|describe|remind|let me know)\b/i.test(m);
-  return /\?\s*$/.test(m) || /^(?:what|why|how|when|where|who|which|whose|is|are|was|were|does|do|did|has|have|tell me|explain)\b/i.test(m);
+  return /\?\s*$/.test(m) || /^(?:what|why|how|when|where|who|which|whose|tell me|explain)\b/i.test(m);
 }
 
 /**

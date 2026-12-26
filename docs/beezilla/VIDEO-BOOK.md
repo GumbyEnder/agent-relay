@@ -88,7 +88,7 @@ voice and fixed direction, a take that drops more than an eighth of its words ma
 24 kHz WAV. Voices are cast by `castVoices` from `voiceList()` — a deployment on another speech model
 sets `BZ_VB_VOICES` (JSON list of `{ name, gender, tone }`).
 
-**Loudness**: every line is brought to the same level and its peaks held under −1.5 dB (`levelled` in
+**Loudness**: every line is brought to the same level and its peaks held so that the whole stays under −1.5 dB (`levelled` in
 `videobook.js`). Read a sound buffer once and keep the result: Brave changes a sound a little every time a page
 reads it (`getChannelData`), and an exporter that read it once per block made a film that faded by 15 dB from
 its first line to its last.

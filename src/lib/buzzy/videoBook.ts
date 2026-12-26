@@ -665,7 +665,8 @@ const FACE_WORDS = /\b(?:faces?|eyes?|gaze|expression|profile|tears?|smile|portr
  * or comes close, so no two pictures look alike. And two pictures in a row never go by without a
  * face large enough for the camera to go into.
  */
-function peopleShot(shot: Shot, previous: Shot | undefined, people: ShotPerson[], speaker: string): Shot {
+function peopleShot(shot: Shot, earlier: Shot[], people: ShotPerson[], speaker: string): Shot {
+  const previous = earlier.at(-1);
   const about = shotPeople(shot, people);
   // Who a close picture is of: the one person it is about, or of several the one who speaks.
   let single = about.length === 1 ? about[0] : undefined;
@@ -678,7 +679,11 @@ function peopleShot(shot: Shot, previous: Shot | undefined, people: ShotPerson[]
   const before = previous ? shotPeople(previous, people) : [];
   const again = single && before.length === 1 && before[0]!.id === single.id && (previous!.size ?? "face") === "face";
   if (single && again && size === "face") {
-    const other = people.find((p) => p.id !== single.id && (shot.cast.includes(p.id) || previous!.cast.includes(p.id))) ?? people.find((p) => p.id !== single.id);
+    // Who hears them: the one speaking, someone in this picture, else whoever was seen last (somebody who
+    // left the scene earlier is the last to be asked back).
+    const others = people.filter((p) => p.id !== single.id);
+    const seen = [...earlier].reverse().flatMap((s) => [...s.cast.map((id) => others.find((p) => p.id === id)), ...shotPeople(s, others)]).find(Boolean);
+    const other = others.find((p) => p.id === speaker) ?? others.find((p) => shot.cast.includes(p.id)) ?? seen ?? others[0];
     if (other) return faceOf(other, `${other.name}, in this same moment and place, hears these words, and what they mean to ${other.name} shows in the face and the eyes.`);
     return { ...shot, size: "medium", focusWords: single.name, cast: [single.id], prompt: `${shot.prompt} Seen from the side and from further back than the picture before.` };
   }
@@ -694,7 +699,9 @@ function peopleShot(shot: Shot, previous: Shot | undefined, people: ShotPerson[]
 }
 
 export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] = [], previousSceneShot?: Shot, people: ShotPerson[] = []): Shot[] {
-  const inOrder = (shot: Shot, previous: Shot | undefined, speaker: string): Shot => people.length ? peopleShot(shot, previous, people, speaker) : distinctShot(shot, previous);
+  const inOrder = (shot: Shot, earlier: Shot[], speaker: string): Shot => people.length
+    ? peopleShot(shot, previousSceneShot ? [previousSceneShot, ...earlier] : earlier, people, speaker)
+    : distinctShot(shot, earlier.at(-1) ?? previousSceneShot);
   const kept = new Map(keep.map((s) => [s.id, s]));
   const drafts: Beat[][] = [];
   for (const b of scene.beats) {
@@ -732,7 +739,7 @@ export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] 
       focusWords: main.focus,
       ...(main.size ? { size: main.size } : {}),
       move: { type: main.move ?? "push" },
-    }, out.at(-1) ?? previousSceneShot, speaker)));
+    }, out, speaker)));
     if (secsOf(d) > SHOT_MAX_SECONDS) {
       const cid = `${id}-c`;
       out.push(withKept(kept.get(cid), inOrder({
@@ -743,7 +750,7 @@ export function shotsFromBeats(scene: Pick<Scene, "id" | "beats">, keep: Shot[] 
         focusWords: main.focus,
         move: { type: "push" },
         closer: true,
-      }, out.at(-1) ?? previousSceneShot, speaker)));
+      }, out, speaker)));
     }
   }
   return out;
@@ -1055,7 +1062,7 @@ export function photoLook(look: string): boolean {
 }
 /** Said to the picture maker outright: "realistic" alone came back as a drawing for one sheet in three (25 Dec 2026). */
 function photoLine(p: Pillars): string {
-  return photoLook(p.look) ? "This is a real photograph of real people, taken with a film camera: true skin, hair, cloth and light. Not a painting, not a drawing, not an illustration, not a 3D render." : "";
+  return photoLook(p.look) ? "This is a real photograph, taken with a film camera: true skin, hair, cloth and light. Not a painting, not a drawing, not an illustration, not a 3D render." : "";
 }
 
 export function sheetPrompt(c: CastMember, p: Pillars): string {
