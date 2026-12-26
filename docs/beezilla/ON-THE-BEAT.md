@@ -28,12 +28,14 @@ drift, 0.9 s from the end of the sentence to the first sound.
 
 **BeeZilla's real voice** (`gpt-audio-mini`, "alloy"), asked on beezilla.net the same day: 17 of 17 phrases came out as
 separate words that can be cut, seven and eight counts too, each whole phrase within about two seconds. Laid out as
-four rounds, all 64 counts were understood by BeeZilla's own transcriber, and the worst was 14 ms off, judged by a
-second way of finding where a word is heard. It taught two things that a made-up voice can't:
+four rounds, all 64 counts were understood by BeeZilla's own transcriber, and the worst was 12 ms off (16 with five
+counts), judged by a second way of finding where a word is heard. It taught three things that a made-up voice can't:
 
 - Told to stay silent between the words, it says "silence". So it is told to pause.
 - The *t* of its "two" is as loud as the vowel and lasts an eighth of a second. So a vowel starts where the voice does,
   not where the sound does (`vowelStart`).
+- The *f* of its "four" begins with a tenth of a second that nobody hears. So a word starts where it reaches a thirtieth
+  of its height, about where a sound shows in the drawings the rule was made from (`shown`).
 
 ## Why the voice model doesn't do it
 

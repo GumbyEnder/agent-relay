@@ -170,6 +170,22 @@ function hushUnder({ level, step, top }: Levels, rate: number, words: Stretch[])
 }
 
 /**
+ * Where a word starts and ends for the beat: 30 dB under its own loudest moment, a thirtieth of its height. That is about
+ * where a sound begins to show in the drawings that the rule was made from. The first breath of an f, or a tail, is softer:
+ * nobody hears it, and counted from there "four" would come 40 ms late.
+ */
+function shown({ level, step, top }: Levels, from: number, to: number, hush: number): { start: number; end: number } {
+  const a = Math.floor(from / step), z = Math.min(level.length - 1, Math.ceil(to / step) - 1);
+  let peak = -120;
+  for (let i = a; i <= z; i++) peak = Math.max(peak, level[i]!);
+  const line = Math.max(peak - 30, top - hush), over = (i: number) => i >= a && i <= z && level[i]! >= line;
+  let start = a, end = z;
+  while (start < z && !(over(start) && over(start + 1))) start++;
+  while (end > a && !(over(end) && over(end - 1))) end--;
+  return start < end ? { start: Math.max(from, start * step), end: Math.min(to, (end + 1) * step) } : { start: from, end: to };
+}
+
+/**
  * The stretches that can be a word by themselves, each with the crumbs that belong to it: the t of "out" is a short
  * burst after a silence of up to a sixth of a second, and without it the word is another one. A crumb nearer to no word is a click.
  */
@@ -216,14 +232,14 @@ export function cutWords(pcm: Int16Array, n: number, rate = TAKE_RATE): WordCut[
   }
   if (!found) return null;
   // A word found at 23 dB may have lost its soft consonant: its edges are where it is 46 dB under the loudest moment, as
-  // long as that stays on its own side of the pause. Its end, for the beat, is where it has fallen by 34 dB: a tail isn't heard.
-  const hush = hushUnder(all, rate, found), soft = stretches(all, Math.min(46, hush)), firm = stretches(all, Math.min(34, hush));
+  // long as that stays on its own side of the pause.
+  const hush = hushUnder(all, rate, found), soft = stretches(all, Math.min(46, hush));
   const words = found.map((w, i) => {
-    const whole = soft.find((s) => s.from <= w.from && s.to >= w.to), body = firm.filter((s) => s.from < w.to && s.to > w.from);
+    const whole = soft.find((s) => s.from <= w.from && s.to >= w.to);
     const before = i ? found![i - 1]!.to : 0, after = i + 1 < found!.length ? found![i + 1]!.from : x.length;
     const from = i ? Math.max(before + (w.from - before) * 0.5, Math.min(w.from, whole ? whole.from : w.from)) : Math.min(w.from, whole ? whole.from : w.from);
     const to = Math.min(after - (after - w.to) * (i + 1 < found!.length ? 0.5 : 0), Math.max(w.to, whole ? whole.to : w.to));
-    return { from, to, end: body.length ? Math.min(to, body[body.length - 1]!.to) : w.to };
+    return { from, to, ...shown(all, from, to, hush) };
   });
   const cuts: WordCut[] = [];
   for (const [i, w] of words.entries()) {
@@ -232,7 +248,7 @@ export function cutWords(pcm: Int16Array, n: number, rate = TAKE_RATE): WordCut[
     const piece = x.slice(from, to);
     const vowel = vowelStart(piece, rate);
     if (vowel === null || vowel > piece.length * 0.8) return null;
-    const starts = w.from - from, ends = Math.min(piece.length, w.end - from);
+    const starts = w.start - from, ends = Math.min(piece.length, w.end - from);
     const beat = heardAt(starts, Math.max(starts, vowel), Math.max(ends, vowel));
     let peak = 0;
     for (const v of piece) peak = Math.max(peak, Math.abs(v));
@@ -244,7 +260,7 @@ export function cutWords(pcm: Int16Array, n: number, rate = TAKE_RATE): WordCut[
       const fade = Math.min(1, j / rise, (piece.length - 1 - j) / fall);
       out[j] = Math.round(Math.max(-1, Math.min(1, piece[j]! * k * fade)) * 32767);
     }
-    cuts.push({ pcm: out, beat: Math.round(beat), seconds: (w.end - w.from) / rate, gain: 20 * Math.log10(k) });
+    cuts.push({ pcm: out, beat: Math.round(beat), seconds: (w.end - w.start) / rate, gain: 20 * Math.log10(k) });
   }
   return cuts;
 }
