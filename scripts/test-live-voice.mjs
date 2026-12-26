@@ -387,6 +387,50 @@ await test("“stop saying hold” and “stop. What time is it?”: its first w
   assert.equal(d.log.at(-1), "send:Stop. What time is it?");
 });
 
+await test("a clipped or whispered “stop” is a word too: a rush, a gap, and a sound four times as loud", async () => {
+  const c = counted();
+  await c.quiet(1000); await c.breath(160, 0.08); await c.quiet(40); await c.breath(160, 0.3); await c.quiet(80);
+  assert.ok(c.asked.filter(([soon]) => soon).length >= 2, `${c.asked.length}`);
+  await c.quiet(80); await c.asked[0][2]("Stop.");
+  assert.equal(c.stopped(), true);
+});
+
+await test("“okay… stop”: an answer about both words counts, also when “okay” has been dealt with meanwhile", async () => {
+  const c = counted();
+  await c.quiet(1000); await c.speak(400); await c.quiet(360);
+  const okay = c.asked.findIndex(([soon]) => !soon);
+  assert.ok(okay >= 0, "the pause after “okay” is long enough to ask");
+  await c.speak(300);
+  const both = c.asked.length - 1;
+  assert.ok(both > okay && c.asked[both][0], "“stop” is asked about while it is said, as the second word");
+  await c.asked[okay][2]("Okay."); await c.speak(120); await c.quiet(160);
+  assert.equal(c.stopped(), false);
+  await c.asked[both][2]("Okay, stop.");
+  assert.equal(c.stopped(), true, `${c.log}`);
+  // What is left after “okay” is too short to be asked for at its pause and is let go. The guess still counts.
+  const d = counted();
+  await d.quiet(1000); await d.speak(400); await d.quiet(360); await d.speak(160);
+  await d.asked.find(([soon]) => !soon)[2]("Okay."); await d.quiet(400);
+  assert.equal(d.live.state().hearing, false, "let go");
+  await d.asked.at(-1)[2]("Okay, stop.");
+  assert.equal(d.stopped(), true, `${d.log}`);
+});
+
+await test("a guess about the last count, or about another conversation, does nothing to this one", async () => {
+  for (const change of [(c) => { c.live.counting(false); c.live.counting(true); }, (c) => c.live.reset()]) {
+    const c = counted();
+    await c.quiet(1000); await c.speak(480); await c.quiet(200);
+    change(c);
+    for (const a of c.asked.filter(([soon]) => soon)) await a[2]("Stop.");
+    assert.deepEqual([c.stopped(), c.log], [false, []]);
+  }
+  // What the whole of it says goes before a guess at its half.
+  const c = counted();
+  await c.quiet(1000); await c.speak(480); await c.quiet(320);
+  await c.asked.at(-1)[2]("Start again?"); await c.asked[0][2]("Stop.");
+  assert.equal(c.stopped(), false);
+});
+
 await test("a guess is believed for “stop” and for nothing else", async () => {
   for (const t of ["Start.", "Slower.", "Wait.", "Two.", "I'm dizzy.", "Don't stop.", "Stopwatch.", "The bus stop.", "When does it stop?", "", new Error("offline")]) {
     const c = counted();
