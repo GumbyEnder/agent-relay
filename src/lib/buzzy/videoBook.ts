@@ -2104,16 +2104,22 @@ export function splitSpeechBeats(beats: Beat[], options: { exact?: boolean; mode
 /** The face box a picture-looker reported, if it is a sensible box. */
 export function cleanFocus(raw: Record<string, unknown> | null): Focus | null {
   if (!raw) return null;
-  const f = (raw.focus && typeof raw.focus === "object" ? raw.focus : raw) as Record<string, unknown>;
+  let f = (raw.focus && typeof raw.focus === "object" ? raw.focus : raw) as Record<string, unknown>;
   const n = (v: unknown) => Number(v);
+  // Gemini's own way of giving a box, whatever it was asked for: [top, left, bottom, right] out of 1000.
+  if (Array.isArray(f.box_2d) && f.box_2d.length === 4) {
+    const [top, left, bottom, right] = f.box_2d.map(n) as [number, number, number, number];
+    f = { x: (left + right) / 2, y: (top + bottom) / 2, w: right - left, h: bottom - top };
+  }
   let w = n(f.w ?? f.width), h = n(f.h ?? f.height);
   // A top-left box instead of a centre: the looker is asked for the centre, but accept either.
   const corner = f.left !== undefined || f.top !== undefined;
   let x = corner ? n(f.left) + w / 2 : n(f.x);
   let y = corner ? n(f.top) + h / 2 : n(f.y);
   if (![x, y, w, h].every(Number.isFinite)) return null;
-  // Percent instead of fractions: bring it back to 0..1.
-  if ([x, y, w, h].some((v) => v > 1.5)) { x /= 100; y /= 100; w /= 100; h /= 100; }
+  // Percent, or parts of a thousand, instead of fractions: bring it back to 0..1.
+  const most = Math.max(x, y, w, h);
+  if (most > 1.5) { const by = most > 100 ? 1000 : 100; x /= by; y /= by; w /= by; h /= by; }
   if (w <= 0 || h <= 0 || w > 1 || h > 1 || x < 0 || x > 1 || y < 0 || y > 1) return null;
   return { x: round3(x), y: round3(y), w: round3(w), h: round3(h) };
 }

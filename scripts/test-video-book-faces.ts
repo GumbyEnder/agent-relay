@@ -128,6 +128,8 @@ console.log("looking over a picture:");
   const cast = ["Ruth", "Naomi", "Orpah", "Boaz"].map((name) => ({ id: name.toLowerCase(), name, kind: "person" as const, look: "word ".repeat(120), head: "", speaks: true, gender: "any" as const, age: "" }));
   const long = lookPrompt(job.__test.shotQuestion({ id: "x", beats: [], prompt: "", cast: [], focusWords: "f".repeat(120), move: { type: "push" } }, cast, cast));
   ok("the whole question reaches BeeZilla's eyes, with four people in it", long.endsWith("faults is [] when there are none.") && long.includes("Boaz ("), long.slice(-80));
+  const thousand = VB.cleanCheck({ faces: [{ who: "Ruth", box_2d: [200, 300, 400, 420] }, { who: "Naomi", x: 640, y: 300, w: 90, h: 200 }, { who: "Orpah", x: 20, y: 30, w: 9, h: 18 }] });
+  ok("boxes out of a thousand and out of a hundred are read too", JSON.stringify(thousand.faces.map((f) => [f.x, f.y, f.w, f.h])) === JSON.stringify([[0.36, 0.3, 0.12, 0.2], [0.64, 0.3, 0.09, 0.2], [0.2, 0.3, 0.09, 0.18]]), thousand.faces);
   const older = VB.cleanCheck({ x: 0.36, y: 0.27, w: 0.08, h: 0.18 });
   ok("an answer in the old shape still gives the camera its place", older.main?.x === 0.36);
   ok("books made before this get the camera too: their focus was a face", VB.onAFace({ type: "push", focus: { x: 0.36, y: 0.27, w: 0.08, h: 0.18 } }) && !VB.onAFace({ type: "push", focus: null }) && !VB.onAFace({ type: "push", focus: { x: 0.5, y: 0.5, w: 0.9, h: 0.8 } }));
