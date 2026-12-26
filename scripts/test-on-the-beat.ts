@@ -38,7 +38,7 @@ test("box breathing, asked for in many ways, goes on until they say stop", () =>
     "perfect box breathing, no writing the numbers, no delays, on going for at least 4 rounds, and stop when I say stop", "No writing the numbers, no delays, box breathing on going for at least 4 rounds",
     "can you do box breathing training with the timing perfectly counted out as a test?", "When I'm stressed, can you guide me through box breathing?", "I'm dying to try box breathing", "I'm sick of being stressed, guide me through box breathing",
     "I'm lying in bed and can't sleep, box breathing please", "My boss yelled at me, can you do box breathing with me?", "I have two minutes, let's do box breathing", "I had a long day, do box breathing with me", "My phone is dying, guide me through box breathing", "I'm nervous about tomorrow, box breathing please",
-    "I don't feel good about my presentation tomorrow, box breathing please", "I'm not feeling great about the exam, guide me through box breathing", "I don't feel well rested, box breathing please"]) {
+    "I don't feel good about my presentation tomorrow, box breathing please", "I'm not feeling great about the exam, guide me through box breathing", "I don't feel well rested, box breathing please", "I'm not well-prepared for my exam, box breathing please", "I'm sick and tired of today, box breathing please"]) {
     const p = beatAsk(m);
     assert.equal(shape(p), BOX, m);
     assert.deepEqual([p!.rounds, p!.beat, p!.name], [null, 1, "Box breathing"], m);
@@ -79,7 +79,8 @@ test("somebody who isn't well gets an answer, never a count, whatever else they 
     "I can't breathe, help me breathe", "I can't catch my breath, box breathing please", "I think I'm having a heart attack, lead me through box breathing", "I'm light-headed but let's do box breathing", "My fingers are tingling, count to ten",
     "I want to hurt myself. Guide me through box breathing.", "There's a tightness in my chest, box breathing now", "I feel sick, count to ten for me", "I'm wheezing, can you do box breathing", "I feel like I'm suffocating, do box breathing",
     "I'm having a hard time breathing, guide me through box breathing", "I can't seem to breathe properly, box breathing please", "I think I'm dying, box breathing please", "I'm going to be sick, can you do box breathing",
-    "I'm not well, box breathing please", "I don't feel well, box breathing please", "I feel rough, guide me through box breathing", "My left arm hurts, box breathing please", "I can't feel my arm, count to ten", "My face is drooping, box breathing please", "I'm not feeling very good, box breathing please"];
+    "I'm not well, box breathing please", "I don't feel well, box breathing please", "I feel rough, guide me through box breathing", "My left arm hurts, box breathing please", "I can't feel my arm, count to ten", "My face is drooping, box breathing please", "I'm not feeling very good, box breathing please",
+    "I got sick, box breathing please", "I've been sick all week, box breathing please", "My chest is heavy, box breathing please", "My jaw hurts, count to ten for me", "My left arm feels heavy, box breathing please", "I feel weak, box breathing please", "My body is not right, box breathing please"];
   for (const m of ill) {
     assert.equal(unwell(m), true, m);
     assert.deepEqual([beatAsk(m), beatAfter(m), beatAsk(m, { now }), beatAsk(m, { now: { ...now, on: false } })], [null, null, null, null], m);
@@ -93,7 +94,7 @@ test("anything that isn't plainly everyday is looked at by an AI before a count 
   for (const m of ["My lips are blue, box breathing please", "I'm pregnant, guide me through box breathing", "I'm driving home, can we do box breathing?", "I have asthma, lead me through box breathing", "I'm stressed, my lips are blue, guide me through box breathing",
     "I'm tired and my ears are ringing, guide me through box breathing", "I'm busy, I need to lie down, count to ten", "I'm pregnant and tired, guide me through box breathing", "I'm on the bus, lead me through box breathing", "My coffee is cold, lead me through box breathing",
     "I took too many pills, guide me through box breathing", "Lips are blue, box breathing please", "Everything's going dark, guide me through box breathing", "Asthma, can you guide me through box breathing?", "Going swimming, count to ten for me",
-    "I'm cooking dinner and want box breathing first", "My body is not right, box breathing please", "I'm not myself today, box breathing"]) {
+    "I'm cooking dinner and want box breathing first", "I'm not myself today, box breathing"]) {
     assert.ok(beatAsk(m), m);
     assert.equal(beatDoubt(m), true, m);
   }
