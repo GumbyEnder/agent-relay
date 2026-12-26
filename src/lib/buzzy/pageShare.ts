@@ -33,16 +33,15 @@
  * so in a robots meta tag too; a crawler can read both because /robots.txt does not shut
  * /buzzy/p/ out. Unticked, the page says `index, follow`.
  *
- * Privacy modes keep their word: only Open shares ("Your boards and work are shared with
- * everyone", owner 2026-11-28). Advocate (the person's work stays theirs; BeeZilla looks
- * out for them) and Lockdown ("goes the extra mile to protect your data") refuse and say
- * how to switch. The desktop app has no public address, so it refuses too. Nobody has a
- * row until they choose, and then the mode is Advocate (openBoards.ts DEFAULT_MODE).
+ * Privacy modes keep their word: Lockdown ("goes the extra mile to protect your data") refuses
+ * and says how to switch. In Advocate and Open one page can be shared, always after the question
+ * (decided 2026-12-23; until then only Open could). The desktop app has no public address, so it
+ * refuses too. Nobody has a row until they choose, and then the mode is Advocate (openBoards.ts DEFAULT_MODE).
  */
 import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { getWhiteboard, ownsBoard, SCRATCH_BOARD } from "./whiteboards";
-import { CONSUMER_HOST_LABEL, DEFAULT_MODE, staysPrivate } from "./openBoards";
+import { CONSUMER_HOST_LABEL, readMode, staysPrivate } from "./openBoards";
 
 /** Live links one person may hold at once: a public host is not free storage. */
 export const MAX_LIVE_SHARES = 20;
@@ -79,6 +78,7 @@ export interface IncludeLine { key: "board" | "conversation"; label: string; det
 
 /** Said in the window, word for word, and held true by test-page-share.ts. */
 export const NOT_INCLUDED = [
+  "your other boards",
   "pictures, music, 3D models, files and drawings (only their names show)",
   "your Memory and your Library",
   "the “Who it serves” card",
@@ -189,19 +189,18 @@ export async function buildSnapshot(sql: Sql, userId: string, boardId: string, n
 // ── who may share, and where ─────────────────────────────────────────────
 
 type Gate = { ok: true } | { ok: false; code: string; error: string };
-/** Open shares; the desktop app has no public address; Advocate and Lockdown keep their word. */
+/** Advocate and Open share a page when asked to; Lockdown keeps its word; the desktop app has no public address. */
 export async function mayShare(sql: Sql, userId: string, env: Record<string, string | undefined> = process.env): Promise<Gate> {
   const local = (env.BZ_RUNTIME ?? "").trim().toLowerCase() === "local";
   if (local) {
     return { ok: false, code: "not_available_here", error: `Sharing a page works on ${CONSUMER_HOST_LABEL}. The desktop app has no public address to share from.` };
   }
-  const rows = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${userId} LIMIT 1`;
-  const mode = rows[0]?.mode ?? DEFAULT_MODE;
-  if (mode === "advocate") {
-    return { ok: false, code: "privacy_advocate", error: "Privacy is set to Advocate, so your pages stay private. Switch to Open (the privacy button on the Talk bar) if you want to share this page." };
+  let mode;
+  try { ({ mode } = await readMode(sql, userId)); } catch {
+    return { ok: false, code: "mode_unread", error: "Your privacy setting can't be read right now, so nothing new is shared. Try again in a moment." };
   }
   if (mode === "lockdown") {
-    return { ok: false, code: "privacy_lockdown", error: "Privacy is set to Lockdown, so nothing leaves BeeZilla. Switch to Open (the privacy button on the Talk bar) if you want to share this page." };
+    return { ok: false, code: "privacy_lockdown", error: "Lockdown is on, so pages are not shared. Switch to Advocate (the privacy button on the Talk bar) if you want to share this page." };
   }
   return { ok: true };
 }
@@ -220,10 +219,21 @@ const shareOf = (r: Row) => ({
   updatedAt: iso(r.updated_at),
 });
 
+/**
+ * Does this link open right now? Never in Lockdown. In Advocate only a link made, or shared again,
+ * since the person chose Advocate: one from their time in Open stopped when they left it ("Leave Open
+ * any time and sharing stops at once", openBoards.ts), and it must not come back by itself. Nor may one
+ * of somebody who never chose a mode, from the days when Open was where everyone started (to 1 December).
+ */
+const OPENS = `(s.revoked_at IS NULL AND (p.mode = 'open' OR (COALESCE(p.mode, 'advocate') = 'advocate'
+  AND s.updated_at >= COALESCE(p.updated_at, '2026-12-02T00:00:00Z'::timestamptz))))`;
+
+/** The link of this board that opens now, if there is one. */
 async function liveFor(sql: Sql, userId: string, boardId: string): Promise<Row | null> {
-  const rows = await sql<Row>`
-    SELECT id, token, search_blocked, created_at, updated_at, title, board_id FROM buzzy_page_shares
-    WHERE user_id = ${userId} AND board_id = ${boardId} AND revoked_at IS NULL LIMIT 1`;
+  const rows = await sql.query(`
+    SELECT s.id, s.token, s.search_blocked, s.created_at, s.updated_at, s.title, s.board_id
+    FROM buzzy_page_shares s LEFT JOIN buzzy_privacy_mode p ON p.user_id = s.user_id
+    WHERE s.user_id = $1 AND s.board_id = $2 AND ${OPENS} LIMIT 1`, [userId, boardId]) as unknown as Row[];
   return rows[0] ?? null;
 }
 
@@ -295,6 +305,12 @@ export async function pageShareRoute(
             snapshot = EXCLUDED.snapshot, bytes = EXCLUDED.bytes, updated_at = now()
       RETURNING id, token, search_blocked, created_at, updated_at, title, board_id, (xmax = 0) AS created`;
     const row = rows[0]!;
+    // Lockdown may have been chosen on another screen at this very moment. It wins (openBoards.ts setMode).
+    const after = await mayShare(sql, userId, env);
+    if (!after.ok) {
+      await sql`UPDATE buzzy_page_shares SET revoked_at = now(), snapshot = '{}'::jsonb, bytes = 0 WHERE id = ${row.id} AND user_id = ${userId}`;
+      return reply(409, { ok: false, error: after.error, code: after.code });
+    }
     return reply(row.created ? 201 : 200, {
       ok: true,
       created: row.created === true,
@@ -416,12 +432,12 @@ function gonePage(status: 404 | 410): string {
 /** What anyone with the link gets. No sign-in; the token is the only key. */
 export async function readPublicPage(sql: Sql, token: string): Promise<PublicRead> {
   if (!TOKEN_RE.test(token)) return { status: 404, searchBlocked: true, html: gonePage(404) };
-  const rows = await sql<{ snapshot: unknown; search_blocked: boolean; revoked_at: unknown; mode: string | null }>`
-    SELECT s.snapshot, s.search_blocked, s.revoked_at, p.mode FROM buzzy_page_shares s
-    LEFT JOIN buzzy_privacy_mode p ON p.user_id = s.user_id WHERE s.token = ${token} LIMIT 1`;
+  const rows = await sql.query(`
+    SELECT s.snapshot, s.search_blocked, ${OPENS} AS opens FROM buzzy_page_shares s
+    LEFT JOIN buzzy_privacy_mode p ON p.user_id = s.user_id WHERE s.token = $1 LIMIT 1`, [token]) as unknown as Array<{ snapshot: unknown; search_blocked: boolean; opens: boolean }>;
   const r = rows[0];
   if (!r) return { status: 404, searchBlocked: true, html: gonePage(404) };
-  if (r.revoked_at || r.mode !== "open") return { status: 410, searchBlocked: true, html: gonePage(410) };
+  if (r.opens !== true) return { status: 410, searchBlocked: true, html: gonePage(410) };
   const snap = (typeof r.snapshot === "string" ? JSON.parse(r.snapshot) : r.snapshot) as PageSnapshot;
   if (!snap || snap.v !== 1 || !Array.isArray(snap.cards) || !Array.isArray(snap.messages)) {
     return { status: 410, searchBlocked: true, html: gonePage(410) };

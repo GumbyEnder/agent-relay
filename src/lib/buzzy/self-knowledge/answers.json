@@ -569,7 +569,7 @@
       "website",
       "desktop"
     ],
-    "limits": "Open shares boards with people signed in to BeeZilla, not with the whole public web."
+    "limits": "Open shares boards with people signed in to BeeZilla, not with the whole public web. To share only one board, leave Open off and use that board's QR code or page link: it asks first, and works in Advocate too."
   },
   {
     "id": "sk-027",

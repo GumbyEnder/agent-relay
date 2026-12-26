@@ -79,8 +79,9 @@ const route = (user: string, method: string, rest: string, body?: unknown, query
 const mode = (user: string, m: string) => db.query("INSERT INTO buzzy_privacy_mode (user_id, mode) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode", [user, m]);
 const shares = async (user: string) => (await db.query("SELECT * FROM buzzy_page_shares WHERE user_id = $1 ORDER BY created_at", [user])).rows as Array<Record<string, unknown>>;
 const tokenOf = (url: unknown) => String(url).replace("/buzzy/p/", "");
-// Everyone starts on Advocate now (owner, 2026-11-28), and only Open shares. The people in
-// these tests chose Open (and said yes to it), except where a test says otherwise.
+// Everyone starts on Advocate (decided 2026-11-28). A page can be shared from Advocate and from Open
+// (decided 2026-12-23), never from Lockdown. The people in these tests chose Open, except where a
+// test says otherwise.
 for (const u of ["u1", "u2", "u4", "u5", "u6", "u7", "u8", "u9"]) await mode(u, "open");
 
 console.log("\nSharing a page — the logic\n");
@@ -244,26 +245,23 @@ await ok("nobody else can share, see or turn off a person's page", async () => {
   assert.equal((await readPublicPage(sql, tokenOf(first.url))).status, 200, "still on");
 });
 
-await ok("Advocate, Lockdown and the desktop app refuse, in plain words; Open shares", async () => {
+await ok("Lockdown and the desktop app refuse, in plain words; Advocate and Open share", async () => {
   await session("sess_m1", "u3");
   await say("sess_m1", "u3", "user", "hello");
   let r = await route("u3", "GET", "preview", undefined, "board=sess_m1");
-  assert.equal(r.body.canShare, false, "no choice made yet: everyone starts on Advocate");
-  assert.equal(r.body.code, "privacy_advocate");
+  assert.equal(r.body.canShare, true, "no choice made yet: everyone starts on Advocate, which can share one page");
   await mode("u3", "advocate");
   r = await route("u3", "GET", "preview", undefined, "board=sess_m1");
-  assert.equal(r.body.canShare, false);
-  assert.equal(r.body.code, "privacy_advocate");
-  assert.match(String(r.body.message), /your pages stay private/);
-  assert.match(String(r.body.message), /Switch to Open/);
-  r = await route("u3", "POST", "", { board: "sess_m1", confirm: true });
-  assert.equal(r.status, 409);
-  assert.equal(r.body.code, "privacy_advocate");
+  assert.equal(r.body.canShare, true);
+  r = await route("u3", "POST", "", { board: "sess_m1" });
+  assert.equal(r.body.code, "confirm_needed", "in Advocate it asks first, as everywhere");
+  assert.equal((await shares("u3")).length, 0, "looking and asking makes nothing");
   await mode("u3", "lockdown");
   r = await route("u3", "POST", "", { board: "sess_m1", confirm: true });
   assert.equal(r.status, 409);
   assert.equal(r.body.code, "privacy_lockdown");
-  assert.match(String(r.body.error), /nothing leaves BeeZilla/);
+  assert.match(String(r.body.error), /pages are not shared/);
+  assert.match(String(r.body.error), /Switch to Advocate/);
   assert.equal((await shares("u3")).length, 0, "nothing was made");
   await mode("u3", "open");
   r = await route("u3", "POST", "", { board: "sess_m1", confirm: true });
