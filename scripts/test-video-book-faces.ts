@@ -146,7 +146,10 @@ console.log("the look nobody asked to change:");
   const ask = "Make me an audiobook of Ruth chapter 1, verses 14 to 18.";
   ok("Scripture: a guess of oil paintings becomes real photographs", job.settledLook("classical biblical oil paintings", ask, true) === VB.PHOTO_LOOK);
   ok("their own words win", job.settledLook("storybook watercolour", `${ask} In watercolour, please.`, true) === "storybook watercolour" && job.settledLook("bright cartoon", "Ruth 1 for kids", true) === "bright cartoon"
-    && job.settledLook("classical oil paintings", "Ruth 1 for kids", true) === VB.PHOTO_LOOK);
+    && ["classical oil paintings", "Rembrandt-style painting", "tempera on board"].every((g) => job.settledLook(g, "Ruth 1 for kids", true) === VB.PHOTO_LOOK));
+  ok("no era, painter or manuscript slips in for Scripture", ["classical biblical Renaissance style", "Dutch old masters", "Rembrandt light and shadow", "illuminated manuscript", "ancient tapestry style", "sacred art"].every((g) => job.settledLook(g, ask, true) === VB.PHOTO_LOOK)
+    && job.settledLook("realistic cinematic photographs, dusk light", ask, true) === "realistic cinematic photographs, dusk light");
+  ok("…unless they ask for it", job.settledLook("Rembrandt light and shadow", `${ask} In the style of Rembrandt.`, true) === "Rembrandt light and shadow" && job.settledLook("gold-leaf icons", `${ask} It should look like an old icon.`, true) === "gold-leaf icons");
   ok("other books keep the guess", job.settledLook("storybook watercolour", "a video book about a brave snail", false) === "storybook watercolour");
   ok("oil on canvas, fresco and tempera are paintings; an oil lamp is not", ["classical oil on canvas", "Renaissance oil-on-canvas", "classical oil portraits", "a fresco", "egg tempera", "in pastels", "charcoal drawing", "Renaissance oils", "classical oils"].every(VB.paintedLook)
     && !["realistic film, light of an oil lamp", "realistic film, lit in oil-lamp light", "realistic cinematic photographs, charcoal shadows", "photographs in pastel colours"].some(VB.paintedLook));
@@ -189,7 +192,7 @@ console.log("as loud at the end as at the start:");
 console.log("changes are answered from the record, questions by the model:");
 {
   const { asksSomething } = await import("../src/lib/buzzy/videoBookTurn");
-  const changes = ["Make Ruth older", "Make Ruth older, ok?", "Can you make Naomi's dress green?", "Use the realistic cinematic look, like a real film, not oil paintings.", "Ruth's character sheet looks like a drawing. Make her sheet again as a real photograph.", "it's for children", "Do the voices again", "please redo scene 2", "Give Ruth a red dress", "Let Naomi cry at the end", "Show me the sheet and make her older"];
+  const changes = ["Make Ruth older", "Make Ruth older, ok?", "Can you make Naomi's dress green?", "Use the realistic cinematic look, like a real film, not oil paintings.", "Ruth's character sheet looks like a drawing. Make her sheet again as a real photograph.", "it's for children", "Do the voices again", "please redo scene 2", "Give Ruth a red dress", "Let Naomi cry at the end", "Show me the sheet and make her older", "Show me the sheet. Make her older.", "Show me the sheet and also make her older", "Describe the look. Make it brighter.", "What does it cost? Then redo scene 2."];
   const questions = ["What does it cost so far?", "Is Ruth in the sheet", "Can you tell me how long it will be?", "how many scenes are there", "Did you use my colours?", "Do you have the music yet?", "Give me a summary of the book", "Let me know how many scenes there are"];
   ok("changes", changes.every((m) => !asksSomething(m)), changes.filter(asksSomething));
   ok("questions", questions.every(asksSomething), questions.filter((m) => !asksSomething(m)));

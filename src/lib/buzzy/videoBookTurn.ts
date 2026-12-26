@@ -162,17 +162,28 @@ function wholeLength(minutes: number, fixedSeconds: number | null): string {
   return fixedSeconds == null ? `${minutes} minutes` : lengthWords(fixedSeconds / 60);
 }
 
-/** Are these words asking something about the book, rather than for a change to it? ("Can you make Ruth older?" and "Make Ruth older, ok?" are changes.) */
-export function asksSomething(message: string): boolean {
-  const m = message.trim();
-  if (/^(?:please\s+)?(?:give me (?:an? |the )?(?:\w+ )?(?:summary|update|status|overview|link|list|rundown|idea|estimate|price|costs?)|let me (?:know|see|hear)|show me|list|summari[sz]e|describe|remind me)\b/i.test(m)) {
-    // "Show me the sheet and make her older" asks for a change too.
-    return !/\b(?:and|then|but)\s+(?:please\s+|then\s+)?(?:make|change|use|give|add|remove|redo|remake|replace|fix|turn|set)\b/i.test(m);
-  }
-  if (/^(?:(?:please|ok(?:ay)?|and|now|then|also|yes|no|actually|just)[,\s]+)*(?:make|change|use|give|add|remove|drop|redo|remake|replace|fix|let|turn|set|put|keep|do (?:it|the|that|this|them)\b(?![^.]*\?\s*$)|draw|record|re-?record|read|try|switch|swap|start|stop|pause|continue)\b/i.test(m)) return false;
+const CHANGE = "(?:make|change|use|give|add|remove|drop|redo|remake|replace|fix|let|turn|set|put|keep|draw|record|re-?record|read|try|switch|swap|start|stop|pause|continue)";
+const CHANGE_FIRST = new RegExp(String.raw`^(?:(?:please|ok(?:ay)?|and|now|then|also|yes|no|actually|just)[,\s]+)*(?:${CHANGE}|do (?:it|the|that|this|them)\b(?![^.]*\?\s*$))\b`, "i");
+const CHANGE_TOO = new RegExp(String.raw`\b(?:and|then|but)\s+(?:(?:also|please|then|now|just)\s+)*${CHANGE}\b`, "i");
+const TELL_ME = /^(?:please\s+)?(?:give me (?:an? |the )?(?:\w+ )?(?:summary|update|status|overview|link|list|rundown|idea|estimate|price|costs?)|let me (?:know|see|hear)|show me|list|summari[sz]e|describe|remind me|tell me|explain)\b/i;
+
+function asksOnly(sentence: string): boolean {
+  const m = sentence.trim();
+  if (CHANGE_TOO.test(m)) return false;
+  if (TELL_ME.test(m)) return true;
+  if (CHANGE_FIRST.test(m)) return false;
   if (/^(?:please\s+)?(?:can|could|would|will)\s+you\b/i.test(m)) return /^(?:please\s+)?(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:tell|say|explain|show|describe|remind|let me know)\b/i.test(m);
-  return /\?\s*$/.test(m) || /^(?:what|why|how|when|where|who|which|whose|tell me|explain)\b/i.test(m)
+  return /\?\s*$/.test(m) || /^(?:what|why|how|when|where|who|which|whose)\b/i.test(m)
     || /^(?:is|are|was|were|does|did|has|have|do (?:you|we|i|they))\s+\w+/i.test(m);
+}
+
+/**
+ * Are these words only asking something about the book? One sentence that wants a change makes the whole
+ * message a change ("Show me the sheet. Make her older."), as "Can you make Ruth older?" and "Make Ruth older, ok?" are.
+ */
+export function asksSomething(message: string): boolean {
+  const parts = message.split(/(?<=[.!?;])\s+|\n+/).filter((x) => /\p{L}/u.test(x));
+  return parts.length > 0 && parts.every(asksOnly);
 }
 
 /**

@@ -267,18 +267,23 @@ function scriptureRules(look: string): string[] {
 const PHOTO_RULE = "Photographic cinematic realism, never an oil painting.";
 const FOR_CHILDREN = /\b(?:kids?|child(?:ren)?|toddlers?|sunday school|preschool\w*|little ones)\b/i;
 
+/** The person said how the pictures should look: "in watercolour", "like an old icon", "in the style of Rembrandt". */
+function saysALook(said: string): boolean {
+  return paintedLook(said) || /\b(?:in|with) (?:an? |the )?(?:[\w-]+ ){0,3}(?:styles?|look)\b|\b(?:styles?|manner) of\b|\blooks? like\b|\b(?:rembrandt|caravaggio|michelangelo|da vinci|botticelli|van gogh|icons?|manuscript)\b/i.test(said);
+}
+const CHILDLIKE = /\b(?:story ?book|picture[- ]book|cartoon\w*|water ?colou?rs?|illustrat\w*|animat\w*|playful|childlike|crayons?|clay\w*|felt|paper|3-?d|puppets?)\b/i;
+
 /**
- * The look of a book of Scripture is the person's own words, else realistic: a guess never turns it into
- * paintings (the owner's production rule, "realistic, high-resolution, cinematic photo look"; on 25
+ * The look of a book of Scripture is the person's own words, else real photographs: a guess is taken only
+ * when it is one (the owner's production rule, "realistic, high-resolution, cinematic photo look"; on 25
  * December 2026 a plain "audiobook of Ruth 1" came back as "classical biblical oil paintings").
- * `said` is everything the person has said about the book. A book for children keeps an illustrated guess:
+ * `said` is everything the person has said about the book. A book for children keeps a childlike guess:
  * "Let's say it's for children, then it should absorb a childlike feel" (docs/decisions/a-video-book-from-an-idea.md).
  */
 export function settledLook(guess: string, said: string, scripture: boolean): string {
   if (!guess.trim()) return PHOTO_LOOK;
-  if (!scripture || !paintedLook(guess) || paintedLook(said)) return guess;
-  // Childlike is a storybook or a cartoon, never an old master.
-  return FOR_CHILDREN.test(said) && !/\b(?:oils?|classical|renaissance|baroque|old[- ]masters?|frescoe?s?)\b/i.test(guess) ? guess : PHOTO_LOOK;
+  if (!scripture || photoLook(guess) || saysALook(said)) return guess;
+  return FOR_CHILDREN.test(said) && CHILDLIKE.test(guess) && !/\b(?:oils?|classical|old[- ]masters?)\b/i.test(guess) ? guess : PHOTO_LOOK;
 }
 
 /** The look question says the same as the look the book really goes with, realistic first. */
