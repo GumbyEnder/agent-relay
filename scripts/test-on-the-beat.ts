@@ -60,6 +60,19 @@ test("rounds, minutes, counts, speed and other patterns as they say them", () =>
   is("Count from five to fifteen", "five 5, ten 5, fifteen 1", 1);
   assert.deepEqual(beatAsk("count out thirty seconds for me")!.parts.flat(), Array.from({ length: 30 }, (_, i) => numberWord(i + 1)));
 });
+test("counting: an order starts it, and talk about counting doesn't", () => {
+  for (const m of ["Can you count to ten?", "Could you count to twenty for me?", "Hey BeeZilla, count to thirty", "Let's count to 20 together", "I want you to count to thirty", "I'd like you to count down from ten", "Can you help me count to ten?", "Start counting to 60",
+    "Will you count to 10 with me?", "Would you mind counting to ten?", "I'm nervous. Count to ten for me.", "Count with me to ten", "Count to ten, slowly, out loud", "Count me down from ten", "count to twenty while I stretch", "Count to ten in English please",
+    "One more thing: count to 20 for me", "Can you count to ten without writing the numbers?", "Count to 30 for my plank"]) assert.equal(beatAsk(m)?.kind, "count", m);
+  for (const m of ["Why do kids count to 10?", "how do i count to 10 in japanese", "Can you count to 10 in French?", "I count to ten when I'm angry", "My son can count to 20", "Do you know how to count to ten?", "Is it good to count to 10 when you're mad?", "Who can count to 60 the fastest?",
+    "When I count to three, jump", "Let me count to ten", "Can you teach me to count to ten in German", "Count to ten in Japanese", "Count to ten, in French please", "Count to 20 by twos", "Count to 30 in fives", "Count to ten like a pirate", "Count to 20 but only the even numbers",
+    "I learned to count to ten in school", "Count to 10 people and stop", "Can dogs count to 5?", "Make a program that can count to 10", "Should I count to ten when I'm angry?", "How long does it take to count to 60?", "She told me to count to ten", "Some people count to ten"]) {
+    assert.equal(beatAsk(m), null, m);
+    assert.equal(beatAfter(m), null, m);
+  }
+  // BeeZilla's own offer is no talk about it.
+  assert.equal(beatAsk("Yes please", { lastReply: "Shall I count to ten with you?" })?.kind, "count");
+});
 test("talk about it, and things made about it, start nothing", () => {
   for (const m of ["What is box breathing?", "Why does box breathing work?", "How do you do box breathing?", "Write me a box breathing script", "Make a video about box breathing",
     "I did box breathing this morning and it was great", "Remind me to do box breathing every morning", "Count the words in this document", "Is box breathing safe for people with asthma?",
@@ -81,6 +94,7 @@ test("somebody who isn't well gets an answer, never a count, whatever else they 
     "I'm having a hard time breathing, guide me through box breathing", "I can't seem to breathe properly, box breathing please", "I think I'm dying, box breathing please", "I'm going to be sick, can you do box breathing",
     "I'm not well, box breathing please", "I don't feel well, box breathing please", "I feel rough, guide me through box breathing", "My left arm hurts, box breathing please", "I can't feel my arm, count to ten", "My face is drooping, box breathing please", "I'm not feeling very good, box breathing please",
     "I got sick, box breathing please", "I've been sick all week, box breathing please", "My chest is heavy, box breathing please", "My jaw hurts, count to ten for me", "My left arm feels heavy, box breathing please", "I feel weak, box breathing please", "My body is not right, box breathing please",
+    "I cant breathe, box breathing please", "i dont feel well, box breathing", "Im dizzy, count to ten", "ive been sick all week, box breathing",
     "I don't feel well about it, box breathing please", "I'm not feeling right about it, box breathing please"];
   for (const m of ["I have a fever, box breathing please", "I have the flu, count to ten"]) assert.equal(beatAsk(m), null, m);
   for (const m of ill) {

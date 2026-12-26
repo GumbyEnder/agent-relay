@@ -54,7 +54,7 @@ export function numberWord(n: number): string {
 
 /** Their words, lower case, with every spoken number up to ninety-nine as digits: "four seven eight" is "4 7 8". */
 export function plain(message: string): string {
-  let t = ` ${String(message ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/(\d)\s*[-–—x×/]\s*(?=\d)/g, "$1 ").replace(/(\d)(?:\s+by\s+)(?=\d)/g, "$1 ").replace(/[^\p{L}\p{N}'.? ]+/gu, " ")} `;
+  let t = ` ${String(message ?? "").toLowerCase().replace(/[’‘`´]/g, "'").replace(/\b(ca|do|wo|is|does|did|was|could|should|would|have|has|are)nt\b/g, "$1n't").replace(/\bi(m|ve)\b/g, "i'$1").replace(/\b(what|that)s\b/g, "$1's").replace(/(\d)\s*[-–—x×/]\s*(?=\d)/g, "$1 ").replace(/(\d)(?:\s+by\s+)(?=\d)/g, "$1 ").replace(/[^\p{L}\p{N}'.? ]+/gu, " ")} `;
   t = t.replace(/\.(?!\d)/g, " ").replace(/\?/g, " ? ");
   const units = ONES.slice(1, 10).join("|"), tens = TENS.slice(2).concat("seventy", "eighty", "ninety");
   t = t.replace(new RegExp(`\\b(${tens.join("|")}) (${units})\\b`, "g"), (_, a: string, b: string) => String((tens.indexOf(a) + 2) * 10 + ONES.indexOf(b)));
@@ -210,11 +210,26 @@ function breathing(name: string, list: Array<[string, number]>, t: string, round
   };
 }
 
+/**
+ * "Count to ten", "can you count down from twenty with me?": an order. "Why do kids count to ten?", "how do I count to ten in
+ * Japanese?" and "I count to ten when I'm angry" are something to talk about.
+ */
+const COUNT_ORDER = new RegExp(FIRST + String.raw`(?:(?:please|now|just|first|maybe|also|again|quick|quickly|slowly|i'm ready|go ahead|can you|could you|would you|will you|won't you|mind|can we|could we|shall we|let's|lets|let us|help me|help us|to|by|` +
+  String.raw`(?:i|we) (?:really |just )?(?:want|need) (?:you )?to|(?:i|we) (?:would|want to|need to)|(?:i'd|we'd|i would|we would) (?:like|love) (?:for )?(?:you )?to|start|begin|try|do|keep|me|us) )*count(?:ing)?\b`);
+/** A way of counting that the clock doesn't have: another language, by twos, like a pirate. */
+const COUNT_ELSE = new RegExp(String.raw`\b(?:in|en|to) (?:\w+ )?(?:languages?|accents?|voices?|french|spanish|german|japanese|chinese|mandarin|cantonese|korean|italian|portuguese|russian|ukrainian|polish|czech|slovak|dutch|flemish|swedish|norwegian|danish|finnish|icelandic|greek|turkish|arabic|` +
+  String.raw`hebrew|hindi|urdu|punjabi|bengali|tamil|telugu|gujarati|marathi|nepali|persian|farsi|pashto|vietnamese|thai|lao|khmer|malay|indonesian|tagalog|filipino|swahili|zulu|xhosa|yoruba|igbo|hausa|somali|amharic|latin|irish|gaelic|welsh|scottish|cree|ojibwe|navajo|hawaiian|maori|samoan|` +
+  String.raw`hungarian|romanian|bulgarian|serbian|croatian|bosnian|slovenian|albanian|lithuanian|latvian|estonian|georgian|armenian|mongolian|tibetan|basque|catalan|esperanto|klingon|elvish|binary|hex|hexadecimal|octal|decimal|roman numerals?|morse(?: code)?|sign language|asl)\b|` +
+  String.raw`\b(?:by|in) (?:\d+'?s|twos|threes|fours|fives|sixes|sevens|eights|nines|tens|evens|odds|halves|steps)\b|\bby \d+\b|\b(?:odd|even|prime) (?:numbers?|ones)\b|\b(?:skip\w*|except|every (?:other|2|3|second|third)|multiples?|sheep|whisper\w*|shout\w*|yell\w*|sing(?:ing)?|rap(?:ping)?|spell\w*|funny|silly|accent)\b|` +
+  String.raw`\blike an? \w+`);
 function counting(t: string): BeatPlan | null {
   // "Count me down from 10", "count to twenty with me", "count out 30 seconds". Never "count the words" or "count on me".
   const m = /\bcount(?:ing)?\b(?: (?:me|with me|for me|us|out|loud|aloud|slowly|quickly|up|down|back|backwards?|off|it|a|the|please|numbers?|seconds?))*(?: (from) (\d+)(?: (?:down |up )?to (\d+))?| (?:to|till|until|up to) (\d+)| (\d+) seconds?\b)/.exec(t);
   // "Count to three, then tell me a joke" is more than a count.
   if (!m || /\bthen\b/.test(t)) return null;
+  // "Count to 10 people" is about the people.
+  const next = t.slice(m.index + m[0].length).trim().split(" ")[0];
+  if (next && !everyday(next)) return null;
   const downward = /\bcount(?:ing)?\b.{0,24}\b(?:down|backwards?)\b/.test(t);
   let from = m[1] ? Number(m[2]) : downward ? Number(m[4] ?? m[5]) : 1;
   let to = m[1] ? (m[3] !== undefined ? Number(m[3]) : downward ? 1 : NaN) : downward ? 1 : Number(m[4] ?? m[5]);
@@ -253,7 +268,8 @@ function changed(t: string, now: BeatNow, all = t): BeatPlan | null {
   return long === undefined ? { ...plan, keep: true } : { ...plan, rounds: long };
 }
 
-function planFor(t: string, now: BeatNow | null, sure = false): BeatPlan | null {
+/** `said`: the pieces of it (`t` is all of it), because an order to count begins one. `sure`: BeeZilla's own words, and they said yes. */
+function planFor(t: string, now: BeatNow | null, sure = false, said = [t]): BeatPlan | null {
   if (t.split(" ").length > 60) return null;
   if (now) {
     const c = changed(t, now);
@@ -262,7 +278,7 @@ function planFor(t: string, now: BeatNow | null, sure = false): BeatPlan | null 
   const made = (MADE.test(t) || TOLD.test(t)) && !/\b(?:guide|lead|walk|coach) (?:me|us)\b/.test(t);
   if (STOP_TALK.test(t)) return null;
   const count = made ? null : counting(t);
-  if (count && !new RegExp(BREATHING).test(t)) return count;
+  if (count && !new RegExp(BREATHING).test(t)) return sure || (said.some((p) => COUNT_ORDER.test(p) && !!counting(p)) && !COUNT_ELSE.test(t)) ? count : null;
   const own = spelledOut(t);
   const pattern = PATTERNS.find((p) => p.is.test(t));
   const named = !!pattern || ANY_BREATHING.test(t);
@@ -308,7 +324,7 @@ function accepted(t: string, lastReply: string): BeatPlan | null {
 }
 
 // ── Something else in the same breath ───────────────────────────────────────
-const pieces = (message: string): string[] => String(message).split(/[.!?;,\n]+|\s(?:and then|then|after that|afterwards|also|and|but)\s/i).map(plain).filter(Boolean);
+const pieces = (message: string): string[] => String(message).split(/[.!?;,\n]+|:\s|\s(?:and then|then|after that|afterwards|also|and|but)\s/i).map(plain).filter(Boolean);
 const ABOUT_IT = /\b(?:breath\w*|inhale|exhale|hold(?:ing|s)?|rounds?|counts?|counting|seconds?|minutes?|pace|beat|timing|tempo|loud|slow\w*|fast\w*|rhythm|numbers?)\b/;
 const ELSE_ASKED = new RegExp(FIRST + String.raw`(?:what|what's|whats|why(?! not\b)|who|when (?!i\b|i'm\b)|where|which|how (?!about)|is (?!(?:that|it|this) (?:ok|okay|fine|alright|all right|possible))|are|does|did|do you|have you|should|tell me (?!when\b|to\b)|explain|describe|define)\b`);
 const ELSE_DONE = new RegExp(FIRST + String.raw`(?:(?:can|could|will|would) (?:you|we) |please |i (?:want|need) (?:you )?to |i'd like (?:you )?to )*` +
@@ -325,7 +341,7 @@ function reading(message: string, opts: { now?: BeatNow | null; lastReply?: stri
   const making = all.some((p) => MADE.test(p) && !ABOUT_ME.test(p)), bare = (p: string): boolean => onlyNamed(p) && all.every((q) => ABOUT_ME.test(q) || onlyNamed(q));
   const orders = (p: string, i: number): boolean => LEAD_US.test(p) || !i || (!making && (LETS.test(p) || LEAD.test(p) || bare(p)));
   const one = all.map((p, i) => (now?.on ? changed(p, now, t) : isNamed(p) && orders(p, i) ? planFor(p, now) : null)).find(Boolean);
-  const asked = planFor(t, now) ?? one, plan = asked ?? accepted(t, opts.lastReply ?? "");
+  const asked = planFor(t, now, false, all) ?? one, plan = asked ?? accepted(t, opts.lastReply ?? "");
   if (!plan) return null;
   const named = (p: string) => PATTERNS.map((x) => x.is.exec(p)).find(Boolean);
   if (all.some((p) => (LATER_FIRST.test(p) || LATER.test(p.slice(named(p)?.index ?? p.length))) && !/\bnow\b/.test(p))) return null;
@@ -353,7 +369,8 @@ export function beatAsk(message: string, opts: { now?: BeatNow | null; lastReply
  * the bus". No list tells these apart, so an AI is asked before a count starts (beatCare.ts), which takes half a second.
  */
 export const beatDoubt = (message: string): boolean =>
-  message.length > 800 || NOT_RIGHT.test(plain(message)) || !plain(message).replace(BAD_DAY, "day").replace(/\b(?:sick (?:and tired )?of|sick and tired|dying to)\b/g, " ").split(" ").every((w) => !w || EVERYDAY.has(w) || ORDERS.has(w) || YES_WORDS.has(w) || HARMLESS.has(w) || onlyNamed(w) || onlyAgain(w));
+  message.length > 800 || NOT_RIGHT.test(plain(message)) || !plain(message).replace(BAD_DAY, "day").replace(/\b(?:sick (?:and tired )?of|sick and tired|dying to)\b/g, " ").split(" ").every((w) => !w || everyday(w));
+const everyday = (w: string): boolean => EVERYDAY.has(w) || ORDERS.has(w) || YES_WORDS.has(w) || HARMLESS.has(w) || onlyNamed(w) || onlyAgain(w);
 /** "I had a rough day", "my day was awful": everyday. "I feel rough" isn't. */
 const BAD_DAY = /\b(?:hard|rough|tough|bad|awful|terrible|horrible|crazy) (?:days?|night|week|morning|evening|month|year|time)\b|\b(?:day|night|week|morning) (?:was|is|has been) (?:\w+ )?(?:hard|rough|tough|bad|awful|terrible|horrible|crazy)\b/g;
 /** Made of everyday words, and still a sign: "my body is not right". */
@@ -361,7 +378,7 @@ const NOT_RIGHT = /\b(?:not|don't|can't|cannot|never|isn't|doesn't|no longer) (?
 const HARMLESS = new Set(("test tests push pushing pass passes everybody everyone us them him her his she he they who what's what does doing done tell when it's over joke something someone anything nothing maybe also even actually basically literally honestly guess think know hope " +
   "how about big huge small just some quiet peace peaceful rested prepared tomorrow presentation meetings test mind thoughts breathe breath breathing patterns pattern style way kind sort type version technique method classic normal regular usual standard simple easy proper real live aloud loudly quietly counted counts numbers number seconds " +
   "ask asked said say says speak speaking talk talking listen hear music sound screen write written writing them alone everything thing things stuff bit lot really quick while longer shorter next first second third today's moment ease settle ground center centre reset recharge refresh break " +
-  "hello howdy thanks cheers sorry excuse beautiful sweet buddy friend man dude dear there where at least most max minimum maximum both sides side each every tense")
+  "without hello howdy thanks cheers sorry excuse beautiful sweet buddy friend man dude dear there where at least most max minimum maximum both sides side each every tense")
   .split(" "));
 /** Frightened, and nothing else that is strange: "I'm scared, box breathing please", not "I'm scared, my lips are blue". */
 export const onlyScared = (message: string): boolean => scared(message) && !/\bheart\b/i.test(message) && !beatDoubt(plain(message).replace(new RegExp(SCARED.source, "g"), " "));

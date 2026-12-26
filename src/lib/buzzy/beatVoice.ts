@@ -99,8 +99,8 @@ async function spoken(say: Say, system: string, text: string, voice: string | un
 class BadTake extends Error {}
 
 /**
- * One take of these words, cut and ready. Throws when it is no good. The first one has to be crisp; later a word
- * may be drawn out ("iiin"), which the page fades before the next beat. `sure`: crisp, and it says that it said these words.
+ * One take of these words, cut and ready. Throws when it is no good. The first one has to be crisp and clear; later a word
+ * may be drawn out ("iiin"), which the page fades before the next beat. `sure`: crisp, clear, and it says that it said these words.
  */
 interface Take { cuts: WordCut[]; sure: boolean }
 async function take(words: string[], apart: boolean, say: Say, voice: string | undefined): Promise<Take> {
@@ -111,7 +111,9 @@ async function take(words: string[], apart: boolean, say: Say, voice: string | u
   if (!cuts) throw new BadTake(`"${words.join(" ")}": could not be cut into its words`);
   const long = Math.max(...cuts.map((c) => c.seconds));
   if (long > (apart ? 1.2 : CRISP)) throw new BadTake(`"${words.join(" ")}": a word lasts ${long.toFixed(2)} s`);
-  return { cuts, sure: long <= CRISP && !!heard.words };
+  const clear = cuts.every((c) => c.clear);
+  if (!clear && !apart) throw new BadTake(`"${words.join(" ")}": it is not clear when a word is heard`);
+  return { cuts, sure: clear && long <= CRISP && !!heard.words };
 }
 const CRISP = 0.85;   // seconds
 async function tries<T>(n: number, make: (n: number) => Promise<T>): Promise<T> {

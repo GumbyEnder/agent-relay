@@ -26,7 +26,9 @@
   // Said between two breaths, so in every way there is: "no, stop", "I'd like to stop for now", "three, four, stop".
   // No list of whole sentences, then: the word that matters, with nothing around it that changes what it means.
   function words(text) {
-    return String(text || "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, " ").split(/\s+/).filter(Boolean);
+    // (Typed without its apostrophe, "dont stop" is not a stop either.)
+    return String(text || "").toLowerCase().replace(/[’‘`´]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\b(ca|do|wo|is|does|did|was|could|should|would|have|has|are)nt\b/g, "$1n't")
+      .replace(/\bi(m|ve)\b/g, "i'$1").replace(/\b(what|that)s\b/g, "$1's").split(/\s+/).filter(Boolean);
   }
   function among(list) { var has = new Set(list.split(" ")); return function (w) { return has.has(w); }; }
   /** Words that change nothing about an order. */

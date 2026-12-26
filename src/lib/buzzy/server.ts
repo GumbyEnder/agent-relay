@@ -999,8 +999,8 @@ async function mayStart(req: ChatRequest, before: string[] = []): Promise<boolea
  * Breathing asked for together with something else ("tell me what it does, then guide me through it", onBeat.ts): the
  * words are made ready while the rest is answered, and the page gets them the moment that answer has ended.
  */
-function countNext(req: ChatRequest, plan: BeatPlan, before: string[]): () => Promise<void> {
-  const set = beatSet(plan, voiceCompletion, { voice: req.voiceName }), may = req.beatNow?.on ? Promise.resolve(true) : mayStart(req, before);
+function countNext(req: ChatRequest, plan: BeatPlan, may: Promise<boolean>): () => Promise<void> {
+  const set = beatSet(plan, voiceCompletion, { voice: req.voiceName });
   set.catch(() => {});
   return async () => (await may) ? set.then((s) => { if (!req.speech?.signal?.aborted) req.onBeat!(s); }, (err) => noCount(req, err)) : undefined;
 }
@@ -1227,12 +1227,17 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: { count?: 
   // asked whether it is fine for them, when they say something about themselves: mayStart.)
   const offered = [...rawHistory].reverse().find((m) => m.role === "assistant")?.content;
   const beatAsked = req.onBeat && voiceAvailable() ? beatAsk(message, { now: req.beatNow, lastReply: offered }) : null;
-  // A yes to BeeZilla's own offer: it knew what they had said when it offered.
-  const saidYes = !!beatAsked && !beatAsk(message, { now: req.beatNow });
-  const toldBefore = saidYes ? [] : rawHistory.filter((m) => m.role === "user").slice(-2).map((m) => String(m.content ?? ""));
-  const beat = beatAsked && (req.beatNow?.on || (await mayStart(req, toldBefore))) ? beatAsked : null;
-  const breathing = !beatAsked && req.onBeat && voiceAvailable() ? beatAfter(message, { now: req.beatNow, lastReply: offered }) : null;
-  if (breathing) next.count = countNext(req, breathing, toldBefore);
+  const askedAfter = !beatAsked && req.onBeat && voiceAvailable() ? beatAfter(message, { now: req.beatNow, lastReply: offered }) : null;
+  // What they said just before counts too, and "I'm dizzy" a little longer.
+  const theirLast = rawHistory.filter((m) => m.role === "user").slice(-6).map((m) => String(m.content ?? ""));
+  const justBefore = theirLast.filter((m, i) => i >= theirLast.length - 2 || unwell(m));
+  // A yes to BeeZilla's own offer: it knew what they had said when it offered. That they are not well holds all the same.
+  const own = { now: req.beatNow }, saidYes = !!(beatAsked ?? askedAfter) && !beatAsk(message, own) && !beatAfter(message, own);
+  const may = beatAsked || askedAfter ? (req.beatNow?.on ? Promise.resolve(true) : mayStart(req, saidYes ? justBefore.filter((m) => unwell(m)) : justBefore)) : null;
+  const beat = beatAsked && (await may) ? beatAsked : null;
+  // Somebody who is only frightened hears a kind word at once, while the question is still out.
+  const breathing = askedAfter && (onlyScared(message) || (await may)) ? askedAfter : null;
+  if (breathing) next.count = countNext(req, breathing, may!);
   if (beat) {
     const speech = surface === "voice" ? req.speech : undefined;
     await sql`
@@ -2178,7 +2183,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: { count?: 
   let step: OneModeStep = scheduleAsk || scheduleJobAsk || runFlowAsk ? { kind: "go", how: "fresh" } : decided.step;
   let oneState = scheduleAsk || scheduleJobAsk || runFlowAsk ? null : decided.state;
   // Somebody who isn't counted for because of what they said about themselves gets a kind answer, not a job offered.
-  if (beatAsked && !beat) [step, oneState] = [{ kind: "go", how: "fresh" }, null];
+  const notCounted = !!(beatAsked || askedAfter) && !beat && !breathing;
+  if (notCounted) [step, oneState] = [{ kind: "go", how: "fresh" }, null];
   let carry = decided.carry === true;
   let asked: { q: string; suggested: string } | null = null;
   if (step.kind === "ask" && oneState) {
@@ -3960,8 +3966,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: { count?: 
   }
   if (req.live) afterNotes.push(liveVoiceNote(req.live.heard));
   const ill = unwell(message) ? UNWELL_NOTE : "";
-  if (req.onBeat && (surface === "voice" || breathing || beatAsked || req.beatNow || ill)) {
-    afterNotes.push([beatNote(req.beatNow), beatAfterNote(breathing, message), beatAsked && !beat ? ((await mayBreathe(req)) === false ? BEAT_CARE : BEAT_UNSURE) : "", ill, surface === "voice" ? NEVER_COUNT_YOURSELF : ""].filter(Boolean).join("\n"));
+  if (req.onBeat && (surface === "voice" || breathing || notCounted || req.beatNow || ill)) {
+    afterNotes.push([beatNote(req.beatNow), beatAfterNote(breathing, message), notCounted ? ((await mayBreathe(req)) === false ? BEAT_CARE : BEAT_UNSURE) : "", ill, surface === "voice" ? NEVER_COUNT_YOURSELF : ""].filter(Boolean).join("\n"));
   }
   if (afterNotes.length) messages.push({ role: "system", content: afterNotes.join("\n\n") });
   // CR-63 (#741): the prompt version — a HASH of the instructions exactly as they are about
@@ -4276,9 +4282,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: { count?: 
         replySpan.done("You talked over it, so it stopped");
         return { ok: true, cut: true, reply: said, sessionId: mintedSessionId ?? undefined, context: ctx };
       }
-      // It said that it is starting one ("Let's do box breathing together."), so it does, right after these words. Never for
-      // somebody who has just said that they are not well.
-      const promised = req.onBeat && !req.beatNow?.on && !breathing && !beatAsked && !unwell(message) && !beatDoubt(message) ? beatPromised(spoken.text) : null;
+      // It said that it is starting one ("Let's do box breathing together."), so it does, right after these words. Never when
+      // something they said, now or just before, may mean that they are not well.
+      const promised = req.onBeat && !req.beatNow?.on && !breathing && !notCounted && !unwell(message) && !beatDoubt(message) && !justBefore.some(toldOfThem) ? beatPromised(spoken.text) : null;
       if (promised) {
         beatReady = beatSet({ ...promised, lead: "" }, voiceCompletion, { voice: req.voiceName }).then(
           (set) => { if (!speech.signal?.aborted) req.onBeat!(set); },

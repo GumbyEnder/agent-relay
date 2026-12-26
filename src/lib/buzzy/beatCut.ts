@@ -23,6 +23,8 @@ export interface WordCut {
   seconds: number;
   /** What was done to its loudness, in dB. */
   gain: number;
+  /** Two ways of finding that moment agree. A swallowed or drawn-out word can leave it open by a good 40 ms. */
+  clear: boolean;
 }
 
 type Samples = Float32Array | Float64Array;
@@ -101,6 +103,21 @@ export function vowelStart(x: Samples, rate = TAKE_RATE): number | null {
   let at = peak;
   while (at > low && env[at]! > half) at--;
   return Math.max(0, at - pad);
+}
+
+/** The same start found another way, on the voice alone: under 400 Hz it is at half its height for the first time. */
+function voiceStart(x: Samples, rate: number): number | null {
+  const step = Math.round(rate * 0.002), k = 1 - Math.exp((-2 * Math.PI * 400) / rate), power: number[] = [];
+  let y = 0, z = 0, sum = 0;
+  for (let i = 0; i < x.length; i++) {
+    y += (x[i]! - y) * k;
+    z += (y - z) * k;
+    sum += z * z;
+    if ((i + 1) % step === 0) { power.push(sum); sum = 0; }
+  }
+  const level = power.slice(2).map((v, i) => Math.sqrt(v + power[i + 1]! + power[i]!)), half = level.reduce((m, v) => Math.max(m, v), 0) / 2;
+  const at = half > 0 ? level.findIndex((v) => v >= half) : -1;
+  return at < 0 ? null : (at + 1.5) * step;
 }
 
 /** Marcus's rule. Any unit; the three moments are where the word's sound starts, its vowel starts, and it ends. */
@@ -247,8 +264,9 @@ export function cutWords(pcm: Int16Array, n: number, rate = TAKE_RATE): WordCut[
     if (vowel === null || vowel > piece.length * 0.8) return null;
     let top = -120;
     for (let i = Math.floor(w.from / all.step); i * all.step < w.to && i < all.level.length; i++) top = Math.max(top, all.level[i]!);
-    const lead = counts(all, w.from, from + vowel, top, hush), rest = counts(all, from + vowel, w.to, top, hush);
-    const beat = Math.max(0, heardAt(vowel - lead, vowel, vowel + rest));
+    const heard = (v: number) => heardAt(v - counts(all, w.from, from + v, top, hush), v, v + counts(all, from + v, w.to, top, hush));
+    const one = heard(vowel), two = heard(voiceStart(piece, rate) ?? vowel), clear = Math.abs(one - two) <= rate * 0.025;
+    const beat = Math.max(0, clear ? one : (one + two) / 2);
     // From its first sound to its last, for telling a drawn-out word.
     const sounds = (i: number) => all.level[i]! >= Math.max(top - 36, all.top - hush);
     let a = Math.floor(w.from / all.step), z = Math.min(all.level.length - 1, Math.ceil(w.to / all.step) - 1);
@@ -264,7 +282,7 @@ export function cutWords(pcm: Int16Array, n: number, rate = TAKE_RATE): WordCut[
       const fade = Math.min(1, j / rise, (piece.length - 1 - j) / fall);
       out[j] = Math.round(Math.max(-1, Math.min(1, piece[j]! * k * fade)) * 32767);
     }
-    cuts.push({ pcm: out, beat: Math.round(beat), seconds: ((z - a + 1) * all.step) / rate, gain: 20 * Math.log10(k) });
+    cuts.push({ pcm: out, beat: Math.round(beat), seconds: ((z - a + 1) * all.step) / rate, gain: 20 * Math.log10(k), clear });
   }
   return cuts;
 }
