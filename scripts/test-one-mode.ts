@@ -939,6 +939,9 @@ check(/WHAT THEY ASKED TO SEE STAYS/.test(ONE_PERSONA) && /Polishing a draft is 
 check(!/"by Friday" is "Friday"/.test(ONE_PERSONA), "the persona leaves relative dates to H-01, not frozen (15875)");
 check((ONE_PERSONA.match(/Leave a clearly marked blank instead\./g) || []).length === 1, "the never-write rule appears exactly once, not duplicated by a rebase (15875)");
 check(/must be that date's own weekday, or left out/.test(ONE_PERSONA), "the persona never writes a weekday its date contradicts (H-06)");
+// V-04 (daily E2E 2026-12-26, 2/2): "What's the capital of Germany? Actually,
+// no, I meant Spain." came back answering both. The correction is the ask.
+check(/THE CORRECTION IS THE ASK/.test(ONE_PERSONA) && /never answer the abandoned question beside it/.test(ONE_PERSONA), "the persona answers only the corrected ask (V-04)");
 check(!/ask exactly one question per turn|DISCOVERY FIRST|MANDATED GOAL|Decisions Made box|define the work/i.test(ONE_PERSONA), "no Work-mode interview in the persona");
 check(/DON'T REINVENT THE WHEEL/.test(ONE_PERSONA) && /THE RESULT, NOT THE MEANS/.test(ONE_PERSONA), "result over means, and what already exists");
 check(turnNote("fresh").includes(ASSUMPTIONS_HEADING) && /Leave the list out/.test(turnNote("fresh")), "fresh go lists assumptions when there are any");
