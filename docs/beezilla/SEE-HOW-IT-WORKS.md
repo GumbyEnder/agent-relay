@@ -61,7 +61,7 @@ Every command draws what the turn really did, live, in one small box beside the 
 
 ## 3. A card's own colour
 
-Right-click → Colour: ten colours and Default, on every kind of card (`c.color`, `#rrggbb`,
+A card's ⋯ → Colour: ten colours and Default, on every kind of card (`c.color`, `#rrggbb`,
 checked by `whiteboards.ts`). `.wb-tinted` tints the card and its edge (`board-trace.css`).
 
 ## 4. Show in folder (the app on a computer)
@@ -76,7 +76,7 @@ checked by `whiteboards.ts`). `.wb-tinted` tints the card and its edge (`board-t
   and refuses, so the page never offers it. Reveal: `open -R` (macOS), `explorer /select,` (Windows),
   the folder (Linux). `BZ_REVEAL_LOG=<file>` writes the request there instead: tests never open a
   window.
-- Offered on the board's right-click (pictures, files, the Chat card, a chat card), Memory (each
+- Offered in a card's menu, its ⋯ (pictures, files, the Chat card, a chat card), Memory (each
   thing, and "Show the BeeZilla folder") and History (each chat).
 
 ## 5. Testing

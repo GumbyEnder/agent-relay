@@ -55,7 +55,7 @@ export const CHAT_TEXT_MAX = 24_000;
 export const FRAMES_TEXT_MAX = 64_000;
 /** The "How it works" box (kind "trace", board-trace.js): its last commands' steps, as JSON text. */
 export const TRACE_TEXT_MAX = 48_000;
-/** A card's own colour (right-click → Colour): a #rrggbb colour, or none. */
+/** A card's own colour (its menu → Colour): a #rrggbb colour, or none. */
 const CARD_COLOR = /^#[0-9a-f]{6}$/i;
 const CORNERS = new Set(["nw", "ne", "sw", "se"]);
 
