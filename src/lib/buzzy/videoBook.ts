@@ -675,6 +675,7 @@ function peopleShot(shot: Shot, earlier: Shot[], people: ShotPerson[], speaker: 
     single = about.find((p) => p.id === speaker);
     size = single ? "face" : about.length ? "medium" : "wide";
   }
+  if (size === "medium" && !about.length) size = "wide";   // nobody named is nobody to go to
   const faceOf = (p: ShotPerson, prompt: string): Shot => ({ ...shot, size: "face", focusWords: `${p.name}'s face`, cast: [p.id], prompt });
   const before = previous ? shotPeople(previous, people) : [];
   const again = single && before.length === 1 && before[0]!.id === single.id && (previous!.size ?? "face") === "face";
@@ -684,7 +685,8 @@ function peopleShot(shot: Shot, earlier: Shot[], people: ShotPerson[], speaker: 
     const others = people.filter((p) => p.id !== single.id);
     const seen = [...earlier].reverse().flatMap((s) => [...s.cast.map((id) => others.find((p) => p.id === id)), ...shotPeople(s, others)]).find(Boolean);
     const other = others.find((p) => p.id === speaker) ?? others.find((p) => shot.cast.includes(p.id)) ?? seen ?? others[0];
-    if (other) return faceOf(other, `${other.name}, in this same moment and place, hears these words, and what they mean to ${other.name} shows in the face and the eyes.`);
+    // The picture still shows what the words say: the same moment, seen on the face of the one who hears it.
+    if (other) return { ...faceOf(other, `${other.name} hears these words, and what they mean to ${other.name} shows in the face and the eyes. The moment: ${shot.prompt} This picture is of ${other.name}; ${single.name} is at most seen from behind, at the edge.`), cast: [other.id, single.id] };
     return { ...shot, size: "medium", focusWords: single.name, cast: [single.id], prompt: `${shot.prompt} Seen from the side and from further back than the picture before.` };
   }
   const faceless = (x: Shot, who: ShotPerson[]) => x.size === "wide" || x.size === "detail" || (x.size == null && !who.length);
@@ -1049,7 +1051,7 @@ export function voiceCollisions(byId: Record<string, string>, narrator: string):
  * the Bible productions (four views and a head close-up, critiqued until right) and the December 2026
  * practice (one hero, the same single character in every panel, locked colours, nothing in the hands).
  */
-const PAINTED = /\b(?:paint\w*|illustrat\w*|cartoon\w*|anime|animated|animation|drawn|drawings?|sketch\w*|watercolou?rs?|comics?|storybook|tapestry|stained[- ]glass|mosaic|3-?d|cgi|clay\w*|pixel\w*|engraving\w*|woodcut\w*|puppets?|lego)\b/i;
+const PAINTED = /\b(?:paint\w*|oils? on \w+|in oils?|frescoe?s?|tempera|gouache|ink (?:wash|drawing)s?|charcoal|manga|illustrat\w*|cartoon\w*|anime|animated|animation|drawn|drawings?|sketch\w*|watercolou?rs?|comics?|storybook|tapestry|stained[- ]glass|mosaic|3-?d|cgi|clay\w*|pixel\w*|engraving\w*|woodcut\w*|puppets?|lego)\b/i;
 /** What a look asks for, with what it rules out taken away ("like a real film, not oil paintings"). */
 const wantedLook = (look: string) => String(look ?? "").replace(/\b(?:not|never|no|without|isn['’]t|instead of|rather than)\b[^.,;]*/gi, " ");
 /** Does this look (or do these words) ask for something painted, drawn or modelled? */

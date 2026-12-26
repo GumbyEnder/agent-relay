@@ -162,11 +162,13 @@ function wholeLength(minutes: number, fixedSeconds: number | null): string {
   return fixedSeconds == null ? `${minutes} minutes` : lengthWords(fixedSeconds / 60);
 }
 
-/** Are these words asking something about the book, rather than for a change to it? ("Can you make Ruth older?" is a change.) */
-function asksSomething(message: string): boolean {
+/** Are these words asking something about the book, rather than for a change to it? ("Can you make Ruth older?" and "Make Ruth older, ok?" are changes.) */
+export function asksSomething(message: string): boolean {
   const m = message.trim();
+  if (/^(?:(?:please|ok(?:ay)?|and|now|then|also|yes|no|actually|just)[,\s]+)*(?:make|change|use|give|add|remove|drop|redo|remake|replace|fix|let|turn|set|put|keep|do (?:it|the|that|this|them)\b(?![^.]*\?\s*$)|draw|record|re-?record|read|try|switch|swap|start|stop|pause|continue)\b/i.test(m)) return false;
   if (/^(?:please\s+)?(?:can|could|would|will)\s+you\b/i.test(m)) return /^(?:please\s+)?(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:tell|say|explain|show|describe|remind|let me know)\b/i.test(m);
-  return /\?\s*$/.test(m) || /^(?:what|why|how|when|where|who|which|whose|tell me|explain)\b/i.test(m);
+  return /\?\s*$/.test(m) || /^(?:what|why|how|when|where|who|which|whose|tell me|explain)\b/i.test(m)
+    || /^(?:is|are|was|were|does|did|has|have|do (?:you|we|i|they))\s+\w+/i.test(m);
 }
 
 /**

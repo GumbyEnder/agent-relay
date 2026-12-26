@@ -54,7 +54,7 @@ console.log("in and out of faces:");
   }
   let bad = 0, cut = 0, fast = 0, soft = 0;
   for (let i = 0; i < 400; i++) {
-    const type = i % 2 ? "push" : "pull", h = 0.05 + (i % 23) / 50, seconds = 4.5 + (i % 10) / 2;
+    const type = i % 2 ? "push" : "pull", h = 0.05 + (i % 23) / 26, seconds = 4.5 + (i % 10) / 2;
     const x = 0.12 + ((i * 37) % 76) / 100, y = 0.16 + ((i * 53) % 55) / 100;
     const m = move(type, h, seconds, x, y);
     if (!Motion.isOneWay(m, W, H, 1920, 1080, 60)) bad++;
@@ -81,7 +81,10 @@ console.log("pictures of people:");
   const beat = (id: string, over: Partial<Beat>): Beat => ({ id, visualBeat: id, say: "words ".repeat(18), who: "ruth", picture: `picture ${id}`, cast: ["ruth"], focus: "Ruth's face", ...over });
   // Ruth speaks for four pictures: the live book showed a landscape, her "hands", her "eyes" and a rock.
   const vow = VB.shotsFromBeats({ id: "s1", beats: [beat("b1", {}), beat("b2", {}), beat("b3", { focus: "Ruth's eyes" }), beat("b4", { focus: "Ruth" })] }, [], undefined, people);
-  ok("one speaker over four pictures: speaker, listener, speaker, listener", vow.map((s) => s.focusWords).join() === "Ruth's face,Naomi's face,Ruth's eyes,Naomi's face" && vow.every((s) => s.size === "face" && s.cast.length === 1), vow.map((s) => [s.size, s.focusWords, s.cast]));
+  ok("one speaker over four pictures: speaker, listener, speaker, listener", vow.map((s) => s.focusWords).join() === "Ruth's face,Naomi's face,Ruth's eyes,Naomi's face" && vow.every((s) => s.size === "face"), vow.map((s) => [s.size, s.focusWords, s.cast]));
+  ok("the listener's picture still says what the words say", /The moment: picture b2/.test(vow[1]!.prompt) && vow[1]!.cast.join() === "naomi,ruth", vow[1]);
+  const nobody = VB.shotsFromBeats({ id: "s1", beats: [beat("b1", { size: "medium", cast: [], focus: "the crowd", who: "narrator" }), beat("b2", { size: "wide", cast: [], focus: "the hills", who: "narrator" })] }, [], undefined, people);
+  ok("a picture that names nobody is not counted as a face", nobody.map((s) => s.size).join() === "wide,face", nobody.map((s) => [s.size, s.focusWords]));
   const alone = VB.shotsFromBeats({ id: "s1", beats: [beat("b1", {}), beat("b2", {}), beat("b3", {})] }, [], undefined, [people[0]!]);
   ok("somebody alone is seen closer and further, never left out", alone.map((s) => s.size).join() === "face,medium,face" && alone.every((s) => s.cast.join() === "ruth"), alone.map((s) => [s.size, s.focusWords]));
   const empty = VB.shotsFromBeats({ id: "s1", beats: [beat("b1", { size: "wide", cast: [], focus: "the road", who: "narrator" }), beat("b2", { size: "wide", cast: [], focus: "the hills", who: "narrator" }), beat("b3", { size: "detail", cast: [], focus: "the dust", who: "naomi" })] }, [], undefined, people);
@@ -137,6 +140,7 @@ console.log("the look nobody asked to change:");
   ok("Scripture: a guess of oil paintings becomes real photographs", job.settledLook("classical biblical oil paintings", ask, true) === VB.PHOTO_LOOK);
   ok("their own words win", job.settledLook("storybook watercolour", `${ask} In watercolour, please.`, true) === "storybook watercolour" && job.settledLook("bright cartoon", "Ruth 1 for kids", true) === "bright cartoon");
   ok("other books keep the guess", job.settledLook("storybook watercolour", "a video book about a brave snail", false) === "storybook watercolour");
+  ok("oil on canvas, fresco and tempera are paintings; an oil lamp is not", ["classical oil on canvas", "a fresco", "egg tempera"].every(VB.paintedLook) && !VB.paintedLook("realistic film, light of an oil lamp"));
   ok('"like a real film, not oil paintings" is a photograph', VB.photoLook("realistic cinematic, like a real film, not oil paintings") && !VB.paintedLook("a real film instead of illustrations") && VB.paintedLook("classical oil paintings"));
   ok("a length is said the way people say it", VB.lengthWords(0.8333333333333334) === "50 seconds" && VB.lengthWords(1.5) === "1 minute 30 seconds" && VB.lengthWords(12) === "12 minutes", VB.lengthWords(0.8333333333333334));
 }
@@ -166,8 +170,19 @@ console.log("as loud at the end as at the start:");
   const out = Book.levelled(speech, 1.8, rate);
   const peak = out.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
   ok(`a loud word is held under −1.9 dB (${peak.toFixed(3)}) and the rest stays as loud as it was meant to be`, peak <= 0.8001 && Math.abs(loud(out.subarray(0, 12_000)) / loud(speech.subarray(0, 12_000)) - 1.8) < 0.01);
-  ok('"Ruth 1:14-18" is saved as "Ruth 1.14-18", not "Ruth 114-18"', Book.filename({ title: "Ruth 1:14-18 — Whither Thou Goest" }) === "Ruth 1.14-18 Whither Thou Goest", Book.filename({ title: "Ruth 1:14-18 — Whither Thou Goest" }));
+  ok('"Ruth 1:14-18" is saved as "Ruth 1.14-18", not "Ruth 114-18"', Book.filename({ title: "Ruth 1:14-18 — Whither Thou Goest" }) === "Ruth 1.14-18 - Whither Thou Goest", Book.filename({ title: "Ruth 1:14-18 — Whither Thou Goest" }));
+  ok("…with the long dash of a printed reference too", Book.filename({ title: "Ruth 1:14–18" }) === "Ruth 1.14-18", Book.filename({ title: "Ruth 1:14–18" }));
   ok("a name of only signs still has a name", Book.filename({ title: "…!?" }) === "Video book" && Book.filename({ title: "Dr. Who? No. 5" }) === "Dr Who No 5", Book.filename({ title: "Dr. Who? No. 5" }));
+}
+
+// ── A change or a question ────────────────────────────────────────────────────────────────────
+console.log("changes are answered from the record, questions by the model:");
+{
+  const { asksSomething } = await import("../src/lib/buzzy/videoBookTurn");
+  const changes = ["Make Ruth older", "Make Ruth older, ok?", "Can you make Naomi's dress green?", "Use the realistic cinematic look, like a real film, not oil paintings.", "Ruth's character sheet looks like a drawing. Make her sheet again as a real photograph.", "it's for children", "Do the voices again", "please redo scene 2"];
+  const questions = ["What does it cost so far?", "Is Ruth in the sheet", "Can you tell me how long it will be?", "how many scenes are there", "Did you use my colours?", "Do you have the music yet?"];
+  ok("changes", changes.every((m) => !asksSomething(m)), changes.filter(asksSomething));
+  ok("questions", questions.every(asksSomething), questions.filter((m) => !asksSomething(m)));
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");

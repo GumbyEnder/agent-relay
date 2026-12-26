@@ -139,7 +139,11 @@
     var k = ease(num(t, 0) / MOVE_SHARE);
     var base = coverRect(iw, ih, ow, oh);
     var fx = m.focus.x * iw, fy = m.focus.y * ih;
-    if (m.face) fy += FACE_ABOVE * base.h / Math.max(m.from, m.to);   // the face a little above the middle when it is closest
+    if (m.face) {
+      // The face a little above the middle when it is closest, as far as its chin and hair leave room.
+      var tight = base.h / Math.max(m.from, m.to);
+      fy += Math.min(FACE_ABOVE * tight, Math.max(0, (tight - m.focus.h * ih) / 2));
+    }
     var bx = base.x + base.w / 2, by = base.y + base.h / 2;
     if (m.type === "pan") {
       var w0 = base.w / m.from, h0 = base.h / m.from;

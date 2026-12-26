@@ -73,7 +73,7 @@ closer than a 2K picture stays sharp). Books made earlier get the same camera, b
 **Looked over**: every sheet and every picture is checked once by BeeZilla's eyes ($0.001): is it a photograph
 when the book is photographs, is anything clearly wrong (a third arm, letters, the enlarged head missing)? One
 that is gets made once more and the maker is told why, only from money the book can spare (`spareForAnother`)
-and for at most a quarter of the pictures.
+and for at most a quarter of the pictures (three in a short book).
 
 **The look**: real photographs unless the person asks for something else; for Scripture a guess never turns it
 into paintings (`settledLook`).

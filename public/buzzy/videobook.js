@@ -237,8 +237,8 @@
     for (var i = 0; i < n; i++) { var x = clamp(l[i], -1, 1), y = clamp(r[i], -1, 1); d.setInt16(i * 4, x < 0 ? x * 32768 : x * 32767, true); d.setInt16(i * 4 + 2, y < 0 ? y * 32768 : y * 32767, true); }
     return bytes;
   }
-  // A file name can't hold a colon: "Ruth 1:14-18" is saved as "Ruth 1.14-18", never "Ruth 114-18".
-  function filename(t) { return (String(t.title || "Video book").replace(/(\d):(?=\d)/g, "$1.").replace(/(?!(?<=\d)\.(?=\d))[^\p{L}\p{N} -]/gu, "").replace(/\s+/g, " ").slice(0, 80).trim() || "Video book"); }
+  // A file name can't hold a colon: "Ruth 1:14–18" is saved as "Ruth 1.14-18", never "Ruth 11418".
+  function filename(t) { return (String(t.title || "Video book").replace(/[\u2010-\u2015]/g, "-").replace(/(\d):(?=\d)/g, "$1.").replace(/(?!(?<=\d)\.(?=\d))[^\p{L}\p{N} -]/gu, "").replace(/\s+/g, " ").slice(0, 80).trim() || "Video book"); }
   async function exportAudio(t, options) {
     options = options || {}; var report = reporter(options.onProgress), signal = options.signal;
     var config = await audioConfig(); abort(signal);

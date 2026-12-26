@@ -266,7 +266,6 @@ function scriptureRules(look: string): string[] {
 }
 const PHOTO_RULE = "Photographic cinematic realism, never an oil painting.";
 const FOR_CHILDREN = /\b(?:kids?|child(?:ren)?|toddlers?|sunday school|preschool\w*|little ones)\b/i;
-const LOOK_QUESTION = /\b(?:realistic|illustrated|visual|look)\b/i;
 
 /**
  * The look of a book of Scripture is the person's own words, else realistic: a guess never turns it into
@@ -336,6 +335,7 @@ export function budgetInWords(words: string): number | null {
 }
 
 function musicQuestion(q: Question): boolean { return /\b(?:music|soundtrack|score)\b/i.test(q.ask); }
+const LOOK_QUESTION = /\b(?:realistic|illustrated|visual|look)\b/i;
 
 function bookQuestions(questions: Question[], format: BookFormat, fixed: boolean, musicOff = false): Question[] {
   return questions.flatMap((q) => {
@@ -1488,7 +1488,8 @@ async function lookOver(sql: Sql, row: BookRow, assetId: number, question: strin
 
 /**
  * Is there money for a second try? Only what is left over: the scene in hand comes first, and once the
- * person gave a budget the whole rest of the book does. And never more than a quarter of the pictures.
+ * person gave a budget the whole rest of the book does. And never more than a quarter of the pictures
+ * (three in a short book).
  */
 function spareForAnother(row: BookRow): boolean {
   const d = row.data, prices = priceTable();
@@ -2123,12 +2124,15 @@ async function foldInbox(row: BookRow): Promise<void> {
       if (k === "music") {
         // Model output alone cannot opt out; only the person's explicit note/answer can do so.
         if (explicitBookMusic(String(pl[k]), true) !== false) d.pillars.music = bookMusicWorld(String(pl[k]).slice(0, 300));
+      } else if (k === "look") {
+        // The look follows their words too: a model that rewrites the pillars can't paint Scripture on its own.
+        d.pillars.look = settledLook(String(pl.look).slice(0, 300), [d.brief.idea, ...(d.inboxApplied ?? []), ...notes.map((n) => n.words)].join(" . "), bibleRef(d.brief.source.name) != null);
+        // Their new look is painted: the rule that every picture is a photograph goes with the old one.
+        if (paintedLook(d.pillars.look)) d.pillars.rules = d.pillars.rules.filter((r) => r !== PHOTO_RULE);
       } else (d.pillars as Pillars)[k] = String(pl[k]).slice(0, 300);
       changes.push(k);
     }
   }
-  // Their new look is painted: the rule that every picture is a photograph goes with the old one.
-  if (paintedLook(d.pillars.look)) d.pillars.rules = d.pillars.rules.filter((r) => r !== PHOTO_RULE);
   if (Array.isArray(pl.palette) && pl.palette.length) d.pillars.palette = pl.palette.map((x) => String(x).slice(0, 40)).slice(0, 6);
   if (Array.isArray(pl.rules)) d.pillars.rules = [...new Set([...d.pillars.rules, ...pl.rules.map((x) => String(x).slice(0, 200))])].slice(0, 12);
   const castChanges = Array.isArray(j.cast) ? j.cast.filter((c): c is Record<string, unknown> => !!c && typeof c === "object") : [];
