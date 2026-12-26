@@ -74,7 +74,8 @@ to the transcriber.
 
 ## Good to know
 
-- Works without Live voice too: asked in dictation or in writing, it speaks, and Pause, Interrupt or End voice stops it.
+- Works without Live voice too: asked in dictation or in writing, it speaks. The Talk button ends it: Pause in dictation,
+  and Stop when no microphone is on.
 - A phone's screen stays on while it counts. If a call or a lock stops the sound for more than a second, that round
   starts again from its top.
 - The words are kept in the server's memory. After a restart the first person waits for them behind the opening

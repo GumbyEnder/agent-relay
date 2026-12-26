@@ -4668,13 +4668,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // In Live the same button mutes the microphone, and Live's own button ends it.
         var muted = !!voice.live && voice.liveState === "muted";
         var hears = voice.mic || (!!voice.live && !muted);
-        m.classList.toggle("on", hears);
-        m.setAttribute("aria-pressed", hears ? "true" : "false");
+        // Asked in writing, a count has no microphone to say "stop" into: this button ends it.
+        var counts = !!voice.beat && !voice.mic && !voice.live;
+        m.classList.toggle("on", hears || counts);
+        m.setAttribute("aria-pressed", hears || counts ? "true" : "false");
         // The button says what the next press does (owner, 2026-11-19): the first
         // press listens and the button becomes Pause; Pause keeps your words and it
         // becomes Continue; Continue listens again. Sending is the box's own act.
         var lab = m.querySelector(".tb-label");
-        var word = voice.live ? (muted ? "Unmute" : "Mute") : voice.mic ? "Pause" : voice.paused ? "Continue" : "Talk to " + talkWho();
+        var word = voice.live ? (muted ? "Unmute" : "Mute") : counts ? "Stop" : voice.mic ? "Pause" : voice.paused ? "Continue" : "Talk to " + talkWho();
         if (lab) lab.textContent = word;
         else m.textContent = voice.mic ? "\u23F8" : "\uD83C\uDFA4";
         m.classList.toggle("paused", !voice.mic && !!voice.paused);
@@ -4689,6 +4691,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           ? "Pause: " + talkWho() + " stops listening; your words stay in the box until you tap Send"
           : voice.paused ? "Continue talking to " + talkWho()
           : "Talk to " + talkWho() + ": it listens and your words collect in the box. Pausing only stops the listen — your words stay; tap Send when you're ready.";
+        if (counts) { m.setAttribute("aria-label", "Stop counting"); m.title = "Stop: " + talkWho() + " stops counting"; }
         if (voice.live) {
           m.setAttribute("aria-label", muted ? "Microphone off. Press to turn it back on" : "Microphone on. Press to mute it");
           m.title = muted ? "Unmute: " + talkWho() + " hears you again" : "Mute: " + talkWho() + " stops hearing you, and Live stays on";
@@ -6565,6 +6568,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       voice.armed = false;
       if (voice.live) { muteLive(!voice.live.muted()); return; }
       if (voice.mic) { pauseVoice(); return; }
+      if (voice.beat) { stopBeat(); return; }
       // The first press, or Continue after a pause: the person's turn to talk, so
       // BeeZilla stops if it is still reading an answer out.
       if (voice.speaking) { voice.cutTurn = voice.turnSeq; stopSpeaking(); }
