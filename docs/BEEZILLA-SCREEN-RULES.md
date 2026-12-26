@@ -205,9 +205,11 @@ talk area." Reference zMWSgG0.
 4. Each visit opens on a blank page: a new conversation, the board folded and empty,
    Inspiration under the row. The board opens when the person talks, sends, or puts
    something on it. Older conversations are one click away in History.
-5. Talking controls sit on the Talk bar (privacy, which is one main setting and is not on
-   the Idea Board: a board has a Share button instead, decided 2026-12-23; Attach a paper opens the paper sheet, and a
-   file dropped on the bar is read); Attach a file is in the Idea Board's tools on the left
+5. Talking controls sit on the Talk bar. Where the privacy button was is **Share board** (owner, 2026-12-24:
+   "you choose your general setting. Then you can open up a particular board using the QR code or share the
+   board button where the advocate button now is"); the privacy mode is one main setting, chosen in Settings
+   (the gear), and the gear carries its sign. Attach a paper opens the paper sheet, and a
+   file dropped on the bar is read. Attach a file is in the Idea Board's tools on the left
    and opens a card on the board, in view (owner, 2026-12-02); New conversation is on the
    board and in History; personal settings (your AI key) are behind the gear.
    No walls of text on any page (owner, 2026-12-02: "You can't just have large text walls
@@ -225,8 +227,8 @@ talk area." Reference zMWSgG0.
    you, in Advocate as well as in Open, never in Lockdown (see "Three ways to share"). If a share
    ever exposes more than the window lists, change the window (`includesOf`,
    `NOT_INCLUDED` in `src/lib/buzzy/pageShare.ts`) in the same change.
-8. Beside the Talk box, in this order: the clip (attach), See board, the privacy button
-   (owner, 2026-12-23: "The C board button… next left of advocate and the little clip icon for
+8. Beside the Talk box, in this order: the clip (attach), See board, Share board (which took the privacy button's
+   place on 2026-12-24; owner, 2026-12-23: "The C board button… next left of advocate and the little clip icon for
    attach. Actually, between those two"). Pressing into the box opens it to at least two lines
    and those buttons move below it; it goes back to one line when it is empty and you leave.
    On the open board it is always two lines, except on a phone 340px wide or less, where the board needs that line.
@@ -500,6 +502,8 @@ thing as the install."
    company, but any group, association or business that you’d like to share content with."
 2. Step 2 of 2: **Do you have a website?** Yes or No. No adds it by its name; Yes asks for the address,
    reads it, and keeps the name they typed.
+3. While it is being added only that step shows. Then comes who is in it: **People**, where the owner of the company
+   adds somebody by email and gets a link to hand them. It says plainly that no email went out.
 
 ## Three ways to share
 
@@ -509,18 +513,20 @@ what you know with a company or a group of people."
 
 | Way | Shares | Where |
 |---|---|---|
-| **Open** | every board you have, with everyone on BeeZilla | the main privacy setting |
-| **QR code or link** | the one board in front of you, with whoever has it | on the board |
-| **Company** | what you choose, with the people in it | the company, bottom left |
+| **Open** | every board you have, with everyone on BeeZilla | the main privacy setting, in the gear |
+| **QR code or link** | the one board in front of you, with whoever has it | Share board |
+| **Company** | what you choose, with the people in it and nobody else | Share board; who is in it: the company, bottom left |
 
 1. Each way works by itself. Sharing one board never needs Open, and choosing Open is a choice about everything.
 2. Each asks first and says what will be seen, and by whom. Stopping works at once.
+   The page behind a QR code shows the board's pictures, songs and videos themselves, not their file names, and
+   never where a photo was taken (`src/lib/buzzy/plainMedia.ts`).
 3. Lockdown stops all three.
+   Each company has its own line in Share board, by its name; one never sees what another one is shown
+   ([decision](decisions/a-company-is-who-you-share-with.md)).
 4. Privacy is a setting, so its button does not belong on a board (owner, 2026-12-24: "that advocate button is
    going to the settings. So you choose your general setting. Then you can open up a particular board using the
    QR code or share the board button where the advocate button now is").
-
-Not here yet: the setting's place in the gear.
 
 ## To do, not built yet
 

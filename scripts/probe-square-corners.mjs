@@ -238,14 +238,16 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
     check(`Talk box @${w}, ${what}: the box and the bar round it are drawn whole, and Send is not cut`, t.field && t.bar && t.sendClear >= -3, t);
   }
   await page.locator("#chatInput").fill("");
-  await page.locator("#privacyBtn").click();
+  await page.locator("#bzGear").click();   // the mode is chosen in Settings since 24 December 2026
+  await page.locator("#bzSettings #privacyBtn").click();
+  await page.locator("#privacyPop").scrollIntoViewIfNeeded();
   await page.waitForTimeout(500);
   const pop = await page.evaluate(() => {
     const p = document.getElementById("privacyPop"), r = p.getBoundingClientRect();
     const at = (x, y) => { const e = document.elementFromPoint(x, y); return !!e && p.contains(e); };
     return [at(r.left + 8, r.bottom - 8), at(r.right - 8, r.bottom - 8), at(r.left + 8, r.top + 8), at(r.right - 8, r.top + 8)];   // 8px in: two corners are cut by 14
   });
-  check(`Talk bar @${w}: the privacy window opens out of it whole`, pop.every(Boolean), pop);
+  check(`Settings @${w}: the privacy window opens in it whole`, pop.every(Boolean), pop);
   await signedIn.close();
   const signedOut = await browser.newContext({ viewport: { width: w, height: h } });
   await (await visit(signedOut, SIGNED_OUT, "out")).close();

@@ -28,7 +28,8 @@ function check(ok: unknown, label: string): void {
 // agents should know that and make that clear to the user").
 // 69 since the Hive, approvals and what BeeZilla does by itself (sk-062…069, issue #874; decided
 // 2026-12-23: people must be able to see plainly that it does).
-check(SELF_ANSWERS.length === 69, `exactly 69 answers (got ${SELF_ANSWERS.length})`);
+// 70 since the people in a company (sk-070, owner 2026-12-25: "share what you know with a company or a group of people").
+check(SELF_ANSWERS.length === 70, `exactly 70 answers (got ${SELF_ANSWERS.length})`);
 const ids = new Set<string>();
 const root = resolve(import.meta.dirname, "..");
 const fileText = new Map<string, string>();

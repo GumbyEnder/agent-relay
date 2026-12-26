@@ -72,25 +72,25 @@ async function inspect(label) {
 }
 async function inspectPhoneHeader(path) {
   await page.waitForSelector('#bzHead #micBtn', { state: 'visible', timeout: 15000 });
-  await page.waitForSelector('#bzHead #privacyBtn', { state: 'visible', timeout: 15000 });
+  await page.waitForSelector('#bzHead #talkShare', { state: 'visible', timeout: 15000 });
   const state = await page.evaluate(() => {
     const mic = document.querySelector('#bzHead #micBtn');
     const field = document.querySelector('#bzHead .talk-field');
-    const privacy = document.querySelector('#bzHead #privacyBtn');
+    const share = document.querySelector('#bzHead #talkShare');
     const account = document.querySelector('#bzChrome .bz-account');
     const feedback = document.querySelector('#bzChrome .bz-ask');
-    if (!mic || !field || !privacy || !account || !feedback) return { missing: true };
+    if (!mic || !field || !share || !account || !feedback) return { missing: true };
     const original = account.textContent;
     // Exercise truncation even when the disposable probe account has a short name.
     account.textContent = 'a.very.long.email.address.for.testing.header.overflow@example.test';
     const m = mic.getBoundingClientRect(), f = field.getBoundingClientRect();
-    const p = privacy.getBoundingClientRect(), a = account.getBoundingClientRect(), b = feedback.getBoundingClientRect();
+    const p = share.getBoundingClientRect(), a = account.getBoundingClientRect(), b = feedback.getBoundingClientRect();
     const accountStyle = getComputedStyle(account), label = mic.querySelector('.tb-label');
     const result = {
       micWidth: m.width, fieldWidth: f.width,
       labelHidden: !!label && getComputedStyle(label).display === 'none',
       micClip: getComputedStyle(mic).clipPath,
-      privacy: {left:p.left, right:p.right, top:p.top, bottom:p.bottom, viewportWidth:innerWidth, viewportHeight:innerHeight},
+      share: {left:p.left, right:p.right, top:p.top, bottom:p.bottom, viewportWidth:innerWidth, viewportHeight:innerHeight},
       account: {right:a.right, feedbackLeft:b.left, clipped:account.scrollWidth > account.clientWidth, overflow:accountStyle.overflow, textOverflow:accountStyle.textOverflow}
     };
     account.textContent = original;
@@ -98,8 +98,8 @@ async function inspectPhoneHeader(path) {
   });
   check(`${path}-390: Talk is icon-only and at most 64px`, !state.missing && state.micWidth <= 64 && state.labelHidden && /polygon\(50% 0%/.test(state.micClip || ''), state);
   check(`${path}-390: text field is at least 140px`, !state.missing && state.fieldWidth >= 140, state.fieldWidth);
-  const p = state.privacy;
-  check(`${path}-390: privacy is fully inside the viewport`, !!p && p.left >= 0 && p.right <= p.viewportWidth && p.top >= 0 && p.bottom <= p.viewportHeight, p);
+  const p = state.share;
+  check(`${path}-390: Share board is fully inside the viewport`, !!p && p.left >= 0 && p.right <= p.viewportWidth && p.top >= 0 && p.bottom <= p.viewportHeight, p);
   const a = state.account;
   check(`${path}-390: long account ends before Feedback with an ellipsis`, !!a && a.right <= a.feedbackLeft + 0.5 && a.clipped && a.overflow === 'hidden' && a.textOverflow === 'ellipsis', a);
 }

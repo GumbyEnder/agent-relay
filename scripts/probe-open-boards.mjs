@@ -84,6 +84,15 @@ async function openTalk(page) {
   await page.waitForFunction(() => window.bzPrivacy && document.getElementById("privacyBtn") && window.BeeZillaOpenBoards, null, { timeout: 30000 });
   await page.waitForTimeout(1200);
 }
+// The mode is chosen in Settings, behind the gear (owner, 2026-12-24).
+async function openMode(page) {
+  if (!(await page.locator("#bzSettings").isVisible())) await page.locator("#bzGear").click();
+  if (await page.locator("#privacyPop.hidden").count()) await page.locator("#bzSettings #privacyBtn").click();
+}
+async function closeMode(page) {
+  if (await page.locator("#privacyClose").isVisible()) await page.locator("#privacyClose").click();
+  await page.locator("#bzSettings .bzs-close").click();
+}
 async function openInspiration(page) {
   await page.evaluate(() => window.scrollTo(0, 0));
   const tab = page.locator('[data-tab="inspiration"]').first();
@@ -151,7 +160,7 @@ ${Object.keys(checks).length - failed} passed, ${failed} failed`);
 await openTalk(ann.page);
 const start = await ann.api("GET", "/api/buzzy/privacy");
 note("1: everyone starts on Advocate", start.json && start.json.mode === "advocate" && start.json.saved === false, start.json);
-await ann.page.locator("#privacyBtn").click();
+await openMode(ann.page);
 await ann.page.waitForSelector("#privacyPop:not(.hidden)");
 for (const m of ["advocate", "lockdown", "open"]) {
   const label = await ann.page.locator(`.pp-slider [data-mode="${m}"]`).getAttribute("aria-label");
@@ -186,7 +195,7 @@ note("2: Yes shares", afterYes.mode === "open" && afterYes.sharing === true, aft
 const descOpen = await ann.page.locator("#privacyDesc").innerText();
 note("2: the line under the slider now says Open's sentence", descOpen.trim() === WORDS.open, descOpen);
 await shot(ann.page, "2-open-on");
-await ann.page.locator("#privacyClose").click();
+await closeMode(ann.page);
 
 // 3. Cat (Advocate) sees the opportunity and the shared board
 await openTalk(cat.page);
@@ -203,7 +212,7 @@ note("3: it says whose they are and that Cat's own stay private",
   /Shared by\s+Ann/.test(catWall) && /People share these with everyone\. Yours stay private\./.test(catWall), catWall.slice(0, 600));
 note("3: what she called her conversation is not shown", !/Bakery launch plan/.test(catWall), catWall.slice(0, 600));
 const teamWall = await cat.page.locator('[data-panel="team"]').innerText();
-note("3: nothing of Ann's is under From your team, which says Cat is in none", !/Ann/.test(teamWall) && /You're not in a team yet\./.test(teamWall), teamWall.slice(0, 300));
+note("3: nothing of Ann's is under From your team, which says Cat is in none", !/Ann/.test(teamWall) && /You're not in a company with anyone yet\./.test(teamWall), teamWall.slice(0, 300));
 const annCard = cat.page.locator(".insp-card").filter({ hasText: /Shared by\s+Ann/ });
 note("3: Ann's board is there once, not in two lists", (await annCard.count()) === 1, await annCard.count());
 const cover = await annCard.first().evaluate(async (c) => {
@@ -322,12 +331,12 @@ await shot(ann.page, "6-accepted");
 
 // 7. Lockdown: the wall is hidden, and Ann's board stops being shared at once
 await ann.page.evaluate(() => window.scrollTo(0, 0));
-await ann.page.locator("#privacyBtn").click();
+await openMode(ann.page);
 await ann.page.locator('.pp-slider [data-mode="lockdown"]').click();
 await ann.page.waitForTimeout(800);
 const lockMode = (await ann.api("GET", "/api/buzzy/privacy")).json;
 note("7: Lockdown needs no question and saves", lockMode.mode === "lockdown" && lockMode.sharing === false, lockMode);
-await ann.page.locator("#privacyClose").click();
+await closeMode(ann.page);
 await openInspiration(ann.page).catch(() => {});
 const annLock = await ann.page.locator("#bzPane, .bz-pane").first().innerText().catch(() => "");
 note("7: the Inspiration wall says it is off in Lockdown", /Inspiration is off in Lockdown/.test(annLock), annLock.slice(0, 300));
@@ -338,7 +347,7 @@ await shot(ann.page, "7-lockdown");
 // 8. A phone: the confirm panel fits at 375 px
 const phone = await personPage("Phone", { width: 375, height: 812 });
 await openTalk(phone.page);
-await phone.page.locator("#privacyBtn").click();
+await openMode(phone.page);
 await phone.page.locator('.pp-slider [data-mode="open"]').click();
 await phone.page.waitForTimeout(400);
 const fit = await phone.page.evaluate(() => {

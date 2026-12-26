@@ -1,7 +1,8 @@
 // The Share button on the Idea Board (public/buzzy/board-share.js), without a browser: a small
 // stand-in for the page runs the real script against made-up answers.
-//   - three ways, each with how it stands now and one sentence (decided 2026-12-23: with the
-//     business, with everyone, by link, and not only in Open);
+//   - by QR code or link, a line for each company, with everyone: each with how it stands now and one
+//     sentence, and not only in Open (owner, 2026-12-25: "there is a QR code on each board where you can
+//     share the individual board. And there is a company in which you can share what you know");
 //   - sharing asks first, with the server's own words; stopping does not;
 //   - the privacy mode is off the board and one main setting (voice-stage.js, talk.html);
 //   - nothing closes on a press outside; the X and Esc do.
@@ -43,7 +44,8 @@ const doc = {
 };
 const sent = [];
 let answer;
-const win = { addEventListener() {}, removeEventListener() {}, BeeZillaPageShare: { open: (k) => sent.push("page-share " + k) } };
+const win = { addEventListener() {}, removeEventListener() {}, BeeZillaPageShare: { open: (k) => sent.push("page-share " + k) },
+  BZCompanies: { openPeople: (from, id) => sent.push("people " + id), openAdd: () => sent.push("add company") } };
 vm.runInNewContext(js, {
   window: win, document: doc, console, Promise, JSON, String, Number, Array, Date, isNaN, encodeURIComponent,
   fetch: async (url, init) => {
@@ -64,9 +66,11 @@ const esc = async () => { keys.slice().forEach((f) => f({ key: "Escape", prevent
 const row = (id) => all(body).find((n) => n.attrs["data-way"] === id)?.textContent ?? "";
 
 const off = (says, can = true, ask = "") => ({ on: false, since: "", can, says, ask });
-const state = { ok: true, mode: "advocate", cards: 2, team: 4, world: off("Everyone can look.", true, "Everyone will see 2 cards."), business: off("Your people can look.", true, "4 people will see it."), link: off("Anyone with the link.") };
+const state = { ok: true, mode: "advocate", cards: 2, team: 4, world: off("Everyone can look.", true, "Everyone will see 2 cards."), business: off("Your team can look.", true, "4 people will see it."), link: off("Anyone with the link."),
+  companies: [{ ...off("They can look.", true, "The people in Harbour Bread will see it."), id: "co_bread", name: "Harbour Bread", people: 3, waiting: 1 }, { ...off("Nobody is in it yet.", false), id: "co_choir", name: "Church choir", people: 0, waiting: 0 }] };
 answer = (method, b) => {
   if (method === "GET") return [200, state];
+  if (b.company) state.companies = state.companies.map((c) => (c.id === b.company ? { ...c, on: b.on, since: b.on ? "2026-12-25T10:00:00Z" : "" } : c));
   for (const w of ["world", "business"]) if (b[w] !== undefined) state[w] = { ...state[w], on: b[w], since: b[w] ? "2026-12-23T10:00:00Z" : "" };
   return [200, state];
 };
@@ -79,8 +83,11 @@ check("the board gets a button that says Share", btn.textContent === "Share" && 
 btn.on.click[0]();
 await wait();
 check("it opens for the board it stands on", sent[0] === "GET /api/buzzy/board-sharing/sess_1", sent[0]);
-check("three ways, all off, one sentence each", ["business", "world", "link"].every((w) => /Off/.test(row(w))) && /Your people can look/.test(row("business")), body.textContent);
-check("the three ways have their names", /With my business/.test(body.textContent) && /With the world/.test(body.textContent) && /By link/.test(body.textContent));
+const BREAD = "company:co_bread", CHOIR = "company:co_choir";
+const names = () => all(body).filter((n) => /bsh-name/.test(n.className)).map((n) => n.textContent).join();
+check("the QR code first, then each company by its name, the team, the world", names() === "By QR code or link,With Harbour Bread,With Church choir,With my team,With the world", names());
+check("all off, one sentence each", ["link", BREAD, CHOIR, "business", "world"].every((w) => /Off/.test(row(w))) && /They can look/.test(row(BREAD)), body.textContent);
+check("a company says how many are in it, and who hasn't come yet", /3 people, 1 not joined yet/.test(row(BREAD)) && !/\d (person|people)/.test(row(CHOIR)), row(BREAD));
 check("it says the main setting and links to it", /Your main setting is Advocate/.test(body.textContent) && all(body).some((n) => n.tag === "a" && n.href === "/buzzy/privacy"));
 
 sent.length = 0;
@@ -88,12 +95,20 @@ await press("Share: with the world");
 check("sharing asks first and sends nothing", sent.length === 0 && /Everyone will see 2 cards/.test(body.textContent), sent.join());
 await esc();
 check("Esc is Not now: back to the list, still off", win.BeeZillaBoardShare.isOpen() && /Off/.test(row("world")) && sent.length === 0);
-await press("Share: with my business");
+await press("Share: with Harbour Bread");
+check("a company is asked about by its name", /Share with Harbour Bread\?/.test(body.textContent) && /The people in Harbour Bread will see it/.test(body.textContent) && sent.length === 0, body.textContent);
+await press("Yes, share it");
+check("yes shares it with that company, and with no other", sent.join() === 'PUT /api/buzzy/board-sharing/sess_1 {"company":"co_bread","on":true,"confirm":true}' && /On since/.test(row(BREAD)) && /Off/.test(row(CHOIR)), sent.join());
+sent.length = 0;
+await press("Stop sharing: with Harbour Bread");
+check("and stopping it needs no question", sent.join() === 'PUT /api/buzzy/board-sharing/sess_1 {"company":"co_bread","on":false}' && /Off/.test(row(BREAD)), sent.join());
+sent.length = 0;
+await press("Share: with my team");
 await press("Yes, share it");
 check("yes sends exactly that, with the yes", sent.join() === 'PUT /api/buzzy/board-sharing/sess_1 {"business":true,"confirm":true}', sent.join());
 check("then it says since when, and how many people", /On since/.test(row("business")) && /4 people/.test(row("business")), row("business"));
 sent.length = 0;
-await press("Stop sharing: with my business");
+await press("Stop sharing: with my team");
 check("stopping needs no question", sent.join() === 'PUT /api/buzzy/board-sharing/sess_1 {"business":false}' && /Off/.test(row("business")), sent.join());
 
 // A no from the server is said, and the window shows what is true.
@@ -120,8 +135,23 @@ await esc();
 check("Esc closes it, and takes its key listener along", !win.BeeZillaBoardShare.isOpen() && keys.length === 0 && !body.children.includes(back));
 win.BeeZillaBoardShare.open("sess_1"); await wait();
 sent.length = 0;
-await press("Make a link: by link");
-check("By link is the window that was already there", sent.join() === "page-share copy" && !win.BeeZillaBoardShare.isOpen(), sent.join());
+await press("QR code: by QR code or link");
+check("QR code opens the window that was already there, on the code", sent.join() === "page-share qr" && !win.BeeZillaBoardShare.isOpen(), sent.join());
+win.BeeZillaBoardShare.open("sess_1"); await wait();
+sent.length = 0;
+await press("Add people: with Church choir");
+check("a company with nobody in it leads to adding them", sent.join() === "people co_choir" && !win.BeeZillaBoardShare.isOpen(), sent.join());
+state.companies = []; state.team = 0;
+win.BeeZillaBoardShare.open("sess_1"); await wait();
+sent.length = 0;
+check("without a company or a team: three ways, and one of them makes the first company", names() === "By QR code or link,With a company or group,With the world" && has("Add company: with a company or group"), names());
+await press("Add company: with a company or group");
+check("Add company opens the company's own window", sent.join() === "add company" && !win.BeeZillaBoardShare.isOpen(), sent.join());
+state.mode = "lockdown";
+win.BeeZillaBoardShare.open("sess_1"); await wait();
+check("in Lockdown nobody is sent off to add people", !has("Add company: with a company or group"));
+win.BeeZillaBoardShare.close();
+state.mode = "advocate";
 answer = () => [500, null];
 win.BeeZillaBoardShare.open("sess_1"); await wait();
 check("when it can't be reached it says so, with Try again", /could not be reached/.test(body.textContent) && has("Try again"));

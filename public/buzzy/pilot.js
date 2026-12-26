@@ -67,17 +67,15 @@
         // its own Fold away): the switch stays in the page, out of sight.
         return [{ sel: "#boardToggle", name: "the Idea Board", hiddenOk: true, already: function (el) { return pressed(el) === (v === "open"); } }];
       case "privacy":
-        // The mode is one main setting on the Talk bar, not on the board (decided 2026-12-23): with
-        // the board open its button is out of sight. A safer mode is set from there all the same;
-        // Open asks a question first, so the board folds away to show it.
-        var onBoard = document.documentElement.classList.contains("ob-open");
+        // The mode is one main setting, in Settings (owner, 24 December 2026): the gear is there on every page and
+        // on the board, so it opens first. Open asks a question before anything is shared.
         var steps = [
+          { sel: "#bzGear", name: "Settings, the gear", hiddenOk: v !== "open", already: function () { var p = document.getElementById("bzSettings"); return !!p && !p.hidden; } },
           { sel: "#privacyBtn", name: "the Privacy button", hiddenOk: v !== "open", already: function () { var p = document.getElementById("privacyPop"); return !!p && !p.classList.contains("hidden"); } },
           { sel: '.pp-slider [data-mode="' + v + '"]', name: "“" + cap(v) + "”", hiddenOk: v !== "open" },
         ];
-        if (v === "open" && onBoard) steps.unshift({ sel: "#boardToggle", name: "Fold away", hiddenOk: true, already: function (el) { return !pressed(el); } });
         // Open asks first: leave the question on screen for the person to answer.
-        if (v !== "open") steps.push({ sel: "#privacyClose", name: "Close", hiddenOk: true });
+        if (v !== "open") steps.push({ sel: "#privacyClose", name: "Close", hiddenOk: true }, { sel: "#bzSettings .bzs-close", name: "Close Settings", hiddenOk: true });
         return steps;
       case "history":
         return [{ sel: '[data-tab="history"]', name: "History, under the search bar", hiddenOk: true }];

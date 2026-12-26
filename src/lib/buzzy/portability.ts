@@ -351,6 +351,9 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_templates: "DELETE FROM buzzy_templates WHERE user_id = $1 RETURNING 1",
   buzzy_paper_facts: "DELETE FROM buzzy_paper_facts WHERE user_id = $1 RETURNING 1",
   buzzy_papers: "DELETE FROM buzzy_papers WHERE user_id = $1 RETURNING 1",
+  // Who is in their companies, their own place in other people's, and what was shared with a company.
+  buzzy_board_companies: "DELETE FROM buzzy_board_companies WHERE user_id = $1 RETURNING 1",
+  buzzy_company_people: "DELETE FROM buzzy_company_people WHERE owner_user_id = $1 OR member_user_id = $1 RETURNING 1",
   buzzy_company_facts: "DELETE FROM buzzy_company_facts WHERE user_id = $1 RETURNING 1",
   buzzy_companies: "DELETE FROM buzzy_companies WHERE user_id = $1 RETURNING 1",
   buzzy_contacts: "DELETE FROM buzzy_contacts WHERE user_id = $1 RETURNING 1",

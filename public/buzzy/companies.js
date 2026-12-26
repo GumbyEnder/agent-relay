@@ -2,7 +2,10 @@
    The active company is kept in localStorage so a switch moves the whole workspace.
    Adding one goes in steps, like an installer: its name first, then whether it has a website (owner,
    24 December 2026: "a lot of companies are not going to have a website. I would start with a name").
-   Adding from a website shows a card. A line is a company fact only after Confirm or Change. */
+   Adding from a website shows a card. A line is a company fact only after Confirm or Change.
+   A company is also who you share with (owner, 25 December 2026: "there is a company in which you can share
+   what you know with a company or a group of people"): People says who is in it and adds them, and Share board
+   (board-share.js) shares a board with it. The rules are the server's (src/lib/buzzy/companyPeople.ts). */
 (function () {
   var KEY = "bz_active_company";
   var state = { companies: [], activeId: null, ready: false, started: false, signedOut: false };
@@ -16,7 +19,11 @@
   var draftName = "";
   var editingId = "";
   var editDraft = "";
-  var cardMode = "hidden"; // hidden | view | edit
+  var cardMode = "hidden"; // hidden | view | edit | people
+  var people = null;       // the one company whose People is open: { id, list, boards, err, made, asking, draft, busy }
+  var joined = [];         // other people's companies I am in: { id, name, owner }
+  var leaving = "";        // the one of those whose Leave was pressed, until the yes
+  var showing = "";        // in People: another company than the one you work for. Looking who is in it switches nothing
 
   function esc(s) {
     return String(s == null ? "" : s)
@@ -46,6 +53,7 @@
       ".bz-co-form input{font:inherit;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid #333;background:#0A0A0A;color:#fff;min-width:16rem}" +
       ".bz-co-form button,.bz-co-line button,.bz-co-edit button{font:inherit;font-size:0.85rem;padding:0.42rem 0.75rem;border-radius:6px;border:1px solid var(--bz-accent);background:var(--bz-accent);color:var(--bz-accent-ink);font-weight:800;cursor:pointer}" +
       ".bz-co-form button.bz-co-cancel,.bz-co-form button.bz-co-byname,.bz-co-line button.bz-co-quiet,.bz-co-edit button.bz-co-quiet{background:transparent;color:var(--bzag-text, var(--bz-accent))}" +
+      ".bz-co-line button+button{margin-left:0.5rem}" +
       ".bz-co-line button.bz-co-drop{background:transparent;color:#e7b1b1;border-color:#5a3030}" +
       ".bz-co-err{color:#C45B5B;font-size:0.8rem}" +
       ".bz-co-wait{color:#C9CDD2;font-size:0.9rem}" +
@@ -60,9 +68,26 @@
       ".bz-co-src a{color:var(--bzag-text, var(--bz-accent))}" +
       ".bz-co-confirmed{color:#8FCB9B;font-size:0.78rem;font-weight:700}" +
       ".bz-co-edit input{font:inherit;padding:0.4rem 0.55rem;border-radius:6px;border:1px solid #333;background:#141414;color:#fff;width:min(36rem,100%);display:block;margin:0.35rem 0}" +
-      ".bz-co-tools{margin-left:auto;display:inline-flex;gap:0.4rem;align-items:center}" +
-      ".bz-co-view,.bz-co-edit-btn{font:inherit;font-size:0.8rem;padding:0.32rem 0.6rem;border-radius:6px;border:1px solid #3a3a3a;background:transparent;color:#C9CDD2;cursor:pointer;font-weight:600}" +
-      ".bz-co-view.is-on,.bz-co-edit-btn.is-on{background:#2A2A2A;color:var(--bzag-text, var(--bz-accent));border-color:var(--bz-accent)}" +
+      ".bz-co-tools{margin-left:auto;display:inline-flex;flex-wrap:wrap;gap:0.4rem;align-items:center}" +
+      ".bz-co-people-btn,.bz-co-view,.bz-co-edit-btn{font:inherit;font-size:0.8rem;padding:0.32rem 0.6rem;border-radius:6px;border:1px solid #3a3a3a;background:transparent;color:#C9CDD2;cursor:pointer;font-weight:600}" +
+      ".bz-co-people-btn.is-on,.bz-co-view.is-on,.bz-co-edit-btn.is-on{background:#2A2A2A;color:var(--bzag-text, var(--bz-accent));border-color:var(--bz-accent)}" +
+      // People: big enough to read, one person a line, their buttons at the end (below them where it is narrow).
+      ".bz-co-people{font-size:1rem;line-height:1.45;padding-bottom:0.9rem}" +
+      ".bz-co-card .bz-co-people .bz-co-lead{font-size:1rem;margin-bottom:0.7rem}" +
+      ".bz-co-people h3{font-size:1rem;margin:1rem 0 0.2rem;color:#fff}" +
+      ".bz-co-people p{margin:0.3rem 0;color:#C9CDD2}" +
+      ".bz-co-person-form,.bz-co-linkrow{--btn-h:44px;display:flex;flex-wrap:wrap;gap:0.5rem;align-items:flex-end}" +
+      ".bz-co-person-form label{flex:1 1 14rem;display:flex;flex-direction:column;gap:0.3rem;color:#fff;font-weight:600}" +
+      ".bz-co-people input{font:inherit;font-weight:400;box-sizing:border-box;width:100%;min-height:44px;padding:0.45rem 0.8rem;border:1px solid #333;background:#0A0A0A;color:#fff}" +
+      ".bz-co-linkrow input{flex:1 1 12rem;width:auto;min-width:0}" +
+      ".bz-co-invite{margin:0.8rem 0 0.2rem;padding:0.7rem 0 0.1rem;border-top:1px solid #333}" +
+      ".bz-co-invite b,.bz-co-persons b{color:#fff;overflow-wrap:anywhere}" +
+      ".bz-co-persons{list-style:none;margin:0.8rem 0 0;padding:0}" +
+      ".bz-co-persons li{display:flex;flex-wrap:wrap;gap:0.4rem 0.5rem;align-items:center;padding:0.6rem 0;border-top:1px solid #2A2A2A}" +
+      ".bz-co-persons .bz-co-who{flex:1 1 16rem;min-width:0;display:flex;flex-direction:column;color:#C9CDD2;overflow-wrap:anywhere}" +
+      ".bz-co-acts{display:flex;flex-wrap:wrap;gap:0.5rem;margin-left:auto}" +   // its buttons stay together
+      ".bz-co-boards{margin:0;padding-left:1.2rem;color:#C9CDD2}" +
+      ".bz-co-people .bz-co-err{font-size:1rem;color:#ff9a9a}" +
       ".bz-co-details{margin:0.4rem 0 0.8rem}" +
       ".bz-co-details input{font:inherit;padding:0.4rem 0.55rem;border-radius:6px;border:1px solid #333;background:#141414;color:#fff;width:min(36rem,100%);display:block;margin:0.2rem 0 0.5rem}" +
       ".bz-co-save-details{font:inherit;font-size:0.85rem;padding:0.42rem 0.75rem;border-radius:6px;border:1px solid var(--bz-accent);background:var(--bz-accent);color:var(--bz-accent-ink);font-weight:800;cursor:pointer}" +
@@ -82,12 +107,13 @@
     document.head.appendChild(style);
   }
 
-  function active() {
+  function byId(id) {
     for (var i = 0; i < state.companies.length; i++) {
-      if (state.companies[i].id === state.activeId) return state.companies[i];
+      if (state.companies[i].id === id) return state.companies[i];
     }
     return null;
   }
+  function active() { return byId(state.activeId); }
 
   function emit() {
     var current = active();
@@ -161,24 +187,214 @@
     return html;
   }
 
+  // ── the people in it ──────────────────────────────────────────────────
+  var PEOPLE_URL = "/api/buzzy/company-people";
+  function call(method, path, body) {
+    var init = { method: method, credentials: "same-origin", headers: { Accept: "application/json" } };
+    if (body) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(body); }
+    return fetch(PEOPLE_URL + path, init).then(readJson).catch(function () { return { ok: false, status: 0, data: {} }; });
+  }
+  function why(res) {
+    if (res.status === 401) return "Sign in first.";
+    return (res.data && typeof res.data.error === "string" && res.data.error) || "BeeZilla could not be reached. Try again.";
+  }
+  function day(v) {
+    var d = v ? new Date(v) : null;
+    if (!d || isNaN(d.getTime())) return "";
+    try { return d.toLocaleDateString(undefined, { day: "numeric", month: "long" }); } catch (e) { return ""; }
+  }
+  function whole(path) { return location.origin + path; }
+
+  function loadPeople(id) {
+    if (!people || people.id !== id) people = { id: id, list: null, boards: [], err: "", made: null, asking: "", draft: "", busy: false };
+    var p = people;
+    return call("GET", "/" + encodeURIComponent(id)).then(function (res) {
+      if (people !== p) return;
+      if (res.ok) { p.list = res.data.people || []; p.boards = res.data.boards || []; }
+      else p.err = why(res);
+      renderAll();
+    });
+  }
+  function loadJoined() {
+    return call("GET", "").then(function (res) {
+      joined = (res.ok && res.data && res.data.companies) || [];
+      if (joined.length) { renderAll(); emit(); }
+    });
+  }
+
+  function personHtml(company, one) {
+    var asking = people.asking === one.id, who = one.name || one.email;
+    var html = '<li data-person="' + esc(one.id) + '"><span class="bz-co-who"><b>' + esc(who) + "</b><span>";
+    if (asking) html += "They stop seeing what you share with " + esc(company.name) + ".";
+    else {
+      html += (one.name ? esc(one.email) + " · " : "") +
+        (one.joined ? "Joined " + esc(day(one.since)) : one.link ? "Not joined yet" : "Not joined. The link has run out.");
+    }
+    html += "</span></span>";
+    html += '<span class="bz-co-acts">';
+    if (asking) {
+      return html + '<button type="button" class="primary" data-person-act="out">Yes, remove</button>' +
+        '<button type="button" data-person-act="keep">Cancel</button></span></li>';
+    }
+    if (!one.joined) html += one.link ? '<button type="button" data-person-act="copy">Copy link</button>' : '<button type="button" data-bz-icon="link" data-person-act="again">New link</button>';
+    return html + '<button type="button" data-bz-icon="bin" data-person-act="remove" aria-label="Remove ' + esc(who) + '">Remove</button></span></li>';
+  }
+  function peopleHtml(company) {
+    var p = people && people.id === company.id ? people : { list: null, boards: [], draft: "" };
+    var name = esc(company.name), off = p.busy ? " disabled" : "";
+    var html = '<section class="bz-co-card"><div class="bz-co-card-inner bz-co-people">' +
+      "<h2>People in " + name + "</h2>" +
+      '<p class="bz-co-lead">They see the boards you share with ' + name + ", and nothing else of yours. They can share theirs with it too.</p>" +
+      '<form class="bz-co-person-form"><label>Add someone by email<input name="email" type="email" autocomplete="off" maxlength="200" placeholder="name@example.com" value="' + esc(p.draft) + '"' + off + "></label>" +
+      '<button type="submit" class="primary"' + off + ">Add</button></form>";
+    if (p.err) html += '<p class="bz-co-err" role="alert">' + esc(p.err) + "</p>";
+    if (p.made) {
+      html += '<div class="bz-co-invite" role="status"><p>Send this link to <b>' + esc(p.made.email) + "</b>. BeeZilla sent no email. It works for " + esc(p.made.days) + " days.</p>" +
+        '<div class="bz-co-linkrow"><input readonly aria-label="The link to join" value="' + esc(p.made.link) + '"><button type="button" class="primary" data-person-act="copy-made">' + (p.made.copied ? "Copied" : "Copy link") + "</button></div></div>";
+    }
+    if (!p.list) html += p.err ? "" : "<p>Looking who is in it…</p>";
+    else if (!p.list.length) html += "<p>Nobody is in it yet.</p>";
+    else html += '<ul class="bz-co-persons">' + p.list.map(function (one) { return personHtml(company, one); }).join("") + "</ul>";
+    if (p.boards.length) {
+      html += "<h3>Shared with them</h3><ul class=\"bz-co-boards\">" + p.boards.map(function (b) { return "<li>" + esc(b.title) + "</li>"; }).join("") + "</ul>";
+    } else if (p.list && p.list.length) html += "<p>No board is shared with them yet. Open a board and press Share board.</p>";
+    return html + "</div></section>";
+  }
+  // Other people's companies I was added to: whose, what they share, and the way out.
+  function joinedHtml() {
+    if (!joined.length || adding || cardMode !== "hidden") return "";
+    return '<section class="bz-co-card"><div class="bz-co-card-inner bz-co-people"><h2>You were added to</h2><ul class="bz-co-persons">' + joined.map(function (c) {
+      var asks = leaving === c.id;
+      return '<li data-joined="' + esc(c.id) + '"><span class="bz-co-who"><b>' + esc(c.name) + "</b><span>" +
+        (asks ? "You stop seeing what is shared with it." : esc(c.owner)) + '</span></span><span class="bz-co-acts">' +
+        (asks ? '<button type="button" class="primary" data-bz-icon="signout" data-joined-act="out">Yes, leave</button><button type="button" data-joined-act="stay">Cancel</button>'
+          : '<button type="button" data-joined-act="see">See what they share</button><button type="button" data-bz-icon="signout" data-joined-act="leave" aria-label="Leave ' + esc(c.name) + '">Leave</button>') + "</span></li>";
+    }).join("") + "</ul></div></section>";
+  }
+
+  function copy(text) {
+    var field = document.createElement("textarea");
+    function old() {
+      field.value = text;
+      field.style.position = "fixed";
+      field.style.opacity = "0";
+      document.body.appendChild(field);
+      field.select();
+      var done = false;
+      try { done = document.execCommand("copy"); } catch (e) { done = false; }
+      document.body.removeChild(field);
+      return done;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(function () { return true; }, old);
+    return Promise.resolve(old());
+  }
+  function addPerson(company, email) {
+    var p = people;
+    if (!p || p.busy) return;
+    p.draft = email;
+    p.err = "";
+    p.made = null;
+    if (!email) { p.err = "Type their email address."; renderAll(); return; }
+    p.busy = true;
+    renderAll();
+    call("POST", "/" + encodeURIComponent(company.id), { email: email }).then(function (res) {
+      if (people !== p) return;
+      p.busy = false;
+      if (!res.ok) { p.err = why(res); renderAll(); return; }
+      p.draft = "";
+      p.made = { email: res.data.person.email, link: whole(res.data.person.link), days: res.data.days };
+      loadPeople(company.id);
+    });
+  }
+  function personAct(company, id, act) {
+    var p = people, one = p && (p.list || []).filter(function (x) { return x.id === id; })[0];
+    if (!p || p.busy) return;
+    p.err = "";
+    if (act === "copy-made" || act === "copy") {
+      var made = act === "copy" && one ? { email: one.email, link: whole(one.link), days: 7 } : p.made;
+      if (!made) return;
+      copy(made.link).then(function (done) {
+        if (people !== p) return;
+        made.copied = done;
+        p.made = made;
+        if (!done) p.err = "That could not be copied. Select the link and copy it yourself.";
+        renderAll();
+      });
+      return;
+    }
+    if (!one) return;
+    if (act === "again") { addPerson(company, one.email); return; }
+    if (act === "remove" || act === "keep") { p.asking = act === "remove" ? id : ""; renderAll(); return; }
+    if (act !== "out") return;
+    p.busy = true;
+    call("DELETE", "/" + encodeURIComponent(company.id) + "/" + encodeURIComponent(id)).then(function (res) {
+      if (people !== p) return;
+      p.busy = false;
+      p.asking = "";
+      if (!res.ok) p.err = "They may still be in it. " + why(res);
+      else if (p.made && p.made.email === one.email) p.made = null;
+      loadPeople(company.id);
+    });
+  }
+  function joinedAct(id, act) {
+    if (act === "see") {
+      closeWindow();
+      var tab = document.querySelector('#bzPlaces [data-tab="inspiration"]') || document.querySelector('[data-tab="inspiration"]');
+      if (tab) tab.click(); else location.href = "/buzzy/talk";
+      return;
+    }
+    if (act !== "out") { leaving = act === "leave" ? id : ""; err = ""; renderAll(); return; }
+    call("DELETE", "/" + encodeURIComponent(id)).then(function (res) {
+      leaving = "";
+      if (res.ok || res.status === 404) joined = joined.filter(function (c) { return c.id !== id; });
+      else err = why(res);
+      renderAll();
+      emit();
+    });
+  }
+  function wirePeople(el, current) {
+    var form = el.querySelector(".bz-co-person-form");
+    if (form) {
+      var field = form.querySelector("input");
+      if (people && people.focus && !people.busy) { people.focus = false; field.focus({ preventScroll: true }); }
+      field.addEventListener("input", function () { if (people) people.draft = field.value; });
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        if (people) people.focus = true;
+        addPerson(current, field.value.trim());
+      });
+    }
+    el.querySelectorAll("[data-person-act]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var li = btn.closest("[data-person]");
+        personAct(current, li ? li.getAttribute("data-person") : "", btn.getAttribute("data-person-act"));
+      });
+    });
+    el.querySelectorAll("[data-joined-act]").forEach(function (btn) {
+      btn.addEventListener("click", function () { joinedAct(btn.closest("[data-joined]").getAttribute("data-joined"), btn.getAttribute("data-joined-act")); });
+    });
+  }
+
   function renderInto(el) {
-    var current = active();
-    var html = '<div class="bz-co-bar" role="group" aria-label="Companies">';
+    var current = byId(showing) || active();
+    // While one is being added only that step shows, as in an installer.
+    var html = adding ? "" : '<div class="bz-co-bar" role="group" aria-label="Companies">';
     if (!state.companies.length && !adding) html += '<span class="bz-co-empty">No company yet</span>';
-    state.companies.forEach(function (c) {
-      var on = c.id === state.activeId;
-      html += '<button type="button" class="bz-co-tab' + (on ? " is-on" : "") + '" aria-pressed="' +
+    if (!adding) state.companies.forEach(function (c) {
+      var on = !!current && c.id === current.id;
+      html += '<button type="button" data-bz-icon="company" class="bz-co-tab' + (on ? " is-on" : "") + '" aria-pressed="' +
         (on ? "true" : "false") + '" data-co="' + esc(c.id) + '"' +
-        (on ? ' title="Current company"' : "") + ">" + esc(c.name) + "</button>";
+        (c.id === state.activeId ? ' title="Current company"' : "") + ">" + esc(c.name) + "</button>";
     });
     if (!adding) html += '<button type="button" class="bz-co-add">Add company</button>';
-    if (current) {
+    if (current && !adding) {
       html += '<span class="bz-co-tools">' +
+        '<button type="button" class="bz-co-people-btn' + (cardMode === "people" ? " is-on" : "") + '" data-tool="people">People</button>' +
         '<button type="button" class="bz-co-view' + (cardMode === "view" ? " is-on" : "") + '" data-tool="view">View</button>' +
         '<button type="button" class="bz-co-edit-btn' + (cardMode === "edit" ? " is-on" : "") + '" data-tool="edit">Edit</button>' +
         "</span>";
     }
-    html += "</div>";
+    if (!adding) html += "</div>";
     var said = err ? '<span class="bz-co-err">' + esc(err) + "</span>" : "";
     if (adding && busy) {
       html += '<p class="bz-co-wait">' +
@@ -210,13 +426,19 @@
         '<button type="button" class="bz-co-cancel">Cancel</button>' +
         said + "</form>";
     }
-    if (current && !adding && cardMode !== "hidden") html += cardHtml(current, cardMode === "view");
+    if (!adding && cardMode === "hidden" && err) html += '<p class="bz-co-card bz-co-err" role="alert">' + esc(err) + "</p>";
+    if (current && !adding && cardMode === "people") html += peopleHtml(current);
+    else if (current && !adding && cardMode !== "hidden") html += cardHtml(current, cardMode === "view");
+    html += joinedHtml();
     el.innerHTML = html;
+    wirePeople(el, current);
     el.querySelectorAll(".bz-co-tab").forEach(function (btn) {
       btn.addEventListener("click", function () {
         editingId = "";
         err = "";
         var id = btn.getAttribute("data-co");
+        if (cardMode === "people") { showing = id; people = null; loadPeople(id); renderAll(); return; }
+        showing = "";
         if (id === state.activeId) { renderAll(); return; }
         select(id);
       });
@@ -227,6 +449,7 @@
         cardMode = cardMode === t ? "hidden" : t;
         err = "";
         editingId = "";
+        if (cardMode === "people") { people = null; loadPeople(current.id); }
         renderAll();
       });
     });
@@ -322,7 +545,8 @@
     var known = state.companies.some(function (c) { return c.id === id; });
     if (!known) return;
     state.activeId = id;
-    cardMode = "hidden";
+    showing = "";
+    if (cardMode === "people") { people = null; loadPeople(id); } else cardMode = "hidden";
     try { localStorage.setItem(KEY, id); } catch (e) { /* private mode */ }
     renderAll();
     emit();
@@ -350,6 +574,7 @@
         state.ready = true;
         renderAll();
         emit();
+        if (!state.signedOut) loadJoined();
       })
       .catch(function () {
         state.ready = true;
@@ -371,7 +596,7 @@
     editingId = "";
     if (opener && opener.isConnected) opener.focus({ preventScroll: true });
   }
-  function openAdd(from) {
+  function openWindow(from) {
     opener = from || document.activeElement;
     if (!win) {
       win = document.createElement("div");
@@ -394,14 +619,42 @@
       mounts.push(win.querySelector(".bz-co-win-body"));
     }
     win.hidden = false;
+    adding = false;
+    err = "";
+    leaving = "";
+    showing = "";
+    editingId = "";
+    cardMode = "hidden";
+  }
+  function openAdd(from) {
+    openWindow(from);
     adding = true;
     addStep = "name";
     draftName = draftUrl = "";
-    err = "";
-    editingId = "";
-    cardMode = "hidden";
     renderAll();
   }
+  /** Who is in a company: the one given, else the one you are working for. With none yet, adding one comes first. */
+  function openPeople(from, id) {
+    if (id && !byId(id)) {   // added in another tab: never open another company in its place
+      load().then(function () {
+        if (byId(id)) { openPeople(from, id); return; }
+        openWindow(from);
+        err = "That company isn't on your account any more.";
+        renderAll();
+      });
+      return;
+    }
+    var current = byId(id) || active();
+    if (!current) { openAdd(from); return; }
+    openWindow(from);
+    cardMode = "people";
+    showing = current.id;
+    people = null;
+    loadPeople(current.id);
+    renderAll();
+  }
+  /** The companies you were added to by others. */
+  function openJoined(from) { openWindow(from); renderAll(); }
 
   function applyCreated(company) {
     replaceCompany(company);
@@ -413,10 +666,12 @@
     draftUrl = "";
     draftName = "";
     editingId = "";
-    cardMode = company && company.lines && company.lines.length ? "edit" : "hidden";
+    showing = "";
+    // From a website there are lines to check first. Else the next thing is who is in it: a company is who you share with.
+    cardMode = company && company.lines && company.lines.length ? "edit" : "people";
+    if (cardMode === "people") { people = null; loadPeople(company.id); }
     renderAll();
     emit();
-    if (cardMode === "hidden") closeWindow();   // added by its name: nothing to check, and the bottom left shows it
   }
 
   function readJson(r) {
@@ -531,6 +786,9 @@
     // The chrome's dropdown needs to switch companies without rendering tabs.
     select: select,
     openAdd: openAdd,
+    openPeople: openPeople,
+    openJoined: openJoined,
+    joined: function () { return joined.slice(); },
     onChange: function (fn) {
       listeners.push(fn);
       if (state.ready) {

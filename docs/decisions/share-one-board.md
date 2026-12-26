@@ -1,6 +1,7 @@
 # The mode is one setting; each board has a Share button
 
-**Date:** 2026-12-23 · **Status:** decided
+**Date:** 2026-12-23 · **Status:** decided (point 2 is newer:
+[a company is who you share with](a-company-is-who-you-share-with.md), 2026-12-25)
 
 **Why:** the mode is about the whole account, so a switch for it on every board was in the wrong place.
 What a board needs is a way to share that one board: with the business, with everyone, or by link, and

@@ -96,6 +96,8 @@ try {
       await q("INSERT INTO buzzy_sync_map (user_id, kind, local_key, cloud_key, origin, state, cloud_row) VALUES ($1, $2, $3, $3, 'cloud', 'both_changed', '{\"title\":\"private\"}')", [user, kind, JSON.stringify(key)]);
     }
     await q("INSERT INTO buzzy_board_sharing (user_id, session_id, world_at, handle) VALUES ($1, $2, now(), $3)", [user, id, `oh_${k}`]);
+    await q("INSERT INTO buzzy_companies (id, user_id, name) VALUES ($1, $2, 'Bakery') ON CONFLICT DO NOTHING", [`co_${user}`, user]);
+    await q("INSERT INTO buzzy_board_companies (user_id, session_id, company_id) VALUES ($1, $2, $3)", [user, id, `co_${user}`]);
     // The note about a private conversation has its id in its own name too (privacyNotes.ts).
     await q("INSERT INTO buzzy_privacy_notes (user_id, note, session_id, gone_at) VALUES ($1, 'private:' || $2::text, $2, now()), ($1, 'shared-world', $2, now())", [user, id]);
     // "Shall I do it every week by myself?", with a request of theirs word for word (efficiency.ts).
@@ -153,7 +155,7 @@ try {
       "The conversation and its 4 messages", "Its Idea Board, with the board's earlier versions", "1 thing BeeZilla remembered from it",
       "What your agents asked each other in it", "1 paper read in it, with what was taken from it",
       "The video book “The fox”: the story and the player, even if it is still being made",
-      "Its public page: the link stops working", "1 listing in the Orchestration Store", "Sharing its board with your business or with everyone", "2 questions BeeZilla asked you with your words from it", "2 changes sent to its board or from it",
+      "Its public page: the link stops working", "1 listing in the Orchestration Store", "Sharing its board with a company, your business or everyone", "2 questions BeeZilla asked you with your words from it", "2 changes sent to its board or from it",
     ]);
     assert.deepEqual(r.body.stays, [
       "1 file made or added in it, in your Library", "What BeeZilla remembers about you for every conversation",

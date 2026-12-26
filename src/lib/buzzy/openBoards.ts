@@ -65,11 +65,12 @@
  *   POST /api/buzzy/open-boards/changes/<id>/decline
  *   GET  /api/buzzy/open-boards/opportunities                Advocate: work that could help me
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { leaveOut, SORT_MAX_CHARS } from "./privacySort";
 import { cleanWhiteboard, getWhiteboard, VERSIONS_KEPT, VERSIONS_MAX_DAYS, type CleanBoard, type WhiteboardCard, type WhiteboardState } from "./whiteboards";
 import { MADE_NAME } from "./fileNames";
+import { PLAIN_TYPE, plainMedia } from "./plainMedia";
 import { songTitleOf } from "./songNames";
 import { CONSUMER_ORIGIN } from "@/lib/product-hosts";
 import { PRIVATE_TITLE, workOnly } from "./privacyFirst";
@@ -144,7 +145,7 @@ export const CONSUMER_HOST_LABEL = new URL(CONSUMER_ORIGIN).host;
 export const OPEN_NOT_HERE = `Open shares boards on ${CONSUMER_HOST_LABEL}. The desktop app has no one to share with, so it stays private here.`;
 const BUSY_COPY = "Your copy of this board is being made right now. It will be in your conversations in a moment.";
 const SAYS = {
-  lockdown: "Lockdown is on, so this is off. The privacy button on the Talk bar switches it back.",
+  lockdown: "Lockdown is on, so this is off. Settings (the gear) switches it back.",
   local: `Sharing boards works on ${CONSUMER_HOST_LABEL}. The desktop app has no one to share with.`,
   notShared: "That board isn't shared. Its owner may have stopped sharing it.",
   confirm: "Open shares your boards with everyone. Nothing is shared until you say yes.",
@@ -205,7 +206,7 @@ export async function setMode(sql: Sql, userId: string, body: unknown, env: Reco
   // The mode and what it ends go in one statement: both, or neither.
   //   Lockdown: everything they share stops, boards shared on their own and page links (each link's copy too).
   //   Leaving Open: "sharing stops at once" (CONFIRM_OPEN) is meant for every board, also one shared with
-  //   the world on its own before. Their business keeps what it has.
+  //   the world on its own before. Their business and their companies keep what they have.
   //   Either way what they listed in the store ends: only Open lists (storeListings.ts).
   await sql.query(
     `WITH was AS (SELECT mode FROM buzzy_privacy_mode WHERE user_id = $1),
@@ -214,10 +215,12 @@ export async function setMode(sql: Sql, userId: string, body: unknown, env: Reco
         ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode, open_since = NULL,
           updated_at = CASE WHEN buzzy_privacy_mode.mode = EXCLUDED.mode THEN buzzy_privacy_mode.updated_at ELSE now() END),
       no_links AS (${STOP_LINKS} AND $2 = 'lockdown'),
+      no_companies AS (DELETE FROM buzzy_board_companies WHERE user_id = $1 AND $2 = 'lockdown'),
       no_listings AS (${STOP_LISTINGS})
     UPDATE buzzy_board_sharing SET world_at = NULL,
       business_at = CASE WHEN $2 = 'lockdown' THEN NULL ELSE business_at END,
-      handle = CASE WHEN $2 = 'lockdown' OR business_at IS NULL THEN NULL ELSE handle END, updated_at = now()
+      handle = CASE WHEN $2 = 'lockdown' OR (business_at IS NULL AND NOT EXISTS (SELECT 1 FROM buzzy_board_companies c
+        WHERE c.user_id = buzzy_board_sharing.user_id AND c.session_id = buzzy_board_sharing.session_id)) THEN NULL ELSE handle END, updated_at = now()
     WHERE user_id = $1 AND ($2 = 'lockdown' OR (world_at IS NOT NULL AND EXISTS (SELECT 1 FROM was WHERE mode = 'open')))`,
     [userId, mode],
   );
@@ -226,9 +229,9 @@ export async function setMode(sql: Sql, userId: string, body: unknown, env: Reco
   // again after it wrote (boardSharing.ts, pageShare.ts), so one of the two always sees the other.
   if (mode === "lockdown") {
     await sql.query(
-      `WITH no_links AS (${STOP_LINKS}), no_listings AS (${STOP_LISTINGS})
+      `WITH no_links AS (${STOP_LINKS}), no_companies AS (DELETE FROM buzzy_board_companies WHERE user_id = $1), no_listings AS (${STOP_LISTINGS})
       UPDATE buzzy_board_sharing SET world_at = NULL, business_at = NULL, handle = NULL, updated_at = now()
-      WHERE user_id = $1 AND (world_at IS NOT NULL OR business_at IS NOT NULL)`, [userId]);
+      WHERE user_id = $1 AND (world_at IS NOT NULL OR business_at IS NOT NULL OR handle IS NOT NULL)`, [userId]);
   }
   return reply(200, { ok: true, mode, sharing: false });
 }
@@ -402,12 +405,20 @@ const hasWork = (cards: OpenCard[]) => cards.some((c) => !/^(?:chat|ask|trace)$/
 export interface FileRead { status: number; type: string; filename: string; body: Uint8Array | null; error?: string }
 const noFile = (status = 404, error = "That file isn't shared."): FileRead => ({ status, type: "", filename: "", body: null, error });
 
+/**
+ * One of a person's files as it goes to somebody else: without where, when and with what it was made (plainMedia.ts).
+ * What is left out makes it a file of its own, with a checksum of its own. What may still say where, or isn't what
+ * its label says, stays home; a 3D model goes as it is stored.
+ */
 async function fileRow(sql: Sql, userId: string, id: number) {
   const rows = await sql<{ filename: string; content_type: string | null; body: Buffer | Uint8Array; sha256: string; bytes: number }>`
     SELECT filename, content_type, body, sha256, bytes FROM buzzy_assets WHERE id = ${id} AND user_id = ${userId} LIMIT 1`;
   const r = rows[0];
   if (!r || !SHAREABLE_TYPE.test(typeOf(r.content_type))) return null;
-  return r;
+  const body = new Uint8Array(r.body), clean = plainMedia(body, typeOf(r.content_type))?.body;
+  if (!clean) return PLAIN_TYPE.test(typeOf(r.content_type)) ? null : r;
+  if (clean.byteLength === body.byteLength && Buffer.compare(clean, body) === 0) return r;
+  return { ...r, body: Buffer.from(clean), bytes: clean.byteLength, sha256: createHash("sha256").update(clean).digest("hex") };
 }
 
 /** Copy one of `fromUser`'s files into `toUser`'s account; the same file is kept once. */
@@ -434,7 +445,11 @@ async function sameStoredFile(sql: Sql, owner: string, current: number | undefin
     WHERE current_file.id = ${current} AND current_file.user_id = ${owner}
       AND before_file.id = ${before} AND before_file.user_id = ${builder}
     LIMIT 1`;
-  return rows.length > 0;
+  if (rows.length) return true;
+  // A photo loses where it was taken on its way out (fileRow), and so its checksum: then only what the
+  // owner's file would go out as now says whether it is still the one that was copied.
+  const copy = (await sql<{ sha256: string; content_type: string | null }>`SELECT sha256, content_type FROM buzzy_assets WHERE id = ${before} AND user_id = ${builder} LIMIT 1`)[0];
+  return !!copy && PLAIN_TYPE.test(typeOf(copy.content_type)) && (await fileRow(sql, owner, current))?.sha256 === copy.sha256;
 }
 
 /**
@@ -518,19 +533,27 @@ const inWorld = (s: string) =>
 /** `viewer` is on `owner`'s team now (team.ts: an active member of the account they own). */
 const onTeamOf = (owner: string, viewer: string) =>
   `EXISTS (SELECT 1 FROM buzzy_team_members t WHERE t.owner_user_id = ${owner} AND t.member_user_id = ${viewer} AND t.status = 'active')`;
-/** This board alone is shared with its owner's business, and `viewer` is in it. Never while its owner is in Lockdown. */
+/** `who` is in company `c` now: it is theirs, or they were added and said yes (companyPeople.ts). */
+const isIn = (c: string, who: string) =>
+  `(${c}.user_id = ${who} OR EXISTS (SELECT 1 FROM buzzy_company_people cp WHERE cp.company_id = ${c}.id AND cp.member_user_id = ${who}))`;
+/** The companies this board is shared with that `viewer` is in, and whoever shares it still is too. Another company of theirs counts for nothing. */
+const ofCompanies = (s: string, viewer: string) =>
+  `FROM buzzy_board_companies bc JOIN buzzy_companies co ON co.id = bc.company_id
+    WHERE bc.user_id = ${s}.user_id AND bc.session_id = ${s}.session_id AND ${isIn("co", `${s}.user_id`)} AND ${isIn("co", viewer)}`;
+const inCompany = (s: string, viewer: string) => `EXISTS (SELECT 1 ${ofCompanies(s, viewer)})`;
+/** This board alone is shared with its owner's business or a company they are in, and `viewer` is in it. Never while its owner is in Lockdown. */
 const inBusiness = (s: string, viewer: string) =>
-  `(${s}.business_at IS NOT NULL AND ${s}.handle IS NOT NULL AND ${mayLeave(`${s}.user_id`)} AND ${onTeamOf(`${s}.user_id`, viewer)})`;
+  `(${s}.handle IS NOT NULL AND ${mayLeave(`${s}.user_id`)} AND ((${s}.business_at IS NOT NULL AND ${onTeamOf(`${s}.user_id`, viewer)}) OR ${inCompany(s, viewer)}))`;
 /** May `viewer` see that board of `owner`'s right now, whichever way it is shared? */
 const maySee = (owner: string, board: string, viewer: string) =>
   `(${inOpen(owner)} OR EXISTS (SELECT 1 FROM buzzy_board_sharing s WHERE s.user_id = ${owner} AND s.session_id = ${board} AND (${inWorld("s")} OR ${inBusiness("s", viewer)})))`;
 /**
- * May `viewer` be told whose board it is? People in Open share under their name, and a team knows whose
- * the boards are that are shared with it. A board shared with the world on its own says nobody's name,
- * to somebody on the owner's team as little as to a stranger, also afterwards, on the copies people made.
+ * May `viewer` be told whose board it is? People in Open share under their name, and a team or a company
+ * knows whose the boards are that are shared with it. Nobody else is told, also afterwards, on the copies
+ * people made: not once the owner stopped sharing it, left Open, or deleted the board or the account.
  */
 const mayName = (owner: string, board: string, viewer: string) =>
-  `(${inOpen(owner)} OR NOT EXISTS (SELECT 1 FROM buzzy_board_sharing s WHERE s.user_id = ${owner} AND s.session_id = ${board} AND NOT ${inBusiness("s", viewer)}))`;
+  `(${inOpen(owner)} OR EXISTS (SELECT 1 FROM buzzy_board_sharing s WHERE s.user_id = ${owner} AND s.session_id = ${board} AND ${inBusiness("s", viewer)}))`;
 /** A board shared on its own is a conversation's: once that is gone, so is the sharing. */
 const ofConversation = "JOIN buzzy_sessions c ON c.id = w.session_id AND c.user_id = w.user_id";
 
@@ -584,18 +607,22 @@ async function sharedRows(
 /** In a business people go by their whole name. An email never stands in for one. */
 const ownName = (name: unknown) => { const s = clip(name, 80).trim(); return s && !s.includes("@") ? s : "Someone in your business"; };
 
-/** Boards the people whose team this person is on share with their business, newest first, each under its owner's own name. */
-async function businessRows(sql: Sql, limit: number, viewerId: string): Promise<SharedRow[]> {
+/**
+ * Boards people share with a business or a company this person is in, newest first, each under its owner's own name
+ * and, for a company, with the company's.
+ */
+async function businessRows(sql: Sql, limit: number, viewerId: string): Promise<Array<SharedRow & { company: string | null }>> {
   return await sql.query(`
     SELECT w.user_id, w.session_id, ${briefState("w.state")} AS state, w.rev, w.updated_at, s.handle AS open_handle,
-      u.name
-    FROM buzzy_team_members m
-    JOIN buzzy_board_sharing s ON s.user_id = m.owner_user_id
+      u.name, (SELECT string_agg(DISTINCT co.name, ', ') ${ofCompanies("s", "$2")}) AS company
+    FROM buzzy_board_sharing s
     JOIN buzzy_whiteboards w ON w.user_id = s.user_id AND w.session_id = s.session_id ${ofConversation}
     LEFT JOIN "user" u ON u.id = w.user_id
-    WHERE m.member_user_id = $2 AND m.status = 'active' AND ${inBusiness("s", "$2")} AND w.card_count > 0
+    WHERE s.user_id IN (SELECT owner_user_id FROM buzzy_team_members WHERE member_user_id = $2 AND status = 'active'
+        UNION SELECT b.user_id FROM buzzy_board_companies b JOIN buzzy_companies c ON c.id = b.company_id WHERE ${isIn("c", "$2")})
+      AND s.user_id <> $2 AND ${inBusiness("s", "$2")} AND w.card_count > 0
     ORDER BY w.updated_at DESC
-    LIMIT $1`, [limit, viewerId]) as unknown as SharedRow[];
+    LIMIT $1`, [limit, viewerId]) as unknown as Array<SharedRow & { company: string | null }>;
 }
 
 /** One board by its address, if this person may see it. Anything else reads as not shared. */
@@ -665,7 +692,10 @@ function songOf(cards: OpenCard[], base: string): { song?: { url: string; title:
   return { song: { url: `${base}/files/${c.file}`, title: clip((plain(c) ? "" : FILE_NAME.test(said) ? fileInWords(said) : said) || "A song", 80) } };
 }
 
-/** The people I share a team with: whoever's account I was let into or let into mine, and the others in it. */
+/**
+ * The people I share a team with: whoever's account I was let into or let into mine, and the others in it. Of a company
+ * only its owner and I know of each other: who else is in it is not told to me by where their open boards are listed.
+ */
 async function teamOf(sql: Sql, userId: string): Promise<string[]> {
   const rows = await sql<{ who: string }>`
     WITH mine AS (
@@ -674,7 +704,10 @@ async function teamOf(sql: Sql, userId: string): Promise<string[]> {
     )
     SELECT account AS who FROM mine WHERE account <> ${userId}
     UNION SELECT t.member_user_id FROM buzzy_team_members t JOIN mine ON mine.account = t.owner_user_id
-      WHERE t.status = 'active' AND t.member_user_id IS NOT NULL AND t.member_user_id <> ${userId}`;
+      WHERE t.status = 'active' AND t.member_user_id IS NOT NULL AND t.member_user_id <> ${userId}
+    UNION SELECT p.owner_user_id FROM buzzy_company_people p WHERE p.member_user_id = ${userId} AND p.owner_user_id <> ${userId}
+    UNION SELECT p.member_user_id FROM buzzy_company_people p
+      WHERE p.owner_user_id = ${userId} AND p.member_user_id IS NOT NULL AND p.member_user_id <> ${userId}`;
   return rows.map((r) => r.who);
 }
 
@@ -1109,9 +1142,10 @@ async function accept(sql: Sql, userId: string, id: string): Promise<Reply> {
         const nowText = { title: String(c.title ?? ""), body: String(c.body ?? ""), url: outsideLink(c.url) };
         const ownFile = OWN_FILE.exec(clip(c.url, 2048).trim());
         const currentFile = ownFile ? Number(ownFile[1]) : undefined;
-        const file = await fetchFile(ch.after.file);
         const unchanged = !instruction && nowText.title === ch.before.title && nowText.body === ch.before.body && nowText.url === ch.before.url
           && await sameStoredFile(sql, userId, currentFile, r.from_user_id, ch.before.file);
+        // A picture they didn't touch stays the owner's own, not the copy that went out and came back.
+        const file = unchanged && ch.after.file === ch.before.file ? currentFile : await fetchFile(ch.after.file);
         if (unchanged) {
           c.title = ch.after.title;
           c.body = ch.after.body;
@@ -1453,9 +1487,9 @@ export async function openBoardsRoute(
   if (!gate.ok) return gate.reply;
   const mode = gate.mode;
 
-  const inMyBusiness = (r: SharedRow) => {
+  const inMyBusiness = (r: SharedRow & { company: string | null }) => {
     const open = openStateOf(stateOf(r.state));
-    return hasWork(open.cards) ? [{ ...summaryOf(r, userId, open), owner: ownName(r.name) }] : [];
+    return hasWork(open.cards) ? [{ ...summaryOf(r, userId, open), owner: ownName(r.name), ...(r.company ? { company: clip(r.company, 120) } : {}) }] : [];
   };
   if (parts.length === 0) {
     const bad = want("GET"); if (bad) return bad;

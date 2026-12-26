@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * The new screens of the Hive work (issue #874) in a real browser, one check after another: getting started,
- * the question bar with Privacy and approvals, the Hive page, the privacy notes and the board's Share.
+ * the question bar with Privacy and approvals, the Hive page, the privacy notes, the board's Share, and the people in
+ * a company.
  *
  * Each is a script of its own that can be run alone. This one gives each a time limit, goes on when one
  * fails, and says at the end how every one of them went.
@@ -12,7 +13,7 @@
  *   exit:  0 all passed, 1 one failed, took too long or could not run
  *
  * Four of them answer their own APIs and need nothing but a browser (npx playwright install chromium).
- * probe-privacy-notes and probe-hive-trade start the built app themselves, so `npm run build` comes first.
+ * probe-privacy-notes, probe-company-people and probe-hive-trade start the built app themselves, so `npm run build` comes first.
  */
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
@@ -27,6 +28,7 @@ const PROBES = [
   ["probe-board-share", 300],
   ["probe-hive-page", 480],
   ["probe-privacy-notes", 420],
+  ["probe-company-people", 240],
   // No screen: a whole trade between two people, over HTTP, on the same build.
   ["probe-hive-trade", 200],
   // The same, with one of the two on a computer of their own that reaches the Hive over the network.

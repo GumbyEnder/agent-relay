@@ -160,11 +160,12 @@ async function sharedBoards(sql: Sql, userId: string, everyone: boolean, lockdow
   let cards = 0;
   for (let from = 0; from < MOST_BOARDS && cards < MOST_CARDS; from += 10) {
     const rows = await sql<{ state: unknown; title: string | null; updated_at: unknown; world_at: unknown; business_at: unknown }>`
-      SELECT w.state, c.title, w.updated_at, s.world_at, s.business_at FROM buzzy_whiteboards w
+      SELECT w.state, c.title, w.updated_at, s.world_at, COALESCE(s.business_at, i.at) AS business_at FROM buzzy_whiteboards w
       LEFT JOIN buzzy_sessions c ON c.id = w.session_id AND c.user_id = w.user_id
       LEFT JOIN buzzy_board_sharing s ON s.user_id = w.user_id AND s.session_id = w.session_id AND s.handle IS NOT NULL AND c.id IS NOT NULL
+      LEFT JOIN LATERAL (SELECT min(b.shared_at) AS at FROM buzzy_board_companies b WHERE b.user_id = s.user_id AND b.session_id = s.session_id) i ON true
       WHERE w.user_id = ${userId} AND w.card_count > 0
-        AND (${everyone} OR (s.world_at IS NOT NULL AND NOT ${lockdown}) OR s.business_at IS NOT NULL)
+        AND (${everyone} OR (s.world_at IS NOT NULL AND NOT ${lockdown}) OR s.business_at IS NOT NULL OR i.at IS NOT NULL)
       ORDER BY w.updated_at DESC, w.session_id LIMIT 10 OFFSET ${from}`;
     for (const r of rows) {
       // Exactly what others get to see (openBoards.ts), so a card that stays private is no finding.
@@ -206,6 +207,16 @@ async function sharedDocuments(sql: Sql, userId: string): Promise<Shared[]> {
 
 const SHARE: Finding["link"] = { label: "Open Talk", href: TALK };
 const HOW_TO_STOP = "To stop sharing, open that conversation in Talk and press Share on its board.";
+/** How many people can see something shared with the business, or with a company they are in. */
+async function inside(sql: Sql, userId: string): Promise<number> {
+  return Number((await sql<{ n: number }>`
+    SELECT count(DISTINCT who)::int AS n FROM (
+      SELECT m.member_user_id AS who FROM buzzy_team_members m WHERE m.owner_user_id = ${userId} AND m.status = 'active' AND m.member_user_id <> ${userId}
+        AND EXISTS (SELECT 1 FROM buzzy_board_sharing s WHERE s.user_id = ${userId} AND s.business_at IS NOT NULL AND s.handle IS NOT NULL)
+      UNION SELECT p.member_user_id FROM buzzy_company_people p JOIN buzzy_board_companies b ON b.company_id = p.company_id AND b.user_id = ${userId}
+        WHERE p.member_user_id IS NOT NULL
+      UNION SELECT c.user_id FROM buzzy_companies c JOIN buzzy_board_companies b ON b.company_id = c.id AND b.user_id = ${userId}) x WHERE who <> ${userId}`)[0]?.n ?? 0);
+}
 async function whatOthersSee(sql: Sql, userId: string, now: Date, env: Env): Promise<Finding[]> {
   const here = sharingWorksHere(env);
   const mode = await readMode(sql, userId);
@@ -215,7 +226,7 @@ async function whatOthersSee(sql: Sql, userId: string, now: Date, env: Env): Pro
   const boards = here ? await sharedBoards(sql, userId, mode.sharing, lockdown) : [];
   const links = here ? await sharedLinks(sql, userId) : [];
   const all = [...boards, ...links, ...documents];
-  const team = here && boards.some((b) => b.how === "business") ? await teamOf(sql, userId) : [];
+  const insiders = here && boards.some((b) => b.how === "business") ? await inside(sql, userId) : 0;
   const out: Finding[] = [];
   const say = (id: string, level: Level, title: string, says: string, link = SHARE) => out.push({ id, level, title, says, link });
   /** Where these are changed: a document's links have a place of their own. */
@@ -249,8 +260,8 @@ async function whatOthersSee(sql: Sql, userId: string, now: Date, env: Env): Pro
   const recent = [...links.filter((l) => !old.includes(l) && !l.search), ...(lockdown ? [] : documents)];
   if (recent.length) say("links", "fine", `${count(recent.length, "link")} ${recent.length === 1 ? "is" : "are"} open`, `Anyone with the link can read ${named(recent)}. ${place(recent).says}`, place(recent).link);
   const business = boards.filter((b) => b.how === "business");
-  if (business.length) say("business", "fine", `${count(business.length, "board")} ${business.length === 1 ? "is" : "are"} shared with your business`,
-    `${team.length ? `${count(team.length, "person", "people")} can` : "Nobody is in your business now. Whoever you add later can"} see ${named(business)}. ${HOW_TO_STOP}`);
+  if (business.length) say("business", "fine", `${count(business.length, "board")} ${business.length === 1 ? "is" : "are"} shared with your business or a company you are in`,
+    `${insiders ? `${count(insiders, "person", "people")} can` : "Nobody is in your business now. Whoever you add later can"} see ${insiders && business.length > 1 ? "at least one of " : ""}${named(business)}. ${HOW_TO_STOP}`);
   if (!all.length && !mode.sharing) say("not-shared", "fine", "Nothing of yours is shared", here ? "No board is open to others, and no link is open." : "No link to a document is open.", place(all).link);
   return out;
 }

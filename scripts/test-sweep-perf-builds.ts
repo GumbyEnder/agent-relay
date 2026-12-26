@@ -12,6 +12,9 @@ await db.exec(`
   CREATE TABLE buzzy_board_changes (id text, build_id text, status text, summary text, updated_at timestamptz);
   CREATE TABLE buzzy_board_sharing (user_id text, session_id text, world_at timestamptz, business_at timestamptz, handle text);
   CREATE TABLE buzzy_team_members (owner_user_id text, member_user_id text, status text);
+  CREATE TABLE buzzy_board_companies (user_id text, session_id text, company_id text);
+  CREATE TABLE buzzy_company_people (company_id text, owner_user_id text, member_user_id text);
+  CREATE TABLE buzzy_companies (id text, user_id text, name text);
   CREATE TABLE buzzy_whiteboards (user_id text, session_id text, state jsonb, updated_at timestamptz);
   INSERT INTO "user" VALUES ('owner', 'Owner Name');
   INSERT INTO buzzy_privacy_mode VALUES ('owner', 'open', '2020-01-01', 'oh_0');

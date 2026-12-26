@@ -11,7 +11,7 @@ import type { Sql } from "@/lib/db";
 /** The `code` of every refusal that is Lockdown's doing. */
 export const LOCKDOWN_CODE = "lockdown";
 /** Where a person changes the mode, for the end of a refusal. */
-export const LOCKDOWN_WHERE = "The privacy button on the Talk bar switches it back.";
+export const LOCKDOWN_WHERE = "Settings (the gear) switches it back.";
 
 const MISSING_TABLE = "42P01";
 

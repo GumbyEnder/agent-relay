@@ -226,8 +226,10 @@ if (ORIGIN) {
       for (const mode of ["advocate", "lockdown", "open"]) {
         const label = `real page, ${where}, ${theme}`;
         // choose the mode the way a person does: open the picker, press the mode
+        // (in Settings, behind the gear, since 24 December 2026)
         await lp.mouse.move(5, 5);
-        if (await lp.locator("#privacyPop.hidden").count()) await lp.locator("#privacyBtn").click();
+        if (!(await lp.locator("#bzSettings").isVisible())) await lp.locator("#bzGear").click();
+        if (await lp.locator("#privacyPop.hidden").count()) await lp.locator("#bzSettings #privacyBtn").click();
         // the button, not the switch (it carries the chosen mode too, so Advocate, everyone's
         // starting mode, would match both)
         await lp.locator(`#privacyPop button[data-mode="${mode}"]`).click();
@@ -247,16 +249,9 @@ if (ORIGIN) {
         await lp.locator("#privacyBtn").hover();
         c = await live(theme, where);
         note(label, mode, "button under the pointer", family(c.btnColor), want);
-        // minimised: the pill
-        await lp.mouse.move(5, 5);
-        await lp.locator("#privacyBtn").click();
-        await lp.locator("#privacyMin").click();
-        await lp.waitForTimeout(200);
-        c = await live(theme, where);
-        note(label, mode, "pill's line", family(c.chipLine, true), want);
-        note(label, mode, "pill's words", family(c.chipText), want);
+        await lp.mouse.move(5, 5);   // in Settings there is nothing to minimise, so no pill
         if (process.env.BZ_SHOT && theme === "dark" && where === "Talk" && mode === "open") {
-          await lp.screenshot({ path: path.join(process.env.BZ_SHOT, "real-talk-open-pill.png"), clip: { x: 0, y: 0, width: 1366, height: 520 } });
+          await lp.screenshot({ path: path.join(process.env.BZ_SHOT, "real-talk-open.png"), clip: { x: 0, y: 0, width: 1366, height: 520 } });
         }
         // (the next mode opens the picker again from the button)
       }

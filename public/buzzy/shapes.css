@@ -183,7 +183,7 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   /* rows and cards */
   .sheet, .ob-item, .rw-item, .bz-result, .bz-expert, .expert-card, .fw-card, .fw-tile, .jobcard, .docfolder, .ao-item, .pal-item, .issue,
   .card, .stat, .dl-card, .bk-preview, .bzc, .bzb-top, .bzb-tree, .bzb-ex, .fact, .obd-card, .obd-cardview, .obd-banner,
-  .expert-detail, .docitem, .docviewer, .preview, .col, .job, .panel, .report, .ask, .sh-card, .sh-members, .sh-warning, .pshare-block,
+  .bz-co-card-inner, .expert-detail, .docitem, .docviewer, .preview, .col, .job, .panel, .report, .ask, .sh-card, .sh-members, .sh-warning, .pshare-block,
   .bzb-sub-folder, .bzb-item, .bzb-msg, .wb-hist-row, .wb-sell-opt, .wb-nres, .wb-nw-files,
   /* a conversation, and what comes up in it */
   .bubble, .talk-ws-thread:not(.wb-side-slot *), .session-card, .bz-job, .bz-talk, .bz-digest, .file-card, .follow-through-card, .brief-bar, #paperPanel,
@@ -191,7 +191,7 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   .bzcm-about, .bzcm-proj, .bzcm-card, .bzcm-slice, .bzcm-words, .bzcm-ask, .bzcm-budget, .bzcm-talk-card,
   /* windows */
   .bz-modal, .bz-results, .bz-reader, .hero-more-menu, .wb-nwin, .wb-side, #result, #canvasPanel, #transformPanel,
-  #bzFeedback, #bzSettings, .privacy-pop, .pshare-box, .obd-dlg, .ob-dialog-box, .insp-dialog, .sh-dialog, .mp-box,
+  #bzFeedback, #bzSettings, #bzCoWindow, .privacy-pop, .pshare-box, .obd-dlg, .ob-dialog-box, .insp-dialog, .sh-dialog, .mp-box,
   .bzb-box, .bzag-box, .wb-fly, .wb-menu, .wb-sellpanel, .talk-more-panel, .account-menu, .bz-more-menu, dialog,
   /* what floats over a board */
   .wb-toolbar, .wb-zoom, .wb-keylist, .wb-history, .wb-editor, .wb-sketchbar, .wb-buildbar, .wb-attach, .wb-areabar, .wb-area-bar, .wb-fpad,

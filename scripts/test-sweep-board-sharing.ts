@@ -39,9 +39,10 @@ await member("tm_cat", "cat", "invited");
 await member("tm_dan", "dan", "revoked");
 
 let sha = 0;
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");   // one pixel: only a real picture is passed on
 const picture = async (u: string) => Number((await sql<{ id: number }>`
   INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, content_type, bytes, body)
-  VALUES (${u}, ${"sha" + ++sha}, 'cake.png', 'cake.png', 'image/png', 4, ${Buffer.from([1, 2, 3, 4])}) RETURNING id`)[0]!.id);
+  VALUES (${u}, ${"sha" + ++sha}, 'cake.png', 'cake.png', 'image/png', ${PNG.length}, ${PNG}) RETURNING id`)[0]!.id);
 const conversation = (id: string, u: string, title: string) => sql`INSERT INTO buzzy_sessions (id, user_id, title) VALUES (${id}, ${u}, ${title})`;
 const card = (id: string, more: Json = {}) => ({ id, kind: "note", title: id, body: "", url: "", x: 0, y: 0, ...more });
 const put = async (u: string, id: string, cards: Json[]) => {
@@ -98,7 +99,7 @@ await sql`UPDATE buzzy_team_members SET status = 'revoked' WHERE id = 'tm_ben'`;
 check("out of the business means out, at once", !(await listed("ben", "business")).length && (await looks("ben", bens[0]!)) === 404 && (await file("ben", bens[0]!.handle, "s_cake", pic)).status === 404);
 await sql`UPDATE buzzy_team_members SET status = 'active' WHERE id = 'tm_ben'`;
 check("the other board of hers is still private", (await boards("ben", "GET", `${bens[0]!.handle}/s_shed`)).status === 404);
-check("nobody in Eve's business: it says so", /Nobody is in your business/.test((await (async () => { await conversation("s_eve", "eve", "E"); await put("eve", "s_eve", [card("e")]); return share("eve", "PUT", "s_eve", { business: true, confirm: true }); })()).body.error));
+check("nobody on Eve's team: it says so", /Nobody is on your team/.test((await (async () => { await conversation("s_eve", "eve", "E"); await put("eve", "s_eve", [card("e")]); return share("eve", "PUT", "s_eve", { business: true, confirm: true }); })()).body.error));
 
 // ── the world ──
 r = await share("ana", "PUT", "s_cake", { world: true, confirm: true });
@@ -153,6 +154,19 @@ check("gone for Ben too", !(await listed("ben", "business")).length && (await lo
 await share("ana", "PUT", "s_cake", { world: true, confirm: true });
 const again = (await listed("eve")).find((b) => b.board === "s_cake")!;
 check("shared again it has a new handle, and the old one stays dead", again.handle !== cake.handle && (await looks("eve", cake)) === 404 && (await looks("eve", again)) === 200);
+
+// ── deleted, it says as little as before ──
+{
+  const { deleteConversation } = await import("../src/lib/buzzy/deleteConversation");
+  await conversation("s_gone", "ana", "Gone soon");
+  await put("ana", "s_gone", [card("gone", { title: "A board for the world" })]);
+  await share("ana", "PUT", "s_gone", { world: true, confirm: true });
+  const there = (await listed("eve")).find((b) => b.board === "s_gone")!;
+  await boards("eve", "POST", `${there.handle}/s_gone/build`);
+  await deleteConversation(sql, "ana", "s_gone");
+  const kept = (await boards("eve", "GET", "builds")).body.builds as Json[];
+  check("deleting a board shared with the world doesn't tell whose it was", kept.length === 2 && !/Ana|Maker/.test(JSON.stringify(kept)), kept);
+}
 
 // ── a link ──
 const link = async (u: string, board: string) => pageShareRoute(sql, u, "POST", "", new URLSearchParams(), { board, confirm: true }, {}) as Promise<{ status: number; body: Json }>;

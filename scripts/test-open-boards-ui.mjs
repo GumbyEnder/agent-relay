@@ -251,7 +251,7 @@ routes["GET /api/buzzy/open-boards/opportunities"] = { ok: true, mode: "advocate
 win.bzPrivacy = () => "advocate";
 const empty = await open();
 ok(textOf(empty.top).replace(/[ |]/g, "") === "", "nothing waits for an answer: nothing above the panels");
-ok(/You're not in a team yet\./.test(empty.text("team")) && !empty.cards("team").length, "From your team says you are not in a team");
+ok(/You're not in a company with anyone yet\./.test(empty.text("team")) && !empty.cards("team").length, "From your team says you are not in a company with anyone");
 ok(empty.cards("history").length > 0 && empty.cards("history").every((c) => c.attrs["data-kind"] === "idea"), "From your history starts you off with ideas");
 ok(/Nothing[^|]* yet\./.test(empty.text("community")) && !/looks here/.test(empty.text("community")) && !/People share these/.test(empty.text("community")), "an empty community says so in a few words");
 empty.destroy();

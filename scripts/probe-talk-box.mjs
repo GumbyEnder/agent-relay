@@ -245,14 +245,14 @@ for (const [where, size] of [["desktop", { width: 1366, height: 800 }], ["phone"
   const { context, page, errors } = await open(size);
   const rest = await geometry(page);
   const order = await page.evaluate(() => [...document.querySelectorAll(".talk-extras button")].filter((b) => b.offsetWidth).map((b) => b.id || b.className));
-  check(`${where}: the clip, See board, privacy, in that order`, order.join(" ") === "paperToggle ob-see-board privacyBtn", order.join(" "));
+  check(`${where}: the clip, See board, Share board, in that order`, order.slice(-3).join(" ") === "paperToggle ob-see-board talkShare", order.join(" "));
   await page.click("#chatInput");
   await page.waitForTimeout(900);
   const g = await geometry(page);
   check(`${where}: a press in the box opens it to two lines`, g.input.h >= rest.input.h + 14, `${rest.input.h} -> ${g.input.h}`);
   const row = await page.evaluate(() => {
     const box = document.querySelector(".talk-field").getBoundingClientRect();
-    return [...document.querySelectorAll("#paperToggle, .ob-see-board, #privacyBtn, #obBoard .wb-tools .wb-btn")].filter((b) => b.offsetWidth)
+    return [...document.querySelectorAll("#paperToggle, .ob-see-board, #talkShare, #obBoard .wb-tools .wb-btn")].filter((b) => b.offsetWidth)
       .map((b) => { const r = b.getBoundingClientRect(); return { name: b.id || b.className, h: Math.round(r.height), under: r.top >= box.bottom - 1 }; });
   });
   check(`${where}: every other button is under it, and all are one height`, row.length >= 3 && row.every((b) => b.under && b.h === (where === "phone" ? 44 : BUTTON)), JSON.stringify(row));

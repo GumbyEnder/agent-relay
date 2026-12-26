@@ -208,13 +208,14 @@ async function run(base, closed) {
     assert.equal(await page.locator("#obStart #privacyBtn").count(), 1);
     assert.equal(await page.locator("#obStart .talk-extras > #paperToggle").count(), 1, "the clip is back in the bar");
     assert.equal(await page.locator("#obStart .talk-extras > #liveBtn").count(), 1, "and so is Live");
-    await page.locator("#privacyBtn").click();
-    await page.locator('#privacyPop [data-mode="open"]').click();
-    assert.ok(await page.locator("#privacyConfirm").isVisible());
+    // Since 24 December 2026 the Talk bar has Share board where the privacy button was; the main setting is in
+    // Settings (nav.js moves its button into the gear).
+    assert.equal(await page.locator("#privacyBtn").isVisible(), false);
+    await page.locator("#talkShare").click();
+    assert.equal(await page.locator(".bsh-box").count(), 1, "Share board opens this board's Share window");
     await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
+    assert.equal(await page.locator(".bsh-box").count(), 0);
     assert.equal(await page.evaluate(() => window.bzPrivacy()), "advocate");
-    assert.ok(await page.locator("#privacyBtn").evaluate(el => document.activeElement === el));
     assert.equal(await input.inputValue(), "A message");
     await page.locator(".ob-see-board").click();
     assert.equal(await page.locator("#obBoard .wb-near > #paperToggle").count(), 1);
