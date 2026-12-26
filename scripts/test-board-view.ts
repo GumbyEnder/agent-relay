@@ -254,7 +254,7 @@ console.log("\nThe page sends it, the turn reads it once");
 
 ok("the Talk page sends the view with each turn, frozen as speech starts", () => {
   const talk = readFileSync("public/buzzy/talk.html", "utf8");
-  const sendAt = talk.indexOf("async function sendChatMessage()");
+  const sendAt = talk.indexOf("async function sendChatMessage(spoken)");
   const takeAt = talk.indexOf("const boardView = bzTakeView();", sendAt);
   truthy(sendAt > 0 && takeAt > sendAt && takeAt < talk.indexOf("ensureChatSession()", sendAt) && takeAt < talk.indexOf("__bzTurnStart", sendAt),
     "taken first as the turn is sent, before sending changes the board");
@@ -262,6 +262,7 @@ ok("the Talk page sends the view with each turn, frozen as speech starts", () =>
   truthy(/if \(rms > 0\.02\) \{ if \(!speechSeen\) bzSpeechHeard\(\);/.test(talk), "the recorder lane marks the first loud frame");
   truthy(/if \(rms > 0\.02\) \{ if \(!capState\.speechSeen\) bzSpeechHeard\(\);/.test(talk), "the recogniser lane's clip too");
   truthy(/voice\.firstInterimAt = performance\.now\(\);\s*bzSpeechHeard\(\);/.test(talk), "and the recogniser's first words");
+  truthy(/began: function \(\) \{ bzFreezeView\(\); \}/.test(talk), "Live voice takes it as they begin to speak");
   // BZ024 keeps late words with their original draft. Exercise the actual
   // handlers: only words owned by the current draft may freeze its board view.
   const extract = (name: string) => {
