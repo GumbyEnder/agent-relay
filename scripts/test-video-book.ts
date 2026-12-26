@@ -1589,7 +1589,7 @@ row = (await job.getBook(sql, started.id))!;
   ok("a picture with a clear mistake is made once more, told what was wrong, and the second one is used", milo.length === 1 && kite.data.remade === 2 && kite.data.log.some((l) => /third arm.*made it again/.test(l.text)), { again: milo.length, remade: kite.data.remade, log: kite.data.log.map((l) => l.text) });
   ok("every picture is counted, the second tries too", kite.data.spend.pictures === mine.length, { spend: kite.data.spend.pictures, made: mine.length });
   const tl = VB.buildTimeline(kite.id, kite.data);
-  ok("the camera is told which pictures have a face, for how long, and never only slides past one", tl.shots.every((s) => s.move.face === true && Number(s.move.seconds) > 3 && s.move.type !== "pan"), tl.shots.map((s) => s.move));
+  ok("the camera is told which pictures have a face, for how long, and never only slides past one", tl.shots.every((s, i) => Number(s.move.seconds) > 3 && (shots[i]!.size === "detail" ? s.move.face === false : s.move.face === true && s.move.type !== "pan")), tl.shots.map((s) => s.move));
 }
 
 // A thrown vision lookup releases its reservation unless the provider already answered.

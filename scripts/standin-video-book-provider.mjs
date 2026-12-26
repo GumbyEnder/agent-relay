@@ -134,8 +134,8 @@ const KITE_PLAN = {
   brief: { title: "The Kite on the Hill", subtitle: "", audience: "everyone", purpose: "", minutes: 1, language: "English", source: { kind: "original", name: "" } },
   pillars: { brand: "", palette: ["red", "green"], look: "realistic cinematic photographs", feel: "warm", emotion: "joy", writing: "plain words", music: "acoustic guitar", era: "today, a green hill", rules: [] },
   cast: [
-    { id: "dora", name: "Dora", kind: "person", look: "a girl of about 12, red coat, brown braid", head: "freckles, brown eyes", speaks: true, gender: "female", age: "12", direction: "bright" },
-    { id: "milo", name: "Milo", kind: "person", look: "a boy of about 10, green jacket, short black hair", head: "round face", speaks: true, gender: "male", age: "10", direction: "shy" },
+    { id: "dora", name: "Dora", kind: "person", look: "a girl of about 12, red coat, brown braid", head: "freckles, brown eyes", speaks: false, gender: "female", age: "12" },
+    { id: "milo", name: "Milo", kind: "person", look: "a boy of about 10, green jacket, short black hair", head: "round face", speaks: false, gender: "male", age: "10" },
   ],
   scenes: [{ title: "The kite", summary: "Dora and Milo fly a kite.", emotion: "joy", cast: ["dora", "milo"] }],
   questions: [], research: [],
