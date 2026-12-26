@@ -556,14 +556,19 @@ function fitsWithLess(row: BookRow): boolean {
   return row.data.brief.format === "audiobook" ? budgetOf(row).left >= room.words : room.can >= room.need * 0.6;
 }
 
-/** Is this picture left out to stay within the price? A second look at the same moment goes first, then every other one: the picture before it stays up. */
-function leaveOut(row: BookRow, sc: Scene, i: number): boolean {
+/**
+ * Is this picture left out to stay within the price? A second look at the same moment goes first; then a few others,
+ * spread evenly over what is still to come, never two in a row: the picture before it stays up.
+ */
+function leaveOut(row: BookRow, shot: Shot): boolean {
   if (row.budget_cents == null) return false;
-  const { need, can } = roomLeft(row);
+  const { need, can } = roomLeft(row), all = row.data.scenes.flatMap((s) => s.shots);
   if (need <= can) return false;
-  if (can < 1 || sc.shots[i]!.closer) return true;
-  const closers = row.data.scenes.flatMap((s) => s.shots).filter((s) => s.closer && !s.picture && !s.failed).length;
-  return need - can > closers && Boolean(sc.shots[i - 1]?.picture);
+  if (can < 1 || shot.closer) return true;
+  const short = need - can - all.filter((s) => s.closer && !s.picture && !s.failed).length;
+  let since = 0;   // pictures in a row up to here
+  for (let k = all.indexOf(shot) - 1; k >= 0 && all[k]!.picture; k--) since++;
+  return short > 0 && since >= Math.max(1, Math.floor(need / (short + 1)));
 }
 
 /** Quote the same proposed fit to the chat and to the durable job, without making a provider call. */
@@ -733,6 +738,8 @@ export async function noteFromPerson(sql: Sql, row: BookRow, words: string): Pro
       if (explicitResume) {
         delete row.data.providerFailure;
         delete row.data.pictureFailures;
+        delete row.data.picturesRefused;
+        delete row.data.clipsLost;
       }
       row.status = "running";
       row.held_for = null;
@@ -874,14 +881,15 @@ function pictureFailed(row: BookRow, context: string, cause: unknown, canMiss = 
   log(row.data, context + " (" + message + ")" + (frames.length ? "; " + frames.join("; ") : "") + ".");
   const failures = row.data.pictureFailures ?? 0, refused = cause instanceof FailedPictureAttempt && cause.refused;
   if (failures >= 2 && (refused || !canMiss || failures > 2)) {
-    const again = failures < (refused ? REFUSED_LIMIT : UNUSABLE_LIMIT);
+    if (refused) { row.data.picturesRefused = (row.data.picturesRefused ?? 0) + 1; row.data.pictureFailures = 2; }
+    const again = refused ? row.data.picturesRefused! < REFUSED_LIMIT : failures < UNUSABLE_LIMIT;
     throw new Hold("provider", again ? REFUSED_RETRY_MS : 0, again ? PICTURE_WAIT : PICTURE_PAUSE);
   }
   return message;
 }
 
 class Hold extends Error {
-  constructor(public why: HeldFor, public resumeInMs = 0, message = "", public maker?: ProviderMaker) {
+  constructor(public why: HeldFor, public resumeInMs = 0, message = "", public maker?: ProviderMaker, public free = false) {
     super(message || why);
   }
 }
@@ -921,7 +929,7 @@ async function attemptStep(sql: Sql, row: BookRow, step = oneStep): Promise<bool
     return drawn;
   } catch (e) {
     if (!(e instanceof Hold)) throw e;
-    applyHold(row, e, Date.now(), JSON.stringify(row.data.spend) !== before);
+    applyHold(row, e, Date.now(), !e.free && JSON.stringify(row.data.spend) !== before);
     return true;
   }
 }
@@ -1999,8 +2007,8 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
     const i = sc.shots.findIndex((s) => !s.picture && !s.failed);
     if (i >= 0) {
       const shot = sc.shots[i]!;
-      if (leaveOut(row, sc, i)) {
-        sc.shots.splice(i, 1);
+      if (leaveOut(row, shot)) {
+        shot.failed = "left out to stay within your price";
         log(d, `Scene ${sc.n}: one picture less, to stay within your price.`);
         return true;
       }
@@ -2119,7 +2127,7 @@ async function moveShots(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
       d.spend.clipSeconds -= seconds;
       delete s.clip;
       await mergeAndSave(sql, row);
-      throw new Hold("provider", REFUSED_RETRY_MS, `${asked.error} I'll try again by myself in 10 minutes.`, "video");
+      throw new Hold("provider", REFUSED_RETRY_MS, `${asked.error} I'll try again by myself in 10 minutes.`, "video", true);
     }
     d.spend.clipSeconds += asked.seconds - seconds;
     s.clip = { of: s.picture.assetId, seconds: asked.seconds, job: asked.providerId };

@@ -1306,7 +1306,8 @@ row = (await job.getBook(sql, started.id))!;
   // A maker that turns orders away costs nothing: the book goes on trying by itself for half a day. Tries that were
   // paid for and gave nothing stop it after six.
   const failing = async (paid: boolean, most: number) => {
-    let row = local(), named = true, waits: number[] = [];
+    const waits: number[] = [];
+    let row = local(), named = true;
     for (let i = 1; i <= most && row.status !== "failed"; i++) {
       await job.__test.attemptStep(sql, row, async () => { if (paid) row.data.spend.planningCalls++; throw job.__test.providerHold("writing"); });
       if (row.status !== "held") break;

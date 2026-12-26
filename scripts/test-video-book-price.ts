@@ -234,9 +234,11 @@ const watch = async (id: string, seconds = 90) => {
     const row = await watch(long.id), timeline = VB.buildTimeline(row.id, row.data);
     return { row, need, cents, timeline, made: row.data.scenes.reduce((n, x) => n + x.shots.filter((y) => y.picture).length, 0) };
   };
+  /** 1 for a picture that was made, 0 for one that wasn't, in the order of the film. */
+  const row01 = (row: typeof long) => row.data.scenes.flatMap((x) => x.shots).map((x) => (x.picture ? 1 : 0)).join("");
   const tight = await again(0.8);
   ok(`a plan over its price is made whole, with ${tight.made} of ${tight.need} pictures, and never stops for money`, tight.row.status === "done" && tight.timeline.complete && tight.timeline.voice.length === voices && tight.made < tight.need && tight.made >= Math.floor(tight.need * 0.7) && VB.spentDollars(tight.row.data.spend) * 100 <= tight.cents, { status: tight.row.status, held: tight.row.held_for, made: tight.made, need: tight.need, cents: tight.cents, spent: VB.spentDollars(tight.row.data.spend), log: tight.row.data.log.slice(-4) });
-  ok("a picture that is left out is covered by the one before it, never two in a row", tight.timeline.shots.every((x, i, all) => i === all.length - 1 || x.end >= all[i + 1]!.start) && !tight.row.data.scenes.some((x) => x.shots.length && !x.shots[0]!.picture), tight.timeline.shots.map((x) => [x.scene, x.start, x.end]));
+  ok("a picture that is left out is covered by the one before it, never two in a row", tight.timeline.shots.every((x, i, all) => i === all.length - 1 || x.end >= all[i + 1]!.start) && /^1(?:1|0(?=1))*$/.test(row01(tight.row)), row01(tight.row));
   const poor = await again(0.3);
   ok("far too little money still asks before it makes a poor book", poor.row.status === "held" && poor.row.held_for === "budget", [poor.row.status, poor.row.held_for, poor.made]);
 }

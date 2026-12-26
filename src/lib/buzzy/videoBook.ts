@@ -700,6 +700,8 @@ export interface BookData {
   /** Persisted across worker retries/restarts; absent on older rows. */
   /** Consecutive unsuccessful image attempts; only a good picture or explicit resume clears them. */
   pictureFailures?: number;
+  /** Rounds in which the picture maker turned the orders away; those cost nothing. */
+  picturesRefused?: number;
   /** Pictures made a second time because the first had a clear mistake (at most a quarter of them). */
   remade?: number;
   /** New books stop after PREVIEW_SCENES scenes until the person has seen some and says go on
