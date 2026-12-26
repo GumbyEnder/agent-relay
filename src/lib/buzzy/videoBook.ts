@@ -1051,7 +1051,7 @@ export function voiceCollisions(byId: Record<string, string>, narrator: string):
  * the Bible productions (four views and a head close-up, critiqued until right) and the December 2026
  * practice (one hero, the same single character in every panel, locked colours, nothing in the hands).
  */
-const PAINTED = /\b(?:paint\w*|oils? on \w+|in oils?|frescoe?s?|tempera|gouache|ink (?:wash|drawing)s?|charcoal|manga|illustrat\w*|cartoon\w*|anime|animated|animation|drawn|drawings?|sketch\w*|watercolou?rs?|comics?|storybook|tapestry|stained[- ]glass|mosaic|3-?d|cgi|clay\w*|pixel\w*|engraving\w*|woodcut\w*|puppets?|lego)\b/i;
+const PAINTED = /\b(?:paint\w*|oils?[- ]on[- ]\w+|in oils?|oil (?:portrait|panel|sketch|stud)\w*|frescoe?s?|murals?|tempera|gouache|etchings?|in (?:pastels|charcoal|ink)|(?:pastel|charcoal|ink|pencil|crayon) (?:wash|drawing|sketch|portrait|illustration|style|art)\w*|manga|illustrat\w*|cartoon\w*|anime|animated|animation|drawn|drawings?|sketch\w*|watercolou?rs?|comics?|storybook|tapestry|stained[- ]glass|mosaic|3-?d|cgi|clay\w*|pixel\w*|engraving\w*|woodcut\w*|puppets?|lego)\b/i;
 /** What a look asks for, with what it rules out taken away ("like a real film, not oil paintings"). */
 const wantedLook = (look: string) => String(look ?? "").replace(/\b(?:not|never|no|without|isn['’]t|instead of|rather than)\b[^.,;]*/gi, " ");
 /** Does this look (or do these words) ask for something painted, drawn or modelled? */

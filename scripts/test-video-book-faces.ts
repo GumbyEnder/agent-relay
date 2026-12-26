@@ -54,7 +54,7 @@ console.log("in and out of faces:");
   }
   let bad = 0, cut = 0, fast = 0, soft = 0;
   for (let i = 0; i < 400; i++) {
-    const type = i % 2 ? "push" : "pull", h = 0.05 + (i % 23) / 26, seconds = 4.5 + (i % 10) / 2;
+    const type = i % 2 ? "push" : "pull", h = 0.05 + (i % 23) / 24.5, seconds = 4.5 + (i % 10) / 2;
     const x = 0.12 + ((i * 37) % 76) / 100, y = 0.16 + ((i * 53) % 55) / 100;
     const m = move(type, h, seconds, x, y);
     if (!Motion.isOneWay(m, W, H, 1920, 1080, 60)) bad++;
@@ -142,7 +142,8 @@ console.log("the look nobody asked to change:");
   ok("Scripture: a guess of oil paintings becomes real photographs", job.settledLook("classical biblical oil paintings", ask, true) === VB.PHOTO_LOOK);
   ok("their own words win", job.settledLook("storybook watercolour", `${ask} In watercolour, please.`, true) === "storybook watercolour" && job.settledLook("bright cartoon", "Ruth 1 for kids", true) === "bright cartoon");
   ok("other books keep the guess", job.settledLook("storybook watercolour", "a video book about a brave snail", false) === "storybook watercolour");
-  ok("oil on canvas, fresco and tempera are paintings; an oil lamp is not", ["classical oil on canvas", "a fresco", "egg tempera"].every(VB.paintedLook) && !VB.paintedLook("realistic film, light of an oil lamp"));
+  ok("oil on canvas, fresco and tempera are paintings; an oil lamp is not", ["classical oil on canvas", "Renaissance oil-on-canvas", "classical oil portraits", "a fresco", "egg tempera", "in pastels", "charcoal drawing"].every(VB.paintedLook)
+    && !["realistic film, light of an oil lamp", "realistic cinematic photographs, charcoal shadows", "photographs in pastel colours"].some(VB.paintedLook));
   ok('"like a real film, not oil paintings" is a photograph', VB.photoLook("realistic cinematic, like a real film, not oil paintings") && !VB.paintedLook("a real film instead of illustrations") && VB.paintedLook("classical oil paintings"));
   ok("a length is said the way people say it", VB.lengthWords(0.8333333333333334) === "50 seconds" && VB.lengthWords(1.5) === "1 minute 30 seconds" && VB.lengthWords(12) === "12 minutes", VB.lengthWords(0.8333333333333334));
 }
@@ -174,6 +175,7 @@ console.log("as loud at the end as at the start:");
   ok(`a loud word is held under −1.9 dB (${peak.toFixed(3)}) and the rest stays as loud as it was meant to be`, peak <= 0.8001 && Math.abs(loud(out.subarray(0, 12_000)) / loud(speech.subarray(0, 12_000)) - 1.8) < 0.01);
   ok('"Ruth 1:14-18" is saved as "Ruth 1.14-18", not "Ruth 114-18"', Book.filename({ title: "Ruth 1:14-18 — Whither Thou Goest" }) === "Ruth 1.14-18 - Whither Thou Goest", Book.filename({ title: "Ruth 1:14-18 — Whither Thou Goest" }));
   ok("…with the long dash of a printed reference too", Book.filename({ title: "Ruth 1:14–18" }) === "Ruth 1.14-18", Book.filename({ title: "Ruth 1:14–18" }));
+  ok("…and with a minus sign", Book.filename({ title: "Ruth 1:14\u221218" }) === "Ruth 1.14-18", Book.filename({ title: "Ruth 1:14\u221218" }));
   ok("a name of only signs still has a name", Book.filename({ title: "…!?" }) === "Video book" && Book.filename({ title: "Dr. Who? No. 5" }) === "Dr Who No 5", Book.filename({ title: "Dr. Who? No. 5" }));
 }
 
@@ -181,8 +183,8 @@ console.log("as loud at the end as at the start:");
 console.log("changes are answered from the record, questions by the model:");
 {
   const { asksSomething } = await import("../src/lib/buzzy/videoBookTurn");
-  const changes = ["Make Ruth older", "Make Ruth older, ok?", "Can you make Naomi's dress green?", "Use the realistic cinematic look, like a real film, not oil paintings.", "Ruth's character sheet looks like a drawing. Make her sheet again as a real photograph.", "it's for children", "Do the voices again", "please redo scene 2"];
-  const questions = ["What does it cost so far?", "Is Ruth in the sheet", "Can you tell me how long it will be?", "how many scenes are there", "Did you use my colours?", "Do you have the music yet?"];
+  const changes = ["Make Ruth older", "Make Ruth older, ok?", "Can you make Naomi's dress green?", "Use the realistic cinematic look, like a real film, not oil paintings.", "Ruth's character sheet looks like a drawing. Make her sheet again as a real photograph.", "it's for children", "Do the voices again", "please redo scene 2", "Give Ruth a red dress", "Let Naomi cry at the end"];
+  const questions = ["What does it cost so far?", "Is Ruth in the sheet", "Can you tell me how long it will be?", "how many scenes are there", "Did you use my colours?", "Do you have the music yet?", "Give me a summary of the book", "Let me know how many scenes there are"];
   ok("changes", changes.every((m) => !asksSomething(m)), changes.filter(asksSomething));
   ok("questions", questions.every(asksSomething), questions.filter((m) => !asksSomething(m)));
 }

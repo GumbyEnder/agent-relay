@@ -271,7 +271,8 @@ const FOR_CHILDREN = /\b(?:kids?|child(?:ren)?|toddlers?|sunday school|preschool
  * The look of a book of Scripture is the person's own words, else realistic: a guess never turns it into
  * paintings (the owner's production rule, "realistic, high-resolution, cinematic photo look"; on 25
  * December 2026 a plain "audiobook of Ruth 1" came back as "classical biblical oil paintings").
- * `said` is everything the person has said about the book.
+ * `said` is everything the person has said about the book. A book for children keeps an illustrated guess:
+ * "Let's say it's for children, then it should absorb a childlike feel" (docs/decisions/a-video-book-from-an-idea.md).
  */
 export function settledLook(guess: string, said: string, scripture: boolean): string {
   if (!guess.trim()) return PHOTO_LOOK;
@@ -1353,7 +1354,8 @@ function jpegSize(b: Buffer): { w: number; h: number } | null {
 }
 
 /** Keep a made file in the person's Library, filed under the book, joined to its conversation. */
-async function keepFile(sql: Sql, row: BookRow, bytes: Buffer, name: string, contentType: string): Promise<{ assetId: number; url: string }> {
+async function keepFile(sql: Sql, row: BookRow, bytes: Buffer, called: string, contentType: string): Promise<{ assetId: number; url: string }> {
+  const name = called.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();   // it can be saved on any computer
   const folder = `Video books/${row.data.brief.title.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80) || row.id}`;
   const rel = `${folder}/${name}`.slice(0, 400);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -2126,7 +2128,7 @@ async function foldInbox(row: BookRow): Promise<void> {
         if (explicitBookMusic(String(pl[k]), true) !== false) d.pillars.music = bookMusicWorld(String(pl[k]).slice(0, 300));
       } else if (k === "look") {
         // The look follows their words too: a model that rewrites the pillars can't paint Scripture on its own.
-        d.pillars.look = settledLook(String(pl.look).slice(0, 300), [d.brief.idea, ...(d.inboxApplied ?? []), ...notes.map((n) => n.words)].join(" . "), bibleRef(d.brief.source.name) != null);
+        d.pillars.look = settledLook(String(pl.look).slice(0, 300), [d.brief.idea, d.pillars.look, ...(d.inboxApplied ?? []), ...notes.map((n) => n.words)].join(" . "), bibleRef(d.brief.source.name) != null);
         // Their new look is painted: the rule that every picture is a photograph goes with the old one.
         if (paintedLook(d.pillars.look)) d.pillars.rules = d.pillars.rules.filter((r) => r !== PHOTO_RULE);
       } else (d.pillars as Pillars)[k] = String(pl[k]).slice(0, 300);

@@ -80,9 +80,11 @@
    * the same in every size of player and in the MP4 (it never looks at the output's size). A push keeps
    * its close end and starts as wide as the speed allows; a pull keeps its wide end, to reveal.
    */
-  function faceZooms(type, base, focus, ih, seconds, zmax) {
+  function faceZooms(type, base, focus, iw, ih, seconds, zmax) {
     var sharp = clamp(base.w / 1920 * SOFTEST, PUSH_TO, FACE_CLOSEST);
     var close = Math.min(clamp(FACE_FILL * base.h / (focus.h * ih), PUSH_TO, sharp), Math.max(zmax, 1 + MIN_ZOOM_CHANGE));
+    // A face that nearly fills the picture: the camera moves as far as the whole face allows, and no further.
+    close = Math.min(close, Math.max(1, 0.995 * Math.min(base.h / (focus.h * ih), base.w / (focus.w * iw))));
     var ratio = Math.exp(FACE_SPEED * MOVE_SHARE * clamp(num(seconds, 6), 3, 12));
     if (type === "push") return { from: Math.max(1, close / ratio), to: close };
     var wide = Math.min(PULL_TO, close - MIN_ZOOM_CHANGE);
@@ -104,7 +106,7 @@
       return out;
     }
     if (move && move.face === true && move.focus) {
-      var z = faceZooms(type, base, focus, ih, move.seconds, zmax);
+      var z = faceZooms(type, base, focus, iw, ih, move.seconds, zmax);
       out.face = true; out.from = z.from; out.to = z.to;
       return out;
     }
