@@ -250,10 +250,10 @@ export function beatPromised(reply: string): BeatPlan | null {
 
 /** What stands in the conversation for a session. No count and no number is ever written. `live`: the microphone is open. */
 export function beatWritten(plan: BeatPlan, live = true): string {
-  if (!live) return plan.kind === "count" ? "Counting out loud." : `${plan.name}, out loud. It goes on until you stop it.`;
-  return plan.kind === "count"
-    ? "Counting out loud. Say “stop” any time."
-    : `${plan.name}, out loud. Say “stop”, “slower” or “faster” any time.`;
+  if (plan.kind === "count") return live ? "Counting out loud. Say “stop” any time." : "Counting out loud.";
+  // What every careful guide says about holding the breath, in the only place it costs no time.
+  const dizzy = " If you get dizzy, stop and breathe normally.";
+  return `${plan.name}, out loud. ` + (live ? "Say “stop”, “slower” or “faster” any time." : "It goes on until you stop it.") + dizzy;
 }
 
 /** Told to the AI that answers when they say something else while it counts, or right after. */
