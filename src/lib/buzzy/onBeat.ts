@@ -357,6 +357,9 @@ const HARMLESS = new Set(("test tests push pushing pass passes everybody everyon
   "ask asked said say says speak speaking talk talking listen hear music sound screen write written writing them alone everything thing things stuff bit lot really quick while longer shorter next first second third today's moment ease settle ground center centre reset recharge refresh break " +
   "hello howdy thanks cheers sorry excuse beautiful sweet buddy friend man dude dear there where at least most max minimum maximum both sides side each every tense")
   .split(" "));
+/** Of what they said before, only how they are matters: "I'm pregnant", not "write an email to Bob". */
+export const toldOfThem = (message: string): boolean => unwell(message) ||
+  (/\b(?:i'm|i am|i feel|i've|i have|i had|i took|i just|i can't|i cannot|my \w+ (?:is|are|was|hurts?|feels?|keeps?|won't))\b/.test(plain(message.slice(0, 2000))) && beatDoubt(message));
 /** They speak of themselves. */
 export const aboutThem = (message: string): boolean => pieces(message.slice(0, 2000)).some((p) => ABOUT_ME.test(p) || /\b(?:i|me|my)\b/.test(p));
 
