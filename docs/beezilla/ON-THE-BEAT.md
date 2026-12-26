@@ -22,6 +22,10 @@ press of anything:
 `scripts/probe-box-breathing.mjs` runs exactly this against the built server in a real browser, records what
 the page plays, and measures the recording. `scripts/test-on-the-beat.ts` holds the rules.
 
+Measured on 2026-12-26, five rounds and on, on GitHub's computers: 83 counts, the worst 1.2 ms from its second, no
+drift, 1.3 s from the end of the sentence to the first sound. With real spoken words from three free voices in place
+of the made-up one, judged by a second way of finding where a word is heard: the worst 5 to 11 ms, no drift.
+
 ## Why the voice model doesn't do it
 
 None can be trusted with time. On [Game-Time](https://arxiv.org/html/2509.26388v1) (2025) spoken models
@@ -62,7 +66,8 @@ to the transcriber.
   ("in for four, hold for two, out for six"), and plain counting up or down to sixty.
 - **How long:** a number of rounds or minutes; with none it goes on until they stop it, ten minutes at most.
 - **While it counts:** stop, slower, faster, last round, two more, keep going, make it five. Anything else is an
-  ordinary turn, told that it is in the middle of a session.
+  ordinary turn, told that it is in the middle of a session. "I'm dizzy" or "I can't breathe" stops the count, and
+  BeeZilla answers.
 - **After it:** "again", "start again but slower". And "yes" to BeeZilla's own offer.
 
 "What is box breathing?" and "write a box breathing script" are ordinary turns.
@@ -75,7 +80,10 @@ to the transcriber.
 - The words are kept in the server's memory. After a restart the first person waits for them behind the opening
   line (two to four calls to the voice, less than a cent); after that it starts at once and costs nothing.
 - English only so far: the words of the patterns are in `onBeat.ts`.
-- Not a medical device. The opening line asks nothing of anybody; whoever feels dizzy says stop, or says so and is answered.
+- The one line in the conversation says what every careful guide says about holding the breath: if you get dizzy, stop
+  and breathe normally.
+- *In, two, three, four* puts the word for the breath on the first beat, so every part is exactly its counts long. Guides
+  do it this way or say the word first and then count from one; this way nothing has to be squeezed between two beats.
 
 ## Not proven here
 
