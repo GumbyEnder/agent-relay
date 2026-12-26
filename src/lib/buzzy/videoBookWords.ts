@@ -39,14 +39,16 @@ const sentences = (message: string): string[] => message.split(/(?<=[.!?;])\s+|\
 // ── Does it give an amount? ───────────────────────────────────────────────────────────────────
 
 const SUM = String.raw`(?:\$\s*\d[\d,.]*(?:\s?k\b)?|\busd\s*\d[\d,.]*|\b\d[\d,.]*\s*(?:dollars?|bucks|usd)\b|\b(?:(?:a|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)[ -]+){1,4}(?:dollars?|bucks)\b)`;
-/** "use $5", "up to $20", "don't charge me more than $10", "with $20", "$5 more". */
-const GIVES = new RegExp(String.raw`\b(?:use|spend|add|raise|set|increase|top (?:it )?up|up to|at most|max(?:imum)?|no more than|not more than|or less|tops|under|below|within|keep (?:it|this|the cost) to)\b|n['’]?t\b[^.!?]*\bmore than\b|\bmake (?:it|that) (?:cost )?(?=${SUM})|\bwith (?=${SUM})|\banother (?=${SUM})|${SUM}\s+(?:more|extra|on top)\b(?!\s+than)|^\s*(?:please\s+)?(?:(?:can|could|would|will) you|make|do|let['’]?s)\b[^.!?]*\bfor (?=${SUM})`, "i");
-const MAY_GIVE = /\b(?:limit|budget|cap|(?:you|i|we)(?: can)?(?:['’]ve got| have| got))\b/i;
+/** "Don't charge me more than $10", "It shouldn't cost over $5": a ceiling, whatever else the sentence says. */
+const CEILING = String.raw`(?:n['’]?t|\bnever|\bnot|\bno)\b[^.!?]*\b(?:more than|over|above|beyond|exceed(?:ing)?)\s+(?=${SUM})|\b(?:up to|at most|max(?:imum)?|no more than|not more than|or less|tops|make (?:it|that) cost)\b`;
+/** "use $5", "I'd pay $5", "with $20", "$5 more", "keep it cheap, around $5". */
+const GIVES = new RegExp(String.raw`${CEILING}|\b(?:use|spend|add|raise|set|increase|top (?:it )?up|under|below|within)\b|\bkeep (?:it|this|the cost)\b[^.!?]*(?=${SUM})|\b(?:i|we)(?:['’](?:d|ll)| would| will| can| could)\s+(?:only\s+)?(?:pay|manage|afford|go (?:to|for|up to))\s+(?=${SUM})|${SUM} is my\b|\bmake (?:it|that) (?=${SUM})|\bwith (?=${SUM})|\banother (?=${SUM})|${SUM}\s+(?:more|extra|on top)\b(?!\s+than)|^\s*(?:please\s+)?(?:(?:can|could|would|will) you|make|do|give|let['’]?s)\b[^.!?]*\bfor (?=${SUM})`, "i");
+const MAY_GIVE = /\b(?:limit|budget|cap|(?:you|i|we)(?: can| only| just)?(?:['’]ve(?: only| just)? got| have| got))\b/i;
 /** "The $20 is too much", "it cost $2", "$20 more than I expected", "I won't spend $20": a price they talk about. */
-const TALKS_PRICE = /\btoo (?:much|high|expensive|steep|pricey|costly)\b|\b(?:costs?|charged?|paid|spent|refund\w*|expected|is a lot)\b|\b(?:don['’]?t|do not|won['’]?t|will not|not|never|can['’]?t|cannot)\s+(?:\w+\s+){0,3}(?:spend|use|pay|add|raise|set)\b(?![^.!?]*\bmore than\b)/i;
-const GIVES_ALL_THE_SAME = /\b(?:use|add|raise|set|up to|at most|max(?:imum)?|no more than|not more than|or less|tops)\b|n['’]?t\b[^.!?]*\bmore than\b|\bmake (?:it|that) cost\b/i;
+const TALKS_PRICE = /\btoo (?:much|high|expensive|steep|pricey|costly)\b|\b(?:costs?|charged?|paid|spent|refund\w*|expected|is a lot|more than (?:i|we|you|he|she|they|that|it))\b|\b(?:don['’]?t|do not|won['’]?t|will not|not|never|can['’]?t|cannot)\s+(?:\w+\s+){0,3}(?:spend|use|pay|add|raise|set)\b(?![^.!?]*\bmore than\b)/i;
+const GIVES_ALL_THE_SAME = new RegExp(String.raw`${CEILING}|\b(?:use|add|raise|set)\b`, "i");
 /** Little words around a bare answer: "Ok, let's do it for $5", "Keep going, $25". */
-const ANSWERING = /\b(?:ok(?:ay)?|yes|yeah|sure|fine|good|great|please|then|now|so|well|let['’]?s|do|go|ahead|with|for|it|this|that|the|whole|entire|thing|audio ?book|video ?book|book|just|only|about|around|maybe|say|how|i['’](?:d|ll)|i|can|could|would|will|you|we|me|make|give|pay|and|keep|going|continue|resume|rest|of|to|works|is (?:fine|good|ok(?:ay)?|enough)|enough)\b/gi;
+const ANSWERING = /\b(?:ok(?:ay)?|yes|yeah|sure|fine|good|great|please|then|now|so|well|let['’]?s|do|go|ahead|with|for|it|this|that|the|whole|entire|thing|audio ?book|video ?book|book|just|only|about|around|maybe|say|how|i['’](?:d|ll)|i|can|could|would|will|you|we|me|make|give|pay|and|keep|going|continue|resume|rest|of|to|works|is (?:about )?(?:fine|good|ok(?:ay)?|enough|right|plenty)|enough)\b/gi;
 const SUMS = new RegExp(SUM, "gi");
 
 function givesAmount(sentence: string): boolean {
@@ -100,18 +102,20 @@ const ASKED = String.raw`(?:${YOU}(?:just\s+)?${CREATE}|(?:can|could|may|might)\
 /** Only its name and what it is about: "An audiobook of Psalm 23, please", "short audiobook about bees", "Audiobook: Ruth 1". */
 const NAMED = String.raw`(?:an?\s+|another\s+|one\s+)?(?:(?:new|short|long|quick|full|little|small|simple|gentle|calm|kids['’]?|children['’]?s|bible|illustrated)\s+){0,3}${THING}${ITSELF}(?:\s+(?:of|about|covering|based on)\b|\s+(?:on|for|called)\b(?=.*\bplease\b)|\s*[:–—-]?\s*(?:chapter\s+)?(?:\d\s+)?(?!(?:scene|chapter|part|page|picture|version|number)\b)[a-z]+\s+(?:chapter\s+)?\d)`;
 /** What an order may go on with: what it is about. A verb, a "when", an "ask me first" or a new thought after it ("…, forget it", "…, the one I saw had no sound") makes it something to read. */
-const ON = String.raw`(?:(?!\b(?:is|are|was|were|has|have|had|does|did|will|would|can|cannot|could|should|\w+n['’]t|i|you|we|he|she|it|they|me|us|them|when|once|after|before|first|while|till|then|soon|eventually|ask|show|let|no|thanks?|at some point|in (?:an?|one|two|three|a few|some|\d+) (?:days?|weeks?|months?|years?))\b)[^,;:.!?()"“”\n])*`;
+const ON = String.raw`(?:(?!\b(?:is|are|was|were|has|have|had|does|did|will|would|can|cannot|could|should|\w+n['’]t|i|you|we|he|she|it|they|me|us|them|when|once|after|before|first|while|till|then|soon|eventually|ask|show|let|no|thanks?|looks?|sounds?|seems?|feels?|got|gets?|works?|plays?|watch|listen|came|went|keeps?|needs?|made|makes|gave|gives?|helped|helps?|said|says?|at some point|in (?:an?|one|two|three|a few|some|\d+) (?:days?|weeks?|months?|years?))\b)[^,;:.!?()"“”\n])*`;
 const TAIL = String.raw`${ON}(?:,\s*(?:(?:verses?|chapters?|psalms?|parts?|with|without|in|for|about|on|this time|narrated|read|and|budget|up to|at most|under)\b|\$?\d)${ON}){0,4}(?:,\s*please)?[\s.!]*`;
 const PLAIN = new RegExp(String.raw`^\s*${HELLO}(?:${SAID}|${WISHED})${TAIL}$`, "i");
 const PLAIN_ASKED = new RegExp(String.raw`^\s*${HELLO}${ASKED}${TAIL}\?+\s*$`, "i");
 /** "I love a good documentary. Make me one about bees." */
 const PLAIN_ONE = new RegExp(String.raw`^\s*${HELLO}${PLEASE_DO}${CREATE}\s+(?:me\s+|us\s+)?(?:one|another|a new one)\s+(?:of|about)\b${TAIL}$`, "i");
 /** "Make Psalm 23 into a film", "Can you make a video about the history of Rome?": one plain sentence that makes something. */
-const PLAIN_MAKING = new RegExp(String.raw`^\s*${HELLO}(?:${PLEASE_DO}(?:make|create|produce|build|generate|render|turn|do|record)\s+(?!(?:it|this|that|these|those|them)\b)|(?:i|we)(?:['’]d like| would like| want| need)\s+(?=an?\b)|(?:me|us)\s+)(?:me\s+|us\s+)?${TAIL}\??\s*$`, "i");
+const PLAIN_MAKING = new RegExp(String.raw`^\s*${HELLO}(?:${PLEASE_DO}(?:make|create|produce|build|generate|render|turn|do|record)\s+(?!(?:it|this|that|these|those|them|sure)\b)|(?:i|we)(?:['’]d like| would like| want| need)\s+(?=an?\b))(?:me\s+|us\s+)?${TAIL}\??\s*$`, "i");
 const PLAIN_NAME = new RegExp(String.raw`^\s*${HELLO}${NAMED}${TAIL}$`, "i");
 
 /** Second thoughts, another time, a shop, a price, a state: words that may take an order back. */
 const HEDGED = /\b(?:but|not|never ?mind|never|forget it|changed my mind|scrap|delete|remove|stop|cancel|later|some ?day|one day|some ?time|tomorrow|yesterday|last (?:week|night|month|year|time)|next|maybe|perhaps|might|wish|if|unless|until|wait|hold on|lol|haha\w*|hehe\w*|jk|kidding|joking|spotify|audible|you ?tube|netflix|amazon|itunes|library|shop|store|buy|download|find|recommend\w*|how (?:much|long|many)|costs?|prices?|for free|still|yet|already|ready|done|gone|missing|broken|stuck|silent|empty|wrong|lost)\b|n['’]t\b/i;
+/** "a Psalm 23 video script", "a video about Rome report", "an audiobook quiz": something about it, not the film or the book itself. */
+const AROUND_IT = /\b(?:scripts?|reports?|quiz(?:zes)?|covers?|posters?|logos?|playlists?|web ?sites?|web ?pages?|outlines?|trailers?|teasers?|intros?|icons?|thumbnails?|reviews?|summar(?:y|ies)|clubs?|channels?|templates?|adverts?|banners?|buttons?|essays?|articles?|lessons?|presentations?|slides?|worksheets?|transcripts?|captions?|subtitles?|descriptions?|players?|apps?|lists?|timestamps?|storyboards?|justice|amazing|awesome|terrible|awful|boring|stars?)\b/i;
 const COMPARED = "(?:longer|shorter|louder|quieter|slower|faster|darker|brighter|softer|older|younger|better|again)";
 /** "… longer", "… louder": a change to one that is there. */
 const CHANGED = new RegExp(String.raw`\b${THING}\b[^.!?\n]*\b${COMPARED}\b`, "i");
@@ -141,7 +145,7 @@ export function ordersABook(message: string): "yes" | "no" | "maybe" {
   const text = bothEnds(message), changed = CHANGED.test(text), parts = sentences(text), last = parts.at(-1) ?? "";
   const plain = PLAIN.test(last) || PLAIN_ASKED.test(last)
     || (parts.length > 1 ? PLAIN_ONE.test(last) && !aboutTheirBook(text) : PLAIN_NAME.test(text) && text.trim().split(/\s+/).length <= 14);
-  if (plain && !changed && !HEDGED.test(text)) return "yes";
+  if (plain && !changed && !HEDGED.test(text) && !AROUND_IT.test(text)) return "yes";
   const could = COULD_BE.test(text);
   if (could && !(changed && aboutTheirBook(text))) return "maybe";
   return NOT_WANTED.test(text) || QUESTION_FIRST.test(text) || TELLS.test(text) || aboutTheirBook(text) ? "no" : "maybe";
@@ -150,7 +154,7 @@ export function ordersABook(message: string): "yes" | "no" | "maybe" {
 /** The same for words that name a text or a subject and no book: "Make Psalm 23 into a film", "a video about the history of Rome". */
 export function ordersAVideo(message: string): "yes" | "no" | "maybe" {
   const text = bothEnds(message);
-  if (PLAIN_MAKING.test(text) && !THE_ONE_THERE.test(text) && !HEDGED.test(text)) return "yes";
+  if (PLAIN_MAKING.test(text) && ![THE_ONE_THERE, HEDGED, AROUND_IT].some((re) => re.test(text))) return "yes";
   return QUESTION_FIRST.test(text) || TELLS.test(text) || asksSomething(text) ? "no" : "maybe";
 }
 

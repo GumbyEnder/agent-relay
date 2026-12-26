@@ -58,7 +58,7 @@ const SURE_WORDS: Array<[RegExp, BookFormat | null]> = [
 
 /** "the book of Ezekiel", "Ezekiel chapter 1", "Psalm 23" made into something to watch or hear. */
 const NAMED_TEXT = /\b(?:the\s+(?:whole\s+|entire\s+)?book\s+of\s+[A-Z][a-z]+|(?:psalms?|proverbs|genesis|exodus|isaiah|jeremiah|ezekiel|daniel|revelation|john|luke|mark|matthew|acts|romans)\s+(?:chapter\s+)?\d{1,3})\b/i;
-const MAKE = /\b(?:make|create|do|produce|build|turn|render|generate|give me|i want|i'd like|we need|can you|could you|let'?s)\b/i;
+const MAKE = /\b(?:make|create|do|produce|build|turn|render|generate|give me|(?:i|we) (?:want|need)|(?:i|we)['’]d like|can you|could you|let['’]?s)\b/i;
 const WATCH_OR_HEAR = /\b(?:video|watch|movie|film|audio|listen|narrat\w*|read(?:\s+it)?\s+aloud|voice[sd]?|pictures?|images?)\b/i;
 /** "a video on the end of the Roman Republic" — a subject, not a scene to film: maybe a book. */
 const VIDEO_ON = /\b(?:a|an|the)\s+(?:long\s+|short\s+|full\s+)?(?:video|film|movie)\s+(?:on|about|covering|explaining|telling)\s+(.{6,})/i;
