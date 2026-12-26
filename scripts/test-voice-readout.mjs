@@ -278,7 +278,7 @@ test("SSE metrics distinguish full, missing and partial audio without logging te
   for (const [audio, incomplete, expected] of [[true, false, true], [false, false, false], [true, true, false]]) {
     const metrics = [];
     const run = new Function("runTurn", "recordVoiceMetrics",
-      "const voice=true, sql=null, userId=1, jobId=2, sessionId=3;" +
+      "const voice=true, sql=null, userId=1, jobId=2, sessionId=3, attemptId=null, speakingNow=()=>()=>{};" +
       strip("function voiceRoute() {" + stream + "}") + "\nreturn voiceRoute();");
     const response = run(async ({ speech }) => {
       if (audio) speech.onAudio(frame(1), "pcm16");
