@@ -45,7 +45,8 @@ const until = async (what, fn, ms = 15000) => {
 const SENTENCES = {
   300: "Guide me through box breathing.", 400: "Slower.", 500: "How many rounds have we done?", 600: "Two, three, four.",
   700: "Mm-hmm.", 800: "Stop.", 900: "Make it five.", 1000: "Tell me what box breathing does, then guide me through it.",
-  1100: "I'm dizzy. Count to ten for me.", 1200: "Three, four, stop.", 1300: "My lips are blue.",
+  1100: "I'm dizzy. Count to ten for me.", 1200: "Three, four, stop.", 1300: "My lips are blue.", 1400: "I'm on the bus, guide me through box breathing.",
+  1500: "I'm pregnant, guide me through box breathing.",
 };
 const pitchOf = (say) => Number(Object.keys(SENTENCES).find((k) => SENTENCES[k] === say));
 function transcript(wav) {
@@ -89,7 +90,7 @@ function spoken(system, text) {
   return pcm([sound(20, Math.min(2600, 60 * text.length), 210, 0.3), quiet(60)]);
 }
 
-const seen = { asr: [], voice: [] };
+const seen = { asr: [], voice: [], care: [] };
 const REPLY = "Three so far. You are doing well.";
 const provider = createServer((req, res) => {
   let raw = "";
@@ -107,9 +108,7 @@ const provider = createServer((req, res) => {
     }
     if (body.modalities?.includes("audio")) {
       const system = String(body.messages[0].content), read = /Read the last assistant message/.test(system);
-      // The AI that answers understands what no list of ours holds, and says the words it was given for that.
-      const asked = String(body.messages.filter((m) => m.role === "user").at(-1)?.content ?? "");
-      const text = read ? body.messages.at(-2).content : /lips are blue/.test(asked) ? "Let's stop here. Breathe normally, and get help now." : REPLY;
+      const text = read ? body.messages.at(-2).content : REPLY;
       seen.voice.push({ text, read, messages: body.messages });
       const all = spoken(system, text);
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -120,6 +119,13 @@ const provider = createServer((req, res) => {
       say({}, "stop");
       res.write("data: [DONE]\n\n");
       return res.end();
+    }
+    // The one question before a count (beatCare.ts), answered as an AI would.
+    if (/hold their breath/.test(String(body.messages[0]?.content))) {
+      const said = String(body.messages.at(-1).content);
+      seen.care.push(said);
+      await sleep(300);
+      return json({ choices: [{ message: { content: /lips are blue|pregnant/.test(said) ? "BETTERNOT" : "FINE" }, finish_reason: "stop" }] });
     }
     json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] });
   });
@@ -474,15 +480,24 @@ async function changes(cookie) {
   assert.match(answers().at(-1).messages.map((m) => m.content).join("\n"), /They also ask for box breathing/);
   await until("the count after the answer", async () => (await p.beat())?.count >= 0, 20000);
   ok("“tell me what it does, then guide me through it” is answered, and then it counts");
-  // Not well, in words that are on no list: the count goes quiet for the answer, and the answer ends it.
+  // Not well, in words that are on no list: an AI hears it, the count ends, and BeeZilla answers.
   await sleep(2500); await p.say("My lips are blue.");
-  await until("BeeZilla's answer to end the count", async () => !(await p.beat()), 12000);
-  assert.equal(await p.evaluate(() => window.BeeZillaVoice.state().speaking), true, "the answer goes on");
+  await until("the count to end for somebody unwell", async () => !(await p.beat()), 12000);
+  await until("the answer", async () => (await p.live())?.playing, 12000);
   await until("the answer to end", async () => !(await p.live())?.playing, 12000);
-  ok("BeeZilla hears that somebody isn't well, and its answer ends the count");
+  await sleep(1500);
+  assert.equal(await p.beat(), null, "and it does not come back");
+  // The same before it starts: pregnant is answered, on the bus is counted for.
+  const had2 = answers().length;
+  await p.say("I'm pregnant, guide me through box breathing.");
+  await until("an answer instead of a count", () => answers().length > had2, 12000);
+  assert.match(answers().at(-1).messages.map((m) => m.content).join("\n"), /unwise for them right now/);
+  await until("that answer to end", async () => !(await p.live())?.playing, 12000);
+  assert.equal(await p.beat(), null);
+  ok("somebody unwell in words that are on no list is answered, before a count and in the middle of one");
+  await sleep(1200); await p.say("I'm on the bus, guide me through box breathing.");
+  await until("the count on the bus", async () => (await p.beat())?.count >= 2, 20000);
   // Counting along, and then enough.
-  await sleep(800); await p.say("Guide me through box breathing.");
-  await until("the count once more", async () => (await p.beat())?.count >= 2, 20000);
   await p.say("Three, four, stop.", 600);
   await until("the count to end", async () => !(await p.beat()), 6000);
   // Somebody who isn't well is answered, and nothing is counted for them.

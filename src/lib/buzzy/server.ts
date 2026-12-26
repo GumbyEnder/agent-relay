@@ -144,7 +144,8 @@ import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honc
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
 import { readAloud, type Readout } from "./voiceReadout";
 import { liveVoiceNote } from "./liveVoice";
-import { beatAfter, beatAfterNote, beatAsk, beatDeclined, beatEnds, beatNote, beatPromised, beatWritten, NEVER_COUNT_YOURSELF, unwell, type BeatNow } from "./onBeat";
+import { beatAfter, beatAfterNote, beatAsk, BEAT_CARE, beatDeclined, beatDoubt, beatEnds, beatNote, beatPromised, beatWritten, NEVER_COUNT_YOURSELF, scared, unwell, type BeatNow } from "./onBeat";
+import { breathingIsFine } from "./beatCare";
 import { beatSet, type BeatEvent } from "./beatVoice";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
 import { checkToolArguments, argumentRepairMessage } from "./toolSchemas";
@@ -948,9 +949,11 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       }
       try {
         const count = countNext(req);
+        // While it counts, whatever they say is heard with one more ear: somebody who isn't well is not counted for any longer.
+        const over = req.onBeat && req.beatNow?.on ? mayBreathe(req).then((fine) => { if (fine === false) req.onBeat!({ stop: true }); }) : null;
         const res = await chatLoopTurn(req, trace);
-        // (The AI that answered knows more ways of being unwell than any list: it can keep a count from starting, or end one.)
         if (count && res.ok && !res.cut && !beatDeclined(res.reply)) await count();
+        await over;
         if (req.beatNow?.on && beatEnds(res.reply)) req.onBeat?.({ stop: true });
         // Closed here, not inside the turn: EVERY exit of the turn body lands on this line —
         // the early refusals (a model the policy refuses, a tool budget that ran out) as well as
@@ -977,6 +980,21 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   );
 }
 
+/** beatCare.ts, once for a turn. In Lockdown their words go to nobody but the AI that answers. */
+const careAsked = new WeakMap<ChatRequest, Promise<boolean | null>>();
+function mayBreathe(req: ChatRequest, before: string[] = []): Promise<boolean | null> {
+  const had = careAsked.get(req);
+  if (had) return had;
+  const asked = req.privacy === "lockdown" ? Promise.resolve(null) : breathingIsFine(req.message, before);
+  careAsked.set(req, asked);
+  return asked;
+}
+/** A count may start: nothing they say about themselves, now or just before, speaks against it. Without an answer only fear is no reason to wait. */
+async function mayStart(req: ChatRequest, before: string[] = []): Promise<boolean> {
+  if (![req.message, ...before].some((m) => beatDoubt(m) || unwell(m))) return true;
+  return (await mayBreathe(req, before)) ?? scared(req.message);
+}
+
 /**
  * Breathing asked for together with something else ("tell me what it does, then guide me through it", onBeat.ts): the
  * words are made ready while the rest is answered, and the page gets them the moment that answer has ended.
@@ -985,9 +1003,9 @@ const breathingNext = (req: ChatRequest) => (req.onBeat && voiceAvailable() ? be
 function countNext(req: ChatRequest): (() => Promise<void>) | null {
   const plan = breathingNext(req);
   if (!plan) return null;
-  const set = beatSet(plan, voiceCompletion, { voice: req.voiceName });
+  const set = beatSet(plan, voiceCompletion, { voice: req.voiceName }), may = req.beatNow?.on ? Promise.resolve(true) : mayStart(req);
   set.catch(() => {});
-  return () => set.then((s) => { if (!req.speech?.signal?.aborted) req.onBeat!(s); }, (err) => noCount(req, err));
+  return async () => (await may) ? set.then((s) => { if (!req.speech?.signal?.aborted) req.onBeat!(s); }, (err) => noCount(req, err)) : undefined;
 }
 function noCount(req: ChatRequest, err: unknown): void {
   console.warn("[buzzy/on-the-beat]", err instanceof Error ? err.message : err);
@@ -1209,7 +1227,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // ── On the beat (onBeat.ts): asked to be paced, BeeZilla counts out loud in exact time ──
   // No AI is asked: none can time its own voice. Its voice says the words and the page places them.
   const offered = [...rawHistory].reverse().find((m) => m.role === "assistant")?.content;
-  const beat = req.onBeat && voiceAvailable() ? beatAsk(message, { now: req.beatNow, lastReply: offered }) : null;
+  const beatAsked = req.onBeat && voiceAvailable() ? beatAsk(message, { now: req.beatNow, lastReply: offered }) : null;
+  const toldBefore = rawHistory.filter((m) => m.role === "user").slice(-2).map((m) => String(m.content ?? ""));
+  const beat = beatAsked && (req.beatNow?.on || (await mayStart(req, toldBefore))) ? beatAsked : null;
   if (beat) {
     const speech = surface === "voice" ? req.speech : undefined;
     await sql`
@@ -3935,8 +3955,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   }
   if (req.live) afterNotes.push(liveVoiceNote(req.live.heard));
   const breathing = breathingNext(req);
-  if (req.onBeat && (surface === "voice" || breathing || req.beatNow)) {
-    afterNotes.push([beatNote(req.beatNow), beatAfterNote(breathing, message), surface === "voice" ? NEVER_COUNT_YOURSELF : ""].filter(Boolean).join("\n"));
+  if (req.onBeat && (surface === "voice" || breathing || beatAsked || req.beatNow)) {
+    afterNotes.push([beatNote(req.beatNow), beatAfterNote(breathing, message), beatAsked && !beat ? BEAT_CARE : "", surface === "voice" ? NEVER_COUNT_YOURSELF : ""].filter(Boolean).join("\n"));
   }
   if (afterNotes.length) messages.push({ role: "system", content: afterNotes.join("\n\n") });
   // CR-63 (#741): the prompt version — a HASH of the instructions exactly as they are about
@@ -4253,7 +4273,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       }
       // It said that it is starting one ("Let's do box breathing together."), so it does, right after these words. Never for
       // somebody who has just said that they are not well.
-      const promised = req.onBeat && !req.beatNow?.on && !breathing && !unwell(message) ? beatPromised(spoken.text) : null;
+      const promised = req.onBeat && !req.beatNow?.on && !breathing && !beatAsked && !unwell(message) && !beatDoubt(message) && !beatDeclined(spoken.text) ? beatPromised(spoken.text) : null;
       if (promised) {
         beatReady = beatSet({ ...promised, lead: "" }, voiceCompletion, { voice: req.voiceName }).then(
           (set) => { if (!speech.signal?.aborted) req.onBeat!(set); },
