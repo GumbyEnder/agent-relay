@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { cutWords, heardAt, loudness, TAKE_RATE, WORD_LOUDNESS } from "../src/lib/buzzy/beatCut";
+import { cutWords, heardAt, loudness, TAKE_RATE, vowelStart, WORD_LOUDNESS } from "../src/lib/buzzy/beatCut";
 import { __resetBeatVoiceForTests, beatSet } from "../src/lib/buzzy/beatVoice";
 import type { voiceCompletion } from "../src/lib/buzzy/voice";
 import { beatAfter, beatAfterNote, beatAsk, beatNote, beatPromised, beatWritten, numberWord, plain, readBeatNow, unwell, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
@@ -218,6 +218,12 @@ test("a take is cut into its words, each as loud as the next, with the moment it
     near(loudness(Float32Array.from(c.pcm, (v) => v / 32768)), WORD_LOUDNESS, 1.5, `word ${i + 1} is as loud as`);
     assert.ok(Math.abs(c.pcm[0]!) < 40 && Math.abs(c.pcm.at(-1)!) < 40, "it starts and ends in silence, so nothing clicks");
   });
+});
+test("a t as loud as the vowel after it is not the vowel", () => {
+  // As BeeZilla's own voice says "two": 120 ms of burst and breath, then the voice.
+  const x = word(0.12, 0.4, 1, 5), t = Float32Array.from(x, (v, i) => (i < 0.12 * TAKE_RATE ? v * 14 : v));
+  assert.ok(loudness(t.slice(0, Math.round(0.12 * TAKE_RATE))) > loudness(x.slice(Math.round(0.12 * TAKE_RATE))) - 6, "the burst is about as loud as the vowel");
+  near(vowelStart(t)! / TAKE_RATE, 0.12, 0.02, "the vowel starts at");
 });
 test("a voice with air around its words, or a room: every word is heard where it was without it", () => {
   const t = takeOf([[0, 0.34, 1], [0.08, 0.3, 0.6], [0.1, 0.34, 0.8], [0.12, 0.3, 0.6]], 0.5);

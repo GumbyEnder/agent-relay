@@ -52,14 +52,25 @@ function lowpass(x: Samples, rate: number, hz: number): Float64Array {
   return filtered(x, (1 - c) / 2 / a0, (1 - c) / a0, (1 - c) / 2 / a0, (-2 * c) / a0, (1 - al) / a0);
 }
 
-/** Where vowels are: the energy from 300 to 2000 Hz, rectified, summed over six bands, smoothed (after Cummins and Port, 1996). */
-function vowelEnergy(x: Samples, rate: number): Float64Array {
+/** The energy in some bands, rectified, summed and smoothed, as a part of its loudest moment. */
+function energy(x: Samples, rate: number, bands: number[], width: number): Float64Array {
   const sum = new Float64Array(x.length);
-  for (const hz of [330, 480, 700, 1000, 1400, 1900]) {
-    const band = bandpass(x, rate, hz, hz * 0.45);
+  for (const hz of bands) {
+    const band = bandpass(x, rate, hz, hz * width);
     for (let i = 0; i < sum.length; i++) sum[i]! += Math.abs(band[i]!);
   }
-  return lowpass(sum, rate, 10);
+  const smooth = lowpass(sum, rate, 10);
+  let top = 0;
+  for (const v of smooth) top = Math.max(top, v);
+  return top > 0 ? smooth.map((v) => v / top) : smooth;
+}
+/**
+ * Where vowels are: the energy from 300 to 2000 Hz (after Cummins and Port, 1996), and only as far as a voice sounds
+ * under it. The t of BeeZilla's own "two" is as loud as its vowel and lasts an eighth of a second, all of it breath.
+ */
+function vowelEnergy(x: Samples, rate: number): Float64Array {
+  const tone = energy(x, rate, [330, 480, 700, 1000, 1400, 1900], 0.45), voice = energy(x, rate, [130, 200, 300], 0.6);
+  return tone.map((v, i) => Math.min(v, voice[i]!));
 }
 
 /**
