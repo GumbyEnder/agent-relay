@@ -33,7 +33,7 @@ animated frames."
    (it made a "New step" before). While nothing is asked in it, it offers "a step" or "a note"
    instead; Esc with nothing typed takes it away. A chat is also made with C and a click, ⌘-click
    (Ctrl-click) on empty board, a double-click on a card's dot, or "Ask about this" in the
-   right-click menu. This is how Slashspace (the "/space" the owner named) works: "Drag from the
+   card's menu. This is how Slashspace (the "/space" the owner named) works: "Drag from the
    handle on a node's right edge and release on empty canvas. You get a new chat node wired to the
    node you started from" (slashspace.ai/docs/canvas/creating-nodes).
 3. **A chat reads only what is joined to it** (and what feeds that, an area's contents, another
@@ -46,7 +46,7 @@ animated frames."
    + drag and Alt/Option + arrow copy, Ctrl/⌘ + click adds to the selection, Ctrl/⌘ + G groups in an
    area (Shift: takes it away), ] / [ and Page Up / Page Down for front and back, Enter edits, Tab
    goes card to card, the arrow keys move the board when nothing is selected, Shift + 1 / 2 / 0,
-   a right-click menu, a right-button drag that moves the board, Undo and Redo buttons, Shift +
+   a right-click menu (gone since 2026-12-25: [the right button only moves the board](the-right-button-only-moves-the-board.md)), a right-button drag that moves the board, Undo and Redo buttons, Shift +
    drag keeps a move straight, and a tool's letter pressed again puts the tool down.
 5. **Animate is a card of frames: Before and After**, and a + between two frames adds a step. Each
    frame is drawn (a pad that shows the frame before faintly underneath, an animator's onion skin,

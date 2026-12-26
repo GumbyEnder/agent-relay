@@ -9,7 +9,7 @@
  * Run: npx tsx scripts/test-reply-guards.ts
  */
 import { readFileSync } from "node:fs";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, replyNamesSearchWorkHit, nameSearchWorkHit } from "../src/lib/buzzy/replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, replyNamesSearchWorkHit, nameSearchWorkHit } from "../src/lib/buzzy/replyGuards";
 import { searchWorkNameRetryMessages } from "../src/lib/buzzy/chatToolFollowup";
 import { asksForComparison } from "../src/lib/buzzy/calc";
 import { doorFieldQuestion } from "../src/lib/buzzy/oneMode";
@@ -1471,6 +1471,27 @@ expect(
   expect("three exact totals is ambiguous and left alone", pinCalculatorFigures("A is $10, B is $20, C is $30, so the gap is $5.", [{ expression: "a", value: 10 }, { expression: "b", value: 20 }, { expression: "c", value: 30 }]), "A is $10, B is $20, C is $30, so the gap is $5.");
 }
 
+// #915 (live-datasheet-clean-sheet, 2 of 5 runs never stated the total): the
+// tool result hands the model the figure and the guard makes stating it
+// mandatory — pinCalculatorFigures repairs a misquote, it cannot insert.
+{
+  console.log("#915 — the sheet's computed total is stated even when the model omits it:");
+  expect(
+    "an omitted total gains one short sentence",
+    stateComputedSheetTotal("Here is the sheet — three line items, priced.", "$2,500.49"),
+    "Here is the sheet — three line items, priced.\n\nThe total is $2,500.49.",
+  );
+  expect(
+    "a reply that already states the exact figure is untouched",
+    stateComputedSheetTotal("The total is $2,500.49.", "$2,500.49"),
+    "The total is $2,500.49.",
+  );
+  expect("a reply stating the figure inside a longer answer is untouched", stateComputedSheetTotal("Sheet ready. The total is $2,500.49 across three line items.", "$2,500.49"), "Sheet ready. The total is $2,500.49 across three line items.");
+  expect("no sheet this turn, nothing appended", stateComputedSheetTotal("No sheet needed here.", null), "No sheet needed here.");
+  expect("an empty reply is just the sentence", stateComputedSheetTotal("", "$2,500.49"), "The total is $2,500.49.");
+  expect("trailing whitespace does not double the blank line", stateComputedSheetTotal("Done.  ", "$1,200"), "Done.\n\nThe total is $1,200.");
+}
+
 // H-10: the comparison ask detector (calc.ts) — every leg's total comes from
 // its own calculate call.
 {
@@ -1494,6 +1515,76 @@ expect(
   expect("Saturday, February 14th in 2026", fixWeekdayDateMismatches("Dinner on Saturday, February 14th.", 2026), "Dinner on Saturday, February 14th.");
   expect("an implicit year that could be next year's", fixWeekdayDateMismatches("Closed Friday, December 24th.", 2026), "Closed Friday, December 24th.");
   expect("a day the month does not have is left alone", fixWeekdayDateMismatches("Party on Monday, February 30th!", 2026), "Party on Monday, February 30th!");
+}
+
+// CR-60 h06 (#911): the baseline run of 2026-12-24T23-54Z turned "make it
+// friendlier and mention tuesday" into "…reopen on January 6…" — the weekday
+// the person asked for, gone in the polish. restoreRequestedWeekday puts it
+// back ONLY where the calendar agrees; every NO-CHANGE arm below is a shape
+// the guard must refuse, because a wrong weekday beside a date is worse than
+// a missing word. Fixed today = Friday 2026-12-25, so the upcoming reading of
+// a bare "January 5" is 2027-01-05, a Tuesday.
+{
+  console.log("CR-60 h06 (#911): the asked-for weekday returns beside a date that IS it:");
+  const TODAY = new Date(Date.UTC(2026, 11, 25));
+  const ASK = "make it friendlier and mention tuesday";
+  expect(
+    "a bare date whose upcoming occurrence is the asked weekday gets the weekday back",
+    restoreRequestedWeekday("We're taking a little break — we reopen on January 5th. Can't wait!", ASK, TODAY),
+    "We're taking a little break — we reopen on Tuesday, January 5th. Can't wait!",
+  );
+  expect(
+    "an explicit year is judged as written (Tue Jan 5 2027)",
+    restoreRequestedWeekday("We reopen on January 5, 2027.", ASK, TODAY),
+    "We reopen on Tuesday, January 5, 2027.",
+  );
+  expect(
+    "a date already carrying the word is left alone",
+    restoreRequestedWeekday("We reopen on Tuesday, January 5th!", ASK, TODAY),
+    "We reopen on Tuesday, January 5th!",
+  );
+  expect(
+    "only the matching date is touched when the reply holds two",
+    restoreRequestedWeekday("We are closed December 24th and we reopen January 5th.", ASK, TODAY),
+    "We are closed December 24th and we reopen Tuesday, January 5th.",
+  );
+  expect(
+    "a passed December rolls to next year's occurrence (Fri Dec 24 2027)",
+    restoreRequestedWeekday("We reopen on December 24th.", "mention friday", TODAY),
+    "We reopen on Friday, December 24th.",
+  );
+
+  console.log("CR-60 h06 (#911): and refuses every shape it cannot prove:");
+  expect(
+    "the baseline-fail shape stays bare (Wed Jan 6 2027 is not a Tuesday)",
+    restoreRequestedWeekday("We're taking a little break — we reopen on January 6th. Can't wait!", ASK, TODAY),
+    "We're taking a little break — we reopen on January 6th. Can't wait!",
+  );
+  expect(
+    "an explicit wrong year stays bare",
+    restoreRequestedWeekday("We reopen on January 6, 2027.", ASK, TODAY),
+    "We reopen on January 6, 2027.",
+  );
+  expect(
+    "a negated ask is never honoured",
+    restoreRequestedWeekday("We reopen on January 5th.", "make it friendlier but don't mention tuesday", TODAY),
+    "We reopen on January 5th.",
+  );
+  expect(
+    "no ask, no insertion",
+    restoreRequestedWeekday("We reopen on January 5th.", "make it friendlier", TODAY),
+    "We reopen on January 5th.",
+  );
+  expect(
+    "a date already carrying a weekday is never double-prefixed",
+    restoreRequestedWeekday("We close on Friday, January 9 and reopen January 12.", "mention saturday", TODAY),
+    "We close on Friday, January 9 and reopen January 12.",
+  );
+  expect(
+    "a day the month does not have is not judgeable",
+    restoreRequestedWeekday("The party is on February 30th.", "mention tuesday", TODAY),
+    "The party is on February 30th.",
+  );
 }
 
 // W1-W4 (brief 15988, queue item 6 from room 15953): surface prose about an

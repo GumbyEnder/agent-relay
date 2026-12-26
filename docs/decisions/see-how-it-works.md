@@ -68,11 +68,11 @@ in your folder in your computer if you want to."
 6. **Proportions are kept, not hoped for.** The ratio goes to the picture model (`image_config`), and
    a picture that comes back in another shape is trimmed to the asked shape from its centre, because
    some models ignore the ratio (Google's forum reports Gemini doing so).
-7. **Every card can have its own colour** (right-click → Colour): ten colours and Default. The card
+7. **Every card can have its own colour** (its ⋯ → Colour; a right-click until 2026-12-25): ten colours and Default. The card
    is tinted, its edge takes the colour, and words stay readable.
 8. **Show in folder, in the BeeZilla app on this computer.** Everything BeeZilla keeps there is also
    a real file in one folder (`Documents/BeeZilla`, laid out like the Memory tree: knowledge, systems,
    assets): memories, chats (as readable text), pictures and files, agents' agent.md, recipes.
-   Right-click a picture, file or chat on the board, or press Show in folder on anything in Memory or
+   Press ⋯ on a picture, file or chat on the board, or press Show in folder on anything in Memory or
    History, and the computer's own file window opens with that file picked. The website has no
    folder on your computer, so the choice only appears in the app.

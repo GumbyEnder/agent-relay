@@ -163,6 +163,15 @@ const L = "local_owner";     // the same person, on their computer
     const n = whereThingsLiveNote(false);
     truthy(/comes down by itself/.test(n) && /stays on that computer until they push it/.test(n), n);
   });
+  await ok("on the website, a file that was never brought here is offered the website's own intake, not the app", () => {
+    const n = whereThingsLiveNote(false);
+    truthy(
+      /paper clip/.test(n) && /drop/.test(n) && /past/.test(n) && /do NOT send them to the/.test(n),
+      "H-05: the web note must offer paper clip / drop / paste instead of Push to the cloud"
+    );
+    // The local note is the opposite case: there the file IS here, and push is the way out.
+    truthy(!/paper clip/.test(whereThingsLiveNote(true)), "the local note keeps its own wording");
+  });
   await ok("the page sentences say the rule plainly", () => {
     truthy(/only when you choose Push to the cloud/.test(STAYS_HERE));
     truthy(/comes down to this computer by itself/.test(COMES_DOWN));

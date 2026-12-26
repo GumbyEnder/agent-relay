@@ -145,7 +145,7 @@
 .wb-busyline rect.wb-busytrack { stroke: color-mix(in srgb, var(--bz-accent, #ffc107) 22%, transparent); stroke-width: 1.5; stroke-dasharray: none; animation: none; filter: none; }
 @keyframes wbBusyRound { to { stroke-dashoffset: -100; } }
 
-/* ── A card's own colour (right-click → Colour) ─────────────────────────────── */
+/* ── A card's own colour (its menu → Colour) ─────────────────────────────── */
 .wb-card.wb-tinted:not(.wb-words) {
   background: color-mix(in srgb, var(--wb-tint) 24%, var(--ob-card, #1a1c20));
   border-color: color-mix(in srgb, var(--wb-tint) 75%, var(--ob-card-edge, #2b2f36));

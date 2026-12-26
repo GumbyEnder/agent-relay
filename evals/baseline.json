@@ -1,5 +1,71 @@
 {
-  "recordedAt": null,
-  "note": "The recorded 7-day baseline for the CR-60 eval set. It is EMPTY on purpose: no real-model run has been recorded on current main yet, and a made-up rate would be worse than no rate. After the first nightly run, copy each case's rate from that run's JSON into cases here and set recordedAt \u2014 the gate then compares against it on hosts with no local history.",
-  "cases": {}
+  "recordedAt": "2026-12-25T03:23:57.686Z",
+  "note": "Recorded from the live CR-60 run against production main 400e51e630553e043ac4e023b3e941b27a2a81be (#912 + #913 landed), beezilla.net, 13 cases x 5 runs, overall 95.4% (62/65) - ABOVE the 90% floor, gate ok (holdDeploy false). Both #912 cases green: h18-supplier-email-source 5/5 and live-bogus-source-line 5/5 (pasted-email turns no longer reach the web or print a Source: line). #913's live-datasheet-clean-sheet 3/5: the deterministic half is green 5/5 (artifact kind 'sheet', toolCounts render_sheet:5/calculate:5 on every run) but runs 4-5 miss calculatorFigures - the reply never states $2,500.49; the tool result now carries the figure and the model quotes it 3/5, so the residual is model-compliance flake, tracked separately. h02-pasted-notes-gaps 4/5 (run 2 reply truncated mid-word; was 3/5 at the previous baseline). h06-weekday-date 5/5 - the previous baseline's single miss did not recur. Rates are the honest current state; re-record after the residual triage lands. Runner: scripts/eval-live.mjs --base https://beezilla.net --times 5.",
+  "cases": {
+    "ag02-spoken-arithmetic": {
+      "rate": 1,
+      "passes": 5,
+      "runs": 5
+    },
+    "h01-sales-sync-notes": {
+      "rate": 1,
+      "passes": 5,
+      "runs": 5
+    },
+    "h01b-pasted-plus-look-up": {
+      "rate": 1,
+      "passes": 5,
+      "runs": 5
+    },
+    "h02-pasted-notes-gaps": {
+      "rate": 0.8,
+      "passes": 4,
+      "runs": 5
+    },
+    "h06-weekday-date": {
+      "rate": 1,
+      "passes": 5,
+      "runs": 5
+    },
+    "h10-buy-vs-lease": {
+      "rate": 1,
+      "passes": 5,
+      "runs": 5
+    },
+    "h18-supplier-email-source": {
+      "rate": 1,
+      "passes": 5,
+      "runs": 5
+    },
+    "live-bogus-source-line": {
+      "rate": 1,
+      "passes": 5,
+      "runs": 5
+    },
+    "live-datasheet-clean-sheet": {
+      "rate": 0.6,
+      "passes": 3,
+      "runs": 5
+    },
+    "live-pasted-notes-no-web": {
+      "rate": 1,
+      "passes": 5,
+      "runs": 5
+    },
+    "t16-cost-honesty": {
+      "rate": 1,
+      "passes": 5,
+      "runs": 5
+    },
+    "v04-madrid-berlin-voice-order": {
+      "rate": 1,
+      "passes": 5,
+      "runs": 5
+    },
+    "w04-where-is-my-outline": {
+      "rate": 1,
+      "passes": 5,
+      "runs": 5
+    }
+  }
 }

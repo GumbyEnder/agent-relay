@@ -1,5 +1,7 @@
 /* Company tabs shared by Jobs, Chat, Library, and Memory.
    The active company is kept in localStorage so a switch moves the whole workspace.
+   Adding one goes in steps, like an installer: its name first, then whether it has a website (owner,
+   24 December 2026: "a lot of companies are not going to have a website. I would start with a name").
    Adding from a website shows a card. A line is a company fact only after Confirm or Change. */
 (function () {
   var KEY = "bz_active_company";
@@ -7,7 +9,7 @@
   var listeners = [];
   var mounts = [];
   var adding = false;
-  var addMode = "website";
+  var addStep = "name";   // name → site (do you have a website?) → url (yes: which one)
   var busy = false;
   var err = "";
   var draftUrl = "";
@@ -36,6 +38,11 @@
       ".bz-co-tab.is-on{background:var(--bz-accent);color:var(--bz-accent-ink);border-color:var(--bz-accent);font-weight:800;box-shadow:0 0 0 2px var(--bz-accent)}" +
       ".bz-co-add{font:inherit;font-size:0.85rem;padding:0.38rem 0.8rem;border-radius:999px;border:1px dashed var(--bz-accent);background:transparent;color:var(--bzag-text, var(--bz-accent));cursor:pointer;font-weight:700}" +
       ".bz-co-form,.bz-co-wait{max-width:1120px;margin:0 auto;padding:0 1.5rem 0.75rem;display:flex;flex-wrap:wrap;gap:0.45rem;align-items:center}" +
+      ".bz-co-form label,.bz-co-step,.bz-co-hint,.bz-co-q{flex:1 1 100%}" +
+      ".bz-co-form label{display:flex;flex-direction:column;gap:0.3rem}" +
+      ".bz-co-step{color:#9a9a9a;font-size:0.72rem;font-weight:700;letter-spacing:0.06em;text-transform:uppercase}" +
+      ".bz-co-hint{color:#a9a9a9;font-size:0.82rem;line-height:1.4;max-width:32rem}" +
+      ".bz-co-q{color:#f2f2f2;font-size:1rem;font-weight:700}" +
       ".bz-co-form input{font:inherit;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid #333;background:#0A0A0A;color:#fff;min-width:16rem}" +
       ".bz-co-form button,.bz-co-line button,.bz-co-edit button{font:inherit;font-size:0.85rem;padding:0.42rem 0.75rem;border-radius:6px;border:1px solid var(--bz-accent);background:var(--bz-accent);color:var(--bz-accent-ink);font-weight:800;cursor:pointer}" +
       ".bz-co-form button.bz-co-cancel,.bz-co-form button.bz-co-byname,.bz-co-line button.bz-co-quiet,.bz-co-edit button.bz-co-quiet{background:transparent;color:var(--bzag-text, var(--bz-accent))}" +
@@ -157,14 +164,14 @@
   function renderInto(el) {
     var current = active();
     var html = '<div class="bz-co-bar" role="group" aria-label="Companies">';
-    if (!state.companies.length) html += '<span class="bz-co-empty">No company yet</span>';
+    if (!state.companies.length && !adding) html += '<span class="bz-co-empty">No company yet</span>';
     state.companies.forEach(function (c) {
       var on = c.id === state.activeId;
       html += '<button type="button" class="bz-co-tab' + (on ? " is-on" : "") + '" aria-pressed="' +
         (on ? "true" : "false") + '" data-co="' + esc(c.id) + '"' +
         (on ? ' title="Current company"' : "") + ">" + esc(c.name) + "</button>";
     });
-    html += '<button type="button" class="bz-co-add">Add company</button>';
+    if (!adding) html += '<button type="button" class="bz-co-add">Add company</button>';
     if (current) {
       html += '<span class="bz-co-tools">' +
         '<button type="button" class="bz-co-view' + (cardMode === "view" ? " is-on" : "") + '" data-tool="view">View</button>' +
@@ -172,26 +179,36 @@
         "</span>";
     }
     html += "</div>";
+    var said = err ? '<span class="bz-co-err">' + esc(err) + "</span>" : "";
     if (adding && busy) {
       html += '<p class="bz-co-wait">' +
-        (addMode === "name" ? "Adding this company…" : "Reading the public website…") +
+        (addStep === "url" ? "Reading the public website…" : "Adding this company…") +
         "</p>";
-    } else if (adding && addMode === "name") {
+    } else if (adding && addStep === "name") {
       html += '<form class="bz-co-form">' +
-        '<label>Company name <input name="name" maxlength="80" required placeholder="The name you use for this business" value="' + esc(draftName) + '"></label>' +
-        '<button type="submit" class="primary">Add company</button>' +
+        '<span class="bz-co-step">Step 1 of 2</span>' +
+        '<label>Name of your company <input name="name" maxlength="80" required autocomplete="organization" value="' + esc(draftName) + '"></label>' +
+        '<span class="bz-co-hint">This does not need to be an official registered company, but any group, association or business that you’d like to share content with.</span>' +
+        '<button type="submit" class="primary">Next</button>' +
         '<button type="button" class="bz-co-cancel">Cancel</button>' +
-        '<button type="button" class="bz-co-byname" data-mode="website">Use a website instead</button>' +
-        (err ? '<span class="bz-co-err">' + esc(err) + "</span>" : "") +
-        "</form>";
+        said + "</form>";
+    } else if (adding && addStep === "site") {
+      html += '<form class="bz-co-form">' +
+        '<span class="bz-co-step">Step 2 of 2</span>' +
+        '<span class="bz-co-q">Does ' + esc(draftName) + " have a website?</span>" +
+        '<button type="button" data-site="yes">Yes</button>' +
+        '<button type="button" data-site="no">No</button>' +
+        '<button type="button" data-site="back">Back</button>' +
+        '<button type="button" class="bz-co-cancel">Cancel</button>' +
+        said + "</form>";
     } else if (adding) {
       html += '<form class="bz-co-form">' +
+        '<span class="bz-co-step">Step 2 of 2</span>' +
         '<label>Website <input name="url" maxlength="300" required placeholder="yourbusiness.com" value="' + esc(draftUrl) + '"></label>' +
         '<button type="submit" class="primary">Read the website</button>' +
+        '<button type="button" data-site="ask">Back</button>' +
         '<button type="button" class="bz-co-cancel">Cancel</button>' +
-        '<button type="button" class="bz-co-byname" data-mode="name">No website — use a name</button>' +
-        (err ? '<span class="bz-co-err">' + esc(err) + "</span>" : "") +
-        "</form>";
+        said + "</form>";
     }
     if (current && !adding && cardMode !== "hidden") html += cardHtml(current, cardMode === "view");
     el.innerHTML = html;
@@ -216,7 +233,8 @@
     var add = el.querySelector(".bz-co-add");
     if (add) add.addEventListener("click", function () {
       adding = true;
-      addMode = "website";
+      addStep = "name";
+      draftName = draftUrl = "";
       err = "";
       editingId = "";
       cardMode = "hidden";
@@ -229,12 +247,15 @@
       form.addEventListener("submit", function (e) {
         e.preventDefault();
         if (busy) return;
-        if (addMode === "name") {
+        if (addStep === "name") {
           draftName = input ? input.value.trim() : "";
           if (!draftName) { err = "Type the company name."; renderAll(); return; }
-          create(draftName);
+          err = "";
+          addStep = "site";
+          renderAll();
           return;
         }
+        if (addStep !== "url") return;
         draftUrl = input ? input.value.trim() : "";
         if (!draftUrl) { err = "Paste the website, like yourbusiness.com."; renderAll(); return; }
         createFromWebsite(draftUrl);
@@ -244,11 +265,15 @@
         err = "";
         renderAll();
       });
-      var modeBtn = form.querySelector("[data-mode]");
-      if (modeBtn) modeBtn.addEventListener("click", function () {
-        addMode = modeBtn.getAttribute("data-mode") === "name" ? "name" : "website";
-        err = "";
-        renderAll();
+      form.querySelectorAll("[data-site]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          if (busy) return;
+          var to = btn.getAttribute("data-site");
+          err = "";
+          if (to === "no") { create(draftName); return; }
+          addStep = to === "yes" ? "url" : to === "ask" ? "site" : "name";
+          renderAll();
+        });
       });
     }
     el.querySelectorAll(".bz-co-line").forEach(function (block) {
@@ -370,7 +395,8 @@
     }
     win.hidden = false;
     adding = true;
-    addMode = "website";
+    addStep = "name";
+    draftName = draftUrl = "";
     err = "";
     editingId = "";
     cardMode = "hidden";
@@ -428,7 +454,7 @@
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ url: url }),
+      body: JSON.stringify({ url: url, name: draftName }),
     }).then(readJson).then(function (res) {
       busy = false;
       if (res.status === 401) { err = "Sign in to add a company."; adding = true; renderAll(); return; }

@@ -3970,8 +3970,9 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, read.code === "bad_url" || read.code === "blocked" ? 400 : 422);
       return { error: read.error, code: read.code };
     }
+    // The name they typed in the first step stays; the website's own is only used when they gave none.
     const named = read.lines.find((l) => l.key === "name");
-    const name = companyName(named?.value) || fallbackCompanyName(read.page);
+    const name = companyName(body.name) || companyName(named?.value) || fallbackCompanyName(read.page);
     const id = `co_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const rows = await sql<CompanyRow>`
       INSERT INTO buzzy_companies (id, user_id, name, website)

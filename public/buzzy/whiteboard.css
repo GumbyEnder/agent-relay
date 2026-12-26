@@ -81,15 +81,27 @@
   background-size: 24px 24px, auto;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.03), inset 0 0 90px rgba(0, 0, 0, 0.28);
 }
-.wb-canvas:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bz-accent) 50.0%, transparent); }
+/* The highlight is a line of its own that runs round the frame's cut corner. An inset shadow is a rectangle:
+   the frame cut its corner away and nothing ran along the slant (owner, 24 December 2026: "the highlight doesn't
+   reach the edge cut in the bottom right. It pretends the box is still going"). --wb-corner is that cut, as
+   deep as it reaches into the board; --wb-hl the line's colour (none unless the board is lit). */
+.wb-canvas::after {
+  --w: var(--wb-hl-w, 2px); --c: var(--wb-corner, 0px); --k: calc(var(--c) + 0.414 * var(--w));
+  content: ""; position: absolute; inset: 0; z-index: 60; pointer-events: none; background: var(--wb-hl, transparent);
+  clip-path: polygon(evenodd, 0 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%, 0 0,
+    var(--w) var(--w), calc(100% - var(--w)) var(--w), calc(100% - var(--w)) calc(100% - var(--k)), calc(100% - var(--k)) calc(100% - var(--w)), var(--w) calc(100% - var(--w)), var(--w) var(--w));
+}
+/* In Talk's frame (shapes.css cuts it 18px) the board's edge is the frame's edge. */
+.ob-board .wb-canvas { --wb-corner: 18px; }
+.wb-canvas:focus-visible { --wb-hl: color-mix(in srgb, var(--bz-accent) 50.0%, transparent); }
 .wb-canvas.wb-hand { cursor: grab; }
 .wb-canvas.wb-panning { cursor: grabbing; }
 .wb-canvas.wb-placing { cursor: crosshair; }
 /* Pressed: the board has the wheel (whiteboard.js holdWheel). A quiet yellow edge says
    a scroll now moves the board, not the page. */
-.wb-panel.wb-wheel .wb-canvas:not(:focus-visible) { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bz-accent) 35.0%, transparent), inset 0 0 90px rgba(0, 0, 0, 0.28); }
-.wb-panel.wb-target .wb-canvas { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bz-accent) 55.0%, transparent); }
-.wb-panel.wb-over .wb-canvas { box-shadow: inset 0 0 0 3px var(--ob-yellow), inset 0 0 60px color-mix(in srgb, var(--bz-accent) 18.0%, transparent); }
+.wb-panel.wb-wheel .wb-canvas:not(:focus-visible) { --wb-hl: color-mix(in srgb, var(--bz-accent) 35.0%, transparent); }
+.wb-panel.wb-target .wb-canvas { --wb-hl: color-mix(in srgb, var(--bz-accent) 55.0%, transparent); }
+.wb-panel.wb-over .wb-canvas { --wb-hl: var(--ob-yellow); --wb-hl-w: 3px; box-shadow: inset 0 0 60px color-mix(in srgb, var(--bz-accent) 18.0%, transparent); }
 /* A layer of its own only while the view is moving (whiteboard.js applyView): once it settles the
    browser draws the board again at the new zoom, so words stay sharp zoomed in (the "How it works"
    box is read at up to 800%). A layer kept for good is drawn once at its first zoom and blurs. */
@@ -347,8 +359,26 @@
 .wb-g-sheet { background: linear-gradient(135deg, #21a366, #107c41); }
 .wb-g-slides { background: linear-gradient(135deg, #e86a3a, #c43e1c); }
 .wb-g-pdf { background: linear-gradient(135deg, #e5484d, #b4232a); font-size: 0.8rem; }
-.wb-rm { position: absolute; top: calc(12px - var(--btn-h)); right: calc(12px - var(--btn-h)); display: none; }   /* the corner under it is pulled to resize the card */
-.wb-card:hover .wb-rm, .wb-card:focus-within .wb-rm, .wb-card.wb-on .wb-rm { display: inline-flex; }
+/* A card's two corner buttons: its × (while the pointer or the keys are on the card, or it alone is chosen) and its
+   menu (three dots, while it is pointed at), and a moment longer, so the way from one to the other doesn't lose them.
+   As big on the screen at any zoom (--wb-z, whiteboard.js), growing out of the corner, and hardly over the card itself. */
+.wb-rm, .wb-cardmenu {
+  position: absolute; z-index: 3; top: calc(4px - var(--btn-h)); transform: scale(calc(1 / var(--wb-z, 1)));
+  visibility: hidden; transition: visibility 0s 0.2s;
+}
+.wb-rm { right: calc(12px - var(--btn-h)); transform-origin: 12px calc(100% - 4px); }   /* the corner under it is pulled to resize the card */
+.wb-cardmenu { right: 14px; transform-origin: calc(100% + 14px) calc(100% - 4px); }
+.wb-card:is(:hover, :focus-within) > .wb-rm, .wb-solo .wb-card.wb-on > .wb-rm { visibility: visible; transition-delay: 0s; }
+@media (hover: hover) {
+  .wb-card:is(:hover, :focus-within) > .wb-cardmenu, .wb-cardmenu[aria-expanded="true"] { visibility: visible; transition-delay: 0s; }
+  .wb-tiny .wb-card > .wb-cardmenu { visibility: hidden; }      /* the card is narrower than the button: the bar has it */
+}
+/* Near by (nearOrFar, whiteboard.js) the menu is in the card's own corner, there all the time. Words without a card
+   around them keep it on the corner. */
+.wb-near .wb-card:not(.wb-words) > .wb-cardmenu { top: 2px; right: 3px; transform: none; visibility: visible; }
+.wb-near .wb-card > .wb-ctop { padding-right: 26px; }
+.wb-near .wb-card > :is(.wb-sk-head, .wb-chat-bar) { padding-right: 38px; }
+.wb-near .wb-sk-head > .wb-ckind { flex: 1 1 0; min-width: 0; }   /* its word gives way first, then its buttons */
 .wb-handle {
   position: absolute;
   width: 12px;
@@ -619,7 +649,7 @@
 }
 .wb-card.wb-k-area.wb-on, .wb-card.wb-k-area:focus-visible { border-style: solid; border-color: var(--ob-yellow); box-shadow: none; }
 .wb-card.wb-k-area.wb-lit { border-color: var(--ob-yellow); background: color-mix(in srgb, var(--bz-accent) 7.0%, transparent); }
-.wb-k-area .wb-area-bar, .wb-k-area .wb-grip, .wb-k-area .wb-port, .wb-k-area .wb-rm { pointer-events: auto; }
+.wb-k-area .wb-area-bar, .wb-k-area .wb-grip, .wb-k-area .wb-port, .wb-k-area .wb-rm, .wb-k-area .wb-cardmenu { pointer-events: auto; }
 .wb-area-bar {
   position: absolute;
   left: 10px;
@@ -669,6 +699,7 @@
   white-space: nowrap;
 }
 .wb-selbar:has(.wb-namer:not([hidden])) .wb-area-btn,
+.wb-selbar:has(.wb-namer:not([hidden])) .wb-selmore,
 .wb-selbar:has(.wb-namer:not([hidden])) .wb-selsell-btn { display: none; }
 
 /* The panel: same corner and layer as History (which it replaces while open). */
@@ -1131,14 +1162,19 @@
 .wb-fpad-words:focus { outline: none; border-color: var(--ob-yellow); }
 @media (max-width: 760px) { .wb-fpad { left: 8px; right: 8px; top: 8px; bottom: 8px; } }
 
-/* The right-click menu: what can be done there (a plain menu, nothing typed in it). */
+/* What can be done with a card, behind its own button (a plain menu, nothing typed in it). */
 .wb-menu {
-  position: absolute; z-index: 62; min-width: 220px; padding: 6px; display: flex; flex-direction: column;
+  position: absolute; z-index: 62; inset: auto; margin: 0; min-width: 220px; padding: 6px; display: flex; flex-direction: column;
   border-radius: 12px; background: #121418; border: 1px solid #3a3f47; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+  overflow-y: auto; overscroll-behavior: contain;
 }
+.wb-menu[popover] { position: fixed; }
+.wb-menu > * { flex: none; }
+@media (pointer: coarse) { .wb-menu-item { height: 38px; } }
+.wb-menu-last { margin-top: 5px; box-shadow: 0 -3px 0 -2px #3a3f47; }   /* what throws something away stands apart */
 .wb-menu[hidden] { display: none; }
 .wb-menu-item {
-  display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 0; height: 32px; padding: 0 10px;
+  display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 0; height: 28px; padding: 0 10px;
   border: 0; background: transparent; color: #e6e9ed; font: inherit; font-size: 0.86rem; text-align: left; cursor: pointer;
 }
 .wb-menu-item:hover, .wb-menu-item:focus-visible { background: #262b33; color: #fff; outline: none; }
@@ -1159,7 +1195,7 @@
 .wb-railundo .wb-ico { width: 18px; height: 18px; }
 .wb-railundo:disabled { opacity: 0.4; cursor: default; }
 @media (max-width: 760px) {
-  .wb-zoom .wb-zbtn[aria-label^="Undo"], .wb-zoom .wb-zbtn[aria-label^="Redo"] { display: none; }
+  .wb-zoom .wb-zbtn[aria-label^="Undo"], .wb-zoom .wb-zbtn[aria-label^="Redo"], .wb-zoom .wb-zmore { display: none; }
   .wb-railundo { display: inline-flex; }
 }
 

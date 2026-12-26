@@ -34,7 +34,10 @@ check("one rule draws every button", !!rule && (buttons.match(/\n:where\(button,
 const body = rule ? rule[3] : "";
 for (const prop of ["height", "min-height", "padding", "border", "background", "color", "box-shadow", "font-size", "font-weight", "clip-path"])
   check(`it decides the ${prop}, whatever a page says`, new RegExp(`\\n  ${prop}: [^;]+ !important;`).test(body));
-check("Talk's gradient fills the main one", /--btn-main: linear-gradient\(180deg,/.test(buttons) && /&:where\(\.primary,[\s\S]*?\)\s*\{\s*--btn-fill: var\(--btn-main\);/.test(body));
+check("the main one is filled flat (owner, 2026-12-24: \"everything should go back to being flat, except for the talk to beezilla … button\")",
+  /--btn-main: var\(--btn-tone\);/.test(buttons) && !/gradient\(/.test(buttons) && /&:where\(\.primary,[\s\S]*?\)\s*\{\s*--btn-fill: var\(--btn-main\);/.test(body));
+check("an icon alone stands in the middle of its hexagon: no gap to the hidden sign beside it (owner, 2026-12-24)",
+  /&:where\(\[data-bz-only\]\) \{[^}]*?padding: 0 !important;[^}]*?gap: 0 !important;/.test(body));
 check("a choice that is on wears the main look", /\[aria-pressed="true"\], \[aria-checked="true"\], \[aria-selected="true"\], \[aria-current="page"\]\)\s*\{\s*--btn-fill: var\(--btn-main\)/.test(body));
 check("under the pointer it takes a white line, never another yellow (owner, 2026-12-23: \"Now you're using a different yellow for the hover state. Never do that\")",
   /--btn-over: var\(--btn-main\);\s*--btn-over-edge: var\(--bz-hover-line, #ffffff\);/.test(body));
