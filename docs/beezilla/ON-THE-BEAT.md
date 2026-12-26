@@ -109,11 +109,11 @@ Holding the breath is not for everybody, so this comes before everything else a 
 - Somebody who may not want to go on living ("I don't want to live", "I can't go on") gets a warm answer and a person to call
   (988 in Canada and the United States), and nothing else (`DESPAIR`).
 - Somebody frightened gets a kind word first (`SCARED`), and then it starts.
-- No list holds every way of being unwell, and none tells "my lips are blue" from "my coffee is cold". So a request made of
-  nothing but everyday words starts at once ("I'm so stressed, box breathing please"), and with any other word in it, now or
-  in their last two messages (from "I'm dizzy" or "I'm pregnant" on, in everything they have said since, also when they say yes
-  to an offer), one short question goes to the small AI first (`beatCare.ts`: is it fine for them to hold
-  their breath?). The count starts on its FINE, about half a second later.
+- No list holds every way of being unwell, and none tells "my lips are blue" from "my coffee is cold". So it starts at once only
+  when all they say about themselves is one of the plain things ("I'm so stressed", "I can't sleep", "I had a long day":
+  `PLAIN_REMARK`). With anything else in it, now or in their last two messages, one short question goes to the small AI first
+  (`beatCare.ts`: is it fine for them to hold their breath?), also when they say yes to an offer. From "I'm dizzy" or "I'm
+  pregnant" on, everything they have said since goes along with it. The count starts on its FINE, about half a second later.
 - While it counts, everything they say is asked about, and BETTERNOT ends the count.
 - When the small AI takes more than a second, the AI that answers is asked as well. Without any answer nothing starts (somebody
   frightened is the exception) and BeeZilla offers it instead; a yes to that starts it, but never for somebody who has said

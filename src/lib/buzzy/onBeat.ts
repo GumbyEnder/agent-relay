@@ -89,7 +89,7 @@ const AT_RISK = new RegExp(String.raw`\b(?:(?:i'm|i am|i have|i've got|i've|i go
 /** Something they say about themselves. */
 const ABOUT_ME = /\b(?:i'm|i am|i was|i feel|i felt|i've|i have|i had|i get|i got|i just|i keep|i can't|i cannot|i can (?!you)|i (?:need|want) to (?!do\b|try\b|start\b|calm\b|relax\b|sleep\b|unwind\b|focus\b|slow\b|breathe\b)|my (?!breath|name|turn|voice|way|own|side|screen))\b/;
 /** Everyday words: a request made of nothing else needs no second thought. */
-const EVERYDAY = new Set(("i i'm i've i'd we're we've we'd am was be been being feel feeling felt feels have had having has got get getting keep my me we a an the this that it is it's are so very really quite just pretty too bit little kind of kinda and but or because since with from in on at to for about " +
+const EVERYDAY = new Set(("hard tough i i'm i've i'd we're we've we'd am was be been being feel feeling felt feels have had having has got get getting keep my me we a an the this that it is it's are so very really quite just pretty too bit little kind of kinda and but or because since with from in on at to for about " +
   "before after now today tonight right all day days night week morning evening long can't cannot can couldn't don't not need want would like love some any much many lot more time again still always already going gonna here back home work working office desk couch bed " +
   "lying sitting ready free alone done finished awake asleep sleep sleeping stressed stress stressful anxious anxiety nervous nerves tense tension tired exhausted overwhelmed worried worry worrying upset angry mad sad lonely restless wired bored busy distracted frustrated annoyed " +
   "irritated calm calmer calming down relax relaxed relaxing unwind focus focusing concentrate meeting meetings call exam exams test tests interview flight presentation speech class school job boss kids deadline yelled happy excited curious new beginner good fine okay ok great " +
@@ -423,13 +423,40 @@ export function beatAsk(message: string, opts: { now?: BeatNow | null; lastReply
   const r = reading(message, opts);
   return r && !r.also ? r.plan : null;
 }
-/**
- * Is there anything in it that isn't plainly everyday? "My lips are blue", "took too many pills", "I'm driving", but also "I'm on
- * the bus". No list tells these apart, so an AI is asked before a count starts (beatCare.ts), which takes half a second.
- */
-export const beatDoubt = (message: string): boolean =>
+/** A word in it that isn't an everyday one, or a sign made of such words. */
+const strange = (message: string): boolean =>
   message.length > 800 || NOT_RIGHT.test(plain(message)) || FEELS_ELSE.test(plain(message)) || !everydayAll(plain(message));
 const everyday = (w: string): boolean => EVERYDAY.has(w) || ORDERS.has(w) || YES_WORDS.has(w) || HARMLESS.has(w) || onlyNamed(w) || onlyAgain(w);
+// What people say about themselves when they want box breathing, and mean nothing more by it.
+const VERY = String.raw`(?:(?:so|very|both|really|quite|just|a|an|the|bit|little|kind|of|pretty|too|all|super|still|always|also|already|feeling|getting|been|being|now|today|tonight|right|again|here|more|such|always|and|or|my|our|this|that|some|few|couple|half|\d+|new|next|big|important|long|hard|rough|tough|bad|awful|terrible|horrible|crazy|busy|quick|with|for|about|at|in|on|to|from|before|after) )*`;
+const STATE = String.raw`(?:stress\w*|anxi\w*|nerv\w*|tens\w*|overwhelmed|tired(?! of)|exhausted|worr\w*|upset|angry|mad|sad|lonely|restless|wired|bored|busy|distracted|frustrated|annoyed|irritated|great|good|fine|ok|okay|better|calm\w*|relax\w*|ready|happy|excited|awake|curious|beginner|new|free|home|back|late|lying|sitting|working|lost for words)`;
+const THING = String.raw`(?:minutes?|mins?|seconds?|hours?|meetings?|call|exams?|tests?|interview|flight|presentation|speech|class|school|deadline|days?|night|week|morning|evening|tomorrow|work|office|desk|couch|bed|bedtime|home|job|boss|kids?|son|daughter|wife|husband|mom|mum|dad|partner|family|sister|brother|friends?|break|rest|pause|moment|sleep|focus|peace|quiet|time|sleep|lunch|dinner)`;
+const MORE_OF_IT = String.raw`(?: (?:right|now|today|tonight|really|lately|again|here|please|${STATE}|${THING}|so|very|and|or|at|in|on|to|from|with|for|about|before|after|my|the|a|an|it|this|that|our|all|again|long|me|us|too|because|of|\d+|over|done|down|yelled|again|everyone|tomorrow's|today's))*`;
+const PLAIN_REMARK = new RegExp(FIRST + String.raw`(?:(?:(?:because|cause|since|as|when|while|if) )?(?:` +
+  String.raw`(?:i'm|i am|we're|we are|(?:i|we) (?:feel|felt|was|were|get|got)|feeling|(?:i've|we've) been|it's|it is|it was|it's been|this is|this was|today (?:is|was|has been)|tomorrow is|that's) ${VERY}(?:${STATE}|${THING})|(?:it's been|today (?:is|was|has been)|(?:my |the )?(?:day|week|night|morning) (?:is|was|has been)) ${VERY}(?:hard|rough|tough|bad|awful|terrible|horrible|crazy|long|a lot)|` +
+  String.raw`(?:i|we) (?:have|had|need|want|got|could use|would like|would love|need to|want to|have to|try to)(?: ${VERY}(?:${THING}|${STATE}|calm down|unwind|settle down|go to (?:sleep|bed|work|school)|breathe|slow down|think|focus|fall asleep|sleep))|(?:i'd|we'd|i've|we've) (?:like|love|had|got) ${VERY}(?:${THING}|${STATE})|` +
+  String.raw`(?:i|we) feel like (?:i|we) (?:need|want|could use) ${VERY}(?:${THING}|${STATE})|(?:i|we) (?:don't|do not) feel ${VERY}(?:good|great|ready|(?:well )?rested|(?:well )?prepared|calm|awake)|(?:i'm|i am|we're) not ${VERY}(?:good|great|ready|(?:well )?rested|(?:well )?prepared|awake|calm|relaxed|happy|excited)|` +
+  String.raw`(?:i|we) (?:can't|cannot|couldn't) (?:(?:really|quite|even|seem to|get to|go to|fall|back to|just|still|stop) )*(?:sleep|relax|focus|concentrate|calm down|settle|unwind|wait|asleep|rest|thinking|worrying|think(?: straight)?)|` +
+  String.raw`my (?:boss|day|night|week|morning|job|work|kids?|son|daughter|wife|husband|mom|mum|dad|partner|meeting|exam|test|interview|flight|presentation|speech|class|mind|nerves|phone|head is (?:so |too |very )?full)(?: \w+){0,6}` +
+  String.raw`)${MORE_OF_IT})$`);
+/** Nothing in this piece but an order, a yes, a greeting or how the count should be. */
+const noRemark = (p: string): boolean => !/\b(?:i|i'm|i've|i'd|i'll|me|my|we|we're|we've|it|it's|this|that|that's|everything|everybody|everyone|nothing|nobody|someone|something|there|there's|no|never|not|all|feel|feeling|too|enough|done|over|stop|end)\b/.test(p) || onlyNamed(p) || p.split(" ").every((w) => YES_WORDS.has(w) || onlyNamed(w));
+const ORDER_IN_IT = new RegExp(String.raw`(?:^| )(?:(?:please|now|just|then|and|so|also|maybe|ok|okay) )*(?:(?:(?:i|we) (?:really |just )?(?:want|need|would like|would love|could use)|(?:i'd|we'd) (?:like|love)) (?:for )?(?:you )?(?:to )?(?=(?:do|try|start|breathe|be guided|practi[cs]e|count|guide|lead|walk|box|square|breath\w*|(?:\w+ ){1,4}(?:box|square|breath\w*|count\w*|rounds?|session|exercise))(?: |$))|(?:(?:can|could|will|would|won't|shall|how about|what about) (?:you|we|i)|let's|lets|let us|help (?:me|us)|guide|lead|walk|take|coach|talk (?:me|us)|do|try|start|begin|continue|restart|resume|give (?:me|us)|time for|ready for|in the mood for|count|counting|box|square|tactical|triangle|coherent|even|equal|breathe|breath\w*|4 7 8|478|pace|play|perfect|ongoing|guided|voice|quick|slow|some|another|1 more|again)(?: |$))`);
+/** Every remark in it is a plain one: "I'm so stressed", "my boss yelled at me". "I just want it all to stop" isn't. */
+function plainRemarks(message: string): boolean {
+  return String(message).split(/[.!?;,\n]+|:\s|\s(?:and then|then|and|but|because|cause|since|while|until|when|so that)\s/i).map(plain).filter(Boolean).every((p) => {
+    const order = ORDER_IN_IT.exec(p), before = order ? p.slice(0, order.index).trim() : p;
+    // What comes after the order in the same breath, from the next "I" on.
+    const after = order ? /(?: |^)((?:i|i'm|i've|i'd|we're|my|it's|everything|nothing|nobody) .+)$/.exec(p.slice(order.index + order[0].length)) : null;
+    const fine = (q: string): boolean => !q || PLAIN_REMARK.test(q) || noRemark(q) || SCARED.test(q);
+    return fine(before) && (!after || fine(after[1]!));
+  });
+}
+/**
+ * Is there anything in it that box breathing might not be right for? "My lips are blue", "I'm driving", "I just want it all to stop",
+ * but also "I'm on the bus". No list tells these apart, so an AI is asked before a count starts (beatCare.ts), which takes half a second.
+ */
+export const beatDoubt = (message: string): boolean => strange(message) || !plainRemarks(message);
 /** "I had a rough day", "my day was awful": everyday. "I feel rough" isn't. */
 const BAD_DAY = /\b(?:hard|rough|tough|bad|awful|terrible|horrible|crazy) (?:days?|night|week|morning|evening|month|year|time)\b|\b(?:day|night|week|morning) (?:was|is|has been) (?:\w+ )?(?:hard|rough|tough|bad|awful|terrible|horrible|crazy)\b/g;
 /** "I feel" and "I can't", and then none of the things that box breathing is for: "I feel nothing on one side". */
@@ -443,7 +470,7 @@ const HARMLESS = new Set(("test tests push pushing pass passes everybody everyon
   "thinking timer counter play english son daughter wife husband mom mum dad partner family sister brother without fall falling stretch stretching wait waiting backwards backward quickly twice hello howdy thanks cheers sorry excuse beautiful sweet buddy friend man dude bro mate dear there where at least most max minimum maximum both sides side each every tense")
   .split(" "));
 /** Frightened, and nothing else that is strange: "I'm scared, box breathing please", not "I'm scared, my lips are blue". */
-export const onlyScared = (message: string): boolean => scared(message) && !/\bheart\b/i.test(message) && !beatDoubt(plain(message).replace(new RegExp(SCARED.source, "g"), " "));
+export const onlyScared = (message: string): boolean => scared(message) && !/\bheart\b/i.test(message) && !strange(plain(message).replace(new RegExp(SCARED.source, "g"), " "));
 /** Of what they said before, only how they are matters: "I'm pregnant", not "write an email to Bob". */
 export const toldOfThem = (message: string): boolean => unwell(message) || atRisk(message) ||
   (/\b(?:i'm|i am|i feel|i felt|i've|i have|i had|i got|i get|i keep|i took|i just|i can't|i cannot|my (?:\w+ ){1,3}(?:is|are|was|were|hurts?|feels?|looks?|keeps?|won't))\b/.test(plain(message.slice(0, 2000))) && beatDoubt(message));
@@ -452,7 +479,7 @@ const OF_THE_BODY = /\bmy (?:\w+ )?(?:head|face|eyes?|ears?|mouth|back|arms?|han
 /** What speaks against holding the breath by itself, for when nobody can be asked. */
 export const speaksAgainst = (message: string): boolean => unwell(message) || atRisk(message) || (toldOfThem(message) && OF_THE_BODY.test(plain(message.slice(0, 2000))));
 /** Nobody could be asked: a remark with a strange word in it may mean that something is wrong. A question or a request doesn't. */
-export const mayBeUnwell = (message: string): boolean => pieces(message.slice(0, 2000)).some((p) => beatDoubt(p) && !ELSE_ASKED.test(p) && !ELSE_DONE.test(p));
+export const mayBeUnwell = (message: string): boolean => pieces(message.slice(0, 2000)).some((p) => strange(p) && !ELSE_ASKED.test(p) && !ELSE_DONE.test(p));
 
 /** Asked for together with something else ("tell me what it does, then guide me through it"): that is answered first, and then it starts. */
 export function beatAfter(message: string, opts: { now?: BeatNow | null; lastReply?: string } = {}): BeatPlan | null {

@@ -4297,9 +4297,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {})
       }
       // It said that it is starting one ("Let's do box breathing together."), so it does, right after these words. Never when
       // something they said, now or just before, may mean that they are not well.
-      const promised = req.onBeat && !req.beatNow?.on && !breathing && !notCounted && !unwell(message) && (maybe || (!beatDoubt(message) && !justBefore.some(toldOfThem))) ? beatPromised(spoken.text, message) : null;
+      const promised = req.onBeat && !req.beatNow?.on && !breathing && !notCounted && !unwell(message) ? beatPromised(spoken.text, message) : null;
       next.maybe = false;
-      if (promised) {
+      if (promised && (maybe || (await mayStart(req, justBefore)))) {
         beatReady = beatSet({ ...promised, lead: "" }, voiceCompletion, { voice: req.voiceName }).then(
           (set) => { if (!speech.signal?.aborted) req.onBeat!(set); },
           (err) => noCount(req, err),
