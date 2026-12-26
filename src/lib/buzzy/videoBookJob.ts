@@ -503,7 +503,7 @@ export function statusLine(row: BookRow): string {
       ? `waiting for your budget (the rest costs about ${dollars(restCost(row))})`
       : row.held_for === "quota" ? "today's picture or music limit is used up; I'll carry on when it resets"
       : isVoiceVerificationHold(row) ? VOICE_VERIFICATION_PAUSE
-      : row.held_for === "provider" ? (d.pictureFailures ?? 0) >= 2 ? PICTURE_PAUSE : `${makerWords(d.providerFailure?.maker)} isn't answering; I'll try again soon`
+      : row.held_for === "provider" ? (d.pictureFailures ?? 0) >= 2 ? PICTURE_PAUSE : /:clips$/.test(row.stage) && !d.providerFailure ? VIDEO_PAUSE : `${makerWords(d.providerFailure?.maker)} isn't answering; I'll try again soon`
       : "waiting for your answer";
     return `${made} · ${why} · spent ${money}`;
   }
@@ -613,7 +613,7 @@ export function approveRest(data: BookData): void {
  * goes into the book's inbox and the worker folds it in at the next step (a model reads it against the
  * plan and says what to change).
  */
-export interface Noted { budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean; chosen?: BookOffer; declined?: boolean; repriced?: boolean; tooLittle?: BookOffer }
+export interface Noted { budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean; chosen?: BookOffer; declined?: boolean; repriced?: boolean; tooLittle?: BookOffer; absent?: BookFormat }
 
 /** Words said while the price is still open: a pick starts it, a no closes it, a new length prices it again; the rest is kept for when it starts. */
 async function noteOnOffer(sql: Sql, row: BookRow, words: string, open: OpenOffer): Promise<Noted> {
@@ -623,14 +623,16 @@ async function noteOnOffer(sql: Sql, row: BookRow, words: string, open: OpenOffe
     row.status = "stopped";
     row.held_for = null;
     out.declined = true;
-  } else if (pick && "less" in pick) {
+  } else if (pick && "absent" in pick && pick.absent) {
+    out.absent = pick.absent;
+  } else if (pick && "less" in pick && pick.less) {
     // Too little for that way: nothing starts. An own story can be shorter for it; a text to be read can't.
     const sizing = { characters: open.characters, objects: open.objects }, prices = { ...priceTable(), ...(row.data.musicOff ? { musicPerMinute: 0 } : {}) };
     const minutes = open.fixedLength ? row.data.brief.minutes : fitMinutes(pick.less, pick.dollars / 1.2, { minutes: row.data.brief.minutes, ...sizing }, prices);
     const ways = bookOffers(estimateFormats({ minutes, ...sizing, fixedLength: open.fixedLength }, prices), { pictures: open.ways.some((w) => w.format !== "audiobook"), canMove: open.canMove, wants: open.ways[0]!.format });
     out.tooLittle = { format: pick.less, dollars: pick.dollars };
     if (ways.find((w) => w.format === pick.less)!.dollars <= pick.dollars) { row.data.brief.minutes = minutes; open.ways = ways; out.repriced = true; }
-  } else if (pick) {
+  } else if (pick && "format" in pick) {
     delete row.data.offer;
     row.data.brief.format = pick.format;
     row.budget_cents = Math.round(pick.dollars * 100);
@@ -790,6 +792,7 @@ function makerWords(maker?: ProviderMaker): string {
   }
 }
 const PICTURE_PAUSE = "Pictures aren't coming through right now, so I've paused before spending more.";
+const VIDEO_PAUSE = "Real video isn't coming through right now, so I've paused before spending more.";
 class FailedPictureAttempt extends Error {}
 
 function pictureFailed(row: BookRow, context: string, cause: unknown): string {
@@ -2007,7 +2010,11 @@ async function moveShots(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
     log(d, `Scene ${sc.n}, picture ${sc.shots.indexOf(s) + 1} stays a picture (${why.slice(0, 160)}).`);
   };
   const lengths = (await clipCaps()).durations ?? undefined;
+  let lost = 0;
   for (const s of sc.shots) {
+    // Each one can take a minute to ask for: a stop said meanwhile holds, and the book stays this worker's.
+    await renewLease(sql, row.id);
+    if ((await getBook(sql, row.id))?.status !== "running") return;
     // Sent before a restart and never answered: it may have been paid for, so it isn't sent again.
     if (clipOf(s)?.asked) { fail(s, "the video maker never answered", true); continue; }
     if (!s.picture || clipOf(s)) continue;
@@ -2021,9 +2028,15 @@ async function moveShots(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
     await mergeAndSave(sql, row);   // written down and counted before it is sent
     const asked = await startClip({ scene: clipWords(s, moves[sc.shots.indexOf(s)]!.type === "pull" ? "pull" : "push"), firstFrame: first, seconds, aspect: "16:9", audio: false });
     if (!asked.ok) {
-      // No answer, or one without a job: it may be running and paid for all the same.
-      const unsure = asked.code === "bad_response" || asked.code === "unreachable" && /time|abort/i.test(asked.error);
-      if (unsure || ["refused", "invalid_input", "bad_picture", "no_first_frame"].includes(asked.code)) { fail(s, asked.error, unsure); await mergeAndSave(sql, row); continue; }
+      // Sent, and no job came back: it may be running and paid for all the same, so it stays counted and is never
+      // sent again. Two of those and the maker is in trouble: the book waits instead of losing more.
+      const unsure = asked.sent === true;
+      if (unsure || ["refused", "invalid_input", "bad_picture", "no_first_frame"].includes(asked.code)) {
+        fail(s, asked.error, unsure);
+        await mergeAndSave(sql, row);
+        if (unsure && ++lost >= 2) throw new Hold("provider", 0, VIDEO_PAUSE);
+        continue;
+      }
       // Busy, out of reach or out of credit: wait and try again rather than hand over less than was picked.
       d.spend.clipSeconds -= seconds;
       delete s.clip;
@@ -2041,11 +2054,11 @@ async function moveShots(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
       const job = clipOf(s)?.job;
       if (!job) continue;
       const at = await readClip(job);
-      if (!at.ok) { if (!at.retryable) fail(s, at.error); continue; }
+      if (!at.ok) { if (!at.retryable) fail(s, at.error, true); continue; }   // it was taken, so it was paid for
       if (at.state === "failed") { fail(s, at.message ?? "the video maker couldn't make it"); continue; }
       if (at.state !== "done" || !at.contentUrl) continue;
       const file = await fetchClip(at.contentUrl);
-      if (!file.ok) { if (!file.retryable) fail(s, file.error); continue; }
+      if (!file.ok) { if (!file.retryable) fail(s, file.error, true); continue; }
       const kept = await keepFile(sql, row, file.bytes, `Scene ${sc.n} - clip ${sc.shots.indexOf(s) + 1}.mp4`, file.contentType || "video/mp4");
       const seconds = s.clip!.seconds;
       s.clip = { of: s.picture!.assetId, seconds, ...kept };

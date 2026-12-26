@@ -92,7 +92,7 @@ export default defineEventHandler(async (event: any) => {
     // The price is still open: a button that carries on takes the first way at its price, nothing else starts it.
     if (row.data.offer && action !== "stop") {
       if (action !== "keep-going") return json(409, { ok: false, error: "Pick how to make it first, in the conversation where you asked for it.", code: "pick_first" });
-      await noteFromPerson(sql, row, "yes");
+      await noteFromPerson(sql, row, "go ahead");
       const begun = await getBook(sql, id, user.id);
       return json(200, { ok: true, book: begun ? await bookSummary(sql, begun) : null });
     }

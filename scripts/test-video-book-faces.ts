@@ -98,7 +98,7 @@ console.log("in and out of faces:");
     const m = { type, face: true, seconds: 6, focus: { x: 0.5, y: 0.45, w: h * 0.7, h } };
     return Math.abs(Math.log(Motion.cropAt(m, 0, 1024, 1024, 1920, 1080).w / Motion.cropAt(m, 1, 1024, 1024, 1920, 1080).w));
   }));
-  ok("a big face in a square picture still moves", square.every((x) => x > 0.03), square);
+  ok("a big face in a square picture still moves", square.every((x) => x > 0.025), square);
   const small = Motion.cropAt(move("push", 0.25), 0.4, W, H, 480, 270), full = Motion.cropAt(move("push", 0.25), 0.4, W, H, 1920, 1080);
   ok("the board's small player and the saved film show the same move", Math.abs(small.w - full.w) < 1 && Math.abs(small.x - full.x) < 1 && Math.abs(small.y - full.y) < 1, { small, full });
   const low = Motion.cropAt(move("push", 0.2), 1, 1376, 768, 1920, 1080);

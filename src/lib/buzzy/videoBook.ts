@@ -349,27 +349,35 @@ const NTH = /\b(first|1st|second|2nd|third|3rd|last)\b/i;
 /** What a pick is made of: a way, an amount, and little words. Anything more ("the pictures should be dark") is a wish. */
 const OF_A_PICK = new RegExp([
   THE_VIDEO.source, NTH.source, String.raw`\b(?:pictures?|sound|audio)\b`, String.raw`\$\s*\d[\d,.]*|\b[\w-]+\s+(?:dollars?|bucks)\b`,
-  String.raw`\b(?:please|yes|yeah|ok(?:ay)?|sure|the|an?|ones?|way|option|version|make|do|it|this|that|as|with|for|in|at|go|ahead|i|we|want|need|like|take|choose|pick|let['’]?s|us|me|can|could|you|would|will|be|and|but|then|now|thanks|thank|great|good|perfect|just|only|instead|to|have|prefer|rather|spend|up|most|max|problem|no|d|ll)\b`,
+  String.raw`\b(?:please|yes|yeah|ok(?:ay)?|sure|the|an?|ones?|way|option|version|make|do|it|this|that|as|with|for|in|at|go|ahead|i|we|want|need|like|take|choose|pick|let['’]?s|us|me|can|could|you|would|will|be|and|but|then|now|thanks|thank|great|good|perfect|just|only|instead|to|have|prefer|rather|spend|up|most|max|problem|no|is|fine|d|ll)\b`,
 ].join("|"), "gi");
+
+/** An answer to the prices that starts nothing: too little for the way they named, or a way that isn't there. */
+export interface NoPick { less?: BookFormat; absent?: BookFormat; dollars: number }
 
 /**
  * What did they answer to the prices? A way they picked, by its name, its price or its place, or a go-ahead (the
- * first way). "less": they named a way or an amount, and the amount is under its price: nothing starts, the ways
- * are priced again. "no": they don't want it. null: they said something else, and nothing starts.
- * `amount` is any they named: it counts only in words that are nothing but a pick, never one from their story.
+ * first way). A NoPick: they named an amount under a way's price, or a way that isn't offered: nothing starts and
+ * they are told. "no": they don't want it. null: they said something else, and nothing starts.
+ * `said` is any amount they named: it counts only in words that are nothing but a pick, never one from their story.
  */
-export function pickOffer(words: string, ways: BookOffer[], amount: number | null): BookOffer | { less: BookFormat; dollars: number } | "no" | null {
+export function pickOffer(words: string, ways: BookOffer[], said: number | null): BookOffer | NoPick | "no" | null {
   const t = String(words ?? "").replace(/\s+/g, " ").trim(), find = (f: BookFormat) => ways.find((w) => w.format === f) ?? null;
   if (!t || t.length > 200) return null;
-  const wanted = t.replace(NOT_THAT, " ").trim(), sound = soundOnlyAsked(t);
+  const digits = [...t.matchAll(/\$\s*(\d[\d,]*(?:\.\d+)?|\.\d+)/g)].at(-1)?.[1];   // "$0.50" too: it is their limit
+  const amount = digits ? Number(digits.replace(/,/g, "")) : said;
+  const wanted = t.replace(NOT_THAT, " ").trim(), other = THE_VIDEO.test(wanted) || /\bpictures?\b/i.test(wanted);
+  const sound = soundOnlyAsked(wanted) || /\b(?:no|without)\s+(?:any\s+)?pictures?\b/i.test(t) && !other;
   if (/^(?:please )?(?:no|nope|not now|never ?mind|forget it|cancel|stop|neither|none)\b(?!\s+(?:problem|worries|doubt))/i.test(t)
-    && !/\b(?:pictures?|videos?|movie|film|sound|audio)\b/i.test(wanted) && !GO_FIRST.test(t) && !sound) return "no";
+    && !/\b(?:pictures?|videos?|movie|film|sound|audio)\b/i.test(wanted) && !GO_FIRST.test(t) && !sound && amount == null) return "no";
   if (/\?\s*$/.test(t) && !/^(?:can|could|would|will) you\b/i.test(t)) return null;
   if (ONLY_YES.test(t)) return GO_FIRST.test(t) || ways.length === 1 && YES.test(t) ? ways[0]! : null;
   if (/[\p{L}\d]/u.test(wanted.replace(OF_A_PICK, " "))) return null;
   const nth = NTH.exec(wanted)?.[1]?.toLowerCase();
-  const named = sound ? find("audiobook") : THE_VIDEO.test(wanted) ? find("movie") : /\bpictures?\b/i.test(wanted) ? find("videobook")
-    : !nth ? null : (/^(?:first|1st)$/.test(nth) ? ways[0] : /^(?:second|2nd)$/.test(nth) ? ways[1] : /^(?:third|3rd)$/.test(nth) ? ways[2] : ways.at(-1)) ?? null;
+  const way: BookFormat | null = sound ? "audiobook" : THE_VIDEO.test(wanted) ? "movie" : /\bpictures?\b/i.test(wanted) ? "videobook" : null;
+  if (way && !find(way)) return { absent: way, dollars: amount ?? 0 };
+  const named = way ? find(way) : !nth ? null
+    : (/^(?:first|1st)$/.test(nth) ? ways[0] : /^(?:second|2nd)$/.test(nth) ? ways[1] : /^(?:third|3rd)$/.test(nth) ? ways[2] : ways.at(-1)) ?? null;
   if (named) return amount == null ? named : amount < named.dollars - 0.005 ? { less: named.format, dollars: amount } : { ...named, dollars: amount };
   if (amount == null) return null;
   const priced = ways.find((w) => Math.abs(w.dollars - amount) < 0.005);

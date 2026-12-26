@@ -118,6 +118,8 @@ export interface ClipFailure {
   code: string;
   error: string;
   retryable?: boolean;
+  /** The order went out and may have been taken, although no job came back (startClip): asking again could pay twice. */
+  sent?: boolean;
 }
 
 export interface ClipRead {
@@ -380,19 +382,23 @@ export async function startClip(ask: ClipAsk): Promise<ClipStarted | ClipFailure
       signal: AbortSignal.timeout(60_000),
     });
   } catch (e) {
-    return { ok: false, code: "unreachable", retryable: true, error: `Could not reach the video maker: ${(e as Error).message.slice(0, 120)}` };
+    // Only a connection that was never made is surely no order.
+    const why = String(((e as Error).cause as { code?: unknown } | undefined)?.code ?? "");
+    const never = /^(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|UND_ERR_CONNECT_TIMEOUT)$/.test(why);
+    return { ok: false, code: "unreachable", retryable: true, sent: !never, error: `Could not reach the video maker: ${(e as Error).message.slice(0, 120)}` };
   }
   const text = await res.text().catch(() => "");
-  if (!res.ok) return explain(res.status, text);
+  // A 503 turned it away; any other 5xx may have come after the order was taken.
+  if (!res.ok) return { ...explain(res.status, text), ...(res.status >= 500 && res.status !== 503 ? { sent: true } : {}) };
   let j: { id?: unknown; status?: unknown };
   try {
     j = JSON.parse(text) as typeof j;
   } catch {
-    return { ok: false, code: "bad_response", error: "The video maker answered without a job." };
+    return { ok: false, code: "bad_response", sent: true, error: "The video maker answered without a job." };
   }
   const providerId = String(j.id ?? "");
   if (!PROVIDER_ID.test(providerId)) {
-    return { ok: false, code: "bad_response", error: "The video maker answered without a job." };
+    return { ok: false, code: "bad_response", sent: true, error: "The video maker answered without a job." };
   }
   return {
     ok: true,
