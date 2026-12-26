@@ -37,7 +37,7 @@ const Motion = (globalThis as unknown as { BeeZillaMotion: {
   cropAt: (move: unknown, t: number, iw: number, ih: number, ow: number, oh: number) => Crop;
   isOneWay: (move: unknown, iw: number, ih: number, ow: number, oh: number, steps?: number) => boolean;
   settle: (move: unknown, iw: number, ih: number, ow: number, oh: number) => Zoom;
-  MOVE_SHARE: number; FACE_SPEED: number;
+  FACE_SPEED: number; PLACE_SPEED: number;
 } }).BeeZillaMotion;
 
 // ── The camera ────────────────────────────────────────────────────────────────────────────────
@@ -66,11 +66,39 @@ console.log("in and out of faces:");
       if (top < at.y - 1 || bottom > at.y + at.h + 1 || left < at.x - 1 || right > at.x + at.w + 1) { cut++; break; }
     }
     const z = Motion.settle(m, W, H, 1920, 1080), ratio = Math.max(z.from, z.to) / Math.min(z.from, z.to);
-    if (Math.log(ratio) / (seconds * Motion.MOVE_SHARE) > Math.max(Motion.FACE_SPEED + 1e-6, 0.03)) fast++;
+    if (Math.log(ratio) / seconds > Math.max(Motion.FACE_SPEED + 1e-6, 0.03)) fast++;
     if (1920 / c.w > 1.31) soft++;
   }
   ok(`400 moves on faces: none bounces (${bad}), none cuts the head or chin at any moment (${cut})`, bad === 0 && cut === 0);
   ok(`none rushes (${fast}), none stretches the picture until it is soft (${soft})`, fast === 0 && soft === 0);
+  // Owner, 26 December 2026: "it hits the edge of the screen and then goes sideways instead of continuing to pan
+  // out ... it stops before that scene is over, and then it just waits there ... It shouldn't go super fast and
+  // then slow down and stop."
+  let uneven = 0, bent = 0, slid = 0, faces = 0;
+  for (let i = 0; i < 400; i++) {
+    const m = i % 4 === 3 ? { type: i % 8 === 3 ? "push" : "pull", focus: face(0.1 + (i % 7) / 20, 0.1 + ((i * 37) % 80) / 100, 0.1 + ((i * 53) % 80) / 100), seconds: 3 + (i % 11) }
+      : move(i % 2 ? "push" : "pull", 0.06 + (i % 19) / 40, 3 + (i % 11), 0.08 + ((i * 37) % 84) / 100, 0.12 + ((i * 53) % 70) / 100);
+    const c = Array.from({ length: 21 }, (_, k) => Motion.cropAt(m, k / 20, W, H, 1920, 1080));
+    const step = c.slice(1).map((x, k) => Math.log(x.w / c[k]!.w));
+    if (step.some((x) => Math.abs(x - step[0]!) > 1e-6) || Math.abs(step[0]!) < 1e-4) uneven++;
+    // The one point of the picture that stands still: the same from the first moment to the last means a straight zoom.
+    const still = c.slice(1).map((x, k) => [(c[k]!.x * x.w - x.x * c[k]!.w) / (x.w - c[k]!.w), (c[k]!.y * x.w - x.y * c[k]!.w) / (x.w - c[k]!.w)]);
+    if (still.some((x) => Math.abs(x[0]! - still[0]![0]!) > 0.5 || Math.abs(x[1]! - still[0]![1]!) > 0.5)) bent++;
+    if (c.some((x) => x.x < -0.01 || x.y < -0.01 || x.x + x.w > W + 0.01 || x.y + x.h > H + 0.01)) bent++;
+    if ("face" in m && m.focus.x > 0.3 && m.focus.x < 0.7 && m.focus.y > 0.32 && m.focus.y < 0.58 && m.focus.h < 0.3) {
+      faces++;
+      const at = c.map((x) => (m.focus.x * W - x.x) / x.w);
+      if (Math.max(...at) - Math.min(...at) > 0.03) slid++;
+    }
+  }
+  ok(`400 zooms: each second brings the picture closer or further by the same share, to the very end (${uneven} don't)`, uneven === 0);
+  ok(`every one goes straight from its first frame to its last, never along an edge (${bent} bend)`, bent === 0);
+  ok(`the face stays in its place on the screen while the picture opens around it (${slid} of ${faces} slide)`, slid === 0 && faces > 20, { slid, faces });
+  const square = [0.3, 0.5, 0.6, 0.7, 0.9].flatMap((h) => ["push", "pull"].map((type) => {
+    const m = { type, face: true, seconds: 6, focus: { x: 0.5, y: 0.45, w: h * 0.7, h } };
+    return Math.abs(Math.log(Motion.cropAt(m, 0, 1024, 1024, 1920, 1080).w / Motion.cropAt(m, 1, 1024, 1024, 1920, 1080).w));
+  }));
+  ok("a big face in a square picture still moves", square.every((x) => x > 0.025), square);
   const small = Motion.cropAt(move("push", 0.25), 0.4, W, H, 480, 270), full = Motion.cropAt(move("push", 0.25), 0.4, W, H, 1920, 1080);
   ok("the board's small player and the saved film show the same move", Math.abs(small.w - full.w) < 1 && Math.abs(small.x - full.x) < 1 && Math.abs(small.y - full.y) < 1, { small, full });
   const low = Motion.cropAt(move("push", 0.2), 1, 1376, 768, 1920, 1080);
@@ -198,6 +226,15 @@ console.log("changes are answered from the record, questions by the model:");
   const questions = ["What does it cost so far?", "Is Ruth in the sheet", "Can you tell me how long it will be?", "how many scenes are there", "Did you use my colours?", "Do you have the music yet?", "Give me a summary of the book", "Let me know how many scenes there are", "Would $50 cover the whole book?", "Is $5 enough", "why did it cost $2?", "Is my audiobook finished?", "Would fifty dollars be enough for the whole book", "Can it be finished today"];
   ok("changes", changes.every((m) => !asksSomething(m)), changes.filter(asksSomething));
   ok("questions", questions.every(asksSomething), questions.filter((m) => !asksSomething(m)));
+}
+
+// Live, 26 December 2026: a wish for an audiobook after a book's own status drew a picture for $0.14.
+{
+  const { isImageRequest } = await import("../src/lib/buzzy/intent");
+  const status = [{ role: "user", content: "Is my audiobook finished?" }, { role: "assistant", content: `"Ruth" isn't going on by itself right now: 0 of 1 scenes made, Pictures aren't coming through right now, so I've paused before spending more, spent $1.23 of $3.` }];
+  const priced = [{ role: "assistant", content: "I can make it two ways:\nWith pictures, the camera going in and out of the faces: $2.50.\nSound only, no pictures: $0.50." }];
+  ok("talk about a book's pictures is no order for a picture", !isImageRequest("I'd like an audiobook of Jonah someday, but I'm not sure yet.", { history: status }) && !isImageRequest("It is for a friend of the family", { history: status }) && !isImageRequest("It is for a friend of the family", { history: priced }));
+  ok("a scene described after a real picture still is one", isImageRequest("a lighthouse in the storm at night", { history: [{ role: "assistant", content: "Here is your picture of the harbour." }] }) && isImageRequest("draw me a duck", { history: status }));
 }
 
 // Live, 25 December 2026: "Is my audiobook finished?" ordered a new 10-minute book and began to spend.

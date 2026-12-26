@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanVoiceTake, verifiedVoiceTake, VoiceVerificationExhausted, mergeShortNarrationTags, mixGroupPcm16 } from "../src/lib/buzzy/videoBookAudio";
+import { cleanVoiceTake, lineToSay, sayOrder, speechParts, verifiedVoiceTake, VoiceVerificationExhausted, mergeShortNarrationTags, mixGroupPcm16 } from "../src/lib/buzzy/videoBookAudio";
 
 function tone(seconds: number, value = 4000) {
   const pcm = Buffer.alloc(Math.round(seconds * 24_000) * 2);
@@ -146,4 +146,26 @@ test("quiet group is raised by 6dB, a loud group stays bounded and staggering re
   assert.equal(full.readInt16LE(0), 10922);
   assert.equal(full.readInt16LE(1920 * 2), 32767);
   assert.equal(mixGroupPcm16([quiet]), quiet);
+});
+
+test("a line that stops in the middle of a sentence is closed for the voice, with the same words", () => {
+  assert.equal(lineToSay("Ruth said,", 0), "Ruth said.");
+  assert.equal(lineToSay("She said: ", 0), "She said.");
+  assert.equal(lineToSay("“Where you go;”", 0), "“Where you go.”");
+  assert.equal(lineToSay("I will go;", 1), "I will go.");
+  // A whole sentence, and the first try of a longer line, are sent as they are written.
+  for (const whole of ["He wept.", "Why?", "“Follow her.”", "Wait…"]) for (const go of [0, 1]) assert.equal(lineToSay(whole, go), whole);
+  const long = "Don’t urge me to leave you, and to return from following you, for where you go, I will go;";
+  assert.equal(lineToSay(long, 0), long);
+  assert.equal(lineToSay(long, 1), long.slice(0, -1) + ".");
+  assert.match(sayOrder("Ruth said,", 0), /few words.*stop there.*do not go on/);
+  assert.match(sayOrder(long, 1), /every word exactly as written/);
+});
+
+test("a line in shorter pieces loses no word", () => {
+  const long = "“Don’t urge me to leave you, and to return from following you, for where you go, I will go; and where you stay, I will stay. Your people will be my people, and your God my God.”";
+  assert.deepEqual(speechParts(long), [long]);
+  const pieces = speechParts(long, 90, true);
+  assert.ok(pieces.length >= 2 && pieces.every((p) => p.length <= 90), JSON.stringify(pieces));
+  assert.equal(pieces.join(" "), long);
 });
