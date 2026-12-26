@@ -131,6 +131,38 @@ function slips(meant: string, transcript: string): number | null {
   return dropped <= wanted.length * .125 ? dropped : null;
 }
 
+/**
+ * How a line is written for the voice. One that ends in the middle of a sentence ("Ruth said,", or words split off at a
+ * semicolon) makes a voice go on with what comes next. Closed with a full stop it ends there, and the words are the same.
+ * A line of a few words is closed from the first try, a longer one when a try has gone wrong. (Seen live, 26 December
+ * 2026: "Ruth said," came back with the vow behind it, six times out of six.)
+ */
+export function lineToSay(part: string, attempt: number): string {
+  const text = part.trim();
+  if (/[.!?…]["'”’)\]]*$/u.test(text) || (attempt === 0 && !fewWords(text))) return text;
+  const end = /^([\s\S]*?)[\s,;:–—-]*(["'”’)\]]*)$/u.exec(text)!;
+  return `${end[1]}.${end[2]}`;
+}
+const fewWords = (text: string) => spokenWords(text).length <= 4;
+
+/** What the voice is told to do with that line. */
+export function sayOrder(part: string, attempt: number): string {
+  if (fewWords(part)) return "Say only those few words aloud and stop there: nothing before them, nothing after them, and do not go on with the story.";
+  return attempt ? "Say only that message aloud, every word exactly as written, nothing before or after it." : "Say only that message aloud, exactly as written, as directed.";
+}
+
+/** A line in parts of at most `most` letters, split at sentence ends, and with `commas` also inside a sentence. */
+export function speechParts(text: string, most = 280, commas = false): string[] {
+  const parts: string[] = [];
+  let cur = "";
+  for (const s of text.match(commas ? /[^.!?;:,]+[.!?;:,]*["'”’)\]]*\s*/g : /[^.!?;:]+[.!?;:]*\s*/g) ?? [text]) {
+    if ((cur + s).length > most && cur) { parts.push(cur.trim()); cur = ""; }
+    cur += s;
+  }
+  if (cur.trim()) parts.push(cur.trim());
+  return parts;
+}
+
 export type VoiceTake = { pcm: Buffer; transcript: string; unheard?: boolean };
 export class VoiceVerificationExhausted extends Error {}
 /** A take with added words never enters the book. When no try is exact, one that only slipped on a

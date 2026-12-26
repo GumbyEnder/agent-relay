@@ -675,6 +675,8 @@ export interface BookData {
   offer?: OpenOffer;
   /** The finished film (or sound file) in the person's Library, and the version of the book it shows. */
   film?: { assetId: number; url: string; version: string };
+  /** The files of its films before it was changed: the Library shows one card for a book. */
+  oldFilms?: number[];
   /** What this book may spend while no budget is said. Books from before 26 December 2026 don't say: $3. */
   starter?: number;
   /** What BeeZilla last wrote on each of its board cards, so an edit by the person is noticed. */

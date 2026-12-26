@@ -1218,6 +1218,27 @@ row = (await job.getBook(sql, started.id))!;
     ensemble.data.spend.voiceSeconds > audio.seconds, { recorded, speaker: timeline.voice[0]?.speaker });
 }
 
+// Seen live, 26 December 2026: "Ruth said," read alone came back with the vow behind it, every time.
+{
+  const fixture: import("../src/lib/buzzy/videoBookJob").BookRow = { ...structuredClone(row), id: job.newBookId(), status: "running", held_for: null, resume_at: null, error: null, budget_cents: 500 };
+  fixture.data.spend = VB.emptySpend();
+  delete fixture.data.providerFailure;
+  const line = (say: string) => ({ id: `tag-${say.length}`, who: VB.NARRATOR, say, picture: "A road", cast: [], focus: "" });
+  const sc: import("../src/lib/buzzy/videoBook").Scene = { ...fixture.data.scenes[0]!, id: "voice-tag", n: 92, state: "written", shots: [], beats: [line("Ruth said,")] };
+  fixture.data.scenes = [sc];
+  const before = calls().filter((c) => c.kind === "audio").length;
+  await job.__test.attemptStep(sql, fixture, async () => job.__test.sceneStep(sql, fixture, sc));
+  const takes = calls().filter((c) => c.kind === "audio").length - before;
+  ok("a tag of two words that ends in a comma is read alone in one take, and its words stay as written", takes === 1 && sc.beats[0]!.voice?.transcript === "Ruth said." && sc.beats[0]!.say === "Ruth said," && fixture.status === "running", { takes, voice: sc.beats[0]!.voice, status: fixture.status });
+  // A line that failed a round is read in shorter pieces.
+  sc.beats = [line("“Don’t urge me to leave you, and to return from following you, for where you go, I will go;")];
+  fixture.data.providerFailure = { stage: "scene:92:voices", maker: "voice", count: 1, charged: 1 };
+  const from = calls().filter((c) => c.kind === "audio").length;
+  await job.__test.attemptStep(sql, fixture, async () => job.__test.sceneStep(sql, fixture, sc));
+  const pieces = calls().filter((c) => c.kind === "audio").slice(from);
+  ok("a line that came out wrong before is read in shorter pieces, every word once", pieces.length === 2 && pieces.reduce((n, c) => n + Number(c.words), 0) === 19 && Boolean(sc.beats[0]!.voice) && !fixture.data.providerFailure, { pieces: pieces.map((c) => c.words), voice: sc.beats[0]!.voice?.transcript });
+}
+
 // A rejected voice take must never become the saved line, even after all attempts.
 {
   for (const mode of ["once", "always"] as const) {

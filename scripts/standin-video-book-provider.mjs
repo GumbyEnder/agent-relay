@@ -305,7 +305,9 @@ const server = createServer((req, res) => {
       if (modalities.includes("audio")) {
         const requested = textOf(msgs.filter((m) => m.role === "assistant").pop() || {});
         const extraWords = extraVoiceWords(requested);
-        const spoken = extraWords ? requested + " These are extra words." : requested;
+        // As the live voice does: a few words that end in a comma are the start of a sentence, and it goes on.
+        const goesOn = /^\S+(?:\s+\S+){0,3},$/.test(requested.trim());
+        const spoken = extraWords ? requested + " These are extra words." : goesOn ? requested + " do not urge me to leave you." : requested;
         const system = textOf(msgs.find((m) => m.role === "system") || {});
         note({ kind: "audio", voice: body.audio?.voice || "", words: spoken.split(/\s+/).filter(Boolean).length, direction: (/Performance: ([^.]*)/.exec(system) || [])[1] || "", ...(VOICE_EXTRA !== "off" ? { extraWords } : {}) });
         const pcm = tone(Math.max(0.8, spoken.split(/\s+/).filter(Boolean).length * 0.4), 24000, body.audio?.voice === "marin" ? 275 : 196);
