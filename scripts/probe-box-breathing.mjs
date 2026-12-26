@@ -417,7 +417,8 @@ async function otherWays(cookie) {
   await p.click("#chatSend");
   await beating("the count, once more");
   await until("the composer", () => p.locator("#chatInput").isEnabled());
-  const asked = p.turns, write = async (text) => { await p.fill("#chatInput", text); await p.click("#chatSend"); };
+  // (A page that is still being answered keeps what is written in its box.)
+  const asked = p.turns, write = async (text) => { await until("the answer before to end", () => p.answered === p.turns, 20000); await sleep(200); await p.fill("#chatInput", text); await p.click("#chatSend"); };
   await write("a bit slower please");
   await until("a slower beat, asked in writing", async () => Math.abs((await p.beat()).beat - 1.2) < 1e-6, 5000);
   await write("ok, I want to stop for now");
@@ -429,7 +430,9 @@ async function otherWays(cookie) {
   await beating("the count, a third time");
   await p.evaluate(() => document.getElementById("newChatBtn")?.click());
   await over("silence in a new conversation");
-  await until("the composer", () => p.locator("#chatInput").isEnabled());
+  // (A new conversation empties the box a moment later. What is written before that is gone, and Send with it.)
+  const settled = async () => { await sleep(2500); await until("the composer", () => p.locator("#chatInput").isEnabled()); };
+  await settled();
   await write("box breathing");
   await beating("the count in the new conversation");
   await until("the composer", () => p.locator("#chatInput").isEnabled());
@@ -442,9 +445,9 @@ async function otherWays(cookie) {
   await until("BeeZilla to be asked", () => p.turns > before, 6000);
   ok("“i dont feel well” in writing ends it, and BeeZilla answers");
   // In words no rule knows, BeeZilla's written answer says that it starts, and so it does.
-  await until("the answer to end", () => p.answered === p.turns, 20000);
+  await until("that answer to end", () => p.answered === p.turns, 20000);
   await p.evaluate(() => document.getElementById("newChatBtn")?.click());
-  await until("the composer", () => p.locator("#chatInput").isEnabled());
+  await settled();
   await write("box breathing for two people please");
   await beating("the count BeeZilla's written answer announced");
   ok("asked in writing in words no rule knows, BeeZilla's answer starts it");

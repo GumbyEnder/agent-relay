@@ -15,7 +15,7 @@ import { cutWords, heardAt, loudness, TAKE_RATE, vowelStart, WORD_LOUDNESS } fro
 import { breathingIsFine } from "../src/lib/buzzy/beatCare";
 import { __resetBeatVoiceForTests, beatSet } from "../src/lib/buzzy/beatVoice";
 import type { voiceCompletion } from "../src/lib/buzzy/voice";
-import { atRisk, BEAT_CARE, BEAT_MAYBE, beatAfter, beatAfterNote, beatAsk, beatDoubt, beatEnds, beatMentioned, beatNote, beatPromised, beatWritten, despair, DESPAIR_NOTE, mayBeUnwell, NEVER_COUNT_YOURSELF, numberWord, onlyScared, plain, readBeatNow, scared, speaksAgainst, toldOfThem, unwell, UNWELL_NOTE, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
+import { atRisk, BEAT_CARE, BEAT_MAYBE, BEAT_UNSURE, beatAfter, beatAfterNote, beatAsk, beatDoubt, beatEnds, beatMentioned, beatNote, beatPromised, beatWritten, despair, DESPAIR_NOTE, mayBeUnwell, NEVER_COUNT_YOURSELF, numberWord, onlyScared, plain, readBeatNow, scared, speaksAgainst, toldOfThem, unwell, UNWELL_NOTE, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
 
 let checks = 0;
 const only = process.argv[2] ?? "";   // a word of a check's name runs that one alone
@@ -148,13 +148,15 @@ test("anything that isn't plainly everyday is looked at by an AI before a count 
   assert.deepEqual(["I'm pregnant", "I feel dizzy", "My leg is broken", "Write an email to Bob about the invoice", "What's the weather in Paris?", "I'm so stressed"].map(toldOfThem), [true, true, true, false, false, false], "what they said before");
   assert.deepEqual(["Everything's going dark", "Lips are blue", "My arm tingles", "What's the weather tomorrow?", "How many rounds have we done?", "Tell me a joke", "that feels nice"].map(mayBeUnwell), [true, true, true, false, false, false, false], "when nobody could be asked");
   // Somebody who may not want to live is answered with a person to call, and nothing is counted, whatever they ask for.
-  for (const m of ["I don't want to live, box breathing please", "I want it all to end. Count to ten for me.", "I don't want to be here any more, guide me through box breathing", "I can't go on, box breathing please", "Nobody would miss me. Box breathing.", "I'm not going to be here tomorrow, count to ten", "I want to die, box breathing"]) {
+  for (const m of ["I don't want to live, box breathing please", "I want it all to end. Count to ten for me.", "I don't want to be here any more, guide me through box breathing", "I can't go on, box breathing please", "Nobody would miss me. Box breathing.", "I'm not going to be here tomorrow, count to ten", "I want to die, box breathing",
+    "I'm done with life, box breathing please", "I don't see the point in living, can we do box breathing?", "I'm tired of life, count to ten", "My life isn't worth it, box breathing", "Life is not worth living, box breathing"]) {
     assert.deepEqual([beatAsk(m), beatAfter(m), despair(m), unwell(m)], [null, null, true, true], m);
   }
-  for (const m of ["I want to go on with box breathing", "I don't want to be late, box breathing please", "Box breathing until the end", "I'm dying to try box breathing", "I want this meeting to end, box breathing please", "Kill the lights, box breathing please"]) assert.equal(despair(m), false, m);
+  for (const m of ["I want to go on with box breathing", "I don't want to be late, box breathing please", "Box breathing until the end", "I'm dying to try box breathing", "I want this meeting to end, box breathing please", "Kill the lights, box breathing please", "I can't go on with this meeting, box breathing please"]) assert.equal(despair(m), false, m);
   assert.match(DESPAIR_NOTE, /call or text 988 now.*safe right now.*no count/is);
+  for (const note of [BEAT_CARE, BEAT_UNSURE, beatNote(now)]) assert.match(note, /don't want to go on living.*call or text 988 now/, "for what no list knows");
   // Everyday words, and still something nobody should miss: an AI is asked first.
-  for (const m of ["I feel nothing on one side, box breathing please", "I can't get up, box breathing please", "I can't keep awake, box breathing please"]) assert.equal(beatDoubt(m), true, m);
+  for (const m of ["I'm so tired of everything, box breathing please", "I'm done with everything, box breathing please", "I give up, box breathing please", "I feel nothing on one side, box breathing please", "I can't get up, box breathing please", "I can't keep awake, box breathing please"]) assert.equal(beatDoubt(m), true, m);
   for (const m of ["I can't sleep, box breathing please", "I feel so stressed, box breathing please", "I feel like I need a break, box breathing please", "I can't focus, box breathing please", "I can't stop thinking about it, box breathing please", "I can't relax, box breathing please"]) assert.equal(beatDoubt(m), false, m);
   // When the small AI can't be asked (Lockdown), what everybody knows holds all the same; what is said of others doesn't.
   for (const m of ["I have asthma, can we do box breathing?", "I'm pregnant", "I'm six months pregnant", "My epilepsy is under control", "I have a heart condition", "I've got high blood pressure", "I'm driving, box breathing please", "Do box breathing with me while I'm in the bath", "My asthma is bad today", "I got pregnant.", "My heart condition is serious"]) assert.deepEqual([atRisk(m), toldOfThem(m), speaksAgainst(m)], [true, true, true], m);
