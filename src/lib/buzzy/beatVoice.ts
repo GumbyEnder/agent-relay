@@ -83,7 +83,10 @@ async function spoken(say: Say, system: string, text: string, voice: string | un
   return { pcm, words: out.transcript || out.text, model: out.model };
 }
 
-/** One take of these words, cut and ready. Throws when it is no good. */
+/**
+ * One take of these words, cut and ready. Throws when it is no good. The first one has to be crisp; later a word
+ * may be drawn out ("iiin"), which the page fades before the next beat.
+ */
 async function take(words: string[], apart: boolean, say: Say, voice: string | undefined): Promise<WordCut[]> {
   const text = apart ? words.map((w) => w[0]!.toUpperCase() + w.slice(1) + ".").join("\n\n") : words.join(" … ") + " …";
   const heard = await spoken(say, COUNTER, text, voice);
@@ -91,7 +94,7 @@ async function take(words: string[], apart: boolean, say: Say, voice: string | u
   const cuts = cutWords(heard.pcm, words.length);
   if (!cuts) throw new Error(`"${words.join(" ")}": could not be cut into its words`);
   const long = Math.max(...cuts.map((c) => c.seconds));
-  if (long > 0.85) throw new Error(`"${words.join(" ")}": a word lasts ${long.toFixed(2)} s`);
+  if (long > (apart ? 1.2 : 0.85)) throw new Error(`"${words.join(" ")}": a word lasts ${long.toFixed(2)} s`);
   return cuts;
 }
 async function tries<T>(n: number, make: (n: number) => Promise<T>): Promise<T> {

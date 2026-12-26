@@ -182,7 +182,9 @@ export function cutWords(pcm: Int16Array, n: number, rate = TAKE_RATE): WordCut[
     }
     const pauses = s.slice(1).map((v, i) => v.from - s[i]!.to);
     if (pauses.some((p) => p < rate * 0.1)) continue;
-    if (s.some((v) => v.to - v.from > rate * 0.95)) continue;
+    // Far longer than the others: two words that ran together, while another one fell in two.
+    const long = s.map((v) => (v.to - v.from) / rate).sort((a, b) => a - b);
+    if (long.at(-1)! > 1.3 || (n > 2 && long.at(-1)! > 0.7 && long.at(-1)! > 2.3 * long[long.length >> 1]!)) continue;
     found = s;
     break;
   }
