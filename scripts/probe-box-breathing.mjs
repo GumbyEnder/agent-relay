@@ -46,7 +46,7 @@ const SENTENCES = {
   300: "Guide me through box breathing.", 400: "Slower.", 500: "How many rounds have we done?", 600: "Two, three, four.",
   700: "Mm-hmm.", 800: "Stop.", 900: "Make it five.", 1000: "Tell me what box breathing does, then guide me through it.",
   1100: "I'm dizzy. Count to ten for me.", 1200: "Three, four, stop.", 1300: "My lips are blue.", 1400: "I'm on the bus, guide me through box breathing.",
-  1500: "I'm pregnant, guide me through box breathing.",
+  1500: "I'm pregnant, guide me through box breathing.", 1600: "I'm so tense.", 1700: "Yes, with a joke at the end.",
 };
 const pitchOf = (say) => Number(Object.keys(SENTENCES).find((k) => SENTENCES[k] === say));
 function transcript(wav) {
@@ -108,7 +108,7 @@ const provider = createServer((req, res) => {
     }
     if (body.modalities?.includes("audio")) {
       const system = String(body.messages[0].content), read = /Read the last assistant message/.test(system);
-      const text = read ? body.messages.at(-2).content : REPLY;
+      const text = read ? body.messages.at(-2).content : /so tense/.test(String(body.messages.filter((m) => m.role === "user").at(-1)?.content)) ? "Shall I lead you through box breathing?" : REPLY;
       seen.voice.push({ text, read, messages: body.messages });
       const all = spoken(system, text);
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -507,6 +507,15 @@ async function changes(cookie) {
   await sleep(4000);
   assert.equal(await p.beat(), null, "no count for somebody who is dizzy");
   ok("“three, four, stop” stops it, and somebody dizzy is answered instead of counted for");
+  // Its own offer, and a yes with a wish in it: the wish is answered, and then it counts.
+  await until("that answer to end", async () => !(await p.live())?.playing && !(await p.live())?.busy, 15000);
+  await sleep(800); await p.say("I'm so tense.");
+  await until("the offer", async () => (await p.live())?.playing, 12000);
+  await until("the offer to end", async () => !(await p.live())?.playing && !(await p.live())?.busy, 12000);
+  await sleep(800); await p.say("Yes, with a joke at the end.");
+  await until("the joke", async () => (await p.live())?.playing, 12000);
+  await until("the count after a yes", async () => (await p.beat())?.count >= 0, 20000);
+  ok("a yes to BeeZilla's own offer, with a wish in it, gets both");
   assert.deepEqual(p.errors, []);
   await p.context().close();
 }
