@@ -268,9 +268,11 @@ function scriptureRules(look: string): string[] {
 const PHOTO_RULE = "Photographic cinematic realism, never an oil painting.";
 const FOR_CHILDREN = /\b(?:kids?|child(?:ren)?|toddlers?|sunday school|preschool\w*|little ones)\b/i;
 
-/** The person said how the pictures should look: "in watercolour", "like an old icon", "in the style of Rembrandt". */
-function saysALook(said: string): boolean {
-  return paintedLook(said) || /\b(?:pictures?|images?|artwork|visuals?)\b[^.!?]{0,60}\b(?:styles?|like)\b|\bin the (?:style|manner) of\b|\blooks? like an? (?:[\w-]+ ){0,2}(?:icon|manuscript|tapestry|mosaic|painting|fresco|cartoon|comic)\b|\bin an? (?:[\w-]+ )?(?:byzantine|renaissance|baroque|medieval|gothic|iconic|manuscript|rembrandt\w*) (?:style|look)\b/i.test(said);
+/** How the person said the pictures should look: "photo" ("like real photographs"), "other" ("like an old icon", "in the style of Rembrandt"), or nothing. */
+function lookAsked(said: string): "photo" | "other" | null {
+  if (paintedLook(said)) return "other";
+  if (/\b(?:photo\w*|realis\w*|real (?:people|life|film|movie)|cinematic|live[- ]action|like a (?:film|movie))\b/i.test(said)) return "photo";
+  return /\b(?:pictures?|images?|artwork|visuals?)\b[^.!?]{0,60}\b(?:styles?|like)\b|\bin the (?:style|manner) of\b|\blooks? like an? (?:[\w-]+ ){0,2}(?:icon|manuscript|tapestry|mosaic|painting|fresco|cartoon|comic)\b|\bin an? (?:[\w-]+ )?(?:byzantine|renaissance|baroque|medieval|gothic|iconic|manuscript|rembrandt\w*) (?:style|look)\b/i.test(said) ? "other" : null;
 }
 const CHILDLIKE = /\b(?:story ?book|picture[- ]book|cartoon\w*|water ?colou?rs?|illustrat\w*|animat\w*|playful|childlike|crayons?|clay\w*|felt|paper|3-?d|puppets?)\b/i;
 
@@ -283,7 +285,9 @@ const CHILDLIKE = /\b(?:story ?book|picture[- ]book|cartoon\w*|water ?colou?rs?|
  */
 export function settledLook(guess: string, said: string, scripture: boolean): string {
   if (!guess.trim()) return PHOTO_LOOK;
-  if (!scripture || photoLook(guess) || saysALook(said)) return guess;
+  const asked = lookAsked(said);
+  if (asked === "photo" && !photoLook(guess)) return PHOTO_LOOK;
+  if (!scripture || photoLook(guess) || asked === "other") return guess;
   return FOR_CHILDREN.test(said) && CHILDLIKE.test(guess) && !/\b(?:oils?|classical|old[- ]masters?)\b/i.test(guess) ? guess : PHOTO_LOOK;
 }
 
@@ -599,7 +603,8 @@ export async function noteFromPerson(sql: Sql, row: BookRow, words: string): Pro
   const out: { budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean } = { queued: false };
   // A question moves nothing: "Would $50 cover the whole book?" sets no limit and starts nothing again.
   const asked = asksSomething(words);
-  const said = asked ? null : budgetInWords(words);
+  // ("Should I add $5?" asks too, though it could be read as a wish.)
+  const said = asked || (/\?\s*$/.test(words) && !/^\s*(?:please\s+)?(?:can|could|would|will) (?:you|we)\b/i.test(words) && !budgetOnly(words.trim().replace(/\?+$/, ""))) ? null : budgetInWords(words);
   // A question with a price in it ("why did it cost $2?") is not a go-ahead.
   if (asksToGo(words.trim()) || (said != null && !HOLD_BACK.test(words) && (budgetOnly(words.trim()) || GO_WORDS.test(words)))) approveRest(row.data);
   if (said != null) {

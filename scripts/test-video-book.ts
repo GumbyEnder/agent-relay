@@ -1601,14 +1601,14 @@ row = (await job.getBook(sql, started.id))!;
     };
     const count = await books(), calledBefore = calls().length;
     const kept: string[] = [];
-    for (const status of ["done", "held", "stopped"]) for (const message of ["Is my audiobook finished?", "Would $50 cover the whole book?", "What did the audiobook cost so far?"]) {
+    for (const status of ["done", "held", "stopped"]) for (const message of ["Is my audiobook finished?", "Audiobook done yet?", "Would $50 cover the whole book?", "Would fifty dollars be enough for the whole book", "Should I add $5?", "What did the audiobook cost so far?"]) {
       await at(status, 300);
       const r = await say(message);
       if (r.turn?.kind === "start" || r.row.status !== status || r.row.budget_cents !== 300 || r.row.data.inbox.length) kept.push(`${status}: ${message} → ${r.turn?.kind} ${r.row.status} ${r.row.budget_cents}`);
     }
     ok("a question about a finished, waiting or stopped book orders nothing, sets no limit and starts nothing again", !kept.length && (await books()) === count && calls().length === calledBefore, kept);
     await at("done");
-    const done = await say("Is my audiobook finished?"), elsewhere = await say("Where is my audiobook?", "sess_vb_somewhere_else");
+    const done = await say("Is it finished?"), elsewhere = await say("Where is my audiobook?", "sess_vb_somewhere_else");
     ok("…and is answered from the record, in another conversation too", /"The Kite on the Hill" is finished: /.test(done.reply?.replyText ?? "") && elsewhere.turn?.kind === "note" && elsewhere.turn.row.user_id === userId, [done.reply?.replyText, elsewhere.turn?.kind]);
     await at("stopped");
     const change = await say("Make Dora's coat blue");

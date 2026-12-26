@@ -25,7 +25,7 @@
  * it works is videoBookSkill.ts; the manual is docs/beezilla/VIDEO-BOOK.md.
  */
 
-import { aboutTheirBook, QUESTION_FIRST, TELLS } from "./videoBookWords";
+import { ordersABook } from "./videoBookWords";
 
 // ── Words that ask for one ────────────────────────────────────────────────────────────────────
 
@@ -84,11 +84,10 @@ export function videoBookAsk(message: string): BookAsk | null {
   if (!text || text.length > 4000) return null;
   // A question about them ("how do audiobooks work?", "what is a video book?") is a conversation,
   // not an order — the same rule as the video lane (intent.ts videoAsk). "Can you make…" still asks.
-  if (/^\s*(?:how|what|why|where|when|which|who|whose)\b/i.test(text) || QUESTION_FIRST.test(text)) return null;
-  // "My audiobook has no sound", "Finish my audiobook": about one that is there, never an order for another.
-  if (aboutTheirBook(text)) return null;
-  // "Tell me about audiobooks", "I watched a great documentary": talk, not an order.
-  if ((TELLS.test(text) || /^\s*tell me about\b/i.test(text)) && !MAKE.test(text.replace(/^\s*tell me about\s*/i, ""))) return null;
+  // It costs money, so the sentence has to ask for one to be made (videoBookWords.ts).
+  const named = SURE_WORDS.some(([re]) => re.test(text));
+  if (named && !ordersABook(text)) return null;
+  if (!named && /^\s*(?:how|what|why|where|when|which|who|whose|is|are|was|were|does|did|has|had|(?:do|should)\s+(?:you|i|we|they|it|he|she|there|this|that|these|those))\b/i.test(text)) return null;
   for (const [re, wants] of SURE_WORDS) {
     if (re.test(text)) return { sure: true, topic: topicOf(text), wants: soundOnlyAsked(text) ? "audiobook" : wants };
   }

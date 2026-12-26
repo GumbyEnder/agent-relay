@@ -111,6 +111,8 @@ export async function bookTurnKind(opts: { userId: string; sessionId: string | n
   if (opts.continuationOnly) return row && (live || (recent && bookNamed)) ? { kind: "note", row } : null;
   if (row && (live || recent)) {
     if (live && control) return { kind: "note", row };
+    // "Is it finished?" where a book was made: the record knows.
+    if (asksSomething(message) && HOW_IT_STANDS.test(message)) return { kind: "note", row };
     if (existingTarget || BOOK_MEDIA.test(message)) return { kind: "note", row };
     if (separate) return null;
     const names = (row.data.cast ?? []).map(c => c.name).filter(Boolean).slice(0, 14);
