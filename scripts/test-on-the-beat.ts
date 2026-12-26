@@ -404,7 +404,8 @@ test("what they say while it counts", () => {
   assert.equal(Beat.command("Two more rounds").n, 2);
   is("on", ["Keep going", "don't stop", "Continue please"]);
   is("nothing", ["In, two, three, four.", "two three four", "Hold.", "Breathe in.", "Mm-hmm.", "yeah", "okay", "That feels nice", "that's good", "", "hmm", "out two", "Thank you."]);
-  is("ask", ["How many rounds are left?", "Why do we hold?", "Make it five.", "What's the weather tomorrow?", "Can you make it five seconds each?", "Is this good for sleep?", "I feel dizzy.", "I'm dizzy", "My phone is ringing"]);
+  is("ask", ["How many rounds are left?", "Why do we hold?", "Make it five.", "What's the weather tomorrow?", "Can you make it five seconds each?", "Is this good for sleep?", "My phone is ringing"]);
+  is("care", ["I feel dizzy.", "I'm dizzy", "I can't breathe", "help", "my chest hurts", "I think I'm going to pass out", "I don't feel well", "I'm having a panic attack"]);
 });
 
 console.log(`${checks} checks: BeeZilla counts on the beat`);

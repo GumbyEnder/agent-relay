@@ -206,8 +206,8 @@ try {
   } else {
     // Muted at the speaker only: what the page plays is recorded before that.
     browser = await chromium.launch({ executablePath: chrome, headless: true, args: ["--autoplay-policy=no-user-gesture-required", "--no-sandbox", "--mute-audio"] });
-    // Two people at once: one breathes on and on and is disturbed, the other keeps changing things.
-    const runs = await Promise.allSettled([steady(cookie), changes(cookie)]);
+    // Three people at once: one breathes on and on and is disturbed, one keeps changing things, one has no Live voice on.
+    const runs = await Promise.allSettled([steady(cookie), changes(cookie), otherWays(cookie)]);
     for (const r of runs) if (r.status === "rejected") throw r.reason;
   }
   console.log(`${checks} checks passed`);
@@ -224,7 +224,7 @@ try {
 }
 process.exit(failed ? 1 : 0);
 
-async function open(cookie) {
+async function open(cookie, live = true) {
   // Off the page's own thread, so a page that hangs still gets recorded.
   const recorder = `
     registerProcessor("tape", class extends AudioWorkletProcessor {
@@ -280,6 +280,7 @@ async function open(cookie) {
     for (let i = 0; i < x.length; i++) x[i] = b.readInt16LE(i * 2) / 32768;
     return { x, frames, clock };
   };
+  if (!live) return p;
   await p.click("#liveBtn");
   await until("Live to start", () => p.live());
   await sleep(600);
@@ -342,6 +343,48 @@ async function steady(cookie) {
   ok("“stop” is silence");
   assert.doesNotMatch(screen, COUNT_WRITTEN, screen);
   ok("no count is written");
+  assert.deepEqual(p.errors, []);
+  await p.context().close();
+}
+
+/** Without Live voice: asked in writing, and asked in dictation. It speaks, and what stops any speech stops it. */
+async function otherWays(cookie) {
+  const p = await open(cookie, false);
+  const beating = (what) => until(what, async () => (await p.beat())?.count >= 0, 20000);
+  const at = async (seconds) => until(`second ${seconds}`, async () => ((await p.beat())?.seconds ?? 1e9) >= seconds, 1000 * (seconds + 20));
+  const over = (what) => until(what, async () => !(await p.beat()) && !(await p.evaluate(() => window.BeeZillaVoice.state().speaking)), 5000);
+  await p.fill("#chatInput", "Lead me through box breathing, please");
+  await p.click("#chatSend");
+  await beating("the count, asked in writing");
+  await at(8.6);
+  if (SAVE) await p.screenshot({ path: join(SAVE, "asked-in-writing.png") });
+  await p.click("#voiceStageEnd");
+  await over("silence after End voice");
+  await sleep(400);
+  const typed = countsIn((await p.tape()).x), m = measure(typed);
+  assert.ok(typed.length >= 7 && m.worst <= (TAKES ? 25 : 20), JSON.stringify(m));
+  ok("asked in writing with every voice off, it counts out loud all the same, and End voice ends it");
+  // Dictation: the words wait for Send, a breath doesn't cut the count off, Pause does.
+  await p.click("#micBtn");
+  await p.waitForFunction(() => !!window.__mic);
+  await sleep(500);
+  await p.say("Guide me through box breathing.");
+  await p.waitForFunction(() => /box breathing/.test(document.getElementById("chatInput").value), null, { timeout: 10000 });
+  await p.click("#chatSend");
+  await beating("the count, asked in dictation");
+  await at(2); await p.evaluate(() => window.__breathe(1500, 0.6));
+  await at(6.5);
+  if (SAVE) await p.screenshot({ path: join(SAVE, "asked-in-dictation.png") });
+  await p.click("#micBtn");
+  await over("silence after Pause");
+  ok("asked in dictation: a loud breath doesn't cut it off, Pause does");
+  // Again, in writing: the same once more.
+  await p.fill("#chatInput", "again please");
+  await p.click("#chatSend");
+  await beating("the count, once more");
+  await p.evaluate(() => document.getElementById("newChatBtn")?.click());
+  await over("silence in a new conversation");
+  ok("“again” is the same once more, and a new conversation starts in silence");
   assert.deepEqual(p.errors, []);
   await p.context().close();
 }

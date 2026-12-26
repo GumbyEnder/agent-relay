@@ -42,15 +42,20 @@
   var COUNTED = /^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|\d+|in|out|hold|breathe|breath|inhale|exhale|and|to|too|for|rest)$/;
   var SHORT = /^(?:m+h*m+|m+|hm+|uh|huh|u+h+|a+h+|oh|ooh|yeah|yep|yes|yup|ok|okay|right|sure|cool|nice|great|good|wow|perfect|lovely|thanks|thank|you|i|see|got|it|this|that|that's|is|feels|feel|better|much|relaxing|so)$/;
 
+  // Somebody who isn't well: nothing goes on over that.
+  var UNWELL = /\b(?:dizzy|faint(?:ing)?|light ?headed|pass(?:ing)? out|(?:can't|cannot|can not|hard to|trouble) (?:breathe|breathing)|chest|hurts?|hurting|pain|panic(?:king)?|sick|nause\w+|numb|tingl\w+|scared|help|emergency|not (?:ok|okay|well|feeling (?:good|well))|don't feel (?:good|well|right)|heart (?:is )?(?:racing|pounding))\b/;
+
   /**
    * What to do about words heard while it counts:
    *   { do: "stop" | "slower" | "faster" | "last" | "on" }, { do: "more", n }   done here, on the beat
    *   { do: "nothing" }   counting along, its own words coming back, "mm-hm", "that feels nice"
+   *   { do: "care" }      they are not well: the count stops, and BeeZilla answers
    *   { do: "ask" }       anything else: BeeZilla answers it, and the count comes back after
    */
   function command(text) {
     var all = words(text), t = core(text);
     if (!all.length) return { do: "nothing" };
+    if (UNWELL.test(all.join(" "))) return { do: "care" };
     if (all.length <= 9) {
       if (STOP.test(t) || STOP.test(all.join(" "))) return { do: "stop" };
       if (SLOWER.test(t)) return { do: "slower" };

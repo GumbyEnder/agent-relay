@@ -4614,6 +4614,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function beatCounted(text) {
       var c = voice.beat ? window.BeeZillaBeat.command(text) : { do: "ask" }, s = voice.beat && voice.beat.state();
       if (c.do === "ask") return "ask";
+      if (c.do === "care") { stopBeat(); return "ask"; }
       if (c.do === "stop") { stopBeat(); announceChatReply("Stopped."); }
       else if (c.do === "slower") voice.beat.pace(s.beat * 1.2);
       else if (c.do === "faster") voice.beat.pace(s.beat / 1.2);
