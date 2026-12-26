@@ -148,6 +148,12 @@ test("what a page sends back about a session is read, and nothing foreign gets t
     assert.deepEqual(readBeatNow({ on: true, plan: p, rounds: 0, seconds: 1, beat: 1 })?.plan.parts, p.parts, m);
   }
 });
+test("a pasted book is read past in no time, on the server and on the page", () => {
+  const book = "I stop, and then we count the breaths in the box. Please stop after two rounds, slower, ".repeat(3000), { Beat } = rig(), began = performance.now();
+  assert.deepEqual([beatAsk(book), beatAfter(book), beatAsk("yes", { lastReply: book }), Beat.command(book).do], [null, null, null, "ask"]);
+  for (const m of ["stop ".repeat(59), `${"box breathing ".repeat(50)}now`, "in two ".repeat(29)]) { beatAsk(m); Beat.command(m); }
+  assert.ok(performance.now() - began < 1500, `${Math.round(performance.now() - began)} ms`);
+});
 test("no number and no count is written", () => {
   for (const m of ["box breathing", "count to ten", "box breathing five seconds each, 6 rounds", "breathe in for 3, hold for 3, out for 5 with me"]) {
     const said = beatWritten(beatAsk(m)!);

@@ -74,7 +74,7 @@ const UNWELL = new RegExp(String.raw`\b(?:dizz(?:y|iness)|light ?headed(?:ness)?
   String.raw`(?:short|shortness|out) of breath|chok(?:e|ing)|hyperventilat\w+|(?:asthma|heart) attack|a stroke|seizure|overdos\w+|numb(?:ness)?|tingl\w+|` +
   String.raw`chest (?:\w+ ){0,3}(?:pains?|hurts?|hurting|tight(?:ness)?|pressure)|(?:pains?|tight(?:ness)?|pressure|hurts?) (?:\w+ ){0,3}chest|nause\w+|throw(?:ing)? up|vomit\w*|bleeding|` +
   String.raw`(?:kill|hurt|harm|cut) myself|suicid\w*|want to die|end (?:my life|it all)|911|ambulance|an emergency)\b`);
-export const unwell = (message: string): boolean => UNWELL.test(plain(message));
+export const unwell = (message: string): boolean => UNWELL.test(plain(message.slice(0, 2000)));
 
 /** "box breathing", and what a transcriber makes of it ("box breeding", "boxed breath"). */
 const BREATHING = String.raw`br(?:ea|ee)(?:th(?:e|s|ing|ings|work)?|ding)`;
@@ -293,6 +293,8 @@ const ELSE_DONE = new RegExp(FIRST + String.raw`(?:(?:can|could|will|would) (?:y
 
 /** What a message asks for, and whether it asks for something else as well. */
 function reading(message: string, opts: { now?: BeatNow | null; lastReply?: string }): { plan: BeatPlan; also: boolean } | null {
+  // Nobody asks to be paced in a letter, and a pasted book must not cost a second of reading.
+  if (!message || message.length > 800) return null;
   const t = plain(message), now = opts.now ?? null;
   if (!t || UNWELL.test(t)) return null;
   const all = pieces(message);

@@ -132,6 +132,7 @@
   function command(text) {
     var all = words(text), t = all.join(" ");
     if (!all.length) return { do: "nothing" };
+    if (all.length > 60) return { do: "ask" };
     if (UNWELL.test(t) || HELP.test(t) || (HURTS.test(t) && !(ASKS.test(t) && !/\b(?:i|i'm|my|me)\b/.test(t)))) return { do: "care" };
     // "That was lovely. Stop. What's the time?": each piece of it by itself, too.
     var whole = piece(all), rest = false, found = null;
