@@ -144,7 +144,21 @@ function stretches(x: Float32Array, rate: number, under: number): Stretch[] {
   return out;
 }
 
-const longEnough = (s: Stretch, rate: number): boolean => s.to - s.from >= rate * 0.06;
+/**
+ * The stretches that can be a word by themselves, each with the crumbs that belong to it: the t of "out" is a short
+ * burst after a silence of up to a sixth of a second, and without it the word is another one. A crumb nearer to no word is a click.
+ */
+function wordLike(all: Stretch[], rate: number): Stretch[] {
+  const words = all.filter((s) => s.to - s.from >= rate * 0.06).map((s) => ({ ...s }));
+  for (const c of all) {
+    if (c.to - c.from >= rate * 0.06) continue;
+    const before = words.filter((w) => w.to <= c.from).at(-1), after = words.find((w) => w.from >= c.to);
+    const back = before ? c.from - before.to : Infinity, on = after ? after.from - c.to : Infinity;
+    if (before && back <= rate * 0.17 && back <= on) before.to = c.to;
+    else if (after && on <= rate * 0.05) after.from = c.from;
+  }
+  return words;
+}
 
 /**
  * The `n` words of a take, in order, or null when it can't be cut cleanly: a word ran into the next
@@ -157,7 +171,7 @@ export function cutWords(pcm: Int16Array, n: number, rate = TAKE_RATE): WordCut[
   // Soft consonants first (the f of "four" is 35 dB under its vowel); less and less of them when words touch.
   let found: Stretch[] | null = null;
   for (const under of [40, 34, 28, 23]) {
-    const s = stretches(x, rate, under).filter((v) => longEnough(v, rate));
+    const s = wordLike(stretches(x, rate, under), rate);
     if (s.length < n) continue;
     // Too many pieces: a word with a stop in it ("eight", "six") falls apart. Join across the smallest gaps, as long
     // as those are clearly smaller than the pauses that stay.

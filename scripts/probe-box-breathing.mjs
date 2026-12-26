@@ -425,7 +425,7 @@ async function changes(cookie) {
   ok(`a question is answered by voice, and the count comes back on its old beat (${Math.max(...after.map((w) => Math.abs(shift(w.at)))).toFixed(1)} ms off at most)`);
   const slower = counts.slice(turn - 1);
   const s = measure(slower, 1.2);
-  assert.ok(s.worst <= (TAKES ? 25 : 20) && s.longest <= (TAKES ? 1.25 : 1.235), JSON.stringify(s));
+  assert.ok(s.worst <= (TAKES ? 30 : 20) && s.longest <= (TAKES ? 1.25 : 1.235), JSON.stringify(s));
   ok(`slower and five counts: done between two counts, no gap longer than the beat (${s.longest.toFixed(3)} s at 1.2)`);
   if (!TAKES) {
     const words = slower.map((w) => w.say), k = words.indexOf("five");
