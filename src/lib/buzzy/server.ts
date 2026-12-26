@@ -110,7 +110,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, type SearchWorkFoundHit } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, type SearchWorkFoundHit } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
@@ -6532,6 +6532,26 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       if (fixedDoc !== renderedDocText) {
         console.warn("[buzzy/dates] repaired the rendered document's weekday/date mismatches");
         renderedDocText = fixedDoc;
+      }
+    }
+  }
+  // CR-60 h06 (#911, the other half of H-06): the baseline run of
+  // 2026-12-24T23-54Z turned "make it friendlier and mention tuesday" into
+  // "…reopen on January 6…" — the weekday the person asked for, gone in the
+  // polish. This guard restores a requested weekday ONLY beside a date whose
+  // real weekday is it (upcoming-occurrence reading); it never invents a date,
+  // and the baseline-fail shape (a Wednesday date asked for as Tuesday) stays
+  // bare on purpose. Strict where the drop guard above is lenient — see the
+  // function comment for why the two directions get opposite burdens.
+  {
+    const restored = restoreRequestedWeekday(cleanReply, message, new Date());
+    noteGuardIfChanged(trace, "requested_weekday", cleanReply, restored);
+    if (restored !== cleanReply) cleanReply = restored;
+    if (renderedDocText) {
+      const restoredDoc = restoreRequestedWeekday(renderedDocText, message, new Date());
+      if (restoredDoc !== renderedDocText) {
+        console.warn("[buzzy/dates] restored a requested weekday in the rendered document");
+        renderedDocText = restoredDoc;
       }
     }
   }
