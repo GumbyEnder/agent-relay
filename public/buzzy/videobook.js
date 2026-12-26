@@ -295,12 +295,16 @@
     abort(signal); report("finishing", 1);
     return { blob: new Blob([wavHeader(frames)].concat(parts), { type: "audio/wav" }), type: "audio/wav", name: filename(t) + ".wav" };
   }
+  /** 5 Mbit/s, or as much as keeps the whole file under `maxBytes` (slow zooms over pictures stay clear at far less). */
+  function bitrateFor(t, maxBytes) {
+    return maxBytes ? Math.round(clamp(maxBytes * 8 * 0.9 / Math.max(1, duration(t)) - 200000, 900000, 5000000)) : 5000000;
+  }
   async function exportMp4(t, options) {
     options = options || {}; var signal = options.signal, report = reporter(options.onProgress);
     if (!window.VideoEncoder || !window.VideoFrame) throw new Error("This browser can't save videos. Try Chrome, Edge or Brave on a computer.");
     var fps = Number(t.fps) || 30, vc = null, sizes = [[1920, 1080], [1280, 720]], codecs = ["avc1.640028", "avc1.4d0028", "avc1.42e028"];
     for (var si = 0; si < sizes.length && !vc; si++) for (var ci = 0; ci < codecs.length && !vc; ci++) {
-      var candidate = { codec: codecs[ci], width: sizes[si][0], height: sizes[si][1], bitrate: 5000000, framerate: fps, latencyMode: "quality", avc: { format: "avc" } };
+      var candidate = { codec: codecs[ci], width: sizes[si][0], height: sizes[si][1], bitrate: bitrateFor(t, options.maxBytes), framerate: fps, latencyMode: "quality", avc: { format: "avc" } };
       try { if ((await VideoEncoder.isConfigSupported(candidate)).supported) vc = candidate; } catch (_) { /* not available here */ }
     }
     if (!vc) throw new Error("This browser cannot encode this video. Try Chrome, Edge or Brave on a computer.");
@@ -339,6 +343,41 @@
       if (writable && !finalized) { try { await writable.abort(); } catch (_) { /* not available here */ } }
     }
   }
+  // Owner, 26 December 2026: "why 0 videos in my beezilla history then?" The pieces of a book were in the Library and
+  // the finished film was not: it only existed while somebody watched it. So the page that is open when a book is
+  // finished makes the film (or the audiobook's one sound file) and puts it in the Library, once for each version.
+  var LIBRARY_BYTES = 24 * 1024 * 1024, KEEP_SECONDS = 180, keeping = {};
+  function versionOf(t) {
+    var text = JSON.stringify([t.shots, t.voice, t.music, t.duration, window.BeeZillaMotion && window.BeeZillaMotion.FACE_SPEED]), h = 5381;
+    for (var i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+    return "v1-" + h.toString(36) + "-" + text.length.toString(36);
+  }
+  /** Resolves to "kept" when it was put there now, "there" when it already was, "" when this one can't be. */
+  async function keep(book, t, say) {
+    if (!book || !t || !t.complete || book.status !== "done" || !duration(t) || duration(t) > KEEP_SECONDS) return "";
+    var version = versionOf(t), sound = book.format === "audiobook";
+    if (book.film && book.film.version === version) return "there";
+    if (keeping[book.id]) return keeping[book.id];
+    var work = async function () {
+      var made = sound ? await exportAudio(t, {}) : await exportMp4(t, { maxBytes: LIBRARY_BYTES, onProgress: function (p) { if (say) say("Putting the finished video in your Library… " + (p.phase === "pictures" ? Math.round(p.done * 100) + "%" : "")); } });
+      if (!made.blob || made.blob.size > LIBRARY_BYTES) return "";
+      var name = filename(t) + (sound ? made.type === "audio/mp4" ? ".m4a" : ".wav" : ".mp4");
+      var r = await fetch("/api/buzzy/assets", { method: "POST", credentials: "same-origin", body: made.blob,
+        headers: { "content-type": sound ? made.type : "video/mp4", "x-bz-path": encodeName("Finished books/" + name), "x-bz-note": sound ? "The finished audiobook" : "The finished video of the book" } });
+      var j = await r.json().catch(function () { return {}; });
+      if (!r.ok || !j.id) return "";
+      var noted = await fetch("/api/buzzy/video-books/" + encodeURIComponent(book.id), { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "film", asset: j.id, version: version }) });
+      return noted.ok ? "kept" : "";
+    };
+    // One page at a time, when the same book is open twice.
+    var once = navigator.locks && navigator.locks.request ? navigator.locks.request("bz-film-" + book.id, { ifAvailable: true }, function (lock) { return lock ? work() : ""; }) : work();
+    keeping[book.id] = Promise.resolve(once).catch(function () { return ""; });
+    var out = await keeping[book.id];
+    if (out !== "kept") delete keeping[book.id]; else { delete keeping[book.id]; book.film = { version: version }; }
+    return out;
+  }
+  // A header takes plain letters only.
+  function encodeName(name) { return name.normalize("NFKD").replace(/[\u2010-\u2015]/g, "-").replace(/[^\x20-\x7e]/g, "").replace(/\s+/g, " ").trim(); }
   // The player's own look: dark, square corners (the owner's design rules), its buttons styled here
   // so the page's own button style (and shapes.js, which reads a button's border once) never reaches them.
   var styled = false;
@@ -461,5 +500,5 @@
     }
     return { play: play, pause: pause, seek: seek, refresh: refresh, setAudioOnly: setAudioOnly, destroy: function () { pause(); destroyed = true; Object.keys(images).forEach(function (id) { images[id].close(); }); if (audio) audio.close(); wrapper.remove(); }, get time() { return now(); }, get playing() { return playing; } };
   }
-  window.BeeZillaVideoBook = { mount: mount, load: load, vtt: vtt, drawFrame: drawFrame, exportAudio: exportAudio, exportMp4: exportMp4, filename: filename, levelled: levelled, audioEncoderFor: audioEncoderFor };
+  window.BeeZillaVideoBook = { mount: mount, load: load, vtt: vtt, drawFrame: drawFrame, exportAudio: exportAudio, exportMp4: exportMp4, keep: keep, versionOf: versionOf, bitrateFor: bitrateFor, filename: filename, levelled: levelled, audioEncoderFor: audioEncoderFor };
 })();

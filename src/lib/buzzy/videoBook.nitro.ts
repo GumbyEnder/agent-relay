@@ -16,7 +16,7 @@ import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
 import { getBrandKit } from "./profile";
 import { buildTimeline, toVtt } from "./videoBook";
-import { addPictures, bookSummary, getBook, kick, listBooks, noteFromPerson, resumeBooks, resumeOnce } from "./videoBookJob";
+import { addPictures, bookSummary, getBook, kick, listBooks, noteFromPerson, rememberFilm, resumeBooks, resumeOnce } from "./videoBookJob";
 
 /** Their press of a button after seeing a finished scene: make the rest, not just the preview. */
 async function restApproved(sql: Awaited<ReturnType<typeof getSql>>, id: string, userId: string): Promise<void> {
@@ -96,7 +96,9 @@ export default defineEventHandler(async (event: any) => {
       const begun = await getBook(sql, id, user.id);
       return json(200, { ok: true, book: begun ? await bookSummary(sql, begun) : null });
     }
-    if (action === "stop") {
+    if (action === "film") {
+      return (await rememberFilm(sql, row, Number(body.asset), String(body.version ?? ""))) ? json(200, { ok: true }) : json(400, { ok: false, error: "That file isn't this book's film.", code: "bad_film" });
+    } else if (action === "stop") {
       await sql`UPDATE buzzy_video_books SET status = 'stopped', updated_at = now() WHERE id = ${id} AND user_id = ${user.id} AND status IN ('running', 'held')`;
     } else if (action === "keep-going") {
       await restApproved(sql, id, user.id);

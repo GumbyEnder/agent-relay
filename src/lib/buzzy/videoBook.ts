@@ -673,6 +673,8 @@ export interface BookData {
   spend: SpendLine;
   /** The ways it was offered and their prices: nothing is made until the person picks one. Gone once they did. */
   offer?: OpenOffer;
+  /** The finished film (or sound file) in the person's Library, and the version of the book it shows. */
+  film?: { assetId: number; url: string; version: string };
   /** What this book may spend while no budget is said. Books from before 26 December 2026 don't say: $3. */
   starter?: number;
   /** What BeeZilla last wrote on each of its board cards, so an edit by the person is noticed. */
@@ -698,6 +700,8 @@ export interface BookData {
   /** Persisted across worker retries/restarts; absent on older rows. */
   /** Consecutive unsuccessful image attempts; only a good picture or explicit resume clears them. */
   pictureFailures?: number;
+  /** Those were refusals that cost nothing: BeeZilla tries again by itself. */
+  pictureWaits?: boolean;
   /** Pictures made a second time because the first had a clear mistake (at most a quarter of them). */
   remade?: number;
   /** New books stop after PREVIEW_SCENES scenes until the person has seen some and says go on

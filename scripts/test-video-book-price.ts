@@ -37,7 +37,7 @@ const base = `http://127.0.0.1:${port}`;
 Object.assign(process.env, {
   BZ_CHAT_BASE_URL: `${base}/v1`, BZ_CHAT_KEY: "standin", BZ_CHAT_MODEL: "stand-in", BZ_EXTRACT_MODEL: "stand-in",
   BZ_VISION_MODEL: "stand-in-eyes", BZ_IMAGE_MODEL: "stand-in-image", BZ_VOICE_MODEL: "stand-in-voice",
-  BZ_MUSIC_VIA_GATEWAY: base, BZ_DEFAULT_PLAN: "pro",
+  BZ_MUSIC_VIA_GATEWAY: base, BZ_DEFAULT_PLAN: "pro", BZ_VB_REFUSED_RETRY_MS: "150",
 });
 for (const k of ["DATABASE_URL", "BRAVE_API_KEY", "BZ_VB_VOICES", "BZ_VB_STARTER_BUDGET", "BZ_CLIP_KEY", "BZ_CLIP_BASE_URL"]) delete process.env[k];
 const nativeFetch = globalThis.fetch;
@@ -200,6 +200,39 @@ console.log("the full video:");
   await job.settled(film.id);
   const kept = (await job.getBook(sql, film.id))!;
   ok("a picture the maker won't move stays a picture, unpaid, and the film is finished", kept.status === "done" && Boolean(kept.data.scenes[0]!.shots[1]!.clip?.failed) && !VB.buildTimeline(kept.id, kept.data).shots[1]!.clip && kept.data.spend.clipSeconds === spent - back.data.scenes[0]!.shots[1]!.clip!.seconds, [kept.status, kept.data.scenes[0]!.shots[1]!.clip, kept.data.spend.clipSeconds, spent]);
+}
+
+// Owner, 26 December 2026: "u must let it do ALL of it 1 take".
+console.log("one take:");
+{
+  const s = "sess_vb_price_long", order = await say("Make me a video book on the end of the Roman Republic, 6 minutes", s);
+  const go = await say(order.result!.choice!.options[0]!.send, s);
+  // The picture company turns the first pictures away: nobody says "keep going".
+  await nativeFetch(`${base}/refuse-pictures`, { method: "POST", body: JSON.stringify({ n: 3 }) });
+  let waited = "";
+  for (let i = 0; i < 400; i++) {
+    await job.settled(go.row!.id);
+    const row = (await job.getBook(sql, go.row!.id))!;
+    if (row.status === "held" && !waited) waited = job.statusLine(row);
+    if (row.status === "done" || row.status === "failed") break;
+    await new Promise((r) => setTimeout(r, 60));
+    await job.resumeBooks(sql, userId);
+  }
+  const long = (await job.getBook(sql, go.row!.id))!;
+  ok("a longer book is made to its end after one pick, with no stop after three scenes", long.status === "done" && long.data.scenes.length > 3 && long.data.scenes.every((x) => x.state === "done") && !long.data.previewFirst, { status: long.status, held: long.held_for, scenes: long.data.scenes.map((x) => x.state), log: long.data.log.slice(-3) });
+  ok("refused pictures are tried again by itself, and say so", calls().some((c) => c.kind === "refused-image") && /try again by myself/.test(waited), waited);
+  ok("…and it stayed under the price that was picked", VB.spentDollars(long.data.spend) <= long.budget_cents! / 100, [VB.spentDollars(long.data.spend), long.budget_cents]);
+}
+
+// "why 0 videos in my beezilla history then?": the page puts the finished film in the Library and the book remembers it.
+console.log("the finished film in the Library:");
+{
+  const book = (await sql<{ id: string }>`SELECT id FROM buzzy_video_books WHERE user_id = ${userId} AND status = 'done' LIMIT 1`)[0]!, row = (await job.getBook(sql, book.id))!;
+  const file = async (who: string, type: string) => Number((await sql<{ id: number }>`INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, content_type, bytes, body) VALUES (${who}, ${`${who}-${type}-film`}, 'f', 'f', ${type}, 3, ${Buffer.from("abc")}) RETURNING id`)[0]!.id);
+  const mine = await file(userId, "video/mp4"), theirs = await file("somebody-else", "video/mp4"), text = await file(userId, "text/plain");
+  const answers = [await job.rememberFilm(sql, row, theirs, "v1-abc-1f"), await job.rememberFilm(sql, row, text, "v1-abc-1f"), await job.rememberFilm(sql, row, mine, "x"), await job.rememberFilm(sql, { ...row, status: "running" }, mine, "v1-abc-1f"), await job.rememberFilm(sql, row, mine, "v1-abc-1f")];
+  const after = (await job.getBook(sql, book.id))!;
+  ok("only the person's own video of a finished book is remembered as its film", answers.join() === "false,false,false,false,true" && after.data.film?.assetId === mine && (await job.bookSummary(sql, after)).film?.version === "v1-abc-1f", [answers, after.data.film]);
 }
 
 standin.kill();

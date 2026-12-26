@@ -25,8 +25,10 @@ music shaped to each scene's feeling, and captions. An **audiobook** is the same
   music, colours, rules), the **questions**, a **sheet** for every recurring character, creature,
   object and place, **Scene 1, Scene 2 …** with a line from every sheet to every scene it is in, and
   each scene's pictures under its card.
-- The first scene plays on the player card a few minutes in. A longer book stops after three scenes until the
-  person says "keep going"; the card's **Add $N more** raises the ceiling. A deployment can still start on an
+- The first scene plays on the player card a few minutes in. **One take** (owner, 2026-12-26: "let it do
+  ALL of it 1 take"): once a way is picked the book is made to its end without another word. A maker that turns an
+  order away (no credit, busy) costs nothing, so BeeZilla tries again by itself every 10 minutes for half a day.
+  The card's **Add $N more** raises the ceiling. A deployment can still start on an
   amount of its own before a budget is said (`BZ_VB_STARTER_BUDGET`, off by default).
 - Changing it: say it in Talk ("make Ezekiel older", "it's for children", "make it 15 minutes",
   "stop", "keep going"), or change it on the board — rewrite a scene or the pillars card, or put
@@ -41,6 +43,10 @@ music shaped to each scene's feeling, and captions. An **audiobook** is the same
   limit either (*"Would $50 cover it?"*) and never starts a waiting or stopped book again; a change to a
   stopped book waits for "keep going". (Live, 25 December 2026: *"Is my audiobook finished?"* ordered a second
   book and began to spend.)
+- **The finished film is in the Library** (owner, 2026-12-26: "why 0 videos in my beezilla history then?"): the page
+  that is open when a book is finished, Talk with its board or the book's own page, makes the film and puts it there
+  under Videos (`keep` in videobook.js, `rememberFilm`), once for each version of the book; a sound-only book as one
+  sound file. Up to 3 minutes and 24 MB (the Library takes 25 MB a file); a longer one is saved with **Save as MP4**.
 - **Open the player** (`/buzzy/video-book?id=…`): watch it full window with captions and chapters;
   **Save as MP4** (1920×1080 H.264 with Opus sound, or AAC where the browser can encode it, made in the browser), **Save the audiobook**
   (M4A, or WAV where the browser can't encode AAC), **Save captions (.vtt)**. `/buzzy/video-book`

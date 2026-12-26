@@ -250,6 +250,7 @@ function sendJson(res, status, body) {
 }
 
 let clipCount = 0;
+let refusals = 0;   // POST /refuse-pictures {"n": 3}: the next pictures are turned away with 402
 const clipAsked = new Map();
 const server = createServer((req, res) => {
   let raw = "";
@@ -262,6 +263,8 @@ const server = createServer((req, res) => {
     if (req.method === "GET" && /\/probe-config$/.test(url)) return sendJson(res, 200, { videoBookStandin: true, delayMs: DELAY });
     let body = {};
     try { body = raw ? JSON.parse(raw) : {}; } catch { body = {}; }
+    if (req.method === "POST" && /\/refuse-pictures$/.test(url)) { refusals = Number(body.n) || 0; return sendJson(res, 200, { ok: true }); }
+    if (refusals > 0 && req.method === "POST" && Array.isArray(body.modalities) && body.modalities.includes("image")) { refusals--; note({ kind: "refused-image" }); return sendJson(res, 402, { error: { message: "no credit" } }); }
     // The maker of real video (clip.ts, the openrouter shape): a job, ready when it is asked about a second time.
     const clip = /\/videos(?:\/([\w-]+)(\/content)?)?$/.exec(url);
     if (clip && req.method === "POST") {

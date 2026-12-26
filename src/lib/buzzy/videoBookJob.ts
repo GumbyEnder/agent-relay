@@ -459,7 +459,9 @@ export async function startVideoBook(opts: {
     written: {},
     log: [],
     inbox: [],
-    previewFirst: true,
+    // Owner, 26 December 2026: "let it do ALL of it 1 take". The price was agreed before it began, so it is made to
+    // its end. Only where a deployment starts books on an amount of its own does it stop after the first scenes.
+    ...(starter > 0 ? { previewFirst: true } : {}),
     starter,
     ...(offers.length ? { offer: { ways: offers, ...sizing, canMove } } : {}),
   };
@@ -503,7 +505,7 @@ export function statusLine(row: BookRow): string {
       ? `waiting for your budget (the rest costs about ${dollars(restCost(row))})`
       : row.held_for === "quota" ? "today's picture or music limit is used up; I'll carry on when it resets"
       : isVoiceVerificationHold(row) ? VOICE_VERIFICATION_PAUSE
-      : row.held_for === "provider" ? (d.pictureFailures ?? 0) >= 2 ? PICTURE_PAUSE : /:clips$/.test(row.stage) && !d.providerFailure ? VIDEO_PAUSE : `${makerWords(d.providerFailure?.maker)} isn't answering; I'll try again soon`
+      : row.held_for === "provider" ? (d.pictureFailures ?? 0) >= 2 ? d.pictureWaits ? PICTURE_WAIT : PICTURE_PAUSE : /:clips$/.test(row.stage) && !d.providerFailure ? row.resume_at ? "The video maker isn't taking orders right now. I'll try again by myself every 10 minutes" : VIDEO_PAUSE : `${makerWords(d.providerFailure?.maker)} isn't answering; I'll try again soon`
       : "waiting for your answer";
     return `${made} · ${why} · spent ${money}`;
   }
@@ -795,7 +797,13 @@ function makerWords(maker?: ProviderMaker): string {
 }
 const PICTURE_PAUSE = "Pictures aren't coming through right now, so I've paused before spending more.";
 const VIDEO_PAUSE = "Real video isn't coming through right now, so I've paused before spending more.";
-class FailedPictureAttempt extends Error {}
+const PICTURE_WAIT = "The picture maker isn't taking orders right now. I'll try again by myself every 10 minutes; a refused try costs nothing.";
+const REFUSED_RETRY_MS = Number(process.env.BZ_VB_REFUSED_RETRY_MS) || 10 * 60_000;
+const REFUSED_LIMIT = 80;   // about half a day
+class FailedPictureAttempt extends Error {
+  /** Turned away before anything was made or paid for (no credit, out of reach, an error of theirs). */
+  constructor(message: string, public refused = false) { super(message); }
+}
 
 function pictureFailed(row: BookRow, context: string, cause: unknown): string {
   const error = cause instanceof Error ? cause : new Error(String(cause));
@@ -813,7 +821,11 @@ function pictureFailed(row: BookRow, context: string, cause: unknown): string {
   }).slice(0, 2);
   const message = error.message.replace(/data:image\/[^\s)]+/gi, "[image data]").slice(0, 160);
   log(row.data, context + " (" + message + ")" + (frames.length ? "; " + frames.join("; ") : "") + ".");
-  if ((row.data.pictureFailures ?? 0) >= 2) throw new Hold("provider", 0, PICTURE_PAUSE);
+  if ((row.data.pictureFailures ?? 0) >= 2) {
+    const again = cause instanceof FailedPictureAttempt && cause.refused && row.data.pictureFailures! < REFUSED_LIMIT;
+    row.data.pictureWaits = again || undefined;
+    throw new Hold("provider", again ? REFUSED_RETRY_MS : 0, again ? PICTURE_WAIT : PICTURE_PAUSE);
+  }
   return message;
 }
 
@@ -1483,7 +1495,7 @@ async function paidPicture(sql: Sql, row: BookRow, prompt: string, refs: string[
     row.data.pictureFailures = (row.data.pictureFailures ?? 0) + 1;
     if (made.code === "not_configured" || (row.data.pictureFailures ?? 0) >= 2) {
       throw new FailedPictureAttempt(made.code === "response_error" ? made.error
-        : made.code ? "Image provider result: " + made.code : "The picture maker didn't return a picture");
+        : made.code ? "Image provider result: " + made.code : "The picture maker didn't return a picture", givenBack && made.code !== "not_configured");
     }
   }
   throw new FailedPictureAttempt("The picture maker didn't return a picture");
@@ -2042,9 +2054,8 @@ async function moveShots(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
       // Busy, out of reach or out of credit: wait and try again rather than hand over less than was picked.
       d.spend.clipSeconds -= seconds;
       delete s.clip;
-      log(d, asked.error);
       await mergeAndSave(sql, row);
-      throw providerHold("video");
+      throw new Hold("provider", REFUSED_RETRY_MS, `${asked.error} I'll try again by myself in 10 minutes.`);
     }
     d.spend.clipSeconds += asked.seconds - seconds;
     s.clip = { of: s.picture.assetId, seconds: asked.seconds, job: asked.providerId };
@@ -2531,6 +2542,16 @@ function placeFor(cards: WhiteboardCard[]): { x: number; y: number } {
 
 // ── For the routes ────────────────────────────────────────────────────────────────────────────
 
+/** The page made the finished film and put it in the Library: remember which file it is. Only the person's own video or sound file. */
+export async function rememberFilm(sql: Sql, row: BookRow, assetId: number, version: string): Promise<boolean> {
+  if (row.status !== "done" || !Number.isInteger(assetId) || !/^v1-[a-z0-9]+-[a-z0-9]+$/.test(version)) return false;
+  const found = await sql<{ content_type: string }>`SELECT content_type FROM buzzy_assets WHERE id = ${assetId} AND user_id = ${row.user_id} LIMIT 1`;
+  if (!found.length || !/^(?:video|audio)\//.test(String(found[0]!.content_type))) return false;
+  const film = { assetId, url: `/api/buzzy/assets/${assetId}`, version };
+  await sql`UPDATE buzzy_video_books SET data = jsonb_set(data, '{film}', ${JSON.stringify(film)}::jsonb) WHERE id = ${row.id} AND user_id = ${row.user_id}`;
+  return true;
+}
+
 /** What the page polls: status, money, progress, the board's revision. */
 /** Every picture or character sheet that is missing, and why, in plain words. */
 function bookProblems(row: BookRow): string[] {
@@ -2600,6 +2621,7 @@ export async function bookSummary(sql: Sql, row: BookRow) {
     title: row.data.brief.title,
     /** Its first picture; a sound-only book has none. */
     cover: shown?.url ?? null,
+    film: row.data.film ?? null,
     format: row.data.brief.format,
     minutes: row.data.brief.minutes,
     status: row.status,

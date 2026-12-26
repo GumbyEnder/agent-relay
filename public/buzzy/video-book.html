@@ -202,6 +202,9 @@
           if (!player) player = BeeZillaVideoBook.mount($("player"), { timeline: t, compact: false, audioOnly: j.book.format === "audiobook" });
           else { if (player.setAudioOnly) player.setAudioOnly(j.book.format === "audiobook"); if (grew) player.refresh(t); }
           label();
+          if (t.complete && !saving) BeeZillaVideoBook.keep(j.book, t, function (text) { if (!saving) setStatus(text); }).then(function (how) {
+            if (how === "kept" && !saving) setStatus(j.book.format === "audiobook" ? "The finished audiobook is in your Library." : "The finished video is in your Library, under Videos.");
+          });
           var working = j.book.status === "running" || (j.book.status === "held" && j.book.heldFor !== "budget");
           clearTimeout(again);
           if (!t.complete) again = setTimeout(poll, working ? 10000 : 30000);
