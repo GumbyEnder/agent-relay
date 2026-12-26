@@ -61,8 +61,12 @@
 .talk-btn[aria-pressed="true"] .tb-mic { display: none; }
 .talk-btn[aria-pressed="true"] .tb-pause { display: block; }
 .talk-btn[aria-pressed="true"] .tb-level { display: block; }
-/* A phone shows the signs only (no label): keep the pause sign and the level apart. */
-@media (max-width: 640px) { .talk-btn[aria-pressed="true"] { gap: 0.35rem; } }
+/* A phone shows the signs only (no label), in a hexagon 41px wide at its middle: both are small enough to stand in it, apart. */
+@media (max-width: 640px) {
+  #micBtn.talk-btn[aria-pressed="true"] { gap: 0.2rem; }
+  .talk-btn .tb-pause { width: 1rem; height: 1rem; }
+  .talk-btn .tb-level { width: 16px; height: 16px; }
+}
 /* Words still arriving from the mic: the box is being written (Pause to edit it). */
 .composer-card .talk-field #chatInput[readonly] { caret-color: transparent; }
 

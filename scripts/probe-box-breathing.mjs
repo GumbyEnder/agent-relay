@@ -225,6 +225,12 @@ try {
 process.exit(failed ? 1 : 0);
 
 async function open(cookie) {
+  // Off the page's own thread, so a page that hangs still gets recorded.
+  const recorder = `
+    registerProcessor("tape", class extends AudioWorkletProcessor {
+      constructor() { super(); this.n = 0; this.a = new Float32Array(4800); this.from = 0; }
+      process(inputs) { const x = inputs[0][0] || new Float32Array(128); if (!this.n) this.from = currentFrame;
+        for (let i = 0; i < x.length; i++) { this.a[this.n++] = x[i]; if (this.n === 4800) { this.port.postMessage([this.from, this.a.slice()]); this.n = 0; this.from = currentFrame + i + 1; } } return true; } });`;
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 850 }, serviceWorkers: "block" });
   const [name, ...value] = cookie.split("=");
   await ctx.addCookies([{ name, value: value.join("="), url: ORIGIN }]);
@@ -232,18 +238,13 @@ async function open(cookie) {
   p.errors = [];
   p.on("pageerror", (e) => p.errors.push(e.message));
   await p.route((u) => u.origin !== ORIGIN, (r) => r.abort());
-  await p.route("**/__tape.js", (r) => r.fulfill({ contentType: "text/javascript", body: `
-    registerProcessor("tape", class extends AudioWorkletProcessor {
-      constructor() { super(); this.n = 0; this.a = new Float32Array(4800); this.from = 0; }
-      process(inputs) { const x = inputs[0][0] || new Float32Array(128); if (!this.n) this.from = currentFrame;
-        for (let i = 0; i < x.length; i++) { this.a[this.n++] = x[i]; if (this.n === 4800) { this.port.postMessage([this.from, this.a.slice()]); this.n = 0; this.from = currentFrame + i + 1; } } return true; } });` }));
   await p.addInitScript(`{
     const Real = window.AudioContext;
     delete window.SpeechRecognition; delete window.webkitSpeechRecognition;
     // Everything a page's own sound context sends to the speaker goes onto a tape too, sample by sample.
     window.__tape = []; window.__clock = [];
     window.AudioContext = class extends Real {
-      constructor(...a) { super(...a); const ctx = this; ctx.__out = new Promise((ok) => ctx.audioWorklet.addModule("/__tape.js").then(() => { const n = new AudioWorkletNode(ctx, "tape"); n.connect(ctx.destination); if (ctx.sampleRate === ${RATE}) n.port.onmessage = (e) => { window.__tape.push(e.data); window.__clock.push([performance.now(), e.data[0]]); }; ok(n); })); }
+      constructor(...a) { super(...a); const ctx = this; ctx.__out = new Promise((ok) => ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([${JSON.stringify(recorder)}], { type: "text/javascript" }))).then(() => { const n = new AudioWorkletNode(ctx, "tape"); n.connect(ctx.destination); if (ctx.sampleRate === ${RATE}) n.port.onmessage = (e) => { window.__tape.push(e.data); window.__clock.push([performance.now(), e.data[0]]); }; ok(n); })); }
     };
     const connect = AudioNode.prototype.connect;
     AudioNode.prototype.connect = function (to, ...r) { if (to instanceof AudioDestinationNode && this.context.__out && this.constructor.name !== "AudioWorkletNode") this.context.__out.then((n) => connect.call(this, n)); return connect.call(this, to, ...r); };
@@ -316,7 +317,9 @@ async function steady(cookie) {
   await sleep(1300);
   const { x, clock } = await p.tape();
   if (SAVE) writeFileSync(join(SAVE, "box-breathing.wav"), wavOf(x));
-  const counts = countsIn(x), m = measure(counts);
+  const counts = countsIn(x);
+  assert.ok(counts.length > 10, `the tape holds ${counts.length} counts in ${(x.length / RATE).toFixed(1)} s`);
+  const m = measure(counts);
   if (SAVE) writeFileSync(join(SAVE, "box-breathing.json"), JSON.stringify({ measured: m, counts }, null, 1));
   console.log(`  ${m.n} counts: worst ${m.worst.toFixed(1)} ms off, 95 % within ${m.p95.toFixed(1)} ms, drift ${m.drift.toFixed(2)} ms, from ${m.shortest.toFixed(3)} to ${m.longest.toFixed(3)} s apart`);
   console.log(`  first sound ${(first / 1000).toFixed(1)} s after the sentence, first count ${(began / 1000).toFixed(1)} s, silent ${(silent / 1000).toFixed(1)} s after "stop"`);
