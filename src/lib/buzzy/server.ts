@@ -1197,7 +1197,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     `;
     if (turnSessionId) await touchSession(sql, turnSessionId, userId);
     const step = traceStep("Count out loud, on the beat", `${beat.name} · BeeZilla's voice says each word once, the page puts it on its second`);
-    let replyText = beatWritten(beat);
+    let replyText = beatWritten(beat, !!req.live);
     let counted = false;
     let read: Readout | null = null;
     try {

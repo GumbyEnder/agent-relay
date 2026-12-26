@@ -12,10 +12,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { cutWords, heardAt, loudness, TAKE_RATE, WORD_LOUDNESS } from "../src/lib/buzzy/beatCut";
+import { __resetBeatVoiceForTests, beatSet } from "../src/lib/buzzy/beatVoice";
+import type { voiceCompletion } from "../src/lib/buzzy/voice";
 import { beatAsk, beatNote, beatPromised, beatWritten, numberWord, plain, readBeatNow, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
 
 let checks = 0;
 const test = (name: string, fn: () => void) => { fn(); checks++; console.log(`PASS ${name}`); };
+const testLater = async (name: string, fn: () => Promise<void>) => { await fn(); checks++; console.log(`PASS ${name}`); };
 const near = (a: number, b: number, by: number, what: string) => assert.ok(Math.abs(a - b) <= by, `${what}: ${a} is not within ${by} of ${b}`);
 const shape = (p: BeatPlan | null) => p && p.parts.map((x) => `${x[0]} ${x.length}`).join(", ");
 const BOX = "in 4, hold 4, out 4, hold 4";
@@ -156,6 +159,60 @@ test("a take that ran together, lacks a word or says nothing is refused", () => 
   assert.equal(cutWords(takeOf([[0, 0.3, 1], [0, 0.3, 1], [0, 0.3, 1]]).pcm, 4), null, "a word is missing");
   assert.equal(cutWords(takeOf([[0, 0.5, 1], [0, 0.5, 1], [0, 0.5, 1], [0, 0.5, 1]], 0).pcm, 4), null, "no pauses");
   assert.equal(cutWords(new Int16Array(TAKE_RATE), 4), null, "silence");
+});
+
+// ── BeeZilla's voice says them ──────────────────────────────────────────────
+type Say = typeof voiceCompletion;
+/** A made-up voice: `answer` decides what the n-th request gets, as words, each of them a sound. */
+function voice(answer: (text: string, n: number) => string | null = (t) => t) {
+  const asked: string[] = [];
+  const say = (async (messages, opts, handlers) => {
+    const text = String(messages.at(-2)!.content), n = asked.push(text);
+    assert.equal(opts.format, "pcm16");
+    await new Promise((ok) => setTimeout(ok, 1));
+    const said = answer(text, n);
+    if (said === null) throw new Error("the voice is down");
+    const words = said.toLowerCase().split(/[^\p{L}']+/u).filter(Boolean);
+    const b = Buffer.from(takeOf(words.map((w, i) => [w === "four" ? 0.12 : 0.05, w === "long" ? 1.2 : 0.3, 0.5 + (i % 3) * 0.2])).pcm.buffer);
+    for (let i = 0; i < b.length; i += 9600) handlers?.onAudio?.(b.subarray(i, i + 9600).toString("base64"), "pcm16");
+    return { text: said, transcript: said, model: "made-up", ttftMs: 1, ttfaMs: 1, totalMs: 2, audioBytes: b.length, finishReason: "stop", usage: null };
+  }) as Say;
+  return { asked, say };
+}
+const box = beatAsk("box breathing")!;
+await testLater("each part is said once, as a phrase, and a part that comes twice is not asked for twice", async () => {
+  __resetBeatVoiceForTests();
+  const v = voice(), out: string[] = [];
+  const set = await beatSet(box, v.say, { speak: (b64) => out.push(b64) });
+  assert.deepEqual(v.asked.filter((t) => t.includes("…")).sort(), ["hold … two … three … four …", "in … two … three … four …", "out … two … three … four …"]);
+  assert.deepEqual(set.parts.map((p) => p.map((i) => set.clips[i]!.say)), box.parts);
+  assert.deepEqual(set.parts[1], set.parts[3]);
+  assert.equal(set.clips[set.end!]!.say, box.end);
+  assert.ok(out.length > 1 && set.lead === null, "the opening line is streamed as it is said");
+  assert.ok(set.clips.slice(0, 12).every((c) => c.at > 20 && c.at < 250), "every word knows when it is heard");
+  assert.deepEqual(JSON.parse(JSON.stringify(set.plan)).parts, box.parts);
+});
+await testLater("the second time nothing is asked of the voice, and the opening line goes out in one piece", async () => {
+  const v = voice(() => null), out: string[] = [];
+  const set = await beatSet(box, v.say, { speak: (b64) => out.push(b64) });
+  assert.deepEqual([v.asked.length, out.length, set.clips.length], [0, 1, 13]);
+});
+await testLater("a take with a word too many, or one dragged out, is asked for again; three bad ones are an error", async () => {
+  __resetBeatVoiceForTests();
+  const v = voice((t, n) => (/^in/i.test(t) && n < 4 ? "Sure in two three four" : t));
+  await beatSet({ ...box, lead: "", end: "" }, v.say);
+  assert.equal(v.asked.filter((t) => /^in/i.test(t)).length, 2);
+  assert.match(v.asked.filter((t) => /^in/i.test(t))[1]!, /^In\.\n\nTwo\.\n\nThree\.\n\nFour\.$/, "said another way the second time");
+  __resetBeatVoiceForTests();
+  await assert.rejects(beatSet({ ...box, lead: "", end: "" }, voice((t) => (/^hold/i.test(t) ? "hold two three" : t)).say), /hold two three four/);
+  __resetBeatVoiceForTests();
+  await assert.rejects(beatSet({ ...box, lead: "", end: "", parts: [["in", "long"]] }, voice().say), /could not be cut|lasts/);
+});
+await testLater("a voice that is down is an error, and is asked again the next time; asked in writing, the opening line comes along", async () => {
+  __resetBeatVoiceForTests();
+  await assert.rejects(beatSet(box, voice(() => null).say));
+  const set = await beatSet(box, voice().say);
+  assert.equal(set.clips[set.lead!]!.say, box.lead);
 });
 
 // ── The clock ───────────────────────────────────────────────────────────────
