@@ -89,6 +89,7 @@ stand-in model, the windowless browser and every known trap: `docs/beezilla/LOCA
 | BeeZilla animates pictures into GIFs and image sequences | `docs/beezilla/ANIMATE.md` |
 | Video books: an idea in, a narrated video of moving pictures out | `docs/beezilla/VIDEO-BOOK.md` |
 | The "How it works" box, pictures on the board, card colours, Show in folder | `docs/beezilla/SEE-HOW-IT-WORKS.md` |
+| The Hive check-up: scores without names, swaps BeeZilla proposes, the daily job | `docs/beezilla/HIVE-CHECKUP.md` |
 | Dictation and Live voice, the two ways to talk | `docs/beezilla/LIVE-VOICE.md` |
 | Local signed-in testing, probes, CI hooks | `docs/beezilla/LOCAL-TESTING.md` |
 | Words | `docs/beezilla/GLOSSARY.md` |

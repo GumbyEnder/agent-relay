@@ -113,6 +113,9 @@ function open<T>(sealed: string | null | undefined): T | null {
 export const sealMask = (m: Mask): string => seal(m);
 export const openMask = (sealed: string | null | undefined): Mask | null => open<Mask>(sealed);
 export { newMask };
+/** A pass kept outside the purse (hiveCheckup.ts). */
+export const sealToken = (t: Token): string => seal(t);
+export const openToken = (sealed: string | null | undefined): Token | null => open<Token>(sealed);
 
 type Kind = "pass" | "note" | "pending";
 /** What a note is there for: earned, given back, or change kept for the next payment. */

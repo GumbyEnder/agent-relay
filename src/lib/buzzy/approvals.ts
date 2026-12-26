@@ -138,7 +138,7 @@ export function riskOf(category: CategoryId, { honey }: { honey?: number } = {})
 /** The scale as a person reads it, from the number at its harmless end. `shown` works both ways: it also turns what they read back. */
 export function riskScale(harmless: 1 | 10) {
   const shown = (risk: number): number => (harmless === 1 ? risk : 11 - risk);
-  const words = ["harmless", "almost harmless", "very low risk", "low risk", "some risk", "a fair risk", "high risk", "very high risk", "almost private", "private"];
+  const words = ["harmless", "almost harmless", "very low risk", "low risk", "some risk", "a medium risk", "high risk", "very high risk", "almost private", "private"];
   return {
     shown,
     words: Object.fromEntries(words.map((word, i) => [shown(i + 1), word])) as Record<number, string>,

@@ -291,6 +291,7 @@ export const TOOL_ARGUMENT_SCHEMAS: Record<string, JsonSchemaObject> = {
       action: { type: "string", enum: ["find", "offer", "stop", "status", "answer"] },
       what: { type: "string", maxLength: 2000 },
       piece: { type: "boolean" },
+      in_return: { type: "string", maxLength: 300 },
       which: { type: "string", maxLength: 300 },
       yes_or_no: { type: "string", enum: ["yes", "no"] },
     },
