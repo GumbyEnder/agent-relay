@@ -75,7 +75,7 @@ const UNWELL = new RegExp(String.raw`\b(?:dizz(?:y|iness)|light ?headed(?:ness)?
   String.raw`chest (?:\w+ ){0,3}(?:pains?|hurts?|hurting|tight(?:ness)?|pressure)|(?:pains?|tight(?:ness)?|pressure|hurts?) (?:\w+ ){0,3}chest|(?:i'm|i am|i feel|feeling|be) (?:\w+ ){0,2}(?:sick|ill|unwell)(?! of\b| and tired\b)|nause\w+|throw(?:ing)? up|vomit\w*|bleeding|` +
   String.raw`(?:kill|hurt|harm|cut) myself|suicid\w*|want to die|end (?:my life|it all)|911|ambulance|an emergency)\b`);
 /** Said by somebody who is frightened. Breathing with them is what helps, but a kind word comes first (beatAfter). */
-const SCARED = new RegExp(String.raw`\b(?:(?:panic|anxiety) attack|panick(?:ing|y)|having a panic|scared|terrified|frightened|afraid|freaking out|shaking|trembling|crying|losing (?:it|control)|heart (?:is |keeps |won't stop )?(?:racing|pounding|beating (?:\w+ )?fast)|` +
+const SCARED = new RegExp(String.raw`\b(?:(?:panic|anxiety) attack|panick(?:ing|y)|having an? (?:panic|anxiety)(?: attack)?|scared|terrified|frightened|afraid|freaking out|shaking|trembling|crying|losing (?:it|control)|heart (?:is |keeps |won't stop )?(?:racing|pounding|beating (?:\w+ )?fast)|` +
   String.raw`(?:i'm|i am) (?:\w+ )?not (?:\w+ )?(?:ok|okay|well|alright|good)|(?:i feel|i'm feeling|feeling) (?:\w+ ){0,2}(?:terrible|awful|horrible|weird|strange|wrong|bad))\b`);
 /** Something they say about themselves. */
 const ABOUT_ME = /\b(?:i'm|i am|i was|i feel|i felt|i've|i have|i had|i get|i got|i just|i keep|i can't|i cannot|i can (?!you)|i (?:need|want) to (?!do\b|try\b|start\b|calm\b|relax\b|sleep\b|unwind\b|focus\b|slow\b|breathe\b)|my (?!breath|name|turn|voice|way|own|side|screen))\b/;
@@ -357,6 +357,8 @@ const HARMLESS = new Set(("test tests push pushing pass passes everybody everyon
   "ask asked said say says speak speaking talk talking listen hear music sound screen write written writing them alone everything thing things stuff bit lot really quick while longer shorter next first second third today's moment ease settle ground center centre reset recharge refresh break " +
   "hello howdy thanks cheers sorry excuse beautiful sweet buddy friend man dude dear there where at least most max minimum maximum both sides side each every tense")
   .split(" "));
+/** Frightened, and nothing else that is strange: "I'm scared, box breathing please", not "I'm scared, my lips are blue". */
+export const onlyScared = (message: string): boolean => scared(message) && !beatDoubt(plain(message).replace(new RegExp(SCARED.source, "g"), " "));
 /** Of what they said before, only how they are matters: "I'm pregnant", not "write an email to Bob". */
 export const toldOfThem = (message: string): boolean => unwell(message) ||
   (/\b(?:i'm|i am|i feel|i've|i have|i had|i took|i just|i can't|i cannot|my \w+ (?:is|are|was|hurts?|feels?|keeps?|won't))\b/.test(plain(message.slice(0, 2000))) && beatDoubt(message));

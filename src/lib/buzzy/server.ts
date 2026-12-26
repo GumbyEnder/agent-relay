@@ -144,7 +144,7 @@ import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honc
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
 import { readAloud, type Readout } from "./voiceReadout";
 import { liveVoiceNote } from "./liveVoice";
-import { beatAfter, beatAfterNote, beatAsk, BEAT_CARE, BEAT_UNSURE, beatDeclined, beatDoubt, beatEnds, beatNote, beatPromised, beatWritten, mayBeUnwell, NEVER_COUNT_YOURSELF, scared, toldOfThem, unwell, type BeatNow, type BeatPlan } from "./onBeat";
+import { beatAfter, beatAfterNote, beatAsk, BEAT_CARE, BEAT_UNSURE, beatDeclined, beatDoubt, beatEnds, beatNote, beatPromised, beatWritten, mayBeUnwell, NEVER_COUNT_YOURSELF, onlyScared, toldOfThem, unwell, type BeatNow, type BeatPlan } from "./onBeat";
 import { breathingIsFine } from "./beatCare";
 import { beatSet, type BeatEvent } from "./beatVoice";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
@@ -992,7 +992,7 @@ function mayBreathe(req: ChatRequest, before: string[] = []): Promise<boolean | 
 /** A count may start: nothing they say about themselves, now or just before, speaks against it. Without an answer only fear is no reason to wait. */
 async function mayStart(req: ChatRequest, before: string[] = []): Promise<boolean> {
   if (!beatDoubt(req.message) && !before.some(toldOfThem)) return true;
-  return (await mayBreathe(req, before)) ?? scared(req.message);
+  return (await mayBreathe(req, before)) ?? (onlyScared(req.message) && !before.some(toldOfThem));
 }
 
 /**
