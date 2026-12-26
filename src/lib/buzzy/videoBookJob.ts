@@ -276,8 +276,9 @@ const FOR_CHILDREN = /\b(?:kids?|child(?:ren)?|toddlers?|sunday school|preschool
  */
 export function settledLook(guess: string, said: string, scripture: boolean): string {
   if (!guess.trim()) return PHOTO_LOOK;
-  if (!scripture || !paintedLook(guess) || paintedLook(said) || FOR_CHILDREN.test(said)) return guess;
-  return PHOTO_LOOK;
+  if (!scripture || !paintedLook(guess) || paintedLook(said)) return guess;
+  // Childlike is a storybook or a cartoon, never an old master.
+  return FOR_CHILDREN.test(said) && !/\b(?:oils?|classical|renaissance|baroque|old[- ]masters?|frescoe?s?)\b/i.test(guess) ? guess : PHOTO_LOOK;
 }
 
 /** The look question says the same as the look the book really goes with, realistic first. */

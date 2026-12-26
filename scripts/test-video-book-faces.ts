@@ -59,13 +59,17 @@ console.log("in and out of faces:");
     const m = move(type, h, seconds, x, y);
     if (!Motion.isOneWay(m, W, H, 1920, 1080, 60)) bad++;
     const c = Motion.cropAt(m, type === "push" ? 1 : 0, W, H, 1920, 1080);
-    const top = Math.max(0, (y - h / 2) * H), bottom = Math.min(H, (y + h / 2) * H), left = Math.max(0, (x - m.focus.w / 2) * W), right = Math.min(W, (x + m.focus.w / 2) * W);
-    if (top < c.y - 1 || bottom > c.y + c.h + 1 || left < c.x - 1 || right > c.x + c.w + 1) cut++;
+    const top = Math.max(0, (y - h / 2) * H), bottom = Math.min(H, (y + h / 2) * H), side = (W - (H * 16) / 9) / 2;   // a 2752×1536 picture is 11 px wider on each side than a 16:9 film
+    const left = Math.max(side, (x - m.focus.w / 2) * W), right = Math.min(W - side, (x + m.focus.w / 2) * W);
+    for (let t = 0; t <= 1.0001; t += 0.05) {
+      const at = Motion.cropAt(m, t, W, H, 1920, 1080);
+      if (top < at.y - 1 || bottom > at.y + at.h + 1 || left < at.x - 1 || right > at.x + at.w + 1) { cut++; break; }
+    }
     const z = Motion.settle(m, W, H, 1920, 1080), ratio = Math.max(z.from, z.to) / Math.min(z.from, z.to);
     if (Math.log(ratio) / (seconds * Motion.MOVE_SHARE) > Math.max(Motion.FACE_SPEED + 1e-6, 0.03)) fast++;
     if (1920 / c.w > 1.31) soft++;
   }
-  ok(`400 moves on faces: none bounces (${bad}), none cuts the head or chin (${cut})`, bad === 0 && cut === 0);
+  ok(`400 moves on faces: none bounces (${bad}), none cuts the head or chin at any moment (${cut})`, bad === 0 && cut === 0);
   ok(`none rushes (${fast}), none stretches the picture until it is soft (${soft})`, fast === 0 && soft === 0);
   const small = Motion.cropAt(move("push", 0.25), 0.4, W, H, 480, 270), full = Motion.cropAt(move("push", 0.25), 0.4, W, H, 1920, 1080);
   ok("the board's small player and the saved film show the same move", Math.abs(small.w - full.w) < 1 && Math.abs(small.x - full.x) < 1 && Math.abs(small.y - full.y) < 1, { small, full });
@@ -130,6 +134,7 @@ console.log("looking over a picture:");
   ok("the whole question reaches BeeZilla's eyes, with four people in it", long.endsWith("faults is [] when there are none.") && long.includes("Boaz ("), long.slice(-80));
   const thousand = VB.cleanCheck({ faces: [{ who: "Ruth", box_2d: [200, 300, 400, 420] }, { who: "Naomi", x: 640, y: 300, w: 90, h: 200 }, { who: "Orpah", x: 20, y: 30, w: 9, h: 18 }] });
   ok("boxes out of a thousand and out of a hundred are read too", JSON.stringify(thousand.faces.map((f) => [f.x, f.y, f.w, f.h])) === JSON.stringify([[0.36, 0.3, 0.12, 0.2], [0.64, 0.3, 0.09, 0.2], [0.2, 0.3, 0.09, 0.18]]), thousand.faces);
+  ok("a small box out of a thousand stays small", JSON.stringify(VB.cleanCheck({ faces: [{ who: "Ruth", box_2d: [20, 30, 120, 90] }] }).faces[0]) === JSON.stringify({ x: 0.06, y: 0.07, w: 0.06, h: 0.1, who: "Ruth" }), VB.cleanCheck({ faces: [{ who: "Ruth", box_2d: [20, 30, 120, 90] }] }).faces);
   const older = VB.cleanCheck({ x: 0.36, y: 0.27, w: 0.08, h: 0.18 });
   ok("an answer in the old shape still gives the camera its place", older.main?.x === 0.36);
   ok("books made before this get the camera too: their focus was a face", VB.onAFace({ type: "push", focus: { x: 0.36, y: 0.27, w: 0.08, h: 0.18 } }) && !VB.onAFace({ type: "push", focus: null }) && !VB.onAFace({ type: "push", focus: { x: 0.5, y: 0.5, w: 0.9, h: 0.8 } }));
@@ -140,10 +145,11 @@ console.log("the look nobody asked to change:");
 {
   const ask = "Make me an audiobook of Ruth chapter 1, verses 14 to 18.";
   ok("Scripture: a guess of oil paintings becomes real photographs", job.settledLook("classical biblical oil paintings", ask, true) === VB.PHOTO_LOOK);
-  ok("their own words win", job.settledLook("storybook watercolour", `${ask} In watercolour, please.`, true) === "storybook watercolour" && job.settledLook("bright cartoon", "Ruth 1 for kids", true) === "bright cartoon");
+  ok("their own words win", job.settledLook("storybook watercolour", `${ask} In watercolour, please.`, true) === "storybook watercolour" && job.settledLook("bright cartoon", "Ruth 1 for kids", true) === "bright cartoon"
+    && job.settledLook("classical oil paintings", "Ruth 1 for kids", true) === VB.PHOTO_LOOK);
   ok("other books keep the guess", job.settledLook("storybook watercolour", "a video book about a brave snail", false) === "storybook watercolour");
-  ok("oil on canvas, fresco and tempera are paintings; an oil lamp is not", ["classical oil on canvas", "Renaissance oil-on-canvas", "classical oil portraits", "a fresco", "egg tempera", "in pastels", "charcoal drawing"].every(VB.paintedLook)
-    && !["realistic film, light of an oil lamp", "realistic cinematic photographs, charcoal shadows", "photographs in pastel colours"].some(VB.paintedLook));
+  ok("oil on canvas, fresco and tempera are paintings; an oil lamp is not", ["classical oil on canvas", "Renaissance oil-on-canvas", "classical oil portraits", "a fresco", "egg tempera", "in pastels", "charcoal drawing", "Renaissance oils", "classical oils"].every(VB.paintedLook)
+    && !["realistic film, light of an oil lamp", "realistic film, lit in oil-lamp light", "realistic cinematic photographs, charcoal shadows", "photographs in pastel colours"].some(VB.paintedLook));
   ok('"like a real film, not oil paintings" is a photograph', VB.photoLook("realistic cinematic, like a real film, not oil paintings") && !VB.paintedLook("a real film instead of illustrations") && VB.paintedLook("classical oil paintings"));
   ok("a length is said the way people say it", VB.lengthWords(0.8333333333333334) === "50 seconds" && VB.lengthWords(1.5) === "1 minute 30 seconds" && VB.lengthWords(12) === "12 minutes", VB.lengthWords(0.8333333333333334));
 }
@@ -183,7 +189,7 @@ console.log("as loud at the end as at the start:");
 console.log("changes are answered from the record, questions by the model:");
 {
   const { asksSomething } = await import("../src/lib/buzzy/videoBookTurn");
-  const changes = ["Make Ruth older", "Make Ruth older, ok?", "Can you make Naomi's dress green?", "Use the realistic cinematic look, like a real film, not oil paintings.", "Ruth's character sheet looks like a drawing. Make her sheet again as a real photograph.", "it's for children", "Do the voices again", "please redo scene 2", "Give Ruth a red dress", "Let Naomi cry at the end"];
+  const changes = ["Make Ruth older", "Make Ruth older, ok?", "Can you make Naomi's dress green?", "Use the realistic cinematic look, like a real film, not oil paintings.", "Ruth's character sheet looks like a drawing. Make her sheet again as a real photograph.", "it's for children", "Do the voices again", "please redo scene 2", "Give Ruth a red dress", "Let Naomi cry at the end", "Show me the sheet and make her older"];
   const questions = ["What does it cost so far?", "Is Ruth in the sheet", "Can you tell me how long it will be?", "how many scenes are there", "Did you use my colours?", "Do you have the music yet?", "Give me a summary of the book", "Let me know how many scenes there are"];
   ok("changes", changes.every((m) => !asksSomething(m)), changes.filter(asksSomething));
   ok("questions", questions.every(asksSomething), questions.filter((m) => !asksSomething(m)));

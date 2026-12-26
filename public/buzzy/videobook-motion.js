@@ -86,9 +86,15 @@
     // A face that nearly fills the picture: the camera moves as far as the whole face allows, and no further.
     close = Math.min(close, Math.max(1, 0.995 * Math.min(base.h / (focus.h * ih), base.w / (focus.w * iw))));
     var ratio = Math.exp(FACE_SPEED * MOVE_SHARE * clamp(num(seconds, 6), 3, 12));
-    if (type === "push") return { from: Math.max(1, close / ratio), to: close };
-    var wide = Math.min(PULL_TO, close - MIN_ZOOM_CHANGE);
-    return { from: Math.min(close, wide * ratio), to: Math.max(1, wide) };
+    // At its wide end the camera looks at the middle of the picture: wide enough that a face near the edge is whole.
+    var aside = Math.abs(focus.x * iw - (base.x + base.w / 2)) + focus.w * iw / 2, over = Math.abs(focus.y * ih - (base.y + base.h / 2)) + focus.h * ih / 2;
+    var whole = Math.max(1, Math.min(base.w / (2 * aside), base.h / (2 * over)));
+    if (type === "push") {
+      var start = Math.max(1, Math.min(close / ratio, whole));
+      return { from: start, to: Math.min(close, start * ratio) };
+    }
+    var wide = Math.min(PULL_TO, close - MIN_ZOOM_CHANGE, whole);
+    return { from: Math.min(close, Math.max(1, wide) * ratio), to: Math.max(1, wide) };
   }
 
   /**
@@ -159,12 +165,14 @@
       return place(startX + (endX - startX) * k, cy, w0, h0, iw, ih);
     }
     var z = m.from + (m.to - m.from) * k;
+    // On a face the frame's edges travel in a straight line, so a face that is whole at both ends is whole all the way.
+    if (m.face) z = 1 / (1 / m.from + (1 / m.to - 1 / m.from) * k);
     var w = base.w / z, h = base.h / z;
     // A push travels from the middle toward the focus; a pull starts on the focus and opens out.
     var ax = m.type === "push" ? bx : fx, ay = m.type === "push" ? by : fy;
     var zx = m.type === "push" ? fx : bx, zy = m.type === "push" ? fy : by;
     // The centre follows the zoom's own progress, so it arrives exactly when the zoom does.
-    var p = (m.to === m.from) ? k : (z - m.from) / (m.to - m.from);
+    var p = m.face || m.to === m.from ? k : (z - m.from) / (m.to - m.from);
     return place(ax + (zx - ax) * p, ay + (zy - ay) * p, w, h, iw, ih);
   }
 

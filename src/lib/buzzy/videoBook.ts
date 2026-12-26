@@ -1051,7 +1051,7 @@ export function voiceCollisions(byId: Record<string, string>, narrator: string):
  * the Bible productions (four views and a head close-up, critiqued until right) and the December 2026
  * practice (one hero, the same single character in every panel, locked colours, nothing in the hands).
  */
-const PAINTED = /\b(?:paint\w*|oils?[- ]on[- ]\w+|in oils?|oil (?:portrait|panel|sketch|stud)\w*|frescoe?s?|murals?|tempera|gouache|etchings?|in (?:pastels|charcoal|ink)|(?:pastel|charcoal|ink|pencil|crayon) (?:wash|drawing|sketch|portrait|illustration|style|art)\w*|manga|illustrat\w*|cartoon\w*|anime|animated|animation|drawn|drawings?|sketch\w*|watercolou?rs?|comics?|storybook|tapestry|stained[- ]glass|mosaic|3-?d|cgi|clay\w*|pixel\w*|engraving\w*|woodcut\w*|puppets?|lego)\b/i;
+const PAINTED = /\b(?:paint\w*|oils?[- ]on[- ]\w+|in oils?\b(?![- ]?lamp)|(?:classical|renaissance|baroque|dutch|old[- ]masters?|rich|dark) oils?\b(?![- ]?lamp)|oil (?:portrait|panel|sketch|stud)\w*|frescoe?s?|murals?|tempera|gouache|etchings?|in (?:pastels|charcoal|ink)|(?:pastel|charcoal|ink|pencil|crayon) (?:wash|drawing|sketch|portrait|illustration|style|art)\w*|manga|illustrat\w*|cartoon\w*|anime|animated|animation|drawn|drawings?|sketch\w*|watercolou?rs?|comics?|storybook|tapestry|stained[- ]glass|mosaic|3-?d|cgi|clay\w*|pixel\w*|engraving\w*|woodcut\w*|puppets?|lego)\b/i;
 /** What a look asks for, with what it rules out taken away ("like a real film, not oil paintings"). */
 const wantedLook = (look: string) => String(look ?? "").replace(/\b(?:not|never|no|without|isn['’]t|instead of|rather than)\b[^.,;]*/gi, " ");
 /** Does this look (or do these words) ask for something painted, drawn or modelled? */
@@ -2109,7 +2109,8 @@ export function cleanFocus(raw: Record<string, unknown> | null): Focus | null {
   // Gemini's own way of giving a box, whatever it was asked for: [top, left, bottom, right] out of 1000.
   if (Array.isArray(f.box_2d) && f.box_2d.length === 4) {
     const [top, left, bottom, right] = f.box_2d.map(n) as [number, number, number, number];
-    f = { x: (left + right) / 2, y: (top + bottom) / 2, w: right - left, h: bottom - top };
+    const by = Math.max(top, left, bottom, right) > 1.5 ? 1000 : 1;
+    f = { x: (left + right) / 2 / by, y: (top + bottom) / 2 / by, w: (right - left) / by, h: (bottom - top) / by };
   }
   let w = n(f.w ?? f.width), h = n(f.h ?? f.height);
   // A top-left box instead of a centre: the looker is asked for the centre, but accept either.
