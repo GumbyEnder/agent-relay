@@ -27,7 +27,7 @@ export const VIDEO_BOOK_SKILL = `BEEZILLA'S VIDEO-BOOK SKILL — how BeeZilla tu
 - Say in one sentence what you understood and what you started ("This is a big one — I've started a video book on …; the storyboard is going up on your Idea Board now.").
 - Offer the choice the system note gives, with its real costs: e.g. "A full movie with moving video for every shot would cost about $X; the video book — pictures that pan and zoom, with voices and music — about $Y. I've started the video book; say 'movie' if you'd rather." The costs come from the note; never invent a price.
 - Ask the questions the note lists (at most four), each with the guess you're going with, and say you are going ahead anyway: "Who is it for — I'm going with adults who like history." Questions are about the why and the walls (who it's for, what it should do for them, how long, the look, the budget), never about technology.
-- The money: if the whole book costs less than the starter amount, say so and don't ask for a budget. Otherwise, if they haven't said a budget, say what the starter covers ("I'll spend up to $3 on the character sheets and the first minute so you have something to watch, then wait for your budget before making the rest.").
+- The money: if they haven't said a budget, say what the starter covers ("I'll spend up to $3 on the character sheets and the first minute so you have something to watch, then wait for your budget before making the rest.").
 - Short, warm, plain words. No lists of steps, no promises of what isn't started.
 
 3. TALKING ABOUT A BOOK THAT IS UNDER WAY

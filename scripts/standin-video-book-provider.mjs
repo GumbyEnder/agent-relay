@@ -206,7 +206,7 @@ function chatAnswer(body) {
     ] }) };
   }
   if (/You size up a request for a video book/.test(sys)) return { kind: "quick", text: JSON.stringify(QUICK) };
-  if (/You plan a video book for BeeZilla/.test(sys)) return { kind: "plan", text: JSON.stringify(/Roman Republic/i.test(user) ? romanPlan : /Dora and her kite/i.test(user) ? KITE_PLAN : PLAN) };
+  if (/You plan a video book for BeeZilla/.test(sys)) return { kind: "plan", text: JSON.stringify(/Dora and her kite/i.test(user) ? KITE_PLAN : /Roman Republic/i.test(user) ? romanPlan : PLAN) };
   if (/You write one scene of a video book/.test(sys)) {
     const n = /Scene (\d+) of/.exec(user);
     return { kind: "scene", text: JSON.stringify({ beats: /The Kite on the Hill/i.test(user) ? KITE_BEATS : /End of the Roman Republic/i.test(user) ? romanBeats(user) : beats(n ? Number(n[1]) : 1) }) };

@@ -1578,7 +1578,7 @@ row = (await job.getBook(sql, started.id))!;
   const kite = (await job.getBook(sql, start.id))!;
   const mine = calls().slice(began).filter((c) => c.kind === "image").map((c) => ({ prompt: String(c.prompt) }));
   const sheets = mine.filter((c) => /character sheet for/i.test(c.prompt));
-  ok("a book that costs less than the starter amount is made whole, with no budget asked", kite.status === "done" && kite.budget_cents == null, { status: kite.status, held: kite.held_for, log: kite.data.log.slice(-3) });
+  ok("a book of one scene is made whole on the starter amount", kite.status === "done" && kite.budget_cents == null, { status: kite.status, held: kite.held_for, log: kite.data.log.slice(-3) });
   ok("a sheet that came out as a drawing is made again as a photograph, once", sheets.filter((c) => /sheet for Dora/.test(c.prompt)).length === 2 && sheets.filter((c) => /sheet for Milo/.test(c.prompt)).length === 1
     && kite.data.cast.find((c) => c.id === "dora")?.sheet?.version === 2 && /looks like a drawing/.test(sheets.filter((c) => /sheet for Dora/.test(c.prompt))[1]!.prompt), sheets.map((c) => c.prompt.slice(0, 160)));
   const shots = kite.data.scenes[0]!.shots;

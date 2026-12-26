@@ -224,15 +224,15 @@ export async function runBookTurn(opts: {
     const estimates = estimatesLine(audioOnly ? [chosen] : started.estimates, length);
     const starterWork = audioOnly ? "the first scene so they have something to listen to" : "the character sheets and the first scene so they have something to watch";
     opts.onFlow?.({ kind: "skill", id: "skill:video-book", title: "Book maker", parent: "agent", state: "done", detail: `${chosen.label}, about ${length}` });
-    // A short book that costs less than the starter amount needs nothing from the person: it is made whole.
-    const fitsStarter = started.budget == null && chosenCost <= started.starter;
-    const short = (started.fixedSeconds ?? started.minutes * 60) <= 90;
+    // One scene that costs less than the starter amount is the whole book: there is no budget to ask for.
+    // (Live, 25 Dec 2026: "estimated to cost $2.04 … The $3 starter covers the first scene. Choose a budget".)
+    const fitsStarter = started.budget == null && started.oneScene && chosenCost <= started.starter;
     const kind = audioOnly ? "audiobook" : /\baudio[\s-]?books?\b/i.test(opts.message) ? "audiobook with pictures" : "video book";
     const replyText = [
       `I started your ${kind}. The full ${kind} is about ${length} and is estimated to cost ${dollars(chosenCost)}.`,
       started.fixedSeconds != null ? "The narration uses the source text without an added introduction." : "",
       started.budget != null ? `Your spending limit is ${dollars(started.budget)}. I'll show you the first ${PREVIEW_SCENES} scenes before I make any more.`
-        : fitsStarter ? `That fits in the ${dollars(started.starter)} starter amount, so ${short ? "I'm making all of it now" : `I'm making the first ${PREVIEW_SCENES} scenes now and then I'll show you`}. ${audioOnly ? "" : "The character sheets come first, then the scenes; watch them appear on your Idea Board."}`.trim()
+        : fitsStarter ? `That fits in the ${dollars(started.starter)} starter amount, so I'm making all of it now. ${audioOnly ? "" : "The character sheets come first, then the scenes; watch them appear on your Idea Board."}`.trim()
         : started.starter > 0 ? `The ${dollars(started.starter)} starter amount covers the first scene. Choose a budget to continue after that.`
         : "Choose a budget to start making it.",
     ].filter(Boolean).join(" ");

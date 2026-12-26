@@ -23,10 +23,10 @@ music shaped to each scene's feeling, and captions. An **audiobook** is the same
   music, colours, rules), the **questions**, a **sheet** for every recurring character, creature,
   object and place, **Scene 1, Scene 2 …** with a line from every sheet to every scene it is in, and
   each scene's pictures under its card.
-- The first scene plays on the player card a few minutes in. A book that costs less than the
-  starter amount (default $3) is made whole; for a longer one with no budget said, BeeZilla stops there and
-  says what the rest costs; tapping an amount, saying
-  one ("spend up to $20"), or the card's **Add $N more** makes the rest.
+- The first scene plays on the player card a few minutes in. With no budget said, BeeZilla stops
+  there (the starter amount, default $3) and says what the rest costs; tapping an amount, saying
+  one ("spend up to $20"), or the card's **Add $N more** makes the rest. A text short enough for one scene is
+  simply made whole, and no budget is asked for.
 - Changing it: say it in Talk ("make Ezekiel older", "it's for children", "make it 15 minutes",
   "stop", "keep going"), or change it on the board — rewrite a scene or the pillars card, or put
   your own picture on a sheet card. Only what changed is made again (a character's change remakes

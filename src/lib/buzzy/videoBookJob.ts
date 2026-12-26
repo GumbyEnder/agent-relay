@@ -46,7 +46,7 @@ import { getBrandKit } from "./profile";
 import { guardedPublicFetch, normalizeWebsiteUrl } from "./website";
 import { getWhiteboard, saveWhiteboard, cleanWhiteboard, type WhiteboardCard, type WhiteboardLink } from "./whiteboards";
 import { amountsIn } from "./budget";
-import { compactExactScenes, quoteStateAtWordBoundaries } from "./videoBookExactPlan";
+import { compactExactScenes, exactSceneCount, quoteStateAtWordBoundaries } from "./videoBookExactPlan";
 import type { SourceSpeechContext } from "./videoBook";
 import {
   type BookAsk, type BookData, type BookFormat, type Beat, type CastMember, type Question, type QuoteCarry, type Scene, type Shot,
@@ -305,6 +305,8 @@ export interface Started {
   music: boolean;
   musicOff?: boolean;
   fixedSeconds: number | null;
+  /** A text so short that it is one scene: made whole on the starter amount, nothing to ask a budget for. */
+  oneScene: boolean;
   questions: Question[];
 }
 
@@ -445,7 +447,7 @@ export async function startVideoBook(opts: {
     VALUES (${id}, ${opts.userId}, ${opts.sessionId}, ${opts.brief.title}, 'running', 'plan',
             ${said == null ? null : Math.round(said * 100)}, ${JSON.stringify(data)}::jsonb)`;
   kick(id);
-  return { id, estimates, format, minutes, budget: said, starter: budgetView(null, emptySpend()).ceiling, suggested, canMove, pictures, music, musicOff, fixedSeconds, questions };
+  return { id, estimates, format, minutes, budget: said, starter: budgetView(null, emptySpend()).ceiling, suggested, canMove, pictures, music, musicOff, fixedSeconds, oneScene: source != null && exactSceneCount(source.text) === 1, questions };
 }
 
 // ── What the model and the page are told ──────────────────────────────────────────────────────
@@ -900,9 +902,7 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
   if (scene) {
     // After the first scene, nothing more is made on the starter amount alone: the person's own
     // budget is needed for the rest (the first minute is there to watch meanwhile).
-    // A short book whose rest fits what is left of the starter amount needs no budget: stopping it to ask
-    // for money it won't use is a question that doesn't pay for itself.
-    if (firstDone && row.budget_cents == null && !scene.afterVoiceEdit && restCost(row) > budgetOf(row).left) {
+    if (firstDone && row.budget_cents == null && !scene.afterVoiceEdit) {
       const ready = d.brief.format === "audiobook" ? "listen to" : "watch";
       const next = d.previewFirst && d.scenes.length > PREVIEW_SCENES ? ` With a budget I'll make up to scene ${PREVIEW_SCENES}, then stop again.` : "";
       throw new Hold("budget", 0, `The first scene is ready to ${ready}. The rest would cost about ${dollars(restCost(row))} — waiting for the person's budget.${next}`);
