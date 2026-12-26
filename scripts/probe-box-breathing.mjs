@@ -358,12 +358,14 @@ async function otherWays(cookie) {
   await beating("the count, asked in writing");
   await at(8.6);
   if (SAVE) await p.screenshot({ path: join(SAVE, "asked-in-writing.png") });
-  await p.click("#voiceStageEnd");
-  await over("silence after End voice");
+  assert.equal((await p.locator("#micBtn").innerText()).trim(), "Stop");
+  await p.click("#micBtn");
+  await over("silence after Stop");
+  assert.equal(await p.evaluate(() => window.BeeZillaVoice.state().mic), false, "Stop opens no microphone");
   await sleep(400);
   const typed = countsIn((await p.tape()).x), m = measure(typed);
   assert.ok(typed.length >= 7 && m.worst <= (TAKES ? 25 : 20), JSON.stringify(m));
-  ok("asked in writing with every voice off, it counts out loud all the same, and End voice ends it");
+  ok("asked in writing with every voice off, it counts out loud all the same, and the Talk button says Stop and does it");
   // Dictation: the words wait for Send, a breath doesn't cut the count off, Pause does.
   await p.click("#micBtn");
   await p.waitForFunction(() => !!window.__mic);
