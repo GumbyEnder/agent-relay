@@ -144,7 +144,7 @@ import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honc
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
 import { readAloud, type Readout } from "./voiceReadout";
 import { liveVoiceNote } from "./liveVoice";
-import { beatAfter, beatAfterNote, beatAsk, BEAT_CARE, beatDeclined, beatDoubt, beatEnds, beatNote, beatPromised, beatWritten, NEVER_COUNT_YOURSELF, scared, unwell, type BeatNow, type BeatPlan } from "./onBeat";
+import { aboutThem, beatAfter, beatAfterNote, beatAsk, BEAT_CARE, BEAT_UNSURE, beatDeclined, beatDoubt, beatEnds, beatNote, beatPromised, beatWritten, NEVER_COUNT_YOURSELF, scared, unwell, type BeatNow, type BeatPlan } from "./onBeat";
 import { breathingIsFine } from "./beatCare";
 import { beatSet, type BeatEvent } from "./beatVoice";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
@@ -950,7 +950,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       try {
         const next: { count?: () => Promise<void> } = {};
         // While it counts, whatever they say is heard with one more ear: somebody who isn't well is not counted for any longer.
-        const over = req.onBeat && req.beatNow?.on ? mayBreathe(req).then((fine) => { if (fine === false) req.onBeat!({ stop: true }); }) : null;
+        const over = req.onBeat && req.beatNow?.on ? mayBreathe(req).then((fine) => { if (fine ?? !(beatDoubt(req.message) && aboutThem(req.message))) return; req.onBeat!({ stop: true }); }) : null;
         const res = await chatLoopTurn(req, trace, next);
         if (next.count && res.ok && !res.cut && !beatDeclined(res.reply)) await next.count();
         await over;
@@ -3956,7 +3956,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: { count?: 
   }
   if (req.live) afterNotes.push(liveVoiceNote(req.live.heard));
   if (req.onBeat && (surface === "voice" || breathing || beatAsked || req.beatNow)) {
-    afterNotes.push([beatNote(req.beatNow), beatAfterNote(breathing, message), beatAsked && !beat ? BEAT_CARE : "", surface === "voice" ? NEVER_COUNT_YOURSELF : ""].filter(Boolean).join("\n"));
+    afterNotes.push([beatNote(req.beatNow), beatAfterNote(breathing, message), beatAsked && !beat ? ((await mayBreathe(req)) === false ? BEAT_CARE : BEAT_UNSURE) : "", surface === "voice" ? NEVER_COUNT_YOURSELF : ""].filter(Boolean).join("\n"));
   }
   if (afterNotes.length) messages.push({ role: "system", content: afterNotes.join("\n\n") });
   // CR-63 (#741): the prompt version — a HASH of the instructions exactly as they are about

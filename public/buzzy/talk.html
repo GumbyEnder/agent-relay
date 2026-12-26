@@ -4646,7 +4646,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var c = window.BeeZillaBeat.command(text), b = voice.beat;
       // "Stop, stop!" and "please" go on for a moment after it has stopped.
       if (!b) {
-        var more = (c.do === "stop" && !c.ask) || /^(?:(?:please|thanks|thank you|ok|okay|now|good|great|yes|beezilla)\W*)+$/i.test(text);
+        var more = (c.do === "stop" && !c.ask) || /^(?:(?:please|thanks|thank you|beezilla)\W*)+$/i.test(text);
         return more && voice.beatWas && performance.now() - voice.beatWas.at < 4000 ? "" : "ask";
       }
       var s = b.state();

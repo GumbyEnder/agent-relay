@@ -79,7 +79,7 @@ const SCARED = new RegExp(String.raw`\b(?:(?:panic|anxiety) attack|panick(?:ing|
   String.raw`(?:i'm|i am) (?:\w+ )?not (?:\w+ )?(?:ok|okay|well|alright|good)|(?:i feel|i'm feeling|feeling) (?:\w+ ){0,2}(?:terrible|awful|horrible|weird|strange|wrong|bad))\b`);
 /** Something they say about themselves. */
 const ABOUT_ME = /\b(?:i'm|i am|i was|i feel|i felt|i've|i have|i had|i get|i got|i just|i keep|i can't|i cannot|i can (?!you)|i (?:need|want) to (?!do\b|try\b|start\b|calm\b|relax\b|sleep\b|unwind\b|focus\b|slow\b|breathe\b)|my (?!breath|name|turn|voice|way|own|side|screen))\b/;
-/** Everyday words: a sentence about themselves made of nothing else needs no second thought. */
+/** Everyday words: a request made of nothing else needs no second thought. */
 const EVERYDAY = new Set(("i i'm i've i'd am was be been being feel feeling felt feels have had having has got get getting keep my me we a an the this that it is it's are so very really quite just pretty too bit little kind of kinda and but or because since with from in on at to for about " +
   "before after now today tonight right all day days night week morning evening long hard rough tough can't cannot can couldn't don't not need want would like love some any much many lot more time again still always already going gonna here back home work working office desk couch bed " +
   "lying sitting ready free alone done finished awake asleep sleep sleeping stressed stress stressful anxious anxiety nervous nerves tense tension tired exhausted overwhelmed worried worry worrying upset angry mad sad lonely restless wired bored busy distracted frustrated annoyed " +
@@ -99,13 +99,13 @@ const PATTERNS: Array<{ is: RegExp; name: string; parts: Array<[string, number]>
   { is: new RegExp(String.raw`\b(?:coheren(?:t|ce)|resonan(?:t|ce)|equal|even|balanced) ${BREATHING}\b`), name: "Even breathing", parts: [["in", 5], ["out", 5]] },
 ];
 /** Breathing with them, no pattern named. ("Breathing exercises" in the plural is a list somebody wants to hear about.) */
-const ANY_BREATHING = new RegExp(String.raw`\b${BREATHING} (?:exercise|session|practice|routine|drill|training|with me|together|for me|exercises with me)\b|\bbreathe with me\b|` +
+const ANY_BREATHING = new RegExp(String.raw`\b${BREATHING} (?:exercise|session|practice|routine|drill|training|thing|technique|with me|together|for me|exercises with me)\b|\bbreathe with me\b|` +
   String.raw`\bhelp me (?:to )?(?:breathe|slow (?:down )?my breath(?:ing)?)\b|\b(?:pace|guide|lead|coach|count|time) my breath(?:s|ing)?\b|\b(?:do|start|through) (?:some |a few |the |your )?${BREATHING}(?: exercises)?$`);
 
 /** Asking to be led, not told: a verb of doing it now, or the name and little else. */
 const LEAD = /\b(?:guide|lead|walk|take|coach|talk|count|pace|run|start|begin|do|does|doing|try|practi[cs]e|let's|lets|let us|give|go|ready|help|time|with me|together|train(?:ing)?|session|again|now|please)\b/;
 /** They want something written, made or arranged about it, not to breathe. */
-const MADE = /\b(?:write|draft|compose|songs?|music|track|lyrics|videos?|animations?|gifs?|images?|pictures?|posters?|infographics?|diagrams?|charts?|apps?|websites?|web page|pages?|documents?|docs?|pdfs?|flyers?|brochures?|articles?|essays?|blog|posts?|scripts?|lists?|cards?|remind(?:er)?s?|schedul(?:e|ed|ing)|calendar|planner|every (?:day|morning|night|evening|week|monday)|tomorrow|story|stories|book|audiobook|recipe|email|slides?|presentation|research|look up|search)\b/;
+const MADE = /\b(?:write|draft|compose|songs?|music|track|lyrics|videos?|animations?|gifs?|images?|pictures?|posters?|infographics?|diagrams?|charts?|apps?|websites?|web page|pages?|documents?|docs?|pdfs?|flyers?|brochures?|articles?|essays?|blog|posts?|scripts?|lists?|cards?|remind(?:er)?s?|schedul(?:e|ed|ing)|calendar|planner|story|stories|book|audiobook|recipe|email|slides?|presentation|research|look up|search)\b/;
 /** They want to know something about it. */
 const TOLD = /\b(?:benefits?|tips?|information|info|instructions?|steps?|history|origins?|facts?|science|scientific|stud(?:y|ies)|evidence|differences?|examples?|ideas?|meaning|definition|overview|summary|pros|cons|risks?|dangers?|side effects?|advice|opinion|thoughts)\b/;
 /** A question about it, and talk about it. Either can still end in "… guide me through it", and talk in "… can we do it?" */
@@ -127,10 +127,10 @@ const onlyNamed = onlyWords("ok okay hey hi beezilla some a an the quick short l
   "when then end voice by your calm calmly soft softly low clear clearly nice nicely time timed exact exactly precisely sync steady steadily keep continuous continuously nonstop non forever loop repeat repeating be me my us you do make just only also so");
 const LETS = /\b(?:please|let's|lets|let us|can (?:we|you)|could (?:we|you)|start|begin|now|ready)\b/;
 /** "I want box breathing", or "can you …" with how it should be counted: an order too, unless they want to hear about it. */
-const WANT = /\b(?:i|we) (?:really |just )?(?:want|need|could use|would (?:like|love))\b|\b(?:i'd|we'd) (?:like|love)\b|\b(?:can|could|will) you\b.*\b(?:rounds?|minutes?|counted|counting|timing|out loud|aloud)\b/;
+const WANT = /\b(?:i|we) (?:really |just )?(?:want|need|could use|would (?:like|love))\b|(?:^|\b(?:and|but|just) )(?:want|need)\b|\b(?:i'd|we'd) (?:like|love)\b|\b(?:can|could|will) you\b.*\b(?:rounds?|minutes?|counted|counting|timing|out loud|aloud)\b/;
 const LEARN = /\b(?:know|learn|hear|read|understand|talk|ask|share|teach|recommend|about|part of|to be)\b/;
 /** Not now. Looked for after the name of it: "a meeting in ten minutes, can we do box breathing?" is now. */
-const AT_A_TIME = String.raw`(?:later(?: on)?|tonight|tomorrow(?: \w+)?|this (?:evening|afternoon|weekend)|next (?:week|time|month)|some ?day|one day|when (?:i get (?:home|back|there|up|to)|i wake|i go|(?:i am|i'm) (?:home|back|there|done|finished|awake|free|in bed))(?: \w+)?|(?:at )?\d+ (?:am|pm|o'clock)|` +
+const AT_A_TIME = String.raw`(?:later(?: on)?|tonight|tomorrow(?: \w+)?|this (?:evening|afternoon|weekend)|next (?:week|time|month)|some ?day|one day|when (?:i get (?:home|back|there|up|to)|i wake|i go|(?:i am|i'm) (?:home|back|there|done|finished|awake|free|in bed))(?: \w+)?|(?:at )?\d+ (?:am|pm|o'clock)|every (?:day|morning|night|evening|week|\w+day)|` +
   String.raw`in (?:an hour|a (?:bit|while)|\d+ (?:minutes?|hours?))|after (?:my|the|this|that|work|lunch|dinner|breakfast|school|class|practice)(?: \w+)?)`;
 const LATER = new RegExp(String.raw`\b${AT_A_TIME}(?: |$)`);
 /** …or before it, as a word of its own: "later, guide me through box breathing", "tonight guide me through …". */
@@ -320,7 +320,8 @@ function reading(message: string, opts: { now?: BeatNow | null; lastReply?: stri
   if (!t || UNWELL.test(t)) return null;
   const all = pieces(message);
   // Not to be read in the whole of it? Then in the piece that asks for it: "write me a poem, then guide me through …".
-  const orders = (p: string, i: number): boolean => LEAD_US.test(p) || !i || (!MADE.test(t) && (LETS.test(p) || LEAD.test(p)));
+  const making = all.some((p) => MADE.test(p) && !ABOUT_ME.test(p)), bare = (p: string): boolean => onlyNamed(p) && all.every((q) => ABOUT_ME.test(q) || onlyNamed(q));
+  const orders = (p: string, i: number): boolean => LEAD_US.test(p) || !i || (!making && (LETS.test(p) || LEAD.test(p) || bare(p)));
   const one = all.map((p, i) => (now?.on ? changed(p, now, t) : isNamed(p) && orders(p, i) ? planFor(p, now) : null)).find(Boolean);
   const asked = planFor(t, now) ?? one, plan = asked ?? accepted(t, opts.lastReply ?? "");
   if (!plan) return null;
@@ -331,7 +332,7 @@ function reading(message: string, opts: { now?: BeatNow | null; lastReply?: stri
   const rest = all.filter((p, i) => !asks(p, i));
   if (!now?.on && SCARED.test(t)) return { plan, also: true };
   // "Yes, with a joke at the end": something in the yes that isn't about the breathing.
-  if (!asked && !onlyYes(t)) return { plan, also: true };
+  if (!asked && !all.every((p) => ABOUT_ME.test(p) || onlyYes(p))) return { plan, also: true };
   if (!rest.some((p) => ELSE_ASKED.test(p) || (ELSE_DONE.test(p) && !ABOUT_IT.test(p)))) return { plan, also: false };
   // "What can I do, maybe box breathing?" is a question: only when a piece of it asks to be led is it both.
   return rest.length < all.length && plan.kind === "breathing" ? { plan, also: true } : null;
@@ -346,11 +347,18 @@ export function beatAsk(message: string, opts: { now?: BeatNow | null; lastReply
   return r && !r.also ? r.plan : null;
 }
 /**
- * They say something about themselves that isn't plainly everyday: "my lips are blue", "I'm pregnant", "I'm driving", but also
- * "I'm on the bus". No list tells these apart, so an AI is asked before a count starts (beatCare.ts), which takes half a second.
+ * Is there anything in it that isn't plainly everyday? "My lips are blue", "took too many pills", "I'm driving", but also "I'm on
+ * the bus". No list tells these apart, so an AI is asked before a count starts (beatCare.ts), which takes half a second.
  */
 export const beatDoubt = (message: string): boolean =>
-  pieces(message.slice(0, 2000)).some((p) => ABOUT_ME.test(p) && !p.split(" ").every((w) => EVERYDAY.has(w) || ORDERS.has(w) || onlyNamed(w)));
+  message.length > 800 || !plain(message).split(" ").every((w) => !w || EVERYDAY.has(w) || ORDERS.has(w) || YES_WORDS.has(w) || HARMLESS.has(w) || onlyNamed(w) || onlyAgain(w));
+const HARMLESS = new Set(("test tests push pushing pass passes everybody everyone us them him her his she he they who what's what does doing done tell when it's over joke something someone anything nothing maybe also even actually basically literally honestly guess think know hope " +
+  "how about awful big huge small just some quiet peace peaceful presentation meetings test mind head thoughts brain shoulders body nose mouth air breathe breath breathing patterns pattern style way kind sort type version technique method classic normal regular usual standard simple easy proper real live aloud loudly quietly counted counts numbers number seconds " +
+  "ask asked said say says speak speaking talk talking listen hear music sound screen write written writing them alone everything thing things stuff bit lot really quick while longer shorter next first second third today's moment ease settle ground center centre reset recharge refresh break " +
+  "hello howdy thanks cheers sorry excuse beautiful sweet buddy friend man dude dear there where at least most max minimum maximum both sides side each every tense")
+  .split(" "));
+/** They speak of themselves. */
+export const aboutThem = (message: string): boolean => pieces(message.slice(0, 2000)).some((p) => ABOUT_ME.test(p) || /\b(?:i|me|my)\b/.test(p));
 
 /** Asked for together with something else ("tell me what it does, then guide me through it"): that is answered first, and then it starts. */
 export function beatAfter(message: string, opts: { now?: BeatNow | null; lastReply?: string } = {}): BeatPlan | null {
@@ -401,6 +409,8 @@ export function beatAfterNote(plan: BeatPlan | null | undefined, message = ""): 
     `So answer the rest of what they say now, briefly, and don't announce, explain or count the breathing unless they ask what it is. ${DECLINE}`;
 }
 /** Told to the AI when no count starts because of what they said about themselves. */
+export const BEAT_UNSURE = "They ask for a breathing exercise in which they hold their breath. If nothing they say speaks against it, offer it in one short sentence: " +
+  "\"Shall I lead you through box breathing?\" When they may be ill, hurt, in danger, driving, in water or pregnant, don't offer it: say what to do instead. Never count.";
 export const BEAT_CARE = "They ask for a breathing exercise, but something they say about themselves may make holding the breath unwise for them right now. " +
   "Don't start, count or offer it. Say so kindly in one or two sentences, and what to do instead: breathe normally, sit down, and get help if it is serious.";
 /** The AI that answers notices things too. These words of its own keep the count from starting, or end the one that is on. */
