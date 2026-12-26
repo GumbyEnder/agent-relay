@@ -15,7 +15,7 @@ import { cutWords, heardAt, loudness, TAKE_RATE, vowelStart, WORD_LOUDNESS } fro
 import { breathingIsFine } from "../src/lib/buzzy/beatCare";
 import { __resetBeatVoiceForTests, beatSet } from "../src/lib/buzzy/beatVoice";
 import type { voiceCompletion } from "../src/lib/buzzy/voice";
-import { beatAfter, beatAfterNote, beatAsk, beatDeclined, beatDoubt, beatEnds, beatNote, beatPromised, beatWritten, mayBeUnwell, numberWord, plain, readBeatNow, scared, toldOfThem, unwell, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
+import { beatAfter, beatAfterNote, beatAsk, beatDeclined, beatDoubt, beatEnds, beatNote, beatPromised, beatWritten, mayBeUnwell, numberWord, onlyScared, plain, readBeatNow, scared, toldOfThem, unwell, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
 
 let checks = 0;
 const only = process.argv[2] ?? "";   // a word of a check's name runs that one alone
@@ -127,6 +127,7 @@ test("somebody who is frightened gets a kind word first, and then the breathing 
     assert.match(beatAfterNote(beatAfter(m), m), /frightened.*warm.*call for help.*starts by itself/s);
   }
   assert.equal(shape(beatAfter("I'm scared, count to ten with me")), "one 5, six 5");
+  assert.deepEqual(["I'm really scared, guide me through box breathing", "I'm having a panic attack, help me breathe", "my heart is racing, box breathing please", "I'm scared, my lips are blue, box breathing", "I'm scared of these pills, count to ten"].map(onlyScared), [true, true, true, false, false], "when nobody could be asked");
 });
 test("asked for together with something else: that is answered first, then it starts, and nothing is dropped", () => {
   for (const m of ["Tell me what box breathing does, then guide me through it", "What's box breathing? Can you do it with me?", "Can you do box breathing and send the report to Sam?", "Guide me through box breathing and then tell me a joke", "Box breathing, and what's the weather tomorrow in Paris?",
