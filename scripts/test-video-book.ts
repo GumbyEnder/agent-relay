@@ -301,8 +301,8 @@ console.log("one move per picture, never a bounce, faces kept in frame:");
   ok(`pushes stop before cutting the face (${cut} cut)`, cut === 0);
   const z0 = Motion.cropAt({ type: "push", focus: { x: 0.5, y: 0.4, w: 0.2, h: 0.2 } }, 0, 2048, 1152, 1920, 1080);
   const z1 = Motion.cropAt({ type: "push", focus: { x: 0.5, y: 0.4, w: 0.2, h: 0.2 } }, 1, 2048, 1152, 1920, 1080);
-  const zr = Motion.cropAt({ type: "push", focus: { x: 0.5, y: 0.4, w: 0.2, h: 0.2 } }, 0.7, 2048, 1152, 1920, 1080);
-  ok("the camera rests for the last 30% of a shot", Math.abs(zr.w - z1.w) < 1e-6 && Math.abs(zr.x - z1.x) < 1e-6 && zr.w < z0.w, { zr, z1 });
+  const zr = Motion.cropAt({ type: "push", focus: { x: 0.5, y: 0.4, w: 0.2, h: 0.2 } }, 0.9, 2048, 1152, 1920, 1080);
+  ok("the camera never waits: the last tenth of a shot moves as much as every other", Math.abs(Math.log(zr.w / z1.w) - Math.log(z0.w / z1.w) / 10) < 1e-6 && zr.w > z1.w, { z0, zr, z1 });
   ok(`a push is a real move, not a nudge (${(z0.w / z1.w).toFixed(2)}× closer)`, z0.w / z1.w >= 1.08);
   const shots = [{ scene: 1 }, { scene: 1 }, { scene: 1, move: { type: "push" } }, { scene: 1, move: { type: "push" } }, { scene: 2 }, { scene: 2, move: { type: "pan" } }, { scene: 2, move: { type: "pan" } }];
   const server = VB.planMoves(shots as never).map((m) => m.type + (m.dir ?? ""));
@@ -1634,6 +1634,7 @@ row = (await job.getBook(sql, started.id))!;
     await sql`UPDATE buzzy_video_books SET data = ${JSON.stringify(kite.data)}::jsonb, status = 'done', budget_cents = NULL WHERE id = ${start.id}`;
   }
   const tl = VB.buildTimeline(kite.id, kite.data);
+  ok("the camera moves exactly as long as its picture is up, the fade into the next one included, and never sideways", tl.shots.every((s, i) => s.move.type !== "pan" && Math.abs(Number(s.move.seconds) - (s.end - s.start + (i === tl.shots.length - 1 ? 0 : s.fade))) < 0.011 && s.end === (tl.shots[i + 1]?.start ?? tl.duration)), tl.shots.map((s) => [s.start, s.end, s.fade, s.move.type, s.move.seconds]));
   ok("the camera is told which pictures have a face, for how long, and never only slides past one", tl.shots.every((s, i) => Number(s.move.seconds) > 3 && (shots[i]!.size === "detail" ? s.move.face === false : s.move.face === true && s.move.type !== "pan")), tl.shots.map((s) => s.move));
 }
 
@@ -1741,9 +1742,17 @@ row = (await job.getBook(sql, started.id))!;
   runInNewContext(readFileSync("public/buzzy/videobook.js", "utf8"), { window: localWindow });
   const ctx = { save() {}, restore() {}, fillRect() {}, drawImage() { events.push("picture"); }, fillText(title: string) { events.push(title); } };
   const sim = { title: "Jonah", palette: {}, chapters: [{ start: 0, title: "At the port" }, { start: 5, title: "The storm" }],
-    shots: [{ id: "first", start: 0, end: 12, motionEnd: 3, fade: 0.6 }, { id: "later", start: 10, end: 12, fade: 0.6 }] };
+    shots: [{ id: "first", start: 0, end: 12, fade: 0.6 }, { id: "later", start: 10, end: 12, fade: 0.6 }] };
   localWindow.BeeZillaVideoBook.drawFrame(ctx, sim, { first: { width: 40, height: 30 } }, 6, 640, 360);
   ok("the last good picture stays up through a missing scene", events.join() === "picture", events);
+  // The camera's clock runs from the moment a picture appears to the moment it is gone.
+  const clock: number[] = [];
+  localWindow.BeeZillaMotion.cropAt = ((_m: unknown, t: number) => { clock.push(Math.round(t * 1000) / 1000); return { x: 0, y: 0, w: 40, h: 30 }; }) as never;
+  const one = { ...sim, shots: [{ id: "first", start: 0, end: 6, fade: 0.6 }, { id: "first", start: 6, end: 12, fade: 0.6 }] };
+  for (const at of [0, 3.3, 6.59]) localWindow.BeeZillaVideoBook.drawFrame(ctx, one, { first: { width: 40, height: 30 } }, at, 640, 360);
+  ok("the move starts with the picture and ends with it, the fade included", clock[0] === 0 && clock[1] === 0.5 && clock[2]! > 0.997 && clock[3]! > 0.08, clock);
+  events.length = 0;
+  localWindow.BeeZillaMotion.cropAt = () => ({ x: 0, y: 0, w: 40, h: 30 });
   events.length = 0;
   localWindow.BeeZillaVideoBook.drawFrame(ctx, sim, {}, 6, 640, 360);
   ok("a scene with no available pictures draws its chapter title instead of black", events.join() === "The storm", events);

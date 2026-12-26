@@ -37,8 +37,8 @@
       if (img) {
         var iw = img.naturalWidth || img.videoWidth || img.width, ih = img.naturalHeight || img.videoHeight || img.height;
         if (iw && ih) {
-          var motionEnd = s.motionEnd == null ? s.end : s.motionEnd;
-          var c = window.BeeZillaMotion.cropAt(s.move, clamp((time - s.start) / Math.max(0.001, motionEnd + fade - s.start), 0, 1), iw, ih, w, h);
+          // The camera moves for as long as the picture is up, the fade into the next one too: it never waits.
+          var c = window.BeeZillaMotion.cropAt(s.move, clamp((time - s.start) / Math.max(0.001, end - s.start), 0, 1), iw, ih, w, h);
           if (!painted) ctx.globalAlpha = 1;
           ctx.drawImage(img, c.x, c.y, c.w, c.h, 0, 0, w, h);
           painted = true;

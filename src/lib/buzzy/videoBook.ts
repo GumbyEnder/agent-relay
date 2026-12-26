@@ -1186,7 +1186,7 @@ export interface Timeline {
   complete: boolean;
   palette: { bg: string; text: string; accent: string };
   font: string;
-  shots: Array<{ id: string; scene: number; start: number; end: number; motionEnd?: number; fade: number; url: string; w: number; h: number; move: MovePlan; title: string }>;
+  shots: Array<{ id: string; scene: number; start: number; end: number; fade: number; url: string; w: number; h: number; move: MovePlan; title: string }>;
   voice: Array<{ id: string; start: number; dur: number; url: string; speaker: string; text: string }>;
   music: Array<{ id: string; start: number; end: number; url: string; gain: number; fadeIn: number; fadeOut: number }>;
   captions: Array<{ start: number; end: number; text: string }>;
@@ -1225,8 +1225,8 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
       }
       t += secs + LINE_GAP;
     }
-    // A slide across a face shows it for a moment; the camera goes into it or comes out of it instead.
-    const moves = planMoves(sc.shots.map((s) => ({ scene: sc.n, move: onAFace(s.move) && s.move.type === "pan" ? null : s.move })));
+    // The camera only goes in or out, never sideways (owner, 2026-12-26: "It should always be a one direction pan out").
+    const moves = planMoves(sc.shots.map((s) => ({ scene: sc.n, move: s.move.type === "pan" ? null : s.move })));
     sc.shots.forEach((s, i) => {
       if (!s.picture) return;
       // The very first picture is up from the first frame (the voice starts a moment later), so a
@@ -1241,7 +1241,7 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
         url: s.picture.url,
         w: s.picture.w ?? 1920,
         h: s.picture.h ?? 1080,
-        move: { ...moves[i]!, focus: s.move.focus ?? null, face: onAFace(s.move), seconds: round2((s.end ?? scEnd) - (s.start ?? scStart)) },
+        move: { ...moves[i]!, focus: s.move.focus ?? null, face: onAFace(s.move) },
         title: s.focusWords || sc.title,
       });
     });
@@ -1252,14 +1252,12 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
   }
   // A missing first picture never leaves a black screen: the first one that was made is up from the start.
   if (shots.length) shots[0]!.start = 0;
-  // Keep a good frame through missing shots or scenes without stretching its camera move.
+  // Keep a good frame through missing shots or scenes. The camera is told how long the picture is really up,
+  // the fade into the next one included: its move lasts exactly that long.
   for (let i = 0; i < shots.length; i++) {
-    const shot = shots[i]!;
-    const coverUntil = shots[i + 1]?.start ?? round2(madeUntil);
-    if (coverUntil > shot.end) {
-      shot.motionEnd = shot.end;
-      shot.end = coverUntil;
-    }
+    const shot = shots[i]!, last = i === shots.length - 1;
+    shot.end = Math.max(shot.end, shots[i + 1]?.start ?? round2(madeUntil));
+    shot.move.seconds = round2(shot.end - shot.start + (last ? 0 : shot.fade));
   }
   const complete = data.scenes.length > 0 && data.scenes.every((s) => s.state === "done");
   return {
