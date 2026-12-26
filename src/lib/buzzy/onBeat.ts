@@ -141,7 +141,8 @@ function everyPart(t: string): number | null {
 }
 
 const READY = "Ready? Here we go.", ENDING = "And breathe normally. Well done.";
-const leadFor = (name: string): string => (name === COUNTING ? READY : `${name}. Sit easy, drop your shoulders, and let your breath out.`);
+// Short on purpose: what they asked for is the count. Breathing out first is how every guide begins.
+const leadFor = (name: string): string => (name === COUNTING ? READY : `${name}. Breathe all the way out.`);
 
 function breathing(name: string, list: Array<[string, number]>, t: string, rounds: number | null, beat = 1): BeatPlan {
   const parts = partsOf(list), pace = clampBeat(howFast(t, beat));

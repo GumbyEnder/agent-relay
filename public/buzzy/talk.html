@@ -4570,7 +4570,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // The server sends its own voice saying each word, and on-the-beat.js puts every word on its second by
     // the sound card's clock. While it counts, voice.speaking stays true: dictation waits, and Interrupt,
     // Pause and Stop end it like any other speech. No number is ever written.
-    var BEAT_GAP = 0.7;   // seconds from the end of the opening line to the first count
+    var BEAT_GAP = 0.9;   // seconds from the end of the opening line ("breathe all the way out") to the first count
     function startBeat(set) {
       var ctx = ensureAudio();
       if (!ctx || !window.BeeZillaBeat || !set || !set.parts || !set.parts.length) return;
