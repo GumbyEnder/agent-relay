@@ -32,11 +32,14 @@ music shaped to each scene's feeling, and captions. An **audiobook** is the same
   your own picture on a sheet card. Only what changed is made again (a character's change remakes
   that character's sheet and the pictures they're in; nothing else is paid for twice).
 - Asking about it: *"Is my audiobook finished?"*, *"How far is it?"* is answered from the book's own record, also
-  in another conversation. A book costs money, so one is
-  only ordered by a sentence that asks for it to be made (`ordersABook`): naming one is not enough (*"audiobook
-  has no sound"*). A question never orders a book, never sets a limit (*"Would $50 cover it?"*) and never
-  starts a waiting or stopped one again; a change to a stopped book waits for "keep going". The words are in
-  `videoBookWords.ts`. (Live, 25 December 2026: that first question ordered a second book and began to spend.)
+  in another conversation.
+- What orders one: a book costs money, so it starts by itself only on one plain order (*"Make me an audiobook
+  of Ruth 1"*, `ordersABook` in `videoBookWords.ts`). A question or a complaint never orders one. Words in
+  between (*"Now make the audiobook"*, *"… of Ruth, but I'm not sure yet"*) are read by the model
+  (`clearlyOrders`); without its yes, on an error and in Lockdown, nothing starts. A question never sets a
+  limit either (*"Would $50 cover it?"*) and never starts a waiting or stopped book again; a change to a
+  stopped book waits for "keep going". (Live, 25 December 2026: *"Is my audiobook finished?"* ordered a second
+  book and began to spend.)
 - **Open the player** (`/buzzy/video-book?id=…`): watch it full window with captions and chapters;
   **Save as MP4** (1920×1080 H.264 with Opus sound, or AAC where the browser can encode it, made in the browser), **Save the audiobook**
   (M4A, or WAV where the browser can't encode AAC), **Save captions (.vtt)**. `/buzzy/video-book`
