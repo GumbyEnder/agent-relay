@@ -36,13 +36,18 @@ export function quoteStateAtWordBoundaries(words: readonly string[]): Array<{ do
   return states;
 }
 
+/** How many scenes a text read word for word becomes: 85 words (34 seconds at 150 wpm) each. */
+export function exactSceneCount(source: string): number {
+  return Math.max(1, Math.min(24, Math.round(source.trim().split(/\s+/).filter(Boolean).length / 85)));
+}
+
 export function compactExactScenes<T extends ExactScene>(source: string, proposed: T[], sourceTitle = "Source reading"): T[] {
   const first = proposed[0];
   const words = source.trim().split(/\s+/).filter(Boolean);
   if (!first || !words.length) return proposed;
   // 85 words (34 seconds at 150 wpm) per numbered scene, leaving separate 6–8s images
   // inside it. Round rather than ceil to avoid an isolated short ending.
-  const count = Math.max(1, Math.min(24, Math.round(words.length / 85)));
+  const count = exactSceneCount(source);
   const sentenceEnds = new Set<number>();
   for (let i = 0; i < words.length; i++) if (/[.!?]["”’')\]]*$/.test(words[i]!)) sentenceEnds.add(i + 1);
   const quoteStates = quoteStateAtWordBoundaries(words);

@@ -74,11 +74,36 @@
   }
   function rms(buffer) {
     var sum = 0, n = 0;
-    for (var c = 0; c < buffer.numberOfChannels; c++) {
-      var a = buffer.getChannelData(c);
+    channels(buffer).forEach(function (a) {
       for (var i = 0; i < a.length; i++) if (Math.abs(a[i]) > 0.001) { sum += a[i] * a[i]; n++; }
-    }
+    });
     return n ? clamp(0.126 / Math.sqrt(sum / n), 0.25, 4) : 1;
+  }
+  // Brave changes a sound a little every time a page reads it (getChannelData; its fingerprint
+  // protection), and the changes add up in the buffer itself: read once per block of the export, a
+  // 48-second book faded by 15 dB from its first line to its last. So a buffer is read ONCE, here.
+  function channels(buffer) {
+    var out = [];
+    for (var c = 0; c < buffer.numberOfChannels; c++) out.push(buffer.getChannelData(c));
+    return out;
+  }
+  var PEAK = 0.8;   // -1.9 dB: the loudest a voice may get; with the music under it the whole stays below -1.5 dB
+  // `data` made louder (or quieter) by `level`, with its peaks held under PEAK: the gain dips over the
+  // 4 ms before a peak and comes back over 80 ms, so a loud word stays clean and the line stays loud.
+  function levelled(data, level, rate) {
+    var n = data.length, gain = new Float32Array(n), out = new Float32Array(n), i, need;
+    for (i = 0; i < n; i++) { need = Math.abs(data[i]) * level; gain[i] = need > PEAK ? PEAK / need : 1; }
+    var down = 1 / Math.max(1, rate * 0.004), up = 1 / Math.max(1, rate * 0.08);
+    for (i = n - 2; i >= 0; i--) gain[i] = Math.min(gain[i], gain[i + 1] + down);
+    for (i = 1; i < n; i++) gain[i] = Math.min(gain[i], gain[i - 1] + up);
+    for (i = 0; i < n; i++) out[i] = data[i] * level * gain[i];
+    return out;
+  }
+  // One spoken line, ready to play: every line equally loud, no peaks.
+  function voiceReady(ctx, buffer) {
+    var level = rms(buffer), read = channels(buffer), out = ctx.createBuffer(buffer.numberOfChannels, buffer.length, buffer.sampleRate);
+    read.forEach(function (data, c) { out.copyToChannel(levelled(data, level, buffer.sampleRate), c); });
+    return { buffer: out, level: 1 };
   }
   async function sounds(t, ctx, signal, progress, cache) {
     cache = cache || {}; var items = (t.voice || []).concat(t.music || []), done = 0;
@@ -89,7 +114,7 @@
           var r = await fetch(item.url, { credentials: "same-origin", signal: signal });
           if (!r.ok) throw new Error("Audio " + r.status);
           var b = await r.arrayBuffer(); abort(signal);
-          var decoded = await ctx.decodeAudioData(b); cache[item.url] = { buffer: decoded, level: rms(decoded) };
+          var decoded = await ctx.decodeAudioData(b); cache[item.url] = i < (t.voice || []).length ? voiceReady(ctx, decoded) : { buffer: decoded, level: rms(decoded) };
         } catch (e) { abort(signal); cache[item.url] = null; }
       }
       done++; if (progress) progress(items.length ? done / items.length : 1);
@@ -185,10 +210,11 @@
     var size = config.codec === "opus" ? 960 : 1024;
     return {
       push: async function (buffer, startFrame, signal) {
+        var read = channels(buffer);   // once, never inside the loop (see channels)
         for (var pos = 0; pos < buffer.length; pos += size) {
           abort(signal); if (failure) throw failure;
           var count = Math.min(size, buffer.length - pos), data = new Float32Array(count * 2);
-          data.set(buffer.getChannelData(0).subarray(pos, pos + count), 0); data.set(buffer.getChannelData(1).subarray(pos, pos + count), count);
+          data.set(read[0].subarray(pos, pos + count), 0); data.set(read[1].subarray(pos, pos + count), count);
           var frame = new AudioData({ format: "f32-planar", sampleRate: 48000, numberOfFrames: count, numberOfChannels: 2, timestamp: Math.round((startFrame + pos) * 1000000 / 48000), data: data });
           try { enc.encode(frame); } finally { frame.close(); }
           if (enc.encodeQueueSize > 6) await waitQueue(enc, signal);
@@ -207,11 +233,16 @@
   }
   function wavPart(buffer) {
     var n = buffer.length, bytes = new ArrayBuffer(n * 4), d = new DataView(bytes);
-    var l = buffer.getChannelData(0), r = buffer.getChannelData(1);
+    var read = channels(buffer), l = read[0], r = read[1];
     for (var i = 0; i < n; i++) { var x = clamp(l[i], -1, 1), y = clamp(r[i], -1, 1); d.setInt16(i * 4, x < 0 ? x * 32768 : x * 32767, true); d.setInt16(i * 4 + 2, y < 0 ? y * 32768 : y * 32767, true); }
     return bytes;
   }
-  function filename(t) { return (String(t.title || "Video book").replace(/[^\p{L}\p{N} -]/gu, "").slice(0, 80).trim() || "Video book"); }
+  // A file name can't hold a colon: "Ruth 1:14–18" is saved as "Ruth 1.14-18", never "Ruth 11418".
+  function filename(t) {
+    // (\uE000 stands for the point between two digits while every other sign goes; no lookbehind, for older iPhones.)
+    return String(t.title || "").replace(/[\u2010-\u2015\u2212]/g, "-").replace(/(\d)[:.](?=\d)/g, "$1\uE000")
+      .replace(/[^\p{L}\p{N}\uE000 -]/gu, "").replace(/\uE000/g, ".").replace(/\s+/g, " ").slice(0, 80).trim() || "Video book";
+  }
   async function exportAudio(t, options) {
     options = options || {}; var report = reporter(options.onProgress), signal = options.signal;
     var config = await audioConfig(); abort(signal);
@@ -385,5 +416,5 @@
     }
     return { play: play, pause: pause, seek: seek, refresh: refresh, setAudioOnly: setAudioOnly, destroy: function () { pause(); destroyed = true; Object.keys(images).forEach(function (id) { images[id].close(); }); if (audio) audio.close(); wrapper.remove(); }, get time() { return now(); }, get playing() { return playing; } };
   }
-  window.BeeZillaVideoBook = { mount: mount, load: load, vtt: vtt, drawFrame: drawFrame, exportAudio: exportAudio, exportMp4: exportMp4 };
+  window.BeeZillaVideoBook = { mount: mount, load: load, vtt: vtt, drawFrame: drawFrame, exportAudio: exportAudio, exportMp4: exportMp4, filename: filename, levelled: levelled, audioEncoderFor: audioEncoderFor };
 })();

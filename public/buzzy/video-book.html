@@ -279,7 +279,7 @@
 
     $("saveMp4").addEventListener("click", function () {
       if (!timeline) return;
-      var name = (String(timeline.title || "Video book").replace(/[^\p{L}\p{N} -]/gu, "").slice(0, 80).trim() || "Video book") + ".mp4";
+      var name = BeeZillaVideoBook.filename(timeline) + ".mp4";
       var ask = window.showSaveFilePicker
         ? window.showSaveFilePicker({ suggestedName: name, types: [{ description: "MP4 video", accept: { "video/mp4": [".mp4"] } }] }).catch(function (e) { if (e && e.name === "AbortError") return "cancelled"; return null; })
         : Promise.resolve(null);

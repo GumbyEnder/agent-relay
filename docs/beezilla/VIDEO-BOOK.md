@@ -25,7 +25,8 @@ music shaped to each scene's feeling, and captions. An **audiobook** is the same
   each scene's pictures under its card.
 - The first scene plays on the player card a few minutes in. With no budget said, BeeZilla stops
   there (the starter amount, default $3) and says what the rest costs; tapping an amount, saying
-  one ("spend up to $20"), or the card's **Add $N more** makes the rest.
+  one ("spend up to $20"), or the card's **Add $N more** makes the rest. A text short enough for one scene is
+  simply made whole, and no budget is asked for.
 - Changing it: say it in Talk ("make Ezekiel older", "it's for children", "make it 15 minutes",
   "stop", "keep going"), or change it on the board — rewrite a scene or the pillars card, or put
   your own picture on a sheet card. Only what changed is made again (a character's change remakes
@@ -61,6 +62,22 @@ status every 3.5 s and, when the board's revision moved, takes the board in with
 two computers. Cards the person moved stay put; cards they rewrote become their instruction; cards
 they removed are never drawn again.
 
+**Faces** (owner, 2026-12-25: "The key feature is that the audiobook has a video that pans in and out of
+people's faces"). The writer says how close each picture is taken (`shot`: face, medium, wide, detail), and
+`shotsFromBeats` keeps it on people: never two pictures in a row without a face, and when the words stay on
+one person the next picture is the face of the one who hears them, not an empty place. `shotPrompt` asks for a
+face a third of the picture high. When BeeZilla's eyes find the face, the move is marked `face`: a push goes
+all the way to it and a pull starts on it (up to half the frame's height, at most 9 % closer a second, never
+closer than a 2K picture stays sharp). Books made earlier get the same camera, because their focus was a face.
+
+**Looked over**: every sheet and every picture is checked once by BeeZilla's eyes ($0.001): is it a photograph
+when the book is photographs, is anything clearly wrong (a third arm, letters, the enlarged head missing)? One
+that is gets made once more and the maker is told why, only from money the book can spare (`spareForAnother`)
+and for at most a quarter of the pictures (three in a short book).
+
+**The look**: real photographs unless the person asks for something else; for Scripture a guess never turns it
+into paintings (`settledLook`).
+
 **Pictures**: `generateImage` with up to four references (the sheets of who is in the shot and the
 previous picture), asked for 16:9 at 2K (`image_config`, retried without it when a gateway refuses),
 kept as JPEG (about a tenth of the PNG). The face for the camera comes from BeeZilla's eyes
@@ -70,6 +87,11 @@ kept as JPEG (about a tenth of the PNG). The face for the camera comes from BeeZ
 voice and fixed direction, a take that drops more than an eighth of its words made again, kept as
 24 kHz WAV. Voices are cast by `castVoices` from `voiceList()` — a deployment on another speech model
 sets `BZ_VB_VOICES` (JSON list of `{ name, gender, tone }`).
+
+**Loudness**: every line is brought to the same level and its peaks held so that the whole stays under −1.5 dB (`levelled` in
+`videobook.js`). Read a sound buffer once and keep the result: Brave changes a sound a little every time a page
+reads it (`getChannelData`), and an exporter that read it once per block made a film that faded by 15 dB from
+its first line to its last.
 
 **Music**: one original instrumental cue per scene (`gatedMusic`, `force_instrumental`), shaped to
 the scene's feelings and the book's musical world, never the same as the scene before; about 20 dB
@@ -132,6 +154,8 @@ lessons repo. What it changed:
 
 ## Testing
 
+- `npx tsx scripts/test-video-book-faces.ts` (in `test:video`): the camera on faces, which pictures are taken,
+  looking them over, the look nobody asked to change, and the sound of a film saved in Brave.
 - `npx tsx scripts/test-video-book.ts` (in `test:video`): words, prices and formats, money, shots,
   300 camera moves (none bounces, no face cut), voices, timeline and captions, Scripture, the board
   layout, and the whole job against `scripts/standin-video-book-provider.mjs` with an in-memory

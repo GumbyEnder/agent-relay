@@ -147,9 +147,12 @@ export function asksAboutPicture(message: string): boolean {
   return ASKS_ABOUT.test(m) && NAMES_PICTURE.test(m);
 }
 
+/** A question about a picture, at most this long: the book maker's check of a scene picture names four people. */
+export const LOOK_QUESTION_MAX = 1600;
+
 /** What the model that can see is asked about one picture. */
 export function lookPrompt(question?: string | null): string {
-  const q = String(question || "").replace(/\s+/g, " ").trim().slice(0, 600);
+  const q = String(question || "").replace(/\s+/g, " ").trim().slice(0, LOOK_QUESTION_MAX);
   return (
     "You are BeeZilla's eyes. Someone is working with this picture and BeeZilla cannot see it, so describe it for them " +
     "exactly and plainly, so they could rebuild it from your words:\n" +
