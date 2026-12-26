@@ -27,8 +27,8 @@ music shaped to each scene's feeling, and captions. An **audiobook** is the same
   each scene's pictures under its card.
 - The first scene plays on the player card a few minutes in. **One take** (owner, 2026-12-26: "let it do
   ALL of it 1 take"): once a way is picked the book is made to its end without another word. A maker that turns an
-  order away (no credit, busy) costs nothing, so BeeZilla tries again by itself every 10 minutes for half a day,
-  with no page open (`resumeOnce` looks every minute). One picture the maker won't draw is left out and the one
+  order away (no credit, busy) costs nothing, so BeeZilla tries again by itself every 10 minutes for half a day
+  and then every hour for a week, with no page open (`resumeOnce` looks every minute). One picture the maker won't draw is left out and the one
   before it stays up; only paid tries that give nothing, several in a row, stop the book. A plan a little over the
   price is made whole with a few pictures less (`leaveOut`), and the words and voices always keep their money.
   The card's **Add $N more** raises the ceiling. A deployment can still start on an
