@@ -1568,14 +1568,38 @@ row = (await job.getBook(sql, started.id))!;
   ok("an amount at that stop makes the rest", all.status === "done" && !all.data.previewFirst, { status: all.status, log: all.data.log.slice(-3) });
 }
 
+// Owner, 25 December 2026: "The key feature is that the audiobook has a video that pans in and out of
+// people's faces, generates a character sheet, and does all that stuff as an orchestration."
+{
+  const began = calls().length;
+  const brief = { title: "The Kite on the Hill", minutes: 1, characters: 2, objects: 0, audience: "everyone", look: "realistic cinematic photographs", wants: null, text: "", questions: [], rules: [] };
+  const start = await job.startVideoBook({ userId, sessionId: "sess_vb_faces", words: "Make me an audiobook about Dora and her kite", ask: { sure: true, topic: "Dora and her kite", wants: "videobook" }, brief });
+  await job.settled(start.id);
+  const kite = (await job.getBook(sql, start.id))!;
+  const mine = calls().slice(began).filter((c) => c.kind === "image").map((c) => ({ prompt: String(c.prompt) }));
+  const sheets = mine.filter((c) => /character sheet for/i.test(c.prompt));
+  ok("a book of one scene is made whole on the starter amount", kite.status === "done" && kite.budget_cents == null, { status: kite.status, held: kite.held_for, log: kite.data.log.slice(-3) });
+  ok("a sheet that came out as a drawing is made again as a photograph, once", sheets.filter((c) => /sheet for Dora/.test(c.prompt)).length === 2 && sheets.filter((c) => /sheet for Milo/.test(c.prompt)).length === 1
+    && kite.data.cast.find((c) => c.id === "dora")?.sheet?.version === 2 && /looks like a drawing/.test(sheets.filter((c) => /sheet for Dora/.test(c.prompt))[1]!.prompt), sheets.map((c) => c.prompt.slice(0, 160)));
+  const shots = kite.data.scenes[0]!.shots;
+  const face = (s: (typeof shots)[number]) => s.size === "face" || s.size === "medium";
+  ok("never two pictures in a row without a face to go into", shots.length >= 6 && shots.every((s, i) => i === 0 || face(s) || face(shots[i - 1]!)), shots.map((s) => [s.size, s.focusWords]));
+  ok("words that stay on one person go to the face of the one who hears them, not to an empty place", shots.every((s, i) => i === 0 || !(s.size === "face" && shots[i - 1]!.size === "face" && s.focusWords === shots[i - 1]!.focusWords)) && shots.some((s) => s.focusWords === "Milo's face") && shots.filter(face).every((s) => s.cast.length > 0), shots.map((s) => [s.size, s.focusWords, s.cast]));
+  const milo = mine.filter((c) => /third arm/.test(c.prompt));
+  ok("a picture with a clear mistake is made once more, told what was wrong, and the second one is used", milo.length === 1 && kite.data.remade === 2 && kite.data.log.some((l) => /third arm.*made it again/.test(l.text)), { again: milo.length, remade: kite.data.remade, log: kite.data.log.map((l) => l.text) });
+  ok("every picture is counted, the second tries too", kite.data.spend.pictures === mine.length, { spend: kite.data.spend.pictures, made: mine.length });
+  const tl = VB.buildTimeline(kite.id, kite.data);
+  ok("the camera is told which pictures have a face, for how long, and never only slides past one", tl.shots.every((s, i) => Number(s.move.seconds) > 3 && (shots[i]!.size === "detail" ? s.move.face === false : s.move.face === true && s.move.type !== "pan")), tl.shots.map((s) => s.move));
+}
+
 // A thrown vision lookup releases its reservation unless the provider already answered.
 {
   const focusRow = structuredClone(row);
   focusRow.budget_cents = 200;
   focusRow.data.spend = VB.emptySpend();
-  const noAnswer = await job.__test.findFocus(sql, focusRow, 1, "a face", async () => { throw new Error("synthetic lookup error"); });
+  const noAnswer = await job.__test.lookOver(sql, focusRow, 1, "a face", async () => { throw new Error("synthetic lookup error"); });
   const released = focusRow.data.spend.looks === 0;
-  const afterAnswer = await job.__test.findFocus(sql, focusRow, 1, "a face", async (_sql, _user, _pick, config) => {
+  const afterAnswer = await job.__test.lookOver(sql, focusRow, 1, "a face", async (_sql, _user, _pick, config) => {
     config.onProviderAnswer?.();
     throw new Error("synthetic unusable answer");
   });

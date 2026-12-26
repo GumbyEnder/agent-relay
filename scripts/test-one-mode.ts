@@ -935,6 +935,7 @@ check(/never ask "does this plan look right\?"/i.test(ONE_PERSONA), "the persona
 // persona must not also freeze them, and a rebase must not duplicate the
 // never-write line (buzzygrok hold, room 15875).
 check(/DATES AS THEY WROTE THEM/.test(ONE_PERSONA) && /must be that date's own weekday, or left out/.test(ONE_PERSONA), "the persona carries the weekday-date rule (H-06)");
+check(/WHAT THEY ASKED TO SEE STAYS/.test(ONE_PERSONA) && /Polishing a draft is not a licence to drop what they asked for/.test(ONE_PERSONA), "the persona carries the asked-for-word rule (CR-60 h06, #911)");
 check(!/"by Friday" is "Friday"/.test(ONE_PERSONA), "the persona leaves relative dates to H-01, not frozen (15875)");
 check((ONE_PERSONA.match(/Leave a clearly marked blank instead\./g) || []).length === 1, "the never-write rule appears exactly once, not duplicated by a rebase (15875)");
 check(/must be that date's own weekday, or left out/.test(ONE_PERSONA), "the persona never writes a weekday its date contradicts (H-06)");

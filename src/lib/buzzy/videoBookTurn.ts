@@ -12,10 +12,10 @@
  */
 import { getSql } from "@/lib/db";
 import { chatCompletion } from "./llm";
-import { videoBookAsk, dollars, budgetChoices, PREVIEW_SCENES, type BookAsk, type BookFormat, type FormatEstimate } from "./videoBook";
+import { videoBookAsk, dollars, budgetChoices, lengthWords, PREVIEW_SCENES, type BookAsk, type BookFormat, type FormatEstimate } from "./videoBook";
 import { videoBookSkillBlock } from "./videoBookSkill";
 import {
-  bookContextBlock, continuationBudgetNote, bookInSession, getBook, noteFromPerson, quickBrief, resumeOnce, isBookControl, budgetInWords, startVideoBook, videoBooksConfigured, type BookRow,
+  bookContextBlock, continuationBudgetNote, bookInSession, getBook, noteFromPerson, quickBrief, resumeOnce, isBookControl, budgetInWords, startVideoBook, statusLine, videoBooksConfigured, type BookRow,
 } from "./videoBookJob";
 import type { ChoiceOption } from "./oneMode";
 
@@ -159,9 +159,41 @@ function estimatesLine(estimates: FormatEstimate[], length: string): string {
 }
 
 function wholeLength(minutes: number, fixedSeconds: number | null): string {
-  if (fixedSeconds == null) return `${minutes} minutes`;
-  const whole = Math.floor(fixedSeconds / 60), rest = fixedSeconds % 60;
-  return [whole ? `${whole} minute${whole === 1 ? "" : "s"}` : "", rest ? `${rest} second${rest === 1 ? "" : "s"}` : ""].filter(Boolean).join(" ");
+  return fixedSeconds == null ? `${minutes} minutes` : lengthWords(fixedSeconds / 60);
+}
+
+/** Are these words asking something about the book, rather than for a change to it? ("Can you make Ruth older?" and "Make Ruth older, ok?" are changes.) */
+export function asksSomething(message: string): boolean {
+  const m = message.trim();
+  if (/^(?:please\s+)?(?:give me (?:an? |the )?(?:\w+ )?(?:summary|update|status|overview|link|list|rundown|idea|estimate|price|costs?)|let me (?:know|see|hear)|show me|list|summari[sz]e|describe|remind me)\b/i.test(m)) {
+    // "Show me the sheet and make her older" asks for a change too.
+    return !/\b(?:and|then|but)\s+(?:please\s+|then\s+)?(?:make|change|use|give|add|remove|redo|remake|replace|fix|turn|set)\b/i.test(m);
+  }
+  if (/^(?:(?:please|ok(?:ay)?|and|now|then|also|yes|no|actually|just)[,\s]+)*(?:make|change|use|give|add|remove|drop|redo|remake|replace|fix|let|turn|set|put|keep|do (?:it|the|that|this|them)\b(?![^.]*\?\s*$)|draw|record|re-?record|read|try|switch|swap|start|stop|pause|continue)\b/i.test(m)) return false;
+  if (/^(?:please\s+)?(?:can|could|would|will)\s+you\b/i.test(m)) return /^(?:please\s+)?(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:tell|say|explain|show|describe|remind|let me know)\b/i.test(m);
+  return /\?\s*$/.test(m) || /^(?:what|why|how|when|where|who|which|whose|tell me|explain)\b/i.test(m)
+    || /^(?:is|are|was|were|does|did|has|have|do (?:you|we|i|they))\s+\w+/i.test(m);
+}
+
+/**
+ * The reply to a change, a budget, stop or keep going, from the book's own record. Written by the model
+ * it claimed work that hadn't begun ("I have updated the character sheets for Naomi and Ruth") and, with
+ * the claim cut out, came back as half a sentence (live, 25 December 2026). A question about the book is
+ * still answered by the model.
+ */
+function changeReply(applied: { budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean }, row: BookRow, message: string): string | undefined {
+  const kind = row.data.brief.format === "audiobook" ? "audiobook" : "book";
+  const changed = applied.queued && !asksSomething(message);
+  if (applied.queued && !changed) return undefined;
+  const lines = [
+    applied.stopped ? `I've stopped your ${kind}. Everything made so far stays. Say "keep going" and I'll carry on.` : "",
+    applied.budget != null ? `Your spending limit for this ${kind} is now ${dollars(applied.budget)}. ${continuationBudgetNote(row)}` : "",
+    changed ? `I've passed that on to your ${kind}. It changes at the next step, and only what your change touches is made again.` : "",
+    applied.resumed && applied.budget == null && !changed ? `Your ${kind} is going again.` : "",
+  ].filter(Boolean);
+  if (!lines.length) return undefined;
+  if (!applied.stopped) lines.push(`Where it stands: ${statusLine(row).replace(/ · /g, ", ").replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()).replace(/[.]+$/, "")}.`);
+  return lines.join(" ");
 }
 
 export async function runBookTurn(opts: {
@@ -198,17 +230,23 @@ export async function runBookTurn(opts: {
     const estimates = estimatesLine(audioOnly ? [chosen] : started.estimates, length);
     const starterWork = audioOnly ? "the first scene so they have something to listen to" : "the character sheets and the first scene so they have something to watch";
     opts.onFlow?.({ kind: "skill", id: "skill:video-book", title: "Book maker", parent: "agent", state: "done", detail: `${chosen.label}, about ${length}` });
+    // One scene that costs less than the starter amount is the whole book: there is no budget to ask for.
+    // (Live, 25 Dec 2026: "estimated to cost $2.04 … The $3 starter covers the first scene. Choose a budget".)
+    const fitsStarter = started.budget == null && started.oneScene && chosenCost <= started.starter;
     const kind = audioOnly ? "audiobook" : /\baudio[\s-]?books?\b/i.test(opts.message) ? "audiobook with pictures" : "video book";
     const replyText = [
       `I started your ${kind}. The full ${kind} is about ${length} and is estimated to cost ${dollars(chosenCost)}.`,
       started.fixedSeconds != null ? "The narration uses the source text without an added introduction." : "",
       started.budget != null ? `Your spending limit is ${dollars(started.budget)}. I'll show you the first ${PREVIEW_SCENES} scenes before I make any more.`
+        : fitsStarter ? `That fits in the ${dollars(started.starter)} starter amount, so I'm making all of it now. ${audioOnly ? "" : "The character sheets come first, then the scenes; watch them appear on your Idea Board."}`.trim()
         : started.starter > 0 ? `The ${dollars(started.starter)} starter amount covers the first scene. Choose a budget to continue after that.`
         : "Choose a budget to start making it.",
     ].filter(Boolean).join(" ");
     const questions = started.questions.map((q, i) => `${i + 1}. ${q.ask}${q.why ? ` (${q.why})` : ""}${q.options.length ? ` [answers: ${q.options.join(" / ")}]` : ""}`).join("\n");
     const money = started.budget != null
       ? `Their budget, in their own words: ${dollars(started.budget)} — ${started.fixedSeconds == null ? `the book is sized to fit it (${length})` : `the full fixed text takes about ${length} and would cost about ${dollars(chosenCost)}`}; it stops at that amount.`
+      : fitsStarter
+        ? `They haven't said a budget and none is needed: the whole ${chosen.label.toLowerCase()} of about ${length} costs about ${dollars(chosenCost)}, inside the starter ${dollars(started.starter)}. Don't ask for one.`
       : started.starter > 0
         ? `They haven't said a budget. The starter ${dollars(started.starter)} covers ${starterWork}; after that it waits for their amount. The whole ${chosen.label.toLowerCase()} of about ${length} would cost about ${dollars(chosenCost)}.`
         : `They haven't said a budget, and this deployment makes nothing before one: the plan waits for their amount. The whole ${chosen.label.toLowerCase()} of about ${length} would cost about ${dollars(chosenCost)}.`;
@@ -226,7 +264,7 @@ export async function runBookTurn(opts: {
       "Write a short, warm, plain reply; never claim anything is made yet.",
     ].filter(Boolean).join("\n");
     let choice: BookTurnResult["choice"];
-    if (started.budget == null) {
+    if (started.budget == null && !fitsStarter) {
       const amounts = budgetChoices(chosenCost, started.suggested);
       choice = {
         kind: "question",
@@ -254,7 +292,9 @@ export async function runBookTurn(opts: {
       ? "Their change was passed to the audiobook. Say the confirmed book status, without claiming a new recording is complete or attached to this reply."
       : "Their change was passed to the book. Say the confirmed book status, without claiming that any scene, recording or picture has been remade or attached unless the status confirms it.") : "",
   ].filter(Boolean).join(" ");
+  const replyText = changeReply(applied, row, opts.message);
   return {
+    ...(replyText ? { replyText } : {}),
     note: `${row.data.brief.format === "audiobook" ? "" : skill}${bookContextBlock(row)}${what ? `\nThis turn: ${what}` : ""}\nUse a few plain sentences with no Markdown or repeated default-choice notes.`,
     videoBook: { id: row.id, title: row.data.brief.title, status: row.status, started: false, format: row.data.brief.format },
     mediaProgress: bookMediaProgress(row),
