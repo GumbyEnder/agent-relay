@@ -39,7 +39,13 @@ export interface BeatSet {
   plan: BeatPlan;
 }
 
-const TRIES = 2, TAKE_MS = 15_000, KEEP = 300, AT_ONCE = 6;
+/**
+ * What the page is sent: the words of the opening line as its sound sets out, so that it knows them when the microphone
+ * hears them back; then the words to put on the beat, or that there will be none.
+ */
+export type BeatEvent = BeatSet | { says: string } | { failed: true };
+
+const TRIES = 2, TAKE_MS = 15_000, KEEP = 120, AT_ONCE = 6;
 
 const kept = new Map<string, Promise<unknown>>();
 async function keep<T>(key: string, make: () => Promise<T>): Promise<T> {
@@ -56,6 +62,8 @@ async function keep<T>(key: string, make: () => Promise<T>): Promise<T> {
   made.catch(() => { if (kept.get(key) === made) kept.delete(key); });
   return made;
 }
+/** Good enough for now, and not for the next time: whoever waits for it gets it, and it is not kept. */
+const once = (key: string): void => queueMicrotask(() => kept.delete(key));
 /** Test seam: forget every take. Never called from runtime code. */
 export function __resetBeatVoiceForTests(): void { kept.clear(); }
 
@@ -88,18 +96,20 @@ class BadTake extends Error {}
 
 /**
  * One take of these words, cut and ready. Throws when it is no good. The first one has to be crisp; later a word
- * may be drawn out ("iiin"), which the page fades before the next beat.
+ * may be drawn out ("iiin"), which the page fades before the next beat. `sure`: crisp, and it says that it said these words.
  */
-async function take(words: string[], apart: boolean, say: Say, voice: string | undefined): Promise<WordCut[]> {
+interface Take { cuts: WordCut[]; sure: boolean }
+async function take(words: string[], apart: boolean, say: Say, voice: string | undefined): Promise<Take> {
   const text = apart ? words.map((w) => w[0]!.toUpperCase() + w.slice(1) + ".").join("\n\n") : words.join(" … ") + " …";
   const heard = await spoken(say, COUNTER, text, voice);
   if (heard.words && plain(heard.words) !== plain(words.join(" "))) throw new BadTake(`"${words.join(" ")}": it said "${heard.words.slice(0, 80)}"`);
   const cuts = cutWords(heard.pcm, words.length);
   if (!cuts) throw new BadTake(`"${words.join(" ")}": could not be cut into its words`);
   const long = Math.max(...cuts.map((c) => c.seconds));
-  if (long > (apart ? 1.2 : 0.85)) throw new BadTake(`"${words.join(" ")}": a word lasts ${long.toFixed(2)} s`);
-  return cuts;
+  if (long > (apart ? 1.2 : CRISP)) throw new BadTake(`"${words.join(" ")}": a word lasts ${long.toFixed(2)} s`);
+  return { cuts, sure: long <= CRISP && !!heard.words };
 }
+const CRISP = 0.85;   // seconds
 async function tries<T>(n: number, make: (n: number) => Promise<T>): Promise<T> {
   for (let i = 0; ; i++) {
     try { return await make(i); } catch (err) {
@@ -115,10 +125,16 @@ async function tries<T>(n: number, make: (n: number) => Promise<T>): Promise<T> 
  */
 function phrase(words: string[], say: Say, voice: string | undefined): Promise<WordCut[]> {
   const key = `${VOICE_MODEL}|${voice || VOICE_NAME}|`;
-  return keep(key + words.join(" "), () => tries(TRIES, (n) => take(words, n > 0, say, voice)).catch((err) => {
+  const good = (list: string[], made: () => Promise<Take>): Promise<Take> => keep(key + list.join(" "), async () => {
+    const t = await made();
+    if (!t.sure) once(key + list.join(" "));
+    return t;
+  });
+  return good(words, () => tries(TRIES, (n) => take(words, n > 0, say, voice)).catch(async (err) => {
     if (words.length === 1 || !(err instanceof BadTake)) throw err;
-    return Promise.all(words.map((w) => keep(key + w, () => tries(TRIES + 1, () => take([w], true, say, voice))).then((c) => c[0]!)));
-  }));
+    const each = await Promise.all(words.map((w) => good([w], () => tries(TRIES + 1, () => take([w], true, say, voice)))));
+    return { cuts: each.map((t) => t.cuts[0]!), sure: each.every((t) => t.sure) };
+  })).then((t) => t.cuts);
 }
 
 /** A whole line: the silence around it gone, as loud as the words. */
@@ -129,7 +145,7 @@ function line(text: string, say: Say, voice: string | undefined, onAudio?: Voice
     let heard = await spoken(say, READER, text, voice, onAudio);
     if (!right(heard.words)) {
       // Heard already, as it was said: once is no harm, but it is not kept for the next time.
-      if (onAudio) queueMicrotask(() => kept.delete(key));
+      if (onAudio) once(key);
       else heard = await spoken(say, READER, text, voice);
       if (!onAudio && !right(heard.words)) throw new Error(`"${text}": it said "${heard.words.slice(0, 80)}"`);
     }

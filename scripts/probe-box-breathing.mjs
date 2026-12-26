@@ -44,7 +44,8 @@ const until = async (what, fn, ms = 15000) => {
 // ── The person: a pitch for every sentence ────────────────────────────────────
 const SENTENCES = {
   300: "Guide me through box breathing.", 400: "Slower.", 500: "How many rounds have we done?", 600: "Two, three, four.",
-  700: "Mm-hmm.", 800: "Stop.", 900: "Make it five.",
+  700: "Mm-hmm.", 800: "Stop.", 900: "Make it five.", 1000: "Tell me what box breathing does, then guide me through it.",
+  1100: "I'm dizzy. Count to ten for me.", 1200: "Three, four, stop.",
 };
 const pitchOf = (say) => Number(Object.keys(SENTENCES).find((k) => SENTENCES[k] === say));
 function transcript(wav) {
@@ -366,7 +367,7 @@ async function otherWays(cookie) {
   const typed = countsIn((await p.tape()).x), m = measure(typed);
   assert.ok(typed.length >= 7 && m.worst <= (TAKES ? 25 : 20), JSON.stringify(m));
   ok("asked in writing with every voice off, it counts out loud all the same, and the Talk button says Stop and does it");
-  // Dictation: the words wait for Send, a breath doesn't cut the count off, Pause does.
+  // Dictation: the words wait for Send, a breath doesn't cut the count off, Stop does, and then it listens again.
   await p.click("#micBtn");
   await p.waitForFunction(() => !!window.__mic);
   await sleep(500);
@@ -377,13 +378,26 @@ async function otherWays(cookie) {
   await at(2); await p.evaluate(() => window.__breathe(1500, 0.6));
   await at(6.5);
   if (SAVE) await p.screenshot({ path: join(SAVE, "asked-in-dictation.png") });
+  assert.equal((await p.locator("#micBtn").innerText()).trim(), "Stop");
   await p.click("#micBtn");
-  await over("silence after Pause");
-  ok("asked in dictation: a loud breath doesn't cut it off, Pause does");
-  // Again, in writing: the same once more.
+  await over("silence after Stop in dictation");
+  assert.equal(await p.evaluate(() => window.BeeZillaVoice.state().mic), true, "and it listens again");
+  ok("asked in dictation: a loud breath doesn't cut it off, Stop does");
+  // Again, in writing: the same once more. What steers it in writing is done at once, and BeeZilla isn't asked.
   await p.fill("#chatInput", "again please");
   await p.click("#chatSend");
   await beating("the count, once more");
+  await until("the composer", () => p.locator("#chatInput").isEnabled());
+  const asked = seen.voice.length, write = async (text) => { await p.fill("#chatInput", text); await p.click("#chatSend"); };
+  await write("a bit slower please");
+  await until("a slower beat, asked in writing", async () => Math.abs((await p.beat()).beat - 1.2) < 1e-6, 5000);
+  await write("ok, I want to stop for now");
+  await over("silence after a written stop");
+  assert.equal(seen.voice.length, asked, "nobody was asked");
+  assert.match((await written(p)), /ok, I want to stop for now[\s\S]*Stopped\.|Stopped\.[\s\S]*ok, I want to stop for now/);
+  ok("“slower” and “stop” in writing are done at once");
+  await write("again");
+  await beating("the count, a third time");
   await p.evaluate(() => document.getElementById("newChatBtn")?.click());
   await over("silence in a new conversation");
   ok("“again” is the same once more, and a new conversation starts in silence");
