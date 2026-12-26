@@ -197,14 +197,17 @@ await testLater("the second time nothing is asked of the voice, and the opening 
   const set = await beatSet(box, v.say, { speak: (b64) => out.push(b64) });
   assert.deepEqual([v.asked.length, out.length, set.clips.length], [0, 1, 13]);
 });
-await testLater("a take with a word too many, or one dragged out, is asked for again; three bad ones are an error", async () => {
+await testLater("a take with a word too many, or one dragged out, is asked for again, then word by word", async () => {
   __resetBeatVoiceForTests();
   const v = voice((t, n) => (/^in/i.test(t) && n < 4 ? "Sure in two three four" : t));
   await beatSet({ ...box, lead: "", end: "" }, v.say);
   assert.equal(v.asked.filter((t) => /^in/i.test(t)).length, 2);
   assert.match(v.asked.filter((t) => /^in/i.test(t))[1]!, /^In\.\n\nTwo\.\n\nThree\.\n\nFour\.$/, "said another way the second time");
   __resetBeatVoiceForTests();
-  await assert.rejects(beatSet({ ...box, lead: "", end: "" }, voice((t) => (/^hold/i.test(t) ? "hold two three" : t)).say), /hold two three four/);
+  const never = voice((t) => (/two/i.test(t) && /three/i.test(t) ? "in, two and a three" : t));
+  const set = await beatSet({ ...box, lead: "", end: "" }, never.say);
+  assert.deepEqual(set.parts.map((p) => p.map((i) => set.clips[i]!.say)), box.parts);
+  assert.deepEqual(never.asked.filter((t) => /^\w+\.$/.test(t)).sort(), ["Four.", "Hold.", "In.", "Out.", "Three.", "Two."], "each word once");
   __resetBeatVoiceForTests();
   await assert.rejects(beatSet({ ...box, lead: "", end: "", parts: [["in", "long"]] }, voice().say), /could not be cut|lasts/);
 });

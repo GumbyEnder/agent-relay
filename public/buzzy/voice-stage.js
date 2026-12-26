@@ -114,9 +114,10 @@
         meter.src.connect(meter.an);
         meter.buf = new Float32Array(meter.an.fftSize);
         meter.stream = stream;
-        if (meter.ctx.state === "suspended") Promise.resolve(meter.ctx.resume()).catch(function () {});
       } catch (_) { dropMeter(); return 0; }
     }
+    // Nothing is drawn while the screen is off, so this is the first look after a phone was locked.
+    if (meter.ctx.state !== "running") Promise.resolve(meter.ctx.resume()).catch(function () {});
     meter.an.getFloatTimeDomainData(meter.buf);
     var sum = 0;
     for (var i = 0; i < meter.buf.length; i++) sum += meter.buf[i] * meter.buf[i];

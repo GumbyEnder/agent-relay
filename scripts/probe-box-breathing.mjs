@@ -158,6 +158,11 @@ function measure(counts, beat = 1) {
 }
 const wavOf = (x) => { const d = pcm([x]), h = Buffer.alloc(44); h.write("RIFF", 0); h.writeUInt32LE(36 + d.length, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(RATE, 24); h.writeUInt32LE(RATE * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(d.length, 40); return Buffer.concat([h, d]); };
 
+const ROUND = ["in", "two", "three", "four", "hold", "two", "three", "four", "out", "two", "three", "four", "hold", "two", "three", "four"];
+/** The words said on this page so far that count something, and any digit: none may ever show. */
+const written = (p) => p.evaluate(() => [document.getElementById("chatMessages")?.innerText ?? "", document.getElementById("voiceStatus")?.textContent ?? "", document.getElementById("chatInput")?.placeholder ?? ""].join("\n"));
+const COUNT_WRITTEN = /\d|\b(?:one|two|three|four|five|six|seven|eight)\b/i;
+
 // ── The server, and someone signed in ─────────────────────────────────────────
 const [PORT, MODEL] = [await freePort(), await freePort()];
 const ORIGIN = `http://127.0.0.1:${PORT}`;
@@ -279,11 +284,6 @@ async function open(cookie) {
   await sleep(600);
   return p;
 }
-const ROUND = ["in", "two", "three", "four", "hold", "two", "three", "four", "out", "two", "three", "four", "hold", "two", "three", "four"];
-/** The words said on this page so far that count something, and any digit: none may ever show. */
-const written = (p) => p.evaluate(() => [document.getElementById("chatMessages")?.innerText ?? "", document.getElementById("voiceStatus")?.textContent ?? "", document.getElementById("chatInput")?.placeholder ?? ""].join("\n"));
-const COUNT_WRITTEN = /\d|\b(?:one|two|three|four|five|six|seven|eight)\b/i;
-
 /** One sentence, and then nothing but breathing for as long as it takes. */
 async function steady(cookie) {
   const p = await open(cookie);

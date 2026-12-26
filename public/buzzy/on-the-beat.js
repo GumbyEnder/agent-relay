@@ -109,9 +109,16 @@
 
     function due() { return anchor.at + anchor.n * beat; }
     function lay(c, at, start, what) {
-      var src = ctx.createBufferSource(), now = ctx.currentTime;
+      var src = ctx.createBufferSource(), now = ctx.currentTime, till = at + beat - 0.05;
       src.buffer = c.buffer;
-      src.connect(hush);
+      // At a quick pace a long word fades before the next one starts, so two are never heard at once.
+      if (!what.end && start + c.buffer.duration > till) {
+        var g = ctx.createGain();
+        g.gain.setValueAtTime(1, till - 0.06);
+        g.gain.linearRampToValueAtTime(0, till);
+        src.connect(g);
+        g.connect(hush);
+      } else src.connect(hush);
       // Too late to begin at its beginning (only the very first word can be): begin inside it, so its beat still holds.
       if (start >= now) src.start(start); else src.start(now, Math.min(c.buffer.duration, now - start));
       what.src = src; what.at = at; what.from = start; what.say = c.say;

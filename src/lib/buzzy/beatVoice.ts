@@ -3,8 +3,8 @@
  *
  * The voice says each part once, "in… two… three… four…", as one phrase, so it sounds like a person
  * counting and not like a machine reading a list. The phrase is cut into its words (beatCut.ts). A
- * take that has a word too many, runs two together or drags one out is asked for again: what is heard
- * for the next ten minutes has to be right. Good takes are kept, so the next session starts at once
+ * take that has a word too many, runs two together or drags one out is not used: what is heard for the
+ * next ten minutes has to be right. Good takes are kept, so the next session starts at once
  * and costs nothing.
  *
  * Kept in memory: a restart of the server asks for them again.
@@ -39,7 +39,7 @@ export interface BeatSet {
   plan: BeatPlan;
 }
 
-const TRIES = 3, TAKE_MS = 15_000, KEEP = 300, AT_ONCE = 6;
+const TRIES = 2, TAKE_MS = 15_000, KEEP = 300, AT_ONCE = 6;
 
 const kept = new Map<string, Promise<unknown>>();
 async function keep<T>(key: string, make: () => Promise<T>): Promise<T> {
@@ -83,39 +83,49 @@ async function spoken(say: Say, system: string, text: string, voice: string | un
   return { pcm, words: out.transcript || out.text, model: out.model };
 }
 
-/** The words of one part, cut and ready, or an error once three takes were no good. */
-function phrase(words: string[], beat: number, say: Say, voice: string | undefined): Promise<WordCut[]> {
-  return keep(`${VOICE_MODEL}|${voice || VOICE_NAME}|${words.join(" ")}`, async () => {
-    let why = "";
-    for (let n = 0; n < TRIES; n++) {
-      // The second and third time the words stand apart as sentences: some takes run "two, three" together.
-      const text = n ? words.map((w) => w[0]!.toUpperCase() + w.slice(1) + ".").join("\n\n") : words.join(" … ") + " …";
-      const take = await spoken(say, COUNTER, text, voice);
-      if (take.words && plain(take.words) !== plain(words.join(" "))) { why = `said "${take.words.slice(0, 80)}"`; continue; }
-      const cuts = cutWords(take.pcm, words.length);
-      if (!cuts) { why = "could not be cut into its words"; continue; }
-      const long = Math.max(...cuts.map((c) => c.seconds));
-      if (long > 0.85) { why = `a word lasts ${long.toFixed(2)} s`; continue; }
-      return cuts;
+/** One take of these words, cut and ready. Throws when it is no good. */
+async function take(words: string[], apart: boolean, say: Say, voice: string | undefined): Promise<WordCut[]> {
+  const text = apart ? words.map((w) => w[0]!.toUpperCase() + w.slice(1) + ".").join("\n\n") : words.join(" … ") + " …";
+  const heard = await spoken(say, COUNTER, text, voice);
+  if (heard.words && plain(heard.words) !== plain(words.join(" "))) throw new Error(`"${words.join(" ")}": it said "${heard.words.slice(0, 80)}"`);
+  const cuts = cutWords(heard.pcm, words.length);
+  if (!cuts) throw new Error(`"${words.join(" ")}": could not be cut into its words`);
+  const long = Math.max(...cuts.map((c) => c.seconds));
+  if (long > 0.85) throw new Error(`"${words.join(" ")}": a word lasts ${long.toFixed(2)} s`);
+  return cuts;
+}
+async function tries<T>(n: number, make: (n: number) => Promise<T>): Promise<T> {
+  for (let i = 0; ; i++) {
+    try { return await make(i); } catch (err) {
+      if (i + 1 >= n) throw err;
+      console.warn("[buzzy/on-the-beat] again:", err instanceof Error ? err.message : err);
     }
-    throw new Error(`"${words.join(" ")}": ${why}`);
-  }).then((cuts) => {
-    if (cuts.some((c) => c.seconds > beat * 0.9)) throw new Error("the words are too long for this speed");
-    return cuts;
-  });
+  }
+}
+/**
+ * The words of one part. Said as a phrase they sound like a person counting; the second time they stand
+ * apart as sentences, because some takes run "two, three" together. A voice that manages neither says
+ * each word by itself: plainer, but there is always a count.
+ */
+function phrase(words: string[], say: Say, voice: string | undefined): Promise<WordCut[]> {
+  const key = `${VOICE_MODEL}|${voice || VOICE_NAME}|`;
+  return keep(key + words.join(" "), () => tries(TRIES, (n) => take(words, n > 0, say, voice)).catch((err) => {
+    if (words.length === 1) throw err;
+    return Promise.all(words.map((w) => keep(key + w, () => tries(TRIES + 1, () => take([w], true, say, voice))).then((c) => c[0]!)));
+  }));
 }
 
 /** A whole line: the silence around it gone, as loud as the words. */
 function line(text: string, say: Say, voice: string | undefined, onAudio?: VoiceHandlers["onAudio"]): Promise<{ pcm: Int16Array; db: number }> {
   return keep(`${VOICE_MODEL}|${voice || VOICE_NAME}|line|${text}`, async () => {
-    const take = await spoken(say, READER, text, voice, onAudio);
-    let from = 0, to = take.pcm.length;
-    while (from < to && Math.abs(take.pcm[from]!) < 200) from++;
-    while (to > from && Math.abs(take.pcm[to - 1]!) < 200) to--;
+    const heard = await spoken(say, READER, text, voice, onAudio);
+    let from = 0, to = heard.pcm.length;
+    while (from < to && Math.abs(heard.pcm[from]!) < 200) from++;
+    while (to > from && Math.abs(heard.pcm[to - 1]!) < 200) to--;
     if (to - from < TAKE_RATE * 0.3) throw new Error("the line came back silent");
     from = Math.max(0, from - TAKE_RATE * 0.02);
-    to = Math.min(take.pcm.length, to + TAKE_RATE * 0.12);
-    const pcm = take.pcm.slice(from, to);
+    to = Math.min(heard.pcm.length, to + TAKE_RATE * 0.12);
+    const pcm = heard.pcm.slice(from, to);
     return { pcm, db: loudness(Float32Array.from(pcm, (v) => v / 32768)) };
   });
 }
@@ -144,7 +154,7 @@ export async function beatSet(
   const phrases = new Map<string, WordCut[]>();
   for (let i = 0; i < different.length; i += AT_ONCE) {
     const some = different.slice(i, i + AT_ONCE);
-    (await Promise.all(some.map((p) => phrase(p, plan.beat, say, voice)))).forEach((cuts, k) => phrases.set(some[k]!.join(" "), cuts));
+    (await Promise.all(some.map((p) => phrase(p, say, voice)))).forEach((cuts, k) => phrases.set(some[k]!.join(" "), cuts));
   }
   const clips: BeatClip[] = [];
   const at = new Map<string, number[]>();
