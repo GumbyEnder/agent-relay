@@ -80,11 +80,24 @@ const ANY_BREATHING = new RegExp(String.raw`\b${BREATHING} (?:exercise|session|p
 const LEAD = /\b(?:guide|lead|walk|take|coach|talk|count|pace|run|start|begin|do|does|doing|try|practi[cs]e|let's|lets|let us|give|go|ready|help|time|with me|together|train(?:ing)?|session|again|now|please)\b/;
 /** They want something written, made or arranged about it, not to breathe. */
 const MADE = /\b(?:write|draft|compose|songs?|music|track|lyrics|videos?|animations?|gifs?|images?|pictures?|posters?|infographics?|diagrams?|charts?|apps?|websites?|web page|pages?|documents?|docs?|pdfs?|flyers?|brochures?|articles?|essays?|blog|posts?|scripts?|lists?|cards?|remind(?:er)?s?|schedul(?:e|ed|ing)|calendar|planner|every (?:day|morning|night|evening|week|monday)|tomorrow|story|stories|book|audiobook|recipe|email|slides?|presentation|research|look up|search)\b/;
+/** They want to know something about it. */
+const TOLD = /\b(?:benefits?|tips?|information|info|instructions?|steps?|history|origins?|facts?|science|scientific|stud(?:y|ies)|evidence|differences?|examples?|ideas?|meaning|definition|overview|summary|pros|cons|risks?|dangers?|side effects?|advice|opinion|thoughts)\b/;
 /** A question about it, and talk about it. Either can still end in "… guide me through it", and talk in "… can we do it?" */
 const FIRST = String.raw`^(?:hey |hi |okay |ok |so |and |but |well |um |uh |beezilla )*`;
-const QUESTION = new RegExp(FIRST + String.raw`(?:what|what's|whats|why|who|when|where|which|how (?!about)|is|isn't|are|does|did|do you know|do you think|tell me|explain|describe|define|don't|do not|never)\b`);
-const TALK = new RegExp(FIRST + String.raw`(?:i (?:did|tried|used|do|have|love|like|hate|heard|read|was|am|usually|always|already)|my|it|that|this|they|we did|we were|no)\b|\b${BREATHING} (?:is|was|helps?|helped|works?|worked|makes?|made|feels?|felt|seems?|can)\b`);
+const QUESTION = new RegExp(FIRST + String.raw`(?:what|what's|whats|why|who|when|where|which|how (?!about)|is|isn't|are|does|did|do you|have you|has|should|would|will|may|might|(?:can|could) (?!we\b|you\b)|tell me|explain|describe|define|don't|do not|never)\b`);
+const TALK = new RegExp(FIRST + String.raw`(?:i (?:did|tried|used|do|have|love|like|hate|heard|read|was|am|usually|always|already|can't|cannot|don't|won't|never)|i'm not|my|it|that|this|they|he|she|people|someone|everyone|we did|we were|no)\b|\b${BREATHING} (?:is|was|helps?|helped|works?|worked|makes?|made|feels?|felt|seems?|can)\b`);
 const LEAD_US = /\b(?:guide|lead|walk|take|coach|count|pace) (?:me|us)\b|\b(?:do|try|start) (?:it|this|that|one|some|a round|box)?.{0,24}\b(?:with me|together|now)\b/;
+/** Is every word of it one of these, or a number? (Word by word: a pattern that tries every way to split a sentence can take for ever.) */
+const onlyWords = (list: string): ((t: string) => boolean) => {
+  const known = new Set(list.split(" "));
+  return (t) => t.split(" ").every((w) => known.has(w) || /^\d+(?:\.\d+)?$/.test(w) || BREATHING_WORD.test(w));
+};
+const BREATHING_WORD = new RegExp(`^${BREATHING}$`);
+/** The name of it and nothing but how long, how fast and how many. */
+const onlyNamed = onlyWords("ok okay hey hi beezilla some a an the quick short long little slow slower slowly fast faster gentle gently deep box boxed square tactical combat navy seal seals " +
+  "triangle coherent resonant resonance equal even balanced relaxing exercise session training practice drill routine round rounds set sets cycle cycles time times minute minutes min mins " +
+  "second seconds count counts beat beats counted counting each per side every for of at least with and in inhale exhale hold pause out loud until till i say stop timing perfect perfectly " +
+  "guided voice ongoing on going no not writing written number numbers delay delays gap gaps more or full ?");
 const LETS = /\b(?:please|let's|lets|let us|can (?:we|you)|could (?:we|you)|start|begin|now|ready)\b/;
 
 const STOP_TALK = /\b(?:don't|do not|stop|without|no more|instead of) (?:the |doing |do |counting |any )*(?:box|breath|count)/;
@@ -179,14 +192,15 @@ function counting(t: string): BeatPlan | null {
 
 /** The same once more: one of these phrases, and no word in the sentence that is about anything else. */
 const AGAIN = /\b(?:again|1 more(?: time| round)?|once more|another (?:1|round|go|time)|from the (?:top|start|beginning)|keep going|go on|continue|carry on|resume|restart|start over|\d+ more|more rounds?)\b/;
-const ONLY_AGAIN = new RegExp(String.raw`^(?:(?:ok|okay|yes|yeah|yep|sure|please|thanks|can|could|we|you|i|want|to|would|like|let's|lets|let|us|and|now|hey|beezilla|just|do|go|going|start|run|try|that|it|this|the|a|box|${BREATHING}|breathe|count|counting|but|with|for|in|out|hold|` +
-  String.raw`slow|slower|slowly|fast|faster|quick|quicker|bit|little|at|\d+|rounds?|counts?|seconds?|minutes?|each|exercise|session|times?|make|me|together|again|once|more|another|from|top|beginning|keep|on|continue|carry|resume|restart|over|same|thing|as|before|last|\?) ?)+$`);
+const onlyAgain = onlyWords("ok okay yes yeah yep sure please thanks can could we you i want to would like let's lets let us and now hey beezilla just do go going start run try that it this the a box " +
+  "count counting but with for in out hold slow slower slowly fast faster quick quicker bit little at round rounds counts second seconds minute minutes each exercise session time times make me " +
+  "together again once more another from top beginning keep on continue carry resume restart over same thing as before last ?");
 
 /** They ask for the pattern that is on, or was a moment ago, to be different or to come again. */
 function changed(t: string, now: BeatNow): BeatPlan | null {
   const before = now.plan;
   if (t.split(" ").length > 14) return null;
-  const again = AGAIN.test(t) && ONLY_AGAIN.test(t);
+  const again = AGAIN.test(t) && onlyAgain(t);
   const lead = now.on ? "" : before.lead || leadFor(before.name);
   if (before.kind === "count") return !now.on && again ? { ...before, beat: clampBeat(howFast(t, before.beat)), lead } : null;
   const same = everyPart(t), own = spelledOut(t);
@@ -198,13 +212,12 @@ function changed(t: string, now: BeatNow): BeatPlan | null {
 }
 
 function planFor(t: string, now: BeatNow | null, sure = false): BeatPlan | null {
-  const long = t.split(" ").length;
-  if (long > 60) return null;
+  if (t.split(" ").length > 60) return null;
   if (now) {
     const c = changed(t, now);
     if (c) return c;
   }
-  const made = MADE.test(t) && !/\b(?:guide|lead|walk|coach) (?:me|us)\b/.test(t);
+  const made = (MADE.test(t) || TOLD.test(t)) && !/\b(?:guide|lead|walk|coach) (?:me|us)\b/.test(t);
   if (STOP_TALK.test(t)) return null;
   const count = made ? null : counting(t);
   if (count && !new RegExp(BREATHING).test(t)) return count;
@@ -216,8 +229,8 @@ function planFor(t: string, now: BeatNow | null, sure = false): BeatPlan | null 
   if (!sure) {
     if (QUESTION.test(t) && !LEAD_US.test(t)) return null;
     if (TALK.test(t) && !LEAD_US.test(t) && !LETS.test(t)) return null;
-    // The name alone is an order ("box breathing, four rounds"); in a longer sentence somebody has to be asked to do it.
-    if (!LEAD.test(t) && !own && long > 9) return null;
+    // The name alone is an order ("box breathing, four rounds"); in any other sentence somebody has to be asked to do it.
+    if (!LEAD.test(t) && !own && !onlyNamed(t)) return null;
   }
   const base = pattern ?? PATTERNS[0]!;
   const every = everyPart(t);

@@ -83,6 +83,9 @@ async function spoken(say: Say, system: string, text: string, voice: string | un
   return { pcm, words: out.transcript || out.text, model: out.model };
 }
 
+/** It spoke, but not so that it can be used. Any other error is a voice that can't be reached, and asking for more words won't help. */
+class BadTake extends Error {}
+
 /**
  * One take of these words, cut and ready. Throws when it is no good. The first one has to be crisp; later a word
  * may be drawn out ("iiin"), which the page fades before the next beat.
@@ -90,17 +93,17 @@ async function spoken(say: Say, system: string, text: string, voice: string | un
 async function take(words: string[], apart: boolean, say: Say, voice: string | undefined): Promise<WordCut[]> {
   const text = apart ? words.map((w) => w[0]!.toUpperCase() + w.slice(1) + ".").join("\n\n") : words.join(" … ") + " …";
   const heard = await spoken(say, COUNTER, text, voice);
-  if (heard.words && plain(heard.words) !== plain(words.join(" "))) throw new Error(`"${words.join(" ")}": it said "${heard.words.slice(0, 80)}"`);
+  if (heard.words && plain(heard.words) !== plain(words.join(" "))) throw new BadTake(`"${words.join(" ")}": it said "${heard.words.slice(0, 80)}"`);
   const cuts = cutWords(heard.pcm, words.length);
-  if (!cuts) throw new Error(`"${words.join(" ")}": could not be cut into its words`);
+  if (!cuts) throw new BadTake(`"${words.join(" ")}": could not be cut into its words`);
   const long = Math.max(...cuts.map((c) => c.seconds));
-  if (long > (apart ? 1.2 : 0.85)) throw new Error(`"${words.join(" ")}": a word lasts ${long.toFixed(2)} s`);
+  if (long > (apart ? 1.2 : 0.85)) throw new BadTake(`"${words.join(" ")}": a word lasts ${long.toFixed(2)} s`);
   return cuts;
 }
 async function tries<T>(n: number, make: (n: number) => Promise<T>): Promise<T> {
   for (let i = 0; ; i++) {
     try { return await make(i); } catch (err) {
-      if (i + 1 >= n) throw err;
+      if (i + 1 >= n || (i > 0 && !(err instanceof BadTake))) throw err;
       console.warn("[buzzy/on-the-beat] again:", err instanceof Error ? err.message : err);
     }
   }
@@ -113,7 +116,7 @@ async function tries<T>(n: number, make: (n: number) => Promise<T>): Promise<T> 
 function phrase(words: string[], say: Say, voice: string | undefined): Promise<WordCut[]> {
   const key = `${VOICE_MODEL}|${voice || VOICE_NAME}|`;
   return keep(key + words.join(" "), () => tries(TRIES, (n) => take(words, n > 0, say, voice)).catch((err) => {
-    if (words.length === 1) throw err;
+    if (words.length === 1 || !(err instanceof BadTake)) throw err;
     return Promise.all(words.map((w) => keep(key + w, () => tries(TRIES + 1, () => take([w], true, say, voice))).then((c) => c[0]!)));
   }));
 }

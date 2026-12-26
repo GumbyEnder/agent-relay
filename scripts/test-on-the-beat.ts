@@ -27,7 +27,7 @@ const BOX = "in 4, hold 4, out 4, hold 4";
 test("box breathing, asked for in many ways, goes on until they say stop", () => {
   for (const m of ["Guide me through box breathing.", "Can you guide me through some box breathing?", "box breathing", "Box breathing, please.",
     "Let's do box breathing for at least four rounds", "Can we do a breathing exercise?", "I need to calm down, help me breathe", "box breeding training with perfect timing",
-    "square breathing until I say stop", "How about we do box breathing", "My day was awful, can we do box breathing please?", "I have anxiety, can you do box breathing with me?", "Do some breathing exercises with me", "I'm stressed, can you coach my breathing", "Start box breathing now", "tactical breathing go", "Let's do 4x4 breathing",
+    "square breathing until I say stop", "How about we do box breathing", "Would you do box breathing with me?", "Will you guide me through box breathing?", "Shall we do some box breathing?", "box breathing, on going, no delays", "My day was awful, can we do box breathing please?", "I have anxiety, can you do box breathing with me?", "Do some breathing exercises with me", "I'm stressed, can you coach my breathing", "Start box breathing now", "tactical breathing go", "Let's do 4x4 breathing",
     "Hey BeeZilla, can you do box breathing with me? No writing the numbers, no delays, ongoing for at least four rounds."]) {
     const p = beatAsk(m);
     assert.equal(shape(p), BOX, m);
@@ -55,7 +55,8 @@ test("talk about it, and things made about it, start nothing", () => {
     "I did box breathing this morning and it was great", "Remind me to do box breathing every morning", "Count the words in this document", "Is box breathing safe for people with asthma?",
     "Make me a poster that teaches box breathing", "You can count on me", "Tell me about box breathing", "Can you count how many invoices I have?", "My therapist told me about box breathing",
     "Research box breathing for me", "Stop doing box breathing", "Box breathing is so relaxing", "Show me some breathing exercises", "Help me calm down", "Count to three, then tell me a joke",
-    "It says box breathing helps with sleep", "What are good breathing exercises?", "Create an app that guides people through box breathing", "Take four boxes to the store at 4", "I have 4 4 inch pipes", "What time is it?", ""])
+    "It says box breathing helps with sleep", "What are good breathing exercises?", "Give me the benefits of box breathing", "Give me three tips for box breathing", "Navy SEALs use box breathing", "Should I do box breathing before bed?",
+    "Can box breathing lower my blood pressure?", "Do you do box breathing?", "Have you heard of box breathing?", "I can't do box breathing", "He does box breathing every day", "box breathing versus 4-7-8", "Create an app that guides people through box breathing", "Take four boxes to the store at 4", "I have 4 4 inch pipes", "What time is it?", ""])
     assert.equal(beatAsk(m), null, m);
 });
 const now: BeatNow = { on: true, plan: beatAsk("Guide me through box breathing")!, rounds: 3, seconds: 50, beat: 1 };
@@ -232,7 +233,9 @@ await testLater("a take with a word too many, or one dragged out, is asked for a
 });
 await testLater("a voice that is down is an error, and is asked again the next time; asked in writing, the opening line comes along", async () => {
   __resetBeatVoiceForTests();
-  await assert.rejects(beatSet(box, voice(() => null).say));
+  const down = voice(() => null);
+  await assert.rejects(beatSet(box, down.say), /the voice is down/);
+  assert.ok(down.asked.length <= 8, `a voice that is down is not asked over and over: ${down.asked.length}`);
   const set = await beatSet(box, voice().say);
   assert.equal(set.clips[set.lead!]!.say, box.lead);
 });
