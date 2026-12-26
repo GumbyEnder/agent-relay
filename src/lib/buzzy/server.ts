@@ -34,6 +34,7 @@ import {
   reviewDraft,
   documentToMarkdown,
   artifactExportFormat,
+  formatUsdFigure,
 } from "./artifact";
 import {
   checkInfographicNumbers,
@@ -109,7 +110,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, fixWeekdayDateMismatches, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, type SearchWorkFoundHit } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, type SearchWorkFoundHit } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
@@ -2597,7 +2598,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       (Object.keys(jobDiscovery).length
         ? ` Already answered (do not ask again): ${Object.entries(jobDiscovery).map(([id, v]) => `${id}: ${v}`).join("; ")}.`
         : "") +
-      ` Do not invent a price, a unit, a term, a supplier or a quote. Compare every quote on the same quantity and unit and show any conversion in the row; add each supplier's figures up rather than typing a total; put every figure in a row whose source names the quote; name a term a quote leaves out as "Not stated in <quote>" instead of filling it from another supplier; and make the recommendation cite the owner's criteria and the computed figures. Never write a calendar date the owner did not give — "by Friday" is "Friday", not "Friday, 2026-12-04" — and never claim the document is complete or that one placeholder is the only one left while another is open. Nothing is ordered and no supplier is contacted.`
+      ` Do not invent a price, a unit, a term, a supplier or a quote. Compare every quote on the same quantity and unit and show any conversion in the row; add each supplier's figures up rather than typing a total; state the derived numbers the owner asked for — each total and the difference between the cheapest and the dearest — in the reply itself, not only in the table; put every figure in a row whose source names the quote; name a term a quote leaves out as "Not stated in <quote>" instead of filling it from another supplier; and make the recommendation cite the owner's criteria and the computed figures. Never write a calendar date the owner did not give — "by Friday" is "Friday", not "Friday, 2026-12-04" — and never claim the document is complete or that one placeholder is the only one left while another is open. Nothing is ordered and no supplier is contacted.`
     : "";
   // CR-47 (#601): meeting capture is not an interview — the owner pastes the
   // notes or drops the transcript, the paper panel proposes the lines, and the
@@ -4159,9 +4160,21 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   /** The priced table's text when the turn rendered a sheet: the proposal's
    *  line-item checks must read the sheet, not only the prose document. */
   let renderedSheetText: string | null = null;
+  /** #915: the sheet's renderer-computed total, in the exact shape the CR-60
+   *  judge reads, when this turn rendered one. The reply must state it, and
+   *  the guard after the figure-stripping pass makes that deterministic —
+   *  live runs omitted it in 2 of 5 despite the tool result asking for it. */
+  let renderedSheetTotal: string | null = null;
   let renderedDocTitle: string | null = null;
   // The "How it works" box: the model writing (or speaking) the answer, with every tool round under it.
   let replySpan = traceStep("Pick the model", "Model policy: your settings, the kind of work and the budget");
+  // #922: documents search_my_work recalled THIS turn that belong to a job.
+  // Declared at function scope, ahead of the tool loop's try, because the push
+  // happens inside runToolCall's closure and the read happens after the
+  // catch — in the delivery-claim guard below. When this is non-empty the
+  // person CAN be pointed at the Library row, so the honest-emptied-reply
+  // guard must not deny a save that an earlier turn really made.
+  const recalledLibraryDocs: { title: string; jobId: string }[] = [];
   try {
     // BZ-F012 / BZ-F041 / BZ-F043: versioned, reasoned model-selection policy.
     // The operator's saved controls are read here (ownership-scoped to this
@@ -4858,6 +4871,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                   // #880: remember what was found — the reply guard holds the
                   // final answer against these titles.
                   searchWorkFound.push({ title: h.title, type: h.type });
+                  // #922: a recalled document with a job behind it is linkable —
+                  // remember it so the reply can point at the Library row
+                  // instead of the emptied-reply disclaimer denying the save.
+                  if (h.type === "document" && typeof h.jobId === "string" && h.jobId) {
+                    recalledLibraryDocs.push({ title: h.title, jobId: h.jobId });
+                  }
                   const when = h.updatedAt instanceof Date ? h.updatedAt : new Date(String(h.updatedAt ?? ""));
                   return {
                     ref,
@@ -5561,8 +5580,23 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                 bytesB64: Buffer.from(result.bytes).toString("base64"),
                 contentType: result.contentType ?? "application/octet-stream",
               };
+              // #908: the sheet's total is renderer-computed, so the model
+              // never sees the arithmetic. Hand it the figure in the shape
+              // the eval judges and tell it to say it — the CR-60 case checks
+              // the reply for exactly this number.
+              // #915: remember the figure too — 2 of 5 live runs still left
+              // it out of the reply, so the guard after the figure-stripping
+              // pass states it when the model drops it.
+              const sheetTotal =
+                tc.name === "render_sheet" && typeof result.total === "number"
+                  ? formatUsdFigure(result.total)
+                  : null;
+              if (sheetTotal) renderedSheetTotal = sheetTotal;
+              const totalClause = sheetTotal
+                ? ` Computed total: ${sheetTotal} — state this exact figure in your reply.`
+                : "";
               return {
-                message: `${tc.name} succeeded: ${result.filename} (${result.bytes.length} bytes). The file is ready and waiting for the owner's approval. Reply to the owner now — do not call a tool again.`,
+                message: `${tc.name} succeeded: ${result.filename} (${result.bytes.length} bytes).${totalClause} The file is ready and waiting for the owner's approval. Reply to the owner now — do not call a tool again.`,
                 bytes: result.bytes.length,
               };
             }
@@ -6297,7 +6331,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           : "Music isn't configured on this deployment, so no track can be produced here.");
   } else if (
     claimsDelivery(finalReply) &&
-    deliveryClaimIsFalse({ document: deliversThisTurn, audio: Boolean(renderedAudio), image: Boolean(renderedImage) })
+    deliveryClaimIsFalse({ document: deliversThisTurn, audio: Boolean(renderedAudio), image: Boolean(renderedImage) }) &&
+    // #922: the guard's premise is "this turn delivered nothing, so the claim
+    // is false" — but a turn-2 "point me to it" ask recalls the EARLIER turn's
+    // document through search_my_work, and that document IS in the Library.
+    // When the search found a linkable copy this turn, the save claim is true:
+    // the reply below routes the person to the Library row instead of denying
+    // the save. Same shape as the !renderedImage carve-out one medium over.
+    recalledLibraryDocs.length === 0
   ) {
     // 16177 minor ("vegetarian", 16172 QA): a memory save IS a save.
     // "Remember that I'm vegetarian" answered "I've saved that" — true, the
@@ -6341,6 +6382,17 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       );
       finalReply = kept || deliveryDisclaimer(reason);
     }
+  }
+  // #922: the turn-2 "point me to it" ask. search_my_work recalled a document
+  // that belongs to a job, so the Library row is reachable — hand the person
+  // the working link instead of letting an earlier turn's silence read as "no
+  // file". Labelled markdown link (W3: a label and a link, never a path in a
+  // sentence); the shape is inert to the bracket, settle and fabricated-claim
+  // guards below, measured before it shipped. Only when the reply does not
+  // already carry a Library link for this turn.
+  if (recalledLibraryDocs.length > 0 && !finalReply.includes("/buzzy/library?job=")) {
+    const top = recalledLibraryDocs[0];
+    finalReply = `${finalReply.replace(/\s+$/, "")}\n\nYou can open the saved copy here: [${top.title.replace(/[[\]]/g, "")}](/buzzy/library?job=${encodeURIComponent(top.jobId)}).`;
   }
   finalReply = bookProgress.restore(finalReply);
   if (bookOwnsTurn) finalReply = plainBookReply(bookResult?.replyText ?? finalReply);
@@ -6668,6 +6720,26 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       }
     }
   }
+  // CR-60 h06 (#911, the other half of H-06): the baseline run of
+  // 2026-12-24T23-54Z turned "make it friendlier and mention tuesday" into
+  // "…reopen on January 6…" — the weekday the person asked for, gone in the
+  // polish. This guard restores a requested weekday ONLY beside a date whose
+  // real weekday is it (upcoming-occurrence reading); it never invents a date,
+  // and the baseline-fail shape (a Wednesday date asked for as Tuesday) stays
+  // bare on purpose. Strict where the drop guard above is lenient — see the
+  // function comment for why the two directions get opposite burdens.
+  {
+    const restored = restoreRequestedWeekday(cleanReply, message, new Date());
+    noteGuardIfChanged(trace, "requested_weekday", cleanReply, restored);
+    if (restored !== cleanReply) cleanReply = restored;
+    if (renderedDocText) {
+      const restoredDoc = restoreRequestedWeekday(renderedDocText, message, new Date());
+      if (restoredDoc !== renderedDocText) {
+        console.warn("[buzzy/dates] restored a requested weekday in the rendered document");
+        renderedDocText = restoredDoc;
+      }
+    }
+  }
   if (!turnMakesSomething) {
     // H-01 (room 15720): the invented list still goes, but a relative date the
     // reply resolved from their words ("next wed" → Wednesday, December 23)
@@ -6781,6 +6853,22 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     if (guarded.text !== cleanReply) {
       console.warn(`[buzzy/data-sheet] stripped ${guarded.stripped.length} unsourced figure(s)`);
       cleanReply = guarded.text;
+    }
+  }
+  // ── #915: the sheet's computed total is stated, every run ──
+  // Live CR-60 (live-datasheet-clean-sheet): the model called render_sheet AND
+  // calculate on all five runs, and two replies still never said $2,500.49.
+  // The tool result hands it the figure (#908) and pinCalculatorFigures repairs
+  // a misquote, but neither can INSERT an absent one. The figure is the sheet
+  // file's own total row — tool output, never invention — so when the reply
+  // omits it, one short sentence states it. Placed AFTER the figure-stripping
+  // pass so the sentence cannot itself be stripped as unverified.
+  {
+    const stated = stateComputedSheetTotal(cleanReply, renderedSheetTotal);
+    if (stated !== cleanReply) {
+      console.warn("[buzzy/data-sheet] reply omitted the computed sheet total — stated it");
+      noteGuardIfChanged(trace, "sheet_total_stated", cleanReply, stated);
+      cleanReply = stated;
     }
   }
   // ── #847: a fabricated file link or completion claim with no artifact never ships ──
@@ -7664,8 +7752,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // bug rather than a convincing lie.
   const artifacts: NonNullable<ChatResponse["artifacts"]> = [];
   if (response.document) {
+    // #908 (CR-60 live-datasheet-clean-sheet): the envelope reports what the
+    // file IS. A render_sheet .xlsx was labelled kind:"document", so the
+    // eval's artifactsInclude:["sheet"] could never pass and the card could
+    // not tell a sheet from a Word document. Derived from the document's own
+    // content type — the same source the download link's format reads (#783).
+    const docFmt = artifactExportFormat(response.document.contentType);
     artifacts.push({
-      kind: "document",
+      kind: docFmt === "xlsx" ? "sheet" : docFmt === "pptx" ? "presentation" : "document",
       name: response.document.filename,
       url: response.document.downloadUrl,
       bytes: response.document.bytes,

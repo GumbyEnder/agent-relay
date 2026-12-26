@@ -18,6 +18,8 @@
  */
 import { defineEventHandler, getRequestURL, sendRedirect, setResponseHeader, setResponseStatus } from "h3";
 import type { H3Event } from "h3";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { CONSUMER_ORIGIN, isConsumerHost } from "./product-hosts";
 import { decideSurface, moveEnabled, surfaceFromEnv } from "./product-surface";
 
@@ -27,6 +29,27 @@ function requestHost(event: H3Event): string {
   const forwarded = headers["x-forwarded-host"];
   const raw = (Array.isArray(forwarded) ? forwarded[0] : forwarded) ?? headers.host ?? "";
   return String(raw).split(",")[0].trim().toLowerCase().replace(/:\d+$/, "");
+}
+
+/** `beezilla.net/`. If the file is ever missing, visitors get Talk as before, not an error. */
+async function frontPage(event: H3Event) {
+  // The source tree in development, the build output in production (as pages.nitro.ts does).
+  for (const file of ["public/front/beezilla.html", ".output/public/front/beezilla.html"]) {
+    try {
+      const page = await readFile(resolve(process.cwd(), file), "utf8");
+      return new Response(event.node?.req?.method === "HEAD" ? null : page, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-cache",
+          "x-content-type-options": "nosniff",
+          "referrer-policy": "strict-origin-when-cross-origin",
+        },
+      });
+    } catch {
+      /* try the next place */
+    }
+  }
+  return sendRedirect(event, "/buzzy/talk", 302);
 }
 
 export default defineEventHandler((event) => {
@@ -53,6 +76,7 @@ export default defineEventHandler((event) => {
     isConsumerHost: isConsumerHost(host),
   });
 
+  if (decision.kind === "front-page") return frontPage(event);
   if (decision.kind === "redirect") return sendRedirect(event, decision.to, decision.status);
   if (decision.kind === "deny") {
     // Loud on purpose: a console path on the consumer service is a deployment

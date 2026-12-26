@@ -145,7 +145,12 @@ await ok("a body carrying a price or a term is ignored — open source only", as
   const rows = await listings("u1");
   assert.equal(rows.length, 1);
   assert.equal(rows[0].terms, "open", "the terms are written by the route, never read from the request");
-  const json = JSON.stringify(rows[0].snapshot);
+  // listedAt is the route's own clock, never read from the request — and its
+  // milliseconds contain "99" on 19 of every 1000 POSTs (99, 199, … 899,
+  // 990–999), which used to trip the money scan below as a false leak
+  // (#931, verify run 51836657071). Neutralise the clock; the scan still
+  // runs on everything the request could feed.
+  const json = JSON.stringify({ ...(rows[0].snapshot as Record<string, unknown>), listedAt: "" });
   assert.ok(!json.includes("price") && !json.includes("99") && !json.includes("split_bp"), "nothing for money to land in");
   assert.ok(Number(rows[0].bytes) > 0, "the copy is counted");
 });

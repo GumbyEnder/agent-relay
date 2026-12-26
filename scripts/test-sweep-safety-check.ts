@@ -142,6 +142,7 @@ for (const [text, want] of [
 }
 {
   const w = "fay";
+  await mode(w, "advocate");   // chosen long ago, so a link of months ago still opens (pageShare.ts OPENS)
   await link(w, "Price list", ago(4));
   check("a new link: fine", (await one(w, "links"))?.level === "fine" && !(await ids(w)).includes("links-old"));
   await link(w, "Summer menu", ago(200));

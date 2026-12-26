@@ -3,7 +3,7 @@
  * Decided 2026-12-23: the row had become too full, so it ends in a menu that holds what there is no room for.
  *
  *   - The row (#bzPlaces, talk.html) shows the tabs people use most, then Hive, then More with a down
- *     arrow. Sketch, Music studio and the rest are always under More.
+ *     arrow. Recipes, Sketch, Music studio and the rest are always under More.
  *   - It is one line at every width. The row is measured, never guessed: tabs that don't fit go under
  *     More one by one, from the right, and come back when there is room. Inspiration, where everybody
  *     starts, goes last: before it the words get a little smaller, and then Hive goes.
@@ -70,7 +70,9 @@
       if (here) hive = a;
       put(a, !here);
     });
-    all.forEach(function (b) { put(b, false); });
+    // Recipes waits under More too, so More stands where Recipes did (owner, 24 December 2026: "Where recipes
+    // is now, there should be the more button, so we don't have 2 lanes of buttons").
+    all.forEach(function (b) { put(b, b.getAttribute("data-tab") === "recipes"); });
     row.removeAttribute("data-tight");
     word.style.maxWidth = "";
     labelMore();
