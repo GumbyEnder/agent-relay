@@ -81,13 +81,17 @@ test("an order has its verb right before the name: work that only mentions breat
     // The same words and numbers about something else.
     "Invoice 478 please", "Take route 478 home", "Start with invoice 478", "The code is 4 7 8, try it again", "What's 4 + 7 + 8? Do it now please", "My shift pattern is 4 4 4 4, can you help me plan my week?", "Can you run 4x4x4x4 for me", "Leave it in for 10 minutes and out for 5, go",
     "Bring the dog in for 5 minutes and out for 10 minutes please", "I'm out for 4 days, count me in for 5 please", "Square breading for the fish, start now", "Try the combat breathing mask from amazon", "Help me breathe new life into my business", "Start the breeding program",
-    "Help me plan a breeding session for the goats now", "Do some breeding"]) {
+    "Help me plan a breeding session for the goats now", "Do some breeding",
+    // Somebody else's breathing.
+    "She can lead us through box breathing at the retreat", "Our coach will guide everyone through box breathing on Friday", "Make me an app to guide me through box breathing", "The app should guide me through box breathing", "Add a line that says do box breathing with me",
+    "Find someone to walk my kids through box breathing", "Email Bob to lead the class through box breathing", "Voice over for box breathing please", "Is there someone to guide me through box breathing?"]) {
     assert.equal(beatAsk(m), null, m);
     assert.equal(beatAfter(m), null, m);
   }
   for (const m of ["Start a box breathing timer", "Give me four rounds of box breathing", "Take me through box breathing", "Help me with box breathing", "I need some box breathing right now", "Time for box breathing", "Ready for box breathing", "Lead a box breathing session", "Run a box breathing session for me",
     "Do the box breathing thing", "Can you talk me through box breathing?", "Coach me through box breathing", "Box breathing whenever you're ready", "How about some box breathing?", "Maybe box breathing", "Guide me through box breeding", "I'm so stressed can you do box breathing",
-    "Do box breathing with me before my dentist appointment"]) assert.equal(shape(beatAsk(m)), BOX, m);
+    "Do box breathing with me before my dentist appointment", "hey can you guide me through some box breathing real quick", "Can you walk my kids through box breathing?", "ongoing box breathing until I say stop", "voice guided box breathing please", "Hi there, box breathing?",
+    "Can u do box breathing with me pls", "Lead the class through box breathing", "Use your voice to guide me through box breathing", "Let's continue box breathing", "Do box breathing until I fall asleep", "I'd love for you to guide me through box breathing", "restart box breathing"]) assert.equal(shape(beatAsk(m)), BOX, m);
   for (const m of ["Do 4-7-8 with me", "478 breathing please", "Four seven eight breathing, three rounds"]) assert.equal(shape(beatAsk(m)), "in 4, hold 7, out 8", m);
 });
 test("talk about it, and things made about it, start nothing", () => {
