@@ -213,6 +213,15 @@ test("a take is cut into its words, each as loud as the next, with the moment it
     assert.ok(Math.abs(c.pcm[0]!) < 40 && Math.abs(c.pcm.at(-1)!) < 40, "it starts and ends in silence, so nothing clicks");
   });
 });
+test("a voice with air around its words, or a room: every word is heard where it was without it", () => {
+  const t = takeOf([[0, 0.34, 1], [0.08, 0.3, 0.6], [0.1, 0.34, 0.8], [0.12, 0.3, 0.6]], 0.5);
+  const at = (pcm: Int16Array) => cutWords(pcm, 4)!.map((c) => c.beat / TAKE_RATE), clean = at(t.pcm);
+  let r = 11;
+  // 44 dB under the loudest moment: more than any voice service sends along.
+  const airy = Int16Array.from(t.pcm, (v) => { r = (r * 16807) % 2147483647; return Math.round(v + (r / 1073741823 - 1) * 130); });
+  at(airy).forEach((b, i) => near(b, clean[i]!, 0.015, `word ${i + 1} is heard, from the start of its clip, at`));
+  assert.ok(cutWords(airy, 4)!.every((c) => c.pcm.length < TAKE_RATE * 0.75), "and no clip carries half a pause of air with it");
+});
 test("the t of “out” is a burst after a silence: it stays with its word, and a click far from any word is dropped", () => {
   const t = takeOf([[0, 0.2, 1], [0.08, 0.3, 0.6], [0.1, 0.3, 0.8], [0.12, 0.3, 0.6]], 0.45);
   const put = (at: number) => { for (let i = 0; i < TAKE_RATE * 0.03; i++) t.pcm[Math.round(at * TAKE_RATE) + i] = Math.round(Math.sin(i * 1.7) * 2600); };

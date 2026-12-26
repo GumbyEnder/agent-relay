@@ -126,10 +126,11 @@ const provider = createServer((req, res) => {
 function heard(x) {
   const step = RATE * 0.002, level = [];
   for (let i = 0; i + step * 3 <= x.length; i += step) { let s = 0; for (let k = i; k < i + step * 3; k++) s += x[k] * x[k]; level.push(Math.sqrt(s / (step * 3))); }
-  const top = level.reduce((m, v) => Math.max(m, v), 0), out = [];
+  // A real voice has air around its words: only what stands out from that is a word.
+  const top = level.reduce((m, v) => Math.max(m, v), 0), out = [], floor = top * (TAKES ? 0.012 : 0.004);
   let open = null, still = 0;
   level.forEach((v, i) => {
-    if (v > top * 0.004) { if (!open) open = { a: i, z: i }; open.z = i; still = 0; }
+    if (v > floor) { if (!open) open = { a: i, z: i }; open.z = i; still = 0; }
     else if (open && ++still > 35) { out.push(open); open = null; }   // 70 ms of silence ends a sound
   });
   if (open) out.push(open);
