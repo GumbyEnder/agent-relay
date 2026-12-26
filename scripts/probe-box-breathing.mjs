@@ -84,6 +84,8 @@ function spoken(system, text) {
     // Never at an even pace, as a voice model speaks: the page has to put that right.
     return pcm([quiet(120), ...words.flatMap((w, i) => [sound(...VOICE[w]), quiet([260, 410, 190, 330, 240][i % 5])])]);
   }
+  const line = TAKES && join(TAKES, `${wordsOf(text).join("-")}.wav`);
+  if (line && existsSync(line)) { const b = readFileSync(line); return b.subarray(b.indexOf("data") + 8); }
   return pcm([sound(20, Math.min(2600, 60 * text.length), 210, 0.3), quiet(60)]);
 }
 
@@ -131,13 +133,17 @@ function heard(x) {
   let open = null, still = 0;
   level.forEach((v, i) => {
     if (v > floor) { if (!open) open = { a: i, z: i }; open.z = i; still = 0; }
-    else if (open && ++still > 35) { out.push(open); open = null; }   // 70 ms of silence ends a sound
+    else if (open && ++still > (TAKES ? 75 : 35)) { out.push(open); open = null; }   // 70 ms of silence ends a sound; the t of a real "out" comes later
   });
   if (open) out.push(open);
+  // Where the vowel starts, in real words: where the voice does (below 400 Hz). A real t can be as loud as its vowel.
+  const low = new Float32Array(x.length);
+  for (let i = 1, y = 0, z = 0, k = 1 - Math.exp((-2 * Math.PI * 400) / RATE); TAKES && i < x.length; i++) { y += (x[i] - y) * k; z += (y - z) * k; low[i] = z; }
+  const deep = TAKES ? level.map((_, i) => { let s = 0; for (let k = i * step; k < i * step + step * 3; k++) s += low[k] * low[k]; return Math.sqrt(s / (step * 3)); }) : level;
   return out.filter((w) => w.z - w.a > 25).map((w) => {
-    const max = Math.max(...level.slice(w.a, w.z + 1));
+    const max = Math.max(...level.slice(w.a, w.z + 1)), full = Math.max(...deep.slice(w.a, w.z + 1));
     let v = w.a, end = w.z;
-    while (level[v] < max * 0.5) v++;
+    while (deep[v] < full * 0.5) v++;
     while (level[end] < max * 0.02) end--;
     const from = Math.round(v * step + RATE * 0.04), n = Math.round(RATE * 0.08);
     let cross = 0;
