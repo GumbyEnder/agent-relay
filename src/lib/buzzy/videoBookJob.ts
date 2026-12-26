@@ -517,7 +517,7 @@ export function statusLine(row: BookRow): string {
 
 /** Which maker the book waits for, and whether it goes on by itself. */
 function makerLine(row: BookRow): string {
-  if ((row.data.pictureFailures ?? 0) >= 2) return row.resume_at ? PICTURE_WAIT : PICTURE_PAUSE;
+  if ((row.data.pictureFailures ?? 0) >= 2 && /pictures$|sheets$/.test(row.stage)) return row.resume_at ? PICTURE_WAIT : PICTURE_PAUSE;
   if (isVoiceVerificationHold(row)) return VOICE_VERIFICATION_PAUSE;
   if (/:clips$/.test(row.stage) && !row.resume_at) return VIDEO_PAUSE;
   return `${makerWords(row.data.providerFailure?.maker)} isn't delivering right now; I'll try again by myself in a few minutes`;
@@ -564,7 +564,7 @@ function leaveOut(row: BookRow, shot: Shot): boolean {
   if (row.budget_cents == null) return false;
   const { need, can } = roomLeft(row), all = row.data.scenes.flatMap((s) => s.shots);
   if (need <= can) return false;
-  if (can < 1 || shot.closer) return true;
+  if (can < 1 || (shot.closer && all[all.indexOf(shot) - 1]?.picture)) return true;
   const short = need - can - all.filter((s) => s.closer && !s.picture && !s.failed).length;
   let since = 0;   // pictures in a row up to here
   for (let k = all.indexOf(shot) - 1; k >= 0 && all[k]!.picture; k--) since++;
@@ -859,11 +859,11 @@ class FailedPictureAttempt extends Error {
 }
 
 /**
- * A picture that couldn't be made. One in a scene may miss (`canMiss`: the one before it stays up), so one
- * picture the maker won't draw never stops a book. A run of them, or a character sheet, waits and is tried again
- * by itself: for half a day when the maker turned the order away (free), a few times when it was paid for.
+ * A picture that couldn't be made. One the maker won't draw never stops a book: a picture of a scene is left out
+ * after two tries (the one before it stays up), a character sheet after three (`tries`). A run of them waits and is
+ * tried again by itself: for half a day when the maker turned the orders away (free), a few times when it was paid.
  */
-function pictureFailed(row: BookRow, context: string, cause: unknown, canMiss = false): string {
+function pictureFailed(row: BookRow, context: string, cause: unknown, tries = 3): string {
   const error = cause instanceof Error ? cause : new Error(String(cause));
   const stack = (error.stack ?? error.message).replace(/data:image\/[^\s)]+/gi, "[image data]");
   console.error("[video-book] " + context, row.id, stack);
@@ -880,7 +880,7 @@ function pictureFailed(row: BookRow, context: string, cause: unknown, canMiss = 
   const message = error.message.replace(/data:image\/[^\s)]+/gi, "[image data]").slice(0, 160);
   log(row.data, context + " (" + message + ")" + (frames.length ? "; " + frames.join("; ") : "") + ".");
   const failures = row.data.pictureFailures ?? 0, refused = cause instanceof FailedPictureAttempt && cause.refused;
-  if (failures >= 2 && (refused || !canMiss || failures > 2)) {
+  if (failures >= 2 && (refused || failures !== tries)) {
     if (refused) { row.data.picturesRefused = (row.data.picturesRefused ?? 0) + 1; row.data.pictureFailures = 2; }
     const again = refused ? row.data.picturesRefused! < REFUSED_LIMIT : failures < UNUSABLE_LIMIT;
     throw new Hold("provider", again ? REFUSED_RETRY_MS : 0, again ? PICTURE_WAIT : PICTURE_PAUSE);
@@ -1084,6 +1084,7 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
   }
   row.stage = "finish";
   row.status = "done";
+  delete d.film;   // made again after a change: a page puts the new one in the Library
   delete d.previewFirst;
   delete d.previewHeld;
   log(d, `Finished: ${d.scenes.length} scenes, spent ${dollars(spentDollars(d.spend))}.`);
@@ -1577,6 +1578,7 @@ async function makeSheet(sql: Sql, row: BookRow, c: CastMember): Promise<void> {
     c.sheet = { ...kept, w: made.w, h: made.h, prompt: "sheet", version: (c.sheet?.version ?? 0) + 1 };
     delete c.sheetError;
     delete d.pictureFailures;
+    delete d.picturesRefused;
     await mergeAndSave(sql, row);   // kept and counted before anything else can fail
     // Every later picture copies the sheet, so a sheet that came out as a drawing in a book of
     // photographs, or without its enlarged head, is worth one more try before any scene uses it.
@@ -1842,7 +1844,8 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   };
   let result = await write(user);
   if (!result.allowed) result = await write(`${user}\n\nRewrite: the last scene did not follow the required speaker IDs or the number of character lines. ${dialogue}`);
-  if (!result.allowed) throw new Error(`scene ${sc.n} could not produce the requested cast dialogue`);
+  // Twice more, a few minutes apart; then the narrator reads what no speaker of this scene can say.
+  if (!result.allowed && (d.providerFailure?.count ?? 0) < 2) throw providerHold("writing");
   let beats = result.beats;
   // A quote can cross a scene boundary: seed this scene's walk from where the last one ended,
   // and hand the next scene where this one ends (QA of #810, the Ruth 1 run: 4 of 46 lines read
@@ -1882,7 +1885,7 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   // A text read word for word takes its quote state from the source itself, so it carries nothing.
   if (carryEnd.open && carryEnd.speaker !== NARRATOR && !speakingIds.has(carryEnd.speaker)) carryEnd.speaker = NARRATOR;
   d.quoteCarry = !exact && carryEnd.open ? { speaker: carryEnd.speaker } : null;
-  if (!beats.length) throw new Error(`scene ${sc.n} came back without words`);
+  if (!beats.length) throw providerHold("writing");
   sc.beats = mergeShortNarrationTags(beats, NARRATOR);
   sc.state = "written";
 }
@@ -2057,6 +2060,7 @@ async function pictureShot(sql: Sql, row: BookRow, sc: Scene, shot: Shot, i: num
     const kept = await keepFile(sql, row, made.bytes, file, made.contentType);
     shot.picture = { ...kept, w: made.w, h: made.h };
     delete d.pictureFailures;
+    delete d.picturesRefused;
     await mergeAndSave(sql, row);   // kept and counted before anything else can fail
     const people = scenePeople(d, sc), question = shotQuestion(shot, people, d.cast);
     let check = await lookOver(sql, row, kept.assetId, question);
@@ -2073,7 +2077,7 @@ async function pictureShot(sql: Sql, row: BookRow, sc: Scene, shot: Shot, i: num
     shot.move = { ...shot.move, focus: aim.focus, face: aim.face };
   } catch (e) {
     if (e instanceof Hold) throw e;
-    shot.failed = pictureFailed(row, `Scene ${sc.n}, picture ${i + 1} didn't work`, e, true);
+    shot.failed = pictureFailed(row, `Scene ${sc.n}, picture ${i + 1} didn't work`, e, 2);
   }
 }
 
@@ -2147,6 +2151,7 @@ async function moveShots(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
       const kept = await keepFile(sql, row, file.bytes, `Scene ${sc.n} - clip ${sc.shots.indexOf(s) + 1}.mp4`, file.contentType || "video/mp4");
       const seconds = s.clip!.seconds;
       s.clip = { of: s.picture!.assetId, seconds, ...kept };
+      delete d.clipsLost;
       await recordUsage({ userId: row.user_id, scope: "videobook", units: 0, ms: 0, status: "ok", code: "clip", costUsd: seconds * price });
       await mergeAndSave(sql, row);
     }
@@ -2632,6 +2637,7 @@ function bookProblems(row: BookRow): string[] {
   const missing = [
     ...d.cast.filter((c) => !c.sheet && c.sheetError).map((c) => `No character sheet for ${c.name}: ${c.sheetError}`),
     ...d.scenes.flatMap((s) => s.shots.flatMap((x, i) => (x.failed && !x.picture ? [`Scene ${s.n}, picture ${i + 1} is missing: ${x.failed}`] : []))),
+    ...d.scenes.flatMap((s) => s.shots.flatMap((x, i) => (x.picture && clipOf(x)?.failed ? [`Scene ${s.n}, picture ${i + 1} doesn't move: ${clipOf(x)!.failed}`] : []))),
   ];
   // Two failures in a row pause the book before the picture is marked: the last reason is in the log.
   if (row.held_for === "provider" && (d.pictureFailures ?? 0) >= 2) {

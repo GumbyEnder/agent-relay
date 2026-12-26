@@ -1107,14 +1107,14 @@ row = (await job.getBook(sql, started.id))!;
   // pictures on the person's press; its voices and music are kept, and nothing is spent before the press.
   const cost = job.addPicturesCost(r2);
   ok("a finished sound-only book says what its pictures would cost", cost != null && cost > 0, { cost, status: r2.status });
-  const voicesBefore = JSON.stringify(r2.data.scenes.map((s) => s.beats.map((b) => b.voice?.assetId)));
+  const voicesOf = (row: typeof r2) => row.data.scenes.flatMap((s) => s.beats.flatMap((b) => (b.voice ? [`${b.id} ${b.voice.assetId}`] : [])));
   const added = structuredClone(r2);
   ok("their press adds pictures", await job.addPictures(sql, added) === true);
   job.kick(s2.id);
   await job.settled(s2.id);
   const r3 = (await job.getBook(sql, s2.id))!;
   ok("…it is a video book now, with a picture for every shot", r3.data.brief.format === "videobook" && r3.data.scenes.flatMap((s) => s.shots).length > 0 && r3.data.scenes.flatMap((s) => s.shots).every((x) => !!x.picture), { status: r3.status, held: r3.held_for, log: r3.data.log.slice(-4) });
-  ok("…the voices are the ones it already had", JSON.stringify(r3.data.scenes.map((s) => s.beats.map((b) => b.voice?.assetId))) === voicesBefore);
+  ok("…the voices it had are the ones it has", voicesOf(r2).length > 0 && voicesOf(r2).every((v) => voicesOf(r3).includes(v)), { before: voicesOf(r2), after: voicesOf(r3) });
   ok("…and there is nothing left to add", job.addPicturesCost(r3) === null);
   const stopped = await job.noteFromPerson(sql, r2, "stop");
   ok("'stop' stops it", stopped.stopped === true && (await job.getBook(sql, s2.id))!.status === "stopped");

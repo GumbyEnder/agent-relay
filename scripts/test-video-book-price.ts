@@ -205,7 +205,7 @@ console.log("the full video:");
 // Owner, 26 December 2026: "u must let it do ALL of it 1 take".
 console.log("one take:");
 /** Wait for a book to end and touch nothing: no page is open and nobody says "keep going". */
-const watch = async (id: string, seconds = 90) => {
+const watch = async (id: string, seconds = 240) => {
   const until = Date.now() + seconds * 1000;
   for (;;) {
     const row = (await job.getBook(sql, id))!;

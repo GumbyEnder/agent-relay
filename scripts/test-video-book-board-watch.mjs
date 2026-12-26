@@ -275,7 +275,7 @@ test("The Library makes the films of books that finished while no page was open"
   const library = readFileSync(new URL("../public/buzzy/library.html", import.meta.url), "utf8");
   const kept = [], scripts = [];
   let reloads = 0;
-  const books = [["a", "running", null], ["b", "done", null], ["c", "done", { version: "x" }], ["d", "done", null], ["e", "done", null], ["f", "done", null]].map(([id, status, film]) => ({ id, status, film }));
+  const books = [["a", "running", null, 40], ["long", "done", null, 600], ["b", "done", null, 40], ["c", "done", { version: "x" }, 40], ["d", "done", null, 40], ["e", "done", null, 40], ["f", "done", null, 40]].map(([id, status, film, madeSeconds]) => ({ id, status, film, madeSeconds }));
   const context = createContext({
     fetch: async () => ({ ok: true, json: async () => ({ books }) }),
     document: { createElement: () => ({}), head: { appendChild: (s) => { scripts.push(s.src); setImmediate(s.onload); } } },
@@ -287,7 +287,47 @@ test("The Library makes the films of books that finished while no page was open"
   runInContext(library.slice(start, end), context);
   await context.fwMakeFilms(null);
   await context.fwMakeFilms(null);
-  assert.deepEqual(kept, ["b", "d", "e"]);
+  assert.deepEqual(kept, ["b", "d", "e"], "a book too long for the Library takes nobody's place");
   assert.equal(reloads, 2, "the list is read again for each film that was put there");
   assert.deepEqual(scripts, ["/buzzy/videobook-motion.js", "/buzzy/videobook.js"]);
+});
+test("A film is put in the Library once: one at a time, never twice for two tabs, never with a picture missing", async () => {
+  const source = readFileSync(new URL("../public/buzzy/videobook.js", import.meta.url), "utf8");
+  const start = source.indexOf("  var LIBRARY_BYTES = "), end = source.indexOf("  // A header takes plain letters only.");
+  assert.ok(start >= 0 && end > start);
+  const server = {}, uploads = [], store = {};
+  let busy = 0, most = 0, result = () => ({ blob: { size: 20e6 }, missing: 0 });
+  const context = createContext({
+    window: {}, navigator: {}, JSON, Promise, Math, encodeURIComponent,
+    localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } },
+    duration: (t) => t.duration, filename: (t) => t.title, encodeName: (name) => name,
+    exportAudio: async () => ({ blob: { size: 1e6 }, type: "audio/mp4" }),
+    exportMp4: async (t, options) => { most = Math.max(most, ++busy); await flush(); busy--; return result(options); },
+    fetch: async (url, init = {}) => {
+      const id = decodeURIComponent(String(url).split("/").pop());
+      if (url === "/api/buzzy/assets") { uploads.push(init.headers["x-bz-path"]); return { ok: true, json: async () => ({ id: uploads.length }) }; }
+      if (init.method === "POST") { server[id] = JSON.parse(init.body).version; return { ok: true, json: async () => ({}) }; }
+      return { ok: true, json: async () => ({ book: { status: "done", film: server[id] ? { version: server[id] } : null } }) };
+    },
+  });
+  runInContext(source.slice(start, end) + "\n  globalThis.keep = keep; globalThis.keeps = keeps;", context);
+  const film = (title, seconds = 48) => ({ title, complete: true, duration: seconds, shots: [title], voice: [], music: [] });
+  const done = (id) => ({ id, status: "done", format: "videobook", film: null });
+  assert.deepEqual(await Promise.all([context.keep(done("one"), film("One")), context.keep(done("two"), film("Two"))]), ["kept", "kept"]);
+  assert.equal(most, 1, "one film at a time");
+  assert.equal(await context.keep(done("one"), film("One")), "there", "a tab with an old list looks again first");
+  assert.equal(await context.keep(done("long"), film("Long", 600)), "");
+  assert.equal(await context.keep({ ...done("half"), status: "held" }, film("Half")), "");
+  result = () => ({ blob: { size: 20e6 }, missing: 1 });
+  assert.equal(await context.keep(done("gap"), film("Gap")), "", "a film with a picture missing is not kept");
+  let tries = 0;
+  result = (options) => { tries++; return { blob: { size: options.maxBytes * 1.3 }, missing: 0 }; };
+  assert.equal(await context.keep(done("big"), film("Big")), "kept", "too big at first: made again a little smaller");
+  assert.equal(tries, 2);
+  result = () => { tries++; return { blob: { size: 90e6 }, missing: 0 }; };
+  assert.equal(await context.keep(done("huge"), film("Huge")), "");
+  const before = tries;
+  assert.equal(await context.keep(done("huge"), film("Huge")), "", "one that never fits isn't made again on every visit");
+  assert.equal(tries, before);
+  assert.deepEqual(uploads, ["Finished books/One.mp4", "Finished books/Two.mp4", "Finished books/Big.mp4"]);
 });

@@ -154,7 +154,7 @@ book says so. Copyrighted books are never read out.
 | `BZ_VB_PRICE_CLIP_SECOND` | 0.05 | one second of moving video (Veo 3.1 Lite with sound) |
 | `BZ_VB_PRICE_SEARCH` | 0.005 | one web search |
 | `BZ_VB_PRICE_PLANNING_MINUTE` | 0.02 | writing and planning, per finished minute |
-| `BZ_VB_STARTER_BUDGET` | 3 | what may be spent before the person says a budget; 0 makes nothing until they do |
+| `BZ_VB_STARTER_BUDGET` | 0 | what may be spent before the person picks a price; 0 makes nothing until they do |
 | `BZ_VB_MAX_SEARCHES` | 1000 | the deep research round's ceiling (a fifth of the budget left decides, up to this) |
 
 A 10-minute video book is about 92 pictures and costs about $15; the full movie about $45.

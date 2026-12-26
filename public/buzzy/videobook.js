@@ -234,7 +234,20 @@
     for (var i = 0; i < configs.length; i++) try { if ((await AudioEncoder.isConfigSupported(configs[i])).supported) return configs[i]; } catch (_) { /* not available here */ }
     return null;
   }
-  function waitQueue(enc, signal) { return new Promise(function (resolve, reject) { function check() { try { abort(signal); if (enc.encodeQueueSize <= 6) resolve(); else setTimeout(check, 5); } catch (e) { reject(e); } } check(); }); }
+  // The encoder says when it has room; a timer alone would crawl in a tab that isn't in front.
+  function waitQueue(enc, signal) {
+    return new Promise(function (resolve, reject) {
+      var timer = 0;
+      function over(how, value) { clearTimeout(timer); if (enc.removeEventListener) enc.removeEventListener("dequeue", check); how(value); }
+      function check() {
+        clearTimeout(timer);
+        try { abort(signal); } catch (e) { over(reject, e); return; }
+        if (enc.encodeQueueSize <= 6 || enc.state === "closed") over(resolve); else timer = setTimeout(check, 5);
+      }
+      if (enc.addEventListener) enc.addEventListener("dequeue", check);
+      check();
+    });
+  }
   // One AAC or Opus encoder fed the mix chunk by chunk, with timestamps that run on across chunks.
   function audioEncoderFor(config, muxer) {
     var failure = null;
@@ -309,7 +322,7 @@
     }
     if (!vc) throw new Error("This browser cannot encode this video. Try Chrome, Edge or Brave on a computer.");
     var ac = await audioConfig(); if (!ac) throw new Error("This browser cannot encode the video's sound.");
-    var lib = await import("/buzzy/vendor/mp4-muxer/mp4-muxer.mjs"), writable = null, target, enc, images = {}, failure, finalized = false;
+    var lib = await import("/buzzy/vendor/mp4-muxer/mp4-muxer.mjs"), writable = null, target, enc, images = {}, failure, finalized = false, missing = 0;
     try {
       if (options.fileHandle) { writable = await options.fileHandle.createWritable(); target = new lib.FileSystemWritableFileStreamTarget(writable); }
       else target = new lib.ArrayBufferTarget();
@@ -326,7 +339,10 @@
         abort(signal); if (failure) throw failure; var time = k / fps;
         for (var j = 0; j < shots.length; j++) {
           var shot = shots[j], end = shot.end + (j === shots.length - 1 ? 0 : (shot.fade || 0));
-          if (shot.start <= time + 1 / fps && end > time && !attempted[shot.id]) { attempted[shot.id] = true; try { images[shot.id] = await picture(shot, signal); } catch (e) { abort(signal); } }
+          if (shot.start <= time + 1 / fps && end > time && !attempted[shot.id]) { attempted[shot.id] = true;
+            for (var go = 0; go < 2 && !images[shot.id]; go++) try { images[shot.id] = await picture(shot, signal); } catch (e) { abort(signal); }
+            if (!images[shot.id] || (shot.clip && shot.clip.url && !isFilm(images[shot.id]))) missing++;
+          }
           if (end <= time && images[shot.id]) { images[shot.id].close(); delete images[shot.id]; }
           if (isFilm(images[shot.id])) { var spot = filmAt(images[shot.id], shot, time, j === shots.length - 1); if (spot.shown) await seekFilm(images[shot.id], spot.at, signal); }
         }
@@ -337,7 +353,7 @@
       }
       report("finishing", 0); await enc.flush(); abort(signal); if (failure) throw failure; muxer.finalize();
       if (writable) await writable.close(); finalized = true; report("finishing", 1);
-      return { blob: writable ? undefined : new Blob([target.buffer], { type: "video/mp4" }), savedToFile: !!writable, width: vc.width, height: vc.height, codec: vc.codec, audioCodec: ac.codec };
+      return { blob: writable ? undefined : new Blob([target.buffer], { type: "video/mp4" }), savedToFile: !!writable, width: vc.width, height: vc.height, codec: vc.codec, audioCodec: ac.codec, missing: missing };
     } finally {
       if (enc && enc.state !== "closed") enc.close(); Object.keys(images).forEach(function (id) { images[id].close(); });
       if (writable && !finalized) { try { await writable.abort(); } catch (_) { /* not available here */ } }
@@ -346,35 +362,50 @@
   // Owner, 26 December 2026: "why 0 videos in my beezilla history then?" The pieces of a book were in the Library and
   // the finished film was not: it only existed while somebody watched it. So the page that is open when a book is
   // finished makes the film (or the audiobook's one sound file) and puts it in the Library, once for each version.
-  var LIBRARY_BYTES = 24 * 1024 * 1024, KEEP_SECONDS = 180, keeping = {};
+  var LIBRARY_BYTES = 24 * 1024 * 1024, KEEP_SECONDS = 180, keeping = {}, line = Promise.resolve();
   function versionOf(t) {
     var text = JSON.stringify([t.shots, t.voice, t.music, t.duration, window.BeeZillaMotion && window.BeeZillaMotion.FACE_SPEED]), h = 5381;
     for (var i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
     return "v1-" + h.toString(36) + "-" + text.length.toString(36);
   }
-  /** Resolves to "kept" when it was put there now, "there" when it already was, "" when this one can't be. */
-  async function keep(book, t, say) {
-    if (!book || !t || !t.complete || book.status !== "done" || !duration(t) || duration(t) > KEEP_SECONDS) return "";
-    var version = versionOf(t), sound = book.format === "audiobook";
-    if (book.film && book.film.version === version) return "there";
+  /** Is this book's film put in the Library by itself? Not a long one: the Library takes 25 MB a file. */
+  function keeps(t) { return !!t && !!t.complete && duration(t) > 0 && duration(t) <= KEEP_SECONDS; }
+  /** Resolves to "kept" when it was put there now, "there" when it already was, "" when this one can't be. One film at a time. */
+  function keep(book, t, say) {
+    if (!book || !keeps(t) || book.status !== "done") return Promise.resolve("");
+    var version = versionOf(t), mark = "bz_film_" + book.id + "_" + version;
+    if (book.film && book.film.version === version) return Promise.resolve("there");
     if (keeping[book.id]) return keeping[book.id];
-    var work = async function () {
-      var made = sound ? await exportAudio(t, {}) : await exportMp4(t, { maxBytes: LIBRARY_BYTES, onProgress: function (p) { if (say) say("Putting the finished video in your Library… " + (p.phase === "pictures" ? Math.round(p.done * 100) + "%" : "")); } });
-      if (!made.blob || made.blob.size > LIBRARY_BYTES) return "";
-      var name = filename(t) + (sound ? made.type === "audio/mp4" ? ".m4a" : ".wav" : ".mp4");
-      var r = await fetch("/api/buzzy/assets", { method: "POST", credentials: "same-origin", body: made.blob,
-        headers: { "content-type": sound ? made.type : "video/mp4", "x-bz-path": encodeName("Finished books/" + name), "x-bz-note": sound ? "The finished audiobook" : "The finished video of the book" } });
-      var j = await r.json().catch(function () { return {}; });
-      if (!r.ok || !j.id) return "";
-      var noted = await fetch("/api/buzzy/video-books/" + encodeURIComponent(book.id), { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "film", asset: j.id, version: version }) });
-      return noted.ok ? "kept" : "";
+    try { if (localStorage.getItem(mark)) return Promise.resolve(""); } catch (_) { /* storage blocked */ }
+    var alone = function () {
+      return navigator.locks && navigator.locks.request ? navigator.locks.request("bz-film", {}, function () { return make(book, t, version, mark, say); }) : make(book, t, version, mark, say);
     };
-    // One page at a time, when the same book is open twice.
-    var once = navigator.locks && navigator.locks.request ? navigator.locks.request("bz-film-" + book.id, { ifAvailable: true }, function (lock) { return lock ? work() : ""; }) : work();
-    keeping[book.id] = Promise.resolve(once).catch(function () { return ""; });
-    var out = await keeping[book.id];
-    if (out !== "kept") delete keeping[book.id]; else { delete keeping[book.id]; book.film = { version: version }; }
-    return out;
+    var out = keeping[book.id] = line.then(alone).catch(function () { return ""; });
+    line = out;
+    return out.then(function (how) {
+      delete keeping[book.id];
+      if (how) book.film = { version: version };
+      return how;
+    });
+  }
+  async function make(book, t, version, mark, say) {
+    var sound = book.format === "audiobook", api = "/api/buzzy/video-books/" + encodeURIComponent(book.id);
+    // Another tab may have made it while this one waited.
+    var now = await fetch(api, { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : {}; });
+    if (!now.book || now.book.status !== "done") return "";
+    if (now.book.film && now.book.film.version === version) return "there";
+    var made = null, tell = function (p) { if (say) say("Putting the finished video in your Library… " + (p.phase === "pictures" ? Math.round(p.done * 100) + "%" : "")); };
+    for (var room = LIBRARY_BYTES; room > LIBRARY_BYTES / 2 && (!made || made.blob.size > LIBRARY_BYTES); room *= 0.7) made = sound ? await exportAudio(t, {}) : await exportMp4(t, { maxBytes: room, onProgress: tell });
+    // A film with a picture missing is not the finished one: the next visit tries again.
+    if (!made.blob || made.missing) return "";
+    if (made.blob.size > LIBRARY_BYTES) { try { localStorage.setItem(mark, "too big"); } catch (_) { /* storage blocked */ } return ""; }
+    var name = filename(t) + (sound ? made.type === "audio/mp4" ? ".m4a" : ".wav" : ".mp4");
+    var r = await fetch("/api/buzzy/assets", { method: "POST", credentials: "same-origin", body: made.blob,
+      headers: { "content-type": sound ? made.type : "video/mp4", "x-bz-path": encodeName("Finished books/" + name), "x-bz-note": sound ? "The finished audiobook" : "The finished video of the book" } });
+    var j = await r.json().catch(function () { return {}; });
+    if (!r.ok || !j.id) return "";
+    var noted = await fetch(api, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "film", asset: j.id, version: version }) });
+    return noted.ok ? "kept" : "";
   }
   // A header takes plain letters only.
   function encodeName(name) { return name.normalize("NFKD").replace(/[\u2010-\u2015]/g, "-").replace(/[^\x20-\x7e]/g, "").replace(/\s+/g, " ").trim(); }
@@ -500,5 +531,5 @@
     }
     return { play: play, pause: pause, seek: seek, refresh: refresh, setAudioOnly: setAudioOnly, destroy: function () { pause(); destroyed = true; Object.keys(images).forEach(function (id) { images[id].close(); }); if (audio) audio.close(); wrapper.remove(); }, get time() { return now(); }, get playing() { return playing; } };
   }
-  window.BeeZillaVideoBook = { mount: mount, load: load, vtt: vtt, drawFrame: drawFrame, exportAudio: exportAudio, exportMp4: exportMp4, keep: keep, versionOf: versionOf, bitrateFor: bitrateFor, filename: filename, levelled: levelled, audioEncoderFor: audioEncoderFor };
+  window.BeeZillaVideoBook = { mount: mount, load: load, vtt: vtt, drawFrame: drawFrame, exportAudio: exportAudio, exportMp4: exportMp4, keep: keep, keeps: keeps, versionOf: versionOf, bitrateFor: bitrateFor, filename: filename, levelled: levelled, audioEncoderFor: audioEncoderFor };
 })();

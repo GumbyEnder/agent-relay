@@ -1987,7 +1987,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       fwFilmsTried = true;
       try {
         const r = await fetch("/api/buzzy/video-books", { credentials: "same-origin", headers: { Accept: "application/json" } });
-        const books = r.ok ? ((await r.json()).books || []).filter((b) => b.status === "done" && !b.film).slice(0, 3) : [];
+        const books = r.ok ? ((await r.json()).books || []).filter((b) => b.status === "done" && !b.film && b.madeSeconds > 0 && b.madeSeconds <= 175).slice(0, 3) : [];
         if (!books.length) return;
         for (const src of ["/buzzy/videobook-motion.js", "/buzzy/videobook.js"]) {
           await new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
