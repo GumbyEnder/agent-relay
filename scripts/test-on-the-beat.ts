@@ -64,10 +64,10 @@ test("counting: an order starts it, and talk about counting doesn't", () => {
   for (const m of ["Can you count to ten?", "Could you count to twenty for me?", "Hey BeeZilla, count to thirty", "Let's count to 20 together", "I want you to count to thirty", "I'd like you to count down from ten", "Can you help me count to ten?", "Start counting to 60",
     "Will you count to 10 with me?", "Would you mind counting to ten?", "I'm nervous. Count to ten for me.", "Count with me to ten", "Count to ten, slowly, out loud", "Count me down from ten", "count to twenty while I stretch", "Count to ten in English please",
     "yeah count to ten", "sure count to ten", "yes count to 10 please", "thanks, count to 10", "alright count to ten", "Good morning, count to ten please", "count to 10 backwards", "count to 10 quickly", "count to 10 twice",
-    "One more thing: count to 20 for me", "Can you count to ten without writing the numbers?", "Count to 30 for my plank"]) assert.equal(beatAsk(m)?.kind, "count", m);
+    "One more thing: count to 20 for me", "Can you count to ten without writing the numbers?"]) assert.equal(beatAsk(m)?.kind, "count", m);
   for (const m of ["Why do kids count to 10?", "how do i count to 10 in japanese", "Can you count to 10 in French?", "I count to ten when I'm angry", "My son can count to 20", "Do you know how to count to ten?", "Is it good to count to 10 when you're mad?", "Who can count to 60 the fastest?",
     "When I count to three, jump", "Let me count to ten", "Can you teach me to count to ten in German", "Count to ten in Japanese", "Count to ten, in French please", "Count to 20 by twos", "Count to 30 in fives", "Count to ten like a pirate", "Count to 20 but only the even numbers",
-    "I learned to count to ten in school", "Count to 10 people and stop", "Can dogs count to 5?", "Make a program that can count to 10", "Should I count to ten when I'm angry?", "How long does it take to count to 60?", "She told me to count to ten", "Some people count to ten"]) {
+    "I learned to count to ten in school", "Count to 10 people and stop", "Count to 10 in my spreadsheet column", "Can you count from 1 to 10 how good this is?", "Can dogs count to 5?", "Make a program that can count to 10", "Should I count to ten when I'm angry?", "How long does it take to count to 60?", "She told me to count to ten", "Some people count to ten"]) {
     assert.equal(beatAsk(m), null, m);
     assert.equal(beatAfter(m), null, m);
   }
@@ -80,6 +80,8 @@ test("an order has its verb right before the name: work that only mentions breat
     "Start a box breathing group on Tuesdays", "Run ads for my box breathing class", "Take box breathing off the board", "Help me teach box breathing to kids", "Help me name my box breathing class", "Change the title to box breathing please", "Give me a quote for a box breathing retreat",
     "Lead a box breathing workshop for my team", "Now fix the box breathing text", "Please don't say box breathing", "The session was on box breathing", "Give my client box breathing homework", "Ready for the box breathing talk", "Go to the box breathing board",
     "Send box breathing to the printer please", "I want to sell box breathing cushions", "I need box breathing for my client file", "Let's rename box breathing", "Let's talk about box breathing", "Let's plan a box breathing day", "Can we add box breathing now?",
+    "Start box breathing as a new project", "Can you do box breathing for the newsletter instead?", "Can we do box breathing as a topic?", "Use box breathing for the headline please", "Run the box breathing numbers", "Repeat box breathing in every section", "Give me box breathing in Cree",
+    "Let's go with box breathing for the name", "Let's go with box breathing", "Ready for box breathing to go live?", "I like box breathing for the title", "How about box breathing for the title?", "We need box breathing on the website",
     // The same words and numbers about something else.
     "Invoice 478 please", "Take route 478 home", "Start with invoice 478", "The code is 4 7 8, try it again", "What's 4 + 7 + 8? Do it now please", "My shift pattern is 4 4 4 4, can you help me plan my week?", "Can you run 4x4x4x4 for me", "Leave it in for 10 minutes and out for 5, go",
     "Bring the dog in for 5 minutes and out for 10 minutes please", "I'm out for 4 days, count me in for 5 please", "Square breading for the fish, start now", "Try the combat breathing mask from amazon", "Help me breathe new life into my business", "Start the breeding program",
@@ -90,7 +92,7 @@ test("an order has its verb right before the name: work that only mentions breat
     assert.equal(beatAsk(m), null, m);
     assert.equal(beatAfter(m), null, m);
   }
-  for (const m of ["Start a box breathing timer", "Give me four rounds of box breathing", "Take me through box breathing", "Help me with box breathing", "I need some box breathing right now", "Time for box breathing", "Ready for box breathing", "Lead a box breathing session", "Run a box breathing session for me",
+  for (const m of ["Start a box breathing timer", "Give me four rounds of box breathing", "Take me through box breathing", "Help me with box breathing", "I need some box breathing right now", "Time for box breathing", "Ready for box breathing", "Lead a box breathing session", "Do box breathing to calm down",
     "Do the box breathing thing", "Can you talk me through box breathing?", "Coach me through box breathing", "Box breathing whenever you're ready", "How about some box breathing?", "Maybe box breathing", "Guide me through box breeding", "I'm so stressed can you do box breathing",
     "Do box breathing with me before my dentist appointment", "hey can you guide me through some box breathing real quick", "Can you walk my kids through box breathing?", "ongoing box breathing until I say stop", "voice guided box breathing please", "Hi there, box breathing?",
     "Can u do box breathing with me pls", "guide me through box breathing exercises", "guide me through box breathing quickly", "yeah do box breathing with me", "Lead the class through box breathing", "Use your voice to guide me through box breathing", "Let's continue box breathing", "Do box breathing until I fall asleep", "I'd love for you to guide me through box breathing", "restart box breathing"]) assert.equal(shape(beatAsk(m)), BOX, m);
@@ -232,7 +234,7 @@ test("afterwards: again, and a yes to its own offer", () => {
   assert.equal(beatPromised("Would you like to do box breathing?"), null);
   assert.equal(beatPromised("Box breathing calms the nervous system."), null);
   // Asked for in words the rules don't know: the AI that speaks understands them, and its sentence starts it the way they asked.
-  for (const m of ["Box breathing for two people please", "Show me box breathing with counting", "Say the counts for box breathing out loud", "Rename this board to box breathing please", "My therapist recommends box breathing"]) assert.deepEqual([beatAsk(m), beatAfter(m), beatMentioned(m)], [null, null, true], m);
+  for (const m of ["Box breathing for two people please", "Run a box breathing session for me", "Count to 30 for my plank", "Let's go with box breathing", "Show me box breathing with counting", "Say the counts for box breathing out loud", "Rename this board to box breathing please", "My therapist recommends box breathing"]) assert.deepEqual([beatAsk(m), beatAfter(m), beatMentioned(m)], [null, null, true], m);
   for (const m of ["What's the weather like?", "Invoice 478 please", "No box breathing, please", "I'll do box breathing later", "You can count on me", "Count to ten in French", "Count to twenty by twos"]) assert.equal(beatMentioned(m), false, m);
   assert.match(BEAT_MAYBE, /say only "Let's do box breathing together\."/);
   const asked = beatPromised("Let's do box breathing together.", "Say the counts for box breathing out loud, six rounds, five seconds each")!;

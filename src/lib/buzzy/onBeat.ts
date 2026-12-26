@@ -143,11 +143,13 @@ const LATER = new RegExp(String.raw`\b${AT_A_TIME}(?: |$)`);
 const LATER_FIRST = new RegExp(FIRST + String.raw`(?:but |maybe |not now )*${AT_A_TIME} ?(?:$|(?:please |can you |could you |let's |i want to )*(?:guide|lead|walk|take|coach|do|start|count)\b)`);
 
 // ── Is it an order? ─────────────────────────────────────────────────────────
-// "Rename this board to box breathing please" names it too. An order has its verb right before the name.
+// "Rename this board to box breathing please" names it too. An order has its verb right before the name, and only everyday words
+// around it. Whatever else names it is for the AI that answers to understand (BEAT_MAYBE): better a second later than a count
+// over somebody's work.
 /** Between the verb and the name: "guide me through [four slow rounds of] box breathing". */
 const SOME = String.raw`(?:(?:a|an|the|some|one|another|that|this|my|our|your|few|couple|of|\d+(?:\.\d+)?|rounds?|minutes?|mins?|seconds?|sets?|cycles?|times?|session|exercise|quick|short|little|bit|nice|good|great|slow|slowly|gentle|calm|calming|long|full|more|` +
   String.raw`basic|simple|proper|guided|perfect|real|classic|normal|regular|usual|relaxing|deep|timed|counted|spoken|voice|audio|out loud|ongoing|on going|continuous|non ?stop|endless|easy|just|again|now|please|round|whole|first|daily|something|anything|like|maybe|perhaps|and|then) )*$`;
-const DOING = String.raw`(?:do|doing|restart|count|pace|time|coach|try|trying|start|starting|begin|beginning|practi[cs]e|practi[cs]ing|repeat|continue|resume|play|run|lead|guide|have|use|give (?:me|us)|go (?:with|for|through|into)|(?:start|begin|help|go on|continue) with)`;
+const DOING = String.raw`(?:do|doing|restart|count|pace|time|coach|try|trying|start|starting|begin|beginning|practi[cs]e|practi[cs]ing|continue|resume|play|lead|guide|give (?:me|us)|go through|(?:start|begin|go on|continue) with)`;
 const WHOM = String.raw`(?:me|us|him|her|them|everyone|everybody|(?:my|our|the) \w+)(?: (?:and|with) (?:(?:my|our|the) )?\w+)*`;
 /** "Guide me through", wherever it stands, but not "she can guide me through". */
 const LED = new RegExp(String.raw`(?:^|\byou (?:\w+ )?to |\buse (?:your|the) \w+ to |(?:^| )(?!(?:he|she|it|they|that|which|who|to|will|would|can|could|should|must|may|might|does|did|don't|not) )\S+ )(?:guide|lead|walk|take|coach|talk|run|bring|count|pace|help) ${WHOM} ` +
@@ -172,13 +174,18 @@ function nameIn(t: string, near = false): Named | null {
   const m = EXERCISE.exec(t);
   return m && { from: m.index, to: m.index + m[0].length };
 }
-const everydayAll = (t: string): boolean => t.split(" ").every((w) => !w || w === "?" || everyday(w));
+/** Is every word of it an everyday one? "I had a rough day" and "I'm dying to try it" are. */
+const everydayAll = (t: string): boolean => t.replace(BAD_DAY, "day").replace(/\b(?:sick (?:and tired )?of|sick and tired|dying to)\b/g, " ").split(" ").every((w) => !w || w === "?" || everyday(w));
 function ordered(t: string, near: boolean): boolean {
   const n = nameIn(t, near);
   if (!n) return ANY_BREATHING.test(t) || (!!spelledOut(t) && (LEAD_US.test(t) || everydayAll(t)));
   const before = t.slice(0, n.from), next = t.slice(n.to).trim().split(" ")[0]!;
   if (next && next !== "?" && !AFTER_NAME.has(next) && !onlyNamed(next) && !onlyAgain(next)) return false;
-  return LED.test(before) || ASKED.test(before) || (/\b(?:with (?:me|us)|together)\b/.test(t.slice(n.to)) && everydayAll(before) && new RegExp(String.raw`\b${DOING} ${SOME}`).test(before)) || (WISHED.test(before) && everydayAll(t));
+  if (LED.test(before)) return true;
+  const after = t.slice(n.to), withThem = /\b(?:with (?:me|us)|together)\b/.test(after);
+  if (withThem && everydayAll(before) && new RegExp(String.raw`\b${DOING} ${SOME}`).test(before)) return true;
+  // "Ready for box breathing to go live?"
+  return (ASKED.test(before) || WISHED.test(before)) && everydayAll(t) && !/^ to (?:go|be|get|have|the|my|our|a)\b/.test(after);
 }
 
 const STOP_TALK = /\b(?:don't|do not|stop|without|no more|no|not|instead of) (?:the |doing |do |counting |any )*(?:box|breath|count)/;
@@ -266,15 +273,12 @@ const COUNT_ELSE = new RegExp(String.raw`\b(?:in|en|to) (?:\w+ )?(?:languages?|a
   String.raw`hebrew|hindi|urdu|punjabi|bengali|tamil|telugu|gujarati|marathi|nepali|persian|farsi|pashto|vietnamese|thai|lao|khmer|malay|indonesian|tagalog|filipino|swahili|zulu|xhosa|yoruba|igbo|hausa|somali|amharic|latin|irish|gaelic|welsh|scottish|cree|ojibwe|navajo|hawaiian|maori|samoan|` +
   String.raw`hungarian|romanian|bulgarian|serbian|croatian|bosnian|slovenian|albanian|lithuanian|latvian|estonian|georgian|armenian|mongolian|tibetan|basque|catalan|esperanto|klingon|elvish|binary|hex|hexadecimal|octal|decimal|roman numerals?|morse(?: code)?|sign language|asl)\b|` +
   String.raw`\b(?:by|in) (?:\d+'?s|twos|threes|fours|fives|sixes|sevens|eights|nines|tens|evens|odds|halves|steps)\b|\bby \d+\b|\b(?:odd|even|prime) (?:numbers?|ones)\b|\b(?:skip\w*|except|every (?:other|2|3|second|third)|multiples?|sheep|whisper\w*|shout\w*|yell\w*|sing(?:ing)?|rap(?:ping)?|spell\w*|funny|silly|accent)\b|` +
-  String.raw`\blike an? \w+`);
+  String.raw`\blike an? \w+|\bhow (?:good|bad|well|many|much|often|long|far|big)\b`);
 function counting(t: string): BeatPlan | null {
   // "Count me down from 10", "count to twenty with me", "count out 30 seconds". Never "count the words" or "count on me".
   const m = /\bcount(?:ing)?\b(?: (?:me|with me|for me|us|out|loud|aloud|slowly|quickly|up|down|back|backwards?|off|it|a|the|please|numbers?|seconds?))*(?: (from) (\d+)(?: (?:down |up )?to (\d+))?| (?:to|till|until|up to) (\d+)| (\d+) seconds?\b)/.exec(t);
   // "Count to three, then tell me a joke" is more than a count.
   if (!m || /\bthen\b/.test(t)) return null;
-  // "Count to 10 people" is about the people.
-  const next = t.slice(m.index + m[0].length).trim().split(" ")[0];
-  if (next && !everyday(next)) return null;
   const downward = /\bcount(?:ing)?\b.{0,24}\b(?:down|backwards?)\b/.test(t);
   let from = m[1] ? Number(m[2]) : downward ? Number(m[4] ?? m[5]) : 1;
   let to = m[1] ? (m[3] !== undefined ? Number(m[3]) : downward ? 1 : NaN) : downward ? 1 : Number(m[4] ?? m[5]);
@@ -324,7 +328,7 @@ function planFor(t: string, now: BeatNow | null, sure = false, said = [t]): Beat
   const made = (MADE.test(t) || TOLD.test(t)) && !/\b(?:guide|lead|walk|coach) (?:me|us)\b/.test(t);
   if (STOP_TALK.test(t)) return null;
   const count = made ? null : counting(t);
-  if (count && !new RegExp(BREATHING).test(t)) return sure || (said.some((p) => COUNT_ORDER.test(p) && !!counting(p)) && !COUNT_ELSE.test(t)) ? count : null;
+  if (count && !new RegExp(BREATHING).test(t)) return sure || (said.some((p) => COUNT_ORDER.test(p) && everydayAll(p) && !!counting(p)) && !COUNT_ELSE.test(t)) ? count : null;
   const own = spelledOut(t);
   const near = sure || !!now?.on, pattern = nameIn(t, near)?.pattern;
   const named = !!pattern || ANY_BREATHING.test(t);
@@ -415,7 +419,7 @@ export function beatAsk(message: string, opts: { now?: BeatNow | null; lastReply
  * the bus". No list tells these apart, so an AI is asked before a count starts (beatCare.ts), which takes half a second.
  */
 export const beatDoubt = (message: string): boolean =>
-  message.length > 800 || NOT_RIGHT.test(plain(message)) || !plain(message).replace(BAD_DAY, "day").replace(/\b(?:sick (?:and tired )?of|sick and tired|dying to)\b/g, " ").split(" ").every((w) => !w || everyday(w));
+  message.length > 800 || NOT_RIGHT.test(plain(message)) || !everydayAll(plain(message));
 const everyday = (w: string): boolean => EVERYDAY.has(w) || ORDERS.has(w) || YES_WORDS.has(w) || HARMLESS.has(w) || onlyNamed(w) || onlyAgain(w);
 /** "I had a rough day", "my day was awful": everyday. "I feel rough" isn't. */
 const BAD_DAY = /\b(?:hard|rough|tough|bad|awful|terrible|horrible|crazy) (?:days?|night|week|morning|evening|month|year|time)\b|\b(?:day|night|week|morning) (?:was|is|has been) (?:\w+ )?(?:hard|rough|tough|bad|awful|terrible|horrible|crazy)\b/g;
@@ -424,7 +428,7 @@ const NOT_RIGHT = /\b(?:not|don't|can't|cannot|never|isn't|doesn't|no longer) (?
 const HARMLESS = new Set(("test tests push pushing pass passes everybody everyone us them him her his she he they who what's what does doing done tell when it's over joke something someone anything nothing maybe also even actually basically literally honestly guess think know hope " +
   "how about big huge small just some quiet peace peaceful rested prepared tomorrow presentation meetings test mind thoughts breathe breath breathing patterns pattern style way kind sort type version technique method classic normal regular usual standard simple easy proper real live aloud loudly quietly counted counts numbers number seconds " +
   "ask asked said say says speak speaking talk talking listen hear music sound screen write written writing them alone everything thing things stuff bit lot really quick while longer shorter next first second third today's moment ease settle ground center centre reset recharge refresh break " +
-  "without wait waiting backwards backward quickly twice hello howdy thanks cheers sorry excuse beautiful sweet buddy friend man dude bro mate dear there where at least most max minimum maximum both sides side each every tense")
+  "timer counter play english son daughter wife husband mom mum dad partner family sister brother without fall falling stretch stretching wait waiting backwards backward quickly twice hello howdy thanks cheers sorry excuse beautiful sweet buddy friend man dude bro mate dear there where at least most max minimum maximum both sides side each every tense")
   .split(" "));
 /** Frightened, and nothing else that is strange: "I'm scared, box breathing please", not "I'm scared, my lips are blue". */
 export const onlyScared = (message: string): boolean => scared(message) && !/\bheart\b/i.test(message) && !beatDoubt(plain(message).replace(new RegExp(SCARED.source, "g"), " "));
@@ -496,7 +500,7 @@ export function beatAfterNote(plan: BeatPlan | null | undefined, message = ""): 
     : "They also ask for the counting to be different. You don't do that part: it is done the moment your answer ends. ") +
     "Your part is only the rest of what they say. Answer that in one or two short sentences and stop. Never say \"let's begin\", \"inhale\", \"hold\" or \"exhale\", and don't mention that you leave the breathing out.";
 }
-/** Told to the AI that speaks when they name it in words the rules above don't know: it understands them, and its own sentence starts the count. (Tried with the voice model itself, 26 December 2026: 19 of 20.) */
+/** Told to the AI when they name it in words the rules above don't know: it understands them, and its own sentence starts the count. (Tried with the voice model itself, 26 December 2026: 19 of 20.) */
 export const BEAT_MAYBE = "They mention a breathing exercise or counting. Which is it? If they want you to lead them through it out loud, right now, say only \"Let's do box breathing together.\" " +
   "(with the name they gave it, or \"Let's count to ten together.\") and stop there: the counting starts by itself right after. " +
   "If it is a question about it, advice, or work with it (a name, a text, a plan, something for other people), answer that and never say that sentence.";

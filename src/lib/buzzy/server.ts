@@ -948,10 +948,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         console.warn("[buzzy/turn-trace] start failed:", err instanceof Error ? err.message : err);
       }
       try {
-        const next: { count?: () => Promise<void> } = {};
+        const next: Next = {};
         // While it counts, whatever they say is heard with one more ear: somebody who isn't well is not counted for any longer.
         const over = req.onBeat && req.beatNow?.on ? mayBreathe(req).then((fine) => { if (!(fine ?? !mayBeUnwell(req.message))) req.onBeat!({ stop: true }); }) : null;
         const res = await chatLoopTurn(req, trace, next);
+        // Asked in writing in words the rules don't know: BeeZilla's answer says that it starts, so it does.
+        const promised = next.maybe && !next.count && res.ok && !res.cut ? beatPromised(res.reply, req.message) : null;
+        if (promised) next.count = countNext(req, promised, Promise.resolve(true));
         if (next.count && res.ok && !res.cut) await next.count();
         await over;
         if (req.beatNow?.on && beatEnds(res.reply)) req.onBeat?.({ stop: true });
@@ -1012,8 +1015,9 @@ function noCount(req: ChatRequest, err: unknown): void {
   req.onBeat!({ failed: true });
 }
 
-/** `next`: what this turn leads into once its answer has ended (countNext). */
-async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: { count?: () => Promise<void> } = {}): Promise<ChatResponse> {
+/** What a turn leads into once its answer has ended: a count (countNext), or `maybe` one, when the written answer announces it. */
+interface Next { count?: () => Promise<void>; maybe?: boolean }
+async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: Next = {}): Promise<ChatResponse> {
   const { userId, jobId, sessionId, message, model, jobContext, companyName, companyFacts } = req;
   const surface: "text" | "voice" = req.surface === "voice" ? "voice" : "text";
   // CR-65 (#743): the person's own request. When it fires they have left the page,
@@ -1241,8 +1245,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: { count?: 
   // Somebody who is only frightened hears a kind word at once, while the question is still out.
   const breathing = askedAfter && ((onlyScared(message) && !justBefore.some(toldOfThem)) || (await may)) ? askedAfter : null;
   if (breathing) next.count = countNext(req, breathing, may!);
-  // Named in words the rules don't know: the voice that answers decides, and says that it starts.
-  const maybe = !!req.onBeat && surface === "voice" && !may && !req.beatNow?.on && !unwell(message) && beatMentioned(message) && (await mayStart(req, justBefore));
+  // Named in words the rules don't know: the AI that answers decides, and says that it starts.
+  const maybe = !!req.onBeat && voiceAvailable() && !may && !req.beatNow?.on && !unwell(message) && beatMentioned(message) && (await mayStart(req, justBefore));
+  next.maybe = maybe && surface !== "voice";
   if (beat) {
     const speech = surface === "voice" ? req.speech : undefined;
     await sql`
@@ -3971,7 +3976,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: { count?: 
   }
   if (req.live) afterNotes.push(liveVoiceNote(req.live.heard));
   const ill = unwell(message) ? UNWELL_NOTE : "";
-  if (req.onBeat && (surface === "voice" || breathing || notCounted || req.beatNow || ill)) {
+  if (req.onBeat && (surface === "voice" || breathing || maybe || notCounted || req.beatNow || ill)) {
     afterNotes.push([beatNote(req.beatNow), beatAfterNote(breathing, message), maybe ? BEAT_MAYBE : "", notCounted ? ((await mayBreathe(req)) === false ? BEAT_CARE : BEAT_UNSURE) : "", ill, surface === "voice" ? NEVER_COUNT_YOURSELF : ""].filter(Boolean).join("\n"));
   }
   if (afterNotes.length) messages.push({ role: "system", content: afterNotes.join("\n\n") });

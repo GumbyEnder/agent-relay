@@ -93,8 +93,9 @@ of at once instead of waiting for a pause, so "stop" is heard in the middle of i
 
 An order has its verb right before the name ("guide me through", "can you do", "let's try"), or it is the name and everyday
 words (`ordered`). "Rename this board to box breathing please" is a job, and "invoice 478" is an invoice. No list knows every way
-to ask, so when it is named in any other words out loud, the AI that answers decides: for an order it says "Let's do box
-breathing together." and that sentence starts it (`BEAT_MAYBE`, `beatPromised`).
+to ask, so when it is named in any other words, the AI that answers decides, spoken or written: for an order it says "Let's do
+box breathing together." and that sentence starts it (`BEAT_MAYBE`, `beatPromised`). Better a second later than a count over
+somebody's work.
 
 "What is box breathing?", "write a box breathing script", "I'll do some box breathing later", "why do kids count to ten?" and
 "count to ten in French" are ordinary turns.

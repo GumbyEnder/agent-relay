@@ -128,7 +128,12 @@ const provider = createServer((req, res) => {
       await sleep(300);
       return json({ choices: [{ message: { content: /lips are blue|pregnant|dizzy/.test(said) ? "BETTERNOT" : "FINE" }, finish_reason: "stop" }] });
     }
-    json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] });
+    // A written answer.
+    const content = /They mention a breathing exercise/.test(JSON.stringify(body.messages)) ? "Let's do box breathing together." : "{}";
+    if (!body.stream || content === "{}") return json({ choices: [{ message: { content }, finish_reason: "stop" }] });
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    for (const choice of [{ delta: { content } }, { delta: {}, finish_reason: "stop" }]) res.write(`data: ${JSON.stringify({ choices: [choice] })}\n\n`);
+    res.end("data: [DONE]\n\n");
   });
 });
 
@@ -434,6 +439,12 @@ async function otherWays(cookie) {
   await over("silence for somebody who writes that they are not well");
   await until("BeeZilla to be asked", () => p.turns > before, 6000);
   ok("“i dont feel well” in writing ends it, and BeeZilla answers");
+  // In words no rule knows, BeeZilla's written answer says that it starts, and so it does.
+  await p.evaluate(() => document.getElementById("newChatBtn")?.click());
+  await until("the composer", () => p.locator("#chatInput").isEnabled());
+  await write("box breathing for two people please");
+  await beating("the count BeeZilla's written answer announced");
+  ok("asked in writing in words no rule knows, BeeZilla's answer starts it");
   ok("“again” is the same once more, and a new conversation starts in silence");
   assert.deepEqual(p.errors, []);
   await p.context().close();
