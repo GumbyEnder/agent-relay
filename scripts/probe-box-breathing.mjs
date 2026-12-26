@@ -91,6 +91,11 @@ function spoken(system, text) {
 }
 
 const seen = { asr: [], voice: [], care: [] };
+// Three pages talk to it side by side, so its newest request may be another page's (26 December: it was): look for the words of the turn.
+/** All that the voice model was given when it answered these words; nothing yet is "". */
+const givenFor = (words) => seen.voice.findLast((v) => !v.read && String(v.messages.filter((m) => m.role === "user").at(-1)?.content).includes(words))?.messages.map((m) => m.content).join("\n") ?? "";
+/** What the small AI was asked about these words. */
+const caredFor = (words) => seen.care.findLast((said) => said.includes(words)) ?? "";
 const REPLY = "Three so far. You are doing well.";
 const provider = createServer((req, res) => {
   let raw = "";
@@ -466,7 +471,7 @@ async function changes(cookie) {
   await until("the answer", async () => (await p.live())?.playing, 8000);
   await until("the count to go quiet", async () => (await p.beat())?.covered, 2000);
   await until("the answer to end", async () => !(await p.live())?.playing, 12000);
-  const note = seen.voice.find((v) => !v.read)?.messages.map((m) => m.content).join("\n") ?? "";
+  const note = givenFor("How many rounds have we done?");
   const back = (await p.beat()).seconds;
   await at(back + 5.5); await p.say("Slower.", 600);
   await until("a slower beat", async () => Math.abs((await p.beat()).beat - 1.2) < 1e-6, 5000);
@@ -505,11 +510,10 @@ async function changes(cookie) {
   }
   assert.doesNotMatch(await p.evaluate(() => [...document.querySelectorAll("#chatMessages .bubble:not(.me)")].map((b) => b.innerText).filter((t) => !/so far/.test(t)).join("\n")), COUNT_WRITTEN);
   // Asked for together with something else: that is answered first, and then it starts by itself.
-  const answers = () => seen.voice.filter((v) => !v.read);
   await p.say("Tell me what box breathing does, then guide me through it.");
   await until("the answer first", async () => (await p.live())?.playing, 10000);
   assert.equal(await p.beat(), null, "first the answer");
-  assert.match(answers().at(-1).messages.map((m) => m.content).join("\n"), /They also ask for box breathing\. You don't do that part/);
+  assert.match(givenFor("Tell me what box breathing does"), /They also ask for box breathing\. You don't do that part/);
   await until("the count after the answer", async () => (await p.beat())?.count >= 0, 20000);
   ok("“tell me what it does, then guide me through it” is answered, and then it counts");
   // Not well, in words that are on no list: an AI hears it, the count ends, and BeeZilla answers.
@@ -520,10 +524,9 @@ async function changes(cookie) {
   await sleep(1500);
   assert.equal(await p.beat(), null, "and it does not come back");
   // The same before it starts: pregnant is answered, on the bus is counted for.
-  const had2 = answers().length;
   await p.say("I'm pregnant, guide me through box breathing.");
-  await until("an answer instead of a count", () => answers().length > had2, 12000);
-  assert.match(answers().at(-1).messages.map((m) => m.content).join("\n"), /unwise for them right now/);
+  await until("an answer instead of a count", () => givenFor("I'm pregnant"), 12000);
+  assert.match(givenFor("I'm pregnant"), /unwise for them right now/);
   await until("that answer to end", async () => !(await p.live())?.playing, 12000);
   assert.equal(await p.beat(), null);
   ok("somebody unwell in words that are on no list is answered, before a count and in the middle of one");
@@ -531,14 +534,13 @@ async function changes(cookie) {
   await p.evaluate(() => document.getElementById("newChatBtn")?.click());
   await sleep(2500); await p.say("I'm on the bus, guide me through box breathing.");
   await until("the count on the bus", async () => (await p.beat())?.count >= 2, 20000);
-  assert.match(seen.care.at(-1), /^I'm on the bus/, "asked about first, and nothing from before");
+  assert.match(caredFor("on the bus"), /^I'm on the bus/, "asked about first, and nothing from before");
   // Counting along, and then enough.
   await p.say("Three, four, stop.", 600);
   await until("the count to end", async () => !(await p.beat()), 6000);
   // Somebody who isn't well is answered, and nothing is counted for them.
-  const had = answers().length;
   await sleep(1500); await p.say("I'm dizzy. Count to ten for me.");
-  await until("an answer for somebody dizzy", () => answers().length > had, 10000);
+  await until("an answer for somebody dizzy", () => givenFor("I'm dizzy"), 10000);
   await sleep(4000);
   assert.equal(await p.beat(), null, "no count for somebody who is dizzy");
   ok("“three, four, stop” stops it, and somebody dizzy is answered instead of counted for");
@@ -546,11 +548,10 @@ async function changes(cookie) {
   const quiet = () => until("that answer to end", async () => !(await p.live())?.playing && !(await p.live())?.busy, 15000);
   const offer = async () => { await quiet(); await sleep(800); await p.say("I'm so tense."); await until("the offer", async () => (await p.live())?.playing, 12000); await quiet(); await sleep(800); };
   await offer();
-  const had3 = answers().length;
   await p.say("Yes please.");
-  await until("an answer to the yes", () => answers().length > had3, 12000);
-  assert.match(seen.care.at(-1), /^Earlier: I'm dizzy/);
-  assert.match(answers().at(-1).messages.map((m) => m.content).join("\n"), /unwise for them right now/);
+  await until("an answer to the yes", () => givenFor("Yes please."), 12000);
+  assert.match(caredFor("Yes please."), /^Earlier: I'm dizzy/);
+  assert.match(givenFor("Yes please."), /unwise for them right now/);
   await quiet();
   assert.equal(await p.beat(), null, "no count for somebody who was dizzy a moment ago");
   ok("a yes to an offer doesn't make “I'm dizzy” a moment before undone");
@@ -565,7 +566,7 @@ async function changes(cookie) {
   await p.evaluate(() => document.getElementById("newChatBtn")?.click());
   await sleep(2500); await p.say("Box breathing for two people please.");
   await until("the count BeeZilla announced", async () => (await p.beat())?.count >= 0, 20000);
-  assert.match(answers().at(-1).messages.map((m) => m.content).join("\n"), /They mention a breathing exercise/);
+  assert.match(givenFor("Box breathing for two people"), /They mention a breathing exercise/);
   ok("asked in words no rule knows, BeeZilla's own answer starts it");
   assert.deepEqual(p.errors, []);
   await p.context().close();
