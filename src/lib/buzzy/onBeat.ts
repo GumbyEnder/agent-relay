@@ -247,8 +247,9 @@ export function beatPromised(reply: string): BeatPlan | null {
   return planFor(t, null, true);
 }
 
-/** What stands in the conversation for a session. No count and no number is ever written. */
-export function beatWritten(plan: BeatPlan): string {
+/** What stands in the conversation for a session. No count and no number is ever written. `live`: the microphone is open. */
+export function beatWritten(plan: BeatPlan, live = true): string {
+  if (!live) return plan.kind === "count" ? "Counting out loud." : `${plan.name}, out loud. It goes on until you stop it.`;
   return plan.kind === "count"
     ? "Counting out loud. Say “stop” any time."
     : `${plan.name}, out loud. Say “stop”, “slower” or “faster” any time.`;

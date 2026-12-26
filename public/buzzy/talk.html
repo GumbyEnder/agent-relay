@@ -7275,7 +7275,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               }
             }
           } else if (ev === "beat") {
-            if (!finalData && current() && myTurn === voice.turnSeq && voice.cutTurn !== myTurn) startBeat(payload);
+            if (!finalData && current() && myTurn === voice.turnSeq && voice.cutTurn !== myTurn) { startBeat(payload); metrics.spoken = metrics.beat = true; }
           } else if (ev === "trace") {
             // The "How it works" box: each step of this turn and each model it calls, as it happens.
             // Once they have moved on, kept for the end of the turn: its own board gets them then.
@@ -7408,7 +7408,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             }
             liveBubble.textContent = liveText;
           } else if (ev === "beat") {
-            if (current()) startBeat(payload);
+            if (current()) { startBeat(payload); metrics.beat = true; }
           } else if (ev === "trace") {
             if (!current()) { if (late) late.push({ trace: payload }); } else if (window.__bzTrace) window.__bzTrace(payload);
           } else if (ev === "flow") {
@@ -9098,7 +9098,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (replyMsg.videoBook && typeof watchTalkVideoBook === "function") watchTalkVideoBook(replyMsg.videoBook, turnSession || chatState.sessionId);
         if (voiceIncomplete) announceChatReply(VOICE_INCOMPLETE_NOTICE + "\n" + data.reply);
         // In Live the reply is heard; a screen reader saying it too would talk over both.
-        else if (!voice.live || !metrics.spoken) announceChatReply(data.reply);
+        // The same for a count: it has begun, and is the answer.
+        else if (!metrics.beat && (!voice.live || !metrics.spoken)) announceChatReply(data.reply);
         if (data.oneMode && data.oneMode.step) metrics.mode = data.oneMode.step;
 
         // Update slots if present
