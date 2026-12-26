@@ -613,7 +613,7 @@ export function approveRest(data: BookData): void {
  * goes into the book's inbox and the worker folds it in at the next step (a model reads it against the
  * plan and says what to change).
  */
-export interface Noted { budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean; chosen?: BookOffer; declined?: boolean; repriced?: boolean; tooLittle?: BookOffer; absent?: BookFormat }
+export interface Noted { budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean; chosen?: BookOffer; declined?: boolean; repriced?: boolean; tooLittle?: BookOffer; absent?: BookFormat; unclear?: boolean }
 
 /** Words said while the price is still open: a pick starts it, a no closes it, a new length prices it again; the rest is kept for when it starts. */
 async function noteOnOffer(sql: Sql, row: BookRow, words: string, open: OpenOffer): Promise<Noted> {
@@ -632,7 +632,9 @@ async function noteOnOffer(sql: Sql, row: BookRow, words: string, open: OpenOffe
     const ways = bookOffers(estimateFormats({ minutes, ...sizing, fixedLength: open.fixedLength }, prices), { pictures: open.ways.some((w) => w.format !== "audiobook"), canMove: open.canMove, wants: open.ways[0]!.format });
     out.tooLittle = { format: pick.less, dollars: pick.dollars };
     if (ways.find((w) => w.format === pick.less)!.dollars <= pick.dollars) { row.data.brief.minutes = minutes; open.ways = ways; out.repriced = true; }
-  } else if (pick && "format" in pick) {
+  } else if (pick && !("format" in pick)) {
+    out.unclear = true;
+  } else if (pick) {
     delete row.data.offer;
     row.data.brief.format = pick.format;
     row.budget_cents = Math.round(pick.dollars * 100);
