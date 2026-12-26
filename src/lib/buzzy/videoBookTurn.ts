@@ -200,7 +200,7 @@ const HOW_IT_STANDS = /\b(?:finished|done|ready|completed?|status|progress|how f
 /** "Is my audiobook finished?", "How far is it?": the record knows; a model guessed, or its true answer was taken for a false claim. */
 export function standingReply(row: BookRow, message: string): string | undefined {
   if (!asksSomething(message) || !HOW_IT_STANDS.test(message) || /\b(?:would|could|if|should)\b|\d/i.test(message)) return undefined;
-  const line = statusLine(row).replace(/ · /g, ", ").replace(/[.]+$/, "");
+  const line = statusLine(row).replace(/\.? · /g, ", ").replace(/[.]+$/, "");
   const title = `"${row.data.brief.title || "Your book"}"`;
   if (row.status === "done") return `${title} is ${line[0]!.toLowerCase()}${line.slice(1)}. Open it from your Idea Board or under Video books.`;
   if (row.status === "running") return `I'm still working on ${title}: ${line[0]!.toLowerCase()}${line.slice(1)}.`;
@@ -241,7 +241,7 @@ function changeReply(applied: { budget?: number; stopped?: boolean; resumed?: bo
     applied.resumed && applied.budget == null && !changed ? `Your ${kind} is going again.` : "",
   ].filter(Boolean);
   if (!lines.length) return undefined;
-  if (!applied.stopped && row.status !== "stopped") lines.push(`Where it stands: ${statusLine(row).replace(/ · /g, ", ").replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()).replace(/[.]+$/, "")}.`);
+  if (!applied.stopped && row.status !== "stopped") lines.push(`Where it stands: ${statusLine(row).replace(/\.? · /g, ", ").replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()).replace(/[.]+$/, "")}.`);
   return lines.join(" ");
 }
 

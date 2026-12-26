@@ -228,6 +228,15 @@ console.log("changes are answered from the record, questions by the model:");
   ok("questions", questions.every(asksSomething), questions.filter((m) => !asksSomething(m)));
 }
 
+// Live, 26 December 2026: a wish for an audiobook after a book's own status drew a picture for $0.14.
+{
+  const { isImageRequest } = await import("../src/lib/buzzy/intent");
+  const status = [{ role: "user", content: "Is my audiobook finished?" }, { role: "assistant", content: `"Ruth" isn't going on by itself right now: 0 of 1 scenes made, Pictures aren't coming through right now, so I've paused before spending more, spent $1.23 of $3.` }];
+  const priced = [{ role: "assistant", content: "I can make it two ways:\nWith pictures, the camera going in and out of the faces: $2.50.\nSound only, no pictures: $0.50." }];
+  ok("talk about a book's pictures is no order for a picture", !isImageRequest("I'd like an audiobook of Jonah someday, but I'm not sure yet.", { history: status }) && !isImageRequest("It is for a friend of the family", { history: status }) && !isImageRequest("It is for a friend of the family", { history: priced }));
+  ok("a scene described after a real picture still is one", isImageRequest("a lighthouse in the storm at night", { history: [{ role: "assistant", content: "Here is your picture of the harbour." }] }) && isImageRequest("draw me a duck", { history: status }));
+}
+
 // Live, 25 December 2026: "Is my audiobook finished?" ordered a new 10-minute book and began to spend.
 console.log("only an order orders a book:");
 {
