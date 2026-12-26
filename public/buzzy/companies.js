@@ -46,6 +46,7 @@
       ".bz-co-form input{font:inherit;padding:0.45rem 0.6rem;border-radius:6px;border:1px solid #333;background:#0A0A0A;color:#fff;min-width:16rem}" +
       ".bz-co-form button,.bz-co-line button,.bz-co-edit button{font:inherit;font-size:0.85rem;padding:0.42rem 0.75rem;border-radius:6px;border:1px solid var(--bz-accent);background:var(--bz-accent);color:var(--bz-accent-ink);font-weight:800;cursor:pointer}" +
       ".bz-co-form button.bz-co-cancel,.bz-co-form button.bz-co-byname,.bz-co-line button.bz-co-quiet,.bz-co-edit button.bz-co-quiet{background:transparent;color:var(--bzag-text, var(--bz-accent))}" +
+      ".bz-co-line button+button{margin-left:0.5rem}" +
       ".bz-co-line button.bz-co-drop{background:transparent;color:#e7b1b1;border-color:#5a3030}" +
       ".bz-co-err{color:#C45B5B;font-size:0.8rem}" +
       ".bz-co-wait{color:#C9CDD2;font-size:0.9rem}" +
@@ -163,22 +164,23 @@
 
   function renderInto(el) {
     var current = active();
-    var html = '<div class="bz-co-bar" role="group" aria-label="Companies">';
+    // While one is being added only that step shows, as in an installer.
+    var html = adding ? "" : '<div class="bz-co-bar" role="group" aria-label="Companies">';
     if (!state.companies.length && !adding) html += '<span class="bz-co-empty">No company yet</span>';
-    state.companies.forEach(function (c) {
+    if (!adding) state.companies.forEach(function (c) {
       var on = c.id === state.activeId;
-      html += '<button type="button" class="bz-co-tab' + (on ? " is-on" : "") + '" aria-pressed="' +
+      html += '<button type="button" data-bz-icon="company" class="bz-co-tab' + (on ? " is-on" : "") + '" aria-pressed="' +
         (on ? "true" : "false") + '" data-co="' + esc(c.id) + '"' +
         (on ? ' title="Current company"' : "") + ">" + esc(c.name) + "</button>";
     });
     if (!adding) html += '<button type="button" class="bz-co-add">Add company</button>';
-    if (current) {
+    if (current && !adding) {
       html += '<span class="bz-co-tools">' +
         '<button type="button" class="bz-co-view' + (cardMode === "view" ? " is-on" : "") + '" data-tool="view">View</button>' +
         '<button type="button" class="bz-co-edit-btn' + (cardMode === "edit" ? " is-on" : "") + '" data-tool="edit">Edit</button>' +
         "</span>";
     }
-    html += "</div>";
+    if (!adding) html += "</div>";
     var said = err ? '<span class="bz-co-err">' + esc(err) + "</span>" : "";
     if (adding && busy) {
       html += '<p class="bz-co-wait">' +
