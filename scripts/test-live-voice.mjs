@@ -22,7 +22,12 @@ function talk(hears, said = "") {
     cut: () => { log.push("cut"); return said.slice(0, 20); },
     said: () => said, asking: () => ending,
     // While it counts: "ask" is for BeeZilla, everything else is done by the page (on-the-beat.js command).
-    counted: (text, early) => { log.push(`${early ? "early" : "counted"}:${text}`); if (/stop\.$/i.test(text)) live.counting(false); return /\?$/.test(text) ? (!early && /slower/i.test(text) ? "both" : "ask") : ""; },
+    // `early` is asked with every answer of the transcriber; once they have finished it is asked again without it.
+    counted: (text, early) => {
+      if (early) log.push(`counted:${text}`); else if (/^(?:wait|hold on|slower)/i.test(text)) log.push(`at the end:${text}`);
+      if (/stop\.$/i.test(text) || (!early && /^(?:wait|hold on)\b[^?]*$/i.test(text))) live.counting(false);
+      return /\?$/.test(text) ? "ask" : early && /^(?:wait|hold on)\b/i.test(text) ? "wait" : "";
+    },
     sounding: () => own,
     paint: (state, caption) => painted.push([state, caption]),
     say: (m) => log.push(`say:${m}`), ended: (why) => log.push(`ended:${why}`),
@@ -285,11 +290,11 @@ await test("BeeZilla answers over the count: talking over that ends the answer, 
   const c = talk(["Wait, what do you mean?", "Stop."], "You have done three rounds so far");
   c.live.counting(true); c.live.playing(true);
   await c.quiet(1200); await c.speak(900); await c.quiet(1000);
-  assert.deepEqual(c.log, ["volume:0.4", "volume:0", "counted:Wait, what do you mean?", "cut", "volume:1", "send:Wait, what do you mean?|heard:You have done three "]);
+  assert.deepEqual(c.log, ["volume:0.4", "volume:0", "counted:Wait, what do you mean?", "cut", "at the end:Wait, what do you mean?", "volume:1", "send:Wait, what do you mean?|heard:You have done three "]);
   assert.equal(c.live.state().counting, true);
   c.live.busy(false); c.live.playing(true);
   await c.quiet(1200); await c.speak(320); await c.quiet(900);
-  assert.deepEqual(c.log.slice(6).filter((l) => !/volume/.test(l)), ["counted:Stop.", "cut"]);
+  assert.deepEqual(c.log.slice(7).filter((l) => !/volume/.test(l)), ["counted:Stop.", "cut"]);
   assert.equal(c.live.state().counting, false);
 });
 
@@ -333,11 +338,52 @@ await test("“stop” is done at once, also by somebody who counts along out lo
   assert.ok(!c.log.some((l) => l.startsWith("send")), `${c.log}`);
 });
 
-await test("“slower, and how many rounds is that?”: slower is done once, also when they go on talking", async () => {
+await test("“slower, and how many rounds is that?”: slower is done once, when they have finished", async () => {
   const c = talk(["Slower, and how many rounds?", "Slower, and how many rounds have we done?"]);
   c.live.counting(true);
   await c.quiet(1000); await c.speak(900); await c.quiet(480); await c.speak(500); await c.quiet(1000);
-  assert.deepEqual(c.log.filter((l) => !/volume/.test(l)), ["counted:Slower, and how many rounds?", "early:Slower, and how many rounds have we done?", "send:Slower, and how many rounds have we done?"]);
+  assert.deepEqual(c.log.filter((l) => !/volume/.test(l)), ["counted:Slower, and how many rounds?", "counted:Slower, and how many rounds have we done?", "at the end:Slower, and how many rounds have we done?", "send:Slower, and how many rounds have we done?"]);
+});
+
+await test("“wait” stops the count when nothing more is said, not when it only begins a question", async () => {
+  const c = talk(["Wait,", "Wait, what's the time?"]);
+  c.live.counting(true);
+  await c.quiet(1000); await c.speak(400); await c.quiet(400); await c.speak(900); await c.quiet(1000);
+  assert.equal(c.live.state().counting, true, `${c.log}`);
+  assert.equal(c.log.at(-1), "send:Wait, what's the time?");
+  const d = talk(["Hold on."]);
+  d.live.counting(true);
+  await d.quiet(1000); await d.speak(500); await d.quiet(480);
+  assert.equal(d.live.state().counting, true, "not yet: they may go on");
+  await d.quiet(480);
+  assert.deepEqual([d.live.state().counting, d.log.some((l) => l.startsWith("send"))], [false, false]);
+});
+
+await test("“okay, stop. Please stop.”: the second half is not a message", async () => {
+  const c = talk(["Okay, stop.", ""]);
+  c.live.counting(true);
+  c.host.counted = (text) => { if (/stop/i.test(text)) { if (c.live.state().counting) c.live.counting(false); return ""; } return "ask"; };
+  await c.quiet(1000); await c.speak(500); await c.quiet(500);
+  assert.equal(c.live.state().counting, false);
+  c.host.transcribe = () => Promise.resolve("Please stop.");
+  await c.speak(500); await c.quiet(1200);
+  assert.ok(!c.log.some((l) => l.startsWith("send")), `${c.log}`);
+  c.host.transcribe = () => Promise.resolve("What's the time?");
+  await c.speak(600); await c.quiet(1200);
+  assert.equal(c.log.at(-1), "send:What's the time?");
+});
+
+await test("somebody counting along turns it down once and not again; the late crumbs of an echo never add up", async () => {
+  const c = talk(Array(30).fill("two, three"), "in two three four hold two three four out two three four");
+  c.live.counting(true);
+  for (let i = 0; i < 6; i++) { await c.quiet(700); await c.speak(600); await c.quiet(700); }
+  assert.equal(c.log.filter((l) => l === "volume:0.4").length, 1, `${c.log}`);
+  // The room gives each count back 60 ms longer than the page expects, and the transcriber takes its time.
+  const d = talk([]);
+  d.live.counting(true);
+  d.host.transcribe = () => new Promise(() => {});
+  for (let i = 0; i < 12; i++) { d.own(true); await d.speak(400, 0.1); d.own(false); await d.speak(80, 0.1); await d.quiet(520); }
+  assert.deepEqual(d.log, []);
 });
 
 await test("a reply over the count that talks about stopping, given back by the room, stops nothing", async () => {

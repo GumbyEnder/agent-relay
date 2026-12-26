@@ -460,6 +460,24 @@ async function changes(cookie) {
     ok("every word follows the one before it");
   }
   assert.doesNotMatch(await p.evaluate(() => [...document.querySelectorAll("#chatMessages .bubble:not(.me)")].map((b) => b.innerText).filter((t) => !/so far/.test(t)).join("\n")), COUNT_WRITTEN);
+  // Asked for together with something else: that is answered first, and then it starts by itself.
+  const answers = () => seen.voice.filter((v) => !v.read);
+  await p.say("Tell me what box breathing does, then guide me through it.");
+  await until("the answer first", async () => (await p.live())?.playing, 10000);
+  assert.equal(await p.beat(), null, "first the answer");
+  assert.match(answers().at(-1).messages.map((m) => m.content).join("\n"), /They also ask for box breathing/);
+  await until("the count after the answer", async () => (await p.beat())?.count >= 0, 20000);
+  ok("“tell me what it does, then guide me through it” is answered, and then it counts");
+  // Counting along, and then enough.
+  await sleep(2500); await p.say("Three, four, stop.", 600);
+  await until("the count to end", async () => !(await p.beat()), 6000);
+  // Somebody who isn't well is answered, and nothing is counted for them.
+  const had = answers().length;
+  await sleep(1500); await p.say("I'm dizzy. Count to ten for me.");
+  await until("an answer for somebody dizzy", () => answers().length > had, 10000);
+  await sleep(4000);
+  assert.equal(await p.beat(), null, "no count for somebody who is dizzy");
+  ok("“three, four, stop” stops it, and somebody dizzy is answered instead of counted for");
   assert.deepEqual(p.errors, []);
   await p.context().close();
 }

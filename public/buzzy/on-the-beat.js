@@ -32,7 +32,7 @@
   /** Words that change nothing about an order. */
   var PLAIN = among("no nope nah ok okay yes yeah yep please now and so but hey hi beezilla bee zilla alright all right well um umm uh uhh oh ah just maybe can could would will you we we're i i'm i'd i'll i've want wanna need like to let's lets let us me " +
     "it this that that's it's there here for the a an my of with very much really actually already then thanks thank have had be is was bit little while moment minute second sec today think time gonna going go do get give make good great enough " +
-    "count counting voice box breathing breath breathe exercise session training practice talking speaking thing everything whole both again more round rounds");
+    "count counting voice box breathing breath breathe exercise session training practice talking speaking thing everything whole both again more round rounds instead only total altogether timer sound noise audio numbers fine okay's");
   /** The count itself: they count along, or its own words come back through the room. */
   var COUNTED = /^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|\d+|in|out|hold(?:ing)?|breath(?:e|es|ing)?|inhal(?:e|ing)|exhal(?:e|ing)|and|to|too|for|rest|box|slowly|through|nose|mouth|deep|deeply|normally)$/;
   /** What people say to themselves while they breathe. */
@@ -41,11 +41,12 @@
   var HUM = /^(?:m+h*m+|m+|h+m+|u+h+|a+h+|o+h+|z+|s+h+)$/;
 
   // Somebody who isn't well: nothing goes on over that. In a question about breathing the softer words mean nothing.
-  var UNWELL = new RegExp("\\b(?:dizz(?:y|iness)|woozy|light ?headed|faint(?:ing|ed)?|(?:pass|black)(?:ing|ed)? out|(?:can't|cannot|can not|couldn't|hard to|trouble|struggling to|hurts to) (?:\\w+ )?(?:breathe|breathing|catch my breath)|" +
-    "(?:can't|cannot|not) get(?:ting)? (?:any |enough )?air|not enough air|(?:short|out) of breath|suffocat\\w+|chok(?:e|ing)|hyperventilat\\w+|inhaler|(?:asthma|heart|panic) attack|panick(?:ing|y)|having a stroke|seizure|numb\\w*|tingl\\w+|" +
+  var UNWELL = new RegExp("\\b(?:dizz(?:y|iness)|woozy|light ?headed|faint(?:ing|ed)?|(?:pass|black)(?:ing|ed)? out|(?:can't|cannot|can not|couldn't|hard(?:er)? to|hard time|trouble|struggling to|hurts to) (?:\\w+ ){0,2}(?:breathe|breathing)|" +
+    "(?:can't|cannot|can not|not) (?:\\w+ ){0,2}(?:catch|get(?:ting)?|take) (?:\\w+ )?(?:breath|air)|not enough air|(?:short|out) of breath|wheez\\w+|suffocat\\w+|chok(?:e|ing)|hyperventilat\\w+|inhaler|(?:asthma|heart|panic|anxiety) attack|panick(?:ing|y)|having a stroke|seizure|numb\\w*|tingl\\w+|" +
+    "dying|gonna die|going to die|shaking|trembling|sweating|collaps\\w+|falling over|cramp\\w*|blurr\\w+|seeing (?:spots|stars|double)|bleeding|happening to me|something(?:'s| is) wrong|wrong with me|too much for me|" +
     "(?:room|everything|everything's|head|head's) (?:is )?spinning|heart (?:is |was |keeps )?(?:racing|pounding|hurts?|beating (?:so |too |really |very )?(?:fast\\w*|hard\\w*))|palpitations|nause\\w+|throw(?:ing)? up|vomit\\w*|emergency|ambulance|call (?:911|for help|a doctor)|" +
-    "(?:i'm|i am) (?:\\w+ )?(?:sick|ill|unwell|scared|frightened|terrified|in pain|shaky|not (?:ok|okay|well))|feel(?:s|ing)? (?:\\w+ ){0,2}(?:sick|ill|unwell|weird|strange|funny|off|bad|awful|terrible|horrible|worse|wrong|weak|shaky|scared)|" +
-    "(?:don't|doesn't|not|isn't) (?:feel|feeling) (?:\\w+ )?(?:ok|okay|well|good|right|great)|i (?:can't|cannot) (?:do (?:this|it)|go on|continue|take (?:this|it)|keep going))\\b");
+    "(?:i'm|i am) (?:\\w+ )?(?:sick|ill|unwell|scared|afraid|frightened|terrified|in pain|shaky|weak|not (?:ok|okay|well|alright|good))|feel(?:s|ing)? (?:\\w+ ){0,2}(?:sick|ill|unwell|weird|strange|funny|off|bad|awful|terrible|horrible|worse|wrong|weak|shaky|scared)|" +
+    "(?:don't|doesn't|not|isn't) (?:feel|feeling) (?:\\w+ )?(?:ok|okay|well|good|right|great|myself)|i (?:can't|cannot) (?:do (?:this|it)|go on|continue|take (?:this|it)|keep going))\\b");
   var HURTS = /\b(?:hurts?|hurting|pains?|ow+|ouch|chest|sick|scared|asthma)\b/;
   var HELP = /^(?:(?:please|somebody|someone|oh|god|beezilla) )*help(?: me)?(?: please| me)*$|\bi need help\b|\bget (?:me )?help\b/;
 
@@ -53,9 +54,12 @@
   var ASKS = /^(?:(?:and|so|but|hey|okay|ok|wait|um|uh|well|beezilla|sorry) )*(?:what|what's|whats|when|when's|where|who|why|how (?!about)|how's|which|is|isn't|are|aren't|was|were|does|did|do (?:i|you|we|they)|should|will (?:it|this|that|i)|am i|if)\b/;
   var TURNED = /\b(?:don't|do not|never|not|without|can't|cannot|doesn't|didn't|won't|until|till|unless|if|when|before|how|why)\b/;
 
-  var STOP = /\b(?:stop+|stopp?ing|quit|halt|cancel|shut up|no more|enough|(?:turn|switch|shut) (?:it |this |that )?off|shut (?:it |this )?down)\b|^top$/;
+  var STOP = new RegExp("\\b(?:st(?:o+|ah?)p+|stopp?ing|quit|halt|cancel|abort|exit|shut up|shut it|hush|no more|enough|(?:turn|switch|shut) (?:it |this |that )?off|shut (?:it |this )?down|cut it out|knock it off|leave me alone|" +
+    "(?:take|need|have|want) (?:a|another) (?:\\w+ )?(?:break|rest|pause)|(?:don't|do not) want (?:this|it|that|to (?:do|hear) (?:this|it|that)|to (?:go on|continue))(?: any ?more)?|(?:tired|sick) of (?:this|it|that))\\b|^(?:top|off)$");
+  /** The same word about something else. */
+  var OTHER_STOP = /\b(?:bus|pit|full|truck|tram|train|next|last) stops?\b|\bstop(?:ping)? by\b/g;
   // These stop it too, but only when nothing else is said: "wait, what do you mean?" is a question.
-  var SOFT = /\b(?:end|done|finish(?:ed)?|pause|wait|hold (?:on|up)|hang on|be quiet|shh+|shush|(?:one|a|just a) (?:second|sec|minute|moment)|bye|goodbye|good night)\b|^(?:please )?(?:quiet|silence)(?: please)?$/;
+  var SOFT = /\b(?:end|done|finish(?:ed)?|pause|wait|hold (?:on|up)|hang on|be quiet|shh+|shush|(?:one|a|just a) (?:second|sec|minute|moment)|bye|goodbye|good night|that(?:'ll| will) do|never ?mind|forget it)\b|^(?:please )?(?:quiet|silence|mute)(?: please)?$|^(?:(?:ok|okay|no|alright) )*i'm (?:good|fine|okay|ok|alright) (?:now|thanks|thank you)(?: (?:now|thanks|thank you|beezilla))*$/;
   var THATS_IT = /^(?:(?:ok|okay|alright|well|so|and|thanks|thank you) )*that's (?:it|all)(?: (?:for (?:now|today|me)|now|thanks|thank you|please|then|beezilla))*$/;
   var STOPS = new RegExp(STOP.source + "|" + SOFT.source + "|\\bthat's (?:it|all)\\b", "g");
   // "How do I make it stop?" wants the same thing.
@@ -80,7 +84,7 @@
   /** One piece of what they said: { do, … }, "ask" when it is none of these. `soft`: a stop that is one only by itself. */
   function piece(list) {
     // ("Well done" is what BeeZilla itself says at the end.)
-    var t = list.join(" ").replace(/\bwell done\b/g, "well"), asks = ASKS.test(t), short = list.length <= 12, m;
+    var t = list.join(" ").replace(/\bwell done\b/g, "well").replace(OTHER_STOP, "somewhere"), asks = ASKS.test(t), short = list.length <= 12, m;
     list = t.split(" ");
     /** With the words of the order taken out, is there nothing left that matters? */
     function only(re) { return t.replace(re, " ").replace(STOPS, " ").split(" ").every(function (w) { return !w || PLAIN(w) || COUNTED.test(w); }); }
@@ -101,7 +105,7 @@
     if (STOP.test(t) && !asks) {
       if (only(STOPS)) return { do: "stop" };
       // "I think it's best to stop", "I said stop": it ends in the word, and nothing before it turns it round.
-      var before = t.replace(/\bstop(?: (?:it|this|that|now|please|here|beezilla|thanks|thank you|ok|okay|for (?:now|today)))*$/, "");
+      var before = t.replace(/\bst(?:o+|ah?)p+(?: (?:it|this|that|now|please|here|beezilla|thanks|thank you|ok|okay|for (?:now|today)))*$/, "");
       if (before !== t && !TURNED.test(before) && list.length <= 14) return { do: "stop" };
       // "Stop, I have to go": it stops, and the rest is BeeZilla's to answer. ("Stop saying hold" is about how it counts.)
       m = /^(?:(?:no|ok|okay|please|hey|beezilla|oh|wait|now|just|alright|and) )*stop(?: (?:it|this|that|now|please|the count\w*))* (\w+)/.exec(t);
@@ -128,6 +132,7 @@
    *   { do: "nothing" }   counting along, its own words coming back, "mm-hm", "that feels nice"
    *   { do: "care" }      they are not well: the count stops, and BeeZilla answers
    *   { do: "ask" }       anything else: BeeZilla answers it, and the count comes back after
+   * `soft`: a stop only if nothing more is said ("wait", "hold on").
    */
   function command(text) {
     var all = words(text), t = all.join(" ");
@@ -234,7 +239,7 @@
       pos = w.pos; round = w.round;
       closed = false;
     }
-    /** The first word not begun that opens a "round" or a "part" (the closing words do both), or just the first "word". */
+    /** The first word not begun that opens a "round" or a "part" (the closing words do both), or just the first "word". `least`: seconds from now. */
     function next(what, least) {
       var soon = ctx.currentTime + (least === undefined ? LEAST : least);
       for (var i = 0; i < laid.length; i++) if (laid[i].from > soon && (what === "round" ? laid[i].pos : what === "part" ? laid[i].count : 0) === 0) return laid[i];
@@ -346,8 +351,8 @@
       cover: function (yes) {
         if (!on || yes === covered) return;
         covered = yes;
-        // (They are all handed over already and only have to be let through, so the very next moment will do.)
-        var t = ctx.currentTime, g = hush.gain, w = yes ? null : next("part", 0.01);
+        // (They are all handed over already and only have to be let through: even one that began this instant, in the bit of air before the word.)
+        var t = ctx.currentTime, g = hush.gain, w = yes ? null : next("part", -0.02);
         g.cancelScheduledValues(t);
         if (yes) g.setTargetAtTime(0, t, 0.02);
         else { g.setValueAtTime(0, t); g.setValueAtTime(1, w ? Math.max(t, w.from - 0.005) : t); }

@@ -4614,7 +4614,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       voice.beat = null;
       voice.beatLead = false;
       voice.beatWas = was;
-      was.until = performance.now() + 600000;   // "again" means this one for ten minutes
+      was.at = performance.now();
+      was.until = was.at + 600000;   // "again" means this one for ten minutes
       if (voice.live) voice.live.counting(false);
       else letSleep();
       // An answer is still being said: that one ends as answers do.
@@ -4637,12 +4638,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
     /**
      * Words said or written while it counts. Done here when they are about the count; "ask" and "care" are BeeZilla's
-     * to answer. `early`: they are still talking, so only what needs no more words is done.
+     * to answer. `early`: they may go on, so only what no further word can change is done, and "wait" is for the end.
      */
     function beatCounted(text, early) {
-      if (!voice.beat) return "ask";
-      var c = window.BeeZillaBeat.command(text), b = voice.beat, s = b.state();
+      var c = window.BeeZillaBeat.command(text), b = voice.beat;
+      // "Stop, stop!" goes on for a moment after it has stopped.
+      if (!b) return c.do === "stop" && !c.ask && voice.beatWas && performance.now() - voice.beatWas.at < 4000 ? "" : "ask";
+      var s = b.state();
       if (c.do === "ask" || (early && c.ask && c.do !== "stop")) return "ask";
+      if (early && (c.soft || /^(?:last|more|rounds|on)$/.test(c.do))) return "wait";
       if (c.do === "care") { stopBeat(); return "care"; }
       // "Two more minutes" is as many rounds as come nearest to it.
       var rounds = c.minutes ? Math.max(1, Math.round(c.n * 60 / s.long)) : c.n;
@@ -4653,7 +4657,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       else if (c.do === "more") b.more(rounds);
       else if (c.do === "rounds") b.more(Math.max(0, rounds - s.rounds - 1));
       else if (c.do === "on" && s.of !== null) b.more(null);
-      return c.ask ? "both" : "";
+      return c.ask ? "ask" : "";
     }
     var BEAT_DONE = { stop: "Stopped.", slower: "Slower, from the next part on.", faster: "Faster, from the next part on.", last: "This round is the last one.",
       more: "Done. It goes on a little longer.", rounds: "Done. It ends when those are over.", on: "It goes on until you stop it." };
