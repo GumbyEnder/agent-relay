@@ -2004,6 +2004,7 @@
   <script src="/buzzy/promise-check.js"></script>
   <script src="/buzzy/reply-markdown.js"></script>
   <script src="/buzzy/avatar.js"></script>
+  <script src="/buzzy/on-the-beat.js"></script>
   <script src="/buzzy/live-voice.js"></script>
   <script src="/buzzy/sow-pdf.js"></script>
   <script>
@@ -2560,6 +2561,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var oldStream = document.querySelector(".bubble.streaming");
       if (oldStream && oldStream.parentNode) oldStream.parentNode.removeChild(oldStream);
       // Live voice goes on in the conversation now on screen, with nothing left of the last one.
+      if (typeof voice !== "undefined" && voice) { stopBeat(); voice.beatWas = null; }
       if (typeof voice !== "undefined" && voice && voice.live) { voice.live.reset(); liveHost.cut(); }
     }
     let chatState = {
@@ -4304,6 +4306,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       live: null, liveMic: null, liveState: "off", liveCaption: "", held: false, playingNow: new Set(),
       // This turn's id, its reply so far, and whether all of the reply has arrived.
       turnAttempt: null, turnText: "", turnWhole: false,
+      // Counting out loud in exact time (on-the-beat.js): the session that is on, and what the next
+      // turn is told about it or about the one before.
+      beat: null, beatWas: null,
       // Which transcriber this session uses. "sr" = the browser's SpeechRecognition
       // (Chrome, and anything with a working speech service); "recorder" = record
       // locally and let the server transcribe (Firefox, Brave, blocked service).
@@ -4510,8 +4515,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       voice.playEndAt = startAt + buf.duration;
       voice.active++;
       if (voice.playingNow) voice.playingNow.add(src);
-      if (!voice.speaking) {
+      if (!voice.speaking || (voice.beat && !voice.beat.state().covered && !voice.beatLead)) {
         voice.speaking = true;
+        // Said in the middle of a count: that goes quiet meanwhile, and stays on its beat.
+        if (voice.beat) voice.beat.cover(true);
         if (voice.live) voice.live.playing(true);
         // The barge grace is measured from here, not from arm time: a chunk can
         // be scheduled while the mic is still opening.
@@ -4538,6 +4545,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function finishSpeaking() {
+      // The opening line, or an answer in the middle, is over: the count is what speaks now.
+      if (voice.beat) {
+        voice.nextTime = 0;
+        voice.beatLead = false;
+        voice.beat.cover(false);
+        if (voice.live) voice.live.playing(false);
+        paintVoice();
+        return;
+      }
       voice.speaking = false;
       bargeDisarm();
       voice.nextTime = 0;
@@ -4548,6 +4564,63 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (voice.mic) startListening();
       if (voice.live) voice.live.playing(false);
       paintVoice();
+    }
+
+    // ── On the beat: BeeZilla counts out loud in exact time ───────────────
+    // The server sends its own voice saying each word, and on-the-beat.js puts every word on its second by
+    // the sound card's clock. While it counts, voice.speaking stays true: dictation waits, and Interrupt,
+    // Pause and Stop end it like any other speech. No number is ever written.
+    var BEAT_GAP = 0.7;   // seconds from the end of the opening line to the first count
+    function startBeat(set) {
+      var ctx = ensureAudio();
+      if (!ctx || !window.BeeZillaBeat || !set || !set.parts || !set.parts.length) return;
+      if (ctx.state !== "running" && !voice.held) { try { ctx.resume(); } catch (_) {} }
+      // Another pattern or another number of counts in the middle: the count goes over to it without a gap.
+      if (voice.beat && voice.beat.change(set)) return;
+      stopBeat();
+      // Asked in writing with the voice off, the opening line comes along with the words.
+      if (set.lead != null) playPcm(set.clips[set.lead].b64, null);
+      var first = set.clips[set.parts[0][0]];
+      var at = Math.max(ctx.currentTime + 0.15 + (first.at || 0) / 1000, voice.active ? voice.nextTime + BEAT_GAP : 0);
+      voice.beatLead = voice.active > 0;
+      voice.beat = window.BeeZillaBeat.create(set, { ctx: ctx, to: voice.analyser, at: at, ended: beatEnded });
+      voice.speaking = true;
+      voice.beatWas = null;
+      bargeDisarm();   // dictation's gate would take the first breath for an interruption
+      if (voice.live) voice.live.counting(true);
+      keepAwake();
+      setAvatarState("speaking");
+      startLevelLoop();
+      paintVoice();
+    }
+    function beatEnded(why, was) {
+      voice.beat = null;
+      voice.beatLead = false;
+      voice.beatWas = was;
+      was.until = performance.now() + 600000;   // "again" means this one for ten minutes
+      if (voice.live) voice.live.counting(false);
+      else letSleep();
+      // An answer is still being said: that one ends as answers do.
+      if (!voice.active) finishSpeaking();
+    }
+    function stopBeat() { if (voice.beat) voice.beat.stop(); }
+    /** What the next turn is told: the plan that is on, or the one that ended in the last ten minutes. */
+    function beatForTurn() {
+      var s = voice.beat ? voice.beat.state() : voice.beatWas;
+      if (!s || !s.plan || s.until < performance.now()) return undefined;
+      return { on: !!voice.beat, plan: s.plan, rounds: s.rounds, seconds: s.seconds, beat: s.beat };
+    }
+    /** Words heard while it counts. Done here when they are about the count; "ask" is BeeZilla's to answer. */
+    function beatCounted(text) {
+      var c = voice.beat ? window.BeeZillaBeat.command(text) : { do: "ask" }, s = voice.beat && voice.beat.state();
+      if (c.do === "ask") return "ask";
+      if (c.do === "stop") { stopBeat(); announceChatReply("Stopped."); }
+      else if (c.do === "slower") voice.beat.pace(s.beat * 1.2);
+      else if (c.do === "faster") voice.beat.pace(s.beat / 1.2);
+      else if (c.do === "last") voice.beat.more(0);
+      else if (c.do === "more") voice.beat.more(c.n);
+      else if (c.do === "on" && s.of !== null) voice.beat.more(null);
+      return "";
     }
 
     function voicePref() {
@@ -4671,7 +4744,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
     }
 
-    function stopSpeaking() {
+    function stopSpeaking(keepBeat) {
       // Cut real audio (not just the browser's speech queue).
       voice.active = 0;
       voice.nextTime = 0;
@@ -4692,6 +4765,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         }
       } catch (_) {}
       for (var i = 0; i < avatars.length; i++) avatars[i].setLevel(0);
+      // Only the reply over a count was cut: the count comes back by itself.
+      if (keepBeat && voice.beat) { voice.speaking = true; voice.beatLead = false; voice.beat.cover(false); }
+      else stopBeat();
       paintVoice();
     }
 
@@ -6545,7 +6621,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // conversation, and the reply's sound.
     var LIVE_WORDS = {
       listening: "Live. Just talk.", hearing: "Listening…", thinking: "Thinking…",
-      speaking: "Talking. Talk over it any time.", held: "Go ahead.", muted: "Muted. Press Unmute to talk.",
+      speaking: "Talking. Talk over it any time.", counting: "Counting. Say stop, slower or faster any time.", held: "Go ahead.", muted: "Muted. Press Unmute to talk.",
     };
     // How much of the reply they have heard: BeeZilla writes and sends sound faster than it
     // speaks, so the words on screen run ahead of the voice.
@@ -6585,13 +6661,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       dropped: function () { var W = bzBoard(); if (W && W.dropView) W.dropView(); },
       volume: function (v) {
         if (voice.gain && voice.ctx) voice.gain.gain.setTargetAtTime(v, voice.ctx.currentTime, 0.03);
+        if (voice.beat) voice.beat.duck(v);
       },
+      counted: beatCounted,
       hold: function () { voice.held = true; if (voice.ctx) Promise.resolve(voice.ctx.suspend()).catch(function () {}); },
       resume: function () { voice.held = false; if (voice.ctx) Promise.resolve(voice.ctx.resume()).catch(function () {}); },
       cut: function () {
         var heard = voice.speaking ? heardSoFar() : "";
         voice.cutTurn = voice.turnSeq;
-        stopSpeaking();
+        stopSpeaking(true);
         liveHost.resume();
         // Still being written or read out: tell the server to stop, and keep what was said.
         if (chatSendInFlight && voice.turnAttempt) {
@@ -6622,8 +6700,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         voice.liveState = "off";
         voice.liveCaption = "";
         if (mic) mic.close();
-        try { if (voice.wakeLock) voice.wakeLock.release(); } catch (_) {}
-        voice.wakeLock = null;
+        letSleep();
+        stopBeat();
         liveHost.cut();
         voice.sending = false;
         if (why) stageNote(why); else { clearVoiceNote(); paintVoice(); }
@@ -6686,10 +6764,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // A phone that locks its screen takes the microphone away. The lock is lost whenever the
     // tab is hidden, so it is asked for again when it comes back.
     function keepAwake() {
-      if (!voice.live || !navigator.wakeLock || document.hidden) return;
+      if (!(voice.live || voice.beat) || !navigator.wakeLock || document.hidden) return;
       navigator.wakeLock.request("screen").then(function (l) {
-        if (voice.live) voice.wakeLock = l; else l.release();
+        if ((voice.live || voice.beat) && !(voice.wakeLock && !voice.wakeLock.released)) voice.wakeLock = l; else l.release();
       }).catch(function () { /* low battery: the screen may sleep */ });
+    }
+    function letSleep() {
+      try { if (voice.wakeLock) voice.wakeLock.release(); } catch (_) {}
+      voice.wakeLock = null;
     }
 
     // ── Context meter ────────────────────────────────────────────────
@@ -6784,7 +6866,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // offers it as Interrupt while BeeZilla is talking. Talk's own mic button
         // ends the session instead.
         interrupt: function () {
-          if (voice.live) { liveHost.cut(); voice.live.playing(false); return; }
+          if (voice.live) { stopBeat(); liveHost.cut(); voice.live.playing(false); return; }
           voice.cutTurn = voice.turnSeq;
           voice.sending = false;
           stopSpeaking();
@@ -6794,6 +6876,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // Live voice, the full duplex mode (live-voice.js).
         live: function () { return voice.live ? voice.live.state() : null; },
         startLive: startLive,
+        /** The count that is on, or null (on-the-beat.js). */
+        beat: function () { return voice.beat ? voice.beat.state() : null; },
         state: function () {
           var p = voice.preRoll;
           return { mic: !!(voice.mic || voice.live), live: voice.live ? voice.liveState : "", armed: !!voice.armed, speaking: !!voice.speaking, sending: !!voice.sending, asr: voice.asr,
@@ -7190,6 +7274,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
                 metrics.spoken = true;
               }
             }
+          } else if (ev === "beat") {
+            if (!finalData && current() && myTurn === voice.turnSeq && voice.cutTurn !== myTurn) startBeat(payload);
           } else if (ev === "trace") {
             // The "How it works" box: each step of this turn and each model it calls, as it happens.
             // Once they have moved on, kept for the end of the turn: its own board gets them then.
@@ -7321,6 +7407,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               mountLiveBubble(liveBubble);
             }
             liveBubble.textContent = liveText;
+          } else if (ev === "beat") {
+            if (current()) startBeat(payload);
           } else if (ev === "trace") {
             if (!current()) { if (late) late.push({ trace: payload }); } else if (window.__bzTrace) window.__bzTrace(payload);
           } else if (ev === "flow") {
@@ -8808,6 +8896,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           attemptId: attemptId,
           // Live voice: answer as someone in a conversation, and know where you were cut off.
           live: voice.live ? { heard: (spoken && spoken.heard) || undefined } : undefined,
+          // The count that is on or has just ended (on-the-beat.js): "make it five", "again", "how many left?".
+          beat: beatForTurn(),
           // The browser's own timezone, so a created job's first run is dated on the
           // owner's calendar instead of the server's UTC one (7am Mon HKT is not Sunday).
           timeZone: (function () { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch (_) { return undefined; } })(),

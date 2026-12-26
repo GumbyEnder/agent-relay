@@ -90,6 +90,7 @@ stand-in model, the windowless browser and every known trap: `docs/beezilla/LOCA
 | Video books: an idea in, a narrated video of moving pictures out | `docs/beezilla/VIDEO-BOOK.md` |
 | The "How it works" box, pictures on the board, card colours, Show in folder | `docs/beezilla/SEE-HOW-IT-WORKS.md` |
 | Dictation and Live voice, the two ways to talk | `docs/beezilla/LIVE-VOICE.md` |
+| Counting out loud in exact time (box breathing) | `docs/beezilla/ON-THE-BEAT.md` |
 | Local signed-in testing, probes, CI hooks | `docs/beezilla/LOCAL-TESTING.md` |
 | Words | `docs/beezilla/GLOSSARY.md` |
 | Decisions | `docs/decisions/README.md` |

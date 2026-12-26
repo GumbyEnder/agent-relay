@@ -33,6 +33,9 @@ Live runs stays there too.
   A cough, a door or a quick "stop" the transcriber missed (under 0.7 s) is not learned, so saying it again
   doesn't have to be louder.
 - **You press Mute right after a sentence:** the sentence still goes.
+- **It counts for you** (box breathing, "count to twenty"): exactly on the second, and nothing you do holds it up.
+  Breathing isn't taken for talking, "slower" and "stop" work, and a question is answered over the beat
+  ([ON-THE-BEAT.md](ON-THE-BEAT.md)).
 - **One tab listens at a time.** Starting either voice in a tab ends it in the others, or two BeeZillas
   would answer each other.
 - **A phone is locked, a call comes in:** the sound and the microphone stop with it and go on when the

@@ -8,6 +8,9 @@
  * "mm-hm" without stopping it, or carry on a sentence it answered too early. A pause
  * sends what you said; there is no Send.
  *
+ * While BeeZilla counts on the beat (on-the-beat.js) nothing that is heard may hold it: a breath
+ * is not a voice, "two, three" is somebody counting along, and "slower" is done on the beat.
+ *
  * This file only decides. It is handed microphone frames and a `host` that can
  * transcribe, send a turn and turn the reply down, hold it, or stop it (talk.html
  * liveHost). All times are counted in audio, not on a clock, so a test can run a whole
@@ -31,7 +34,10 @@
     longClip: 25000,       // a turn longer than this is transcribed in pieces
     nudge: 120000,         // nobody has spoken: say the microphone is still on
     end: 300000,           // nobody has spoken for five minutes: end by itself
+    voice: 160,            // while it counts: this much of a VOICE makes room for it; breath has none
+    breath: 900,           // while it counts: a longer sound without any voice in it is a breath, and nobody is asked
   };
+  var VOICED = 0.5;        // how much a frame repeats itself, 0 to 1, for it to be a voice
   var FLOOR_MIN = 0.012, FLOOR_MAX = 0.05, OVER_REPLY_MIN = 0.02, OVER_REPLY_MAX = 0.08;
 
   function words(text) {
@@ -80,6 +86,22 @@
     return (" " + words(said).join(" ") + " ").indexOf(" " + bit + " ") >= 0;
   }
 
+  // Is there a voice in this frame? A voice repeats itself 75 to 400 times a second; breath, a cough's rush and
+  // a fan do not, however loud they are. (Normalised autocorrelation, on the sound thinned to about 8 kHz.)
+  function voiced(samples, rate) {
+    var by = Math.max(1, Math.round(rate / 8000)), n = Math.floor(samples.length / by), x = new Float32Array(n), i, k, mean = 0;
+    for (i = 0; i < n; i++) { var s = 0; for (k = 0; k < by; k++) s += samples[i * by + k]; x[i] = s / by; mean += x[i]; }
+    mean /= n || 1;
+    for (i = 0; i < n; i++) x[i] -= mean;
+    var hz = rate / by, from = Math.floor(hz / 400), to = Math.min(Math.ceil(hz / 75), n >> 1), best = 0;
+    for (k = from; k <= to; k++) {
+      var xy = 0, xx = 1e-9, yy = 1e-9;
+      for (i = 0; i + k < n; i++) { xy += x[i] * x[i + k]; xx += x[i] * x[i]; yy += x[i + k] * x[i + k]; }
+      best = Math.max(best, xy / Math.sqrt(xx * yy));
+    }
+    return best;
+  }
+
   /**
    * host:
    *   transcribe(samples, rate) → Promise<string>   "" when nothing was said; rejects on failure
@@ -89,13 +111,16 @@
    *   cut() → string            stop the reply and its turn; answers what was heard of it
    *   said() → string           the words of the reply now playing
    *   asking() → bool           the reply is on its last words, and they are a question
-   *   paint(state, caption)     listening | hearing | thinking | speaking | held | muted | off
+   *   counted(text) → string    while it counts: "" when nothing is left to do about these words (counting along,
+   *                             or "slower", done already), "ask" when BeeZilla has to answer them
+   *   paint(state, caption)     listening | hearing | thinking | speaking | counting | held | muted | off
    *   say(message)              one line for the person
    *   ended(why)
    */
   function create(host) {
     var on = true, muted = false;
     var playing = false, busy = false, held = false, ducked = false;
+    var counting = false;    // BeeZilla counts on the beat; `playing` is still only a reply
     var floor = 0.004, overMin = OVER_REPLY_MIN, playedMs = 0;
     var ring = [], ringMs = 0, run = 0;
     var u = null;            // the utterance being said now
@@ -107,13 +132,13 @@
 
     function threshold() {
       var base = Math.max(FLOOR_MIN, Math.min(FLOOR_MAX, floor * 3));
-      if (!playing || held) return base;
+      if ((!playing && !counting) || held) return base;
       // The canceller needs a moment to learn a new reply: ask for a little more at first.
-      return Math.max(base, overMin * (playedMs < 1000 ? 1.5 : 1));
+      return Math.max(base, overMin * (playing && playedMs < 1000 ? 1.5 : 1));
     }
     function paint(caption) {
-      var state = !on ? "off" : muted ? "muted" : u && u.speech >= T.speech ? (held ? "held" : "hearing")
-        : playing ? "speaking" : busy ? "thinking" : "listening";
+      var state = !on ? "off" : muted ? "muted" : u && u.speech >= T.speech && (!counting || u.voiced >= T.voice) ? (held ? "held" : "hearing")
+        : playing ? "speaking" : busy && !counting ? "thinking" : counting ? "counting" : "listening";
       var key = state + "|" + (caption || (u && u.text) || waiting);
       if (key === painted) return;
       painted = key;
@@ -128,7 +153,7 @@
     // The words of an utterance come in pieces only when it is very long: `parts` are the
     // pieces already cut off, `now` is the clip still growing.
     function open() {
-      u = { id: ++seq, chunks: ring, ms: ringMs, rate: 0, speech: run, quiet: 0, loudest: 0, over: playing,
+      u = { id: ++seq, chunks: ring, ms: ringMs, rate: 0, speech: run, voiced: 0, quiet: 0, loudest: 0, over: playing,
             parts: [], now: "", text: "", version: 0, asked: -1, answered: -1, nowAt: -1, probed: false };
       host.began();
       ring = []; ringMs = 0;
@@ -137,7 +162,8 @@
     // quick "stop" the transcriber missed is over already: learning it would ask the person to be
     // louder for the rest of the reply.
     function noise() {
-      if (u.speech >= T.lasting) floor = Math.min(FLOOR_MAX / 3, Math.max(floor, u.loudest / 3));
+      // (Breathing out is long and has no words. It is what they are here for, not the room's noise.)
+      if (u.speech >= T.lasting && !counting) floor = Math.min(FLOOR_MAX / 3, Math.max(floor, u.loudest / 3));
       drop();
     }
 
@@ -181,6 +207,11 @@
       if (!u.text) { noise(); return; }
       if (u.over && (isEcho(u.text, host.said()) || (u.speech < T.hold && isEchoBit(u.text, host.said())))) { overMin = Math.min(OVER_REPLY_MAX, overMin * 1.6); drop(); return; }
       if ((playing || busy) && isGoOn(u.text) && !(playing && host.asking())) { drop(); return; }
+      if (counting) {
+        // Counting along, "slower", "stop": done. Anything else is a turn like any other, and the count goes on under it.
+        if (!host.counted(u.text)) { drop(); return; }
+        if (!on) return;
+      }
       if (u.over && (playing || held)) {
         // Words, and not listening noises: the person has the floor.
         u.over = false;
@@ -194,7 +225,8 @@
     function stopReply() {
       var h = host.cut();
       if (h) heard = h;
-      held = ducked = playing = false;
+      held = playing = false;
+      if (!counting) ducked = false;   // the count stays turned down until they have finished
       playedMs = 0;
     }
 
@@ -238,7 +270,7 @@
         run = loud ? run + ms : 0;
         if (!loud && (!playing || rms < floor)) floor += (rms - floor) * 0.05;
         if (run < T.onset) {
-          if (!playing && !busy) quiet(ms);
+          if (!playing && !busy && !counting) quiet(ms);
           return;
         }
         open();
@@ -249,23 +281,30 @@
       u.chunks.push(samples); u.ms += ms;
       if (loud) {
         u.speech += ms;
+        if (counting && voiced(samples, rate) >= VOICED) u.voiced += ms;
         u.loudest = Math.max(u.loudest, rms);
         if (u.asked === u.version) u.version++;   // carried on: the words asked for are not all of them
         u.quiet = 0;
       } else u.quiet += ms;
 
-      if (u.over && playing) {
+      if (counting) {
+        // The beat is never held. It makes room for a voice, and a reply spoken over it gives way at once.
+        if (u.voiced >= T.voice && !ducked) { ducked = true; host.volume(0.4); }
+        if (u.over && playing && u.voiced >= T.hold) { u.over = false; stopReply(); }
+      } else if (u.over && playing) {
         if (u.speech >= T.duck && !ducked) { ducked = true; host.volume(0.25); }
         if (u.speech >= T.hold && !held) { held = true; host.hold(); }
       }
       if (u.speech < T.speech) { if (u.quiet >= T.ask) drop(); return; }
+      // A breath: long, and no voice anywhere in it. (A short one is asked about: "stop" can be whispered.)
+      if (counting && !u.voiced && !u.text && u.asked !== u.version && u.speech >= T.breath) { if (u.quiet >= T.ask) drop(); else if (u.ms > T.longClip) { u.chunks = []; u.ms = 0; } return; }
       paint();
       // A long talker is written down a piece at a time, at a pause if there is one.
       var unsure = !u.probed && !u.text && u.speech >= noWords;
       if (u.asked !== u.version && (u.quiet >= T.ask || u.ms > T.longClip + 5000 || unsure)) { if (unsure) u.probed = true; ask(); }
       else settle();
       // A noise is not somebody using the microphone; words are, once they are in.
-      if (u && !u.text && !playing && !busy) quiet(ms);
+      if (u && !u.text && !playing && !busy && !counting) quiet(ms);
     }
 
     function quiet(ms) {
@@ -292,8 +331,17 @@
         if (yes) {
           playedMs = 0; idle = 0;
           // The answer arrived while they are still talking: it waits for them to finish.
-          if (u) { u.over = true; if (u.speech >= T.speech) { held = true; host.hold(); } }
+          if (u) { u.over = true; if (u.speech >= T.speech && !counting) { held = true; host.hold(); } }
         } else { held = false; if (ducked) { ducked = false; host.volume(1); } }
+        paint();
+      },
+      /** BeeZilla began, or has stopped, counting on the beat. */
+      counting: function (yes) {
+        if (!on || counting === yes) return;
+        counting = yes; idle = 0;
+        // Whatever held the opening line lets go: from here on nothing stands still.
+        if (yes && held) { held = false; host.resume(); }
+        if (!yes) letGo();
         paint();
       },
       /** A turn started somewhere (a typed message counts) or ended. */
@@ -319,7 +367,7 @@
       reset: function () { waiting = heard = ""; u = null; run = 0; host.dropped(); playing = false; held = false; ducked = false; paint(); },
       end: end,
       state: function () {
-        return { on: on, muted: muted, playing: playing, busy: busy, held: held, ducked: ducked, waiting: waiting,
+        return { on: on, muted: muted, playing: playing, busy: busy, counting: counting, held: held, ducked: ducked, waiting: waiting,
                  hearing: !!u, words: u ? u.text : "", floor: floor, threshold: threshold() };
       },
     };
@@ -392,5 +440,5 @@
     });
   }
 
-  root.BeeZillaLive = { create: create, openMic: openMic, isGoOn: isGoOn, isHush: isHush, isEcho: isEcho, pauseFor: pauseFor, T: T };
+  root.BeeZillaLive = { create: create, openMic: openMic, isGoOn: isGoOn, isHush: isHush, isEcho: isEcho, pauseFor: pauseFor, voiced: voiced, T: T };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -72,7 +72,7 @@
   // it has heard show here until they become a message.
   var LIVE_HINTS = {
     listening: "Live. Just talk.", hearing: "Listening…", thinking: "Thinking…",
-    speaking: "BeeZilla is talking. Talk over it any time.", held: "Go ahead.", muted: "Muted.",
+    speaking: "BeeZilla is talking. Talk over it any time.", counting: "BeeZilla is counting. Say stop, slower or faster any time.", held: "Go ahead.", muted: "Muted.",
   };
   var restingPlaceholder = null;
   function paintWords() {

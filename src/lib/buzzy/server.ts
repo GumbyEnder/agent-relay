@@ -144,6 +144,8 @@ import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honc
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
 import { readAloud, type Readout } from "./voiceReadout";
 import { liveVoiceNote } from "./liveVoice";
+import { beatAsk, beatNote, beatPromised, beatWritten, NEVER_COUNT_YOURSELF, type BeatNow } from "./onBeat";
+import { beatSet, type BeatSet } from "./beatVoice";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
 import { checkToolArguments, argumentRepairMessage } from "./toolSchemas";
 import { planDates, asksForSchedule, todayLocalIso, type PlanStepInput } from "./planDates";
@@ -531,6 +533,10 @@ export interface ChatRequest {
    * talk over the reply. `heard` is the last reply up to the word they cut it off at.
    */
   live?: { heard?: string } | null;
+  /** The session BeeZilla is counting out loud right now, or has just ended (onBeat.ts, docs/beezilla/ON-THE-BEAT.md). */
+  beatNow?: BeatNow | null;
+  /** Words to be put on the beat by the page: sent the moment they are ready, before the turn ends. */
+  onBeat?: (set: BeatSet) => void;
   /**
    * The browser's own IANA timezone, so a reply that names a created job's first
    * run dates it on the owner's calendar instead of the server's (UTC).
@@ -1174,6 +1180,58 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       timings: {
         extractMs: 0, artMs: 0, llmMs: 0, honchoMs: 0, totalMs: Date.now() - turnStart, ttftMs: null, ttfaMs: null,
         model: "cloud-sync", surface, lane: spoke ? "audio" : "text",
+      },
+    };
+  }
+
+  let beatReady: Promise<void> | null = null;   // a session its own reply announced, on its way to the page
+  // ── On the beat (onBeat.ts): asked to be paced, BeeZilla counts out loud in exact time ──
+  // No AI is asked: none can time its own voice. Its voice says the words and the page places them.
+  const offered = [...rawHistory].reverse().find((m) => m.role === "assistant")?.content;
+  const beat = req.onBeat && voiceAvailable() ? beatAsk(message, { now: req.beatNow, lastReply: offered }) : null;
+  if (beat) {
+    const speech = surface === "voice" ? req.speech : undefined;
+    await sql`
+      INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content)
+      VALUES (${userId}, ${jobId}, ${turnSessionId}, 'user', ${message})
+    `;
+    if (turnSessionId) await touchSession(sql, turnSessionId, userId);
+    const step = traceStep("Count out loud, on the beat", `${beat.name} · BeeZilla's voice says each word once, the page puts it on its second`);
+    let replyText = beatWritten(beat);
+    let counted = false;
+    let read: Readout | null = null;
+    try {
+      const set = await beatSet(beat, voiceCompletion, { voice: req.voiceName, speak: speech?.onAudio });
+      // "Stop" over the opening line: nothing starts. The words are kept for the next time.
+      if (speech?.signal?.aborted) {
+        step.done("You stopped it before it began");
+        return { ok: true, cut: true, reply: "", sessionId: mintedSessionId ?? undefined };
+      }
+      req.onBeat!(set);
+      counted = true;
+      step.done(beat.rounds === null ? "Goes on until you say stop" : "Runs to its end by itself");
+    } catch (err) {
+      step.fail(err instanceof Error ? err.message.slice(0, 200) : "The voice could not say the words");
+      console.warn("[buzzy/on-the-beat]", err instanceof Error ? err.message : err);
+      // A change that failed leaves the count as it was, and it goes on.
+      replyText = req.beatNow?.on ? "I couldn't change it just now, so it goes on as it was." : "I can't count out loud right now. Please ask me again in a moment.";
+    }
+    req.onText?.(replyText);
+    speech?.onText?.(replyText);
+    if (!counted && speech && !speech.signal?.aborted) read = await readAloud(speech, replyText, voiceCompletion, req.voiceName);
+    await sql`
+      INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, attempt_id)
+      VALUES (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${replyText}, ${Date.now() - turnStart}, 'on-the-beat', ${req.attemptId ?? null})
+    `;
+    return {
+      ok: true,
+      reply: replyText,
+      ...(read && !read.spoken && !speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
+      sessionId: mintedSessionId ?? undefined,
+      context: contextState(estimateTokens([...history, { role: "user", content: message }]) + CONTEXT_TOOL_OVERHEAD_TOKENS, ctxLimit, compacted, droppedCount),
+      timings: {
+        extractMs: 0, artMs: 0, llmMs: 0, honchoMs: 0, totalMs: Date.now() - turnStart, ttftMs: null, ttfaMs: null,
+        model: "on-the-beat", surface, lane: speech ? "audio" : "text",
       },
     };
   }
@@ -3854,6 +3912,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     messages[0] = { role: "system", content: String(messages[0]!.content) + "\n\n" + goReminder(surface === "voice", printWanted) };
   }
   if (req.live) afterNotes.push(liveVoiceNote(req.live.heard));
+  if (surface === "voice" && req.onBeat) afterNotes.push([beatNote(req.beatNow), NEVER_COUNT_YOURSELF].filter(Boolean).join("\n"));
   if (afterNotes.length) messages.push({ role: "system", content: afterNotes.join("\n\n") });
   // CR-63 (#741): the prompt version — a HASH of the instructions exactly as they are about
   // to be sent (the system prompt, already carrying this turn's prepass and rules, plus the
@@ -4166,6 +4225,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         }
         replySpan.done("You talked over it, so it stopped");
         return { ok: true, cut: true, reply: said, sessionId: mintedSessionId ?? undefined, context: ctx };
+      }
+      // It said that it is starting one ("Let's do box breathing together."), so it does, right after these words.
+      const promised = req.onBeat && !req.beatNow?.on ? beatPromised(spoken.text) : null;
+      if (promised) {
+        beatReady = beatSet({ ...promised, lead: "" }, voiceCompletion, { voice: req.voiceName }).then(
+          (set) => { if (!speech.signal?.aborted) req.onBeat!(set); },
+          (err) => { console.warn("[buzzy/on-the-beat]", err instanceof Error ? err.message : err); },
+        );
       }
       llmMs = Date.now() - llmStarted;
       ttftMs = spoken.ttftMs;
@@ -7676,5 +7743,6 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // The sessionless turn reports the session it minted so the caller can carry
   // it; turns that arrived with their own session or job report nothing.
   if (mintedSessionId) response.sessionId = mintedSessionId;
+  if (beatReady) await beatReady;
   return response;
 }
