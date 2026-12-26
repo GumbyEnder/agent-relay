@@ -109,12 +109,14 @@ Holding the breath is not for everybody, so this comes before everything else a 
 - Somebody frightened gets a kind word first (`SCARED`), and then it starts.
 - No list holds every way of being unwell, and none tells "my lips are blue" from "my coffee is cold". So a request made of
   nothing but everyday words starts at once ("I'm so stressed, box breathing please"), and with any other word in it, now or
-  in their last two messages (in their last six for "I'm dizzy" and the like, also when they say yes to an offer), one short question goes to the small AI first (`beatCare.ts`: is it fine for them to hold
+  in their last two messages (from "I'm dizzy" or "I'm pregnant" on, in everything they have said since, also when they say yes
+  to an offer), one short question goes to the small AI first (`beatCare.ts`: is it fine for them to hold
   their breath?). The count starts on its FINE, about half a second later.
 - While it counts, everything they say is asked about, and BETTERNOT ends the count.
 - When the small AI takes more than a second, the AI that answers is asked as well. Without any answer nothing starts (somebody
-  frightened is the exception) and BeeZilla offers it instead; a yes to that starts it. A count that is on ends at a strange
-  remark, not at a question. In Lockdown nobody else is asked, so it is the same there.
+  frightened is the exception) and BeeZilla offers it instead; a yes to that starts it, but never for somebody who has said
+  what everybody knows to speak against it ("I'm dizzy", "I have asthma", "I'm driving": `unwell`, `atRisk`). A count that is
+  on ends at a strange remark, not at a question. In Lockdown nobody else is asked, so it is the same there.
 - The AI that answers in the middle of a count can end it as well, with its words "Let's stop here." (`beatEnds`).
 - Where minutes matter (pain in the chest, no air, a drooping face, an overdose) every note to the AI has it say first to call
   the emergency number (`EMERGENCY`). Tried with the voice model on 26 December 2026: it does.

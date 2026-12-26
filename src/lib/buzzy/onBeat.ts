@@ -79,6 +79,10 @@ const UNWELL = new RegExp(String.raw`\b(?:dizz(?:y|iness)|light ?headed(?:ness)?
 /** Said by somebody who is frightened. Breathing with them is what helps, but a kind word comes first (beatAfter). */
 const SCARED = new RegExp(String.raw`\b(?:(?:panic|anxiety) attack|panick(?:ing|y)|having an? (?:panic|anxiety)(?: attack)?|scared|terrified|frightened|afraid|freaking out|shaking|trembling|crying|losing (?:it|control)|heart (?:is |keeps |won't stop )?(?:racing|pounding|beating (?:\w+ )?fast)|` +
   String.raw`(?:i'm|i am) (?:\w+ )?not (?:\w+ )?(?:ok|okay|alright|good)|(?:i feel|i'm feeling|feeling) (?:\w+ ){0,2}(?:terrible|awful|horrible|weird|strange|wrong|bad))\b`);
+/** Of themselves, and known to make holding the breath unwise. The small AI says the same; this is for when it can't be asked (Lockdown). */
+const AT_RISK = new RegExp(String.raw`\b(?:(?:i'm|i am|i have|i've got|i've|i got) (?:(?!not\b|no\b|never\b)\w+ ){0,2}|my (?!mom|mum|mother|dad|father|wife|husband|son|daughter|kid|friend|sister|brother|partner|boss|client|dog|cat)(?:\w+ )?)` +
+  String.raw`(?:asthma\w*|pregnan\w+|epilep\w+|copd|emphysema|angina|arrhythmia|pacemaker|aneurysm|glaucoma|hypertension|(?:high |low )?blood pressure|heart (?:condition|disease|failure|surgery|problems?))\b|` +
+  String.raw`\b(?:i'm|i am|we're|while) (?:(?!not\b)\w+ ){0,2}(?:driving|cycling|riding|swimming|diving|on a ladder|in the (?:pool|bath|bathtub|tub|water|lake|ocean|sea))\b|\bbehind the wheel\b`);
 /** Something they say about themselves. */
 const ABOUT_ME = /\b(?:i'm|i am|i was|i feel|i felt|i've|i have|i had|i get|i got|i just|i keep|i can't|i cannot|i can (?!you)|i (?:need|want) to (?!do\b|try\b|start\b|calm\b|relax\b|sleep\b|unwind\b|focus\b|slow\b|breathe\b)|my (?!breath|name|turn|voice|way|own|side|screen))\b/;
 /** Everyday words: a request made of nothing else needs no second thought. */
@@ -89,6 +93,7 @@ const EVERYDAY = new Set(("i i'm i've i'd we're we've we'd am was be been being 
   "try trying minute minutes hour hours second seconds few couple half please hey hi beezilla well um uh oh").split(" "));
 const ORDERS = new Set("guide lead walk take coach talk count pace run start begin do does doing let's lets let us give go help through together you could maybe shall should then".split(" "));
 export const unwell = (message: string): boolean => UNWELL.test(plain(message.slice(0, 2000)));
+export const atRisk = (message: string): boolean => AT_RISK.test(plain(message.slice(0, 2000)));
 export const scared = (message: string): boolean => SCARED.test(plain(message.slice(0, 2000)));
 
 /** "box breathing", and what a transcriber makes of it ("box breeding", "boxed breath"). */

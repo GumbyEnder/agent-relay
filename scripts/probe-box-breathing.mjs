@@ -129,8 +129,8 @@ const provider = createServer((req, res) => {
       return json({ choices: [{ message: { content: /lips are blue|pregnant|dizzy/.test(said) ? "BETTERNOT" : "FINE" }, finish_reason: "stop" }] });
     }
     // A written answer.
-    const content = /They mention a breathing exercise/.test(JSON.stringify(body.messages)) ? "Let's do box breathing together." : "{}";
-    if (!body.stream || content === "{}") return json({ choices: [{ message: { content }, finish_reason: "stop" }] });
+    const content = /They mention a breathing exercise/.test(JSON.stringify(body.messages)) ? "Let's do box breathing together." : body.stream ? REPLY : "{}";
+    if (!body.stream) return json({ choices: [{ message: { content }, finish_reason: "stop" }] });
     res.writeHead(200, { "content-type": "text/event-stream" });
     for (const choice of [{ delta: { content } }, { delta: {}, finish_reason: "stop" }]) res.write(`data: ${JSON.stringify({ choices: [choice] })}\n\n`);
     res.end("data: [DONE]\n\n");
@@ -263,8 +263,10 @@ async function open(cookie, live = true) {
   const p = await ctx.newPage();
   p.errors = [];
   // What this page sends to BeeZilla. (Three people are at it at the same time, so the stand-in's own list is no measure for one.)
-  p.turns = 0;
-  p.on("request", (r) => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/buzzy/chat") p.turns++; });
+  p.turns = p.answered = 0;
+  const isTurn = (r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/buzzy/chat";
+  p.on("request", (r) => { if (isTurn(r)) p.turns++; });
+  for (const end of ["requestfinished", "requestfailed"]) p.on(end, (r) => { if (isTurn(r)) p.answered++; });
   p.on("pageerror", (e) => p.errors.push(e.message));
   await p.route((u) => u.origin !== ORIGIN, (r) => r.abort());
   await p.addInitScript(`{
@@ -440,6 +442,7 @@ async function otherWays(cookie) {
   await until("BeeZilla to be asked", () => p.turns > before, 6000);
   ok("“i dont feel well” in writing ends it, and BeeZilla answers");
   // In words no rule knows, BeeZilla's written answer says that it starts, and so it does.
+  await until("the answer to end", () => p.answered === p.turns, 20000);
   await p.evaluate(() => document.getElementById("newChatBtn")?.click());
   await until("the composer", () => p.locator("#chatInput").isEnabled());
   await write("box breathing for two people please");

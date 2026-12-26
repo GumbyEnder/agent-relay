@@ -15,7 +15,7 @@ import { cutWords, heardAt, loudness, TAKE_RATE, vowelStart, WORD_LOUDNESS } fro
 import { breathingIsFine } from "../src/lib/buzzy/beatCare";
 import { __resetBeatVoiceForTests, beatSet } from "../src/lib/buzzy/beatVoice";
 import type { voiceCompletion } from "../src/lib/buzzy/voice";
-import { BEAT_CARE, BEAT_MAYBE, beatAfter, beatAfterNote, beatAsk, beatDoubt, beatEnds, beatMentioned, beatNote, beatPromised, beatWritten, mayBeUnwell, NEVER_COUNT_YOURSELF, numberWord, onlyScared, plain, readBeatNow, scared, toldOfThem, unwell, UNWELL_NOTE, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
+import { atRisk, BEAT_CARE, BEAT_MAYBE, beatAfter, beatAfterNote, beatAsk, beatDoubt, beatEnds, beatMentioned, beatNote, beatPromised, beatWritten, mayBeUnwell, NEVER_COUNT_YOURSELF, numberWord, onlyScared, plain, readBeatNow, scared, toldOfThem, unwell, UNWELL_NOTE, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
 
 let checks = 0;
 const only = process.argv[2] ?? "";   // a word of a check's name runs that one alone
@@ -147,6 +147,9 @@ test("anything that isn't plainly everyday is looked at by an AI before a count 
     assert.equal(beatDoubt(m), false, `no second thought, so no wait: ${m}`);
   assert.deepEqual(["I'm pregnant", "I feel dizzy", "My leg is broken", "Write an email to Bob about the invoice", "What's the weather in Paris?", "I'm so stressed"].map(toldOfThem), [true, true, true, false, false, false], "what they said before");
   assert.deepEqual(["Everything's going dark", "Lips are blue", "My arm tingles", "What's the weather tomorrow?", "How many rounds have we done?", "Tell me a joke", "that feels nice"].map(mayBeUnwell), [true, true, true, false, false, false, false], "when nobody could be asked");
+  // When the small AI can't be asked (Lockdown), what everybody knows holds all the same; what is said of others doesn't.
+  for (const m of ["I have asthma, can we do box breathing?", "I'm pregnant", "I'm six months pregnant", "My epilepsy is under control", "I have a heart condition", "I've got high blood pressure", "I'm driving, box breathing please", "Do box breathing with me while I'm in the bath", "My asthma is bad today"]) assert.equal(atRisk(m), true, m);
+  for (const m of ["My mother has asthma", "I'm not pregnant", "I'm so stressed", "I have a meeting", "My son's asthma worries me", "The pool opens at nine"]) assert.equal(atRisk(m), false, m);
   // The AI that answers while it counts can end it as well.
   assert.match(beatNote(now), /begin with exactly these words: "Let's stop here\."/);
   assert.deepEqual(["Let's stop here. Breathe normally.", "Let’s stop here.", "Three rounds so far. You can stop any time."].map(beatEnds), [true, true, false]);
