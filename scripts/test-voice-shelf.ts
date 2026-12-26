@@ -1,0 +1,30 @@
+#!/usr/bin/env tsx
+/**
+ * The words of a count outlive a restart (src/lib/buzzy/voiceShelf.ts, migrations/0106), on a real database.
+ * What is taken from the shelf, and when, is in scripts/test-on-the-beat.ts.
+ *
+ *   npx tsx scripts/test-voice-shelf.ts
+ */
+import assert from "node:assert/strict";
+import { voiceShelf } from "../src/lib/buzzy/voiceShelf";
+import { getSql } from "../src/lib/db";
+
+const key = "model|alloy|in two three four", pcm = Int16Array.from({ length: 24_001 }, (_, i) => ((i * 7919) % 65536) - 32768);
+assert.equal(await voiceShelf.get(key), null);
+// A piece of a bigger buffer, as a take can be.
+await voiceShelf.put(key, { pcm: pcm.subarray(1), words: "In, two, three, four." });
+assert.deepEqual(await voiceShelf.get(key), { pcm: pcm.slice(1), words: "In, two, three, four." });
+console.log("PASS what was put on the shelf comes back, to the last sample");
+
+await voiceShelf.put(key, { pcm, words: "in two three four" });
+assert.deepEqual(await voiceShelf.get(key), { pcm, words: "in two three four" });
+console.log("PASS a better take replaces the old one");
+
+const sql = await getSql();
+await sql`INSERT INTO buzzy_voice_takes (key, words, pcm) SELECT 'filler ' || n, '', ''::bytea FROM generate_series(1, 299) n`;
+await voiceShelf.put("one too many", { pcm, words: "x" });
+assert.equal(await voiceShelf.get("one too many"), null);
+await voiceShelf.put(key, { pcm: pcm.slice(0, 9), words: "in" });
+assert.equal((await voiceShelf.get(key))!.pcm.length, 9);
+console.log("PASS a full shelf takes nothing new, and what is on it can still be replaced");
+process.exit(0);

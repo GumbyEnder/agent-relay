@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { cutWords, heardAt, loudness, TAKE_RATE, vowelStart, WORD_LOUDNESS } from "../src/lib/buzzy/beatCut";
 import { breathingIsFine } from "../src/lib/buzzy/beatCare";
-import { __resetBeatVoiceForTests, beatSet } from "../src/lib/buzzy/beatVoice";
+import { __resetBeatVoiceForTests, beatSet, type Recording, type Shelf } from "../src/lib/buzzy/beatVoice";
 import type { voiceCompletion } from "../src/lib/buzzy/voice";
 import { atRisk, BEAT_CARE, BEAT_MAYBE, BEAT_UNSURE, beatAfter, beatAfterNote, beatAsk, beatDoubt, beatEnds, beatMentioned, beatNote, beatPromised, beatWritten, despair, DESPAIR_NOTE, mayBeUnwell, NEVER_COUNT_YOURSELF, numberWord, onlyScared, plain, readBeatNow, scared, speaksAgainst, toldOfThem, unwell, UNWELL_NOTE, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
 
@@ -455,6 +455,61 @@ await testLater("a voice that is down is an error, and is asked again the next t
   assert.ok(down.asked.length <= 8, `a voice that is down is not asked over and over: ${down.asked.length}`);
   const set = await beatSet(box, voice().say);
   assert.equal(set.clips[set.lead!]!.say, box.lead);
+});
+
+/** A shelf in memory: what the database is for the server (voiceShelf.ts). */
+function shelfOf(rows = new Map<string, Recording>()) {
+  const shelf: Shelf = { get: async (key) => rows.get(key) ?? null, put: async (key, take) => { rows.set(key, take); } };
+  return { rows, shelf };
+}
+await testLater("after a restart the words come from the shelf: the voice is asked for nothing, and the first sound is there at once", async () => {
+  __resetBeatVoiceForTests();
+  const { rows, shelf } = shelfOf(), first = voice();
+  const set = await beatSet(box, first.say, { speak: () => {}, shelf });
+  assert.deepEqual([...rows.keys()].map((k) => k.split("|").slice(2).join("|")).sort(), ["hold two three four", "in two three four", `line|${box.end}`, `line|${box.lead}`, "out two three four"]);
+  __resetBeatVoiceForTests();
+  const v = voice(() => null), out: string[] = [];
+  const again = await beatSet(box, v.say, { speak: (b64) => out.push(b64), shelf });
+  assert.deepEqual([v.asked.length, out.length], [0, 1]);
+  assert.deepEqual(again, set, "the very same words, cut the same way");
+  // Another voice has its own.
+  await beatSet(box, first.say, { voice: "nova", shelf });
+  assert.equal(rows.size, 10);
+});
+await testLater("what comes from the shelf is checked like something said just now, and said again when it is no good", async () => {
+  const good = shelfOf();
+  __resetBeatVoiceForTests();
+  await beatSet(box, voice().say, { shelf: good.shelf });
+  const key = (end: string) => [...good.rows.keys()].find((k) => k.endsWith(end))!;
+  const { pcm } = good.rows.get(key("|in two three four"))!;
+  for (const [end, bad] of [
+    ["|in two three four", { pcm, words: "in two three" }], ["|in two three four", { pcm, words: "" }], ["|in two three four", { pcm: new Int16Array(0), words: "in two three four" }],
+    ["|in two three four", { pcm: pcm.slice(0, pcm.length >> 1), words: "in two three four" }], [box.lead, { pcm: new Int16Array(TAKE_RATE), words: box.lead }], [box.end, { pcm, words: "Goodbye." }],
+  ] as Array<[string, Recording]>) {
+    __resetBeatVoiceForTests();
+    const { rows, shelf } = shelfOf(new Map(good.rows)), v = voice();
+    rows.set(key(end), bad);
+    const set = await beatSet(box, v.say, { shelf });
+    assert.deepEqual([v.asked.length, set.clips.length], [1, 14], `${end}: ${bad.words}`);
+    assert.deepEqual(rows.get(key(end)), good.rows.get(key(end)), "and the good one takes its place");
+  }
+});
+await testLater("only a good take goes on the shelf, counting to sixty doesn't, and a shelf that is slow or broken costs a moment", async () => {
+  __resetBeatVoiceForTests();
+  const a = shelfOf();
+  await beatSet({ ...box, lead: "", end: "", parts: [["in", "long"]] }, voice().say, { shelf: a.shelf });
+  await beatSet({ ...beatAsk("count to twenty")!, lead: "" }, voice().say, { shelf: a.shelf });
+  const mute = voice(), silent = (async (...x: Parameters<Say>) => ({ ...(await mute.say(...x)), transcript: "", text: "" })) as Say;
+  await beatSet(box, silent, { shelf: a.shelf });
+  assert.deepEqual([...a.rows.keys()], []);
+  for (const shelf of [
+    { get: async () => { throw new Error("no database"); }, put: async () => { throw new Error("no database"); } },
+    { get: () => new Promise<null>(() => {}), put: () => new Promise<void>(() => {}) },
+  ] as Shelf[]) {
+    // (A shelf that never answers would hang this check for ever if it were waited for.)
+    __resetBeatVoiceForTests();
+    assert.equal((await beatSet(box, voice().say, { shelf })).clips.length, 14);
+  }
 });
 
 // ── The clock ───────────────────────────────────────────────────────────────

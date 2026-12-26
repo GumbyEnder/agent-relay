@@ -46,8 +46,10 @@ const SENTENCES = {
   300: "Guide me through box breathing.", 400: "Slower.", 500: "How many rounds have we done?", 600: "Two, three, four.",
   700: "Mm-hmm.", 800: "Stop.", 900: "Make it five.", 1000: "Tell me what box breathing does, then guide me through it.",
   1100: "I'm dizzy. Count to ten for me.", 1200: "Three, four, stop.", 1300: "My lips are blue.", 1400: "I'm on the bus, guide me through box breathing.",
-  1500: "I'm pregnant, guide me through box breathing.", 1600: "I'm so tense.", 1700: "Yes, with a joke at the end.", 1800: "Yes please.", 1900: "Box breathing for two people please.",
+  1500: "I'm pregnant, guide me through box breathing.", 1600: "I'm so tense.", 1700: "Yes, with a joke at the end.", 1800: "Yes please.", 1900: "Box breathing for two people please.", 2000: "Stop!",
 };
+/** How long the transcriber thinks about it, in ms. For this one as long as on beezilla.net (75 tries, 26 December 2026: 0.8 to 2.7 s, half of them over 1.4). */
+const THINKS = { "Stop!": [1700, 1100, 2400, 1300, 1500] };
 const pitchOf = (say) => Number(Object.keys(SENTENCES).find((k) => SENTENCES[k] === say));
 function transcript(wav) {
   const rate = wav.readUInt32LE(24), n = (wav.length - 44) >> 1, win = Math.round(rate * 0.05), votes = {};
@@ -108,7 +110,7 @@ const provider = createServer((req, res) => {
     if (clip) {
       const text = transcript(Buffer.from(clip.input_audio.data, "base64"));
       seen.asr.push(text);
-      await sleep(250);
+      await sleep(THINKS[text]?.shift() ?? 250);
       return json({ choices: [{ message: { content: text } }] });
     }
     if (body.modalities?.includes("audio")) {
@@ -346,7 +348,7 @@ async function steady(cookie) {
   const screen = await reply() + "\n" + (await written(p)).split("\n").slice(-2).join("\n");
   await at(ROUNDS * 16 + 1.6);   // it does not stop after four
   const state = await p.beat();
-  await p.say("Stop.", 450);
+  await p.say("Stop!", 450);
   const stopAt = await p.evaluate(() => performance.now()) + 470;
   await until("the count to end", async () => !(await p.beat()), 6000);
   const silent = await p.evaluate(() => performance.now()) - stopAt;
@@ -375,7 +377,7 @@ async function steady(cookie) {
   assert.equal(p.turns, 1, "nothing more was sent");
   ok("breath, a cough, counting along, mm-hm, a page that hangs and a lost connection changed nothing");
   assert.ok(silent < 1500, `${silent} ms`);
-  ok("“stop” is silence");
+  ok("“stop” is silence, with a transcriber as slow as the real one");
   assert.doesNotMatch(screen, COUNT_WRITTEN, screen);
   ok("no count is written");
   assert.deepEqual(p.errors, []);
