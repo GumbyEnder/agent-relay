@@ -173,6 +173,7 @@ test("a take that ran together, lacks a word or says nothing is refused", () => 
   assert.equal(cutWords(takeOf([[0, 0.3, 1], [0, 0.3, 1], [0, 0.3, 1]]).pcm, 4), null, "a word is missing");
   assert.equal(cutWords(takeOf([[0, 0.5, 1], [0, 0.5, 1], [0, 0.5, 1], [0, 0.5, 1]], 0).pcm, 4), null, "no pauses");
   assert.equal(cutWords(new Int16Array(TAKE_RATE), 4), null, "silence");
+  assert.equal(cutWords(takeOf([[0, 0.3, 1], [0, 0.9, 1], [0, 0.3, 1], [0, 0.3, 1]]).pcm, 4), null, "one as long as two: two words that ran together");
 });
 
 // ── BeeZilla's voice says them ──────────────────────────────────────────────
@@ -187,7 +188,7 @@ function voice(answer: (text: string, n: number) => string | null = (t) => t) {
     const said = answer(text, n);
     if (said === null) throw new Error("the voice is down");
     const words = said.toLowerCase().split(/[^\p{L}']+/u).filter(Boolean);
-    const b = Buffer.from(takeOf(words.map((w, i) => [w === "four" ? 0.12 : 0.05, w === "long" ? 1.2 : 0.3, 0.5 + (i % 3) * 0.2])).pcm.buffer);
+    const b = Buffer.from(takeOf(words.map((w, i) => [w === "four" ? 0.12 : 0.05, w === "endless" ? 2 : w === "long" ? 1.05 : 0.3, 0.5 + (i % 3) * 0.2])).pcm.buffer);
     for (let i = 0; i < b.length; i += 9600) handlers?.onAudio?.(b.subarray(i, i + 9600).toString("base64"), "pcm16");
     return { text: said, transcript: said, model: "made-up", ttftMs: 1, ttfaMs: 1, totalMs: 2, audioBytes: b.length, finishReason: "stop", usage: null };
   }) as Say;
@@ -223,7 +224,11 @@ await testLater("a take with a word too many, or one dragged out, is asked for a
   assert.deepEqual(set.parts.map((p) => p.map((i) => set.clips[i]!.say)), box.parts);
   assert.deepEqual(never.asked.filter((t) => /^\w+\.$/.test(t)).sort(), ["Four.", "Hold.", "In.", "Out.", "Three.", "Two."], "each word once");
   __resetBeatVoiceForTests();
-  await assert.rejects(beatSet({ ...box, lead: "", end: "", parts: [["in", "long"]] }, voice().say), /could not be cut|lasts/);
+  await assert.rejects(beatSet({ ...box, lead: "", end: "", parts: [["in", "endless"]] }, voice().say), /could not be cut|lasts/);
+  __resetBeatVoiceForTests();
+  const drawn = voice();
+  await beatSet({ ...box, lead: "", end: "", parts: [["in", "long"]] }, drawn.say);
+  assert.equal(drawn.asked.length, 2, "asked for a crisper one first, then a drawn-out word is good enough");
 });
 await testLater("a voice that is down is an error, and is asked again the next time; asked in writing, the opening line comes along", async () => {
   __resetBeatVoiceForTests();
