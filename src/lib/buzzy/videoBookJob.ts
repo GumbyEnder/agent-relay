@@ -398,7 +398,7 @@ export async function startVideoBook(opts: {
   const id = newBookId();
   const musicOff = explicitBookMusic(opts.words) === false;
   const prices = { ...priceTable(), ...(musicOff ? { musicPerMinute: 0 } : {}) };
-  const said = budgetInWords(opts.words);
+  const said = budgetInWords(statementsIn(opts.words)); // "a boy who finds $20" is a story, not a limit
   const ent = await getEntitlement(opts.userId).catch(() => null);
   const rules = ent ? PLANS[ent.plan] : null;
   const pictures = artConfigured() && (rules ? rules.imagesPerDay > 0 : true);

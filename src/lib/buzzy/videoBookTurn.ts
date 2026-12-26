@@ -129,7 +129,7 @@ export async function bookTurnKind(opts: { userId: string; sessionId: string | n
     // "Is it finished?" where a book was made: the record knows.
     if (asksSomething(message) && HOW_IT_STANDS.test(message)) return { kind: "note", row };
     // "Lovely! Now make me another audiobook, about bees": a new one, not a change to this one.
-    if (ask?.unclear && !separate && await clearlyOrders(message, opts.lockdown, row.title)) return { kind: "start", ask: { ...ask, sure: true, unclear: undefined } };
+    if (ask?.unclear && !ask.maybeClip && !separate && await clearlyOrders(message, opts.lockdown, row.title)) return { kind: "start", ask: { ...ask, sure: true, unclear: undefined } };
     if (existingTarget || BOOK_MEDIA.test(message)) return { kind: "note", row };
     if (separate) return null;
     const names = (row.data.cast ?? []).map(c => c.name).filter(Boolean).slice(0, 14);
@@ -146,7 +146,7 @@ export async function bookTurnKind(opts: { userId: string; sessionId: string | n
     }
   } else {
     if (ask?.sure && !separate) return { kind: "start", ask };
-    if (ask && !separate && (ask.unclear ? await clearlyOrders(message, opts.lockdown) : await bookOrClip(ask.topic, message, opts.lockdown) === "book")) return { kind: "start", ask: { ...ask, sure: true, unclear: undefined } };
+    if (ask && !separate && (!ask.unclear || await clearlyOrders(message, opts.lockdown)) && (!ask.maybeClip || await bookOrClip(ask.topic, message, opts.lockdown) === "book")) return { kind: "start", ask: { ...ask, sure: true, unclear: undefined } };
   }
   if (!row || (row.status === "done" && !recent && !BOOK_REFERENCE.test(message))) return null;
   if (separate || (opts.clipAsked && !ABOUT_THE_BOOK.test(message))) return null;

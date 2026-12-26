@@ -25,7 +25,7 @@
  * it works is videoBookSkill.ts; the manual is docs/beezilla/VIDEO-BOOK.md.
  */
 
-import { asksSomething, bothEnds, maybeAnother, ordersABook } from "./videoBookWords";
+import { ordersABook, ordersAVideo } from "./videoBookWords";
 
 // ── Words that ask for one ────────────────────────────────────────────────────────────────────
 
@@ -40,6 +40,8 @@ export interface BookAsk {
   wants: BookFormat | null;
   /** The words name one but may not order it: the model decides, and without its yes nothing is made. */
   unclear?: boolean;
+  /** "A video about <subject>": it can be a short clip as well, so the model is asked which (bookOrClip). */
+  maybeClip?: boolean;
 }
 
 const SURE_WORDS: Array<[RegExp, BookFormat | null]> = [
@@ -94,15 +96,16 @@ export function videoBookAsk(message: string): BookAsk | null {
   for (const [re, wants] of SURE_WORDS) {
     if (re.test(text)) return { sure: order === "yes", topic: topicOf(text), wants: soundOnlyAsked(text) ? "audiobook" : wants, ...(order === "maybe" ? { unclear: true } : {}) };
   }
-  // ("Can you tell me what Psalm 23 looks like in pictures?" asks; it orders nothing.)
-  if (NAMED_TEXT.test(text) && MAKE.test(text) && WATCH_OR_HEAR.test(text) && !asksSomething(text)) {
+  const wish = ordersAVideo(text);
+  if (wish === "no") return null;
+  const read = wish === "maybe" ? { unclear: true } : {};
+  if (NAMED_TEXT.test(text) && MAKE.test(text) && WATCH_OR_HEAR.test(text)) {
     // Sound only when they say so, or when they ask to listen and mention nothing to see.
     const listen = /\b(?:audio|listen)\b/i.test(text) && !/\b(?:video|watch|pictures?|images?|illustrat\w*|visuals?)\b/i.test(text);
-    const doubt = maybeAnother(bothEnds(text));
-    return { sure: !doubt, topic: topicOf(text), wants: soundOnlyAsked(text) || listen ? "audiobook" : "videobook", ...(doubt ? { unclear: true } : {}) };
+    return { sure: wish === "yes", topic: topicOf(text), wants: soundOnlyAsked(text) || listen ? "audiobook" : "videobook", ...read };
   }
   const on = VIDEO_ON.exec(text);
-  if (on && MAKE.test(text)) return { sure: false, topic: on[1]!.replace(/[.?!]+$/, "").trim(), wants: null };
+  if (on && MAKE.test(text)) return { sure: false, maybeClip: true, topic: on[1]!.replace(/[.?!]+$/, "").trim(), wants: null, ...read };
   return null;
 }
 
