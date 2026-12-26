@@ -110,7 +110,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, stripEmbedTags, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, type SearchWorkFoundHit } from "./replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, hasFabricatedArtifactClaim, settleFabricatedArtifactClaims, replyNamesSearchWorkHit, nameSearchWorkHit, type SearchWorkFoundHit } from "./replyGuards";
 import { verifyReply, verifyReplyMode } from "./verifyReply";
 import { markJobStarted } from "./jobLifecycle";
 import { resolveJobTitle } from "./jobTitle";
@@ -6552,6 +6552,33 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       if (restoredDoc !== renderedDocText) {
         console.warn("[buzzy/dates] restored a requested weekday in the rendered document");
         renderedDocText = restoredDoc;
+      }
+    }
+  }
+
+  // H-06 (2026-12-26 daily, 2/2): the closure note invented "December 28th
+  // through January 3rd" and "Monday, January 4th" for a "holiday week" — and
+  // January 4th 2027 IS a Monday, so the guards above cannot see a date that
+  // is internally consistent. When the person's own words carry no date token
+  // at all, every full date the reply writes is invented and becomes the
+  // marked blank the persona leaves. Tool-grounded turns (calendar, web,
+  // calculator evidence this turn) are kept away from it: there a date can
+  // come from the evidence rather than from thin air. A printable turn keeps
+  // the blank — stripBracketBlanks ran above, and an honest blank beats an
+  // invented date on paper.
+  if (!turnEvidenceText.length && !calcResults.length) {
+    const userWords = [
+      ...history.filter((h) => h.role === "user" && typeof h.content === "string").map((h) => String(h.content)),
+      message,
+    ].join("\n");
+    const blanked = blankInventedDates(cleanReply, userWords);
+    noteGuardIfChanged(trace, "unstated_dates", cleanReply, blanked);
+    if (blanked !== cleanReply) cleanReply = blanked;
+    if (renderedDocText) {
+      const blankedDoc = blankInventedDates(renderedDocText, userWords);
+      if (blankedDoc !== renderedDocText) {
+        console.warn("[buzzy/dates] blanked invented dates in the rendered document");
+        renderedDocText = blankedDoc;
       }
     }
   }

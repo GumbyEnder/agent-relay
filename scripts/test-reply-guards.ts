@@ -9,7 +9,7 @@
  * Run: npx tsx scripts/test-reply-guards.ts
  */
 import { readFileSync } from "node:fs";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal, fixWeekdayDateMismatches, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, replyNamesSearchWorkHit, nameSearchWorkHit } from "../src/lib/buzzy/replyGuards";
+import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE, stripBracketBlanks, stripBracketBlanksDeep, pinCalculatorFigures, stateComputedSheetTotal,  fixWeekdayDateMismatches, blankInventedDates, restoreRequestedWeekday, draftsFolderProse, labelledDocumentLinks, narratedFilenameMatchesArtifact, replyNamesSearchWorkHit, nameSearchWorkHit } from "../src/lib/buzzy/replyGuards";
 import { searchWorkNameRetryMessages } from "../src/lib/buzzy/chatToolFollowup";
 import { asksForComparison } from "../src/lib/buzzy/calc";
 import { doorFieldQuestion } from "../src/lib/buzzy/oneMode";
@@ -1584,6 +1584,68 @@ expect(
     "a day the month does not have is not judgeable",
     restoreRequestedWeekday("The party is on February 30th.", "mention tuesday", TODAY),
     "The party is on February 30th.",
+  );
+}
+
+// ── H-06 (2026-12-26 daily): a date the person never stated is a blank ──────
+// The QA shape: the closure note invented "December 28th through January 3rd"
+// and "Monday, January 4th" for a "holiday week" — and the weekdays are the
+// dates' own (January 4th 2027 IS a Monday), so the mismatch guards cannot see
+// it. Each arm below is RED on the pre-guard main.
+{
+  console.log("H-06 unstated dates: the invented ones become the marked blank:");
+  const ASK =
+    "write a short note to my team that the office is closed for the holiday week. rules: under 100 words, bullet list, no jargon";
+  expect(
+    "the QA shape blanks the range and the reopen date",
+    blankInventedDates(
+      "The office will be closed from December 28th through January 3rd. We reopen Monday, January 4th.",
+      ASK,
+    ),
+    "The office will be closed from [date] through [date]. We reopen [date].",
+  );
+  expect(
+    "an explicit year blanks too",
+    blankInventedDates("Closed December 28th, 2026 through January 3rd, 2027.", ASK),
+    "Closed [date] through [date].",
+  );
+  expect(
+    "a numeric date blanks",
+    blankInventedDates("The notice goes up 12/28.", ASK),
+    "The notice goes up [date].",
+  );
+  expect(
+    "a month the person stated stands the guard down",
+    blankInventedDates(
+      "We reopen on January 5th.",
+      "Our flower shop will be closed over the holidays. We reopen in January.",
+    ),
+    "We reopen on January 5th.",
+  );
+  expect(
+    "a weekday the person asked for stands the guard down",
+    blankInventedDates("We reopen on Tuesday, January 5th.", "make it friendlier and mention tuesday"),
+    "We reopen on Tuesday, January 5th.",
+  );
+  expect(
+    "a relative date in their words stands the guard down",
+    blankInventedDates("See you Wednesday, December 23rd.", "can you remind me next wed"),
+    "See you Wednesday, December 23rd.",
+  );
+  expect(
+    "a holiday they named stands the guard down",
+    blankInventedDates("We are closed on December 25th.", "the shop is closed over christmas"),
+    "We are closed on December 25th.",
+  );
+  expect(
+    "a reply with no date is untouched",
+    blankInventedDates("The office is closed for the holiday week.", ASK),
+    "The office is closed for the holiday week.",
+  );
+  expect(
+    "the modal verb is not a date",
+    blankInventedDates("So may 5 of the team can attend.", ASK),
+    "So may 5 of the team can attend.",
   );
 }
 
