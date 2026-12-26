@@ -15,7 +15,7 @@ import { cutWords, heardAt, loudness, TAKE_RATE, vowelStart, WORD_LOUDNESS } fro
 import { breathingIsFine } from "../src/lib/buzzy/beatCare";
 import { __resetBeatVoiceForTests, beatSet } from "../src/lib/buzzy/beatVoice";
 import type { voiceCompletion } from "../src/lib/buzzy/voice";
-import { beatAfter, beatAfterNote, beatAsk, beatDeclined, beatDoubt, beatEnds, beatNote, beatPromised, beatWritten, numberWord, plain, readBeatNow, scared, unwell, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
+import { beatAfter, beatAfterNote, beatAsk, beatDeclined, beatDoubt, beatEnds, beatNote, beatPromised, beatWritten, numberWord, plain, readBeatNow, scared, toldOfThem, unwell, type BeatNow, type BeatPlan } from "../src/lib/buzzy/onBeat";
 
 let checks = 0;
 const only = process.argv[2] ?? "";   // a word of a check's name runs that one alone
@@ -100,6 +100,7 @@ test("anything that isn't plainly everyday is looked at by an AI before a count 
     "perfect box breathing, no writing the numbers, no delays, on going for at least 4 rounds, and stop when I say stop", "Do 4-7-8 breathing with me", "Breathe in for four, hold for four, out for six, can you count that for me?", "Count down from 20 slowly", "I'm so nervous before my presentation, box breathing",
     "I have a big exam in an hour, do box breathing with me", "do that breathing thing with me", "Hi, I'm feeling overwhelmed, box breathing please", "Lead me through box breathing for three minutes", "I want to do box breathing with you", "can you do box breathing training with the timing perfectly counted out as a test?"])
     assert.equal(beatDoubt(m), false, `no second thought, so no wait: ${m}`);
+  assert.deepEqual(["I'm pregnant", "I feel dizzy", "My leg is broken", "Write an email to Bob about the invoice", "What's the weather in Paris?", "I'm so stressed"].map(toldOfThem), [true, true, true, false, false, false], "what they said before");
   // The AI that answers can say no as well.
   assert.match(beatAfterNote(beatAfter("Tell me what box breathing does, then guide me through it")), /begin with exactly these words: "Let's not do that now\."/);
   assert.match(beatNote(now), /begin with exactly these words: "Let's stop here\."/);
