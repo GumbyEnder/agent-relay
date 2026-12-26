@@ -128,7 +128,8 @@ check(/const partial = queryValue\(fullPath, "partial"\) === "1";[\s\S]{0,600}if
 // "Talk to <who>": BeeZilla unless the person is talking to one of their Zilla agents (talkWho()).
 // Since the one-colour pass (owner, 2026-11-30) the header on every page names the agent the
 // strip has selected too, before this Talk instance restores its own conversation.
-check(talk.includes('var word = voice.mic ? "Pause" : voice.paused ? "Continue" : "Talk to " + talkWho();') &&
+// In Live voice (owner, 2026-12-23) the same button mutes: test-live-voice.mjs, probe-live-voice.mjs.
+check(talk.includes('var word = voice.live ? (muted ? "Unmute" : "Mute") : voice.mic ? "Pause" : voice.paused ? "Continue" : "Talk to " + talkWho();') &&
   talk.includes('var current = bzAgent || (window.BeeZillaAgents && window.BeeZillaAgents.current());') &&
   talk.includes('return current && current.name ? current.name : "BeeZilla";'), "the button reads Talk to BeeZilla (or the agent), then Pause, then Continue");
 check((talk.match(/(?<!function )sendChatMessage\(\)/g) || []).length === 1 && talk.includes("Promise.resolve(sendChatMessage()).then(after, after);"), "only the person's own send reaches BeeZilla (no voice path sends by itself)");
