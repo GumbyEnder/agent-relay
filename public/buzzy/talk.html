@@ -5806,7 +5806,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // (bargeFeed), 42.7 ms per frame at 48 kHz, so detection is at the ring's
     // resolution instead of an 80 ms poll of a second analyser.
     function bargeArm() {
-      if (!voice.mic || voice.barg || !voice.micStream) return;
+      if (!voice.mic || voice.barg || voice.beat || !voice.micStream) return;   // (a count is not cut off by a breath)
       if (performance.now() < voice.bargUntil) return;
       if (!voice.preRoll) preRollStart();   // no ring, no evidence, no gate
       if (!voice.preRoll) { voice.gateWhy = "no-ring"; return; }

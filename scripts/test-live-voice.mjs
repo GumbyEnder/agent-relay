@@ -21,6 +21,8 @@ function talk(hears, said = "") {
     volume: (v) => log.push(`volume:${v}`), hold: () => log.push("hold"), resume: () => log.push("resume"),
     cut: () => { log.push("cut"); return said.slice(0, 20); },
     said: () => said, asking: () => ending,
+    // While it counts: "ask" is for BeeZilla, everything else is done by the page (on-the-beat.js command).
+    counted: (text) => { log.push(`counted:${text}`); if (/^stop/i.test(text)) live.counting(false); return /\?$/.test(text) ? "ask" : ""; },
     paint: (state, caption) => painted.push([state, caption]),
     say: (m) => log.push(`say:${m}`), ended: (why) => log.push(`ended:${why}`),
   };
@@ -31,7 +33,15 @@ function talk(hears, said = "") {
       await null; await null; await null; await null;
     }
   };
-  return { live, log, clips, painted, looks, speak: (ms, level = 0.15) => sound(ms, level), quiet: (ms) => sound(ms, 0.002), sound, asking: (v) => { ending = v; } };
+  // Air: as loud as a voice, and nothing in it repeats itself.
+  let air = 1, low = 0;
+  const breath = async (ms, level = 0.15) => {
+    for (let t = 0; t < ms; t += 40) {
+      live.feed(Float32Array.from({ length: FRAME }, () => { air = (air * 16807) % 2147483647; low += (air / 1073741823 - 1 - low) * 0.35; return low * level * 3.6; }), RATE);
+      await null; await null; await null; await null;
+    }
+  };
+  return { live, log, clips, painted, looks, breath, speak: (ms, level = 0.15) => sound(ms, level), quiet: (ms) => sound(ms, 0.002), sound, asking: (v) => { ending = v; } };
 }
 let n = 0;
 const test = async (name, fn) => { await fn(); n++; console.log("PASS", name); };
@@ -242,6 +252,53 @@ await test("a word or two of its own voice, turned down as soon as it is heard, 
   d.live.playing(true);
   await d.quiet(1200); await d.speak(700); await d.quiet(1000);
   assert.deepEqual(d.log.at(-1), "send:In colonies?|heard:Bees live in colonie");
+});
+
+await test("while it counts, breathing is not a voice: nothing is turned down, held, written out or sent", async () => {
+  const c = talk([]);
+  c.live.counting(true);
+  for (let i = 0; i < 4; i++) { await c.quiet(1000); await c.breath(3800); await c.quiet(3200); }
+  assert.deepEqual([c.log, c.clips], [[], []]);
+  assert.ok(!c.painted.some(([s]) => s === "hearing"), "and it never looks as if somebody spoke");
+  assert.equal(c.painted.at(-1)[0], "counting");
+  for (const level of [0.03, 0.08, 0.2]) { const x = Float32Array.from({ length: 1920 }, () => (Math.random() * 2 - 1) * level); assert.ok(Live.voiced(x, 48000) < 0.5, "hiss"); }
+  for (const hz of [85, 120, 210, 330]) for (const rate of [16000, 44100, 48000]) {
+    const x = Float32Array.from({ length: Math.round(rate * 0.04) }, (_, i) => { let v = 0; for (let h = 1; h < 9; h++) v += Math.sin((2 * Math.PI * hz * h * i) / rate + h) / h; return v * 0.05 + (Math.random() - 0.5) * 0.02; });
+    assert.ok(Live.voiced(x, rate) > 0.6, `a voice of ${hz} Hz at ${rate}: ${Live.voiced(x, rate)}`);
+  }
+});
+
+await test("while it counts, words turn it down and never hold it; what is about the count is done, a question is a turn", async () => {
+  const c = talk(["Two, three, four.", "Slower.", "How many rounds?"]);
+  c.live.counting(true);
+  await c.quiet(1500); await c.speak(1200); await c.quiet(900);
+  assert.deepEqual(c.log, ["volume:0.4", "counted:Two, three, four.", "volume:1"]);
+  await c.quiet(1500); await c.speak(280); await c.quiet(900);
+  assert.deepEqual(c.log.slice(3), ["counted:Slower."], "a word as short as a count turns nothing down");
+  await c.quiet(1500); await c.speak(900); await c.quiet(1000);
+  assert.deepEqual(c.log.slice(4), ["volume:0.4", "counted:How many rounds?", "volume:1", "send:How many rounds?"]);
+  assert.ok(!c.log.includes("hold") && !c.log.includes("cut"));
+});
+
+await test("BeeZilla answers over the count: talking over that ends the answer, not the count, and “stop” ends both", async () => {
+  const c = talk(["Wait, what do you mean?", "Stop."], "You have done three rounds so far");
+  c.live.counting(true); c.live.playing(true);
+  await c.quiet(1200); await c.speak(900); await c.quiet(1000);
+  assert.deepEqual(c.log, ["volume:0.4", "cut", "counted:Wait, what do you mean?", "volume:1", "send:Wait, what do you mean?|heard:You have done three "]);
+  assert.equal(c.live.state().counting, true);
+  c.live.busy(false); c.live.playing(true);
+  await c.quiet(1200); await c.speak(320); await c.quiet(900);
+  assert.deepEqual(c.log.slice(5).filter((l) => !/volume/.test(l)), ["counted:Stop.", "cut"]);
+  assert.equal(c.live.state().counting, false);
+});
+
+await test("a lost connection doesn't end a count, and five minutes without a word don't either", async () => {
+  const c = talk([new Error("offline"), new Error("offline"), new Error("offline"), new Error("offline")]);
+  c.live.counting(true);
+  for (let i = 0; i < 4; i++) { await c.breath(300); await c.quiet(1200); }
+  assert.deepEqual([c.log, c.clips.length], [[], 4], "a short puff is asked about, since stop can be whispered; nobody is told it failed");
+  await c.quiet(320000);
+  assert.equal(c.live.state().on, true);
 });
 
 await test("how long a pause may last", () => {

@@ -194,7 +194,10 @@
       }, function () {
         if (!on || u !== mine) return;
         failures++;
+        // A lost connection doesn't end a count: it needs none.
+        var meant = !counting || u.voiced >= T.voice;
         drop();
+        if (counting) { if (meant) host.say("I didn't catch that. Say it again?"); return; }
         if (failures >= 3) end("BeeZilla can't hear you right now. Live voice is off; typing still works.");
         else host.say("I didn't catch that. Say it again?");
       });
@@ -213,6 +216,8 @@
         if (!host.counted(u.text)) {
           // Its own counts coming back, or somebody counting along: ask for a little more before listening again.
           if (isEchoBit(u.text, host.said()) || isEcho(u.text, host.said())) overMin = Math.min(0.05, overMin * 1.3);
+          // "Stop" ended the count: what BeeZilla was saying over it ends as well.
+          if (!counting && (playing || held)) stopReply();
           drop();
           return;
         }
