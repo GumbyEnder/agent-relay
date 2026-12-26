@@ -9171,7 +9171,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (voiceIncomplete) announceChatReply(VOICE_INCOMPLETE_NOTICE + "\n" + data.reply);
         // In Live the reply is heard; a screen reader saying it too would talk over both.
         // The same for a count: it has begun, and is the answer.
-        else if (!metrics.beat && (!voice.live || !metrics.spoken)) announceChatReply(data.reply);
+        // While it counts a screen reader says only what nobody hears otherwise: how to end it.
+        else if (metrics.beat) announceChatReply(voice.live ? "" : "To end it, press Stop, or write stop.");
+        else if (!voice.live || !metrics.spoken) announceChatReply(data.reply);
         if (data.oneMode && data.oneMode.step) metrics.mode = data.oneMode.step;
 
         // Update slots if present

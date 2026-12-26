@@ -72,16 +72,18 @@ export function plain(message: string): string {
 const UNWELL = new RegExp(String.raw`\b(?:dizz(?:y|iness)|light ?headed(?:ness)?|woozy|faint(?:ing|ed)?|(?:pass|black)(?:ing|ed)? out|` +
   String.raw`(?:can't|cannot|can not|couldn't|hard(?:er)? to|hard time|trouble|struggling to|hurts to) (?:(?:seem|to|really|even|properly|quite|fully|hardly|barely|just) ){0,3}(?:breathe|breathing)|(?:can't|cannot|can not|not) (?:(?:seem|to|really|even|quite|just) ){0,2}(?:catch|get(?:ting)?|take) (?:\w+ )?(?:breath|air)|` +
   String.raw`(?:short|shortness|out) of breath|wheez\w+|suffocat\w+|chok(?:e|ing)|hyperventilat\w+|(?:asthma|heart) attack|a stroke|seizure|overdos\w+|numb(?:ness)?|tingl\w+|collaps\w+|(?:i'm|i am) dying(?! to\b| for\b| of (?:laughter|boredom))|going to die(?! of)|` +
-  String.raw`chest (?:\w+ ){0,3}(?:pains?|hurts?|hurting|tight(?:ness)?|pressure)|(?:pains?|tight(?:ness)?|pressure|hurts?) (?:\w+ ){0,3}chest|(?:i'm|i am|i feel|feeling|be) (?:\w+ ){0,2}(?:sick|ill|unwell)(?! of\b| and tired\b)|nause\w+|throw(?:ing)? up|vomit\w*|bleeding|` +
+  String.raw`chest (?:\w+ ){0,3}(?:pains?|hurts?|hurting|tight(?:ness)?|pressure)|(?:pains?|tight(?:ness)?|pressure|hurts?) (?:\w+ ){0,3}chest|(?:i'm|i am|i feel|feeling|be) (?:\w+ ){0,2}(?:sick|ill|unwell|poorly)(?! of\b| and tired\b)|` +
+  String.raw`(?:don't|do not|not|never|isn't|doesn't) (?:\w+ ){0,2}(?:feel|feeling) (?:\w+ ){0,2}(?:well|good|right|great|ok|okay|normal|myself)|(?:i'm|i am) not (?:\w+ )?well|(?:feel|feeling) (?:\w+ )?rough|` +
+  String.raw`(?:can't|cannot|can not) (?:\w+ )?feel my|droop\w*|\barm (?:\w+ ){0,2}(?:hurts?|hurting|aches?|numb)|pains? (?:\w+ ){0,3}arm|nause\w+|throw(?:ing)? up|vomit\w*|bleeding|` +
   String.raw`(?:kill|hurt|harm|cut) myself|suicid\w*|want to die|end (?:my life|it all)|911|ambulance|an emergency)\b`);
 /** Said by somebody who is frightened. Breathing with them is what helps, but a kind word comes first (beatAfter). */
 const SCARED = new RegExp(String.raw`\b(?:(?:panic|anxiety) attack|panick(?:ing|y)|having an? (?:panic|anxiety)(?: attack)?|scared|terrified|frightened|afraid|freaking out|shaking|trembling|crying|losing (?:it|control)|heart (?:is |keeps |won't stop )?(?:racing|pounding|beating (?:\w+ )?fast)|` +
-  String.raw`(?:i'm|i am) (?:\w+ )?not (?:\w+ )?(?:ok|okay|well|alright|good)|(?:i feel|i'm feeling|feeling) (?:\w+ ){0,2}(?:terrible|awful|horrible|weird|strange|wrong|bad))\b`);
+  String.raw`(?:i'm|i am) (?:\w+ )?not (?:\w+ )?(?:ok|okay|alright|good)|(?:i feel|i'm feeling|feeling) (?:\w+ ){0,2}(?:terrible|awful|horrible|weird|strange|wrong|bad))\b`);
 /** Something they say about themselves. */
 const ABOUT_ME = /\b(?:i'm|i am|i was|i feel|i felt|i've|i have|i had|i get|i got|i just|i keep|i can't|i cannot|i can (?!you)|i (?:need|want) to (?!do\b|try\b|start\b|calm\b|relax\b|sleep\b|unwind\b|focus\b|slow\b|breathe\b)|my (?!breath|name|turn|voice|way|own|side|screen))\b/;
 /** Everyday words: a request made of nothing else needs no second thought. */
 const EVERYDAY = new Set(("i i'm i've i'd am was be been being feel feeling felt feels have had having has got get getting keep my me we a an the this that it is it's are so very really quite just pretty too bit little kind of kinda and but or because since with from in on at to for about " +
-  "before after now today tonight right all day days night week morning evening long hard rough tough can't cannot can couldn't don't not need want would like love some any much many lot more time again still always already going gonna here back home work working office desk couch bed " +
+  "before after now today tonight right all day days night week morning evening long can't cannot can couldn't don't not need want would like love some any much many lot more time again still always already going gonna here back home work working office desk couch bed " +
   "lying sitting ready free alone done finished awake asleep sleep sleeping stressed stress stressful anxious anxiety nervous nerves tense tension tired exhausted overwhelmed worried worry worrying upset angry mad sad lonely restless wired bored busy distracted frustrated annoyed " +
   "irritated calm calmer calming down relax relaxed relaxing unwind focus focusing concentrate meeting meetings call exam exams test tests interview flight presentation speech class school job boss kids deadline yelled happy excited curious new beginner good fine okay ok great " +
   "dying sick try trying minute minutes hour hours second seconds few couple half please hey hi beezilla well um uh oh").split(" "));
@@ -351,14 +353,18 @@ export function beatAsk(message: string, opts: { now?: BeatNow | null; lastReply
  * the bus". No list tells these apart, so an AI is asked before a count starts (beatCare.ts), which takes half a second.
  */
 export const beatDoubt = (message: string): boolean =>
-  message.length > 800 || !plain(message).split(" ").every((w) => !w || EVERYDAY.has(w) || ORDERS.has(w) || YES_WORDS.has(w) || HARMLESS.has(w) || onlyNamed(w) || onlyAgain(w));
+  message.length > 800 || NOT_RIGHT.test(plain(message)) || !plain(message).replace(BAD_DAY, "day").split(" ").every((w) => !w || EVERYDAY.has(w) || ORDERS.has(w) || YES_WORDS.has(w) || HARMLESS.has(w) || onlyNamed(w) || onlyAgain(w));
+/** "I had a rough day", "my day was awful": everyday. "I feel rough" isn't. */
+const BAD_DAY = /\b(?:hard|rough|tough|bad|awful|terrible|horrible|crazy) (?:days?|night|week|morning|evening|month|year|time)\b|\b(?:day|night|week|morning) (?:was|is|has been) (?:\w+ )?(?:hard|rough|tough|bad|awful|terrible|horrible|crazy)\b/g;
+/** Made of everyday words, and still a sign: "my body is not right". */
+const NOT_RIGHT = /\b(?:not|don't|can't|cannot|never|isn't|doesn't|no longer) (?:\w+ ){0,3}(?:feel|feeling|right|well|good|okay|ok|fine|normal|myself|alright)\b/;
 const HARMLESS = new Set(("test tests push pushing pass passes everybody everyone us them him her his she he they who what's what does doing done tell when it's over joke something someone anything nothing maybe also even actually basically literally honestly guess think know hope " +
-  "how about awful big huge small just some quiet peace peaceful presentation meetings test mind head thoughts brain shoulders body nose mouth air breathe breath breathing patterns pattern style way kind sort type version technique method classic normal regular usual standard simple easy proper real live aloud loudly quietly counted counts numbers number seconds " +
+  "how about big huge small just some quiet peace peaceful presentation meetings test mind thoughts breathe breath breathing patterns pattern style way kind sort type version technique method classic normal regular usual standard simple easy proper real live aloud loudly quietly counted counts numbers number seconds " +
   "ask asked said say says speak speaking talk talking listen hear music sound screen write written writing them alone everything thing things stuff bit lot really quick while longer shorter next first second third today's moment ease settle ground center centre reset recharge refresh break " +
   "hello howdy thanks cheers sorry excuse beautiful sweet buddy friend man dude dear there where at least most max minimum maximum both sides side each every tense")
   .split(" "));
 /** Frightened, and nothing else that is strange: "I'm scared, box breathing please", not "I'm scared, my lips are blue". */
-export const onlyScared = (message: string): boolean => scared(message) && !beatDoubt(plain(message).replace(new RegExp(SCARED.source, "g"), " "));
+export const onlyScared = (message: string): boolean => scared(message) && !/\bheart\b/i.test(message) && !beatDoubt(plain(message).replace(new RegExp(SCARED.source, "g"), " "));
 /** Of what they said before, only how they are matters: "I'm pregnant", not "write an email to Bob". */
 export const toldOfThem = (message: string): boolean => unwell(message) ||
   (/\b(?:i'm|i am|i feel|i've|i have|i had|i took|i just|i can't|i cannot|my \w+ (?:is|are|was|hurts?|feels?|keeps?|won't))\b/.test(plain(message.slice(0, 2000))) && beatDoubt(message));
@@ -388,6 +394,9 @@ export function beatWritten(plan: BeatPlan, live = true): string {
   return `${plan.name}, out loud. ${live ? "Say “stop”, “slower” or “faster” any time." : "Press Stop to end it."} If you get dizzy, stop and breathe normally.`;
 }
 
+/** Where minutes matter, a kind sentence is not enough. */
+const EMERGENCY = "With pain in the chest, no air, a drooping face, a numb arm or an overdose they have to call the emergency number (911, 112 or 999) now: say that first.";
+
 /** Told to the AI that answers when they say something else while it counts, or right after. */
 export function beatNote(now: BeatNow | null | undefined): string {
   if (!now) return "";
@@ -397,9 +406,9 @@ export function beatNote(now: BeatNow | null | undefined): string {
     ? `YOU ARE LEADING ${name.toUpperCase()} RIGHT NOW (${done}). The counting is done for you, exactly on time; it goes quiet while you speak and comes ` +
       "back on the beat by itself. Answer what they said in one short sentence, calmly, and stop there: never count, never start or end the exercise yourself. " +
       "You can't change it either; when they want it different, tell them the words that do it: \"slower\", \"make it five\", \"in for four, out for six\", \"last round\" or \"stop\". " +
-      "Only if what they say may mean that they are ill, hurt or in danger, begin with exactly these words: \"Let's stop here.\" The counting ends then. Tell them to breathe normally, and to get help if it is serious."
+      "Only if what they say may mean that they are ill, hurt or in danger, begin with exactly these words: \"Let's stop here.\" The counting ends then. Tell them to breathe normally and sit down. " + EMERGENCY
     : `You have just led ${name.toLowerCase()} with them (${done}); it is over now. If they say they are unwell, dizzy or short of breath: tell them ` +
-      "to breathe normally and sit down, and to get help if it doesn't pass; offer no more breathing exercises.";
+      `to breathe normally and sit down, and to get help if it doesn't pass; offer no more breathing exercises. ${EMERGENCY}`;
 }
 
 /** Told to the AI when they asked for the breathing and for something else: it does the rest, and the count follows by itself. */
@@ -417,19 +426,19 @@ export function beatAfterNote(plan: BeatPlan | null | undefined, message = ""): 
 export const BEAT_UNSURE = "They ask for a breathing exercise in which they hold their breath. If nothing they say speaks against it, offer it in one short sentence: " +
   "\"Shall I lead you through box breathing?\" When they may be ill, hurt, in danger, driving, in water or pregnant, don't offer it: say what to do instead. Never count.";
 export const BEAT_CARE = "They ask for a breathing exercise, but something they say about themselves may make holding the breath unwise for them right now. " +
-  "Don't start, count or offer it. Say so kindly in one or two sentences, and what to do instead: breathe normally, sit down, and get help if it is serious.";
+  "Don't start, count or offer it. Say so kindly in one or two sentences, and what to do instead: breathe normally, sit down, get help if it doesn't pass. " + EMERGENCY;
 /** The AI that answers notices things too. These words of its own keep the count from starting, or end the one that is on. */
 const DECLINE = "Only if holding the breath may not be safe for them now (they may be ill, hurt, driving, in water, pregnant, or have a heart or lung condition), begin with exactly these words: " +
   "\"Let's not do that now.\" Then say what to do instead, and nothing will start.";
 export const beatDeclined = (reply: string): boolean => /\blet['’]?s not (?:do|start|try|hold)\b/i.test(String(reply ?? "").slice(0, 400));
-export const beatEnds = (reply: string): boolean => /\blet['’]?s (?:stop|pause) (?:here|now|this|the|for)\b|\bcall (?:911|999|112|emergency|an ambulance)\b/i.test(String(reply ?? "").slice(0, 400));
+export const beatEnds = (reply: string): boolean => /\blet['’]?s (?:stop|pause) (?:here|now|this|the|for)\b|\bcall (?:911|999|112|an ambulance|(?:the |your )?(?:local )?emergency)\b/i.test(String(reply ?? "").slice(0, 400));
 
 /** The rule every spoken turn gets: a voice can't keep time, so it never tries. */
 export const NEVER_COUNT_YOURSELF =
   "KEEPING TIME: you can't time your own voice, so never count out seconds, breaths or repetitions yourself. When being paced would help them " +
   "(breathing, calming down, counting), offer it in one sentence, for example \"Shall I lead you through box breathing?\". When they say yes it starts by itself, exactly on the second. " +
   "Never offer it to somebody who is dizzy or faint, has pain in the chest or can't get air (they breathe normally, sit down, and get help if it doesn't pass at once), " +
-  "or who is ill, pregnant, driving or in water.";
+  `or who is ill, pregnant, driving or in water. ${EMERGENCY}`;
 
 const NAMES = new Set([...PATTERNS.map((p) => p.name), COUNTING, TOGETHER]);
 const NUMBERS = Array.from({ length: HIGHEST + 1 }, (_, i) => numberWord(i));

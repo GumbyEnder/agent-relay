@@ -112,7 +112,8 @@ Holding the breath is not for everybody, so this comes before everything else a 
 ## Good to know
 
 - Works without Live voice too: asked in dictation or in writing, it speaks. The Talk button is Stop for as long as it
-  counts.
+  counts, a written "stop" does the same, and a screen reader says so. (In dictation the microphone waits while BeeZilla
+  speaks, as always, so there "stop" can't be said. Who wants to say it uses Live voice.)
 - A phone's screen stays on while it counts. If a call or a lock stops the sound for more than a second, that round
   starts again from its top.
 - The words are kept in the server's memory. After a restart the first person waits for them behind the opening
