@@ -740,6 +740,8 @@ export async function noteFromPerson(sql: Sql, row: BookRow, words: string): Pro
         delete row.data.pictureFailures;
         delete row.data.picturesRefused;
         delete row.data.clipsLost;
+        // A character sheet that was given up is tried again too.
+        for (const c of row.data.cast) if (!c.sheet && c.sheetFailed) { delete c.sheetFailed; delete c.sheetError; }
       }
       row.status = "running";
       row.held_for = null;

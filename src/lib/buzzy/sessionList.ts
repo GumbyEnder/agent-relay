@@ -47,6 +47,7 @@ export async function listSessions(sql: Sql, opts: ListOptions): Promise<Array<R
   return sql.query(
     `SELECT s.id, s.job_id, s.title, s.summary, s.company_id, s.agent_id, s.created_at, s.updated_at,
             s.pinned_at, s.category, s.title_custom,
+       EXISTS (SELECT 1 FROM buzzy_video_books b WHERE b.user_id = s.user_id AND b.session_id = s.id AND b.data->'offer' IS NULL) AS has_book,
        (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id) AS message_count,
        (SELECT left(m.content, 220) FROM buzzy_chat_messages m
          WHERE m.session_id = s.id AND m.role = 'user'
@@ -63,7 +64,8 @@ export async function listSessions(sql: Sql, opts: ListOptions): Promise<Array<R
 export function pinFields(r: Record<string, unknown>): {
   pinned: boolean; pinnedAt: unknown; category: string; emoji: string; titleCustom: boolean;
 } {
-  const stored = typeof r.category === "string" && r.category ? r.category : null;
+  // A conversation that made an audiobook or a video book is found under Videos, whatever else was said in it.
+  const stored = r.has_book === true ? "video" : typeof r.category === "string" && r.category ? r.category : null;
   // Not stored yet: work it out from what the row says (never written back by a read).
   const key = stored ?? categorize([r.title, r.summary, r.preview].filter((v) => typeof v === "string").join(" "));
   const cat = categoryOf(key);

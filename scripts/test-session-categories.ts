@@ -16,6 +16,8 @@ const cases: Array<[string, string]> = [
   ["Fix the bug in my website javascript function", "code"],
   ["Design a logo and a poster, pick the colour", "pictures"],
   ["Find me the lyrics and melody of this song", "music"],
+  ["Make me an audiobook of Ruth 1:14-18 with music", "video"],
+  ["A short video of a squirrel running up a tree", "video"],
   ["Make a budget and check the invoice and tax", "money"],
   ["Explain this lesson so I can learn for my homework quiz", "learning"],
   ["I want to buy a gift, find a good deal in the store", "shopping"],
@@ -30,7 +32,7 @@ const cases: Array<[string, string]> = [
 for (const [text, want] of cases) check(`categorize: ${text.slice(0, 40) || "(empty)"}`, categorize(text), want);
 check("tie goes to the earlier category", categorize("meeting email"), "plans");
 check("order and count", SESSION_CATEGORIES.map((c) => c.key).join(","),
-  "chat,plans,email,writing,research,code,pictures,music,money,learning,shopping,travel,health,home");
+  "chat,plans,email,writing,research,code,pictures,video,music,money,learning,shopping,travel,health,home");
 check("categoryOf unknown", categoryOf("nope").key, "chat");
 check("categoryOf null", categoryOf(null).key, "chat");
 check("categoryOf code emoji", categoryOf("code").emoji, "💻");

@@ -35,6 +35,11 @@ export const SESSION_CATEGORIES: readonly SessionCategory[] = [
     "picture", "pictures", "image", "images", "photo", "photos", "logo", "design", "designs", "draw",
     "drawing", "illustration", "poster", "colour", "color", "colours", "colors", "layout", "banner",
     "icon", "sketch", "painting" ] },
+  // Owner, 26 December 2026: "why 0 videos in my beezilla history then?": there was no such kind, and every
+  // conversation that made an audiobook with pictures stood under Music and sound.
+  { key: "video", emoji: "🎬", label: "Videos and audiobooks", words: [
+    "video", "videos", "film", "films", "movie", "movies", "clip", "clips", "animation", "documentary",
+    "audiobook", "audiobooks", "audio book", "audio books", "video book", "video books", "footage" ] },
   { key: "music", emoji: "🎵", label: "Music and sound", words: [
     "music", "song", "songs", "lyrics", "melody", "beat", "audio", "sound", "podcast", "guitar",
     "piano", "album", "playlist", "singing", "chord", "chords" ] },

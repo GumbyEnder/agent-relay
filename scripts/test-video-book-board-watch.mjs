@@ -271,23 +271,28 @@ test("The board makes a finished book's film once, also in a tab that isn't in f
   context.vbWatch(); await flush(); await flush();
   assert.equal(kept.length, 1, "a film that is there isn't made again on the next visit");
 });
-test("The Library makes the films of books that finished while no page was open", async () => {
+test("The Library shows every finished book as one video, and makes the film of the short ones", async () => {
   const library = readFileSync(new URL("../public/buzzy/library.html", import.meta.url), "utf8");
   const kept = [], scripts = [];
   let reloads = 0;
-  const books = [["a", "running", null, 40], ["long", "done", null, 600], ["b", "done", null, 40], ["c", "done", { version: "x" }, 40], ["d", "done", null, 40], ["e", "done", null, 40], ["f", "done", null, 40]].map(([id, status, film, madeSeconds]) => ({ id, status, film, madeSeconds }));
+  const books = [["a", "running", null, 40], ["long", "done", null, 754], ["b", "done", null, 48], ["c", "done", { assetId: 7 }, 40], ["d", "done", null, 40], ["e", "done", null, 40], ["f", "done", null, 40], ["gone", "done", { assetId: 99 }, 40], ["heard", "done", null, 600]]
+    .map(([id, status, film, madeSeconds]) => ({ id, title: id, status, film, madeSeconds, format: id === "heard" ? "audiobook" : "videobook", cover: id === "heard" ? null : "/api/buzzy/assets/5", updatedAt: "2026-12-26T10:00:00Z" }));
   const context = createContext({
-    fetch: async () => ({ ok: true, json: async () => ({ books }) }),
     document: { createElement: () => ({}), head: { appendChild: (s) => { scripts.push(s.src); setImmediate(s.onload); } } },
     BeeZillaVideoBook: { load: async (url) => url, keep: async (b) => { kept.push(b.id); return b.id === "d" ? "" : "kept"; } },
-    loadFinishedWork: () => { reloads++; },
+    loadFinishedWork: () => { reloads++; }, docsFocusJob: null, escAttr: String, escHtml: String, bzIco: () => "",
   });
-  const start = library.indexOf("    let fwFilmsTried = false;"), end = library.indexOf("    // \"Keep working on it\": the conversation", start);
-  assert.ok(start >= 0 && end > start);
-  runInContext(library.slice(start, end), context);
-  await context.fwMakeFilms(null);
-  await context.fwMakeFilms(null);
-  assert.deepEqual(kept, ["b", "d", "e"], "a book too long for the Library takes nobody's place");
+  const cut = (from, to) => { const start = library.indexOf(from), end = library.indexOf(to, start); assert.ok(start >= 0 && end > start, from); return library.slice(start, end); };
+  runInContext(cut("    const FW_TYPES = [", "    // The chip row lives") .replace(/^\s*try \{ fwType.*$/m, "") + cut("    const FW_LABEL = {", "    // companyJobs: null shows everything") +
+    cut("    function fwBuild(", "    function renderFinished(") + cut("    let fwFilmsTried = false;", "    // \"Keep working on it\": the conversation") + "\n    globalThis.fw = { fwBuild, fwTypeCounts, fwCard, fwMakeFilms };", context);
+  const items = context.fw.fwBuild({ items: [{ id: 7, filename: "c.mp4", content_type: "video/mp4", created_at: "2026-12-26T09:00:00Z" }] }, null, null, null, { books });
+  assert.deepEqual([...items.filter((i) => i.kind === "book").map((i) => i.title)], ["long", "b", "d", "e", "f", "gone", "heard"], "finished books only; one whose film is a file here is that file");
+  assert.deepEqual({ ...context.fw.fwTypeCounts(items) }, { videos: 7, sound: 1 });
+  assert.match(context.fw.fwCard(items.find((i) => i.title === "long")), /Video · 12:34.*href="\/buzzy\/video-book\?id=long">Watch<\/a>/s);
+  assert.match(context.fw.fwCard(items.find((i) => i.title === "heard")), /Audiobook · 10:00.*>Listen<\/a>/s);
+  await context.fw.fwMakeFilms(null, books);
+  await context.fw.fwMakeFilms(null, books);
+  assert.deepEqual(kept, ["b", "d", "e"], "a book too long for a file takes nobody's place");
   assert.equal(reloads, 2, "the list is read again for each film that was put there");
   assert.deepEqual(scripts, ["/buzzy/videobook-motion.js", "/buzzy/videobook.js"]);
 });

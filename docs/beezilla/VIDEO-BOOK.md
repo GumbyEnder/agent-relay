@@ -46,10 +46,12 @@ music shaped to each scene's feeling, and captions. An **audiobook** is the same
   limit either (*"Would $50 cover it?"*) and never starts a waiting or stopped book again; a change to a
   stopped book waits for "keep going". (Live, 25 December 2026: *"Is my audiobook finished?"* ordered a second
   book and began to spend.)
-- **The finished film is in the Library** (owner, 2026-12-26: "why 0 videos in my beezilla history then?"): the page
-  that is open when a book is finished, Talk with its board or the book's own page, makes the film and puts it there
-  under Videos (`keep` in videobook.js, `rememberFilm`), once for each version of the book; a sound-only book as one
-  sound file. When no page was open at the end, the Library makes it on the next visit. Up to 3 minutes and 24 MB (the Library takes 25 MB a file); a longer one is saved with **Save as MP4**.
+- **The finished book is a video in the Library** (owner, 2026-12-26: "why 0 videos in my beezilla history then?",
+  "libary only has audio"): one card under Videos that plays in the book's player, however long it is and also when no
+  page was open at the end (`fwBuild` in library.html). A book of up to 3 minutes becomes a file there as well: the page
+  that is open when it is finished (Talk with its board, the book's own page, or the Library on the next visit) makes the
+  MP4 and keeps it (`keep` in videobook.js, `rememberFilm`), once for each version; a sound-only book as one sound file.
+  The Library takes 25 MB a file, so a longer one is saved with **Save as MP4**.
 - **Open the player** (`/buzzy/video-book?id=…`): watch it full window with captions and chapters;
   **Save as MP4** (1920×1080 H.264 with Opus sound, or AAC where the browser can encode it, made in the browser), **Save the audiobook**
   (M4A, or WAV where the browser can't encode AAC), **Save captions (.vtt)**. `/buzzy/video-book`
