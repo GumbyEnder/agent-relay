@@ -25,7 +25,7 @@
  * it works is videoBookSkill.ts; the manual is docs/beezilla/VIDEO-BOOK.md.
  */
 
-import { asksSomething, maybeAnother, ordersABook } from "./videoBookWords";
+import { asksSomething, bothEnds, maybeAnother, ordersABook } from "./videoBookWords";
 
 // ── Words that ask for one ────────────────────────────────────────────────────────────────────
 
@@ -98,7 +98,7 @@ export function videoBookAsk(message: string): BookAsk | null {
   if (NAMED_TEXT.test(text) && MAKE.test(text) && WATCH_OR_HEAR.test(text) && !asksSomething(text)) {
     // Sound only when they say so, or when they ask to listen and mention nothing to see.
     const listen = /\b(?:audio|listen)\b/i.test(text) && !/\b(?:video|watch|pictures?|images?|illustrat\w*|visuals?)\b/i.test(text);
-    const doubt = maybeAnother(text);
+    const doubt = maybeAnother(bothEnds(text));
     return { sure: !doubt, topic: topicOf(text), wants: soundOnlyAsked(text) || listen ? "audiobook" : "videobook", ...(doubt ? { unclear: true } : {}) };
   }
   const on = VIDEO_ON.exec(text);

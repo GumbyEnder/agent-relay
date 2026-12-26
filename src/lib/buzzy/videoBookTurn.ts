@@ -20,7 +20,7 @@ import {
 import type { ChoiceOption } from "./oneMode";
 
 import { bookMediaProgress, type BookMediaProgress } from "./videoBookGuard";
-import { aboutTheirBook, asksSomething, ORDER_QUESTION } from "./videoBookWords";
+import { aboutTheirBook, asksSomething, bothEnds, ORDER_QUESTION } from "./videoBookWords";
 
 export type BookTurnKind = { kind: "start"; ask: BookAsk } | { kind: "note"; row: BookRow } | null;
 
@@ -56,7 +56,7 @@ export async function bookOrClip(topic: string, message: string, lockdown = fals
 export async function clearlyOrders(message: string, lockdown = false): Promise<boolean> {
   if (lockdown) return false;
   try {
-    const a = await chatCompletion([{ role: "system", content: ORDER_QUESTION }, { role: "user", content: message.slice(0, 600) }], { maxTokens: 4, temperature: 0, timeoutMs: 6000, retry: false });
+    const a = await chatCompletion([{ role: "system", content: ORDER_QUESTION }, { role: "user", content: bothEnds(message) }], { maxTokens: 4, temperature: 0, timeoutMs: 6000, retry: false });
     return /^\W*yes\b/i.test(a.trim());
   } catch {
     return false;

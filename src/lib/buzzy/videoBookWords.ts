@@ -106,13 +106,18 @@ const QUESTION_FIRST = new RegExp(String.raw`^\s*${HELLO}(?:(?:how|what)(?!\s+ab
 /** What still could be an order: "Is it possible to make …", "… , make me one", "Now make the audiobook". */
 const COULD_BE = new RegExp(String.raw`\b(?:you (?:could|can|would)|possible (?:for you )?to|if (?:you|we|i) (?:could|can))\s+(?:please\s+)?(?:${CREATE}|have|get)\s+${ONE}${A_NEW_ONE}|(?:[,;:–—]|\b(?:so|and|but|then))\s+(?:(?:please|now|then|so|just|also|can you|could you)\s+)*${CREATE}\s+(?:me|us|him|her|them|one|another|an?|it|this)\b|^\s*${HELLO}${PLEASE_DO}(?:make|create|produce|build|generate|render|record|do)\s+(?:me\s+|us\s+)?(?:the|my|our|this|that)\s+${A_NEW_ONE}`, "i");
 
+/** The beginning and the end of a long message: an order stands before or after what it brings along. */
+export function bothEnds(text: string): string {
+  return text.length <= 900 ? text : `${text.slice(0, 500)}\n${text.slice(-400)}`;
+}
+
 /**
  * Do these words order a book, a documentary or a drama? It costs money and starts at once, so only words
  * that say it outright are a yes. A question about one is a no. What is neither ("Now make the audiobook",
  * "Audiobook done yet?") is a maybe: the model reads it, and without its yes nothing starts.
  */
-export function ordersABook(text: string): "yes" | "no" | "maybe" {
-  const parts = sentences(text), doubt = HEDGED.test(text) || CHANGED.test(text);
+export function ordersABook(message: string): "yes" | "no" | "maybe" {
+  const text = bothEnds(message), parts = sentences(text), doubt = HEDGED.test(text) || CHANGED.test(text);
   const outright = (x: string) => (/\?\s*$/.test(x) ? ASKED.test(x) : SAID.test(x) || WISHED.test(x)) && !NOT_WANTED.test(x);
   if (parts.some(outright) || !aboutTheirBook(text) && parts.slice(1).some((x) => ONE_MORE.test(x))) return doubt ? "maybe" : "yes";
   if (COULD_BE.test(text) && !CHANGED.test(text)) return "maybe";
