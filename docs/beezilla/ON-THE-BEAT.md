@@ -41,12 +41,12 @@ way of finding where a word is heard. It taught three things that a made-up voic
 
 **On beezilla.net**, live, the same day, two takes in one go each (a spoken sentence, five rounds with breathing in between, a
 question, "stop"): 80 counts of 80 understood both times, the worst 16.5 ms off, no drift, the question answered and the count back
-on its old beat. Two things were slower than here, because the real voice and the real transcriber take their time, and were
-changed after it:
+on its old beat. Two things were slower than here, because the real voice and the real transcriber take their time:
 
 - The first sound came after 2.0 seconds, but after 4.8 right after a restart of the server. Now the words survive one (`voiceShelf.ts`).
-- "Stop" took 1.8 seconds. The transcriber alone needs 1 to 2.5 for that one word. Now it is asked while the word is still being
-  said (`guess` in `live-voice.js`). By the 75 answers timed that day, that makes 1.1 seconds, and under 1.5 in 19 of 20 cases.
+- "Stop" took 1.8 seconds. The transcriber alone needs 0.8 to 2.7 for that one word, by chance. Now it is asked while the word
+  is still being said (`guess` in `live-voice.js`), and at its pause twice at once (`transcribeFirst` in `asr.ts`). Tried on the live
+  site with the page's half of that, three voices and six stops: silent after 1.1 to 1.4 seconds, once after 1.7.
 
 ## Why the voice model doesn't do it
 
@@ -84,10 +84,11 @@ voice, because it does not repeat itself 75 to 400 times a second the way a voic
 isn't even sent to the transcriber.
 
 **"Stop" can't wait for its pause.** Everything else that is said is written down once a pause shows that it is over. While it
-counts, a word is asked about when 0.28 and 0.4 seconds of it are said, again as it ends, and then as ever at its pause. The first
-answer that is a plain "stop" ends the count, when no more than a third of a second came after the piece that was asked about:
-"stop saying hold" is another sentence. Nothing but "stop" is believed that early. There are no such questions for a breath, for counting along or
-over a reply, and at most 150 for one count, about a cent.
+counts, a word is asked about when 0.2 and 0.32 seconds of it are said, again as it ends, and then as ever at its pause. The first
+answer that is a plain "stop" ends the count, when no more than a third of a second came after the piece that was asked
+about: "stop saying hold" is another sentence. Nothing but "stop" is believed that early. (The transcriber knows the word
+from its first quarter of a second, in four voices of four, and never heard it in 28 such pieces of the counts themselves.) No
+such question is asked for a breath, for counting along or over a reply, and at most 150 for one count, about a cent.
 
 **The microphone hears the count too**, when the browser's echo canceller misses some of it. The page knows to the
 millisecond when it says a word, so a voice heard only then turns nothing down. What was only counted along is let go
