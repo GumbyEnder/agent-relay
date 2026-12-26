@@ -144,17 +144,19 @@ function heard(x) {
   const deep = TAKES ? level.map((_, i) => { let s = 0; for (let k = i * step; k < i * step + step * 3; k++) s += low[k] * low[k]; return Math.sqrt(s / (step * 3)); }) : level;
   return out.filter((w) => w.z - w.a > 25).map((w) => {
     const max = Math.max(...level.slice(w.a, w.z + 1)), full = Math.max(...deep.slice(w.a, w.z + 1));
-    let start = w.a, v = w.a, end = w.z;
-    // Real words begin and end where they show in a drawing, at a thirtieth of their height; the made-up ones where they do.
-    while (TAKES && level[start] < max * 0.0316) start++;
+    let v = w.a, end = w.z;
     while (deep[v] < full * 0.5) v++;
-    while (level[end] < max * (TAKES ? 0.0316 : 0.02)) end--;
+    while (level[end] < max * 0.02) end--;
+    // In a real word the soft parts count for less: in full down to 24 dB under its height, not at all from 36 dB on.
+    const part = (i) => Math.max(0, Math.min(1, (20 * Math.log10(level[i] / max + 1e-9) + 36) / 12));
+    let lead = v - w.a, rest = end - v;
+    if (TAKES) { lead = rest = 0; for (let i = w.a; i < v; i++) lead += part(i); for (let i = v; i <= w.z; i++) rest += part(i); }
     const from = Math.round(v * step + RATE * 0.04), n = Math.round(RATE * 0.08);
     let cross = 0;
     for (let i = from + 1; i < from + n && i < x.length; i++) if (x[i - 1] < 0 && x[i] >= 0) cross++;
     const s = (k) => ((k + 1.5) * step) / RATE;
     // Marcus (1981): where a listener hears it. Written again here on purpose, on the sound that came out.
-    return { from: s(w.a), at: s(start) + 0.65 * (s(v) - s(start)) + 0.25 * (s(end) - s(v)), to: s(w.z), long: s(w.z) - s(w.a), pitch: cross / 0.08 };
+    return { from: s(w.a), at: s(v) + (0.25 * rest - 0.35 * lead) * step / RATE, to: s(w.z), long: s(w.z) - s(w.a), pitch: cross / 0.08 };
   });
 }
 const named = (w) => Object.entries(VOICE).map(([say, [, , p]]) => [say, Math.abs(p - w.pitch) / p]).sort((a, b) => a[1] - b[1])[0];

@@ -74,7 +74,7 @@ function vowelEnergy(x: Samples, rate: number): Float64Array {
 }
 
 /**
- * Where the first strong vowel begins, in samples: the middle of the rise into it. A later syllable
+ * Where the first strong vowel begins, in samples: half way up the rise into it. A later syllable
  * ("seven", "twenty") doesn't count. Null when nothing rises.
  */
 export function vowelStart(x: Samples, rate = TAKE_RATE): number | null {
@@ -96,13 +96,11 @@ export function vowelStart(x: Samples, rate = TAKE_RATE): number | null {
     // Back up again past the dip before it: that is another sound's fall, not this one's rise.
     else if (env[i]! > env[low]! + 0.15 * env[peak]!) break;
   }
-  const at = (part: number): number => {
-    const want = env[low]! + part * (env[peak]! - env[low]!);
-    let i = peak;
-    while (i > low && env[i]! > want) i--;
-    return i;
-  };
-  return Math.max(0, (at(0.1) + at(0.9)) / 2 - pad);
+  // Half way up: the rest of the way can take a vowel a tenth of a second ("in"), and nobody waits for that.
+  const half = (env[low]! + env[peak]!) / 2;
+  let at = peak;
+  while (at > low && env[at]! > half) at--;
+  return Math.max(0, at - pad);
 }
 
 /** Marcus's rule. Any unit; the three moments are where the word's sound starts, its vowel starts, and it ends. */
@@ -170,19 +168,18 @@ function hushUnder({ level, step, top }: Levels, rate: number, words: Stretch[])
 }
 
 /**
- * Where a word starts and ends for the beat: 30 dB under its own loudest moment, a thirtieth of its height. That is about
- * where a sound begins to show in the drawings that the rule was made from. The first breath of an f, or a tail, is softer:
- * nobody hears it, and counted from there "four" would come 40 ms late.
+ * How long a stretch of a word is for the ear, in samples: all of it where it is within 24 dB of the word's loudest moment,
+ * nothing 36 dB under it, and part of it in between. The f of "four" is a tenth of a second long and hardly heard; in the
+ * drawings that the rule was made from it shows for half of that. Counted in full, "four" would come 40 ms late.
  */
-function shown({ level, step, top }: Levels, from: number, to: number, hush: number): { start: number; end: number } {
-  const a = Math.floor(from / step), z = Math.min(level.length - 1, Math.ceil(to / step) - 1);
-  let peak = -120;
-  for (let i = a; i <= z; i++) peak = Math.max(peak, level[i]!);
-  const line = Math.max(peak - 30, top - hush), over = (i: number) => i >= a && i <= z && level[i]! >= line;
-  let start = a, end = z;
-  while (start < z && !(over(start) && over(start + 1))) start++;
-  while (end > a && !(over(end) && over(end - 1))) end--;
-  return start < end ? { start: Math.max(from, start * step), end: Math.min(to, (end + 1) * step) } : { start: from, end: to };
+function counts({ level, step, top }: Levels, from: number, to: number, peak: number, hush: number): number {
+  const line = Math.max(peak - 36, top - hush);
+  let sum = 0;
+  for (let i = Math.floor(from / step); i < level.length && i * step < to; i++) {
+    const inside = Math.min(to, (i + 1) * step) - Math.max(from, i * step);
+    sum += Math.max(0, inside) * Math.max(0, Math.min(1, (level[i]! - line) / 12));
+  }
+  return sum;
 }
 
 /**
@@ -239,7 +236,7 @@ export function cutWords(pcm: Int16Array, n: number, rate = TAKE_RATE): WordCut[
     const before = i ? found![i - 1]!.to : 0, after = i + 1 < found!.length ? found![i + 1]!.from : x.length;
     const from = i ? Math.max(before + (w.from - before) * 0.5, Math.min(w.from, whole ? whole.from : w.from)) : Math.min(w.from, whole ? whole.from : w.from);
     const to = Math.min(after - (after - w.to) * (i + 1 < found!.length ? 0.5 : 0), Math.max(w.to, whole ? whole.to : w.to));
-    return { from, to, ...shown(all, from, to, hush) };
+    return { from, to };
   });
   const cuts: WordCut[] = [];
   for (const [i, w] of words.entries()) {
@@ -248,8 +245,15 @@ export function cutWords(pcm: Int16Array, n: number, rate = TAKE_RATE): WordCut[
     const piece = x.slice(from, to);
     const vowel = vowelStart(piece, rate);
     if (vowel === null || vowel > piece.length * 0.8) return null;
-    const starts = w.start - from, ends = Math.min(piece.length, w.end - from);
-    const beat = heardAt(starts, Math.max(starts, vowel), Math.max(ends, vowel));
+    let top = -120;
+    for (let i = Math.floor(w.from / all.step); i * all.step < w.to && i < all.level.length; i++) top = Math.max(top, all.level[i]!);
+    const lead = counts(all, w.from, from + vowel, top, hush), rest = counts(all, from + vowel, w.to, top, hush);
+    const beat = Math.max(0, heardAt(vowel - lead, vowel, vowel + rest));
+    // From its first sound to its last, for telling a drawn-out word.
+    const sounds = (i: number) => all.level[i]! >= Math.max(top - 36, all.top - hush);
+    let a = Math.floor(w.from / all.step), z = Math.min(all.level.length - 1, Math.ceil(w.to / all.step) - 1);
+    while (a < z && !sounds(a)) a++;
+    while (z > a && !sounds(z)) z--;
     let peak = 0;
     for (const v of piece) peak = Math.max(peak, Math.abs(v));
     const gain = Math.max(-MAX_GAIN_DB, Math.min(MAX_GAIN_DB, WORD_LOUDNESS - loudness(piece, rate)));
@@ -260,7 +264,7 @@ export function cutWords(pcm: Int16Array, n: number, rate = TAKE_RATE): WordCut[
       const fade = Math.min(1, j / rise, (piece.length - 1 - j) / fall);
       out[j] = Math.round(Math.max(-1, Math.min(1, piece[j]! * k * fade)) * 32767);
     }
-    cuts.push({ pcm: out, beat: Math.round(beat), seconds: (w.end - w.start) / rate, gain: 20 * Math.log10(k) });
+    cuts.push({ pcm: out, beat: Math.round(beat), seconds: ((z - a + 1) * all.step) / rate, gain: 20 * Math.log10(k) });
   }
   return cuts;
 }
