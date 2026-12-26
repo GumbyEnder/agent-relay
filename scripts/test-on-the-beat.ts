@@ -283,10 +283,12 @@ test("what a page sends back about a session is read, and nothing foreign gets t
   }
 });
 test("a pasted book is read past in no time, on the server and on the page", () => {
-  const book = "I stop, and then we count the breaths in the box. Please stop after two rounds, slower, ".repeat(3000), { Beat } = rig(), began = performance.now();
+  const book = "I stop, and then we count the breaths in the box. Please stop after two rounds, slower, ".repeat(3000), { Beat } = rig(), began = process.cpuUsage();
   assert.deepEqual([beatAsk(book), beatAfter(book), beatAsk("yes", { lastReply: book }), Beat.command(book).do], [null, null, null, "ask"]);
   for (const m of ["stop ".repeat(59), `${"box breathing ".repeat(50)}now`, "in two ".repeat(29)]) { beatAsk(m); Beat.command(m); }
-  assert.ok(performance.now() - began < 1500, `${Math.round(performance.now() - began)} ms`);
+  // Computing time, not the clock on the wall: on a busy computer a process can wait for seconds (26 December, 3.2 s for 0.04).
+  const { user, system } = process.cpuUsage(began), ms = Math.round((user + system) / 1000);
+  assert.ok(ms < 1500, `${ms} ms`);
 });
 test("no number and no count is written", () => {
   for (const m of ["box breathing", "count to ten", "box breathing five seconds each, 6 rounds", "breathe in for 3, hold for 3, out for 5 with me"]) {
