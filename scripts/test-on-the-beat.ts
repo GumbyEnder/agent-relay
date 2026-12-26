@@ -27,7 +27,7 @@ const BOX = "in 4, hold 4, out 4, hold 4";
 test("box breathing, asked for in many ways, goes on until they say stop", () => {
   for (const m of ["Guide me through box breathing.", "Can you guide me through some box breathing?", "box breathing", "Box breathing, please.",
     "Let's do box breathing for at least four rounds", "Can we do a breathing exercise?", "I need to calm down, help me breathe", "box breeding training with perfect timing",
-    "square breathing until I say stop", "How about we do box breathing", "I'm stressed, can you coach my breathing", "Start box breathing now", "tactical breathing go", "Let's do 4x4 breathing",
+    "square breathing until I say stop", "How about we do box breathing", "My day was awful, can we do box breathing please?", "I have anxiety, can you do box breathing with me?", "Do some breathing exercises with me", "I'm stressed, can you coach my breathing", "Start box breathing now", "tactical breathing go", "Let's do 4x4 breathing",
     "Hey BeeZilla, can you do box breathing with me? No writing the numbers, no delays, ongoing for at least four rounds."]) {
     const p = beatAsk(m);
     assert.equal(shape(p), BOX, m);
@@ -54,7 +54,8 @@ test("talk about it, and things made about it, start nothing", () => {
   for (const m of ["What is box breathing?", "Why does box breathing work?", "How do you do box breathing?", "Write me a box breathing script", "Make a video about box breathing",
     "I did box breathing this morning and it was great", "Remind me to do box breathing every morning", "Count the words in this document", "Is box breathing safe for people with asthma?",
     "Make me a poster that teaches box breathing", "You can count on me", "Tell me about box breathing", "Can you count how many invoices I have?", "My therapist told me about box breathing",
-    "Research box breathing for me", "Stop doing box breathing", "Create an app that guides people through box breathing", "Take four boxes to the store at 4", "I have 4 4 inch pipes", "What time is it?", ""])
+    "Research box breathing for me", "Stop doing box breathing", "Box breathing is so relaxing", "Show me some breathing exercises", "Help me calm down", "Count to three, then tell me a joke",
+    "It says box breathing helps with sleep", "What are good breathing exercises?", "Create an app that guides people through box breathing", "Take four boxes to the store at 4", "I have 4 4 inch pipes", "What time is it?", ""])
     assert.equal(beatAsk(m), null, m);
 });
 const now: BeatNow = { on: true, plan: beatAsk("Guide me through box breathing")!, rounds: 3, seconds: 50, beat: 1 };
@@ -70,7 +71,9 @@ test("afterwards: again, and a yes to its own offer", () => {
   const over = { ...now, on: false };
   assert.equal(shape(beatAsk("again", { now: over })), BOX);
   assert.equal(beatAsk("start again but slower", { now: over })!.beat, 1.25);
-  assert.equal(beatAsk("thanks", { now: over }), null);
+  for (const m of ["thanks", "tell me more", "What more can you do?", "Continue the story about the bees", "go on, what happened next?", "make it five", "Can you do it again tomorrow at nine?"])
+    assert.equal(beatAsk(m, { now: over }), null, m);
+  for (const m of ["Again, please.", "One more time", "Can we do that again but slower?", "Another round", "Let's go again for two minutes", "keep going", "Start over"]) assert.equal(shape(beatAsk(m, { now: over })), BOX, m);
   const five = beatAsk("make it five", { now })!;
   assert.equal(five.lead, "", "a change needs no opening line: the count goes on");
   assert.equal(shape(beatAsk("one more time", { now: { ...over, plan: { ...five, lead: "" } } })), "in 5, hold 5, out 5, hold 5", "again as it was last");
