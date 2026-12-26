@@ -495,8 +495,11 @@ async function changes(cookie) {
   await until("that answer to end", async () => !(await p.live())?.playing, 12000);
   assert.equal(await p.beat(), null);
   ok("somebody unwell in words that are on no list is answered, before a count and in the middle of one");
-  await sleep(1200); await p.say("I'm on the bus, guide me through box breathing.");
+  // On the bus is fine. (In a new conversation: in this one it would remember, rightly, what was said just before.)
+  await p.evaluate(() => document.getElementById("newChatBtn")?.click());
+  await sleep(2500); await p.say("I'm on the bus, guide me through box breathing.");
   await until("the count on the bus", async () => (await p.beat())?.count >= 2, 20000);
+  assert.match(seen.care.at(-1), /^I'm on the bus/, "asked about first, and nothing from before");
   // Counting along, and then enough.
   await p.say("Three, four, stop.", 600);
   await until("the count to end", async () => !(await p.beat()), 6000);

@@ -2175,10 +2175,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: { count?: 
   // An explicit "work out when" leaves nothing to choose, and plan_dates is read-only
   // (it dates only what the owner did not), so the turn goes. oneState is cleared so the
   // offer this turn never showed is not left waiting on the record for the next one.
+  let step: OneModeStep = scheduleAsk || scheduleJobAsk || runFlowAsk ? { kind: "go", how: "fresh" } : decided.step;
+  let oneState = scheduleAsk || scheduleJobAsk || runFlowAsk ? null : decided.state;
   // Somebody who isn't counted for because of what they said about themselves gets a kind answer, not a job offered.
-  const justGo = scheduleAsk || scheduleJobAsk || runFlowAsk || (beatAsked && !beat);
-  let step: OneModeStep = justGo ? { kind: "go", how: "fresh" } : decided.step;
-  let oneState = justGo ? null : decided.state;
+  if (beatAsked && !beat) [step, oneState] = [{ kind: "go", how: "fresh" }, null];
   let carry = decided.carry === true;
   let asked: { q: string; suggested: string } | null = null;
   if (step.kind === "ask" && oneState) {
