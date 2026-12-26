@@ -89,7 +89,7 @@ const AT_RISK = new RegExp(String.raw`\b(?:(?:i'm|i am|i have|i've got|i've|i go
 /** Something they say about themselves. */
 const ABOUT_ME = /\b(?:i'm|i am|i was|i feel|i felt|i've|i have|i had|i get|i got|i just|i keep|i can't|i cannot|i can (?!you)|i (?:need|want) to (?!do\b|try\b|start\b|calm\b|relax\b|sleep\b|unwind\b|focus\b|slow\b|breathe\b)|my (?!breath|name|turn|voice|way|own|side|screen))\b/;
 /** Everyday words: a request made of nothing else needs no second thought. */
-const EVERYDAY = new Set(("hard tough i i'm i've i'd we're we've we'd am was be been being feel feeling felt feels have had having has got get getting keep my me we a an the this that it is it's are so very really quite just pretty too bit little kind of kinda and but or because since with from in on at to for about " +
+const EVERYDAY = new Set(("hard tough super i i'm i've i'd we're we've we'd am was be been being feel feeling felt feels have had having has got get getting keep my me we a an the this that it is it's are so very really quite just pretty too bit little kind of kinda and but or because since with from in on at to for about " +
   "before after now today tonight right all day days night week morning evening long can't cannot can couldn't don't not need want would like love some any much many lot more time again still always already going gonna here back home work working office desk couch bed " +
   "lying sitting ready free alone done finished awake asleep sleep sleeping stressed stress stressful anxious anxiety nervous nerves tense tension tired exhausted overwhelmed worried worry worrying upset angry mad sad lonely restless wired bored busy distracted frustrated annoyed " +
   "irritated calm calmer calming down relax relaxed relaxing unwind focus focusing concentrate meeting meetings call exam exams test tests interview flight presentation speech class school job boss kids deadline yelled happy excited curious new beginner good fine okay ok great " +
@@ -138,7 +138,7 @@ const SAYS_BREATH = /\bbr(?:ea|ee)th|\b(?:in|ex)hal/;
 const onlyNamed = onlyWords("ok okay hey hi there beezilla some a an the quick short long little slow slower slowly fast faster gentle gently deep box boxed square tactical combat navy seal seals " +
   "triangle coherent resonant resonance equal even balanced relaxing exercise session training practice drill routine round rounds set sets cycle cycles time times minute minutes min mins " +
   "second seconds count counts beat beats counted counting each per side every for of at least with and in inhale exhale hold pause out loud until till i say stop timing perfect perfectly " +
-  "guided voice ongoing on going no not writing written number numbers delay delays gap gaps more or full ? " +
+  "guided voice ongoing on going no not don't write writing written number numbers delay delays gap gaps more or full ? " +
   "how about maybe whenever you're bro mate buddy friend when then end voice by your calm calmly soft softly low clear clearly nice nicely time timed exact exactly precisely sync steady steadily keep continuous continuously nonstop non forever loop repeat repeating be me my us you do make just only also so");
 const LETS = /\b(?:please|let's|lets|let us|can (?:we|you)|could (?:we|you)|start|begin|now|ready)\b/;
 /** "I want box breathing", or "can you …" with how it should be counted: an order too, unless they want to hear about it. */
@@ -363,7 +363,7 @@ const OFFER = /(?:shall|should|can|could|may) (?:i|we)\b|would you like|do you w
 const DO_IT = /\b(?:try|do|start|begin|lead|guide|walk|give) (?:it|that|one|this|you|us|some|a (?:round|few))\b|\btogether\b|\bwith (?:me|you)\b/;
 /** A yes, and at most how they want the breathing. */
 const onlyYes = (t: string): boolean => t.replace(/\btell me when(?: it's| it is| we're| you're| to)? \w+/g, " ").split(" ").every((w) => !w || onlyNamed(w) || onlyAgain(w) || YES_WORDS.has(w) || EVERYDAY.has(w) || ORDERS.has(w));
-const YES_WORDS = new Set("yes yeah yep yup sure ahead sounds absolutely definitely course ready change instead really helpful helps helping idea that's perfect awesome nice wonderful amazing lovely cool alright totally thank thanks will may if why".split(" "));
+const YES_WORDS = new Set("please yes yeah yep yup sure ahead sounds absolutely definitely course ready change instead really helpful helps helping idea that's perfect awesome nice wonderful amazing lovely cool alright totally thank thanks will may if why".split(" "));
 const isNamed = (t: string): boolean => !!nameIn(t) || ANY_BREATHING.test(t);
 
 function accepted(t: string, lastReply: string): BeatPlan | null {
@@ -388,7 +388,7 @@ const pieces = (message: string): string[] => String(message).split(/[.!?;,\n]+|
 const ABOUT_IT = /\b(?:breath\w*|inhale|exhale|hold(?:ing|s)?|rounds?|counts?|counting|seconds?|minutes?|pace|beat|timing|tempo|loud|slow\w*|fast\w*|rhythm|numbers?)\b/;
 const ELSE_ASKED = new RegExp(FIRST + String.raw`(?:what|what's|whats|why(?! not\b)|who|when (?!i\b|i'm\b)|where|which|how (?!about)|is (?!(?:that|it|this) (?:ok|okay|fine|alright|all right|possible))|are|does|did|do you|have you|should|tell me (?!when\b|to\b)|explain|describe|define)\b`);
 const ELSE_DONE = new RegExp(FIRST + String.raw`(?:(?:can|could|will|would) (?:you|we) |please |i (?:want|need) (?:you )?to |i'd like (?:you )?to )*` +
-  String.raw`(?:show|give|send|write|draft|email|text|call|message|remind|play|sing|make (?!it\b|sure\b)|create|build|draw|design|find|search|look|google|open|close|check|read|translate|book|order|buy|schedule|add|remove|delete|save|turn|set|post|share|print|summari[sz]e|calculate|compare|recommend|suggest|put|list|plan|research|update|fix|record)\b`);
+  String.raw`(?:show|give|send|write|draft|email|text|call|message|remind|play|sing|make (?!it\b|sure\b)|create|build|draw|design|find|search|look|google|open|close|check|read|translate|book|order|buy|schedule|add|remove|delete|save|turn|set|post|share|print|summari[sz]e|calculate|compare|recommend|suggest|put|list|plan|research|update|fix|record|rename|change|move|copy|duplicate|mark|name|label|paste|upload|download|export|import|attach|tag|assign|invite|reply|forward|archive|pin|sort|filter|merge|split|crop|resize|rewrite|edit|shorten|expand|convert)\b`);
 
 /** What a message asks for, and whether it asks for something else as well. */
 function reading(message: string, opts: { now?: BeatNow | null; lastReply?: string }): { plan: BeatPlan; also: boolean } | null {
@@ -436,19 +436,24 @@ const PLAIN_REMARK = new RegExp(FIRST + String.raw`(?:(?:(?:because|cause|since|
   String.raw`(?:i'm|i am|we're|we are|(?:i|we) (?:feel|felt|was|were|get|got)|feeling|(?:i've|we've) been|it's|it is|it was|it's been|this is|this was|today (?:is|was|has been)|tomorrow is|that's) ${VERY}(?:${STATE}|${THING})|(?:it's been|today (?:is|was|has been)|(?:my |the )?(?:day|week|night|morning) (?:is|was|has been)) ${VERY}(?:hard|rough|tough|bad|awful|terrible|horrible|crazy|long|a lot)|` +
   String.raw`(?:i|we) (?:have|had|need|want|got|could use|would like|would love|need to|want to|have to|try to)(?: ${VERY}(?:${THING}|${STATE}|calm down|unwind|settle down|go to (?:sleep|bed|work|school)|breathe|slow down|think|focus|fall asleep|sleep))|(?:i'd|we'd|i've|we've) (?:like|love|had|got) ${VERY}(?:${THING}|${STATE})|` +
   String.raw`(?:i|we) feel like (?:i|we) (?:need|want|could use) ${VERY}(?:${THING}|${STATE})|(?:i|we) (?:don't|do not) feel ${VERY}(?:good|great|ready|(?:well )?rested|(?:well )?prepared|calm|awake)|(?:i'm|i am|we're) not ${VERY}(?:good|great|ready|(?:well )?rested|(?:well )?prepared|awake|calm|relaxed|happy|excited)|` +
-  String.raw`(?:i|we) (?:can't|cannot|couldn't) (?:(?:really|quite|even|seem to|get to|go to|fall|back to|just|still|stop) )*(?:sleep|relax|focus|concentrate|calm down|settle|unwind|wait|asleep|rest|thinking|worrying|think(?: straight)?)|` +
+  String.raw`(?:(?:i|we) )?(?:can't|cannot|couldn't) (?:(?:really|quite|even|seem to|get to|go to|fall|back to|just|still|stop) )*(?:sleep|relax|focus|concentrate|calm down|settle|unwind|wait|asleep|rest|thinking|worrying|think(?: straight)?)|` +
   String.raw`my (?:boss|day|night|week|morning|job|work|kids?|son|daughter|wife|husband|mom|mum|dad|partner|meeting|exam|test|interview|flight|presentation|speech|class|mind|nerves|phone|head is (?:so |too |very )?full)(?: \w+){0,6}` +
   String.raw`)${MORE_OF_IT})$`);
-/** Nothing in this piece but an order, a yes, a greeting or how the count should be. */
-const noRemark = (p: string): boolean => !/\b(?:i|i'm|i've|i'd|i'll|me|my|we|we're|we've|it|it's|this|that|that's|everything|everybody|everyone|nothing|nobody|someone|something|there|there's|no|never|not|all|feel|feeling|too|enough|done|over|stop|end)\b/.test(p) || onlyNamed(p) || p.split(" ").every((w) => YES_WORDS.has(w) || onlyNamed(w));
+/** Nothing in this piece but a yes, a greeting, how the count should be, or the rest of a plain remark ("… and tired", "at my desk"). */
+const BARE = new RegExp(FIRST + String.raw`${VERY}(?:${STATE}|${THING})${MORE_OF_IT}$`);
+const ABOUT_THE_NAME = new RegExp(FIRST + String.raw`(?:(?:can|could) you )?(?:tell me|explain|show me|what|what's|how|why|do you know|i want to know)(?: (?:me|what|how|why|is|does|do|you|to|it|the|a|about|and|works?))*$`);
+const SUBJECT = /\b(?:i|i'm|i am|i've|i'd|i'll|my|we|we're|we've|we'd|we'll|it|it's|this|that|that's|everything|everybody|everyone|nothing|nobody|no one|someone|something|there|there's|life)\b/;
+const I_SAY = /^(?:(?:please|just|and|to|go|going|until|when|as|soon|stop) )*(?:i|we) (?:say|tell you|ask you)(?: (?:to|you|it|so|stop|enough|done|that|this|is|it's|please))*$/;
+const GREETING = new RegExp(`${FIRST}$`);
+const noRemark = (p: string): boolean => GREETING.test(`${p} `) || BARE.test(p) || ABOUT_THE_NAME.test(p) || I_SAY.test(p) || (!SUBJECT.test(p) && p.split(" ").every((w) => YES_WORDS.has(w) || ORDERS.has(w) || onlyNamed(w)));
 const ORDER_IN_IT = new RegExp(String.raw`(?:^| )(?:(?:please|now|just|then|and|so|also|maybe|ok|okay) )*(?:(?:(?:i|we) (?:really |just )?(?:want|need|would like|would love|could use)|(?:i'd|we'd) (?:like|love)) (?:for )?(?:you )?(?:to )?(?=(?:do|try|start|breathe|be guided|practi[cs]e|count|guide|lead|walk|box|square|breath\w*|(?:\w+ ){1,4}(?:box|square|breath\w*|count\w*|rounds?|session|exercise))(?: |$))|(?:(?:can|could|will|would|won't|shall|how about|what about) (?:you|we|i)|let's|lets|let us|help (?:me|us)|guide|lead|walk|take|coach|talk (?:me|us)|do|try|start|begin|continue|restart|resume|give (?:me|us)|time for|ready for|in the mood for|count|counting|box|square|tactical|triangle|coherent|even|equal|breathe|breath\w*|4 7 8|478|pace|play|perfect|ongoing|guided|voice|quick|slow|some|another|1 more|again)(?: |$))`);
 /** Every remark in it is a plain one: "I'm so stressed", "my boss yelled at me". "I just want it all to stop" isn't. */
 function plainRemarks(message: string): boolean {
   return String(message).split(/[.!?;,\n]+|:\s|\s(?:and then|then|and|but|because|cause|since|while|until|when|so that)\s/i).map(plain).filter(Boolean).every((p) => {
     const order = ORDER_IN_IT.exec(p), before = order ? p.slice(0, order.index).trim() : p;
     // What comes after the order in the same breath, from the next "I" on.
-    const after = order ? /(?: |^)((?:i|i'm|i've|i'd|we're|my|it's|everything|nothing|nobody) .+)$/.exec(p.slice(order.index + order[0].length)) : null;
-    const fine = (q: string): boolean => !q || PLAIN_REMARK.test(q) || noRemark(q) || SCARED.test(q);
+    const after = order ? /(?: |^)((?:i|i'm|i've|i'd|we're|my (?!breath)|it's|everything|nothing|nobody) .+)$/.exec(p.slice(order.index + order[0].length)) : null;
+    const fine = (q: string): boolean => !q || !!spelledOut(q) || PLAIN_REMARK.test(q) || noRemark(q) || SCARED.test(q);
     return fine(before) && (!after || fine(after[1]!));
   });
 }
@@ -471,9 +476,13 @@ const HARMLESS = new Set(("test tests push pushing pass passes everybody everyon
   .split(" "));
 /** Frightened, and nothing else that is strange: "I'm scared, box breathing please", not "I'm scared, my lips are blue". */
 export const onlyScared = (message: string): boolean => scared(message) && !/\bheart\b/i.test(message) && !strange(plain(message).replace(new RegExp(SCARED.source, "g"), " "));
-/** Of what they said before, only how they are matters: "I'm pregnant", not "write an email to Bob". */
-export const toldOfThem = (message: string): boolean => unwell(message) || atRisk(message) ||
+/** Of life, not of work. */
+const OF_LIFE = /\bpoint (?:of|in|to)\b|\bnothing (?:matters|helps|works|left|makes)\b|\b(?:nobody|no one) (?:cares?|loves?|understands?|helps?|likes?|wants|is)\b|\b(?:hopeless|pointless|worthless|meaningless|useless|goodbye|life|dead|death|dying|alone|empty|lost)\b|\bgiv(?:e|ing|en) up\b|\bthe end\b/;
+/** Of what they said before, only how they are matters: "I'm pregnant", "what's the point of anything", not "write an email to Bob". */
+export const toldOfThem = (message: string): boolean => unwell(message) || atRisk(message) || OF_LIFE.test(plain(message.slice(0, 2000))) || onlyRemarks(message) ||
   (/\b(?:i'm|i am|i feel|i felt|i've|i have|i had|i got|i get|i keep|i took|i just|i can't|i cannot|my (?:\w+ ){1,3}(?:is|are|was|were|hurts?|feels?|looks?|keeps?|won't))\b/.test(plain(message.slice(0, 2000))) && beatDoubt(message));
+/** A few words that ask for nothing, with a strange one among them: "this is pointless". */
+const onlyRemarks = (message: string): boolean => message.length < 120 && strange(message) && !pieces(message).some((p) => ELSE_ASKED.test(p) || ELSE_DONE.test(p) || MADE.test(p) || TOLD.test(p) || LEAD.test(p));
 /** A strange word about their body or a medicine: "my lips are blue", not "my coffee is cold". */
 const OF_THE_BODY = /\bmy (?:\w+ )?(?:head|face|eyes?|ears?|mouth|back|arms?|hands?|legs?|feet|foot|body)\b|\bi'm (?:so |really |a bit |kind of )?high\b|\b(?:lips?|tongue|throat|neck|chest|heart|lungs?|vision|fingers?|toes?|skin|stomach|belly|blood|pulse|bones?|blue|purple|pale|swollen|swelling|sweat\w*|cold sweat|pains?|hurts?|hurting|sore|ache|aching|cramps?|burning|pills?|tablets?|meds|medication|medicine|dose|drugs?|drunk|drinking|alcohol|allerg\w+|infection|surgery|operation|hospital|doctor|nurse|oxygen|wound|fell|accident|condition|disease|disorder|syndrome)\b/;
 /** What speaks against holding the breath by itself, for when nobody can be asked. */
