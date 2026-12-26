@@ -164,6 +164,8 @@ export async function beatSet(
   });
   // Nobody hears the line when the words fail, but that is the words' error to report.
   opening.catch(() => {});
+  // Everything at the same time: what they wait for is the first count. Without its closing words a session still ends well.
+  const closing = plan.end ? line(plan.end, say, voice).catch(() => null) : Promise.resolve(null);
   const different = [...new Map(plan.parts.map((p) => [p.join(" "), p])).values()];
   const phrases = new Map<string, WordCut[]>();
   for (let i = 0; i < different.length; i += AT_ONCE) {
@@ -176,9 +178,7 @@ export async function beatSet(
     const w = different.find((p) => p.join(" ") === key)!;
     at.set(key, cuts.map((c, i) => clips.push({ say: w[i]!, b64: base64(c.pcm), rate: TAKE_RATE, at: Math.round((c.beat / TAKE_RATE) * 1e4) / 10 }) - 1));
   }
-  // Without its closing words a session still ends well; without its opening line there is nothing to wait for.
-  const end = plan.end ? await line(plan.end, say, voice).catch(() => null) : null;
-  const first = await opening.catch(() => null);
+  const [end, first] = await Promise.all([closing, opening.catch(() => null)]);
   const db = first?.db ?? end?.db;
   return {
     name: plan.name, beat: plan.beat, rounds: plan.rounds, plan,
