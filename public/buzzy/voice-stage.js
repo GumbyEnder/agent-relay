@@ -63,11 +63,17 @@
   var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   function state() { return window.bzVoice || {}; }
   // "armed": a voice session is on and waiting for you between turns (talk.html).
-  function voiceOn() { var v = state(); return !!(v.mic || v.armed || v.speaking || v.sending); }
+  function voiceOn() { var v = state(); return !!(v.mic || v.live || v.armed || v.speaking || v.sending); }
 
   // ── What the voice is doing, said where you would type ──────────────
   // The words themselves go into the box (talk.html's dictation); while it is empty
   // the hint says what is happening and what the button does next.
+  // Live voice (live-voice.js) has no Send: the hint says whose turn it is, and the words
+  // it has heard show here until they become a message.
+  var LIVE_HINTS = {
+    listening: "Live. Just talk.", hearing: "Listening…", thinking: "Thinking…",
+    speaking: "BeeZilla is talking. Talk over it any time.", counting: "BeeZilla is counting. Say stop, slower or faster any time.", held: "Go ahead.", muted: "Muted.",
+  };
   var restingPlaceholder = null;
   function paintWords() {
     if (!input) return;
@@ -81,6 +87,8 @@
     }
     if (restingPlaceholder === null) restingPlaceholder = input.getAttribute("placeholder") || "";
     var words = v.note ? v.note
+      : v.live ? (v.liveCaption ? "“" + v.liveCaption + "”" : LIVE_HINTS[v.liveState] || "")
+      : v.beat ? "BeeZilla is counting. Press " + (v.mic ? "Pause" : "Stop") + " to end it."
       : v.speaking ? "BeeZilla is talking. Press Pause to stop it."
         : v.sending ? "Thinking…"
           : v.paused ? "Paused. Press Continue when you're ready."
@@ -94,7 +102,7 @@
   var meter = { stream: null, ctx: null, src: null, an: null, buf: null };
   function micLevel() {
     var v = state();
-    var stream = v && v.mic && v.micStream;
+    var stream = v && (v.live ? v.liveMic && v.liveState !== "muted" && v.liveMic.stream : v.mic && v.micStream);
     if (!stream) { dropMeter(); return 0; }
     if (meter.stream !== stream) {
       dropMeter();
@@ -107,9 +115,10 @@
         meter.src.connect(meter.an);
         meter.buf = new Float32Array(meter.an.fftSize);
         meter.stream = stream;
-        if (meter.ctx.state === "suspended") Promise.resolve(meter.ctx.resume()).catch(function () {});
       } catch (_) { dropMeter(); return 0; }
     }
+    // Nothing is drawn while the screen is off, so this is the first look after a phone was locked.
+    if (meter.ctx.state !== "running") Promise.resolve(meter.ctx.resume()).catch(function () {});
     meter.an.getFloatTimeDomainData(meter.buf);
     var sum = 0;
     for (var i = 0; i < meter.buf.length; i++) sum += meter.buf[i] * meter.buf[i];
@@ -172,7 +181,7 @@
     if (v.speaking) return "talking";
     if (Object.keys(running).length) return "working";
     if (v.sending || $("thinkingIndicator")) return "thinking";
-    if (v.mic || v.armed) return "listening";
+    if (v.mic || v.live || v.armed) return "listening";
     return "idle";
   }
   function paintFace() {
@@ -216,6 +225,8 @@
   // opens the board. It opens once the person presses Talk to BeeZilla in this page.
   var asked = false;
   micBtn.addEventListener("click", function () { asked = true; }, true);
+  var liveBtn = $("liveBtn");
+  if (liveBtn) liveBtn.addEventListener("click", function () { asked = true; }, true);
   // The conversation on screen in THIS tab (talk.html): bz_session_id is shared by every
   // tab, so another tab opening Talk or History used to swap this tab's board under a
   // reply still on its way. The shared id stays for pages without Talk's own.

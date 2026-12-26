@@ -175,8 +175,9 @@ html.bz-on-talk .bz-brandrow .bz-brand strong { font-size: 1.1rem; font-weight: 
 .bz-head .bz-browse { padding-right: 0; }
 /* On Talk, Talk to BeeZilla is the one voice switch (owner, 2026-11-18: "There
    shouldn't be 2"). The live-mic pill beside the gear shows a running session on
-   the other pages. */
-html.bz-on-talk #bzMicLive { display: none !important; }
+   the other pages, and here only while that button is scrolled out of sight
+   (bz-talk-away, nav.js): an open microphone is never without a sign and a Stop. */
+html.bz-on-talk:not(.bz-talk-away) #bzMicLive { display: none !important; }
 a.ob-item { text-decoration: none; }
 /* Rows that move to the Idea Board show the grabbing hand, like Inspiration. */
 .ob-item.ob-drag, .rw-item[draggable="true"] { cursor: grab; }

@@ -582,7 +582,8 @@
       "html.bz-kb .bz-chrome-head{display:none!important}",
       "html.bz-has-head .bz-brandrow .bz-brand img{width:44px;height:44px;border-radius:10px;object-fit:contain}",
       "html.bz-has-head .bz-brandrow .bz-brand strong{font-size:1.1rem;font-weight:800;letter-spacing:.01em}",
-      "html.bz-has-head #bzMicLive{display:none!important}",
+      // Once the board is open the button sits on it and scrolls off with it: then the pill shows (bz-talk-away, micPill).
+      "html.bz-has-head:not(.bz-talk-away) #bzMicLive{display:none!important}",
       // A phone on Orchestrate: the website's bar is ~515px tall at 360px wide (the
       // composer 183 + search 68 + the places row 224) and CR-14 pins it. Pinned, it
       // left 142px of an 800px screen for the editor — the toolbar began at y=658 and
@@ -2552,15 +2553,33 @@
     cut.setAttribute("aria-label", "Interrupt BeeZilla and speak");
     stop.setAttribute("aria-label", "Stop listening");
     function engine() { return window.BeeZillaVoice || null; }
+    // An open microphone is never without a sign and a Stop: watch whether Talk's button is still on screen
+    // (under the pinned name bar counts as gone).
+    var watched = false;
+    function watchTalk() {
+      var button = !watched && window.IntersectionObserver && document.getElementById("micBtn");
+      if (!button) return;
+      watched = true;
+      new IntersectionObserver(function (seen) {
+        document.documentElement.classList.toggle("bz-talk-away", !seen[seen.length - 1].isIntersecting);
+      }, { rootMargin: "-64px 0px 0px 0px" }).observe(button);
+    }
     function paint(st) {
+      watchTalk();
       st = st || (engine() && engine().state ? engine().state() : null);
       var on = !!(st && st.mic);
       var armed = !on && !!(st && st.armed);
       var speaking = on && !!(st && st.speaking);
       live.hidden = !(on || armed);
       live.classList.toggle("paused", armed);
-      label.textContent = speaking ? "BeeZilla is talking" : on ? "Listening" : "Mic paused";
-      live.title = speaking
+      // Live voice hears you while BeeZilla talks; muted, it hears nobody.
+      var muted = on && st.live === "muted";
+      label.textContent = muted ? "Muted" : speaking ? "BeeZilla is talking" : on ? (st.live ? "Live" : "Listening") : "Mic paused";
+      live.title = muted
+        ? "Live voice is on and your microphone is muted. Stop ends it"
+        : speaking && st.live
+        ? "Talk over BeeZilla any time, or Interrupt. Stop ends live voice"
+        : speaking
         ? "Your mic is off while BeeZilla talks. Interrupt to speak now, or Stop to end"
         : on
           ? "BeeZilla can hear you on every page until you press Stop"
