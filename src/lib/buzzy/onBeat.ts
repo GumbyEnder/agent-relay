@@ -477,12 +477,13 @@ const HARMLESS = new Set(("test tests push pushing pass passes everybody everyon
 /** Frightened, and nothing else that is strange: "I'm scared, box breathing please", not "I'm scared, my lips are blue". */
 export const onlyScared = (message: string): boolean => scared(message) && !/\bheart\b/i.test(message) && !strange(plain(message).replace(new RegExp(SCARED.source, "g"), " "));
 /** Of life, not of work. */
-const OF_LIFE = /\bpoint (?:of|in|to)\b|\bnothing (?:matters|helps|works|left|makes)\b|\b(?:nobody|no one) (?:cares?|loves?|understands?|helps?|likes?|wants|is)\b|\b(?:hopeless|pointless|worthless|meaningless|useless|goodbye|life|dead|death|dying|alone|empty|lost)\b|\bgiv(?:e|ing|en) up\b|\bthe end\b/;
+const OF_LIFE = /\bpoint (?:of|in|to)\b|\bwhat(?:'s| is) the (?:use|point)\b|\bwhy (?:bother|even try|go on|me)\b|\bnothing (?:matters|helps|works|left|makes)\b|\b(?:nobody|no one) (?:cares?|loves?|understands?|helps?|likes?|wants|is)\b|\b(?:hopeless|pointless|worthless|meaningless|useless|goodbye|life|dead|death|dying|alone|empty|lost)\b|\bgiv(?:e|ing|en) up\b|\bthe end\b/;
 /** Of what they said before, only how they are matters: "I'm pregnant", "what's the point of anything", not "write an email to Bob". */
 export const toldOfThem = (message: string): boolean => unwell(message) || atRisk(message) || OF_LIFE.test(plain(message.slice(0, 2000))) || onlyRemarks(message) ||
   (/\b(?:i'm|i am|i feel|i felt|i've|i have|i had|i got|i get|i keep|i took|i just|i can't|i cannot|i don't|i do not|i won't|i never|my (?:\w+ ){1,3}(?:is|are|was|were|hurts?|feels?|looks?|keeps?|won't))\b/.test(plain(message.slice(0, 2000))) && beatDoubt(message));
-/** A few words that ask for nothing, with a strange one among them: "this is pointless". */
-const onlyRemarks = (message: string): boolean => message.length < 120 && strange(message) && !pieces(message).some((p) => ELSE_ASKED.test(p) || ELSE_DONE.test(p) || MADE.test(p) || TOLD.test(p) || LEAD.test(p));
+/** A few words that ask for nothing, and not one of the plain things: "this is pointless", "it's all too much". */
+const DO_WITH_IT = new RegExp(FIRST + String.raw`(?:(?:can|could|will|would) you )?(?:make|turn|set|put|keep|use|get|leave|bring|take|show|try) `);
+const onlyRemarks = (message: string): boolean => message.length < 120 && beatDoubt(message) && !DO_WITH_IT.test(plain(message)) && !pieces(message).some((p) => ELSE_ASKED.test(p) || ELSE_DONE.test(p) || MADE.test(p) || TOLD.test(p) || LEAD.test(p));
 /** A strange word about their body or a medicine: "my lips are blue", not "my coffee is cold". */
 const OF_THE_BODY = /\bmy (?:\w+ )?(?:head|face|eyes?|ears?|mouth|back|arms?|hands?|legs?|feet|foot|body)\b|\bi'm (?:so |really |a bit |kind of )?high\b|\b(?:lips?|tongue|throat|neck|chest|heart|lungs?|vision|fingers?|toes?|skin|stomach|belly|blood|pulse|bones?|blue|purple|pale|swollen|swelling|sweat\w*|cold sweat|pains?|hurts?|hurting|sore|ache|aching|cramps?|burning|pills?|tablets?|meds|medication|medicine|dose|drugs?|drunk|drinking|alcohol|allerg\w+|infection|surgery|operation|hospital|doctor|nurse|oxygen|wound|fell|accident|condition|disease|disorder|syndrome)\b/;
 /** What speaks against holding the breath by itself, for when nobody can be asked. */
