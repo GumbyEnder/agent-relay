@@ -129,7 +129,7 @@ function heard(x) {
   const step = RATE * 0.002, level = [];
   for (let i = 0; i + step * 3 <= x.length; i += step) { let s = 0; for (let k = i; k < i + step * 3; k++) s += x[k] * x[k]; level.push(Math.sqrt(s / (step * 3))); }
   // A real voice has air around its words: only what stands out from that is a word.
-  const top = level.reduce((m, v) => Math.max(m, v), 0), out = [], floor = top * (TAKES ? 0.012 : 0.004);
+  const top = level.reduce((m, v) => Math.max(m, v), 0), out = [], floor = top * (TAKES ? 0.025 : 0.004);
   let open = null, still = 0;
   level.forEach((v, i) => {
     if (v > floor) { if (!open) open = { a: i, z: i }; open.z = i; still = 0; }
@@ -142,20 +142,22 @@ function heard(x) {
   const deep = TAKES ? level.map((_, i) => { let s = 0; for (let k = i * step; k < i * step + step * 3; k++) s += low[k] * low[k]; return Math.sqrt(s / (step * 3)); }) : level;
   return out.filter((w) => w.z - w.a > 25).map((w) => {
     const max = Math.max(...level.slice(w.a, w.z + 1)), full = Math.max(...deep.slice(w.a, w.z + 1));
-    let v = w.a, end = w.z;
+    let start = w.a, v = w.a, end = w.z;
+    // Real words begin and end where they show in a drawing, at a thirtieth of their height; the made-up ones where they do.
+    while (TAKES && level[start] < max * 0.0316) start++;
     while (deep[v] < full * 0.5) v++;
-    while (level[end] < max * 0.02) end--;
+    while (level[end] < max * (TAKES ? 0.0316 : 0.02)) end--;
     const from = Math.round(v * step + RATE * 0.04), n = Math.round(RATE * 0.08);
     let cross = 0;
     for (let i = from + 1; i < from + n && i < x.length; i++) if (x[i - 1] < 0 && x[i] >= 0) cross++;
     const s = (k) => ((k + 1.5) * step) / RATE;
     // Marcus (1981): where a listener hears it. Written again here on purpose, on the sound that came out.
-    return { from: s(w.a), at: s(w.a) + 0.65 * (s(v) - s(w.a)) + 0.25 * (s(end) - s(v)), to: s(w.z), long: s(w.z) - s(w.a), pitch: cross / 0.08 };
+    return { from: s(w.a), at: s(start) + 0.65 * (s(v) - s(start)) + 0.25 * (s(end) - s(v)), to: s(w.z), long: s(w.z) - s(w.a), pitch: cross / 0.08 };
   });
 }
 const named = (w) => Object.entries(VOICE).map(([say, [, , p]]) => [say, Math.abs(p - w.pitch) / p]).sort((a, b) => a[1] - b[1])[0];
 /** The counts among the sounds, with their names; longer or lower sounds are BeeZilla talking. The last one is left out: "stop" may have cut it off. */
-const countsIn = (x) => heard(x).filter((w) => w.long < 0.75 && (TAKES || w.pitch > 270)).slice(0, -1).map((w) => ({ ...w, say: TAKES ? "" : named(w)[1] < 0.08 ? named(w)[0] : `? (${Math.round(w.pitch)} Hz)` }));
+const countsIn = (x) => heard(x).filter((w) => w.long < (TAKES ? 1 : 0.75) && (TAKES || w.pitch > 270)).slice(0, -1).map((w) => ({ ...w, say: TAKES ? "" : named(w)[1] < 0.08 ? named(w)[0] : `? (${Math.round(w.pitch)} Hz)` }));
 /** How far each count is from an even beat: the beat itself is fitted by its start only, never by its speed. */
 function measure(counts, beat = 1) {
   const starts = counts.map((w, i) => w.at - i * beat).sort((a, b) => a - b), zero = starts[starts.length >> 1];
