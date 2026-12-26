@@ -23,51 +23,130 @@
   var FASTEST = 0.6, SLOWEST = 2;
 
   // ── What they say while it counts ───────────────────────────────────────
+  // Said between two breaths, so in every way there is: "no, stop", "I'd like to stop for now", "three, four, stop".
+  // No list of whole sentences, then: the word that matters, with nothing around it that changes what it means.
   function words(text) {
-    return String(text || "").toLowerCase().replace(/[’]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, " ").split(/\s+/).filter(Boolean);
+    return String(text || "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, " ").split(/\s+/).filter(Boolean);
   }
-  var SMALL = /^(?:ok|okay|please|now|and|so|hey|beezilla|alright|all right|well|um+|uh+|oh|just|can you|could you|can we|could we|let's|lets|i want you to|i need you to|go|a bit|a little|bit|little|much|way|thanks|thank you|there|that's|it's|you're|counting)\s+|\s+(?:please|now|beezilla|thanks|thank you|okay|ok|then|for me|a bit|a little|bit)$/;
-  function core(text) {
-    var t = words(text).join(" "), was;
-    do { was = t; t = t.replace(SMALL, " ").trim(); } while (t !== was && t);
-    return t || was;
-  }
-  var STOP = /^(?:stop(?: it| that| this| counting| talking| the (?:count|counting|exercise|session|breathing))?|enough|(?:that's )?(?:enough|good enough|all|it)|i'm (?:done|good|finished|ready to stop)|we're done|done|all done|finish(?:ed)?(?: up)?|end(?: it| this| here| the (?:session|exercise))?|quit|cancel(?: it| that| this)?|no more|pause(?: it)?|wait(?: wait| a (?:second|minute|moment))?|hold (?:on|up)|hang on|one (?:second|sec|minute|moment)|quiet|shh+|shush|be quiet|silence)$/;
-  var SLOWER = /^(?:slower|more slowly|slow(?: it)? down|slow|too fast|not so fast|(?:make it|do it|a bit|count) slower|more time)$/;
-  var FASTER = /^(?:faster|quicker|speed(?: it)? up|too slow|not so slow|(?:make it|do it|a bit|count) (?:faster|quicker))$/;
-  var LAST = /^(?:(?:this is )?(?:the |my |one |our )?last (?:one|round|time)|finish (?:this|the) (?:round|one)|(?:stop )?after this(?: one| round)?|stop at the end(?: of (?:this|the) round)?)$/;
-  var MORE = /^(?:do |give me |keep going for )?(one|another|two|three|four|five|six|seven|eight|nine|ten|\d+)(?: more)?(?: (?:round|rounds|time|times))?(?: more)?$/;
-  var ON = /^(?:keep (?:going|it going|on)|don't stop|go on|continue|carry on|keep counting)$/;
-  var NUMBER = { one: 1, another: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
-  var COUNTED = /^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|\d+|in|out|hold|breathe|breath|inhale|exhale|and|to|too|for|rest)$/;
-  var SHORT = /^(?:m+h*m+|m+|hm+|uh|huh|u+h+|a+h+|oh|ooh|yeah|yep|yes|yup|ok|okay|right|sure|cool|nice|great|good|wow|perfect|lovely|thanks|thank|you|i|see|got|it|this|that|that's|is|feels|feel|better|much|relaxing|so)$/;
+  function among(list) { var has = new Set(list.split(" ")); return function (w) { return has.has(w); }; }
+  /** Words that change nothing about an order. */
+  var PLAIN = among("no nope nah ok okay yes yeah yep please now and so but hey hi beezilla bee zilla alright all right well um umm uh uhh oh ah just maybe can could would will you we we're i i'm i'd i'll i've want wanna need like to let's lets let us me " +
+    "it this that that's it's there here for the a an my of with very much really actually already then thanks thank have had be is was bit little while moment minute second sec today think time gonna going go do get give make good great enough " +
+    "count counting voice box breathing breath breathe exercise session training practice talking speaking thing everything whole both again more round rounds");
+  /** The count itself: they count along, or its own words come back through the room. */
+  var COUNTED = /^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|\d+|in|out|hold(?:ing)?|breath(?:e|es|ing)?|inhal(?:e|ing)|exhal(?:e|ing)|and|to|too|for|rest|box|slowly|through|nose|mouth|deep|deeply|normally)$/;
+  /** What people say to themselves while they breathe. */
+  var ALONG = among("mm mmm hm hmm mhm uh huh uhh ah ahh aah oh ooh yeah yep yes yup ok okay right alright all sure cool nice great good wow perfect lovely thanks thank you i i'm it it's this that that's is was got see feel feels feeling felt better much more relaxing relaxed " +
+    "calm calmer calming calmed soothing so really very helps helping working fine well now can could we a the to do just and there here my let's go come on ready beautiful amazing way");
+  var HUM = /^(?:m+h*m+|m+|h+m+|u+h+|a+h+|o+h+|z+|s+h+)$/;
 
-  // Somebody who isn't well: nothing goes on over that.
-  var UNWELL = /\b(?:dizzy|faint(?:ing)?|light ?headed|pass(?:ing)? out|(?:can't|cannot|can not|hard to|trouble) (?:breathe|breathing)|chest|hurts?|hurting|pain|panic(?:king)?|sick|nause\w+|numb|tingl\w+|scared|help|emergency|not (?:ok|okay|well|feeling (?:good|well))|don't feel (?:good|well|right)|heart (?:is )?(?:racing|pounding))\b/;
+  // Somebody who isn't well: nothing goes on over that. In a question about breathing the softer words mean nothing.
+  var UNWELL = new RegExp("\\b(?:dizz(?:y|iness)|woozy|light ?headed|faint(?:ing|ed)?|(?:pass|black)(?:ing|ed)? out|(?:can't|cannot|can not|couldn't|hard to|trouble|struggling to|hurts to) (?:\\w+ )?(?:breathe|breathing|catch my breath)|" +
+    "(?:can't|cannot|not) get(?:ting)? (?:any |enough )?air|not enough air|(?:short|out) of breath|suffocat\\w+|chok(?:e|ing)|hyperventilat\\w+|inhaler|(?:asthma|heart|panic) attack|panick(?:ing|y)|having a stroke|seizure|numb\\w*|tingl\\w+|" +
+    "(?:room|everything|everything's|head|head's) (?:is )?spinning|heart (?:is |was |keeps )?(?:racing|pounding|hurts?|beating (?:so |too |really |very )?(?:fast\\w*|hard\\w*))|palpitations|nause\\w+|throw(?:ing)? up|vomit\\w*|emergency|ambulance|call (?:911|for help|a doctor)|" +
+    "(?:i'm|i am) (?:\\w+ )?(?:sick|ill|unwell|scared|frightened|terrified|in pain|shaky|not (?:ok|okay|well))|feel(?:s|ing)? (?:\\w+ ){0,2}(?:sick|ill|unwell|weird|strange|funny|off|bad|awful|terrible|horrible|worse|wrong|weak|shaky|scared)|" +
+    "(?:don't|doesn't|not|isn't) (?:feel|feeling) (?:\\w+ )?(?:ok|okay|well|good|right|great)|i (?:can't|cannot) (?:do (?:this|it)|go on|continue|take (?:this|it)|keep going))\\b");
+  var HURTS = /\b(?:hurts?|hurting|pains?|ow+|ouch|chest|sick|scared|asthma)\b/;
+  var HELP = /^(?:(?:please|somebody|someone|oh|god|beezilla) )*help(?: me)?(?: please| me)*$|\bi need help\b|\bget (?:me )?help\b/;
+
+  /** A question, or an "if" or a "don't": then the word that matters is not an order. */
+  var ASKS = /^(?:(?:and|so|but|hey|okay|ok|wait|um|uh|well|beezilla|sorry) )*(?:what|what's|whats|when|when's|where|who|why|how (?!about)|how's|which|is|isn't|are|aren't|was|were|does|did|do (?:i|you|we|they)|should|will (?:it|this|that|i)|am i|if)\b/;
+  var TURNED = /\b(?:don't|do not|never|not|without|can't|cannot|doesn't|didn't|won't|until|till|unless|if|when|before|how|why)\b/;
+
+  var STOP = /\b(?:stop+|stopp?ing|quit|halt|cancel|shut up|no more|enough|(?:turn|switch|shut) (?:it |this |that )?off|shut (?:it |this )?down)\b|^top$/;
+  // These stop it too, but only when nothing else is said: "wait, what do you mean?" is a question.
+  var SOFT = /\b(?:end|done|finish(?:ed)?|pause|wait|hold (?:on|up)|hang on|be quiet|shh+|shush|(?:one|a|just a) (?:second|sec|minute|moment)|bye|goodbye|good night)\b|^(?:please )?(?:quiet|silence)(?: please)?$/;
+  var THATS_IT = /^(?:(?:ok|okay|alright|well|so|and|thanks|thank you) )*that's (?:it|all)(?: (?:for (?:now|today|me)|now|thanks|thank you|please|then|beezilla))*$/;
+  var STOPS = new RegExp(STOP.source + "|" + SOFT.source + "|\\bthat's (?:it|all)\\b", "g");
+  // "How do I make it stop?" wants the same thing.
+  var HOW_TO_STOP = /^(?:\w+ )?(?:how (?:do|can) (?:i|we|you)|why (?:won't|doesn't|isn't)|(?:i )?can't) (?:it |this |you )?(?:make |get )?(?:it |this |you )?(?:to )?(?:stop|stopping|end|turn (?:it |this |you )?off)(?: (?:it|this|that|you|the count\w*|the breathing|the voice|counting|now))*$/;
+  var NOT_YET = /\b(?:don't|do not|never|no need to) (?:you |want (?:it |you )?to |ever )?(?:stop|quit|end|pause)\b/;
+  var ON = /\bkeep (?:going|it going|it up|on|counting|breathing|at it)\b|^(?:(?:just|please|yes|ok|okay|and|no|let's) )*(?:go on|continue|carry on)\b|\b(?:go on|continue|carry on)(?: please)?$|^(?:some )?more(?: rounds)?(?: please)?$/;
+  var N = "one|once|two|three|four|five|six|seven|eight|nine|ten|\\d+|a few|a couple(?: of)?", UNIT = "rounds?|times?|cycles?|sets?|minutes?|mins?";
+  var MORE = new RegExp("\\b(" + N + ")(?: more| extra| additional)(?! thing| question)(?: (" + UNIT + "))?\\b|\\banother (?:(" + N + ") )?(" + UNIT + "|one|go)\\b|\\b(another)$");
+  /** "Stop in two minutes", "stop after two rounds". */
+  var STOP_IN = new RegExp("\\b(?:stop|end|finish|quit)\\b.*\\b(?:in|after) (" + N + "|a|another)(?: more)? (" + UNIT + ")\\b|\\b(?:in|after) (" + N + "|a|another)(?: more)? (" + UNIT + ") (?:you can |please |then )?(?:stop|end|finish|quit)\\b");
+  var NEXT = /\b(?:after|at the end of) (?:the )?next (?:one|round|time)\b/;
+  var AFTER_THIS = /\b(?:stop|end|finish|done|quit|pause) (?:\w+ )?(?:(?:at|by) the end|after (?:this|that|the current)(?: (?:round|one|set|cycle|box))?)|\bfinish (?:up )?(?:this|the|that) (?:round|one|set|cycle|box)\b|\bafter this (?:round|one|set|cycle)\b/;
+  var LAST = /\b(?:one |the |my |our )?last (?:one|round|time|set|cycle)\b|\bone last\b/;
+  var TOTAL = new RegExp("\\b(" + N + ") (rounds?|cycles?|sets?)\\b|\\b(?:for|do|make it|just) (" + N + "|a) (minutes?|mins?)\\b");
+  var SLOWER = /\b(?:slower|more slowly|slow(?: (?:it|this|that|the \w+))? down|slow (?:it )?a (?:bit|little)|too (?:fast|quick)|(?:not|less) (?:so |too |that )?fast|(?:can't|cannot|hard to|trouble) keep(?:ing)? up|(?:more|not enough) time)\b|^slow$/;
+  var FASTER = /\b(?:faster|quicker|more quickly|speed(?: (?:it|this|that|the \w+))? up|too slow|(?:not|less) (?:so |too |that )?slow)\b/;
+  var OWN_PACE = /\b(?:heart(?:beat)?|pulse|(?:i feel|i'm|i am|i got|feeling|getting|gets|got|don't(?: go)?|not) (?:\w+ )?(?:slower|faster|quicker))\b/;
+  var NUMBER = { one: 1, once: 1, a: 1, another: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+  function amount(w) { return NUMBER[w] || Number(w) || (/couple/.test(w) ? 2 : 3); }
+  function some(what, n, unit) { return { do: what, n: amount(n), minutes: /^min/.test(unit || "") }; }
+
+  /** One piece of what they said: { do, … }, "ask" when it is none of these. `soft`: a stop that is one only by itself. */
+  function piece(list) {
+    // ("Well done" is what BeeZilla itself says at the end.)
+    var t = list.join(" ").replace(/\bwell done\b/g, "well"), asks = ASKS.test(t), short = list.length <= 12, m;
+    list = t.split(" ");
+    /** With the words of the order taken out, is there nothing left that matters? */
+    function only(re) { return t.replace(re, " ").replace(STOPS, " ").split(" ").every(function (w) { return !w || PLAIN(w) || COUNTED.test(w); }); }
+    if (HOW_TO_STOP.test(t)) return { do: "stop" };
+    if (NOT_YET.test(t) && !asks) return { do: "on" };
+    if (!asks && short) {
+      if (NEXT.test(t)) return some("more", "one");
+      if ((m = STOP_IN.exec(t))) return some("more", m[1] || m[3], m[2] || m[4]);
+      m = MORE.exec(t);
+      var unit = m && (m[2] || m[4]), counts = unit && unit !== "one" && unit !== "go";
+      // "Two more" is about rounds only when nothing else is said: "I have two more meetings today".
+      if (m && !/\b(?:not|don't)\b/.test(t) && (counts || only(MORE))) return some("more", m[1] || m[3] || "one", unit);
+      if (AFTER_THIS.test(t) || (LAST.test(t) && only(LAST))) return { do: "last" };
+      m = TOTAL.exec(t);
+      if (m && only(TOTAL)) return some("rounds", m[1] || m[3], m[4]);
+    }
+    if (ON.test(t) && !asks) return { do: "on" };
+    if (STOP.test(t) && !asks) {
+      if (only(STOPS)) return { do: "stop" };
+      // "I think it's best to stop", "I said stop": it ends in the word, and nothing before it turns it round.
+      var before = t.replace(/\bstop(?: (?:it|this|that|now|please|here|beezilla|thanks|thank you|ok|okay|for (?:now|today)))*$/, "");
+      if (before !== t && !TURNED.test(before) && list.length <= 14) return { do: "stop" };
+      // "Stop, I have to go": it stops, and the rest is BeeZilla's to answer. ("Stop saying hold" is about how it counts.)
+      m = /^(?:(?:no|ok|okay|please|hey|beezilla|oh|wait|now|just|alright|and) )*stop(?: (?:it|this|that|now|please|the count\w*))* (\w+)/.exec(t);
+      if (m && !/ing$|^(?:at|after|when|if|before|in|on|with|until|making|the)$/.test(m[1])) return { do: "stop", ask: true };
+    }
+    if (!asks && !OWN_PACE.test(t) && list.length <= 14) {
+      if (SLOWER.test(t)) return { do: "slower" };
+      if (FASTER.test(t)) return { do: "faster" };
+    }
+    if (!asks && !/\bnot\b/.test(t) && (THATS_IT.test(t) || (SOFT.test(t) && only(SOFT)))) return { do: "stop", soft: true };
+    if (list.every(function (w) { return COUNTED.test(w); })) return { do: "nothing" };
+    if (list.length <= 7 && list.every(function (w) { return ALONG(w) || HUM.test(w) || COUNTED.test(w); })) return { do: "nothing" };
+    return { do: "ask" };
+  }
+  /** Said along with an order, these need no answer: "stop, my phone is ringing". */
+  var REMARK = /^(?:(?:because|cause|sorry|but|and|so|oh|well) )*(?:it|it's|this|that|that's|you're|my|i'm|i am|i have to|i've got|i gotta|i can't|i think|i told|i said|i feel)\b/;
+  var RANK = ["stop", "last", "rounds", "more", "slower", "faster", "on"];
+  function rank(c) { return c.soft ? RANK.length : RANK.indexOf(c.do); }
 
   /**
    * What to do about words heard while it counts:
-   *   { do: "stop" | "slower" | "faster" | "last" | "on" }, { do: "more", n }   done here, on the beat
+   *   { do: "stop" | "slower" | "faster" | "last" | "on" }, { do: "more" | "rounds", n, minutes }   done here, on the beat
+   *   …with ask: true     done here, and something else was said that BeeZilla has to answer
    *   { do: "nothing" }   counting along, its own words coming back, "mm-hm", "that feels nice"
    *   { do: "care" }      they are not well: the count stops, and BeeZilla answers
    *   { do: "ask" }       anything else: BeeZilla answers it, and the count comes back after
    */
   function command(text) {
-    var all = words(text), t = core(text);
+    var all = words(text), t = all.join(" ");
     if (!all.length) return { do: "nothing" };
-    if (UNWELL.test(all.join(" "))) return { do: "care" };
-    if (all.length <= 9) {
-      if (STOP.test(t) || STOP.test(all.join(" "))) return { do: "stop" };
-      if (SLOWER.test(t)) return { do: "slower" };
-      if (FASTER.test(t)) return { do: "faster" };
-      if (LAST.test(t)) return { do: "last" };
-      if (ON.test(t)) return { do: "on" };
-      var m = /more|round|another|times?\b/.test(t) && MORE.exec(t);
-      if (m) return { do: "more", n: NUMBER[m[1]] || Number(m[1]) || 1 };
-    }
-    if (all.every(function (w) { return COUNTED.test(w); })) return { do: "nothing" };
-    if (all.length <= 5 && all.every(function (w) { return SHORT.test(w); })) return { do: "nothing" };
-    return { do: "ask" };
+    if (UNWELL.test(t) || HELP.test(t) || (HURTS.test(t) && !(ASKS.test(t) && !/\b(?:i|i'm|my|me)\b/.test(t)))) return { do: "care" };
+    // "That was lovely. Stop. What's the time?": each piece of it by itself, too.
+    var whole = piece(all), rest = false, found = null;
+    var parts = String(text).split(/[.!?,;:\u2026\u2013\u2014]+|\s-\s/).map(words).filter(function (w) { return w.length; });
+    if (parts.length < 2) return whole;
+    parts.forEach(function (w) {
+      var c = piece(w);
+      // (One strange word beside an order is a name, or "BeeZilla" heard wrong.)
+      if (c.do === "ask" ? w.length > 1 && !REMARK.test(w.join(" ")) && !w.every(function (x) { return PLAIN(x) || ALONG(x) || COUNTED.test(x); }) : c.ask) rest = true;
+      if (c.do !== "ask" && c.do !== "nothing" && (!found || rank(c) < rank(found))) found = c;
+    });
+    if (whole.do !== "ask") found = whole;
+    if (!found || (rest && found.soft)) return { do: "ask" };
+    if (rest && found.do !== "nothing") found.ask = true;
+    return found;
   }
 
   // ── The clock ───────────────────────────────────────────────────────────
@@ -126,7 +205,7 @@
       } else src.connect(hush);
       // Too late to begin at its beginning (only the very first word can be): begin inside it, so its beat still holds.
       if (start >= now) src.start(start); else src.start(now, Math.min(c.buffer.duration, now - start));
-      what.src = src; what.at = at; what.from = start; what.say = c.say;
+      what.src = src; what.at = at; what.from = start; what.till = start + c.buffer.duration; what.say = c.say;
       src.onended = function () { if (what.last && on) finish("done"); };
       laid.push(what);
     }
@@ -154,10 +233,10 @@
       pos = w.pos; round = w.round;
       closed = false;
     }
-    /** The first word not begun that opens a part (or a round), or the closing words. */
-    function next(ofRound) {
-      var soon = ctx.currentTime + LEAST;
-      for (var i = 0; i < laid.length; i++) if (laid[i].from > soon && (ofRound ? laid[i].pos : laid[i].count) === 0) return laid[i];
+    /** The first word not begun that opens a "round" or a "part" (the closing words do both), or just the first "word". */
+    function next(what, least) {
+      var soon = ctx.currentTime + (least === undefined ? LEAST : least);
+      for (var i = 0; i < laid.length; i++) if (laid[i].from > soon && (what === "round" ? laid[i].pos : what === "part" ? laid[i].count : 0) === 0) return laid[i];
       return null;
     }
     /** The word being heard now, or null before the first. */
@@ -187,7 +266,7 @@
       var w = current(), now = ctx.currentTime;
       // A round is done once its last word has had its beat.
       var done = !w ? 0 : w.round + (!w.end && w.pos === flat.length - 1 && now >= w.at + beat ? 1 : 0);
-      return { on: on, plan: plan, beat: beat, rounds: done, of: rounds, part: w ? w.part : -1, count: w ? w.count : -1,
+      return { on: on, plan: plan, beat: beat, rounds: done, of: rounds, long: flat.length * beat, part: w ? w.part : -1, count: w ? w.count : -1,
                say: w ? w.say : "", covered: covered, seconds: Math.max(0, Math.round((now - began) * 10) / 10) };
     }
     function finish(why) {
@@ -213,11 +292,18 @@
     return {
       state: state,
       look: look,
-      /** What it says, for telling its own words from theirs. */
+      /** What it says, for telling its own words from theirs: the counts of a round, and the lines before and after. */
       said: function () { return flat.map(function (w) { return clips[w.clip].say; }).join(" "); },
-      /** Another speed from the next part on. No beat is lost: that part begins exactly when it would have. */
+      lines: function () { return [plan && plan.lead, endClip === null ? "" : clips[endClip].say].filter(Boolean).join(" "); },
+      /** Is it saying a word now, or could the room still be giving it back? What the microphone hears then may be itself. */
+      sounding: function () {
+        var now = ctx.currentTime, late = Math.min(0.4, (ctx.outputLatency || 0) + (ctx.baseLatency || 0));
+        return on && !covered && laid.some(function (w) { return w.from <= now && now <= w.till + late + 0.15; });
+      },
+      /** Another speed from the next part on (in the last part: the next count). No beat is lost: that word comes exactly when it would have. */
       pace: function (seconds) {
-        var b = Math.max(FASTEST, Math.min(SLOWEST, seconds)), w = next(false);
+        var b = Math.max(FASTEST, Math.min(SLOWEST, seconds)), w = next("part");
+        if (w && w.end) w = next("word");
         if (!on || b === beat || !w || w.end) return false;
         back(w);
         beat = b;
@@ -244,13 +330,14 @@
       change: function (s) {
         if (!on) return false;
         var same = s.parts.length === parts.length && s.parts.every(function (p, i) { return s.clips[p[0]].say === clips[parts[i][0]].say; });
-        var w = next(!same) || next(false);
+        var w = next(same ? "part" : "round") || next("part");
         if (!w) return false;
         back(w);
         var part = same && !w.end ? w.part : 0;
         take(s);
         pos = parts.slice(0, part).reduce(function (n, p) { return n + p.length; }, 0);
-        rounds = s.rounds == null ? null : round + s.rounds;
+        // Said nothing about how long: as many rounds in all as before.
+        if (!s.plan || !s.plan.keep) rounds = s.rounds == null ? null : round + s.rounds;
         fill();
         return true;
       },
@@ -258,7 +345,8 @@
       cover: function (yes) {
         if (!on || yes === covered) return;
         covered = yes;
-        var t = ctx.currentTime, g = hush.gain, w = yes ? null : next(false);
+        // (They are all handed over already and only have to be let through, so the very next moment will do.)
+        var t = ctx.currentTime, g = hush.gain, w = yes ? null : next("part", 0.01);
         g.cancelScheduledValues(t);
         if (yes) g.setTargetAtTime(0, t, 0.02);
         else { g.setValueAtTime(0, t); g.setValueAtTime(1, w ? Math.max(t, w.from - 0.005) : t); }

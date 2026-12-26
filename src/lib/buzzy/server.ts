@@ -144,8 +144,8 @@ import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honc
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
 import { readAloud, type Readout } from "./voiceReadout";
 import { liveVoiceNote } from "./liveVoice";
-import { beatAsk, beatNote, beatPromised, beatWritten, NEVER_COUNT_YOURSELF, type BeatNow } from "./onBeat";
-import { beatSet, type BeatSet } from "./beatVoice";
+import { beatAfter, beatAfterNote, beatAsk, beatNote, beatPromised, beatWritten, NEVER_COUNT_YOURSELF, unwell, type BeatNow } from "./onBeat";
+import { beatSet, type BeatEvent } from "./beatVoice";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
 import { checkToolArguments, argumentRepairMessage } from "./toolSchemas";
 import { planDates, asksForSchedule, todayLocalIso, type PlanStepInput } from "./planDates";
@@ -536,7 +536,7 @@ export interface ChatRequest {
   /** The session BeeZilla is counting out loud right now, or has just ended (onBeat.ts, docs/beezilla/ON-THE-BEAT.md). */
   beatNow?: BeatNow | null;
   /** Words to be put on the beat by the page: sent the moment they are ready, before the turn ends. */
-  onBeat?: (set: BeatSet) => void;
+  onBeat?: (e: BeatEvent) => void;
   /**
    * The browser's own IANA timezone, so a reply that names a created job's first
    * run dates it on the owner's calendar instead of the server's (UTC).
@@ -947,7 +947,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         console.warn("[buzzy/turn-trace] start failed:", err instanceof Error ? err.message : err);
       }
       try {
+        const count = countNext(req);
         const res = await chatLoopTurn(req, trace);
+        if (count && res.ok && !res.cut) await count();
         // Closed here, not inside the turn: EVERY exit of the turn body lands on this line —
         // the early refusals (a model the policy refuses, a tool budget that ran out) as well as
         // the answered turn — so the row always says how it really ended.
@@ -971,6 +973,23 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       }
     },
   );
+}
+
+/**
+ * Breathing asked for together with something else ("tell me what it does, then guide me through it", onBeat.ts): the
+ * words are made ready while the rest is answered, and the page gets them the moment that answer has ended.
+ */
+const breathingNext = (req: ChatRequest) => (req.onBeat && voiceAvailable() ? beatAfter(req.message, { now: req.beatNow }) : null);
+function countNext(req: ChatRequest): (() => Promise<void>) | null {
+  const plan = breathingNext(req);
+  if (!plan) return null;
+  const set = beatSet(plan, voiceCompletion, { voice: req.voiceName });
+  set.catch(() => {});
+  return () => set.then((s) => { if (!req.speech?.signal?.aborted) req.onBeat!(s); }, (err) => noCount(req, err));
+}
+function noCount(req: ChatRequest, err: unknown): void {
+  console.warn("[buzzy/on-the-beat]", err instanceof Error ? err.message : err);
+  req.onBeat!({ failed: true });
 }
 
 async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatResponse> {
@@ -1201,6 +1220,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     let counted = false;
     let read: Readout | null = null;
     try {
+      if (speech && beat.lead) req.onBeat!({ says: beat.lead });
       const set = await beatSet(beat, voiceCompletion, { voice: req.voiceName, speak: speech?.onAudio });
       // "Stop" over the opening line: nothing starts. The words are kept for the next time.
       if (speech?.signal?.aborted) {
@@ -3912,7 +3932,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     messages[0] = { role: "system", content: String(messages[0]!.content) + "\n\n" + goReminder(surface === "voice", printWanted) };
   }
   if (req.live) afterNotes.push(liveVoiceNote(req.live.heard));
-  if (surface === "voice" && req.onBeat) afterNotes.push([beatNote(req.beatNow), NEVER_COUNT_YOURSELF].filter(Boolean).join("\n"));
+  const breathing = breathingNext(req);
+  if (req.onBeat && (surface === "voice" || breathing || req.beatNow)) {
+    afterNotes.push([beatNote(req.beatNow), beatAfterNote(breathing), surface === "voice" ? NEVER_COUNT_YOURSELF : ""].filter(Boolean).join("\n"));
+  }
   if (afterNotes.length) messages.push({ role: "system", content: afterNotes.join("\n\n") });
   // CR-63 (#741): the prompt version — a HASH of the instructions exactly as they are about
   // to be sent (the system prompt, already carrying this turn's prepass and rules, plus the
@@ -4226,12 +4249,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         replySpan.done("You talked over it, so it stopped");
         return { ok: true, cut: true, reply: said, sessionId: mintedSessionId ?? undefined, context: ctx };
       }
-      // It said that it is starting one ("Let's do box breathing together."), so it does, right after these words.
-      const promised = req.onBeat && !req.beatNow?.on ? beatPromised(spoken.text) : null;
+      // It said that it is starting one ("Let's do box breathing together."), so it does, right after these words. Never for
+      // somebody who has just said that they are not well.
+      const promised = req.onBeat && !req.beatNow?.on && !breathing && !unwell(message) ? beatPromised(spoken.text) : null;
       if (promised) {
         beatReady = beatSet({ ...promised, lead: "" }, voiceCompletion, { voice: req.voiceName }).then(
           (set) => { if (!speech.signal?.aborted) req.onBeat!(set); },
-          (err) => { console.warn("[buzzy/on-the-beat]", err instanceof Error ? err.message : err); },
+          (err) => noCount(req, err),
         );
       }
       llmMs = Date.now() - llmStarted;
