@@ -15,11 +15,12 @@ import { chatCompletion } from "./llm";
 import { videoBookAsk, dollars, budgetChoices, lengthWords, PREVIEW_SCENES, type BookAsk, type BookFormat, type FormatEstimate } from "./videoBook";
 import { videoBookSkillBlock } from "./videoBookSkill";
 import {
-  bookContextBlock, continuationBudgetNote, bookInSession, getBook, noteFromPerson, quickBrief, resumeOnce, isBookControl, budgetInWords, startVideoBook, statusLine, videoBooksConfigured, type BookRow,
+  bookContextBlock, continuationBudgetNote, bookInSession, getBook, listBooks, noteFromPerson, quickBrief, resumeOnce, isBookControl, budgetInWords, startVideoBook, statusLine, videoBooksConfigured, type BookRow,
 } from "./videoBookJob";
 import type { ChoiceOption } from "./oneMode";
 
 import { bookMediaProgress, type BookMediaProgress } from "./videoBookGuard";
+import { aboutTheirBook, asksSomething } from "./videoBookWords";
 
 export type BookTurnKind = { kind: "start"; ask: BookAsk } | { kind: "note"; row: BookRow } | null;
 
@@ -57,10 +58,10 @@ const ABOUT_THE_BOOK = /\b(?:video ?book|audio ?book|the book|scenes?|chapters?|
 /** Words that point at the book itself, not just at a picture or a song in general. */
 const BOOK_REFERENCE = /\b(?:video ?book|audio ?book|the book|this book|scenes?|chapters?|character|sheet|narrat\w*|storyboard|the video)\b/i;
 
-const BOOK_MEDIA = /\b(?:the|this|our|its)\s+(?:music|voice|narrator|narration|scene|part|chapter|pictures?|images?|(?:character\s+)?sheets?)\b/i;
+const BOOK_MEDIA = /\b(?:the|this|our|its|my|your|his|her|their)\s+(?:music|voice|narrator|narration|scene|part|chapter|pictures?|images?|(?:character\s+)?sheets?)\b/i;
 const EDIT = /\b(?:add|give|use|make|change|redo|remake|revise|replace|edit|fix|adjust|improve|remove|update|darken|brighten)\b/i;
-const EXPLICIT_BOOK = /\b(?:(?:the|this|our|current|that)\s+(?:video[ -]?book|audio[ -]?book|book)|(?:continue|resume|pause|stop|finish|keep going)\s+(?:with\s+)?(?:video[ -]?book|audio[ -]?book|book))\b/i;
-const EXISTING_BOOK_TARGET = /\b(?:(?:the|this|our|that)\s+(?:book|video[ -]?book|audio[ -]?book|narrator|narration|storyboard)|(?:scenes?|chapters?)\s+(?:\d+|one|two|three|four|five|six))\b/i;
+const EXPLICIT_BOOK = /\b(?:(?:the|this|our|current|that|my|your)\s+(?:video[ -]?book|audio[ -]?book|book)|(?:continue|resume|pause|stop|finish|keep going)\s+(?:with\s+)?(?:video[ -]?book|audio[ -]?book|book))\b/i;
+const EXISTING_BOOK_TARGET = /\b(?:(?:the|this|our|that|my|your|his|her|their)\s+(?:book|video[ -]?book|audio[ -]?book|narrator|narration|storyboard)|(?:scenes?|chapters?)\s+(?:\d+|one|two|three|four|five|six))\b/i;
 const EXPLICIT_SEPARATE = /\b(?:draw|paint|sketch|illustrate)\s+(?:me\s+)?(?:a|an|some)\b|\b(?:make|create|generate|design|build|produce|render|i want|i'd like)\b[^.!?\n]{0,28}\b(?:a|an|some)\s+(?:(?:new|separate|unrelated|short)\s+)?(?:videos?(?![ -]?book)|clips?|animations?|gifs?|3d\s+models?|images?|pictures?|songs?|tracks?|posters?|logos?)\b|\b(?:new|separate|unrelated)\s+(?:song|music|image|picture|illustration|artwork|track|video\b|clip|animation|gif|3d\s+model)\b/i;
 const NEW_DELIVERABLE = /\b(?:separate|unrelated)\s+(?:videos?(?![ -]?book)|clips?|animations?|gifs?|3d\s+models?|images?|pictures?|songs?|tracks?|posters?|logos?|artwork)\b|\b(?:make|create|generate|design|build|produce|render)\b[^.!?\n]{0,28}\b(?:a|an|some)\s+new\s+(?:videos?(?![ -]?book)|clips?|animations?|gifs?|3d\s+models?|images?|pictures?|songs?|tracks?|posters?|logos?|artwork)\b/i;
 type BookSubject = { title: string; cast: string[] };
@@ -91,11 +92,17 @@ export async function bookTurnKind(opts: { userId: string; sessionId: string | n
   if (NEW_DELIVERABLE.test(message)) return null;
   if (opts.continuationOnly && !bookNamed && !(control && budgetInWords(message) != null)) return null;
   resumeOnce();
-  const ask = opts.continuationOnly ? null : videoBookAsk(message);
+  // "Stop my audiobook" is for a book that is there: control words never order one.
+  const ask = opts.continuationOnly || control ? null : videoBookAsk(message);
   const separate = EXPLICIT_SEPARATE.test(message);
   const existingTarget = EXISTING_BOOK_TARGET.test(message);
   if (ask?.sure && !separate && !existingTarget) return { kind: "start", ask };
   const row = opts.sessionId ? await getSql().then(sql => bookInSession(sql, opts.userId, opts.sessionId!)).catch(() => null) : null;
+  // "Is my audiobook finished?" in another conversation: answered about the book they made last.
+  if (!row && !opts.continuationOnly && aboutTheirBook(message) && asksSomething(message)) {
+    const last = await getSql().then((sql) => listBooks(sql, opts.userId)).then((l) => l[0]).catch(() => undefined);
+    return last ? { kind: "note", row: last } : null;
+  }
   const live = row != null && (row.status === "running" || row.status === "held" || row.status === "stopped");
   const age = row ? (opts.now ?? Date.now()) - Date.parse(row.updated_at) : Infinity;
   const recent = row?.status === "done" && age >= 0 && age <= 86_400_000;
@@ -162,36 +169,23 @@ function wholeLength(minutes: number, fixedSeconds: number | null): string {
   return fixedSeconds == null ? `${minutes} minutes` : lengthWords(fixedSeconds / 60);
 }
 
-const CHANGE = "(?:make|change|use|give|add|remove|drop|redo|remake|replace|fix|let|turn|set|put|keep|draw|record|re-?record|read|try|switch|swap|start|stop|pause|continue)";
-const CHANGE_FIRST = new RegExp(String.raw`^(?:(?:please|ok(?:ay)?|and|now|then|also|yes|no|actually|just)[,\s]+)*(?:${CHANGE}|do (?:it|the|that|this|them)\b(?![^.]*\?\s*$))\b`, "i");
-const CHANGE_TOO = new RegExp(String.raw`\b(?:and|then|but)\s+(?:(?:also|please|then|now|just)\s+)*${CHANGE}\b`, "i");
-const TELL_ME = /^(?:please\s+)?(?:give me (?:an? |the )?(?:\w+ )?(?:summary|update|status|overview|link|list|rundown|idea|estimate|price|costs?)|let me (?:know|see|hear)|show me|list|summari[sz]e|describe|remind me|tell me|explain)\b/i;
-
-function asksOnly(sentence: string): boolean {
-  const m = sentence.trim();
-  if (CHANGE_TOO.test(m)) return false;
-  if (TELL_ME.test(m)) return true;
-  if (CHANGE_FIRST.test(m)) return false;
-  if (/^(?:please\s+)?(?:can|could|would|will)\s+you\b/i.test(m)) return /^(?:please\s+)?(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:tell|say|explain|show|describe|remind|let me know)\b/i.test(m);
-  return /\?\s*$/.test(m) || /^(?:what|why|how|when|where|who|which|whose)\b/i.test(m)
-    || /^(?:is|are|was|were|does|did|has|have|do (?:you|we|i|they))\s+\w+/i.test(m);
-}
-
-/**
- * Are these words only asking something about the book? One sentence that wants a change makes the whole
- * message a change ("Show me the sheet. Make her older."), as "Can you make Ruth older?" and "Make Ruth older, ok?" are.
- */
-export function asksSomething(message: string): boolean {
-  const parts = message.split(/(?<=[.!?;])\s+|\n+/).filter((x) => /\p{L}/u.test(x));
-  return parts.length > 0 && parts.every(asksOnly);
-}
-
 /**
  * The reply to a change, a budget, stop or keep going, from the book's own record. Written by the model
  * it claimed work that hadn't begun ("I have updated the character sheets for Naomi and Ruth") and, with
  * the claim cut out, came back as half a sentence (live, 25 December 2026). A question about the book is
  * still answered by the model.
  */
+const HOW_IT_STANDS = /\b(?:finished|done|ready|completed?|status|progress|how far|so far|where(?:['’]s| is| are)|still (?:working|making|going))\b|\bhow much (?:has|did|have)\b/i;
+/** "Is my audiobook finished?", "How far is it?": the record knows; a model guessed, or its true answer was taken for a false claim. */
+export function standingReply(row: BookRow, message: string): string | undefined {
+  if (!asksSomething(message) || !HOW_IT_STANDS.test(message) || /\b(?:would|could|if|should)\b|\d/i.test(message)) return undefined;
+  const line = statusLine(row).replace(/ · /g, ", ").replace(/[.]+$/, "");
+  const title = `"${row.data.brief.title || "Your book"}"`;
+  if (row.status === "done") return `${title} is ${line[0]!.toLowerCase()}${line.slice(1)}. Open it from your Idea Board or under Video books.`;
+  if (row.status === "running") return `I'm still working on ${title}: ${line[0]!.toLowerCase()}${line.slice(1)}.`;
+  return `${title} isn't going on by itself right now: ${line[0]!.toLowerCase()}${line.slice(1)}.`;
+}
+
 function changeReply(applied: { budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean }, row: BookRow, message: string): string | undefined {
   const kind = row.data.brief.format === "audiobook" ? "audiobook" : "book";
   const changed = applied.queued && !asksSomething(message);
@@ -199,11 +193,12 @@ function changeReply(applied: { budget?: number; stopped?: boolean; resumed?: bo
   const lines = [
     applied.stopped ? `I've stopped your ${kind}. Everything made so far stays. Say "keep going" and I'll carry on.` : "",
     applied.budget != null ? `Your spending limit for this ${kind} is now ${dollars(applied.budget)}. ${continuationBudgetNote(row)}` : "",
-    changed ? `I've passed that on to your ${kind}. It changes at the next step, and only what your change touches is made again.` : "",
+    changed && row.status === "stopped" ? `I've noted that for your ${kind}. It is stopped: say "keep going" and I'll make the change and carry on.`
+      : changed ? `I've passed that on to your ${kind}. It changes at the next step, and only what your change touches is made again.` : "",
     applied.resumed && applied.budget == null && !changed ? `Your ${kind} is going again.` : "",
   ].filter(Boolean);
   if (!lines.length) return undefined;
-  if (!applied.stopped) lines.push(`Where it stands: ${statusLine(row).replace(/ · /g, ", ").replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()).replace(/[.]+$/, "")}.`);
+  if (!applied.stopped && row.status !== "stopped") lines.push(`Where it stands: ${statusLine(row).replace(/ · /g, ", ").replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()).replace(/[.]+$/, "")}.`);
   return lines.join(" ");
 }
 
@@ -303,7 +298,7 @@ export async function runBookTurn(opts: {
       ? "Their change was passed to the audiobook. Say the confirmed book status, without claiming a new recording is complete or attached to this reply."
       : "Their change was passed to the book. Say the confirmed book status, without claiming that any scene, recording or picture has been remade or attached unless the status confirms it.") : "",
   ].filter(Boolean).join(" ");
-  const replyText = changeReply(applied, row, opts.message);
+  const replyText = changeReply(applied, row, opts.message) ?? standingReply(row, opts.message);
   return {
     ...(replyText ? { replyText } : {}),
     note: `${row.data.brief.format === "audiobook" ? "" : skill}${bookContextBlock(row)}${what ? `\nThis turn: ${what}` : ""}\nUse a few plain sentences with no Markdown or repeated default-choice notes.`,

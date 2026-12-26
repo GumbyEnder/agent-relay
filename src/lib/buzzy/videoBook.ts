@@ -25,6 +25,8 @@
  * it works is videoBookSkill.ts; the manual is docs/beezilla/VIDEO-BOOK.md.
  */
 
+import { aboutTheirBook, QUESTION_FIRST, TELLS } from "./videoBookWords";
+
 // ── Words that ask for one ────────────────────────────────────────────────────────────────────
 
 export type BookFormat = "audiobook" | "videobook" | "mixed" | "movie";
@@ -82,11 +84,11 @@ export function videoBookAsk(message: string): BookAsk | null {
   if (!text || text.length > 4000) return null;
   // A question about them ("how do audiobooks work?", "what is a video book?") is a conversation,
   // not an order — the same rule as the video lane (intent.ts videoAsk). "Can you make…" still asks.
-  if (/^\s*(?:how|what|why|where|when|which|who|whose)\b/i.test(text) ||
-      /^\s*(?:is|are|was|were|does|do|did|should)\s+(?:you|i|we|they|it|he|she|there|this|that|these|those|audio\s?books?|video\s?books?)\b/i.test(text)) return null;
+  if (/^\s*(?:how|what|why|where|when|which|who|whose)\b/i.test(text) || QUESTION_FIRST.test(text)) return null;
+  // "My audiobook has no sound", "Finish my audiobook": about one that is there, never an order for another.
+  if (aboutTheirBook(text)) return null;
   // "Tell me about audiobooks", "I watched a great documentary": talk, not an order.
-  const talk = /^\s*(?:tell me about|i (?:just |really )?(?:watched|saw|heard|listened to|read|liked?|loved?|enjoy(?:ed)?)\b)/i;
-  if (talk.test(text) && !MAKE.test(text.replace(/^\s*tell me about\s*/i, ""))) return null;
+  if ((TELLS.test(text) || /^\s*tell me about\b/i.test(text)) && !MAKE.test(text.replace(/^\s*tell me about\s*/i, ""))) return null;
   for (const [re, wants] of SURE_WORDS) {
     if (re.test(text)) return { sure: true, topic: topicOf(text), wants: soundOnlyAsked(text) ? "audiobook" : wants };
   }

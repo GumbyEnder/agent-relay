@@ -59,6 +59,7 @@ import {
   aimAt, cleanCheck, lengthWords, paintedLook, photoLook, pictureFault, PHOTO_LOOK, type PictureCheck, type ShotPerson,
 } from "./videoBook";
 
+import { asksSomething } from "./videoBookWords";
 import { originalSpeakerIds, quoteRemaining, validOriginalDialogue } from "./videoBookRefit";
 import { mergeShortNarrationTags, mixGroupPcm16, verifiedVoiceTake, VoiceVerificationExhausted } from "./videoBookAudio";
 export { mixGroupPcm16 } from "./videoBookAudio";
@@ -269,7 +270,7 @@ const FOR_CHILDREN = /\b(?:kids?|child(?:ren)?|toddlers?|sunday school|preschool
 
 /** The person said how the pictures should look: "in watercolour", "like an old icon", "in the style of Rembrandt". */
 function saysALook(said: string): boolean {
-  return paintedLook(said) || /\b(?:in|with) (?:an? |the )?(?:[\w-]+ ){0,3}(?:styles?|look)\b|\b(?:styles?|manner) of\b|\blooks? like\b|\b(?:rembrandt|caravaggio|michelangelo|da vinci|botticelli|van gogh|icons?|manuscript)\b/i.test(said);
+  return paintedLook(said) || /\b(?:pictures?|images?|artwork|visuals?)\b[^.!?]{0,60}\b(?:styles?|like)\b|\bin the (?:style|manner) of\b|\blooks? like an? (?:[\w-]+ ){0,2}(?:icon|manuscript|tapestry|mosaic|painting|fresco|cartoon|comic)\b|\bin an? (?:[\w-]+ )?(?:byzantine|renaissance|baroque|medieval|gothic|iconic|manuscript|rembrandt\w*) (?:style|look)\b/i.test(said);
 }
 const CHILDLIKE = /\b(?:story ?book|picture[- ]book|cartoon\w*|water ?colou?rs?|illustrat\w*|animat\w*|playful|childlike|crayons?|clay\w*|felt|paper|3-?d|puppets?)\b/i;
 
@@ -545,7 +546,7 @@ export function bookContextBlock(row: BookRow): string {
 
 // ── Notes from the person ─────────────────────────────────────────────────────────────────────
 
-const STOP_WORDS = /^\s*(?:please\s+)?(?:stop|pause|hold on|wait|cancel)(?:\s+(?:it|the (?:video ?book|book|video)|making it|for now))?(?:\s+please)?\s*[.!]*\s*$/i;
+const STOP_WORDS = /^\s*(?:please\s+)?(?:stop|pause|hold on|wait|cancel)(?:\s+(?:making\s+)?(?:it|(?:the|my|this|that|our) (?:video ?book|audio ?book|book|video|recording)|for now))?(?:\s+please)?\s*[.!]*\s*$/i;
 const GO_WORDS = /\b(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)\b/i;
 // "Okay, keep going," / "Can you continue with my audiobook?": the go-ahead in the person's own words.
 const GO_PHRASE = String.raw`^\s*(?:(?:okay|ok|yes|yeah|sure|alright|great)[,!.\s]+)*(?:(?:can|could|will|would)\s+you\s+)?(?:(?:please|let['’]s)\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:\s+(?:(?:with|on)\s+)?(?:it|(?:the|my|this|that) (?:video ?book|audio ?book|book|video|recording)))?(?:[,\s]+please)?`;
@@ -596,7 +597,9 @@ export function approveRest(data: BookData): void {
  */
 export async function noteFromPerson(sql: Sql, row: BookRow, words: string): Promise<{ budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean }> {
   const out: { budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean } = { queued: false };
-  const said = budgetInWords(words);
+  // A question moves nothing: "Would $50 cover the whole book?" sets no limit and starts nothing again.
+  const asked = asksSomething(words);
+  const said = asked ? null : budgetInWords(words);
   // A question with a price in it ("why did it cost $2?") is not a go-ahead.
   if (asksToGo(words.trim()) || (said != null && !HOLD_BACK.test(words) && (budgetOnly(words.trim()) || GO_WORDS.test(words)))) approveRest(row.data);
   if (said != null) {
@@ -616,11 +619,12 @@ export async function noteFromPerson(sql: Sql, row: BookRow, words: string): Pro
     const trimmed = words.trim();
     const goOnly = GO_ONLY.test(trimmed);
     const explicitResume = asksToGo(trimmed);
-    if (trimmed && !isBookControl(trimmed) && !goOnly && !(said != null && budgetOnly(trimmed))) {
+    if (trimmed && !isBookControl(trimmed) && !goOnly && !(said != null && budgetOnly(trimmed)) && !(asked && row.status !== "running")) {
       row.data.inbox.push({ at: new Date().toISOString(), words: trimmed.slice(0, 2000) });
       out.queued = true;
     }
-    const wantsGo = GO_WORDS.test(words) || said != null || out.queued;
+    // A stop is theirs: a change waits for "keep going" (or an amount), it doesn't start the spending again.
+    const wantsGo = !asked && (GO_WORDS.test(words) || said != null || out.queued && row.status !== "stopped");
     // A change to a finished book makes it again where it changed (only what changed is remade).
     const exhausted = (row.data.providerFailure?.count ?? 0) >= PROVIDER_FAILURE_LIMIT || (row.data.pictureFailures ?? 0) >= 2 || isVoiceVerificationHold(row);
     if (wantsGo && (!exhausted || explicitResume) && (row.status === "stopped" || row.status === "held" || row.status === "failed" || (row.status === "done" && out.queued))) {

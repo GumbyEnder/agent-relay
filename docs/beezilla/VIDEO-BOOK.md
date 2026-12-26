@@ -31,6 +31,10 @@ music shaped to each scene's feeling, and captions. An **audiobook** is the same
   "stop", "keep going"), or change it on the board — rewrite a scene or the pillars card, or put
   your own picture on a sheet card. Only what changed is made again (a character's change remakes
   that character's sheet and the pictures they're in; nothing else is paid for twice).
+- Asking about it: *"Is my audiobook finished?"*, *"How far is it?"* is answered from the book's own record, also
+  in another conversation. A question never orders a book, never sets a limit (*"Would $50 cover it?"*) and never
+  starts a waiting or stopped one again; a change to a stopped book waits for "keep going". The words are in
+  `videoBookWords.ts`. (Live, 25 December 2026: that first question ordered a second book and began to spend.)
 - **Open the player** (`/buzzy/video-book?id=…`): watch it full window with captions and chapters;
   **Save as MP4** (1920×1080 H.264 with Opus sound, or AAC where the browser can encode it, made in the browser), **Save the audiobook**
   (M4A, or WAV where the browser can't encode AAC), **Save captions (.vtt)**. `/buzzy/video-book`
@@ -43,6 +47,7 @@ music shaped to each scene's feeling, and captions. An **audiobook** is the same
 | Which words start one; prices and the format; shots; moves; voices; money; board layout; timeline; captions | `src/lib/buzzy/videoBook.ts` (pure, no I/O) |
 | The job: plan → research → sheets → scene by scene (words, voices, pictures, music) → finish; the board writer; the person's changes | `src/lib/buzzy/videoBookJob.ts` |
 | Talk: start a book or pass the words to the one under way; what the reply is told | `src/lib/buzzy/videoBookTurn.ts`, wired in `server.ts` before the clip lane and one mode |
+| Is a sentence an order, a change, or only a question? (pure words, shared by the turn and the job) | `src/lib/buzzy/videoBookWords.ts` |
 | What BeeZilla knows about making one (injected only on book turns) | `src/lib/buzzy/videoBookSkill.ts` |
 | Routes: list, status, timeline, captions, stop / keep going / add | `src/lib/buzzy/videoBook.nitro.ts` (`/api/buzzy/video-books…`) |
 | The camera (shared by player and MP4) | `public/buzzy/videobook-motion.js` |

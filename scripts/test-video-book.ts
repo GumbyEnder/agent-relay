@@ -1588,6 +1588,39 @@ row = (await job.getBook(sql, started.id))!;
   const milo = mine.filter((c) => /third arm/.test(c.prompt));
   ok("a picture with a clear mistake is made once more, told what was wrong, and the second one is used", milo.length === 1 && kite.data.remade === 2 && kite.data.log.some((l) => /third arm.*made it again/.test(l.text)), { again: milo.length, remade: kite.data.remade, log: kite.data.log.map((l) => l.text) });
   ok("every picture is counted, the second tries too", kite.data.spend.pictures === mine.length, { spend: kite.data.spend.pictures, made: mine.length });
+  // Live, 25 December 2026: "Is my audiobook finished?" ordered a new book ($15.05) and began to spend.
+  {
+    const { bookTurnKind, runBookTurn } = await import("../src/lib/buzzy/videoBookTurn");
+    const books = async () => (await job.listBooks(sql, userId)).length;
+    const at = async (status: string, budget: number | null = null) => { await sql`UPDATE buzzy_video_books SET status = ${status}, held_for = ${status === "held" ? "budget" : null}, budget_cents = ${budget} WHERE id = ${start.id}`; };
+    const say = async (message: string, sessionId = "sess_vb_faces") => {
+      const turn = await bookTurnKind({ userId, sessionId, message, clipAsked: false, classifyEdit: async () => true });
+      const reply = turn ? await runBookTurn({ userId, sessionId, message, turn, lockdown: false }) : null;
+      if (turn?.kind === "note") await job.settled(turn.row.id);
+      return { turn, reply, row: (await job.getBook(sql, start.id))! };
+    };
+    const count = await books(), calledBefore = calls().length;
+    const kept: string[] = [];
+    for (const status of ["done", "held", "stopped"]) for (const message of ["Is my audiobook finished?", "Would $50 cover the whole book?", "What did the audiobook cost so far?"]) {
+      await at(status, 300);
+      const r = await say(message);
+      if (r.turn?.kind === "start" || r.row.status !== status || r.row.budget_cents !== 300 || r.row.data.inbox.length) kept.push(`${status}: ${message} → ${r.turn?.kind} ${r.row.status} ${r.row.budget_cents}`);
+    }
+    ok("a question about a finished, waiting or stopped book orders nothing, sets no limit and starts nothing again", !kept.length && (await books()) === count && calls().length === calledBefore, kept);
+    await at("done");
+    const done = await say("Is my audiobook finished?"), elsewhere = await say("Where is my audiobook?", "sess_vb_somewhere_else");
+    ok("…and is answered from the record, in another conversation too", /"The Kite on the Hill" is finished: /.test(done.reply?.replyText ?? "") && elsewhere.turn?.kind === "note" && elsewhere.turn.row.user_id === userId, [done.reply?.replyText, elsewhere.turn?.kind]);
+    await at("stopped");
+    const change = await say("Make Dora's coat blue");
+    ok("a change to a stopped book is kept and starts nothing", change.row.status === "stopped" && change.row.data.inbox.length === 1 && /It is stopped: say "keep going"/.test(change.reply?.replyText ?? "") && calls().length === calledBefore, [change.row.status, change.row.data.inbox, change.reply?.replyText]);
+    const going = await say("keep going");
+    ok("…until they say keep going", going.row.status === "done" && !going.row.data.inbox.length && calls().length > calledBefore, [going.row.status, going.row.data.inbox]);
+    await at("held");
+    const stop = await say("Stop my audiobook");
+    ok('"Stop my audiobook" stops it, and orders no other', stop.row.status === "stopped" && (await books()) === count && /I've stopped your book/.test(stop.reply?.replyText ?? ""), [stop.row.status, stop.reply?.replyText]);
+    ok("control words where there is no book do nothing", (await bookTurnKind({ userId, sessionId: "sess_vb_none", message: "Stop my audiobook", clipAsked: false })) === null && (await bookTurnKind({ userId, sessionId: "sess_vb_none", message: "Finish my audiobook", clipAsked: false })) === null);
+    await sql`UPDATE buzzy_video_books SET data = ${JSON.stringify(kite.data)}::jsonb, status = 'done', budget_cents = NULL WHERE id = ${start.id}`;
+  }
   const tl = VB.buildTimeline(kite.id, kite.data);
   ok("the camera is told which pictures have a face, for how long, and never only slides past one", tl.shots.every((s, i) => Number(s.move.seconds) > 3 && (shots[i]!.size === "detail" ? s.move.face === false : s.move.face === true && s.move.type !== "pan")), tl.shots.map((s) => s.move));
 }
