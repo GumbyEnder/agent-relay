@@ -360,8 +360,8 @@ const HARMLESS = new Set(("test tests push pushing pass passes everybody everyon
 /** Of what they said before, only how they are matters: "I'm pregnant", not "write an email to Bob". */
 export const toldOfThem = (message: string): boolean => unwell(message) ||
   (/\b(?:i'm|i am|i feel|i've|i have|i had|i took|i just|i can't|i cannot|my \w+ (?:is|are|was|hurts?|feels?|keeps?|won't))\b/.test(plain(message.slice(0, 2000))) && beatDoubt(message));
-/** They speak of themselves. */
-export const aboutThem = (message: string): boolean => pieces(message.slice(0, 2000)).some((p) => ABOUT_ME.test(p) || /\b(?:i|me|my)\b/.test(p));
+/** Nobody could be asked: a remark with a strange word in it may mean that something is wrong. A question or a request doesn't. */
+export const mayBeUnwell = (message: string): boolean => pieces(message.slice(0, 2000)).some((p) => beatDoubt(p) && !ELSE_ASKED.test(p) && !ELSE_DONE.test(p));
 
 /** Asked for together with something else ("tell me what it does, then guide me through it"): that is answered first, and then it starts. */
 export function beatAfter(message: string, opts: { now?: BeatNow | null; lastReply?: string } = {}): BeatPlan | null {
@@ -426,7 +426,8 @@ export const beatEnds = (reply: string): boolean => /\blet['’]?s (?:stop|pause
 export const NEVER_COUNT_YOURSELF =
   "KEEPING TIME: you can't time your own voice, so never count out seconds, breaths or repetitions yourself. When being paced would help them " +
   "(breathing, calming down, counting), offer it in one sentence, for example \"Shall I lead you through box breathing?\". When they say yes it starts by itself, exactly on the second. " +
-  "Never offer it to somebody who is dizzy or faint, has pain in the chest or can't get air: they breathe normally, sit down, and get help if it doesn't pass at once.";
+  "Never offer it to somebody who is dizzy or faint, has pain in the chest or can't get air (they breathe normally, sit down, and get help if it doesn't pass at once), " +
+  "or who is ill, pregnant, driving or in water.";
 
 const NAMES = new Set([...PATTERNS.map((p) => p.name), COUNTING, TOGETHER]);
 const NUMBERS = Array.from({ length: HIGHEST + 1 }, (_, i) => numberWord(i));

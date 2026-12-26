@@ -144,7 +144,7 @@ import { ensurePeer, ensureSession, syncMessages, honchoAvailable } from "./honc
 import { voiceCompletion, voiceAvailable, VOICE_MODEL, type VoiceHandlers } from "./voice";
 import { readAloud, type Readout } from "./voiceReadout";
 import { liveVoiceNote } from "./liveVoice";
-import { aboutThem, beatAfter, beatAfterNote, beatAsk, BEAT_CARE, BEAT_UNSURE, beatDeclined, beatDoubt, beatEnds, beatNote, beatPromised, beatWritten, NEVER_COUNT_YOURSELF, scared, toldOfThem, unwell, type BeatNow, type BeatPlan } from "./onBeat";
+import { beatAfter, beatAfterNote, beatAsk, BEAT_CARE, BEAT_UNSURE, beatDeclined, beatDoubt, beatEnds, beatNote, beatPromised, beatWritten, mayBeUnwell, NEVER_COUNT_YOURSELF, scared, toldOfThem, unwell, type BeatNow, type BeatPlan } from "./onBeat";
 import { breathingIsFine } from "./beatCare";
 import { beatSet, type BeatEvent } from "./beatVoice";
 import { offeredTools, offeredHiveTools, offeredToolNames, refusalFor, policyFor, withToolBudget, clampResult, refusalWithData } from "./toolRegistry";
@@ -950,7 +950,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       try {
         const next: { count?: () => Promise<void> } = {};
         // While it counts, whatever they say is heard with one more ear: somebody who isn't well is not counted for any longer.
-        const over = req.onBeat && req.beatNow?.on ? mayBreathe(req).then((fine) => { if (fine ?? !(beatDoubt(req.message) && aboutThem(req.message))) return; req.onBeat!({ stop: true }); }) : null;
+        const over = req.onBeat && req.beatNow?.on ? mayBreathe(req).then((fine) => { if (!(fine ?? !mayBeUnwell(req.message))) req.onBeat!({ stop: true }); }) : null;
         const res = await chatLoopTurn(req, trace, next);
         if (next.count && res.ok && !res.cut && !beatDeclined(res.reply)) await next.count();
         await over;
@@ -1227,7 +1227,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: { count?: 
   // asked whether it is fine for them, when they say something about themselves: mayStart.)
   const offered = [...rawHistory].reverse().find((m) => m.role === "assistant")?.content;
   const beatAsked = req.onBeat && voiceAvailable() ? beatAsk(message, { now: req.beatNow, lastReply: offered }) : null;
-  const toldBefore = rawHistory.filter((m) => m.role === "user").slice(-2).map((m) => String(m.content ?? ""));
+  // A yes to BeeZilla's own offer: it knew what they had said when it offered.
+  const saidYes = !!beatAsked && !beatAsk(message, { now: req.beatNow });
+  const toldBefore = saidYes ? [] : rawHistory.filter((m) => m.role === "user").slice(-2).map((m) => String(m.content ?? ""));
   const beat = beatAsked && (req.beatNow?.on || (await mayStart(req, toldBefore))) ? beatAsked : null;
   const breathing = !beatAsked && req.onBeat && voiceAvailable() ? beatAfter(message, { now: req.beatNow, lastReply: offered }) : null;
   if (breathing) next.count = countNext(req, breathing, toldBefore);
@@ -2173,8 +2175,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace, next: { count?: 
   // An explicit "work out when" leaves nothing to choose, and plan_dates is read-only
   // (it dates only what the owner did not), so the turn goes. oneState is cleared so the
   // offer this turn never showed is not left waiting on the record for the next one.
-  let step: OneModeStep = scheduleAsk || scheduleJobAsk || runFlowAsk ? { kind: "go", how: "fresh" } : decided.step;
-  let oneState = scheduleAsk || scheduleJobAsk || runFlowAsk ? null : decided.state;
+  // Somebody who isn't counted for because of what they said about themselves gets a kind answer, not a job offered.
+  const justGo = scheduleAsk || scheduleJobAsk || runFlowAsk || (beatAsked && !beat);
+  let step: OneModeStep = justGo ? { kind: "go", how: "fresh" } : decided.step;
+  let oneState = justGo ? null : decided.state;
   let carry = decided.carry === true;
   let asked: { q: string; suggested: string } | null = null;
   if (step.kind === "ask" && oneState) {
