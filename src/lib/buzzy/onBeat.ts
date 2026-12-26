@@ -444,7 +444,7 @@ export function beatAfter(message: string, opts: { now?: BeatNow | null; lastRep
 export function beatMentioned(message: string): boolean {
   if (!message || message.length > 800) return false;
   const t = plain(message);
-  return !STOP_TALK.test(t) && !LATER.test(t) && (isNamed(t) || !!counting(t) || !!spelledOut(t));
+  return !STOP_TALK.test(t) && !LATER.test(t) && (isNamed(t) || (!!counting(t) && !COUNT_ELSE.test(t)) || !!spelledOut(t));
 }
 
 /** BeeZilla said it is starting one ("Let's do box breathing together."): then it has to happen, the way they asked for it. */
@@ -453,7 +453,7 @@ export function beatPromised(reply: string, message = ""): BeatPlan | null {
   if (!raw || /\?["'”’)]*$/.test(raw)) return null;
   const t = plain(raw).split(" ").slice(-30).join(" ");
   if (!/\b(?:let's (?:do|start|begin|try|breathe|count)|here we go|i'll (?:guide|lead|count|pace|walk)|we'll (?:do|start|begin)|starting now|follow my (?:voice|count))\b/.test(t)) return null;
-  if (!isNamed(t) && !counting(t)) return null;
+  if (!isNamed(t) && (!counting(t) || COUNT_ELSE.test(t))) return null;
   const theirs = message && message.length <= 800 && beatMentioned(message) ? planFor(plain(message), null, true) : null;
   return theirs ?? planFor(t, null, true);
 }
@@ -496,9 +496,10 @@ export function beatAfterNote(plan: BeatPlan | null | undefined, message = ""): 
     : "They also ask for the counting to be different. You don't do that part: it is done the moment your answer ends. ") +
     "Your part is only the rest of what they say. Answer that in one or two short sentences and stop. Never say \"let's begin\", \"inhale\", \"hold\" or \"exhale\", and don't mention that you leave the breathing out.";
 }
-/** Told to the AI that speaks when they name it in words the rules above don't know: it understands them, and its own sentence starts the count. */
-export const BEAT_MAYBE = "They mention a breathing exercise or counting. If they ask you to lead it out loud now, say only \"Let's do box breathing together.\" (with the name they gave it, or \"Let's count to ten together.\") and stop there: " +
-  "the counting starts by itself right after. If they want anything else, do that, and don't say that sentence.";
+/** Told to the AI that speaks when they name it in words the rules above don't know: it understands them, and its own sentence starts the count. (Tried with the voice model itself, 26 December 2026: 19 of 20.) */
+export const BEAT_MAYBE = "They mention a breathing exercise or counting. Which is it? If they want you to lead them through it out loud, right now, say only \"Let's do box breathing together.\" " +
+  "(with the name they gave it, or \"Let's count to ten together.\") and stop there: the counting starts by itself right after. " +
+  "If it is a question about it, advice, or work with it (a name, a text, a plan, something for other people), answer that and never say that sentence.";
 /** Told to the AI when no count starts because of what they said about themselves. */
 export const BEAT_UNSURE = "They ask for a breathing exercise in which they hold their breath. If nothing they say speaks against it, offer it in one short sentence: " +
   "\"Shall I lead you through box breathing?\" When they may be ill, hurt, in danger, driving, in water or pregnant, don't offer it: say what to do instead. Never count.";

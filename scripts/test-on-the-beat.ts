@@ -232,12 +232,13 @@ test("afterwards: again, and a yes to its own offer", () => {
   assert.equal(beatPromised("Would you like to do box breathing?"), null);
   assert.equal(beatPromised("Box breathing calms the nervous system."), null);
   // Asked for in words the rules don't know: the AI that speaks understands them, and its sentence starts it the way they asked.
-  for (const m of ["Box breathing for two people please", "Show me box breathing with counting", "Say the counts for box breathing out loud", "Rename this board to box breathing please", "Count to ten in French"]) assert.deepEqual([beatAsk(m), beatAfter(m), beatMentioned(m)], [null, null, true], m);
-  for (const m of ["What's the weather like?", "Invoice 478 please", "No box breathing, please", "I'll do box breathing later", "You can count on me"]) assert.equal(beatMentioned(m), false, m);
+  for (const m of ["Box breathing for two people please", "Show me box breathing with counting", "Say the counts for box breathing out loud", "Rename this board to box breathing please", "My therapist recommends box breathing"]) assert.deepEqual([beatAsk(m), beatAfter(m), beatMentioned(m)], [null, null, true], m);
+  for (const m of ["What's the weather like?", "Invoice 478 please", "No box breathing, please", "I'll do box breathing later", "You can count on me", "Count to ten in French", "Count to twenty by twos"]) assert.equal(beatMentioned(m), false, m);
   assert.match(BEAT_MAYBE, /say only "Let's do box breathing together\."/);
   const asked = beatPromised("Let's do box breathing together.", "Say the counts for box breathing out loud, six rounds, five seconds each")!;
   assert.deepEqual([shape(asked), asked.rounds], ["in 5, hold 5, out 5, hold 5", 6]);
   assert.equal(shape(beatPromised("Let's count to ten together.")), "one 5, six 5");
+  assert.equal(beatPromised("Sure, let's count to twenty by twos together. Ready?", "Count to twenty by twos"), null);
   assert.equal(beatPromised("Done. The board is called box breathing now.", "Rename this board to box breathing please"), null);
 });
 test("what a page sends back about a session is read, and nothing foreign gets through", () => {
