@@ -6682,7 +6682,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         }
         return heard;
       },
-      said: function () { return voice.turnText || ""; },
+      said: function () { return (voice.turnText || "") + (voice.beat ? " " + voice.beat.said() : ""); },
       asking: function () {
         var left = voice.ctx ? voice.nextTime - voice.ctx.currentTime : 0;
         return voice.turnWhole && left < 1.5 && /[?？]["'”’)*]*\s*$/.test(voice.turnText || "");

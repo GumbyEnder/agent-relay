@@ -34,7 +34,8 @@
     longClip: 25000,       // a turn longer than this is transcribed in pieces
     nudge: 120000,         // nobody has spoken: say the microphone is still on
     end: 300000,           // nobody has spoken for five minutes: end by itself
-    voice: 160,            // while it counts: this much of a VOICE makes room for it; breath has none
+    voice: 320,            // while it counts: this much of a VOICE makes room for it. A breath has none, and one
+                           // count coming back through the speakers has less
     breath: 900,           // while it counts: a longer sound without any voice in it is a breath, and nobody is asked
   };
   var VOICED = 0.5;        // how much a frame repeats itself, 0 to 1, for it to be a voice
@@ -209,7 +210,12 @@
       if ((playing || busy) && isGoOn(u.text) && !(playing && host.asking())) { drop(); return; }
       if (counting) {
         // Counting along, "slower", "stop": done. Anything else is a turn like any other, and the count goes on under it.
-        if (!host.counted(u.text)) { drop(); return; }
+        if (!host.counted(u.text)) {
+          // Its own counts coming back, or somebody counting along: ask for a little more before listening again.
+          if (isEchoBit(u.text, host.said()) || isEcho(u.text, host.said())) overMin = Math.min(0.05, overMin * 1.3);
+          drop();
+          return;
+        }
         if (!on) return;
       }
       if (u.over && (playing || held)) {
