@@ -4653,7 +4653,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       else if (c.do === "more") b.more(rounds);
       else if (c.do === "rounds") b.more(Math.max(0, rounds - s.rounds - 1));
       else if (c.do === "on" && s.of !== null) b.more(null);
-      return c.ask ? "ask" : "";
+      return c.ask ? "both" : "";
     }
     var BEAT_DONE = { stop: "Stopped.", slower: "Slower, from the next part on.", faster: "Faster, from the next part on.", last: "This round is the last one.",
       more: "Done. It goes on a little longer.", rounds: "Done. It ends when those are over.", on: "It goes on until you stop it." };

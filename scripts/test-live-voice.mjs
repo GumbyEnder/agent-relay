@@ -22,7 +22,7 @@ function talk(hears, said = "") {
     cut: () => { log.push("cut"); return said.slice(0, 20); },
     said: () => said, asking: () => ending,
     // While it counts: "ask" is for BeeZilla, everything else is done by the page (on-the-beat.js command).
-    counted: (text, early) => { log.push(`${early ? "early" : "counted"}:${text}`); if (/stop\.$/i.test(text)) live.counting(false); return /\?$/.test(text) ? "ask" : ""; },
+    counted: (text, early) => { log.push(`${early ? "early" : "counted"}:${text}`); if (/stop\.$/i.test(text)) live.counting(false); return /\?$/.test(text) ? (!early && /slower/i.test(text) ? "both" : "ask") : ""; },
     sounding: () => own,
     paint: (state, caption) => painted.push([state, caption]),
     say: (m) => log.push(`say:${m}`), ended: (why) => log.push(`ended:${why}`),
@@ -331,6 +331,13 @@ await test("“stop” is done at once, also by somebody who counts along out lo
   }
   assert.ok(c.log.some((l) => /stop/.test(l)) && !c.live.state().counting, `${c.log}`);
   assert.ok(!c.log.some((l) => l.startsWith("send")), `${c.log}`);
+});
+
+await test("“slower, and how many rounds is that?”: slower is done once, also when they go on talking", async () => {
+  const c = talk(["Slower, and how many rounds?", "Slower, and how many rounds have we done?"]);
+  c.live.counting(true);
+  await c.quiet(1000); await c.speak(900); await c.quiet(480); await c.speak(500); await c.quiet(1000);
+  assert.deepEqual(c.log.filter((l) => !/volume/.test(l)), ["counted:Slower, and how many rounds?", "early:Slower, and how many rounds have we done?", "send:Slower, and how many rounds have we done?"]);
 });
 
 await test("a reply over the count that talks about stopping, given back by the room, stops nothing", async () => {

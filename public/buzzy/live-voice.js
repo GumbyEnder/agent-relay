@@ -113,8 +113,9 @@
    *   said(counts) → string     the words of the reply now playing; true: and the counts under it
    *   asking() → bool           the reply is on its last words, and they are a question
    *   counted(text, early) → string   while it counts: "" when nothing is left to do about these words (counting
-   *                             along, or "slower", done already), "ask" when BeeZilla has to answer them, "care"
-   *                             when they are not well. `early`: they have not finished yet
+   *                             along, or "slower", done already), "ask" when BeeZilla has to answer them, "both" when
+   *                             something was done and something is left to answer, "care" when they are not well.
+   *                             `early`: they have not finished yet, or it was done before
    *   sounding() → bool         while it counts: a count can be heard right now, so this may be its own voice
    *   paint(state, caption)     listening | hearing | thinking | speaking | counting | held | muted | off
    *   say(message)              one line for the person
@@ -157,7 +158,7 @@
     // pieces already cut off, `now` is the clip still growing.
     function open() {
       u = { id: ++seq, chunks: ring, ms: ringMs, rate: 0, speech: run, quiet: 0, loudest: 0, over: playing,
-            voiced: 0, theirs: 0, cut: 0,    // while it counts: how much of it is a voice, and how much of that can't be BeeZilla's own
+            voiced: 0, theirs: 0, cut: 0, both: false,    // while it counts: how much of it is a voice, and how much of that can't be BeeZilla's own
             parts: [], now: "", text: "", version: 0, asked: -1, answered: -1, nowAt: -1, probed: false };
       host.began();
       ring = []; ringMs = 0;
@@ -232,8 +233,9 @@
         // Counting along, "slower", "stop": done. Anything else is a turn like any other, and the count goes on under it.
         // Transcribers make words out of breath now and then ("thank you", "thanks for watching"). Without a voice
         // in it, only what stops or steers the count is believed; that much can be whispered.
-        var todo = host.counted(u.text);
-        if (!todo || (todo === "ask" && u.voiced < 120)) {
+        var todo = host.counted(u.text, u.both);
+        if (todo === "both") u.both = true;   // they may go on, and all of it is read again: "slower" is done once
+        if (!todo || (todo !== "care" && u.voiced < 120)) {
           // Its own counts coming back: ask for a little more before listening again. Only a little, and not when it was
           // somebody counting along: a quiet "stop" has to be heard.
           if (u.theirs < 160 && (isEchoBit(u.text, host.said(true)) || isEcho(u.text, host.said(true)))) overMin = Math.min(0.03, overMin * 1.25);
