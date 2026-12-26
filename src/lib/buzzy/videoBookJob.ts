@@ -178,7 +178,11 @@ async function beginBookStage(sql: Sql, row: BookRow, stage: string): Promise<vo
 }
 
 function log(data: BookData, text: string): void {
-  data.log.push({ at: new Date().toISOString(), text: text.slice(0, 400) });
+  const said = text.slice(0, 400), recent = Math.max(0, data.log.length - 4);
+  // A maker that turns orders away all day says the same every ten minutes: once is enough, with the latest time.
+  const same = data.log.findIndex((l, i) => i >= recent && l.text === said);
+  if (same >= 0) data.log.splice(same, 1);
+  data.log.push({ at: new Date().toISOString(), text: said });
   if (data.log.length > 80) data.log.splice(0, data.log.length - 80);
 }
 
