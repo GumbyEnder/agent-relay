@@ -104,8 +104,8 @@ Holding the breath is not for everybody, so this comes before everything else a 
   their breath?). The count starts on its FINE, about half a second later.
 - While it counts, everything they say is asked about, and BETTERNOT ends the count.
 - When the small AI takes more than a second, the AI that answers is asked as well. Without any answer nothing starts (somebody
-  frightened is the exception), BeeZilla offers it instead, and a count ends if they spoke of themselves. In Lockdown nobody
-  else is asked, so it is the same there.
+  frightened is the exception) and BeeZilla offers it instead; a yes to that starts it. A count that is on ends at a strange
+  remark, not at a question. In Lockdown nobody else is asked, so it is the same there.
 - The AI that answers can say no as well: "Let's not do that now." keeps a count from starting, and "Let's stop here." ends
   one (`beatDeclined`, `beatEnds`).
 
