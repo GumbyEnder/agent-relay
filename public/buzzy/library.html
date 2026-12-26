@@ -1695,12 +1695,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // get "Open in Orchestrate" on their card instead of a Download link.
     // booksBody: finished audiobooks and video books. Owner, 26 December 2026: "libary only has audio": the pieces of a
     // book were listed and the book was not. It is one card that plays in its own player, however long it is; once its
-    // film is a file here (videobook.js keep), the file is the card.
+    // film is a file here (videobook.js keep), the card plays that file and can save it.
     function fwBuild(assetsBody, docsBody, graphsBody, companyJobs, booksBody) {
       const items = [];
-      const files = new Set(((assetsBody && assetsBody.items) || []).map((a) => String(a && a.id)));
+      const files = new Map(((assetsBody && assetsBody.items) || []).map((a) => [String(a && a.id), String((a && a.filename) || "")])), films = new Set();
       ((booksBody && booksBody.books) || []).forEach((b) => {
-        if (!b || !b.id || b.status !== "done" || (b.film && files.has(String(b.film.assetId)))) return;
+        if (!b || !b.id || b.status !== "done") return;
+        const film = b.film && files.has(String(b.film.assetId)) ? String(b.film.assetId) : "";
+        if (film) films.add(film);
         items.push({
           key: "b:" + b.id,
           kind: "book",
@@ -1709,6 +1711,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           sound: b.format === "audiobook",
           seconds: Number(b.madeSeconds) || 0,
           cover: String(b.cover || ""),
+          film: film && "/api/buzzy/assets/" + encodeURIComponent(film),
+          fileName: film && files.get(film),
           url: "/buzzy/video-book?id=" + encodeURIComponent(b.id),
           status: "",
           when: fwWhen(b.updatedAt),
@@ -1732,7 +1736,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         });
       });
       ((assetsBody && assetsBody.items) || []).forEach((a) => {
-        if (!a || a.id == null) return;
+        if (!a || a.id == null || films.has(String(a.id))) return;
         const name = String(a.filename || "");
         const jobTitle = a.job_title ? String(a.job_title).trim() : "";
         items.push({
@@ -1778,6 +1782,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function fwCard(i) {
       const src = escAttr(i.url || "");
       const preview =
+        i.kind === "book" && i.film ? (i.sound ? "<div class=\"fw-tile\" aria-hidden=\"true\">" + FW_ICON.audio + "</div><audio data-bz-player data-bz-wave preload=\"none\" src=\"" + escAttr(i.film) + "\"></audio>"
+          : "<video data-bz-player playsinline preload=\"metadata\" src=\"" + escAttr(i.film) + "#t=0.1\"></video>") :
         i.kind === "book" ? (i.cover ? "<a href=\"" + src + "\" tabindex=\"-1\" aria-hidden=\"true\"><img class=\"bz-cut\" loading=\"lazy\" src=\"" + escAttr(i.cover) + "\" alt=\"\" /></a>"
           : "<div class=\"fw-tile\" aria-hidden=\"true\">" + FW_ICON.audio + "</div>") :
         i.kind === "image" ? "<img class=\"bz-cut\" loading=\"lazy\" src=\"" + src + "\" alt=\"" + escAttr(i.title) + "\" />" :
@@ -1803,7 +1809,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // there is no file to hand over, and ?graph= is that page's boot param.
         ? "<button type=\"button\" class=\"secondary fw-flow\" data-key=\"" + escAttr(i.key) + "\">Open in Orchestrate</button>"
         : i.kind === "book"
-        ? "<a class=\"btn-secondary\" data-bz-icon=\"" + (i.sound ? "speaker" : "play") + "\" href=\"" + src + "\">" + (i.sound ? "Listen" : "Watch") + "</a>"
+        ? "<a class=\"btn-secondary\" data-bz-icon=\"" + (i.sound ? "speaker" : "play") + "\" href=\"" + src + "\">" + (i.sound ? "Listen" : "Watch") + "</a>" +
+          (i.film ? "<a class=\"fw-dl btn-secondary\" href=\"" + escAttr(i.film) + "\" download=\"" + escAttr(i.fileName || i.title) + "\">Download</a>" : "")
         : "<a class=\"fw-dl btn-secondary\" href=\"" + src + "\" download=\"" + escAttr(i.fileName || i.title) + "\">Download</a>";
       return "<article class=\"fw-card kind-" + i.kind + (fwFocused(i) ? " fw-focus" : "") + "\">" +
           "<div class=\"fw-preview\">" + preview + "</div>" +
@@ -2009,18 +2016,30 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // voices (videobook.js keep), the newest three, one after the other. Owner, 26 December 2026: "libary only has audio".
     let fwFilmsTried = false;
     async function fwMakeFilms(co, all) {
-      const books = all.filter((b) => b.status === "done" && !b.film && b.madeSeconds > 0 && b.madeSeconds <= 175).slice(0, 3);
+      const books = all.filter((b) => b.status === "done" && !b.film && b.madeSeconds > 0 && b.madeSeconds + (Number(b.scenes) || 1) <= 178).slice(0, 3);
       if (fwFilmsTried || !books.length) return;
       fwFilmsTried = true;
+      const tell = (text) => {
+        const host = document.getElementById("finishedWork");
+        let line = document.getElementById("fwFilm");
+        if (!line && host) {
+          line = document.createElement("p");
+          line.id = "fwFilm"; line.className = "muted";
+          line.setAttribute("role", "status");
+          host.before(line);
+        }
+        if (line) { line.textContent = text; line.hidden = !text; }
+      };
       try {
         for (const src of ["/buzzy/videobook-motion.js", "/buzzy/videobook.js"]) {
           await new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
         }
         for (const b of books) {
           const t = await BeeZillaVideoBook.load("/api/buzzy/video-books/" + encodeURIComponent(b.id) + "/timeline");
-          if ((await BeeZillaVideoBook.keep(b, t)) === "kept") loadFinishedWork(co);
+          if ((await BeeZillaVideoBook.keep(b, t, tell)) === "kept") loadFinishedWork(co);
         }
       } catch (_) { /* the book's own page and Talk try again */ }
+      tell("");
     }
 
     // "Keep working on it": the conversation that made this piece, opened in

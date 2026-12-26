@@ -99,8 +99,8 @@
     var there = until(v, "seeked", signal, 8000); v.currentTime = at; await there;
   }
   async function picture(s, signal) {
-    // Without its video a shot still has its picture.
-    if (s.clip && s.clip.url) { try { return await film(s, signal); } catch (_) { abort(signal); } }
+    // Without its video, after a second try, a shot still has its picture.
+    for (var go = 0; go < 2 && s.clip && s.clip.url; go++) try { return await film(s, signal); } catch (_) { abort(signal); }
     var r = await fetch(s.url, { credentials: "same-origin", signal: signal });
     if (!r.ok) throw new Error("Picture could not be loaded.");
     return createImageBitmap(await r.blob());
@@ -310,19 +310,21 @@
   }
   /** 5 Mbit/s, or as much as keeps the whole file under `maxBytes` (slow zooms over pictures stay clear at far less). */
   function bitrateFor(t, maxBytes) {
-    return maxBytes ? Math.round(clamp(maxBytes * 8 * 0.9 / Math.max(1, duration(t)) - 200000, 900000, 5000000)) : 5000000;
+    return maxBytes ? Math.round(clamp(maxBytes * 8 * 0.9 / Math.max(1, duration(t)) - 200000, 500000, 5000000)) : 5000000;
   }
   async function exportMp4(t, options) {
     options = options || {}; var signal = options.signal, report = reporter(options.onProgress);
     if (!window.VideoEncoder || !window.VideoFrame) throw new Error("This browser can't save videos. Try Chrome, Edge or Brave on a computer.");
-    var fps = Number(t.fps) || 30, vc = null, sizes = [[1920, 1080], [1280, 720]], codecs = ["avc1.640028", "avc1.4d0028", "avc1.42e028"];
+    var rate = bitrateFor(t, options.maxBytes);
+    // A small file looks better in fewer, cleaner dots.
+    var fps = Number(t.fps) || 30, vc = null, sizes = rate < 1500000 ? [[1280, 720]] : [[1920, 1080], [1280, 720]], codecs = ["avc1.640028", "avc1.4d0028", "avc1.42e028"];
     for (var si = 0; si < sizes.length && !vc; si++) for (var ci = 0; ci < codecs.length && !vc; ci++) {
-      var candidate = { codec: codecs[ci], width: sizes[si][0], height: sizes[si][1], bitrate: bitrateFor(t, options.maxBytes), framerate: fps, latencyMode: "quality", avc: { format: "avc" } };
+      var candidate = { codec: codecs[ci], width: sizes[si][0], height: sizes[si][1], bitrate: rate, framerate: fps, latencyMode: "quality", avc: { format: "avc" } };
       try { if ((await VideoEncoder.isConfigSupported(candidate)).supported) vc = candidate; } catch (_) { /* not available here */ }
     }
     if (!vc) throw new Error("This browser cannot encode this video. Try Chrome, Edge or Brave on a computer.");
     var ac = await audioConfig(); if (!ac) throw new Error("This browser cannot encode the video's sound.");
-    var lib = await import("/buzzy/vendor/mp4-muxer/mp4-muxer.mjs"), writable = null, target, enc, images = {}, failure, finalized = false, missing = 0;
+    var lib = await import("/buzzy/vendor/mp4-muxer/mp4-muxer.mjs"), writable = null, target, enc, images = {}, failure, finalized = false;
     try {
       if (options.fileHandle) { writable = await options.fileHandle.createWritable(); target = new lib.FileSystemWritableFileStreamTarget(writable); }
       else target = new lib.ArrayBufferTarget();
@@ -341,7 +343,7 @@
           var shot = shots[j], end = shot.end + (j === shots.length - 1 ? 0 : (shot.fade || 0));
           if (shot.start <= time + 1 / fps && end > time && !attempted[shot.id]) { attempted[shot.id] = true;
             for (var go = 0; go < 2 && !images[shot.id]; go++) try { images[shot.id] = await picture(shot, signal); } catch (e) { abort(signal); }
-            if (!images[shot.id] || (shot.clip && shot.clip.url && !isFilm(images[shot.id]))) missing++;
+            if (!images[shot.id] && options.whole) throw new Error("A picture of this book can't be loaded.");
           }
           if (end <= time && images[shot.id]) { images[shot.id].close(); delete images[shot.id]; }
           if (isFilm(images[shot.id])) { var spot = filmAt(images[shot.id], shot, time, j === shots.length - 1); if (spot.shown) await seekFilm(images[shot.id], spot.at, signal); }
@@ -353,7 +355,7 @@
       }
       report("finishing", 0); await enc.flush(); abort(signal); if (failure) throw failure; muxer.finalize();
       if (writable) await writable.close(); finalized = true; report("finishing", 1);
-      return { blob: writable ? undefined : new Blob([target.buffer], { type: "video/mp4" }), savedToFile: !!writable, width: vc.width, height: vc.height, codec: vc.codec, audioCodec: ac.codec, missing: missing };
+      return { blob: writable ? undefined : new Blob([target.buffer], { type: "video/mp4" }), savedToFile: !!writable, width: vc.width, height: vc.height, codec: vc.codec, audioCodec: ac.codec };
     } finally {
       if (enc && enc.state !== "closed") enc.close(); Object.keys(images).forEach(function (id) { images[id].close(); });
       if (writable && !finalized) { try { await writable.abort(); } catch (_) { /* not available here */ } }
@@ -376,11 +378,15 @@
     var version = versionOf(t), mark = "bz_film_" + book.id + "_" + version;
     if (book.film && book.film.version === version) return Promise.resolve("there");
     if (keeping[book.id]) return keeping[book.id];
-    try { if (localStorage.getItem(mark)) return Promise.resolve(""); } catch (_) { /* storage blocked */ }
+    // One that couldn't be made is left alone for a while: every try is a minute of work for this computer.
+    try { if (Number(localStorage.getItem(mark)) > Date.now()) return Promise.resolve(""); } catch (_) { /* storage blocked */ }
     var alone = function () {
-      return navigator.locks && navigator.locks.request ? navigator.locks.request("bz-film", {}, function () { return make(book, t, version, mark, say); }) : make(book, t, version, mark, say);
+      return navigator.locks && navigator.locks.request ? navigator.locks.request("bz-film", {}, function () { return make(book, t, version, say); }) : make(book, t, version, say);
     };
-    var out = keeping[book.id] = line.then(alone).catch(function () { return ""; });
+    var out = keeping[book.id] = line.then(alone).catch(function () {
+      try { localStorage.setItem(mark, String(Date.now() + 6 * 3600000)); } catch (_) { /* storage blocked */ }
+      return "";
+    });
     line = out;
     return out.then(function (how) {
       delete keeping[book.id];
@@ -388,22 +394,20 @@
       return how;
     });
   }
-  async function make(book, t, version, mark, say) {
+  async function make(book, t, version, say) {
     var sound = book.format === "audiobook", api = "/api/buzzy/video-books/" + encodeURIComponent(book.id);
     // Another tab may have made it while this one waited.
     var now = await fetch(api, { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : {}; });
     if (!now.book || now.book.status !== "done") return "";
     if (now.book.film && now.book.film.version === version) return "there";
     var made = null, tell = function (p) { if (say) say("Putting the finished video in your Library… " + (p.phase === "pictures" ? Math.round(p.done * 100) + "%" : "")); };
-    for (var room = LIBRARY_BYTES; room > LIBRARY_BYTES / 2 && (!made || made.blob.size > LIBRARY_BYTES); room *= 0.7) made = sound ? await exportAudio(t, {}) : await exportMp4(t, { maxBytes: room, onProgress: tell });
-    // A film with a picture missing is not the finished one: the next visit tries again.
-    if (!made.blob || made.missing) return "";
-    if (made.blob.size > LIBRARY_BYTES) { try { localStorage.setItem(mark, "too big"); } catch (_) { /* storage blocked */ } return ""; }
+    for (var room = LIBRARY_BYTES; room > LIBRARY_BYTES / 2 && (!made || made.blob.size > LIBRARY_BYTES); room *= 0.7) made = sound ? await exportAudio(t, {}) : await exportMp4(t, { maxBytes: room, onProgress: tell, whole: true });
+    if (!made.blob || made.blob.size > LIBRARY_BYTES) throw new Error("This film is too large for the Library.");
     var name = filename(t) + (sound ? made.type === "audio/mp4" ? ".m4a" : ".wav" : ".mp4");
     var r = await fetch("/api/buzzy/assets", { method: "POST", credentials: "same-origin", body: made.blob,
       headers: { "content-type": sound ? made.type : "video/mp4", "x-bz-path": encodeName("Finished books/" + name), "x-bz-note": sound ? "The finished audiobook" : "The finished video of the book" } });
     var j = await r.json().catch(function () { return {}; });
-    if (!r.ok || !j.id) return "";
+    if (!r.ok || !j.id) throw new Error("The Library didn't take the film.");
     var noted = await fetch(api, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "film", asset: j.id, version: version }) });
     return noted.ok ? "kept" : "";
   }

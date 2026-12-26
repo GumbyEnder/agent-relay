@@ -278,7 +278,7 @@ test("The Library shows every finished book as one video, and makes the film of 
   const books = [["a", "running", null, 40], ["long", "done", null, 754], ["b", "done", null, 48], ["c", "done", { assetId: 7 }, 40], ["d", "done", null, 40], ["e", "done", null, 40], ["f", "done", null, 40], ["gone", "done", { assetId: 99 }, 40], ["heard", "done", null, 600]]
     .map(([id, status, film, madeSeconds]) => ({ id, title: id, status, film, madeSeconds, format: id === "heard" ? "audiobook" : "videobook", cover: id === "heard" ? null : "/api/buzzy/assets/5", updatedAt: "2026-12-26T10:00:00Z" }));
   const context = createContext({
-    document: { createElement: () => ({}), head: { appendChild: (s) => { scripts.push(s.src); setImmediate(s.onload); } } },
+    document: { createElement: () => ({}), getElementById: () => null, head: { appendChild: (s) => { scripts.push(s.src); setImmediate(s.onload); } } },
     BeeZillaVideoBook: { load: async (url) => url, keep: async (b) => { kept.push(b.id); return b.id === "d" ? "" : "kept"; } },
     loadFinishedWork: () => { reloads++; }, docsFocusJob: null, escAttr: String, escHtml: String, bzIco: () => "",
   });
@@ -286,8 +286,11 @@ test("The Library shows every finished book as one video, and makes the film of 
   runInContext(cut("    const FW_TYPES = [", "    // The chip row lives") .replace(/^\s*try \{ fwType.*$/m, "") + cut("    const FW_LABEL = {", "    // companyJobs: null shows everything") +
     cut("    function fwBuild(", "    function renderFinished(") + cut("    let fwFilmsTried = false;", "    // \"Keep working on it\": the conversation") + "\n    globalThis.fw = { fwBuild, fwTypeCounts, fwCard, fwMakeFilms };", context);
   const items = context.fw.fwBuild({ items: [{ id: 7, filename: "c.mp4", content_type: "video/mp4", created_at: "2026-12-26T09:00:00Z" }] }, null, null, null, { books });
-  assert.deepEqual([...items.filter((i) => i.kind === "book").map((i) => i.title)], ["long", "b", "d", "e", "f", "gone", "heard"], "finished books only; one whose film is a file here is that file");
+  assert.deepEqual([...items.map((i) => i.title)], ["long", "b", "c", "d", "e", "f", "gone", "heard"], "finished books only, one card each: the file of a book is not a second one");
   assert.deepEqual({ ...context.fw.fwTypeCounts(items) }, { videos: 7, sound: 1 });
+  const withFile = context.fw.fwCard(items.find((i) => i.title === "c")), without = context.fw.fwCard(items.find((i) => i.title === "gone"));
+  assert.match(withFile, /<video [^>]*src="\/api\/buzzy\/assets\/7#t=0\.1".*>Watch<\/a>.*href="\/api\/buzzy\/assets\/7" download="c\.mp4">Download</s);
+  assert.ok(!/<video|Download/.test(without) && /<img /.test(without), "a book whose file was taken away still plays in its player");
   assert.match(context.fw.fwCard(items.find((i) => i.title === "long")), /Video · 12:34.*href="\/buzzy\/video-book\?id=long">Watch<\/a>/s);
   assert.match(context.fw.fwCard(items.find((i) => i.title === "heard")), /Audiobook · 10:00.*>Listen<\/a>/s);
   await context.fw.fwMakeFilms(null, books);
@@ -301,9 +304,9 @@ test("A film is put in the Library once: one at a time, never twice for two tabs
   const start = source.indexOf("  var LIBRARY_BYTES = "), end = source.indexOf("  // A header takes plain letters only.");
   assert.ok(start >= 0 && end > start);
   const server = {}, uploads = [], store = {};
-  let busy = 0, most = 0, result = () => ({ blob: { size: 20e6 }, missing: 0 });
+  let busy = 0, most = 0, clock = 1e12, result = () => ({ blob: { size: 20e6 } });
   const context = createContext({
-    window: {}, navigator: {}, JSON, Promise, Math, encodeURIComponent,
+    window: {}, navigator: {}, JSON, Promise, Math, Number, String, encodeURIComponent, Date: { now: () => clock },
     localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } },
     duration: (t) => t.duration, filename: (t) => t.title, encodeName: (name) => name,
     exportAudio: async () => ({ blob: { size: 1e6 }, type: "audio/mp4" }),
@@ -315,7 +318,8 @@ test("A film is put in the Library once: one at a time, never twice for two tabs
       return { ok: true, json: async () => ({ book: { status: "done", film: server[id] ? { version: server[id] } : null } }) };
     },
   });
-  runInContext(source.slice(start, end) + "\n  globalThis.keep = keep; globalThis.keeps = keeps;", context);
+  const at = source.indexOf("  function bitrateFor("), rateOf = source.slice(at, source.indexOf("\n  }\n", at) + 5);
+  runInContext("const clamp = (n, a, b) => Math.max(a, Math.min(b, n));\n" + rateOf + source.slice(start, end) + "\n  globalThis.keep = keep; globalThis.keeps = keeps; globalThis.bitrateFor = bitrateFor;", context);
   const film = (title, seconds = 48) => ({ title, complete: true, duration: seconds, shots: [title], voice: [], music: [] });
   const done = (id) => ({ id, status: "done", format: "videobook", film: null });
   assert.deepEqual(await Promise.all([context.keep(done("one"), film("One")), context.keep(done("two"), film("Two"))]), ["kept", "kept"]);
@@ -323,16 +327,24 @@ test("A film is put in the Library once: one at a time, never twice for two tabs
   assert.equal(await context.keep(done("one"), film("One")), "there", "a tab with an old list looks again first");
   assert.equal(await context.keep(done("long"), film("Long", 600)), "");
   assert.equal(await context.keep({ ...done("half"), status: "held" }, film("Half")), "");
-  result = () => ({ blob: { size: 20e6 }, missing: 1 });
-  assert.equal(await context.keep(done("gap"), film("Gap")), "", "a film with a picture missing is not kept");
   let tries = 0;
-  result = (options) => { tries++; return { blob: { size: options.maxBytes * 1.3 }, missing: 0 }; };
+  result = (options) => { tries++; if (options.whole) throw new Error("a picture is missing"); };
+  assert.equal(await context.keep(done("gap"), film("Gap")), "", "a film with a picture missing is not kept");
+  assert.equal(await context.keep(done("gap"), film("Gap")), "");
+  assert.equal(tries, 1, "…and isn't tried again on every visit");
+  clock += 7 * 3600e3;
+  result = () => ({ blob: { size: 20e6 } });
+  assert.equal(await context.keep(done("gap"), film("Gap")), "kept", "…but it is, some hours later");
+  tries = 0;
+  result = (options) => { tries++; return { blob: { size: options.maxBytes * 1.3 } }; };
   assert.equal(await context.keep(done("big"), film("Big")), "kept", "too big at first: made again a little smaller");
   assert.equal(tries, 2);
-  result = () => { tries++; return { blob: { size: 90e6 }, missing: 0 }; };
+  result = () => { tries++; return { blob: { size: 90e6 } }; };
   assert.equal(await context.keep(done("huge"), film("Huge")), "");
   const before = tries;
-  assert.equal(await context.keep(done("huge"), film("Huge")), "", "one that never fits isn't made again on every visit");
+  assert.equal(await context.keep(done("huge"), film("Huge")), "", "one that doesn't fit isn't made again on every visit");
   assert.equal(tries, before);
-  assert.deepEqual(uploads, ["Finished books/One.mp4", "Finished books/Two.mp4", "Finished books/Big.mp4"]);
+  const rate = (seconds, room) => context.bitrateFor({ duration: seconds }, room);
+  assert.ok(rate(48, 24 * 1024 * 1024) > 3e6 && rate(178, 24 * 1024 * 1024 * 0.7) < rate(178, 24 * 1024 * 1024), "near three minutes the second try is really smaller");
+  assert.deepEqual(uploads, ["Finished books/One.mp4", "Finished books/Two.mp4", "Finished books/Gap.mp4", "Finished books/Big.mp4"]);
 });

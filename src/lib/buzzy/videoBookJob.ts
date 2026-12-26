@@ -1848,6 +1848,7 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   if (!result.allowed) result = await write(`${user}\n\nRewrite: the last scene did not follow the required speaker IDs or the number of character lines. ${dialogue}`);
   // Twice more, a few minutes apart; then the narrator reads what no speaker of this scene can say.
   if (!result.allowed && (d.providerFailure?.count ?? 0) < 2) throw providerHold("writing");
+  if (!result.allowed) log(d, `Scene ${sc.n}: the narrator reads what none of its speakers can say.`);
   let beats = result.beats;
   // A quote can cross a scene boundary: seed this scene's walk from where the last one ended,
   // and hand the next scene where this one ends (QA of #810, the Ruth 1 run: 4 of 46 lines read
