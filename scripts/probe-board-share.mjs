@@ -184,11 +184,14 @@ for (const [width, height] of [[360, 780], [390, 844], [430, 932], [1024, 768], 
     check(say("By link opens the window that was already there"), (await box.count()) === 0);
     await page.keyboard.press("Escape");
 
-    // ── folded: the mode is back on the Talk bar, with a way to its page ──
+    // ── folded: Share board is where the mode was; the mode is in Settings (24 December 2026) ──
     await page.locator(".wb-fold").click();
-    await page.locator("#privacyBtn").click();
-    check(say("folded, the mode is on the Talk bar with a link to Privacy and approvals"), await page.locator('#privacyPop a[href="/buzzy/privacy"]').isVisible());
+    check(say("folded, Share board is on the Talk bar and the mode is not"), (await page.locator("#talkShare").isVisible()) && !(await page.locator("#privacyBtn").isVisible()));
+    await page.locator("#bzGear").click();
+    await page.locator("#bzSettings #privacyBtn").click();
+    check(say("in Settings, the mode's switch stands with one way to Privacy and approvals"), (await page.locator("#privacyPop").isVisible()) && (await page.locator('#bzSettings a[href="/buzzy/privacy"]').count()) === 1);
     await shot("mode");
+    await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
 
     // ── a page that lives under More: named in the row, on that page too ──

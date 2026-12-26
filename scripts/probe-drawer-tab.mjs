@@ -259,17 +259,18 @@ try {
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/talk${vp.w}.png` });
 
     // A window that opens from the page's bar reaches to the left edge of a phone, so it lies over the
-    // rail. As a solid strip above the bar the rail hid the left of the Privacy window (2026-12-23).
-    await page.evaluate(() => document.querySelector("#privacyBtn")?.click());
-    await page.waitForSelector("#privacyPop:not(.hidden)", { timeout: 5000 });
+    // rail. As a solid strip above the bar the rail hid the left of the Privacy window (2026-12-23). Share
+    // board is that window now: the privacy button moved into the gear (24 December 2026).
+    await page.evaluate(() => document.querySelector("#talkShare")?.click());
+    await page.waitForSelector(".bsh-box", { timeout: 5000 });
     await page.waitForTimeout(300);
     const pop = await page.evaluate(() => {
-      const p = document.getElementById("privacyPop"), b = p.getBoundingClientRect();
+      const p = document.querySelector(".bsh-box"), b = p.getBoundingClientRect();
       const on = (x, y) => { const e = document.elementFromPoint(x, y); return !!e && p.contains(e); };
       return { l: +b.left.toFixed(1), r: +b.right.toFixed(1), whole: [b.top + 8, (b.top + b.bottom) / 2, b.bottom - 8].every((y) => on(b.left + 8, y) && on(b.right - 8, y)) };   // 8px in: two corners are cut by 14
     });
-    if (!pop.whole) fail(`${vp.w}x${vp.h} talk: something covers an edge of the open Privacy window (${pop.l}..${pop.r})`);
-    else console.log(`  ok   the Privacy window (${pop.l}..${pop.r}) lies over the rail, whole`);
+    if (!pop.whole) fail(`${vp.w}x${vp.h} talk: something covers an edge of the open Share window (${pop.l}..${pop.r})`);
+    else console.log(`  ok   the Share window (${pop.l}..${pop.r}) lies over the rail, whole`);
     await ctx.close();
   }
 

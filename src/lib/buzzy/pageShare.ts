@@ -200,7 +200,7 @@ export async function mayShare(sql: Sql, userId: string, env: Record<string, str
     return { ok: false, code: "mode_unread", error: "Your privacy setting can't be read right now, so nothing new is shared. Try again in a moment." };
   }
   if (mode === "lockdown") {
-    return { ok: false, code: "privacy_lockdown", error: "Lockdown is on, so pages are not shared. Switch to Advocate (the privacy button on the Talk bar) if you want to share this page." };
+    return { ok: false, code: "privacy_lockdown", error: "Lockdown is on, so pages are not shared. Switch to Advocate (in Settings, the gear) if you want to share this page." };
   }
   return { ok: true };
 }

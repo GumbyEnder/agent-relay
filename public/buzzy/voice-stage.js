@@ -226,6 +226,9 @@
   micBtn.addEventListener("click", function () { asked = true; }, true);
   var liveBtn = $("liveBtn");
   if (liveBtn) liveBtn.addEventListener("click", function () { asked = true; }, true);
+  // Share board, beside the box: the board of the conversation on screen.
+  var shareHere = $("talkShare");
+  if (shareHere) shareHere.addEventListener("click", function () { if (window.BeeZillaBoardShare) window.BeeZillaBoardShare.open(boardId()); });
   // The conversation on screen in THIS tab (talk.html): bz_session_id is shared by every
   // tab, so another tab opening Talk or History used to swap this tab's board under a
   // reply still on its way. The shared id stays for pages without Talk's own.

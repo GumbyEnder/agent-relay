@@ -235,7 +235,9 @@ a.ob-item { text-decoration: none; }
    placed; a height, colour or padding of their own is how they came to be five different sizes. */
 .talk-extras { flex: 0 0 auto; align-self: flex-start; min-height: var(--tb-h); margin-inline-start: auto; display: inline-flex; align-items: center; gap: 6px; padding-right: 4px; }
 .talk-bar.is-open .talk-extras { min-height: 0; }
-.talk-extras .talk-privacy { align-self: center; }
+/* The main privacy setting is in Settings (nav.js moves it there); the Talk bar has Share board in its place. */
+.talk-extras .talk-privacy { display: none; }
+.talk-extras .talk-share { align-self: center; }
 .talk-extras .privacy-btn { margin-top: 0; }
 
 /* Only the open shared Idea Board. The original Talk bar goes back to its
