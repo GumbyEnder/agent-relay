@@ -25,7 +25,7 @@
  * it works is videoBookSkill.ts; the manual is docs/beezilla/VIDEO-BOOK.md.
  */
 
-import { ordersABook } from "./videoBookWords";
+import { asksSomething, ordersABook } from "./videoBookWords";
 
 // ── Words that ask for one ────────────────────────────────────────────────────────────────────
 
@@ -38,6 +38,8 @@ export interface BookAsk {
   topic: string;
   /** The form their words lean to, when they say one. */
   wants: BookFormat | null;
+  /** The words name one but may not order it: the model decides, and without its yes nothing is made. */
+  unclear?: boolean;
 }
 
 const SURE_WORDS: Array<[RegExp, BookFormat | null]> = [
@@ -86,12 +88,14 @@ export function videoBookAsk(message: string): BookAsk | null {
   // not an order — the same rule as the video lane (intent.ts videoAsk). "Can you make…" still asks.
   // It costs money, so the sentence has to ask for one to be made (videoBookWords.ts).
   const named = SURE_WORDS.some(([re]) => re.test(text));
-  if (named && !ordersABook(text)) return null;
+  const order = named ? ordersABook(text) : "yes";
+  if (order === "no") return null;
   if (!named && /^\s*(?:how|what|why|where|when|which|who|whose|is|are|was|were|does|did|has|had|(?:do|should)\s+(?:you|i|we|they|it|he|she|there|this|that|these|those))\b/i.test(text)) return null;
   for (const [re, wants] of SURE_WORDS) {
-    if (re.test(text)) return { sure: true, topic: topicOf(text), wants: soundOnlyAsked(text) ? "audiobook" : wants };
+    if (re.test(text)) return { sure: order === "yes", topic: topicOf(text), wants: soundOnlyAsked(text) ? "audiobook" : wants, ...(order === "maybe" ? { unclear: true } : {}) };
   }
-  if (NAMED_TEXT.test(text) && MAKE.test(text) && WATCH_OR_HEAR.test(text)) {
+  // ("Can you tell me what Psalm 23 looks like in pictures?" asks; it orders nothing.)
+  if (NAMED_TEXT.test(text) && MAKE.test(text) && WATCH_OR_HEAR.test(text) && !asksSomething(text)) {
     // Sound only when they say so, or when they ask to listen and mention nothing to see.
     const listen = /\b(?:audio|listen)\b/i.test(text) && !/\b(?:video|watch|pictures?|images?|illustrat\w*|visuals?)\b/i.test(text);
     return { sure: true, topic: topicOf(text), wants: soundOnlyAsked(text) || listen ? "audiobook" : "videobook" };

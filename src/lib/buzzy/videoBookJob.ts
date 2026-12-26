@@ -59,7 +59,7 @@ import {
   aimAt, cleanCheck, lengthWords, paintedLook, photoLook, pictureFault, PHOTO_LOOK, type PictureCheck, type ShotPerson,
 } from "./videoBook";
 
-import { asksSomething } from "./videoBookWords";
+import { asksSomething, statementsIn } from "./videoBookWords";
 import { originalSpeakerIds, quoteRemaining, validOriginalDialogue } from "./videoBookRefit";
 import { mergeShortNarrationTags, mixGroupPcm16, verifiedVoiceTake, VoiceVerificationExhausted } from "./videoBookAudio";
 export { mixGroupPcm16 } from "./videoBookAudio";
@@ -603,8 +603,7 @@ export async function noteFromPerson(sql: Sql, row: BookRow, words: string): Pro
   const out: { budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean } = { queued: false };
   // A question moves nothing: "Would $50 cover the whole book?" sets no limit and starts nothing again.
   const asked = asksSomething(words);
-  // ("Should I add $5?" asks too, though it could be read as a wish.)
-  const said = asked || (/\?\s*$/.test(words) && !/^\s*(?:please\s+)?(?:can|could|would|will) (?:you|we)\b/i.test(words) && !budgetOnly(words.trim().replace(/\?+$/, ""))) ? null : budgetInWords(words);
+  const said = asked ? null : budgetInWords(statementsIn(words));
   // A question with a price in it ("why did it cost $2?") is not a go-ahead.
   if (asksToGo(words.trim()) || (said != null && !HOLD_BACK.test(words) && (budgetOnly(words.trim()) || GO_WORDS.test(words)))) approveRest(row.data);
   if (said != null) {

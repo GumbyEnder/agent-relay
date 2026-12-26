@@ -20,7 +20,7 @@ import {
 import type { ChoiceOption } from "./oneMode";
 
 import { bookMediaProgress, type BookMediaProgress } from "./videoBookGuard";
-import { aboutTheirBook, asksSomething } from "./videoBookWords";
+import { aboutTheirBook, asksSomething, ORDER_QUESTION } from "./videoBookWords";
 
 export type BookTurnKind = { kind: "start"; ask: BookAsk } | { kind: "note"; row: BookRow } | null;
 
@@ -50,6 +50,17 @@ export async function bookOrClip(topic: string, message: string, lockdown = fals
     /* the word rule decides */
   }
   return byWords;
+}
+
+/** Words that name a book without clearly ordering one: the model reads them. No answer is a no: it would cost money. */
+export async function clearlyOrders(message: string, lockdown = false): Promise<boolean> {
+  if (lockdown) return false;
+  try {
+    const a = await chatCompletion([{ role: "system", content: ORDER_QUESTION }, { role: "user", content: message.slice(0, 600) }], { maxTokens: 4, temperature: 0, timeoutMs: 6000, retry: false });
+    return /^\W*yes\b/i.test(a.trim());
+  } catch {
+    return false;
+  }
 }
 
 /** Words that are about a book already under way (asked only when it has finished). */
@@ -129,7 +140,7 @@ export async function bookTurnKind(opts: { userId: string; sessionId: string | n
     }
   } else {
     if (ask?.sure && !separate) return { kind: "start", ask };
-    if (ask && await bookOrClip(ask.topic, message, opts.lockdown) === "book") return { kind: "start", ask: { ...ask, sure: true } };
+    if (ask && !separate && (ask.unclear ? await clearlyOrders(message, opts.lockdown) : await bookOrClip(ask.topic, message, opts.lockdown) === "book")) return { kind: "start", ask: { ...ask, sure: true, unclear: undefined } };
   }
   if (!row || (row.status === "done" && !recent && !BOOK_REFERENCE.test(message))) return null;
   if (separate || (opts.clipAsked && !ABOUT_THE_BOOK.test(message))) return null;

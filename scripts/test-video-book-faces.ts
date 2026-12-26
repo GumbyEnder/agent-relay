@@ -203,15 +203,34 @@ console.log("changes are answered from the record, questions by the model:");
 // Live, 25 December 2026: "Is my audiobook finished?" ordered a new 10-minute book and began to spend.
 console.log("only an order orders a book:");
 {
-  const never = ["Is my audiobook finished?", "Where is my audiobook?", "Does the audiobook have music?", "Did the audiobook of Ruth work?", "Will my audiobook be saved?", "Can the audiobook have music?",
-    "My audiobook has no sound", "The audiobook is too quiet", "I can't find my audiobook", "I don't like the audiobook", "The audiobook I ordered yesterday never arrived", "Stop my audiobook", "Continue my audiobook",
-    "Finish my audiobook", "Make my audiobook longer", "Can you fix my audiobook?", "I ordered an audiobook yesterday", "Is there an audiobook of Ruth?", "Has the video book got captions?", "Thanks for the audiobook!", "I made a documentary last year",
-    "Audiobook done yet?", "Any audiobook of Ruth?", "audiobook has no sound", "audiobook finished", "I don't want an audiobook", "Do not make a video book about this", "This is an audiobook about bees", "The documentary was great"];
-  const always = ["Make me an audiobook of Ruth chapter 1, verses 14 to 18.", "An audiobook of Psalm 23, please", "audiobook about bees", "Can you make an audiobook about my grandmother?", "Could you please do an audiobook on stoicism", "I want the audiobook of Ruth",
-    "Start my audiobook about bees", "Turn the gospel of Mark into an audiobook", "Turn the story into an audiobook", "I need a short audiobook for kids about Jonah", "Let's make a video book on the Romans", "do Ezekiel chapter 1 as a narrated video", "I'd like my audiobook to be about bees", "Can I make an audiobook about bees?", "Could we have a documentary on Rome?", "Audiobook: Ruth 1", "audiobook psalm 23", "Short audiobook on stoicism, please",
-    "Ezekiel chapter 1: make it a video book", "I love a good documentary. Make me one about bees", "hey beezilla, make an audio book of Jonah"];
-  ok("questions, complaints and wishes about a book that is there", never.every((m) => VB.videoBookAsk(m) === null), never.filter((m) => VB.videoBookAsk(m) !== null));
-  ok("orders", always.every((m) => VB.videoBookAsk(m)?.sure === true), always.filter((m) => !VB.videoBookAsk(m)?.sure));
+  // Said outright: starts at once.
+  const orders = ["Make me an audiobook of Ruth chapter 1, verses 14 to 18.", "An audiobook of Psalm 23, please", "audiobook about bees", "Can you make an audiobook about my grandmother?", "Could you please do an audiobook on stoicism",
+    "Turn the gospel of Mark into an audiobook", "Turn the story into an audiobook", "I need a short audiobook for kids about Jonah", "Let's make a video book on the Romans", "do Ezekiel chapter 1 as a narrated video", "Could we have a documentary on Rome?",
+    "Audiobook: Ruth 1", "audiobook psalm 23", "Short audiobook on stoicism, please", "I love a good documentary. Make me one about bees", "hey beezilla, make an audio book of Jonah", "Make me a calm, gentle, five-minute audiobook of Psalm 1",
+    "I want an audiobook of Proverbs", "We need another documentary", "please make a picture audiobook of Ruth 1", "I would really love an audiobook about Saskatchewan", "Ok now make me another audiobook, this time about bees", "Here is my story. Make it an audiobook.",
+    "Make me a full length documentary about the Romans with $20", "Can I have an audiobook about bees?", "Make Psalm 23 into a video book", "Is my audiobook finished? Make me another audiobook about bees.", "Make an audiobook about a boy who lost his dog"];
+  // Could be one: the model reads them, and nothing starts without its yes.
+  const maybe = ["I want the audiobook of Ruth", "Start my audiobook about bees", "I'd like my audiobook to be about bees", "Ezekiel chapter 1: make it a video book", "Can we turn this into an audiobook?", "Should I make an audiobook of Ruth 1?", "Great, now make the audiobook",
+    "Can you make an audiobook?", "Can you turn a PDF into an audiobook?", "Is it possible to make an audiobook of Ruth 1?", "How about an audiobook of Ruth?", "I don't have an audiobook of Ruth yet, make me one", "I loved the documentary, make me another one about bees",
+    "I want to listen to Moby Dick as an audiobook", "Audiobook done yet?", "Any audiobook of Ruth?", "audiobook has no sound", "audiobook finished", "This is an audiobook about bees", "The documentary was great", "Got an audiobook about bees.", "make a list of audiobooks about bees",
+    "make this a better audiobook", "make it sound as good as an audiobook", "Audiobook for my mother has no sound", "Audiobook about bees has no sound", "audiobook of Ruth broken", "audiobook from yesterday", "audiobook scene 3 darker please", "make an audiobook cover",
+    "write a documentary script about bees", "Make the audiobook of Ruth longer.", "We want to make a documentary about bees next year, how much would it cost?"];
+  // A question, a complaint, a wish about one that is there: never.
+  const never = ["Is my audiobook finished?", "Where is my audiobook?", "Does the audiobook have music?", "Did the audiobook of Ruth work?", "Will my audiobook be saved?", "Can the audiobook have music?", "My audiobook has no sound", "The audiobook is too quiet",
+    "I can't find my audiobook", "I don't like the audiobook", "The audiobook I ordered yesterday never arrived", "Finish my audiobook", "Make my audiobook longer", "Can you fix my audiobook?", "I ordered an audiobook yesterday", "Is there an audiobook of Ruth?",
+    "Has the video book got captions?", "Thanks for the audiobook!", "I made a documentary last year", "I don't want an audiobook", "Do not make a video book about this", "Have you got an audiobook of Ruth?", "I used to make audiobooks for my kids.", "I like a good documentary",
+    "How do I make an audiobook?", "How much would it cost to make an audiobook of Ruth?", "Can you play my audiobook?", "Where can I get an audiobook of Ruth?", "Make some changes to the audiobook", "make another picture for the audiobook", "Make a cover for the audiobook",
+    "Make it a bit louder in the audiobook", "I need a refund for the audiobook", "I'd like some music in the audiobook", "Can you tell me what Psalm 23 looks like in pictures?"];
+  const kind = (m: string) => { const a = VB.videoBookAsk(m); return !a ? "no" : a.sure ? "yes" : a.unclear ? "maybe" : "clip or book"; };
+  const wrong = (list: string[], want: string) => list.filter((m) => kind(m) !== want).map((m) => `${kind(m)}: ${m}`);
+  ok("orders", !wrong(orders, "yes").length, wrong(orders, "yes"));
+  ok("words that only may be one are left to the model", !wrong(maybe, "maybe").length, wrong(maybe, "maybe"));
+  ok("questions, complaints and wishes about a book that is there", !wrong(never, "no").length, wrong(never, "no"));
+  const { statementsIn } = await import("../src/lib/buzzy/videoBookWords");
+  const { budgetInWords } = await import("../src/lib/buzzy/videoBookJob");
+  const amount = (m: string) => budgetInWords(statementsIn(m));
+  ok("an amount inside a question sets no limit", ["Would $50 be enough? Also make her older.", "Is $5 enough? Make Ruth older.", "Should I add $5?"].every((m) => amount(m) === null), ["Would $50 be enough? Also make her older.", "Is $5 enough? Make Ruth older.", "Should I add $5?"].map(amount));
+  ok("…and one that is given does", ["Let's use $5 for it", "Would you do it for $5?", "$5", "Use $5. Is that enough?"].every((m) => amount(m) === 5), ["Let's use $5 for it", "Would you do it for $5?", "$5", "Use $5. Is that enough?"].map(amount));
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");

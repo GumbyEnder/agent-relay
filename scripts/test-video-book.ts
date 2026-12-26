@@ -1619,6 +1619,14 @@ row = (await job.getBook(sql, started.id))!;
     const stop = await say("Stop my audiobook");
     ok('"Stop my audiobook" stops it, and orders no other', stop.row.status === "stopped" && (await books()) === count && /I've stopped your book/.test(stop.reply?.replyText ?? ""), [stop.row.status, stop.reply?.replyText]);
     ok("control words where there is no book do nothing", (await bookTurnKind({ userId, sessionId: "sess_vb_none", message: "Stop my audiobook", clipAsked: false })) === null && (await bookTurnKind({ userId, sessionId: "sess_vb_none", message: "Finish my audiobook", clipAsked: false })) === null);
+    await at("held", 300);
+    const mixed = await say("Would $50 be enough? Also make Dora's coat green.");
+    ok("an amount somebody only asks about never becomes the limit, whatever else they say", mixed.turn?.kind === "note" && mixed.row.budget_cents === 300 && !mixed.row.data.inbox.length, [mixed.turn?.kind, mixed.row.status, mixed.row.budget_cents, mixed.row.data.inbox]);
+    // Words that only name one are read by the model; without its yes nothing starts.
+    const asked = () => calls().filter((c) => c.answered === "classify").length;
+    const read = async (message: string, lockdown = false) => { const before = asked(); const turn = await bookTurnKind({ userId, sessionId: "sess_vb_none", message, clipAsked: false, lockdown }); return [turn?.kind ?? null, asked() - before]; };
+    const cases = [await read("Great, now make the audiobook"), await read("Can we turn this into an audiobook?"), await read("audiobook has no sound"), await read("Great, now make the audiobook", true), await read("Make me an audiobook about bees"), await read("Is there an audiobook of Ruth?")];
+    ok("unclear words are read by the model: its yes orders, its no does not, and in Lockdown nothing is asked or ordered", JSON.stringify(cases) === JSON.stringify([["start", 1], ["start", 1], [null, 1], [null, 0], ["start", 0], [null, 0]]), cases);
     await sql`UPDATE buzzy_video_books SET data = ${JSON.stringify(kite.data)}::jsonb, status = 'done', budget_cents = NULL WHERE id = ${start.id}`;
   }
   const tl = VB.buildTimeline(kite.id, kite.data);

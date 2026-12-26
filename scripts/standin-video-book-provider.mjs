@@ -224,6 +224,7 @@ function chatAnswer(body) {
   }
   if (/plan web research for a video book/.test(sys)) return { kind: "research-plan", text: JSON.stringify({ queries: Array.from({ length: 60 }, (_, i) => "Synthetic location and clothing detail " + i) }) };
   if (/turn search results into notes|keep BeeZilla's notes/.test(sys)) return { kind: "notes", text: JSON.stringify({ notes: ["Exiles wore wool tunics and cloaks.", "The river Kebar was a canal near Nippur."] }) };
+  if (/Do their words ask for a NEW one to be made now\?/.test(sys)) return { kind: "classify", text: /now make the audiobook|turn this into an audiobook/i.test(user) ? "yes" : "no" };
   if (/Someone asked for a video\. Is it a short clip/.test(sys)) return { kind: "classify", text: /squirrel|dog|cat|running|jumping/i.test(user) ? "clip" : "book" };
   if (/You are BeeZilla's eyes/.test(user + sys)) {
     const q = user + sys, say = (o) => ({ kind: "look", text: `A picture.\nANSWER TO THE QUESTION: ${JSON.stringify(o)}` });
