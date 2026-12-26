@@ -2561,7 +2561,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var oldStream = document.querySelector(".bubble.streaming");
       if (oldStream && oldStream.parentNode) oldStream.parentNode.removeChild(oldStream);
       // Live voice goes on in the conversation now on screen, with nothing left of the last one.
-      if (typeof voice !== "undefined" && voice) { stopBeat(); voice.beatWas = null; }
+      if (typeof voice !== "undefined" && voice) { if (voice.beat) stopBeat(); voice.beatWas = null; }
       if (typeof voice !== "undefined" && voice && voice.live) { voice.live.reset(); liveHost.cut(); }
     }
     let chatState = {
