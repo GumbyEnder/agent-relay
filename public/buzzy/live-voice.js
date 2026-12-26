@@ -38,7 +38,7 @@
                            // count coming back through the speakers has less
     breath: 900,           // while it counts: a longer sound without any voice in it is a breath, and nobody is asked
   };
-  var VOICED = 0.5;        // how much a frame repeats itself, 0 to 1, for it to be a voice
+  var VOICED = 0.5;        // how much a frame repeats itself, 0 to 1, for it to be a voice (Praat's own line is 0.45)
   var FLOOR_MIN = 0.012, FLOOR_MAX = 0.05, OVER_REPLY_MIN = 0.02, OVER_REPLY_MAX = 0.08;
 
   function words(text) {
@@ -113,7 +113,8 @@
    *   said() → string           the words of the reply now playing
    *   asking() → bool           the reply is on its last words, and they are a question
    *   counted(text) → string    while it counts: "" when nothing is left to do about these words (counting along,
-   *                             or "slower", done already), "ask" when BeeZilla has to answer them
+   *                             or "slower", done already), "ask" when BeeZilla has to answer them, "care" when
+   *                             they are not well
    *   paint(state, caption)     listening | hearing | thinking | speaking | counting | held | muted | off
    *   say(message)              one line for the person
    *   ended(why)
@@ -213,7 +214,10 @@
       if ((playing || busy) && isGoOn(u.text) && !(playing && host.asking())) { drop(); return; }
       if (counting) {
         // Counting along, "slower", "stop": done. Anything else is a turn like any other, and the count goes on under it.
-        if (!host.counted(u.text)) {
+        // Transcribers make words out of breath now and then ("thank you", "thanks for watching"). Without a voice
+        // in it, only what stops or steers the count is believed; that much can be whispered.
+        var todo = host.counted(u.text);
+        if (!todo || (todo === "ask" && u.voiced < 120)) {
           // Its own counts coming back, or somebody counting along: ask for a little more before listening again.
           if (isEchoBit(u.text, host.said()) || isEcho(u.text, host.said())) overMin = Math.min(0.05, overMin * 1.3);
           // "Stop" ended the count: what BeeZilla was saying over it ends as well.

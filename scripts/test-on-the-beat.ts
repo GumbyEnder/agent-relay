@@ -158,6 +158,17 @@ test("a take is cut into its words, each as loud as the next, with the moment it
     assert.ok(Math.abs(c.pcm[0]!) < 40 && Math.abs(c.pcm.at(-1)!) < 40, "it starts and ends in silence, so nothing clicks");
   });
 });
+test("the t of “out” is a burst after a silence: it stays with its word, and a click far from any word is dropped", () => {
+  const t = takeOf([[0, 0.2, 1], [0.08, 0.3, 0.6], [0.1, 0.3, 0.8], [0.12, 0.3, 0.6]], 0.45);
+  const put = (at: number) => { for (let i = 0; i < TAKE_RATE * 0.03; i++) t.pcm[Math.round(at * TAKE_RATE) + i] = Math.round(Math.sin(i * 1.7) * 2600); };
+  put(t.starts[0]! + 0.2 + 0.09);        // after the first word, 90 ms of silence before it
+  put(t.starts[2]! + 0.4 + 0.22);        // in the middle of a pause
+  const cuts = cutWords(t.pcm, 4)!;
+  near(cuts[0]!.seconds, 0.32, 0.03, "the first word with its burst lasts");
+  const tail = cuts[0]!.pcm.slice(Math.round(TAKE_RATE * 0.3), Math.round(TAKE_RATE * 0.35));
+  assert.ok(tail.some((v) => Math.abs(v) > 800), "and the burst is in the clip");
+  assert.ok(cuts[2]!.seconds < 0.45, `the click is in no word: ${cuts[2]!.seconds}`);
+});
 test("a take that ran together, lacks a word or says nothing is refused", () => {
   assert.equal(cutWords(takeOf([[0, 0.3, 1], [0, 0.3, 1], [0, 0.3, 1]]).pcm, 4), null, "a word is missing");
   assert.equal(cutWords(takeOf([[0, 0.5, 1], [0, 0.5, 1], [0, 0.5, 1], [0, 0.5, 1]], 0).pcm, 4), null, "no pauses");

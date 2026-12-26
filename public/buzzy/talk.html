@@ -4617,11 +4617,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (!s || !s.plan || s.until < performance.now()) return undefined;
       return { on: !!voice.beat, plan: s.plan, rounds: s.rounds, seconds: s.seconds, beat: s.beat };
     }
-    /** Words heard while it counts. Done here when they are about the count; "ask" is BeeZilla's to answer. */
+    /** Words heard while it counts. Done here when they are about the count; "ask" and "care" are BeeZilla's to answer. */
     function beatCounted(text) {
       var c = voice.beat ? window.BeeZillaBeat.command(text) : { do: "ask" }, s = voice.beat && voice.beat.state();
       if (c.do === "ask") return "ask";
-      if (c.do === "care") { stopBeat(); return "ask"; }
+      if (c.do === "care") { stopBeat(); return "care"; }
       if (c.do === "stop") { stopBeat(); announceChatReply("Stopped."); }
       else if (c.do === "slower") voice.beat.pace(s.beat * 1.2);
       else if (c.do === "faster") voice.beat.pace(s.beat / 1.2);
@@ -6671,7 +6671,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (voice.gain && voice.ctx) voice.gain.gain.setTargetAtTime(v, voice.ctx.currentTime, 0.03);
         if (voice.beat) voice.beat.duck(v);
       },
-      counted: beatCounted,
+      counted: function (text) { return beatCounted(text); },
       hold: function () { voice.held = true; if (voice.ctx) Promise.resolve(voice.ctx.suspend()).catch(function () {}); },
       resume: function () { voice.held = false; if (voice.ctx) Promise.resolve(voice.ctx.resume()).catch(function () {}); },
       cut: function () {
@@ -8910,7 +8910,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // Live voice: answer as someone in a conversation, and know where you were cut off.
           live: voice.live ? { heard: (spoken && spoken.heard) || undefined } : undefined,
           // The count that is on or has just ended (on-the-beat.js): "make it five", "again", "how many left?".
-          beat: beatForTurn(),
+          beat: typeof beatForTurn === "function" ? beatForTurn() : undefined,   // (the send flow also runs alone in tests)
           // The browser's own timezone, so a created job's first run is dated on the
           // owner's calendar instead of the server's UTC one (7am Mon HKT is not Sunday).
           timeZone: (function () { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch (_) { return undefined; } })(),

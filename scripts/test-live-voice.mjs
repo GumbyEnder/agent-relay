@@ -292,6 +292,15 @@ await test("BeeZilla answers over the count: talking over that ends the answer, 
   assert.equal(c.live.state().counting, false);
 });
 
+await test("words made out of breath are not believed, unless they stop the count", async () => {
+  const c = talk(["Thanks for watching?", "Stop."]);
+  c.live.counting(true);
+  await c.quiet(1000); await c.breath(600); await c.quiet(900);
+  assert.deepEqual(c.log, ["counted:Thanks for watching?"], "no turn");
+  await c.quiet(1000); await c.breath(400); await c.quiet(900);
+  assert.deepEqual([c.log.at(-1), c.live.state().counting], ["counted:Stop.", false], "a whispered stop");
+});
+
 await test("a lost connection doesn't end a count, and five minutes without a word don't either", async () => {
   const c = talk([new Error("offline"), new Error("offline"), new Error("offline"), new Error("offline")]);
   c.live.counting(true);
