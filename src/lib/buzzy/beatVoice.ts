@@ -117,8 +117,16 @@ function phrase(words: string[], say: Say, voice: string | undefined): Promise<W
 
 /** A whole line: the silence around it gone, as loud as the words. */
 function line(text: string, say: Say, voice: string | undefined, onAudio?: VoiceHandlers["onAudio"]): Promise<{ pcm: Int16Array; db: number }> {
-  return keep(`${VOICE_MODEL}|${voice || VOICE_NAME}|line|${text}`, async () => {
-    const heard = await spoken(say, READER, text, voice, onAudio);
+  const key = `${VOICE_MODEL}|${voice || VOICE_NAME}|line|${text}`;
+  const right = (words: string): boolean => !words || plain(words) === plain(text);
+  return keep(key, async () => {
+    let heard = await spoken(say, READER, text, voice, onAudio);
+    if (!right(heard.words)) {
+      // Heard already, as it was said: once is no harm, but it is not kept for the next time.
+      if (onAudio) queueMicrotask(() => kept.delete(key));
+      else heard = await spoken(say, READER, text, voice);
+      if (!onAudio && !right(heard.words)) throw new Error(`"${text}": it said "${heard.words.slice(0, 80)}"`);
+    }
     let from = 0, to = heard.pcm.length;
     while (from < to && Math.abs(heard.pcm[from]!) < 200) from++;
     while (to > from && Math.abs(heard.pcm[to - 1]!) < 200) to--;

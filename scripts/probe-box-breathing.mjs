@@ -146,8 +146,8 @@ function heard(x) {
   });
 }
 const named = (w) => Object.entries(VOICE).map(([say, [, , p]]) => [say, Math.abs(p - w.pitch) / p]).sort((a, b) => a[1] - b[1])[0];
-/** The counts among the sounds, with their names; longer or lower sounds are BeeZilla talking. */
-const countsIn = (x) => heard(x).filter((w) => w.long < 0.75 && (TAKES || w.pitch > 270)).map((w) => ({ ...w, say: TAKES ? "" : named(w)[1] < 0.08 ? named(w)[0] : `? (${Math.round(w.pitch)} Hz)` }));
+/** The counts among the sounds, with their names; longer or lower sounds are BeeZilla talking, and a stump is the word that "stop" cut off. */
+const countsIn = (x) => heard(x).filter((w) => w.long > 0.18 && w.long < 0.75 && (TAKES || w.pitch > 270)).map((w) => ({ ...w, say: TAKES ? "" : named(w)[1] < 0.08 ? named(w)[0] : `? (${Math.round(w.pitch)} Hz)` }));
 /** How far each count is from an even beat: the beat itself is fitted by its start only, never by its speed. */
 function measure(counts, beat = 1) {
   const starts = counts.map((w, i) => w.at - i * beat).sort((a, b) => a - b), zero = starts[starts.length >> 1];
