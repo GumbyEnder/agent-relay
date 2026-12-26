@@ -206,7 +206,7 @@
           if (t.complete && !saving && !BeeZillaVideoBook.keeps(t)) setStatus(j.book.format === "audiobook" ? "" : "This video is too long to put itself in the Library: save it below as an MP4.");
           else if (t.complete && !saving) BeeZillaVideoBook.keep(j.book, t, function (text) { if (!saving) setStatus(text); }).then(function (how) {
             if (how === "kept" && !saving) setStatus(j.book.format === "audiobook" ? "The finished audiobook is in your Library." : "The finished video is in your Library, under Videos.");
-            else if (!how && !saving) setStatus("You can watch it here and in your Library. Save it below to have it as a file.");
+            else if (how === "failed" && !saving) setStatus((j.book.format === "audiobook" ? "You can listen to it" : "You can watch it") + " here and in your Library. Save it below to have it as a file.");
           });
           var working = j.book.status === "running" || (j.book.status === "held" && j.book.heldFor !== "budget");
           clearTimeout(again);

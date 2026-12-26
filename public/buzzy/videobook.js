@@ -346,7 +346,10 @@
             if (!images[shot.id] && options.whole) throw new Error("A picture of this book can't be loaded.");
           }
           if (end <= time && images[shot.id]) { images[shot.id].close(); delete images[shot.id]; }
-          if (isFilm(images[shot.id])) { var spot = filmAt(images[shot.id], shot, time, j === shots.length - 1); if (spot.shown) await seekFilm(images[shot.id], spot.at, signal); }
+          if (isFilm(images[shot.id])) { var spot = filmAt(images[shot.id], shot, time, j === shots.length - 1); if (spot.shown) try { await seekFilm(images[shot.id], spot.at, signal); } catch (_) {
+            // A piece of video that stops answering: its picture from here on.
+            abort(signal); images[shot.id].close(); images[shot.id] = await picture({ id: shot.id, url: shot.url }, signal);
+          } }
         }
         drawFrame(ctx, t, images, time, vc.width, vc.height, { captions: false });
         var frame = new VideoFrame(canvas, { timestamp: Math.round(time * 1000000), duration: Math.round(1000000 / fps) });
@@ -372,7 +375,8 @@
   }
   /** Is this book's film put in the Library by itself? Not a long one: the Library takes 25 MB a file. */
   function keeps(t) { return !!t && !!t.complete && duration(t) > 0 && duration(t) <= KEEP_SECONDS; }
-  /** Resolves to "kept" when it was put there now, "there" when it already was, "" when this one can't be. One film at a time. */
+  /** One film at a time. Resolves to "kept" (put there now), "there" (it already was), "failed" (tried now, and left alone for
+   *  some hours) or "" (nothing to do: not finished, too long, or left alone for now). */
   function keep(book, t, say) {
     if (!book || !keeps(t) || book.status !== "done") return Promise.resolve("");
     var version = versionOf(t), mark = "bz_film_" + book.id + "_" + version;
@@ -385,31 +389,36 @@
     };
     var out = keeping[book.id] = line.then(alone).catch(function () {
       try { localStorage.setItem(mark, String(Date.now() + 6 * 3600000)); } catch (_) { /* storage blocked */ }
-      return "";
+      return "failed";
     });
     line = out;
     return out.then(function (how) {
       delete keeping[book.id];
-      if (how) book.film = { version: version };
+      if (how === "kept" || how === "there") book.film = { version: version };
       return how;
     });
   }
   async function make(book, t, version, say) {
     var sound = book.format === "audiobook", api = "/api/buzzy/video-books/" + encodeURIComponent(book.id);
-    // Another tab may have made it while this one waited.
-    var now = await fetch(api, { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : {}; });
-    if (!now.book || now.book.status !== "done") return "";
-    if (now.book.film && now.book.film.version === version) return "there";
-    var made = null, tell = function (p) { if (say) say("Putting the finished video in your Library… " + (p.phase === "pictures" ? Math.round(p.done * 100) + "%" : "")); };
-    for (var room = LIBRARY_BYTES; room > LIBRARY_BYTES / 2 && (!made || made.blob.size > LIBRARY_BYTES); room *= 0.7) made = sound ? await exportAudio(t, {}) : await exportMp4(t, { maxBytes: room, onProgress: tell, whole: true });
+    // As the book is now: another tab may have made the film while this one waited, or the book was changed.
+    var look = async function () {
+      var r = await fetch(api, { credentials: "same-origin" }), now = (r.ok ? await r.json() : {}).book;
+      return !now || now.status !== "done" ? "changed" : now.film && now.film.version === version ? "there" : "";
+    };
+    var before = await look();
+    if (before) return before === "there" ? "there" : "";
+    var made = null, tell = function (p) { if (say) say("Putting the finished " + (sound ? "audiobook" : "video") + " in your Library… " + (p.phase === (sound ? "sound" : "pictures") ? Math.round(p.done * 100) + "%" : "")); };
+    for (var room = LIBRARY_BYTES; room > LIBRARY_BYTES / 2 && (!made || made.blob.size > LIBRARY_BYTES); room *= 0.7) made = sound ? await exportAudio(t, { onProgress: tell }) : await exportMp4(t, { maxBytes: room, onProgress: tell, whole: true });
     if (!made.blob || made.blob.size > LIBRARY_BYTES) throw new Error("This film is too large for the Library.");
+    if (await look()) return "";
     var name = filename(t) + (sound ? made.type === "audio/mp4" ? ".m4a" : ".wav" : ".mp4");
     var r = await fetch("/api/buzzy/assets", { method: "POST", credentials: "same-origin", body: made.blob,
       headers: { "content-type": sound ? made.type : "video/mp4", "x-bz-path": encodeName("Finished books/" + name), "x-bz-note": sound ? "The finished audiobook" : "The finished video of the book" } });
     var j = await r.json().catch(function () { return {}; });
     if (!r.ok || !j.id) throw new Error("The Library didn't take the film.");
     var noted = await fetch(api, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "film", asset: j.id, version: version }) });
-    return noted.ok ? "kept" : "";
+    if (!noted.ok) throw new Error("The book didn't take note of its film.");
+    return "kept";
   }
   // A header takes plain letters only.
   function encodeName(name) { return name.normalize("NFKD").replace(/[\u2010-\u2015]/g, "-").replace(/[^\x20-\x7e]/g, "").replace(/\s+/g, " ").trim(); }

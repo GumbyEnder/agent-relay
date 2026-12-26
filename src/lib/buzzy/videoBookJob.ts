@@ -1086,7 +1086,8 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
   }
   row.stage = "finish";
   row.status = "done";
-  delete d.film;   // made again after a change: a page puts the new one in the Library
+  // Made again after a change: a page puts the new film in the Library.
+  if (d.film) { d.oldFilms = [...(d.oldFilms ?? []), d.film.assetId].slice(-20); delete d.film; }
   delete d.previewFirst;
   delete d.previewHeld;
   log(d, `Finished: ${d.scenes.length} scenes, spent ${dollars(spentDollars(d.spend))}.`);
@@ -2629,7 +2630,9 @@ export async function rememberFilm(sql: Sql, row: BookRow, assetId: number, vers
   const found = await sql<{ content_type: string }>`SELECT content_type FROM buzzy_assets WHERE id = ${assetId} AND user_id = ${row.user_id} LIMIT 1`;
   if (!found.length || !/^(?:video|audio)\//.test(String(found[0]!.content_type))) return false;
   const film = { assetId, url: `/api/buzzy/assets/${assetId}`, version };
-  await sql`UPDATE buzzy_video_books SET data = jsonb_set(data, '{film}', ${JSON.stringify(film)}::jsonb) WHERE id = ${row.id} AND user_id = ${row.user_id}`;
+  // A new film of the same book (the camera changed, say): the one before it is an older film now.
+  const old = [...(row.data.oldFilms ?? []), ...(row.data.film ? [row.data.film.assetId] : [])].filter((id) => id !== assetId).slice(-20);
+  await sql`UPDATE buzzy_video_books SET data = data || ${JSON.stringify({ film, oldFilms: old })}::jsonb WHERE id = ${row.id} AND user_id = ${row.user_id} AND status = 'done'`;
   return true;
 }
 
@@ -2704,6 +2707,7 @@ export async function bookSummary(sql: Sql, row: BookRow) {
     /** Its first picture; a sound-only book has none. */
     cover: shown?.url ?? null,
     film: row.data.film ?? null,
+    oldFilms: row.data.oldFilms ?? [],
     format: row.data.brief.format,
     minutes: row.data.brief.minutes,
     status: row.status,

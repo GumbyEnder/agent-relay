@@ -1703,6 +1703,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (!b || !b.id || b.status !== "done") return;
         const film = b.film && files.has(String(b.film.assetId)) ? String(b.film.assetId) : "";
         if (film) films.add(film);
+        (b.oldFilms || []).forEach((id) => films.add(String(id)));   // films of this book before it was changed
         items.push({
           key: "b:" + b.id,
           kind: "book",
@@ -2013,10 +2014,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     // A book that was finished while no page was open has no film here yet: this page makes it from its pictures and
-    // voices (videobook.js keep), the newest three, one after the other. Owner, 26 December 2026: "libary only has audio".
+    // voices (videobook.js keep), three on a visit, the newest first. Owner, 26 December 2026: "libary only has audio".
     let fwFilmsTried = false;
     async function fwMakeFilms(co, all) {
-      const books = all.filter((b) => b.status === "done" && !b.film && b.madeSeconds > 0 && b.madeSeconds + (Number(b.scenes) || 1) <= 178).slice(0, 3);
+      const books = all.filter((b) => b.status === "done" && !b.film && b.madeSeconds > 0 && b.madeSeconds + (Number(b.scenes) || 1) <= 178).slice(0, 12);
       if (fwFilmsTried || !books.length) return;
       fwFilmsTried = true;
       const tell = (text) => {
@@ -2034,9 +2035,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         for (const src of ["/buzzy/videobook-motion.js", "/buzzy/videobook.js"]) {
           await new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
         }
+        let tries = 0;
         for (const b of books) {
-          const t = await BeeZillaVideoBook.load("/api/buzzy/video-books/" + encodeURIComponent(b.id) + "/timeline");
-          if ((await BeeZillaVideoBook.keep(b, t, tell)) === "kept") loadFinishedWork(co);
+          if (tries === 3) break;
+          try {
+            const t = await BeeZillaVideoBook.load("/api/buzzy/video-books/" + encodeURIComponent(b.id) + "/timeline");
+            const how = await BeeZillaVideoBook.keep(b, t, tell);
+            if (how === "kept" || how === "failed") tries++;   // the others cost nothing
+            if (how === "kept") loadFinishedWork(co);
+          } catch (_) { /* one that can't be read doesn't stop the others */ }
         }
       } catch (_) { /* the book's own page and Talk try again */ }
       tell("");

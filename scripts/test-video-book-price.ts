@@ -259,6 +259,10 @@ console.log("the finished film in the Library:");
   const answers = [await job.rememberFilm(sql, row, theirs, "v1-abc-1f"), await job.rememberFilm(sql, row, text, "v1-abc-1f"), await job.rememberFilm(sql, row, mine, "x"), await job.rememberFilm(sql, { ...row, status: "running" }, mine, "v1-abc-1f"), await job.rememberFilm(sql, row, mine, "v1-abc-1f")];
   const after = (await job.getBook(sql, book.id))!;
   ok("only the person's own video of a finished book is remembered as its film", answers.join() === "false,false,false,false,true" && after.data.film?.assetId === mine && (await job.bookSummary(sql, after)).film?.version === "v1-abc-1f", [answers, after.data.film]);
+  const newer = Number((await sql<{ id: number }>`INSERT INTO buzzy_assets (user_id, sha256, filename, rel_path, content_type, bytes, body) VALUES (${userId}, 'newer-film', 'f', 'f', 'video/mp4', 3, ${Buffer.from("abd")}) RETURNING id`)[0]!.id);
+  await job.rememberFilm(sql, after, newer, "v1-abd-1f");
+  const second = (await job.getBook(sql, book.id))!;
+  ok("a newer film takes its place, and the older one is known as such", second.data.film?.assetId === newer && second.data.oldFilms?.join() === String(mine), [second.data.film, second.data.oldFilms]);
 }
 
 standin.kill();
