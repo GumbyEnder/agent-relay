@@ -62,8 +62,9 @@ export function quoteRemaining(data: BookData, left: number, prices: PriceTable)
       return { ...last, n: kept.length + i + 1, summary, cast: [...new Set(chunk.flatMap((s) => s.cast))] };
     });
     // Keep the original pacing, but if fixed upfront costs are high, also consider half-minute episodes.
-    // Many tiny scenes: the same length told in fewer.
-    for (const perScene of [average, average / 2, (fullMinutes - made) / count].filter((m) => m >= 0.25)) {
+    // A plan of many tiny scenes is told in fewer of them at the same length, never more than a minute each.
+    const fewer = average < 0.5 && (fullMinutes - made) / count <= 1 ? (fullMinutes - made) / count : 0;
+    for (const perScene of [average, average / 2, fewer].filter((m) => m >= 0.25)) {
       const plan = [...kept, ...compact.map((scene) => ({ ...scene, plannedSeconds: 60 * perScene }))];
       const minutes = round2(made + count * perScene);
       const cost = rawCost(plan, minutes);

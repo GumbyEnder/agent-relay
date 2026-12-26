@@ -1975,7 +1975,28 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         fwItems = fwBuild(assets.ok ? assets.v : null, docs.ok ? docs.v : null, graphs.ok ? graphs.v : null, scopeLost ? null : jobs);
         fwLoaded = true; // fwApplyQuery may render the list from now on
         renderFinished(host, fwItems, scopeLost ? "Showing work from all your companies." : "");
+        fwMakeFilms(co);
       });
+    }
+
+    // A book that was finished while no page was open has no film here yet: this page makes it from its pictures and
+    // voices (videobook.js keep), the newest three, one after the other. Owner, 26 December 2026: "libary only has audio".
+    let fwFilmsTried = false;
+    async function fwMakeFilms(co) {
+      if (fwFilmsTried) return;
+      fwFilmsTried = true;
+      try {
+        const r = await fetch("/api/buzzy/video-books", { credentials: "same-origin", headers: { Accept: "application/json" } });
+        const books = r.ok ? ((await r.json()).books || []).filter((b) => b.status === "done" && !b.film).slice(0, 3) : [];
+        if (!books.length) return;
+        for (const src of ["/buzzy/videobook-motion.js", "/buzzy/videobook.js"]) {
+          await new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+        }
+        for (const b of books) {
+          const t = await BeeZillaVideoBook.load("/api/buzzy/video-books/" + encodeURIComponent(b.id) + "/timeline");
+          if ((await BeeZillaVideoBook.keep(b, t)) === "kept") loadFinishedWork(co);
+        }
+      } catch (_) { /* the book's own page and Talk try again */ }
     }
 
     // "Keep working on it": the conversation that made this piece, opened in

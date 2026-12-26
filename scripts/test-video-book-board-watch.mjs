@@ -244,3 +244,50 @@ test("the shared player uses Listen for audio while keeping Play for actual vide
   const html = readFileSync(new URL("../public/buzzy/video-book.html", import.meta.url), "utf8");
   assert.match(html, /BeeZillaVideoBook\.mount\(\$\("player"\), \{ timeline: t, compact: false, audioOnly: j\.book\.format === "audiobook" \}\)/);
 });
+
+// Owner, 26 December 2026: "libary only has audio". The page that is open makes the film and puts it in the Library.
+test("The board makes a finished book's film once, also in a tab that isn't in front", async () => {
+  const timers = [], kept = [], said = [];
+  let film = null;
+  const player = { load: async (url) => ({ url }), keep: async (b) => { kept.push(b.id); return "kept"; } };
+  const context = createContext({
+    gone: false, vbTimer: 0, vbWatching: false, vbAgain: false, pointerBusy: false, editor: null, eng: {}, state: { sync: { rev: 9 } }, nodes: {},
+    document: { hidden: true }, window: { BeeZillaVideoBook: player },
+    vbPlayers: { card: { book: "vb_bookxyz" } }, vbCards: () => [{ id: "card", book: "vb_bookxyz" }], cardById: () => ({ id: "card", book: "vb_bookxyz" }),
+    request: async () => ({ status: 200, json: { book: { ...book("done", 9), format: "videobook", film } } }),
+    vbStatusText: () => "", fillVideoBook: () => {}, vbFollow: () => {}, pull: async () => {}, say: (words) => said.push(words),
+    setTimeout: (poll, ms) => { timers.push([poll, ms]); return 1; }, clearTimeout: () => {},
+  });
+  const start = board.indexOf("    function vbWatch() {"), end = board.indexOf("    // New storyboard cards from the server", start);
+  assert.ok(start >= 0 && end > start);
+  runInContext(board.slice(start, end), context);
+  context.vbWatch(); await flush(); await flush();
+  assert.deepEqual(kept, ["vb_bookxyz"]);
+  assert.match(said.join(), /finished video is in your Library/);
+  timers.pop()[0](); await flush(); await flush();
+  assert.equal(kept.length, 1, "asked again, it isn't made twice");
+  film = { version: "v1-a-1" };
+  context.vbPlayers = { card: { book: "vb_bookxyz" } };
+  context.vbWatch(); await flush(); await flush();
+  assert.equal(kept.length, 1, "a film that is there isn't made again on the next visit");
+});
+test("The Library makes the films of books that finished while no page was open", async () => {
+  const library = readFileSync(new URL("../public/buzzy/library.html", import.meta.url), "utf8");
+  const kept = [], scripts = [];
+  let reloads = 0;
+  const books = [["a", "running", null], ["b", "done", null], ["c", "done", { version: "x" }], ["d", "done", null], ["e", "done", null], ["f", "done", null]].map(([id, status, film]) => ({ id, status, film }));
+  const context = createContext({
+    fetch: async () => ({ ok: true, json: async () => ({ books }) }),
+    document: { createElement: () => ({}), head: { appendChild: (s) => { scripts.push(s.src); setImmediate(s.onload); } } },
+    BeeZillaVideoBook: { load: async (url) => url, keep: async (b) => { kept.push(b.id); return b.id === "d" ? "" : "kept"; } },
+    loadFinishedWork: () => { reloads++; },
+  });
+  const start = library.indexOf("    let fwFilmsTried = false;"), end = library.indexOf("    // \"Keep working on it\": the conversation", start);
+  assert.ok(start >= 0 && end > start);
+  runInContext(library.slice(start, end), context);
+  await context.fwMakeFilms(null);
+  await context.fwMakeFilms(null);
+  assert.deepEqual(kept, ["b", "d", "e"]);
+  assert.equal(reloads, 2, "the list is read again for each film that was put there");
+  assert.deepEqual(scripts, ["/buzzy/videobook-motion.js", "/buzzy/videobook.js"]);
+});

@@ -27,7 +27,10 @@ music shaped to each scene's feeling, and captions. An **audiobook** is the same
   each scene's pictures under its card.
 - The first scene plays on the player card a few minutes in. **One take** (owner, 2026-12-26: "let it do
   ALL of it 1 take"): once a way is picked the book is made to its end without another word. A maker that turns an
-  order away (no credit, busy) costs nothing, so BeeZilla tries again by itself every 10 minutes for half a day.
+  order away (no credit, busy) costs nothing, so BeeZilla tries again by itself every 10 minutes for half a day,
+  with no page open (`resumeOnce` looks every minute). One picture the maker won't draw is left out and the one
+  before it stays up; only paid tries that give nothing, several in a row, stop the book. A plan a little over the
+  price is made whole with a few pictures less (`leaveOut`), and the words and voices always keep their money.
   The card's **Add $N more** raises the ceiling. A deployment can still start on an
   amount of its own before a budget is said (`BZ_VB_STARTER_BUDGET`, off by default).
 - Changing it: say it in Talk ("make Ezekiel older", "it's for children", "make it 15 minutes",
@@ -46,7 +49,7 @@ music shaped to each scene's feeling, and captions. An **audiobook** is the same
 - **The finished film is in the Library** (owner, 2026-12-26: "why 0 videos in my beezilla history then?"): the page
   that is open when a book is finished, Talk with its board or the book's own page, makes the film and puts it there
   under Videos (`keep` in videobook.js, `rememberFilm`), once for each version of the book; a sound-only book as one
-  sound file. Up to 3 minutes and 24 MB (the Library takes 25 MB a file); a longer one is saved with **Save as MP4**.
+  sound file. When no page was open at the end, the Library makes it on the next visit. Up to 3 minutes and 24 MB (the Library takes 25 MB a file); a longer one is saved with **Save as MP4**.
 - **Open the player** (`/buzzy/video-book?id=…`): watch it full window with captions and chapters;
   **Save as MP4** (1920×1080 H.264 with Opus sound, or AAC where the browser can encode it, made in the browser), **Save the audiobook**
   (M4A, or WAV where the browser can't encode AAC), **Save captions (.vtt)**. `/buzzy/video-book`

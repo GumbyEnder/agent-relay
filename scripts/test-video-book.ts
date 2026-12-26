@@ -81,6 +81,7 @@ Object.assign(process.env, {
   BZ_MUSIC_VIA_GATEWAY: base,
   BZ_DEFAULT_PLAN: "pro",
   BZ_VB_STARTER_BUDGET: "3",
+  BZ_VB_CLOCK_MS: "0",
 });
 if (!postgresProbe) delete process.env.DATABASE_URL;
 delete process.env.BRAVE_API_KEY;
@@ -1242,10 +1243,12 @@ row = (await job.getBook(sql, started.id))!;
       ok("one bad take is discarded and the exact corrected transcript and duration are saved",
         !!voice && voice.transcript === words && voice.seconds === 2 && fixture.status === "running", voice);
     } else {
-      ok("two bad takes leave no audio asset and hold until the person explicitly continues",
+      ok("bad takes leave no audio asset; the line is recorded again by itself in a few minutes",
         !voice && resultsAfter === resultsBefore && fixture.status === "held" &&
-        fixture.held_for === "provider" && fixture.resume_at === null &&
-        /could not read this line exactly.*keep going/i.test(job.statusLine(fixture)), { status: fixture.status, voice });
+        fixture.held_for === "provider" && Date.parse(fixture.resume_at ?? "") > Date.now() + 200_000 &&
+        fixture.data.providerFailure?.maker === "voice" && fixture.data.providerFailure.charged === 1 &&
+        /voice maker.*try again by myself/i.test(job.statusLine(fixture)) &&
+        /could not read this line exactly/i.test(fixture.data.log.at(-1)?.text ?? ""), { status: fixture.status, voice, line: job.statusLine(fixture) });
     }
   }
 }
@@ -1300,21 +1303,28 @@ row = (await job.getBook(sql, started.id))!;
     ...structuredClone(row), id: "vb-worker-fixture-not-in-db", stage, status: "running" as const,
     held_for: null, resume_at: null, error: null,
   }) as NonNullable<Awaited<ReturnType<typeof job.getBook>>>;
-  let stuck = local();
-  for (let i = 1; i <= 6; i++) {
-    await job.__test.attemptStep(sql, stuck, async () => { throw job.__test.providerHold("writing"); });
-    if (i < 6) {
-      ok("writing attempt " + i + " holds for about five minutes and names writing only",
-        stuck.status === "held" && stuck.held_for === "provider" &&
-        Date.parse(stuck.resume_at!) - Date.now() >= 299_000 &&
-        /writing model/.test(job.statusLine(stuck)) && !/picture|voice/.test(job.statusLine(stuck)));
+  // A maker that turns orders away costs nothing: the book goes on trying by itself for half a day. Tries that were
+  // paid for and gave nothing stop it after six.
+  const failing = async (paid: boolean, most: number) => {
+    let row = local(), named = true, waits: number[] = [];
+    for (let i = 1; i <= most && row.status !== "failed"; i++) {
+      await job.__test.attemptStep(sql, row, async () => { if (paid) row.data.spend.planningCalls++; throw job.__test.providerHold("writing"); });
+      if (row.status !== "held") break;
+      waits.push(Math.round((Date.parse(row.resume_at!) - Date.now()) / 60_000));
+      named &&= row.held_for === "provider" && /writing model/.test(job.statusLine(row)) && !/picture|voice/.test(job.statusLine(row));
       // Simulate reloading the persisted JSON after an automatic retry became due.
-      stuck = { ...structuredClone(stuck), status: "running", held_for: null, resume_at: null };
+      row = { ...structuredClone(row), status: "running", held_for: null, resume_at: null };
     }
-  }
-  ok("attempt six fails without an automatic resume and tells the person how to try again",
-    stuck.status === "failed" && stuck.resume_at === null && stuck.held_for === null &&
-    !!stuck.error?.includes("6 tries") && stuck.error.includes("say keep going"));
+    return { row, named, waits };
+  };
+  const free = await failing(false, 200), hours = free.waits.reduce((a, b) => a + b, 0) / 60;
+  ok("refused writing is tried again by itself for about half a day, every five and later every ten minutes, and names writing only",
+    free.named && free.waits[0] === 5 && free.waits.at(-1) === 10 && hours > 10 && hours < 14 && free.row.status === "failed", { hours, tries: free.waits.length, status: free.row.status });
+  const charged = await failing(true, 200);
+  let stuck = charged.row;
+  ok("six paid tries that gave nothing fail without an automatic resume and tell the person how to try again",
+    charged.named && charged.waits.length === 5 && stuck.status === "failed" && stuck.resume_at === null && stuck.held_for === null &&
+    !!stuck.error?.includes("6 tries") && stuck.error.includes("say keep going"), { waits: charged.waits, error: stuck.error });
   const budget = await job.noteFromPerson(sql, stuck, "Let's use $10 for it");
   ok("a budget-only message changes the ceiling but cannot restart an exhausted maker or queue a paid change",
     budget.budget === 10 && !budget.queued && !budget.resumed && stuck.status === "failed");
@@ -1710,17 +1720,26 @@ row = (await job.getBook(sql, started.id))!;
     heldId = start.id;
     await job.settled(start.id);
     const paused = (await job.getBook(sql, start.id))!;
-    ok("two failed image attempts hold the book with no retry time or subsequent picture spend",
-      requests === 2 && paused.status === "held" && paused.held_for === "provider" && paused.resume_at === null
-      && paused.data.pictureFailures === 2 && paused.data.spend.pictures === 2
-      && paused.data.log.some(line => JSON.stringify(line).includes("paused before spending more"))
+    ok("two unusable pictures of a character sheet make the book wait ten minutes, without another paid try before that",
+      requests === 2 && paused.status === "held" && paused.held_for === "provider" && Math.round((Date.parse(paused.resume_at ?? "") - Date.now()) / 60_000) === 10
+      && paused.data.pictureFailures === 2 && paused.data.spend.pictures === 2 && /try again by myself/.test(job.statusLine(paused))
       && paused.data.log.some(line => JSON.stringify(line).includes("paidPicture")), { requests, status: paused.status, resume: paused.resume_at, log: paused.data.log.slice(-4) });
+    // Each time it goes on by itself it pays for one try; after five in all it stops spending.
+    for (let i = 0; i < 6; i++) {
+      await sql`UPDATE buzzy_video_books SET resume_at = now() - interval '1 second' WHERE id = ${start.id} AND resume_at IS NOT NULL`;
+      await job.resumeBooks(sql, userId);
+      await job.settled(start.id);
+    }
+    const enough = (await job.getBook(sql, start.id))!;
+    ok("after five unusable pictures it pauses before spending more, until the person says go on",
+      requests === 5 && enough.status === "held" && enough.held_for === "provider" && enough.resume_at === null && enough.data.spend.pictures === 5
+      && /paused before spending more/.test(job.statusLine(enough)), { requests, status: enough.status, resume: enough.resume_at, line: job.statusLine(enough) });
     const view = await job.bookSummary(sql, paused);
     ok("the page says why a picture is missing, without code details",
       view.problems.some((p) => /call stack/i.test(p)) && !view.problems.some((p) => /videoBookJob\.ts:\d/.test(p)), view.problems);
-    await job.noteFromPerson(sql, paused, "Let's use $10 for it");
+    await job.noteFromPerson(sql, enough, "Let's use $10 for it");
     await job.settled(start.id);
-    ok("changing the budget does not bypass the picture failure pause", requests === 2 && (await job.getBook(sql, start.id))?.status === "held");
+    ok("changing the budget does not bypass the picture failure pause", requests === 5 && (await job.getBook(sql, start.id))?.status === "held");
   } finally {
     globalThis.fetch = priorFetch;
   }

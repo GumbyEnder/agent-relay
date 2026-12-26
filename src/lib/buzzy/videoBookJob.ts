@@ -100,11 +100,14 @@ const STARTER_SEARCHES = 8;
 const PICTURE_TRIES = 2;
 const VOICE_TRIES = 3;
 const VOICE_VERIFICATION_PAUSE = "The voice could not read this line exactly. Say keep going to try again.";
+const VOICE_AGAIN = "The voice could not read this line exactly. I'll record it again by myself in a few minutes.";
+/** Books paused this way before 26 December 2026 (now it tries again by itself). */
 function isVoiceVerificationHold(row: BookRow): boolean {
   return row.status === "held" && row.held_for === "provider" && row.resume_at == null && row.stage.endsWith(":voices");
 }
 const PROVIDER_RETRY_MS = 5 * 60_000;
-const PROVIDER_FAILURE_LIMIT = 6;
+/** Tries that were paid for and gave nothing, before the book stops; refused ones are free and go on for half a day. */
+const PROVIDER_FAILURE_LIMIT = 6, PROVIDER_REFUSED_LIMIT = 75;
 
 export function newBookId(): string {
   return `vb_${randomBytes(12).toString("base64url").replace(/[^A-Za-z0-9]/g, "").slice(0, 14)}`;
@@ -504,13 +507,20 @@ export function statusLine(row: BookRow): string {
       : row.held_for === "budget"
       ? `waiting for your budget (the rest costs about ${dollars(restCost(row))})`
       : row.held_for === "quota" ? "today's picture or music limit is used up; I'll carry on when it resets"
-      : isVoiceVerificationHold(row) ? VOICE_VERIFICATION_PAUSE
-      : row.held_for === "provider" ? (d.pictureFailures ?? 0) >= 2 ? d.pictureWaits ? PICTURE_WAIT : PICTURE_PAUSE : /:clips$/.test(row.stage) && !d.providerFailure ? row.resume_at ? "The video maker isn't taking orders right now. I'll try again by myself every 10 minutes" : VIDEO_PAUSE : `${makerWords(d.providerFailure?.maker)} isn't answering; I'll try again soon`
+      : row.held_for === "provider" ? makerLine(row)
       : "waiting for your answer";
     return `${made} · ${why} · spent ${money}`;
   }
   const doing = stageWords(row.stage, d);
   return `${doing} · ${made} · spent ${money}`;
+}
+
+/** Which maker the book waits for, and whether it goes on by itself. */
+function makerLine(row: BookRow): string {
+  if ((row.data.pictureFailures ?? 0) >= 2) return row.resume_at ? PICTURE_WAIT : PICTURE_PAUSE;
+  if (isVoiceVerificationHold(row)) return VOICE_VERIFICATION_PAUSE;
+  if (/:clips$/.test(row.stage) && !row.resume_at) return VIDEO_PAUSE;
+  return `${makerWords(row.data.providerFailure?.maker)} isn't delivering right now; I'll try again by myself in a few minutes`;
 }
 
 function stageWords(stage: string, d: BookData): string {
@@ -530,6 +540,30 @@ function stageWords(stage: string, d: BookData): string {
 /** What the rest of the book would cost from here (pictures, voices and music not yet made). */
 export function restCost(row: BookRow): number {
   return quoteRemaining(row.data, Infinity, priceTable()).fullRemaining;
+}
+
+/** What the rest costs in words, voices and music (or without music), and how many pictures it still needs and the money left pays for. */
+function roomLeft(row: BookRow): { words: number; sound: number; need: number; can: number } {
+  const d = row.data, prices = priceTable(), each = prices.picture + prices.look, left = budgetOf(row).left;
+  const quote = (format: BookFormat, musicOff = d.musicOff) => quoteRemaining({ ...d, musicOff, brief: { ...d.brief, format } }, Infinity, prices).fullRemaining;
+  const sound = quote("audiobook"), words = quote("audiobook", true);
+  return { words, sound, need: each > 0 ? Math.round((quote("videobook") - sound) / each) : 0, can: each > 0 ? Math.floor((left - sound) / each + 1e-9) : Infinity };
+}
+
+/** The price was theirs to pick and ours to get right: a plan a little over it is made whole, with a few pictures (or some music) less. */
+function fitsWithLess(row: BookRow): boolean {
+  const room = roomLeft(row);
+  return row.data.brief.format === "audiobook" ? budgetOf(row).left >= room.words : room.can >= room.need * 0.6;
+}
+
+/** Is this picture left out to stay within the price? A second look at the same moment goes first, then every other one: the picture before it stays up. */
+function leaveOut(row: BookRow, sc: Scene, i: number): boolean {
+  if (row.budget_cents == null) return false;
+  const { need, can } = roomLeft(row);
+  if (need <= can) return false;
+  if (can < 1 || sc.shots[i]!.closer) return true;
+  const closers = row.data.scenes.flatMap((s) => s.shots).filter((s) => s.closer && !s.picture && !s.failed).length;
+  return need - can > closers && Boolean(sc.shots[i - 1]?.picture);
 }
 
 /** Quote the same proposed fit to the chat and to the durable job, without making a provider call. */
@@ -776,11 +810,20 @@ export async function resumeBooks(sql: Sql, userId?: string): Promise<number> {
 }
 
 let firstResume = false;
-/** Once per process, on the first video-book request: pick up whatever a restart left behind. */
+let clock: ReturnType<typeof setInterval> | null = null;
+/**
+ * On the first request of a process: pick up whatever a restart left behind. From then on look every minute, so a
+ * book that waits for a maker goes on by itself with no page open (owner: "let it do ALL of it 1 take").
+ */
 export function resumeOnce(): void {
   if (firstResume) return;
   firstResume = true;
-  void getSql().then((sql) => resumeBooks(sql)).catch(() => { firstResume = false; });
+  const look = () => getSql().then((sql) => resumeBooks(sql));
+  void look().catch(() => { firstResume = false; });
+  const every = Number(process.env.BZ_VB_CLOCK_MS ?? 60_000);
+  if (clock || !(every > 0)) return;
+  clock = setInterval(() => void look().catch(() => undefined), every);
+  clock.unref?.();
 }
 
 type ProviderMaker = NonNullable<BookData["providerFailure"]>["maker"];
@@ -797,15 +840,23 @@ function makerWords(maker?: ProviderMaker): string {
 }
 const PICTURE_PAUSE = "Pictures aren't coming through right now, so I've paused before spending more.";
 const VIDEO_PAUSE = "Real video isn't coming through right now, so I've paused before spending more.";
-const PICTURE_WAIT = "The picture maker isn't taking orders right now. I'll try again by myself every 10 minutes; a refused try costs nothing.";
+const VIDEO_WAIT = "Real video isn't coming through right now. I'll try again by myself in 10 minutes.";
+const PICTURE_WAIT = "The picture maker isn't delivering right now. I'll try again by myself every 10 minutes.";
 const REFUSED_RETRY_MS = Number(process.env.BZ_VB_REFUSED_RETRY_MS) || 10 * 60_000;
 const REFUSED_LIMIT = 80;   // about half a day
+/** Unusable pictures in a row are paid for: after this many the book pauses until the person says go on. */
+const UNUSABLE_LIMIT = 5;
 class FailedPictureAttempt extends Error {
   /** Turned away before anything was made or paid for (no credit, out of reach, an error of theirs). */
   constructor(message: string | undefined, public refused = false) { super(message); }
 }
 
-function pictureFailed(row: BookRow, context: string, cause: unknown): string {
+/**
+ * A picture that couldn't be made. One in a scene may miss (`canMiss`: the one before it stays up), so one
+ * picture the maker won't draw never stops a book. A run of them, or a character sheet, waits and is tried again
+ * by itself: for half a day when the maker turned the order away (free), a few times when it was paid for.
+ */
+function pictureFailed(row: BookRow, context: string, cause: unknown, canMiss = false): string {
   const error = cause instanceof Error ? cause : new Error(String(cause));
   const stack = (error.stack ?? error.message).replace(/data:image\/[^\s)]+/gi, "[image data]");
   console.error("[video-book] " + context, row.id, stack);
@@ -821,9 +872,9 @@ function pictureFailed(row: BookRow, context: string, cause: unknown): string {
   }).slice(0, 2);
   const message = error.message.replace(/data:image\/[^\s)]+/gi, "[image data]").slice(0, 160);
   log(row.data, context + " (" + message + ")" + (frames.length ? "; " + frames.join("; ") : "") + ".");
-  if ((row.data.pictureFailures ?? 0) >= 2) {
-    const again = cause instanceof FailedPictureAttempt && cause.refused && row.data.pictureFailures! < REFUSED_LIMIT;
-    row.data.pictureWaits = again || undefined;
+  const failures = row.data.pictureFailures ?? 0, refused = cause instanceof FailedPictureAttempt && cause.refused;
+  if (failures >= 2 && (refused || !canMiss || failures > 2)) {
+    const again = failures < (refused ? REFUSED_LIMIT : UNUSABLE_LIMIT);
     throw new Hold("provider", again ? REFUSED_RETRY_MS : 0, again ? PICTURE_WAIT : PICTURE_PAUSE);
   }
   return message;
@@ -839,34 +890,38 @@ function providerHold(maker: ProviderMaker): Hold {
   return new Hold("provider", PROVIDER_RETRY_MS, `${makerWords(maker)} isn't answering`, maker);
 }
 
-function applyHold(row: BookRow, hold: Hold, now = Date.now()): void {
+function applyHold(row: BookRow, hold: Hold, now = Date.now(), paid = false): void {
+  let wait = hold.resumeInMs;
   if (hold.why === "provider" && hold.maker) {
     const previous = row.data.providerFailure;
-    const count = previous?.stage === row.stage && previous.maker === hold.maker ? previous.count + 1 : 1;
-    row.data.providerFailure = { stage: row.stage, maker: hold.maker, count };
-    if (count >= PROVIDER_FAILURE_LIMIT) {
+    const same = previous?.stage === row.stage && previous.maker === hold.maker ? previous : null;
+    const count = (same?.count ?? 0) + 1, charged = (same?.charged ?? 0) + (paid ? 1 : 0);
+    row.data.providerFailure = { stage: row.stage, maker: hold.maker, count, ...(charged ? { charged } : {}) };
+    if (charged >= PROVIDER_FAILURE_LIMIT || count >= PROVIDER_REFUSED_LIMIT) {
       row.status = "failed";
       row.held_for = null;
       row.resume_at = null;
-      row.error = `${makerWords(hold.maker)} didn't work after 6 tries over about half an hour; say keep going to try again`;
+      row.error = `${makerWords(hold.maker)} didn't work after ${count} tries; say keep going to try again`;
       log(row.data, row.error);
       return;
     }
+    if (count > PROVIDER_FAILURE_LIMIT) wait = Math.max(wait, REFUSED_RETRY_MS);
   }
   row.status = "held";
   row.held_for = hold.why;
-  row.resume_at = hold.resumeInMs > 0 ? new Date(now + hold.resumeInMs).toISOString() : null;
+  row.resume_at = wait > 0 ? new Date(now + wait).toISOString() : null;
   if (hold.message && hold.message !== hold.why) log(row.data, hold.message);
 }
 
 async function attemptStep(sql: Sql, row: BookRow, step = oneStep): Promise<boolean> {
+  const before = JSON.stringify(row.data.spend);
   try {
     const drawn = await step(sql, row);
     delete row.data.providerFailure;
     return drawn;
   } catch (e) {
     if (!(e instanceof Hold)) throw e;
-    applyHold(row, e);
+    applyHold(row, e, Date.now(), JSON.stringify(row.data.spend) !== before);
     return true;
   }
 }
@@ -968,7 +1023,7 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
       d.deepResearched = true;
       return true;
     }
-    if (!fit.fits) throw new Hold("budget", 0, continuationBudgetNote(row));
+    if (!fit.fits && !fitsWithLess(row)) throw new Hold("budget", 0, continuationBudgetNote(row));
   }
   const scene = d.scenes.find((s) => s.state !== "done");
   const made = d.scenes.filter((s) => s.state === "done").length;
@@ -988,7 +1043,8 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
     const needSheet = d.cast.find((c) => !c.sheet && !c.sheetFailed && (!wanted || wanted.has(c.id)));
     if (needSheet && !(scene && scene.state !== "planned" && scene.state !== "written" && !wanted?.has(needSheet.id))) {
       await beginBookStage(sql, row, "sheets");
-      await makeSheet(sql, row, needSheet);
+      if (row.budget_cents != null && roomLeft(row).can < 1) needSheet.sheetFailed = true;   // the words and voices come first
+      else await makeSheet(sql, row, needSheet);
       return true;
     }
   }
@@ -1696,7 +1752,7 @@ async function speak(row: BookRow, text: string, voice: string, direction: strin
       if (cap.signal.aborted) throw cap.signal.reason;
       return { pcm: Buffer.concat(got), transcript: r.transcript || r.text, unheard: !r.transcript };
     }).catch((error: unknown) => {
-      if (error instanceof VoiceVerificationExhausted) throw new Hold("provider", 0, VOICE_VERIFICATION_PAUSE);
+      if (error instanceof VoiceVerificationExhausted) throw new Hold("provider", PROVIDER_RETRY_MS, VOICE_AGAIN, "voice");
       throw error;
     });
     if (chunks.length) chunks.push(Buffer.alloc(Math.round(24_000 * 0.12) * 2));
@@ -1943,6 +1999,11 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
     const i = sc.shots.findIndex((s) => !s.picture && !s.failed);
     if (i >= 0) {
       const shot = sc.shots[i]!;
+      if (leaveOut(row, sc, i)) {
+        sc.shots.splice(i, 1);
+        log(d, `Scene ${sc.n}: one picture less, to stay within your price.`);
+        return true;
+      }
       await pictureShot(sql, row, sc, shot, i);
       return i % 3 === 2 || i === sc.shots.length - 1;
     }
@@ -2004,7 +2065,7 @@ async function pictureShot(sql: Sql, row: BookRow, sc: Scene, shot: Shot, i: num
     shot.move = { ...shot.move, focus: aim.focus, face: aim.face };
   } catch (e) {
     if (e instanceof Hold) throw e;
-    shot.failed = pictureFailed(row, `Scene ${sc.n}, picture ${i + 1} didn't work`, e);
+    shot.failed = pictureFailed(row, `Scene ${sc.n}, picture ${i + 1} didn't work`, e, true);
   }
 }
 
@@ -2049,15 +2110,16 @@ async function moveShots(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
       const unsure = asked.sent === true;
       if (unsure || ["refused", "invalid_input", "bad_picture", "no_first_frame"].includes(asked.code)) {
         fail(s, asked.error, unsure);
+        if (unsure) d.clipsLost = (d.clipsLost ?? 0) + 1;
         await mergeAndSave(sql, row);
-        if (unsure && ++lost >= 2) throw new Hold("provider", 0, VIDEO_PAUSE);
+        if (unsure && ++lost >= 2) throw d.clipsLost! < 4 ? new Hold("provider", REFUSED_RETRY_MS, VIDEO_WAIT, "video") : new Hold("provider", 0, VIDEO_PAUSE);
         continue;
       }
       // Busy, out of reach or out of credit: wait and try again rather than hand over less than was picked.
       d.spend.clipSeconds -= seconds;
       delete s.clip;
       await mergeAndSave(sql, row);
-      throw new Hold("provider", REFUSED_RETRY_MS, `${asked.error} I'll try again by myself in 10 minutes.`);
+      throw new Hold("provider", REFUSED_RETRY_MS, `${asked.error} I'll try again by myself in 10 minutes.`, "video");
     }
     d.spend.clipSeconds += asked.seconds - seconds;
     s.clip = { of: s.picture.assetId, seconds: asked.seconds, job: asked.providerId };
@@ -2092,7 +2154,8 @@ async function sceneMusic(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
   const d = row.data;
   const prices = priceTable();
   const seconds = Math.max(10, Math.min(300, Math.round((sc.seconds ?? 30) + 3)));
-  if (!canSpend(budgetOf(row), (seconds / 60) * prices.musicPerMinute)) {
+  // The words and voices of what is still to come keep their money.
+  if (!canSpend(budgetOf(row), (seconds / 60) * prices.musicPerMinute + (row.budget_cents == null ? 0 : roomLeft(row).words))) {
     log(d, `Scene ${sc.n} has no music: the budget is too close to its end.`);
     return;
   }

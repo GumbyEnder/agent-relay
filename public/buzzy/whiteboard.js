@@ -6699,9 +6699,11 @@
             });
           }
           // Finished: the film goes into the Library, made by this page (videobook.js keep), once for each version.
-          if (j.book.status === "done" && !j.book.film && !document.hidden && window.BeeZillaVideoBook.keep && !hold.filmTried) {
+          if (j.book.status === "done" && !j.book.film && window.BeeZillaVideoBook && window.BeeZillaVideoBook.keep && !hold.filmTried) {
             hold.filmTried = true;
-            window.BeeZillaVideoBook.load("/api/buzzy/video-books/" + encodeURIComponent(c.book) + "/timeline").then(function (t) { return window.BeeZillaVideoBook.keep(j.book, t); }).catch(function () { /* the book's own page tries again */ });
+            window.BeeZillaVideoBook.load("/api/buzzy/video-books/" + encodeURIComponent(c.book) + "/timeline").then(function (t) { return window.BeeZillaVideoBook.keep(j.book, t); }).then(function (how) {
+              if (how === "kept" && !gone) say(j.book.format === "audiobook" ? "Your finished audiobook is in your Library." : "Your finished video is in your Library, under Videos.", 9000);
+            }).catch(function () { /* the Library and the book's own page try again */ });
           }
           if (!was || was.status !== j.book.status || was.heldFor !== j.book.heldFor || was.format !== j.book.format) {
             changed = true;

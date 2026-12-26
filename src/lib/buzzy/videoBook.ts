@@ -700,8 +700,6 @@ export interface BookData {
   /** Persisted across worker retries/restarts; absent on older rows. */
   /** Consecutive unsuccessful image attempts; only a good picture or explicit resume clears them. */
   pictureFailures?: number;
-  /** Those were refusals that cost nothing: BeeZilla tries again by itself. */
-  pictureWaits?: boolean;
   /** Pictures made a second time because the first had a clear mistake (at most a quarter of them). */
   remade?: number;
   /** New books stop after PREVIEW_SCENES scenes until the person has seen some and says go on
@@ -714,7 +712,11 @@ export interface BookData {
    * scene's quote walk starts from it, so a quote that crosses a scene boundary keeps its voice.
    * Null when the last scene ended closed; absent on older rows. */
   quoteCarry?: QuoteCarry | null;
-  providerFailure?: { stage: string; maker: "writing" | "pictures" | "voice" | "music" | "video"; count: number };
+  providerFailure?: { stage: string; maker: "writing" | "pictures" | "voice" | "music" | "video"; count: number;
+    /** How many of those tries were paid for and gave nothing. */
+    charged?: number };
+  /** Pieces of real video that were sent and never came back: they may have been paid for. */
+  clipsLost?: number;
 }
 
 export const NARRATOR = "narrator";

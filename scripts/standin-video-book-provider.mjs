@@ -251,6 +251,7 @@ function sendJson(res, status, body) {
 
 let clipCount = 0;
 let refusals = 0;   // POST /refuse-pictures {"n": 3}: the next pictures are turned away with 402
+let unusable = { after: 0, n: 0 };   // POST /unusable-pictures {"after": 1, "n": 2}: then two scene pictures come back as words, no picture
 const clipAsked = new Map();
 const server = createServer((req, res) => {
   let raw = "";
@@ -264,6 +265,7 @@ const server = createServer((req, res) => {
     let body = {};
     try { body = raw ? JSON.parse(raw) : {}; } catch { body = {}; }
     if (req.method === "POST" && /\/refuse-pictures$/.test(url)) { refusals = Number(body.n) || 0; return sendJson(res, 200, { ok: true }); }
+    if (req.method === "POST" && /\/unusable-pictures$/.test(url)) { unusable = { after: Number(body.after) || 0, n: Number(body.n) || 0 }; return sendJson(res, 200, { ok: true }); }
     if (refusals > 0 && req.method === "POST" && Array.isArray(body.modalities) && body.modalities.includes("image")) { refusals--; note({ kind: "refused-image" }); return sendJson(res, 402, { error: { message: "no credit" } }); }
     // The maker of real video (clip.ts, the openrouter shape): a job, ready when it is asked about a second time.
     const clip = /\/videos(?:\/([\w-]+)(\/content)?)?$/.exec(url);
@@ -292,6 +294,7 @@ const server = createServer((req, res) => {
         const prompt = msgs.map(textOf).join(" ");
         const sheetFor = (/^(?:Character|Reference) sheet for ([^,.\n]+)/.exec(prompt.trim()) || [])[1] || "";
         note({ kind: "image", n: pictureCount, refs, imageConfig: body.image_config || null, sheet: Boolean(sheetFor), sheetFor, scene: (/Scene: ([^.\n]+)/.exec(prompt) || [])[1] || "", prompt: prompt.slice(0, 300) });
+        if (!sheetFor && unusable.n > 0 && unusable.after-- <= 0) { unusable.n--; return sendJson(res, 200, { choices: [{ message: { role: "assistant", content: "I can't draw that." }, finish_reason: "stop" }] }); }
         const imageNumber = pictureCount;
         if (LARGE_PICTURE_PROBE) await new Promise(resolve => setTimeout(resolve, 20_000));
         return sendJson(res, 200, { choices: [{ message: { role: "assistant", content: "",

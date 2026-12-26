@@ -37,7 +37,7 @@ const base = `http://127.0.0.1:${port}`;
 Object.assign(process.env, {
   BZ_CHAT_BASE_URL: `${base}/v1`, BZ_CHAT_KEY: "standin", BZ_CHAT_MODEL: "stand-in", BZ_EXTRACT_MODEL: "stand-in",
   BZ_VISION_MODEL: "stand-in-eyes", BZ_IMAGE_MODEL: "stand-in-image", BZ_VOICE_MODEL: "stand-in-voice",
-  BZ_MUSIC_VIA_GATEWAY: base, BZ_DEFAULT_PLAN: "pro", BZ_VB_REFUSED_RETRY_MS: "150",
+  BZ_MUSIC_VIA_GATEWAY: base, BZ_DEFAULT_PLAN: "pro", BZ_VB_REFUSED_RETRY_MS: "150", BZ_VB_CLOCK_MS: "100",
 });
 for (const k of ["DATABASE_URL", "BRAVE_API_KEY", "BZ_VB_VOICES", "BZ_VB_STARTER_BUDGET", "BZ_CLIP_KEY", "BZ_CLIP_BASE_URL"]) delete process.env[k];
 const nativeFetch = globalThis.fetch;
@@ -204,24 +204,48 @@ console.log("the full video:");
 
 // Owner, 26 December 2026: "u must let it do ALL of it 1 take".
 console.log("one take:");
+/** Wait for a book to end and touch nothing: no page is open and nobody says "keep going". */
+const watch = async (id: string, seconds = 90) => {
+  const until = Date.now() + seconds * 1000;
+  for (;;) {
+    const row = (await job.getBook(sql, id))!;
+    if (["done", "failed", "stopped"].includes(row.status) || Date.now() > until || (row.status === "held" && !row.resume_at)) return row;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+};
 {
   const s = "sess_vb_price_long", order = await say("Make me a video book on the end of the Roman Republic, 6 minutes", s);
-  const go = await say(order.result!.choice!.options[0]!.send, s);
   // The picture company turns the first pictures away: nobody says "keep going".
   await nativeFetch(`${base}/refuse-pictures`, { method: "POST", body: JSON.stringify({ n: 3 }) });
-  let waited = "";
-  for (let i = 0; i < 400; i++) {
-    await job.settled(go.row!.id);
-    const row = (await job.getBook(sql, go.row!.id))!;
-    if (row.status === "held" && !waited) waited = job.statusLine(row);
-    if (row.status === "done" || row.status === "failed") break;
-    await new Promise((r) => setTimeout(r, 60));
-    await job.resumeBooks(sql, userId);
-  }
-  const long = (await job.getBook(sql, go.row!.id))!;
+  const go = await say(order.result!.choice!.options[0]!.send, s), long = await watch(go.row!.id);
   ok("a longer book is made to its end after one pick, with no stop after three scenes", long.status === "done" && long.data.scenes.length > 3 && long.data.scenes.every((x) => x.state === "done") && !long.data.previewFirst, { status: long.status, held: long.held_for, scenes: long.data.scenes.map((x) => x.state), log: long.data.log.slice(-3) });
-  ok("refused pictures are tried again by itself, and say so", calls().some((c) => c.kind === "refused-image") && /try again by myself/.test(waited), waited);
+  ok("refused pictures are tried again by itself with no page open, and it says so", calls().some((c) => c.kind === "refused-image") && long.data.log.some((l) => /picture maker.*try again by myself/.test(l.text)), long.data.log.slice(0, 8));
   ok("…and it stayed under the price that was picked", VB.spentDollars(long.data.spend) <= long.budget_cents! / 100, [VB.spentDollars(long.data.spend), long.budget_cents]);
+
+  // The same words again with less money than their pictures cost: a set text can't be made shorter.
+  const voices = VB.buildTimeline(long.id, long.data).voice.length;
+  const again = async (share: number) => {
+    const data = structuredClone(long.data);
+    for (const x of data.scenes) { x.state = "voiced"; x.shots = []; }
+    data.spend = VB.emptySpend();
+    data.log = [];
+    const need = data.scenes.reduce((n, x) => n + VB.shotsFromBeats(x).length, 0), cents = Math.ceil(need * share * 14.1);
+    await sql`UPDATE buzzy_video_books SET data = ${JSON.stringify(data)}::jsonb, status = 'running', budget_cents = ${cents}, lease_until = NULL WHERE id = ${long.id}`;
+    const row = await watch(long.id), timeline = VB.buildTimeline(row.id, row.data);
+    return { row, need, cents, timeline, made: row.data.scenes.reduce((n, x) => n + x.shots.filter((y) => y.picture).length, 0) };
+  };
+  const tight = await again(0.8);
+  ok(`a plan over its price is made whole, with ${tight.made} of ${tight.need} pictures, and never stops for money`, tight.row.status === "done" && tight.timeline.complete && tight.timeline.voice.length === voices && tight.made < tight.need && tight.made >= Math.floor(tight.need * 0.7) && VB.spentDollars(tight.row.data.spend) * 100 <= tight.cents, { status: tight.row.status, held: tight.row.held_for, made: tight.made, need: tight.need, cents: tight.cents, spent: VB.spentDollars(tight.row.data.spend), log: tight.row.data.log.slice(-4) });
+  ok("a picture that is left out is covered by the one before it, never two in a row", tight.timeline.shots.every((x, i, all) => i === all.length - 1 || x.end >= all[i + 1]!.start) && !tight.row.data.scenes.some((x) => x.shots.length && !x.shots[0]!.picture), tight.timeline.shots.map((x) => [x.scene, x.start, x.end]));
+  const poor = await again(0.3);
+  ok("far too little money still asks before it makes a poor book", poor.row.status === "held" && poor.row.held_for === "budget", [poor.row.status, poor.row.held_for, poor.made]);
+}
+{
+  const s = "sess_vb_price_unusable", order = await say("Make me an audiobook about Dora and her kite", s);
+  await nativeFetch(`${base}/unusable-pictures`, { method: "POST", body: JSON.stringify({ after: 1, n: 2 }) });
+  const go = await say(order.result!.choice!.options[0]!.send, s), row = await watch(go.row!.id);
+  const shots = row.data.scenes.flatMap((x) => x.shots), timeline = VB.buildTimeline(row.id, row.data);
+  ok("one picture the maker won't draw doesn't stop the book: the one before it stays up", row.status === "done" && shots.filter((x) => x.failed && !x.picture).length === 1 && timeline.shots.length === shots.length - 1 && timeline.shots.every((x, i, all) => i === all.length - 1 || x.end >= all[i + 1]!.start) && VB.spentDollars(row.data.spend) <= row.budget_cents! / 100, { status: row.status, held: row.held_for, shots: shots.map((x) => Boolean(x.picture)), log: row.data.log.slice(-5) });
 }
 
 // "why 0 videos in my beezilla history then?": the page puts the finished film in the Library and the book remembers it.
