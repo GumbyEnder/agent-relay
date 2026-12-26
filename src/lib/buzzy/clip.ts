@@ -96,6 +96,8 @@ export interface ClipAsk {
   seconds?: number;
   /** The first frame: a picture as a data: URL (a Library picture, read server-side). */
   firstFrame?: string;
+  /** False: no sound of its own (a book has its own voices and music). */
+  audio?: boolean;
 }
 
 export interface ClipStarted {
@@ -267,7 +269,7 @@ export function clipBody(
   const seconds = snapSeconds(Number(ask.seconds ?? (Number(env("BZ_CLIP_SECONDS")) || 8)), caps.durations);
   const aspect = pickAspect(ask.aspect, caps.aspects);
   const prompt = clipPrompt(ask.scene, { fromPicture: Boolean(ask.firstFrame) });
-  const audio = env("BZ_CLIP_AUDIO") !== "0";
+  const audio = ask.audio !== false && env("BZ_CLIP_AUDIO") !== "0";
   if (api === "openrouter") {
     const body: Record<string, unknown> = { model, prompt, duration: seconds, aspect_ratio: aspect, generate_audio: audio };
     const res = env("BZ_CLIP_RESOLUTION") || "720p";

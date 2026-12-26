@@ -38,7 +38,8 @@
         var iw = img.naturalWidth || img.videoWidth || img.width, ih = img.naturalHeight || img.videoHeight || img.height;
         if (iw && ih) {
           // The camera moves for as long as the picture is up, the fade into the next one too: it never waits.
-          var c = window.BeeZillaMotion.cropAt(s.move, clamp((time - s.start) / Math.max(0.001, end - s.start), 0, 1), iw, ih, w, h);
+          // A piece of real video makes its own move: it is shown as it is.
+          var c = isFilm(img) ? window.BeeZillaMotion.coverRect(iw, ih, w, h) : window.BeeZillaMotion.cropAt(s.move, clamp((time - s.start) / Math.max(0.001, end - s.start), 0, 1), iw, ih, w, h);
           if (!painted) ctx.globalAlpha = 1;
           ctx.drawImage(img, c.x, c.y, c.w, c.h, 0, 0, w, h);
           painted = true;
@@ -67,7 +68,39 @@
     }
     ctx.restore();
   }
+  // A full video: a shot has a short piece of real video that starts from its picture (shot.clip).
+  function isFilm(img) { return !!img && img.tagName === "VIDEO"; }
+  function until(el, name, signal, ms) {
+    return new Promise(function (done, fail) {
+      var timer = setTimeout(function () { end(new Error("The video took too long to load.")); }, ms);
+      function end(e) { clearTimeout(timer); el.removeEventListener(name, good); el.removeEventListener("error", bad); if (signal) signal.removeEventListener("abort", stop); if (e) fail(e); else done(); }
+      function good() { end(); } function bad() { end(new Error("The video could not be read.")); } function stop() { end(new DOMException("Export stopped.", "AbortError")); }
+      el.addEventListener(name, good); el.addEventListener("error", bad); if (signal) signal.addEventListener("abort", stop);
+    });
+  }
+  async function film(s, signal) {
+    var r = await fetch(s.clip.url, { credentials: "same-origin", signal: signal });
+    if (!r.ok) throw new Error("Video could not be loaded.");
+    var url = URL.createObjectURL(await r.blob()), v = document.createElement("video");
+    v.muted = true; v.playsInline = true; v.preload = "auto";
+    v.close = function () { v.pause(); v.removeAttribute("src"); v.load(); URL.revokeObjectURL(url); };
+    var ready = until(v, "loadeddata", signal, 20000);
+    v.src = url;
+    try { await ready; } catch (e) { v.close(); throw e; }
+    return v;
+  }
+  // Where in its video a shot is at this moment. A video shorter than the shot runs a little slower, so it lasts to the end of the fade.
+  function filmAt(v, s, time, last) {
+    var up = Math.max(0.1, s.end - s.start + (last ? 0 : Number(s.fade) || 0)), long = v.duration || s.clip.seconds || up, rate = Math.min(1, long / up);
+    return { rate: rate, at: clamp((time - s.start) * rate, 0, Math.max(0, long - 0.04)), shown: time >= s.start && time < s.start + up };
+  }
+  async function seekFilm(v, at, signal) {
+    if (Math.abs(v.currentTime - at) < 0.002 && !v.seeking) return;
+    var there = until(v, "seeked", signal, 8000); v.currentTime = at; await there;
+  }
   async function picture(s, signal) {
+    // Without its video a shot still has its picture.
+    if (s.clip && s.clip.url) { try { return await film(s, signal); } catch (_) { abort(signal); } }
     var r = await fetch(s.url, { credentials: "same-origin", signal: signal });
     if (!r.ok) throw new Error("Picture could not be loaded.");
     return createImageBitmap(await r.blob());
@@ -291,6 +324,7 @@
           var shot = shots[j], end = shot.end + (j === shots.length - 1 ? 0 : (shot.fade || 0));
           if (shot.start <= time + 1 / fps && end > time && !attempted[shot.id]) { attempted[shot.id] = true; try { images[shot.id] = await picture(shot, signal); } catch (e) { abort(signal); } }
           if (end <= time && images[shot.id]) { images[shot.id].close(); delete images[shot.id]; }
+          if (isFilm(images[shot.id])) { var spot = filmAt(images[shot.id], shot, time, j === shots.length - 1); if (spot.shown) await seekFilm(images[shot.id], spot.at, signal); }
         }
         drawFrame(ctx, t, images, time, vc.width, vc.height, { captions: false });
         var frame = new VideoFrame(canvas, { timestamp: Math.round(time * 1000000), duration: Math.round(1000000 / fps) });
@@ -345,8 +379,19 @@
     function notify() { if (options.onState) options.onState({ playing: playing, time: now(), loading: loading, error: error }); }
     function fmt(n) { n = Math.floor(Math.max(0, n)); return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0"); }
     function stopSources() { sources.forEach(function (s) { try { s.stop(); } catch (_) { /* not available here */ } }); sources = []; }
+    // Real video runs along with the sound while it plays, and stands at the right moment when it doesn't.
+    function films(time) {
+      (timeline.shots || []).forEach(function (s, i) {
+        var v = images[s.id]; if (!isFilm(v)) return;
+        var spot = filmAt(v, s, time, i === timeline.shots.length - 1);
+        if (!spot.shown || !playing) { if (!v.paused) v.pause(); if (spot.shown && !v.seeking && Math.abs(v.currentTime - spot.at) > 0.05) v.currentTime = spot.at; return; }
+        if (v.paused) { v.playbackRate = spot.rate; v.currentTime = spot.at; var p = v.play(); if (p && p.catch) p.catch(function () { /* the next frame tries again */ }); }
+        else if (!v.seeking && Math.abs(v.currentTime - spot.at) > 0.3) v.currentTime = spot.at;
+      });
+    }
     function render() {
       if (!timeline || destroyed) return; var time = now(), end = duration(timeline);
+      films(time);
       drawFrame(canvas.getContext("2d"), timeline, images, time === end && end ? Math.max(0, end - 0.00001) : time, canvas.width, canvas.height, { captions: cc });
       clock.textContent = fmt(time) + " / " + fmt(end); if (scrub) { scrub.max = String(end); scrub.value = String(time); }
       playButton.textContent = playing ? "Pause" : audioOnly ? "Listen" : "Play"; if (ccButton) { ccButton.setAttribute("aria-pressed", String(cc)); ccButton.textContent = cc ? "CC on" : "CC off"; }
@@ -362,7 +407,7 @@
       Object.keys(wanted).forEach(function (id) {
         if (images[id] || pending[id] || failed[id]) return;
         var shot = wanted[id]; pending[id] = picture(shot).then(function (img) {
-          delete pending[id]; if (destroyed || !timeline || (timeline.shots || []).indexOf(shot) < 0 || shot.end + (shot.fade || 0) < now() - 10 || shot.start > now() + 40) img.close(); else images[id] = img;
+          delete pending[id]; if (destroyed || !timeline || (timeline.shots || []).indexOf(shot) < 0 || shot.end + (shot.fade || 0) < now() - 10 || shot.start > now() + 40) img.close(); else { images[id] = img; if (isFilm(img)) img.addEventListener("seeked", function () { if (!playing) render(); }); }
           render();
         }).catch(function () { delete pending[id]; failed[id] = true; render(); });
       });

@@ -1,0 +1,167 @@
+/**
+ * The price comes first.
+ *
+ * Owner, 26 December 2026: "Remember, it's got to be properly priced before it's committed to", "priced on
+ * user end so they get the this costs $2 or we can do it with full video for $7".
+ *
+ * What this pins: an order without an amount is answered with every way to make the book and the most each
+ * can cost; nothing is asked of any maker before one is picked; what is picked is made in that way and never
+ * costs more than its price; a question, a wish or a no spends nothing; an order that names an amount starts.
+ *
+ * Run: npx tsx scripts/test-video-book-price.ts   (about 15 seconds; every model is a stand-in)
+ */
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+let failures = 0;
+function ok(label: string, cond: boolean, extra?: unknown) {
+  if (cond) console.log(`  ok   ${label}`);
+  else {
+    failures += 1;
+    console.error(`  FAIL ${label}${extra === undefined ? "" : ` — ${JSON.stringify(extra).slice(0, 700)}`}`);
+  }
+}
+
+const port = await new Promise<number>((resolve) => {
+  const s = createServer();
+  s.listen(0, "127.0.0.1", () => { const p = (s.address() as { port: number }).port; s.close(() => resolve(p)); });
+});
+const LOG = join(mkdtempSync(join(tmpdir(), "vb-price-")), "standin.jsonl");
+const standin = spawn(process.execPath, ["scripts/standin-video-book-provider.mjs", "--port", String(port), "--log", LOG], { stdio: ["ignore", "pipe", "inherit"] });
+await new Promise<void>((resolve) => standin.stdout!.once("data", () => resolve()));
+process.on("exit", () => standin.kill());
+const base = `http://127.0.0.1:${port}`;
+Object.assign(process.env, {
+  BZ_CHAT_BASE_URL: `${base}/v1`, BZ_CHAT_KEY: "standin", BZ_CHAT_MODEL: "stand-in", BZ_EXTRACT_MODEL: "stand-in",
+  BZ_VISION_MODEL: "stand-in-eyes", BZ_IMAGE_MODEL: "stand-in-image", BZ_VOICE_MODEL: "stand-in-voice",
+  BZ_MUSIC_VIA_GATEWAY: base, BZ_DEFAULT_PLAN: "pro",
+});
+for (const k of ["DATABASE_URL", "BRAVE_API_KEY", "BZ_VB_VOICES", "BZ_VB_STARTER_BUDGET", "BZ_CLIP_KEY", "BZ_CLIP_BASE_URL"]) delete process.env[k];
+const nativeFetch = globalThis.fetch;
+globalThis.fetch = (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (url.origin === base || url.protocol === "data:") return nativeFetch(input, init);
+  throw new Error(`Blocked non-fixture URL in the offline price suite: ${url.origin}`);
+};
+
+const VB = await import("../src/lib/buzzy/videoBook");
+
+console.log("the prices a person is told:");
+{
+  const est = VB.estimateFormats({ minutes: 50 / 60, characters: 3, objects: 0, fixedLength: true }, VB.DEFAULT_PRICES);
+  const three = VB.bookOffers(est, { pictures: true, canMove: true, wants: null });
+  ok(`Ruth 1:14–18: ${VB.offerLine(three)}`, three.map((w) => w.format).join() === "videobook,movie,audiobook" && three[0]!.dollars < three[1]!.dollars && three[2]!.dollars < three[0]!.dollars, three);
+  ok("each price has room for a picture that is made again, and is a round amount", three.every((w) => w.dollars >= est.find((e) => e.format === w.format)!.dollars * 1.2 - 0.001 && Number.isInteger(w.dollars * 2)), three);
+  ok("no full video is offered where it can't be made, no pictures where there are none", VB.bookOffers(est, { pictures: true, canMove: false, wants: "movie" }).map((w) => w.format).join() === "videobook,audiobook" && VB.bookOffers(est, { pictures: false, canMove: true, wants: null }).map((w) => w.format).join() === "audiobook");
+  ok("asked for sound only, sound only is offered", VB.bookOffers(est, { pictures: true, canMove: true, wants: "audiobook" }).length === 1);
+  const [pictures, movie, sound] = three as [typeof three[0], typeof three[0], typeof three[0]];
+  const pick = (words: string, amount: number | null = null) => { const p = VB.pickOffer(words, three, amount); return p === "no" ? "no" : p ? `${p.format} ${p.dollars}` : null; };
+  const said: Array<[string, number | null, string | null]> = [
+    [`Make it with pictures for $${pictures!.dollars}.`, pictures!.dollars, `videobook ${pictures!.dollars}`],
+    [`Make it as a full video for $${movie!.dollars}.`, movie!.dollars, `movie ${movie!.dollars}`],
+    [`Make it as sound only for $${sound!.dollars}.`, sound!.dollars, `audiobook ${sound!.dollars}`],
+    ["the full video please", null, `movie ${movie!.dollars}`], ["with pictures", null, `videobook ${pictures!.dollars}`], ["just the audio", null, `audiobook ${sound!.dollars}`],
+    ["yes", null, `videobook ${pictures!.dollars}`], ["Ok, go ahead", null, `videobook ${pictures!.dollars}`], ["Yes please, make it now!", null, `videobook ${pictures!.dollars}`], ["make it 3 minutes", null, null], ["yes but make it longer", null, null], ["the second one", null, `movie ${movie!.dollars}`],
+    [`the $${movie!.dollars} one`, movie!.dollars, `movie ${movie!.dollars}`], ["$20", 20, "movie 20"], [`$${pictures!.dollars}`, pictures!.dollars, `videobook ${pictures!.dollars}`],
+    ["no thanks", null, "no"], ["Not now", null, "no"], ["cancel", null, "no"],
+    ["What does the full video look like?", null, null], ["Why is it $7?", 7, null], ["it's for my grandchildren", null, null], ["make Dora's coat blue", null, null], ["$0.10", 0.1, null],
+  ];
+  const wrong = said.filter(([w, a, want]) => pick(w, a) !== want).map(([w, a]) => [w, pick(w, a)]);
+  ok(`${said.length} answers to a price: picks, prices, yes, no, and what is none of them`, wrong.length === 0, wrong);
+}
+
+console.log("nothing is made before one is picked:");
+const job = await import("../src/lib/buzzy/videoBookJob");
+const { bookTurnKind, runBookTurn } = await import("../src/lib/buzzy/videoBookTurn");
+const { getSql } = await import("../src/lib/db");
+const sql = await getSql();
+const userId = "vb-price-user";
+const calls = () => (existsSync(LOG) ? readFileSync(LOG, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>) : []);
+const paid = () => calls().filter((c) => c.kind === "image" || c.kind === "audio" || c.kind === "music").length;
+const say = async (message: string, sessionId: string) => {
+  const turn = await bookTurnKind({ userId, sessionId, message, clipAsked: false, classifyEdit: async () => true });
+  const result = turn ? await runBookTurn({ userId, sessionId, message, turn, lockdown: false }) : null;
+  const row = await job.bookInSession(sql, userId, sessionId);
+  return { turn, result, row };
+};
+{
+  const s = "sess_vb_price", order = await say("Make me an audiobook about Dora and her kite", s);
+  const options = order.result?.choice?.options ?? [];
+  ok("the reply names each way and its price, and that nothing is made yet", /With pictures[^\n]*: \$\d/.test(order.result?.replyText ?? "") && /Sound only[^\n]*: \$\d/.test(order.result?.replyText ?? "") && /Nothing is made before you pick one/.test(order.result?.replyText ?? ""), order.result?.replyText);
+  ok("…with a button for each", options.length === 2 && options.every((o) => /\$\d/.test(o.label) && /^Make it .* for \$\d/.test(o.send)), options);
+  ok("the book waits: no maker was asked for anything, and it is not in the list of books", order.row?.status === "held" && Boolean(order.row.data.offer) && paid() === 0 && (await job.listBooks(sql, userId)).length === 0 && !order.result?.videoBook, [order.row?.status, paid()]);
+  await job.resumeBooks(sql);
+  const question = await say("What would it look like with pictures?", s), asked = await say("Is my audiobook finished?", s);
+  ok("a question starts nothing; the prices stay", question.row?.status === "held" && asked.row?.status === "held" && Boolean(asked.row.data.offer) && paid() === 0 && (question.result?.choice?.options.length ?? 0) === 2, [question.turn?.kind, asked.result?.replyText]);
+  const longer = await say("make it 3 minutes", s);
+  ok("a new length gives new prices, still unspent", longer.row?.status === "held" && longer.row.data.offer!.ways[0]!.dollars > order.row!.data.offer!.ways[0]!.dollars && /new/.test(longer.result?.replyText ?? "") && paid() === 0, [longer.row?.data.offer?.ways, longer.result?.replyText]);
+  const no = await say("no thanks", s);
+  ok("a no ends it, and nothing was spent", no.row?.status === "stopped" && /won't make it/.test(no.result?.replyText ?? "") && paid() === 0, no.result?.replyText);
+  const again = await say("Make me an audiobook about Dora and her kite", s);
+  ok("asked again, there is one price open, not two", (await sql`SELECT id FROM buzzy_video_books WHERE user_id = ${userId}`).length === 1 && again.row?.status === "held", again.row?.status);
+  const price = again.row!.data.offer!.ways[0]!.dollars;
+  const go = await say(options.length ? again.result!.choice!.options[0]!.send : "yes", s);
+  ok("a pick starts it, and the reply says how and for how much at most", /with pictures now\. It costs \$[\d.]+ at most/.test(go.result?.replyText ?? "") && go.result?.videoBook?.started === true, go.result?.replyText);
+  await job.settled(go.row!.id);
+  const done = (await job.getBook(sql, go.row!.id))!;
+  ok("it is made whole, in that way, and never costs more than its price", done.status === "done" && done.data.brief.format === "videobook" && done.budget_cents === Math.round(price * 100) && VB.spentDollars(done.data.spend) <= price && !done.data.offer, { status: done.status, held: done.held_for, price, spent: VB.spentDollars(done.data.spend), log: done.data.log.slice(-3) });
+}
+{
+  const before = paid();
+  const named = await say("Make me an audiobook about Dora and her kite for $4", "sess_vb_price_named");
+  ok("an order that names an amount is priced already: it starts, with that ceiling", named.row?.budget_cents === 400 && !named.row.data.offer && named.result?.videoBook?.started === true, [named.row?.status, named.row?.budget_cents]);
+  await job.settled(named.row!.id);
+  ok("…and makes it", paid() > before && (await job.getBook(sql, named.row!.id))!.status === "done");
+  const story = await say("Make me an audiobook about a boy who finds $20", "sess_vb_price_story");
+  ok("an amount in the story is no budget: the price comes first", story.row?.status === "held" && Boolean(story.row.data.offer), [story.row?.status, story.row?.budget_cents]);
+}
+
+// "or we can do it with full video for $7": where a maker of real video is switched on.
+console.log("the full video:");
+{
+  Object.assign(process.env, { BZ_CLIP_KEY: "standin", BZ_CLIP_BASE_URL: `${base}/v1`, BZ_CLIP_API: "openrouter", BZ_VB_CLIP_POLL_MS: "40" });
+  const s = "sess_vb_price_movie", order = await say("Make me an audiobook about Dora and her kite", s), ways = order.row!.data.offer!.ways;
+  ok(`three ways: ${VB.offerLine(ways)}`, ways.map((w) => w.format).join() === "videobook,movie,audiobook" && /As a full video[^\n]*: \$\d/.test(order.result?.replyText ?? ""), order.result?.replyText);
+  const clips = () => calls().filter((c) => c.kind === "clip" && !c.refused);
+  const words = order.result!.choice!.options.find((o) => /Full video/.test(o.label))!.send;
+  // The words name a video, so the maker of single clips would take them too: they belong to the open price.
+  const turn = await bookTurnKind({ userId, sessionId: s, message: words, clipAsked: true, classifyEdit: async () => false });
+  ok("its button's words go to the book, not to the maker of single clips", turn?.kind === "note" && turn.row.id === order.row!.id, [words, turn?.kind]);
+  await runBookTurn({ userId, sessionId: s, message: words, turn, lockdown: false });
+  await job.settled(order.row!.id);
+  const film = (await job.getBook(sql, order.row!.id))!, shots = film.data.scenes.flatMap((x) => x.shots), price = ways[1]!.dollars;
+  ok("every picture became a piece of real video", film.status === "done" && film.data.brief.format === "movie" && shots.length >= 4 && shots.every((x) => VB.clipOf(x)?.url), { status: film.status, held: film.held_for, log: film.data.log.slice(-4), clips: shots.map((x) => x.clip) });
+  ok("each starts from its own picture, is wide, silent, and long enough for its time on the screen", clips().length === shots.length && clips().every((c) => c.firstFrame === true && c.aspect === "16:9" && c.audio === false) && shots.every((x) => x.clip!.seconds >= Math.min(8, x.end! - x.start! + VB.CROSSFADE - 0.06)), clips());
+  ok("the maker is told one camera move and closed mouths", clips().every((c) => /camera moves slowly (?:closer|back)/.test(String(c.prompt)) && /mouths stay closed/.test(String(c.prompt))), clips()[0]?.prompt);
+  ok(`it cost ${VB.dollars(VB.spentDollars(film.data.spend))}, never more than the ${VB.dollars(price)} that was picked`, VB.spentDollars(film.data.spend) <= price && film.data.spend.clipSeconds === shots.reduce((n, x) => n + x.clip!.seconds, 0));
+  const tl = VB.buildTimeline(film.id, film.data);
+  ok("the film knows each piece and still has its picture", tl.shots.every((x) => x.clip?.url && x.clip.seconds >= 4 && x.url && x.url !== x.clip.url), tl.shots.map((x) => x.clip));
+  // A restart while the maker works: what was asked for is found again, never paid for twice.
+  const before = clips().length, again = structuredClone(film.data), last = again.scenes[0]!;
+  const spent = again.spend.clipSeconds, half = last.shots.slice(0, 2);
+  for (const [i, x] of half.entries()) x.clip = { of: x.picture!.assetId, seconds: x.clip!.seconds, job: `job-${i + 1}` };
+  last.state = "voiced";
+  await sql`UPDATE buzzy_video_books SET data = ${JSON.stringify(again)}::jsonb, status = 'running', lease_until = NULL WHERE id = ${film.id}`;
+  job.kick(film.id);
+  await job.settled(film.id);
+  const back = (await job.getBook(sql, film.id))!;
+  ok("after a restart the pieces already asked for are fetched, not asked for again", back.status === "done" && clips().length === before && back.data.spend.clipSeconds === spent && back.data.scenes[0]!.shots.every((x) => VB.clipOf(x)?.url), [back.status, clips().length - before]);
+  // The maker won't take one: that picture stays a picture, and its video is not counted.
+  const refused = structuredClone(back.data), one = refused.scenes[0]!.shots[1]!;
+  refused.spend.clipSeconds -= one.clip!.seconds;
+  delete one.clip;
+  one.prompt = `${one.prompt} FAILCLIP`;
+  refused.scenes[0]!.state = "voiced";
+  await sql`UPDATE buzzy_video_books SET data = ${JSON.stringify(refused)}::jsonb, status = 'running', lease_until = NULL WHERE id = ${film.id}`;
+  job.kick(film.id);
+  await job.settled(film.id);
+  const kept = (await job.getBook(sql, film.id))!;
+  ok("a picture the maker won't move stays a picture, unpaid, and the film is finished", kept.status === "done" && Boolean(kept.data.scenes[0]!.shots[1]!.clip?.failed) && !VB.buildTimeline(kept.id, kept.data).shots[1]!.clip && kept.data.spend.clipSeconds === spent - back.data.scenes[0]!.shots[1]!.clip!.seconds, [kept.status, kept.data.scenes[0]!.shots[1]!.clip, kept.data.spend.clipSeconds, spent]);
+}
+
+standin.kill();
+console.log(failures ? `\n${failures} FAILED` : "\nall passed");
+process.exit(failures ? 1 : 0);

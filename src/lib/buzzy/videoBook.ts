@@ -196,6 +196,9 @@ export interface FormatEstimate {
   minutes: number;
 }
 
+/** Clips are made and paid for in whole lengths (4, 6 or 8 seconds): a picture's time on screen takes the longest. */
+export const CLIP_SECONDS = 8;
+
 const FORMAT_ORDER: BookFormat[] = ["audiobook", "videobook", "mixed", "movie"];
 const FORMAT_LABEL: Record<BookFormat, { label: string; what: string }> = {
   audiobook: { label: "Audiobook", what: "voices and music, no pictures" },
@@ -220,14 +223,14 @@ export function estimateFormats(
   const sheets = Math.min(14, Math.max(1, Math.round(spec.characters ?? 3)) + Math.max(0, Math.round(spec.objects ?? 1)));
   const sound = minutes * (prices.voicePerMinute + prices.musicPerMinute) + minutes * prices.planningPerMinute;
   const pictures = (n: number) => n * prices.picture + n * prices.look;
-  const mixedClipSeconds = Math.round(shots * 0.15) * 8;
+  const mixedClipSeconds = Math.round(shots * 0.15) * CLIP_SECONDS;
   const rows: Record<BookFormat, { dollars: number; pictures: number; clipSeconds: number }> = {
     audiobook: { dollars: sound, pictures: 0, clipSeconds: 0 },
     videobook: { dollars: sound + pictures(shots + sheets), pictures: shots + sheets, clipSeconds: 0 },
     mixed: { dollars: sound + pictures(shots + sheets) + mixedClipSeconds * prices.clipPerSecond, pictures: shots + sheets, clipSeconds: mixedClipSeconds },
     // Every shot is still pictured first (the character sheets keep faces the same; the picture is the
     // clip's first frame), then moved.
-    movie: { dollars: sound + pictures(shots + sheets) + seconds * prices.clipPerSecond, pictures: shots + sheets, clipSeconds: seconds },
+    movie: { dollars: sound + pictures(shots + sheets) + shots * CLIP_SECONDS * prices.clipPerSecond, pictures: shots + sheets, clipSeconds: shots * CLIP_SECONDS },
   };
   return FORMAT_ORDER.map((format) => ({
     format,
@@ -301,10 +304,62 @@ export function clampMinutes(m: unknown): number {
  * rest be made, and it is a hard ceiling.
  */
 export function starterBudget(env: Record<string, string | undefined> = process.env): number {
-  // 0 turns the starter off: nothing is made until the person says an amount.
+  // 0, the default since 26 December 2026: the price comes first and nothing is made before the person picks
+  // (owner: "it's got to be properly priced before it's committed to ... so they get the this costs $2 or we
+  // can do it with full video for $7"). A deployment can still set an amount to start on.
   const raw = env.BZ_VB_STARTER_BUDGET;
   const n = raw == null || raw.trim() === "" ? NaN : Number(raw);
-  return Number.isFinite(n) && n >= 0 && n <= 50 ? n : 3;
+  return Number.isFinite(n) && n >= 0 && n <= 50 ? n : 0;
+}
+
+/** A way to make this book, and what it costs at most. */
+export interface BookOffer { format: BookFormat; dollars: number }
+/** The ways put to the person, and what they were priced from (a new length prices them again). */
+export interface OpenOffer { ways: BookOffer[]; characters: number; objects: number; fixedLength: boolean; canMove: boolean }
+
+/** The price a person is told: the estimate with room for a picture that has to be made again. It is the ceiling, never passed. */
+export function quotedPrice(estimate: number): number {
+  const n = Math.max(0.5, estimate * 1.2), step = n < 20 ? 0.5 : n < 100 ? 1 : 5;
+  return round2(Math.ceil(n / step - 1e-9) * step);
+}
+
+/** The ways to make it, the one to go with first: with pictures, as a full video, sound only. */
+export function bookOffers(estimates: FormatEstimate[], opts: { pictures: boolean; canMove: boolean; wants: BookFormat | null }): BookOffer[] {
+  const way = (format: BookFormat): BookOffer => ({ format, dollars: quotedPrice(estimates.find((e) => e.format === format)!.dollars) });
+  if (!opts.pictures || opts.wants === "audiobook") return [way("audiobook")];
+  const ways = [way("videobook"), ...(opts.canMove ? [way("movie")] : []), way("audiobook")];
+  return opts.wants === "movie" && opts.canMove ? [ways[1]!, ways[0]!, ways[2]!] : ways;
+}
+
+export const OFFER_WORDS: Record<BookFormat, { button: string; says: string; as: string }> = {
+  videobook: { button: "With pictures", says: "With pictures, the camera going in and out of the faces", as: "with pictures" },
+  movie: { button: "Full video", says: "As a full video, where the people really move", as: "as a full video" },
+  mixed: { button: "Pictures and some video", says: "With pictures, and the biggest moments as real video", as: "with pictures and some video" },
+  audiobook: { button: "Sound only", says: "Sound only, no pictures", as: "as sound only" },
+};
+
+/**
+ * Which way did they pick? Their own words: the way's name, its price, or a yes (the first way). An amount
+ * alone takes the richest way that fits it. "no": they don't want it. null: they said something else.
+ */
+export function pickOffer(words: string, ways: BookOffer[], amount: number | null): BookOffer | "no" | null {
+  const t = String(words ?? "").replace(/\s+/g, " ").trim(), find = (f: BookFormat) => ways.find((w) => w.format === f) ?? null;
+  if (/^(?:please )?(?:no|nope|not now|never ?mind|forget it|cancel|stop|neither|none)\b.{0,40}$/i.test(t) && !/\b(?:pictures?|video)\b/i.test(t)) return "no";
+  if (!t || t.length > 200 || /\?\s*$/.test(t) && !/^(?:can|could|would|will) you\b/i.test(t)) return null;
+  const priced = amount == null ? null : ways.find((w) => Math.abs(w.dollars - amount) < 0.005) ?? null;
+  const named = soundOnlyAsked(t) ? find("audiobook")
+    : /\b(?:full|real|moving|whole)[\s-]+(?:length\s+)?(?:video|movie|film)\b|\b(?:movie|the video(?: one)?)\b/i.test(t) ? find("movie")
+    : /\bpictures?\b/i.test(t) ? find("videobook")
+    : /\b(?:first|1st)\b/i.test(t) ? ways[0]! : /\b(?:second|2nd)\b/i.test(t) ? ways[1] ?? null : /\b(?:third|3rd|last)\b/i.test(t) ? ways.at(-1)! : null;
+  if (named) return amount != null && amount > named.dollars ? { ...named, dollars: amount } : named;
+  if (priced) return priced;
+  const short = t.split(" ").length <= 8;
+  if (amount != null && short) {
+    const fits = ways.filter((w) => w.format !== "audiobook" && w.dollars <= amount).sort((a, b) => b.dollars - a.dollars)[0] ?? (ways.length === 1 && ways[0]!.dollars <= amount ? ways[0]! : null);
+    return fits && { ...fits, dollars: amount };
+  }
+  // A yes and nothing else: "make it 3 minutes" is a wish.
+  return short && /^(?:(?:yes|yeah|yep|yup|ok(?:ay)?|sure|please|go ahead|go for it|go on|go|keep going|do it|make it|start(?: it)?|sounds good|perfect|great|good|let['’]?s (?:do it|go)|now|then|thanks|thank you)(?:[\s,.!]+|$))+$/i.test(t) ? ways[0]! : null;
 }
 
 export interface SpendLine { pictures: number; looks: number; voiceSeconds: number; musicSeconds: number; clipSeconds: number; searches: number; planningCalls: number }
@@ -343,8 +398,14 @@ export interface BudgetView {
   held: boolean;
 }
 
-export function budgetView(budget: number | null, spend: SpendLine, prices: PriceTable = priceTable(), env = process.env): BudgetView {
-  const ceiling = budget != null && budget > 0 ? budget : starterBudget(env);
+/** "with pictures $2.50, as a full video $6.50 or as sound only $0.50" */
+export function offerLine(ways: BookOffer[]): string {
+  const each = ways.map((w) => `${OFFER_WORDS[w.format].as} ${dollars(w.dollars)}`);
+  return each.length < 2 ? each.join("") : `${each.slice(0, -1).join(", ")} or ${each.at(-1)}`;
+}
+
+export function budgetView(budget: number | null, spend: SpendLine, prices: PriceTable = priceTable(), env = process.env, starter = starterBudget(env)): BudgetView {
+  const ceiling = budget != null && budget > 0 ? budget : starter;
   const charged = committedDollars(spend, prices);
   const spent = round2(charged);
   const left = Math.max(0, ceiling - charged);
@@ -490,6 +551,26 @@ export interface Shot {
   end?: number;
   picture?: MadeFile & { w?: number; h?: number };
   failed?: string;
+  /** The picture as a short piece of real video (a full video): asked for (`job`), made (`url`) or not (`failed`). */
+  clip?: { of: number; seconds: number; job?: string; assetId?: number; url?: string; failed?: string };
+}
+
+/** The clip of the picture that is there now: a picture made again needs a clip of its own. */
+export function clipOf(s: Shot): NonNullable<Shot["clip"]> | null {
+  return s.clip && s.picture && s.clip.of === s.picture.assetId ? s.clip : null;
+}
+
+/** The shortest length the video maker makes that covers a picture's time on screen; the longest when none does. */
+export function clipLength(onScreen: number, lengths = [4, 6, 8]): number {
+  return [...lengths].sort((a, b) => a - b).find((n) => n >= onScreen - 0.05) ?? Math.max(...lengths);
+}
+
+/** What the video maker is asked for: the picture comes alive, the camera makes its one move, nobody mouths words. */
+export function clipWords(shot: Shot, move: "push" | "pull"): string {
+  const onto = shot.focusWords ? ` ${move === "push" ? "toward" : "from"} ${shot.focusWords}` : "";
+  return `${shot.prompt.replace(/[.\s]+$/, "")}. Small, natural movements: people breathe, blink and shift, cloth and hair stir in the air. ` +
+    `The camera ${move === "push" ? "moves slowly closer" : "moves slowly back"}${onto}, one smooth movement at one pace that never stops. One continuous shot, no cut. ` +
+    "Nobody speaks, mouths stay closed. Faces, clothes and the place stay exactly as they are in the picture";
 }
 
 export type SceneState = "planned" | "written" | "voiced" | "pictured" | "done";
@@ -565,6 +646,10 @@ export interface BookData {
   musicOff?: boolean;
   research: { notes: string[]; sources: string[]; searches: number };
   spend: SpendLine;
+  /** The ways it was offered and their prices: nothing is made until the person picks one. Gone once they did. */
+  offer?: OpenOffer;
+  /** What this book may spend while no budget is said. Books from before 26 December 2026 don't say: $3. */
+  starter?: number;
   /** What BeeZilla last wrote on each of its board cards, so an edit by the person is noticed. */
   written: Record<string, string>;
   log: Array<{ at: string; text: string }>;
@@ -600,7 +685,7 @@ export interface BookData {
    * scene's quote walk starts from it, so a quote that crosses a scene boundary keeps its voice.
    * Null when the last scene ended closed; absent on older rows. */
   quoteCarry?: QuoteCarry | null;
-  providerFailure?: { stage: string; maker: "writing" | "pictures" | "voice" | "music"; count: number };
+  providerFailure?: { stage: string; maker: "writing" | "pictures" | "voice" | "music" | "video"; count: number };
 }
 
 export const NARRATOR = "narrator";
@@ -1186,7 +1271,7 @@ export interface Timeline {
   complete: boolean;
   palette: { bg: string; text: string; accent: string };
   font: string;
-  shots: Array<{ id: string; scene: number; start: number; end: number; fade: number; url: string; w: number; h: number; move: MovePlan; title: string }>;
+  shots: Array<{ id: string; scene: number; start: number; end: number; fade: number; url: string; w: number; h: number; move: MovePlan; title: string; clip?: { url: string; seconds: number } }>;
   voice: Array<{ id: string; start: number; dur: number; url: string; speaker: string; text: string }>;
   music: Array<{ id: string; start: number; end: number; url: string; gain: number; fadeIn: number; fadeOut: number }>;
   captions: Array<{ start: number; end: number; text: string }>;
@@ -1243,6 +1328,7 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
         h: s.picture.h ?? 1080,
         move: { ...moves[i]!, focus: s.move.focus ?? null, face: onAFace(s.move) },
         title: s.focusWords || sc.title,
+        ...(clipOf(s)?.url ? { clip: { url: clipOf(s)!.url!, seconds: clipOf(s)!.seconds } } : {}),
       });
     });
     if (sc.music && !data.musicOff) {

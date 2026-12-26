@@ -134,7 +134,7 @@
     "test:infographic": "npx tsx scripts/test-infographic.ts",
     "probe:infographic": "node scripts/probe-infographic.mjs",
     "probe:calendar-review": "node scripts/probe-calendar-review.mjs",
-    "test:video": "npx tsx scripts/test-video-intent.ts && npx tsx scripts/test-video-client.ts && npx tsx scripts/test-real-video.ts && npx tsx scripts/test-video-book.ts && npx tsx scripts/test-video-book-faces.ts && npx tsx scripts/test-vb6-audio.ts && node --test scripts/test-vb6-cast-rerecord.mjs scripts/test-video-book-board-watch.mjs scripts/test-vb6-music-answers.mjs && npx tsx scripts/test-sweep-chat-limits-audio-claim.ts",
+    "test:video": "npx tsx scripts/test-video-intent.ts && npx tsx scripts/test-video-client.ts && npx tsx scripts/test-real-video.ts && npx tsx scripts/test-video-book.ts && npx tsx scripts/test-video-book-faces.ts && npx tsx scripts/test-video-book-price.ts && npx tsx scripts/test-vb6-audio.ts && node --test scripts/test-vb6-cast-rerecord.mjs scripts/test-video-book-board-watch.mjs scripts/test-vb6-music-answers.mjs && npx tsx scripts/test-sweep-chat-limits-audio-claim.ts",
     "test:mode-colors": "node scripts/test-mode-colors.mjs",
     "pretest:mode-colors": "node scripts/test-one-style.mjs && node scripts/test-memory-recents.mjs",
     "test:one-mode": "npx tsx scripts/test-one-mode.ts",

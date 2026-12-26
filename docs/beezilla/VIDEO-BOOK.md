@@ -14,19 +14,20 @@ music shaped to each scene's feeling, and captions. An **audiobook** is the same
   Proverbs"*, *"a documentary about honeybees"*, *"do Ezekiel chapter 1 as a narrated video"*. A
   *"video on <a big subject>"* is judged by the model; *"a video of a squirrel running up a tree"*
   stays real footage.
-- BeeZilla answers at once, without interviewing first: what it understood, the format it chose and
-  what each way would cost ("a full movie would be about $45; the video book about $15"), up to four
-  questions each with the guess it's going with, and the budget as amounts to tap. It has already
-  started.
+- **The price comes first** (owner, 2026-12-26: "so they get the this costs $2 or we can do it with full video
+  for $7"): BeeZilla answers at once, without interviewing, with how long it is and what each way costs at most:
+  with pictures, as a full video, sound only; a button for each. Nothing is made before one is picked
+  (`bookOffers`, `pickOffer`, [the decision](../decisions/a-book-names-its-price-first.md)). The price is the
+  estimate plus a fifth, rounded up to half a dollar, and it is the ceiling. An order that names an amount
+  ("… for $5") is priced already and starts.
 - The Idea Board opens the storyboard as it is made, card by card while the page is open: the title,
   the **player card**, the **pillars** (who it's for, look, time and place, feel, emotion, writing,
   music, colours, rules), the **questions**, a **sheet** for every recurring character, creature,
   object and place, **Scene 1, Scene 2 …** with a line from every sheet to every scene it is in, and
   each scene's pictures under its card.
-- The first scene plays on the player card a few minutes in. With no budget said, BeeZilla stops
-  there (the starter amount, default $3) and says what the rest costs; tapping an amount, saying
-  one ("spend up to $20"), or the card's **Add $N more** makes the rest. A text short enough for one scene is
-  simply made whole, and no budget is asked for.
+- The first scene plays on the player card a few minutes in. A longer book stops after three scenes until the
+  person says "keep going"; the card's **Add $N more** raises the ceiling. A deployment can still start on an
+  amount of its own before a budget is said (`BZ_VB_STARTER_BUDGET`, off by default).
 - Changing it: say it in Talk ("make Ezekiel older", "it's for children", "make it 15 minutes",
   "stop", "keep going"), or change it on the board — rewrite a scene or the pillars card, or put
   your own picture on a sheet card. Only what changed is made again (a character's change remakes
@@ -77,8 +78,19 @@ people's faces"). The writer says how close each picture is taken (`shot`: face,
 `shotsFromBeats` keeps it on people: never two pictures in a row without a face, and when the words stay on
 one person the next picture is the face of the one who hears them, not an empty place. `shotPrompt` asks for a
 face a third of the picture high. When BeeZilla's eyes find the face, the move is marked `face`: a push goes
-all the way to it and a pull starts on it (up to half the frame's height, at most 9 % closer a second, never
-closer than a 2K picture stays sharp). Books made earlier get the same camera, because their focus was a face.
+all the way to it and a pull starts on it (up to half the frame's height, never closer than a 2K picture stays
+sharp). **One steady zoom per picture** (owner, 2026-12-26: "It should always be a one direction pan out ... The
+timing of the length of the pan out should be the same as the length of the scene"): two frames, one inside the
+other, all four edges in a straight line, 6 % closer or further every second from the moment the picture appears
+until it has faded out. It never rests, never eases, never slides, and the face keeps its place on the screen.
+
+**The full video** (`movie`; owner, 2026-12-26: "or we can do it with full video for $7"): offered where a maker of
+real video is switched on (`clipConfigured`, clip.ts) and the plan has clips. Every picture is made first, as in
+any book, and becomes the first frame of a short silent clip (`moveShots`, `clipWords`: one camera move, small
+natural movements, mouths closed), as long as its time on the screen (4, 6 or 8 seconds). What was asked for is
+written down first, so a restart never pays twice. A picture the maker refuses stays a picture with its zoom; a
+maker that is busy or out of credit makes the book wait. The player and the MP4 draw the clips
+(`film`, `filmAt` in videobook.js). The price picked is the limit, not the clips-a-day count of single videos.
 
 **Looked over**: every sheet and every picture is checked once by BeeZilla's eyes ($0.001): is it a photograph
 when the book is photographs, is anything clearly wrong (a third arm, letters, the enlarged head missing)? One
@@ -151,7 +163,7 @@ lessons repo. What it changed:
 - **Scenes**: name what each attached picture gives ("Image 1 is the reference sheet for …"),
   separate references per character, period garments named, not "ancient" (Black Forest Labs,
   BudgetPixel, AI Tools Guidebook).
-- **Motion**: 5–8 s per picture, 5–20 % zoom, eased, push toward a face or pull to reveal, no
+- **Motion**: 5–8 s per picture, push toward a face or pull to reveal, at one pace, no
   reversal in one picture, subpixel drawing against jitter (43frames, Mile High Films, FFmpeg Micro).
 - **Voices**: rankings move monthly (TTS Arena, Artificial Analysis, December 2026); cast from
   descriptions and listener studies, keep a cast sheet, a pronunciation list; the owner's ear decides.
@@ -166,6 +178,8 @@ lessons repo. What it changed:
 
 - `npx tsx scripts/test-video-book-faces.ts` (in `test:video`): the camera on faces, which pictures are taken,
   looking them over, the look nobody asked to change, and the sound of a film saved in Brave.
+- `npx tsx scripts/test-video-book-price.ts` (in `test:video`): the price before anything is made, what a pick, a
+  no, a question and a wish do, and the full video against a stand-in maker of clips, a restart included.
 - `npx tsx scripts/test-video-book.ts` (in `test:video`): words, prices and formats, money, shots,
   300 camera moves (none bounces, no face cut), voices, timeline and captions, Scripture, the board
   layout, and the whole job against `scripts/standin-video-book-provider.mjs` with an in-memory
@@ -180,9 +194,8 @@ lessons repo. What it changed:
 
 ## Not yet (in order of value)
 
-1. **Moving shots in a book** (the movie and "moving moments"): the format choice and prices are
-   there (`canMove` is false in `startVideoBook`); next is `startClip` with the shot's picture as its
-   first frame, and the player drawing video frames.
+1. **Moving moments** (the `mixed` format): only the biggest moments as real video. The full video (`movie`) is
+   there since 2026-12-26; `mixed` is priced and not offered.
 2. **Sound effects**: the owner's own productions mark them experimental and owner-ear-gated; none
    are made yet.
 3. **Big files**: pictures and voices live in `buzzy_assets` (Postgres) — about 45 MB of pictures and

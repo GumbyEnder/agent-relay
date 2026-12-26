@@ -1,5 +1,5 @@
 /** Refit only an original book's untouched tail. The made opening and the final story event survive. */
-import { NARRATOR, beatSeconds, planningCallCost, round2, shotsFromBeats, type Beat, type BookData, type PriceTable, type Scene } from "./videoBook";
+import { CLIP_SECONDS, NARRATOR, beatSeconds, clipOf, planningCallCost, round2, shotsFromBeats, type Beat, type BookData, type PriceTable, type Scene } from "./videoBook";
 
 export interface RefitQuote {
   fullMinutes: number;
@@ -42,6 +42,7 @@ export function quoteRemaining(data: BookData, left: number, prices: PriceTable)
       // A planned call, plus a possible speaker correction for an original cast scene.
       if (!scene.beats.length) cost += planningCallCost(prices) * (data.brief.source.kind === "original" && originalSpeakerIds(data, scene).size ? 2 : 1);
       if (needsSheets) cost += estimatedPictures * (prices.picture + prices.look);
+      if (data.brief.format === "movie") cost += (pictures ? pictures.filter((s) => !clipOf(s) && !s.failed).length : estimatedPictures) * CLIP_SECONDS * prices.clipPerSecond;
     }
     return cost;
   };

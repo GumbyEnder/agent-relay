@@ -12,7 +12,7 @@
  */
 import { getSql } from "@/lib/db";
 import { chatCompletion } from "./llm";
-import { videoBookAsk, dollars, budgetChoices, lengthWords, PREVIEW_SCENES, type BookAsk, type BookFormat, type FormatEstimate } from "./videoBook";
+import { videoBookAsk, dollars, budgetChoices, lengthWords, offerLine, pickOffer, OFFER_WORDS, PREVIEW_SCENES, type BookAsk, type BookOffer, type BookFormat, type FormatEstimate } from "./videoBook";
 import { videoBookSkillBlock } from "./videoBookSkill";
 import {
   bookContextBlock, continuationBudgetNote, bookInSession, getBook, listBooks, noteFromPerson, quickBrief, resumeOnce, isBookControl, budgetInWords, startVideoBook, statusLine, videoBooksConfigured, type BookRow,
@@ -118,6 +118,8 @@ export async function bookTurnKind(opts: { userId: string; sessionId: string | n
     const last = await getSql().then((sql) => listBooks(sql, opts.userId)).then((l) => l[0]).catch(() => undefined);
     return last ? { kind: "note", row: last } : null;
   }
+  // The price is open: a pick, a no, or anything about it is for that book.
+  if (row?.data.offer && (pickOffer(message, row.data.offer.ways, budgetInWords(message)) || control)) return { kind: "note", row };
   const live = row != null && (row.status === "running" || row.status === "held" || row.status === "stopped");
   const age = row ? (opts.now ?? Date.now()) - Date.parse(row.updated_at) : Infinity;
   const recent = row?.status === "done" && age >= 0 && age <= 86_400_000;
@@ -205,6 +207,28 @@ export function standingReply(row: BookRow, message: string): string | undefined
   return `${title} isn't going on by itself right now: ${line[0]!.toLowerCase()}${line.slice(1)}.`;
 }
 
+/** The price, before anything is made: every way with the most it can cost, and a button for each. */
+export function offerReply(title: string, length: string, ways: BookOffer[], lead = ""): { replyText: string; choice: NonNullable<BookTurnResult["choice"]> } {
+  const each = ways.map((w) => `${OFFER_WORDS[w.format].says}: ${dollars(w.dollars)}.`);
+  const one = ways.length === 1;
+  return {
+    replyText: [
+      lead,
+      `"${title}" is about ${length}.`,
+      one ? `${OFFER_WORDS[ways[0]!.format].says}, it costs ${dollars(ways[0]!.dollars)} at most. Shall I make it?` : `I can make it ${ways.length === 2 ? "two" : "three"} ways:\n${each.join("\n")}`,
+      one ? "Nothing is made before you say yes." : "Each price is the most it can cost. Nothing is made before you pick one.",
+    ].filter(Boolean).join(one ? " " : "\n"),
+    choice: {
+      kind: "question",
+      options: ways.map((w, i) => ({
+        label: one ? `Yes, ${dollars(w.dollars)}` : `${OFFER_WORDS[w.format].button} · ${dollars(w.dollars)}`,
+        send: `Make it ${OFFER_WORDS[w.format].as} for ${dollars(w.dollars)}.`, value: "amount" as const, suggested: i === 0 || undefined,
+      })),
+      note: "Nothing is made until you pick.",
+    },
+  };
+}
+
 function changeReply(applied: { budget?: number; stopped?: boolean; resumed?: boolean; queued: boolean }, row: BookRow, message: string): string | undefined {
   const kind = row.data.brief.format === "audiobook" ? "audiobook" : "book";
   const changed = applied.queued && !asksSomething(message);
@@ -248,6 +272,16 @@ export async function runBookTurn(opts: {
     opts.onFlow?.({ kind: "skill", id: "skill:video-book", title: "Book maker", parent: "agent", state: "running", detail: "Sizing your book" });
     const brief = await quickBrief(opts.message);
     const started = await startVideoBook({ userId: opts.userId, sessionId: opts.sessionId, words: opts.message, ask: t.ask, brief });
+    if (started.offers.length) {
+      const length = wholeLength(started.minutes, started.fixedSeconds);
+      opts.onFlow?.({ kind: "skill", id: "skill:video-book", title: "Book maker", parent: "agent", state: "done", detail: `Priced: ${offerLine(started.offers)}` });
+      const offer = offerReply(brief.title, length, started.offers);
+      return {
+        ...offer,
+        note: `\n\nThey asked for a book. It is priced, not started: ${offerLine(started.offers)}, each the most it can cost. Nothing has been made. It starts when they pick one.`,
+        quoteEvidence: offer.replyText,
+      };
+    }
     const chosen = started.estimates.find((e) => e.format === started.format)!;
     const chosenCost = chosen.dollars;
     const length = wholeLength(started.minutes, started.fixedSeconds);
@@ -309,6 +343,24 @@ export async function runBookTurn(opts: {
   Object.assign(t.row, await getBook(sql, t.row.id));
   const applied = await noteFromPerson(sql, t.row, opts.message);
   const row = (await getBook(sql, t.row.id)) ?? t.row;
+  if (applied.chosen) {
+    const sheets = applied.chosen.format === "audiobook" ? "The first scene to listen to comes first." : "The character sheets come first, then the scenes; watch them appear on your Idea Board.";
+    return {
+      note: `\n\nThey picked how to make their book: ${OFFER_WORDS[applied.chosen.format].as}, ${dollars(applied.chosen.dollars)} at most. It has just started; nothing is made yet.`,
+      replyText: `I'm making "${row.data.brief.title}" ${OFFER_WORDS[applied.chosen.format].as} now. It costs ${dollars(applied.chosen.dollars)} at most. ${sheets}`,
+      videoBook: { id: row.id, title: row.data.brief.title, status: "running", started: true, format: row.data.brief.format },
+      mediaProgress: { pictures: applied.chosen.format !== "audiobook", pendingScenes: [] },
+      bookAccepted: true,
+    };
+  }
+  if (applied.declined) return { note: "\n\nThey don't want the book that was offered. Nothing was made and nothing was spent.", replyText: "All right, I won't make it. Nothing was spent on it.", bookAccepted: true };
+  if (row.data.offer) {
+    const d = row.data, length = lengthWords(d.brief.minutes);
+    const again = offerReply(d.brief.title, length, d.offer!.ways, applied.repriced ? "I've changed the length, so the prices are new." : applied.queued ? "I've kept that for when I make it." : "");
+    // A question ("What does the full video look like?") is answered by the model; the prices stay under it.
+    const stands = HOW_IT_STANDS.test(opts.message) ? again.replyText : undefined;
+    return { note: `${skill}${bookContextBlock(row)}\nAnswer their question in a few plain sentences, then remind them to pick one.`, choice: again.choice, ...(applied.queued || stands ? { replyText: applied.queued ? again.replyText : `I haven't made it yet. ${again.replyText}` } : {}), bookAccepted: applied.queued };
+  }
   const what = [
     applied.budget != null ? `Their budget is now ${dollars(applied.budget)} (their own words). ${continuationBudgetNote(row)}` : "",
     applied.stopped ? "They asked to stop: the book is stopped. Say so; it continues when they say keep going." : "",
