@@ -81,7 +81,7 @@ test("somebody who isn't well gets an answer, never a count, whatever else they 
     "I'm having a hard time breathing, guide me through box breathing", "I can't seem to breathe properly, box breathing please", "I think I'm dying, box breathing please", "I'm going to be sick, can you do box breathing",
     "I'm not well, box breathing please", "I don't feel well, box breathing please", "I feel rough, guide me through box breathing", "My left arm hurts, box breathing please", "I can't feel my arm, count to ten", "My face is drooping, box breathing please", "I'm not feeling very good, box breathing please",
     "I got sick, box breathing please", "I've been sick all week, box breathing please", "My chest is heavy, box breathing please", "My jaw hurts, count to ten for me", "My left arm feels heavy, box breathing please", "I feel weak, box breathing please", "My body is not right, box breathing please",
-    "I don't feel well about it, box breathing please"];
+    "I don't feel well about it, box breathing please", "I'm not feeling right about it, box breathing please"];
   for (const m of ["I have a fever, box breathing please", "I have the flu, count to ten"]) assert.equal(beatAsk(m), null, m);
   for (const m of ill) {
     assert.equal(unwell(m), true, m);
