@@ -25,6 +25,8 @@
  * it works is videoBookSkill.ts; the manual is docs/beezilla/VIDEO-BOOK.md.
  */
 
+import { ordersABook, ordersAVideo } from "./videoBookWords";
+
 // ── Words that ask for one ────────────────────────────────────────────────────────────────────
 
 export type BookFormat = "audiobook" | "videobook" | "mixed" | "movie";
@@ -36,6 +38,10 @@ export interface BookAsk {
   topic: string;
   /** The form their words lean to, when they say one. */
   wants: BookFormat | null;
+  /** The words name one but may not order it: the model decides, and without its yes nothing is made. */
+  unclear?: boolean;
+  /** "A video about <subject>": it can be a short clip as well, so the model is asked which (bookOrClip). */
+  maybeClip?: boolean;
 }
 
 const SURE_WORDS: Array<[RegExp, BookFormat | null]> = [
@@ -52,7 +58,7 @@ const SURE_WORDS: Array<[RegExp, BookFormat | null]> = [
 
 /** "the book of Ezekiel", "Ezekiel chapter 1", "Psalm 23" made into something to watch or hear. */
 const NAMED_TEXT = /\b(?:the\s+(?:whole\s+|entire\s+)?book\s+of\s+[A-Z][a-z]+|(?:psalms?|proverbs|genesis|exodus|isaiah|jeremiah|ezekiel|daniel|revelation|john|luke|mark|matthew|acts|romans)\s+(?:chapter\s+)?\d{1,3})\b/i;
-const MAKE = /\b(?:make|create|do|produce|build|turn|render|generate|give me|i want|i'd like|we need|can you|could you|let'?s)\b/i;
+const MAKE = /\b(?:make|create|do|produce|build|turn|render|generate|give me|(?:i|we) (?:want|need)|(?:i|we)['’]d like|can you|could you|let['’]?s)\b/i;
 const WATCH_OR_HEAR = /\b(?:video|watch|movie|film|audio|listen|narrat\w*|read(?:\s+it)?\s+aloud|voice[sd]?|pictures?|images?)\b/i;
 /** "a video on the end of the Roman Republic" — a subject, not a scene to film: maybe a book. */
 const VIDEO_ON = /\b(?:a|an|the)\s+(?:long\s+|short\s+|full\s+)?(?:video|film|movie)\s+(?:on|about|covering|explaining|telling)\s+(.{6,})/i;
@@ -82,21 +88,24 @@ export function videoBookAsk(message: string): BookAsk | null {
   if (!text || text.length > 4000) return null;
   // A question about them ("how do audiobooks work?", "what is a video book?") is a conversation,
   // not an order — the same rule as the video lane (intent.ts videoAsk). "Can you make…" still asks.
-  if (/^\s*(?:how|what|why|where|when|which|who|whose)\b/i.test(text) ||
-      /^\s*(?:is|are|was|were|does|do|did|should)\s+(?:you|i|we|they|it|he|she|there|this|that|these|those|audio\s?books?|video\s?books?)\b/i.test(text)) return null;
-  // "Tell me about audiobooks", "I watched a great documentary": talk, not an order.
-  const talk = /^\s*(?:tell me about|i (?:just |really )?(?:watched|saw|heard|listened to|read|liked?|loved?|enjoy(?:ed)?)\b)/i;
-  if (talk.test(text) && !MAKE.test(text.replace(/^\s*tell me about\s*/i, ""))) return null;
+  // It costs money, so the sentence has to ask for one to be made (videoBookWords.ts).
+  const named = SURE_WORDS.some(([re]) => re.test(text));
+  const order = named ? ordersABook(text) : "yes";
+  if (order === "no") return null;
+  if (!named && /^\s*(?:how|what|why|where|when|which|who|whose|is|are|was|were|does|did|has|had|(?:do|should)\s+(?:you|i|we|they|it|he|she|there|this|that|these|those))\b/i.test(text)) return null;
   for (const [re, wants] of SURE_WORDS) {
-    if (re.test(text)) return { sure: true, topic: topicOf(text), wants: soundOnlyAsked(text) ? "audiobook" : wants };
+    if (re.test(text)) return { sure: order === "yes", topic: topicOf(text), wants: soundOnlyAsked(text) ? "audiobook" : wants, ...(order === "maybe" ? { unclear: true } : {}) };
   }
+  const wish = ordersAVideo(text);
+  if (wish === "no") return null;
+  const read = wish === "maybe" ? { unclear: true } : {};
   if (NAMED_TEXT.test(text) && MAKE.test(text) && WATCH_OR_HEAR.test(text)) {
     // Sound only when they say so, or when they ask to listen and mention nothing to see.
     const listen = /\b(?:audio|listen)\b/i.test(text) && !/\b(?:video|watch|pictures?|images?|illustrat\w*|visuals?)\b/i.test(text);
-    return { sure: true, topic: topicOf(text), wants: soundOnlyAsked(text) || listen ? "audiobook" : "videobook" };
+    return { sure: wish === "yes", topic: topicOf(text), wants: soundOnlyAsked(text) || listen ? "audiobook" : "videobook", ...read };
   }
   const on = VIDEO_ON.exec(text);
-  if (on && MAKE.test(text)) return { sure: false, topic: on[1]!.replace(/[.?!]+$/, "").trim(), wants: null };
+  if (on && MAKE.test(text)) return { sure: false, maybeClip: true, topic: on[1]!.replace(/[.?!]+$/, "").trim(), wants: null, ...read };
   return null;
 }
 
