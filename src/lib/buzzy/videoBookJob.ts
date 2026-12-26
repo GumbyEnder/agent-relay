@@ -50,12 +50,13 @@ import { compactExactScenes, quoteStateAtWordBoundaries } from "./videoBookExact
 import type { SourceSpeechContext } from "./videoBook";
 import {
   type BookAsk, type BookData, type BookFormat, type Beat, type CastMember, type Question, type QuoteCarry, type Scene, type Shot,
-  NARRATOR, NEUTRAL_CROWD, SOURCE_DIVINE_SPEAKER, isDivineSpeaker, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, planningCallCost, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
+  NARRATOR, NEUTRAL_CROWD, SOURCE_DIVINE_SPEAKER, isDivineSpeaker, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, planningCallCost, canSpend, castVoices, chooseFormat, cleanBeats, cleanPlan, clampMinutes, dollars,
   emptySpend, estimateFormats, firstJson, fitMinutes, splitSpeechBeats, layoutBoard, missingShare, musicPrompt, priceTable, round2, sheetPrompt,
   shotPrompt, shotsFromBeats, slug, spentDollars, suggestedBudget, timeScenes, voiceList, beatSeconds, cardPrefix,
   bookMusicWorld, explicitBookMusic, DEFAULT_BOOK_MUSIC,
   coloursFromHtml, domainIn, LINE_GAP, SCENE_GAP, LEAD_IN, isNarratorAlias, resolveRoleVoice, type VoiceEdit,
   type FormatEstimate, type Pillars, PREVIEW_SCENES, soundOnlyAsked,
+  aimAt, cleanCheck, lengthWords, paintedLook, photoLook, pictureFault, PHOTO_LOOK, type PictureCheck, type ShotPerson,
 } from "./videoBook";
 
 import { originalSpeakerIds, quoteRemaining, validOriginalDialogue } from "./videoBookRefit";
@@ -197,8 +198,8 @@ export interface QuickBrief {
 }
 
 const QUICK_SYSTEM = `You size up a request for a video book (a narrated video of pictures that slowly pan and zoom, with character voices, music and captions) or an audiobook. Reply with ONLY one JSON object, no other words:
-{"title": "a short title", "minutes": number (how long it should be to do the idea justice, 1-20; an existing text: about 150 spoken words a minute), "characters": number of recurring people or creatures who need a character sheet, "objects": number of recurring objects or places that need their own sheet, "audience": "your best guess", "look": "your best guess: realistic cinematic photographs / storybook watercolour / …", "wants": "videobook" | "audiobook" | "movie" | null (only if their words say; an audiobook here has pictures, so it is "videobook"; "audiobook" only when they ask for sound only), "text": "the existing text to read word for word, with a public-domain edition, e.g. 'Ezekiel 1 (World English Bible)', or '' for an original script", "rules": ["at most 4 rules this subject needs, each under 15 words, e.g. for Scripture: God is never shown with a face or a human body"], "questions": [{"ask": "a question whose answer would most change the result — about who it's for, what it should do for them, length, look or budget, never technology", "guess": "the answer you will go with if they don't reply", "options": ["2-4 short answers"]}] (3 or 4 questions, each under 15 words)}
-Ask only unresolved questions, and include the concrete default you will use for each. Music is part of every book unless the person explicitly asks for none; choose a musical style by default, never silence. The recipe already gives each speaking character a distinct voice; never ask whether the narrator should read every role. Never ask for an explicit format again, and never ask how long a fixed passage should be. For audio-only work do not ask about visuals.
+{"title": "a short title", "minutes": number (how long it should be to do the idea justice, 1-20; an existing text: about 150 spoken words a minute), "characters": number of recurring people or creatures who need a character sheet, "objects": number of recurring objects or places that need their own sheet, "audience": "your best guess", "look": "realistic cinematic photographs, unless their words or a young audience ask for something else (then name it, e.g. storybook watercolour)", "wants": "videobook" | "audiobook" | "movie" | null (only if their words say; an audiobook here has pictures, so it is "videobook"; "audiobook" only when they ask for sound only), "text": "the existing text to read word for word, with a public-domain edition, e.g. 'Ezekiel 1 (World English Bible)', or '' for an original script", "rules": ["at most 4 rules this subject needs, each under 15 words, e.g. for Scripture: God is never shown with a face or a human body"], "questions": [{"ask": "a question whose answer would most change the result — about who it's for, what it should do for them, length, look or budget, never technology", "guess": "the answer you will go with if they don't reply", "options": ["2-4 short answers"]}] (3 or 4 questions, each under 15 words)}
+Ask only unresolved questions, and include the concrete default you will use for each. Music is part of every book unless the person explicitly asks for none; choose a musical style by default, never silence. The recipe already gives each speaking character a distinct voice; never ask whether the narrator should read every role. Never ask for an explicit format again, and never ask how long a fixed passage should be. If you ask about the look, the guess is realistic cinematic photographs unless their words say otherwise. For audio-only work do not ask about visuals.
 Keep every value short. Reply with the JSON object only.`;
 
 export async function quickBrief(words: string, opts: { signal?: AbortSignal } = {}): Promise<QuickBrief> {
@@ -260,8 +261,33 @@ function scriptureRules(look: string): string[] {
     "God is never shown with a face or a human body.",
     "Clothing is era-correct and modest: long sleeves, high necklines, covered heads, long tunics.",
     "Buildings look lived in and new for their time, with plastered walls, never ruins.",
-    ...(/illustrat|cartoon|paint|drawing|anime|watercolou?r/i.test(look) ? [] : ["Photographic cinematic realism, never an oil painting."]),
+    ...(paintedLook(look) ? [] : [PHOTO_RULE]),
   ];
+}
+const PHOTO_RULE = "Photographic cinematic realism, never an oil painting.";
+const FOR_CHILDREN = /\b(?:kids?|child(?:ren)?|toddlers?|sunday school|preschool\w*|little ones)\b/i;
+const LOOK_QUESTION = /\b(?:realistic|illustrated|visual|look)\b/i;
+
+/**
+ * The look of a book of Scripture is the person's own words, else realistic: a guess never turns it into
+ * paintings (the owner's production rule, "realistic, high-resolution, cinematic photo look"; on 25
+ * December 2026 a plain "audiobook of Ruth 1" came back as "classical biblical oil paintings").
+ * `said` is everything the person has said about the book.
+ */
+export function settledLook(guess: string, said: string, scripture: boolean): string {
+  if (!guess.trim()) return PHOTO_LOOK;
+  if (!scripture || !paintedLook(guess) || paintedLook(said) || FOR_CHILDREN.test(said)) return guess;
+  return PHOTO_LOOK;
+}
+
+/** The look question says the same as the look the book really goes with, realistic first. */
+function lookSaysSo(questions: Question[], look: string): Question[] {
+  if (!photoLook(look)) return questions;
+  return questions.map((q) => {
+    if (q.answer || !LOOK_QUESTION.test(q.ask) || !paintedLook(questionDefault(q))) return q;
+    const real = q.options.find((o) => photoLook(o)) ?? "realistic, like a real film";
+    return { ...q, why: `I'm going with: ${real}`, options: [real, ...q.options.filter((o) => o !== real)].slice(0, 4) };
+  });
 }
 
 // ── Starting one ──────────────────────────────────────────────────────────────────────────────
@@ -343,7 +369,7 @@ function applyQuestionDefaults(d: BookData): void {
     }
     else if (/\b(?:feel|tone|mood)\b/i.test(ask)) d.pillars.feel = answer;
     else if (/\b(?:era|time period|when is it set)\b/i.test(ask)) d.pillars.era = answer;
-    else if (/\b(?:realistic|illustrated|visual|look)\b/i.test(ask)) d.pillars.look = answer;
+    else if (LOOK_QUESTION.test(ask)) d.pillars.look = photoLook(answer) && photoLook(d.pillars.look) && !q.answer ? d.pillars.look : answer;
   }
 }
 
@@ -373,7 +399,8 @@ export async function startVideoBook(opts: {
   const wants = soundOnlyAsked(opts.words) ? "audiobook" : opts.ask.wants ?? (opts.brief.wants === "audiobook" ? null : opts.brief.wants);
   let format = chooseFormat(estimateFormats({ minutes, ...sizing }, prices), said, wants, canMove);
   if (!pictures) format = "audiobook";
-  const questions = bookQuestions(opts.brief.questions, format, fixedSeconds != null, musicOff);
+  const look = settledLook(opts.brief.look, opts.words, Boolean(ref));
+  const questions = lookSaysSo(bookQuestions(opts.brief.questions, format, fixedSeconds != null, musicOff), look);
   if (fixedSeconds == null) {
     const runtime = questions.find((q) => /\b(?:how long|how many minutes|run\s*time|length|duration)\b/i.test(q.ask));
     const guess = runtime && /\b(\d+(?:\.\d+)?)\s*(?:minutes?|mins?)\b/i.exec(questionDefault(runtime));
@@ -398,7 +425,7 @@ export async function startVideoBook(opts: {
       source: source ? { kind: "text", name: source.name, url: source.url, edition: source.edition }
         : { kind: opts.brief.text || ref ? "text" : "original", name: opts.brief.text || ref || "" },
     },
-    pillars: { brand: "", palette: [], look: opts.brief.look, feel: "", emotion: "", writing: "", music: DEFAULT_BOOK_MUSIC, era: "", rules: [...(ref ? scriptureRules(opts.brief.look) : []), ...opts.brief.rules] },
+    pillars: { brand: "", palette: [], look, feel: "", emotion: "", writing: "", music: DEFAULT_BOOK_MUSIC, era: "", rules: [...(ref ? scriptureRules(look) : []), ...opts.brief.rules] },
     cast: [],
     scenes: [],
     questions,
@@ -496,7 +523,7 @@ export function bookContextBlock(row: BookRow): string {
   return [
     "",
     "",
-    `THE VIDEO BOOK IN THIS CONVERSATION (id ${row.id}): "${d.brief.title}" — ${d.brief.format}, about ${d.brief.minutes} minutes, for ${d.brief.audience}.`,
+    `THE VIDEO BOOK IN THIS CONVERSATION (id ${row.id}): "${d.brief.title}" — ${d.brief.format}, about ${lengthWords(d.brief.minutes)}, for ${d.brief.audience}.`,
     `Where it stands: ${statusLine(row)}.`,
     `Budget: ${b.theirs ? `theirs, ${dollars(b.ceiling)}` : `not said yet — the starter ${dollars(b.ceiling)} covers ${starterWork}`}; spent ${dollars(b.spent)}; left ${dollars(b.left)}; the rest would cost about ${dollars(restCost(row))}.`,
     cast ? `Cast: ${cast}.` : "",
@@ -873,7 +900,9 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
   if (scene) {
     // After the first scene, nothing more is made on the starter amount alone: the person's own
     // budget is needed for the rest (the first minute is there to watch meanwhile).
-    if (firstDone && row.budget_cents == null && !scene.afterVoiceEdit) {
+    // A short book whose rest fits what is left of the starter amount needs no budget: stopping it to ask
+    // for money it won't use is a question that doesn't pay for itself.
+    if (firstDone && row.budget_cents == null && !scene.afterVoiceEdit && restCost(row) > budgetOf(row).left) {
       const ready = d.brief.format === "audiobook" ? "listen to" : "watch";
       const next = d.previewFirst && d.scenes.length > PREVIEW_SCENES ? ` With a budget I'll make up to scene ${PREVIEW_SCENES}, then stop again.` : "";
       throw new Hold("budget", 0, `The first scene is ready to ${ready}. The rest would cost about ${dollars(restCost(row))} — waiting for the person's budget.${next}`);
@@ -1030,10 +1059,14 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
     questions: keepQuestions,
   });
   applyQuestionDefaults(d);
+  const said = [d.brief.idea, ...(d.inboxApplied ?? []), ...d.questions.map((q) => q.answer ?? "")].join(" . ");
+  d.pillars.look = settledLook(d.pillars.look, said, bibleRef(d.brief.source.name) != null);
+  // One look for the whole book: a "painterly" feel beside a photographic look gave half-painted sheets.
+  if (photoLook(d.pillars.look)) d.pillars.feel = d.pillars.feel.replace(/\b(?:painterly|painted|painting-like|illustrated)\b,?\s*/gi, "").replace(/[\s,;]+$/, "");
   d.narratorVoice = voices.narrator;
   if (d.brief.format !== "audiobook" && !artConfigured()) d.brief.format = "audiobook";
   if (d.research.searches === 0 && Array.isArray(j?.research)) d.queries = (j!.research as unknown[]).map((q) => String(q).slice(0, 200)).filter(Boolean).slice(0, 8);
-  log(d, `Planned: ${d.scenes.length} scenes, ${d.cast.length} characters and objects, about ${d.brief.minutes} minutes.`);
+  log(d, `Planned: ${d.scenes.length} scenes, ${d.cast.length} characters and objects, about ${lengthWords(d.brief.minutes)}.`);
 }
 
 /** The colours of a website named in their words, read through the public-address guard. */
@@ -1380,12 +1413,25 @@ async function makeSheet(sql: Sql, row: BookRow, c: CastMember): Promise<void> {
   const d = row.data;
   // A picture the person put in its place on the board is the sheet (their picture wins).
   try {
-    const made = await paidPicture(sql, row, sheetPrompt(c, d.pillars), []);
-    const kept = await keepFile(sql, row, made.bytes, `Sheet - ${c.name.replace(/[\\/]+/g, " ")}.jpg`, made.contentType);
+    const prompt = sheetPrompt(c, d.pillars), file = `Sheet - ${c.name.replace(/[\\/]+/g, " ")}.jpg`;
+    const made = await paidPicture(sql, row, prompt, []);
+    const kept = await keepFile(sql, row, made.bytes, file, made.contentType);
     c.sheet = { ...kept, w: made.w, h: made.h, prompt: "sheet", version: (c.sheet?.version ?? 0) + 1 };
     delete c.sheetError;
     delete d.pictureFailures;
     await mergeAndSave(sql, row);   // kept and counted before anything else can fail
+    // Every later picture copies the sheet, so a sheet that came out as a drawing in a book of
+    // photographs, or without its enlarged head, is worth one more try before any scene uses it.
+    const living = c.kind === "person" || c.kind === "creature";
+    const check = await lookOver(sql, row, kept.assetId, sheetQuestion(c));
+    const why = check ? pictureFault(check, d.pillars.look, living) : "";
+    if (why) {
+      const again = await onceMore(sql, row, prompt, [], why, file, `The sheet for ${c.name}`);
+      if (again) {
+        c.sheet = { ...again, prompt: "sheet", version: c.sheet.version + 1 };
+        await mergeAndSave(sql, row);
+      }
+    }
     log(d, `Made the ${c.kind === "object" || c.kind === "place" ? "object" : "character"} sheet for ${c.name}.`);
   } catch (e) {
     if (e instanceof Hold) throw e;
@@ -1394,8 +1440,27 @@ async function makeSheet(sql: Sql, row: BookRow, c: CastMember): Promise<void> {
   }
 }
 
-/** Where the face (or the main subject) is, for the camera. */
-async function findFocus(sql: Sql, row: BookRow, assetId: number, what: string, lookAt = lookAtPicture): Promise<{ x: number; y: number; w: number; h: number } | null> {
+/** Who in this scene can be pictured: people and creatures, never the divine voice or a figure never shown. */
+export function scenePeople(d: BookData, sc: Pick<Scene, "cast">): ShotPerson[] {
+  return d.cast.filter((c) => sc.cast.includes(c.id) && (c.kind === "person" || c.kind === "creature") && !isDivineSpeaker(c) && !NEVER_SHOWN.test(c.look))
+    .map((c) => ({ id: c.id, name: c.name }));
+}
+
+const FAULTS_ASKED = `"faults": ["only clear mistakes, a few words each: an extra or missing arm, hand, finger or leg; a head cut off at the edge; words or letters; a modern object`;
+const KIND_ASKED = `"kind": "photo" | "painting" | "drawing" | "3d"`;
+
+function sheetQuestion(c: CastMember): string {
+  const living = c.kind === "person" || c.kind === "creature";
+  return `Check this reference sheet of ${c.name.slice(0, 60)} for a film. Answer with ONLY JSON: {${KIND_ASKED}, ${living ? `"head": true or false (is there a separate head, much larger than the heads of the full-length figures?), ` : ""}${FAULTS_ASKED}"]}. It shows the same ${living ? "one" : "thing"} several times on purpose; that is no mistake. faults is [] when there are none.`;
+}
+
+function shotQuestion(shot: Shot, people: ShotPerson[], cast: CastMember[]): string {
+  const who = people.map((p) => `${p.name} (${(cast.find((c) => c.id === p.id)?.look ?? "").replace(/\s+/g, " ").slice(0, 110)})`).slice(0, 4).join("; ");
+  return `Check this picture for a film. Answer with ONLY JSON: {"faces": [{"who": "name", "x": centre from left 0-1, "y": centre from top 0-1, "w": width 0-1, "h": height from hair to chin 0-1}], "main": {"x", "y", "w", "h": the same four numbers for the box around ${(shot.focusWords || "the main subject").slice(0, 80)}}, ${KIND_ASKED}, ${FAULTS_ASKED}; the same person twice"]}. faces: every face that can be seen, the largest first, at most 4.${who ? ` Who may be in it: ${who}.` : ""} faults is [] when there are none.`;
+}
+
+/** BeeZilla looks over a picture it just made: whose faces are where, and is anything clearly wrong? Null when its eyes didn't answer. */
+async function lookOver(sql: Sql, row: BookRow, assetId: number, question: string, lookAt = lookAtPicture): Promise<PictureCheck | null> {
   const prices = priceTable();
   if (!canSpend(budgetOf(row), prices.look)) return null;
   row.data.spend.looks++;
@@ -1403,12 +1468,15 @@ async function findFocus(sql: Sql, row: BookRow, assetId: number, what: string, 
   try {
     const look = await lookAt(sql, row.user_id, { id: assetId, why: "made here" }, {
       onProviderAnswer: () => { providerAnswered = true; },
-      question: `Where is ${what || "the main subject's face"} in this picture? If there is a person, give the box around their face and head (hair to chin). Answer with ONLY JSON: {"x": centre from left 0-1, "y": centre from top 0-1, "w": width 0-1, "h": height 0-1}.`,
+      question,
       timeoutMs: 20_000,
     });
-    if ("answer" in look && look.answer) return cleanFocus(firstJson(look.answer));
+    if ("answer" in look && look.answer) {
+      const said = firstJson(look.answer);
+      return said ? cleanCheck(said) : null;
+    }
   } catch {
-    /* The camera falls back to the upper middle. */
+    /* The camera falls back to the upper middle, and the picture stays. */
   } finally {
     if (!providerAnswered) row.data.spend.looks--;
     // QA bug G (room 17139): the ledger gets what the meter kept for this look: the table's
@@ -1417,6 +1485,45 @@ async function findFocus(sql: Sql, row: BookRow, assetId: number, what: string, 
   }
   return null;
 }
+
+/**
+ * Is there money for a second try? Only what is left over: the scene in hand comes first, and once the
+ * person gave a budget the whole rest of the book does. And never more than a quarter of the pictures.
+ */
+function spareForAnother(row: BookRow): boolean {
+  const d = row.data, prices = priceTable();
+  const planned = d.cast.length + d.scenes.reduce((n, s) => n + s.shots.length, 0);
+  if ((d.remade ?? 0) >= Math.max(3, Math.ceil(planned / 4)) || !canSpend(budgetOf(row), prices.picture)) return false;
+  let scope: BookData = d;
+  if (row.budget_cents == null) {
+    const scene = d.scenes.find((s) => s.state !== "done");
+    if (scene) scope = { ...d, brief: { ...d.brief, minutes: d.brief.minutes / Math.max(1, d.scenes.length) }, scenes: [scene], cast: d.cast.filter((c) => scene.cast.includes(c.id)) };
+  }
+  return budgetOf(row).left - prices.picture >= quoteRemaining(scope, Infinity, prices).fullRemaining;
+}
+
+/**
+ * A picture with a clear mistake is made once more, and the maker is told what was wrong (the owner's
+ * productions: "a failing image is re-ordered; it never enters the render"). The first picture is
+ * already kept: no money to spare, a limit or a failure leaves it in place and never stops the book.
+ */
+async function onceMore(sql: Sql, row: BookRow, prompt: string, refs: string[], why: string, file: string, what: string): Promise<(MadePicture) | null> {
+  const d = row.data;
+  if (!spareForAnother(row)) { log(d, `${what} isn't right (${why}), and it stays: the money left is for the rest.`); return null; }
+  d.remade = (d.remade ?? 0) + 1;
+  try {
+    const made = await paidPicture(sql, row, `Make this picture again. The last try was wrong: ${why}. Get exactly that right this time.\n${prompt}`.slice(0, 3900), refs);
+    const kept = await keepFile(sql, row, made.bytes, file.replace(/(\.\w+)$/, " (again)$1"), made.contentType);
+    log(d, `${what} wasn't right (${why}), so I made it again.`);
+    return { ...kept, w: made.w, h: made.h };
+  } catch (e) {
+    console.warn("[video-book] second try failed, the first picture stays:", row.id, e instanceof Error ? e.message : e);
+    return null;
+  } finally {
+    delete d.pictureFailures;   // the first picture was made: this is no run of failures
+  }
+}
+type MadePicture = { assetId: number; url: string; w: number; h: number };
 
 // ── Voices ────────────────────────────────────────────────────────────────────────────────────
 
@@ -1535,8 +1642,8 @@ export function passageSpeechContext(data: BookData, scene: Scene): SourceSpeech
 }
 
 const SCENE_SYSTEM = `You write one scene of a video book for BeeZilla. Reply with ONLY one JSON object:
-{"beats": [{"say": "the exact words spoken (12-25 words, about 6-8 seconds)", "who": "narrator or the character speaking the quote", "quoteMembers": [["every scene cast id speaking the first NEW quotation"], ["every scene cast id speaking the second NEW quotation"]], "picture": "what the picture for these words shows: the subject first, an action from these words, the place and light; era-correct; nothing the words contradict", "cast": ["ids of cast members in the picture, at most 3"], "focus": "where the camera should look: e.g. 'Ezekiel's face'", "move": "push" | "pull" | "pan"}]}
-Put every character's spoken words in double quotation marks, with narration outside. For text sources the worker preserves the source punctuation. For every new quotation give all of its speakers in quoteMembers, in quotation order. Use the one cast group ID if the actual speakers are a known group; otherwise list everyone who speaks together. Do not include people who have died, left, are listening or are being addressed, objects, or places. A divine voice may speak by itself only if the source reporting tag names it as speaker; never give a prayer or a shared line to the divine voice. Use an empty list if the speakers cannot be identified. A continued quote gets no additional quoteMembers entry. Each beat is one picture, so the picture must show what its words say at that moment. Vary the pictures (angles, distances, subjects) so no two look alike. Move: "pull" to reveal, "push" toward a face or detail for feeling, "pan" across a wide scene; the first beat pulls back to reveal. Never open narration with a greeting or a meta-phrase ("Hello, world!", "Today I will…", "Once upon a time, let us…") — start the story.`;
+{"beats": [{"say": "the exact words spoken (12-25 words, about 6-8 seconds)", "who": "narrator or the character speaking the quote", "quoteMembers": [["every scene cast id speaking the first NEW quotation"], ["every scene cast id speaking the second NEW quotation"]], "picture": "what the picture for these words shows: the subject first, an action from these words, the place and light; era-correct; nothing the words contradict", "cast": ["ids of cast members in the picture, at most 3"], "shot": "face" | "medium" | "wide" | "detail", "focus": "where the camera should look: e.g. 'Ezekiel's face'", "move": "push" | "pull" | "pan"}]}
+Put every character's spoken words in double quotation marks, with narration outside. For text sources the worker preserves the source punctuation. For every new quotation give all of its speakers in quoteMembers, in quotation order. Use the one cast group ID if the actual speakers are a known group; otherwise list everyone who speaks together. Do not include people who have died, left, are listening or are being addressed, objects, or places. A divine voice may speak by itself only if the source reporting tag names it as speaker; never give a prayer or a shared line to the divine voice. Use an empty list if the speakers cannot be identified. A continued quote gets no additional quoteMembers entry. Each beat is one picture, so the picture must show what its words say at that moment. The book lives on faces: the camera goes into a face or comes out of one. "shot" is how close the picture is taken: "face" is one person, head and shoulders, with the feeling of these words in the face; "medium" is two or three people from the waist up, their faces seen; "wide" shows where we are, or everybody at once; "detail" is a hand, a tear or a thing the words name. At least two of every three pictures are "face" or "medium". When someone speaks, show the speaker's face, or the face of the one who hears it; when one person speaks for several beats, go back and forth between the speaker and the listener. Never two "wide" or "detail" pictures in a row, and no empty landscape when the words are about people. Vary the angle, the side and the light on the face so no two pictures look alike. Move: "pull" starts on the face and comes out to reveal, "push" goes in to the face for feeling, "pan" only across a wide scene; the first beat pulls back to reveal. Never open narration with a greeting or a meta-phrase ("Hello, world!", "Today I will…", "Once upon a time, let us…") — start the story.`;
 
 async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   const d = row.data;
@@ -1643,6 +1750,7 @@ export function passageBeats(passage: string, model: Beat[] = [], options: {
       picture: hint?.picture || `Show: ${cur}`,
       cast: hint?.cast ?? [],
       focus: hint?.focus ?? "",
+      ...(hint?.size ? { size: hint.size } : {}),
       move: hint?.move,
     });
     cur = "";
@@ -1728,7 +1836,7 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
       delete sc.afterVoiceEdit;
     } else {
       sc.state = "voiced";
-      sc.shots = shotsFromBeats(sc, sc.shots, d.scenes[d.scenes.indexOf(sc) - 1]?.shots.at(-1));
+      sc.shots = shotsFromBeats(sc, sc.shots, d.scenes[d.scenes.indexOf(sc) - 1]?.shots.at(-1), scenePeople(d, sc));
     }
     timeScenes(d.scenes);
     return true;
@@ -1736,7 +1844,7 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
   if (sc.state === "voiced") {
     if (d.brief.format === "audiobook") { sc.state = "pictured"; return false; }
     await beginBookStage(sql, row, `scene:${sc.n}:pictures`);
-    if (!sc.shots.length) sc.shots = shotsFromBeats(sc, sc.shots, d.scenes[d.scenes.indexOf(sc) - 1]?.shots.at(-1));
+    if (!sc.shots.length) sc.shots = shotsFromBeats(sc, sc.shots, d.scenes[d.scenes.indexOf(sc) - 1]?.shots.at(-1), scenePeople(d, sc));
     const i = sc.shots.findIndex((s) => !s.picture && !s.failed);
     if (i >= 0) {
       const shot = sc.shots[i]!;
@@ -1775,13 +1883,25 @@ async function pictureShot(sql: Sql, row: BookRow, sc: Scene, shot: Shot, i: num
       const url = await assetDataUrl(sql, row.user_id, prevShot.picture.assetId);
       if (url) { refs.push(url); roles.push({ role: "previous" }); }
     }
-    const made = await paidPicture(sql, row, shotPrompt(shot, sc, d.pillars, roles), refs);
-    const kept = await keepFile(sql, row, made.bytes, `Scene ${sc.n} - picture ${i + 1}.jpg`, made.contentType);
+    const prompt = shotPrompt(shot, sc, d.pillars, roles), file = `Scene ${sc.n} - picture ${i + 1}.jpg`;
+    const made = await paidPicture(sql, row, prompt, refs);
+    const kept = await keepFile(sql, row, made.bytes, file, made.contentType);
     shot.picture = { ...kept, w: made.w, h: made.h };
     delete d.pictureFailures;
     await mergeAndSave(sql, row);   // kept and counted before anything else can fail
-    const focus = await findFocus(sql, row, kept.assetId, shot.focusWords);
-    shot.move = { ...shot.move, focus };
+    const people = scenePeople(d, sc), question = shotQuestion(shot, people, d.cast);
+    let check = await lookOver(sql, row, kept.assetId, question);
+    const why = check ? pictureFault(check, d.pillars.look) : "";
+    if (why) {
+      const again = await onceMore(sql, row, prompt, refs, why, file, `Scene ${sc.n}, picture ${i + 1}`);
+      const second = again && await lookOver(sql, row, again.assetId, question);
+      const faults = (x: PictureCheck) => pictureFault(x, d.pillars.look).split("; ").filter(Boolean).length;
+      // The second try stays unless it is worse; without a look at it, it is trusted.
+      if (again && (!second || faults(second) <= faults(check!))) { shot.picture = again; check = second; }
+      await mergeAndSave(sql, row);
+    }
+    const aim = check ? aimAt(check, shot, people) : { focus: null, face: false };
+    shot.move = { ...shot.move, focus: aim.focus, face: aim.face };
   } catch (e) {
     if (e instanceof Hold) throw e;
     shot.failed = pictureFailed(row, `Scene ${sc.n}, picture ${i + 1} didn't work`, e);
@@ -2333,4 +2453,4 @@ export async function bookSummary(sql: Sql, row: BookRow) {
 }
 
 export type { FormatEstimate };
-export const __test = { applyHold, attemptStep, providerHold, paidPicture, findFocus, budgetOnly, fixedTextSeconds, deepResearch, foldInbox, oneStep, planBook, writeScene, sceneStep, readEdits, takeLease, prompts: { QUICK_SYSTEM, PLAN_SYSTEM, SCENE_SYSTEM, FOLD_SYSTEM } };
+export const __test = { applyHold, attemptStep, providerHold, paidPicture, lookOver, spareForAnother, shotQuestion, sheetQuestion, budgetOnly, fixedTextSeconds, deepResearch, foldInbox, oneStep, planBook, writeScene, sceneStep, readEdits, takeLease, prompts: { QUICK_SYSTEM, PLAN_SYSTEM, SCENE_SYSTEM, FOLD_SYSTEM } };

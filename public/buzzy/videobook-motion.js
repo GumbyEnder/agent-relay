@@ -11,6 +11,11 @@
  * the position change in one direction for the whole shot, so a picture can never bounce.
  * The face stays in frame: a push stops before the crop would cut the head or chin.
  *
+ * Owner, 2026-12-25: "The key feature is that the audiobook has a video that pans in and out of
+ * people's faces." So when a face was found in the picture (move.face), a push goes all the way
+ * to it and a pull starts on it: at its closest the face fills about half the frame's height,
+ * never past what keeps the picture sharp, and never faster than FACE_SPEED.
+ *
  * Shared by the player and the MP4 maker (videobook.js), so what plays on the board is what
  * the file holds, and loaded by scripts/test-video-book.ts to check the rules above.
  */
@@ -27,6 +32,14 @@
   var FACE_ROOM = 1.6;
   /** The move finishes this far through the shot; the camera then rests (the owner's video guide). */
   var MOVE_SHARE = 0.7;
+  /** At the closest point of a move on a face, the face (hair to chin) fills this much of the frame's height. */
+  var FACE_FILL = 0.5;
+  /** Never closer than this, and never so close that a picture is stretched more than SOFTEST at 1080p. */
+  var FACE_CLOSEST = 1.9, SOFTEST = 1.3;
+  /** How much closer (or further) the camera may come per second of its move: 9 % reads as a move, not a rush. */
+  var FACE_SPEED = 0.09;
+  /** Where a face sits at the closest point: a little above the middle, as a portrait is framed. */
+  var FACE_ABOVE = 0.07;
 
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
   function num(v, d) { var n = Number(v); return isFinite(n) ? n : d; }
@@ -63,6 +76,20 @@
   }
 
   /**
+   * A move on a face: how close it comes and where it starts, from the face's own size. The change is
+   * the same in every size of player and in the MP4 (it never looks at the output's size). A push keeps
+   * its close end and starts as wide as the speed allows; a pull keeps its wide end, to reveal.
+   */
+  function faceZooms(type, base, focus, ih, seconds, zmax) {
+    var sharp = clamp(base.w / 1920 * SOFTEST, PUSH_TO, FACE_CLOSEST);
+    var close = Math.min(clamp(FACE_FILL * base.h / (focus.h * ih), PUSH_TO, sharp), Math.max(zmax, 1 + MIN_ZOOM_CHANGE));
+    var ratio = Math.exp(FACE_SPEED * MOVE_SHARE * clamp(num(seconds, 6), 3, 12));
+    if (type === "push") return { from: Math.max(1, close / ratio), to: close };
+    var wide = Math.min(PULL_TO, close - MIN_ZOOM_CHANGE);
+    return { from: Math.min(close, wide * ratio), to: Math.max(1, wide) };
+  }
+
+  /**
    * The move as it will really play: the zooms adjusted so the focus stays in frame and the
    * change is still big enough to see. Always one direction: push grows, pull shrinks, pan holds.
    */
@@ -74,6 +101,11 @@
     var out = { type: type, focus: focus, dir: move && move.dir === "left" ? "left" : "right" };
     if (type === "pan") {
       out.from = out.to = clamp(num(move && move.zoom, PAN_ZOOM), 1.06, Math.max(1.06, Math.min(1.3, zmax)));
+      return out;
+    }
+    if (move && move.face === true && move.focus) {
+      var z = faceZooms(type, base, focus, ih, move.seconds, zmax);
+      out.face = true; out.from = z.from; out.to = z.to;
       return out;
     }
     var big = clamp(num(move && (type === "push" ? move.to : move.from), type === "push" ? PUSH_TO : PULL_FROM), 1.02, 1.6);
@@ -107,6 +139,7 @@
     var k = ease(num(t, 0) / MOVE_SHARE);
     var base = coverRect(iw, ih, ow, oh);
     var fx = m.focus.x * iw, fy = m.focus.y * ih;
+    if (m.face) fy += FACE_ABOVE * base.h / Math.max(m.from, m.to);   // the face a little above the middle when it is closest
     var bx = base.x + base.w / 2, by = base.y + base.h / 2;
     if (m.type === "pan") {
       var w0 = base.w / m.from, h0 = base.h / m.from;
@@ -180,6 +213,7 @@
   var api = {
     ease: ease, coverRect: coverRect, settle: settle, cropAt: cropAt, planMoves: planMoves, isOneWay: isOneWay,
     PUSH_FROM: PUSH_FROM, PUSH_TO: PUSH_TO, PULL_FROM: PULL_FROM, PULL_TO: PULL_TO, MIN_ZOOM_CHANGE: MIN_ZOOM_CHANGE,
+    FACE_FILL: FACE_FILL, FACE_CLOSEST: FACE_CLOSEST, FACE_SPEED: FACE_SPEED, MOVE_SHARE: MOVE_SHARE,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.BeeZillaMotion = api;

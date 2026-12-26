@@ -1,0 +1,167 @@
+/**
+ * Video books: the camera goes in and out of people's faces, and the saved film sounds the same from
+ * its first line to its last.
+ *
+ * Owner, 25 December 2026: "The key feature is that the audiobook has a video that pans in and out of
+ * people's faces, generates a character sheet, and does all that stuff as an orchestration."
+ *
+ * The first picture book beezilla.net made by itself (Ruth 1:14-18, that evening) had good sheets and
+ * good pictures, and four faults this pins:
+ *   1. the camera never came near a face (1.2 times closer at most), two of eight pictures had nobody in
+ *      them, and pictures meant as "Ruth's eyes" were full-length;
+ *   2. saved in Brave, the sound faded by 15 dB from the first line to the last: Brave changes a sound a
+ *      little each time a page reads it, and the exporter read it once per block;
+ *   3. nobody asked for paintings, yet the look was "classical biblical oil paintings";
+ *   4. "I have updated the character sheets" while nothing had been made yet.
+ *
+ * Run: npx tsx scripts/test-video-book-faces.ts
+ */
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+let failures = 0;
+function ok(label: string, cond: boolean, extra?: unknown) {
+  if (cond) console.log(`  ok   ${label}`);
+  else {
+    failures += 1;
+    console.error(`  FAIL ${label}${extra === undefined ? "" : ` — ${JSON.stringify(extra).slice(0, 700)}`}`);
+  }
+}
+
+const VB = await import("../src/lib/buzzy/videoBook");
+const job = await import("../src/lib/buzzy/videoBookJob");
+await import("../public/buzzy/videobook-motion.js");
+type Crop = { x: number; y: number; w: number; h: number };
+type Zoom = { from: number; to: number };
+const Motion = (globalThis as unknown as { BeeZillaMotion: {
+  cropAt: (move: unknown, t: number, iw: number, ih: number, ow: number, oh: number) => Crop;
+  isOneWay: (move: unknown, iw: number, ih: number, ow: number, oh: number, steps?: number) => boolean;
+  settle: (move: unknown, iw: number, ih: number, ow: number, oh: number) => Zoom;
+  MOVE_SHARE: number; FACE_SPEED: number;
+} }).BeeZillaMotion;
+
+// ── The camera ────────────────────────────────────────────────────────────────────────────────
+console.log("in and out of faces:");
+{
+  const W = 2752, H = 1536;
+  const face = (h: number, x = 0.4, y = 0.35) => ({ x, y, w: h * 0.45, h });
+  const move = (type: string, h: number, seconds = 7, x?: number, y?: number) => ({ type, face: true, seconds, focus: face(h, x, y) });
+  const share = (m: ReturnType<typeof move>, t: number) => (m.focus.h * H) / Motion.cropAt(m, t, W, H, 1920, 1080).h;
+  for (const h of [0.18, 0.25, 0.33]) {
+    const push = move("push", h), pull = move("pull", h);
+    ok(`a push into a face ${Math.round(h * 100)}% of the picture high: ${Math.round(share(push, 0) * 100)}% → ${Math.round(share(push, 1) * 100)}% of the frame`, share(push, 1) >= share(push, 0) * 1.3 && share(push, 1) >= 0.32, [share(push, 0), share(push, 1)]);
+    ok(`a pull starts on it and opens out: ${Math.round(share(pull, 0) * 100)}% → ${Math.round(share(pull, 1) * 100)}%`, share(pull, 0) >= share(pull, 1) * 1.3 && Motion.settle(pull, W, H, 1920, 1080).to <= 1.06, [share(pull, 0), share(pull, 1)]);
+  }
+  let bad = 0, cut = 0, fast = 0, soft = 0;
+  for (let i = 0; i < 400; i++) {
+    const type = i % 2 ? "push" : "pull", h = 0.05 + (i % 23) / 50, seconds = 4.5 + (i % 10) / 2;
+    const x = 0.12 + ((i * 37) % 76) / 100, y = 0.16 + ((i * 53) % 55) / 100;
+    const m = move(type, h, seconds, x, y);
+    if (!Motion.isOneWay(m, W, H, 1920, 1080, 60)) bad++;
+    const c = Motion.cropAt(m, type === "push" ? 1 : 0, W, H, 1920, 1080);
+    const top = Math.max(0, (y - h / 2) * H), bottom = Math.min(H, (y + h / 2) * H), left = Math.max(0, (x - m.focus.w / 2) * W), right = Math.min(W, (x + m.focus.w / 2) * W);
+    if (top < c.y - 1 || bottom > c.y + c.h + 1 || left < c.x - 1 || right > c.x + c.w + 1) cut++;
+    const z = Motion.settle(m, W, H, 1920, 1080), ratio = Math.max(z.from, z.to) / Math.min(z.from, z.to);
+    if (Math.log(ratio) / (seconds * Motion.MOVE_SHARE) > Math.max(Motion.FACE_SPEED + 1e-6, 0.03)) fast++;
+    if (1920 / c.w > 1.31) soft++;
+  }
+  ok(`400 moves on faces: none bounces (${bad}), none cuts the head or chin (${cut})`, bad === 0 && cut === 0);
+  ok(`none rushes (${fast}), none stretches the picture until it is soft (${soft})`, fast === 0 && soft === 0);
+  const small = Motion.cropAt(move("push", 0.25), 0.4, W, H, 480, 270), full = Motion.cropAt(move("push", 0.25), 0.4, W, H, 1920, 1080);
+  ok("the board's small player and the saved film show the same move", Math.abs(small.w - full.w) < 1 && Math.abs(small.x - full.x) < 1 && Math.abs(small.y - full.y) < 1, { small, full });
+  const low = Motion.cropAt(move("push", 0.2), 1, 1376, 768, 1920, 1080);
+  ok("a small picture is not blown up: it gets the gentle move", 1376 / low.w <= 1.21, low);
+}
+
+// ── Which pictures are taken ──────────────────────────────────────────────────────────────────
+console.log("pictures of people:");
+{
+  const people = [{ id: "ruth", name: "Ruth" }, { id: "naomi", name: "Naomi" }];
+  type Beat = import("../src/lib/buzzy/videoBook").Beat;
+  const beat = (id: string, over: Partial<Beat>): Beat => ({ id, visualBeat: id, say: "words ".repeat(18), who: "ruth", picture: `picture ${id}`, cast: ["ruth"], focus: "Ruth's face", ...over });
+  // Ruth speaks for four pictures: the live book showed a landscape, her "hands", her "eyes" and a rock.
+  const vow = VB.shotsFromBeats({ id: "s1", beats: [beat("b1", {}), beat("b2", {}), beat("b3", { focus: "Ruth's eyes" }), beat("b4", { focus: "Ruth" })] }, [], undefined, people);
+  ok("one speaker over four pictures: speaker, listener, speaker, listener", vow.map((s) => s.focusWords).join() === "Ruth's face,Naomi's face,Ruth's eyes,Naomi's face" && vow.every((s) => s.size === "face" && s.cast.length === 1), vow.map((s) => [s.size, s.focusWords, s.cast]));
+  const alone = VB.shotsFromBeats({ id: "s1", beats: [beat("b1", {}), beat("b2", {}), beat("b3", {})] }, [], undefined, [people[0]!]);
+  ok("somebody alone is seen closer and further, never left out", alone.map((s) => s.size).join() === "face,medium,face" && alone.every((s) => s.cast.join() === "ruth"), alone.map((s) => [s.size, s.focusWords]));
+  const empty = VB.shotsFromBeats({ id: "s1", beats: [beat("b1", { size: "wide", cast: [], focus: "the road", who: "narrator" }), beat("b2", { size: "wide", cast: [], focus: "the hills", who: "narrator" }), beat("b3", { size: "detail", cast: [], focus: "the dust", who: "naomi" })] }, [], undefined, people);
+  ok("a second picture without a face becomes the face of someone in the scene", empty.map((s) => s.size).join() === "wide,face,detail" && empty[1]!.focusWords === "Ruth's face", empty.map((s) => [s.size, s.focusWords]));
+  const both = VB.shotsFromBeats({ id: "s1", beats: [beat("b1", { size: "face", cast: ["ruth", "naomi"], focus: "Naomi and Ruth" })] }, [], undefined, people);
+  ok("a close picture of two is of the one who speaks", both[0]!.size === "face" && both[0]!.focusWords === "Ruth's face", both);
+  const old = VB.shotsFromBeats({ id: "s1", beats: [beat("b1", {}), beat("b2", {})] });
+  ok("without people to name, the plan stays as it was", old[1]!.cast.length === 0 && old[1]!.size == null, old);
+
+  const pillars = { brand: "", palette: [], look: "realistic cinematic photographs", feel: "", emotion: "", writing: "", music: "", era: "Moab, about 1100 BC", rules: [] };
+  const scene = { n: 1, id: "s1", title: "The vow", summary: "", emotion: "love", cast: ["ruth", "naomi"], beats: [], shots: [], state: "voiced" as const };
+  const words = VB.shotPrompt(vow[0]!, scene, pillars, []);
+  ok("a face is asked for as a close shot, a third of the picture high, never full length", /Framing: a close shot/.test(words) && /a third of the picture's height/.test(words) && /Nobody is shown full length/.test(words), words);
+  ok("a photograph is asked for outright, in scenes and in sheets", /This is a real photograph/.test(words) && /This is a real photograph/.test(VB.sheetPrompt({ id: "ruth", name: "Ruth", kind: "person", look: "a young woman", head: "", speaks: true, gender: "female", age: "" }, pillars)));
+  ok("…and not when the look is painted", !/real photograph/.test(VB.shotPrompt(vow[0]!, scene, { ...pillars, look: "storybook watercolour" }, [])));
+  ok("the prompt still fits what the picture maker takes", VB.shotPrompt({ ...vow[1]!, prompt: "x".repeat(900) }, scene, { ...pillars, rules: Array.from({ length: 8 }, () => "r".repeat(200)) }, [{ role: "sheet", name: "Naomi" }, { role: "previous" }]).length <= 3900);
+  ok("the writer is told how close, and to go between speaker and listener", /"shot": "face" \| "medium" \| "wide" \| "detail"/.test(job.__test.prompts.SCENE_SYSTEM) && /between the speaker and the listener/.test(job.__test.prompts.SCENE_SYSTEM));
+  ok("the closeness the writer planned is kept", VB.cleanBeats({ beats: [{ say: "a", picture: "p", shot: "medium" }, { say: "b", picture: "p", shot: "huge" }] }, new Set()).map((b) => b.size ?? "-").join() === "medium,-");
+}
+
+// ── What BeeZilla's eyes say ──────────────────────────────────────────────────────────────────
+console.log("looking over a picture:");
+{
+  const people = [{ id: "ruth", name: "Ruth" }, { id: "naomi", name: "Naomi" }];
+  const seen = VB.cleanCheck({ faces: [{ who: "Naomi", x: 0.3, y: 0.3, w: 0.1, h: 0.2 }, { who: "Ruth", x: 0.45, y: 0.35, w: 0.12, h: 0.24 }], main: { x: 0.5, y: 0.6, w: 0.4, h: 0.4 }, kind: "Photograph", faults: ["none", "her sleeve is a slightly different blue", "a third arm on Ruth"] });
+  ok("clear mistakes count, taste does not", seen.kind === "photo" && seen.faults.join() === "a third arm on Ruth", seen);
+  const aim = (focusWords: string, size: "face" | "medium" | "wide" | "detail" = "face") => VB.aimAt(seen, { focusWords, cast: [], size }, people);
+  ok("the camera goes to the face that is named", aim("Naomi's face").focus?.x === 0.3 && aim("Ruth's eyes").focus?.x === 0.45 && aim("Naomi's face").face);
+  const both = aim("Orpah, Naomi and Ruth", "medium");
+  ok("two named faces are kept in the frame together", both.face && Math.abs(both.focus!.x - 0.38) < 0.01 && Math.abs(both.focus!.w - 0.26) < 0.011, both);
+  ok("a detail is not a face", aim("Ruth's hands", "detail").face === false && aim("Ruth's hands", "detail").focus?.y === 0.6);
+  ok("nobody in it: its main subject", JSON.stringify(VB.aimAt(VB.cleanCheck({ faces: [], main: { x: 0.7, y: 0.8, w: 0.2, h: 0.2 } }), { focusWords: "the road", cast: [], size: "wide" }, people)) === JSON.stringify({ focus: { x: 0.7, y: 0.8, w: 0.2, h: 0.2 }, face: false }));
+  const drawn = VB.cleanCheck({ kind: "digital painting", head: false, faults: [] });
+  ok("a painting in a book of photographs is made again, in a watercolour book it is right", /must be a real photograph/.test(VB.pictureFault(drawn, "realistic cinematic photographs")) && VB.pictureFault(drawn, "storybook watercolour") === "");
+  ok("a sheet without its enlarged head is made again", /enlarged head is missing/.test(VB.pictureFault({ ...drawn, kind: "photo" }, "realistic film", true)));
+  ok("a look that couldn't be read changes nothing", VB.pictureFault(VB.cleanCheck(null), "realistic film", true) === "" && VB.aimAt(VB.cleanCheck(null), { focusWords: "Ruth's face", cast: [] }, people).focus === null);
+  const older = VB.cleanCheck({ x: 0.36, y: 0.27, w: 0.08, h: 0.18 });
+  ok("an answer in the old shape still gives the camera its place", older.main?.x === 0.36);
+  ok("books made before this get the camera too: their focus was a face", VB.onAFace({ type: "push", focus: { x: 0.36, y: 0.27, w: 0.08, h: 0.18 } }) && !VB.onAFace({ type: "push", focus: null }) && !VB.onAFace({ type: "push", focus: { x: 0.5, y: 0.5, w: 0.9, h: 0.8 } }));
+}
+
+// ── The look ──────────────────────────────────────────────────────────────────────────────────
+console.log("the look nobody asked to change:");
+{
+  const ask = "Make me an audiobook of Ruth chapter 1, verses 14 to 18.";
+  ok("Scripture: a guess of oil paintings becomes real photographs", job.settledLook("classical biblical oil paintings", ask, true) === VB.PHOTO_LOOK);
+  ok("their own words win", job.settledLook("storybook watercolour", `${ask} In watercolour, please.`, true) === "storybook watercolour" && job.settledLook("bright cartoon", "Ruth 1 for kids", true) === "bright cartoon");
+  ok("other books keep the guess", job.settledLook("storybook watercolour", "a video book about a brave snail", false) === "storybook watercolour");
+  ok('"like a real film, not oil paintings" is a photograph', VB.photoLook("realistic cinematic, like a real film, not oil paintings") && !VB.paintedLook("a real film instead of illustrations") && VB.paintedLook("classical oil paintings"));
+  ok("a length is said the way people say it", VB.lengthWords(0.8333333333333334) === "50 seconds" && VB.lengthWords(1.5) === "1 minute 30 seconds" && VB.lengthWords(12) === "12 minutes", VB.lengthWords(0.8333333333333334));
+}
+
+// ── The sound of the saved film ───────────────────────────────────────────────────────────────
+console.log("as loud at the end as at the start:");
+{
+  const window: Record<string, unknown> = { BeeZillaMotion: Motion };
+  const sent: Float32Array[] = [];
+  class AudioData { data: Float32Array; constructor(o: { data: Float32Array }) { this.data = o.data; } close() { /* nothing to free */ } }
+  class AudioEncoder { encodeQueueSize = 0; state = "configured"; configure() { /* any */ } encode(f: AudioData) { sent.push(f.data); } async flush() { /* done */ } close() { this.state = "closed"; } }
+  vm.runInNewContext(readFileSync("public/buzzy/videobook.js", "utf8"), { window, AudioData, AudioEncoder, Float32Array, Math, Number, String, Object, Array, Promise, setTimeout, console });
+  const Book = window.BeeZillaVideoBook as {
+    audioEncoderFor: (c: unknown, m: unknown) => { push: (b: unknown, at: number) => Promise<void> };
+    levelled: (d: Float32Array, level: number, rate: number) => Float32Array;
+    filename: (t: { title: string }) => string;
+  };
+  // A minute of one steady tone in a browser that turns it down a little every time it is read, as Brave does.
+  const rate = 48_000, data = new Float32Array(rate * 60).map((_, i) => 0.3 * Math.sin((2 * Math.PI * 220 * i) / rate));
+  let reads = 0;
+  const buffer = { length: data.length, numberOfChannels: 2, sampleRate: rate, getChannelData: () => { reads++; for (let i = 0; i < data.length; i += 1) data[i]! *= 0.9992; return data; } };
+  await Book.audioEncoderFor({ codec: "mp4a.40.2" }, { addAudioChunk() { /* not looked at */ } }).push(buffer, 0);
+  const loud = (x: Float32Array) => Math.sqrt(x.reduce((t, v) => t + v * v, 0) / x.length);
+  const first = loud(sent[3]!), last = loud(sent.at(-3)!);
+  ok(`a minute saved in Brave keeps its loudness (${(20 * Math.log10(last / first)).toFixed(1)} dB from start to end, ${reads} reads)`, sent.length > 2000 && reads === 2 && Math.abs(20 * Math.log10(last / first)) < 0.5);
+  const speech = new Float32Array(rate).map((_, i) => (i > 20_000 && i < 21_000 ? 0.75 : 0.1) * Math.sin((2 * Math.PI * 180 * i) / rate));
+  const out = Book.levelled(speech, 1.8, rate);
+  const peak = out.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  ok(`a loud word is held under −1.5 dB (${peak.toFixed(3)}) and the rest stays as loud as it was meant to be`, peak <= 0.8401 && Math.abs(loud(out.subarray(0, 12_000)) / loud(speech.subarray(0, 12_000)) - 1.8) < 0.01);
+  ok('"Ruth 1:14-18" is saved as "Ruth 1.14-18", not "Ruth 114-18"', Book.filename({ title: "Ruth 1:14-18 — Whither Thou Goest" }) === "Ruth 1.14-18 Whither Thou Goest", Book.filename({ title: "Ruth 1:14-18 — Whither Thou Goest" }));
+  ok("a name of only signs still has a name", Book.filename({ title: "…!?" }) === "Video book" && Book.filename({ title: "Dr. Who? No. 5" }) === "Dr Who No 5", Book.filename({ title: "Dr. Who? No. 5" }));
+}
+
+console.log(failures ? `\n${failures} FAILED` : "\nall passed");
+process.exit(failures ? 1 : 0);

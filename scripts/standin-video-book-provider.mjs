@@ -46,6 +46,10 @@ function note(entry) {
 const textOf = (m) => (typeof m?.content === "string" ? m.content : Array.isArray(m?.content) ? m.content.map((p) => (typeof p === "string" ? p : p?.text || "")).join(" ") : "");
 const imagesIn = (m) => (Array.isArray(m?.content) ? m.content.filter((p) => p && p.type === "image_url").length : 0);
 
+const seenOnce = new Set();
+/** True the first time a name is asked for. */
+function firstTime(name) { if (seenOnce.has(name)) return false; seenOnce.add(name); return true; }
+
 let pictureCount = 0;
 function picture(seed) {
   const png = new PNG({ width: W, height: H });
@@ -125,6 +129,25 @@ const PLAN = {
   questions: [{ ask: "Who is it for?", why: "I'm going with: adults", options: ["Adults", "Children"] }],
   research: ["Babylonian exile clothing 6th century BC"],
 };
+// Two people in one scene, for the rules about faces: the planner stays on Dora, then on empty places.
+const KITE_PLAN = {
+  brief: { title: "The Kite on the Hill", subtitle: "", audience: "everyone", purpose: "", minutes: 1, language: "English", source: { kind: "original", name: "" } },
+  pillars: { brand: "", palette: ["red", "green"], look: "realistic cinematic photographs", feel: "warm", emotion: "joy", writing: "plain words", music: "acoustic guitar", era: "today, a green hill", rules: [] },
+  cast: [
+    { id: "dora", name: "Dora", kind: "person", look: "a girl of about 12, red coat, brown braid", head: "freckles, brown eyes", speaks: true, gender: "female", age: "12", direction: "bright" },
+    { id: "milo", name: "Milo", kind: "person", look: "a boy of about 10, green jacket, short black hair", head: "round face", speaks: true, gender: "male", age: "10", direction: "shy" },
+  ],
+  scenes: [{ title: "The kite", summary: "Dora and Milo fly a kite.", emotion: "joy", cast: ["dora", "milo"] }],
+  questions: [], research: [],
+};
+const KITE_BEATS = [
+  { say: "On the green hill above the town, Dora holds the string and Milo holds the big red kite.", who: "narrator", picture: "The hill above the town, the two children small on it.", cast: ["dora", "milo"], shot: "wide", focus: "the hill", move: "pull" },
+  { say: "The wind comes up the slope and combs the grass flat all the way to the old stone wall.", who: "narrator", picture: "Wind in the grass by the wall.", cast: [], shot: "wide", focus: "the grass", move: "pan" },
+  { say: "Dora watches the clouds and counts under her breath, waiting for the one good moment to run.", who: "narrator", picture: "Dora looks up at the clouds.", cast: ["dora"], shot: "face", focus: "Dora", move: "push" },
+  { say: "Dora feels the string go tight in her hand, and she laughs out loud before she can stop.", who: "narrator", picture: "Dora laughs as the string goes tight.", cast: ["dora"], shot: "face", focus: "Dora's face", move: "push" },
+  { say: "The string hums, thin as a hair, and somewhere far up the kite pulls like a living thing.", who: "narrator", picture: "The string against the sky.", cast: [], shot: "detail", focus: "the string", move: "pan" },
+  { say: "Far below, the town is all roofs and chimneys, and nobody there has looked up yet today.", who: "narrator", picture: "The roofs of the town.", cast: [], shot: "wide", focus: "the roofs", move: "pan" },
+];
 const romanScenes = [
   ["Rome Divided", "Debt and inequality set the Roman Republic against itself."],
   ["The Gracchi", "Land reform breaks a political taboo."],
@@ -183,10 +206,10 @@ function chatAnswer(body) {
     ] }) };
   }
   if (/You size up a request for a video book/.test(sys)) return { kind: "quick", text: JSON.stringify(QUICK) };
-  if (/You plan a video book for BeeZilla/.test(sys)) return { kind: "plan", text: JSON.stringify(/Roman Republic/i.test(user) ? romanPlan : PLAN) };
+  if (/You plan a video book for BeeZilla/.test(sys)) return { kind: "plan", text: JSON.stringify(/Roman Republic/i.test(user) ? romanPlan : /Dora and her kite/i.test(user) ? KITE_PLAN : PLAN) };
   if (/You write one scene of a video book/.test(sys)) {
     const n = /Scene (\d+) of/.exec(user);
-    return { kind: "scene", text: JSON.stringify({ beats: /End of the Roman Republic/i.test(user) ? romanBeats(user) : beats(n ? Number(n[1]) : 1) }) };
+    return { kind: "scene", text: JSON.stringify({ beats: /The Kite on the Hill/i.test(user) ? KITE_BEATS : /End of the Roman Republic/i.test(user) ? romanBeats(user) : beats(n ? Number(n[1]) : 1) }) };
   }
   if (/You apply a person's note to their video book/.test(sys)) {
     if (/(?:Make the narrator a woman[’']s voice|would rather hear a female narrator)/i.test(user)) return { kind: "fold", text: JSON.stringify({
@@ -203,6 +226,17 @@ function chatAnswer(body) {
   if (/turn search results into notes|keep BeeZilla's notes/.test(sys)) return { kind: "notes", text: JSON.stringify({ notes: ["Exiles wore wool tunics and cloaks.", "The river Kebar was a canal near Nippur."] }) };
   if (/Someone asked for a video\. Is it a short clip/.test(sys)) return { kind: "classify", text: /squirrel|dog|cat|running|jumping/i.test(user) ? "clip" : "book" };
   if (/You are BeeZilla's eyes/.test(user + sys)) {
+    const q = user + sys, say = (o) => ({ kind: "look", text: `A picture.\nANSWER TO THE QUESTION: ${JSON.stringify(o)}` });
+    // Dora's first sheet comes back as a drawing, and the first close picture of Milo has a third arm:
+    // each is made once more and is fine then.
+    const sheet = /Check this reference sheet of (.+?) for a film/.exec(q)?.[1];
+    if (sheet) return say(sheet === "Dora" && firstTime("sheet Dora") ? { kind: "drawing", head: true, faults: [] } : { kind: "photo", head: true, faults: [] });
+    if (/Check this picture for a film/.test(q)) {
+      const of = /box around (.+?)\}/.exec(q)?.[1] ?? "", names = [...q.matchAll(/(?:in it: |; )([A-Z][\w' ]+?) \(/g)].map((m) => m[1]);
+      const who = names.find((n) => of.includes(n)) ?? names[0] ?? "someone";
+      const box = { x: 0.66, y: 0.32, w: 0.12, h: 0.2 };
+      return say({ faces: [{ who, ...box }], main: box, kind: "photo", faults: of === "Milo's face" && firstTime("shot Milo") ? ["a third arm on Milo"] : ["none"] });
+    }
     return { kind: "look", text: 'A picture of a person by a river.\nANSWER TO THE QUESTION: {"x": 0.66, "y": 0.32, "w": 0.12, "h": 0.2}' };
   }
   const ask = msgs.filter((m) => m.role === "user").map(textOf).pop() || "";

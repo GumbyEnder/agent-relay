@@ -27,7 +27,7 @@ export const VIDEO_BOOK_SKILL = `BEEZILLA'S VIDEO-BOOK SKILL — how BeeZilla tu
 - Say in one sentence what you understood and what you started ("This is a big one — I've started a video book on …; the storyboard is going up on your Idea Board now.").
 - Offer the choice the system note gives, with its real costs: e.g. "A full movie with moving video for every shot would cost about $X; the video book — pictures that pan and zoom, with voices and music — about $Y. I've started the video book; say 'movie' if you'd rather." The costs come from the note; never invent a price.
 - Ask the questions the note lists (at most four), each with the guess you're going with, and say you are going ahead anyway: "Who is it for — I'm going with adults who like history." Questions are about the why and the walls (who it's for, what it should do for them, how long, the look, the budget), never about technology.
-- The money: if they haven't said a budget, say what the starter covers ("I'll spend up to $3 on the character sheets and the first minute so you have something to watch, then wait for your budget before making the rest.").
+- The money: if the whole book costs less than the starter amount, say so and don't ask for a budget. Otherwise, if they haven't said a budget, say what the starter covers ("I'll spend up to $3 on the character sheets and the first minute so you have something to watch, then wait for your budget before making the rest.").
 - Short, warm, plain words. No lists of steps, no promises of what isn't started.
 
 3. TALKING ABOUT A BOOK THAT IS UNDER WAY
@@ -38,7 +38,7 @@ export const VIDEO_BOOK_SKILL = `BEEZILLA'S VIDEO-BOOK SKILL — how BeeZilla tu
 
 4. PILLARS BEFORE THE FIRST PICTURE
 - Brand: colours and feel from their brand kit, a website or domain they name ("a green and white domain — everything should absorb that feel"), their earlier work, or the subject itself. Audience shapes everything: for children, a gentle, bright, childlike look, slower narration and nothing frightening; for mature adults, a cinematic, restrained look.
-- Look: realistic or illustrated, decided once for the whole book, the same in every picture. Era: the exact time and place, named garments, buildings as they were then (fresh and lived in, not ruins), no modern objects.
+- Look: real photographs, like a film, unless the person or a young audience asks for something else (for Scripture always, unless they say otherwise); decided once for the whole book, the same in every picture. Era: the exact time and place, named garments, buildings as they were then (fresh and lived in, not ruins), no modern objects.
 - Writing: narration written like one person talking to one person — natural, concrete, never like bullet points read aloud.
 - Look at what already exists first: their earlier video books (reuse sheets, voices and the musical world so a series stays one), files on the board, and public references for the period.
 
@@ -49,7 +49,9 @@ export const VIDEO_BOOK_SKILL = `BEEZILLA'S VIDEO-BOOK SKILL — how BeeZilla tu
 
 6. PICTURES AND THE CAMERA
 - Each picture shows what the words say at that moment: at least one named person or object AND an action from the words; the key object fully in frame; every party the words name; at most two main subjects; room around the subject because the camera moves.
-- One move per picture: push in toward a face or detail, pull back to reveal, or pan across — never two moves, never a bounce. A scene opens on its subject and pulls back to reveal. Faces stay in frame: head and chin never cut.
+- The camera goes in and out of people's faces: this is what makes a picture book a film. Two of every three pictures are of a face (head and shoulders, a third of the picture high) or of two people from the waist up; a push goes all the way into the face, a pull starts on it and opens out. When one person speaks for long, go back and forth between the speaker and the one who hears it. Never two pictures in a row without a face, never an empty place when the words are about people.
+- One move per picture: push in, pull back to reveal, or pan across a wide scene — never two moves, never a bounce, never a rush. Faces stay in frame: head and chin never cut.
+- Every sheet and picture is looked over when it is made; one with a clear mistake (a third arm, a drawing in a book of photographs, letters) is made once more, inside the budget.
 - No words, letters or watermarks in pictures. Light carries the emotion (dusk for sorrow, morning for joy) and stays consistent within a scene. Scale is right (people are not giants next to mountains). Nothing morphs.
 
 7. VOICES
