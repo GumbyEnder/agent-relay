@@ -8,7 +8,7 @@
  * Path is sanitized (no traversal); only known pages are served.
  */
 
-import { defineEventHandler, getMethod, setResponseStatus } from "h3";
+import { defineEventHandler, getMethod, sendRedirect, setResponseStatus } from "h3";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -99,7 +99,13 @@ export default defineEventHandler(async (event) => {
   if (name.endsWith(".html")) {
     const base = name.slice(0, -".html".length);
     if (PAGES.has(base)) {
-      return new Response(null, { status: 301, headers: { location: `/buzzy/${base}` } });
+      // Carry the query string across the hop exactly as main does (#943):
+      // talk.html?job=abc must land on /buzzy/talk?job=abc, or a deep link
+      // into a job silently loses the job. event.path includes the query;
+      // slice(1).join("?") keeps any "?" inside a value intact.
+      const raw = event.path ?? "";
+      const qs = raw.includes("?") ? "?" + raw.split("?").slice(1).join("?") : "";
+      return sendRedirect(event, `/buzzy/${base}${qs}`, 301);
     }
     setResponseStatus(event, 404);
     return html("<h1>Not found</h1>", 404);

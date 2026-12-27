@@ -18,6 +18,7 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connect } from "node:net";
@@ -102,6 +103,19 @@ const get = async (path) => {
   return { status: res.status, body: await res.text() };
 };
 
+// node:http, not fetch: fetch follows redirects and hides the 301 + Location
+// header, so the .html -> clean-route hop is asserted without following it.
+const rawGet = (path) =>
+  new Promise((res0, rej) => {
+    const req = httpRequest(
+      { host: "127.0.0.1", port: PORT, path, method: "GET", headers: { Authorization: `Bearer ${TOKEN}` } },
+      (res) => { res.resume(); res0({ status: res.statusCode ?? 0, location: res.headers.location ?? "" }); },
+    );
+    req.on("error", rej);
+    req.setTimeout(20_000, () => req.destroy(new Error("rawGet timeout")));
+    req.end();
+  });
+
 let ok = 0;
 try {
   const health = await get("/api/agent/health");
@@ -178,9 +192,24 @@ try {
   }
   console.log(`PASS  every #bzNav link answers 200 and carries the nav`);
   ok++;
+
+  // CR-8 review fix (main parity, #943): the .html -> clean-route 301 must
+  // carry the query string across the hop. talk.html?job=abc must land on
+  // /buzzy/talk?job=abc, or a deep link into a job silently loses the job.
+  const hopQ = await rawGet("/buzzy/talk.html?job=abc");
+  if (hopQ.status !== 301) fail(`/buzzy/talk.html?job=abc -> ${hopQ.status}, expected 301`);
+  if (hopQ.location !== "/buzzy/talk?job=abc") {
+    fail(`redirect Location for talk.html?job=abc is ${hopQ.location || "(none)"}, expected /buzzy/talk?job=abc`);
+  }
+  const hopBare = await rawGet("/buzzy/talk.html");
+  if (hopBare.status !== 301 || hopBare.location !== "/buzzy/talk") {
+    fail(`/buzzy/talk.html -> ${hopBare.status} ${hopBare.location || "(none)"}, expected 301 /buzzy/talk`);
+  }
+  console.log(`PASS  talk.html?job=abc -> 301 /buzzy/talk?job=abc (query carried; bare hop clean)`);
+  ok++;
 } catch (err) {
   fail(`threw: ${err?.message ?? err}`);
 }
 
-console.log(`\nsmoke: ${ok}/6 checks passed against ${APP}`);
+console.log(`\nsmoke: ${ok}/7 checks passed against ${APP}`);
 stop(0);
