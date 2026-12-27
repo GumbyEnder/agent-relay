@@ -8,7 +8,7 @@
  * Path is sanitized (no traversal); only known pages are served.
  */
 
-import { defineEventHandler, getMethod, setResponseStatus } from "h3";
+import { defineEventHandler, getMethod, sendRedirect, setResponseStatus } from "h3";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -18,6 +18,12 @@ import { join, resolve } from "node:path";
 // "settings" is desktop-only: the Electron shell lowers the Settings window
 // through this route so it stops depending on a static .html fallback.
 const PAGES = new Set(["index", "talk", "memory", "remember", "experts", "library", "profile", "landing", "recipes", "wallet", "upload", "graph", "settings", "capabilities", "sketch", "studio", "download"]);
+
+// Pages served WITHOUT the shared chrome. The desktop Settings window is a
+// chrome-less dialog: no nav row, no gear, no account link. The seam below
+// injects nav into every PAGES entry, so settings must opt out here or the
+// Settings window grows a web header it cannot use (CR-8 / stamp step 4).
+const STANDALONE = new Set(["settings"]);
 
 const html = (body: string, status = 200) =>
   new Response(body, {
@@ -66,6 +72,12 @@ export default defineEventHandler(async (event) => {
   const baseDir = (sub: string) => resolve(process.cwd(), sub, "buzzy");
   const readBuzzyFile = async (rel: string): Promise<Buffer | null> => {
     const candidates = [
+      // The move script (scripts/move-page-templates.mjs, wired into postbuild)
+      // takes the page templates out of the static-served dir so the seam - not
+      // the static middleware - answers every page request. In production they
+      // live here first; the public/ candidates keep dev mode (vite dev serves
+      // from the repo) and a pre-move .output working.
+      join(resolve(process.cwd(), ".output", "server", "pages"), rel),
       join(baseDir("public"), rel),
       join(baseDir(".output/public"), rel),
     ];
@@ -78,6 +90,26 @@ export default defineEventHandler(async (event) => {
     }
     return null;
   };
+
+  // .html alias -> clean route (301). The move script takes the templates out of
+  // the static-served dir, so a /buzzy/<page>.html request now lands here instead
+  // of being served as a bare template. Redirect to the clean route, which runs
+  // the nav seam and the guards - serving the raw .html would ship a page with no
+  // chrome and no clickjacking headers (the #943 trap). Unknown .html 404s.
+  if (name.endsWith(".html")) {
+    const base = name.slice(0, -".html".length);
+    if (PAGES.has(base)) {
+      // Carry the query string across the hop exactly as main does (#943):
+      // talk.html?job=abc must land on /buzzy/talk?job=abc, or a deep link
+      // into a job silently loses the job. event.path includes the query;
+      // slice(1).join("?") keeps any "?" inside a value intact.
+      const raw = event.path ?? "";
+      const qs = raw.includes("?") ? "?" + raw.split("?").slice(1).join("?") : "";
+      return sendRedirect(event, `/buzzy/${base}${qs}`, 301);
+    }
+    setResponseStatus(event, 404);
+    return html("<h1>Not found</h1>", 404);
+  }
 
   if (name.includes(".")) {
     const ext = name.slice(name.lastIndexOf(".")).toLowerCase();
@@ -145,6 +177,8 @@ export default defineEventHandler(async (event) => {
   ].join("\n      ");
 
   let page = body.toString("utf8");
+  // STANDALONE pages (desktop Settings) ship the bare template - no nav seam.
+  if (STANDALONE.has(fileName)) return html(page);
   page = page.replace(
     /(<nav id="bzNav"[^>]*>)[\s\S]*?(<\/nav>)/,
     (_m, open: string, close: string) => `${open}\n      ${NAV_ROW}\n    ${close}`,
