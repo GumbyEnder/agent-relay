@@ -81,7 +81,7 @@
     "test:cloud-sync": "npx tsx scripts/test-cloud-sync.ts && node scripts/test-cloud-sync-guard.mjs",
     "smoke": "npm run test:engine && npm run test:api",
     "start": "node scripts/migrate.mjs && node scripts/retention.mjs && HOST=0.0.0.0 NITRO_HOST=0.0.0.0 node .output/server/index.mjs",
-    "postbuild": "node scripts/copy-pglite-assets.mjs && echo build complete",
+    "postbuild": "node scripts/copy-pglite-assets.mjs && node scripts/move-page-templates.mjs && echo build complete",
     "test:history": "npx tsx scripts/test-history.ts",
     "test:build-order": "npx tsx scripts/test-build-order.ts",
     "test:refresh-scope": "npx tsx scripts/test-refresh-scope.ts",

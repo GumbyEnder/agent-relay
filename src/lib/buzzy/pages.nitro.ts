@@ -230,6 +230,11 @@ export default defineEventHandler(async (event) => {
   const baseDir = (sub: string) => resolve(process.cwd(), sub, "buzzy");
   const readBuzzyFile = async (rel: string): Promise<Buffer | null> => {
     const candidates = [
+      // The build moves the raw page templates here (scripts/move-page-templates.mjs)
+      // so Nitro's static handler can no longer answer /buzzy/<page>.html with the
+      // bare template; the clean route reads them from here. Assets never live in
+      // this dir, so an asset read falls straight through to the public candidates.
+      resolve(process.cwd(), ".output", "server", "pages", rel),
       join(baseDir("public"), rel),
       join(baseDir(".output/public"), rel),
     ];
@@ -245,6 +250,24 @@ export default defineEventHandler(async (event) => {
 
   if (name.includes(".")) {
     const ext = name.slice(name.lastIndexOf(".")).toLowerCase();
+    // The raw /buzzy/<page>.html alias must never serve the bare template: the
+    // serve-time seam (canonical nav, the account-link repaint, nav.css, and the
+    // device page's clickjacking headers) runs only on the clean route. The build
+    // moves the templates out of the static dir (scripts/move-page-templates.mjs)
+    // so Nitro's static handler stops answering these first; this branch turns any
+    // .html page request that arrives into a 301 to the clean route. A .html whose
+    // base is not a known page still 404s, exactly as before.
+    if (ext === ".html") {
+      const base = name.slice(0, name.lastIndexOf("."));
+      if (PAGES.has(base)) {
+        const qs = (event.path ?? "").includes("?")
+          ? "?" + (event.path ?? "").split("?").slice(1).join("?")
+          : "";
+        return sendRedirect(event, "/buzzy/" + base + qs, 301);
+      }
+      setResponseStatus(event, 404);
+      return out("<h1>Not found</h1>", 404);
+    }
     const mime = ASSET_MIME[ext];
     if (!mime) {
       setResponseStatus(event, 404);
