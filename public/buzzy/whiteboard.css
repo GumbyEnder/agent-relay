@@ -432,6 +432,10 @@
   border: 1px solid #3a3f47;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
   white-space: nowrap;
+  /* #903: the bar's actions grew ("New board with these"); when the natural width stops fitting
+     between the tool rail and the visible right edge, positionSelbar caps it with a max-width and
+     the buttons break onto a second row instead of hanging off the viewport untappable. */
+  flex-wrap: wrap;
 }
 .wb-selbar.wb-quiet,
 .wb-body:has(> .wb-sellpanel:not([hidden])) > .wb-selbar { visibility: hidden; }   /* the Sell window is about those cards: the bar never lies on it */

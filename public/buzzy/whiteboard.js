@@ -4462,7 +4462,14 @@
       selbar.classList.remove("wb-selbar-phone");
       selbar.style.right = "";
       var minX = (bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 10;
-      var x = clamp(b.x1 * view.z + view.x + ox, minX, Math.max(minX, br.width - selbar.offsetWidth - 12));
+      // #903 (probe-board-phone, the 1280 leg): the bar's actions grew, and at 1280 its natural
+      // width (~1250px) no longer fits between the tool rail and the right edge, so the clamp
+      // pinned it at minX and "New board with these" plus the icon button hung off the viewport
+      // untappable. Cap it at what can be seen and let the base rule's flex-wrap break the row.
+      var visW = Math.min(br.width, innerWidth - (br.left || 0));
+      var availW = visW - minX - 12;
+      selbar.style.maxWidth = selbar.offsetWidth > availW ? Math.max(200, availW) + "px" : "";
+      var x = clamp(b.x1 * view.z + view.x + ox, minX, Math.max(minX, visW - selbar.offsetWidth - 12));
       var y = b.y1 * view.z + view.y + oy - 80;       // clear of a card's corner buttons (.wb-rm, .wb-cardmenu)
       // No room above them (cards at the top of what can be seen, as after Fit everything): the
       // bar goes under them rather than over their titles, when there is room there.
