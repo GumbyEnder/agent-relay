@@ -243,14 +243,20 @@
     .chat-main > p.muted:last-of-type { order: 9; }
 
     @media (max-width: 900px) {
-      .chat-layout { grid-template-columns: 1fr; }
+      /* minmax(0,…): a bare `1fr` track takes its MIN-CONTENT width — ported from main,
+         where buttons.css hex padding made one wide child blow the chat column past
+         the screen. The column may never be wider than the screen. */
+      .chat-layout { grid-template-columns: minmax(0, 1fr); }
+      .chat-main { min-width: 0; max-width: 100%; }
       .composer-card { border-radius: 10px; }
     }
     /* Mobile: the composer is the point of the page — strip the chrome that
        pushes it down the screen. */
     @media (max-width: 640px) {
       .chat-mascot { display: none; }
-      .chat-header-row { padding: 0 0 0.25rem; min-height: 0; }
+      .chat-header-row { padding: 0 0 0.25rem; min-height: 0; flex-wrap: wrap; }
+      /* buttons.css sizes every button by law (hex padding, finger height on phones),
+         so the page places them: the header row wraps instead of overflowing 360. */
       /* The 48px touch minimum was inflating a one-word utility row. */
       .chat-header-row .secondary {
         min-height: 30px;
