@@ -53,6 +53,19 @@ function stage() {
   log("building the runtime (vite build)…");
   run("npx", ["vite", "build"], { env: { ...process.env, NODE_ENV: "production" } });
 
+  // `npx vite build` skips the npm `postbuild` hook, and vite re-copies public/
+  // on every build — so the freshly built .output/public keeps its .html page
+  // templates AND the page-asset registry still lists them. Nitro's static
+  // middleware (globalMiddleware[0]: registry + disk) then answers
+  // /buzzy/<page>.html with the bare hand-authored template BEFORE the seamed
+  // page route runs: the packaged app would ship chrome-less pages with a
+  // static "Sign in" link and no clickjacking headers, instead of the
+  // 301 -> clean route the server does. The packaged smoke probe
+  // (.html alias -> 301) caught exactly this. Run the same move + registry-
+  // strip step `npm run build` runs via postbuild, against this build's .output.
+  log("moving page templates out of the static dir (postbuild step)…");
+  run("node", ["scripts/move-page-templates.mjs"]);
+
   // `migrations/` is not optional: the schema comes from those .sql files at
   // boot. A stage without them starts, listens, and fails every DB route with
   // 'relation "ar_missions" does not exist' — which looks like a data bug.

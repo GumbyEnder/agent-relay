@@ -29,7 +29,9 @@ const CANDIDATES = [
   join(ROOT, "dist-desktop/win-unpacked/resources/app"),
   join(ROOT, "dist-desktop/linux-unpacked/resources/app"),
   join(ROOT, "dist-desktop/mac/BeeZilla.app/Contents/Resources/app"),
-  join(ROOT, "stage/app"),
+  // dist.mjs stages to desktop/stage/app (STAGE = join(DESKTOP, "stage")), not
+  // <repo>/stage/app — the old candidate here could never resolve.
+  join(ROOT, "desktop", "stage", "app"),
 ].filter(Boolean);
 
 const APP = CANDIDATES.find((p) => existsSync(join(p, ".output/server/index.mjs")));
@@ -41,6 +43,12 @@ if (!APP) {
 const PORT = Number(process.env.SMOKE_PORT || 7599);
 const TOKEN = process.env.SMOKE_TOKEN || "smoke-token";
 
+// Server output buffer, declared up here so fail() can dump its tail — a bare
+// "FAIL /api/agent/health -> 500" with no server output cost a full debug
+// cycle once (the 500 came from an orphaned day-old server on the port, not
+// from the build under test).
+let output = "";
+
 const reachable = (port, host = "127.0.0.1") =>
   new Promise((done) => {
     const sock = connect(port, host);
@@ -51,7 +59,31 @@ const reachable = (port, host = "127.0.0.1") =>
     sock.once("error", () => finish(false));
   });
 
-const fail = (msg) => { console.error(`FAIL  ${msg}`); console.error(`smoke: app dir ${APP}`); process.exit(1); };
+const fail = (msg) => {
+  console.error(`FAIL  ${msg}`);
+  console.error(`smoke: app dir ${APP}`);
+  const tail = output.trim().split("\n").slice(-20).join("\n");
+  if (tail) console.error(`--- server output (tail) ---\n${tail}`);
+  // Kill the runtime before exiting. The old fail() called process.exit(1)
+  // and left the server child running — orphaned on the runner, still holding
+  // SMOKE_PORT, so the next check (or the next job on the same machine) hit
+  // EADDRINUSE and the failure this probe was meant to surface was the first
+  // thing lost. SIGKILL, not SIGTERM: the data dir is scratch, there is
+  // nothing to flush, and the point is that it is definitely dead.
+  try { child.kill("SIGKILL"); } catch { /* never spawned / already gone */ }
+  process.exit(1);
+};
+
+// Refuse to probe a stranger: if the port is already served, the child below
+// cannot bind, and every probe would answer from whatever stale server holds
+// the port. That is not hypothetical — an orphaned day-old dev server on 7599
+// once answered a packaged-smoke run with a 500 from a tree that was not the
+// build under test. Fail loudly instead of testing the wrong server.
+if (await reachable(PORT)) {
+  console.error(`FAIL  port ${PORT} is already in use — refusing to probe a stranger's server`);
+  console.error(`smoke: app dir ${APP}`);
+  process.exit(1);
+}
 
 const child = spawn(process.execPath, [".output/server/index.mjs"], {
   cwd: APP,
@@ -69,13 +101,23 @@ const child = spawn(process.execPath, [".output/server/index.mjs"], {
   stdio: ["ignore", "pipe", "pipe"],
 });
 
-let output = "";
 child.stdout.on("data", (b) => { output += String(b); });
 child.stderr.on("data", (b) => { output += String(b); });
 
-const stop = (code) => {
-  try { child.kill("SIGTERM"); } catch { /* already gone */ }
-  setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }, 1500).unref();
+// Stop the server and exit. SIGTERM, wait briefly for the exit, SIGKILL if the
+// child ignores it, then exit — the old version armed an unref'd SIGKILL timer
+// and called process.exit() immediately, so the timer never ran and a child
+// that ignored SIGTERM was orphaned exactly like the fail() path used to be.
+const stop = async (code) => {
+  if (child.exitCode === null && child.signalCode === null) {
+    const gone = new Promise((done) => child.once("exit", done));
+    try { child.kill("SIGTERM"); } catch { /* already gone */ }
+    await Promise.race([gone, new Promise((r) => setTimeout(r, 1500))]);
+    if (child.exitCode === null && child.signalCode === null) {
+      try { child.kill("SIGKILL"); } catch { /* gone */ }
+      await Promise.race([gone, new Promise((r) => setTimeout(r, 1000))]);
+    }
+  }
   process.exit(code);
 };
 
@@ -212,4 +254,4 @@ try {
 }
 
 console.log(`\nsmoke: ${ok}/7 checks passed against ${APP}`);
-stop(0);
+await stop(0);
