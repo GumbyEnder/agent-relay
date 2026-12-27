@@ -177,7 +177,24 @@ export default defineEventHandler(async (event) => {
   ].join("\n      ");
 
   let page = body.toString("utf8");
-  // STANDALONE pages (desktop Settings) ship the bare template - no nav seam.
+  // CR-9: the shared visual layer, ported from web main (pages.nitro.ts ~409-421):
+  // three sheets + two defer scripts into the <head> of every page, deduped against
+  // what the template already carries. FIRST </head> on purpose — Talk and Library
+  // write one inside a script string for the Word export. Placed before the
+  // STANDALONE early-return: the approved brief covers every page the branch
+  // serves, settings included — the visual layer is chrome-free (sheets + scripts,
+  // no nav), and STANDALONE still skips the nav seam below. player.css/js ride as
+  // static assets only; they are not injected (zero consumers on this line yet).
+  {
+    const at = page.indexOf("</head>");
+    const shared = [
+      ...["shapes.css", "icons.css", "buttons.css"].map((f) => ({ url: `/buzzy/${f}`, tag: `<link rel="stylesheet" href="/buzzy/${f}" />` })),
+      ...["shapes.js", "buttons.js"].map((f) => ({ url: `/buzzy/${f}`, tag: `<script src="/buzzy/${f}" defer></script>` })),
+    ].filter((x) => !page.includes(x.url)).map((x) => x.tag).join("");
+    if (at > 0 && shared) page = page.slice(0, at) + shared + page.slice(at);
+  }
+  // STANDALONE pages (desktop Settings) skip the nav seam — they still carry the
+  // shared visual layer above: standalone means no web nav, not unstyled.
   if (STANDALONE.has(fileName)) return html(page);
   page = page.replace(
     /(<nav id="bzNav"[^>]*>)[\s\S]*?(<\/nav>)/,
