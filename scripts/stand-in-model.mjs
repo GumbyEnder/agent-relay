@@ -407,6 +407,14 @@ function replyTo(messages, tools, toolChoice) {
   // Code Monkey. Delegations above keep their tool calls; this only catches the ordinary turn.
   const system = list.filter((m) => m?.role === "system").map(contentOf).join("\n");
   if (/one of the person's Zilla agents/.test(system)) return { content: "Happy to help with that." };
+  // BeeZilla passes a job to its own board (passDown.ts, probe-sub-boards.mjs): the call that
+  // words the job forces pass_to_board. A lesser board the person names is added to.
+  if (names.includes("pass_to_board")) {
+    const brief = ask.replace(/^.*?\b(?:board|session)\b[\s,:—-]*/i, "").trim() || ask;
+    const had = (/Lesser boards they already have: “([^”]+)”/.exec(system) || [])[1];
+    const again = had && had.toLowerCase().split(/\s+/).some((w) => w.length > 3 && ask.toLowerCase().includes(w));
+    return { toolCalls: [{ name: "pass_to_board", args: { title: "Venue research", brief, start: true, ...(again ? { board: had } : {}) } }] };
+  }
   // BeeZilla makes an agent (probe-brain.mjs asks "Can you make me an agent for my taxes?").
   // The server only offers make_agent when the words ask for one, so the words are the cue.
   if (names.includes("make_agent") && /\b(?:make|create|add)\b[^?]*\bagent\b/i.test(ask)) {
