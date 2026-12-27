@@ -543,9 +543,11 @@ async function openSettings() {
       callback({ requestHeaders: details.requestHeaders });
     });
   }
-  // .html explicitly: Nitro answers /buzzy/talk without the extension (that path
-  // is registered) but a plain static page needs its filename.
-  settingsWindowFor(`${runtimeBase}/buzzy/settings.html`);
+  // Clean route: settings is in PAGES, so the seam serves it (chrome-less via
+  // STANDALONE), and the move script keeps the .html alias out of the static
+  // dir. The .html alias would 301 here anyway; going straight to the clean
+  // route skips the hop (CR-8 / stamp step 4).
+  settingsWindowFor(`${runtimeBase}/buzzy/settings`);
 }
 
 /**
