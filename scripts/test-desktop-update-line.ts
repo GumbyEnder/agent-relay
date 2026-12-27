@@ -119,6 +119,22 @@ case2(
   "BeeZilla ? - update check unavailable",
 );
 
+// ── Issue #289's acceptance scenario, verbatim ─────────────────────────────
+// "With 0.2.12 installed and 0.2.13 published, launching the app shows
+// '0.2.13 available'". The scenario's exact numbers, so the acceptance line
+// itself is machine-checked and not just an analogue at 0.3.7 → 0.3.8.
+case2(
+  "#289 acceptance: 0.2.12 installed, feed answers 0.2.13 → '0.2.13 available'",
+  { installedVersion: "0.2.12", availableVersion: "0.2.13", downloaded: null, checkedAt: null, error: null },
+  "BeeZilla 0.2.12 - update available: 0.2.13",
+);
+// …and after the owner presses Download, the same pair reads as ready.
+case2(
+  "#289 acceptance: 0.2.13 downloaded → ready to install over 0.2.12",
+  { installedVersion: "0.2.12", availableVersion: "0.2.13", downloaded: "0.2.13", checkedAt: null, error: null },
+  "BeeZilla 0.2.12 - 0.2.13 ready to install",
+);
+
 // ── The wiring pins (16345: the defect was here, not in the function) ──────
 const settingsSource = readFileSync(new URL("../public/buzzy/settings.html", import.meta.url), "utf8");
 function pin(name: string, cond: unknown) {
@@ -166,12 +182,35 @@ pin(
   /Object\.defineProperty\(updater\.app,\s*"baseCachePath"/.test(mainSource) &&
     /const payloadRoot = dirname\(supervisor\.dataDir\)/.test(mainSource),
 );
+// #289 acceptance: "the log records both versions" — the available and
+// downloaded lines each name the new version AND the installed one, so a
+// support log alone tells you which pair produced the update.
+pin(
+  "the update log records both versions: available line names new + installed",
+  /\[update\] \$\{info\?\.version\} available \(installed \$\{app\.getVersion\(\)\}\)/.test(mainSource),
+);
+pin(
+  "the update log records both versions: downloaded line names new + installed",
+  /\[update\] \$\{info\?\.version\} downloaded \(installed \$\{app\.getVersion\(\)\}\)/.test(mainSource),
+);
+// #289 acceptance: "installing it relaunches as 0.2.13" — isForceRunAfter
+// must be true, or the owner lands back on the old version after restart.
+pin(
+  "quitAndInstall(false, true): the relaunch lands on the new version (#289 acceptance)",
+  /quitAndInstall\(false,\s*true\)/.test(mainSource),
+);
+const pkg = JSON.parse(readFileSync(new URL("../desktop/package.json", import.meta.url), "utf8"));
+// an update never eats the owner's data: NSIS must keep app data on uninstall
+// (#289 acceptance: "data and identity intact").
+pin(
+  "an update never eats the owner's data: deleteAppDataOnUninstall is false (#289: data and identity intact)",
+  pkg.build?.nsis?.deleteAppDataOnUninstall === false,
+);
 const preloadSource = readFileSync(new URL("../desktop/preload.cjs", import.meta.url), "utf8");
 pin(
   "preload.cjs bridges updates.{status,check,download,install} to the page",
   /updates:\s*\{[\s\S]*?status[\s\S]*?check[\s\S]*?download[\s\S]*?install[\s\S]*?\}/.test(preloadSource),
 );
-const pkg = JSON.parse(readFileSync(new URL("../desktop/package.json", import.meta.url), "utf8"));
 pin(
   "desktop/package.json depends on electron-updater and publishes a generic feed",
   Boolean(pkg.dependencies?.["electron-updater"]) &&
@@ -194,6 +233,47 @@ if (exported.join(",") !== "updateLine") {
 } else {
   passed++;
   console.log("✓ module exports exactly updateLine");
+}
+
+// ── Behavioural: on Windows the payload root lands in %APPDATA%\BeeZilla ───
+// The regex pin above only proves main.mjs uses dirname(dataDir) as the cache
+// root. This proves dataDir itself is where #289's scope demands on Windows —
+// %APPDATA%\BeeZilla, never the install directory — by exercising the real
+// defaultDataDir() with a spoofed platform (os.platform() reads process.platform).
+{
+  const { win32: win32Path } = await import("node:path");
+  const supervisor = await import(new URL("../desktop/supervisor.mjs", import.meta.url).href);
+  const platformDesc = Object.getOwnPropertyDescriptor(process, "platform");
+  const prevAppData = process.env.APPDATA;
+  const prevDataDir = process.env.BZ_DATA_DIR;
+  try {
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true, writable: true });
+    process.env.APPDATA = "C:\\Users\\tester\\AppData\\Roaming";
+    delete process.env.BZ_DATA_DIR;
+    const dataDir: string = supervisor.defaultDataDir();
+    // supervisor.mjs binds node:path's join at module load, so on this Linux
+    // runner the win32 path comes back with mixed separators; normalize both.
+    const payloadRoot: string = win32Path.dirname(dataDir.replaceAll("/", "\\"));
+    const ok =
+      payloadRoot.toLowerCase() === "c:\\users\\tester\\appdata\\roaming\\beezilla" &&
+      !/program files/i.test(payloadRoot);
+    if (!ok) {
+      console.error(`✗ win32 payload root is not %APPDATA%\\BeeZilla: dataDir=${dataDir} payloadRoot=${payloadRoot}`);
+      failed++;
+    } else {
+      passed++;
+      console.log(`✓ win32 payload root is %APPDATA%\\BeeZilla (dataDir=${dataDir})`);
+    }
+  } catch (err) {
+    console.error(`✗ win32 payload-root behaviour check threw: ${(err as Error)?.message ?? err}`);
+    failed++;
+  } finally {
+    if (platformDesc) Object.defineProperty(process, "platform", platformDesc);
+    if (prevAppData === undefined) delete process.env.APPDATA;
+    else process.env.APPDATA = prevAppData;
+    if (prevDataDir === undefined) delete process.env.BZ_DATA_DIR;
+    else process.env.BZ_DATA_DIR = prevDataDir;
+  }
 }
 
 if (failed) {
